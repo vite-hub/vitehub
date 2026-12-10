@@ -230,7 +230,7 @@ it("derives Cloudflare provider output from the Workers Builds target", async ()
     await builder.buildApp()
 
     await expect(readFile(join(root, ".vitehub/rate-limit/manifest.json"), "utf8").then(JSON.parse)).resolves.toMatchObject({
-      rateLimits: [{ name: "image-upload", provider: "durable-object" }],
+      rateLimits: [{ name: "image-upload", driver: "durable-object" }],
     })
     await expect(readFile(join(root, ".output/deployment.json"), "utf8").then(JSON.parse)).resolves.toMatchObject({
       identity: {

@@ -61,6 +61,8 @@ A `LogSource` has `info` and an asynchronous `query(query, options)` method. `op
 
 Return a `LogPage` with `entries`, an optional next-page `cursor`, and optional `dropped` count. Return the newest events first, with stable IDs. A `LogEntry` has `id`, ISO `timestamp`, `level`, `service`, `message`, and structured `data`.
 
+Set `info.supportsAfter` to `true` to opt in to incremental follow. A query with `after` uses a log entry ID as its lower bound and returns only newer matching entries, newest first. If more matches exist than `limit` allows, return a `cursor` so the Console can reload the latest full page. Without this opt-in, follow requests a full page and does not send `after` to the source.
+
 Throw `logCursorExpiredError()` from `vite-hub/logs` when a cursor points to data that is gone. The Console then answers `LOGS_CURSOR_EXPIRED` with status 409. Keep pages stable while new events arrive.
 
 ## Local buffer

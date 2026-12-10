@@ -34,7 +34,7 @@ function binding(name: string) {
 }
 
 defineQueueConformanceSuite({
-  behavior: { enqueuedAt: true, stableId: true },
+  behavior: { enqueuedAt: true, repeatedKey: "duplicate", stableId: true },
   capabilities: cloudflareQueueCapabilities,
   async deliver() {
     for (const name of names) {
@@ -59,8 +59,11 @@ defineQueueConformanceSuite({
     worker = createQueueCloudflareWorker({ queue: { driver: "cloudflare" }, registry })
     setQueueRuntimeEventDefaults({ env })
     setQueueRuntimeConfig({ driver: "cloudflare", namePrefix: "" }, createCloudflareQueueRuntimeClient)
-    setQueueRuntimeIdempotency(async (_key, dispatch) => {
+    const claimed = new Set<string>()
+    setQueueRuntimeIdempotency(async (key, dispatch) => {
+      if (claimed.has(key)) return [undefined, undefined]
       await dispatch()
+      claimed.add(key)
       return [undefined, undefined]
     })
     setQueueRuntimeRegistry(registry)

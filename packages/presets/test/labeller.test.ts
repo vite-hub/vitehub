@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from "vitest"
 
 import { defineAgent } from "@vite-hub/agent"
-import { gmail } from "@vite-hub/agent/channels"
+import { gmail } from "@vite-hub/channels/adapters"
 import { ask } from "@vite-hub/gateways"
 import { runAgentWithContext } from "@vite-hub/agent/server/internal"
 import { cleanupLabeller, labeller } from "../src/labeller.ts"
 
-vi.mock("@vite-hub/agent/channels", async (original) => {
-  const channels = await original<typeof import("@vite-hub/agent/channels")>()
-  return { ...channels, gmail: vi.fn(channels.gmail) }
+vi.mock("@vite-hub/channels/adapters", async (original) => {
+  const adapters = await original<typeof import("@vite-hub/channels/adapters")>()
+  return { ...adapters, gmail: vi.fn(adapters.gmail) }
 })
 
 const message = {

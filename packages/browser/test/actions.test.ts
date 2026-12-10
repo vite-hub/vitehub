@@ -42,6 +42,9 @@ describe("Browser Run actions", () => {
     expect(browserHandle.capabilities.liveHandoff).toBe(true)
     vi.stubEnv("BROWSER_CDP_URL", "ws://127.0.0.1:9222")
     expect(browserHandle.capabilities.liveHandoff).toBe(false)
+    expect(browserHandle.capabilities.publicNetwork).toEqual(["requests"])
+    vi.stubEnv("BROWSER_CDP_EGRESS", "vitehub-sidecar")
+    expect(browserHandle.capabilities.publicNetwork).toEqual(["connections"])
   })
 
   it("has the capabilities of the Cloudflare driver on Cloudflare", () => {

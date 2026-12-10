@@ -369,18 +369,6 @@ describe("cloudflare queue runtime", () => {
     expect(report).toHaveBeenCalledTimes(2)
   })
 
-  it("reports a removed Cloudflare retry option and uses the fallback", async () => {
-    const report = vi.spyOn(console, "error").mockImplementation(() => {})
-    const message = { ack: vi.fn(), attempts: 1, body: "fail", id: "1", retry: vi.fn() }
-    const batchHandler = createCloudflareQueueBatchHandler({
-      onError: () => ({ retry: { delaySeconds: 60 } }) as never,
-      onMessage: async () => { throw new Error("handler failed") },
-    })
-    await batchHandler({ ackAll: vi.fn(), messages: [message], queue: "queue--666f6f", retryAll: vi.fn() })
-    expect(report).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ error: expect.objectContaining({ code: "QUEUE_OPERATION_UNSUPPORTED" }) }))
-    expect(message.retry).toHaveBeenCalledExactlyOnceWith({ delaySeconds: 10 })
-  })
-
   it.each([
     [undefined, 1, 10],
     [undefined, 3, 40],
@@ -1084,7 +1072,7 @@ describe("vercel provider", () => {
       { payload: { email: "ben@example.com" }, delay: "4500ms", idempotencyKey: "welcome-ben", retention: "60.5s" },
     ], { delay: "1m", retention: "60.5s" })).resolves.toEqual([undefined, [
       { messageId: "message-0", status: "queued" },
-      { messageId: undefined, status: "queued" },
+      { messageId: undefined, status: "accepted" },
     ]])
     expect(sendBatch).toHaveBeenCalledExactlyOnceWith("topic--77656c636f6d65", [
       { delaySeconds: 60, idempotencyKey: expect.stringMatching(/^queue_/), payload: { email: "ava@example.com" }, retentionSeconds: 61 },
@@ -1151,8 +1139,8 @@ describe("vercel provider", () => {
     const [error] = await client.sendBatch(items)
     expect(error).toMatchObject({ code: "QUEUE_PROVIDER_FAILED" })
     await expect(client.sendBatch(items)).resolves.toEqual([undefined, [
-      { messageId: "message-0", status: "queued" },
-      { messageId: "message-1", status: "queued" },
+      { messageId: "message-0", status: "accepted" },
+      { messageId: "message-1", status: "accepted" },
     ]])
     expect(sendBatch.mock.calls.map(([, messages]) => messages.map(message => message.idempotencyKey))).toEqual([
       ["job-1", "job-2"],

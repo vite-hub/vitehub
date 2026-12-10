@@ -2,7 +2,7 @@ import { queueCapabilities } from "../internal/capabilities.ts"
 import { readQueueTimes } from "../duration.ts"
 import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
 import { wrapCloudflareQueueBody } from "../internal/cloudflare-envelope.ts"
-import { isQueueError, normalizePublicQueueIdentifier, queueBatchOptionsError, queueProviderResult, queueRemovedOptionsError, queueUnsupportedOptionsError } from "../errors.ts"
+import { isQueueError, normalizePublicQueueIdentifier, queueBatchOptionsError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { getCloudflareQueueDefinitionName } from "../integrations/cloudflare.ts"
 import { isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
@@ -42,10 +42,8 @@ function retryWithDelay(message: CloudflareQueueMessage, retries: QueueRetryPoli
 
 function resolveAction(action: CloudflareQueueBatchErrorAction | void, message: CloudflareQueueMessage, fallback: "ack" | "retry", retries: QueueRetryPolicy) {
   if (action && typeof action === "object" && !Array.isArray(action) && Object.hasOwn(action, "retry")) {
-    const removed = queueRemovedOptionsError(queueCapabilities("cloudflare"), action.retry)
-    if (removed) throw removed
     const delay = action.retry?.delay
-    message.retry(delay === undefined ? undefined : { delaySeconds: Math.ceil(parseDelay(delay, { legacyUnit: "s", option: "delay" }) / 1000) })
+    message.retry(delay === undefined ? undefined : { delaySeconds: Math.ceil(parseDelay(delay, { option: "delay" }) / 1000) })
     return
   }
 
@@ -136,17 +134,19 @@ export function createCloudflareQueueClient(provider: CloudflareQueueDriverOptio
       const [optionsError, sendOptions] = toSendOptions(normalized.options)
       if (optionsError) return [optionsError, undefined]
       const key = normalized.options.idempotencyKey
+      if (!key && normalized.options.dedupeFor !== undefined) return [queueErrorDiagnostics.QUEUE_DEDUPE_NEEDS_KEY(), undefined]
       const { idempotency } = provider
       if (key !== undefined && !idempotency) return [queueErrorDiagnostics.QUEUE_IDEMPOTENCY_NEEDS_DATABASE(), undefined]
       const { body, messageId } = wrapCloudflareQueueBody(normalized.id, normalized.payload, sendOptions.contentType)
-      const receipt: QueueSendResult = { status: "queued" }
+      const receipt: QueueSendResult = { status: "duplicate" }
       const send = async () => {
         await binding.send(body, sendOptions)
+        receipt.status = "queued"
         if (messageId !== undefined) receipt.messageId = messageId
       }
       const [error] = await queueProviderResult("cloudflare", "send", async () => {
         if (key === undefined || !idempotency) return send()
-        const [claimError] = await idempotency(`queue:${provider.queue ?? ""}:${key}`, send)
+        const [claimError] = await idempotency(`queue:${provider.queue ?? ""}:${key}`, send, normalized.options.dedupeFor === undefined ? undefined : { ttl: normalized.options.dedupeFor })
         if (claimError) throw claimError
       })
       if (error) return [error, undefined]

@@ -58,6 +58,18 @@ export const blobErrors = /*#__PURE__*/ defineErrors({
       why: "`access` is not a `put()` option. One object cannot be private on its own: the store and `blob.serve` decide who may read it.",
       fix: "Remove `access` from the `put()` options. Keep private files in a store that `blob.serve` does not serve, or serve it with `blob.serve.authorize: true`. On Vercel Blob, set `access` on the store in the Vite config.",
     },
+    BLOB_READ_LIMIT_INVALID: {
+      status: 400,
+      why: ({ maxBytes }: { maxBytes: string }) => `The \`maxBytes\` of \`get()\` is ${maxBytes}. It must be a safe integer of 0 or more.`,
+      data: ({ maxBytes }: { maxBytes: string }) => ({ maxBytes }),
+      fix: "Pass `maxBytes` as a whole number of bytes, 0 or more, or omit it.",
+    },
+    BLOB_READ_TOO_LARGE: {
+      status: 413,
+      why: ({ maxBytes, pathname }: { maxBytes: number, pathname: string }) => `Blob ${pathname} is larger than the limit of ${maxBytes} bytes that \`get()\` was given.`,
+      data: ({ maxBytes, pathname }: { maxBytes: number, pathname: string }) => ({ maxBytes, pathname }),
+      fix: "Refuse the request, raise `maxBytes`, or read the object in pieces with `blob.stream(pathname, { range })`.",
+    },
     BLOB_RESERVED_PATH: {
       status: 403,
       why: ({ operation, pathname }: { operation: string, pathname: string }) => `The ${operation} operation cannot change ${pathname}. ViteHub owns the paths under \`_vitehub/\`.`,
@@ -165,7 +177,7 @@ export const blobErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
         ? `\`${path}.${key}\` is not an option of the \`${driver}\` Blob driver.`
         : `\`${path}.${key}\` is not an option of a Blob store without \`driver\`. ViteHub picks the driver from the host and would ignore it.`,
       fix: ({ drivers, driver, key }: { drivers: readonly string[], driver?: string, key: string, path: string }) => drivers.length && !driver
-        ? `Set \`driver\` to ${drivers.map(name => `"${name}"`).join(" or ")}, which reads \`${key}\`. ViteHub renamed some drivers, so replace an old driver name with one of these.`
+        ? `Set \`driver\` to ${drivers.map(name => `"${name}"`).join(" or ")}, which reads \`${key}\`.`
         : drivers.length
           ? `Remove \`${key}\`, or set \`driver\` to ${drivers.map(name => `"${name}"`).join(" or ")}, which reads it.`
           : `Remove \`${key}\`. A Blob store takes \`driver\`, \`remote\`, and the options of its driver. The top-level \`blob\` object also takes \`serve\`, \`images\`, and \`stores\`.`,
@@ -204,12 +216,8 @@ export const blobErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     BLOB_VERCEL_THROTTLE_CALLBACK_INVALID: withFix("This is a ViteHub bug. Report it at https://github.com/vite-hub/vitehub/issues with the message and your Vite config."),
     // Published numbered errors.
     BLOB_C0001: {
-      why: ({ driver, renamed }: { driver: string, renamed?: string }) => renamed
-        ? `\`blob.driver\` is ${driver}. ViteHub renamed this driver to "${renamed}", and it does not read ${driver}.`
-        : `\`blob.driver\` ${driver} is not a Blob driver.`,
-      fix: ({ renamed }: { driver: string, renamed?: string }) => renamed
-        ? `Set \`blob: { driver: "${renamed}" }\`.`
-        : "Set `blob.driver` to a supported driver, for example `\"fs\"`, `\"cloudflare\"`, `\"vercel\"`, `\"netlify-blobs\"`, `\"minio\"`, or `\"s3\"`. Check the spelling.",
+      why: ({ driver }: { driver: string }) => `\`blob.driver\` ${driver} is not a Blob driver.`,
+      fix: "Set `blob.driver` to a supported driver, for example `\"fs\"`, `\"cloudflare\"`, `\"vercel\"`, `\"netlify-blobs\"`, `\"minio\"`, or `\"s3\"`. Check the spelling.",
     },
     BLOB_C0002: withFix("Set `blob.serve.headers` to an object of header names and string values, for example `{ \"Cache-Control\": \"public, max-age=300\" }`."),
     BLOB_C0003: withFix("Make each value in `blob.serve.headers` a string, for example `\"public, max-age=300\"`. Write a number as a string."),

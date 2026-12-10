@@ -7,13 +7,14 @@ export default defineConfig({
     ...packDefaults,
     deps: {
       alwaysBundle: [/^@vite-hub\/internal/],
-      neverBundle: ["#vitehub/channels/registry", "vite"],
+      neverBundle: ["#vitehub/channels/registry", "#vitehub/env/server", "vite"],
       onlyBundle: false,
     },
     entry: [
       "src/adapters.ts",
       "src/capabilities.ts",
       "src/index.ts",
+      "src/operations.ts",
       "src/runtime/empty-registry.ts",
       "src/server.ts",
       "src/server/internal.ts",

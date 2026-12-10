@@ -34,10 +34,6 @@ export function defineDatabase<TSchema extends Record<string, unknown>, TRelatio
 ): DatabaseDefinition<TSchema, TRelations> | PostgresDatabaseDefinition<TSchema, TRelations> {
   assertPlainObject(options, "defineDatabase()")
 
-  if ("drizzle" in options) {
-    throw databaseErrorDiagnostics.DATABASE_DRIZZLE_OPTION_REMOVED()
-  }
-
   const unknownKey = Object.keys(options).find(key => !allowedOptionKeys.has(key))
   if (unknownKey) {
     throw databaseErrorDiagnostics.DATABASE_UNKNOWN_OPTION({ option: unknownKey })

@@ -105,7 +105,7 @@ function canMatch(selector: string, used: ReadonlySet<string>): boolean {
 }
 
 const placeholder = "__VITEHUB_UI_STYLESHEET__";
-const stylesheetId = /[\\/]ui[\\/]styles\.css\?inline$/;
+const stylesheetId = /[\\/]ui[\\/](?:dist[\\/])?styles(?:[\\/][\w-]+)?\.css\?inline$/;
 
 /**
  * Prunes `@vite-hub/ui/styles.css?inline` in a build of a few parts, such as the comments overlay, to the rules those

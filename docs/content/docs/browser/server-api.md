@@ -19,6 +19,7 @@ Start with Browser Definitions, one file per browser task. Use Browser actions f
 | `cloudflareBrowser` from `vite-hub/browser/drivers/cloudflare` | Low-level Cloudflare Browser Run driver. |
 | `localBrowser` from `vite-hub/browser/drivers/local` | Low-level local Chromium driver for trusted Node hosts. |
 | `cdpBrowser` from `vite-hub/browser/drivers/cdp` | Low-level driver for a remote Chromium over CDP. Attach with the `cdp()` controller. |
+| `startBrowserSidecar` from `vite-hub/browser/sidecar` | Runs Chromium behind the ViteHub egress proxy in its own container, for `cdpBrowser({ egress: 'vitehub-sidecar' })`. See [Run Chromium in a sidecar container](/docs/browser/hosts#run-chromium-in-a-sidecar-container). |
 | `playwright`, `cdp` from `vite-hub/browser/controllers/playwright` and `vite-hub/browser/controllers/cdp` | Attach Playwright or CDP to a low-level session. |
 | `hubBrowser` from `@vite-hub/browser/vite` | The plugin that `vitehub({ browser })` adds, for `vitehub()` and library authors. |
 
@@ -224,6 +225,13 @@ If reading the controller client or attach tracing fails, ViteHub releases the c
 For the Playwright controller on Cloudflare, install `@cloudflare/playwright` and `playwright-core`. Cloudflare builds use the `workerd` export condition and leave out the Node Playwright loader. Standalone Worker bundlers must also use `workerd`. The built-in Playwright CDP adapter needs Node.js.
 
 `localBrowser()` from `vite-hub/browser/drivers/local` starts local Chromium on a trusted host. Without `executablePath`, it finds one the same way as Browser Definitions on Node. `sandbox: false` runs Chromium without its sandbox. It supports CDP and live handoff. `playwright-core` supplies the controller but no browser. ViteHub does not sandbox this process. It refuses `idleTimeout`, from `open()` or `policy`, with `BROWSER_OPERATION_UNSUPPORTED`, because nothing closes an idle local Chromium. Call `session.close()` when you are done.
+
+### Migrate low-level Browser calls
+
+- Replace `driver.open({ idleTimeoutMs: 120_000 })` with `driver.open({ idleTimeout: '2m' })`. Only Cloudflare Browser Run supports this option.
+- Replace `session.inspect().provider` with `session.inspect().driver` to read the driver name.
+
+Make these changes by hand. Doctor and the codemod do not apply them.
 
 ## Run a Definition outside the app
 

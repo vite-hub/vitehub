@@ -1,10 +1,11 @@
 import { isPlainObject } from "@vite-hub/internal/object"
-import { getViteHubErrorShape } from "@vite-hub/runtime"
+import { getViteHubErrorShape, parseDuration } from "@vite-hub/runtime"
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import { cdp } from "../controllers/cdp.ts"
 import { browserErrorDiagnostics } from "../error-diagnostics.ts"
 import { browserProviderError } from "../errors.ts"
-import { cdpBrowserCapabilities } from "../internal/capabilities.ts"
+import { cdpBrowserCapabilities, cdpSidecarBrowserCapabilities } from "../internal/capabilities.ts"
 import { attachManagedCDP } from "../internal/connections.ts"
 import { withBrowserTimeout } from "../internal/timeout.ts"
 
@@ -20,6 +21,12 @@ export interface CDPBrowserOptions {
   url: string
   /** A bearer token for the Chromium. ViteHub sends it as `Authorization: Bearer` on the HTTP and WebSocket requests. */
   token?: string
+  /**
+   * `"vitehub-sidecar"` when the URL is a ViteHub Browser sidecar from `startBrowserSidecar()`. Its Chromium sends every
+   * connection through the ViteHub egress proxy, so `open({ network: "public" })` checks each connection. The session
+   * first asks the sidecar to confirm it, and fails with `BROWSER_SIDECAR_UNAVAILABLE` when it does not.
+   */
+  egress?: "vitehub-sidecar"
 }
 
 function readUrl(value: unknown): URL {
@@ -60,12 +67,12 @@ async function readJson(response: Response, operation: string): Promise<Record<s
 
 const hostCheckRejection = "Host header is specified and is not an IP address or localhost."
 
-async function readVersion(base: URL, headers: Record<string, string> | undefined): Promise<Record<string, unknown> | "host refused"> {
+async function readVersion(base: URL, headers: Record<string, string> | undefined, sidecar: boolean): Promise<Record<string, unknown> | "host refused"> {
   const operation = "read the CDP version endpoint"
   const abort = new AbortController()
   return await withBrowserTimeout(
-    fetch(devtoolsUrl(base, "/json/version"), { headers, signal: abort.signal }).then(async (response) => {
-      if (response.status === 500 && (await response.clone().text()).trim() === hostCheckRejection) return "host refused"
+    fetch(devtoolsUrl(base, "/json/version"), { headers, ...(sidecar ? { redirect: "manual" } : {}), signal: abort.signal }).then(async (response) => {
+      if (!sidecar && response.status === 500 && (await response.clone().text()).trim() === hostCheckRejection) return "host refused"
       return await readJson(response, operation)
     }),
     () => browserProviderError("cdp", operation),
@@ -92,8 +99,8 @@ async function readVersionByAddress(endpoint: URL, headers: Record<string, strin
   )
 }
 
-async function browserSocketUrlOnEndpointHost(endpoint: URL, headers: Record<string, string> | undefined): Promise<string> {
-  const direct = await readVersion(endpoint, headers)
+async function browserSocketUrlOnEndpointHost(endpoint: URL, headers: Record<string, string> | undefined, sidecar: boolean): Promise<string> {
+  const direct = await readVersion(endpoint, headers, sidecar)
   const { base, version } = direct === "host refused"
     ? await readVersionByAddress(endpoint, headers)
     : { base: endpoint, version: direct }
@@ -112,6 +119,29 @@ async function browserSocketUrlOnEndpointHost(endpoint: URL, headers: Record<str
     for (const value of advertised.searchParams.getAll(key)) socket.searchParams.append(key, value)
   }
   return socket.href
+}
+
+async function confirmSidecar(base: URL, headers: Record<string, string> | undefined): Promise<string> {
+  const handshake = base.protocol === "http:" || base.protocol === "https:"
+    ? devtoolsUrl(base, "/vitehub/sidecar")
+    : new URL("/vitehub/sidecar", base.origin.replace(/^ws/, "http"))
+  const unavailable = (reason: string) => browserErrorDiagnostics.BROWSER_SIDECAR_UNAVAILABLE({ reason, url: base.origin })
+  const abort = new AbortController()
+  return await withBrowserTimeout(
+    fetch(handshake, { headers, redirect: "manual", signal: abort.signal }).then(async (response) => {
+      if (response.status !== 200) {
+        void response.body?.cancel().catch(() => {})
+        throw unavailable(`HTTP ${response.status}`)
+      }
+      const value: unknown = await response.json().catch(() => undefined)
+      if (isPlainObject(value) && value.egress === "connections" && typeof value.browser === "string" && value.browser.startsWith("/devtools/")) return value.browser
+      throw unavailable("unexpected answer")
+    }, () => {
+      throw unavailable("no answer")
+    }),
+    () => unavailable("timeout"),
+    { onTimeout: error => abort.abort(error) },
+  )
 }
 
 function command(client: CDPClient, method: string, params?: object) {
@@ -167,19 +197,25 @@ export function cdpBrowser(options: CDPBrowserOptions): BrowserDriver<CDPBrowser
   const headers = readTokenHeaders(options.token)
   let nextSession = 0
   return {
-    capabilities: cdpBrowserCapabilities,
+    capabilities: options.egress === "vitehub-sidecar" ? cdpSidecarBrowserCapabilities : cdpBrowserCapabilities,
     features: {
       liveHandoff: false,
     },
     isolation: "provider",
     name: "cdp",
     async open(openOptions = {}) {
-      if (openOptions.idleTimeoutMs !== undefined) {
+      const sidecarBrowser = openOptions.network === "public" && options.egress === "vitehub-sidecar" ? await confirmSidecar(base, headers) : undefined
+      if (openOptions.network === "public" && !sidecarBrowser) throw unsupportedOperation("BROWSER", this.capabilities, "publicNetwork", "Use a Browser Definition to install request checks on a remote browser.")
+      if (openOptions.idleTimeout !== undefined) {
+        parseDuration(openOptions.idleTimeout, "idleTimeout")
         throw browserProviderError("cdp", "configure an idle timeout for a remote CDP browser")
       }
       const id = `cdp:${++nextSession}`
       try {
-        const endpoint = http ? await browserSocketUrlOnEndpointHost(base, headers) : base.href
+        const endpoint = http ? await browserSocketUrlOnEndpointHost(base, headers, sidecarBrowser !== undefined) : base.href
+        if (sidecarBrowser && new URL(endpoint).pathname !== sidecarBrowser) {
+          throw browserErrorDiagnostics.BROWSER_SIDECAR_UNAVAILABLE({ reason: "the handshake names another browser", url: base.origin })
+        }
         const control = await cdp().attach({ endpoint, ...(headers ? { headers } : {}), kind: "cdp" }, { driver: this, sessionId: id })
         const { client } = control
         const release = () => withBrowserTimeout(Promise.resolve(control.release()), () => browserProviderError("cdp", "disconnect from the browser"))
@@ -216,6 +252,7 @@ export function cdpBrowser(options: CDPBrowserOptions): BrowserDriver<CDPBrowser
             },
             connection: { [attachManagedCDP]: () => leasePage(client, targetId), endpoint, ...(headers ? { headers } : {}), kind: "cdp", preferredTargetId: targetId },
             id,
+            ...(openOptions.network === "public" ? { networkEnforcement: "connections" as const } : {}),
           }
         }
         catch (error) {
@@ -224,7 +261,7 @@ export function cdpBrowser(options: CDPBrowserOptions): BrowserDriver<CDPBrowser
         }
       }
       catch (error) {
-        if (getViteHubErrorShape(error)?.code === "BROWSER_PROVIDER_ERROR") throw error
+        if (getViteHubErrorShape(error)?.code === "BROWSER_PROVIDER_ERROR" || browserErrorDiagnostics.BROWSER_SIDECAR_UNAVAILABLE.is(error)) throw error
         throw browserProviderError("cdp", `connect to ${base.origin}`, { cause: error })
       }
     },

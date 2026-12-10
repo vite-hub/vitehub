@@ -70,7 +70,7 @@ export interface OperationContext {
   /** Operations set a success status here, such as 202 for an accepted call. */
   response?: { status?: number }
   /**
-   * An agent or an MCP client may pass `lease: "override"` to `content.save`, `content.remove`, and `content.restore`
+   * An agent or an MCP client may pass `lease: "override"` to `content.save`, `content.remove`, `content.rename`, and `content.restore`
    * only when the developer allowed it. Defaults to false, so a model cannot take over a document that a person is editing.
    */
   overrideLeases?: boolean
@@ -228,15 +228,16 @@ export const setupCommandNames: readonly string[] = ["init", "add", "remove", "s
 export const reservedOperationNamespaces: readonly string[] = ["inspect", "provision", "seed", ...setupCommandNames]
 
 /** Input keys that the generated CLI commands read themselves. */
-export const reservedOperationFlags: readonly string[] = ["input", "json", "timeout", "url", "yes"]
+export const reservedOperationFlags: readonly string[] = ["input", "json", "timeout", "yes"]
 
 type OperationOptions = { flags?: readonly string[] }
 
 /**
  * Define one operation. The Console, the CLI, MCP, and agent tools call the same definition. Contribute it with
  * `vitehub: { operations: [{ module, export }] }` on a Vite plugin. `flags` are the CLI flags that an input key cannot
- * use; they default to `reservedOperationFlags`. A positional key, such as `url` in `cli: { positional: ['url'] }`,
- * is not a flag, so it may have one of these names. An operation with `cli: false` has no flags.
+ * use; they default to `reservedOperationFlags`. A positional key, such as `json` in `cli: { positional: ['json'] }`,
+ * is not a flag, so it may have one of these names. If `url` is not positional, `--url` after the command name is
+ * the input. Otherwise `--url` always names the app. An operation with `cli: false` has no flags.
  */
 export function defineOperation<Input, Output>(definition: OperationFields<Input, Output> & { name: string, section?: OperationSection<Input> }, options?: OperationOptions): OperationDefinition<Input, Output>
 /** An operation in `server/operations/<section>/<verb>.ts` takes its name and section from the path. */

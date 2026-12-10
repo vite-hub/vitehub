@@ -6,7 +6,7 @@ import { useShell } from "../../src/index.ts"
 import type { ShellPolicy } from "../../src/index.ts"
 import type { ShellConformanceHost } from "./host.ts"
 
-const configurePage = new URL("../../../../docs/content/docs/shell/configure.md", import.meta.url)
+const hostsPage = new URL("../../../../docs/content/docs/shell/hosts.md", import.meta.url)
 const files = { "notes.md": "draft\nready to ship\n", "docs/intro.md": "intro\n" }
 
 export function defineShellConformance(host: ShellConformanceHost): void {
@@ -20,8 +20,8 @@ export function defineShellConformance(host: ShellConformanceHost): void {
       await host.teardown()
     })
 
-    it("matches its column of the capability table in the configure page", async () => {
-      await expectDocsMatrix(configurePage, { [host.column]: host.capabilities })
+    it("matches its column of the capability table in the hosts page", async () => {
+      await expectDocsMatrix(hostsPage, { [host.column]: host.capabilities })
     })
 
     it("runs a pipeline and returns exit code 0 with stdout", async () => {

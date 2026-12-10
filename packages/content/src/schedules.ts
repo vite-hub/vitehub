@@ -124,7 +124,6 @@ export interface ContentDocumentSchedule {
 
 type StoredSchedule = Omit<ContentSchedule, "status"> & {
   running?: string
-  cancelled?: string
 }
 
 /** The collections runtime parts that schedules use. */
@@ -192,7 +191,8 @@ function parseStored(text: string): StoredSchedule | undefined {
   catch {
     return
   }
-  if (!isRecord(value) || String(value.id) !== value.id || String(value.at) !== value.at || Number.isNaN(Date.parse(value.at))
+  if (!isRecord(value) || (typeof value.cancelled === "string" && value.cancelled.length > 0)
+    || String(value.id) !== value.id || String(value.at) !== value.at || Number.isNaN(Date.parse(value.at))
     || String(value.createdAt) !== value.createdAt || !Array.isArray(value.expect)) return
   const expect = value.expect.flatMap((entry: unknown) => isRecord(entry) && String(entry.collection) === entry.collection && String(entry.id) === entry.id
     && (entry.digest === null || String(entry.digest) === entry.digest)
@@ -203,7 +203,6 @@ function parseStored(text: string): StoredSchedule | undefined {
   if (String(value.message) === value.message) stored.message = value.message
   if (isRecord(value.metadata)) stored.metadata = value.metadata
   if (String(value.running) === value.running) stored.running = value.running
-  if (String(value.cancelled) === value.cancelled) stored.cancelled = value.cancelled
   if (isRecord(value.failure)) {
     const failure = value.failure
     stored.failure = { at: String(failure.at), code: String(failure.code), message: String(failure.message) }
@@ -309,7 +308,6 @@ export function createContentSchedules(host: ContentSchedulesHost): ContentSched
     if (metadata && Object.keys(metadata).length) stored.metadata = metadata
     await commit(({ entries }) => {
       for (const { stored: other } of entries.values()) {
-        if (other.cancelled) continue
         const taken = other.expect.find(entry => expect.some(candidate => candidate.collection === entry.collection && candidate.id === entry.id))
         if (taken) {
           throw invalid(`${contentScheduleKey(taken.collection, taken.id)} is already scheduled for ${other.at} by schedule ${JSON.stringify(other.id)}. Call unschedule(${JSON.stringify(other.id)}) first.`)
@@ -335,7 +333,6 @@ export function createContentSchedules(host: ContentSchedulesHost): ContentSched
     const now = Date.now()
     return [...(await read()).entries.values()]
       .map(({ stored }) => stored)
-      .filter(stored => !stored.cancelled)
       .map(stored => withStatus(stored, now))
       .filter(entry => (options.status === undefined || entry.status === options.status)
         && entry.expect.some(document => (options.collection === undefined || document.collection === options.collection)
@@ -363,19 +360,6 @@ export function createContentSchedules(host: ContentSchedulesHost): ContentSched
     }
   }
 
-  /** Delete the cancelled files that `unschedule()` of earlier Content versions kept for expired claims. */
-  async function removeCancelled(): Promise<void> {
-    await commit(({ entries }) => {
-      const cancelled = [...entries.values()].filter(({ stored }) => stored.cancelled)
-      if (!cancelled.length) return
-      return {
-        delete: cancelled.map(({ path }) => path),
-        message: `Remove ${cancelled.length} cancelled schedule${cancelled.length === 1 ? "" : "s"}`,
-        metadata: { content: { action: "schedules-removed", schedules: cancelled.map(({ stored }) => stored.id) } },
-      }
-    })
-  }
-
   async function publishDue(options: ContentPublishDueOptions = {}): Promise<ContentPublishDueResult> {
     if (!isOptionsObject(options)) throw invalid("publishDue() options must be an object.")
     if (options.now !== undefined && (Object.prototype.toString.call(options.now) !== "[object Date]" || Number.isNaN(Number(options.now)))) {
@@ -384,16 +368,15 @@ export function createContentSchedules(host: ContentSchedulesHost): ContentSched
     const now = options.now === undefined ? Date.now() : Number(options.now)
     const state = await read()
     const errors: unknown[] = []
-    if ([...state.entries.values()].some(({ stored }) => stored.cancelled)) await removeCancelled().catch((error: unknown) => { errors.push(error) })
     const due = [...state.entries.values()]
-      .filter(({ stored }) => !stored.failure && !stored.cancelled && Date.parse(stored.at) <= now)
+      .filter(({ stored }) => !stored.failure && Date.parse(stored.at) <= now)
       .sort((left, right) => left.stored.at.localeCompare(right.stored.at))
     const result: ContentPublishDueResult = { published: [], failed: [] }
     for (const { path, digest, stored } of due) {
       let claim = `${Date.now()}:${globalThis.crypto.randomUUID()}`
       const claimed = await commit(({ entries }) => {
         const entry = entries.get(stored.id)
-        if (!entry || entry.digest !== digest || entry.stored.cancelled || claimIsActive(entry.stored, Date.now()) || entry.stored.failure) return
+        if (!entry || entry.digest !== digest || claimIsActive(entry.stored, Date.now()) || entry.stored.failure) return
         return { put: { [path]: render({ ...entry.stored, running: claim }) }, message: `Claim schedule ${stored.id}`, metadata: { content: { action: "schedule-claimed", schedule: stored.id } } }
       })
       if (!claimed) continue
@@ -421,7 +404,7 @@ export function createContentSchedules(host: ContentSchedulesHost): ContentSched
         try {
           published = await host.publish(stored, async () => {
             const current = (await read()).entries.get(stored.id)?.stored
-            return current?.running === claim && !current.cancelled
+            return current?.running === claim
           })
         }
         catch (error) {
@@ -465,7 +448,7 @@ export function createContentSchedules(host: ContentSchedulesHost): ContentSched
   async function documentSchedules(): Promise<ReadonlyMap<string, ContentDocumentSchedule>> {
     const now = Date.now()
     const result = new Map<string, ContentDocumentSchedule>()
-    const ordered = [...(await read()).entries.values()].filter(({ stored }) => !stored.cancelled).map(({ stored }) => withStatus(stored, now))
+    const ordered = [...(await read()).entries.values()].map(({ stored }) => withStatus(stored, now))
       .sort((left, right) => Number(left.status === "failed") - Number(right.status === "failed") || left.at.localeCompare(right.at))
     for (const entry of ordered) {
       for (const document of entry.expect) {

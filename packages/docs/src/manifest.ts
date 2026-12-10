@@ -365,27 +365,126 @@ export function docsAppManifest(manifest: DocsManifest, options: { panels: boole
   }
 }
 
-function appJson(value: unknown): string {
-  const json = JSON.stringify(value, (_key, field: unknown) => field && typeof field === "object" && "sourceTitle" in field && "title" in field && field.sourceTitle === field.title ? { ...field, sourceTitle: undefined } : field)
-  return JSON.stringify(json)
+type InternedString = string | number | null
+
+interface CompactPageExtra {
+  p?: string
+  s?: string
+  l?: DocsAppPage["layout"]
+  u?: DocsAppPage["tutorial"]
+  c?: DocsAppPage["codePanel"]
+  b?: DocsAppPage["sidebar"]
+  t?: boolean
+  k?: InternedString
+  g?: InternedString
+  n?: boolean
+  a?: true
+  z?: number
 }
+
+interface CompactSectionExtra {
+  p?: string
+  d?: string | null
+  i?: InternedString
+  c?: InternedString
+  g?: InternedString
+  f?: 1
+  r?: string[]
+  o?: number
+}
+
+function buildAppDict(values: readonly (string | null | undefined)[]): { dict: string[], intern: (value: string | null) => InternedString } {
+  const counts = new Map<string, number>()
+  for (const value of values) {
+    if (typeof value === "string" && value.length > 2) counts.set(value, (counts.get(value) ?? 0) + 1)
+  }
+  const dict = [...counts.entries()]
+    .filter(([value, count]) => count >= 2 && (count - 1) * (value.length - 2) > 4)
+    .sort((left, right) => right[1] * right[0].length - left[1] * left[0].length)
+    .map(([value]) => value)
+  const index = new Map(dict.map((value, position) => [value, position]))
+  return { dict, intern: value => value !== null && index.has(value) ? index.get(value)! : value }
+}
+
+function encodeAppPage(page: DocsAppPage, defaultPath: string, intern: (value: string | null) => InternedString): unknown[] {
+  const extra: CompactPageExtra = {}
+  if (page.path !== defaultPath) extra.p = page.path
+  if (page.sourceTitle !== page.title) extra.s = page.sourceTitle
+  if (page.layout !== "article") extra.l = page.layout
+  if (page.tutorial !== undefined) extra.u = page.tutorial
+  if (page.codePanel !== undefined) extra.c = page.codePanel
+  if (page.sidebar !== true) extra.b = page.sidebar
+  if (page.toc !== true) extra.t = page.toc
+  if (page.kind !== null) extra.k = intern(page.kind)
+  if (page.group !== null) extra.g = intern(page.group)
+  if (page.navigation !== true) extra.n = page.navigation
+  if (page.panel !== undefined) extra.a = page.panel
+  if (page.panelSize !== undefined) extra.z = page.panelSize
+  const order = page.order === Number.MAX_SAFE_INTEGER ? null : page.order
+  const tuple: unknown[] = [page.id, page.title, page.description, intern(page.icon), order]
+  if (Object.keys(extra).length > 0) tuple.push(extra)
+  else while (tuple.length > 2 && tuple.at(-1) === null) tuple.pop()
+  return tuple
+}
+
+const appPageDecoder = [
+  "const M = Number.MAX_SAFE_INTEGER",
+  "const S = (d, v) => typeof v === \"number\" ? d[v] : v ?? null",
+  "const P = (d, t, p) => { const e = t[5] || {}, r = { id: t[0], path: e.p ?? p, title: t[1], sourceTitle: e.s ?? t[1], description: t[2] ?? null, icon: S(d, t[3]), layout: e.l ?? \"article\", sidebar: e.b ?? true, toc: e.t ?? true, kind: S(d, e.k), group: S(d, e.g), navigation: e.n ?? true, order: t[4] ?? M }; if (\"u\" in e) r.tutorial = e.u; if (\"c\" in e) r.codePanel = e.c; if (\"a\" in e) r.panel = e.a; if (\"z\" in e) r.panelSize = e.z; return r }",
+]
 
 /** The module that the app imports as `#docs/manifest`. */
 export function docsAppManifestSource(manifest: DocsManifest<DocsAppPage>): string {
+  const strings: (string | null)[] = []
+  if (manifest.root) strings.push(manifest.root.icon, manifest.root.group, manifest.root.kind)
+  for (const section of manifest.sections) {
+    strings.push(section.icon, section.category, section.group)
+    for (const page of section.pages) strings.push(page.icon, page.group, page.kind)
+  }
+  for (const page of manifest.pages) strings.push(page.icon, page.group, page.kind)
+  const { dict, intern } = buildAppDict(strings)
+  const sections = manifest.sections.map((section, index) => {
+    const defaultPath = manifest.base === "/" ? `/${section.id}` : `${manifest.base}/${section.id}`
+    const pages = section.pages.map(page => encodeAppPage(page, page.id === "index" ? section.path : `${section.path}/${page.id}`, intern))
+    const overview = section.pages.find(page => page.id === "index")
+    const extra: CompactSectionExtra = {}
+    if (section.path !== defaultPath) extra.p = section.path
+    if (section.description !== (overview?.description ?? null)) extra.d = section.description
+    if (section.icon !== null) extra.i = intern(section.icon)
+    if (section.category !== null) extra.c = intern(section.category)
+    if (section.group !== null) extra.g = intern(section.group)
+    if (section.fold !== false) extra.f = 1
+    if (section.related.length > 0) extra.r = section.related
+    if (section.order !== index) extra.o = section.order
+    return Object.keys(extra).length > 0 ? [section.id, section.title, pages, extra] : [section.id, section.title, pages]
+  })
+  const payload = [
+    dict,
+    manifest.base,
+    manifest.root ? encodeAppPage(manifest.root, manifest.base, intern) : null,
+    sections,
+    manifest.pages.map(page => encodeAppPage(page, "", intern)),
+  ]
   return [
-    `const manifest = JSON.parse(${appJson(manifest)})`,
-    "for (const page of [manifest.root, ...manifest.sections.flatMap(section => section.pages), ...manifest.pages]) if (page) page.sourceTitle ??= page.title",
-    "export default manifest",
+    ...appPageDecoder,
+    `const [D, base, root, sections, pages] = JSON.parse(${JSON.stringify(JSON.stringify(payload))})`,
+    "export default { base, root: root && P(D, root, base), sections: sections.map((s, i) => { const e = s[3] || {}, path = e.p ?? (base === \"/\" ? \"/\" + s[0] : base + \"/\" + s[0]), ps = s[2].map(p => P(D, p, p[0] === \"index\" ? path : path + \"/\" + p[0])), ov = ps.find(p => p.id === \"index\"); return { id: s[0], path, title: s[1], description: \"d\" in e ? e.d : ov?.description ?? null, icon: S(D, e.i), category: S(D, e.c), group: S(D, e.g), fold: Boolean(e.f), related: e.r ?? [], order: e.o ?? i, pages: ps } }), pages: pages.map(p => P(D, p, \"\")) }",
     "",
   ].join("\n")
 }
 
 /** The module of one panel's pages. */
 export function docsAppPanelSource(panel: DocsAppPanel): string {
+  const strings: (string | null)[] = []
+  for (const page of panel.pages) strings.push(page.icon, page.group, page.kind)
+  const { dict, intern } = buildAppDict(strings)
+  const sample = panel.pages.find(page => page.id && page.path.endsWith(`/${page.id}`))
+  const prefix = sample ? sample.path.slice(0, sample.path.length - sample.id.length - 1) : ""
+  const pages = panel.pages.map(page => encodeAppPage(page, `${prefix}/${page.id}`, intern))
   return [
-    `const pages = JSON.parse(${appJson(panel.pages)})`,
-    "for (const page of pages) page.sourceTitle ??= page.title",
-    "export default pages",
+    ...appPageDecoder,
+    `const [D, prefix, pages] = JSON.parse(${JSON.stringify(JSON.stringify([dict, prefix, pages]))})`,
+    "export default pages.map(p => P(D, p, prefix + \"/\" + p[0]))",
     "",
   ].join("\n")
 }

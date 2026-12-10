@@ -222,16 +222,8 @@ describe("SQLite invocation journal", () => {
     }
   })
 
-  it.each([false, true])("uses NORMAL on each borrowed schema connection (legacy: %s)", async (legacy) => {
+  it("uses NORMAL on each borrowed schema connection", async () => {
     await client.execute("CREATE TABLE schema_modes (mode INTEGER NOT NULL)")
-    if (legacy) {
-      await client.execute(`CREATE TABLE vitehub_agent_invocations (
-        sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, status TEXT NOT NULL, record TEXT NOT NULL
-      )`)
-      await client.execute(`CREATE TABLE vitehub_agent_invocations_claims (
-        id TEXT PRIMARY KEY, claim_id TEXT NOT NULL, expires_at INTEGER NOT NULL
-      )`)
-    }
     const recordMode = "INSERT INTO schema_modes SELECT synchronous FROM pragma_synchronous"
     const onBorrowedConnection = async <T>(operation: () => Promise<T>) => {
       const held = await client.transaction("read")
@@ -266,7 +258,7 @@ describe("SQLite invocation journal", () => {
     const store = createLibsqlAgentInvocationStore({ client: pooled, maxAge: false, maxRecords: false })
     await store.create(invocation("run"))
     const modes = (await client.execute("SELECT mode FROM schema_modes")).rows.map(row => row.mode)
-    expect(modes.length).toBeGreaterThanOrEqual(3)
+    expect(modes.length).toBeGreaterThanOrEqual(2)
     expect(modes).toEqual(modes.map(() => 1))
     expect((await store.get("run"))?.id).toBe("run")
   })
@@ -369,14 +361,12 @@ describe("SQLite invocation journal", () => {
     expect(page.invocations.map(entry => entry.id)).toEqual(["new"])
     expect(page.cursor).toBeDefined()
 
-    const query = recording.statements.find(statement => statementSql(statement).startsWith("SELECT sequence, summary FROM ("))
+    const query = recording.statements.find(statement => statementSql(statement).startsWith("SELECT sequence, summary"))
     if (!query || typeof query !== "object" || !("args" in query) || !Array.isArray(query.args)) throw new Error("Expected a filtered list query")
     const plan = await client.execute({ args: query.args, sql: `EXPLAIN QUERY PLAN ${statementSql(query)}` })
     const details = plan.rows.map(row => row.detail).join("\n")
     expect(details).toMatch(/SEARCH .* USING INDEX vitehub_agent_invocations_agent_name_sequence/)
-    expect(details).toMatch(/SEARCH .* USING INDEX vitehub_agent_invocations_legacy_agent_name_sequence/)
 
-    await client.execute("UPDATE vitehub_agent_invocations SET agent_name = '' WHERE id = 'old'")
     const older = await store.list({ ...filters, cursor: page.cursor })
     expect(older.invocations.map(entry => entry.id)).toEqual(["old"])
     expect(older.cursor).toBeUndefined()
@@ -408,45 +398,6 @@ describe("SQLite invocation journal", () => {
     await client.execute("UPDATE vitehub_agent_invocations SET status = 'failed' WHERE id = 'run'")
     expect(await store.delete!("run")).toBe("deleted")
     expect((await client.execute("SELECT count(*) AS count FROM vitehub_agent_invocations_observations")).rows[0]?.count).toBe(0)
-  })
-
-  it("reads and continues records written in the previous format", async () => {
-    await client.execute(`CREATE TABLE vitehub_agent_invocations (
-      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
-      id TEXT NOT NULL UNIQUE,
-      status TEXT NOT NULL,
-      agent_name TEXT NOT NULL DEFAULT '',
-      search TEXT,
-      search_version INTEGER NOT NULL DEFAULT 0,
-      summary TEXT,
-      capability_ids TEXT,
-      updated_at TEXT NOT NULL DEFAULT '',
-      record TEXT NOT NULL
-    )`)
-    await client.execute(`CREATE TRIGGER vitehub_agent_invocations_capability_ids_update
-      AFTER UPDATE OF record ON vitehub_agent_invocations
-      BEGIN
-        UPDATE vitehub_agent_invocations SET capability_ids = NULL WHERE sequence = NEW.sequence;
-      END`)
-    const legacy = { ...invocation("legacy", { observations: [step(1), step(2)] }), updatedAt: at(2) }
-    const { observations: _observations, ...summary } = legacy
-    await client.execute({
-      args: [legacy.id, legacy.status, "review", JSON.stringify(summary), legacy.updatedAt, JSON.stringify(legacy)],
-      sql: `INSERT INTO vitehub_agent_invocations (id, status, agent_name, search, search_version, summary, updated_at, record)
-        VALUES (?, ?, ?, NULL, 0, ?, ?, ?)`,
-    })
-    const store = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
-    expect(withoutCursor(await store.get("legacy"))).toEqual(legacy)
-    expect((await store.list({ search: "step 2" })).invocations.map(entry => entry.id)).toEqual(["legacy"])
-    const triggers = (await client.execute("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE '%capability_ids_update%'")).rows.map(row => row.name)
-    expect(triggers).toEqual(["vitehub_agent_invocations_capability_ids_update_v2"])
-
-    await store.update("legacy", { observation: step(3), timestamp: at(3) })
-    const row = (await client.execute("SELECT json_array_length(record, '$.observations') AS count FROM vitehub_agent_invocations WHERE id = 'legacy'")).rows[0]
-    expect(row?.count).toBe(2)
-    expect((await store.get("legacy"))?.observations.map(observation => observation.sequence)).toEqual([1, 2, 3])
-    await store.update("legacy", { status: "completed", timestamp: at(4) })
-    expect((await client.execute("SELECT json_array_length(record, '$.observations') AS count FROM vitehub_agent_invocations WHERE id = 'legacy'")).rows[0]?.count).toBe(3)
   })
 
   it("matches the memory store for appends, reordering, eviction, and terminal evidence", async () => {

@@ -7,7 +7,7 @@ import { createClient } from "@libsql/client"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createDbCliContributor } from "../src/cli.ts"
-import { serverDatabaseName } from "../src/config.ts"
+import { serverDatabaseDefinitionName as serverDatabaseName } from "@vite-hub/internal/definition-catalog"
 
 import type { ResolvedDBViteConfig, ResolvedDrizzleDatabaseConfig } from "../src/types.ts"
 

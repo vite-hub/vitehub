@@ -20,7 +20,7 @@ import type {
   AgentInvocationStoreCreateInput,
   AgentInvocationStoreUpdateInput,
 } from "../invocations.ts"
-import type { Client, Config, InStatement, ResultSet, Row } from "@libsql/client"
+import type { Client, Config, InStatement, Row } from "@libsql/client"
 import type { TraceEventLogEntry } from "@vite-hub/runtime"
 import type { RetentionSizeLimit } from "../internal/retention-policy.ts"
 import type { ObservationRow } from "./observation-rows.ts"
@@ -151,16 +151,14 @@ function capabilityIdsProjection(table: string) {
 }
 
 function triggeredByProjection() {
-  const source = "CASE WHEN json_valid(summary) THEN summary ELSE record END"
-  return `CASE WHEN json_type(${source}, '$.annotations.triggeredBy') = 'text'
-    THEN json_extract(${source}, '$.annotations.triggeredBy') END`
+  return `CASE WHEN json_type(summary, '$.annotations.triggeredBy') = 'text'
+    THEN json_extract(summary, '$.annotations.triggeredBy') END`
 }
 
 function journalSchema(table: string) {
   const claimsTable = `${table}_claims`
   const supersededTable = `${table}_superseded_claims`
   const observationTable = `${table}_observations`
-  const column = (name: string, sql: string, after: string[] = []) => ({ name, statements: [`ALTER TABLE ${sql}`, ...after] })
   return {
     tables: [
       `CREATE TABLE IF NOT EXISTS ${table} (
@@ -194,86 +192,26 @@ function journalSchema(table: string) {
       )`,
       `CREATE TABLE IF NOT EXISTS ${table}_schema (id INTEGER PRIMARY KEY CHECK (id = 1), fingerprint TEXT NOT NULL)`,
     ],
-    columns: [
-      column("search", `${table} ADD COLUMN search TEXT`),
-      column("agent_name", `${table} ADD COLUMN agent_name TEXT`),
-      column("search_version", `${table} ADD COLUMN search_version INTEGER NOT NULL DEFAULT 0`),
-      column("summary", `${table} ADD COLUMN summary TEXT`),
-      column("capability_ids", `${table} ADD COLUMN capability_ids TEXT`),
-      column("updated_at", `${table} ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''`),
-    ],
-    claimColumns: [
-      column("claimed_at", `${claimsTable} ADD COLUMN claimed_at INTEGER NOT NULL DEFAULT 0`, [
-        `UPDATE ${claimsTable} SET claimed_at = CAST(unixepoch('subsec') * 1000 AS INTEGER) WHERE claimed_at = 0`,
-      ]),
-      column("claim_token", `${claimsTable} ADD COLUMN claim_token TEXT NOT NULL DEFAULT ''`),
-    ],
-    beforeBackfill: [
+    triggers: [
       `CREATE TRIGGER IF NOT EXISTS ${table}_capability_ids_update_v2
         AFTER UPDATE OF record ON ${table}
         WHEN NEW.capability_ids IS NOT NULL
         BEGIN
           UPDATE ${table} SET capability_ids = NULL WHERE sequence = NEW.sequence;
         END`,
-      `DROP TRIGGER IF EXISTS ${table}_capability_ids_update`,
-      `CREATE TRIGGER IF NOT EXISTS ${table}_legacy_updated_at_insert
-        AFTER INSERT ON ${table}
-        WHEN NEW.updated_at = '' OR NEW.updated_at IS NULL
-        BEGIN
-          UPDATE ${table} SET updated_at = COALESCE(json_extract(NEW.record, '$.updatedAt'), '') WHERE sequence = NEW.sequence;
-        END`,
-      `CREATE TRIGGER IF NOT EXISTS ${table}_legacy_lifecycle_update_v2
-        AFTER UPDATE OF record ON ${table}
-        WHEN NEW.updated_at IS OLD.updated_at
-        BEGIN
-          UPDATE ${table} SET
-            status = COALESCE(json_extract(NEW.record, '$.status'), NEW.status),
-            updated_at = COALESCE(json_extract(NEW.record, '$.updatedAt'), '')
-          WHERE sequence = NEW.sequence;
-        END`,
-      `DROP TRIGGER IF EXISTS ${table}_legacy_updated_at_update`,
-      `CREATE TRIGGER IF NOT EXISTS ${table}_stale_legacy_search_update_v2
+      `CREATE TRIGGER IF NOT EXISTS ${table}_stale_search_update
         AFTER UPDATE OF search, record ON ${table}
         WHEN NEW.search_version = OLD.search_version AND NEW.search_version <> 0
         BEGIN
           UPDATE ${table} SET search_version = 0 WHERE sequence = NEW.sequence;
         END`,
-      `DROP TRIGGER IF EXISTS ${table}_stale_legacy_search_update`,
-      `CREATE TRIGGER IF NOT EXISTS ${table}_legacy_summary_insert
-        AFTER INSERT ON ${table}
-        WHEN NEW.summary IS NULL
-        BEGIN
-          UPDATE ${table} SET summary = CASE WHEN json_valid(NEW.record)
-            THEN json_remove(NEW.record, '$.observations') END WHERE sequence = NEW.sequence;
-        END`,
-      `CREATE TRIGGER IF NOT EXISTS ${table}_legacy_summary_update
-        AFTER UPDATE OF record ON ${table}
-        WHEN NEW.summary IS OLD.summary
-        BEGIN
-          UPDATE ${table} SET summary = CASE WHEN json_valid(NEW.record)
-            THEN json_remove(NEW.record, '$.observations') END WHERE sequence = NEW.sequence;
-        END`,
-      `CREATE INDEX IF NOT EXISTS ${table}_missing_updated_at_sequence
-        ON ${table} (sequence) WHERE updated_at = '' OR updated_at IS NULL`,
-      `CREATE INDEX IF NOT EXISTS ${table}_stale_search_v${searchVersion}
-        ON ${table} (sequence) WHERE search IS NULL OR search_version < ${searchVersion}`,
-      `DROP INDEX IF EXISTS ${table}_stale_search_v${searchVersion - 1}`,
-      `CREATE TRIGGER IF NOT EXISTS ${table}_refresh_legacy_claim
-        AFTER UPDATE OF expires_at ON ${claimsTable}
-        WHEN NEW.claimed_at = OLD.claimed_at AND NEW.claim_token = OLD.claim_token
-        BEGIN
-          UPDATE ${claimsTable}
-          SET claimed_at = CAST(unixepoch('subsec') * 1000 AS INTEGER), claim_token = lower(hex(randomblob(16)))
-          WHERE id = NEW.id;
-        END`,
     ],
-    afterBackfill: [
+    indexes: [
       `CREATE INDEX IF NOT EXISTS ${table}_status_sequence ON ${table} (status, sequence DESC)`,
       `CREATE INDEX IF NOT EXISTS ${table}_status_updated_at ON ${table} (status, updated_at)`,
       `CREATE INDEX IF NOT EXISTS ${table}_agent_name_sequence ON ${table} (agent_name, sequence DESC)`,
-      `CREATE INDEX IF NOT EXISTS ${table}_legacy_agent_name_sequence
-        ON ${table} (json_extract(record, '$.agentName'), sequence DESC)
-        WHERE agent_name IS NULL OR agent_name = ''`,
+      `CREATE INDEX IF NOT EXISTS ${table}_stale_search_v${searchVersion}
+        ON ${table} (sequence) WHERE search IS NULL OR search_version < ${searchVersion}`,
       `CREATE INDEX IF NOT EXISTS ${table}_agent_name_capability_ids
         ON ${table} (agent_name, capability_ids) WHERE capability_ids IS NOT NULL`,
       `CREATE INDEX IF NOT EXISTS ${table}_sequence_capability_ids
@@ -303,26 +241,26 @@ function journalSchema(table: string) {
           DELETE FROM ${supersededTable} WHERE id = OLD.id;
         END`,
     ],
-    droppedTriggers: [`${table}_capability_ids_update`, `${table}_legacy_updated_at_update`, `${table}_stale_legacy_search_update`],
+    columns: {
+      [table]: ["search", "agent_name", "search_version", "summary", "capability_ids", "updated_at"],
+      [claimsTable]: ["claimed_at", "claim_token"],
+    },
   }
 }
 
 async function hasCurrentJournalSchema(client: Client, table: string): Promise<boolean> {
   const schema = journalSchema(table)
-  const [objects, columns, claimColumns] = await client.batch([
+  const [objects, ...columns] = await client.batch([
     `SELECT type, lower(name) AS name FROM sqlite_master
       WHERE tbl_name COLLATE NOCASE IN ('${table}', '${table}_claims', '${table}_superseded_claims', '${table}_observations')`,
-    `PRAGMA table_info(${table})`,
-    `PRAGMA table_info(${table}_claims)`,
+    ...Object.keys(schema.columns).map(name => `PRAGMA table_info(${name})`),
   ], "read")
   const names = new Set(objects!.rows.map(row => `${row.type}:${row.name}`))
-  return [...schema.tables, ...schema.beforeBackfill, ...schema.afterBackfill].every((sql) => {
+  return [...schema.tables, ...schema.triggers, ...schema.indexes].every((sql) => {
     const object = /^CREATE (TABLE|INDEX|TRIGGER) IF NOT EXISTS (\w+)/.exec(sql)
     return !object || object[2] === `${table}_schema` || names.has(`${object[1]}:${object[2]}`.toLowerCase())
   })
-    && schema.droppedTriggers.every(name => !names.has(`trigger:${name.toLowerCase()}`))
-    && schema.columns.every(column => columns!.rows.some(row => row.name === column.name))
-    && schema.claimColumns.every(column => claimColumns!.rows.some(row => row.name === column.name))
+    && Object.values(schema.columns).every((expected, index) => expected.every(name => columns[index]!.rows.some(row => row.name === name)))
 }
 
 async function schemaFingerprint(schema: ReturnType<typeof journalSchema>): Promise<string> {
@@ -468,7 +406,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     return results[0]!
   }
   let searchBackfill: Promise<void> | undefined
-  let summaryBackfill: Promise<void> | undefined
   let writes = Promise.resolve()
   const write = <T>(operation: () => Promise<T>): Promise<T> => {
     const result = writes.then(operation, operation)
@@ -620,34 +557,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     })
     return searchBackfill
   }
-  const startSearchBackfill = () => {
-    void ensureSearchBackfill().catch(() => undefined)
-  }
-  const backfillSummaries = async () => {
-    let beforeSequence = Number.MAX_SAFE_INTEGER
-    while (true) {
-      const missingSummaries = await client.execute({
-        args: [beforeSequence, backfillPageSize],
-        sql: `SELECT sequence FROM ${table}
-          WHERE summary IS NULL AND json_valid(record) AND sequence < ? ORDER BY sequence DESC LIMIT ?`,
-      })
-      if (!missingSummaries.rows.length) break
-      beforeSequence = Math.min(...missingSummaries.rows.map(row => numberValue(row.sequence)))
-      await batchWrite(missingSummaries.rows.map(row => ({
-        args: [numberValue(row.sequence)],
-        sql: `UPDATE ${table} SET summary = json_remove(record, '$.observations')
-          WHERE sequence = ? AND summary IS NULL AND json_valid(record)`,
-      })))
-    }
-  }
-  const startSummaryBackfill = () => {
-    if (summaryBackfill) return
-    summaryBackfill = backfillSummaries().catch((error) => {
-      summaryBackfill = undefined
-      throw error
-    })
-    void summaryBackfill.catch(() => undefined)
-  }
   const initialize = async () => {
     if (!initialized) initialized = (async () => {
       if (client.protocol === "file") {
@@ -676,68 +585,19 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       }
       const schema = journalSchema(table)
       const fingerprint = await schemaFingerprint(schema)
-      const storedFingerprint = await client.execute(`SELECT fingerprint FROM ${table}_schema WHERE id = 1
-        AND NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name IN (${schema.droppedTriggers.map(name => `'${name}'`).join(", ")}))`)
+      const storedFingerprint = await client.execute(`SELECT fingerprint FROM ${table}_schema WHERE id = 1`)
         .then(result => result.rows[0]?.fingerprint, () => undefined)
       if (storedFingerprint === fingerprint) return
-      const runSchema = async (statements: string[], reads: InStatement[]): Promise<ResultSet[]> => await retrySqliteBusy(async () => {
-        if (!synchronousNormal) return (await client.batch([...statements, ...reads], "write")).slice(statements.length)
-        await client.executeMultiple(`PRAGMA synchronous = NORMAL;\n${walSizeLimit};\nBEGIN IMMEDIATE;\n${statements.map(sql => `${sql};\n`).join("")}COMMIT;`)
-        return reads.length ? await client.batch(reads, "read") : []
+      await retrySqliteBusy(async () => {
+        const statements = [
+          ...schema.tables,
+          ...schema.triggers,
+          ...schema.indexes,
+          `INSERT INTO ${table}_schema (id, fingerprint) VALUES (1, '${fingerprint}') ON CONFLICT(id) DO UPDATE SET fingerprint = excluded.fingerprint`,
+        ]
+        if (!synchronousNormal) await client.batch(statements, "write")
+        else await client.executeMultiple(`PRAGMA synchronous = NORMAL;\n${walSizeLimit};\nBEGIN IMMEDIATE;\n${statements.map(sql => `${sql};\n`).join("")}COMMIT;`)
       })
-      const inspection = [`PRAGMA table_info(${table})`, `PRAGMA table_info(${table}_claims)`]
-      const missingColumns = ([columns, claimColumns]: ResultSet[]) => [
-        ...schema.columns.filter(column => !columns!.rows.some(row => row.name === column.name)),
-        ...schema.claimColumns.filter(column => !claimColumns!.rows.some(row => row.name === column.name)),
-      ].flatMap(column => column.statements)
-      const agentNamePage = (after: number): InStatement => ({
-        args: [after, backfillPageSize],
-        sql: `SELECT sequence, record FROM ${table} WHERE agent_name IS NULL AND sequence > ? ORDER BY sequence LIMIT ?`,
-      })
-      const updatedAtPage = (after: number): InStatement => ({
-        args: [after, backfillPageSize],
-        sql: `SELECT sequence FROM ${table}
-          WHERE (updated_at = '' OR updated_at IS NULL) AND sequence > ? ORDER BY sequence LIMIT ?`,
-      })
-      let migrations = missingColumns(await runSchema(schema.tables, inspection))
-      let backfills: ResultSet[]
-      while (true) {
-        try {
-          backfills = await runSchema([...migrations, ...schema.beforeBackfill], [agentNamePage(0), updatedAtPage(0)])
-          break
-        }
-        catch (error) {
-          const remaining = missingColumns(await client.batch(inspection, "read"))
-          if (remaining.length >= migrations.length) throw error
-          migrations = remaining
-        }
-      }
-      const backfill = async (rows: Row[], page: (after: number) => InStatement, update: (row: Row) => InStatement) => {
-        while (rows.length) {
-          await batchWrite(rows.map(update))
-          rows = (await client.execute(page(numberValue(rows.at(-1)!.sequence)))).rows
-        }
-      }
-      await backfill(backfills[0]!.rows, agentNamePage, (row) => {
-        const record = deserialize(row.record, row.sequence)
-        return {
-          args: [record ? agentNameRecord(storedRecord(record)) : "", numberValue(row.sequence)],
-          sql: `UPDATE ${table} SET agent_name = ? WHERE sequence = ? AND agent_name IS NULL`,
-        }
-      })
-      await backfill(backfills[1]!.rows, updatedAtPage, row => ({
-        args: [numberValue(row.sequence)],
-        sql: `UPDATE ${table} SET
-          status = COALESCE(json_extract(record, '$.status'), status),
-          updated_at = COALESCE(json_extract(record, '$.updatedAt'), '')
-          WHERE sequence = ? AND (updated_at = '' OR updated_at IS NULL)`,
-      }))
-      await runSchema([
-        ...schema.afterBackfill,
-        `INSERT INTO ${table}_schema (id, fingerprint) VALUES (1, '${fingerprint}') ON CONFLICT(id) DO UPDATE SET fingerprint = excluded.fingerprint`,
-      ], [])
-      startSearchBackfill()
-      startSummaryBackfill()
     })().catch(async (error: unknown) => {
       if (hasSqliteCode(error, "SQLITE_READONLY") && await hasCurrentJournalSchema(client, table).catch(() => false)) return
       initialized = undefined
@@ -758,11 +618,9 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
   }
   const readSummary = async (id: string): Promise<AgentInvocationSummary | undefined> => {
     await initialize()
-    startSummaryBackfill()
     const result = await client.execute({
       args: [id],
-      sql: `SELECT sequence, COALESCE(summary, CASE WHEN json_valid(record)
-        THEN json_remove(record, '$.observations') END) AS summary FROM ${table} WHERE id = ? LIMIT 1`,
+      sql: `SELECT sequence, summary FROM ${table} WHERE id = ? LIMIT 1`,
     })
     const row = result.rows[0]
     return row ? deserializeSummary(row.summary, row.sequence) : undefined
@@ -1007,7 +865,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     getSummary: readSummary,
     async list(input: AgentInvocationListOptions = {}): Promise<AgentInvocationListResult> {
       await initialize()
-      startSummaryBackfill()
       const listOptions = normalizeAgentInvocationListOptions(input, {
         sequenceCursor: true,
         diagnostics: {
@@ -1039,6 +896,10 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
         args.push(updatedSince)
       }
       const agentName = listOptions.agentName?.trim()
+      if (agentName) {
+        filters.push("agent_name = ?")
+        args.push(agentName)
+      }
       const capabilityId = listOptions.capabilityId?.trim()
       if (capabilityId) {
         filters.push(`(capability_ids IS NULL OR EXISTS (
@@ -1058,7 +919,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       }
       const triggeredBy = listOptions.triggeredBy?.trim()
       if (triggeredBy) {
-        filters.push("json_type(CASE WHEN json_valid(summary) THEN summary ELSE record END, '$.annotations.triggeredBy') = 'text' AND trim(json_extract(CASE WHEN json_valid(summary) THEN summary ELSE record END, '$.annotations.triggeredBy'), ?) = ?")
+        filters.push("json_type(summary, '$.annotations.triggeredBy') = 'text' AND trim(json_extract(summary, '$.annotations.triggeredBy'), ?) = ?")
         args.push(sqlTrimWhitespace, triggeredBy)
       }
       if (search) {
@@ -1066,26 +927,16 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
         filters.push("search LIKE ? ESCAPE '\\'")
         args.push(`%${escapeLike(search.toLowerCase())}%`)
       }
+      args.push(limit + 1)
+      const where = filters.length ? ` WHERE ${filters.join(" AND ")}` : ""
       const selectedTable = capabilityId && !agentName && updatedSince === undefined ? `${table} INDEXED BY ${table}_sequence_capability_ids` : table
-      const select = (agentFilter?: string) => {
-        const where = [...filters, ...agentFilter ? [agentFilter] : []]
-        const whereSql = where.length ? ` WHERE ${where.join(" AND ")}` : ""
-        return `SELECT sequence, COALESCE(summary, CASE WHEN json_valid(record)
-          THEN json_remove(record, '$.observations') END) AS summary
+      const result = await client.execute({
+        args,
+        sql: `SELECT sequence, summary
           FROM ${selectedTable}${updatedSince === undefined
-            ? `${whereSql} ORDER BY sequence DESC LIMIT ?`
-            : ` WHERE sequence IN (SELECT sequence FROM ${table}${whereSql} ORDER BY sequence DESC LIMIT ?) ORDER BY sequence DESC`}`
-      }
-      const result = await client.execute(agentName
-        ? {
-            args: [...args, agentName, limit + 1, ...args, agentName, limit + 1, limit + 1],
-            sql: `SELECT sequence, summary FROM (
-              SELECT * FROM (${select("agent_name = ?")})
-              UNION ALL
-              SELECT * FROM (${select("(agent_name IS NULL OR agent_name = '') AND json_extract(record, '$.agentName') = ?")})
-            ) ORDER BY sequence DESC LIMIT ?`,
-          }
-        : { args: [...args, limit + 1], sql: select() })
+            ? `${where} ORDER BY sequence DESC LIMIT ?`
+            : ` WHERE sequence IN (SELECT sequence FROM ${table}${where} ORDER BY sequence DESC LIMIT ?) ORDER BY sequence DESC`}`,
+      })
       const records = result.rows
         .map(row => deserializeSummary(row.summary, row.sequence))
         .filter((record): record is AgentInvocationSummary => Boolean(record))
@@ -1097,26 +948,14 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     },
     async listAgentNames() {
       await initialize()
-      const result = await client.execute(`SELECT name FROM (
-        SELECT DISTINCT agent_name AS name FROM ${table} INDEXED BY ${table}_agent_name_sequence WHERE agent_name <> ''
-        UNION
-        SELECT DISTINCT json_extract(record, '$.agentName') AS name FROM ${table}
-          WHERE agent_name IS NULL OR agent_name = ''
-      ) WHERE typeof(name) = 'text' AND name <> '' ORDER BY name`)
-      return result.rows.flatMap((row) => {
-        return typeof row.name === "string" ? [row.name] : []
-      })
+      const result = await client.execute(`SELECT DISTINCT agent_name FROM ${table} INDEXED BY ${table}_agent_name_sequence WHERE agent_name <> '' ORDER BY agent_name`)
+      return result.rows.flatMap(row => typeof row.agent_name === "string" ? [row.agent_name] : [])
     },
     async listCapabilityIds(agentName) {
       await initialize()
       const selectedAgent = agentName?.trim()
-      const args: string[] = []
-      if (selectedAgent) {
-        args.push(selectedAgent, selectedAgent)
-      }
-      const filter = selectedAgent
-        ? "(agent_name = ? OR ((agent_name IS NULL OR agent_name = '') AND json_extract(record, '$.agentName') = ?))"
-        : "1 = 1"
+      const args = selectedAgent ? [selectedAgent] : []
+      const filter = selectedAgent ? "agent_name = ?" : "1 = 1"
       await write(async () => await retrySqliteBusy(async () => await executeWrite({
         args,
         sql: `UPDATE ${table} SET capability_ids = ${capabilityIdsProjection(table)}
@@ -1124,13 +963,11 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       })))
       const rows = selectedAgent
         ? `SELECT capability_ids AS ids FROM ${table} WHERE agent_name = ? AND capability_ids IS NOT NULL
-          UNION ALL SELECT ${capabilityIdsProjection(table)} FROM ${table} WHERE agent_name = ? AND capability_ids IS NULL
-          UNION ALL SELECT COALESCE(capability_ids, ${capabilityIdsProjection(table)}) FROM ${table}
-            WHERE (agent_name IS NULL OR agent_name = '') AND json_extract(record, '$.agentName') = ?`
+          UNION ALL SELECT ${capabilityIdsProjection(table)} FROM ${table} WHERE agent_name = ? AND capability_ids IS NULL`
         : `SELECT capability_ids AS ids FROM ${table} WHERE capability_ids IS NOT NULL
           UNION ALL SELECT ${capabilityIdsProjection(table)} FROM ${table} WHERE capability_ids IS NULL`
       const result = await client.execute({
-        args: selectedAgent ? [selectedAgent, selectedAgent, selectedAgent] : [],
+        args: selectedAgent ? [selectedAgent, selectedAgent] : [],
         sql: `SELECT DISTINCT capability.value AS capability_id
           FROM (${rows}) AS invocation, json_each(invocation.ids) AS capability ORDER BY capability_id`,
       })
@@ -1144,13 +981,9 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       const triggeredBy = triggeredByProjection()
       const labels = `SELECT ${triggeredBy} AS triggered_by FROM ${table} INDEXED BY ${table}_triggered_by_agent_name
         WHERE ${triggeredBy} IS NOT NULL`
-      const rows = selectedAgent
-        ? `${labels} AND agent_name = ?
-          UNION ALL SELECT ${triggeredBy} FROM ${table}
-            WHERE (agent_name IS NULL OR agent_name = '') AND json_extract(record, '$.agentName') = ?`
-        : labels
+      const rows = selectedAgent ? `${labels} AND agent_name = ?` : labels
       const result = await client.execute({
-        args: selectedAgent ? [selectedAgent, selectedAgent] : [],
+        args: selectedAgent ? [selectedAgent] : [],
         sql: `SELECT DISTINCT triggered_by FROM (${rows}) WHERE trim(triggered_by) <> '' ORDER BY triggered_by`,
       })
       return result.rows.flatMap(row => typeof row.triggered_by === "string" ? [row.triggered_by] : [])

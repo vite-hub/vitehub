@@ -28,7 +28,6 @@ export default defineDatabase({
 - `schema` can be a literal, an imported object, a namespace import, or a spread. Migrations cover every table and view in it.
 - The schema keys `schema`, `relations`, and `default` are reserved.
 - Vite and Nuxt aliases work, through `.vitehub/database/tsconfig.json` for drizzle-kit. If an import still fails, dev and builds warn and read a literal `schema`, but `generate` fails, so it never drops a table.
-- Legacy `config.ts` files fail with `DATABASE_LEGACY_CONFIG_FILE`. Move each one to `server/databases/<name>.ts` or `server/databases/<name>/index.ts`.
 
 ### Query related tables
 
@@ -93,7 +92,7 @@ export default defineDatabase({
 })
 ```
 
-Postgres imports it from `drizzle-orm/pg-core`. A `drizzle` option throws `DATABASE_DRIZZLE_OPTION_REMOVED`.
+Postgres imports it from `drizzle-orm/pg-core`.
 
 ## Named databases
 
@@ -261,8 +260,8 @@ export default defineConfig({
 | `database.previewDatabaseId` | `DatabaseConfigValue` | none | D1 preview database id. |
 | `database.databaseName` | `DatabaseConfigValue` | `<app name>-db` on Cloudflare | Cloudflare D1 database name. SQLite Definitions that do not select a database use `<app name>-db`. A matching named Wrangler binding or a Definition's remote libSQL connection takes priority over the default. The app name comes from the linked Cloudflare Worker, then `vitehub({ name })`, then `package.json`. |
 | `database.migrationsTable` | `string` | provider default | D1 migrations table. |
-| `database.migrateOnStart` | `boolean` or `{ allowDataLoss?, backup? }` | on for Postgres and local SQLite in Node builds, and for local SQLite and PGlite in development | Node also migrates local SQLite when the URL comes from the environment. `true` adds D1 over HTTP; remote libSQL is not supported. See [Migrate when the server starts](/docs/database/migrations#migrate-when-the-server-starts). |
-| `database.migrateOnDeploy` | `boolean` | `false` | [Migrates D1 in the deploy command](/docs/database/migrations#migrate-when-you-deploy). |
+| `database.migrateOnStart` | `boolean` or `{ allowDataLoss?, backup? }`, where `allowDataLoss` is `true` or a list of migration folder names | on for Postgres and local SQLite in Node builds, and for local SQLite and PGlite in development | Node also migrates local SQLite when the URL comes from the environment. `true` adds D1 over HTTP; remote libSQL is not supported. See [Migrate when the server starts](/docs/database/migrations#migrate-when-the-server-starts). |
+| `database.migrateOnDeploy` | `boolean` | `false` | [Migrates D1 in the deploy command, and Postgres after a deploy build](/docs/database/migrations#migrate-when-you-deploy). |
 | `database.readReplication` | `boolean` | `false` | Reads from [D1 read replicas](/docs/database/hosts#read-from-d1-replicas). |
 
 If the link has a saved resource scope, the D1 default uses it instead of the Worker name. A Nuxt app on Cloudflare with no Definition can also use this default when it selects D1 without configuring a resource.
@@ -317,6 +316,8 @@ export default defineConfig({
 ::
 
 Put the migrations in `server/databases/default/migrations/`. A Definition file replaces these options: when `server/databases/default.ts` exists, ViteHub ignores `dialect`, `driver`, `migrationsSchema`, `connection`, and `cloudflare` for Postgres, and the Definition sets them. `vitehub inspect definitions --kind database` shows the Database as `Implicit`.
+
+Packages such as Forms add their own tables to this Database. Run `vitehub database generate` to write a migration for them, and commit it. Until a migration creates each added table, the build fails with [`DATABASE_CONTRIBUTED_TABLES_NOT_GENERATED`](/docs/database/diagnostics/database_contributed_tables_not_generated).
 
 ## Connect without a Definition
 

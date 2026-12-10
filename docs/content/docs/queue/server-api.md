@@ -42,7 +42,7 @@ export default defineQueue<{ email: string }>({
 | `payload` | `TPayload` | The payload you sent. |
 | `id` | `string` | The message id. When `useQueue(name).send()` returns a `messageId`, it matches the job's `id`. On Cloudflare, ViteHub wraps the body of a `json` or `v8` message with the id, and the consumer unwraps it. A message that a `text` or `bytes` send made, or one that another producer sent, gets the id that Cloudflare assigns. |
 | `attempts` | `number` | Number of delivery attempts. |
-| `enqueuedAt` | `string \| undefined` | When the job was sent, as an ISO time. Cloudflare, Vercel, local and postgres set it. Netlify does not. |
+| `enqueuedAt` | `Date \| undefined` | When the job was sent. Cloudflare, Vercel, local and postgres set it. Netlify does not. |
 | `metadata` | `unknown` | Provider delivery metadata, if any. |
 | `retry` | `(options: { delay: Duration \| Date }) => void` | Runs the job again after `delay`, with no error. See [Retry a job later](#retry-a-job-later). |
 | `signal` | `AbortSignal` | Aborts when ViteHub enforces the Queue Definition's `timeout`, or when the postgres provider finds that another worker took the job's claim ([`QUEUE_CLAIM_LOST`](/docs/queue/limits-and-errors#postgres-delivery)). A host can stop the attempt before the signal aborts. |
@@ -223,6 +223,7 @@ If the driver does not support an option, it returns `QUEUE_OPERATION_UNSUPPORTE
 | Option | Type | Description |
 | --- | --- | --- |
 | `delay` | `Duration \| Date` | Time before delivery, such as `'30s'`, `'5m'`, or `'1 day'`, or the `Date` to deliver at. A `Date` in the past sends at once. A number fails with `RUNTIME_DURATION_INVALID`. Cloudflare and Vercel round up to whole seconds. `capabilities.delay.max` is the longest delay of the driver. |
+| `dedupeFor` | `Duration` | How long the `idempotencyKey` of this send holds, such as `'24h'`. It needs `idempotencyKey`, or the send returns `QUEUE_DEDUPE_NEEDS_KEY`. See [Hold a key for a window](#hold-a-key-for-a-window). Not in `sendBatch()`.
 
 ### Cloudflare options
 
@@ -258,7 +259,7 @@ export async function enqueueWelcome(email: string) {
 
 The local provider also accepts `idempotencyKey`. While a pending or running job has the same key, `useQueue(name).send()` returns that job's message ID and stores nothing. A dead job frees its key. It rejects `region` and `retention`.
 
-Cloudflare accepts `idempotencyKey` on single sends when the app has a Default Database, on D1 or Postgres. ViteHub claims the key in the Database and sends only when the claim is new. A repeat of an accepted send returns `status: 'queued'` without sending again. If the first send is still in progress, retry with the same key after a `QUEUE_PROVIDER_FAILED` with cause `DATABASE_IDEMPOTENCY_IN_PROGRESS`. A key holds for 24 hours after acceptance. A failed send frees the key. Without a Default Database, `send()` returns `QUEUE_IDEMPOTENCY_NEEDS_DATABASE`, including in dev and test mode. Cloudflare rejects `idempotencyKey` in `sendBatch()`, and rejects `region` and `retention` on all sends. Deduplication does not make a handler run exactly once, so keep handlers safe to retry.
+Cloudflare accepts `idempotencyKey` on single sends when the app has a Default Database, on D1 or Postgres. ViteHub claims the key in the Database and sends only when the claim is new. A repeat of an accepted send returns `status: 'duplicate'` without sending again. If the first send is still in progress, retry with the same key after a `QUEUE_PROVIDER_FAILED` with cause `DATABASE_IDEMPOTENCY_IN_PROGRESS`. A key holds for 24 hours after acceptance, or for `dedupeFor`. A failed send frees the key. Without a Default Database, `send()` returns `QUEUE_IDEMPOTENCY_NEEDS_DATABASE`, including in dev and test mode. Cloudflare rejects `idempotencyKey` in `sendBatch()`, and rejects `region` and `retention` on all sends. Deduplication does not make a handler run exactly once, so keep handlers safe to retry.
 
 ### Postgres options
 
@@ -267,9 +268,14 @@ Postgres only. The app needs `driver: 'postgres'`. See [Postgres delivery](/docs
 | Option | Type | Description |
 | --- | --- | --- |
 | `idempotencyKey` | `string` | A send with the key of a pending or running job returns that job's message ID and adds no job. |
-| `transaction` | `QueueTransaction` | The `tx` of a Drizzle `db.transaction()`. The job is saved in that transaction, so it exists only when the transaction commits. |
 
-Pass `transaction` when a job must exist only if your own rows are saved:
+### Send after a Database commit
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `transaction` | `QueueTransaction` | The `tx` of `db.transaction()` on the Default Database. The job is sent only when the transaction commits. |
+
+Pass `transaction` when a job must exist only if your own rows are saved. It works on every driver and every Database with `db.transaction()`: Postgres, PGlite, libSQL, and SQLite.
 
 ```ts [server/api/orders.post.ts] fragment
 import { defineEventHandler } from 'vite-hub/server'
@@ -287,11 +293,91 @@ export default defineEventHandler(async () => {
 })
 ```
 
-If the transaction rolls back, the job is gone too. After the commit, a worker runs it. The insert and the `NOTIFY` that wakes the workers run on the connection of `tx`, and Postgres delivers the `NOTIFY` only at the commit.
+If the transaction rolls back, ViteHub sends nothing. Await the send inside the callback. An ended transaction, or a value that is not the `tx` of a ViteHub Database, returns [`QUEUE_TRANSACTION_DATABASE_MISMATCH`](/docs/queue/diagnostics/queue_transaction_database_mismatch) and saves nothing.
 
-Await the send inside `db.transaction()` on a ViteHub Postgres Database. Both postgres.js and node-postgres work. The transaction must reach the database that holds the jobs: the Default Database, or the database of `QUEUE_POSTGRES_URL` when it is set. An ended transaction or a transaction that does not reach the jobs table returns [`QUEUE_TRANSACTION_DATABASE_MISMATCH`](/docs/queue/diagnostics/queue_transaction_database_mismatch) and saves nothing. The delay starts at the send, not at the start of the transaction.
+The driver decides how:
 
-Cloudflare, Vercel, the local driver (including `vite dev`), and the Queue test client return `QUEUE_OPERATION_UNSUPPORTED`. `sendBatch()` and `useQueue(name).defer()` reject `transaction` on every provider. `useQueue(name).defer()` sends after the response, when the transaction has ended.
+| Driver | How the job waits for the commit |
+| --- | --- |
+| Postgres | The job goes into the jobs table in the transaction, and a worker runs it after the commit. The `NOTIFY` that wakes the workers runs on the connection of `tx`. The transaction must reach the jobs table: the Default Database, or the database of `QUEUE_POSTGRES_URL`. |
+| Cloudflare, Vercel, Netlify, local, and `vite dev` | The job goes into the outbox of the Default Database in the transaction. After the commit, `await db.transaction()` sends it to the driver, then resolves. The result has `outboxId` and no `messageId`. |
+
+The Postgres driver accepts transactions from postgres.js and node-postgres. It checks `isDatabaseTransaction(tx, 'postgresql')`, so passing a SQLite transaction returns `QUEUE_TRANSACTION_DATABASE_MISMATCH`. For this driver, the delay starts at the send, not at the start of the transaction.
+
+The outbox is the table `vitehub_outbox` in the Default Database. The first send creates it in the transaction. A transaction from another Database returns `QUEUE_TRANSACTION_DATABASE_MISMATCH` and saves nothing. Without a Default Database, `capabilities.transaction` is `false` on every driver except Postgres, and `send()` returns `QUEUE_OPERATION_UNSUPPORTED`.
+
+A job in the outbox is sent at least once:
+
+- When the send to the driver fails, or the process stops after the commit and before the send, the job stays `pending`. The next sweep sends it. It waits 30 seconds, then twice as long after each failed send, at most one hour.
+- After 10 failed sends the job is `failed`, and the sweep stops. `useQueueOutbox().retry(id)` or `vitehub queue outbox retry <id>` makes it pending again.
+- The outbox passes an idempotency key to the driver: the `idempotencyKey` of the send, or the outbox ID when the send sets `dedupeFor` or omits `idempotencyKey`. With `dedupeFor`, a retry uses the same outbox ID, and a replacement job uses a new one. Cloudflare, Vercel, Postgres, and local can drop a second copy of a job. Netlify has no idempotency key, so a job sent again can run twice there.
+- A second send with the same `idempotencyKey` and queue returns the `outboxId` of the first job, with `status: 'duplicate'`, and saves nothing.
+- The key stays taken while its outbox row exists: until the job is sent, and then for 7 days. A send with `transaction` takes `dedupeFor` with the same checks as a send without one, such as `QUEUE_DEDUPE_NEEDS_KEY`. The outbox then holds the key for that window, also when it is longer than 7 days, and frees it when the window ends, even when it is shorter than 7 days. It passes the rest of the window to the driver. `stage()` rejects `dedupeFor` with `QUEUE_OPERATION_UNSUPPORTED`.
+- The outbox accepts only JSON values. Payloads that would change when stored as JSON and the Cloudflare `bytes` and `v8` content types return `QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED` before the outbox saves the job.
+- The sweep runs after an outbox send, at most once a minute in each process. An app that sends few jobs can also run it from a Schedule:
+
+```ts [server/schedules/queue-outbox.ts]
+import { defineSchedule } from 'vite-hub/schedule'
+import { useQueueOutbox } from 'vite-hub/queue'
+
+export default defineSchedule({
+  cron: '*/5 * * * *',
+  async run() {
+    const [error] = await useQueueOutbox().sweep()
+    if (error) throw error
+  },
+})
+```
+
+`useQueueOutbox().list({ queue, state })` and `vitehub queue outbox list` show the jobs: `pending`, `failed` with their last error, and `sent`. The sweep deletes sent jobs after 7 days, or after their `dedupeFor` window when that ends later. Without a Default Database, the outbox calls return `QUEUE_OUTBOX_UNAVAILABLE`.
+
+Cloudflare D1 has no `db.transaction()`. Its atomic unit is `db.batch()`. Put the statement from `useQueue(name).stage()` in the batch:
+
+```ts [server/api/orders.post.ts] fragment
+const [error, staged] = await useQueue('send-receipt').stage({ orderId })
+if (error) throw error
+await db.batch([db.insert(schema.orders).values({ id: orderId, status: 'paid' }), staged.statement])
+```
+
+The job is sent after the batch commits. `stage()` takes the options of `defer()` except `dedupeFor`, subject to the same JSON limits as transactional `send()`. Its `outboxId` is provisional: if a row already has the same queue and idempotency key at commit, the existing row keeps its ID. `sendBatch()` and `defer()` reject `transaction` on every driver. `defer()` sends after the response, when the transaction has ended.
+
+## Hold a key for a window
+
+`idempotencyKey` on its own holds the key only for as long as the driver does by default. Add `dedupeFor` to choose the window, so one job runs for a key even after it has finished:
+
+```ts [server/queues/capture.ts]
+import { defineQueue } from 'vite-hub/queue'
+
+export default defineQueue<{ host: string }>({
+  run: async ({ payload }) => {
+    console.log(`Capturing ${payload.host}`)
+  },
+})
+```
+
+```ts [server/utils/capture.ts]
+import { useQueue } from 'vite-hub/queue'
+
+export async function enqueueCapture(host: string) {
+  const [error, result] = await useQueue('capture').send({ host }, {
+    idempotencyKey: `capture:${host}`,
+    dedupeFor: '24h',
+  })
+  if (error) throw error
+  return result
+}
+```
+
+A repeat send in the window adds no job. Local, Postgres and Cloudflare return `status: 'duplicate'`. Local and Postgres also return the first job's message ID, and Cloudflare returns none. Vercel dedupes on its side and returns `status: 'accepted'`. After the window, the driver uses its usual rules for `idempotencyKey`. If `idempotencyKey` is missing or empty, `dedupeFor` returns [`QUEUE_DEDUPE_NEEDS_KEY`](/docs/queue/diagnostics/queue_dedupe_needs_key). Netlify rejects it with `QUEUE_OPERATION_UNSUPPORTED`.
+
+| Driver | How the window works |
+| --- | --- |
+| Local | ViteHub saves the key in `.vitehub/data/queue` for the window. It holds after the job has run, and after a restart. Without `dedupeFor`, the key holds only while the job is pending or running. |
+| Postgres | ViteHub saves the key in the `vitehub_queue_jobs_dedupe` table for the window. It holds after the job has run, and across servers. Without `dedupeFor`, the key holds only while the job is pending or running. |
+| Cloudflare | ViteHub saves the key in the Default Database for the window. The default is 24 hours. A key from a failed send is free. |
+| Vercel | Vercel holds the key for the `retention` of the job, up to 24 hours. When you set `dedupeFor` and omit `retention`, ViteHub requests 24 hours. A `dedupeFor` longer than the provider's window returns [`QUEUE_DEDUPE_WINDOW_TOO_LONG`](/docs/queue/diagnostics/queue_dedupe_window_too_long). A shorter one does not shorten the provider's window. |
+
+Use the `postgres` driver, or Cloudflare with a Default Database, for a window longer than 24 hours on a production host.
 
 ## Runtime helpers
 
@@ -341,13 +427,24 @@ Returns a `Promise<Result<QueueSendResult, QueueErrorCode>>`, with `Result` from
 ```ts [examples/queue-send-result.ts]
 type QueueSendResult = {
   messageId?: string
-  status: 'queued'
+  outboxId?: string
+  status: 'queued' | 'duplicate' | 'accepted'
 }
 ```
 
 Config errors, such as an unknown queue name or a missing Cloudflare binding, throw. See [Queue limits and errors](/docs/queue/limits-and-errors).
 
-`status: 'queued'` means accepted on every driver. ViteHub does not take a message id from the caller: an `id` option returns `QUEUE_OPERATION_UNSUPPORTED`. Use `idempotencyKey` to deduplicate sends. When `messageId` is set, the handler gets the same value as `id`. The local and postgres drivers return the id of the stored job. Vercel returns its message id, or `undefined` when it accepts the job for later processing. Cloudflare returns the id that ViteHub put in the message. It omits `messageId` for `text` and `bytes` messages and for duplicate sends suppressed by the Default Database.
+#### Send receipt
+
+`status` tells what the send did:
+
+| `status` | Meaning | Drivers |
+| --- | --- | --- |
+| `'queued'` | The driver stored a new job, or the Default Database stored an outbox entry for dispatch after commit. | Every driver. For direct Vercel sends, only without `idempotencyKey`. |
+| `'duplicate'` | A job holds the same `idempotencyKey`, or `dedupeFor` still holds it. The send stored nothing. | Local, postgres, and Cloudflare with a Default Database. |
+| `'accepted'` | The provider took the send and dedupes it on its side. ViteHub cannot tell a new job from a duplicate. | Vercel, for a send with `idempotencyKey`. |
+
+Refund a budget that you spent before the send only on `'duplicate'`. On `'accepted'`, the job may be new. ViteHub does not take a message id from the caller: an `id` option returns `QUEUE_OPERATION_UNSUPPORTED`. Use `idempotencyKey` to deduplicate sends. When `messageId` is set, the handler gets the same value as `id`. The local and postgres drivers return the id of the stored job, also on `'duplicate'`. Vercel returns its message id, or `undefined` when it accepts the job for later processing. Cloudflare returns the id that ViteHub put in the message. It omits `messageId` for `text` and `bytes` messages and on `'duplicate'`.
 
 ### `useQueue(name).sendBatch(items, options?)`
 
@@ -364,7 +461,7 @@ if (error) throw error
 for (const failed of result.errors) console.error(failed.index, failed.code, failed.message)
 ```
 
-The result is `{ sent, errors }`, as in Workflow `startBatch()`. `sent` has one entry for each queued job: its `status`, its `index` in `items`, and its `messageId` when available. `errors` has one entry for each job that failed, with its `code`, `index` and `message`. An invalid payload or option fails only that job, as does a per-job rejection on Vercel. The other jobs are sent. Invalid call options return `[error, undefined]` and send nothing. A batch takes neither `region` nor `transaction`; use `send()` to set either option. Set `idempotencyKey` only on individual batch items on drivers that support it. Netlify sends the jobs one at a time and stops at the first provider failure with `[error, undefined]`.
+The result is `{ sent, errors }`, as in Workflow `startBatch()`. Each `sent` entry has a status from the table above, its `index` in `items`, and its `messageId` when available. On Vercel, a successful item with an `idempotencyKey` returns `'accepted'`, even on a retry. `errors` has one entry for each job that failed, with its `code`, `index` and `message`. An invalid payload or option fails only that job, as does a per-job rejection on Vercel. The other jobs are sent. Invalid call options return `[error, undefined]` and send nothing. A batch takes neither `region` nor `transaction`; use `send()` to set either option. Set `idempotencyKey` only on individual batch items on drivers that support it. Netlify sends the jobs one at a time and stops at the first provider failure with `[error, undefined]`.
 
 For Vercel batch retries, give each job the same `idempotencyKey` from the first attempt. Without one, each call makes a new key, so retries are not deduplicated, also after a request failure.
 
@@ -399,10 +496,10 @@ The [hosts page](/docs/queue/hosts#capabilities) lists every flag for every driv
 | --- | --- | --- | --- | --- | --- |
 | `contentType` | `contentType` | Yes | No | No | No |
 | `delay.max` | `delay` | `'24h'` | `'7d'` | `false`, no limit | `false`, no limit |
-| `idempotency` | `idempotencyKey` | No | Yes | Yes | Yes |
+| `idempotency` | `idempotencyKey`, `dedupeFor` | Yes, with a Default Database | Yes | Yes | Yes |
 | `region` | `region` | No | Yes | No | No |
 | `retention` | `retention` | No | Yes | No | No |
-| `transaction` | `transaction` | No | No | Yes | No |
+| `transaction` | `transaction` | With a Default Database | With a Default Database | Yes | With a Default Database |
 | `jobs` | `useQueue(name).jobs` | No | No | Yes | Yes |
 | `stats` | `useQueue(name).stats()` | No | No | Yes | Yes |
 
@@ -410,7 +507,7 @@ An option whose flag is `false` returns `QUEUE_OPERATION_UNSUPPORTED`, with `ope
 
 ### `useQueue(name).jobs`
 
-Reads and changes the stored jobs of one queue. Each call returns `[error, data]`.
+Reads and changes the stored jobs of one queue. Each call returns `[error, data]`. `enqueuedAt`, `availableAt`, `expiresAt` and `failedAt` of a stored job are `Date` values. Over JSON, such as in the CLI with `--json`, they are ISO strings.
 
 ```ts [examples/queue-jobs.ts]
 import { useQueue } from 'vite-hub/queue'
@@ -453,7 +550,11 @@ const [sendError] = await queue.send({ email: 'ada@example.com' })
 if (sendError) throw sendError
 ```
 
-`QueueRegistry` is the generated map of queues. `QueuePayload<'welcome-email'>` gets a payload type. A missing name or wrong payload is a type error. Run Vite or Nuxt prepare after you add a queue. For a standalone TypeScript host, extend `QueueRegistry` with `typeof import('./welcome.queue').default`.
+`QueueRegistry` is the generated map of queues. `QueuePayload<'welcome-email'>` gets a payload type. The lookup also works with a generic name. `QueuePayload<'detect' | 'capture'>` is the union of those Queues' payload types. A missing name or wrong payload is a type error. Run Vite or Nuxt prepare after you add a queue. For a standalone TypeScript host, extend `QueueRegistry` with `typeof import('./welcome.queue').default`.
+
+When the name can refer to more than one queue, `send()`, `defer()`, `stage()`, and each item in `sendBatch()` require a payload that fits every possible queue. Check the handle's `name` before you send a payload for just one queue.
+
+`useQueue(topic)` binds to one runtime name. You can also narrow `topic` before you call `useQueue(topic)`. A Queue with a `schema` validates its payload at runtime.
 
 ::note
 The payload and the options are separate arguments: `useQueue(name).send(payload, options)` and `client.send(payload, options)`. An object such as `{ payload, delay }` in the payload argument is sent whole as the payload.

@@ -43,6 +43,9 @@ describe("queue operations", () => {
       { invoke: undefined, kind: "read", name: "queue.jobs-show", section: "queues" },
       { invoke: true, kind: "write", name: "queue.jobs-retry", section: "queues" },
       { invoke: undefined, kind: "destructive", name: "queue.jobs-clear", section: "queues" },
+      { invoke: undefined, kind: "read", name: "queue.outbox-list", section: "queues" },
+      { invoke: true, kind: "write", name: "queue.outbox-sweep", section: "queues" },
+      { invoke: true, kind: "write", name: "queue.outbox-retry", section: "queues" },
     ])
   })
 
@@ -54,6 +57,9 @@ describe("queue operations", () => {
       { command: "jobs get", namespace: "queue" },
       { command: "jobs retry", namespace: "queue" },
       { command: "jobs clear", namespace: "queue" },
+      { command: "outbox list", namespace: "queue" },
+      { command: "outbox sweep", namespace: "queue" },
+      { command: "outbox retry", namespace: "queue" },
     ])
   })
 
@@ -197,7 +203,7 @@ describe("queue job operations", () => {
       expect(await run("queue.jobs-list", {})).toMatchObject({ jobs: [] })
     }, deliveryWait)
     expect(handler).toHaveBeenCalledTimes(5)
-    expect(handler).toHaveBeenLastCalledWith({ attempts: 1, enqueuedAt: expect.any(String), id, payload: { email: "ada@example.com" }, retry: expect.any(Function), signal: expect.any(AbortSignal) })
+    expect(handler).toHaveBeenLastCalledWith({ attempts: 1, enqueuedAt: expect.any(Date), id, payload: { email: "ada@example.com" }, retry: expect.any(Function), signal: expect.any(AbortSignal) })
 
     const { messageId: later } = await run("queue.send", { delay: "1h", payload: {}, queue: "welcome" }) as { messageId: string }
     await expect(run("queue.jobs-list", {})).resolves.toMatchObject({ jobs: [{ id: later, state: "pending" }] })

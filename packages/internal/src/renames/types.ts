@@ -43,6 +43,7 @@ export interface RenamedResultField {
   calls: readonly string[]
   from: string
   to: string
+  fix?: string
 }
 
 export interface RenamedErrorCode {
@@ -97,4 +98,12 @@ export interface TupleResult {
   methods?: readonly string[]
 }
 
-export type RenameRow = RemovedExport | RemovedOption | RenamedOption | NumberDuration | RenamedResultField | RenamedErrorCode | RenamedMethod | RenamedHandleField | ContextField | RemovedMethod | TupleResult
+/** A break that Doctor cannot follow, such as a type change. The migration page lists it. Doctor and the codemod ignore it. */
+export interface Note {
+  kind: "note"
+  module: string
+  was: string
+  now: string
+}
+
+export type RenameRow = Note | RemovedExport | RemovedOption | RenamedOption | NumberDuration | RenamedResultField | RenamedErrorCode | RenamedMethod | RenamedHandleField | ContextField | RemovedMethod | TupleResult

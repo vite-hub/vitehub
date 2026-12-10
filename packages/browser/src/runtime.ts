@@ -10,6 +10,9 @@ import { runDefinition } from "./internal/definition-run.ts"
 import { resolveConfiguredClient } from "./internal/configured-client.ts"
 import { assertBrowserExtensions } from "./internal/extensions.ts"
 import { isRecord } from "@vite-hub/internal/object"
+import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
+import { browserTestBackend } from "./internal/test-runs.ts"
+import type { BrowserTestBackend } from "./internal/test-runs.ts"
 
 import type {
   BrowserClient,
@@ -28,6 +31,7 @@ import type {
 } from "./registry-types.ts"
 import type { BrowserRunErrorCode } from "./run-errors.ts"
 import type { Result, ResultError } from "@vite-hub/runtime"
+import type { ViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import { browserErrorDiagnostics } from "./error-diagnostics.ts"
 
 function isBrowserDefinition(value: unknown): value is BrowserDefinition {
@@ -63,7 +67,6 @@ function isViewportSize(value: unknown): boolean {
  */
 export function defineBrowser<TInput = unknown, TResult = unknown>(definition: BrowserDefinition<TInput, TResult>): BrowserDefinition<TInput, TResult> {
   if (!isRecord(definition)) throw invalidDefinition("`defineBrowser()` expects one object with `run`.")
-  if (Object.hasOwn(definition, "handler")) throw invalidDefinition("`handler` is now `run`. Rename it.")
   const unknownKey = Object.keys(definition).find(key => !browserDefinitionKeys.has(key))
   if (unknownKey) throw invalidDefinition(`\`defineBrowser()\` does not support the "${unknownKey}" option.`)
   if (!Object.hasOwn(definition, "run") || typeof definition.run !== "function") {
@@ -76,11 +79,17 @@ export function defineBrowser<TInput = unknown, TResult = unknown>(definition: B
   if (userAgent !== undefined && (typeof userAgent !== "string" || !userAgent.trim())) {
     throw invalidDefinition("`userAgent` must be a non-empty string.")
   }
-  if (network !== undefined && network !== "any" && network !== "public") {
-    throw invalidDefinition("`network` must be `\"public\"` or `\"any\"`.")
+  if (network !== undefined && network !== "any" && network !== "public" && !isPublicNetwork(network)) {
+    throw invalidDefinition("`network` must be `\"public\"`, `\"any\"`, or `{ access: \"public\", enforce: \"connections\" | \"requests\" }`.")
   }
   if (extensions !== undefined) assertBrowserExtensions(extensions)
   return definition
+}
+
+function isPublicNetwork(value: unknown): boolean {
+  if (!isRecord(value) || value.access !== "public") return false
+  if (Object.keys(value).some(key => key !== "access" && key !== "enforce")) return false
+  return value.enforce === undefined || value.enforce === "connections" || value.enforce === "requests"
 }
 
 interface BrowserDefinitionRuntimeOptions {
@@ -101,10 +110,39 @@ export async function executeBrowserDefinition<TInput, TResult>(
   })
 }
 
+function snapshotTestInput(input: unknown): unknown {
+  try {
+    return structuredClone(input)
+  }
+  catch {
+    return input
+  }
+}
+
+async function runTestBrowserDefinition(test: ViteHubTestMode, name: string, input: unknown): Promise<Result<unknown, BrowserRunErrorCode>> {
+  const { runs, scripts } = browserTestBackend(test)
+  runs.push({ browser: name, input: snapshotTestInput(input) })
+  const run = scripts.get(name)
+  if (!run) {
+    return [browserRunErrors.BROWSER_UNAVAILABLE({
+      reason: "Tests start no Chromium.",
+      fix: `Set the result of this Definition in the test with \`hub.setBrowser(${JSON.stringify(name)}, input => result)\` from \`vite-hub/test\`.`,
+    }), undefined]
+  }
+  try {
+    return [undefined, await run(input)]
+  }
+  catch (cause) {
+    return [browserRunErrors.BROWSER_RUN_FAILED({ name, cause }), undefined]
+  }
+}
+
 async function runBrowserDefinition(name: string, input?: unknown): Promise<Result<unknown, BrowserRunErrorCode>> {
-  if (!availability.available) return unavailableResult(browserUnavailableError())
+  const test = getViteHubTestMode()
+  if (!test && !availability.available) return unavailableResult(browserUnavailableError())
   const entry = Object.hasOwn(browserRegistry, name) ? browserRegistry[name] : undefined
-  if (!entry) return [browserRunErrors.BROWSER_DEFINITION_NOT_FOUND({ name }), undefined]
+  if (test && (entry || test.peek<BrowserTestBackend>("browser")?.scripts.has(name))) return await runTestBrowserDefinition(test, name, input)
+  if (!entry) return [browserRunErrors.BROWSER_DEFINITION_NOT_FOUND({ name, emptyTestRegistry: Boolean(test) && Object.keys(browserRegistry).length === 0 }), undefined]
 
   let loaded: unknown
   try {

@@ -128,7 +128,7 @@ export function useConsoleLiveDocument(options: {
     document.on("update", onUpdate)
     onCleanup(() => document.off("update", onUpdate))
   }, { immediate: true })
-  watch(() => realtime.saveStatus.value?.savedAt, (savedAt, previous) => {
+  watch(() => realtime.saveStatus.value?.savedAt?.getTime(), (savedAt, previous) => {
     if (savedAt && savedAt !== previous) unsavedLocal = false
   })
 

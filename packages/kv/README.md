@@ -70,7 +70,7 @@ A string value with a NUL character returns `KV_INVALID_VALUE` from `set()`, `se
 
 `kv.capabilities` and `kv.store(name).capabilities` list what the driver can do: `setIfAbsent`, `increment`, `getAndDelete`, `deleteIfEquals`, `lock`, `metadata`, and `readExpiry`. A method that the driver cannot run returns `KV_OPERATION_UNSUPPORTED` with the reason in `error.data`.
 
-`@vite-hub/kv/capabilities` exports the flags of every driver. `vitehub inspect capabilities kv` prints them with the reason for each missing one. The [hosts table](https://vitehub.dev/docs/kv/limits-and-errors#kv_operation_unsupported) shows them side by side.
+`@vite-hub/kv/capabilities` exports the flags of every driver. `vitehub inspect capabilities kv` prints them with the reason for each missing one. The [capabilities table](https://vitehub.dev/docs/kv/hosts#capabilities) shows them side by side.
 
 ## Drivers
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Snapshot } from "../src/babysitter/inbox/store.ts";
-import { approvedIfOutside, directMergeReadiness, feedbackFingerprints, headChecksUnreported, isConventionalTitle, liveMergeReadiness, matchesMergeReviewEvidence, mergeReviewEvidenceKey, resolveBabysitterMerge, snapshotCheckEvidence } from "../src/babysitter/merge.ts";
+import { approvedIfOutside, directMergeReadiness, feedbackFingerprints, headChecksUnreported, isConventionalTitle, liveMergeReadiness, mergeReviewEvidenceKey, resolveBabysitterMerge, snapshotCheckEvidence } from "../src/babysitter/merge.ts";
 import { directMergeBranchSafety, foldMethod, foldParent, isForkHead, runsOnPush, sameRepositoryBranches, stackRetargetBase } from "../src/babysitter/stack.ts";
 
 const head = "a".repeat(40);
@@ -176,33 +176,6 @@ describe("Babysitter merge evidence", () => {
     expect(directMergeReadiness(s, "passed", { reviewedEvidenceKey: key }).ready).toBe(false);
   });
 
-  it.each([false, true])("preserves an assessment after thread authors are loaded (legacy base key: %s)", (legacy) => {
-    const current = snapshot();
-    current.checks.optional = { id: 5, name: "optional", head_sha: head, status: "completed", conclusion: "failure", output: { summary: "runner unavailable" } };
-    current.threads = [
-      { id: "resolved", isResolved: true, comments: [{ id: "comment" }] },
-      { id: "bot-only", isResolved: false, comments: [{ id: "reply", databaseId: 7 }] },
-    ];
-    const assessment = { reviewedEvidenceKey: mergeReviewEvidenceKey(current, {}, legacy), ignoreAssessedBotThreads: true };
-    const maintainerComment = { id: "comment", user: { login: "maintainer", type: "User" } };
-    current.threads = [
-      { ...current.threads[0]!, comments: [maintainerComment] },
-      { ...current.threads[1]!, comments: [{ id: "reply", databaseId: 7, author: { login: "review", __typename: "Bot" } }] },
-    ];
-    expect(directMergeReadiness(current, "passed", assessment)).toEqual({ ready: true, head });
-
-    const resolved = current.threads[0]!;
-    current.threads[0] = { ...resolved, comments: [{ ...maintainerComment, body: "New finding" }] };
-    expect(directMergeReadiness(current, "passed", assessment)).toEqual({ ready: false, reason: "current-head failures need assessment" });
-    current.threads[0] = resolved;
-    current.checks.optional.output = { summary: "assertion failed" };
-    expect(directMergeReadiness(current, "passed", assessment)).toEqual({ ready: false, reason: "current-head failures need assessment" });
-    current.checks.optional.output = { summary: "runner unavailable" };
-
-    current.threads[1] = { ...current.threads[1]!, comments: [{ id: "reply", databaseId: 7, author: { login: "maintainer", __typename: "User" } }] };
-    expect(directMergeReadiness(current, "passed", assessment)).toEqual({ ready: false, reason: "unresolved review threads" });
-  });
-
   const feedbackPolicy = {
     workerAuthors: new Set(["repair[bot]"]),
     ignoreFeedbackAuthors: new Set(["preview[bot]"]),
@@ -255,18 +228,6 @@ describe("Babysitter merge evidence", () => {
     s.pr!.base!.sha = "d".repeat(40);
     expect(mergeReviewEvidenceKey(s, feedbackPolicy)).toBe(assessment.reviewedEvidenceKey);
     expect(directMergeReadiness(s, "passed", assessment).ready).toBe(true);
-  });
-
-  it("accepts assessments stored with the base commit", () => {
-    const s = snapshot();
-    s.reviews.finding = { id: 7, state: "COMMENTED", body: "Handle the empty cursor", user: { login: "review[bot]", type: "Bot" } };
-    const legacyKey = mergeReviewEvidenceKey(s, feedbackPolicy, true);
-    const legacyFeedback = new Set(feedbackFingerprints(s, feedbackPolicy, true));
-    expect(legacyKey).not.toBe(mergeReviewEvidenceKey(s, feedbackPolicy));
-    expect(matchesMergeReviewEvidence(legacyKey, s, feedbackPolicy)).toBe(true);
-    expect(directMergeReadiness(s, "passed", { ...feedbackPolicy, assessedFeedback: legacyFeedback }).ready).toBe(true);
-    s.pr!.base!.sha = "d".repeat(40);
-    expect(matchesMergeReviewEvidence(legacyKey, s, feedbackPolicy)).toBe(false);
   });
 
   it.each(["repository", "ref"])("requires renewed feedback assessment after the base %s changes", (target) => {

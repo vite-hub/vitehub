@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/daemon",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Long-running server processes for ViteHub: one holder, restarts with backoff, stored state, and a graceful stop.",
   "keywords": [
     "daemon",
@@ -70,6 +70,7 @@
     "valibot": "catalog:runtime"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "catalog:database",
     "@types/node": "catalog:tooling",
     "@vite-hub/internal": "workspace:*",
     "drizzle-orm": "catalog:database",

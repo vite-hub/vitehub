@@ -23,6 +23,7 @@ start({
   onOpen() {},
   beforeExit() {},
   openTool: async () => false,
+  menu() {},
   createWindow() {
     const body = document.createElement("div")
     document.body.append(body)

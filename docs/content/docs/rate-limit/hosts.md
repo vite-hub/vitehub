@@ -8,7 +8,7 @@ icon: i-lucide-cloud-cog
 
 ## Compare the drivers
 
-This table lists what each driver supports. `limiter.capabilities` reports the same for a Rate Limiter, and `capabilities.algorithms` lists the algorithms of its driver. A policy with an `algorithm` that the driver cannot count fails when the Rate Limit starts with `RATE_LIMIT_ALGORITHM_UNSUPPORTED` and the reason. A build with a static policy fails the same way. An operation that the driver cannot run returns `RATE_LIMIT_OPERATION_UNSUPPORTED`. A test checks the table against the drivers.
+This table lists what each driver supports. `useRateLimit(name).capabilities` reports the same flags in code, and a custom driver for `createRateLimiter()` lists its `algorithms`. A policy with an `algorithm` that the driver cannot count fails when the Rate Limit starts with `RATE_LIMIT_ALGORITHM_UNSUPPORTED` and the reason. A build with a static policy fails the same way. An operation that the driver cannot run returns `RATE_LIMIT_OPERATION_UNSUPPORTED`. A test checks the table against the drivers.
 
 | Capability | Memory | KV | Durable Object | Cloudflare binding |
 | --- | --- | --- | --- | --- |
@@ -23,21 +23,29 @@ This table lists what each driver supports. `limiter.capabilities` reports the s
 
 ## Inspect generated guarantees
 
-ViteHub writes `.vitehub/rate-limit/manifest.json` at config time for agents and tools to inspect, and refreshes it at build start after KV selects its driver. Application code keeps using the guard. With the `kv` driver, the manifest reports the effective driver in `provider`, and the guarantees: shared KV drivers report `kv`, while stores such as `fs-lite` report the process-local `memory` fallback.
+ViteHub writes `.vitehub/rate-limit/manifest.json` at config time for agents and tools to inspect, and refreshes it at build start after KV selects its driver. Application code keeps using the guard. With the `kv` driver, the manifest reports the effective driver in `driver`, and the guarantees: shared KV drivers report `kv`, while stores such as `fs-lite` report the process-local `memory` fallback.
 
-The manifest records `enforcement`, counter `scope`, `rejectedAttempts`, and supported `windows` when the driver limits them. It does not repeat the optional response metadata. `vitehub inspect definitions` and the Console show the same guarantee in the `Counter` field of each Rate Limit, such as `kv, strict, one counter that every instance shares`.
+The manifest records `enforcement`, counter `scope`, `rejectedAttempts`, and supported `windows` when the driver limits them, and the same `capabilities` flags as the table above. It does not repeat the optional response metadata. `vitehub inspect definitions` and the Console show the same guarantee in the `Counter` field of each Rate Limit, such as `kv, strict, one counter that every instance shares`.
 
 ```json [.vitehub/rate-limit/manifest.json]
 {
-  "schemaVersion": 3,
+  "schemaVersion": 4,
   "rateLimits": [
     {
       "name": "image-upload",
-      "provider": "durable-object",
+      "driver": "durable-object",
+      "enforcement": "strict",
+      "rejectedAttempts": "counted",
+      "scope": "global",
       "capabilities": {
-        "enforcement": "strict",
-        "rejectedAttempts": "counted",
-        "scope": "global"
+        "cost": true,
+        "exactCost": true,
+        "fixed-window": true,
+        "peek": true,
+        "refund": true,
+        "reset": true,
+        "sliding-window": false,
+        "token-bucket": false
       }
     }
   ]
@@ -152,7 +160,7 @@ The Durable Object counts like the [`kv` driver](/docs/rate-limit/limits-and-err
 
 Set `rateLimit: { driver: 'cloudflare-binding' }` to count `10s` and `1m` windows in the [Workers Rate Limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) instead. The binding costs no Durable Object request, but it is best-effort. It checks a local cached count and shares updates asynchronously within each location, so the manifest reports `scope: 'location'`, and calls can pass the limit. It returns no portable quota metadata, so its `429` has no `Retry-After` header, it cannot give back a request, and the Console cannot read or reset it. A policy with `enforcement: 'strict'` and a `10s` or `1m` window fails the build with `RATE_LIMIT_R0015`. A Rate Limit with another window still counts in the Durable Object.
 
-Cloudflare shares binding counters between Workers with the same namespace in one account. So give staging, production, and each separate Worker a unique deployment name. The former `driver: 'cloudflare'` fails the config with `RATE_LIMIT_CLOUDFLARE_DRIVER_RENAMED`.
+Cloudflare shares binding counters between Workers with the same namespace in one account. So give staging, production, and each separate Worker a unique deployment name.
 
 ### Count every window in KV
 
@@ -180,6 +188,6 @@ export default defineConfig({
 :::
 ::
 
-The deployment name separates the counters. The manifest reports `provider: 'kv'`, `enforcement: 'strict'`, and `scope: 'global'`. Cloudflare KV has no atomic `increment`, so a Cloudflare KV store fails the build with `RATE_LIMIT_KV_STORE_UNSUPPORTED`.
+The deployment name separates the counters. The manifest reports `driver: 'kv'`, `enforcement: 'strict'`, and `scope: 'global'`. Cloudflare KV has no atomic `increment`, so a Cloudflare KV store fails the build with `RATE_LIMIT_KV_STORE_UNSUPPORTED`.
 
 Inspect the generated `wrangler.json` entries and test the deployed Worker. A Node script cannot reach a request-scoped Cloudflare binding.

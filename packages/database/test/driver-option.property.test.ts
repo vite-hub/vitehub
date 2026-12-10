@@ -5,7 +5,7 @@ import { propertyRuns } from "../../internal/test-utils/property.ts"
 import { assertDatabaseOptionsDriver } from "../src/config.ts"
 
 const invalidDriver = fc.oneof(
-  fc.constantFrom("libsql", "postgres", "Cloudflare", "cloudflare ", "", "sqlite"),
+  fc.constantFrom("d1", "libsql", "postgres", "Cloudflare", "cloudflare ", "", "sqlite"),
   fc.string({ maxLength: 8 }),
   fc.integer(),
   fc.boolean(),
@@ -15,17 +15,12 @@ const invalidDriver = fc.oneof(
 )
 
 describe("database.driver option (#4745)", () => {
-  it("accepts cloudflare and tells d1 users how to rename it", () => {
+  it("accepts cloudflare", () => {
     expect(() => assertDatabaseOptionsDriver({ driver: "cloudflare" })).not.toThrow()
-    expect(() => assertDatabaseOptionsDriver({ driver: "d1" })).toThrow(expect.objectContaining({
-      code: "DATABASE_UNKNOWN_DRIVER",
-      why: expect.stringContaining("renamed this driver to \"cloudflare\""),
-      fix: expect.stringContaining("driver: \"cloudflare\""),
-    }))
   })
 
-  it("names other invalid driver values in a catalog error", () => {
-    fc.assert(fc.property(invalidDriver.filter(value => value !== "d1"), (value) => {
+  it("names invalid driver values in a catalog error", () => {
+    fc.assert(fc.property(invalidDriver, (value) => {
       expect(() => assertDatabaseOptionsDriver({ driver: value })).toThrow(expect.objectContaining({
         code: "DATABASE_UNKNOWN_DRIVER",
         why: expect.stringContaining(`\`database.driver\` ${JSON.stringify(value)} is not a Database driver`),

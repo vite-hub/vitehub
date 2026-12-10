@@ -15,7 +15,7 @@ const maxTimerDelay = 2_147_483_647
 const maxRetryDelaySeconds = 3600
 
 function readRetryDelaySeconds({ delay }: QueueJobRetryOptions, queue: string): number {
-  const seconds = parseDelay(delay, { legacyUnit: "s", option: "delay" }) / 1000
+  const seconds = parseDelay(delay, { option: "delay" }) / 1000
   if (seconds > maxRetryDelaySeconds) throw queueErrorDiagnostics.QUEUE_RETRY_DELAY_TOO_LONG({ delay: String(delay), queue })
   return Math.ceil(seconds)
 }

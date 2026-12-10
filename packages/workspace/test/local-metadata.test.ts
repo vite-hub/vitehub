@@ -3,7 +3,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, expect, it } from "vitest"
 
+import { syncWorkspaceDefinition } from "../src/lifecycle.ts"
+import { materializeWorkspaceSources } from "../src/sources/materialization.ts"
 import { createLocalWorkspaceStore } from "../src/storage/local.ts"
+
+import type { WorkspaceDefinition, WorkspaceSource } from "../src/core/types.ts"
 
 const roots: string[] = []
 
@@ -89,22 +93,19 @@ it("keeps rejected writes out of metadata and permits a later write", async () =
   await expect(store.getMeta!("ready")).resolves.toBe("updated")
 })
 
-it("isolates nested metadata reads from the cache and later writes", async () => {
+it("freezes nested metadata reads and isolates them from later writes", async () => {
   const { root, metadataPath, store } = await fixture()
   const persisted = { nested: { label: "persisted" }, items: [{ count: 1 }] }
   await store.setMeta!("object", persisted)
   await store.setMeta!("array", persisted.items)
 
   const first = await store.getMeta!("object") as typeof persisted
-  first.nested.label = "changed"
-  first.items[0]!.count = 2
-  const second = await store.getMeta!("object") as typeof persisted
-  expect(second).toEqual(persisted)
-  second.items.push({ count: 3 })
+  expect(() => { first.nested.label = "changed" }).toThrow(TypeError)
+  expect(() => first.items.push({ count: 3 })).toThrow(TypeError)
+  await expect(store.getMeta!("object")).resolves.toEqual(persisted)
 
   const array = await store.getMeta!("array") as typeof persisted.items
-  array[0]!.count = 4
-  array.push({ count: 5 })
+  expect(() => { array[0]!.count = 4 }).toThrow(TypeError)
   await expect(store.getMeta!("array")).resolves.toEqual(persisted.items)
   await expect(store.getMeta!("missing")).resolves.toBeUndefined()
 
@@ -116,3 +117,47 @@ it("isolates nested metadata reads from the cache and later writes", async () =>
   await expect(reopened.getMeta!("object")).resolves.toEqual(persisted)
   await expect(reopened.getMeta!("array")).resolves.toEqual(persisted.items)
 })
+
+it("drops null owner tombstones on the next write", async () => {
+  const { metadataPath, store } = await fixture()
+  await writeFile(metadataPath, JSON.stringify({ ready: "persisted", "workspace-file-owner:a.md": null }))
+  await store.setMeta!("new", "saved")
+  expect(JSON.parse(await readFile(metadataPath, "utf8"))).toEqual({ ready: "persisted", new: "saved" })
+})
+
+it("keeps a null value on a non-owner metadata key", async () => {
+  const { store } = await fixture()
+  await store.setMeta!("cursor", null)
+  await expect(store.getMeta!("cursor")).resolves.toBeNull()
+})
+
+it("deletes a metadata key set to undefined", async () => {
+  const { metadataPath, store } = await fixture()
+  await store.setMeta!("ready", undefined)
+  await expect(store.getMeta!("ready")).resolves.toBeUndefined()
+  expect(JSON.parse(await readFile(metadataPath, "utf8"))).toEqual({})
+})
+
+it("leaves no owner key for a file removed upstream", async () => {
+  const { metadataPath, store } = await fixture()
+  const upstream = new Map([["a.md", "A"], ["b.md", "B"], ["c.md", "C"]])
+  const source: WorkspaceSource = {
+    async getKeys() {
+      return [...upstream.keys()]
+    },
+    async getItem(key) {
+      return { content: upstream.get(key), key }
+    },
+  }
+  const definition: WorkspaceDefinition = { name: "support", sources: { docs: { source, materialize: "startup" } } }
+  await syncWorkspaceDefinition(definition, store)
+  await materializeWorkspaceSources(definition, store)
+  const ownerKeys = async () => Object.keys(JSON.parse(await readFile(metadataPath, "utf8"))).filter(key => key.startsWith("workspace-file-owner:"))
+  expect(await ownerKeys()).toHaveLength(3)
+  upstream.delete("a.md")
+  upstream.delete("b.md")
+  await materializeWorkspaceSources(definition, store)
+  const metadata: Record<string, unknown> = JSON.parse(await readFile(metadataPath, "utf8"))
+  expect(Object.entries(metadata).filter(([key]) => key.startsWith("workspace-file-owner:"))).toEqual([[expect.stringContaining("c.md"), expect.any(Object)]])
+  expect(Object.values(metadata)).not.toContain(null)
+}, 30_000)

@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs"
-import { basename, dirname, relative, resolve } from "pathe"
+import { dirname, relative, resolve } from "pathe"
 
 import {
   createDirectoryDefinitionSource,
@@ -52,7 +52,6 @@ export function serializeGeneratedRegistry(value: unknown): string {
   return JSON.stringify(value).replace(/"__proto__":/g, '["__proto__"]:')
 }
 
-const legacyConfigFilePattern = /^config\.(?:c|m)?[jt]s$/i
 const viteDatabaseSuffixPattern = /\.database\.(?:c|m)?[jt]s$/i
 
 function readDefinitionObjectBody(file: string, exact = false): ObjectExpression | undefined {
@@ -638,23 +637,10 @@ function createDatabaseDefinition(source: string, file: string, name: string, mo
   }
 }
 
-/**
- * The Database name of a file in `server/databases/`: `<name>.ts` or `<name>/index.ts`. A folder with an `index.ts` is
- * one Database, so its other files, such as schema modules and migrations, are not Definitions. Returns undefined for
- * those files. Throws for the `config.ts` files of the former layout.
- */
-export function serverDatabaseName(directory: string, file: string): string | undefined {
-  const name = serverDatabaseDefinitionName(directory, file)
-  if (name && legacyConfigFilePattern.test(basename(file))) {
-    throw databaseErrorDiagnostics.DATABASE_LEGACY_CONFIG_FILE({ file, name: name.includes("/") ? name.slice(0, name.lastIndexOf("/")) : "default" })
-  }
-  return name
-}
-
 function discoverServerDatabases(serverDir: string) {
   return discoverDefinitions<FoundDatabaseDefinition>("database", [
     createDirectoryDefinitionSource("server-databases", [serverDir], "databases", {
-      normalizeName: serverDatabaseName,
+      normalizeName: serverDatabaseDefinitionName,
       createDefinition: ({ file, name }) => createDatabaseDefinition("server-databases", file, name, name === "default" ? "default" : "named"),
     }),
   ])
@@ -842,6 +828,17 @@ export function discoverDatabaseDefinitions(rootDir: string, options: DatabaseDi
   if (!implicit) return []
   const contributed = resolveImplicitDefaultDialect(options.contributions)
   return [implicitDefaultDatabase(postgres ? "postgresql" : contributed, rootDir, postgres)]
+}
+
+export interface AppDatabaseDiscoveryOptions extends Omit<DatabaseDiscoveryOptions, "options"> {
+  database: DatabaseBuildOptions | undefined
+}
+
+export type AppDatabase = DiscoveredDatabaseDefinition & { dialect: DatabaseDialect }
+
+export function discoverAppDatabases(rootDir: string, { database, ...discovery }: AppDatabaseDiscoveryOptions): Map<string, AppDatabase> {
+  const definitions = discoverDatabaseDefinitions(rootDir, { ...discovery, options: database })
+  return new Map(definitions.map(definition => [definition.name, { ...definition, dialect: readDatabaseDefinitionDialect(definition.handler) }]))
 }
 
 function discoverAppDatabaseDefinitions(rootDir: string, options: DatabaseDiscoveryOptions): DiscoveredDatabaseDefinition[] {

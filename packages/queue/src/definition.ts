@@ -67,10 +67,7 @@ export function defineQueue<TSchema extends StandardSchemaV1, TResult = unknown>
   schema: TSchema
 }): QueueDefinition<SchemaOutput<TSchema>, TResult> & { schema: TSchema }
 export function defineQueue<TPayload = unknown, TResult = unknown>(definition: QueueDefinition<TPayload, TResult> & { schema?: undefined }): QueueDefinition<TPayload, TResult>
-export function defineQueue(definition: QueueDefinition, ...removed: unknown[]): QueueDefinition {
-  if (typeof definition === "function" || removed.length) {
-    throw queueErrorDiagnostics.QUEUE_INVALID_DEFINITION({ reason: "`defineQueue(handler, options)` was removed." })
-  }
+export function defineQueue(definition: QueueDefinition): QueueDefinition {
   if (!isRecord(definition)) {
     throw queueErrorDiagnostics.QUEUE_INVALID_DEFINITION({ reason: "`defineQueue()` expects one object with `run`." })
   }

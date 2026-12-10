@@ -265,7 +265,7 @@ export interface RealtimeDocumentStatus {
   /** Message of the latest failed save, cleared by the next successful save. */
   error: string | null
   issues: RealtimeIssue[]
-  savedAt: string | null
+  savedAt: Date | null
   savedBy: RealtimeUser | null
 }
 

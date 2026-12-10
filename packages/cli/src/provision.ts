@@ -112,11 +112,6 @@ function parseArgs(command: ProvisionCommand, args: string[]): ParsedProvisionAr
       if (!host) parsed.error = "Option --host requires a value."
       else parsed.host = host
     }
-    else if (arg === "--provider" || arg?.startsWith("--provider=")) {
-      const value = arg === "--provider" ? args[index + 1] : arg.slice("--provider=".length)
-      const host = value && !value.startsWith("-") ? value : "<cloudflare|vercel>"
-      return { ...parsed, error: `Option --provider is now --host.\nfix: run \`vitehub provision ${command} --host ${host}\`.` }
-    }
     else if (arg) parsed.error = `Unknown provision argument: ${arg}`
   }
   return parsed

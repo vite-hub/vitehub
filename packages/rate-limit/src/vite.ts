@@ -156,7 +156,7 @@ function renderRuntimeInstaller(runtimeConfig: RateLimitRuntimeConfig, kvImport:
     "",
     `const config = ${JSON.stringify(runtimeConfig)}`,
     "export default definePlugin(() => {",
-    "  if (import.meta.prerender) return setRateLimitRuntimeConfig({ driver: 'memory' }, undefined, true)",
+    "  if (import.meta.prerender) return setRateLimitRuntimeConfig({ driver: 'memory', policies: config.policies }, undefined, true)",
     "  setRateLimitRuntimeConfig(config, { driver: () => getKVStoreDriver(), storage: kv, store: 'default' })",
     "  void resolveRateLimitDriver().catch(error => console.error('[vitehub] Rate Limit could not read the KV store. Each request tries again.', error))",
     "})",
@@ -169,14 +169,11 @@ function resolveRateLimitNamespace(configured?: string): string | undefined {
 }
 
 function resolveDriver(options: RateLimitOptions, command: "build" | "serve", nitro: unknown, deferUnknown = false): ResolvedRateLimitDriver | undefined {
-  if (options.driver === undefined && Object.hasOwn(options, "provider")) {
-    // SAFETY: An app config without types still passes the former `provider` key.
-    const provider = (options as { provider?: unknown }).provider
-    throw rateLimitErrorDiagnostics.RATE_LIMIT_RENAMED_PROVIDER_KEY({ value: JSON.stringify(provider) ?? String(provider) })
+  const { driver } = options
+  if (driver === "durable-object" || driver === "cloudflare-binding" || driver === "kv" || driver === "memory") return driver
+  if (driver !== undefined && driver !== "auto") {
+    throw rateLimitErrorDiagnostics.RATE_LIMIT_B0003({ message: `[vitehub] Unknown Rate Limit driver ${JSON.stringify(driver)}.` })
   }
-  const driver: unknown = options.driver
-  if (driver === "cloudflare") throw rateLimitErrorDiagnostics.RATE_LIMIT_CLOUDFLARE_DRIVER_RENAMED()
-  if (options.driver && options.driver !== "auto") return options.driver
   if (command === "serve") return "memory"
   const hosting = getHostingProvider(resolveHost({ nitro }))
   if (hosting === "cloudflare") return "durable-object"
@@ -258,6 +255,9 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
 
   async function writeRuntimeOutput(config: ResolvedConfig, root: string): Promise<void> {
     const runtimeConfig: RateLimitRuntimeConfig = { driver }
+    if (declarations.length > 0) {
+      runtimeConfig.policies = Object.fromEntries(declarations.map(declaration => [declaration.name, declaration.policy]))
+    }
     if (driver === "cloudflare-binding") {
       runtimeConfig.durableObjectPolicies = declarations.filter(declaration => !usesCloudflareBinding(declaration)).map(declaration => declaration.name).sort()
     }
@@ -316,7 +316,7 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
         }],
         resources: () => countsInCloudflare(driver) ? [rateLimitDurableObjectResource()] : [],
         providerOutput: [{
-          description: "Rate Limit manifest with provider and capabilities",
+          description: "Rate Limit manifest with driver and capabilities",
           owner: "rate-limit",
           path: resolve(inspectionRoot(), ".vitehub/rate-limit/manifest.json"),
         }],

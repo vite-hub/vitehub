@@ -565,11 +565,10 @@ describe("vitehub/no-owned-table-writes", () => {
     expect(await codes(noOwnedTableWrites, {
       "package.json": app,
       "scripts/comments-migration.mjs": lines(
-        "import { commentsMigrationSql } from \"vite-hub/comments/database\"",
         "export const dropBackfills = [",
         "  \"UPDATE `vitehub_comment_threads` SET `metadata` = json_remove(`metadata`, '$.version') WHERE `metadata` IS NOT NULL\",",
         "]",
-        "export const sql = [commentsMigrationSql({ from: \"live\" }), ...dropBackfills].join(\";\\n\")",
+        "export const sql = dropBackfills.join(\";\\n\")",
       ),
       "server/databases/default/seed.ts": lines(
         "import { commentThreads } from \"vite-hub/comments/database\"",

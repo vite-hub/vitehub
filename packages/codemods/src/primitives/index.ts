@@ -9,15 +9,14 @@ import { durationText, renames } from "@vite-hub/internal/renames"
 import type { RenameRow } from "@vite-hub/internal/renames"
 import MagicString from "magic-string"
 
+import { planBlobStores } from "./blob-stores.ts"
+import { planRequireCaller } from "./require-caller.ts"
+import { findOption, importedFunction, propertyKey } from "./syntax.ts"
+import type { Planned } from "./syntax.ts"
 import { readDependencies } from "../shared/detect.ts"
 import { listSources } from "../shared/source-files.ts"
 
 import type { Codemod, CodemodContext, CodemodResult, FileEdit, FollowUp } from "../types.ts"
-
-interface Planned {
-  after: string | undefined
-  followUps: Omit<FollowUp, "file">[]
-}
 
 function importedModules(program: ReturnType<typeof parseProgram>): Set<string> {
   const modules = new Set<string>()
@@ -30,36 +29,6 @@ function importedModules(program: ReturnType<typeof parseProgram>): Set<string> 
     for (let count = 1; count <= segments.length; count++) modules.add(segments.slice(0, count).join("/"))
   }
   return modules
-}
-
-function propertyKey(node: Node): string | undefined {
-  if (node.type !== "ObjectProperty" && node.type !== "ObjectMethod") return undefined
-  if (node.key.type === "Identifier" && !node.computed) return node.key.name
-  if (node.key.type === "StringLiteral") return node.key.value
-  return undefined
-}
-
-function findOption(node: Node | undefined, path: string): Node | undefined {
-  const [head = "", ...rest] = path.split(".")
-  if (node?.type !== "ObjectExpression") return undefined
-  const property = node.properties.findLast(entry => propertyKey(entry) === head)
-  if (!rest.length) return property
-  return property?.type === "ObjectProperty" ? findOption(property.value, rest.join(".")) : undefined
-}
-
-function importedFunction(path: NodePath, callee: Node, module: string, name: string): boolean {
-  const [exported, member] = name.split(".")
-  if (member !== undefined) {
-    return callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier" && callee.property.name === member
-      && importedFunction(path, callee.object, module, exported!)
-  }
-  if (callee.type !== "Identifier") return false
-  const binding = path.scope.getBinding(callee.name)?.path
-  if (!binding?.isImportSpecifier() || binding.node.importKind === "type") return false
-  const { imported } = binding.node
-  const declaration = binding.parentPath
-  return imported.type === "Identifier" && imported.name === name && declaration.isImportDeclaration()
-    && declaration.node.importKind !== "type" && (module ? [`vite-hub/${module}`, `@vite-hub/${module}`] : ["vite-hub"]).includes(declaration.node.source.value)
 }
 
 function optionCall(handler: NodePath, keys: readonly string[]): NodePath | undefined {
@@ -229,7 +198,7 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
       }
       else if (field) followUps.push({ line: line(property), message: `The context of \`${field.call}({ ${field.option} })\` no longer has \`${field.from}\`. ${field.fix}` })
       const row = resultRows(path, node.object.name, present).find(entry => entry.from === property.name)
-      if (row) followUps.push({ line: line(property), message: `The result of \`${row.use}()\` no longer has \`${row.from}\`. Read \`${row.to}\` instead.` })
+      if (row) followUps.push({ line: line(property), message: `The result of \`${row.use}()\` no longer has \`${row.from}\`. ${row.fix ?? `Read \`${row.to}\` instead.`}` })
       return
     }
     if (node.type === "ObjectProperty" && path.parentPath?.isObjectPattern()) {
@@ -308,7 +277,7 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
         }
         continue
       }
-      if (row.kind === "removed-export" || row.kind === "renamed-result-field" || row.kind === "renamed-error-code" || row.kind === "renamed-method" || row.kind === "renamed-handle-field" || row.kind === "context-field" || row.kind === "removed-method" || row.kind === "tuple-result") continue
+      if (row.kind === "removed-export" || row.kind === "renamed-result-field" || row.kind === "renamed-error-code" || row.kind === "renamed-method" || row.kind === "renamed-handle-field" || row.kind === "context-field" || row.kind === "removed-method" || row.kind === "tuple-result" || row.kind === "note") continue
       if (!importedFunction(path, node.callee, row.module, row.call)
         && (row.kind !== "renamed-option" || row.module !== "workspace" || workspaceOptionCall(path, callee) !== row.call)) continue
       const options = node.arguments[row.kind === "renamed-option" ? row.argument ?? 0 : 0]
@@ -369,13 +338,26 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
   return changed || followUps.length ? { after: changed ? output.toString() : undefined, followUps } : undefined
 }
 
+export function planPrimitives(file: string, code: string): Planned | undefined {
+  let current = code
+  let after: string | undefined
+  const followUps: Planned["followUps"] = []
+  for (const step of [(text: string) => planRenames(file, text, renames), (text: string) => planRequireCaller(file, text), (text: string) => planBlobStores(file, text)]) {
+    const planned = step(current)
+    if (!planned) continue
+    if (planned.after !== undefined) after = current = planned.after
+    followUps.push(...planned.followUps)
+  }
+  return after !== undefined || followUps.length ? { after, followUps } : undefined
+}
+
 async function plan(cwd: string): Promise<{ edits: FileEdit[], followUps: FollowUp[] }> {
   const edits: FileEdit[] = []
   const followUps: FollowUp[] = []
   for (const file of await listSources(cwd)) {
     const before = await readFile(join(cwd, file), "utf8")
     try {
-      const result = planRenames(file, before, renames)
+      const result = planPrimitives(file, before)
       if (!result) continue
       if (result.after !== undefined) edits.push({ path: file, before, after: result.after })
       followUps.push(...result.followUps.map(followUp => ({ ...followUp, file })))
@@ -412,7 +394,8 @@ export const primitives: Codemod = {
     if (!(await hasViteHub(cwd))) return undefined
     for (const file of await listSources(cwd)) {
       try {
-        if (planRenames(file, await readFile(join(cwd, file), "utf8"), renames)?.after !== undefined) return { reason: `${file} uses a renamed option, a renamed error code, or a number duration` }
+        const result = planPrimitives(file, await readFile(join(cwd, file), "utf8"))
+        if (result?.after !== undefined || result?.followUps.length) return { reason: `${file} uses a primitive API that needs migration` }
       }
       catch {
         continue

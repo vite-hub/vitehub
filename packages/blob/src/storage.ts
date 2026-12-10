@@ -17,11 +17,12 @@ import { byteRangeBounds } from "./internal/byte-range.ts"
 import type { Result } from "@vite-hub/runtime"
 
 import type { BlobCapabilities } from "./capabilities.ts"
-import type { BlobDeletePrefixOptions, BlobDeletePrefixResult, BlobDriverAdapter, BlobDriverMultipartUpload, BlobDriverPutCondition, BlobErrorCode, BlobListOptions, BlobMultipartUpload, BlobObject, BlobPutOptions, BlobServeResponseOptions, BlobSignOptions, BlobStorage } from "./types.ts"
+import type { BlobDeletePrefixOptions, BlobDeletePrefixResult, BlobDriverAdapter, BlobDriverMultipartUpload, BlobDriverPutCondition, BlobErrorCode, BlobGetOptions, BlobListOptions, BlobMultipartUpload, BlobObject, BlobPutOptions, BlobServeResponseOptions, BlobSignOptions, BlobStorage } from "./types.ts"
 import type { BlobImagesOptions, BlobImageTransformer } from "./media/types.ts"
 import { blobErrorDiagnostics, blobErrors } from "./error-diagnostics.ts"
 import { blobDriverCapabilities } from "./internal/driver-capabilities.ts"
 import { downloadDisposition, isActiveContentType } from "./internal/active-content.ts"
+import { checkBlobReadSize, readBlobBytes } from "./internal/bounded-read.ts"
 import { matchesETag, parseByteRange, selectByteRange } from "./internal/serve-request.ts"
 import { edgeCacheKey, keepInEdgeCache, matchEdgeCache } from "./internal/edge-cache.ts"
 import isBlob from "./internal/is-blob.ts"
@@ -352,11 +353,28 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       ))
     },
     delete: deleteObjects,
-    async get(pathname: string) {
+    async get(pathname: string, { maxBytes }: BlobGetOptions = {}) {
       const [pathError, normalizedPathname] = checkRequestPathname(pathname)
       if (pathError) return [pathError, undefined]
+      if (maxBytes !== undefined && !(Number.isSafeInteger(maxBytes) && maxBytes >= 0))
+        return [blobErrors.BLOB_READ_LIMIT_INVALID({ maxBytes: String(maxBytes) }), undefined]
       if (isInternalPath(normalizedPathname)) return [undefined, null]
-      return blobResult("get", store, () => driver.get(normalizedPathname))
+      if (maxBytes === undefined) return blobResult("get", store, () => driver.get(normalizedPathname))
+      return blobResult("get", store, async () => {
+        if (driver.getBounded) return driver.getBounded(normalizedPathname, maxBytes)
+        if (driver.getStream) {
+          const read = await driver.getStream(normalizedPathname)
+          if (!read) return null
+          const bytes = await readBlobBytes(normalizedPathname, maxBytes, read.body, read.object.size)
+          return new Blob([bytes], { type: read.object.contentType ?? "" })
+        }
+        const object = await driver.head(normalizedPathname)
+        if (!object) return null
+        checkBlobReadSize(normalizedPathname, maxBytes, object.size)
+        const file = await driver.get(normalizedPathname)
+        checkBlobReadSize(normalizedPathname, maxBytes, file?.size)
+        return file
+      })
     },
     async stream(pathname, options = {}) {
       const [pathError, normalizedPathname] = checkRequestPathname(pathname)

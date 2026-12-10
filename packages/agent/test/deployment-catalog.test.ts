@@ -83,7 +83,6 @@ function deploymentRuntimeModules(): Map<string, string> {
       "    webhook,",
       "  })",
       "}",
-      "export const createWebhookRequest = input => new Request(input.url, { ...input, ...(input.body ? { duplex: 'half' } : {}) })",
       "export const hasChannelChatRoute = agent => agent.description !== 'broken'",
       "export const createChannelChatRouteHandler = agent => async (_request, options) => handle('chat', agent, undefined, options)",
       "export const createChannelWebhookRouteHandler = agent => async (request, webhook, options) => { capture().webhookRequest = { body: await request.text(), signature: request.headers.get('x-hub-signature-256') }; return handle('webhook', agent, webhook, options) }",
@@ -340,7 +339,7 @@ afterEach(async () => {
 })
 
 const unknownAgentMessage = "No Agent has this name. Check the name that you pass to useAgent() or put in the route path."
-const missingChatRouteMessage = "The Agent \"broken\" has no chat route. Add a web chat Channel to it: channels: { web: webChat() }, with webChat from vite-hub/channels/adapters."
+const missingChatRouteMessage = "The Agent \"broken\" has no chat route. Add a web chat Channel to it: channels: { web: webChat() }, with webChat from vite-hub/agent/channels."
 
 describe("generated Agent deployment catalog", () => {
   beforeEach(async () => {

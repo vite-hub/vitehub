@@ -62,7 +62,7 @@ export default defineEventHandler(async () => {
 | `DATABASE_EXPORT_FAILED` | Printed by `vitehub database export`, which then exits with code 1 |
 | `DATABASE_MIGRATION_BACKUP_FAILED`, `DATABASE_MIGRATION_BACKUP_UNSUPPORTED`, `DATABASE_MIGRATION_DATA_LOSS`, `DATABASE_MIGRATION_FAILED`, `DATABASE_MIGRATE_ON_START_UNSUPPORTED` | When a Node server migrates on start, before it listens. `DATABASE_MIGRATION_BACKUP_UNSUPPORTED` and `DATABASE_MIGRATE_ON_START_UNSUPPORTED` also fail the build |
 | `DATABASE_SEED_FAILED`, `DATABASE_SEED_NOT_FOUND`, `DATABASE_SEED_PENDING_MIGRATIONS` | Printed by `vitehub seed`, which then exits with code 1 |
-| `DATABASE_DRIZZLE_OPTION_REMOVED`, `DATABASE_INVALID_DIALECT`, `DATABASE_INVALID_DRIVER`, `DATABASE_INVALID_NAME`, `DATABASE_INVALID_OPTIONS`, `DATABASE_UNKNOWN_OPTION` | By `defineDatabase()`, or by the build when it reads the Definition |
+| `DATABASE_INVALID_DIALECT`, `DATABASE_INVALID_DRIVER`, `DATABASE_INVALID_NAME`, `DATABASE_INVALID_OPTIONS`, `DATABASE_UNKNOWN_OPTION` | By `defineDatabase()`, or by the build when it reads the Definition |
 | Every other code | During discovery, the build, or `vitehub provision run` |
 
 ## D1 limits
@@ -143,7 +143,7 @@ A warning, printed once per database when it opens. The Database Definition has 
 
 ### DATABASE_PGLITE_NOT_INSTALLED
 
-A Postgres Database runs on PGlite in development, and the app cannot load `@electric-sql/pglite`. It runs on PGlite when the Definition sets `driver: "pglite"`, or when `driver` is unset and there is no Hyperdrive binding, `connection.url`, or PG* variable. Install PGlite with `pnpm add -D @electric-sql/pglite`, or remove `driver: "pglite"` and set `connection.url` to a Postgres server. See [Run Postgres locally with PGlite](/docs/database/postgres#run-postgres-locally-with-pglite).
+A Postgres Database runs on PGlite in development or in an app test, and the app cannot load `@electric-sql/pglite`. It runs on PGlite when the Definition sets `driver: "pglite"`, when `driver` is unset and there is no Hyperdrive binding, `connection.url`, or PG* variable, and always in an app test with `vite-hub/test`. Install PGlite with `pnpm add -D @electric-sql/pglite`, or remove `driver: "pglite"` and set `connection.url` to a Postgres server. See [Run Postgres locally with PGlite](/docs/database/postgres#run-postgres-locally-with-pglite).
 
 ### DATABASE_NOT_FOUND
 
@@ -173,7 +173,7 @@ A migrations folder has the layout of Drizzle Kit 0.x, flat `.sql` files and `me
 
 A pending migration drops a table, column, or schema, deletes every row of a table, or rebuilds a SQLite table without one of its columns. A table that an earlier pending migration created or dropped does not count, because it has no old rows. For PostgreSQL, a table name without a schema counts until the run drops or renames that table, or runs a statement that can change the search path (`SET`, `RESET`, `SELECT`, `DO`, `CALL`, a schema statement, or `CREATE TEMP TABLE`). `TRUNCATE` needs `ONLY` on every target without `CASCADE`. After a SQLite temporary table is created, later losses stay in the check, because unqualified names can switch between temporary and permanent tables. `error.why` names each migration and statement.
 
-Run `vitehub database migrate --dry-run` to read the SQL. To keep the data, change the schema or edit the migration. To accept the loss, back up the data and run `vitehub database migrate --allow-data-loss`. With `migrateOnStart`, the server throws this at startup and handles no requests. Back up the data and set `migrateOnStart: { allowDataLoss: true }` to accept the loss, or start the built server once with `VITEHUB_DATABASE_ALLOW_DATA_LOSS=1`.
+Run `vitehub database migrate --dry-run` to read the SQL. To keep the data, change the schema or edit the migration. To accept the loss, back up the data and run `vitehub database migrate --allow-data-loss`. With `migrateOnStart`, the server throws this at startup and handles no requests. Back up the data and set `migrateOnStart: { allowDataLoss: ["<migration folder>"] }` to accept the loss of the migrations that you name, or `allowDataLoss: true` to accept every pending migration. To accept it for one start of the built server, set `VITEHUB_DATABASE_ALLOW_DATA_LOSS` to a comma-separated list of migration folder names, or to `1` for every migration.
 
 ### DATABASE_MIGRATION_FAILED
 
@@ -195,7 +195,7 @@ When a pending file starts with `-- vitehub:no-transaction`, the run commits the
 
 ### DATABASE_MIGRATE_ON_DEPLOY_UNSUPPORTED
 
-`migrateOnDeploy` puts `wrangler d1 migrations apply` before `wrangler deploy`, so it works only for a Cloudflare build where each Database has a D1 binding. The build fails for another host, a Database on D1 over HTTP or Postgres, a Nitro deploy command that is not a shell command, or a Nuxt build that learns its Cloudflare preset after the Database module configures Nitro. Build with the Cloudflare host and a D1 binding for each Database, or remove `migrateOnDeploy` and run `vitehub database migrate` before you deploy. See [Migrate when you deploy](/docs/database/migrations#migrate-when-you-deploy).
+`migrateOnDeploy` puts `wrangler d1 migrations apply` before `wrangler deploy` for D1 bindings, and applies Postgres migrations after a deploy build on Cloudflare and Vercel. The build fails for another host, a Database on D1 over HTTP or PGlite, a SQLite Database on Vercel, a Nitro deploy command that is not a shell command, or a Nuxt build that learns its Cloudflare preset after the Database module configures Nitro. Build with the Cloudflare or Vercel host, or remove `migrateOnDeploy` and run `vitehub database migrate` before you deploy. See [Migrate when you deploy](/docs/database/migrations#migrate-when-you-deploy).
 
 ## Export errors
 
@@ -218,10 +218,6 @@ The database has migrations that it has not applied, so the seed could write to 
 `vitehub seed` cannot run the seed. `error.why` has the reason, such as a remote database without `--remote`, `--remote` for a local database, a seed file that cannot load or has no default export function, or an error that the seed throws, in `error.cause`. The database keeps the rows that the seed wrote before the error. Write them in one `db.transaction()` to keep all or none.
 
 ## Definition errors
-
-### DATABASE_DRIZZLE_OPTION_REMOVED
-
-The Definition sets `drizzle`. Drizzle 1.0 has no `casing` option on the database, so ViteHub removed the `drizzle` option. Declare each table with `snakeCase.table()` from `drizzle-orm/sqlite-core` or `drizzle-orm/pg-core` to map camelCase keys to snake_case columns.
 
 ### DATABASE_INVALID_DIALECT
 
@@ -288,10 +284,6 @@ The options of one database come from more than one Nuxt layer, or the app Defin
 ### DATABASE_LAYER_TABLE_CONFLICT
 
 Two Nuxt layers declare the same table in one database. Rename one, or declare the table in the app Definition to replace both.
-
-### DATABASE_LEGACY_CONFIG_FILE
-
-A Database Definition still uses `config.ts`. The Database `<name>` is now `server/databases/<name>.ts` or `server/databases/<name>/index.ts`, and its migrations are in `server/databases/<name>/migrations/`. The former `server/databases/config.ts` is the `default` Database: move it to `server/databases/default/index.ts` with the files beside it, and move `server/databases/migrations/` to `server/databases/default/migrations/`. Update the imports after the moves.
 
 ### DATABASE_MISSING_D1_RESOURCE
 

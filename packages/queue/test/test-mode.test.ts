@@ -91,15 +91,19 @@ it.each<QueueDriver>(["local", "vercel"])("deduplicates %s sends and batches by 
   const queue = namedQueueHandle("welcome")
   const [error, first] = await queue.send({ userId: 1 }, { idempotencyKey: "signup" })
   expect(error).toBeUndefined()
-  expect(await queue.send({ userId: 2 }, { idempotencyKey: "signup" })).toEqual([undefined, first])
+  expect(first).toEqual({ messageId: expect.any(String), status: "queued" })
+  expect(await queue.send({ userId: 2 }, { idempotencyKey: "signup" })).toEqual([undefined, { ...first, status: "duplicate" }])
   const [batchError, batch] = await queue.sendBatch([
     { payload: { userId: 3 }, idempotencyKey: "signup" },
     { payload: { userId: 4 }, idempotencyKey: "digest" },
     { payload: { userId: 5 }, idempotencyKey: "digest" },
   ])
   expect(batchError).toBeUndefined()
-  expect(batch?.sent[0]).toMatchObject({ ...first, index: 0 })
-  expect(batch?.sent[2]?.messageId).toBe(batch?.sent[1]?.messageId)
+  expect(batch?.sent).toEqual([
+    { ...first, index: 0, status: "duplicate" },
+    { index: 1, messageId: expect.any(String), status: "queued" },
+    { index: 2, messageId: batch?.sent[1]?.messageId, status: "duplicate" },
+  ])
 
   const otherQueue = namedQueueHandle("digest")
   await otherQueue.send({ userId: 6 }, { idempotencyKey: "signup" })
@@ -144,14 +148,8 @@ it.each([{ driver: "cloudflare" }, { driver: "local", rules: "cloudflare" }] as 
   expect(queue.capabilities.idempotency).toBe(true)
   const first = await queue.send({ first: true }, queue.capabilities.idempotency ? options : {})
   expect(first).toMatchObject([undefined, { status: "queued" }])
-  expect(await queue.send({}, options)).toEqual(first)
+  expect(await queue.send({}, options)).toEqual([undefined, { ...first[1], status: "duplicate" }])
   expect(mode.peek("queue")).toMatchObject([{ payload: { first: true } }])
-})
-
-it("rejects only the batch item with an explicitly undefined legacy timing key", async () => {
-  const queue = namedQueueHandle("welcome")
-  expect(await queue.sendBatch([{ payload: {} }, { payload: {}, delaySeconds: undefined } as never])).toMatchObject([undefined, { errors: [{ code: "QUEUE_OPERATION_UNSUPPORTED", index: 1 }], sent: [{ index: 0 }] }])
-  expect(mode.peek("queue")).toHaveLength(1)
 })
 
 it("reports a deferred validation failure through the host task and dispatch-error hook", async () => {

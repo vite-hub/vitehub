@@ -1,7 +1,8 @@
 import { defineHandler } from "h3"
 import { defineAgent } from "@vite-hub/agent"
 import { chat } from "@vite-hub/agent/capabilities"
-import { createWebhookRequest, createChannelChatRouteHandler } from "@vite-hub/agent/server/internal"
+import { createWebhookRequest } from "../../channels/src/server/internal.ts"
+import { createChannelChatRouteHandler } from "@vite-hub/agent/server/internal"
 import { getStandardContext, installStandardContext } from "@vite-hub/runtime/internal/h3"
 import { afterEach, describe, expect, it, vi } from "vitest"
 

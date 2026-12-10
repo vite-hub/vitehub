@@ -84,6 +84,7 @@ export default defineConfig({
       "src/runtime/relations.ts",
       "src/runtime/request-stats.ts",
       "src/runtime/state.ts",
+      "src/runtime/transaction.ts",
       "src/runtime/use-database.ts",
       "src/runtime/virtual-databases.ts",
       "src/runtime/virtual-migrations.ts",
@@ -99,7 +100,6 @@ export default defineConfig({
             types: "./dist/virtual.d.ts",
             import: "./dist/virtual.js",
           },
-          "./runtime/cloudflare-env": "./dist/runtime/state.js",
         });
       },
       inlinedDependencies: false,

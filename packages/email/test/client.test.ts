@@ -1,5 +1,5 @@
 import { runInNewContext } from "node:vm"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, expectTypeOf, it, vi } from "vitest"
 
 import { createEmail } from "../src/index.ts"
 import { emailProviderError } from "../src/provider.ts"
@@ -134,44 +134,6 @@ describe("createEmail", () => {
       subject: message.subject,
       to: message.to,
     }))
-  })
-
-  it.each([
-    ["template", { template: { id: "welcome" } }, "html"],
-    ["react", { react: {} }, "html"],
-    ["jsx", { jsx: {} }, "html"],
-    ["mjml", { mjml: "<mjml />" }, "html"],
-    ["handlebars", { handlebars: "Hello {{name}}" }, "html"],
-    ["handlebarsVars", { handlebarsVars: { name: "Maxi" } }, "html"],
-    ["liquid", { liquid: "Hello {{ name }}" }, "html"],
-    ["liquidVars", { liquidVars: { name: "Maxi" } }, "html"],
-    ["personalizations", { personalizations: [{ to: "one@example.com" }] }, "one message per recipient"],
-    ["preheader", { preheader: "Preview" }, "html"],
-    ["tracking", { tracking: { opens: false } }, "provider dashboard"],
-    ["sandbox", { sandbox: true }, "test recipient"],
-    ["raw", { raw: "From: hello@example.com\r\n\r\nHello" }, "attachments"],
-    ["amp", { amp: "<html amp4email>" }, "html"],
-    ["dsn", { dsn: { notify: ["FAILURE"] } }, "Remove it"],
-    ["locale", { locale: "en" }, "locale"],
-    ["stream", { stream: "transactional" }, "Remove it"],
-  ])("rejects the removed %s field before the driver runs", async (field, extra, fix) => {
-    const initialize = vi.fn()
-    const driver = { ...fixtureDriver(), initialize }
-    const input = { ...message, ...extra } as EmailMessage
-    const error = await sendError(createEmail({ driver }), input)
-
-    expect(error).toMatchObject({ code: "EMAIL_INVALID_MESSAGE", cause: { code: "INVALID_OPTIONS", driver: "fixture" } })
-    expect(error?.cause).toHaveProperty("message", expect.stringContaining(`\`${field}\``))
-    expect(error?.cause).toHaveProperty("message", expect.stringContaining(fix))
-    expect(initialize).not.toHaveBeenCalled()
-    expect(driver.send).not.toHaveBeenCalled()
-  })
-
-  it("ignores a removed field that is undefined", async () => {
-    const driver = fixtureDriver()
-    const input = { ...message, template: undefined }
-
-    await expect(createEmail({ driver }).send(input)).resolves.toEqual([undefined, { driver: "fixture", id: "provider-1" }])
   })
 
   it("rejects a message without a body before the driver runs", async () => {
@@ -321,7 +283,10 @@ describe("createEmail", () => {
     const cause = Object.assign(new Error("slow down"), { code: "RATE_LIMIT" as const, driver: "custom", retryable: true })
     const client = createEmail({ driver: fixtureDriver(async () => [cause, undefined]) })
 
-    expect(await sendError(client)).toMatchObject({ code: "EMAIL_RATE_LIMITED", why: expect.stringContaining("custom") })
+    const error = await sendError(client)
+    expect(error).toMatchObject({ code: "EMAIL_RATE_LIMITED", why: expect.stringContaining("custom") })
+    expectTypeOf(error?.toJSON().retryable).toEqualTypeOf<boolean | undefined>()
+    expect(error?.toJSON().retryable).toBe(true)
   })
 })
 

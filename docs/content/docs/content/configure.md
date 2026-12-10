@@ -98,6 +98,7 @@ export default defineContent({
 | `fields` | `Record<string, StandardSchema>` | One validator per frontmatter field. |
 | `label` | `string \| { singular, plural }` | Display name, such as `'Posts'`. Pass `{ singular: 'Person', plural: 'People' }` for irregular plurals, so the Console shows **New person**. Defaults to the collection name in title case. |
 | `titleField` | `string` | The string field that names a document in lists, search, and the editor title. Defaults to the first string field among `title`, `name`, `label`, and `heading`, then the first required string field. |
+| `sort` | `{ field, direction? }` | The order of `list()` and the Console list when the call gives no `sort`, such as `{ field: 'date', direction: 'desc' }`. `field` must name one of `fields`, or `documents()` throws `CONTENT_DOCUMENTS_SORT_INVALID`. `direction` is `asc` (default) or `desc`. `vitehub content schema` and the Console Fields list show it as "Sorted by". Defaults to id order. |
 | `search` | `string[]` | Fields that `list({ search })` matches. Defaults to all string fields plus the body. |
 | `components` | `Record<string, DocumentComponent>` | Comark components that bodies can use, keyed by tag, such as `alert` for `::alert`. The Console editor offers them in its `/` menu. Each takes `kind` (`block` or `inline`, default `block`), `label`, `description`, and `props` as `{ type: 'string' \| 'number' \| 'boolean' \| 'json' \| 'image' \| 'file', default? }`. An `image` or `file` prop opens the Media picker of `image()` and `file()` fields, limited to `store` when set. It stores the file as a string: its served URL, or its Blob pathname if the store is not served. Content stores the Markdown as written and does not check component use. |
 | `url` | `string \| ({ id, data }) => string \| null` | Each document's public URL, such as `'/blog/:id'`. Reads return it as `document.url`. Sitemaps and canonical links use it, and [`content.resolve(path)`](#find-the-document-of-a-page) maps a page back to its document. See [Document URLs](/docs/content/seo#document-urls). |
@@ -105,6 +106,8 @@ export default defineContent({
 | `editing` | `{ lease?: boolean }` | `lease: false` lets several sessions edit a document at once. By default, one session at a time holds the edit lease. See [Editing together](/docs/content/editing-together#opt-out-per-collection). |
 
 A document id is the file path below the collection folder, without extension: `posts/hello.md` is `hello`, `posts/2026/launch.md` is `2026/launch`. The Markdown after the frontmatter is the `body`.
+
+To start from files that you already have, run [`vitehub content infer 'posts/**/*.md'`](/docs/content/cli#infer-fields). It prints the `documents()` call that fits them.
 
 ### Several folders
 
@@ -122,6 +125,8 @@ The Console's new-document form offers each glob's folder and builds the path th
 ::warning
 Adding a glob can change existing ids. Ids are relative to the folder all globs share, so a glob in another folder moves that folder up: `posts/**/*.md` has ids like `hello`, but `['posts/**/*.md', 'news/*.md']` has ids like `posts/hello`. Schedules, saved `expect` entries, and links with ids then point at other documents. Ids stay the same when the new glob is inside the current folder, such as `['posts/**/*.md', 'posts/archive/**/*.md']`. Otherwise, change the collection `url` so URLs stay the same, publish or cancel pending schedules first, and expect each document's history under its new id.
 ::
+
+To change the id of one document, use [`rename()`](/docs/content/server-api#rename) or `vitehub content rename`. Its history then follows the old id.
 
 ### Find the document of a page
 
@@ -209,12 +214,47 @@ The [Console editor](/docs/content/console#translations) switches between locale
 
 `fields` is a record, not one object schema, so each field can come from a different library. Zod 4 and Valibot object schemas reject other libraries' validators, such as `image()`. A record accepts any [Standard Schema](https://standardschema.dev) as written.
 
-`vite-hub/content` exports every field helper: `image()` and `file()` for a [Blob reference](/docs/blob/server-api#blob-reference-schemas) (also exported by `vite-hub/blob`), `seo()`, and `optional()`. The Workspace `file()` mount loader from `vite-hub/workspace` is a different helper. To use both, rename one import, such as `import { file as fileField } from 'vite-hub/content'`.
+`vite-hub/content` exports every field helper: `image()` and `file()` for a [Blob reference](/docs/blob/server-api#blob-reference-schemas) (also exported by `vite-hub/blob`), `seo()`, `reference()`, `color()`, `markdown()`, and `optional()`. The Workspace `file()` mount loader from `vite-hub/workspace` is a different helper. To use both, rename one import, such as `import { file as fileField } from 'vite-hub/content'`.
+
+`markdown()` stores Markdown text in a JSON or YAML document, such as opening hours on a settings singleton. The Console edits it with the same editor as a document body, in a full-width row, and the Agent tool input describes it as Markdown. If the rich editor cannot keep the Markdown unchanged, the field shows a text area to edit the source. Render it with `renderContentHtml()`.
+
+`color()` stores a hex color such as `#1e90ff`. The Console shows it as a swatch that opens the color picker, next to a hex text input, and a value that is not a `#rrggbb` color is a field error. Wrap it in `optional()` when the field can be empty.
 
 - **Typed data.** `data` has each field's output type, so `date` is a `Date`. `save()` takes the input type.
 - **Optional fields.** A field is optional when its validator accepts a missing value, as with `.optional()` or `.default()`. Wrap a validator without `.optional()` in `optional()` from `vite-hub/content`.
 - **Stored values.** Saved frontmatter is YAML. Values go through a JSON round trip before validation, so a `Date` is stored as an ISO string. Use validators that accept the stored form, such as `z.coerce.date()`, not `z.date()`. Nested objects and lists are YAML blocks, one value per line, so a diff shows what changed.
+- **Hand-written frontmatter stays when possible.** A save with LF line endings and block-style YAML writes only the keys whose value changed. Comments, quotes, and the order of the other keys stay. A new key goes after the key before it in field order. New documents, CRLF files, and frontmatter that cannot be edited safely render in field order. For example, a YAML alias can make a change to one key affect another.
 - **Other keys.** Frontmatter keys without a field stay in the file and are left out of `data`.
+
+#### References
+
+`reference('authors')` stores the id of a document of the `authors` collection, as a plain string. `reference('posts', { many: true })` stores a list of ids. Zod and Valibot arrays reject other libraries' validators, so use `{ many: true }`, not `z.array(reference('posts'))`.
+
+```ts [server/content.ts]
+import { defineContent, optional, reference } from 'vite-hub/content'
+import { documents } from 'vite-hub/content/collections'
+import { z } from 'zod'
+
+export default defineContent({
+  workspace: 'site',
+  collections: {
+    authors: documents({ path: 'authors/*.json', fields: { name: z.string() } }),
+    posts: documents({
+      path: 'posts/**/*.md',
+      fields: {
+        title: z.string(),
+        author: reference('authors'),
+        related: optional(reference('posts', { many: true })),
+      },
+    }),
+  },
+})
+```
+
+- **Plain ids.** `get()` and `list()` return the id, such as `author: 'ada'`. Content does not load the referenced document. Read it with `content.collection('authors').get(post.data.author)`.
+- **Unknown collections.** A collection name that is not in `collections` fails when `defineContent()` runs, with `CONTENT_REFERENCE_COLLECTION_UNKNOWN`.
+- **Missing targets.** A reference to a document that does not exist is not a field issue. The draft saves and publishes. `vitehub content status` lists it as a warning, and [`content.missingReferences()`](/docs/content/server-api#references) returns it.
+- **JSON Schema.** The field is `{ type: 'string', 'x-vitehub-document': { collection: 'authors' } }`, or an array with that `items` schema, so the Console and Agents know the target collection.
 
 ### Singletons and data files
 
@@ -543,7 +583,7 @@ Content's collaborative editor and the Console use `createContentEditorCodec()` 
 
 ### Render HTML on the server
 
-A server route without Vue renders a document with `renderContentHtml()` from `vite-hub/content`. It uses Content's Comark UI preset, so math and other preset components render as HTML. You do not install `@comark/html` or `comark-ui`.
+A server route without Vue renders a document with `renderContentHtml()` from `vite-hub/content`. It uses Content's Comark UI preset, so math and other preset components render as HTML. You do not install `@comark/html` or `comark-ui`. It also takes a Markdown string, such as a `markdown()` field value: `await renderContentHtml(settings.data.hours)` for the document that `get()` returns.
 
 ```ts [server/routes/guides/[slug].get.ts]
 import { defineHandler, getRouterParam } from 'vite-hub/server'

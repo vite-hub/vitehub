@@ -9,7 +9,7 @@ import type { DoctorRule, RuleContext } from "vite-doctor/extension"
 import { callArguments, defaultExport, isFunctionNode, isIdentifier, isNode, isNodeType, moduleSourceVisitors, numberValue, objectProperties, objectProperty, objectValue, propertyName, resolver, semanticParent, stringValue, unwrap, vitehubModule, walkScript } from "../ast.ts"
 import type { AstNode, Resolver } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
-import { checkErrorCode, checkNumberDurations, checkOptions, checkRemovedCall, checkRemovedImports, contextFieldVisitors, handleFieldVisitors, renamedMethodVisitors, resultFieldVisitors, tupleResultVisitors, workspaceOptionCall } from "./renames.ts"
+import { checkNumberDurations, checkOptions, checkRemovedCall, checkRemovedImports, resultFieldVisitors } from "./renames.ts"
 import { viteHubInventory } from "../inventory.ts"
 import { frameworkConfig, highestConfigLayer, standaloneConfig, workspacePrefix } from "../config-object.ts"
 import { closestViteHubOptionKey, isViteHubOptionKey, viteHubNestedOptionKeys } from "../../option-checks.ts"
@@ -278,11 +278,8 @@ export const rateLimitCapabilityLimiter: DoctorRule = createRule({
         const options = unwrap(callArguments(node)[0])
         if (!isNodeType(options, "ObjectExpression") || objectProperties(options).some(property => property.type === "SpreadElement")) return
         if (objectProperty(options, "limiter")) return
-        const inline = ["limit", "window", "store"].filter(name => objectProperty(options, name))
         ctx.report(diagnostics.VHUB0029({
-          why: inline.length
-            ? `\`rateLimit()\` no longer accepts the inline \`${inline.join("`, `")}\` options. Without \`limiter\`, the Capability throws \`AGENT_R0162\` on the first Invocation.`
-            : "`rateLimit()` needs a `limiter`. Without it, the Capability throws `AGENT_R0162` on the first Invocation.",
+          why: "`rateLimit()` needs a `limiter`. Without it, the Capability throws `AGENT_R0162` on the first Invocation.",
           fix: "Pass a Rate Limiter: `rateLimit({ limiter: createRateLimiter({ driver: memoryRateLimitDriver(), limit: 20, window: \"1m\" }) })`, with `createRateLimiter` from `vite-hub/rate-limit` and `memoryRateLimitDriver` from `vite-hub/rate-limit/drivers/memory`.",
         }), { range: ctx.range(node) })
       },
@@ -534,77 +531,6 @@ export const noNuxtHubLeftovers: DoctorRule = createRule({
 })
 
 
-const removedPaths = new Map([
-  ["vite-hub/box", { replacement: "vite-hub/sandbox", note: "Box was renamed to Sandbox." }],
-  ["vite-hub/sandbox-task", { replacement: "vite-hub/sandbox/task", note: "Sandbox Task moved into the Sandbox package." }],
-  ["@vite-hub/sandbox-task", { replacement: "@vite-hub/sandbox/task", note: "Sandbox Task moved into the Sandbox package." }],
-  ...["vite-hub/content/presets/cms", "@vite-hub/content/presets/cms", "vite-hub/cms", "@vite-hub/cms"].map((specifier): [string, { replacement: string, note: string }] => [specifier, { replacement: "`defineContent({ collections })` from `vite-hub/content`, and `authorize: cmsContentAuthorize` from `vite-hub/cms/access` for the CMS roles", note: "The `cms` Content preset was removed. Content keeps its collections in the default store without `extends`." }]),
-  ["vite-hub/schedule/runtime/driver", { replacement: "`useSchedule(name).start()` from `vite-hub/schedule`, with a Definition without `cron` in `server/schedules/`", note: "Runtime Schedules are started with `useSchedule(name).start()`." }],
-  ...["vite-hub/schedule/runtime", "vite-hub/schedule/runtime/kv", "vite-hub/schedule/runtime/process", "@vite-hub/schedule/runtime", "@vite-hub/schedule/runtime/kv", "@vite-hub/schedule/runtime/process", "@vite-hub/schedule/runtime/static"].map((specifier): [string, { replacement: string, note: string }] => [specifier, { replacement: "`useSchedule(name)` from `vite-hub/schedule`", note: "The Schedule runtime wiring is internal. Run and start Schedules through `useSchedule(name)`, and let ViteHub pick the run store." }]),
-  ["vite-hub/database/drizzle", { replacement: "vite-hub/database", note: "`db`, `schema`, `useDatabase`, and `chunkParameters` moved to the Database root." }],
-  ["@vite-hub/database/drizzle", { replacement: "@vite-hub/database", note: "`db`, `schema`, `useDatabase`, and `chunkParameters` moved to the Database root." }],
-  ...["vite-hub/workspace/files", "@vite-hub/workspace/files"].map((specifier): [string, { replacement: string, note: string }] => [specifier, { replacement: "`useWorkspace(name, { mode })` from `vite-hub/workspace`. Each method returns `[error, data]`", note: "`useWorkspaceFiles()` was removed. `useWorkspace()` is the one way in." }]),
-  ["vite-hub/email/server", { replacement: "vite-hub/email", note: "`email` moved to the Email root." }],
-  ["@vite-hub/email/server", { replacement: "@vite-hub/email", note: "`email` moved to the Email root." }],
-  ["vite-hub/agent/observability", { replacement: "vite-hub/observability", note: "`useObservability()` has its own entry." }],
-  ["#vitehub/env/server", { replacement: "vite-hub/env", note: "`useServerEnv()` and the other Server Env helpers moved to the Env root." }],
-  ...oneEntryPerConcept(),
-])
-
-function oneEntryPerConcept(): [string, { replacement: string, note: string }][] {
-  const moves: [string, string][] = [
-    ...["file", "files", "github", "glob", "markdown"].map((name): [string, string] => [`source/${name}`, "source"]),
-    ...["presets", "provider", "schema", "secret"].map((name): [string, string] => [`env/${name}`, "env"]),
-    ["env/auth", "env/bridge"],
-    ["env/http", "env/bridge"],
-    ["blob/content-type", "blob"],
-    ["blob/ensure", "blob"],
-    ["blob/reference", "blob"],
-    ["browser/actions", "browser"],
-    ["connections/http", "connections"],
-  ]
-  const note = "Each concept has one entry."
-  return [
-    ...moves.flatMap(([from, to]): [string, { replacement: string, note: string }][] => [
-      [`vite-hub/${from}`, { replacement: `vite-hub/${to}`, note }],
-      [`@vite-hub/${from}`, { replacement: `@vite-hub/${to}`, note }],
-    ]),
-    ["vite-hub/task", { replacement: "nitro/task", note: "`vite-hub/task` only re-exported Nitro's task API. Import `defineTask` and `runTask` from `nitro/task`, and the types from `nitro/types`." }],
-  ]
-}
-
-const renamedExports: { modules: (module: string) => boolean, renames: Map<string, string> }[] = [
-  {
-    modules: module => module === "ui" || module.startsWith("ui/"),
-    renames: new Map([
-      ["AgentChat", "Chat"],
-      ["AgentChatMessage", "ChatMessage"],
-      ["AgentChatPrompt", "PromptInput"],
-      ["AgentSession", "ChatSession"],
-      ["AgentMarkdown", "Markdown"],
-      ["AgentCodeView", "CodeView"],
-      ["AgentFile", "FileView"],
-      ["AgentFileDiff", "FileDiff"],
-      ["AgentMultiFileDiff", "MultiFileDiff"],
-      ["AgentPatchDiff", "PatchDiff"],
-      ["AgentUnresolvedFile", "UnresolvedFile"],
-      ["AgentFileTree", "FileTree"],
-      ["AgentToolList", "ToolList"],
-      ["AgentTrace", "TraceRun"],
-      ["useAgentFileTree", "useFileTree"],
-      ["useAgentFileTreeSelection", "useFileTreeSelection"],
-    ]),
-  },
-  {
-    modules: module => module === "agent/capabilities",
-    renames: new Map([["cost", "usage"]]),
-  },
-  {
-    modules: module => module === "schedule" || module === "schedule/runtime",
-    renames: new Map([["defineScheduleTarget", "defineSchedule"], ["schedules", "useSchedule"]]),
-  },
-]
-
 function checkWorkflowDefinition(ctx: RuleContext, options: unknown): void {
   const run = unwrap(objectValue(options, "run") ?? objectValue(options, "handler"))
   if (!isFunctionNode(run) || !isNode(run) || !Array.isArray(run.params)) return
@@ -614,110 +540,42 @@ function checkWorkflowDefinition(ctx: RuleContext, options: unknown): void {
     if (!isNodeType(node, "CallExpression")) return
     const callee = unwrap(node.callee)
     if (!isNodeType(callee, "MemberExpression") || callee.computed === true || !isIdentifier(callee.property, "sleep") || !isIdentifier(unwrap(callee.object), context.name)) return
-    ctx.report(diagnostics.VHUB0033({
+    ctx.report(diagnostics.VHUB0041({
       why: `\`${context.name}.sleep()\` no longer exists. The first argument of \`run\` is the event, and it has no sleep.`,
       fix: "Use `await step.sleep(name, duration)` or `await step.sleepUntil(name, date)` with the `step` argument of `run(event, step)`.",
     }), { range: ctx.range(node) })
   })
 }
 
-export const noRemovedApis: DoctorRule = createRule({
+export const workflowApiRemoved: DoctorRule = createRule({
   meta: {
-    id: "vitehub/no-removed-apis",
-    title: "Replace removed ViteHub APIs",
+    id: "vitehub/workflow-api-removed",
+    title: "Use the current Workflow API",
     category: "correctness",
     severity: "error",
     requires: { script: true },
   },
   create(ctx) {
     const r = resolver(ctx)
-    const imported = new Set(importsOf(ctx).flatMap(entry => vitehubModule(entry.source) ?? []))
-    const importsModule = (module: string): boolean => imported.has(module)
-    const methods = renamedMethodVisitors(ctx, r, importsModule)
-    const fields = resultFieldVisitors(ctx, r)
-    const context = contextFieldVisitors(ctx, r)
-    const tuples = tupleResultVisitors(ctx, r)
-    const handles = handleFieldVisitors(ctx, r)
     return {
-      AwaitExpression(node) {
-        tuples.AwaitExpression?.(node)
-      },
-      MemberExpression(node) {
-        fields.MemberExpression?.(node)
-        context.MemberExpression?.(node)
-        handles.MemberExpression?.(node)
-      },
-      VariableDeclarator(node) {
-        handles.VariableDeclarator?.(node)
-      },
-      Literal(node) {
-        checkErrorCode(ctx, node)
-      },
-      Property(node) {
-        methods.Property?.(node)
-        context.Property?.(node)
-      },
+      ...resultFieldVisitors(ctx, r),
       ...moduleSourceVisitors((node, source) => {
-        const removed = removedPaths.get(source.specifier)
-        if (removed) {
-          ctx.report(diagnostics.VHUB0033({
-            why: `\`${source.specifier}\` no longer exists. ${removed.note}`,
-            fix: `Use ${removed.replacement.includes("`") ? removed.replacement : `\`${removed.replacement}\``}.`,
-          }), { range: ctx.range(node) })
-          return
-        }
         const module = vitehubModule(source.specifier)
         if (module && isNodeType(node, "ImportDeclaration") && Array.isArray(node.specifiers)) checkRemovedImports(ctx, module, node.specifiers)
-        const table = module ? renamedExports.find(entry => entry.modules(module)) : undefined
-        if (table && isNodeType(node, "ImportDeclaration") && Array.isArray(node.specifiers)) {
-          for (const specifier of node.specifiers) {
-            const imported = isNode(specifier) && isIdentifier(specifier.imported) ? specifier.imported.name : undefined
-            const replacement = imported && table.renames.get(imported)
-            if (!replacement || !isNode(specifier)) continue
-            ctx.report(diagnostics.VHUB0033({
-              why: `\`${source.specifier}\` no longer exports \`${imported}\`. It was renamed to \`${replacement}\`.`,
-              fix: `Import \`${replacement}\` from \`${source.specifier}\`.`,
-            }), { range: ctx.range(specifier) })
-          }
-        }
       }),
       CallExpression(node) {
         const options = callArguments(node)[0]
         if (checkRemovedCall(ctx, r, node)) return
-        methods.CallExpression?.(node)
-        checkNumberDurations(ctx, r, importsModule, node)
+        checkNumberDurations(ctx, r, node)
         const reference = r.callee(node)
-        if (reference) checkOptions(ctx, reference.module, [reference.name, ...reference.path].join("."), callArguments(node))
-        else {
-          const call = workspaceOptionCall(r, node.callee)
-          if (call) checkOptions(ctx, "workspace", call, callArguments(node))
-        }
+        if (reference?.module === "workflow") checkOptions(ctx, reference.name, callArguments(node))
         if (calls(r, node, ["workflow"], "defineWorkflow")) {
           checkWorkflowDefinition(ctx, options)
-        }
-        else if (calls(r, node, ["agent/capabilities"], "gmail")) {
-          const mode = objectProperty(options, "mode")
-          if (mode) {
-            ctx.report(diagnostics.VHUB0033({
-              why: "`gmail()` no longer reads `mode`. ViteHub ignores it, so the Agent gets only the default `search` and `read` tools.",
-              fix: "Use `operations`, for example `gmail({ operations: [\"search\", \"read\", \"draft\"] })`, and allow `gmail.users.drafts.create` in the Connection rules.",
-            }), { range: ctx.range(mode) })
-          }
-        }
-        else if (calls(r, node, ["content", "content/collections"], "documents")) {
-          const route = objectProperty(options, "route")
-          if (route) {
-            ctx.report(diagnostics.VHUB0033({
-              why: "`documents()` no longer reads `route`. ViteHub ignores it, so document URLs, the sitemap, and `resolve()` fall back to the document id.",
-              fix: "Rename `route` to `url`.",
-            }), { range: ctx.range(route) })
-          }
         }
       },
     }
   },
 })
-
 
 export const markdownFilePath: DoctorRule = createRule({
   meta: {
@@ -821,7 +679,7 @@ export const rules: DoctorRule[] = [
   noOwnerPlugins,
   validViteHubOptions,
   noNuxtHubLeftovers,
-  noRemovedApis,
+  workflowApiRemoved,
   markdownFilePath,
   commentsEntry,
 ]

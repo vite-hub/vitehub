@@ -4,7 +4,7 @@ import { dirname, join } from "node:path"
 
 import { github } from "@vite-hub/workspace"
 import { normalizeWorkspaceSourcesMetadata } from "@vite-hub/workspace/source-metadata"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { codexDriver, defineAgent } from "../src/index.ts"
 import { materializeProviderSkills, selectProviderSkills } from "../src/internal/provider-skills.ts"
@@ -14,6 +14,7 @@ import { createWorkspaceSourceView } from "../../workspace/src/sources/view.ts"
 import { syncWorkspaceDefinition } from "../../workspace/src/lifecycle.ts"
 import { materializeWorkspaceSources } from "../../workspace/src/sources/materialization.ts"
 import { createLocalWorkspaceStore } from "../../workspace/src/storage/local.ts"
+import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
 
 import type { WorkspaceDefinition, WorkspaceSource } from "../../workspace/src/core/types.ts"
 
@@ -56,6 +57,7 @@ function sourceModes(sources: WorkspaceDefinition["sources"]) {
 
 describe("Source Skills", () => {
   afterEach(async () => {
+    vi.unstubAllGlobals()
     await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
   })
 
@@ -111,6 +113,73 @@ describe("Source Skills", () => {
     await expect(workspace.writeFile("portal/.agents/skills/customer-deploy/SKILL.md", "Replacement")).rejects.toThrow("read-only")
     expect(paths).not.toContain("portal/README.md")
     expect(paths).not.toContain("private/.agents/skills/secret/SKILL.md")
+  })
+
+  it("gives each Skill Source the cache of its Source", async () => {
+    const files = { ".agents/skills/review/SKILL.md": "# Review\n", ".codex/skills/codex/SKILL.md": "# Codex\n", "README.md": "# Portal\n" }
+    let getKeysCalls = 0
+    const portal: WorkspaceSource = {
+      ...repository(files),
+      subset: patterns => ({
+        ...repository(files, patterns),
+        async getKeys() {
+          getKeysCalls++
+          return Object.keys(files).filter(key => patterns.some(pattern => key.startsWith(pattern.replace(/\*\*$/, ""))))
+        },
+      }),
+    }
+    const agent = defineAgent({
+      driver: codexDriver(),
+      runtime: false,
+      workspace: { materialize: "none", sources: { portal: { source: portal, cache: { maxAge: 3600 } } } },
+    })
+    const skillSources = normalizeWorkspaceSourcesMetadata(agent.sources).filter(source => source.key.startsWith("__vitehubSourceSkills:portal:"))
+    expect(skillSources).toHaveLength(3)
+    expect(skillSources.map(source => source.cache)).toEqual(Array(3).fill({ maxAge: 3600 }))
+
+    const store = createLocalWorkspaceStore(await tempRoot())
+    const definition: WorkspaceDefinition = { name: "support", sources: agent.sources }
+    await syncWorkspaceDefinition(definition, store)
+    await materializeWorkspaceSources(definition, store)
+    const callsAfterFirst = getKeysCalls
+    expect(callsAfterFirst).toBeGreaterThan(0)
+    const second = await materializeWorkspaceSources(definition, store)
+    expect(second.sources.filter(source => source.source.startsWith("__vitehubSourceSkills:")).map(source => source.cacheStatus)).toEqual(["hit", "hit", "hit"])
+    expect(getKeysCalls).toBe(callsAfterFirst)
+  })
+
+  it("removes a cached GitHub Skill when the parent include filter excludes it", async () => {
+    const fake = createFakeGitHub({ owner: "acme", repo: "portal" })
+    const path = ".agents/skills/review/SKILL.md"
+    const ref = fake.commit("main", { [path]: "# Review\n", "docs/guide.md": "# Guide\n" })
+    vi.stubGlobal("fetch", fake.fetch)
+    const store = createLocalWorkspaceStore(await tempRoot())
+    const skillPath = `portal/${path}`
+    const skillSource = "__vitehubSourceSkills:portal:.agents/skills"
+    const definition = (include: string): WorkspaceDefinition => ({
+      name: "support",
+      sources: defineAgent({
+        driver: codexDriver(),
+        runtime: false,
+        workspace: {
+          materialize: "none",
+          sources: { portal: github({ auth: false, cache: { maxAge: 3600 }, include, ref, repo: "acme/portal" }) },
+        },
+      }).sources,
+    })
+
+    const initial = definition(".agents/skills/**")
+    await syncWorkspaceDefinition(initial, store)
+    await materializeWorkspaceSources(initial, store)
+    expect(await store.readFile(skillPath)).toBeDefined()
+    const cached = await materializeWorkspaceSources(initial, store)
+    expect(cached.sources.find(source => source.source === skillSource)?.cacheStatus).toBe("hit")
+
+    const narrowed = definition("docs/**")
+    await syncWorkspaceDefinition(narrowed, store)
+    const refreshed = await materializeWorkspaceSources(narrowed, store)
+    expect(refreshed.sources.find(source => source.source === skillSource)).toMatchObject({ cacheStatus: "miss", status: "ready" })
+    expect(await store.readFile(skillPath)).toBeUndefined()
   })
 
   it("narrows GitHub Sources and leaves model-backed Agents unchanged", () => {

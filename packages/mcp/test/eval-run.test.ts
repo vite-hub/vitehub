@@ -571,7 +571,7 @@ describe("runMcpEval with a baseline", () => {
     }
   })
 
-  it.each(["copied", "legacy copy", "mismatched", "untimed", "malformed", "replaced"])("runs with a %s baseline without changing the model result", async (scenario) => {
+  it.each(["copied", "mismatched", "untimed", "malformed", "replaced"])("runs with a %s baseline without changing the model result", async (scenario) => {
     const budgets = { toolListTokens: 100, resultTokens: 10, answerTokens: 10, mcpMsPerCall: 1000, idealCalls: { "queue-retries": 1 } }
     const first = join(out, "first")
     const second = join(out, "second")
@@ -579,20 +579,14 @@ describe("runMcpEval with a baseline", () => {
     const args = ["--samples", "1", "--case", "queue-retries"]
     const saved = await runMcpEval({ server, cases, models: { mock: docsModel() }, argv: ["--out", first, ...args] })
     const runPath = join(first, "run.json")
-    const baseline = join(first, ["copied", "legacy copy", "mismatched"].includes(scenario) ? "baseline.json" : "run.json")
+    const baseline = join(first, ["copied", "mismatched"].includes(scenario) ? "baseline.json" : "run.json")
     const resultsPath = join(first, "results.jsonl")
     if (scenario === "copied") {
       await writeFile(baseline, JSON.stringify(saved.run))
       await rm(runPath)
     }
-    if (scenario === "legacy copy") {
-      const metadata = JSON.stringify({ ...saved.run, resultsHash: undefined })
-      await writeFile(runPath, metadata)
-      await writeFile(baseline, metadata)
-    }
-    if (scenario === "mismatched") await writeFile(baseline, JSON.stringify({ ...saved.run, model: "other", resultsHash: undefined }))
+    if (scenario === "mismatched") await writeFile(baseline, JSON.stringify({ ...saved.run, resultsHash: "0".repeat(64) }))
     if (scenario === "untimed") {
-      await writeFile(baseline, JSON.stringify({ ...saved.run, resultsHash: undefined }))
       const { samples } = await readMcpEvalRun(first)
       await writeFile(resultsPath, `${JSON.stringify({ ...samples[0], mcpMs: undefined })}\n`)
     }
@@ -606,7 +600,7 @@ describe("runMcpEval with a baseline", () => {
     expect(report.cases).toHaveLength(1)
     const summary = await readFile(join(second, "summary.md"), "utf8")
     expect(summary).toContain("Score: 87 of 100")
-    if (scenario === "copied" || scenario === "legacy copy") expect(summary).toContain("(0 since the baseline)")
+    if (scenario === "copied") expect(summary).toContain("(0 since the baseline)")
     else expect(summary).not.toContain("Score baseline")
   })
 

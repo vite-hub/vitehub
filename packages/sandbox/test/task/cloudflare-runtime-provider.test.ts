@@ -48,7 +48,7 @@ describe("Cloudflare Sandbox runtime provider", () => {
     )
   })
 
-  it("suggests the same idle time in seconds for a legacy number", async () => {
+  it("rejects an idle timeout without a duration unit", async () => {
     const provider = await runWithActiveCloudflareEnv({ SANDBOX: namespace }, () => resolveCloudflareTaskSandbox({
       local: {},
       provider: { driver: "cloudflare", sleepAfter: 30 } as unknown as CloudflareSandboxTaskDefinitionDriverOptions,
@@ -56,7 +56,7 @@ describe("Cloudflare Sandbox runtime provider", () => {
 
     await expect(provider.resolveSandbox(["node"])).rejects.toMatchObject({
       code: "RUNTIME_DURATION_INVALID",
-      fix: expect.stringContaining('"30s"'),
+      fix: expect.stringContaining('"30ms"'),
     })
   })
 

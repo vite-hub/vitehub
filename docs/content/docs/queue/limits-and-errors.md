@@ -42,9 +42,11 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-`error.code` is typed as the codes that the method can return. `useQueue(name).send()` can return [`QUEUE_DELAY_TOO_LONG`](/docs/queue/diagnostics/queue_delay_too_long), [`QUEUE_IDEMPOTENCY_NEEDS_DATABASE`](/docs/queue/diagnostics/queue_idempotency_needs_database), `QUEUE_OPERATION_UNSUPPORTED`, [`QUEUE_NETLIFY_SEND_REFUSED`](/docs/queue/diagnostics/queue_netlify_send_refused) (Netlify only), [`QUEUE_PAYLOAD_INVALID`](/docs/queue/diagnostics/queue_payload_invalid), `QUEUE_PROVIDER_FAILED`, `QUEUE_PROVIDER_INVALID_RESPONSE`, [`QUEUE_TRANSACTION_DATABASE_MISMATCH`](/docs/queue/diagnostics/queue_transaction_database_mismatch), [`RUNTIME_DELAY_INVALID`](/docs/runtime/diagnostics/runtime_delay_invalid), or [`RUNTIME_DURATION_INVALID`](/docs/runtime/diagnostics/runtime_duration_invalid). A Cloudflare `send()` never returns `QUEUE_PROVIDER_INVALID_RESPONSE`, only the postgres provider returns `QUEUE_TRANSACTION_DATABASE_MISMATCH`, and only Cloudflare returns `QUEUE_IDEMPOTENCY_NEEDS_DATABASE`.
+`error.code` is typed as the codes that the method can return. `useQueue(name).send()` can return [`QUEUE_DEDUPE_NEEDS_KEY`](/docs/queue/diagnostics/queue_dedupe_needs_key), [`QUEUE_DEDUPE_WINDOW_TOO_LONG`](/docs/queue/diagnostics/queue_dedupe_window_too_long) (Vercel only), [`QUEUE_DELAY_TOO_LONG`](/docs/queue/diagnostics/queue_delay_too_long), [`QUEUE_IDEMPOTENCY_NEEDS_DATABASE`](/docs/queue/diagnostics/queue_idempotency_needs_database), `QUEUE_OPERATION_UNSUPPORTED`, [`QUEUE_NETLIFY_SEND_REFUSED`](/docs/queue/diagnostics/queue_netlify_send_refused) (Netlify only), `QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED`, [`QUEUE_PAYLOAD_INVALID`](/docs/queue/diagnostics/queue_payload_invalid), `QUEUE_PROVIDER_FAILED`, `QUEUE_PROVIDER_INVALID_RESPONSE`, [`QUEUE_TRANSACTION_DATABASE_MISMATCH`](/docs/queue/diagnostics/queue_transaction_database_mismatch), [`RUNTIME_DELAY_INVALID`](/docs/runtime/diagnostics/runtime_delay_invalid), or [`RUNTIME_DURATION_INVALID`](/docs/runtime/diagnostics/runtime_duration_invalid). A Cloudflare `send()` never returns `QUEUE_PROVIDER_INVALID_RESPONSE`, only a send with `transaction` returns `QUEUE_TRANSACTION_DATABASE_MISMATCH`, and only Cloudflare returns `QUEUE_IDEMPOTENCY_NEEDS_DATABASE`. `stage()` returns `QUEUE_OUTBOX_UNAVAILABLE` without a Default Database.
 
 A number, an invalid `delay`, or an invalid value for supported `retention` returns `RUNTIME_DURATION_INVALID`. An invalid `Date` returns `RUNTIME_DELAY_INVALID`. If the driver does not support `retention`, it returns `QUEUE_OPERATION_UNSUPPORTED` instead. See [Queue enqueue options](/docs/queue/server-api#queue-enqueue-options) for accepted values.
+
+`stage()` and transactional sends that use the outbox return `QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED` for payloads that cannot round-trip as JSON or for the Cloudflare `bytes` and `v8` content types. `stage()` rejects `dedupeFor` with `QUEUE_OPERATION_UNSUPPORTED`, because a `db.batch()` statement cannot free an old key. A send with `transaction` takes `dedupeFor` and returns the same errors as a send without one.
 
 `JSON.stringify(error)` keeps only `name`, `code`, `why`, `fix`, and `docs`. It drops `cause` and `stack`, because provider errors can hold credentials or private data. Log `cause` only on the server.
 
@@ -87,7 +89,7 @@ A Vercel response with `messageId: null` means the job is accepted for later pro
 
 ### QUEUE_OPERATION_UNSUPPORTED
 
-The driver does not support an option, or the option no longer exists. Every driver rejects `delaySeconds`, `retentionSeconds`, and `id`: use `delay`, `retention`, and `idempotencyKey`. `error.data` has `operation`, `driver`, and `reason`. Cloudflare rejects `idempotencyKey`, `region`, `retention`, and `transaction`. Vercel rejects `contentType` and `transaction`. The local driver rejects `contentType`, `region`, `retention`, and `transaction`. `sendBatch()` and `useQueue(name).defer()` reject `transaction` on every driver. `defer()` passes the error to `onDispatchError`. Read [`useQueue(name).capabilities`](/docs/queue/server-api#usequeuenamecapabilities) before you pass an option.
+The driver does not support an option. `error.data` has `operation`, `driver`, and `reason`. Cloudflare rejects `region` and `retention`; `idempotencyKey` requires a Default Database. Vercel rejects `contentType`. The local driver rejects `contentType`, `region`, and `retention`. Every driver except Postgres rejects `transaction` when the app has no Default Database. `sendBatch()` and `useQueue(name).defer()` reject `transaction` on every driver. `defer()` passes the error to `onDispatchError`. Read [`useQueue(name).capabilities`](/docs/queue/server-api#usequeuenamecapabilities) before you pass an option.
 
 ## Configuration errors
 
@@ -175,7 +177,7 @@ In `vitehub()`, set `queue: true` for the default driver, `queue: { driver: 'clo
 
 ### QUEUE_INVALID_DEFINITION
 
-`defineQueue()` did not receive one object with a `run` function, or the object has an option that Queue does not know. The former `defineQueue(handler, options)` form and the former `handler` key fail with this code too. Move the function to `defineQueue({ run, ...options })`. A `schema` that is not a Standard Schema fails with this code as well.
+`defineQueue()` did not receive one object with a `run` function, or the object has an option that Queue does not know. A `schema` that is not a Standard Schema fails with this code as well.
 
 ### QUEUE_INVALID_NAME
 
@@ -209,7 +211,7 @@ The local driver is the Node host's driver when the app has no Postgres Database
 - A failed job runs again after the `retries` delay of its Queue Definition: 10, 20, then 40 seconds by default. After `retries.limit` retries (3 by default, so 4 attempts), or a Queue error that a retry cannot fix, it becomes a dead job. A dead job stays in its file with the last error. The provider keeps the 100 newest dead jobs per queue and deletes older ones. `vitehub queue list` counts them and shows the limit as `deadLimit`. `vitehub queue jobs retry <message-id>` runs a dead job again, `vitehub queue jobs retry --queue <name> --state dead` retries eligible dead jobs in one queue, and `vitehub queue jobs clear --state dead` removes them.
 - The attempt count is saved before the handler runs. If the process stops during a handler, the job runs again after restart with the next attempt number. If it stopped during the last attempt, the job becomes dead, so a handler that crashes the process cannot run on every restart. A job runs at most `retries.limit + 1` times, also when the process stops. A retry of a dead job starts a new count.
 - Delivery is at least once. A successful handler can run again after a restart if the process stops before it saves completion, or if deleting the job and saving its state both fail. Make side effects safe to repeat.
-- `delay` survives a restart. `idempotencyKey` returns the message ID of a pending or running job with the same key, also for two sends at once. A dead job frees its key, so a new send with it runs. While that new job is pending or running, a retry of the dead job fails with [`QUEUE_JOB_DUPLICATE`](/docs/queue/diagnostics/queue_job_duplicate).
+- `delay` survives a restart. `idempotencyKey` returns the message ID of a pending or running job with the same key, also for two sends at once. A dead job frees its key, so a new send with it runs. With `dedupeFor`, the key also holds after the job has run, until the window ends, also after a restart. While that new job is pending or running, a retry of the dead job fails with [`QUEUE_JOB_DUPLICATE`](/docs/queue/diagnostics/queue_job_duplicate).
 - `sendBatch()` stores all jobs or none. If one file fails, it returns `QUEUE_PROVIDER_FAILED` and removes the batch's other files, so a retry does not store jobs twice.
 - `concurrency` limits how many jobs of one queue run at once in the server process. The default is 1. The local provider does not call `onError` or `callbackOptions`.
 - Jobs survive a restart on the same host and disk. A temporary container filesystem loses them, and other hosts cannot see them. In Docker, mount `.vitehub/data` as a volume.
@@ -229,7 +231,7 @@ The postgres provider keeps jobs in the `vitehub_queue_jobs` table of a Postgres
 - `QUEUE_WORKERS=false` on a server process stops it from running jobs. It still sends them, and the other processes run them. The startup log and `vitehub queue list` show `workers: false`.
 - When Nitro closes, for example on `SIGTERM`, workers stop taking jobs and wait up to 10 seconds for running jobs. A job that does not end in time runs again on another instance when its claim ends.
 - Completed jobs are deleted. Dead jobs stay in the table, with no limit, until you retry or clear them. `vitehub queue jobs clear --state dead` deletes them. `vitehub queue jobs list` shows the newest 1,000 jobs, and prints `Next page: --cursor <cursor>` when more exist. Pass the cursor and keep any `--queue` and `--state` filters unchanged for the next page. Use `--limit` for a smaller page. `vitehub queue jobs retry --queue <name> --state dead` runs the eligible dead jobs of a queue, also those that the list does not show, and reports the jobs that it skips.
-- `useQueue(name).send(payload, { transaction: tx })` saves the job in your Drizzle transaction, so a rollback removes it. See [Postgres options](/docs/queue/server-api#postgres-options).
+- `useQueue(name).send(payload, { transaction: tx })` saves the job in your Drizzle transaction, so a rollback removes it. See [Send after a Database commit](/docs/queue/server-api#send-after-a-database-commit).
 - Delivery is at least once. Make side effects safe to repeat.
 
 The provider does not add indexes to an existing table at startup. To speed up job listings on a table created by an earlier version, run this once, outside a transaction:
@@ -249,7 +251,7 @@ In `vite dev` and `nuxt dev`, every app runs its jobs in the dev server with the
 | Retention | None | None | `retention` from `'1m'` to `'7d'`, default `'1d'` | None |
 | Largest payload | 128 KB of JSON | No limit | 100 MB of JSON | No limit |
 | Largest `sendBatch()` | 100 jobs, 256 KB | No limit | 100 jobs | No limit |
-| Rejected options | `region`, `retention`, `transaction`; `idempotencyKey` in `sendBatch()` | `contentType`, `idempotencyKey`, `region`, `retention`, `transaction` | `contentType`, `transaction` | `contentType`, `region`, `retention`, and `transaction` on local |
+| Rejected options | `region`, `retention`; `idempotencyKey` in `sendBatch()` | `contentType`, `idempotencyKey`, `region`, `retention` | `contentType` | `contentType`, `region`, and `retention` on local |
 
 The rules come from the [Cloudflare Queues limits](https://developers.cloudflare.com/queues/platform/limits/), [Cloudflare batching and retries](https://developers.cloudflare.com/queues/configuration/batching-retries/), the [Vercel Queues concepts](https://vercel.com/docs/queues/concepts), and the [Vercel Queues limits](https://vercel.com/docs/queues/pricing#limits). A broken limit fails the send with [`QUEUE_PROVIDER_FAILED`](#queue_provider_failed), and `error.cause` names the limit. A rejected option fails with [`QUEUE_OPERATION_UNSUPPORTED`](#queue_operation_unsupported) and names the build's provider, as on the host.
 
@@ -259,7 +261,7 @@ Dev differs from the host:
 - It does not call `onError` or `callbackOptions`. A failed handler retries by the rules above. A [Queue error that a retry cannot fix](#errors-in-a-queue-handler) makes the job dead at once.
 - It keeps dead jobs for you to inspect and rerun. Cloudflare deletes them or moves them to a dead-letter queue. Vercel deletes a job when it expires.
 - The handler gets a JSON copy of the payload. Cloudflare `contentType: 'v8'` can send values that JSON cannot, such as a `Map`. Dev measures size as JSON, not in the provider encoding.
-- `idempotencyKey` deduplicates only while a job is pending or running. Vercel does it for the retention time, up to 24 hours.
+- `idempotencyKey` deduplicates only while a job is pending or running, unless the send has `dedupeFor`: then the key holds for that window. Vercel does it for the retention time, up to 24 hours.
 - A handle from `useQueue()` sends to the local driver, so `queue.driver` is `'local'`.
 
 `vitehub queue jobs list|get|retry|clear` and the Console read stored jobs through the `queue.jobs-*` operations. In `vite dev`, a plain `Error` from a handler reports its message and stack, and `jobs get` prints both. A production server reports `Queue Delivery failed.`, because a message can hold private data. Throw a `ViteHubError` to keep a code and message there. A production local server that reopens jobs stored by `vite dev` hides their stored errors that have no code. Queue errors and `ViteHubError` keep their code and message.

@@ -17,6 +17,7 @@ import type {
   BrowserDefinition,
   BrowserDefinitionBrowser,
   BrowserExtensions,
+  BrowserNetworkEnforcement,
   BrowserOpenOptions,
   BrowserPage,
   BrowserPageOptions,
@@ -48,12 +49,14 @@ class ManagedBrowserPageSession<TConnection> implements BrowserPageSession {
     private readonly providerSession: BrowserSession<TConnection>,
     private readonly control: BrowserControl<CDPClient>,
     page: BrowserPage,
+    private readonly checksRequests: boolean,
   ) {
     this.id = providerSession.id
     this.page = page
   }
 
   inspect() {
+    if (this.checksRequests) return { ...this.providerSession.inspect(), networkEnforcement: "requests" as const }
     return this.providerSession.inspect()
   }
 
@@ -101,8 +104,9 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
 
   constructor(
     private readonly options: DefinitionRunTarget,
-    private readonly pageOptions: BrowserPageOptions,
+    private readonly pageOptions: BrowserPageOptions & { network?: "any" | "public" },
     private readonly extensions?: BrowserExtensions,
+    private readonly enforce: BrowserNetworkEnforcement = "connections",
   ) {}
 
   content(input: BrowserActionInput, options?: BrowserContentOptions) {
@@ -119,10 +123,21 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
 
   private async openSession(options?: BrowserOpenOptions): Promise<BrowserPageSession> {
     this.throwIfEnded()
+    const { network: requestedNetwork, ...sessionOptions } = options ?? {}
     const viewport = options?.viewport ?? this.pageOptions.viewport
-    const require = this.pageOptions.network === "public" ? [...new Set([...(options?.require ?? []), "fullChromium" as const])] : options?.require
-    const openOptions = { ...(this.extensions ? { extensions: this.extensions } : {}), ...(viewport ? { viewport } : {}), ...options, ...(require ? { require } : {}) }
-    const [openError, providerSession] = await (await this.options.client()).open(openOptions)
+    const network = this.pageOptions.network === "public" || requestedNetwork === "public" ? "public" : undefined
+    const require = network ? [...new Set([...(options?.require ?? []), "fullChromium" as const])] : options?.require
+    const client = await this.options.client()
+    const checksConnections = network === "public" && client.capabilities.publicNetwork.includes("connections")
+    const checksRequests = network === "public" && !checksConnections && client.capabilities.publicNetwork.includes("requests")
+    if (network && this.enforce === "connections" && !checksConnections) {
+      const requestOption = checksRequests ? " If the browser has no route to your private network, accept checks of request URLs only with `network: { access: \"public\", enforce: \"requests\" }`." : ""
+      throw unsupportedOperation("BROWSER", client.capabilities, "publicNetwork", `The Definition sets \`network: "public"\`, which needs a check of each connection, but this driver checks request URLs at most. Use \`localBrowser()\` on a Node or Docker host.${requestOption}`)
+    }
+    if (network && !checksConnections && !checksRequests) throw unsupportedOperation("BROWSER", client.capabilities, "publicNetwork")
+    const driverNetwork = checksConnections ? network : network ? undefined : requestedNetwork
+    const openOptions = { ...(this.extensions ? { extensions: this.extensions } : {}), ...(viewport ? { viewport } : {}), ...sessionOptions, ...(driverNetwork ? { network: driverNetwork } : {}), ...(require ? { require } : {}) }
+    const [openError, providerSession] = await client.open(openOptions)
     if (openError) throw openError
     let control: BrowserControl<CDPClient> | undefined
     try {
@@ -134,9 +149,9 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
       )
       if (attachError) throw attachError
       control = attached
-      const { page } = await attachCDPPage(control.client, { ...this.pageOptions, ...(viewport ? { viewport } : {}) })
+      const { page } = await attachCDPPage(control.client, { ...this.pageOptions, ...(network ? { network } : {}), ...(viewport ? { viewport } : {}) })
       this.throwIfEnded()
-      const session = new ManagedBrowserPageSession(providerSession, control, page)
+      const session = new ManagedBrowserPageSession(providerSession, control, page, checksRequests)
       this.sessions.push(session)
       return session
     }
@@ -187,10 +202,12 @@ export async function runDefinition<TInput, TResult>(
   input: TInput,
   options: DefinitionRunTarget,
 ): Promise<TResult> {
+  const { network } = definition
   const browser = new BrowserDefinitionBrowserImpl(
     options,
-    { network: definition.network, userAgent: definition.userAgent, viewport: definition.viewport },
+    { network: typeof network === "object" ? network.access : network, userAgent: definition.userAgent, viewport: definition.viewport },
     definition.extensions,
+    typeof network === "object" ? network.enforce : undefined,
   )
   let result: TResult
   try {

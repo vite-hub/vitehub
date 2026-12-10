@@ -58,13 +58,6 @@ describe("normalizeQueueOptions", () => {
     expect(normalizeQueueOptions(undefined, { hosting: "vercel", postgresDatabase: true })).toEqual({ driver: "vercel" })
   })
 
-  it("rejects the former provider key instead of picking the host driver", () => {
-    expect(() => normalizeQueueOptions({ provider: "vercel" } as never, { hosting: "node-server" })).toThrow(expect.objectContaining({
-      code: "QUEUE_RENAMED_PROVIDER_KEY",
-      fix: expect.stringContaining('`queue: { driver: "vercel" }`'),
-    }))
-  })
-
   it.each([true, "cloudflare"])("rejects %j and shows the default for each Queue config form", options => {
     expect(() => normalizeQueueOptions(options as never)).toThrow(expect.objectContaining({
       code: "QUEUE_INVALID_CONFIG",

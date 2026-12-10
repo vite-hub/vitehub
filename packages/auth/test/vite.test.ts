@@ -505,10 +505,6 @@ describe("hubAuth", () => {
     await expect(readFile(join(root, ".vitehub", "types", "auth.d.ts"), "utf8")).resolves.not.toContain("client:")
   })
 
-  it("fails for the removed object options with the move fix", () => {
-    expect(() => hubAuth({ redirects: { login: "/sign-in" } } as never)).toThrow(expect.objectContaining({ code: "AUTH_REDIRECTS_MOVED" }))
-  })
-
   it("connects the virtual Auth Definition to ViteHub Env when available", async () => {
     const root = await createTempProject()
     await writeAuth(root)

@@ -3,6 +3,7 @@ import { drizzle as drizzleProxy } from "drizzle-orm/sqlite-proxy"
 import { assertD1Statement } from "./d1-limits.ts"
 import { keepOwnClient, trackDatabaseCall } from "./request-stats.ts"
 import { createSqlProxyExecutors, sqliteProxyCodecs, toSqlRow } from "./sqlite-proxy.ts"
+import { addSqliteQuery } from "./sqlite-query.ts"
 
 import { resolveConfigValue } from "../config-value.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
@@ -111,12 +112,20 @@ function migrationTarget(endpoint: string): string {
 }
 
 /** A Drizzle database that sends each query to a D1 `/raw` endpoint or a proxy with the same protocol. */
-export function createCloudflareD1HttpDb<TSchema extends Record<string, unknown>, TRelations extends AnyRelations>(
+export function createCloudflareD1HttpDb<TRelations extends AnyRelations>(
   config: { token: string, url: string },
   relations: TRelations,
   request: typeof fetch,
 ) {
-  async function execute(queries: SqlQuery[]): Promise<SqlResult[]> {
+  return createCloudflareD1HttpConnectionDb(config, relations, request).database
+}
+
+function createCloudflareD1HttpConnectionDb<TRelations extends AnyRelations>(
+  config: { token: string, url: string },
+  relations: TRelations,
+  request: typeof fetch,
+) {
+  async function execute(queries: SqlQuery[], allowRowless = false): Promise<SqlResult[]> {
     if (!queries.length) return []
     for (const { params, sql } of queries) assertD1Statement(sql, params)
     const requestQueries = queries.map(({ params, sql }) => ({ params, sql }))
@@ -152,16 +161,17 @@ export function createCloudflareD1HttpDb<TSchema extends Record<string, unknown>
       if (result.success !== true) {
         throw cloudflareD1HttpError(response, `query ${index + 1}`, result, payload)
       }
-      if (query.method === "run" && result.results === undefined) return []
+      if ((query.method === "run" || allowRowless) && result.results === undefined) return []
       if (!hasObjectTag(result.results)) throw cloudflareD1HttpError(response, `query ${index + 1}`, result, payload)
       if (!("rows" in result.results) || result.results.rows === undefined) {
-        if (query.method === "run") return []
+        if (query.method === "run" || allowRowless) return []
         throw cloudflareD1HttpError(response, `query ${index + 1}`, result, payload)
       }
       if (!isRowMatrix(result.results.rows)) {
         throw databaseErrorDiagnostics.DATABASE_D1_INVALID_RESPONSE()
       }
       if (query.method === "run") return result.results.rows
+      if (allowRowless && result.results.rows.length === 0) return []
       const columns = result.results.columns
       if (query.rowMode === "object" && !(Array.isArray(columns) && columns.every(column => typeof column === "string"))) {
         throw databaseErrorDiagnostics.DATABASE_D1_INVALID_RESPONSE()
@@ -172,8 +182,7 @@ export function createCloudflareD1HttpDb<TSchema extends Record<string, unknown>
   }
 
   const executors = createSqlProxyExecutors(async query => (await execute([query]))[0], execute)
-  // SAFETY: drizzleProxy returns the runtime database interface for the relations of the schema.
-  return drizzleProxy(executors, { codecs: sqliteProxyCodecs, relations }) as RuntimeDrizzleDatabase<TSchema, TRelations>
+  return { database: drizzleProxy(executors, { codecs: sqliteProxyCodecs, relations }), execute }
 }
 
 /** Resolves current credentials and shares the matching D1 HTTP Drizzle database. */
@@ -197,7 +206,11 @@ export function createCloudflareD1HttpResolver<TSchema extends Record<string, un
       query: createD1QueryAt(queryUrl, token, problem => databaseErrorDiagnostics.DATABASE_D1_MIGRATION_FAILED({ database: config.name, problem }), requestWithDeadline),
       target: migrationTarget(queryUrl),
     }
-    const database = keepOwnClient(createCloudflareD1HttpDb<TSchema, TRelations>({ token, url }, relations, request), client)
+    const connection = createCloudflareD1HttpConnectionDb({ token, url }, relations, request)
+    // SAFETY: In `all` object mode the raw endpoint returns a list of row objects, or an empty list for a rowless statement.
+    const database = keepOwnClient(addSqliteQuery(connection.database, async (sql, params) =>
+      (await connection.execute([{ method: "all", params: [...params], rowMode: "object", sql }], true))[0] as Record<string, unknown>[],
+    ), client) as RuntimeDrizzleDatabase<TSchema, TRelations>
     cached = { database, token, url }
     return database
   }

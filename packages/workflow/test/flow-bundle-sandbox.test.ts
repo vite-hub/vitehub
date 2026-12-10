@@ -20,7 +20,7 @@ it("keeps defineWorkflow loadable in the Vercel Workflow sandbox", async () => {
   const entry = fileURLToPath(new URL("../dist/index.js", import.meta.url))
   const result = await build({
     stdin: {
-      contents: `import { defineWorkflow } from ${JSON.stringify(entry)}\nexport default defineWorkflow({ handler: async () => "ok" })\n`,
+      contents: `import { defineWorkflow } from ${JSON.stringify(entry)}\nexport default defineWorkflow({ run: async () => "ok" })\n`,
       loader: "js",
       resolveDir: fileURLToPath(new URL(".", import.meta.url)),
     },

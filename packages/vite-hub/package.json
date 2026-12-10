@@ -1,6 +1,6 @@
 {
   "name": "vite-hub",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "The cohesive ViteHub framework distribution for Vite applications and agents.",
   "keywords": [
     "agent",
@@ -56,6 +56,11 @@
       "types": "./dist/agent/capabilities.d.ts",
       "import": "./dist/agent/capabilities.js",
       "default": "./dist/agent/capabilities.js"
+    },
+    "./agent/channels": {
+      "types": "./dist/agent/channels.d.ts",
+      "import": "./dist/agent/channels.js",
+      "default": "./dist/agent/channels.js"
     },
     "./agent/cloudflare": {
       "types": "./dist/agent/cloudflare.d.ts",
@@ -242,6 +247,11 @@
       "import": "./dist/browser/drivers/local.js",
       "default": "./dist/browser/drivers/local.js"
     },
+    "./browser/sidecar": {
+      "types": "./dist/browser/sidecar.d.ts",
+      "import": "./dist/browser/sidecar.js",
+      "default": "./dist/browser/sidecar.js"
+    },
     "./bundle": {
       "types": "./dist/bundle.d.ts",
       "import": "./dist/bundle.js",
@@ -261,6 +271,11 @@
       "types": "./dist/channels/adapters.d.ts",
       "import": "./dist/channels/adapters.js",
       "default": "./dist/channels/adapters.js"
+    },
+    "./channels/operations": {
+      "types": "./dist/channels/operations.d.ts",
+      "import": "./dist/channels/operations.js",
+      "default": "./dist/channels/operations.js"
     },
     "./channels/server": {
       "types": "./dist/channels/server.d.ts",
@@ -766,6 +781,11 @@
       "types": "./dist/runtime.d.ts",
       "import": "./dist/runtime.js",
       "default": "./dist/runtime.js"
+    },
+    "./runtime/body": {
+      "types": "./dist/runtime/body.d.ts",
+      "import": "./dist/runtime/body.js",
+      "default": "./dist/runtime/body.js"
     },
     "./runtime/durability": {
       "types": "./dist/runtime/durability.d.ts",

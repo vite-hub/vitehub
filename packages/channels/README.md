@@ -140,7 +140,9 @@ export default defineChannel({
 
 `webhook()` needs `signature` and `secret`, such as `webhook({ signature: "bearer", secret: "HOOK_SECRET" })`. A string `secret` is the name of the server variable that holds the secret; a function returns the secret. The signature names follow Webhooks: `"github"`, `"stripe"`, `{ type: "hmac-sha256" }`, and `{ type: "stripe", tolerance: "5m" }`. `defineChannel()` throws `CHANNELS_C0011` when one of them is missing. Use `webhook({ secret: false })` only for a route that anyone can call.
 
-`on` maps event names to targets: a handler, or a trigger from `defineChannelTrigger()` in `vite-hub/channels`. A handler that throws or returns a failed `Result` runs again. Chat adapters, such as `slack()` and `teams()`, come from `vite-hub/channels/adapters` because they need the Chat SDK. On a chat adapter, the `mention` handler answers each message that mentions the bot, or each direct message to it, without an Agent. `event.data` has the `thread` to reply to and the `text`. On `discord()`, a `mention` handler also adds the Daemon `discord-gateway/<name>`, which keeps the Discord Gateway open with `DISCORD_BOT_TOKEN`, resumes the session after a drop, and sends each mention to `useChannel(name).receive()`. With a Queue, a handler that throws runs again as a Queue retry.
+`on` maps event names to targets: a handler, or a trigger from `defineChannelTrigger()` in `vite-hub/channels`. A handler that throws or returns a failed `Result` runs again. The chat adapters `slack()`, `discord()`, `teams()` and `telegram()` come from `vite-hub/channels/adapters` because they need the Chat SDK. Channels owns them: they read their credentials from Server Env, send through the Chat SDK, and register the Telegram webhook on `vitehub channels sync`. With `vite-hub/agent` installed, they also take the Agent options, such as `message`, `triggers`, `history` and `instructions`, and an Agent that lists the Channel answers its messages. Channels declares these options as the empty interfaces `ChatAdapterExtensionOptions` and `ChatAdapterDefinitions`, and Agent adds to them. The option callbacks get `ChatAdapterContext`, which Agent makes the Agent callback context. On a chat adapter, the `mention` handler answers each message that mentions the bot, or each direct message to it, without an Agent. `event.data` has the `thread` to reply to and the `text`. On `discord()`, a `mention` handler also adds the Daemon `discord-gateway/<name>`, which keeps the Discord Gateway open with `DISCORD_BOT_TOKEN`, resumes the session after a drop, and sends each mention to `useChannel(name).receive()`. With a Queue, a handler that throws runs again as a Queue retry.
+
+Generated Agent code reads `createWebhookRequest`, `installChannelKV` and `installChannelServerEnv` from `@vite-hub/channels/server/internal`, and `webhookQueueShutdown` from `@vite-hub/channels/server`. `@vite-hub/agent` does not export them.
 
 The webhook inbox now reports an invalid acknowledgement timeout as `CHANNEL_WEBHOOK_ACK_TIMEOUT_INVALID` instead of `AGENT_R0776`. Agent still reports `AGENT_R0776` for invalid webhook delivery options such as `debounce` or `concurrencyTtlMs`; keep existing error checks for those options.
 
@@ -175,6 +177,8 @@ The Channel runs the `on` handler once per event ID. The IDs live with the send 
 
 ## Post to Bluesky and read mentions
 
+`gmail()` from `@vite-hub/channels/adapters` reads one mailbox. Channels owns the adapter: it checks the options and the `labels`, reads Server Env `gmail`, and holds the Gmail API client, the Google OAuth client, the Pub/Sub push check, and the label sync of `vitehub channels sync`. Bad options throw `CHANNEL_GMAIL_OPTIONS_INVALID`, and Gmail API failures throw `CHANNEL_GMAIL_*` codes. `gmail()` does not send, so `channelCapabilities.send` is `false`; send email with `vite-hub/email`. Agent adds `capabilities`, `driver`, `dryRun`, `instructions` and `prompt` to `GmailAdapterExtensionOptions`. An Agent that lists the adapter adds history, triggers, and message methods and starts one Invocation per new Inbox message.
+
 `bluesky({ connection })` from `@vite-hub/channels/adapters` posts and reads mentions through a Connection with the `bluesky()` provider of `@vite-hub/connections`. Install both packages.
 
 ```ts
@@ -196,13 +200,42 @@ export default defineChannel({
 
 A post without a mention facet is skipped before the adapter reads the Connection, so a Daemon can give it every firehose post. While the Connection has no account, firehose mentions are `ignored` too, and the adapter warns once with the fix: `vitehub connections set-key <name>`. After you set the key, the adapter can still ignore firehose mentions for up to 30 seconds. It does not replay the events it ignored.
 
-`pull({ cursor })` reads mention notifications with a five-minute overlap before the cursor, oldest first, and gives each to `receive()` for dedupe. If 10 pages do not cover the overlap, the pull fails without advancing the cursor. Save the next cursor only on success:
+`pull()` reads mention notifications with a five-minute overlap before the checkpoint and gives each to `receive()` for dedupe. The Channel keeps the cursor in the app Database with the built-in Database integration, and moves it only after every event went through `receive()`. The first pull starts at now. Later pulls with that cursor never read before that start or further back than `maxReplay` (default `"1h"`). `pull({ cursor })` overrides the kept cursor for one call. Each pull reads at most 10 pages and gives its events oldest first. If more pages remain, the next pull continues at the saved page. After it drains the backlog, it scans again from the newest notifications under the old overlap to pick up late mentions before advancing the checkpoint.
 
 ```ts fragment
-const [error, pulled] = await useChannel("bluesky").pull({ cursor });
+const [error, pulled] = await useChannel("bluesky").pull();
 ```
 
 Any adapter can define `pull(options)`, which returns `{ events, cursor }`. `pull()` returns `CHANNEL_OPERATION_UNSUPPORTED` for an adapter without it, and `CHANNEL_PULL_FAILED` when it throws.
+
+`github()`, `gitlab()` and `forgejo()` from `@vite-hub/channels/adapters` connect a Forge. Channels owns the adapters: it keeps the options behind a brand, gives `channelCapabilities` with every flag `false`, loads the optional peer `@vite-hub/forge` on the first Forge request, and holds the webhook sync of `vitehub channels sync` for `gitlab()` and `forgejo()` with `sync.repositories`. Sync failures throw `CHANNEL_FORGE_SYNC_*` codes, and a bad `baseUrl` throws `CHANNEL_FORGE_BASE_URL_INVALID`. With `vite-hub/agent` installed, they take the Agent options such as `pullRequest`, `app` and `activity` through the empty interfaces `GitHubAdapterExtensionOptions`, `GitLabAdapterExtensionOptions`, `ForgejoAdapterExtensionOptions` and `ForgeAdapterDefinitions`, and an Agent that lists the Channel starts Invocations from pull request events.
+
+`firehose({ collections, onEvents, signal })` reads the live Jetstream stream in a Daemon. It gives batches of commit events to `onEvents`, keeps the cursor of a batch only after the handler resolves, and reconnects from that cursor with backoff when the connection drops. It returns `CHANNEL_FIREHOSE_HANDLER_FAILED` when the handler throws, and `[undefined, { channel, cursor }]` when `signal` aborts.
+
+```ts fragment
+// server/daemons/posts.ts
+export default defineDaemon({
+  run: async ({ signal }) => {
+    const [error] = await useChannel("bluesky").firehose({ collections: ["app.bsky.feed.post"], onEvents: savePosts, signal });
+    if (error) throw error;
+  },
+});
+```
+
+Any adapter can define `firehose({ collections, cursor, signal })`, an async iterable of `{ cursor, event }` for one connection. An item `{ cursor }` without `event` is a start position that the Channel keeps before the first batch.
+
+## Inspect the kept cursors
+
+`vitehub channels cursors [name]` shows the driver, supported methods, and visible firehose and pull cursors of Channels in `server/channels`. It reads the store that `useChannel()` uses, so it works without `@vite-hub/agent`, on the dev server, and on a deployed app with `--url`. Without a cursor store, `?` means the runtime answering the request has no cursor and another runtime may have kept one, even at the same URL. It shows the cursors only, not when they were saved. Inline Agent Channels are excluded. `channels.cursors` is the same read operation for the Console and MCP.
+
+```sh
+pnpm vitehub channels cursors
+```
+
+```txt
+CHANNEL  DRIVER  FIREHOSE  PULL  FIREHOSE CURSOR  PULL CURSOR
+ticks    ticker  yes       yes   2                page-7
+```
 
 ## Draw a chat page for a demo
 

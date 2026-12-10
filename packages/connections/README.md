@@ -62,6 +62,8 @@ Typed catalog methods and `useConnection().fetch()` can send the Connection toke
 
 An actor that only uses the provider's MCP endpoint can have the `"mcp"` preset instead of a rule object: `access: { "agent:support": "mcp" }`. It allows every method on the provider's `mcp` endpoint without approval, because MCP sends every protocol message as a POST and cannot wait for an approval. It denies every other request, including typed API methods. A Definition with the preset and no provider `mcp` is invalid.
 
+`inspect()` returns `connectedAt`, `refreshedAt` and `expiresAt` as `Date` values, and an approval has `createdAt` and `decidedAt` as `Date` values. Over JSON they are ISO strings.
+
 `useConnection(name).status()` returns `[error, status]`, for example `[undefined, "connected"]`. An unknown name, or a store without `VITEHUB_CONNECTIONS_KEY` or the ViteHub Database, is `"disconnected"`. Other failures, such as a database that cannot open, reject. Use it to skip work that needs a Connection.
 
 ## Use an API key
@@ -171,7 +173,7 @@ The default store serializes authorization-code exchange and persistence, token 
 
 An expired unresolved lease blocks every token revision. A replacement token cannot prove that an earlier provider request has stopped. Confirm the provider outcome before repairing the lease in the application's store, then connect again. The default store exposes lease metadata in `vitehub_connection_refresh_leases`, with `name`, `owner`, `revision`, and `expires_at` columns. Inspect those columns without reading secrets. After confirming that the former operation can no longer affect the provider grant, remove only the matching `name` and `owner` row. Do not delete a lease solely because it expired. A request that settles normally releases its own lease.
 
-Custom stores must implement atomic `refreshLeases.claim()` and owner-fenced `refreshLeases.release()`. The name remains for compatibility, but the lease covers all token mutations. `claim()` returns `acquired`, `busy`, or `expired`; it must never replace an expired unresolved lease, even when the token revision changed. A lost refresh response or failed token write requires reconnecting rather than reusing the old grant. An unconfirmed callback exchange or revoke keeps its lease until the provider outcome is confirmed and the store is repaired. A successful callback exchange stays fenced through account extraction and token/state persistence. Failures during those steps quarantine the current token revision as `reauth_required`.
+Custom stores must implement atomic `refreshLeases.claim()` and owner-fenced `refreshLeases.release()`. The lease covers all token mutations. `claim()` returns `acquired`, `busy`, or `expired`; it must never replace an expired unresolved lease, even when the token revision changed. A lost refresh response or failed token write requires reconnecting rather than reusing the old grant. An unconfirmed callback exchange or revoke keeps its lease until the provider outcome is confirmed and the store is repaired. A successful callback exchange stays fenced through account extraction and token/state persistence. Failures during those steps quarantine the current token revision as `reauth_required`.
 
 The default store prunes activity in the `connections` namespace of `vitehub_env_activity` after each event. One `DELETE` drops events older than `maxAge` and events past the newest `maxRecords`. A failed prune logs a warning and does not fail the request. Pass `activityRetention` to `createDatabaseConnectionStore()` to change the limits, or `false` to keep all activity.
 
@@ -188,17 +190,18 @@ These are the options of `connections`:
 | `activityRetention` | `{ maxAge: "14d", maxRecords: 10000 }` | How long the database keeps activity, one event per provider request: 14 days and 10,000 events. `maxAge` is a Duration and `maxRecords` is a positive integer. `false` keeps all activity. |
 | `actor` | none | Module whose default export is the access policy of the management API, in development and production. |
 | `database` | `false` | Module that exports the SQLite or Postgres Drizzle database as `db`. |
-| `management` | `false` | Mount the management API in production. Production requires an actor module, from `actor` or `management: { actor }`. |
+| `management` | `false` | Mount the management API in production. Without an actor module, from `actor` or `management: { actor }`, it accepts requests that a Console key signed. |
 | `projectRoot` | Vite root | Project root for discovery. |
 
 The actor module default-exports one of these policies:
 
 - A function `(request) => string | Response | undefined`. It authenticates the `Request` and returns `user:<id>` for an authorized manager, `undefined` to reject the request (`403`), or a `Response` to reject it with that response. In a ViteHub app, the `Request` carries the Standard Context of the event, so `getStandardContext(request)` and the Auth helpers accept it. Relative module paths resolve from the project root.
+- The string `"console-key"`. It accepts a request that a Console key signed, as operations do: the app has `VITEHUB_CONSOLE_KEY_<NAME>`, and the CLI signs with `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>`. The manager is `user:<id>` of the Console user, or `user:cli:<NAME>`. `management: true` uses it in production.
 - The string `"development"`. It allows a request from this machine as `user:local`, but only when `NODE_ENV` is `development`. A request from another machine, such as a LAN address of `vite --host` or a tunnel, returns `403` with `CONNECTIONS_FORBIDDEN`. Any other runtime returns `500` with `CONNECTIONS_AUTH_REQUIRED`.
 
-Without an actor module, the development server uses `"development"`. `management: true` in a production build without an actor module fails.
+Without an actor module, the development server uses `"development"` and a production build with `management: true` uses `"console-key"`.
 
-The management API belongs to the app, not to the Console. Set `connections: { management: { actor: "./server/connections-auth.ts" } }` in `vitehub()` to mount it in production. It does not need the Console.
+The management API belongs to the app, not to the Console. Set `connections: { management: true }` in `vitehub()` to mount it in production behind a Console key, or `management: { actor: "./server/connections-auth.ts" }` for your own check.
 
 Without `management`, a production build mounts only `GET /_vitehub/connections/callback`. It finishes the sign-ins that the ViteHub Console starts with the `connections.connect` operation, from `@vite-hub/connections/operations`: the signed Console call names the manager, and the callback needs no app session. The Console's Connections section lists, connects, reconnects, and revokes Connections with `connections.list`, `connections.connect`, and `connections.revoke`.
 

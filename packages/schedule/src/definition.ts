@@ -9,10 +9,6 @@ import { resolveAttemptPolicy } from "./runtime/attempts.ts"
 
 const scheduleDefinitionKeys = new Set(["manual", "cron", "retries", "run", "schema", "timeZone", "timeout"])
 
-function isCronString(value: unknown): value is string {
-  return value !== null && value !== undefined && String(value) === value
-}
-
 function assertOwnDefinitionFields(input: Record<string, unknown>, keys: ReadonlySet<string>, message: string, diagnostic: (options: { message: string }) => Error): void {
   const inheritedKey = [...keys].find(key => key in input && !Object.hasOwn(input, key))
   if (inheritedKey) {
@@ -28,14 +24,9 @@ function validateCron(cron: unknown): asserts cron is string {
   assertScheduleCronFields(cron, "`defineSchedule()`")
 }
 
-const positionalFormMessage = "`defineSchedule(cron, handler)` was removed. Pass one object: `defineSchedule({ cron: \"0 9 * * *\", run })`, with `manual` and `timeZone` in the same object."
-
 export function defineSchedule<TResult = unknown>(input: Omit<ScheduleDefinitionInput<undefined, TResult>, "schema"> & { cron: string, schema?: never }): ScheduleDefinition<undefined, TResult> & { cron: string }
 export function defineSchedule<TPayload = unknown, TResult = unknown, TInput = TPayload>(input: ScheduleDefinitionInput<TPayload, TResult, TInput>): ScheduleDefinition<TPayload, TResult, TInput>
-export function defineSchedule<TPayload = unknown, TResult = unknown, TInput = TPayload>(input: ScheduleDefinitionInput<TPayload, TResult, TInput>, ...removed: unknown[]): ScheduleDefinition<TPayload, TResult, TInput> {
-  if (isCronString(input) || removed.length) {
-    throw scheduleErrorDiagnostics.SCHEDULE_C0007({ message: positionalFormMessage })
-  }
+export function defineSchedule<TPayload = unknown, TResult = unknown, TInput = TPayload>(input: ScheduleDefinitionInput<TPayload, TResult, TInput>): ScheduleDefinition<TPayload, TResult, TInput> {
   if (!isPlainObject(input)) {
     throw scheduleErrorDiagnostics.SCHEDULE_C0003({ message: "`defineSchedule()` expects an object with `cron` and `run`." })
   }

@@ -94,7 +94,7 @@ Replace `vite-hub` with a manifest package name, such as `@vite-hub/agent`, and 
 | Generated Cloudflare or Vercel output | `corepack pnpm exec vp run test:output:cloudflare` or `test:output:vercel` |
 | A primitive on several Node instances | `corepack pnpm exec vp run e2e:multi-instance` (needs Docker, see [its README](test/multi-instance/README.md)) |
 | Behavior against a real Postgres or Redis | `corepack pnpm exec vp run test:services` with `VITEHUB_TEST_POSTGRES_URL` and `VITEHUB_TEST_REDIS_URL` set |
-| User documentation links | `corepack pnpm exec vp run --filter vitehub-docs test:links` |
+| User documentation links | `corepack pnpm exec vp run --filter vitehub-docs test:links`. It runs the full docs build, which peaks at about 5 GB. The build sets `MIMALLOC_PURGE_DELAY=0` so that Rolldown gives freed memory back to the system after bundling; without it the peak is about 7 GB |
 | Repository guides only | Review the changed instructions and verify their links and command examples |
 | Comments overlay in the page | `corepack pnpm --filter @vite-hub/comments exec playwright-core install chromium-headless-shell` once, then `corepack pnpm --filter @vite-hub/comments test:browser` (not in CI) |
 | The kit Tailwind bridge against Nuxt UI | `corepack pnpm --filter @vite-hub/ui test:bridge` (needs Chromium as above, not in CI) |

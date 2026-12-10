@@ -479,9 +479,6 @@ function readDefinitionObjectBody(file: string, scan: ScanContext): DefinitionOb
   const argument = call.arguments[0]
   if (argument === undefined || argument.type === "SpreadElement") return
   const options = unwrapExpression(argument)
-  if (hasObjectProperty(objectLiteral(options) ?? readReturnedObject(options), "runtime")) {
-    throw authErrorDiagnostics.AUTH_C0039({ message: "`defineAuth()` no longer takes `runtime`. Pass one callback that returns all options, so no option replaces another." })
-  }
   if (options.type === "ObjectExpression") {
     assertAuthDatabasePlacement(options, options, authDatabase)
     return { authDatabase, body: options, callback: false, file, pluginCalls: readPluginCalls(module, options), ...readDefinitionSchemaPlugins(module, { ...scan, ownsTables: Boolean(readAuthDatabaseCall(options, authDatabase)) }, options, options) }
@@ -639,7 +636,6 @@ function readAuthAccessSignInConfig(body: ObjectExpression | undefined): Pick<Re
     const value = readObjectPropertyValue(access, "signIn")
     const page = staticString(value)
     const provider = objectLiteral(value)
-    if (provider && hasObjectProperty(provider, "callbackURL")) throw authErrorDiagnostics.AUTH_SIGN_IN_CALLBACK_URL_MOVED()
     if (provider) resolved.signIn = { provider: true }
     else if (page?.startsWith("/") && !/^\/[/\\]/.test(page)) resolved.signIn = { page }
     else throw authErrorDiagnostics.AUTH_C0028({ message: "`defineAuth()` access.signIn must be an inline path that starts with one `/`, such as `'/login'`, or an inline object, such as `{ provider: 'github' }`." })

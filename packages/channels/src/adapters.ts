@@ -2,10 +2,18 @@ import type { Duration } from "@vite-hub/runtime"
 
 import { stripeCapabilities, webhookCapabilities } from "./capabilities.ts"
 import type { ChannelWebhookSecret, WebhookAdapterOptions, WebhookChannelAdapter } from "./types.ts"
-import { channelsErrorDiagnostics } from "./error-diagnostics.ts"
 
 export { bluesky } from "./bluesky.ts"
-export type { BlueskyAdapterOptions, BlueskyChannelAdapter, BlueskyImage, BlueskyInbound, BlueskyLinkCard, BlueskyMention, BlueskyMessage, BlueskyPost, BlueskyReplyRefs, BlueskySelfLabel } from "./bluesky.ts"
+export { discord, slack, teams, telegram } from "./adapters/chat-channels.ts"
+export { forgejo, github, gitlab } from "./adapters/forge.ts"
+export type { ForgeAdapterContext, ForgeAdapterDefinitionOf, ForgeAdapterDefinitions, ForgeAdapterValue, ForgeChannelAdapter, ForgeChannelKind, ForgeChannelOptions, ForgejoAdapterExtensionOptions, ForgejoChannelOptions, GitHubAdapterExtensionOptions, GitHubChannelOptions, GitLabAdapterExtensionOptions } from "./adapters/forge.ts"
+export { gmail } from "./adapters/gmail.ts"
+export type { GmailAdapterExtensionOptions, GmailChannelAdapter, GmailChannelOptions } from "./adapters/gmail.ts"
+export { createGmailOAuthClient, gmailEnvNames, gmailLabelPalette } from "./adapters/gmail-client.ts"
+export type { GmailClient, GmailConnectionFetch, GmailLabelColor, GmailLabelSettings, GmailMessage, GmailModifyInput, GmailOAuthCredentials, GmailRequest, GmailSettings } from "./adapters/gmail-client.ts"
+export type { ChatAdapterContext, ChatAdapterDefinitionOf, ChatAdapterDefinitions, ChatAdapterExtensionOptions, ChatAdapterInput, ChatAdapterValue, DiscordChannelOptions, SlackChannelOptions, TeamsAdapterOptions, TeamsChannelOptions, TelegramChannelOptions } from "./adapters/chat-channels.ts"
+export type { ChatChannelAdapter, ChatConnector, ChatConnectorAdapter, ChatMention, ChatMessage, ChatMessageOptions, ChatPlatformAdapter, ChatSendOptions, ChatSendReceipt, DiscordAdapterOptions, DiscordConnectorOptions, SlackConnectorOptions, TeamsAdaptiveCardMessage, TeamsChatMessage, TeamsConnectorAdapterOptions, TeamsConnectorOptions, TelegramConnectorAdapterOptions, TelegramConnectorOptions } from "./adapters/chat.ts"
+export type { BlueskyAdapterOptions, BlueskyChannelAdapter, BlueskyImage, BlueskyInbound, BlueskyJetstreamCommit, BlueskyLinkCard, BlueskyMention, BlueskyMessage, BlueskyPost, BlueskyReplyRefs, BlueskySelfLabel } from "./bluesky.ts"
 
 /**
  * Receives webhooks from any HTTP sender. ViteHub checks the signature, stores the delivery, deduplicates it by
@@ -64,9 +72,6 @@ export interface StripeAdapterOptions {
  * })
  */
 export function stripe(options: StripeAdapterOptions = {}): WebhookChannelAdapter<StripeEvent> {
-  if ("toleranceSeconds" in options) {
-    throw channelsErrorDiagnostics.CHANNELS_C0011({ message: "The Stripe webhook adapter sets `toleranceSeconds`, which is now `tolerance`. Set `tolerance` to a duration, such as `tolerance: '30s'`." })
-  }
   const adapter = webhook<StripeEvent>({
     kind: "stripe",
     ...(options.path === undefined ? {} : { path: options.path }),

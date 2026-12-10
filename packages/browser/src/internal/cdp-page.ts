@@ -45,6 +45,8 @@ interface QueuedPageOperation<TResult> {
   release(): void
 }
 
+const blockedNavigationErrors: ReadonlySet<string> = new Set(["net::ERR_BLOCKED_BY_CLIENT", "net::ERR_EMPTY_RESPONSE", "net::ERR_TUNNEL_CONNECTION_FAILED"])
+
 const namedKeyMetadata: Record<string, { code: string, virtualKeyCode: number }> = {
   ArrowDown: { code: "ArrowDown", virtualKeyCode: 40 },
   ArrowLeft: { code: "ArrowLeft", virtualKeyCode: 37 },
@@ -382,7 +384,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
   }
   let lastBlocked: { reason: string, url: string } | undefined
   if (network === "public") {
-    await setup(guardPublicNetwork(client, sessionId, (url, reason) => {
+    await setup(guardPublicNetwork(client, { sessionId, targetId }, (url, reason) => {
       lastBlocked = { reason, url }
     }, (targetType) => {
       const error = browserErrorDiagnostics.BROWSER_NETWORK_UNSUPPORTED({
@@ -391,6 +393,9 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       invalidatePage(error)
       pageStopped.abort(error)
     }), "intercept the requests of the browser page")
+    client.onNetworkBlocked?.((block) => {
+      lastBlocked = block
+    })
     assertPageUsable()
   }
 
@@ -686,7 +691,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
           }
           const navigation = await sendWithSignal<{ errorText?: string, loaderId?: string }>(signal, "Page.navigate", { url })
           if (navigation.errorText) {
-            if (lastBlocked && navigation.errorText === "net::ERR_BLOCKED_BY_CLIENT") throw browserErrorDiagnostics.BROWSER_NETWORK_BLOCKED(lastBlocked)
+            if (lastBlocked && blockedNavigationErrors.has(navigation.errorText)) throw browserErrorDiagnostics.BROWSER_NETWORK_BLOCKED(lastBlocked)
             throw browserProviderError("cdp", `${operation} (${navigation.errorText})`)
           }
           navigationLoaderId = navigation.loaderId

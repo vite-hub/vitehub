@@ -23,13 +23,7 @@ const [error, observation] = await shell.exec("pnpm test")
 
 `sandboxShell()` takes any object with the `exec()` of `CommandRunner` from `@vite-hub/runtime/execution`.
 
-| Capability | `just-bash` | `sandbox` |
-| --- | --- | --- |
-| `processes` | No | No |
-| `streaming` | No | No |
-| `write` | Yes, with `mode: "write"` | Yes |
-
-Each `false` value has a reason in `inspectCapabilities(shell.capabilities)`. The driver spec in `packages/shell/test/conformance` runs on both drivers.
+The [capabilities table](/docs/shell/hosts#capabilities) lists what each driver can do.
 
 Without `cwd`, Just Bash starts in `/workspace`. A driver `cwd` sets the default directory, and an `exec` `cwd` wins over it. Observations report the directory used, also for controlled curl and timeout results. Set `cwd` when your custom filesystem uses another root.
 

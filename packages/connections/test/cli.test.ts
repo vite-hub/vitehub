@@ -151,10 +151,10 @@ describe("vitehub connections", () => {
     const harness = cli(createTestRuntime(async () => defineConnection({ provider: { ...testProvider(), mcp: "https://mcp.example.com/mcp" }, scopes: [] })))
     await connect(harness.test)
     const expected = await harness.test.runtime.inspect("mail")
-    expect(expected).toMatchObject({ mcp: "https://mcp.example.com/mcp", connectedAt: expect.any(String), refreshedAt: expect.any(String) })
+    expect(expected).toMatchObject({ mcp: "https://mcp.example.com/mcp", connectedAt: expect.any(Date), refreshedAt: expect.any(Date) })
     expect(await harness.run(command, [...(command === "inspect" ? ["mail"] : []), "--json"])).toBe(0)
     const output = JSON.parse(harness.output.stdout)
-    expect(command === "list" ? output[0] : output).toEqual(expected)
+    expect(command === "list" ? output[0] : output).toEqual(JSON.parse(JSON.stringify(expected)))
     expect(harness.output.stdout).not.toContain(ACCESS_TOKEN)
     expect(harness.output.stdout).not.toContain(REFRESH_TOKEN)
   })
@@ -286,7 +286,7 @@ describe("vitehub connections", () => {
     const fetch = (async () => Response.json({ code: "CONSOLE_UNAUTHORIZED", message: "Sign in to the Console.", ok: false, status: 401 }, { status: 401 })) as typeof globalThis.fetch
     expect(await runConnectionsCli("list", ["--url", "https://app.example.com"], context, { fetch })).toBe(1)
     expect(output.stderr).toContain("Sign in to the Console. (CONSOLE_UNAUTHORIZED)")
-    expect(output.stderr).toContain("Pass --cookie (or set VITEHUB_CONNECTIONS_COOKIE) with a session that the app's Connections actor accepts.")
+    expect(output.stderr).toContain("or pass --cookie (or set VITEHUB_CONNECTIONS_COOKIE) with a session that the app's Connections actor accepts.")
   })
 
   it.each([
@@ -300,7 +300,7 @@ describe("vitehub connections", () => {
     expect(await runConnectionsCli("list", ["--url", "https://app.example.com"], context, { fetch })).toBe(1)
     expect(output.stderr).toContain(message)
     expect(output.stderr).toContain("If the management route is not mounted")
-    expect(output.stderr).toContain("`connections: { management: { actor } }`")
+    expect(output.stderr).toContain("`connections: { management: true }`")
     expect(output.stderr).not.toContain("CONNECTIONS_CLI_MANAGEMENT_OFF")
   })
 
@@ -324,7 +324,7 @@ describe("vitehub connections", () => {
     expect(output.stderr).toContain("https://vitehub.dev/docs/connections/server-api#management-routes")
     expect(output.stderr).toContain("--cookie")
     expect(output.stderr).toContain("VITEHUB_CONNECTIONS_COOKIE")
-    expect(output.stderr).toContain("connections: { management: { actor: './server/connections-actor.ts' } }")
+    expect(output.stderr).toContain("connections: { management: true }")
     expect(output.stderr).not.toContain("CONSOLE_NOT_FOUND")
     expect(output.stderr).not.toContain("Reload the Console")
   })
@@ -335,7 +335,7 @@ describe("vitehub connections", () => {
     const fetch = (async () => Response.json({ code: "CONSOLE_NOT_FOUND", message: "Nothing serves this path.", ok: false, status: 404 }, { status: 404 })) as typeof globalThis.fetch
     expect(await runConnectionsCli(command, [...args, "--url", "https://app.example.com"], context, { fetch })).toBe(1)
     expect(output.stderr).toContain("(CONNECTIONS_CLI_MANAGEMENT_OFF)")
-    expect(output.stderr).toContain("management: { actor:")
+    expect(output.stderr).toContain("management: true")
   })
 
   it("shows the code and message of a ViteHub error from the app, such as a missing Env value", async () => {
@@ -376,7 +376,7 @@ describe("vitehub connections", () => {
   it("exposes approval cursors in JSON and supports older-page decisions", async () => {
     const harness = cli()
     for (let index = 0; index < 101; index++) {
-      await harness.test.store.approvals.create({ action: "mail.messages.modify", actor: "agent:mail", createdAt: new Date().toISOString(), id: `approval-${index}`, input: {}, name: "mail", status: "pending" })
+      await harness.test.store.approvals.create({ action: "mail.messages.modify", actor: "agent:mail", createdAt: new Date(), id: `approval-${index}`, input: {}, name: "mail", status: "pending" })
     }
     expect(await harness.run("approvals", ["--name", "mail", "--json"])).toBe(0)
     const first = JSON.parse(harness.output.stdout) as { approvals: Array<{ id: string }>, nextCursor: string }
@@ -392,7 +392,7 @@ describe("vitehub connections", () => {
     harness.output.stdout = ""
     expect(await harness.run("approvals", ["--name", "mail"])).toBe(0)
     expect(harness.output.stdout).not.toContain("Next page:")
-    await harness.test.store.approvals.create({ action: "mail.messages.modify", actor: "agent:mail", createdAt: new Date().toISOString(), id: "new-pending", input: {}, name: "mail", status: "pending" })
+    await harness.test.store.approvals.create({ action: "mail.messages.modify", actor: "agent:mail", createdAt: new Date(), id: "new-pending", input: {}, name: "mail", status: "pending" })
     harness.output.stdout = ""
     expect(await harness.run("approvals", ["--name", "mail"])).toBe(0)
     expect(harness.output.stdout).toContain("Next page: repeat this command with --before approval-2.")

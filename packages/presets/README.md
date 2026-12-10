@@ -23,8 +23,9 @@ Most applications use the `vite-hub/presets/*` imports of the `vite-hub` framewo
 - `@vite-hub/agent/process`: `withAgentProcessHost()` attaches the Babysitter host.
   The `vitehub.agent` field of this package.json tells the Vite plugin which subpaths
   attach a process host or select a provider Driver.
-- `@vite-hub/agent/channels`: `channelEnv()` and `channelEnvValue()` read the Server Env of a
-  built-in Channel, and `channelMessageContextKey` reads the Channel message in `intercept`.
+- `@vite-hub/channels/server`: `channelEnv()` and `channelEnvValue()` read the Server Env of a
+  built-in Channel.
+- `@vite-hub/agent/channels`: `channelMessageContextKey` reads the Channel message in `intercept`.
 - `@vite-hub/agent`: the Babysitter worker builds its Agent from the configured one with
   `agentSettings()`, removes the host GitHub token with `withoutForgeAccess()`, and reaches the
   provider Sandbox with `activeProviderSandbox()`.
@@ -343,9 +344,7 @@ commits as the App's bot. `VITEHUB_GITHUB_INSTALLATION_ID` pins the installation
 names to installation IDs. Other owners resolve their own installation. An
 installation ID without an owner fails at startup with `FORGE_INVALID_ENV`.
 A delivery without a configured webhook secret is rejected. Only the commit
-author and committer identity pass to the worker; credentials do not. On its
-first start, the host imports `.vitehub/pull-request-inbox.sqlite` from an
-earlier hand-wired Babysitter once.
+author and committer identity pass to the worker; credentials do not.
 
 Pass results and their GitHub status deliveries commit in one inbox transaction.
 The host publishes the saved result through its verified GitHub identity, retries
@@ -356,7 +355,6 @@ when the twenty-second deadline requests cancellation. Up to five publications
 run outside queue reconciliation and remain tracked during process drain.
 Deferred repair heads yield the bounded batch to other PRs. Saved results use
 separate activity run IDs so completed invocations can publish their wait reason.
-Older acknowledgements are backfilled with the corrected activity identity.
 The inbox identifies its own activity by the host's immutable GitHub App ID.
 An App rename cannot turn status updates into new repair feedback. Stored and
 hydrated snapshots exclude those activity comments while retaining ordinary feedback.

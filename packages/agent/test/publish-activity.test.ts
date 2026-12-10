@@ -2,7 +2,9 @@ import { expect, it, vi } from "vitest";
 vi.mock("#vitehub/agent/registry", () => ({ default: {}, loadAgentHost: async () => {} }));
 
 import { publishAgentActivity } from "../src/index.ts";
-import { github } from "../src/channels.ts";
+import { github as rawGithub } from "@vite-hub/channels/adapters"
+import { github } from "./support/forge-channels.ts"
+;
 
 it("publishes a deterministic wait without resolving an agent or starting a provider", async () => {
   const update = vi.fn();
@@ -49,4 +51,18 @@ it("does not retain one-shot waiting publications as active invocation runs", as
   for (let index = 0; index < 101; index++) await publish(`later-${index}`, "completed", "Later result");
   await publish("one-shot-wait", "waiting", "Current replay");
   expect(body).toContain("Current replay");
+});
+
+it("publishes through a raw github() adapter in a channel map", async () => {
+  let body = "";
+  const channel = rawGithub({ activity: true, app: { token: "test-token", apiBaseUrl: "https://raw-adapter-activity.example.test", identity: { login: "worker[bot]" }, fetch: async (_input, init) => {
+    if (!init?.method || init.method === "GET") return Response.json([]);
+    body = JSON.parse(String(init.body)).body;
+    return Response.json({ id: 9 });
+  } } });
+  await publishAgentActivity({ name: "worker", channels: { github: channel } }, {
+    channelId: "github", target: { repository: "acme/app", issue: 9 },
+    activity: { runId: "raw", status: "waiting", links: [], tasks: [], summary: "Raw adapter wait" },
+  });
+  expect(body).toContain("Raw adapter wait");
 });

@@ -1122,7 +1122,6 @@ describe("Database Nuxt integration", () => {
   })
 
   it.each([
-    ["the former \"d1\"", "d1", "renamed this driver to \"cloudflare\"", "Set `database: { driver: \"cloudflare\" }`."],
     ["an unknown driver", "libsql", "is not a Database driver", "Set `database.driver` to \"cloudflare\""],
   ])("rejects %s as the Database driver before the build", async (_case, driver, why, fix) => {
     const rootDir = await mkdtemp(join(process.cwd(), ".vitest-nuxt-driver-"))

@@ -6,7 +6,7 @@ import { verifyBuiltPackageExports } from "../../internal/test-utils/built-packa
 
 describe("@vite-hub/runtime package contract", () => {
   it("loads documented exports from built package targets", async () => {
-    await verifyBuiltPackageExports(new URL("../", import.meta.url), "@vite-hub/runtime", [".", "./capabilities", "./defer", "./duration", "./execution", "./fetch", "./grammar", "./operations", "./internal/drain", "./internal/h3", "./internal/node"])
+    await verifyBuiltPackageExports(new URL("../", import.meta.url), "@vite-hub/runtime", [".", "./body", "./capabilities", "./defer", "./duration", "./execution", "./fetch", "./grammar", "./operations", "./internal/drain", "./internal/h3", "./internal/node"])
   })
 
   it("gives Node.js the publicFetch build that checks DNS answers, and web hosts the other one", async () => {

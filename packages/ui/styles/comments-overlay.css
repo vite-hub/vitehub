@@ -1,0 +1,17 @@
+/* Pin the layer order, so utility classes on a part override its defaults below. */
+@layer theme, base, comark, components, utilities;
+@import "../theme-focus-ring.css";
+@import "../comment-marks.css" layer(components);
+@import "../registry/attachment/attachment.css";
+@import "../registry/prompt-input/prompt-input.css";
+@import "../registry/motion/motion.css";
+@import "../registry/avatar-stack/avatar-stack.css";
+@import "../registry/marker/marker.css";
+@import "../registry/tooltip/tooltip.css";
+@import "../registry/relative-time/relative-time.css";
+@import "../registry/markdown/markdown.css";
+@import "../registry/comments/comments.css";
+@import "./tokens.css";
+@import "./comment-remove-badge.css";
+@import "./image.css";
+@import "./visually-hidden.css";

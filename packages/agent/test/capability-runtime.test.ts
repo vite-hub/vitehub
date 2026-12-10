@@ -104,7 +104,7 @@ function schema<T>(validate: (value: unknown) => T) {
 describe("agent capability runtime", () => {
   it("mounts a pull request for .agents beside the built-in conflict-resolution Skill", async () => {
     const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const channel = github({
       app: {
         token: "test-token",
@@ -130,7 +130,7 @@ describe("agent capability runtime", () => {
     const definition = defineWorkspace({ store: { driver: "memory" } })
     registerWorkspace(name, definition)
     const workspace = useWorkspaceFacade(name, { mode: "write" })
-    const result = await resolveAgentCapabilities({ capabilities: [...channel.capabilities] }, runtime(), delivery.input, workspace as never, "write", {
+    const result = await resolveAgentCapabilities({ capabilities: [...channel.capabilities || []] }, runtime(), delivery.input, workspace as never, "write", {
       driverKind: "provider", invocationKind: "run", workspaceDefinition: { ...definition, name },
     })
     try {
@@ -1206,7 +1206,7 @@ describe("agent capability runtime", () => {
 
   it("installs the merge conflict Skill for github() pull request runs and keeps it across runs", async () => {
     const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { github } = await import("../src/channels.ts")
+    const { github } = await import("./support/forge-channels.ts")
     const { mergeConflictSkillContent } = await import("../src/internal/merge-conflict-skill.ts")
     const skillPath = ".agents/skills/vitehub-resolving-merge-conflicts/SKILL.md"
     const capability = github({ pullRequest: true }).capabilities?.find(item => item.id === "github-pull-request-skills")

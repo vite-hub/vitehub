@@ -16,6 +16,7 @@ const loader = props.name ? examples[props.name] : undefined
 const live = loader ? defineAsyncComponent(loader) : undefined
 const mounts = ref(0)
 const views = ["preview", "code"] as const
+useDocsKitCss(() => Boolean(props.kit))
 
 function onKeydown(event: KeyboardEvent) {
   const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[event.key]

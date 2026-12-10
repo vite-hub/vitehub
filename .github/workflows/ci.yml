@@ -158,7 +158,7 @@ jobs:
           args: -color
 
   # Doctor reports unsound type evidence on the lines that a pull request
-  # changes, then runs the separate strict scan against doctor-baseline.json.
+  # changes, then runs strict repository and app scans against their baselines.
   # A push has no pull request base, so it skips this job.
   doctor:
     name: doctor
@@ -173,6 +173,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           prepare-docs: "false"
+      - name: Build the vite-hub Doctor rules
+        run: vp run --cache -t vite-hub#build
       - name: Check changed lines
         env:
           VITE_DOCTOR_SINCE: ${{ github.event.pull_request.base.sha }}
@@ -697,7 +699,7 @@ jobs:
       - name: Pull the Sandbox Task image
         run: docker pull --quiet node:24-bookworm
       - name: Install Chromium
-        run: pnpm exec playwright-core install --with-deps --only-shell chromium
+        run: pnpm exec playwright-core install --only-shell chromium
       - run: vp run test:consumer --shard=${{ matrix.shard }}
         timeout-minutes: 20
 
@@ -734,7 +736,7 @@ jobs:
       - name: Pull the Sandbox Task image
         run: docker pull --quiet node:24-bookworm
       - name: Install Chromium
-        run: pnpm exec playwright-core install --with-deps --only-shell chromium
+        run: pnpm exec playwright-core install --only-shell chromium
       - run: vp run test:consumer -t Nuxt
         env:
           VITEHUB_CONSUMER_NUXT: "4.7"
@@ -773,7 +775,7 @@ jobs:
       - if: ${{ steps.changed.outputs.run == 'true' }}
         run: vp run --cache -t @vite-hub/codemods#build
       - if: ${{ steps.changed.outputs.run == 'true' }}
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22.12.0"
       - name: Run the codemods CLI on Node.js 22.12

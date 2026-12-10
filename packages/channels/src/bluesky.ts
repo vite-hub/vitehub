@@ -1,10 +1,11 @@
 import { isRecord } from "@vite-hub/internal/object"
+import { parseDuration, type Duration } from "@vite-hub/runtime"
 
 import type { BlueskyApis, BlueskyPostRecord } from "@vite-hub/connections/bluesky"
 import type { ConnectionClient } from "@vite-hub/connections"
 
 import { blueskyCapabilities, type ChannelCapabilities } from "./capabilities.ts"
-import type { ChannelEvent, ChannelPullOptions, ChannelPullPage, ChannelSendReceipt } from "./types.ts"
+import type { ChannelEvent, ChannelFirehoseConnectOptions, ChannelFirehoseItem, ChannelPullOptions, ChannelPullPage, ChannelSendReceipt } from "./types.ts"
 import { detectFacets, detectLinks, graphemeLength } from "./bluesky-facets.ts"
 import { blueskyErrors } from "./error-diagnostics.ts"
 
@@ -100,6 +101,15 @@ export type BlueskyCommitEvent
   = | { did: string, kind: "commit", commit: { operation: string, collection: string, rkey: string, cid?: string, record?: unknown } }
     | { did: string, event: string, collection: string, rkey: string, commit?: FirehoseCid, cid?: string | FirehoseCid, record?: unknown }
 
+/** A commit event of Jetstream, as `firehose()` yields it. `receive()` takes it too, and reads mentions from posts. */
+export interface BlueskyJetstreamCommit {
+  did: string
+  /** The Jetstream time of the event in microseconds. Events of one repo commit share it. */
+  time_us: number
+  kind: "commit"
+  commit: { rev: string, operation: "create" | "update" | "delete", collection: string, rkey: string, cid?: string, record?: unknown }
+}
+
 /** What `receive()` takes: a Jetstream or Firehose post event, or an item of `listNotifications`. */
 export type BlueskyInbound = BlueskyCommitEvent | BlueskyNotificationInput
 
@@ -114,6 +124,14 @@ export interface BlueskyAdapterOptions {
    * Without it, replies go to any account. A function can read the list from Server Env.
    */
   replyTo?: { dids: readonly string[] | (() => MaybePromise<readonly string[]>) }
+  /**
+   * How far back `pull()` and `firehose()` read, such as `"6h"`. The first pull has no cursor and starts at now, and the
+   * first firehose starts at the live tail. After a long stop, they read at most this window, not the whole backlog.
+   * Defaults to `"1h"`.
+   */
+  maxReplay?: Duration
+  /** The Jetstream subscribe URL that `firehose()` reads. Defaults to `wss://jetstream2.us-east.bsky.network/subscribe`. */
+  jetstream?: string
 }
 
 /** The adapter from `bluesky()`. */
@@ -123,6 +141,7 @@ export interface BlueskyChannelAdapter {
   send: (message: BlueskyMessage) => Promise<ChannelSendReceipt>
   receive: (raw: BlueskyInbound) => Promise<ChannelEvent<BlueskyMention> | undefined>
   pull: (options: ChannelPullOptions) => Promise<ChannelPullPage>
+  firehose: (options: ChannelFirehoseConnectOptions) => AsyncIterable<ChannelFirehoseItem<BlueskyJetstreamCommit>>
 }
 
 const imageLimit = 1_000_000
@@ -133,6 +152,7 @@ const pullPageBudget = 10
 const missingRetryMs = 30_000
 const labels = new Set<string>(["porn", "sexual", "nudity", "graphic-media"])
 const postCollection = "app.bsky.feed.post"
+const defaultJetstream = "wss://jetstream2.us-east.bsky.network/subscribe"
 
 function invalid(detail: string): Error {
   return blueskyErrors.BLUESKY_POST_INVALID({ detail })
@@ -204,7 +224,10 @@ function mentionedDids(record: unknown): string[] {
  *
  * `send()` takes text or `{ text, card, images, labels, reply }`. `receive()` reads a Jetstream or Firehose post event,
  * or an item of `listNotifications`, into a `mention` event with the post URI as its ID. `pull()` reads the mention
- * notifications with a five-minute overlap at the cursor, for a Schedule.
+ * notifications with a five-minute overlap at the cursor, for a Schedule. The Channel keeps the cursor. The first pull
+ * starts at now. Later pulls with that cursor never read before that start or further back than `maxReplay`. One pull
+ * reads at most 10 pages. When the backlog is longer, the cursor keeps the page, and the next pull continues there.
+ * After a continued scan, a second scan starts at the head with the old overlap before the checkpoint advances.
  *
  * @example
  * export default defineChannel({
@@ -214,6 +237,7 @@ function mentionedDids(record: unknown): string[] {
  */
 export function bluesky(options: BlueskyAdapterOptions): BlueskyChannelAdapter {
   const { connection, actor } = options
+  const maxReplayMs = parseDuration(options.maxReplay ?? "1h", "maxReplay")
   let account: Promise<string> | undefined
   let missingUntil = 0
   let warned = false
@@ -344,30 +368,129 @@ export function bluesky(options: BlueskyAdapterOptions): BlueskyChannelAdapter {
     },
 
     async pull({ cursor, limit = 50 }: ChannelPullOptions): Promise<ChannelPullPage> {
-      const checkpoint = cursor === undefined ? -Infinity : Date.parse(cursor)
-      if (Number.isNaN(checkpoint)) throw blueskyErrors.BLUESKY_PULL_CURSOR_INVALID()
-      const since = checkpoint - pullOverlapMs
+      const now = Date.now()
+      if (cursor === undefined) return { events: [], cursor: `bluesky:${now}:${now}` }
+      const managed = /^bluesky(-recheck)?:(-?\d+|):(-?\d+)(?::(-?\d+)(?::(.+))?)?$/.exec(cursor)
+      const recheck = managed?.[1] !== undefined
+      const startedAt = managed?.[2] ? Number(managed[2]) : undefined
+      const checkpoint = managed ? Number(managed[3]) : Date.parse(cursor)
+      const savedNewest = managed?.[4]
+      const resumed = managed?.[5]
+      let newest = savedNewest === undefined ? checkpoint : Number(savedNewest)
+      if (!Number.isSafeInteger(checkpoint) || !Number.isSafeInteger(newest) || newest < checkpoint || (startedAt !== undefined && (!Number.isSafeInteger(startedAt) || startedAt > checkpoint)) || (recheck ? savedNewest === undefined : savedNewest !== undefined && resumed === undefined)) {
+        throw blueskyErrors.BLUESKY_PULL_CURSOR_INVALID()
+      }
+      const since = Math.max(checkpoint - pullOverlapMs, now - maxReplayMs, startedAt ?? -Infinity)
       const { bsky } = await client()
       const events: BlueskyNotificationInput[] = []
-      let newest = checkpoint
-      let nextCursor = cursor
-      let page: string | undefined
+      const scanCursor = (prefix: string, page?: string) => `${prefix}:${startedAt ?? ""}:${checkpoint}:${newest}${page === undefined ? "" : `:${page}`}`
+      const caughtUp = (): ChannelPullPage => {
+        if (resumed !== undefined && !recheck) return { events: events.reverse(), cursor: scanCursor("bluesky-recheck") }
+        const next = newest === checkpoint && !recheck ? cursor : startedAt === undefined ? new Date(newest).toISOString() : `bluesky:${startedAt}:${newest}`
+        return { events: events.reverse(), cursor: next }
+      }
+      let page = resumed
       for (let pages = 0; pages < pullPageBudget; pages++) {
         const [error, listed] = await bsky.notification.listNotifications({ reasons: ["mention"], limit, ...(page ? { cursor: page } : {}) })
         if (error) throw error
         for (const item of listed.notifications) {
           const time = Date.parse(item.indexedAt)
-          if (time < since) return { events: events.reverse(), cursor: nextCursor }
+          if (time < since) return caughtUp()
           events.push(item)
-          if (time > newest) {
-            newest = time
-            nextCursor = item.indexedAt
-          }
+          newest = Math.max(newest, time)
         }
         page = listed.cursor
-        if (!page || cursor === undefined) return { events: events.reverse(), cursor: nextCursor }
+        if (!page) return caughtUp()
       }
-      throw blueskyErrors.BLUESKY_PULL_INCOMPLETE({ pages: pullPageBudget })
+      return { events: events.reverse(), cursor: scanCursor(recheck ? "bluesky-recheck" : "bluesky", page) }
     },
+
+    async* firehose({ collections, cursor, signal }: ChannelFirehoseConnectOptions): AsyncGenerator<ChannelFirehoseItem<BlueskyJetstreamCommit>> {
+      const floor = (Date.now() - maxReplayMs) * 1000
+      const [time = "", ...handled] = cursor?.split(" ") ?? []
+      let at = cursor === undefined ? Date.now() * 1000 : Number(time)
+      let seen = new Set(handled)
+      if (at < floor) {
+        at = floor
+        seen = new Set()
+      }
+      if (cursor === undefined) yield { cursor: String(at) }
+      const url = new URL(options.jetstream ?? defaultJetstream)
+      for (const collection of collections) url.searchParams.append("wantedCollections", collection)
+      url.searchParams.set("cursor", String(at))
+      for await (const data of socketMessages(url, signal)) {
+        const event = readJetstreamCommit(data)
+        if (!event || event.time_us < at) continue
+        const id = `${event.did}/${event.commit.collection}/${event.commit.rkey}`
+        if (event.time_us > at) {
+          at = event.time_us
+          seen = new Set()
+        }
+        else if (seen.has(id)) continue
+        seen.add(id)
+        yield { cursor: [at, ...seen].join(" "), event }
+      }
+    },
+  }
+}
+
+async function* socketMessages(url: URL, signal: AbortSignal): AsyncGenerator<unknown> {
+  if (signal.aborted) return
+  const socket = new WebSocket(url)
+  const queue: unknown[] = []
+  let head = 0
+  let ended = false
+  let wake: (() => void) | undefined
+  const notify = () => {
+    wake?.()
+    wake = undefined
+  }
+  const end = () => {
+    ended = true
+    notify()
+  }
+  socket.addEventListener("message", (event) => {
+    queue.push(event.data)
+    notify()
+  })
+  socket.addEventListener("close", end)
+  socket.addEventListener("error", end)
+  signal.addEventListener("abort", end, { once: true })
+  try {
+    while (!signal.aborted) {
+      if (head < queue.length) {
+        const data = queue[head++]
+        if (head === queue.length) queue.length = head = 0
+        yield data
+      }
+      else if (ended) return
+      else await new Promise<void>(resolve => wake = resolve)
+    }
+  }
+  finally {
+    signal.removeEventListener("abort", end)
+    socket.close()
+  }
+}
+
+function readJetstreamCommit(data: unknown): BlueskyJetstreamCommit | undefined {
+  if (typeof data !== "string") return
+  let value: unknown
+  try {
+    value = JSON.parse(data)
+  }
+  catch {
+    return
+  }
+  if (!isRecord(value) || value.kind !== "commit" || typeof value.did !== "string" || !Number.isSafeInteger(value.time_us)) return
+  const { commit } = value
+  if (!isRecord(commit) || typeof commit.rev !== "string" || typeof commit.collection !== "string" || typeof commit.rkey !== "string") return
+  const { operation } = commit
+  if (operation !== "create" && operation !== "update" && operation !== "delete") return
+  return {
+    did: value.did,
+    time_us: Number(value.time_us),
+    kind: "commit",
+    commit: { rev: commit.rev, operation, collection: commit.collection, rkey: commit.rkey, ...(typeof commit.cid === "string" ? { cid: commit.cid } : {}), ...("record" in commit ? { record: commit.record } : {}) },
   }
 }

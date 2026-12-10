@@ -307,7 +307,7 @@ describe("Agent message metadata", () => {
       payload: {
         input: portable,
         parsedMessageMeta: state,
-        resolvedInvoker: true,
+        resolvedInvokerReplay: { hasContext: false, hasInvoker: false },
       },
       driver: "cloudflare",
     }, runAgentInline)
@@ -366,7 +366,7 @@ describe("Agent message metadata", () => {
     await runAgentWorkflowDefinition(currentAgent, {
       id: "message-meta-schema-removal",
       name: "message-meta-schema-removal",
-      payload: { input: portable, parsedMessageMeta: state, resolvedInvoker: true },
+      payload: { input: portable, parsedMessageMeta: state, resolvedInvokerReplay: { hasContext: false, hasInvoker: false } },
       driver: "cloudflare",
     }, runAgentInline)
 

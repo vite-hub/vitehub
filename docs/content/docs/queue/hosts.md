@@ -16,12 +16,12 @@ This table lists what each host supports. `useQueue(name).capabilities` reports 
 | `contentType` | Yes | No. Netlify sends JSON. | No. Vercel sends JSON. | No. The local driver keeps JSON. | No. The postgres driver keeps JSON. |
 | `deadLetter` | Yes. `deadLetter` sets `dead_letter_queue`. | No. Netlify has no dead letter queue. | No. Vercel stops a job after `maxDeliveries`. | No. Read dead jobs with `jobs.list()`. | No. Read dead jobs with `jobs.list()`. |
 | `delay` | 24h | 365d | 7d | Unlimited | Unlimited |
-| `idempotency` | Yes, with a Default Database. | No. Each send makes a new event. | Yes | Yes | Yes |
+| `idempotency` | Yes, with a Default Database. `dedupeFor` sets the window of a key. | No. Each send makes a new event. | Yes. `dedupeFor` can be up to 24 hours or the `retention`. | Yes. `dedupeFor` holds a key after the job has run. | Yes. `dedupeFor` holds a key after the job has run. |
 | `jobs` | No. Read jobs in the Cloudflare dashboard. | No. Read events in the Netlify UI. | No. Read jobs in the Vercel dashboard. | Yes | Yes |
 | `region` | No. Cloudflare picks the location. | No. Netlify uses the region of the site. | Yes | No. The local driver runs in this process. | No. The postgres driver uses one database. |
 | `retention` | No. Cloudflare sets it on the queue. | No. Netlify keeps an event until it runs. | Yes | No. The local driver keeps a job until it runs. | No. The postgres driver keeps a job until it runs. |
 | `stats` | No. The binding cannot count jobs. | No. Netlify has no count call. | No. Vercel has no count call. | Yes | Yes |
-| `transaction` | No. Cloudflare cannot join a Postgres transaction. | No. Netlify cannot join a Postgres transaction. | No. Vercel cannot join a Postgres transaction. | No. The local driver cannot join a Postgres transaction. | Yes |
+| `transaction` | No. With a Default Database, its outbox sends the job after the commit. | No. With a Default Database, its outbox sends the job after the commit. | No. With a Default Database, its outbox sends the job after the commit. | No. With a Default Database, its outbox sends the job after the commit. | Yes, in the jobs table. |
 
 ## Consumer options on each host
 

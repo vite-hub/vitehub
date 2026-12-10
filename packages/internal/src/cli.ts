@@ -102,6 +102,11 @@ export interface ViteHubCliContext extends ViteHubCliStreams {
   /** The deployed app's public origin from `vitehub({ publicUrl })`, when it is one string. */
   publicUrl?: string
   rootDir: string
+  /**
+   * How many leading `args` of the command came before its name, such as `--url <origin>` in
+   * `vitehub --url <origin> scans submit`. After them, an operation input with the name of a CLI flag wins.
+   */
+  routedArgs?: number
   /** Replaces the host CLI runner, such as for `wrangler auth token`, so tests need no real host CLI. */
   runHostCli?: HostCliRun
   spawn: ViteHubCliSpawn
@@ -499,7 +504,6 @@ export function readViteHubDevTargetOption(
     if (!value || value.startsWith("-")) throw errors.missingValue(`Missing value for ${arg}.`)
     return value
   }
-  if (arg === "--server" || arg.startsWith("--server=")) throw errors.unknownOption("--server is now --url. Pass --url with the app URL, such as --url http://localhost:3000.")
   if (arg === "--url") {
     target.url = readValue()
     return 1

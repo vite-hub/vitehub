@@ -20,7 +20,7 @@ function facade(view: WorkspaceRevisionView | Error): ReadonlyWorkspaceFacade {
 }
 
 describe("history.open() of useWorkspace()", () => {
-  const revision = { id: "r1", createdAt: "2026-12-08T00:00:00.000Z", parentId: null }
+  const revision = { id: "r1", createdAt: new Date("2026-12-08T00:00:00.000Z"), parentId: null }
   const view: WorkspaceRevisionView = {
     revision: revision as WorkspaceRevisionView["revision"],
     list: async () => [{ path: "a.txt", type: "file" }] as Awaited<ReturnType<WorkspaceRevisionView["list"]>>,

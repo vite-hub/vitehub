@@ -14,6 +14,7 @@ const route = useRoute()
 const router = useRouter()
 const { page } = props.response
 const { appBase, site } = useDocsConfig()
+useDocsKitCss()
 
 const snapshots = new Map<string, WorkspaceSnapshot>()
 const snapshotOf = new Map<string, string>()

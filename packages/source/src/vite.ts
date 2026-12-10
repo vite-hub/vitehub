@@ -35,7 +35,6 @@ export { inspectCollectionDefinitions, type CollectionInspectionOptions } from "
 const collectionTypesEntry = ".vitehub/types/source/collections.d.ts"
 const sourceTypesEntry = ".vitehub/types/source/sources.d.ts"
 const sourceRegistryEntry = ".vitehub/source/registry.mjs"
-const retiredCollectionTypesWrapper = ".vitehub/types/source/vitehub-source-registry.d.ts"
 const collectionRoutesDirectory = ".vitehub/source/routes"
 const contentRouteEntry = ".vitehub/content/route.mjs"
 const contentPreviewEntry = ".vitehub/content/preview.mjs"
@@ -341,7 +340,6 @@ async function writeCollectionArtifacts(
 ): Promise<GeneratedSourceHandler[]> {
   const output = resolve(options.projectRoot, collectionTypesEntry)
   const routesDirectory = resolve(options.projectRoot, collectionRoutesDirectory)
-  await rm(resolve(options.projectRoot, retiredCollectionTypesWrapper), { force: true })
   if (collections.length === 0) {
     await Promise.all([
       rm(output, { force: true }),
@@ -445,9 +443,6 @@ export async function findContentEntry(options: Pick<SourceGenerationOptions, "p
   const exports = exportNames(await readFile(file, "utf8"), file)
   if (!exports.includes("default")) {
     const name = JSON.stringify(relative(options.projectRoot, file))
-    if (exports.includes("content")) {
-      throw sourceErrorDiagnostics.SOURCE_B0009({ message: `[vitehub] Content file ${name} exports \`content\` by name. Content is now the default export: \`export default defineContent({ ... })\`.` })
-    }
     throw sourceErrorDiagnostics.SOURCE_B0008({ message: `[vitehub] Content file ${name} must default-export the result of defineContent(): \`export default defineContent({ ... })\`.` })
   }
   return file

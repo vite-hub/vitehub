@@ -13,6 +13,7 @@ import { workspaceStoreIdentity } from "../storage/identity.ts"
 import { resolveWorkspaceStoreTarget } from "../storage/target.ts"
 import { withWorkspaceFileCheckpoint, recordWorkspaceFileOwner, readWorkspaceFileOwner, removeWorkspaceFileOwner, removeWorkspaceOwnedFile, writeWorkspaceOwnedFiles } from "./file-ownership.ts"
 import { createWorkspaceSourceMountAuthority, type WorkspaceSourceMountGrant } from "./mount-grants.ts"
+import { listSnapshotScope, type SourceSnapshotScope } from "./snapshot-scope.ts"
 import type { ResolvedWorkspaceSource } from "./config.ts"
 import type { ResolvedSourcePath } from "./resolver.ts"
 import type {
@@ -111,7 +112,7 @@ function isSnapshotFresh(meta: SourceSnapshotMetadata | undefined, source: Resol
   return Date.now() - Date.parse(meta.materializedAt) <= maxAge * 1000
 }
 
-async function readSourceSnapshotMetadata(store: Pick<WorkspaceStore, "getMeta">, workspace: string, sourceKey: string, source?: SourceConfiguration) {
+async function readSourceSnapshotMetadata(store: Pick<WorkspaceStore, "getMeta">, workspace: string, sourceKey: string) {
   const volatile = volatileSnapshots.get(workspaceStoreIdentity(store))
   const key = sourceSnapshotMetaKey(workspace, sourceKey)
   if (volatile?.has(key)) return volatile.get(key)
@@ -124,10 +125,7 @@ async function readSourceSnapshotMetadata(store: Pick<WorkspaceStore, "getMeta">
   if (recovery?.status === "ready" && snapshot?.status !== "ready") return recovery
   if (recovery?.status === "ready" && snapshot?.ownsMount === false && recovery.ownsMount !== false) return recovery
   if (snapshot?.status === "ready") return snapshot
-  if (snapshot || !source) return snapshot
-  // SAFETY: Older releases wrote SourceSnapshotMetadata under this private key.
-  const legacy = await store.getMeta?.(`source:${sourceKey}:snapshot`) as SourceSnapshotMetadata | undefined
-  return legacy?.configHash === await sourceConfigHash(source, store) ? legacy : undefined
+  return snapshot
 }
 
 export async function invalidateSourceSnapshot(store: WorkspaceStore, workspace: string, sourceKey: string) {
@@ -135,44 +133,33 @@ export async function invalidateSourceSnapshot(store: WorkspaceStore, workspace:
   if (snapshot) await writeSourceSnapshotMetadata(store, workspace, { ...snapshot, status: "updating" })
 }
 
-/** A file path checks that item only. A directory checks the items below it. Without a scope, every item is checked. */
-export type SourceSnapshotScope = string | { directory: string }
-
-function scopedSnapshotPaths(items: SourceSnapshotMetadata["items"], scope: SourceSnapshotScope | undefined) {
-  const all = items || {}
-  if (scope === undefined) return Object.keys(all)
-  if (typeof scope === "string") return Object.hasOwn(all, scope) ? [scope] : []
-  const prefix = scope.directory ? `${scope.directory}/` : ""
-  return Object.keys(all).filter(path => path.startsWith(prefix))
-}
-
 export async function hasCurrentSourceSnapshot(store: WorkspaceStore, workspace: string, source: ResolvedWorkspaceSource, verifyOwnership: boolean | "workspace" = false, activeSources: ResolvedWorkspaceSource[] = [], scope?: SourceSnapshotScope) {
   const configHash = await sourceConfigHash(source, store)
-  const meta = await readSourceSnapshotMetadata(store, workspace, source.key, source)
+  const meta = await readSourceSnapshotMetadata(store, workspace, source.key)
   if (meta?.status !== "ready" || meta.configHash !== configHash) return false
-  if (verifyOwnership === "workspace") {
-    if (Object.keys(meta.items || {}).length === 0 && meta.ownsMount !== false && meta.mountPath && (await store.stat(meta.mountPath))?.type !== "directory") return false
-    for (const path of scopedSnapshotPaths(meta.items, scope)) {
-      const file = await store.readFile(path)
-      if (!file) return false
-      const inlineOwner = file.metadata?.workspaceSourceOwner
-      if (inlineOwner !== undefined && inlineOwner !== workspace) return false
-      const owner = await readWorkspaceFileOwner(store, path)
-      if (!owner || owner.workspace === workspace || !owner.digest) continue
-      if (await sha256(file.content) === owner.digest) return false
-    }
-    return true
+  if (verifyOwnership !== "workspace") return !verifyOwnership || await snapshotHasCurrentOwners(store, workspace, source, meta, activeSources, scope)
+  if (Object.keys(meta.items || {}).length === 0 && meta.ownsMount !== false && meta.mountPath && (await store.stat(meta.mountPath))?.type !== "directory") return false
+  const scoped = await listSnapshotScope(store, source.mountPath, Object.keys(meta.items || {}), scope)
+  if (!scoped) return false
+  for (const path of scoped.files) {
+    const entry = await scoped.stat(path)
+    if (entry?.type !== "file") return false
+    const inlineOwner = (entry.metadata ?? (await store.readFile(path))?.metadata)?.workspaceSourceOwner
+    if (inlineOwner !== undefined && inlineOwner !== workspace) return false
+    const owner = await readWorkspaceFileOwner(store, path)
+    if (!owner || owner.workspace === workspace || !owner.digest) continue
+    const file = await store.readFile(path)
+    if (!file || await sha256(file.content) === owner.digest) return false
   }
-  return !verifyOwnership || await snapshotHasCurrentOwners(store, workspace, source, meta, activeSources, scope)
+  return true
 }
 
 async function snapshotHasCurrentOwners(store: WorkspaceStore, workspace: string, source: ResolvedWorkspaceSource, meta: SourceSnapshotMetadata, activeSources: ResolvedWorkspaceSource[] = [], scope?: SourceSnapshotScope) {
   if (Object.keys(meta.items || {}).length === 0 && meta.mountPath && (await store.stat(meta.mountPath))?.type !== "directory") return false
-  const listed = typeof scope !== "string" && source.mountPath
-    ? new Map((await store.list(source.mountPath, { recursive: true })).map(entry => [entry.path, entry]))
-    : undefined
-  for (const path of scopedSnapshotPaths(meta.items, scope)) {
-    const stat = listed?.get(path) ?? await store.stat(path)
+  const scoped = await listSnapshotScope(store, source.mountPath, Object.keys(meta.items || {}), scope)
+  if (!scoped) return false
+  for (const path of scoped.files) {
+    const stat = await scoped.stat(path)
     if (await materializedFileHasCurrentOwner(store, workspace, source.key, path, stat)) continue
     const owner = await readWorkspaceFileOwner(store, path)
     const currentSource = activeSources.find(item => item.key === owner?.source && item.materialize === "startup")
@@ -199,13 +186,13 @@ async function materializedFileHasCurrentOwner(store: WorkspaceStore, workspace:
 
 export async function hasFreshSourceSnapshot(store: WorkspaceStore, workspace: string, source: ResolvedWorkspaceSource) {
   const configHash = await sourceConfigHash(source, store)
-  const meta = await readSourceSnapshotMetadata(store, workspace, source.key, source)
+  const meta = await readSourceSnapshotMetadata(store, workspace, source.key)
   return !!meta && isSnapshotFresh(meta, source, configHash) && await snapshotHasCurrentOwners(store, workspace, source, meta)
 }
 
 export async function readCurrentSourceSnapshot(store: Pick<WorkspaceStore, "getMeta">, workspace: string, source: SourceConfiguration) {
   const configHash = await sourceConfigHash(source, store)
-  const snapshot = await readSourceSnapshotMetadata(store, workspace, source.key, source)
+  const snapshot = await readSourceSnapshotMetadata(store, workspace, source.key)
   return snapshot?.configHash === configHash ? snapshot : undefined
 }
 
@@ -911,7 +898,7 @@ async function materializeWorkspaceSourcesInternal(
     let existing: SourceSnapshotMetadata | undefined
     try {
       configHash = await sourceConfigHash(source, store)
-      existing = await readSourceSnapshotMetadata(store, workspace, source.key, source)
+      existing = await readSourceSnapshotMetadata(store, workspace, source.key)
       if (existing && !await store.getMeta?.(sourceSnapshotMetaKey(workspace, source.key))) {
         const adopted = existing
         await control.checkpoint(() => writeSourceSnapshotMetadata(store, workspace, adopted))

@@ -4,11 +4,11 @@ import type { Diagnostics } from "nostics"
 
 interface RuntimeCodeParams {
   counter?: string
+  limit?: string
   message?: unknown
   option?: string
   reason?: string
   suggestion?: string
-  unit?: string
   url?: string
   value?: string
 }
@@ -37,6 +37,8 @@ type RuntimeErrorCode =
   | "RUNTIME_R0016"
   | "RUNTIME_R0017"
   | "RUNTIME_R0018"
+  | "RUNTIME_BODY_LIMIT_INVALID"
+  | "RUNTIME_BODY_TOO_LARGE"
   | "RUNTIME_CONSOLE_PATH_INVALID"
   | "RUNTIME_CONSOLE_PROJECT_URL_INVALID"
   | "RUNTIME_CONSOLE_URL_INVALID"
@@ -56,6 +58,14 @@ type RuntimeErrorCode =
   | "RUNTIME_SERIALIZED_RESPONSE_INVALID"
 
 const codes: Record<RuntimeErrorCode, RuntimeCodeDefinition> = {
+  RUNTIME_BODY_LIMIT_INVALID: {
+    why: ({ limit }) => `\`readBody()\` got \`maxBytes: ${limit}\`, which is not a finite number of 0 or more.`,
+    fix: "Pass `maxBytes` as a finite number of 0 or more, such as `1_000_000` for 1 MB.",
+  },
+  RUNTIME_BODY_TOO_LARGE: {
+    why: ({ limit }) => `\`readBody()\` stopped reading because the response body is larger than ${limit} bytes.`,
+    fix: "Skip the response, or tell the user that the file is too large. To accept larger bodies, raise `maxBytes` in the `readBody()` call, and keep it as small as the feature needs. To read only the first bytes, pass `truncate: true`.",
+  },
   RUNTIME_R0001: { ...dynamicError, fix: "Pass `maxDepth` to `normalizeRuntimeDiagnosticError()` as an integer of 0 or more, or remove it to use the default." },
   RUNTIME_R0002: { ...dynamicError, fix: "Pass `maxErrors` to `normalizeRuntimeDiagnosticError()` as an integer of 1 or more, or remove it to use the default." },
   RUNTIME_R0003: { ...dynamicError, fix: "Pass `maxStringLength` to `normalizeRuntimeDiagnosticError()` as an integer of 64 or more, or remove it to use the default." },
@@ -89,8 +99,8 @@ const codes: Record<RuntimeErrorCode, RuntimeCodeDefinition> = {
   },
   RUNTIME_DURATION_INVALID: {
     why: ({ option, value }) => `${option ? `\`${option}\`` : "The value"} is ${value}, which is not a duration. A duration is a string with a number of 0 or more and a unit, such as "30s", "5m", or "1 day".`,
-    fix: ({ suggestion, unit = "milliseconds", value }) => suggestion
-      ? `Write the time as a string with a unit: ${value} ${unit} is ${suggestion}.`
+    fix: ({ suggestion, value }) => suggestion
+      ? `Write the time as a string with a unit: ${value} milliseconds is ${suggestion}.`
       : "Write a number of 0 or more and one unit: `ms`, `s`, `m`, `h`, `d`, or `w`, or a long name such as `minutes` or `days`. For example `\"30s\"`, `\"5m\"`, or `\"1 day\"`.",
   },
   RUNTIME_EVENT_LOOP_WARNING_INVALID: {

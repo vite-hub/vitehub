@@ -3,7 +3,7 @@ import { readBuiltWorkspaceImports } from "../../internal/test-utils/built-works
 
 it.each([
   ["server.js", ["@vite-hub/workspace/internal/files"]],
-  ["internal/server.js", ["@vite-hub/workspace/internal/files", "@vite-hub/workspace/internal/path"]],
+  ["internal/server.js", ["@vite-hub/workspace/internal/files"]],
 ])("keeps the built %s off the Workspace Agent tool graph", async (file, imports) => {
   const graph = await readBuiltWorkspaceImports(new URL(`../dist/${file}`, import.meta.url))
   expect(graph.imports).toEqual(imports)

@@ -1,0 +1,292 @@
+{
+  "version": 2,
+  "fingerprintScheme": 5,
+  "doctorVersion": "0.3.3",
+  "diagnostics": [
+    {
+      "ruleId": "vitehub/no-internal-imports",
+      "file": "build/vite-e2e.ts",
+      "fingerprint": "3434b864ded9c9f34a60c391d016889b5c764823e795430c87704274a739d821"
+    },
+    {
+      "ruleId": "vitehub/no-internal-imports",
+      "file": "build/vite-e2e.ts",
+      "fingerprint": "5bc5d3e490d4d1104c28f66cbee727bfc61e91f88e7e4f753003bf345fbd4b39"
+    },
+    {
+      "ruleId": "vitehub/no-internal-imports",
+      "file": "build/vite-e2e.ts",
+      "fingerprint": "68a252fdfa8e9e2aeb94413b6042d9d01a8f4d4e079fae81ad6ddf51a92074c7"
+    },
+    {
+      "ruleId": "vitehub/no-internal-imports",
+      "file": "build/vite-e2e.ts",
+      "fingerprint": "74ebe2f14bc0f1ddd4fd9309b5f09f758077321681fa85f5c7049b580bb3b8cd"
+    },
+    {
+      "ruleId": "vitehub/no-internal-imports",
+      "file": "build/vite-e2e.ts",
+      "fingerprint": "82b47b709f55cceee21f87801762646bb60e87b6b16ca800169f053461bc6ddc"
+    },
+    {
+      "ruleId": "vitehub/no-internal-imports",
+      "file": "build/vite-e2e.ts",
+      "fingerprint": "9463d54e86c2024f0219b2e2a0639e5fd29c64b7c87921c8718607aea18a2bdf"
+    },
+    {
+      "ruleId": "vitehub/no-internal-imports",
+      "file": "build/vite-e2e.ts",
+      "fingerprint": "a889a41b60072c25733898271626eec1f0189e985c46e22aaca6581224d9de6f"
+    },
+    {
+      "ruleId": "vitehub/no-internal-imports",
+      "file": "build/vite-e2e.ts",
+      "fingerprint": "b713e34f82c1a5a26f43e8f4bfb7a6aaba46a8b947f9242866983c14e74428b7"
+    },
+    {
+      "ruleId": "vitehub/no-internal-imports",
+      "file": "src/server.e2e.ts",
+      "fingerprint": "fd6d55f5429a7e6f2489e28776f7d74b3b9113509777539add8920f7e9a1ab97"
+    },
+    {
+      "ruleId": "vitehub/no-internal-imports",
+      "file": "vite.config.ts",
+      "fingerprint": "29e6331fa8e1f1e67639ebb908d4aaee082360ab04c9da2c78a55aa7509da04a"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/agents/cli-dev.ts",
+      "fingerprint": "421a1598f690ba10001c43380a551437266ca5dd07daecd8325b15aef324cfe4"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/agents/cli-dev.ts",
+      "fingerprint": "94ae8dea9666e2ae1ff827cbf75a37edf02401345c9c92af65993012a9aaaa8a"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/agents/cli-dev.ts",
+      "fingerprint": "f714256a95411d065a845467840880782ca6b442c68f12648b61f41622b65958"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/api/queues/welcome-defer.post.ts",
+      "fingerprint": "77809467c56520fbed58741969850dfe68d3926294d72a4009541a13d5296b9f"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/api/queues/welcome.post.ts",
+      "fingerprint": "67e9ad4b2ea8dab137491ed926562993fb8b57c9f55e9cb9cb88bdd6a3c58940"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/api/sandbox-tasks/release-notes.post.ts",
+      "fingerprint": "c0881d17f30c866f1189937956875b12fc46e94741009af6897e5cc38fd41b5c"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/api/sandbox-tasks/release-notes.post.ts",
+      "fingerprint": "ca554d0798cb515684e9d7079991698cf2389d1dfe0ce877e415ae38f854bd92"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/api/workflows/welcome-defer.post.ts",
+      "fingerprint": "9ceb7ec8e4b5645ccaa78c9863116b37b9070e261d0d96ff64a06d5dff7085bd"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/api/workflows/welcome-defer.post.ts",
+      "fingerprint": "cda42f6c94b6f81b17a84d664236557aef3845be7c036b769ae938e176050c6f"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/api/workflows/welcome.post.ts",
+      "fingerprint": "a62d4bc6d19acdde0190d8ec44df1576d0cfa77a10ed1af0fa8a5e463fe8b368"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/api/workflows/welcome.post.ts",
+      "fingerprint": "cd7f502cd525b58f9f75dd810307142945d1a0042f342d000eb9417d7e0ef1ea"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/api/workflows/welcome/[id].get.ts",
+      "fingerprint": "2bd096c21754fae0be35755315f4c12cd8998404c6b15386d300a516bca02522"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/api/workflows/welcome/[id].get.ts",
+      "fingerprint": "2e04ac6b9d0f93ae67d7a119b086c7f81231654258adf3377771aeb355e47796"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/databases/analytics/index.ts",
+      "fingerprint": "a2540613395148075be421787a15419af87eaee145b4e367be05a120523bb442"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/databases/primary/index.ts",
+      "fingerprint": "535f8880fddafb2006159b1417d2ef59f6810e1e17b8f7f75eb47309f8f64856"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/queues/welcome-email.ts",
+      "fingerprint": "9630c0887afe3f87d32779feb65012788adcb03ba9dd0669b9bfdaf31e50c008"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/routes/index.ts",
+      "fingerprint": "b9ce037b2c62fba0ac228c3617ab873264f3298e7bf726594bf304f4cbf2f019"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "server/workflows/welcome.ts",
+      "fingerprint": "035c5df7a69cfe34062e458cd7d5a9dd6992f383ae58c6c11b0b275c10a737f3"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/daily-marker.schedule.ts",
+      "fingerprint": "0a8d9ec0b6ac2c00f1f78fecb7a72f66e624dd750c70c007b6d71018c5dfd5dc"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/daily-marker.schedule.ts",
+      "fingerprint": "43a678779f7274a0baec04a2788f2fdc61ec12978a656e59bb70bdafbb35512d"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/docs.workspace.ts",
+      "fingerprint": "82b4250956cadded4fea0745c87bbc04d0483cb7a9328c88166a2b6c7342e9e5"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/docs.workspace.ts",
+      "fingerprint": "a5f13bdb9dea618b82f2c7e9ce89a12acd15483757420fe54902ea32f2e0f8e6"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/server-chat.ts",
+      "fingerprint": "ad6422cee8aa7c0f3243f4368c8fde99aa79e4c1f0d668a9b76e8f8d94e9c26e"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/server-env.ts",
+      "fingerprint": "dc38d1dec44c482a80dbeadde32f279ae6dc32e6e114e7ddb534cbc897f38e6f"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/server-env.ts",
+      "fingerprint": "ed22b7df73a2b2fbee8ffc8a3f2d29e74bf2d73525063f99a7603afcf12d8a37"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/server-workflow.ts",
+      "fingerprint": "0fd931ae4b79bdaed729ccf458c8dbe41ad28d1f86b7c41f00cd00e7436bb06b"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/server-workflow.ts",
+      "fingerprint": "123e8b847710432746ad594d253111c78e3201cf747cda8463e8134bff621ee9"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/server-workspace.ts",
+      "fingerprint": "44714d6dfc0d1d035028ca2cdaca5936deda748d62eca9f3632807c1ddf04ea6"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/server-workspace.ts",
+      "fingerprint": "524c1f0e98440d9a7ec0d4885edad58b6eb792d3eca489bf0b89a3fc829c1f75"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/server-workspace.ts",
+      "fingerprint": "7440f1a8daf46ee56871046b130034f27505b09556eb0d995159ab80da01105e"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/server.blob.ts",
+      "fingerprint": "78d79590012563d22be7295a6fb8253cf92207359104cd9a4b74487f9c949e23"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/server.blob.ts",
+      "fingerprint": "b72e2a18d287047c16f6fed6b5d0d34f52f4e2d05b842287a7335608f4821bce"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/server.db.ts",
+      "fingerprint": "0a9c925c8bbf126c3776d915d5fd69ba06d82444b60f8febb50caf43508d3ae7"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/server.db.ts",
+      "fingerprint": "c5765a1e299b8c0cb0c0254d99c2a6fed3a57882fad0a39c75b8679aba99de8c"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/server.e2e.ts",
+      "fingerprint": "0c9742369170bda33355bd01702a799a8630b99934687f8ffe6bca75b246d400"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/server.e2e.ts",
+      "fingerprint": "0f8e2ad1cfc13284f14ab3ecdaffd22ba921547e6d8c9e247cef8041a25311c9"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/server.e2e.ts",
+      "fingerprint": "30d0b8e69047ada5db7b540a42e88dd5dc6ee181833b8682bcd314abb68395e5"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/server.e2e.ts",
+      "fingerprint": "4e28d1cfe2737bc5f493b28135795f5814828bbc0accc08040694905362367db"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/server.e2e.ts",
+      "fingerprint": "6e096e30a8e3fae0cd2695d461fa76dcd6ece125c9a1e69167a3334e7fdf48fa"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/server.e2e.ts",
+      "fingerprint": "78f353e2a8a64022f507ceccef6e04aad73fff0fffcbb908c3c9c810d1efe08f"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/server.e2e.ts",
+      "fingerprint": "82e0e2c61a473852ad40de86531b31822688eb390755dde9b4b594c93266b122"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/server.e2e.ts",
+      "fingerprint": "a927d590cf12e60898426fbb1456560aff53ab51d5144b6c96af1d5732d4bb9d"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/server.e2e.ts",
+      "fingerprint": "aeed04a25dd52f4b8bec673a2476fb7406123ce1077db5a6f28d15683969bff9"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/server.e2e.ts",
+      "fingerprint": "f6915c3259e6fc9c275509c77f45bfe58477a9b3dde24f6bd07c7e8d5156bfea"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/server.ts",
+      "fingerprint": "39cf3d46486822983296a53764296e3730a82bf793368387996964055c0a7593"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/server.ts",
+      "fingerprint": "6336d3faa9213add015470d545ffca0f4b096dc35c2649c90f0080639a4eff71"
+    },
+    {
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "src/server.ts",
+      "fingerprint": "e3563a26659e442d803a189dcafafc457f6fce9ee7e9c2af50d3e645830616c1"
+    }
+  ]
+}

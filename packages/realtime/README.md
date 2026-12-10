@@ -11,6 +11,8 @@
 
 Realtime is for collaborative documents, presence, explicit Workspace checkpoints, and requests from the server to one browser in a room. It is not a general-purpose WebSocket or event-broadcasting API.
 
+The save status has `savedAt` as a `Date`, or `null` before the first save. Over JSON it is an ISO string.
+
 ## Install
 
 ```sh
@@ -191,6 +193,7 @@ With the evlog Nitro module registered, a refused connection, save, checkpoint, 
 | `@vite-hub/realtime/vue` | `useRealtimeTiptap()` for Vue, TipTap, presence, status, and checkpoints. |
 | `@vite-hub/realtime/agent` | `agentRealtime`, the handle that ViteHub passes to the Agent `page()` Capability. Apps do not import it. |
 | `@vite-hub/realtime/client` | `connectRealtimeRoom()` to share presence without an editor, in any framework. |
+| `@vite-hub/realtime/client/notices` | `connectRealtimeNotices()` to receive server `notify()` notices over a plain WebSocket without Yjs. The server accepts these subscriptions only for presence rooms with `document: false` and without `requests: true`. |
 | `@vite-hub/realtime/client/browser.js` | The same client as one prebuilt ES module with no imports, for a script that another site loads from your app without a bundler. |
 | `@vite-hub/realtime/server` | `isRealtimeAvailable()`, `workspaceDocument()`, and `blobDocument()`. ViteHub generates the Realtime route. |
 | `@vite-hub/realtime/bus` | `useRealtimeBus()` and `closeRealtimeBuses()`, the Postgres and Redis buses that the generated Node handler uses, and the `RealtimeBus` types. |

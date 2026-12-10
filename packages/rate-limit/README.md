@@ -64,6 +64,7 @@ Direct Rate Limiters return `[error, decision]`. Your code must stop the operati
 | Need                                                                                   | Use                                        |
 | -------------------------------------------------------------------------------------- | ------------------------------------------ |
 | Enforce a discovered Rate Limit in an H3 handler and let Nitro generate host bindings  | `requireRateLimit()` with `vitehub({ rateLimit })` |
+| The same managed limit outside an HTTP request, with `check()`, `peek()`, `reset()`, and `capabilities` | `useRateLimit(name)` with `vitehub({ rateLimit })` |
 | The same managed limit, but answer a limited request yourself, such as with a fallback | `checkRateLimit()` with `vitehub({ rateLimit })` |
 | Return a custom response, use another transport, or supply storage yourself            | `createRateLimiter()` with a direct driver |
 
@@ -106,7 +107,7 @@ Local Vite development uses the process-local memory driver. `driver: "kv"` coun
 
 On Cloudflare, the default `durable-object` driver counts every Rate Limit in the `ViteHubRateLimit` Durable Object, with no KV store. The counter is exact and global (`enforcement: "strict"`, `scope: "global"`): every Worker isolate and location shares one counter for each Rate Limit ID and key, and every window works. Each check costs one Durable Object request. The build adds the `VITEHUB_RATE_LIMIT` binding, the `vitehub-rate-limit-v1` SQLite migration, and the class export to the Worker entry. It counts like the `kv` driver: fixed windows, rejected requests count in `used`, refund and reset work from any isolate.
 
-Set `driver: "cloudflare-binding"` to count `10s` and `1m` windows in the Workers Rate Limiting binding instead. The binding costs no Durable Object request, but it is best-effort. It checks a local cached count and shares updates asynchronously within each location (`scope: "location"`), so calls can pass its limit. It does not report portable remaining, reset, or retry metadata. A `10s` or `1m` policy that requests strict enforcement fails with `RATE_LIMIT_R0015`, and `vite dev` fails the same way, although the dev server counts in memory. Other windows still count in the Durable Object. Every deployed Worker and environment needs a unique namespace for the binding. The former `driver: "cloudflare"` fails with `RATE_LIMIT_CLOUDFLARE_DRIVER_RENAMED`. `rateLimit: { driver: "kv" }` works on every host, Cloudflare included. The [Cloudflare host guide](https://vitehub.dev/docs/frameworks-hosts/cloudflare#rate-limit-durable-object) covers the generated config and deployment verification.
+Set `driver: "cloudflare-binding"` to count `10s` and `1m` windows in the Workers Rate Limiting binding instead. The binding costs no Durable Object request, but it is best-effort. It checks a local cached count and shares updates asynchronously within each location (`scope: "location"`), so calls can pass its limit. It does not report portable remaining, reset, or retry metadata. A `10s` or `1m` policy that requests strict enforcement fails with `RATE_LIMIT_R0015`, and `vite dev` fails the same way, although the dev server counts in memory. Other windows still count in the Durable Object. Every deployed Worker and environment needs a unique namespace for the binding. `rateLimit: { driver: "kv" }` works on every host, Cloudflare included. The [Cloudflare host guide](https://vitehub.dev/docs/frameworks-hosts/cloudflare#rate-limit-durable-object) covers the generated config and deployment verification.
 
 ## Supply a direct driver
 
@@ -141,7 +142,7 @@ With the evlog Nitro module registered, `requireRateLimit()` and `checkRateLimit
 
 | Import                                    | Purpose                                                                   |
 | ----------------------------------------- | ------------------------------------------------------------------------- |
-| `@vite-hub/rate-limit`                    | `requireRateLimit()`, `checkRateLimit()`, `createRateLimiter()`, `peekRateLimit()`, `resetRateLimit()`, and public contract types |
+| `@vite-hub/rate-limit`                    | `requireRateLimit()`, `checkRateLimit()`, `useRateLimit()`, `createRateLimiter()`, `peekRateLimit()`, `resetRateLimit()`, and public contract types |
 | `@vite-hub/rate-limit/drivers/memory`     | Process-local fixed-window driver                                         |
 | `@vite-hub/rate-limit/drivers/kv`         | Fixed-window driver on a KV store with an atomic `increment`              |
 | `@vite-hub/rate-limit/drivers/durable-object` | Fixed-window driver on the `ViteHubRateLimit` Durable Object namespace binding |

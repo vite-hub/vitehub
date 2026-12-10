@@ -1094,15 +1094,7 @@ describe("hubEmail", () => {
 
 })
 
-describe("renamed Email drivers", () => {
-  it("names the new driver for the former cloudflare-email", () => {
-    expect(() => hubEmail({ driver: "cloudflare-email" } as never)).toThrow(expect.objectContaining({
-      code: "EMAIL_UNKNOWN_DRIVER",
-      fix: expect.stringContaining("email: { driver: \"cloudflare\" }"),
-      why: expect.stringContaining("renamed this driver to \"cloudflare\""),
-    }))
-  })
-
+describe("unknown Email drivers", () => {
   it("keeps the driver list for a name that was never a driver", () => {
     expect(() => hubEmail({ driver: "postmark" } as never)).toThrow(expect.objectContaining({
       code: "EMAIL_UNKNOWN_DRIVER",

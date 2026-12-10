@@ -1,6 +1,6 @@
 import { backoffDelay } from "@vite-hub/internal/browser-environment"
 
-import { isPull, readError, whereKey } from "./view.ts"
+import { isPull, isPullDelta, readError, whereKey } from "./view.ts"
 
 import type { SyncLivePull, SyncPullResponse, SyncValues } from "../protocol.ts"
 import type { SyncEnvironment } from "./environment.ts"
@@ -101,9 +101,12 @@ const shortestStream = 1000
 
 type StreamEnd = "ended" | "failed" | "refused" | "aborted"
 
+type SyncPullStatic = Pick<SyncPullResponse, "key" | "scope" | "account" | "version" | "defaults">
+
 interface Streamed {
   entry: SyncLiveEntry
   base: number
+  staticMeta?: SyncPullStatic
 }
 
 function storeKey(name: string, where: unknown): string {
@@ -194,7 +197,7 @@ function createSyncLive(options: { url: string, fetch: typeof fetch, environment
   async function read(signal: AbortSignal, pulls: SyncLivePull[], streamed: Map<string, Streamed>): Promise<StreamEnd> {
     let response: Response
     try {
-      response = await options.fetch(options.url, { method: "POST", headers: { "content-type": "application/json", "accept": "text/event-stream" }, body: JSON.stringify({ pulls }), cache: "no-store", signal })
+      response = await options.fetch(options.url, { method: "POST", headers: { "content-type": "application/json", "accept": "text/event-stream" }, body: JSON.stringify({ pulls, delta: true }), cache: "no-store", signal })
     }
     catch {
       return signal.aborted ? "aborted" : "failed"
@@ -231,9 +234,17 @@ function createSyncLive(options: { url: string, fetch: typeof fetch, environment
           continue
         }
         const next: unknown = Reflect.get(data, "pull")
-        if (!isPull(next)) continue
-        found.entry.pull(next, found.base)
-        found.base = next.cursor
+        let pull: SyncPullResponse | undefined
+        if (isPull(next)) {
+          found.staticMeta = { key: next.key, scope: next.scope, account: next.account, version: next.version, defaults: next.defaults ?? {} }
+          pull = next
+        }
+        else if (found.staticMeta && isPullDelta(next)) {
+          pull = { ...found.staticMeta, ...next }
+        }
+        if (!pull) continue
+        found.entry.pull(pull, found.base)
+        found.base = pull.cursor
       }
     }
     catch {

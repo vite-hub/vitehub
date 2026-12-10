@@ -118,6 +118,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
     ignoreDependencies: ["unstorage"],
   },
   auth: { ignoreDependencies: ["@types/node"] },
+  browser: { ignoreBinaries: ["openssl"] },
   codemods: {
     entry: [
       "test/real-world/run.mjs",
@@ -152,7 +153,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
   sandbox: { ignoreDependencies: ["@cloudflare/sandbox"] },
   schedule: { ignoreBinaries: ["systemd-analyze"] },
   ui: {
-    entry: ["registry/example-*/*.vue", "registry/hold-to-delete/frame.ts", "registry/chat-app/index.ts", "test/trace-run-consumer.vue"],
+    entry: ["registry/example-*/*.vue", "registry/hold-to-delete/frame.ts", "registry/chat-app/index.ts", "styles/{chat,comments,core,workspace}.css", "test/trace-run-consumer.vue"],
     ignoreBinaries: ["ffmpeg", "ffprobe"],
     ignoreUnresolved: ["/@uploads-today"],
     ignoreDependencies: [
@@ -208,11 +209,12 @@ const config: KnipConfiguration = {
       .filter(match => !/^(?:[a-z][a-z\d+.-]*:|\/|#)/i.test(match[1]!))
       .map(match => `import ${JSON.stringify(match[1])};`).join("\n"),
   },
-  ignoreUnresolved: [/^#vitehub\//, /^#docs\//, "#app", "#console-assets", "#console-outbound-fetch", "#console-page"],
+  ignoreUnresolved: [/^#vitehub\//, /^#docs\//, "#app", "#console-assets", "#console-page"],
   ignoreBinaries: ["crabbox", "java"],
   workspaces: {
     ".": {
       entry: [
+        "doctor.app.config.mjs",
         "doctor.strict.config.mjs",
         "scripts/*.mjs",
         "scripts/bench/*.mjs",
