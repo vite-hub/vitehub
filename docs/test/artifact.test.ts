@@ -142,6 +142,12 @@ describe("Cloudflare docs artifact", () => {
     expect(await response.text()).toBe(robots);
   });
 
+  it("negotiates Markdown for the examples page without intercepting example assets", async () => {
+    const response = await server.fetch("/examples", { headers: { accept: "text/markdown" } });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("text/markdown");
+  });
+
   it.each([
     ["/api/_docs/search.json", "application/json"],
     ["/api/_docs/page/docs/kv.json", "application/json"],

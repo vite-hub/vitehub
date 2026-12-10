@@ -9,10 +9,18 @@ import { expandLandingDemos } from "./modules/vitehub-docs/landing-demo-markdown
 async function docsWorkerFirst(publicDir: string) {
   const rules = new Set(["/", "/*/", "/examples", "!/_nuxt/*", "!/robots.txt"]);
   const staticDirs = new Set(["_nuxt", "images", "og", "examples"]);
+  const assetFirstPrefixes = ["/api/_docs/", "/images/", "/og/", "/examples/"];
+  const compactWorkerRule = (path: string) => {
+    for (let length = 2; length <= path.length; length++) {
+      const prefix = path.slice(0, length);
+      if (!assetFirstPrefixes.some(assetPrefix => assetPrefix.startsWith(prefix))) return `${prefix}*`;
+    }
+    return path;
+  };
   const keepWorker = (path: string, directory: boolean) => {
-    rules.add(path);
-    if (directory) rules.add(`${path}/*`);
-    else if (path.endsWith(".html")) rules.add(path.slice(0, -5));
+    rules.add(compactWorkerRule(path));
+    if (directory) rules.add(compactWorkerRule(`${path}/`));
+    else if (path.endsWith(".html")) rules.add(compactWorkerRule(path.slice(0, -5)));
   };
 
   for (const entry of await readdir(publicDir, { withFileTypes: true })) {
