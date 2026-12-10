@@ -91,6 +91,9 @@ export const cdpBrowserCapabilities: BrowserCapabilities = defineDriverCapabilit
   publicNetwork: "ViteHub did not start the remote browser and cannot see its network, so it checks the URL of each request only. It does not see DNS rebinding or WebSockets.",
 })
 
+/** A ViteHub Browser sidecar at a Chrome DevTools Protocol URL, from `cdpBrowser({ egress: "vitehub-sidecar" })`. */
+export const cdpSidecarBrowserCapabilities: BrowserCapabilities = defineDriverCapabilities("cdp", { ...cdpFlags, publicNetwork: ["connections"] }, cdpReasons)
+
 const noDriver = "This build has no Browser driver. Enable `browser` in `vitehub()` and build for a host with a Browser driver."
 
 /** What `useBrowser().capabilities` returns when the build has no Browser driver: no action and no capability. */
