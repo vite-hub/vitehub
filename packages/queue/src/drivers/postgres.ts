@@ -710,7 +710,7 @@ export function createPostgresQueueClient(engine: PostgresQueueEngine, queue: st
       }], normalized.options.transaction))
       if (isQueueError(error?.cause, ["QUEUE_TRANSACTION_DATABASE_MISMATCH"])) return [error.cause, undefined]
       if (error) return [error, undefined]
-      return [undefined, { messageId: ids[0], status: "queued" }]
+      return [undefined, { messageId: ids[0], status: ids[0] === normalized.id ? "queued" : "duplicate" }]
     },
     async sendBatch(items, options) {
       const removed = queueBatchOptionsError("postgres", queueCapabilities("postgres"), options, items)
@@ -723,7 +723,7 @@ export function createPostgresQueueClient(engine: PostgresQueueEngine, queue: st
       }
       const [error, ids] = await queueProviderResult("postgres", "send-batch", () => enqueue(entries))
       if (error) return [error, undefined]
-      return [undefined, ids.map(messageId => ({ messageId, status: "queued" as const }))]
+      return [undefined, ids.map((messageId, index) => ({ messageId, status: messageId === entries[index]?.id ? "queued" : "duplicate" }))]
     },
   }
 }

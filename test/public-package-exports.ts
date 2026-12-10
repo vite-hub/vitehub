@@ -95,7 +95,6 @@ const optionalPeerUsage = new Map<string, Readonly<Record<string, OptionalPeerUs
   ["@vite-hub/workspace/blob-database/postgres", { "drizzle-orm": "both" }],
   ["@vite-hub/workspace/internal/runtime/hosted-database", { "drizzle-orm": "runtime" }],
   ["vite-hub", { "vite": "both" }],
-  ["vite-hub/channels/adapters", { "@vite-hub/agent": "both" }],
   ["vite-hub/agent/invocations/drizzle", { "drizzle-orm": "both" }],
   ["vite-hub/connections/server", { "drizzle-orm": "both" }],
   ["vite-hub/agent/invocations/database", { "@vite-hub/database": "both", "drizzle-orm": "both" }],

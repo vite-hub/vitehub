@@ -9,10 +9,13 @@ import { mcp } from "../src/capabilities/mcp.ts"
 import { defineAgent } from "../src/index.ts"
 import { runAgentWithContext, streamAgentInline } from "../src/internal/agent-run.ts"
 import { streamAgentOutputToEvents } from "../src/agent-output.ts"
+import { getAgentTelemetryConfiguration, setAgentTelemetryConfiguration } from "../src/internal/agent-telemetry.ts"
+import { createAgentInvocationContextStore } from "../src/invocation-context.ts"
 
 import type { ConnectionsRuntime } from "../../connections/src/runtime.ts"
 import type { ConnectionOAuthDefinition } from "../../connections/src/types.ts"
 import type { McpCapabilityOptions } from "../src/mcp/types.ts"
+import type { AgentInvocationContextStore } from "../src/types.ts"
 
 it.each([undefined, true, false])("discovers MCP tools only with immediate Connection access: %s", async (approve) => {
   const definition = mailConnection({ "agent:agent": { read: true, write: ["fetch"], approve } })
@@ -81,12 +84,12 @@ function fakeMcpServer(test: ReturnType<typeof createTestRuntime>) {
   return { fetch, urls }
 }
 
-function resolveWith(connections: ConnectionsRuntime, servers: McpCapabilityOptions["servers"], options: Omit<McpCapabilityOptions, "servers"> = {}) {
+function resolveWith(connections: ConnectionsRuntime, servers: McpCapabilityOptions["servers"], options: Omit<McpCapabilityOptions, "servers"> = {}, context?: AgentInvocationContextStore) {
   return resolveAgentCapabilities({ capabilities: [mcp({ ...options, servers })] }, {
     agentIdentity: createAgentEnvIdentity({ name: "agent" }),
     capabilities: { connections: { runtime: () => connections } },
     memo: vi.fn(), runtime: "unknown", runtimeConfig: {}, waitUntil: vi.fn(),
-  }, {})
+  }, {}, undefined, "read", context ? { context } : undefined)
 }
 
 it.each(["run", "stream"] as const)("registers the child Agent identity before %s MCP discovery", async (mode) => {
@@ -173,7 +176,10 @@ it("skips an optional server until its Connection is connected", async () => {
   finally { await revoked.close() }
 })
 
-it("asks to reconnect an optional server whose Connection needs reconnecting", async () => {
+it.each([
+  ["a static config", { connection: "mail", optional: true }],
+  ["a resolver", () => ({ connection: " mail ", optional: true })],
+] satisfies Array<[string, McpCapabilityOptions["servers"][string]]>)("asks to reconnect an optional server whose Connection needs reconnecting, from %s", async (_name, mail) => {
   const { getMcpWarnings } = await import("../src/capabilities/mcp.ts")
   const definition = mcpEndpointConnection()
   const test = createTestRuntime(definition)
@@ -183,13 +189,19 @@ it("asks to reconnect an optional server whose Connection needs reconnecting", a
   const state = await test.store.state.get("mail")
   await test.store.state.put({ ...state!, status: "reauth_required" })
   const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+  const context = createAgentInvocationContextStore()
+  await setAgentTelemetryConfiguration(context, { capabilities: [{ id: "mcp" }], driver: { kind: "run" }, runtime: { name: "unknown" } })
   try {
-    const resolved = await resolveWith(connections, { mail: { connection: "mail", optional: true } }, { unavailableNotice: true })
+    const resolved = await resolveWith(connections, { mail }, { unavailableNotice: true }, context)
     try {
       expect(resolved.tools?.mcp_mail_search).toBeUndefined()
       expect(getMcpWarnings(resolved.input)).toEqual([expect.objectContaining({ code: "CONNECTIONS_NEEDS_RECONNECT", kind: "credential", server: "mail" })])
       expect(resolved.input.context?.["vitehub.chat.final-reply.notices"]).toEqual([
         "> ⚠️ mail needs to be reconnected in the Console, so I answered without its tools.",
+      ])
+      const inspection = getAgentTelemetryConfiguration(context)?.value.capabilities?.find(item => item.id === "mcp")?.inspection
+      expect((inspection?.state as { servers: unknown[] } | undefined)?.servers).toEqual([
+        { connectionName: "mail", kind: "credential", name: "mail", status: "Needs reconnecting (CONNECTIONS_NEEDS_RECONNECT)" },
       ])
       expect(server.urls).toEqual([])
     }

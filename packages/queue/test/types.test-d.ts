@@ -6,7 +6,7 @@ import { useQueue } from "../src/runtime/client.ts"
 import { defineQueue } from "../src/definition.ts"
 import type { Result } from "@vite-hub/runtime"
 import type { BatchItem } from "drizzle-orm/batch"
-import type { QueueCapabilities, QueueErrorCode, QueueHandle, QueueJob, QueueJobRetryOptions, QueueSendBatchResult, QueueSendResult, QueueStagedJob } from "../src/index.ts"
+import type { QueueCapabilities, QueueErrorCode, QueueHandle, QueueJob, QueueJobRetryOptions, QueuePayload, QueueSendBatchResult, QueueSendResult, QueueStagedJob } from "../src/index.ts"
 import type { CloudflareQueueClient, CloudflareQueueErrorCode } from "../src/cloudflare.ts"
 import type { VercelQueueClient, VercelQueueErrorCode } from "../src/vercel.ts"
 import type { LocalQueueDriverOptions, ResolvedLocalQueueOptions } from "../src/types.ts"
@@ -160,14 +160,37 @@ it("checks dispatch against the selected Queue Definition", async () => {
     // @ts-expect-error Batch payloads also belong to the named definition.
     await client.sendBatch([{ body: { count: 1 } }])
   }
-  const selected: "welcome" | "audit" = Math.random() > 0.5 ? "welcome" : "audit"
-  // @ts-expect-error A union name cannot accept input valid for only one possible target.
-  await useQueue(selected).send({ email: "ada@example.test" })
   // @ts-expect-error Missing definition name.
   useQueue("missing")
   const name: string = "external-name"
   // @ts-expect-error A name from outside input must be checked against the registry first.
   useQueue(name)
+})
+
+it("keeps union payload lookup separate from dispatch", async () => {
+  async function publish(topic: "welcome" | "audit") {
+    const welcomePayload = { email: "ada@example.test" }
+    const auditPayload = { payload: "event", region: "business", id: "row-1" }
+    const sharedPayload = { ...welcomePayload, ...auditPayload }
+    const queue = useQueue(topic)
+    await queue.send(sharedPayload)
+    await queue.sendBatch([{ payload: sharedPayload }])
+    queue.defer(sharedPayload)
+    await queue.stage(sharedPayload)
+    // @ts-expect-error The selected Queue could be audit.
+    await queue.send(welcomePayload)
+    // @ts-expect-error The selected Queue could be welcome.
+    await queue.sendBatch([{ payload: auditPayload }])
+    // @ts-expect-error The selected Queue could be audit.
+    queue.defer(welcomePayload)
+    // @ts-expect-error The selected Queue could be welcome.
+    await queue.stage(auditPayload)
+
+    if (topic === "welcome") await useQueue(topic).send(welcomePayload)
+    else await useQueue(topic).send(auditPayload)
+  }
+  expectTypeOf<QueuePayload<"welcome" | "audit">>().toEqualTypeOf<{ email: string } | { payload: string, region: string, id: string }>()
+  await publish("welcome")
 })
 
 it("types a staged job as a Drizzle batch item", () => {

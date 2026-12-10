@@ -1,0 +1,25 @@
+import { spawnSync } from "node:child_process"
+import { globSync } from "node:fs"
+import { dirname, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+
+const root = fileURLToPath(new URL("../", import.meta.url))
+const cli = resolve(root, "node_modules/vite-doctor/dist/cli.mjs")
+const appRoots = globSync([
+  "fixtures/tutorials/*/package.json",
+  "packages/*/examples/*/package.json",
+  "playground/*/package.json",
+], { cwd: root }).map(dirname).sort()
+
+function scan(project, config, baseline) {
+  const { status, error, signal } = spawnSync(process.execPath, [
+    cli, project, "--config", resolve(root, config), "--baseline", resolve(root, baseline),
+    "--no-cache", "--max-warnings", "0", "--new-only", ...process.argv.slice(2),
+  ], { cwd: root, stdio: "inherit" })
+  if (error) throw error
+  if (signal) throw new Error(`Doctor scan for ${project} stopped with ${signal}`)
+  if (status !== 0) process.exitCode = status
+}
+
+scan(".", "doctor.strict.config.mjs", "doctor-baseline.json")
+for (const app of appRoots) scan(app, "doctor.app.config.mjs", `doctor-app-baselines/${app}.json`)

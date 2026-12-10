@@ -43,6 +43,7 @@ export interface RenamedResultField {
   calls: readonly string[]
   from: string
   to: string
+  fix?: string
 }
 
 export interface RenamedErrorCode {

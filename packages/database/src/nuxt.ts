@@ -5,7 +5,7 @@ import { dirname, relative, resolve, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
-import { getResolvedFeatureOptions, resolveNuxtServerDirs, resolveViteHubGeneratedRoot, resolveViteHubProjectRoot, setResolvedFeatureOptions, VITEHUB_GENERATED_ROOT, type NuxtServerDirOptions } from "@vite-hub/internal/build/vite"
+import { getResolvedFeatureOptions, resolveNuxtServerDirs, resolveViteHubGeneratedRoot, resolveViteHubProjectRoot, setResolvedFeatureOptions, VITEHUB_GENERATED_ROOT, VITEHUB_PROJECT_ROOT, type NuxtServerDirOptions } from "@vite-hub/internal/build/vite"
 import { resolveRuntimeModule } from "@vite-hub/internal/build/paths"
 import { resolveHost, resolveHostPreset } from "@vite-hub/internal/hosting"
 import { createNitroServerKit, mergeNitroExternal } from "@vite-hub/internal/nitro-kit"
@@ -130,7 +130,8 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
       return
     }
 
-    const root = resolveViteHubProjectRoot(resolve(nuxtOptions.rootDir || process.cwd()), {
+    const nuxtRoot = resolve(nuxtOptions.rootDir || process.cwd())
+    const root = resolveViteHubProjectRoot(nuxtRoot, {
       projectRoot: resolvedOptions.projectRoot,
     })
     const viteConfig = ensureRecord(nuxtOptions, "vite")
@@ -286,7 +287,9 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
         paths[databaseRegistryImport] ??= [databaseRegistryTypes]
       })
       hook("nitro:config", async (config) => {
+        const appRoot = nuxtOptions.vite?.[VITEHUB_PROJECT_ROOT]
         contributions = await collectDatabaseContributions(nuxtOptions.vite?.plugins, {
+          appDiscovery: { projectRoot: typeof appRoot === "string" ? resolve(appRoot) : resolveViteHubProjectRoot(nuxtRoot), serverDirs: resolveNuxtServerDirs(nuxtOptions) },
           database: resolvedOptions,
           projectRoot: root,
           root: resolve(nuxtOptions.srcDir || nuxtOptions.rootDir || root),

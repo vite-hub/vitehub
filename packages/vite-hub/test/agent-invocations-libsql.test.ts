@@ -1,6 +1,6 @@
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { existsSync, readFileSync } from "node:fs"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
@@ -97,9 +97,13 @@ describe("default Agent Invocation journal libSQL driver", () => {
   })
 })
 
-async function buildWarnings(options: { d1?: string, databaseUrl?: string, host: string }): Promise<string[]> {
+async function buildWarnings(options: { agents?: false, d1?: string, databaseUrl?: string, host: string }): Promise<string[]> {
   const root = await mkdtemp(join(tmpdir(), "vitehub-journal-warning-"))
   try {
+    if (options.agents !== false) {
+      await mkdir(join(root, "server/agents"), { recursive: true })
+      await writeFile(join(root, "server/agents/support.ts"), `import { defineAgent } from "vite-hub/agent"\nexport default defineAgent({ driver: { run: () => "done" } })\n`)
+    }
     const plugin = agentInvocationsVitePlugin({
       database: false,
       ...(options.databaseUrl ? { default: { databaseUrl: options.databaseUrl } } : {}),
@@ -139,6 +143,10 @@ describe("default Agent Invocation journal build warning", () => {
     const warnings = await buildWarnings({ host: "vercel" })
     expect(warnings).toEqual([expect.stringContaining("the vercel host has no persistent filesystem")])
     expect(warnings[0]).toContain("Set VITEHUB_AGENT_INVOCATIONS_DATABASE_URL to a remote libSQL URL")
+  })
+
+  it.each(["cloudflare", "vercel"])("does not warn on %s when the app has no Agent Definitions", async (host) => {
+    expect(await buildWarnings({ agents: false, host })).toEqual([])
   })
 
   it("does not warn when the build env sets a remote journal URL", async () => {

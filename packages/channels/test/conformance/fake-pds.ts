@@ -17,7 +17,7 @@ export const encode = (value: object) => Buffer.from(JSON.stringify(value)).toSt
 export function fakePds() {
   const hits: Hit[] = []
   const blobs = new Map<string, string>()
-  const state = { notifications: [] as Array<Record<string, unknown>>, posts: 0, tokens: new Set<string>(), offline: false }
+  const state = { notifications: [] as Array<Record<string, unknown>>, notificationTimeCursor: false, posts: 0, tokens: new Set<string>(), offline: false }
   const origin = "https://pds.test"
   const json = (status: number, body: unknown) => Response.json(body, { status })
   const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -53,8 +53,14 @@ export function fakePds() {
     if (hit.path === "app.bsky.notification.listNotifications") {
       const reasons = hit.query.getAll("reasons")
       const items = state.notifications.filter(item => !reasons.length || reasons.includes(String(item.reason)))
-      const offset = Number(hit.query.get("cursor") ?? 0)
+      const cursor = hit.query.get("cursor")
       const limit = Number(hit.query.get("limit") ?? 50)
+      if (state.notificationTimeCursor) {
+        const remaining = cursor === null ? items : items.filter(item => String(item.indexedAt) < cursor)
+        const page = remaining.slice(0, limit)
+        return json(200, { notifications: page, ...(limit < remaining.length ? { cursor: page.at(-1)?.indexedAt } : {}) })
+      }
+      const offset = Number(cursor ?? 0)
       const page = items.slice(offset, offset + limit)
       return json(200, { notifications: page, ...(offset + limit < items.length ? { cursor: String(offset + limit) } : {}) })
     }

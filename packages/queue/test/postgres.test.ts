@@ -189,8 +189,8 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       const options = { dedupeFor: "1h", idempotencyKey: "key" } as const
       const [error, receipt] = await client.send({}, options)
       expect(error).toBeUndefined()
-      expect(receipt?.messageId).toBeDefined()
-      expect(await client.send({}, options)).toEqual([undefined, receipt])
+      expect(receipt).toEqual({ messageId: expect.any(String), status: "queued" })
+      expect(await client.send({}, options)).toEqual([undefined, { messageId: receipt?.messageId, status: "duplicate" }])
     }
     finally {
       await runtime?.close()
@@ -478,9 +478,13 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const [, first] = await client.send({ n: 1 }, { delay: "1m", idempotencyKey: "order-1" })
     const [, second] = await client.send({ n: 2 }, { delay: "1m", idempotencyKey: "order-1" })
     const [, batch] = await client.sendBatch([{ payload: { n: 3 }, idempotencyKey: "order-2" }, { payload: { n: 4 }, idempotencyKey: "order-2" }, { payload: { n: 5 }, idempotencyKey: "order-1" }], { delay: "1m" })
-    expect(second?.messageId).toBe(first?.messageId)
-    expect(batch![1]!.messageId).toBe(batch![0]!.messageId)
-    expect(batch![2]!.messageId).toBe(first?.messageId)
+    expect(first).toEqual({ messageId: expect.any(String), status: "queued" })
+    expect(second).toEqual({ messageId: first?.messageId, status: "duplicate" })
+    expect(batch).toEqual([
+      { messageId: expect.any(String), status: "queued" },
+      { messageId: batch?.[0]?.messageId, status: "duplicate" },
+      { messageId: first?.messageId, status: "duplicate" },
+    ])
     expect(await producer.jobs()).toHaveLength(2)
     expect((await producer.job(first!.messageId!))?.payload).toEqual({ n: 1 })
     const [, other] = await createPostgresQueueClient(producer, "other").send({}, { delay: "1m", idempotencyKey: "order-1" })
@@ -513,12 +517,13 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const key = { idempotencyKey: "existing" }
     const [error, first] = await client.send({}, { ...key, delay: "1h" })
     expect(error).toBeUndefined()
-    expect(first?.messageId).toBeDefined()
-    expect(await client.send({}, { ...key, dedupeFor: "1h" })).toEqual([undefined, first])
+    expect(first).toEqual({ messageId: expect.any(String), status: "queued" })
+    const duplicate = { ...first, status: "duplicate" }
+    expect(await client.send({}, { ...key, dedupeFor: "1h" })).toEqual([undefined, duplicate])
     const [job] = await producer.jobs()
     await sql!`delete from ${sql!(tables.at(-1)!)} where message_id = ${job!.id}`
-    expect(await client.send({}, key)).toEqual([undefined, first])
-    expect(await client.send({}, { ...key, dedupeFor: "1h" })).toEqual([undefined, first])
+    expect(await client.send({}, key)).toEqual([undefined, duplicate])
+    expect(await client.send({}, { ...key, dedupeFor: "1h" })).toEqual([undefined, duplicate])
     expect(await producer.jobs()).toEqual([])
   })
 

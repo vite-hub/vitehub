@@ -85,7 +85,7 @@ describe("env.list()", () => {
 
   it("rejects an item parser with options", () => {
     expect(capture(() => env.list(env.number({ default: 1 })))).toMatchObject({ code: "ENV_LIST_ITEM_INVALID" })
-    expect(capture(() => env.list(env.list()))).toMatchObject({ code: "ENV_LIST_ITEM_INVALID" })
+    expect(capture(() => env.list(env.list() as never))).toMatchObject({ code: "ENV_LIST_ITEM_INVALID" })
     expect(capture(() => env.list({} as never, {}))).toMatchObject({ code: "ENV_LIST_ITEM_INVALID" })
   })
 })
