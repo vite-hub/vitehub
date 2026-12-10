@@ -1,4 +1,4 @@
-import { authErrorDiagnostics } from "./error-diagnostics.ts"
+import { authClientErrorDiagnostics } from "./client-error-diagnostics.ts"
 
 /** Why a rule refused: the HTTP status, and the code and details for the page. */
 export interface AbilityCheckRefusal {
@@ -15,7 +15,7 @@ const signedOut: AbilityCheckRefusal = Object.freeze({ status: 401, code: "signe
 export function findAbilityRule(rules: object, name: string): CheckedRule {
   const rule: unknown = Object.prototype.hasOwnProperty.call(rules, name) ? Reflect.get(rules, name) : undefined
   if (typeof rule !== "function") {
-    throw authErrorDiagnostics.AUTH_R0020({ message: `[vitehub] There is no ability named ${JSON.stringify(name)}. Add it to shared/abilities.ts with defineAbilities().` })
+    throw authClientErrorDiagnostics.AUTH_R0020({ message: `[vitehub] There is no ability named ${JSON.stringify(name)}. Add it to shared/abilities.ts with defineAbilities().` })
   }
   // SAFETY: `defineAbilities()` types every rule as `(user, ...args) => verdict`; `guest()` adds the `guest` mark.
   return rule as CheckedRule
@@ -40,7 +40,7 @@ function toRefusal(verdict: unknown, name: string): AbilityCheckRefusal | null {
       return { status: Number.isInteger(status) && status >= 400 && status < 500 ? status : 403, code, details }
     }
     if (typeof Reflect.get(verdict, "then") === "function") {
-      throw authErrorDiagnostics.AUTH_R0021({ message: `[vitehub] The ability ${JSON.stringify(name)} returned a Promise. Rules also run in the browser, so they must return at once. Load the data first and pass it to the rule.` })
+      throw authClientErrorDiagnostics.AUTH_R0021({ message: `[vitehub] The ability ${JSON.stringify(name)} returned a Promise. Rules also run in the browser, so they must return at once. Load the data first and pass it to the rule.` })
     }
   }
   return { status: 403 }

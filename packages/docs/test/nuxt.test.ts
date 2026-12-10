@@ -375,19 +375,22 @@ describe("docs Nuxt setup", () => {
     expect(readdirSync(stylesDir)).toEqual([file])
   })
 
-  it("bundles the icons that pages name, so no page loads one from the icon endpoint", async () => {
+  it("bundles shell and section icons without dumping markdown body or per-page icons into the client bundle", async () => {
     const app = appWithDocs({ "docs/guide/index.md": "Guide" })
+    writeFileSync(join(app.dir, "docs/guide/.navigation.yml"), "title: Guide\nicon: i-lucide-compass\n")
     writeFileSync(join(app.dir, "docs/guide/index.md"), [
-      "---", "title: Guide", "---", "",
+      "---", "title: Guide", "icon: i-lucide-flame", "---", "",
       ":::product-feature-item{title=\"Locks\" icon=\"i-lucide-lock\"}", ":::", "",
       "Runs on :icon{name=\"i-simple-icons-nodedotjs\"} Node, not on multi-step-ui or i-.", "",
     ].join("\n"))
     await setupDocs({ dir: app.dir })
     const icons = new Set<string>()
     await callHook("icon:clientBundleIcons", icons)
-    expect(icons).toContain("lucide:lock")
-    expect(icons).toContain("simple-icons:nodedotjs")
-    expect([...icons].filter(icon => icon.startsWith("step"))).toEqual([])
+    expect(icons).toContain("lucide:search")
+    expect(icons).toContain("lucide:compass")
+    expect(icons).not.toContain("lucide:flame")
+    expect(icons).not.toContain("lucide:lock")
+    expect(icons).not.toContain("simple-icons:nodedotjs")
   })
 
   it("prefetches a link when the reader points at it or focuses it, not when it scrolls into view", async () => {
@@ -722,15 +725,19 @@ describe("docs Nuxt setup", () => {
   });
 
   it("reads a page that a files() Source generates while Nuxt generates the templates of a build", async () => {
+    const seen: string[] = [];
     const options = await setupDocs({
       base: "/",
-      sources: [{ source: files({ "catalog.md": () => "---\ntitle: All skills\n---\n:icon{name=\"i-lucide-library\"} Every skill" }), mount: "/skills" }],
+      sources: [{ source: files({ "catalog.md": () => "---\ntitle: All skills\n---\nEvery skill" }), mount: "/skills" }],
+      rawMarkdown: (markdown) => {
+        seen.push(markdown);
+        return markdown;
+      },
     });
     expect(findDocsPage(manifestTemplate() as never, "/skills/catalog")?.page).toMatchObject({ title: "All skills" });
     rmSync(join(options.buildDir, "docs"), { recursive: true, force: true });
-    const icons = new Set<string>();
-    await callHook("icon:clientBundleIcons", icons);
-    expect(icons).toContain("lucide:library");
+    for (const hook of hooks.get("build:before") ?? []) await hook();
+    expect(seen).toEqual(["---\ntitle: All skills\n---\nEvery skill"]);
   });
 
   it("packs the pages and rewritten agent copies of a build into one module instead of a server asset per file", async () => {

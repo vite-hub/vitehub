@@ -22,10 +22,16 @@ it("keeps the composables out of the Nuxt plugin's chunk, so a page without Auth
   const entry = chunks.find(chunk => chunk.isEntry)!
   const composables = chunks.find(chunk => chunk.facadeModuleId?.endsWith("/src/vue.ts"))
 
+  const eager = [entry, ...entry.imports.map(file => chunks.find(chunk => chunk.fileName === file)).filter((chunk): chunk is Rolldown.OutputChunk => Boolean(chunk))]
+  const eagerCode = eager.map(chunk => chunk.code).join("\n")
+
   expect(composables, "the guard loads the composables with a dynamic import").toBeDefined()
   expect(entry.dynamicImports).toContain(composables!.fileName)
   expect(entry.imports).not.toContain(composables!.fileName)
-  expect(entry.code).not.toContain("#vitehub/auth/abilities")
+  expect(eagerCode).not.toContain("#vitehub/auth/abilities")
+  expect(eagerCode).not.toContain("AUTH_DELETE_ACCOUNT_FAILED")
+  expect(composables!.code).not.toContain("AUTH_DELETE_ACCOUNT_FAILED")
   expect(entry.code).not.toMatch(/from\s*"vue"/)
   expect(entry.code.length).toBeLessThan(8_000)
+  expect(eagerCode.length).toBeLessThan(11_000)
 })
