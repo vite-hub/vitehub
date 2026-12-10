@@ -182,7 +182,6 @@ async function waitForReadyRead(
 export function encodeUIMessageStream(parts: ReadableStream<unknown>): ReadableStream<string> {
   const reader = parts.getReader()
   const activeTextIds = new Map<string, string>()
-  const activeReasoningIds = new Map<string, string>()
   const firstDeltaEmitted = new Set<string>()
   let nextPartId = 0
   let lastPartIsError = false
@@ -211,21 +210,9 @@ export function encodeUIMessageStream(parts: ReadableStream<unknown>): ReadableS
         firstDeltaEmitted.delete(`text-delta:${compactId ?? chunk.id}`)
         return compactId !== undefined && compactId !== chunk.id ? { ...chunk, id: compactId } : chunk
       }
-      case "reasoning-start": {
-        const compactId = String(nextPartId++)
-        activeReasoningIds.set(chunk.id, compactId)
-        return chunk.id === compactId ? chunk : { ...chunk, id: compactId }
-      }
-      case "reasoning-delta": {
-        const compactId = activeReasoningIds.get(chunk.id)
-        return compactId !== undefined && compactId !== chunk.id ? { ...chunk, id: compactId } : chunk
-      }
-      case "reasoning-end": {
-        const compactId = activeReasoningIds.get(chunk.id)
-        activeReasoningIds.delete(chunk.id)
-        firstDeltaEmitted.delete(`reasoning-delta:${compactId ?? chunk.id}`)
-        return compactId !== undefined && compactId !== chunk.id ? { ...chunk, id: compactId } : chunk
-      }
+      case "reasoning-end":
+        firstDeltaEmitted.delete(`reasoning-delta:${chunk.id}`)
+        return chunk
       default:
         return chunk
     }
@@ -291,7 +278,8 @@ export function encodeUIMessageStream(parts: ReadableStream<unknown>): ReadableS
               }
               const nextChunk = compactChunk(ready.value)
               const nextDelta = asCoalescableDelta(nextChunk)
-              if (nextDelta && nextDelta.type === delta.type && nextDelta.id === delta.id) {
+              if (nextDelta && nextDelta.type === delta.type && nextDelta.id === delta.id
+                && combinedDelta.length + nextDelta.delta.length <= maxCoalescedChars) {
                 combinedDelta += nextDelta.delta
                 coalesced++
                 continue

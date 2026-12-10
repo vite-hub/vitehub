@@ -57,7 +57,7 @@ describe("Agent SSE wire compaction", () => {
     expect(textDeltas.map(chunk => chunk.id)).toEqual(["0", "0", "1"])
   })
 
-  it("compacts UUID text and reasoning part IDs on the wire without losing AI SDK message parts", async () => {
+  it("compacts text IDs and batches reasoning deltas without changing reasoning IDs", async () => {
     const reasoningId = "550e8400-e29b-41d4-a716-446655440001"
     const textId = "550e8400-e29b-41d4-a716-446655440002"
     const stream = new ReadableStream<UIMessageChunk>({
@@ -79,20 +79,42 @@ describe("Agent SSE wire compaction", () => {
 
     const response = createAgentUIMessageStreamResponse({ stream })
     const raw = await response.text()
-    expect(raw).not.toContain(reasoningId)
     expect(raw).not.toContain(textId)
 
     const frames = parseSseFrames(raw)
-    expect(frames).toContainEqual({ id: "0", type: "reasoning-start" })
-    expect(frames).toContainEqual({ id: "0", type: "reasoning-end" })
-    expect(frames).toContainEqual({ id: "1", type: "text-start" })
-    expect(frames).toContainEqual({ id: "1", type: "text-end" })
+    expect(frames.slice(1, 7)).toEqual([
+      { id: reasoningId, type: "reasoning-start" },
+      { delta: "Plan ", id: reasoningId, type: "reasoning-delta" },
+      { delta: "step one.", id: reasoningId, type: "reasoning-delta" },
+      { id: reasoningId, type: "reasoning-end" },
+      { id: "0", type: "text-start" },
+      { delta: "Answer ", id: "0", type: "text-delta" },
+    ])
+    expect(frames).toContainEqual({ id: "0", type: "text-end" })
 
     const replay = new Response(raw, { headers: response.headers }) as Response & { body: ReadableStream<Uint8Array> }
     const parts = await collectFinalParts(replay)
     expect(parts).toMatchObject([
-      { id: "0", text: "Plan step one.", type: "reasoning" },
+      { id: reasoningId, text: "Plan step one.", type: "reasoning" },
       { text: "Answer ready.", type: "text" },
+    ])
+  })
+
+  it("keeps coalesced deltas within 512 characters without splitting upstream chunks", async () => {
+    const id = "text-part"
+    const fullBatch = ["a".repeat(500), "b".repeat(12)]
+    const largeDelta = "d".repeat(513)
+    const deltas = ["first", ...fullBatch, "next", largeDelta, "last"]
+    const response = createAgentUIMessageStreamResponse({ stream: ReadableStream.from<UIMessageChunk>([
+      { id, type: "text-start" },
+      ...deltas.map(delta => ({ delta, id, type: "text-delta" as const })),
+      { id, type: "text-end" },
+    ]) })
+
+    expect(parseSseFrames(await response.text())).toEqual([
+      { id: "0", type: "text-start" },
+      ...["first", fullBatch.join(""), "next", largeDelta, "last"].map(delta => ({ delta, id: "0", type: "text-delta" })),
+      { id: "0", type: "text-end" },
     ])
   })
 
