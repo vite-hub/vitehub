@@ -13,6 +13,8 @@ export interface ForgeResponseCache {
   get(key: string): ForgeCachedResponse | undefined
   set(key: string, value: ForgeCachedResponse): void
   delete(key: string): void
+  /** Bodies larger than this (in characters) are skipped while streaming. */
+  readonly maxEntrySize?: number
 }
 
 export interface ForgeConditionalRequests {
@@ -63,6 +65,7 @@ export function forgeMemoryCache(options: ForgeMemoryCacheOptions = {}): ForgeRe
       while (size > maxSize) remove(entries.keys().next().value!)
     },
     delete: remove,
+    maxEntrySize: Math.min(maxEntrySize, maxSize),
   }
 }
 
@@ -99,13 +102,72 @@ export function conditionalFetch(fetcher: typeof fetch, options: ForgeConditiona
       if (cached) cache.delete(key)
       return response
     }
-    const body = await response.text()
-    cache.set(key, { etag, body, headers: storedHeaders.flatMap(name => {
+    if (cached) cache.delete(key)
+    const maxEntrySize = cache.maxEntrySize ?? Number.POSITIVE_INFINITY
+    const savedHeaders = storedHeaders.flatMap((name) => {
       const value = response.headers.get(name)
       return value === null ? [] : [[name, value] as [string, string]]
-    }) })
+    })
+    if (!response.body) {
+      if (maxEntrySize >= 0) cache.set(key, { etag, body: "", headers: savedHeaders })
+      return response
+    }
+    const contentLength = response.headers.get("content-length")
+    const knownOversized = !response.headers.has("content-encoding")
+      && contentLength !== null
+      && /^\d+$/.test(contentLength)
+      && Number(contentLength) > maxEntrySize * 4
+    if (knownOversized) return response
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    const chunks: string[] = []
+    let bufferedChars = 0
+    let caching = maxEntrySize >= 0
+    const stream = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        try {
+          const { done, value } = await reader.read()
+          if (done) {
+            if (caching) {
+              const tail = decoder.decode()
+              bufferedChars += tail.length
+              if (bufferedChars <= maxEntrySize) {
+                if (tail) chunks.push(tail)
+                cache.set(key, { etag, body: chunks.join(""), headers: savedHeaders })
+              }
+              chunks.length = 0
+              caching = false
+            }
+            controller.close()
+            return
+          }
+          if (caching) {
+            const text = decoder.decode(value, { stream: true })
+            bufferedChars += text.length
+            if (bufferedChars > maxEntrySize) {
+              chunks.length = 0
+              caching = false
+            }
+            else if (text) {
+              chunks.push(text)
+            }
+          }
+          controller.enqueue(value)
+        }
+        catch (error) {
+          chunks.length = 0
+          caching = false
+          controller.error(error)
+        }
+      },
+      async cancel(reason) {
+        chunks.length = 0
+        caching = false
+        await reader.cancel(reason)
+      },
+    })
     const copy = new Headers(response.headers)
     for (const name of bodyHeaders) copy.delete(name)
-    return new Response(body, { status: response.status, statusText: response.statusText, headers: copy })
+    return new Response(stream, { status: response.status, statusText: response.statusText, headers: copy })
   }
 }

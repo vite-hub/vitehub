@@ -166,4 +166,75 @@ describe("conditional Forge requests", () => {
       ["Bearer installation-token-3", 200],
     ])
   })
+
+  it("streams headers and chunks before EOF, skips caching oversized responses, and replays small cached bodies on 304", async () => {
+    const encoder = new TextEncoder()
+    const decoder = new TextDecoder()
+
+    const createGatedFetch = (chunks: [string, string], etag: string) => {
+      let releaseFinal!: () => void
+      const gate = new Promise<void>((resolve) => { releaseFinal = resolve })
+      const ifNoneMatches: Array<string | null> = []
+      const fetcher: typeof fetch = async (_input, init) => {
+        const headers = new Headers(init?.headers)
+        const inm = headers.get("if-none-match")
+        ifNoneMatches.push(inm)
+        if (inm === etag) return new Response(null, { status: 304, headers: { etag } })
+        const stream = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            controller.enqueue(encoder.encode(chunks[0]))
+            await gate
+            controller.enqueue(encoder.encode(chunks[1]))
+            controller.close()
+          },
+        })
+        return new Response(stream, {
+          status: 200,
+          headers: { "content-type": "application/json; charset=utf-8", etag },
+        })
+      }
+      return { fetcher, ifNoneMatches, releaseFinal }
+    }
+
+    const oversizedCache = forgeMemoryCache({ maxEntrySize: 16 })
+    const large = createGatedFetch(["{\"data\":\"12345678901234567890", "\"}"], "\"large-1\"")
+    const largeFetch = conditionalFetch(large.fetcher, { cache: oversizedCache })
+
+    const largeResponse = await largeFetch("https://api.github.com/large", { headers: { authorization: "Bearer token" } })
+    expect(largeResponse.status).toBe(200)
+    expect(largeResponse.headers.get("etag")).toBe("\"large-1\"")
+    const largeReader = largeResponse.body!.getReader()
+    const firstLarge = await largeReader.read()
+    expect(firstLarge.done).toBe(false)
+    expect(decoder.decode(firstLarge.value)).toBe("{\"data\":\"12345678901234567890")
+    large.releaseFinal()
+    const secondLarge = await largeReader.read()
+    expect(decoder.decode(secondLarge.value)).toBe("\"}")
+    expect((await largeReader.read()).done).toBe(true)
+
+    const largeAgain = await largeFetch("https://api.github.com/large", { headers: { authorization: "Bearer token" } })
+    expect(await largeAgain.text()).toBe("{\"data\":\"12345678901234567890\"}")
+    expect(large.ifNoneMatches).toEqual([null, null])
+
+    const smallCache = forgeMemoryCache({ maxEntrySize: 128 })
+    const small = createGatedFetch(["{\"ok\":", "true}"], "\"small-1\"")
+    const smallFetch = conditionalFetch(small.fetcher, { cache: smallCache })
+
+    const smallResponse = await smallFetch("https://api.github.com/small", { headers: { authorization: "Bearer token" } })
+    expect(smallResponse.status).toBe(200)
+    expect(smallResponse.headers.get("etag")).toBe("\"small-1\"")
+    const smallReader = smallResponse.body!.getReader()
+    const firstSmall = await smallReader.read()
+    expect(firstSmall.done).toBe(false)
+    expect(decoder.decode(firstSmall.value)).toBe("{\"ok\":")
+    small.releaseFinal()
+    const secondSmall = await smallReader.read()
+    expect(decoder.decode(secondSmall.value)).toBe("true}")
+    expect((await smallReader.read()).done).toBe(true)
+
+    const replayed = await smallFetch("https://api.github.com/small", { headers: { authorization: "Bearer token" } })
+    expect(replayed.status).toBe(200)
+    expect(await replayed.json()).toEqual({ ok: true })
+    expect(small.ifNoneMatches).toEqual([null, "\"small-1\""])
+  })
 })
