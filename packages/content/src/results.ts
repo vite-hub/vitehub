@@ -56,6 +56,8 @@ export interface ContentDevSchemaResult {
   paths: string[]
   format: ContentFormat
   titleField?: string
+  /** The order of lists when a call gives no `sort`. */
+  sort?: { field: string, direction: "asc" | "desc" }
   /** The page URL pattern, such as `/blog/:id`. */
   url?: string
   locales?: string[]

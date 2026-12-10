@@ -225,7 +225,7 @@ export async function vuePosts() {
 | `ref` | `published` or `draft`. Defaults to `draft` in a [preview request](/docs/content/preview), else `published`. |
 | `filter` | Field values, matched case-insensitively. An array matches any of its values. An array field matches when any element matches. A `Date` matches its ISO string. `id` filters by document id. `empty: ['summary']` matches documents without a value. |
 | `search` | Case-insensitive substring over the collection's `search` fields. |
-| `sort` | `{ field, direction? }`. Dates and numbers sort by value, others as strings. Default is id order. |
+| `sort` | `{ field, direction? }`. Dates and numbers sort by value, others as strings. Default is the `sort` of the collection, else id order. |
 | `facets` | Fields to count over every matching document. |
 | `limit`, `cursor` | Page size (default 50, max 1,000) and the previous page's `nextCursor`. |
 | `revision` | List one history revision instead of a ref head, such as `page.revision` of the first page. Not together with `ref`. |
