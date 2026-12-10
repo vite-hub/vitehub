@@ -16,7 +16,8 @@ import { applyRealtimeAwarenessUpdate, applyRealtimeSyncMessage, assertRealtimeR
 import { workspaceDocument as packagedWorkspaceDocument } from "../dist/server.js"
 import { realtimeMarkdownEditor } from "../src/editor.ts"
 import { resolveRealtimeApplicationPath } from "../src/application-path.ts"
-import { decodeWorkspaceChange, encodeWorkspaceChange, messageAwareness, readAwarenessClientIds } from "../src/protocol.ts"
+import { readAwarenessClientIds } from "../src/awareness.ts"
+import { decodeWorkspaceChange, encodeWorkspaceChange, messageAwareness } from "../src/protocol.ts"
 import type { RealtimeAuthorizeContext } from "../src/types.ts"
 import { createMemoryAdapter, createStubEditor, createTestServer, nativeSqlCarrier, settle } from "./harness.ts"
 
@@ -81,6 +82,16 @@ function durableRealtimeRequest(exec: (query: string, ...bindings: unknown[]) =>
 }
 
 describe("realtime server handler", () => {
+  it("refuses notice subscriptions to document rooms before loading the document", async () => {
+    const handler = createRealtimeHandler(realtimeRegistry())
+    const response = await handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/page.md?notices=1", {
+      headers: { upgrade: "websocket" },
+    }))
+
+    expect(response.status).toBe(400)
+    expect(serverMocks.openWorkspaceFiles).not.toHaveBeenCalled()
+  })
+
   it.each(["", "/portal", "/nested/portal"])("accepts document and event connections below app base %s", async (base) => {
     serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),
