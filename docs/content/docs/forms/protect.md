@@ -3,7 +3,7 @@ title: Protect a form
 description: Require sign-in, check roles, tune rate limits, configure the honeypot, allow cross-site posts, and guard custom routes.
 navigation.title: Protect
 navigation.order: 8
-navigation.kind: Guides
+navigation.kind: Guide
 icon: i-lucide-shield-check
 ---
 

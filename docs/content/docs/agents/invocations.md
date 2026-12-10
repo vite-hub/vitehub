@@ -4,7 +4,7 @@ description: Run, stream, and observe one request to an Agent, validate its inpu
 navigation.order: 12
 navigation.group: Define and run
 icon: i-lucide-play-circle
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 An Agent Invocation is one request to an Agent. ViteHub prepares its input, Invoker, Capabilities, Workspace, and Driver, then returns or streams the result.

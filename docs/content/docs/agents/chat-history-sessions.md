@@ -4,7 +4,7 @@ description: Choose which earlier chat messages an Agent sees, and how this diff
 navigation.order: 30
 navigation.group: History and context
 icon: i-lucide-messages-square
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 Chat History is the earlier messages one chat Invocation can see, in order. A
