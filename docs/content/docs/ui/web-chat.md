@@ -1,9 +1,9 @@
 ---
 title: Web chat
 navigation.title: Web chat
-description: Connect a browser to an Agent Channel web chat with useChat(), authenticate the route, and resume active replies.
-navigation.order: 40.1
-navigation.group: Channels
+description: "Connect a browser to an Agent Channel web chat with useChat(), authenticate the route, and resume active replies."
+navigation.order: 10
+navigation.group: AI components
 icon: i-lucide-messages-square
 navigation.kind: Guide
 ---
