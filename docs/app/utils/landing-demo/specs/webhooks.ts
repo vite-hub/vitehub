@@ -50,13 +50,11 @@ const spec: CodeResultSpec = {
   ],
   "steps": [
     {
-      "at": 300,
       "line": 3,
       "show": "events",
       "hot": "events"
     },
     {
-      "at": 1400,
       "line": 2,
       "set": {
         "events": {
@@ -70,7 +68,6 @@ const spec: CodeResultSpec = {
       "hot": "events"
     },
     {
-      "at": 2700,
       "line": [
         0,
         1
@@ -79,7 +76,6 @@ const spec: CodeResultSpec = {
       "hot": "delivery"
     },
     {
-      "at": 4000,
       "line": 0,
       "set": {
         "delivery": {

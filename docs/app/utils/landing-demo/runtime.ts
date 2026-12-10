@@ -1,9 +1,8 @@
-import type { DemoConfig, DemoSpec, DemoStep, ResultRow, RowPatch, StepSpec } from "./types";
+import type { DemoConfig, DemoSpec, DemoStep } from "./types";
 
 export type * from "./types";
 
 export const MAX_DEMO_TABS = 3;
-export const MAX_DEMO_MS = 6000;
 
 const landingDemoLoaders = {
   agents: () => import("./specs/agents"),
@@ -92,38 +91,47 @@ export function demoTabs(spec: DemoSpec): { tabs: DemoTab[]; at: [number, number
 
 const list = <T>(value: T | T[] | undefined): T[] => (value === undefined ? [] : Array.isArray(value) ? value : [value]);
 
-export interface DemoState<Patch> {
-  lines: number[];
+export interface DemoFinal<Patch> {
   shown: Set<string>;
-  hot: Set<string>;
   patches: Map<string, Patch>;
 }
 
-export function demoState<Patch extends object>(steps: DemoStep<Patch>[], time: number): DemoState<Patch> {
-  const state: DemoState<Patch> = { lines: [], shown: new Set(), hot: new Set(), patches: new Map() };
+export function demoFinal<Patch extends object>(steps: DemoStep<Patch>[]): DemoFinal<Patch> {
+  const final: DemoFinal<Patch> = { shown: new Set(), patches: new Map() };
   for (const step of steps) {
-    if (step.at > time) break;
-    if (step.line !== undefined) state.lines = list(step.line);
-    for (const id of list(step.show)) state.shown.add(id);
-    if (step.hot !== undefined) state.hot = new Set(list(step.hot));
-    for (const [id, patch] of Object.entries(step.set ?? {})) state.patches.set(id, { ...state.patches.get(id), ...patch });
+    for (const id of list(step.show)) final.shown.add(id);
+    for (const [id, patch] of Object.entries(step.set ?? {})) final.patches.set(id, { ...final.patches.get(id), ...patch });
   }
-  return state;
+  return final;
 }
 
-export function rowAt(row: ResultRow, state: DemoState<RowPatch> | undefined): ResultRow {
-  return { ...row, ...state?.patches.get(row.id) };
+export function demoItemIds(spec: DemoSpec): string[] {
+  if (spec.type === "chat") return spec.messages.map((message) => message.id);
+  if (spec.type === "pins") return spec.surfaces.flatMap((surface) => surface.lines.map((line) => line.id));
+  return spec.rows.map((row) => row.id);
 }
 
-export function rowStates(row: ResultRow, steps: DemoStep<RowPatch>[]): ResultRow[] {
-  const states = [row];
-  for (const step of steps) {
-    const patch = step.set?.[row.id];
-    if (patch) states.push({ ...states.at(-1)!, ...patch });
+export function demoItems(spec: DemoSpec): { id: string; lines: number[] }[] {
+  const lines = new Map<string, Set<number>>();
+  let hot: string[] = [];
+  for (const step of spec.steps) {
+    if (step.hot !== undefined) hot = list(step.hot);
+    for (const id of hot) {
+      const own = lines.get(id) ?? new Set<number>();
+      for (const line of list(step.line)) own.add(line);
+      lines.set(id, own);
+    }
   }
-  return states;
+  return demoItemIds(spec).filter((id) => lines.has(id)).map((id) => ({ id, lines: [...lines.get(id)!].sort((a, b) => a - b) }));
 }
 
-export function lastStepAt(spec: StepSpec): number {
-  return Math.max(0, ...spec.steps.map((step) => step.at));
+export type HostStatus = "default" | "needs configuration" | "not supported";
+
+export function demoHosts(spec: DemoSpec): { host: string; provider: string; status: HostStatus }[] {
+  const example = spec.label.split(" · ")[0]!.toLowerCase();
+  const isExample = (host: string) => host.toLowerCase().split(/,\s*/).includes(example);
+  return [
+    ...spec.hosts.map(([host, provider]) => ({ host, provider: provider ?? "", status: isExample(host) ? "default" as const : "needs configuration" as const })),
+    ...spec.off.map((host) => ({ host, provider: "", status: "not supported" as const })),
+  ];
 }

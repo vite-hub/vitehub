@@ -63,13 +63,11 @@ const spec: RuleSpec = {
   ],
   "steps": [
     {
-      "at": 300,
       "line": 0,
       "show": "connect",
       "hot": "connect"
     },
     {
-      "at": 1700,
       "line": [
         5,
         6
@@ -78,7 +76,6 @@ const spec: RuleSpec = {
       "hot": "read"
     },
     {
-      "at": 2700,
       "line": [
         1,
         3
@@ -86,7 +83,6 @@ const spec: RuleSpec = {
       "hot": "read"
     },
     {
-      "at": 3900,
       "line": [
         2,
         3,

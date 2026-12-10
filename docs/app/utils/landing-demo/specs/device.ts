@@ -56,7 +56,6 @@ const spec: CodeResultSpec = {
   ],
   "steps": [
     {
-      "at": 300,
       "line": [
         0,
         1,
@@ -66,7 +65,6 @@ const spec: CodeResultSpec = {
       "hot": "list"
     },
     {
-      "at": 1300,
       "line": [
         2,
         3,
@@ -76,7 +74,6 @@ const spec: CodeResultSpec = {
       "hot": "fetch"
     },
     {
-      "at": 2400,
       "line": [
         2,
         3,
@@ -92,7 +89,6 @@ const spec: CodeResultSpec = {
       "hot": "fetch"
     },
     {
-      "at": 3800,
       "line": [
         2,
         3,

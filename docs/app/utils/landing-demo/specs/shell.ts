@@ -58,30 +58,9 @@ const spec: RuleSpec = {
     }
   ],
   "steps": [
-    {
-      "at": 300,
-      "line": [
-        2,
-        5
-      ],
-      "show": "rg",
-      "hot": "rg"
-    },
-    {
-      "at": 1600,
-      "line": [
-        2,
-        3
-      ],
-      "show": "ls",
-      "hot": "ls"
-    },
-    {
-      "at": 3000,
-      "line": 2,
-      "show": "curl",
-      "hot": "curl"
-    }
+    { "line": [1, 3], "show": "rg", "hot": "rg" },
+    { "line": 1, "show": "ls", "hot": "ls" },
+    { "line": 1, "show": "curl", "hot": "curl" }
   ],
   "hosts": [
     [

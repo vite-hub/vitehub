@@ -71,7 +71,6 @@ const spec: CodeResultSpec = {
   ],
   "steps": [
     {
-      "at": 300,
       "line": [
         1,
         2,
@@ -82,7 +81,6 @@ const spec: CodeResultSpec = {
       "hot": "intro"
     },
     {
-      "at": 1700,
       "line": [
         6,
         7,
@@ -92,7 +90,6 @@ const spec: CodeResultSpec = {
       "hot": "articles"
     },
     {
-      "at": 3100,
       "line": 5,
       "show": "out",
       "hot": "out"
