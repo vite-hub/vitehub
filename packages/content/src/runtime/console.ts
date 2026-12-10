@@ -13,6 +13,7 @@ import type {
   ViteHubConsoleDocumentChange,
   ViteHubConsoleDocumentCollection,
   ViteHubConsoleDocumentComponent,
+  ViteHubConsoleDocumentLink,
   ViteHubConsoleDocumentListInput,
   ViteHubConsoleDocumentOverviewCollection,
   ViteHubConsoleDocumentPage,
@@ -45,6 +46,7 @@ import { contentErrorDiagnostics } from "../error-diagnostics.ts"
 import { contentDefinitionErrorCodes, contentInputErrorCodes } from "../input-errors.ts"
 import { contentLive } from "../live.ts"
 import { contentPreviewDraftTag, contentPreviewFrameParameter } from "../preview.ts"
+import { mapContentReferrers } from "../reference.ts"
 import { revisionDocuments } from "../renames.ts"
 
 type ContentRuntime = Pick<ContentDocumentsRuntime, "can" | "collection" | "collections" | "publish" | "resolve" | "revisions" | "supportsScheduling" | "schedule" | "schedules" | "unschedule">
@@ -454,6 +456,13 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
     return result
   }
 
+  async function linksTo(context: ViteHubConsoleDocumentActionContext, collection: AnyContentCollection, id: string): Promise<ViteHubConsoleDocumentLink[]> {
+    const links = await mapContentReferrers(content.collections(), collection.name, id, "draft",
+      (name, id) => content.can({ user: context.user, collection: name, action: "read-draft", ...(id === undefined ? {} : { id }) }),
+      ({ collection, id, locale }, source, document) => ({ collection, id, ...(locale === undefined ? {} : { locale }), title: titleOf(source, document.data, id) }))
+    return [...new Map(links.map(link => [JSON.stringify([link.collection, link.id, link.locale]), link])).values()]
+  }
+
   async function readable(context: ViteHubConsoleDocumentActionContext): Promise<AnyContentCollection[]> {
     const collections = content.collections()
     const allowed = await Promise.all(collections.map(async (collection) => {
@@ -625,7 +634,11 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       const { locale } = localeInput(input)
       return await attempt(async () => {
         const document = await collection.get(id, locale === undefined ? { ref } : { ref, locale })
-        return document ? await view(collection, document, locale) : null
+        if (!document) return null
+        const linked = ref === "draft" && collection.kind === "documents" && !document.fallback
+        const [result, links] = await Promise.all([view(collection, document, locale), linked ? linksTo(context, collection, id) : []])
+        if (links.length) result.usedIn = links
+        return result
       })
     },
 

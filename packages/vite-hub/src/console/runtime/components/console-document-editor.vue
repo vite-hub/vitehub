@@ -68,7 +68,7 @@ import ConsoleSeoPanel from "./console-seo-panel.vue";
 
 import type { RouteLocationRaw } from "vue-router";
 
-import type { ConsoleDocument, ConsoleDocumentCollection, ConsoleDocumentPublished, ConsoleDocumentRevision, ConsoleDocumentSchedule, ConsoleDocumentsClient, ConsoleDocumentState, ConsoleDocumentTranslationState, ConsoleRawDocument } from "../client/documents";
+import type { ConsoleDocument, ConsoleDocumentCollection, ConsoleDocumentLink, ConsoleDocumentPublished, ConsoleDocumentRevision, ConsoleDocumentSchedule, ConsoleDocumentsClient, ConsoleDocumentState, ConsoleDocumentTranslationState, ConsoleRawDocument } from "../client/documents";
 import type { ConsoleDocumentSetup } from "../definitions";
 import type { ConsoleLivePerson, ConsoleLiveReset } from "../client/live";
 import type { ConsoleLocalVersion, ConsolePreviewView, ConsolePreviewViewport } from "../client/preview";
@@ -137,6 +137,16 @@ const fieldErrors = ref<Record<string, string[]>>({});
 const conflict = ref<{ mine: Version, theirs: ConsoleDocument | null }>();
 const conflictOpen = ref(false);
 const deleteOpen = ref(false);
+const linkedFrom = ref<ConsoleDocumentLink[]>([]);
+const linkNote = computed(() => {
+  const count = new Set(linkedFrom.value.map(link => JSON.stringify([link.collection, link.id]))).size;
+  const summary = count === 1 ? "1 document links here." : `${count} documents link here.`;
+  const rename = count === 1 ? "It keeps the old name until you change it." : "They keep the old name until you change them.";
+  const remove = props.collection.locales?.length
+    ? "Deleting this version may change which language the links open or make the target unavailable."
+    : count === 1 ? "Its link breaks until you change it." : "Their links break until you change them.";
+  return { rename: `${summary} ${rename}`, remove: `${summary} ${remove}` };
+});
 const deleting = ref(false);
 const historyOpen = ref(false);
 const revisions = ref<ConsoleDocumentRevision[]>([]);
@@ -522,8 +532,8 @@ function listRoute() {
   return { name: route.name ?? undefined, params: { collection: props.collection.name, document: [] }, query: consoleListQueryFor(props.collection.name) };
 }
 
-function documentRoute(documentId: string) {
-  return { name: route.name ?? undefined, params: { collection: props.collection.name, document: documentId.split("/") }, query: {} };
+function documentRoute(documentId: string, collection = props.collection.name, locale?: string) {
+  return { name: route.name ?? undefined, params: { collection, document: documentId.split("/") }, query: locale ? { locale } : {} };
 }
 
 const seenDigests = new Set<string>();
@@ -560,6 +570,7 @@ async function load(): Promise<void> {
   loadError.value = undefined;
   try {
     const document = await props.client.get(props.collection.name, props.documentId!);
+    linkedFrom.value = document?.usedIn ?? [];
     if (document?.fallback) {
       openUntranslated(document);
       return;
@@ -2211,7 +2222,7 @@ const menuItems = computed(() => [[
                   @keydown.escape.stop.prevent="cancelRename"
                   @blur="cancelRename"
                 />
-                <p v-if="!renameError" id="field-file-hint" class="px-2.5 pt-0.5 pb-1.5 text-xs text-dimmed">Enter to rename, Esc to cancel. Links to the old name will stop working.</p>
+                <p v-if="!renameError" id="field-file-hint" class="px-2.5 pt-0.5 pb-1.5 text-xs text-dimmed">Enter to rename, Esc to cancel. {{ linkedFrom.length ? linkNote.rename : "Links to the old name will stop working." }}</p>
               </template>
               <button
                 v-else-if="canRename"
@@ -2645,12 +2656,24 @@ const menuItems = computed(() => [[
   <ConsoleConfirm
     v-model:open="deleteOpen"
     :title="`Delete this ${noun.toLowerCase()}?`"
-    :description="`${title} is removed from the draft. It stays on the published site until you publish the deletion, and History can restore it.`"
     confirm-label="Delete"
     destructive
     :loading="deleting"
     @confirm="remove"
-  />
+  >
+    <p>{{ title }} is removed from the draft. It stays on the published site until you publish the deletion, and History can restore it.</p>
+    <template v-if="linkedFrom.length">
+      <p>{{ linkNote.remove }}</p>
+      <ul class="grid gap-px" aria-label="Documents that link here">
+        <li v-for="link in linkedFrom" :key="JSON.stringify([link.collection, link.id, link.locale])">
+          <RouterLink :to="documentRoute(link.id, link.collection, link.locale)" class="flex h-8 items-center gap-2 rounded-md px-2 text-highlighted hover:bg-elevated" @click="deleteOpen = false">
+            <Icon name="i-lucide-file-text" class="size-4 shrink-0 text-dimmed" aria-hidden="true" />
+            <span class="min-w-0 truncate">{{ link.locale ? `${link.title} · ${consoleLocaleName(link.locale)}` : link.title }}</span>
+          </RouterLink>
+        </li>
+      </ul>
+    </template>
+  </ConsoleConfirm>
 
   <ConsoleDialog v-model:open="historyOpen" sheet title="History" :description="`Saves and publishes of ${id}`" :ui="{ content: 'sm:max-w-xl', footer: 'justify-end' }">
     <template #body>
