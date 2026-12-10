@@ -175,7 +175,7 @@ export type WorkspaceWriteToolSet = WorkspaceWriteTools & {
 export type ReadonlyWorkspaceFs<Name extends WorkspaceLookupName = WorkspaceName> = WorkspaceAssets<WorkspaceAssetPath<Name>>
 
 export interface HistoryCheckpoint {
-  createdAt: string
+  createdAt: Date
   id: string
   name?: string
 }

@@ -49,11 +49,6 @@ function errorCode(error: unknown): string | undefined {
   return typeof code === "string" ? code : undefined
 }
 
-function isoTime(value: string): string {
-  const time = Date.parse(value)
-  return Number.isNaN(time) ? value : new Date(time).toISOString()
-}
-
 function authorName(author: unknown): string | undefined {
   if (typeof author === "string") return author || undefined
   if (Object(author) !== author) return undefined
@@ -65,10 +60,7 @@ function authorName(author: unknown): string | undefined {
 
 function describeRevision(revision: WorkspaceRevision): WorkspaceHistoryRevision {
   const author = authorName(revision.metadata?.author)
-  const result: WorkspaceHistoryRevision = {
-    ...revision,
-    createdAt: isoTime(revision.createdAt),
-  }
+  const result: WorkspaceHistoryRevision = { ...revision }
   if (author) result.author = author
   return result
 }
@@ -108,7 +100,7 @@ async function listHistory(workspace: string, history: WorkspaceHistoryReader, r
   }
   const pages = await Promise.all((await history.refs()).map(async ref => await history.list({ limit, ref: ref.name })))
   const revisions = pages.flatMap(page => page.revisions).map(describeRevision)
-    .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
+    .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime())
   return { workspace, revisions: revisions.slice(0, limit), more: revisions.length > limit || pages.some(page => page.cursor) }
 }
 

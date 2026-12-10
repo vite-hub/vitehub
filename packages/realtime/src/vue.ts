@@ -89,7 +89,10 @@ function isString(value: unknown): value is string {
   return typeof value === "string"
 }
 
-function isRealtimeSaved(value: unknown): value is RealtimeSaved {
+type RealtimeSavedJson = Omit<RealtimeSaved, "savedAt"> & { savedAt: string | null }
+type RealtimeCheckpointJson = Omit<RealtimeCheckpoint, "savedAt" | "snapshot"> & { savedAt: string | null, snapshot: Omit<RealtimeCheckpoint["snapshot"], "createdAt"> & { createdAt: string } }
+
+function isRealtimeSaved(value: unknown): value is RealtimeSavedJson {
   if (!isRecord(value) || !isRecord(value.document) || !isString(value.document.body)) return false
   if (value.document.fields !== undefined && !isRecord(value.document.fields)) return false
   if (value.digest !== null && !isString(value.digest)) return false
@@ -98,7 +101,11 @@ function isRealtimeSaved(value: unknown): value is RealtimeSaved {
   return Array.isArray(value.issues) && (value.savedBy === null || isRecord(value.savedBy))
 }
 
-function isRealtimeCheckpoint(value: unknown): value is RealtimeCheckpoint {
+function reviveSaved<TJson extends RealtimeSavedJson>(json: TJson): Omit<TJson, "savedAt"> & { savedAt: Date | null } {
+  return { ...json, savedAt: json.savedAt === null ? null : new Date(json.savedAt) }
+}
+
+function isRealtimeCheckpoint(value: unknown): value is RealtimeCheckpointJson {
   if (!isRealtimeSaved(value) || !isString(value.digest)) return false
   const snapshot = "snapshot" in value ? value.snapshot : undefined
   if (!isRecord(snapshot)) return false
@@ -374,18 +381,18 @@ export function useRealtimeTiptap(definition: string, documentId: MaybeRefOrGett
     }
   }
 
-  async function requestResult<TData>(action: RealtimeRequestAction, accepts: (data: unknown) => data is TData): Promise<RealtimeRequestResult<TData>> {
+  async function requestResult<TJson, TData>(action: RealtimeRequestAction, accepts: (data: unknown) => data is TJson, revive: (data: TJson) => TData): Promise<RealtimeRequestResult<TData>> {
     if (!enabled()) return [realtimeErrorDiagnostics.REALTIME_DISABLED({ action }), undefined]
     const [error, data] = await request(action)
     if (error) return [error, undefined]
-    return accepts(data) ? [undefined, data] : [realtimeErrorDiagnostics.REALTIME_INVALID_RESPONSE({ action }), undefined]
+    return accepts(data) ? [undefined, revive(data)] : [realtimeErrorDiagnostics.REALTIME_INVALID_RESPONSE({ action }), undefined]
   }
 
   async function save(): Promise<RealtimeRequestResult<RealtimeSaved>> {
     if (!enabled()) return [realtimeErrorDiagnostics.REALTIME_DISABLED({ action: "save" }), undefined]
     saveRequests.value++
     try {
-      return await requestResult("save", isRealtimeSaved)
+      return await requestResult("save", isRealtimeSaved, reviveSaved)
     }
     finally {
       saveRequests.value--
@@ -396,7 +403,7 @@ export function useRealtimeTiptap(definition: string, documentId: MaybeRefOrGett
     if (!enabled()) return [realtimeErrorDiagnostics.REALTIME_DISABLED({ action: "checkpoint" }), undefined]
     checkpointRequests.value++
     try {
-      return await requestResult("checkpoint", isRealtimeCheckpoint)
+      return await requestResult("checkpoint", isRealtimeCheckpoint, json => ({ ...reviveSaved(json), digest: json.digest, snapshot: { ...json.snapshot, createdAt: new Date(json.snapshot.createdAt) } }))
     }
     finally {
       checkpointRequests.value--
@@ -404,7 +411,7 @@ export function useRealtimeTiptap(definition: string, documentId: MaybeRefOrGett
   }
 
   async function refresh(): Promise<RealtimeRequestResult<{ digest: string | null, reseeded: boolean }>> {
-    return await requestResult("refresh", isRefreshResult)
+    return await requestResult("refresh", isRefreshResult, result => result)
   }
 
   watch([() => toValue(documentId), enabled], ([id, active]) => {

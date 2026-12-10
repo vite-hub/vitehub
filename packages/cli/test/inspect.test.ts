@@ -758,11 +758,14 @@ describe("vitehub inspect capabilities", () => {
 
     expect(result).toMatchObject({ exitCode: 0, stderr: "" })
     const reports: Array<{ driver: string, flags: Record<string, unknown>, reasons: Record<string, string> }> = JSON.parse(result.stdout).capabilities
-    expect(reports.map(report => report.driver).sort()).toEqual(["cdp", "cloudflare", "local"])
-    const byDriver = Object.fromEntries(reports.map(report => [report.driver, report]))
-    expect(byDriver.cdp.flags).toMatchObject({ actions: ["accessibilityTree", "content", "links", "markdown", "pdf", "scrape", "screenshot", "snapshot"], liveHandoff: false })
-    expect(byDriver.cdp.reasons.liveHandoff).toContain("Browser Context")
-    expect(byDriver.local.reasons.actions).toContain("Browser Run")
+    expect(reports.map(report => report.driver).sort()).toEqual(["cdp", "cdp", "cloudflare", "local"])
+    const cdpReports = reports.filter(report => report.driver === "cdp")
+    expect(cdpReports.map(report => report.flags.publicNetwork).sort()).toEqual([["connections"], ["requests"]])
+    for (const report of cdpReports) {
+      expect(report.flags).toMatchObject({ actions: ["accessibilityTree", "content", "links", "markdown", "pdf", "scrape", "screenshot", "snapshot"], liveHandoff: false })
+      expect(report.reasons.liveHandoff).toContain("Browser Context")
+    }
+    expect(reports.find(report => report.driver === "local")?.reasons.actions).toContain("Browser Run")
     for (const report of reports) {
       for (const [key, value] of Object.entries(report.flags)) if (value === false) expect(report.reasons[key], `${report.driver}.${key}`).toBeTruthy()
     }

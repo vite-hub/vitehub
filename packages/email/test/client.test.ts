@@ -1,5 +1,5 @@
 import { runInNewContext } from "node:vm"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, expectTypeOf, it, vi } from "vitest"
 
 import { createEmail } from "../src/index.ts"
 import { emailProviderError } from "../src/provider.ts"
@@ -321,7 +321,10 @@ describe("createEmail", () => {
     const cause = Object.assign(new Error("slow down"), { code: "RATE_LIMIT" as const, driver: "custom", retryable: true })
     const client = createEmail({ driver: fixtureDriver(async () => [cause, undefined]) })
 
-    expect(await sendError(client)).toMatchObject({ code: "EMAIL_RATE_LIMITED", why: expect.stringContaining("custom") })
+    const error = await sendError(client)
+    expect(error).toMatchObject({ code: "EMAIL_RATE_LIMITED", why: expect.stringContaining("custom") })
+    expectTypeOf(error?.toJSON().retryable).toEqualTypeOf<boolean | undefined>()
+    expect(error?.toJSON().retryable).toBe(true)
   })
 })
 

@@ -12,6 +12,20 @@ KV picks the store and generates store-name types. Put namespaces, bindings, and
 
 `vite dev` keeps every store local unless it sets `remote: true`, also when `.env` has Upstash credentials. Read [Development stays local](/docs/kv/configure#development-stays-local).
 
+## Capabilities
+
+This table lists what each driver supports. `kv.capabilities` and `kv.store(name).capabilities` report the driver of the running store, with a reason for each `false` flag. A call that the driver cannot run returns `KV_OPERATION_UNSUPPORTED`. A test checks the table against the drivers.
+
+| Capability | Cloudflare | Database | Deno KV | fs-lite | Redis | Upstash |
+| --- | --- | --- | --- | --- | --- | --- |
+| `setIfAbsent` | No. Cloudflare KV has no conditional write. | Yes | Yes | Yes. One host. | Yes | Yes |
+| `increment` | No. Cloudflare KV has no atomic counter. | Yes | No. Deno KV cannot change a value and keep its expiry. | Yes. One host. | Yes | Yes |
+| `getAndDelete` | No. Cloudflare KV has no atomic read and delete. | Yes | Yes | Yes. One host. | Yes | Yes |
+| `deleteIfEquals` | No. Cloudflare KV has no conditional delete. | Yes | Yes | Yes. One host. | Yes | Yes |
+| `lock` | No. A lock needs `setIfAbsent` and `deleteIfEquals`. | Yes | Yes | Yes. One host. | Yes | Yes |
+| `metadata` | Yes | Yes | No. Deno KV keeps one value per key. | Yes | No. Redis keeps one string per key. | No. Upstash keeps one string per key. |
+| `readExpiry` | Yes | Yes | No. Deno KV does not return the expiry of an entry. | Yes | Yes | Yes |
+
 ## Read and write keys during development
 
 `vitehub({ kv })` adds `vitehub kv` commands. Start the Vite dev server, then use them from another terminal.

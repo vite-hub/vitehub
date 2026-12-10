@@ -15,6 +15,10 @@ function text(value: unknown): string | null {
   return typeof value === "string" ? value : null
 }
 
+function instant(value: unknown): Date | null {
+  return typeof value === "string" ? new Date(value) : null
+}
+
 export function readRealtimeStatus(document: Y.Doc): RealtimeDocumentStatus {
   const map = document.getMap<unknown>(realtimeDocumentLayout.status)
   const issues = map.get("issues")
@@ -25,7 +29,7 @@ export function readRealtimeStatus(document: Y.Doc): RealtimeDocumentStatus {
     digest: text(map.get("digest")),
     error: text(map.get("error")),
     issues: status.issues,
-    savedAt: text(map.get("savedAt")),
+    savedAt: instant(map.get("savedAt")),
     savedBy: status.savedBy,
   }
 }

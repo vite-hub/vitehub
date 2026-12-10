@@ -106,6 +106,16 @@ export interface ConsoleDocument {
   updatedAt: string | null
   /** Public URL path, such as `/blog/hello`, when the collection maps documents to pages. */
   url?: string | null
+  /** The draft documents the user may read that refer to this one. Only a draft read sets it. */
+  usedIn?: ConsoleDocumentLink[]
+}
+
+/** A stored version of a document that refers to another document. */
+export interface ConsoleDocumentLink {
+  collection: string
+  id: string
+  locale?: string
+  title: string
 }
 
 /** One stored file as written, frontmatter included. */

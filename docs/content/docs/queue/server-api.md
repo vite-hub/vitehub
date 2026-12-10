@@ -42,7 +42,7 @@ export default defineQueue<{ email: string }>({
 | `payload` | `TPayload` | The payload you sent. |
 | `id` | `string` | The message id. When `useQueue(name).send()` returns a `messageId`, it matches the job's `id`. On Cloudflare, ViteHub wraps the body of a `json` or `v8` message with the id, and the consumer unwraps it. A message that a `text` or `bytes` send made, or one that another producer sent, gets the id that Cloudflare assigns. |
 | `attempts` | `number` | Number of delivery attempts. |
-| `enqueuedAt` | `string \| undefined` | When the job was sent, as an ISO time. Cloudflare, Vercel, local and postgres set it. Netlify does not. |
+| `enqueuedAt` | `Date \| undefined` | When the job was sent. Cloudflare, Vercel, local and postgres set it. Netlify does not. |
 | `metadata` | `unknown` | Provider delivery metadata, if any. |
 | `retry` | `(options: { delay: Duration \| Date }) => void` | Runs the job again after `delay`, with no error. See [Retry a job later](#retry-a-job-later). |
 | `signal` | `AbortSignal` | Aborts when ViteHub enforces the Queue Definition's `timeout`, or when the postgres provider finds that another worker took the job's claim ([`QUEUE_CLAIM_LOST`](/docs/queue/limits-and-errors#postgres-delivery)). A host can stop the attempt before the signal aborts. |
@@ -507,7 +507,7 @@ An option whose flag is `false` returns `QUEUE_OPERATION_UNSUPPORTED`, with `ope
 
 ### `useQueue(name).jobs`
 
-Reads and changes the stored jobs of one queue. Each call returns `[error, data]`.
+Reads and changes the stored jobs of one queue. Each call returns `[error, data]`. `enqueuedAt`, `availableAt`, `expiresAt` and `failedAt` of a stored job are `Date` values. Over JSON, such as in the CLI with `--json`, they are ISO strings.
 
 ```ts [examples/queue-jobs.ts]
 import { useQueue } from 'vite-hub/queue'

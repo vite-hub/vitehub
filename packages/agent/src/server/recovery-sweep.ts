@@ -1,8 +1,24 @@
+import { isRuntimeDiagnostic } from "@vite-hub/runtime"
+
 import type { Lease, LeaseStore } from "@vite-hub/runtime"
 
 export const agentRecoverySweepIntervalMs = 15_000
 /** An Invocation claim lasts this long, so a younger Invocation may still wait for its first claim. */
 export const agentRecoverySweepGraceMs = 30_000
+
+const reportedSetupFailures = new Set<string>()
+
+/**
+ * Logs a failure of background recovery work. A missing journal table fails every Agent, Channel, and sweep in the same
+ * way until the Database is migrated, so that diagnostic is logged once per process.
+ */
+export function reportAgentRecoveryFailure(message: string, error: unknown): void {
+  if (isRuntimeDiagnostic(error) && error.code === "AGENT_INVOCATION_POSTGRES_TABLES_MISSING") {
+    if (reportedSetupFailures.has(error.message)) return
+    reportedSetupFailures.add(error.message)
+  }
+  console.error(message, error)
+}
 
 export interface AgentRecoverySweepOptions {
   agentName: string
@@ -27,7 +43,7 @@ export function startAgentRecoverySweep(options: AgentRecoverySweepOptions): Age
   const intervalMs = options.intervalMs ?? agentRecoverySweepIntervalMs
   const key = `agent-recovery:${options.agentName}`
   const ttl = (2 * intervalMs) / 1000
-  const report = options.onError ?? (error => console.error(`[vitehub] The recovery sweep of the Agent ${JSON.stringify(options.agentName)} failed.`, error))
+  const report = options.onError ?? (error => reportAgentRecoveryFailure(`[vitehub] The recovery sweep of the Agent ${JSON.stringify(options.agentName)} failed.`, error))
   let lease: Lease | undefined
   let running: Promise<boolean> | undefined
   let holding: Promise<boolean> | undefined
