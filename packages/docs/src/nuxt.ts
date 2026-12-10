@@ -72,8 +72,8 @@ export interface DocsSiteOptions {
    * dark mode. `{ light, dark? }` shows images as they are, such as a colored logo, with `dark` in dark mode.
    */
   logo?: string | { light: string, dark?: string }
-  /** A short label after the name, such as `beta`, with an optional tooltip on the site brand. */
-  badge?: { label: string, tooltip?: string }
+  /** A short label after the name, such as `v0.11.0`, with an optional tooltip and link target. */
+  badge?: { label: string, tooltip?: string, to?: string }
 }
 
 export interface DocsStartOptions {
@@ -224,7 +224,7 @@ export interface DocsLogo {
 export interface DocsPublicConfig {
   appBase: string
   base: string
-  site: { name: string, url: string, description: string, logo: DocsLogo | null, badge: { label: string, tooltip: string | null } | null }
+  site: { name: string, url: string, description: string, logo: DocsLogo | null, badge: { label: string, tooltip: string | null, to: string | null } | null }
   categories: string[]
   railExclude: string[]
   groups: DocsGroup[]
@@ -1223,7 +1223,7 @@ function publicConfig(options: DocsModuleOptions, base: string, appBase: string)
       url,
       description: site.description ?? "",
       logo: docsLogo(site.logo, appBase),
-      badge: site.badge ? { label: site.badge.label, tooltip: site.badge.tooltip ?? null } : null,
+      badge: site.badge ? { label: site.badge.label, tooltip: site.badge.tooltip ?? null, to: site.badge.to ?? null } : null,
     },
     categories: options.categories ?? [],
     railExclude: options.railExclude ?? [],
