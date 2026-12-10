@@ -71,7 +71,7 @@ import { cloudflareEntryExportsModule } from "./cloudflare-entry-exports.ts"
 import { unavailableServicesPlugin } from "./unavailable-services.ts"
 import { appOperationsPlugin } from "./app-operations.ts"
 import { setupDevPlugin } from "./setup-dev.ts"
-import { consoleDeploymentEnv, consoleInvocationRootPlugin, consoleVitePlugin, resolveConsoleOptions, type ConsoleOptions } from "./console/vite.ts"
+import { consoleInvocationRootPlugin, consoleVitePlugin, resolveConsoleOptions, type ConsoleOptions } from "./console/vite.ts"
 import { cloudflareExportConditions, type ViteHubHost } from "./deployment.ts"
 import { writeDockerfile, type DockerfileBuild } from "./dockerfile.ts"
 import { resolveSystemdUnit, systemdUnitName, writeSystemdUnit, type SystemdOptions } from "./systemd.ts"
@@ -1131,10 +1131,7 @@ function deploymentPlugins(
   const deploymentEnvPlugin = { current: envPlugin }
   let resolvedPlugins: readonly unknown[] | undefined
   let resolvedEnvDir: string | false | undefined
-  const contributedEnv = () => [
-    ...collectDeploymentEnv(resolvedPlugins, { host: plan.host }),
-    ...consoleDeploymentEnv(resolveConsoleOptions(options.console)),
-  ]
+  const contributedEnv = () => collectDeploymentEnv(resolvedPlugins, { host: plan.host })
   const subscribedEnvPlugins = new WeakSet<EnvVitePlugin>()
   const subscribeEnvPlugin = (plugin: EnvVitePlugin): void => {
     deploymentEnvPlugin.current = plugin

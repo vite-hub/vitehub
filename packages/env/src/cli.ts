@@ -5,9 +5,9 @@ import { createRequire } from "node:module"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
-import { collectDeploymentEnv } from "@vite-hub/internal/build/deployment-plan-output"
-import { viteHubEnvServerModulePath, viteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
-import { resolveBuildHost } from "@vite-hub/internal/deployment"
+import { collectDeploymentEnv, mergeDeploymentEnv } from "@vite-hub/internal/build/deployment-plan-output"
+import { getDeploymentHost, viteHubEnvServerModulePath, viteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
+import { hostFromNitroPreset, resolveBuildHost } from "@vite-hub/internal/deployment"
 import { appUrlError, createCliDiscoveryNitroCloser, writeCliFailure } from "@vite-hub/internal/cli"
 import { callOperationFromCli } from "@vite-hub/internal/operations"
 import { loadAllEnv, withViteStageServer } from "@vite-hub/internal/vite-stage"
@@ -223,7 +223,8 @@ async function describeStage(input: EnvCliInspectInput): Promise<ServerEnvDescri
       secret: v.boolean(), source: v.picklist(["env", "literal", "provider"]),
     })) }), describe.output.describeServerEnv())
     if (!description.success) throw envErrorDiagnostics.ENV_R0028({ message: "[vitehub] describeServerEnv() returned an invalid result." })
-    const viteHub = collectDeploymentEnv(config.plugins, { host: resolveBuildHost(undefined, input.env) }).filter(entry => !entry.path)
+    const host = hostFromNitroPreset(getDeploymentHost(config)) ?? resolveBuildHost(undefined, input.env)
+    const viteHub = mergeDeploymentEnv(collectDeploymentEnv(config.plugins, { host }).filter(entry => !entry.path))
     return { ...description.output, viteHub }
   })
 }

@@ -280,6 +280,37 @@ it("counts the variables that ViteHub reads as declared in a defineEnv() app", a
   expect(JSON.parse(check.output.stdout)).toEqual({ file: join(root, ".env.example"), missing: [], ok: true, unknown: ["OLD_NAME"] })
 }, 60_000)
 
+it("uses the resolved deployment host and merges shared ViteHub variables", async () => {
+  const root = await createStageFixture()
+  await writeFile(join(root, "vite.config.mjs"), `
+    import { env, hubEnv } from "@vite-hub/env/vite"
+    export default {
+      plugins: [hubEnv({ prefix: false, server: { token: env({ source: env.source("APP_TOKEN") }) } }), {
+        name: "deployment-fixture",
+        config: () => ({ __vitehubDeploymentHost: "vercel" }),
+        api: {
+          deploymentEnv: ({ host }) => [
+            { names: ["VITEHUB_SECRET"], required: true, secret: true, hasDefault: false },
+            { names: [], prefix: "VITEHUB_CONSOLE_KEY_", required: true, secret: false, hasDefault: false },
+            ...(host === "vercel" ? [{ names: ["CRON_SECRET"], required: true, secret: true, hasDefault: false }] : []),
+          ],
+        },
+      }],
+    }
+  `)
+  const { context } = captureContext(root, { VITEHUB_HOST: "node" })
+  expect(await realFeature("example").run([], context)).toBe(0)
+  const file = join(root, ".env.example")
+  const template = await readFile(file, "utf8")
+  expect(template.split("\n").filter(line => line.endsWith("="))).toEqual(["APP_TOKEN=", "VITEHUB_SECRET=", "CRON_SECRET="])
+  expect(template).toContain("# @required @sensitive\nVITEHUB_SECRET=")
+
+  await writeFile(file, "APP_TOKEN=\nCRON_SECRET=\nVITEHUB_CONSOLE_KEY_PROD=\n")
+  const check = captureContext(root, { VITEHUB_HOST: "node" })
+  expect(await realFeature("example").run(["--check", "--json"], check.context)).toBe(0)
+  expect(JSON.parse(check.output.stdout)).toEqual({ file, missing: [], ok: true, unknown: [] })
+}, 60_000)
+
 describe("Env CLI stage regeneration for Nuxt", () => {
   it("loads Nuxt from the application root with custom Vite and Env output roots", async () => {
     const root = await createStageFixture()
