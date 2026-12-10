@@ -1,11 +1,12 @@
 import { fileURLToPath } from "node:url"
 
+import { compile } from "tailwindcss"
 import { describe, expect, it } from "vitest"
 
 import { comarkStylesheets, extractDocsContentClasses, kitStylesheet } from "../src/docs-styles.ts"
 
 describe("extractDocsContentClasses", () => {
-  it("extracts HTML, MDC shorthand, dynamic :class, and YAML classes while ignoring prose and non-markdown code blocks", () => {
+  it("extracts HTML, MDC shorthand, dynamic :class, and YAML classes while ignoring prose and non-markdown code blocks", async () => {
     const markdown = [
       "---",
       "title: Example",
@@ -17,9 +18,11 @@ describe("extractDocsContentClasses", () => {
       '<div class="flex flex-col h-[32rem] max-w-lg">content</div>',
       '<div :class="active ? \'ring-2 ring-primary\' : \'opacity-50\'">toggle</div>',
       "",
-      "::card{#intro.px-1.5.gap-2.5.sm:grid-cols-2 title=\"ignored.class\"}",
+      '::card{#intro class="px-1.5 gap-2.5" title="ignored.class"}',
       "Body",
       "::",
+      "",
+      "[Link](/){.sm:grid-cols-2}",
       "",
       "```ts",
       'const ignored = "bg-emerald-950 text-[99px] [vitehub:agent]"',
@@ -32,9 +35,15 @@ describe("extractDocsContentClasses", () => {
       "::",
       "```",
       "::",
+      "",
+      "```markdown",
+      "---",
+      "class: [broken",
+      "---",
+      "```",
     ].join("\n")
 
-    const classes = extractDocsContentClasses([markdown])
+    const classes = await extractDocsContentClasses([markdown])
     expect(classes).toEqual([
       "!mt-0",
       "flex",
@@ -57,6 +66,21 @@ describe("extractDocsContentClasses", () => {
     expect(classes).not.toContain("bg-emerald-950")
     expect(classes).not.toContain("bg-red-500")
     expect(classes).not.toContain("ignored.class")
+  })
+
+  it.each([
+    ["::div\n---\nclass: >-\n  bg-fuchsia-950\n  p-11\n---\n::", ".bg-fuchsia-950", ".p-11"],
+    ["::div\n---\nclass:\n  - bg-fuchsia-950\n  - p-11\n---\n::", ".bg-fuchsia-950", ".p-11"],
+    ["[Link](/){.bg-fuchsia-950.2xl:block}", ".bg-fuchsia-950", ".\\32 xl\\:block"],
+    ["    ```text\n    class=\"p-11\"\n\n::div{.bg-fuchsia-950}\n::", ".bg-fuchsia-950"],
+  ])("compiles the classes that Comark renders for %j", async (markdown, ...selectors) => {
+    const classes = await extractDocsContentClasses([`${markdown}\n\nProse p-12.\n\n> \`\`\`ts\n> const demo = 'class="p-13"'\n> \`\`\``])
+    const compiler = await compile("@theme { --spacing: .25rem; --color-fuchsia-950: purple; --breakpoint-2xl: 96rem; } @tailwind utilities;")
+    const css = compiler.build(classes)
+    for (const selector of selectors) expect(css).toContain(selector)
+    expect(css).not.toContain(".p-12")
+    expect(css).not.toContain(".p-13")
+    if (!selectors.includes(".p-11")) expect(css).not.toContain(".p-11")
   })
 })
 

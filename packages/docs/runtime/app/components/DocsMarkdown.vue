@@ -34,9 +34,10 @@ const callouts: Record<string, Component> = {
 const contentBlocks = Object.fromEntries(Object.entries(contentComponents).flatMap(([tag, load]) => load ? [[tag, defineAsyncComponent(async () => (await load()).default)]] : []))
 const componentKey = (tag: string) => capitalize(camelize(tag))
 const byKey = (maps: Record<string, Component>[]) => Object.fromEntries(maps.flatMap(map => Object.entries(map).map(([tag, component]) => [componentKey(tag), component])))
+const comarkBlocks = byKey([blocks, callouts])
 const overrides = computed(() => byKey([contentBlocks, customComponents, props.components ?? {}]))
 const resolved = computed(() => ({
-  ...byKey([blocks, callouts]),
+  ...comarkBlocks,
   ...overrides.value,
   ...(motionEnabled ? {} : { ProseMotionRuntime: () => null }),
 }))
@@ -57,7 +58,7 @@ function renderNodes(nodes: ComarkNode[], inPre = false): ComarkNode[] {
   })
 }
 const nodes = computed(() => renderNodes(props.document.nodes))
-useDocsComarkCss(nodes, overrides, blocks)
+useDocsComarkCss(nodes, overrides, comarkBlocks)
 </script>
 
 <template>

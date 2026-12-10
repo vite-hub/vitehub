@@ -453,7 +453,7 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       contentReadDone?.()
       contentReadDone = undefined
     }
-    const afterContentRead = (source: () => string): string | Promise<string> => contentReadDone ? contentRead.then(source) : source()
+    const afterContentRead = (source: () => string | Promise<string>): string | Promise<string> => contentReadDone ? contentRead.then(source) : source()
     let sourcePages = new Map<string, string>()
     function writeSources(files: DocsContentSnapshot["files"]) {
       sourcePages = new Map(files.map(file => [`${file.source}/${file.file}`, file.markdown]))
@@ -691,7 +691,7 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       if (resolve(nuxt.options.srcDir, path).startsWith(`${examplesDir}${sep}`)) await updateTemplates({ filter: template => template.filename.startsWith("docs/example") })
     })
 
-    const contentClassesSource = () => `${extractDocsContentClasses(docsManifestPages(manifest).map(readPage)).join("\n")}\n`
+    const contentClassesSource = async () => `${(await extractDocsContentClasses(docsManifestPages(manifest).map(readPage))).join("\n")}\n`
     const contentClasses = addTemplate({ filename: "docs/content-classes.txt", write: true, getContents: () => afterContentRead(contentClassesSource) }).dst
 
     if (nuxt.options.dev) {
@@ -727,8 +727,11 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
           const source = manifestSource()
           if (!existsSync(manifestFile) || readFileSync(manifestFile, "utf8") !== source) writeFileSync(manifestFile, source)
         }
-        const nextClasses = contentClassesSource()
-        if (!existsSync(contentClasses) || readFileSync(contentClasses, "utf8") !== nextClasses) writeFileSync(contentClasses, nextClasses)
+        const nextClasses = await contentClassesSource()
+        if (!existsSync(contentClasses) || readFileSync(contentClasses, "utf8") !== nextClasses) {
+          writeFileSync(contentClasses, nextClasses)
+          viteServer.watcher.emit("change", contentClasses)
+        }
         const modules = [...change.files.flatMap(file => [...nitro.moduleGraph.getModulesByFile(file) ?? []]), ...change.list ? [nitro.moduleGraph.getModuleById("#docs/files")] : []]
         for (const module of modules) if (module) nitro.moduleGraph.invalidateModule(module)
         if (change.manifest || modules.length) viteServer.watcher.emit("change", manifestFile)

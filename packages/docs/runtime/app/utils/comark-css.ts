@@ -1,4 +1,4 @@
-import { camelize, capitalize } from "vue"
+import { pascalCase } from "comark/utils"
 
 import type { Node as ComarkNode } from "comark"
 
@@ -46,10 +46,6 @@ const coreComarkComponents = new Set([
   "Icon",
 ])
 
-function componentKey(tag: string): string {
-  return capitalize(camelize(tag))
-}
-
 export function comarkCssTiers(
   nodes: readonly ComarkNode[],
   overrides: Readonly<Record<string, unknown>>,
@@ -57,29 +53,36 @@ export function comarkCssTiers(
 ): DocsComarkCssTiers {
   let base = false
   let extra = false
-  const visit = (list: readonly ComarkNode[]) => {
+  function resolveKey(tag: string): string | undefined {
+    const key = pascalCase(tag)
+    if (overrides[`Prose${key}`] || overrides[key]) return ""
+    return comarkBlocks[key] ? key : undefined
+  }
+  const visit = (list: readonly ComarkNode[], parent?: string) => {
     for (const node of list) {
       if (base && extra) return
       if (typeof node === "string" || node[0] === null) continue
       const [tag, attributes, ...children] = node
-      if (tag === "comark-html") {
+      if (tag === "comark-html" || (typeof attributes.class === "string" && /(?:^|\s)ccm-(?:ins|del|mark|comment)(?:\s|$)/.test(attributes.class))) {
         extra = true
       }
-      else {
-        const key = componentKey(tag)
-        if (!Object.hasOwn(overrides, key) || !overrides[key]) {
+      if (parent !== "pre") {
+        const key = (typeof attributes.as === "string" ? resolveKey(attributes.as) : undefined) ?? resolveKey(tag)
+        if (key) {
           if (headingTags.has(key)) {
             if (attributes.anchor) base = true
           }
           else if (coreComarkComponents.has(key)) {
             base = true
           }
-          else if (key !== "MotionRuntime" && Object.hasOwn(comarkBlocks, key)) {
+          else if (key !== "MotionRuntime") {
             extra = true
+            const icon = attributes.icon
+            if (key === "FileTreeItem" && typeof icon === "object" && icon && "src" in icon && icon.src) base = true
           }
         }
       }
-      if (children.length) visit(children)
+      if (children.length) visit(children, tag)
     }
   }
   visit(nodes)

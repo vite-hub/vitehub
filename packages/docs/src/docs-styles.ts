@@ -2,6 +2,11 @@ import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 
+import { createMarkdownParser, parseFrontmatter } from "comark/parse"
+import { textContent } from "comark/utils"
+
+import type { Node as ComarkNode } from "comark"
+
 const layerOrder = "@layer theme, base, kit, comark, components, utilities;"
 
 const coreComarkPackages = ["links", "code", "github", "tabs", "cards", "details", "steps", "icon"] as const
@@ -112,93 +117,54 @@ export function kitStylesheet(cssPath: string): KitStylesheet {
   return { file: hashCss("kit", css), css }
 }
 
-function stripNonMarkdownFences(markdown: string): string {
-  const lines = markdown.split("\n")
-  const kept: string[] = []
-  let fenceChar = ""
-  let fenceLength = 0
-  let keepFence = false
-  for (const line of lines) {
-    if (fenceChar) {
-      const trimmed = line.trim()
-      if (trimmed.length >= fenceLength && [...trimmed].every(char => char === fenceChar)) {
-        fenceChar = ""
-        fenceLength = 0
-        keepFence = false
-        continue
-      }
-      if (keepFence) kept.push(line)
-      continue
-    }
-    const open = /^\s*(`{3,}|~{3,})\s*([^\s`~]*)/.exec(line)
-    if (open) {
-      fenceChar = open[1]![0]!
-      fenceLength = open[1]!.length
-      keepFence = markdownFenceLanguages.has((open[2] ?? "").toLowerCase())
-      continue
-    }
-    kept.push(line)
+function addClassTokens(target: Set<string>, value: unknown): void {
+  if (typeof value === "string") {
+    for (const token of value.split(/\s+/)) if (token) target.add(token)
   }
-  return kept.join("\n")
-}
-
-function splitShorthandClasses(token: string): string[] {
-  const start = token.startsWith(".") ? 0 : token.startsWith("#") ? token.indexOf(".") : -1
-  if (start === -1) return []
-  const classes: string[] = []
-  let bracketDepth = 0
-  let current = ""
-  for (let index = start + 1; index < token.length; index++) {
-    const char = token[index]!
-    if (char === "[") bracketDepth++
-    else if (char === "]" && bracketDepth > 0) bracketDepth--
-    if (char === "." && bracketDepth === 0) {
-      const next = token[index + 1]
-      if (next && /[A-Za-z_![-]/.test(next)) {
-        if (current) classes.push(current)
-        current = ""
-        continue
-      }
-    }
-    current += char
+  else if (Array.isArray(value)) {
+    for (const part of value) addClassTokens(target, part)
   }
-  if (current) classes.push(current)
-  return classes
-}
-
-const classTokenPattern = /^[!-~]+$/
-
-function addClassTokens(target: Set<string>, value: string): void {
-  for (const token of value.split(/\s+/)) {
-    if (token && classTokenPattern.test(token) && !/[.,;]$/.test(token)) target.add(token)
+  else if (value && typeof value === "object") {
+    for (const [name, enabled] of Object.entries(value)) if (enabled) addClassTokens(target, name)
   }
 }
 
-/** Extracts CSS class tokens written in Markdown HTML tags, MDC attribute blocks, and YAML props. */
-export function extractDocsContentClasses(markdowns: Iterable<string>): string[] {
+/** Extracts class tokens from parsed Markdown attributes, including Markdown previews. */
+export async function extractDocsContentClasses(markdowns: Iterable<string>): Promise<string[]> {
+  const parse = createMarkdownParser({ autoClose: true })
   const classes = new Set<string>()
-  for (const markdown of markdowns) {
-    const body = stripNonMarkdownFences(markdown)
-    for (const match of body.matchAll(/(?:^|[\s{<]):?class\s*=\s*(?:"([^"]+)"|'([^']+)')/g)) {
-      const raw = match[1] ?? match[2] ?? ""
-      if (match[0].includes(":class")) {
-        for (const literal of raw.matchAll(/'([^']+)'|"([^"]+)"/g)) {
-          addClassTokens(classes, literal[1] ?? literal[2] ?? "")
+  async function visit(nodes: readonly ComarkNode[]): Promise<void> {
+    for (const node of nodes) {
+      if (typeof node === "string" || node[0] === null) continue
+      const [tag, attributes, ...children] = node
+      if (tag === "pre") {
+        if (typeof attributes.language === "string" && markdownFenceLanguages.has(attributes.language)) {
+          const markdown = textContent(node)
+          try {
+            parseFrontmatter(markdown)
+          }
+          catch {
+            continue
+          }
+          const preview = await parse(markdown)
+          await visit(preview.nodes)
         }
+        continue
       }
-      else {
-        addClassTokens(classes, raw)
+      addClassTokens(classes, attributes.class)
+      addClassTokens(classes, attributes.className)
+      const binding = attributes[":class"]
+      if (typeof binding === "string") {
+        for (const literal of binding.matchAll(/'([^']+)'|"([^"]+)"/g)) addClassTokens(classes, literal[1] ?? literal[2])
       }
+      else addClassTokens(classes, binding)
+      if (children.length) await visit(children)
     }
-    for (const match of body.matchAll(/\{([^{}\n]+)\}/g)) {
-      const unquoted = match[1]!.replace(/"[^"]*"|'[^']*'/g, " ")
-      for (const token of unquoted.split(/\s+/)) {
-        for (const name of splitShorthandClasses(token)) addClassTokens(classes, name)
-      }
-    }
-    for (const match of body.matchAll(/^[ \t]*class:[ \t]*(?:"([^"]+)"|'([^']+)'|([^\s#][^#\n]*))$/gm)) {
-      addClassTokens(classes, match[1] ?? match[2] ?? match[3] ?? "")
-    }
+  }
+  for (const markdown of markdowns) {
+    const document = await parse(markdown)
+    addClassTokens(classes, document.frontmatter.class)
+    await visit(document.nodes)
   }
   return [...classes].sort()
 }

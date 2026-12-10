@@ -231,7 +231,7 @@ describe("docs in an existing app", () => {
     expect(contents).not.toContain(`@source "${app.dir}";`)
     expect(contents).toMatch(/@source ".*docs\/content-classes\.txt";/)
     expect(contents).toMatch(/@source ".*runtime\/app";/)
-    expect(templates.get("docs/content-classes.txt")?.()).toBe("h-[32rem]\nmax-w-lg\n")
+    expect(await templates.get("docs/content-classes.txt")?.()).toBe("h-[32rem]\nmax-w-lg\n")
   })
 
   it("keeps the docs Tailwind imports when regenerating its own stylesheet", async () => {
@@ -1032,6 +1032,7 @@ describe("docs Nuxt setup", () => {
     const { server, files, moduleOf } = devServer()
     await callHook("vite:serverCreated", server)
     await callHook("build:before")
+    writeFileSync(join(options.buildDir, "docs/content-classes.txt"), await templates.get("docs/content-classes.txt")!())
     const copy = join(options.buildDir, "docs/agent/docs_0/docs/index.md")
     expect(existsSync(copy)).toBe(true)
     const manifestFile = join(options.buildDir, "docs/manifest.mjs")
@@ -1055,6 +1056,25 @@ describe("docs Nuxt setup", () => {
     expect(existsSync(copy)).toBe(false)
     expect(nuxtCallHook).not.toHaveBeenCalledWith("restart")
     expect(updateTemplates).not.toHaveBeenCalled()
+  })
+
+  it("notifies Vite after regenerating Tailwind's ignored input for mounted content", async () => {
+    vi.useFakeTimers()
+    const content = appWithDocs({ "docs/guide/index.md": "Guide" })
+    const options = await setupDocs({ sources: [content.dir] }, "/", true)
+    const { server } = devServer()
+    await callHook("vite:serverCreated", server)
+    const source = join(options.buildDir, "docs/content-classes.txt")
+    mkdirSync(dirname(source), { recursive: true })
+    writeFileSync(source, await templates.get("docs/content-classes.txt")!())
+    server.watcher.emit.mockImplementation((event, file) => {
+      if (event === "change" && file === source) expect(readFileSync(source, "utf8")).toBe("p-[37px]\n")
+    })
+    writeFileSync(join(content.dir, "docs/guide/index.md"), '---\ntitle: Guide\n---\n\n::div{class="p-[37px]"}\n::\n')
+    watchContent.mock.calls[0]![2]!("change", "docs/guide/index.md")
+    await vi.advanceTimersByTimeAsync(100)
+    await vi.waitFor(() => expect(server.watcher.emit).toHaveBeenCalledWith("change", source))
+    expect(nuxtCallHook).not.toHaveBeenCalledWith("restart")
   })
 
   it("keeps Vite from reloading Nitro for a page, which the docs watcher reloads after the manifest", async () => {
