@@ -21,6 +21,7 @@ const queueVitePluginName = "@vite-hub/queue/vite"
 export const CHANNELS_QUEUE_NAME = "vitehub-channels"
 
 import type { ViteHubDefinitionSummary, ViteHubInspectionPluginMetadata } from "@vite-hub/internal/inspect"
+import type { OperationContributions } from "@vite-hub/internal/operations"
 import type { DiscoveredChannelDefinition } from "./types.ts"
 import type { Plugin, ResolvedConfig } from "vite"
 
@@ -37,6 +38,8 @@ export interface ChannelsOptions {
 export interface ChannelsViteInput {
   /** The module that exports `useLeases()` and `withIdempotency()` when the app has a Database. `vitehub()` passes `"vite-hub/database"`. Custom modules use in-memory pull cursors. */
   databaseImport?: string
+  /** The module that exports `channelOperations`. `vitehub()` passes `"vite-hub/channels/operations"`. */
+  operationsImport?: string
   /** The module that exports `defineQueue()` and `useQueue()` when the app has a Queue. `vitehub()` passes `"vite-hub/queue"`. */
   queueImport?: string
   /** The module that exports `runChannelEvent()`. `vitehub()` passes `"vite-hub/channels/server"`. */
@@ -52,6 +55,7 @@ export type ChannelsVitePlugin = Plugin<ChannelsVitePluginAPI> & {
   api: ChannelsVitePluginAPI
   vitehub: ViteHubInspectionPluginMetadata & {
     databases: { name: string, reason: string }[]
+    operations: OperationContributions
     queues: (context: { plugins?: readonly unknown[], projectRoot: string, serverDirs?: readonly string[] }) => Promise<Array<{ name: string, definition: { module: string }, reason: string }>>
   }
 }
@@ -216,6 +220,9 @@ export function hubChannels(options: ChannelsOptions = {}, input: ChannelsViteIn
     },
     vitehub: {
       databases: [{ name: "channel-send-keys", reason: "Share Channel send keys and received event IDs across server instances." }],
+      operations: () => definitions.length
+        ? [{ export: "channelOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).channelOperations, module: input.operationsImport ?? "@vite-hub/channels/operations" }]
+        : [],
       async queues(context) {
         if (!hasPlugin(context.plugins, queueVitePluginName)) return []
         const channels = discoverChannelDefinitions({ rootDir: context.projectRoot, serverDirs: serverDirs ?? context.serverDirs?.slice() })
@@ -242,11 +249,11 @@ export function hubChannels(options: ChannelsOptions = {}, input: ChannelsViteIn
       databaseImport = hasPlugin(config.plugins, databaseVitePluginName) || hasViteConfigPlugin(env, databaseVitePluginName) ? input.databaseImport ?? "@vite-hub/database" : undefined
       queueImport = hasPlugin(config.plugins, queueVitePluginName) || hasViteConfigPlugin(env, queueVitePluginName) ? input.queueImport ?? "@vite-hub/queue" : undefined
       if (hasNitroConfigContext(config)) {
-        const root = resolveViteHubProjectRoot(resolve(config.root || process.cwd()), { projectRoot: options.projectRoot })
-        const nitroDefinitions = discoverChannelDefinitions({ rootDir: root, serverDirs })
+        projectRoot = resolveViteHubProjectRoot(resolve(config.root || process.cwd()), { projectRoot: options.projectRoot })
+        definitions = discoverChannelDefinitions({ rootDir: projectRoot, serverDirs })
         // SAFETY: Nitro extends Vite's config with this optional record; configureNitroChannels produces the replacement.
-        ;(config as { nitro?: Record<string, unknown> }).nitro = await configureNitroChannels(config as Record<string, unknown>, root, nitroDefinitions, agentChannels, databaseImport, queueImport, input.serverImport ?? "@vite-hub/channels/server", serverDirs)
-        nitroRegistryFile = resolve(root, ".vitehub", "nitro", "channels", "registry.ts")
+        ;(config as { nitro?: Record<string, unknown> }).nitro = await configureNitroChannels(config as Record<string, unknown>, projectRoot, definitions, agentChannels, databaseImport, queueImport, input.serverImport ?? "@vite-hub/channels/server", serverDirs)
+        nitroRegistryFile = resolve(projectRoot, ".vitehub", "nitro", "channels", "registry.ts")
       }
       return { ssr: { noExternal: noExternalAddition(config.ssr?.noExternal) } }
     },

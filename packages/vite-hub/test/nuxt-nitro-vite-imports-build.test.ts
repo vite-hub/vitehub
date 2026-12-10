@@ -1,13 +1,32 @@
-import { mkdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
 import { describe, expect, it } from "vitest"
 
 import viteHubNuxt from "vite-hub/nuxt"
+import { resolveGeneratedConsoleApp } from "../src/console/vite.ts"
 import { buildNitro, createNuxt, nuxtFixture } from "./support/nuxt-nitro-build.ts"
 
 describe("Vite imports in Nuxt with a separate Nitro build", () => {
+  it("includes the Channels cursor operation in the generated Console catalog", async () => {
+    const { app, root } = await nuxtFixture()
+    try {
+      await mkdir(join(app, "server/channels"), { recursive: true })
+      await writeFile(join(app, "server/channels/ticks.ts"), `
+        import { defineChannel } from "vite-hub/channels"
+        export default defineChannel({ adapter: { kind: "fixture", pull: () => ({ events: [], cursor: "1" }) } })
+      `)
+      const { nitroConfig, nuxt } = createNuxt(app, true)
+      await viteHubNuxt({ agent: false, channels: true, console: true, database: false, env: false, host: "node" }, nuxt)
+      await nitroConfig()
+      expect(await readFile(resolveGeneratedConsoleApp(app, true), "utf8")).toContain("vite-hub/channels/operations")
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
   it("replays a keyed Channel send through the implicit Database in dev", { timeout: 120_000 }, async () => {
     const { app, root } = await nuxtFixture()
     try {

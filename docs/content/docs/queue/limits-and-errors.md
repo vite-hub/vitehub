@@ -46,7 +46,7 @@ export default defineEventHandler(async (event) => {
 
 A number, an invalid `delay`, or an invalid value for supported `retention` returns `RUNTIME_DURATION_INVALID`. An invalid `Date` returns `RUNTIME_DELAY_INVALID`. If the driver does not support `retention`, it returns `QUEUE_OPERATION_UNSUPPORTED` instead. See [Queue enqueue options](/docs/queue/server-api#queue-enqueue-options) for accepted values.
 
-`stage()` and transactional sends that use the outbox return `QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED` for payloads that cannot round-trip as JSON or for the Cloudflare `bytes` and `v8` content types. They reject `dedupeFor` with `QUEUE_OPERATION_UNSUPPORTED` because the outbox holds a key for as long as its row exists.
+`stage()` and transactional sends that use the outbox return `QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED` for payloads that cannot round-trip as JSON or for the Cloudflare `bytes` and `v8` content types. `stage()` rejects `dedupeFor` with `QUEUE_OPERATION_UNSUPPORTED`, because a `db.batch()` statement cannot free an old key. A send with `transaction` takes `dedupeFor` and returns the same errors as a send without one.
 
 `JSON.stringify(error)` keeps only `name`, `code`, `why`, `fix`, and `docs`. It drops `cause` and `stack`, because provider errors can hold credentials or private data. Log `cause` only on the server.
 
