@@ -112,6 +112,10 @@ export interface McpEvalOptions<MODELS extends Record<string, LanguageModel>> {
   maxSteps?: number
   /** The budgets of the efficiency score. With them, `summary.md` scores cases and compares them with usable baseline samples. */
   budgets?: McpEvalBudgets
+  /** Abort signal for the eval run, including remote case fetches. */
+  signal?: AbortSignal
+  /** Milliseconds to wait before aborting remote eval case fetches. Defaults to 30,000 ms. */
+  timeoutMs?: number
 }
 
 const notExecuted = { content: [{ type: "text", text: "not executed: tool is not read-only" }], isError: true }
@@ -540,7 +544,7 @@ async function executeEval<MODELS extends Record<string, LanguageModel>>(
 ): Promise<0 | 1> {
   const modelKey = flags.model ?? Object.keys(options.models)[0]
   const model = modelKey === undefined ? undefined : options.models[modelKey]
-  const loaded = await loadCases(options.cases)
+  const loaded = await loadCases(options.cases, { signal: options.signal, timeoutMs: options.timeoutMs })
   const cases = flags.caseIds ? loaded.cases.filter(testCase => flags.caseIds?.includes(testCase.id)) : loaded.cases
   report.problems.push(...flags.problems, ...loaded.problems)
   if (!flags.dryRun && !loaded.cases.length && !loaded.problems.length) report.problems.push("No cases.")

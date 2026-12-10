@@ -1,3 +1,5 @@
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -13,6 +15,8 @@ import { createMcpHandler } from "../src/runtime.ts"
 
 import type { H3Event } from "h3"
 import type { McpEvalCase, McpEvalRun, McpEvalSize } from "../src/eval.ts"
+
+const realFetch = globalThis.fetch
 
 const deleted: string[] = []
 const searchText = "Queue retries: see /docs/queue#retries. ".repeat(10)
@@ -698,5 +702,54 @@ describe("runMcpEval with a baseline", () => {
     expect(output.diagnostics.map((diagnostic: { message: string }) => diagnostic.message)).toEqual([...report.problems, ...report.baseline?.stale ?? []])
     expect(model.doGenerateCalls).toHaveLength(0)
     expect(report.exitCode).toBe(1)
+  })
+
+  it("aborts a stalled remote eval cases response at the deadline with no model call", async () => {
+    let socketAborted = false
+    let markAborted!: () => void
+    const aborted = new Promise<void>((resolve) => { markAborted = resolve })
+    const server = createServer((req, res) => {
+      if (req.url === "/cases.jsonl") {
+        res.writeHead(200, { "content-type": "application/x-ndjson" })
+        res.write("{\"id\":\"stalled\",")
+        res.on("close", () => {
+          if (!res.writableEnded) {
+            socketAborted = true
+            markAborted()
+          }
+        })
+        return
+      }
+      res.writeHead(404).end()
+    })
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", () => resolve()))
+    const { port } = server.address() as AddressInfo
+    const casesUrl = `http://127.0.0.1:${port}/cases.jsonl`
+    vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) => {
+      const target = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+      if (target.startsWith(`http://127.0.0.1:${port}`)) return realFetch(input, init)
+      return serve(input, init)
+    })
+    const model = docsModel()
+    try {
+      const report = await runMcpEval({
+        server: { url: "https://docs.example.com/mcp" },
+        cases: casesUrl,
+        models: { mock: model },
+        timeoutMs: 120,
+        argv: ["--dry-run"],
+      })
+
+      expect(report.exitCode).toBe(1)
+      expect(report.problems).toEqual([expect.stringMatching(/timed out after 120ms while loading eval cases/i)])
+      expect(report.problems[0]).toContain(casesUrl)
+      expect(model.doGenerateCalls).toHaveLength(0)
+      await aborted
+      expect(socketAborted).toBe(true)
+    }
+    finally {
+      server.closeAllConnections()
+      await new Promise<void>(resolve => server.close(() => resolve()))
+    }
   })
 })

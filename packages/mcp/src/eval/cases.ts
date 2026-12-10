@@ -1,8 +1,10 @@
 import { readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
+import { types } from "node:util"
 
-import type { McpEvalCase, McpEvalCaseKind, McpEvalExpect, McpEvalExpectedCall } from "./grade.ts"
+import { abortable } from "@vite-hub/internal/abort"
 import { isRecord } from "@vite-hub/internal/object"
+import type { McpEvalCase, McpEvalCaseKind, McpEvalExpect, McpEvalExpectedCall } from "./grade.ts"
 
 export interface McpEvalTool {
   name: string
@@ -78,26 +80,78 @@ function parseCase(value: unknown, label: string, problems: string[]): McpEvalCa
   }
 }
 
-async function readCasesText(source: string | URL): Promise<{ text: string } | { problem: string }> {
+const defaultCaseFetchTimeoutMs = 30_000
+
+export interface LoadCasesOptions {
+  signal?: AbortSignal
+  timeoutMs?: number
+}
+
+function errorMessage(error: unknown): string {
+  return types.isNativeError(error) ? error.message : String(error)
+}
+
+async function readCasesText(source: string | URL, options: LoadCasesOptions = {}): Promise<{ text: string } | { problem: string }> {
   const url = source instanceof URL ? source : /^(?:https?|file):/.test(source) && URL.canParse(source) ? new URL(source) : undefined
+  if (!url || url.protocol === "file:") {
+    try {
+      return { text: await readFile(url ? fileURLToPath(url) : source, { encoding: "utf8", ...(options.signal ? { signal: options.signal } : {}) }) }
+    }
+    catch (error) {
+      return { problem: `Cannot read the cases: ${errorMessage(error)}` }
+    }
+  }
+  const timeoutMs = options.timeoutMs ?? defaultCaseFetchTimeoutMs
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return { problem: `Cannot read the cases from ${url.href}: timeoutMs must be a positive finite number.` }
+  }
+  const controller = new AbortController()
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort(new DOMException(`GET ${url.href} timed out after ${timeoutMs}ms while loading eval cases.`, "TimeoutError"))
+  }, timeoutMs)
+  timer.unref?.()
+  const onCallerAbort = () => controller.abort(options.signal!.reason)
+  if (options.signal?.aborted) onCallerAbort()
+  else options.signal?.addEventListener("abort", onCallerAbort, { once: true })
+
+  let response: Response | undefined
   try {
-    if (!url || url.protocol === "file:") return { text: await readFile(url ? fileURLToPath(url) : source, "utf8") }
-    const response = await fetch(url)
-    return response.ok ? { text: await response.text() } : { problem: `GET ${url.href} answered ${response.status}.` }
+    response = await fetch(url, { signal: controller.signal })
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined)
+      return { problem: `GET ${url.href} answered ${response.status}.` }
+    }
+    const text = await abortable(controller.signal, `GET ${url.href} was aborted while loading eval cases.`, () => response!.text())
+    return { text }
   }
   catch (error) {
-    return { problem: `Cannot read the cases: ${error instanceof Error ? error.message : String(error)}` }
+    if (controller.signal.aborted) {
+      await response?.body?.cancel().catch(() => undefined)
+    }
+    if (timedOut) {
+      return { problem: `GET ${url.href} timed out after ${timeoutMs}ms while loading eval cases.` }
+    }
+    if (options.signal?.aborted) {
+      return { problem: `GET ${url.href} was aborted while loading eval cases.` }
+    }
+    return { problem: `Cannot read the cases from ${url.href}: ${errorMessage(error)}` }
+  }
+  finally {
+    clearTimeout(timer)
+    options.signal?.removeEventListener("abort", onCallerAbort)
   }
 }
 
-export async function loadCases(source: string | URL | McpEvalCase[]): Promise<{ cases: McpEvalCase[], problems: string[] }> {
+export async function loadCases(source: string | URL | McpEvalCase[], options?: LoadCasesOptions): Promise<{ cases: McpEvalCase[], problems: string[] }> {
   const rows: Array<{ label: string, value: unknown }> = []
   const problems: string[] = []
   if (Array.isArray(source)) {
     source.forEach((value, index) => rows.push({ label: `case ${index + 1}`, value }))
   }
   else {
-    const read = await readCasesText(source)
+    const read = await readCasesText(source, options)
     if ("problem" in read) return { cases: [], problems: [read.problem] }
     read.text.split("\n").forEach((line, index) => {
       if (!line.trim()) return
