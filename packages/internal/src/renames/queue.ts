@@ -41,5 +41,10 @@ export const queueRenames: readonly RenameRow[] = [
   { kind: "number-duration", module: "queue", call: "queue.sendBatch", argument: 1, option: "retention", unit: "s" },
   { kind: "number-duration", module: "queue", call: "queue.defer", argument: 1, option: "delay", unit: "s" },
   { kind: "number-duration", module: "queue", call: "queue.defer", argument: 1, option: "retention", unit: "s" },
+  { kind: "note", module: "queue", was: "`job.enqueuedAt` on a Queue job is an ISO string", now: "`job.enqueuedAt` is a `Date`. Over JSON it is still an ISO string. Call `getTime()` or `toISOString()` instead of `Date.parse()`." },
+  { kind: "note", module: "queue", was: "`LocalQueueJob.enqueuedAt` on a Queue job is an ISO string", now: "`LocalQueueJob.enqueuedAt` is a `Date`. Over JSON it is still an ISO string. Call `getTime()` or `toISOString()` instead of `Date.parse()`." },
+  { kind: "note", module: "queue", was: "`LocalQueueJob.availableAt` on a Queue job is an ISO string", now: "`LocalQueueJob.availableAt` is a `Date`. Over JSON it is still an ISO string. Call `getTime()` or `toISOString()` instead of `Date.parse()`." },
+  { kind: "note", module: "queue", was: "`LocalQueueJob.expiresAt` on a Queue job is an ISO string", now: "`LocalQueueJob.expiresAt` is a `Date`. Over JSON it is still an ISO string. Call `getTime()` or `toISOString()` instead of `Date.parse()`." },
+  { kind: "note", module: "queue", was: "`LocalQueueJob.failedAt` on a Queue job is an ISO string", now: "`LocalQueueJob.failedAt` is a `Date`. Over JSON it is still an ISO string. Call `getTime()` or `toISOString()` instead of `Date.parse()`." },
   { kind: "renamed-error-code", module: "queue", from: "QUEUE_UNSUPPORTED_OPTION", to: ["QUEUE_OPERATION_UNSUPPORTED"] },
 ]

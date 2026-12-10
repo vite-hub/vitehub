@@ -371,7 +371,7 @@ carets out.
 | Client call | Endpoint | Result |
 | --- | --- | --- |
 | Idle save | none | 2 s after the last edit, at most 10 s, and when the last client leaves ([Configure](/docs/realtime/configure#control-saves)). |
-| `realtime.save()` | `POST …?document=save` | Saves now, including every edit this client sent. Returns `[error, saved]`, where `saved` is `{ digest, document, issues, savedAt, savedBy, error }`. |
+| `realtime.save()` | `POST …?document=save` | Saves now, including every edit this client sent. Returns `[error, saved]`, where `saved` is `{ digest, document, issues, savedAt, savedBy, error }`. `savedAt` is a `Date`, or `null`. The Y.Map `status` and the HTTP response keep it as an ISO string. |
 | `realtime.refresh()` | `POST …?document=refresh` | Reloads the stored digest. If it changed, re-seeds the room and resets clients. Returns `[error, { digest, reseeded }]`. |
 | `realtime.history.checkpoint()` | `POST …?history=checkpoint` | Saves, then records a history entry through the adapter, in one room operation. Returns `[error, checkpoint]`: the save plus `snapshot`. |
 

@@ -150,13 +150,13 @@ function toApproval(row: unknown): ConnectionApproval {
   const approval: ConnectionApproval = {
     action: stored.action,
     actor: stored.actor,
-    createdAt: stored.created_at,
+    createdAt: new Date(stored.created_at),
     id: stored.id,
     input: parseJson(stored.input),
     name: stored.name,
     status: stored.status,
   }
-  if (stored.decided_at) approval.decidedAt = stored.decided_at
+  if (stored.decided_at) approval.decidedAt = new Date(stored.decided_at)
   if (stored.decided_by) approval.decidedBy = stored.decided_by
   if (stored.error) approval.error = stored.error
   if (stored.invocation_id) approval.invocationId = stored.invocation_id
@@ -370,7 +370,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
       },
       async create(approval) {
         await initialize()
-        await db.run(sql`INSERT INTO vitehub_connection_approvals (id, name, actor, action, input, status, trace_id, invocation_id, created_at) VALUES (${approval.id}, ${approval.name}, ${approval.actor}, ${approval.action}, ${JSON.stringify(approval.input ?? null)}, ${approval.status}, ${approval.traceId ?? null}, ${approval.invocationId ?? null}, ${approval.createdAt})`)
+        await db.run(sql`INSERT INTO vitehub_connection_approvals (id, name, actor, action, input, status, trace_id, invocation_id, created_at) VALUES (${approval.id}, ${approval.name}, ${approval.actor}, ${approval.action}, ${JSON.stringify(approval.input ?? null)}, ${approval.status}, ${approval.traceId ?? null}, ${approval.invocationId ?? null}, ${approval.createdAt.toISOString()})`)
       },
       async get(id) {
         await initialize()

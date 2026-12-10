@@ -1,5 +1,6 @@
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { parseDelay } from "@vite-hub/runtime/duration"
+import { withRetryable } from "@vite-hub/runtime"
 
 import { emailProviderError, isEmailProviderError } from "./provider.ts"
 import { createEmailDriverResolver } from "./driver.ts"
@@ -9,7 +10,7 @@ import { readTimeout, runWithSendOptions } from "./send-options.ts"
 import { applyUnsubscribe } from "./drivers/shared.ts"
 import { emailErrorDiagnostics } from "./error-diagnostics.ts"
 
-import type { Duration, ResultError } from "@vite-hub/runtime"
+import type { Duration } from "@vite-hub/runtime"
 import type { EmailCapabilities } from "./capabilities.ts"
 import type { EmailBatchResult, EmailClient, EmailDefinition, EmailDriver, EmailDriverResult, EmailError, EmailErrorCode, EmailMessage, EmailProviderError, EmailProviderErrorCode, EmailResult, EmailSendResult } from "./types.ts"
 
@@ -74,10 +75,6 @@ function missingEnvDetail(error: EmailProviderError): string | undefined {
   return cause.message.replace(/^\[vitehub\] /, "")
 }
 
-export function markRetryable(error: ResultError<EmailErrorCode>, retryable: boolean): EmailError {
-  return Object.assign(error, { retryable })
-}
-
 const optionFlags = ["idempotencyKey", "metadata", "delay", "tags"] as const
 
 function recipientCount(message: EmailMessage): number {
@@ -92,9 +89,9 @@ function unsupportedOption(message: EmailMessage, capabilities: EmailCapabilitie
 
 export function sendError(error: unknown, driver: string): EmailError {
   if (emailErrorDiagnostics.EMAIL_INVALID_DRIVER.is(error) || emailErrorDiagnostics.EMAIL_NOT_CONFIGURED.is(error) || emailErrorDiagnostics.EMAIL_SMTP_NODEMAILER_MISSING.is(error)) throw error
-  if (!isEmailProviderError(error)) return markRetryable(emailErrorDiagnostics.EMAIL_PROVIDER_FAILED({ cause: error, driver }), false)
+  if (!isEmailProviderError(error)) return withRetryable(emailErrorDiagnostics.EMAIL_PROVIDER_FAILED({ cause: error, driver }), false)
   if (error.code === "NOT_CONFIGURED") throw emailErrorDiagnostics.EMAIL_NOT_CONFIGURED({ cause: error, detail: missingEnvDetail(error), driver: error.driver })
-  return markRetryable(emailErrorDiagnostics[errorCodes[error.code]]({ cause: error, driver: error.driver }), error.retryable === true)
+  return withRetryable(emailErrorDiagnostics[errorCodes[error.code]]({ cause: error, driver: error.driver }), error.retryable === true)
 }
 
 const storedTtl = "1d"
@@ -104,7 +101,7 @@ function toOutcome(driverName: string, result: EmailDriverResult): EmailResult<E
   if (failure) return [sendError(failure, driverName), undefined]
   if (typeof sent.id !== "string" || sent.id.trim().length === 0) {
     const cause = new Error(`The ${driverName} Email driver returned an invalid message id.`)
-    return [markRetryable(emailErrorDiagnostics.EMAIL_PROVIDER_FAILED({ cause, driver: driverName }), false), undefined]
+    return [withRetryable(emailErrorDiagnostics.EMAIL_PROVIDER_FAILED({ cause, driver: driverName }), false), undefined]
   }
   return [undefined, { driver: driverName, id: sent.id }]
 }
@@ -141,7 +138,7 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
     if (invalid) return sendError(invalid, driver)
     const capabilities = withStore(native)
     const unsupported = unsupportedOption(message, capabilities)
-    return unsupported ? markRetryable(unsupportedOperation("EMAIL", capabilities, unsupported), false) : undefined
+    return unsupported ? withRetryable(unsupportedOperation("EMAIL", capabilities, unsupported), false) : undefined
   }
 
   async function deliver(driver: EmailDriver, native: EmailCapabilities, message: EmailMessage, signal: AbortSignal | undefined): Promise<EmailDriverResult> {

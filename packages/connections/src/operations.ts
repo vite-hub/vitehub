@@ -55,8 +55,8 @@ async function withStatus<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
-function time(value: string | undefined): number | undefined {
-  return value ? Date.parse(value) : undefined
+function time(value: Date | undefined): number | undefined {
+  return value?.getTime()
 }
 
 function item(connection: ConnectionInspection): ConnectionsConsoleItem {
