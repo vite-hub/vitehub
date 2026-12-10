@@ -247,6 +247,11 @@
       "import": "./dist/browser/drivers/local.js",
       "default": "./dist/browser/drivers/local.js"
     },
+    "./browser/sidecar": {
+      "types": "./dist/browser/sidecar.d.ts",
+      "import": "./dist/browser/sidecar.js",
+      "default": "./dist/browser/sidecar.js"
+    },
     "./bundle": {
       "types": "./dist/bundle.d.ts",
       "import": "./dist/bundle.js",
