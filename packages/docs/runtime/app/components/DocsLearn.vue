@@ -130,6 +130,7 @@ const actions: DocsLearnActions = {
   run,
 }
 provide(docsLearnActionsKey, actions)
+useDocsKitCss()
 const guideComponents = { pre: DocsLearnCodePre, DocsLearnFile }
 </script>
 

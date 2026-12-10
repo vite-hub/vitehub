@@ -52,7 +52,10 @@ it.each([false, true])("sets up a path-mounted Nuxt consumer (Nuxt UI first: %s)
     expect(nuxt.options).toMatchObject({
       fonts: {
         throwOnError: uiFirst,
-        families: expect.arrayContaining([{ name: "Geist", global: true }, { name: "Geist Mono", global: true }]),
+        families: expect.arrayContaining([
+          { name: "Geist", global: true, weights: ["100 900"], styles: ["normal"], subsets: ["latin"] },
+          { name: "Geist Mono", global: true, weights: ["100 900"], styles: ["normal"], subsets: ["latin"] },
+        ]),
       },
     })
     const fontModules = nuxt.options._installedModules.filter(({ meta }) => meta.name === "@nuxt/fonts")
