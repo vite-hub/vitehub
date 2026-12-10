@@ -85,7 +85,7 @@ catalogs:
     "@chat-adapter/web": 4.45.0
     chat: 4.45.0
   database:
-    "@electric-sql/pglite": ^0.5.17
+    "@electric-sql/pglite": ^0.6.3
     "@libsql/client": ^0.18.0
     "@sqlite.org/sqlite-wasm": 3.54.1-build1
     "@types/pg": ^8.23.1
@@ -297,6 +297,7 @@ patchedDependencies:
 minimumReleaseAgeExclude:
   - "@ai-sdk/mcp@2.0.103"
   - "@cloudflare/workers-types@5.20261123.1"
+  - "@electric-sql/pglite@0.6.3"
   - "@nuxt/kit-nightly@5.0.0-2611222336-0ed8910"
   - "@nuxt/nitro-server-nightly@5.0.0-2611222336-0ed8910"
   - "@nuxt/schema-nightly@5.0.0-2611222336-0ed8910"

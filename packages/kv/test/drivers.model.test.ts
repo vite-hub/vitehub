@@ -429,8 +429,6 @@ const hostileName = fc.oneof(hostileKey, hostilePath).filter(name => kvInvalidKe
 
 const nul = "\u0000"
 const bom = "\uFEFF"
-const isPglite = (target: Target) => target.name === "database on PGlite"
-const keepsText = (target: Target, text: string) => !isPglite(target) || !text.startsWith(bom)
 const wellFormed = (text: string) => Buffer.from(text, "utf8").toString("utf8")
 const hostileValue = fc.oneof(hostileJson, fc.string({ maxLength: 8, unit: "binary" })).filter(value => !stringify(value).includes(nul))
 
@@ -444,10 +442,10 @@ describe("KV keys and values with hostile text", () => {
   it.each(targets.map(target => [target.name, target] as const))("%s reads back each value as text with lone surrogates as U+FFFD", async (_name, target) => {
     const storage = target.open(randomUUID())
     try {
-      await fc.assert(fc.asyncProperty(hostileValue.filter(value => keepsText(target, stringify(value))), async (value) => {
+      await fc.assert(fc.asyncProperty(hostileValue, async (value) => {
         await storage.setItem("value", value)
         expect(await storage.getItem("value")).toEqual(destr(wellFormed(stringify(value))))
-      }), { ...runs(100), examples: isPglite(target) ? [] : [[`${bom}a`]] })
+      }), { ...runs(100), examples: [[`${bom}a`]] })
     }
     finally {
       await storage.dispose()
@@ -510,7 +508,7 @@ describe("KV keys and values with hostile text", () => {
   it.each(targets.map(target => [target.name, target] as const))("%s stores, finds, lists, and deletes each valid key", async (_name, target) => {
     const storage = target.open(randomUUID())
     try {
-      await fc.assert(fc.asyncProperty(hostileName.filter(name => keepsText(target, normalizeKey(name))), async (name) => {
+      await fc.assert(fc.asyncProperty(hostileName, async (name) => {
         expect(await hostileOutcome(storage, name)).toEqual({
           set: { value: undefined },
           get: { value: "v" },
@@ -606,8 +604,7 @@ describe("KV keys with edge shapes", () => {
       await storage.dispose()
     }
   })
-  it.each(eachTarget(target => !isPglite(target)))("%s lists a key that starts with a BOM", (_name, target) => roundTrip(target, ["\uFEFFa"]))
-  it.fails.each(eachTarget(isPglite))("%s lists a key that starts with a BOM, open gap #6267: the listing drops the BOM", (_name, target) => roundTrip(target, ["\uFEFFa"]))
+  it.each(eachTarget(() => true))("%s lists a key that starts with a BOM", (_name, target) => roundTrip(target, ["\uFEFFa"]))
 })
 
 describe("KV lock", () => {
