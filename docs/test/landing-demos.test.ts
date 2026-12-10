@@ -1,11 +1,14 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { toRawMarkdown } from "@vite-hub/docs/server";
+import { H3 } from "h3";
+import { array, parse, record, string } from "valibot";
 import { describe, expect, it } from "vitest";
-import { MAX_DEMO_MS, MAX_DEMO_TABS, demoState, demoTabs, landingDemos, lastStepAt, rowAt, rowStates } from "../app/utils/landing-demo";
+import { MAX_DEMO_MS, MAX_DEMO_TABS, demoPanes, demoState, demoTabs, isLandingDemoName, landingDemos, lastStepAt, loadLandingDemo, rowAt, rowStates } from "../app/utils/landing-demo";
 import type { DemoStep, ResultRow, RowPatch } from "../app/utils/landing-demo";
 import { queueFrame, queuePlan } from "../app/utils/landing-demo/queue";
 import { expandLandingDemos } from "../modules/vitehub-docs/landing-demo-markdown";
+import landingDemoHighlightHandler from "../server/api/_docs/landing-demo/[name].get";
 
 const docsRoot = resolve(import.meta.dirname, "../content/docs");
 const keys = Object.keys(landingDemos) as (keyof typeof landingDemos)[];
@@ -122,5 +125,46 @@ describe("landing demo row patches", () => {
     expect(states.map((state) => state.status)).toEqual(["wait", "failed", "ok"]);
     expect(states.at(-1)).toEqual(rowAt(row, demoState(steps, Number.POSITIVE_INFINITY)));
     expect(rowStates({ id: "other", req: "x" }, steps)).toHaveLength(1);
+  });
+});
+
+describe("landing demo lazy loader and highlight endpoint", () => {
+  it("loads each demo spec lazily and matches the eager registry", async () => {
+    expect(isLandingDemoName("kv")).toBe(true);
+    expect(isLandingDemoName("missing-demo")).toBe(false);
+    for (const key of keys) {
+      expect(await loadLandingDemo(key)).toBe(landingDemos[key]);
+    }
+  });
+
+  it("serves highlighted pane lines from /api/_docs/landing-demo/:name and rejects unknown demos", async () => {
+    const app = new H3().get("/api/_docs/landing-demo/:name", landingDemoHighlightHandler);
+    const panes = demoPanes(demoTabs(landingDemos.kv).tabs);
+
+    const response = await app.fetch(new Request("https://vitehub.dev/api/_docs/landing-demo/kv.json"));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("application/json");
+    const payload = parse(record(string(), array(string())), await response.json());
+    expect(Object.keys(payload)).toEqual(panes.map((pane) => pane.id));
+    for (const pane of panes) {
+      expect(payload[pane.id]).toHaveLength(pane.code.split("\n").length);
+      expect(payload[pane.id]!.join("")).toContain("<span style=");
+    }
+
+    const bare = await app.fetch(new Request("https://vitehub.dev/api/_docs/landing-demo/kv"));
+    expect(bare.status).toBe(200);
+    expect(await bare.json()).toEqual(payload);
+
+    const missing = await app.fetch(new Request("https://vitehub.dev/api/_docs/landing-demo/missing.json"));
+    expect(missing.status).toBe(404);
+  });
+
+  it("keeps LandingDemo free of static spec barrel and client Shiki imports", () => {
+    const component = readFileSync(resolve(import.meta.dirname, "../app/components/content/LandingDemo.vue"), "utf8");
+    const runtime = readFileSync(resolve(import.meta.dirname, "../app/utils/landing-demo/runtime.ts"), "utf8");
+    expect(component).not.toMatch(/from\s+["']~\/utils\/highlight["']/);
+    expect(component).not.toMatch(/from\s+["']~\/utils\/landing-demo["']/);
+    expect(component).not.toContain("shiki");
+    expect(runtime).not.toMatch(/^import\s+\w+\s+from\s+["']\.\/specs\//m);
   });
 });
