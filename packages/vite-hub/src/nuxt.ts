@@ -4,7 +4,7 @@ import { assertAgentInvocationsRetention, assertAgentInvocationsUrl, cloudflareA
 import { isDefaultAgentJournal } from "./agent-invocations-setting.ts"
 import { invariant } from "@vite-hub/internal/invariant"
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs"
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { findPackageJSON } from "node:module"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -1388,13 +1388,14 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     })
   })
   const nitro3ExternalLists = new WeakMap<object, readonly unknown[]>()
-  let generatedFiles: Array<{ path: string, contents: Buffer }> | undefined
+  let generatedFiles: Array<{ path: string, contents: Buffer, mtime: number }> | undefined
   const restoreGeneratedFiles = async (replacedByCache: boolean) => {
     if (!generatedFiles) return
     if (replacedByCache) await rm(generatedRoot, { force: true, recursive: true })
-    for (const { path, contents } of generatedFiles) {
+    for (const { path, contents, mtime } of generatedFiles) {
       await mkdir(dirname(path), { recursive: true })
       await writeFile(path, contents)
+      await utimes(path, mtime, mtime)
     }
     generatedFiles = undefined
   }
@@ -1540,7 +1541,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
       })
       generatedFiles = await Promise.all(entries.filter(entry => entry.isFile()).map(async (entry) => {
         const path = join(entry.parentPath, entry.name)
-        return { path, contents: await readFile(path) }
+        return { path, contents: await readFile(path), mtime: (await stat(path)).mtimeMs / 1000 }
       }))
     }
   })

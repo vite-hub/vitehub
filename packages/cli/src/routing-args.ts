@@ -25,15 +25,15 @@ export function resolveViteHubCliArgs(rawArgs: readonly string[]) {
     if (arg !== "--team" && !arg.startsWith("--team=")) break
     index++
     team = (arg === "--team" ? rawArgs[index++] : arg.slice("--team=".length)) ?? ""
-    if (!team || team.startsWith("-")) return { args: [], commandArgs: [], team }
+    if (!team || team.startsWith("-")) return { args: [], commandArgs: [], commandRoutedArgs: 0, routedArgs: 0, team }
   }
 
   const namespace = rawArgs[index]
-  if (namespace === undefined) return { args: urls, commandArgs: [], team }
+  if (namespace === undefined) return { args: urls, commandArgs: [], commandRoutedArgs: 0, routedArgs: 0, team }
   const tail = rawArgs.slice(index + 1)
   const featureIndex = skipRoutingUrls(tail)
   const feature = tail[featureIndex]
   const commandArgs = [...urls, ...tail]
   const args = feature === undefined ? [namespace] : [namespace, feature, ...urls, ...tail.slice(0, featureIndex), ...tail.slice(featureIndex + 1)]
-  return { args, commandArgs, team }
+  return { args, commandArgs, commandRoutedArgs: urls.length, routedArgs: feature === undefined ? 0 : urls.length + featureIndex, team }
 }

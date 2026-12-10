@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { hostname } from "node:os"
 
+import { isDatabaseTransaction } from "@vite-hub/database/runtime/transaction"
 import { invariant } from "@vite-hub/internal/invariant"
 import { isRecord } from "@vite-hub/internal/object"
 
@@ -436,7 +437,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
 
   function transactionQuery(transaction: QueueTransaction) {
     const query = transaction.$query
-    if (typeof query !== "function" || typeof transaction.rollback !== "function") throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "driver" })
+    if (!isDatabaseTransaction(transaction, "postgresql") || typeof query !== "function") throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "driver" })
     return async (text: string, params: readonly unknown[]) => {
       try {
         return await query.call(transaction, text, params)

@@ -122,6 +122,11 @@
       "import": "./dist/runtime/state.js",
       "default": "./dist/runtime/state.js"
     },
+    "./runtime/transaction": {
+      "types": "./dist/runtime/transaction.d.ts",
+      "import": "./dist/runtime/transaction.js",
+      "default": "./dist/runtime/transaction.js"
+    },
     "./schedule-storage": {
       "types": "./dist/schedule-storage.d.ts",
       "import": "./dist/schedule-storage.js",
