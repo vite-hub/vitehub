@@ -19,7 +19,7 @@ it("returns the codes that each MCP helper can fail with", async () => {
 })
 
 it("returns Better Auth plugins and passes provider options through", () => {
-  expectTypeOf(mcpOAuth({ loginPage: "/oauth", provider: { codeExpiresIn: 1800 }, resource: "https://app.example.com/mcp" })).toExtend<BetterAuthPlugin[]>()
+  expectTypeOf(mcpOAuth({ loginPage: "/oauth", provider: { cachedResources: new Set(["https://app.example.com/mcp"]), codeExpiresIn: 1800, resourceSeedScope: "adapter" }, resource: "https://app.example.com/mcp" })).toExtend<BetterAuthPlugin[]>()
   // @ts-expect-error The resource is required.
   mcpOAuth({ loginPage: "/oauth" })
 })
