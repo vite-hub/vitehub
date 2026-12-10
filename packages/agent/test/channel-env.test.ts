@@ -113,7 +113,7 @@ describe("built-in Channel discovery", () => {
   it("finds namespace calls and ignores plain options under built-in names", () => {
     expect(uses(`
       import { defineAgent } from "vite-hub/agent"
-      import * as channels from "@vite-hub/agent/channels"
+      import * as channels from "@vite-hub/channels/adapters"
       export default defineAgent({
         channels: {
           discord: channels.discord({ adapter: true }),
@@ -200,7 +200,7 @@ describe("built-in Channel discovery", () => {
   it.each(["", " = fallback"])("preserves factory kinds in shorthand and renamed namespace bindings: %s", initializer => {
     expect(uses(`
       import { defineAgent } from "vite-hub/agent"
-      import * as channels from "@vite-hub/agent/channels"
+      import * as channels from "vite-hub/channels/adapters"
       const { telegram${initializer}, github: repo } = channels
       export default defineAgent({ channels: { support: telegram, repo } })
     `)).toEqual([{ kind: "telegram", keys: [] }, { kind: "github", keys: [] }])

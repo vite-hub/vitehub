@@ -184,7 +184,7 @@ describe.each(targets)("$name lease store", (target) => {
       expect(error).toMatchObject({ code: "RUNTIME_DURATION_INVALID" })
     }
     const [bare] = await store.acquire("job", { ttl: 30 as never })
-    expect(bare).toMatchObject({ code: "RUNTIME_DURATION_INVALID", fix: expect.stringContaining('"30s"') })
+    expect(bare).toMatchObject({ code: "RUNTIME_DURATION_INVALID", fix: expect.stringContaining('"30ms"') })
     const lease = ok(await store.acquire("job", { ttl: "30s" }))!
     expect((await lease.renew({ ttl: "0s" }))[0]).toMatchObject({ code: "RUNTIME_LEASE_INVALID_TTL" })
   })
