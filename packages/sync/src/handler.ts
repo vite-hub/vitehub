@@ -5,6 +5,7 @@ import * as v from "valibot"
 
 import { accountOf, canonical, fingerprint, jsonReplacer, toJson } from "./canonical.ts"
 import { captureChanges } from "./capture.ts"
+import { compressedJsonResponse } from "./compress.ts"
 import { syncChanges, syncMutations, syncState } from "./database.ts"
 import { describeSyncTable, isSyncDefinition, syncTableVersion } from "./define.ts"
 import { syncErrors } from "./errors.ts"
@@ -18,7 +19,7 @@ import type { BatchItem, BatchResponse } from "drizzle-orm/batch"
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core"
 import type { SyncDatabase } from "./database.ts"
 import type { SyncTable } from "./define.ts"
-import type { SyncKey, SyncLiveEvent, SyncMutation, SyncMutationResult, SyncPullResponse, SyncRow, SyncScope, SyncValues, SyncWireError } from "./protocol.ts"
+import type { SyncKey, SyncLiveEvent, SyncMutation, SyncMutationResult, SyncPullDelta, SyncPullResponse, SyncRow, SyncScope, SyncValues, SyncWireError } from "./protocol.ts"
 import type { SyncActionContext, SyncActionRows, SyncContext, SyncDefinition, SyncUser } from "./types.ts"
 
 const pageSize = 500
@@ -335,6 +336,13 @@ function pullPart(scoped: Scoped, held: Held): Part<SyncPullResponse | undefined
     for (const change of changes) {
       if (change.op !== "put" && change.current === null && change.row !== null && rowInScope(parseRow(change.row), stored)) deleted.add(change.key)
     }
+    const rows = new Map<SyncKey, Record<string, unknown>>()
+    for (const put of puts) {
+      if (put.seq > next) continue
+      const rowKey = String(put.row[key])
+      rows.delete(rowKey)
+      rows.set(rowKey, put.row)
+    }
     return {
       key,
       scope,
@@ -343,7 +351,7 @@ function pullPart(scoped: Scoped, held: Held): Part<SyncPullResponse | undefined
       defaults,
       cursor: next,
       reset: false,
-      rows: puts.filter(put => put.seq <= next).map(put => put.row),
+      rows: [...rows.values()],
       deleted: [...deleted],
       more: page.length > pageSize,
     }
@@ -890,6 +898,7 @@ const liveSchema = v.object({
     version: v.optional(v.string()),
     paged: v.optional(v.boolean()),
   })),
+  delta: v.optional(v.boolean()),
 })
 
 interface LiveEntry {
@@ -897,6 +906,19 @@ interface LiveEntry {
   held: Held
   store: { name: string, where?: SyncValues }
   more: boolean
+  sentStatic: boolean
+}
+
+function toLivePull(answer: SyncPullResponse, trim: boolean): SyncPullResponse | SyncPullDelta {
+  if (!trim || answer.reset) return answer
+  return {
+    cursor: answer.cursor,
+    reset: false,
+    rows: answer.rows,
+    deleted: answer.deleted,
+    more: answer.more,
+    ...(answer.after !== undefined ? { after: answer.after } : {}),
+  }
 }
 
 /**
@@ -913,6 +935,7 @@ export async function handleSyncLiveRequest(request: Request, services: SyncLive
   if (refused) return refused
   const body = v.safeParse(liveSchema, raw)
   if (!body.success) return badRequest(`The body must be a \`SyncLiveRequest\`: ${shape}.`)
+  const delta = body.output.delta === true
   const db = resolveDb(services)
   const { identify } = services
   let caller: Promise<SyncCaller | null> | undefined
@@ -939,7 +962,7 @@ export async function handleSyncLiveRequest(request: Request, services: SyncLive
     }
     const [stopped, scoped] = await resolveScope(resolved, request, once, subset)
     if (stopped) refuse(stopped.error)
-    else entries.push({ scoped, held: { cursor, scope, version, paged }, store, more: false })
+    else entries.push({ scoped, held: { cursor, scope, version, paged }, store, more: false, sentStatic: false })
   }
   let seen = 0
   let calls = 0
@@ -972,7 +995,11 @@ export async function handleSyncLiveRequest(request: Request, services: SyncLive
         const answer = pulled.answers[index]!
         entry.held = { cursor: answer.cursor, scope: answer.scope.id, version: answer.version, paged: entry.held.paged }
         entry.more = answer.after ? false : answer.more
-        if (answer.reset || answer.rows.length || answer.deleted.length) events.push({ type: "pull", ...entry.store, pull: answer })
+        if (answer.reset || answer.rows.length || answer.deleted.length) {
+          const trim = delta && entry.sentStatic && !answer.reset
+          entry.sentStatic = true
+          events.push({ type: "pull", ...entry.store, pull: toLivePull(answer, trim) })
+        }
       }
       return { events, again: entries.some(entry => entry.more) }
     },
@@ -1011,7 +1038,7 @@ export async function handleSyncRequest<TTable, TRow, TArgs, TInputs>(name: stri
       const auth = await services.identify(request)
       answer.authAccount = auth?.user ? accountOf(auth.user.id) : null
     }
-    return json(200, answer)
+    return await compressedJsonResponse(request, 200, answer, headers)
   }
 
   const [refused, raw] = await readJson(request, "push", "Send fewer mutations in one push.")
@@ -1058,5 +1085,5 @@ export async function handleSyncRequest<TTable, TRow, TArgs, TInputs>(name: stri
   finally {
     if (committed.length) await commitHook(scoped, committed)
   }
-  return json(200, { results, pull: await pull(scoped, { cursor, scope: clientScope, version, paged, after }) })
+  return await compressedJsonResponse(request, 200, { results, pull: await pull(scoped, { cursor, scope: clientScope, version, paged, after }) }, headers)
 }
