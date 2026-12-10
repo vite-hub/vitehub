@@ -84,12 +84,12 @@ export function normalizeAgentChannels<TRuntimeConfig extends AgentRuntimeConfig
   }
   let channels: AgentChannels<TRuntimeConfig> | undefined
   for (const [id, input] of Object.entries(inputs)) {
-    if (isAgentChannelDefinition(input)) continue
-    const channel: unknown = typeof input === "function" ? input() : normalizeAgentChannelInput<TRuntimeConfig>(input)
+    const channel: unknown = normalizeAgentChannelInput<TRuntimeConfig>(typeof input === "function" ? input() : input)
+    if (channel === input && isAgentChannelDefinition(input)) continue
     if (!isAgentChannelDefinition<TRuntimeConfig>(channel)) {
       throw agentDiagnostics.AGENT_R0425({ message: typeof input === "function"
         ? `[vitehub] Channel factory "${id}" must return an Agent Channel definition.`
-        : `[vitehub] Channel "${id}" must be a Channel from defineChannel() in vite-hub/channels, or an adapter from vite-hub/channels/adapters, such as webChat() or telegram({ ... }).` })
+        : `[vitehub] Channel "${id}" must be a Channel from defineChannel() in vite-hub/channels, or an adapter such as webChat() from vite-hub/agent/channels or telegram({ ... }) from vite-hub/channels/adapters.` })
     }
     // SAFETY: Factories are replaced by the definitions they return below.
     channels ||= { ...inputs } as AgentChannels<TRuntimeConfig>

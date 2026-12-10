@@ -48,6 +48,8 @@ export type {
   BrowserFeatures,
   BrowserHandoffOptions,
   BrowserIsolation,
+  BrowserNetworkEnforcement,
+  BrowserPublicNetwork,
   BrowserPolicy,
   BrowserDriver,
   BrowserDriverInfo,
@@ -80,6 +82,7 @@ export type {
   BrowserLocatorWaitOptions,
   BrowserPage,
   BrowserPageGotoOptions,
+  BrowserPageWaitOptions,
   BrowserScrapeResult,
   BrowserSnapshot,
   BrowserPageOptions,
@@ -172,6 +175,7 @@ class BrowserSessionImpl<TConnection> implements BrowserSession<TConnection> {
       expiresAt: toDate(this.providerSession.expiresAt),
       features: { ...this.features },
       id: this.id,
+      ...(this.providerSession.networkEnforcement ? { networkEnforcement: this.providerSession.networkEnforcement } : {}),
       state: this.state,
     }
   }
@@ -363,9 +367,9 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
     return this.driver.capabilities
   }
 
-  private assertCapabilities(idleTimeoutMs: number | undefined, require: BrowserDriverOpenOptions["require"] = []) {
+  private assertCapabilities(idleTimeout: Duration | undefined, require: BrowserDriverOpenOptions["require"] = []) {
     const capabilities = this.driver.capabilities
-    if (idleTimeoutMs !== undefined && !capabilities.idleTimeout) throw unsupportedOperation("BROWSER", capabilities, "idleTimeout")
+    if (idleTimeout !== undefined && !capabilities.idleTimeout) throw unsupportedOperation("BROWSER", capabilities, "idleTimeout")
     const missing = require.find(requirement => !capabilities[requirement])
     if (missing) throw unsupportedOperation("BROWSER", capabilities, missing)
   }
@@ -377,7 +381,7 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
   ): Promise<void> {
     await this.options.trace?.(traceEvent(name, {
       ...attributes,
-      "browser.provider": this.driver.name,
+      "browser.driver": this.driver.name,
       "browser.session.id": session.id,
     }))
   }
@@ -395,6 +399,7 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
     try {
       // SAFETY: the rest type makes `input` optional only when the input type of the Definition accepts `undefined`.
       return [undefined, await runDefinition(definition, input as TInput, {
+        capabilities: this.capabilities,
         client: async () => this,
         content: (target, options) => options?.format === "markdown" ? actions.markdown(target) : actions.content(target),
       })]
@@ -406,19 +411,24 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
 
   private async openSession(options: BrowserOpenOptions): Promise<BrowserSession<TConnection>> {
     const idleTimeout = options.idleTimeout ?? this.options.policy?.idleTimeout
-    const idleTimeoutMs = idleTimeout === undefined ? undefined : parseDuration(idleTimeout, "idleTimeout")
-    this.assertCapabilities(idleTimeoutMs, options.require)
-    const { extensions, require, viewport } = options
+    if (idleTimeout !== undefined) parseDuration(idleTimeout, "idleTimeout")
+    this.assertCapabilities(idleTimeout, options.require)
+    const { extensions, network, require, viewport } = options
+    if (network === "public" && !this.capabilities.publicNetwork.includes("connections")) {
+      const reason = this.capabilities.publicNetwork.includes("requests") ? "Request checks are only available on a Browser Definition page. Set `network: { access: \"public\", enforce: \"requests\" }` on the Definition and call `browser.open()` in its `run`." : undefined
+      throw unsupportedOperation("BROWSER", this.capabilities, "publicNetwork", reason)
+    }
     if (extensions !== undefined) assertBrowserExtensions(extensions)
     const loadExtensions = extensions !== undefined && extensions.paths.length > 0
     if (loadExtensions && !this.capabilities.extensions && extensions.required !== false) {
       throw unsupportedOperation("BROWSER", this.capabilities, "extensions", `The "${this.driver.name}" Browser driver cannot load Chromium extensions. Pass \`extensions: { required: false }\` to open without them.`)
     }
     const providerSession = await this.driver.open({
+      ...(network ? { network } : {}),
       ...(require ? { require } : {}),
       ...(viewport ? { viewport } : {}),
       ...(loadExtensions && this.capabilities.extensions ? { extensions } : {}),
-      idleTimeoutMs,
+      idleTimeout,
     })
     const features = mergedFeatures(this.driver.features, providerSession.features)
     features.extensions = loadExtensions && this.capabilities.extensions && providerSession.features?.extensions === true

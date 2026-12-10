@@ -1,18 +1,8 @@
 import type { ChannelEvent, ChannelHandler } from "@vite-hub/channels"
+import type { ChatMention } from "@vite-hub/channels/adapters"
 
 import { isRuntimeRecord } from "./runtime-type.ts"
 
-/** The `data` of the `mention` event of a chat Channel: a message that mentions the bot, or a direct message to it. */
-export interface ChatMention {
-  author: { id: string, isBot: boolean, name: string }
-  /** Whether the message is a direct message to the bot. */
-  direct: boolean
-  /** The platform message ID. */
-  id: string
-  text: string
-  /** The Chat SDK thread ID. Pass it as `recipient` to `useChannel(name).send()` to reply in the thread. */
-  thread: string
-}
 
 // SAFETY: Symbol.for returns the registry symbol used by this module; the unique type prevents unrelated keys.
 const chatChannelHandlers: unique symbol = Symbol.for("vitehub.agent.chatChannelHandlers") as never

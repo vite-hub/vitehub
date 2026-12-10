@@ -29,11 +29,11 @@ export type QueueCapabilities = {
   readonly retention: boolean
   /** `stats()` counts the pending, running and dead jobs of the Queue. */
   readonly stats: boolean
-  /** `send({ transaction })` saves the job in a Postgres transaction. */
+  /** `send({ transaction })` sends the job only when the Database transaction commits: in the postgres jobs table, or through the outbox of the Default Database. */
   readonly transaction: boolean
 }
 
-const transactionReason = "cannot join a Database transaction, because it keeps jobs outside Postgres."
+const transactionReason = "keeps jobs outside the Database, so `send({ transaction })` needs a Default Database, whose outbox keeps the job until the commit."
 
 const cloudflareFlags = { batch: true, contentType: true, deadLetter: true, delay: { max: "24h" }, idempotency: true, region: false, retention: false, stats: false, transaction: false } as const
 const cloudflareReasons = {
@@ -123,18 +123,19 @@ export function queueCapabilities(rules: QueueDriver, local = false): QueueCapab
   return (local ? localCapabilities : capabilities)[rules]
 }
 
-export type QueueCapabilityOption = Extract<keyof QueueEnqueueOptions, "contentType" | "idempotencyKey" | "region" | "retention" | "transaction">
+export type QueueCapabilityOption = Extract<keyof QueueEnqueueOptions, "contentType" | "dedupeFor" | "idempotencyKey" | "region" | "retention" | "transaction">
 
 /** The capability flag that each enqueue option needs. */
 export const queueOptionCapabilities: Readonly<Record<QueueCapabilityOption, keyof QueueCapabilities>> = {
   contentType: "contentType",
+  dedupeFor: "idempotency",
   idempotencyKey: "idempotency",
   region: "region",
   retention: "retention",
   transaction: "transaction",
 }
 
-const optionNames: readonly QueueCapabilityOption[] = ["contentType", "idempotencyKey", "region", "retention", "transaction"]
+const optionNames: readonly QueueCapabilityOption[] = ["contentType", "dedupeFor", "idempotencyKey", "region", "retention", "transaction"]
 
 /** The enqueue options that fail with `QUEUE_OPERATION_UNSUPPORTED` under these capabilities. */
 export function queueUnsupportedEnqueueOptions(flags: QueueCapabilities): QueueCapabilityOption[] {

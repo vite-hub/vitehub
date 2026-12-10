@@ -7,6 +7,7 @@ import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import type { BlobDriverAdapter, BlobDriverMultipartUpload, BlobDriverPutCondition, BlobDriverSignOptions, BlobObject, BlobPutBody, BlobPutOptions, BlobSignedRequest, ResolvedVercelBlobStoreConfig } from "../types.ts"
 import { vercelCapabilities } from "../capabilities.ts"
 import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
+import { checkBlobReadSize, readBlobBytes } from "../internal/bounded-read.ts"
 import { readBlobDownloadTimeout } from "../internal/download-timeout.ts"
 import isBlob from "../internal/is-blob.ts"
 import { fromProviderListCursor, toProviderListCursor, unconsumedListCursor } from "../internal/provider-list-cursor.ts"
@@ -143,22 +144,28 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
     return oidcToken ? { oidcToken } : {}
   }
 
-  async function read(pathname: string) {
+  async function openRead(pathname: string, maxBytes?: number) {
     const abortSignal = downloadTimeoutMs > 0 ? AbortSignal.timeout(downloadTimeoutMs) : undefined
     try {
       const credentials = await auth()
       const metadata = await head(pathname, { ...credentials, abortSignal })
+      if (maxBytes !== undefined) checkBlobReadSize(pathname, maxBytes, metadata.size)
       const result = await get(metadata.url, {
         ...credentials,
         abortSignal,
         access: resolveBlobAccess(metadata.url, options.access),
       })
-      return result ? new Response(result.stream, { headers: result.blob.contentType ? { "content-type": result.blob.contentType } : undefined }) : null
+      return result
     }
     catch (error) {
       if (isMissingBlobError(error)) return null
       throw error
     }
+  }
+
+  async function read(pathname: string) {
+    const result = await openRead(pathname)
+    return result ? new Response(result.stream, { headers: result.blob.contentType ? { "content-type": result.blob.contentType } : undefined }) : null
   }
 
   function multipartUpload(pathname: string, state: VercelMultipartState): BlobDriverMultipartUpload {
@@ -266,6 +273,13 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
     },
     async getArrayBuffer(pathname) {
       return await (await read(pathname))?.arrayBuffer() || null
+    },
+    async getBounded(pathname, maxBytes) {
+      const result = await openRead(pathname, maxBytes)
+      if (!result) return null
+      if (!result.stream) return new Blob([])
+      const bytes = await readBlobBytes(pathname, maxBytes, result.stream, result.blob.size)
+      return new Blob([bytes], { type: result.blob.contentType ?? "" })
     },
     async head(pathname) {
       try {

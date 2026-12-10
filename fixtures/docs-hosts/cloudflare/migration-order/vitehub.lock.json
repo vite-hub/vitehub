@@ -1,0 +1,5 @@
+{
+  "cloudflare": {
+    "migrations": ["vitehub-workflow-concurrency-v1", "vitehub-daemon-v1", "vitehub-agent-state-v1"]
+  }
+}

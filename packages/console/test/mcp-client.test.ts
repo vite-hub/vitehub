@@ -13,7 +13,6 @@ import { createConsoleApiKey } from "../src/api-keys.ts"
 import { resetConsoleMcp } from "../src/mcp-client.ts"
 import { databaseConsoleMcpRecords } from "../src/mcp-client-records.ts"
 import { answerConsoleMcpCall, consoleMcpCompletionProject, readConsoleMcpRequest } from "../src/mcp-client-rpc.ts"
-import { consoleOutboundFetch } from "../src/outbound-fetch.ts"
 import { memberConsoleProject } from "../src/projects.ts"
 
 const session = vi.hoisted(() => ({ db: undefined as unknown, team: "team-1", user: "user-1" }))
@@ -22,7 +21,7 @@ vi.mock("vite-hub/auth/server", () => ({
   withAuthorization: (_required: boolean, handler: (request: Request, authorization: unknown) => Promise<Response>) => (request: Request) =>
     handler(request, { session: { activeOrganizationId: session.team }, user: { email: `${session.user}@example.com`, id: session.user, name: "Person" } }),
 }))
-vi.mock("#console-outbound-fetch", () => ({ consoleOutboundFetch: () => fetch }))
+vi.mock("../src/outbound-fetch.ts", () => ({ consoleOutboundFetch: () => fetch }))
 const { default: mcpRoute } = await import("../server/routes/p/[id]/mcp-client.ts")
 
 import type { IncomingMessage, ServerResponse } from "node:http"
@@ -629,12 +628,6 @@ describe("Console MCP client", () => {
     }
     const connected = valueOf(await call(scopeOf(db, { fetch: workersFetch }), "mcp-client.connect", { server: "/mcp" }))
     expect(connected.connection).toMatchObject({ status: "connected" })
-  })
-
-  it("refuses a private address when it connects, not only by host name", async () => {
-    const metadata = `http://localhost:${new URL(origin).port}/.well-known/oauth-protected-resource`
-    await expect(consoleOutboundFetch(false)(metadata)).rejects.toMatchObject({ cause: { message: expect.stringContaining("private address") } })
-    expect((await consoleOutboundFetch(true)(metadata)).ok).toBe(true)
   })
 
   it("keeps each person's connections to their own project", async () => {

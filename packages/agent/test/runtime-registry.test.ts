@@ -227,7 +227,7 @@ export async function inspect() {
 it('checks the workspace key of folder Agents that the registry loads without the Vite transform', async () => {
   const { root, plugin, config } = await fixture(false)
   const sources = {
-    review: "import { defineAgent } from '@vite-hub/agent'\nimport { github } from '@vite-hub/agent/channels'\nexport default defineAgent({ channels: { github: github({ pullRequest: true }) }, driver: { run: () => 'ok' }, runtime: false })",
+    review: "import { defineAgent } from '@vite-hub/agent'\nimport { github } from '@vite-hub/channels/adapters'\nexport default defineAgent({ channels: { github: github({ pullRequest: true }) }, driver: { run: () => 'ok' }, runtime: false })",
     docs: "import { defineAgent } from '@vite-hub/agent'\nconst options = () => ({ driver: { run: () => 'ok' }, runtime: false, workspace: {} })\nexport default defineAgent(options())",
     plain: "import { defineAgent } from '@vite-hub/agent'\nexport default defineAgent({ driver: { run: () => 'ok' }, runtime: false })",
   }

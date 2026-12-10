@@ -1,4 +1,4 @@
-import { cloneVNode, defineComponent, h, onBeforeUnmount, type PropType, ref, Teleport, watch } from "vue";
+import { cloneVNode, computed, defineComponent, h, type PropType, ref, Teleport, watch } from "vue";
 import { icons } from "virtual:vitehub-ui-icons";
 
 
@@ -57,42 +57,52 @@ function modalRoot(trigger: HTMLElement): HTMLElement {
 }
 
 /**
- * The dialog that the image preview uses: the default slot opens it, and the `content` slot gets
- * `close`. It opens in the same root as its trigger, so it keeps the styles of a shadow root. Escape and a click
- * outside close it, and the focus goes back to the trigger.
+ * A dialog opened by `open` or the default slot. It stays in the same root to keep shadow styles.
+ * Escape, a click on the backdrop, and the `content` slot's `close` request dismissal.
  */
 export const ViteHubModal = defineComponent({
   name: "ViteHubModal",
   inheritAttrs: false,
   props: {
+    open: { default: undefined, type: Boolean },
     title: { type: String },
     ui: { default: () => ({}), type: Object as PropType<{ overlay?: string, content?: string }> },
   },
-  setup(props, { slots }) {
-    const open = ref(false);
-    const trigger = ref<HTMLElement | null>(null);
+  emits: { "update:open": (_open: boolean) => true },
+  setup(props, { emit, slots }) {
+    const inner = ref(false);
+    const open = computed(() => props.open ?? inner.value);
+    const anchor = ref<HTMLElement | null>(null);
     const dialog = ref<HTMLElement | null>(null);
-    const close = () => {
-      open.value = false;
-      trigger.value?.querySelector<HTMLElement>("button, a")?.focus();
+    let returnFocus: HTMLElement | undefined;
+    const setOpen = (value: boolean) => {
+      inner.value = value;
+      emit("update:open", value);
     };
+    const close = () => setOpen(false);
     const onKeydown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || !open.value) return;
+      event.preventDefault();
       event.stopPropagation();
       close();
     };
-    watch(open, (value) => {
-      if (value) requestAnimationFrame(() => dialog.value?.focus());
-    });
-    onBeforeUnmount(() => {
-      open.value = false;
-    });
+    watch(dialog, (element) => {
+      if (element) {
+        const root = element.getRootNode();
+        const active = root instanceof ShadowRoot ? root.activeElement : element.ownerDocument.activeElement;
+        returnFocus = anchor.value?.querySelector<HTMLElement>("button, a") ?? (active instanceof HTMLElement ? active : undefined);
+        (element.querySelector<HTMLElement>("a[href], button:not([disabled])") ?? element).focus();
+      } else {
+        returnFocus?.focus({ preventScroll: true });
+        returnFocus = undefined;
+      }
+    }, { flush: "post" });
     return () => {
       const ui = props.ui;
       return [
-        h("span", { "data-slot": "standalone-modal-trigger", onClick: () => (open.value = true), ref: trigger }, slots.default?.()),
-        open.value && trigger.value
-          ? h(Teleport, { to: modalRoot(trigger.value) },
+        h("span", { "data-slot": slots.default ? "standalone-modal-trigger" : undefined, hidden: !slots.default, onClick: () => setOpen(true), ref: anchor }, slots.default?.()),
+        open.value && anchor.value
+          ? h(Teleport, { to: modalRoot(anchor.value) },
               h("div", { class: ui.overlay, "data-slot": "standalone-modal", onClick: (event: MouseEvent) => event.target === event.currentTarget && close() },
                 h("div", { "aria-label": props.title, "aria-modal": "true", class: ui.content, onKeydown, ref: dialog, role: "dialog", tabindex: -1 }, slots.content?.({ close }))))
           : null,

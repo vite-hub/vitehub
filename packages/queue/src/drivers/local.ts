@@ -6,7 +6,7 @@ import { join, resolve } from "pathe"
 import { readQueueTimes } from "../duration.ts"
 import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
 import { queueCapabilities, queueUnsupportedEnqueueOptions } from "../internal/capabilities.ts"
-import { queueBatchOptionsError, queueIdempotencyPrerequisiteError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
+import { queueBatchOptionsError, queueDedupeError, queueIdempotencyPrerequisiteError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
 import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { decodeQueueJobsCursor, encodeQueueJobsCursor, queueJobsLimit } from "../internal/jobs-cursor.ts"
 import { queueRetryPolicy } from "../internal/retries.ts"
@@ -48,6 +48,8 @@ type StoredJobFile = StoredJob & JobPayload
 
 /** One job for the engine. `vite dev` and the clients read `delay` and `retention` into seconds first. */
 export interface LocalQueueEntry {
+  /** Keeps `idempotencyKey` taken for this long after the send, also when the job has run. */
+  dedupeSeconds?: number
   delaySeconds?: number
   id: string
   idempotencyKey?: string
@@ -59,8 +61,8 @@ export interface LocalQueueEngine extends QueueJobStore {
   readonly driver: "local"
   close: () => void
   /**
-   * Stores the jobs and returns their message IDs. A pending or running job with the same `idempotencyKey` returns
-   * its ID instead. When one file of the batch cannot be written, no job of the batch is stored.
+   * Stores the jobs and returns their message IDs. A pending or running job with the same `idempotencyKey`, or a key
+   * that a `dedupeSeconds` window still holds, returns its ID instead. When one file of the batch cannot be written, no job of the batch is stored.
    */
   enqueue: (queue: string, entries: readonly LocalQueueEntry[]) => Promise<string[]>
   /** Reads the stored jobs and starts their delivery. Later calls return the same promise. */
@@ -263,6 +265,9 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
   let closed = false
 
   const file = (job: Pick<StoredJob, "key">) => join(base, `${job.key}.json`)
+  const claimsFile = join(base, "dedupe.claims")
+  /** Keys that `dedupeFor` holds after the job has run. They live in `dedupe.claims`, not in a job file. */
+  const claims = new Map<string, { id: string, until: number }>()
   const attemptInFlight = (job: Pick<StoredJob, "key">) => runningKeys.has(job.key) || expiringKeys.has(job.key)
   const keyHeld = (job: StoredJob) => job.idempotencyKey !== undefined && [...jobs.byIdempotency.get(idempotencyIndexKey(job.queue, job.idempotencyKey)) ?? []].some(other => other.key !== job.key
     && (other.state === "pending" || attemptInFlight(other)))
@@ -277,6 +282,18 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
     const target = file(job)
     await writeFile(`${target}.tmp`, JSON.stringify({ ...job, ...payload }), "utf8")
     await rename(`${target}.tmp`, target)
+  }
+
+  async function persistClaims(now: number) {
+    for (const [key, claim] of claims) if (claim.until <= now) claims.delete(key)
+    await writeFile(`${claimsFile}.tmp`, JSON.stringify(Object.fromEntries(claims)), "utf8")
+    await rename(`${claimsFile}.tmp`, claimsFile)
+  }
+
+  async function loadClaims() {
+    const stored: unknown = await readFile(claimsFile, "utf8").then(JSON.parse, () => ({}))
+    // SAFETY: persistClaims() is the only writer of this file, and the loop checks the fields that it reads.
+    for (const [key, claim] of Object.entries(stored as Record<string, { id: string, until: number }>)) if (typeof claim.id === "string" && claim.until > Date.now()) claims.set(key, claim)
   }
 
   async function unlink(job: Pick<StoredJob, "key">) {
@@ -435,6 +452,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
 
   async function recover() {
     await mkdir(base, { recursive: true })
+    await loadClaims()
     const recovered: StoredJob[] = []
     for (const name of await readdir(base)) {
       if (!name.endsWith(".json")) continue
@@ -498,6 +516,10 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       await this.start()
       return await mutate(async () => {
         let cleared = 0
+        if (filter.state === undefined) {
+          for (const key of claims.keys()) if (filter.queue === undefined || key.startsWith(`${filter.queue}\u0000`)) claims.delete(key)
+          await persistClaims(Date.now())
+        }
         for (const job of jobs.values()) {
           if (job.state === "done" || attemptInFlight(job)) continue
           if (filter.queue !== undefined && job.queue !== filter.queue) continue
@@ -518,6 +540,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       return await mutate(async () => {
         const now = Date.now()
         const created: StoredJobFile[] = []
+        const claimed: [string, { id: string, until: number }][] = []
         const ids: string[] = []
         const prepared = entries.map((entry) => {
           const { bytes, stored } = toStoredPayload(entry.payload)
@@ -527,10 +550,17 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
         })
         checkBatch(entries, prepared.reduce((total, item) => total + item.bytes, 0), rules)
         for (const { availableAt, entry, expiresAt, stored } of prepared) {
+          const key = entry.idempotencyKey === undefined ? undefined : idempotencyIndexKey(queue, entry.idempotencyKey)
+          const held = key === undefined ? undefined : claims.get(key)
+          if (held && held.until > now) {
+            ids.push(held.id)
+            continue
+          }
           const duplicate = entry.idempotencyKey === undefined
             ? undefined
             : [...jobs.byIdempotency.get(idempotencyIndexKey(queue, entry.idempotencyKey)) ?? [], ...created].find(job => job.queue === queue && job.idempotencyKey === entry.idempotencyKey
               && (job.state === "pending" || (job.state === "dead" && attemptInFlight(job))))
+          if (key !== undefined && entry.dedupeSeconds !== undefined) claimed.push([key, { id: duplicate?.id ?? entry.id, until: now + entry.dedupeSeconds * 1000 }])
           if (duplicate) {
             ids.push(duplicate.id)
             continue
@@ -559,6 +589,10 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
         for (const job of created) {
           delete job.payload
           jobs.set(job.key, job)
+        }
+        if (claimed.length > 0) {
+          for (const [key, claim] of claimed) claims.set(key, claim)
+          await persistClaims(now).catch((error: unknown) => console.error(`[vitehub:queue] The local provider cannot write ${claimsFile}. A restart forgets the keys that dedupeFor holds.`, error))
         }
         scheduleNew(created)
         return ids
@@ -696,7 +730,7 @@ export function createLocalQueueClient(engine: LocalQueueEngine, queue: string, 
       if (optionsError) return [optionsError, undefined]
       const [timeError, times] = readQueueTimes(normalized.options, round)
       if (timeError) return [timeError, undefined]
-      const databaseError = queueIdempotencyPrerequisiteError(normalized.options, engine.rules.rules, defaultDatabase)
+      const databaseError = queueIdempotencyPrerequisiteError(normalized.options, engine.rules.rules, defaultDatabase) ?? queueDedupeError(normalized.options, times, engine.rules.rules)
       if (databaseError) return [databaseError, undefined]
       const [error, ids] = await queueProviderResult("local", "send", () => engine.enqueue(queue, [{
         ...times,
@@ -705,7 +739,7 @@ export function createLocalQueueClient(engine: LocalQueueEngine, queue: string, 
         payload: normalized.payload,
       }]))
       if (error) return [error, undefined]
-      return [undefined, { messageId: ids[0], status: "queued" }]
+      return [undefined, { messageId: ids[0], status: ids[0] === normalized.id ? "queued" : "duplicate" }]
     },
     async sendBatch(items, options) {
       const removed = queueBatchOptionsError(engine.rules.rules, queueCapabilities(engine.rules.rules, true), options, items)
@@ -720,7 +754,7 @@ export function createLocalQueueClient(engine: LocalQueueEngine, queue: string, 
       }
       const [error, ids] = await queueProviderResult("local", "send-batch", () => engine.enqueue(queue, entries))
       if (error) return [error, undefined]
-      return [undefined, ids.map(messageId => ({ messageId, status: "queued" as const }))]
+      return [undefined, ids.map((messageId, index) => ({ messageId, status: messageId === entries[index]?.id ? "queued" : "duplicate" }))]
     },
   }
 }

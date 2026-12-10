@@ -8,7 +8,7 @@ import { databaseDurabilityUrl } from "./durability.ts"
 import { writeFileIfChangedSync } from "@vite-hub/internal/definition-catalog"
 import { getHostingProvider, resolveHost, resolveHostPreset } from "@vite-hub/internal/hosting"
 import { contributeProviderRuntime, createProviderDeploymentOutputGenerationState, resetProviderOutputRuntime, shouldSkipViteProviderBuild, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
-import { contributeServerEnv, createNoExternalAddition, deferServerEnv, getDeploymentHost, getResolvedFeatureOptions, isServerEnvironment, markViteConfigPlugin, resolveNitroVercelFunctionName, resolveViteHubProjectRoot, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { contributeServerEnv, createNoExternalAddition, deferServerEnv, getDeploymentHost, getResolvedFeatureOptions, isServerEnvironment, markViteConfigPlugin, resolveNitroVercelFunctionName, resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { normalize } from "pathe"
 import { computePackageDir, resolveRuntimeModule } from "@vite-hub/internal/build/paths"
 import { wasmSqliteTraceDeps } from "@vite-hub/internal/runtime/sqlite-wasm"
@@ -358,6 +358,11 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
       : serverDirs
   }
 
+  function appDiscovery(config = resolved) {
+    const root: unknown = config && Reflect.get(config, VITEHUB_PROJECT_ROOT)
+    return { projectRoot: typeof root === "string" ? resolve(root) : resolveViteHubProjectRoot(config?.root ?? process.cwd()), serverDirs }
+  }
+
   function tableNameOptions(strict = false): DatabaseTableNameOptions {
     const logger = resolved?.logger
     return {
@@ -373,7 +378,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     const databaseOptions = resolvedOptions()
     contributions = databaseOptions === false
       ? { definitions: [], tables: [], uses: [] }
-      : await collectDatabaseContributions(config.plugins, { projectRoot: resolveViteHubProjectRoot(config.root), root: config.root, database: databaseOptions, rootDir: databaseRoot(), serverDirs: databaseServerDirs() })
+      : await collectDatabaseContributions(config.plugins, { appDiscovery: appDiscovery(config), projectRoot: resolveViteHubProjectRoot(config.root), root: config.root, database: databaseOptions, rootDir: databaseRoot(), serverDirs: databaseServerDirs() })
     const require = createRequire(pathToFileURL(resolve(databaseRoot(), "package.json")))
     contributionFiles = new Set(contributions.tables.flatMap(contribution => {
       try {
@@ -624,6 +629,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
             kind: "database",
             label: "Databases",
             list: () => inspectDatabaseDefinitions({
+              appDiscovery: appDiscovery(),
               http: !!cloudflareOptions(database)?.http,
               implicitDefault: true,
               options: database,

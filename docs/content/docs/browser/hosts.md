@@ -20,6 +20,7 @@ The same Browser Definition and the same `useBrowser()` calls run on every host.
 | `idleTimeout` | Yes | No. A local Chromium runs until `session.close()`. | No. The remote browser service sets its own idle timeout. |
 | `liveHandoff` | Yes. Browser Run uses Chromium for `require: ['liveHandoff']`. | Yes | No. The session ends when it disconnects. |
 | `maxViewport` | 10000 x 10000 CSS pixels. Kitesurf takes at most 2560 x 1440. | 10000 x 10000 CSS pixels | 10000 x 10000 CSS pixels |
+| `publicNetwork` | requests on managed Definition pages. Browser Run runs on the network of Cloudflare, so ViteHub cannot check the address of a connection. A Definition needs `network: { access: 'public', enforce: 'requests' }`. | connections. Chromium sends each connection through the ViteHub egress proxy, which checks the address it connects to. | requests on managed Definition pages. ViteHub did not start the browser, so a Definition needs `network: { access: 'public', enforce: 'requests' }`. |
 | `scale` | Yes. Kitesurf supports only a scale of 1, so ViteHub asks for `require: ['scale']`. | Yes | Yes |
 
 ## Drivers
@@ -53,7 +54,7 @@ RUN apt-get update && apt-get install -y chromium
 
 Chromium runs in its own sandbox. A root process, the default in Docker, runs without it, because Chromium refuses it. Ubuntu 23.10 and newer can block the sandbox for a downloaded Chromium, and the call fails with `BROWSER_CHROMIUM_SANDBOX_UNAVAILABLE`. On a trusted host, set `BROWSER_SANDBOX=false`.
 
-`BROWSER_CDP_URL` takes two forms. A `ws://` or `wss://` URL is the browser WebSocket, with its token if the service needs one. An `http://` or `https://` URL is a Chromium that runs with `--remote-debugging-port`. Both forms need support for creating a fresh Browser Context per session. ViteHub opens a page in that context and removes the context when the session closes. The URL can hold a token, so keep it in a secret.
+`BROWSER_CDP_URL` takes two forms. A `ws://` or `wss://` URL is the browser WebSocket, with its token if the service needs one. An `http://` or `https://` URL is a Chromium that runs with `--remote-debugging-port`. Chromium answers DevTools requests only when the host is an IP address or `localhost`. When it refuses a host name, such as `http://browser:9222` for a Chromium in another container, ViteHub resolves the name and connects to its IP address. Headless Chromium listens on `127.0.0.1` only, so that container still needs a TCP forward from its network port to the DevTools port, such as `socat`. Both forms need support for creating a fresh Browser Context per session. ViteHub opens a page in that context and removes the context when the session closes. The URL can hold a token, so keep it in a secret.
 
 If the Chromium wants a bearer token in a header, set `BROWSER_CDP_TOKEN`. ViteHub sends it as `Authorization: Bearer` on the `/json/version` request and on the WebSocket. For `cdpBrowser()`, pass the `token` option.
 

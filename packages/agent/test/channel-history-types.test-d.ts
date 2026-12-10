@@ -3,7 +3,9 @@ import * as v from "valibot"
 import type { AgentChannelMessageContext } from "@vite-hub/agent"
 import type { AgentInvocationRecord } from "@vite-hub/agent"
 import { defineCollection } from "@vite-hub/source"
-import { channelAdapter, discord, github, slack, teams, telegram, webChat } from "@vite-hub/agent/channels"
+import { channelAdapter, webChat } from "@vite-hub/agent/channels"
+import { github } from "@vite-hub/channels/adapters"
+import { discord, slack, teams, telegram } from "@vite-hub/channels/adapters"
 
 interface HistoryItem {
   id: string

@@ -8,14 +8,14 @@ import { resolveCloudflareD1BindingName } from "./cloudflare-config.ts"
 import { listD1Migrations, recordD1MigrationNames } from "./d1-migrations.ts"
 import { readMigrations, readPendingMigration } from "./migration-journal.ts"
 
-import type { MigrationBackup, ShippedMigrations, StartD1Migrations, StartMigration } from "../runtime/migrate-on-start.ts"
+import type { DataLossApproval, MigrationBackup, ShippedMigrations, StartD1Migrations, StartMigration } from "../runtime/migrate-on-start.ts"
 import type { DatabaseDialect, DatabaseIntegrationOptions, MigrationBackupOptions, ResolvedDBViteConfig } from "../types.ts"
 
 /** The Nitro plugin that applies migrations at boot, relative to the Database project root. */
 export const migrateOnStartPluginFile = ".vitehub/nitro/database/migrate-on-start.mjs"
 
 export interface MigrateOnStartSettings {
-  allowDataLoss: boolean
+  allowDataLoss: DataLossApproval
   backup?: MigrationBackup
   /** The app set `migrateOnStart`. Without it, a Node build migrates its Postgres databases and local SQLite files on start. */
   explicit: boolean
@@ -29,7 +29,7 @@ export function resolveMigrateOnStart(options: false | Pick<DatabaseIntegrationO
   if (value === undefined) return { allowDataLoss: false, explicit: false }
   if (value === true) return { allowDataLoss: false, explicit: true }
   const backup = resolveMigrationBackup(value.backup)
-  return { allowDataLoss: value.allowDataLoss === true, ...backup && { backup }, explicit: true }
+  return { allowDataLoss: value.allowDataLoss ?? false, ...backup && { backup }, explicit: true }
 }
 
 function resolveMigrationBackup(value: boolean | MigrationBackupOptions | undefined): MigrationBackup | undefined {
