@@ -1,6 +1,17 @@
+import { createRequire } from "node:module";
 import postcss from "postcss";
 import type { AtRule, Container, Rule } from "postcss";
 import selectorParser from "postcss-selector-parser";
+
+interface LightningCssModule {
+  transform(options: { filename: string; code: Uint8Array; minify: boolean }): { code: Uint8Array };
+}
+
+const lightningcss = createRequire(createRequire(import.meta.url).resolve("vite"))("lightningcss") as LightningCssModule;
+
+export function minifyCss(css: string, filename = "styles.css"): string {
+  return Buffer.from(lightningcss.transform({ filename, code: Buffer.from(css), minify: true }).code).toString("utf8");
+}
 
 const webCssImport = '@import "@ui-sdk/core/web.css";';
 

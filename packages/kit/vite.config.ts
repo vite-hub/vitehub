@@ -4,7 +4,7 @@ import { defineConfig } from "vite-plus";
 
 import { packDefaults } from "@vite-hub/internal/package-exports";
 
-import { inlineWebCss, scopeStyles } from "./scripts/styles.ts";
+import { inlineWebCss, minifyCss, scopeStyles } from "./scripts/styles.ts";
 
 const entries = readdirSync(new URL("src/", import.meta.url))
   .filter((file) => file.endsWith(".ts"))
@@ -20,11 +20,10 @@ export default defineConfig({
         const webCss = readFileSync(createRequire(import.meta.url).resolve("@ui-sdk/core/web.css"), "utf8");
         const family = inlineWebCss(readStyle("default.css"), webCss);
         for (const [name, source] of [
-          ["default.css", family],
-          ["default.scoped.css", scopeStyles(family)],
+          ["default.css", minifyCss(family, "default.css")],
+          ["default.scoped.css", minifyCss(scopeStyles(family), "default.scoped.css")],
           ["tailwind.css", readStyle("tailwind.css")],
-          ["tokens.css", readStyle("tokens.css")],
-          ["tailwind.css", readStyle("tailwind.css")],
+          ["tokens.css", minifyCss(readStyle("tokens.css"), "tokens.css")],
         ]) {
           this.emitFile({ type: "asset", fileName: `styles/${name}`, source });
         }

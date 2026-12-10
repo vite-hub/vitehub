@@ -1,0 +1,172 @@
+/*
+ * Primitive rail: the narrow icon column that ViteHub docs and the Console share.
+ * The rail always takes 3.5rem of the layout. Its surface expands over the next element to show the labels,
+ * so the page never moves. Icons keep their position: each item starts with an icon box the size of the collapsed square.
+ */
+.vh-primitive-rail {
+  /* The inset centers the square in the rail width minus the 1px border. */
+  --vh-primitive-rail-inset: calc((3.5rem - 1px - var(--vh-primitive-rail-item)) / 2);
+  --vh-primitive-rail-item: 2.25rem;
+  box-sizing: border-box;
+  flex: none;
+  height: 100%;
+  min-height: 0;
+  position: relative;
+  width: 3.5rem;
+  /* Above the next element in the page, below the site header and the popovers. */
+  z-index: 10;
+}
+
+.vh-primitive-rail__surface {
+  background: var(--vh-bg-muted);
+  border-inline-end: 1px solid var(--vh-border);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  inset-block: 0;
+  inset-inline-start: 0;
+  overflow: hidden;
+  padding-block: 0.5rem;
+  position: absolute;
+  width: 100%;
+}
+
+.vh-primitive-rail[data-expanded] .vh-primitive-rail__surface {
+  width: 13.5rem;
+}
+
+.vh-primitive-rail__header,
+.vh-primitive-rail__footer {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 0.125rem;
+  padding-inline: var(--vh-primitive-rail-inset);
+}
+
+.vh-primitive-rail__body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline: var(--vh-primitive-rail-inset);
+  scrollbar-width: none;
+}
+
+.vh-primitive-rail__body::-webkit-scrollbar {
+  display: none;
+}
+
+/* Items in a group are 0.125rem apart. Groups are 1rem apart, with the rule in the middle. */
+.vh-primitive-rail__group {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 0.125rem;
+  padding-block: 0.5rem;
+  position: relative;
+}
+
+/* The rule stays centered under the icons when the rail expands. */
+.vh-primitive-rail__group + .vh-primitive-rail__group::before {
+  background: var(--vh-border);
+  content: "";
+  height: 1px;
+  inset-block-start: 0;
+  inset-inline-start: calc(var(--vh-primitive-rail-item) / 2 - 0.625rem);
+  position: absolute;
+  width: 1.25rem;
+}
+
+/* The item fills the column, so it is a square when the rail is collapsed and a row when it is expanded. */
+.vh-primitive-rail__item {
+  align-items: center;
+  appearance: none;
+  background: transparent;
+  border: 0;
+  border-radius: calc(var(--vh-radius) * 0.75);
+  box-sizing: border-box;
+  color: var(--vh-muted);
+  cursor: pointer;
+  display: flex;
+  flex: none;
+  font: inherit;
+  height: var(--vh-primitive-rail-item);
+  justify-content: flex-start;
+  margin: 0;
+  overflow: hidden;
+  padding: 0;
+  text-decoration: none;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
+  width: 100%;
+}
+
+.vh-primitive-rail__icon {
+  align-items: center;
+  display: flex;
+  flex: none;
+  height: 100%;
+  justify-content: center;
+  width: var(--vh-primitive-rail-item);
+}
+
+/* The label shows only when the rail is expanded. The item's aria-label holds the same text. */
+.vh-primitive-rail__label {
+  flex: 1 1 auto;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+  min-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  padding-inline-end: 0.5rem;
+  text-align: start;
+  text-overflow: ellipsis;
+  transition: opacity 150ms ease;
+  white-space: nowrap;
+}
+
+.vh-primitive-rail[data-expanded] .vh-primitive-rail__label {
+  opacity: 1;
+}
+
+.vh-primitive-rail__item[aria-current="page"] {
+  background: var(--vh-bg-accented);
+  color: var(--vh-highlighted);
+}
+
+.vh-primitive-rail__item:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+@media (hover: hover) {
+  .vh-primitive-rail__item:hover {
+    background: var(--vh-bg-elevated);
+    color: var(--vh-highlighted);
+  }
+
+  .vh-primitive-rail__item[aria-current="page"]:hover {
+    background: var(--vh-bg-accented);
+  }
+}
+
+/* Touch targets grow to 2.75rem. The icon keeps its size, and the rail keeps its width. */
+@media (pointer: coarse) {
+  .vh-primitive-rail {
+    --vh-primitive-rail-item: 2.75rem;
+  }
+}
+
+.vh-primitive-icon {
+  display: block;
+  flex: none;
+  height: 1.125rem;
+  width: 1.125rem;
+}

@@ -1,8 +1,15 @@
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 
+const sourceRoot = await readFile(new URL("../styles.css", import.meta.url), "utf8");
+const expandedRoot = await Promise.all(
+  sourceRoot.split("\n").map(async (line) => {
+    const match = /^@import "\.\/(styles\/[\w-]+\.css)";$/.exec(line);
+    return match ? await readFile(new URL(`../${match[1]}`, import.meta.url), "utf8") : line;
+  }),
+).then((lines) => lines.join("\n"));
 const stylesheet = [
-  await readFile(new URL("../styles.css", import.meta.url), "utf8"),
+  expandedRoot,
   await readFile(new URL("../registry/comments/comments.css", import.meta.url), "utf8"),
 ].join("\n");
 const focusRing = await readFile(new URL("../theme-focus-ring.css", import.meta.url), "utf8");

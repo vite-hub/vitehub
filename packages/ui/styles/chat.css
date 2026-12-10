@@ -1,0 +1,38 @@
+/* Pin the layer order, so utility classes on a part override its defaults below, and those override comark-chat's and Tailwind's base styles. */
+@layer theme, base, comark, components, utilities;
+@import "comark-chat/style.css";
+@import "../theme-focus-ring.css";
+@import "../registry/status/status.css";
+@import "../registry/copy-button/copy-button.css";
+@import "../registry/message/message.css";
+@import "../registry/bubble/bubble.css";
+@import "../registry/attachment/attachment.css";
+@import "../registry/prompt-input/prompt-input.css";
+@import "../registry/motion/motion.css";
+@import "../registry/avatar-stack/avatar-stack.css";
+@import "../registry/marker/marker.css";
+@import "../registry/tooltip/tooltip.css";
+@import "../registry/relative-time/relative-time.css";
+@import "../registry/code-block/code-block.css";
+@import "../registry/code-view/code-view.css";
+@import "../registry/markdown/markdown.css";
+@import "../registry/chat/chat.css";
+@import "../registry/message-parts/message-parts.css";
+@import "../registry/chat-message/chat-message.css";
+@import "../registry/chat-session/chat-session.css";
+@import "../registry/tool-list/tool-list.css";
+@import "../registry/trace/trace.css";
+@import "../registry/trace-run/trace-run.css";
+@import "../registry/agent-session/agent-session.css";
+@import "./tokens.css";
+@import "./image.css";
+@import "./visually-hidden.css";
+
+@layer components {
+  /* The selected activity is a filled row, as selected items are everywhere. Blue marks focus only. */
+  [data-slot="invocation"] [data-activity-id][data-selected="true"] {
+    background: var(--vh-bg-elevated);
+    border-radius: calc(var(--vh-radius) * 0.85);
+    scroll-margin-block: 5rem;
+  }
+}

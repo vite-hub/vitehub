@@ -1,9 +1,19 @@
 import { readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import vue from "@vitejs/plugin-vue";
 import { registrySourceStyles } from "./registry/source-styles.ts";
 import { defineConfig } from "vite-plus";
 import { normalizePackageExports, packDefaults } from "@vite-hub/internal/package-exports";
+
+interface LightningCssModule {
+  transform(options: { filename: string; code: Uint8Array; minify: boolean }): { code: Uint8Array };
+}
+
+const lightningcss = createRequire(createRequire(import.meta.url).resolve("vite"))("lightningcss") as LightningCssModule;
+
+const scopedStyles = ["chat", "comments", "core", "workspace"] as const;
+const preservedRootImports = new Set(["./theme-focus-ring.css", "./comment-marks.css"]);
 
 const parts = Object.fromEntries(["components", "composables", "headless", "playground", "workspace", "workspace/runners"].flatMap((dir) =>
   readdirSync(new URL(`src/${dir}/`, import.meta.url))
@@ -13,8 +23,20 @@ const parts = Object.fromEntries(["components", "composables", "headless", "play
 
 const vegaCanvasBrowser = fileURLToPath(new URL("vega-canvas.browser.js", import.meta.resolve("vega-canvas")));
 
-function inlineRegistryStyles(css: string): string {
-  return css.replace(/^@import "\.\/(registry\/[\w-]+\/[\w-]+\.css)";\n/gm, (_, path: string) => readFileSync(new URL(path, import.meta.url), "utf8"));
+function inlineStyles(fileUrl: URL, preserve: ReadonlySet<string> = new Set()): string {
+  const css = readFileSync(fileUrl, "utf8");
+  return css.replace(
+    /^@import "(\.\.?\/[^"]+\.css)"(?:\s+layer\(([\w-]+)\))?;\n?/gm,
+    (match, spec: string, layer: string | undefined) => {
+      if (preserve.has(spec)) return match;
+      const inlined = inlineStyles(new URL(spec, fileUrl));
+      return layer ? `@layer ${layer} {\n${inlined}\n}\n` : `${inlined}\n`;
+    },
+  );
+}
+
+function minifyCss(css: string, filename: string): string {
+  return Buffer.from(lightningcss.transform({ filename, code: Buffer.from(css), minify: true }).code).toString("utf8");
 }
 
 export default defineConfig({
@@ -28,7 +50,13 @@ export default defineConfig({
       {
         name: "vitehub-ui-styles",
         generateBundle() {
-          this.emitFile({ type: "asset", fileName: "styles.css", source: inlineRegistryStyles(readFileSync(new URL("styles.css", import.meta.url), "utf8")) });
+          const full = inlineStyles(new URL("styles.css", import.meta.url), preservedRootImports);
+          this.emitFile({ type: "asset", fileName: "styles.css", source: minifyCss(full, "styles.css") });
+          for (const name of scopedStyles) {
+            const fileName = `styles/${name}.css`;
+            const scoped = inlineStyles(new URL(fileName, import.meta.url));
+            this.emitFile({ type: "asset", fileName, source: minifyCss(scoped, fileName) });
+          }
         },
       },
     ],
@@ -91,7 +119,12 @@ export default defineConfig({
             if (entry && typeof entry === "object") delete entry.require;
           }
         }
-        return { ...normalized, "./comment-marks.css": "./dist/comment-marks.css", "./styles.css": "./dist/styles.css" };
+        return {
+          ...normalized,
+          "./comment-marks.css": "./dist/comment-marks.css",
+          "./styles.css": "./dist/styles.css",
+          ...Object.fromEntries(scopedStyles.map((name) => [`./styles/${name}.css`, `./dist/styles/${name}.css`])),
+        };
       },
       inlinedDependencies: false,
     },
