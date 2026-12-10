@@ -7,18 +7,21 @@ import type { CommentsHandlerOptions } from "../src/runtime/handler.ts"
 
 const room = vi.hoisted(() => ({
   notice: undefined as ((body: unknown) => void) | undefined,
+  noticeStatus: undefined as ("connected" | "connecting" | "disconnected") | undefined,
+  noticeUpdate: undefined as (() => void) | undefined,
   people: [] as { id: string, name: string, color: string, clientId: number }[],
   status: undefined as ("connected" | "connecting" | "disconnected") | undefined,
   update: undefined as (() => void) | undefined,
 }))
 
 vi.mock("@vite-hub/realtime/client", () => ({
-  connectRealtimeRoom: vi.fn(() => ({
+  connectRealtimeRoom: vi.fn((definition: string) => ({
     states: () => new Map(),
     people: () => room.people,
-    status: () => room.status,
+    status: () => definition === "comments-notices" ? room.noticeStatus : room.status,
     onUpdate: (listener: () => void) => {
-      room.update = listener
+      if (definition === "comments-notices") room.noticeUpdate = listener
+      else room.update = listener
       queueMicrotask(listener)
     },
     onChange: vi.fn(),
@@ -37,6 +40,8 @@ beforeEach(() => {
   room.status = undefined
   room.update = undefined
   room.notice = undefined
+  room.noticeStatus = undefined
+  room.noticeUpdate = undefined
   localStorage.clear()
   history.replaceState(null, "", "/pricing")
   document.body.innerHTML = "<main><h1>Pricing</h1></main>"
@@ -110,6 +115,7 @@ describe("a server write", () => {
   it("skips 30s HTTP polling while Realtime WebSocket is connected and refreshes on reconnect", async () => {
     vi.useFakeTimers()
     room.status = "connected"
+    room.noticeStatus = "connected"
     const server = await serveComments({ identify: () => ada, authorize: () => true }, { realtime: true })
     const tools = pageTools()
     document.documentElement.append(tools.pill)
@@ -133,5 +139,12 @@ describe("a server write", () => {
 
     await vi.advanceTimersByTimeAsync(90_000)
     expect(reads()).toBe(before + 2)
+
+    room.noticeStatus = "disconnected"
+    room.noticeUpdate?.()
+    room.noticeStatus = "connected"
+    room.noticeUpdate?.()
+    await vi.advanceTimersByTimeAsync(150)
+    expect(reads()).toBe(before + 3)
   })
 })

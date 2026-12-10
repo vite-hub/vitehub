@@ -51,6 +51,7 @@ export function createLogBuffer(
       label: options.label ?? "Local Evlog buffer",
       retention: { kind: "memory", maxEntries, maxEntryBytes },
       filters: ["text", "level", "service"],
+      supportsAfter: true,
     },
     async query(input, queryOptions) {
       queryOptions?.signal?.throwIfAborted();

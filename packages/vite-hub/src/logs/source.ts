@@ -33,6 +33,7 @@ export interface LogSourceInfo {
     | { kind: "memory"; maxEntries: number; maxEntryBytes: number }
     | { kind: "external"; description: string };
   filters: ("text" | "level" | "service")[];
+  supportsAfter?: boolean;
 }
 
 export const logLevelSchema: v.GenericSchema<unknown, LogLevel> = v.picklist([
@@ -65,6 +66,7 @@ export const logSourceInfoSchema: v.GenericSchema<unknown, LogSourceInfo> = v.ob
     v.object({ kind: v.literal("external"), description: v.string() }),
   ]),
   filters: v.array(v.picklist(["text", "level", "service"])),
+  supportsAfter: v.optional(v.boolean()),
 });
 export const logPageSchema: v.GenericSchema<unknown, LogPage> = v.object({
   entries: v.array(logEntrySchema),

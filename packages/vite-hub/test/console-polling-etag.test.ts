@@ -1,8 +1,10 @@
 import { brotliDecompressSync, gunzipSync } from "node:zlib"
+import { H3 } from "h3"
 import { createRenderer, nextTick, ssrContextKey } from "vue"
 import * as v from "valibot"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { defineOperation } from "@vite-hub/internal/operations"
+import { installStandardContext } from "@vite-hub/runtime/internal/h3"
 
 import { consoleStateKey } from "../src/console/internal.ts"
 import { clearConsoleRpcCache, ConsoleRequestError, requestConsole, requestConsoleOperation } from "../src/console/runtime/client/request.ts"
@@ -11,6 +13,7 @@ import { consoleActiveInvocationPollMs, consoleIdleInvocationPollMs, hasActiveCo
 import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
 import { installConsoleAccess } from "../src/console/runtime/server/access.ts"
 import { installConsoleOperations } from "../src/console/runtime/server/operation-contributions.ts"
+import consoleRpcRoute from "../src/console/runtime/server/rpc.ts"
 import { installConsoleSections } from "../src/console/runtime/server/sections.ts"
 import { installLogSource } from "../src/logs/host.ts"
 import { createLogBuffer } from "../src/logs/memory.ts"
@@ -143,19 +146,26 @@ describe("Console RPC ETag and compression", () => {
     expect(JSON.parse(gunzipSync(gzBytes).toString("utf8"))).toMatchObject({ t: "s" })
   })
 
-  it("falls back to Web CompressionStream gzip when node:zlib is unavailable", async () => {
+  it("leaves compression to Cloudflare when H3 merges route headers", async () => {
     const buffer = createLogBuffer({ maxEntries: 256 })
     for (let index = 0; index < 40; index++) {
       buffer.append(logEntry(`cf-${index}`, { detail: "cloudflare worker payload text repeated" }))
     }
     installLogSource("/cf-compress-test", buffer.source)
-    vi.spyOn(process, "getBuiltinModule").mockReturnValue(undefined)
-
-    const response = await rpcCall(operationRpcBody("logs.list", { limit: 40 }), { "accept-encoding": "br, gzip" })
+    const app = new H3().use("/_vitehub/rpc", (event) => {
+      Object.assign(event.context, { cloudflare: { env: {} } })
+      installStandardContext(event)
+      event.res.headers.set("x-route-rule", "applied")
+    }).post("/_vitehub/rpc", consoleRpcRoute)
+    const response = await app.fetch(new Request(callURL, {
+      body: operationRpcBody("logs.list", { limit: 40 }),
+      headers: { "accept-encoding": "br, gzip", "content-type": "application/json", [consoleRpcHeader]: "1" },
+      method: "POST",
+    }))
     expect(response.status).toBe(200)
-    expect(response.headers.get("content-encoding")).toBe("gzip")
-    const decoded = JSON.parse(gunzipSync(new Uint8Array(await response.arrayBuffer())).toString("utf8"))
-    expect(decoded).toMatchObject({
+    expect(response.headers.get("x-route-rule")).toBe("applied")
+    expect(response.headers.get("content-encoding")).toBeNull()
+    await expect(response.json()).resolves.toMatchObject({
       r: { page: { entries: expect.arrayContaining([expect.objectContaining({ id: "cf-39" })]) } },
       t: "s",
     })
@@ -241,7 +251,7 @@ describe("Incremental log cursor and Console polling", () => {
     expect(resolveConsoleInvocationListPollInterval({ enabled: true, error: new ConsoleRequestError(401), hasActiveInvocations: false, retryableError: false })).toBe(false)
   })
 
-  it("pauses Console Logs follow polling when hidden and resumes with incremental after cursor", async () => {
+  it.each(["memory", "legacy"] as const)("pauses Logs follow while hidden and resumes with a %s source", async (kind) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] })
     let hidden = false
     const visibilityListeners = new Set<() => void>()
@@ -261,10 +271,17 @@ describe("Incremental log cursor and Console polling", () => {
     }
     vi.stubGlobal("document", fakeDocument)
 
-    const buffer = createLogBuffer({ maxEntries: 50 })
+    const buffer = createLogBuffer()
     buffer.append(logEntry("e1"))
     buffer.append(logEntry("e2"))
-    installLogSource("/logs-follow-visibility", buffer.source)
+    const legacy = kind === "legacy"
+    installLogSource("/logs-follow-visibility", legacy ? {
+      info: { id: "legacy", label: "Legacy", filters: ["level", "service", "text"], retention: { kind: "external", description: "Test backend" } },
+      query(input, options) {
+        expect(Object.hasOwn(input, "after")).toBe(false)
+        return buffer.source.query(input, options)
+      },
+    } : buffer.source)
 
     const requests: Array<{ input: Record<string, unknown>, status: number, wireBytes: number }> = []
     vi.stubGlobal("fetch", vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
@@ -287,18 +304,19 @@ describe("Incremental log cursor and Console polling", () => {
     app.provide(ssrContextKey, {})
     try {
       const instance = app.mount({})
-      const state = (instance.$ as unknown as { setupState: { entries: LogEntry[], following: boolean } }).setupState
+      const state = (instance.$ as unknown as { setupState: { entries: LogEntry[], following: boolean, load: (older: boolean) => Promise<void> } }).setupState
       await vi.waitFor(() => expect(state.entries.map(entry => entry.id)).toEqual(["e2", "e1"]))
 
       state.following = true
       await nextTick()
       await vi.advanceTimersByTimeAsync(2_000)
       await vi.waitFor(() => expect(requests).toHaveLength(2))
-      expect(requests.at(-1)).toMatchObject({ input: { after: "e2", limit: 200 }, status: 200 })
+      expect(requests.at(-1)?.input).toEqual(legacy ? { limit: 200 } : { after: "e2", limit: 200 })
+      expect(requests.at(-1)?.status).toBe(legacy ? 304 : 200)
 
       await vi.advanceTimersByTimeAsync(2_000)
       await vi.waitFor(() => expect(requests).toHaveLength(3))
-      expect(requests.at(-1)).toMatchObject({ input: { after: "e2", limit: 200 }, status: 304, wireBytes: 0 })
+      expect(requests.at(-1)).toMatchObject({ status: 304, wireBytes: 0 })
 
       const countBeforeHide = requests.length
       hidden = true
@@ -310,6 +328,18 @@ describe("Incremental log cursor and Console polling", () => {
       hidden = false
       for (const listener of visibilityListeners) listener()
       await vi.waitFor(() => expect(state.entries.map(entry => entry.id)).toEqual(["e3", "e2", "e1"]))
+
+      if (!legacy) {
+        for (let index = 1; index <= 201; index++) buffer.append(logEntry(`burst-${index}`))
+        await vi.advanceTimersByTimeAsync(2_000)
+        await vi.waitFor(() => expect(state.entries.map(entry => entry.id)).toEqual(
+          Array.from({ length: 200 }, (_, index) => `burst-${201 - index}`),
+        ))
+        expect(requests.slice(-2).map(request => request.input)).toEqual([{ after: "e3", limit: 200 }, { limit: 200 }])
+        state.following = false
+        await state.load(true)
+        expect(state.entries.slice(200).map(entry => entry.id)).toEqual(["burst-1", "e3", "e2", "e1"])
+      }
     }
     finally {
       app.unmount()

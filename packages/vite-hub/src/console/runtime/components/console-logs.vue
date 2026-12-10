@@ -150,7 +150,7 @@ async function load(
   olderOrOptions: boolean | { force?: boolean; incremental?: boolean; older?: boolean } = false,
 ): Promise<void> {
   const older = typeof olderOrOptions === "boolean" ? olderOrOptions : olderOrOptions.older === true;
-  const incremental = typeof olderOrOptions === "object" && olderOrOptions.incremental === true && !older && entries.value.length > 0;
+  const incremental = typeof olderOrOptions === "object" && olderOrOptions.incremental === true && !older && source.value?.supportsAfter === true && entries.value.length > 0;
   const force = typeof olderOrOptions === "object" && olderOrOptions.force === true;
   request?.abort();
   const controller = new AbortController();
@@ -178,7 +178,11 @@ async function load(
       return;
     }
     const page = result.page;
-    if (incremental) {
+    if (incremental && result.source.supportsAfter) {
+      if (page.cursor) {
+        await load({ force: true });
+        return;
+      }
       if (page.entries.length > 0) {
         entries.value = [
           ...new Map(

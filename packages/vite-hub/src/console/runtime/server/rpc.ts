@@ -32,6 +32,7 @@ const responseHeaders = {
 
 interface ConsoleRpcContext {
   access: ConsoleAccess
+  cloudflare?: boolean
   env?: Record<string, unknown>
   event?: unknown
   waitUntil?: (task: Promise<unknown>) => void
@@ -256,7 +257,7 @@ function preferredResponseEncoding(header: string | null | undefined): "br" | "g
   return undefined
 }
 
-async function compressResponseBytes(bytes: Uint8Array, acceptEncoding: string | null): Promise<{ body: Uint8Array<ArrayBuffer>, encoding: "br" | "gzip" } | undefined> {
+function compressResponseBytes(bytes: Uint8Array, acceptEncoding: string | null): { body: Uint8Array<ArrayBuffer>, encoding: "br" | "gzip" } | undefined {
   if (bytes.byteLength <= compressionThresholdBytes) return undefined
   const preferred = preferredResponseEncoding(acceptEncoding)
   if (!preferred) return undefined
@@ -275,11 +276,6 @@ async function compressResponseBytes(bytes: Uint8Array, acceptEncoding: string |
     const compressed = zlib.gzipSync(bytes, { level: 6 })
     if (compressed.byteLength < bytes.byteLength) return { body: new Uint8Array(compressed), encoding: "gzip" }
     return undefined
-  }
-  if (typeof CompressionStream === "function") {
-    const stream = new Blob([new Uint8Array(bytes)]).stream().pipeThrough(new CompressionStream("gzip"))
-    const compressed = new Uint8Array(await new Response(stream).arrayBuffer())
-    if (compressed.byteLength < bytes.byteLength) return { body: compressed, encoding: "gzip" }
   }
   return undefined
 }
@@ -334,20 +330,19 @@ export async function handleConsoleRpcRequest(request: Request, context: Console
     }
   }
   const rawBytes = rpcTextEncoder.encode(JSON.stringify(reply))
-  const compressed = await compressResponseBytes(rawBytes, request.headers.get("accept-encoding"))
+  const compressed = context.cloudflare ? undefined : compressResponseBytes(rawBytes, request.headers.get("accept-encoding"))
   headers.set("content-type", "application/json")
   if (compressed) {
     headers.set("content-encoding", compressed.encoding)
     appendVary(headers, "Accept-Encoding")
-    const init: ResponseInit = Object.assign({ headers, status }, { encodeBody: "manual" })
-    return new Response(compressed.body, init)
+    return new Response(compressed.body, { headers, status })
   }
   return new Response(rawBytes, { headers, status })
 }
 
 const guardedRpc = withConsoleAccess((event, access) => {
   const { req, runtime, waitUntil } = getStandardContext(event)
-  return handleConsoleRpcRequest(req, { access, env: runtime?.cloudflare?.env, event, waitUntil })
+  return handleConsoleRpcRequest(req, { access, cloudflare: Boolean(runtime?.cloudflare), env: runtime?.cloudflare?.env, event, waitUntil })
 }, { anySection: true })
 
 /** `<base>/_vitehub/rpc`: one Console operation for each signed `POST`. Each operation checks its own section. */

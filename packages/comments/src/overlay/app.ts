@@ -653,8 +653,18 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       changes = next
       if (changed) refreshFromRoom()
     })
-    noticeRoom = realtime.connectRealtimeRoom(commentsNoticeDefinition, commentNoticeRoom(subject.value), { baseURL, params: { page: page.value } })
-    noticeRoom.onNotice(refreshFromRoom)
+    const notices = realtime.connectRealtimeRoom(commentsNoticeDefinition, commentNoticeRoom(subject.value), { baseURL, params: { page: page.value } })
+    let noticesDisconnected = false
+    notices.onUpdate(() => {
+      const status = notices.status?.()
+      if (status === "disconnected") noticesDisconnected = true
+      else if (status === "connected" && noticesDisconnected) {
+        noticesDisconnected = false
+        refreshFromRoom()
+      }
+    })
+    notices.onNotice(refreshFromRoom)
+    noticeRoom = notices
     room = joined
   }
   function leaveRoom() {
