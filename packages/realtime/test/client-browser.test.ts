@@ -76,4 +76,17 @@ describe("prebuilt browser client", () => {
       other.doc.destroy()
     }
   })
+
+  it("strips server diagnostics and dead lib0 modules from the browser bundle", async () => {
+    const browser = await readFile(new URL(`../${manifest.exports["./client/browser.js"].default}`, import.meta.url), "utf8")
+    expect(browser).not.toContain("REALTIME_DISABLED")
+    expect(browser).not.toContain("WORKSPACE_CONFLICT")
+    expect(browser).not.toContain("0schema")
+    expect(browser).not.toContain("FORCE_COLOR")
+    expect(browser).not.toContain("process.argv")
+    expect(browser).not.toContain("BroadcastChannel")
+
+    const notices = await readFile(new URL(`../${manifest.exports["./client/notices"].default}`, import.meta.url), "utf8")
+    expect(notices).not.toMatch(/yjs|y-websocket|y-protocols|lib0/)
+  })
 })
