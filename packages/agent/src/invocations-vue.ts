@@ -90,8 +90,11 @@ function parseInvocationListResult(value: unknown): AgentInvocationListResult {
   return parseInvocationListResponse(value, failInvocationResponse);
 }
 
-function parseAgentInvocationDetailResult(value: unknown): AgentInvocationDetailResult {
-  return parseInvocationDetailResponse(value, failInvocationResponse);
+function parseAgentInvocationDetailResult(
+  value: unknown,
+  previousInvocation?: AgentInvocationSummary,
+): AgentInvocationDetailResult {
+  return parseInvocationDetailResponse(value, failInvocationResponse, previousInvocation);
 }
 
 function isAbortError(error: unknown): boolean {
@@ -481,6 +484,7 @@ export function useAgentInvocation(
   const baseURL = options.baseURL ?? defaultBaseURL;
   let loadedSource: string | undefined;
   let loadedObservationCursor: string | undefined;
+  let loadedSummaryCursor: string | undefined;
   let requestedSource: string | undefined;
 
   const resource = useInvocationResource<AgentInvocationDetailResult>({
@@ -489,17 +493,21 @@ export function useAgentInvocation(
         && loadedSource === requestedSource
         && invocation.value?.id === result.invocation.id;
       invocation.value = result.invocation;
-      observations.value = append
-        ? [...observations.value, ...result.observations]
-        : result.observations;
+      if (!append || result.observations.length > 0) {
+        observations.value = append
+          ? [...observations.value, ...result.observations]
+          : result.observations;
+      }
       loadedSource = requestedSource;
       loadedObservationCursor = result.observationCursor;
+      loadedSummaryCursor = result.summaryCursor;
     },
     clear() {
       invocation.value = null;
       observations.value = [];
       loadedSource = undefined;
       loadedObservationCursor = undefined;
+      loadedSummaryCursor = undefined;
       requestedSource = undefined;
     },
     immediate:
@@ -511,12 +519,16 @@ export function useAgentInvocation(
       const source = JSON.stringify([resolvedBaseURL, resolvedId]);
       requestedSource = source;
       const canRequestDelta = loadedSource === source && loadedObservationCursor !== undefined;
+      const cachedInvocation = canRequestDelta && loadedSummaryCursor !== undefined && invocation.value !== null
+        ? invocation.value
+        : undefined;
       const path = appendQuery(detailPath(resolvedBaseURL, resolvedId), {
         observationCount: canRequestDelta ? observations.value.length : undefined,
         observationCursor: canRequestDelta ? loadedObservationCursor : undefined,
+        summaryCursor: cachedInvocation ? loadedSummaryCursor : undefined,
       });
       return request(path, { signal }).then(
-        parseAgentInvocationDetailResult,
+        value => parseAgentInvocationDetailResult(value, cachedInvocation),
       );
     },
     onSuccess: options.onSuccess,

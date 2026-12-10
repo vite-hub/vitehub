@@ -921,4 +921,66 @@ describe("Agent Invocation Vue composables", () => {
     expect(resource.invocation.value?.id).toBe("inv-2");
     scope.stop();
   });
+
+  it("reuses the cached invocation when an append poll omits unchanged summary payloads", async () => {
+    const { calls, request } = controlledRequester();
+    const id = ref<string | undefined>("inv-1");
+    const scope = effectScope();
+    const resource = scope.run(() =>
+      useAgentInvocation(id, { immediate: false, request }),
+    )!;
+
+    const initial = resource.refresh();
+    expect(calls[0]!.path).toBe("/api/invocations/inv-1");
+    const initialRecord = record("inv-1");
+    calls[0]!.resolve({
+      invocation: initialRecord,
+      observationCursor: "cursor-1",
+      observations: [observation(1)],
+      summaryCursor: "sum-1|2026-08-23T12:00:00.000Z",
+    });
+    await initial;
+    const cachedSummary = resource.invocation.value;
+    const cachedObservations = resource.observations.value;
+
+    const idlePoll = resource.refresh();
+    expect(calls[1]!.path).toBe(
+      "/api/invocations/inv-1?observationCount=1&observationCursor=cursor-1&summaryCursor=sum-1%7C2026-08-23T12%3A00%3A00.000Z",
+    );
+    calls[1]!.resolve({
+      appendObservations: true,
+      observationCursor: "cursor-1",
+      observations: [],
+      summaryCursor: "sum-1|2026-08-23T12:00:00.000Z",
+    });
+    await idlePoll;
+    expect(resource.invocation.value).toBe(cachedSummary);
+    expect(resource.observations.value).toBe(cachedObservations);
+
+    const activePoll = resource.refresh();
+    calls[2]!.resolve({
+      appendObservations: true,
+      invocationUpdatedAt: "2026-08-23T12:00:05.000Z",
+      observationCursor: "cursor-2",
+      observations: [observation(2)],
+      summaryCursor: "sum-1|2026-08-23T12:00:05.000Z",
+    });
+    await activePoll;
+    expect(resource.invocation.value?.updatedAt).toBe("2026-08-23T12:00:05.000Z");
+    expect(resource.invocation.value?.id).toBe("inv-1");
+    expect(resource.observations.value).toEqual([observation(1), observation(2)]);
+
+    id.value = "inv-2";
+    await nextTick();
+    expect(calls[3]!.path).toBe("/api/invocations/inv-2");
+    calls[3]!.resolve({
+      invocation: record("inv-2"),
+      observationCursor: "cursor-other",
+      observations: [],
+      summaryCursor: "sum-2|2026-08-23T12:00:00.000Z",
+    });
+    await settle();
+    expect(resource.invocation.value?.id).toBe("inv-2");
+    scope.stop();
+  });
 });

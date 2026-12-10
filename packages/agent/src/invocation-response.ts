@@ -14,6 +14,7 @@ export interface AgentInvocationDetailResult {
   invocation: AgentInvocationSummary
   observationCursor?: string
   observations: readonly TraceEventLogEntry[]
+  summaryCursor?: string
 }
 
 /** The part of a response that is not valid. */
@@ -87,17 +88,38 @@ export function parseInvocationListResponse(value: unknown, fail: InvocationResp
   }
 }
 
-export function parseInvocationDetailResponse(value: unknown, fail: InvocationResponseFail): AgentInvocationDetailResult {
+export function parseInvocationDetailResponse(
+  value: unknown,
+  fail: InvocationResponseFail,
+  previousInvocation?: AgentInvocationSummary,
+): AgentInvocationDetailResult {
   if (!isRecord(value) || !Array.isArray(value.observations)) throw fail("detail")
   const observations = value.observations.map(observation => parseObservation(observation, fail))
   if (value.appendObservations !== undefined && typeof value.appendObservations !== "boolean") throw fail("observation-page")
   const observationCursor = value.observationCursor
   if (observationCursor !== undefined && typeof observationCursor !== "string") throw fail("observation-cursor")
+  const summaryCursor = value.summaryCursor
+  if (summaryCursor !== undefined && typeof summaryCursor !== "string") throw fail("summary")
+  let invocation: AgentInvocationSummary
+  if (value.invocation !== undefined) {
+    invocation = parseInvocationSummary(value.invocation, fail)
+  }
+  else {
+    if (value.appendObservations !== true || !previousInvocation) throw fail("summary")
+    if (value.invocationUpdatedAt !== undefined) {
+      if (typeof value.invocationUpdatedAt !== "string") throw fail("summary")
+      invocation = { ...previousInvocation, updatedAt: value.invocationUpdatedAt }
+    }
+    else {
+      invocation = previousInvocation
+    }
+  }
   const result: AgentInvocationDetailResult = {
-    invocation: parseInvocationSummary(value.invocation, fail),
+    invocation,
     observations,
   }
   if (value.appendObservations === true) result.appendObservations = true
   if (observationCursor !== undefined) result.observationCursor = observationCursor
+  if (summaryCursor !== undefined) result.summaryCursor = summaryCursor
   return result
 }
