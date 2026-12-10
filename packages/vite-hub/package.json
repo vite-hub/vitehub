@@ -272,6 +272,11 @@
       "import": "./dist/channels/adapters.js",
       "default": "./dist/channels/adapters.js"
     },
+    "./channels/operations": {
+      "types": "./dist/channels/operations.d.ts",
+      "import": "./dist/channels/operations.js",
+      "default": "./dist/channels/operations.js"
+    },
     "./channels/server": {
       "types": "./dist/channels/server.d.ts",
       "import": "./dist/channels/server.js",
