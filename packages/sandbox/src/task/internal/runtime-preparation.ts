@@ -62,7 +62,7 @@ function normalizeSandboxTaskOptions(options: SandboxTaskOptions): SandboxTaskCo
     return false
   if (!isPlainObject(options))
     throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0042({ message: '[vitehub] `sandbox.tasks` must be a plain object.' })
-  return { ...options } as SandboxTaskConfig
+  return { ...options }
 }
 
 function createSandboxTaskRuntimeConfig(config: SandboxTaskConfig | false, hosting?: string): SandboxTaskRuntimeConfig {
