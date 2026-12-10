@@ -5,7 +5,7 @@ import { consoleRpcHeader } from "../rpc"
 import { projectFetch } from "./project"
 
 import { consoleDiagnostic, consoleDiagnosticAction, consoleStatusDiagnosticCode, isConsoleDiagnosticCode, type ConsoleDiagnosticData } from "../diagnostics"
-import { consoleBootErrorDiagnostics } from "../client-diagnostics.ts"
+import { consoleBootErrorDiagnostics } from "../../../console-client-diagnostics.ts"
 
 const consoleApiMarker = "/_vitehub/api/"
 

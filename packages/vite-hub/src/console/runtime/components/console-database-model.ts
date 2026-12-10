@@ -1,4 +1,4 @@
-import { consoleClientErrorDiagnostics } from "../client-diagnostics.ts"
+import { consoleClientErrorDiagnostics } from "../../../console-client-diagnostics.ts"
 export interface ConsoleDatabaseCell {
   kind: "bigint" | "boolean" | "bytes" | "date" | "json" | "null" | "number" | "text";
   truncated?: true;

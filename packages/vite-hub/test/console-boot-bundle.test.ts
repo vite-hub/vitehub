@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { consoleBootLucideNames, consoleLucideNames, consoleRouteLucideNames } from "../src/console/icon-bundle.ts"
-import { consoleBootErrorDefinitions, consoleBootErrorDiagnostics, consoleClientErrorDefinitions, consoleClientErrorDiagnostics } from "../src/console/runtime/client-diagnostics.ts"
+import { consoleBootErrorDefinitions, consoleBootErrorDiagnostics, consoleClientErrorDefinitions, consoleClientErrorDiagnostics } from "../src/console-client-diagnostics.ts"
 import { viteHubErrorDiagnostics } from "../src/error-diagnostics.ts"
 
 describe("Console boot icon split", () => {

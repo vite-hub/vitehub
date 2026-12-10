@@ -2,7 +2,7 @@ import { isVitehubOwnedPath } from "@vite-hub/internal/owned-paths"
 
 import { ConsoleRequestError, requestConsole } from "./request"
 import { consoleMediaType } from "./media-library"
-import { consoleClientErrorDiagnostics } from "../client-diagnostics.ts"
+import { consoleClientErrorDiagnostics } from "../../../console-client-diagnostics.ts"
 
 import type { ConsoleMediaAccess, ConsoleMediaClient, ConsoleMediaFile, ConsoleMediaListing } from "./media-library"
 

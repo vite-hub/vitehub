@@ -1,5 +1,5 @@
 import { requestConsole } from "./request.ts"
-import { consoleClientErrorDiagnostics } from "../client-diagnostics.ts"
+import { consoleClientErrorDiagnostics } from "../../../console-client-diagnostics.ts"
 
 /** One Workflow run as the Workflows page shows it. */
 export interface ConsoleWorkflowRunView {

@@ -26,7 +26,7 @@ import ConsoleState from "./console-state.vue";
 import ConsoleWorkflowActions from "./console-workflow-actions.vue";
 import ConsoleValue from "./console-value.vue";
 import ConsoleWorkspaceBrowser from "./console-workspace-browser.vue";
-import { consoleClientErrorDiagnostics } from "../client-diagnostics";
+import { consoleClientErrorDiagnostics } from "../../../console-client-diagnostics";
 import ConsoleEmpty from "./console-empty.vue";
 import ConsoleSection from "./console-section.vue";
 import Icon from "./console-icon.vue";

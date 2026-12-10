@@ -29,7 +29,7 @@ import { useConsoleToast } from "../client/toast"
 import { encodeAgentRouteParam, resolveConsoleRouteName } from "../console-route"
 import { parseConsoleSectionContent } from "../definitions"
 import { consoleOverviewShortcut, consoleSectionDetails, consoleSectionPageRouteName, consoleSectionRouteName, consoleSectionShortcut, groupConsoleSections } from "../sections"
-import { consoleClientErrorDiagnostics } from "../client-diagnostics";
+import { consoleClientErrorDiagnostics } from "../../../console-client-diagnostics";
 import Icon from "./console-icon.vue";
 import ConsoleSectionIcon from "./console-section-icon.vue";
 import { resolveConsoleAgentCatalog } from "./console-agent-list";

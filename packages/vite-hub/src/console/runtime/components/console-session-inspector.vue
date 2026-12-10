@@ -12,7 +12,7 @@ import { matchesWorkspaceFile } from "./console-workspace-file";
 import { useConsoleWordWrap } from "./console-wrap";
 import { consoleBytes } from "../client/format";
 import { requestConsole } from "../client/request";
-import { consoleClientErrorDiagnostics } from "../client-diagnostics";
+import { consoleClientErrorDiagnostics } from "../../../console-client-diagnostics";
 import ConsoleEmpty from "./console-empty.vue";
 import ConsoleMenu from "./console-menu.vue";
 import type { ConsoleMenuItem } from "./console-overlay";

@@ -1,22 +1,14 @@
 <script setup lang="ts">
-import { icons, type ViteHubIconName } from "@vite-hub/icons";
 import { computed } from "vue";
+import { consolePrimitiveIconBody, resolveConsolePrimitiveIconName } from "../primitive-icons";
 import Icon from "./console-icon.vue";
 
 const props = defineProps<{
   icon: string;
 }>();
 
-function isViteHubIconName(value: string): value is ViteHubIconName {
-  return Object.hasOwn(icons.icons, value);
-}
-
-const primitiveIcon = computed(() => {
-  const name = props.icon.replace(/^(?:i-vitehub-|vitehub:)/, "");
-  return isViteHubIconName(name) ? name : undefined;
-});
-
-const primitiveBody = computed(() => primitiveIcon.value ? icons.icons[primitiveIcon.value].body : undefined);
+const primitiveIcon = computed(() => resolveConsolePrimitiveIconName(props.icon));
+const primitiveBody = computed(() => primitiveIcon.value ? consolePrimitiveIconBody(primitiveIcon.value) : undefined);
 </script>
 
 <template>

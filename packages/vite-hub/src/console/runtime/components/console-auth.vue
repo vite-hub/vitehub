@@ -15,7 +15,7 @@ import type {
 import { Button } from "@ui-sdk/vue/button";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { consoleClientErrorDiagnostics } from "../client-diagnostics";
+import { consoleClientErrorDiagnostics } from "../../../console-client-diagnostics";
 import {
   authDate,
   authFieldValue,

@@ -1,5 +1,5 @@
 import { defineDiagnostics } from "nostics"
-import { consoleBootErrorDefinitions, consoleClientErrorDefinitions } from "./console/runtime/client-diagnostics.ts"
+import { consoleBootErrorDefinitions, consoleClientErrorDefinitions } from "./console-client-diagnostics.ts"
 
 /** The values that a top-level `vitehub()` option accepts, for `VITE_HUB_INVALID_OPTION`. */
 export type ViteHubOptionValueForm = "boolean" | "feature" | "object" | "off-or-object" | "string" | "string-or-function"

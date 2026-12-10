@@ -8,7 +8,7 @@ import type {
 import { Button } from "@ui-sdk/vue/button";
 import { computed, ref, watch } from "vue";
 import { changeAuthConsole } from "../client/auth-management";
-import { consoleClientErrorDiagnostics } from "../client-diagnostics";
+import { consoleClientErrorDiagnostics } from "../../../console-client-diagnostics";
 import { consoleDurationWords } from "../client/format";
 import { useConsoleToast } from "../client/toast";
 import ConsoleField from "./console-field.vue";

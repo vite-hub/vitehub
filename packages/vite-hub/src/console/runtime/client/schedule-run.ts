@@ -1,5 +1,5 @@
 import { requestConsole } from "./request.ts"
-import { consoleClientErrorDiagnostics } from "../client-diagnostics.ts"
+import { consoleClientErrorDiagnostics } from "../../../console-client-diagnostics.ts"
 
 /** One manual Schedule run as the Schedules page shows it. `unavailable` means the run did not start. */
 export interface ConsoleScheduleRunView {

@@ -1,5 +1,5 @@
 import { requestConsole } from "./request.ts"
-import { consoleClientErrorDiagnostics } from "../client-diagnostics.ts"
+import { consoleClientErrorDiagnostics } from "../../../console-client-diagnostics.ts"
 
 /** The counter of one policy of a Rate Limit, as the Console shows it. */
 export interface ConsoleRateLimitCounter {

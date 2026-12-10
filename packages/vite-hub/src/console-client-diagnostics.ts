@@ -21,6 +21,22 @@ export const consoleBootErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
 })
 
 export const consoleClientErrorDefinitions = {
+  VITE_HUB_CONSOLE_AUTH_PLUGIN_MISSING: {
+    why: "This page needs a Better Auth plugin that the app has not enabled.",
+    fix: "Open an Auth page that the Console lists, or add the Better Auth plugin of this page to the auth configuration of the app and deploy again.",
+  },
+  VITE_HUB_CONSOLE_INVOCATION_FILES_LIMIT: {
+    why: "Use at most ten images.",
+    fix: "Attach at most ten images to one message. Send the other images in a second message.",
+  },
+  VITE_HUB_CONSOLE_JSON_INVALID: {
+    why: ({ subject }: { subject: "The payload" | "This value" }) => `${subject} is not valid JSON.`,
+    fix: "Correct the JSON in the editor. Put strings and keys in double quotes, and remove a comma after the last item of an object or array.",
+  },
+  VITE_HUB_CONSOLE_NUMBER_REQUIRED: {
+    why: "Enter a number.",
+    fix: "Enter a number in the field before you save it.",
+  },
   VITE_HUB_R0042: {
     ...dynamicError,
     fix: "Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.",
@@ -80,22 +96,6 @@ export const consoleClientErrorDefinitions = {
   VITE_HUB_R0109: {
     ...dynamicError,
     fix: "Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.",
-  },
-  VITE_HUB_CONSOLE_AUTH_PLUGIN_MISSING: {
-    why: "This page needs a Better Auth plugin that the app has not enabled.",
-    fix: "Open an Auth page that the Console lists, or add the Better Auth plugin of this page to the auth configuration of the app and deploy again.",
-  },
-  VITE_HUB_CONSOLE_INVOCATION_FILES_LIMIT: {
-    why: "Use at most ten images.",
-    fix: "Attach at most ten images to one message. Send the other images in a second message.",
-  },
-  VITE_HUB_CONSOLE_JSON_INVALID: {
-    why: ({ subject }: { subject: "The payload" | "This value" }) => `${subject} is not valid JSON.`,
-    fix: "Correct the JSON in the editor. Put strings and keys in double quotes, and remove a comma after the last item of an object or array.",
-  },
-  VITE_HUB_CONSOLE_NUMBER_REQUIRED: {
-    why: "Enter a number.",
-    fix: "Enter a number in the field before you save it.",
   },
 } as const
 

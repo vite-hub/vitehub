@@ -63,10 +63,12 @@ function buildIconCollection(set: IconSet, names: readonly string[]) {
   const icons: IconSet["icons"] = {};
   const aliases: Record<string, { parent: string }> = {};
   for (const name of names) {
-    if (set.icons[name]) icons[name] = set.icons[name];
-    const parent = set.aliases?.[name]?.parent;
-    if (parent && set.icons[parent]) {
-      icons[parent] = set.icons[parent];
+    const icon = Object.hasOwn(set.icons, name) ? set.icons[name] : undefined;
+    if (icon) icons[name] = icon;
+    const parent = set.aliases && Object.hasOwn(set.aliases, name) ? set.aliases[name]?.parent : undefined;
+    const parentIcon = parent && Object.hasOwn(set.icons, parent) ? set.icons[parent] : undefined;
+    if (parent && parentIcon) {
+      icons[parent] = parentIcon;
       aliases[name] = { parent };
     }
   }

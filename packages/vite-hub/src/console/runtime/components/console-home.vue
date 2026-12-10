@@ -26,7 +26,7 @@ import ConsoleSearch from "./console-search.vue";
 import ConsoleSectionIcon from "./console-section-icon.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
-import { consoleClientErrorDiagnostics } from "../client-diagnostics";
+import { consoleClientErrorDiagnostics } from "../../../console-client-diagnostics";
 import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 
 const props = defineProps<{

@@ -3,7 +3,7 @@ import { watch } from "vue"
 
 import { requestConsole } from "./request.ts"
 import { encodeAgentRouteParam } from "../console-route.ts"
-import { consoleClientErrorDiagnostics } from "../client-diagnostics.ts"
+import { consoleClientErrorDiagnostics } from "../../../console-client-diagnostics.ts"
 
 import type { AgentInvocationCancelResult } from "@vite-hub/agent"
 import type { FileUIPart } from "ai"

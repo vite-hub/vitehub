@@ -1,4 +1,4 @@
-import { consoleBootErrorDiagnostics } from "./client-diagnostics.ts"
+import { consoleBootErrorDiagnostics } from "../../console-client-diagnostics.ts"
 import { decodeRouteSegment, encodeRouteSegment } from "@vite-hub/runtime/internal/console"
 export const consoleDatabasesSchemaPath = "/databases/:database/schema/diagram"
 export const consoleDatabasesTablePath = "/databases/:database?/:table?"
