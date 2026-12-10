@@ -240,7 +240,7 @@ Call `pollGmailChannel()` from a [Schedule](/docs/schedule). Each call reads new
 
 ```ts [server/schedules/gmail-poll.ts]
 import { defineSchedule } from 'vite-hub/schedule'
-import { pollGmailChannel } from 'vite-hub/channels/adapters'
+import { pollGmailChannel } from 'vite-hub/agent/channels'
 import { inbox } from '../agents/labeller'
 
 export default defineSchedule({
@@ -276,7 +276,7 @@ Gmail stops the watch seven days after the last renewal. The push route renews i
 
 ```ts [server/schedules/gmail-watch.ts]
 import { defineSchedule } from 'vite-hub/schedule'
-import { syncGmailChannel } from 'vite-hub/channels/adapters'
+import { syncGmailChannel } from 'vite-hub/agent/channels'
 import { inbox } from '../agents/labeller'
 
 export default defineSchedule({
@@ -363,7 +363,7 @@ Server code reads the same status with `gmailChannelStatus()`, for example for a
 
 ```ts [server/api/health.get.ts]
 import { defineEventHandler } from 'vite-hub/server'
-import { gmailChannelStatus } from 'vite-hub/channels/adapters'
+import { gmailChannelStatus } from 'vite-hub/agent/channels'
 import { inbox } from '../agents/labeller'
 
 export default defineEventHandler(async () => {
@@ -404,7 +404,7 @@ See [Replay Channel history](/docs/agents/channel-replay#replay-channel-history)
 
 ```ts [server/api/old-promotions.get.ts]
 import { defineEventHandler } from 'vite-hub/server'
-import { gmailClient } from 'vite-hub/channels/adapters'
+import { gmailClient } from 'vite-hub/agent/channels'
 import { getRuntimeContext } from 'vite-hub/runtime'
 import { inbox } from '../agents/labeller'
 

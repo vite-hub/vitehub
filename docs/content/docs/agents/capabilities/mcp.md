@@ -139,7 +139,7 @@ export default defineAgent({
 import { defineAgent } from 'vite-hub/agent'
 import { mcp } from 'vite-hub/agent/capabilities'
 import { authenticated } from 'vite-hub/auth/agent'
-import { webChat } from 'vite-hub/channels/adapters'
+import { webChat } from 'vite-hub/agent/channels'
 import { appMcp } from 'vite-hub/mcp/agent'
 
 export default defineAgent({
