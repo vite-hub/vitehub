@@ -110,6 +110,26 @@ describe("cdpBrowser({ egress: \"vitehub-sidecar\" })", () => {
     expect(endpoints).toEqual([])
   })
 
+  it.each([
+    ["redirects", () => new Response(null, { headers: { location: "http://other:9222/json/version" }, status: 302 })],
+    ["refuses the host", () => new Response("Host header is specified and is not an IP address or localhost.", { status: 500 })],
+  ])("fails closed when sidecar discovery %s (#6604)", async (_name, discovery) => {
+    const endpoints = stubSocket()
+    const lookup = vi.spyOn(dns, "lookup").mockRejectedValue(new Error("Unexpected DNS fallback"))
+    syncBuiltinESMExports()
+    const fetch = vi.fn(async (input: URL | string, _init?: RequestInit) => new URL(input).pathname === "/vitehub/sidecar"
+      ? Response.json({ browser: "/devtools/browser/abc", egress: "connections" })
+      : discovery())
+    vi.stubGlobal("fetch", fetch)
+
+    await expect(cdpBrowser({ egress: "vitehub-sidecar", url: "http://browser:9222" }).open({ network: "public" })).rejects.toMatchObject({
+      code: "BROWSER_PROVIDER_ERROR",
+    })
+    expect(fetch).toHaveBeenLastCalledWith(new URL("http://browser:9222/json/version"), expect.objectContaining({ redirect: "manual" }))
+    expect(lookup).not.toHaveBeenCalled()
+    expect(endpoints).toEqual([])
+  })
+
   it("does not ask for the handshake without network: \"public\"", async () => {
     stubSocket()
     const fetch = vi.fn(async () => Response.json({ webSocketDebuggerUrl: "ws://127.0.0.1:9222/devtools/browser/abc" }))

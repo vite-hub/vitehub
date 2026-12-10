@@ -67,12 +67,12 @@ async function readJson(response: Response, operation: string): Promise<Record<s
 
 const hostCheckRejection = "Host header is specified and is not an IP address or localhost."
 
-async function readVersion(base: URL, headers: Record<string, string> | undefined): Promise<Record<string, unknown> | "host refused"> {
+async function readVersion(base: URL, headers: Record<string, string> | undefined, sidecar: boolean): Promise<Record<string, unknown> | "host refused"> {
   const operation = "read the CDP version endpoint"
   const abort = new AbortController()
   return await withBrowserTimeout(
-    fetch(devtoolsUrl(base, "/json/version"), { headers, signal: abort.signal }).then(async (response) => {
-      if (response.status === 500 && (await response.clone().text()).trim() === hostCheckRejection) return "host refused"
+    fetch(devtoolsUrl(base, "/json/version"), { headers, ...(sidecar ? { redirect: "manual" } : {}), signal: abort.signal }).then(async (response) => {
+      if (!sidecar && response.status === 500 && (await response.clone().text()).trim() === hostCheckRejection) return "host refused"
       return await readJson(response, operation)
     }),
     () => browserProviderError("cdp", operation),
@@ -99,8 +99,8 @@ async function readVersionByAddress(endpoint: URL, headers: Record<string, strin
   )
 }
 
-async function browserSocketUrlOnEndpointHost(endpoint: URL, headers: Record<string, string> | undefined): Promise<string> {
-  const direct = await readVersion(endpoint, headers)
+async function browserSocketUrlOnEndpointHost(endpoint: URL, headers: Record<string, string> | undefined, sidecar: boolean): Promise<string> {
+  const direct = await readVersion(endpoint, headers, sidecar)
   const { base, version } = direct === "host refused"
     ? await readVersionByAddress(endpoint, headers)
     : { base: endpoint, version: direct }
@@ -212,7 +212,7 @@ export function cdpBrowser(options: CDPBrowserOptions): BrowserDriver<CDPBrowser
       }
       const id = `cdp:${++nextSession}`
       try {
-        const endpoint = http ? await browserSocketUrlOnEndpointHost(base, headers) : base.href
+        const endpoint = http ? await browserSocketUrlOnEndpointHost(base, headers, sidecarBrowser !== undefined) : base.href
         if (sidecarBrowser && new URL(endpoint).pathname !== sidecarBrowser) {
           throw browserErrorDiagnostics.BROWSER_SIDECAR_UNAVAILABLE({ reason: "the handshake names another browser", url: base.origin })
         }
