@@ -53,7 +53,7 @@ import { parsedAgentMessageMetaState, parseAgentMessageMeta, withParsedAgentMess
 import {
   bindMessageChannelInstructions,
 } from "./internal/channels.ts"
-import { agentInvocationCallbackContextValues, agentInvocationConfigurationUpdatedContextKey, agentInvocationRunId, agentInvocationWorkflowBinding, createAgentInvocationContextStore } from "./invocation-context.ts"
+import { agentInspectedInvocationContextKey, agentInvocationCallbackContextValues, agentInvocationConfigurationUpdatedContextKey, agentInvocationRunId, agentInvocationWorkflowBinding, createAgentInvocationContextStore } from "./invocation-context.ts"
 import { agentInvocationCallerAbortSignal, copyAgentInvocationCallerAbortSignal, markAgentInvocationCallerAbortSignal } from "./internal/invocation-input.ts"
 import { bindAgentRunEvents, type AgentRunEventPublisher } from "./run-events.ts"
 import { agentInvocationsDisabledKey, agentInvocationsFallbackKey, resolveAgentInvocationsSetting, resolveFallbackAgentInvocations, type AgentInvocationsSetting } from "./invocations/app.ts"
@@ -2051,13 +2051,17 @@ async function createAgentInvocationContext<
       runtime: { name: runtimeContext.runtime },
     })
     if (invocationJournal) {
+      const journalTraceLog = invocationJournal.context.traceLog
+      const journalKeepsInspection = invocationJournal.configuration === "content" || Boolean(journalTraceLog
+        && agentInvocationJournalContentTraceLogSymbol in journalTraceLog)
+      if (journalKeepsInspection && runtimeContext.capabilities?.console && invocationJournal.agentName) {
+        invocationContext.set(agentInspectedInvocationContextKey, { agentName: invocationJournal.agentName, runId: invocationJournal.context.run?.runId }, { overwrite: true })
+      }
       const traceConfiguration = async () => {
         if (capabilityPreparationPending) return
         const configuration = getAgentTelemetryConfiguration(invocationContext)?.value
         if (!configuration) return
-        const journalTraceLog = invocationJournal.context.traceLog
-        const persistedConfiguration = invocationJournal.configuration === "content" || (journalTraceLog
-          && agentInvocationJournalContentTraceLogSymbol in journalTraceLog)
+        const persistedConfiguration = journalKeepsInspection
           ? configuration
           : agentTelemetryConfigurationForContent(configuration, {})
         await runtimeContext.traceLog?.append({
