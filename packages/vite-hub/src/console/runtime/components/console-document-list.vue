@@ -159,7 +159,9 @@ async function load(append = false): Promise<void> {
   error.value = undefined;
   if (append) loadingMore.value = true;
   else loading.value = true;
-  const [field, direction] = sort.value.split(":");
+  const separator = sort.value.lastIndexOf(":");
+  const field = sort.value.slice(0, separator);
+  const direction = sort.value.slice(separator + 1);
   try {
     const result = await props.client.list(props.collection.name, {
       cursor: append ? page.value?.nextCursor ?? undefined : undefined,
@@ -167,7 +169,7 @@ async function load(append = false): Promise<void> {
       filter: filterQuery(),
       limit: 50,
       search: search.value.trim() || undefined,
-      sort: { direction: direction === "desc" ? "desc" : "asc", field: field! },
+      sort: { direction: direction === "desc" ? "desc" : "asc", field },
       scheduled: state.value === "scheduled" || undefined,
       state: state.value === "all" || state.value === "scheduled" ? undefined : state.value,
     });
