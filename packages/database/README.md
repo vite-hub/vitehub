@@ -92,6 +92,8 @@ if (lease) {
 
 `useOutbox()` from `@vite-hub/database` is the transactional outbox of the Default Database, in the table `vitehub_outbox`, which the first call creates. Queue uses it for `send(payload, { transaction: tx })` on drivers that keep jobs outside the Database. See the Queue README. You do not need to call it.
 
+`joinTransaction(db, tx)` throws unless `tx` is an open transaction of `db`, or one nested in it: `DATABASE_AFTER_COMMIT_NO_TRANSACTION`, `DATABASE_TRANSACTION_ENDED`, or `DATABASE_AFTER_COMMIT_WRONG_DATABASE`. A primitive that writes in the transaction of the caller, such as Daemon state, calls it first.
+
 ## Vite Integration
 
 `db.batch()` works on every driver: local SQLite, libSQL, D1, D1 HTTP, PGlite, and Postgres.
