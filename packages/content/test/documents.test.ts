@@ -657,12 +657,12 @@ describe("document collections", { timeout: 30_000 }, () => {
     const foreign = await facade.history.commit({ ref: "draft", ifHead: head!.id, changes: { put: { "posts/third.md": "---\ntitle: Third\ndate: 2026-01-01\n---\n" } } })
 
     const draft = { first: edited.revision, second: second.revision, third: foreign.id }
-    const createdAt = async (id: string) => (await (await facade.history.open(id)).revision).createdAt
-    const expected = { first: await createdAt(draft.first), second: await createdAt(draft.second), third: foreign.createdAt }
+    const createdAt = async (id: string) => (await (await facade.history.open(id)).revision).createdAt.toISOString()
+    const expected = { first: await createdAt(draft.first), second: await createdAt(draft.second), third: foreign.createdAt.toISOString() }
     expect(edited.updatedAt).toBe(expected.first)
     expect(first.updatedAt).not.toBe(edited.updatedAt)
     expect(updatedAt(await posts.list({ ref: "draft" }))).toEqual(expected)
-    expect(updatedAt(await posts.list())).toEqual({ first: published!.createdAt })
+    expect(updatedAt(await posts.list())).toEqual({ first: published!.createdAt.toISOString() })
     expect((await posts.get("second", { ref: "draft" }))?.updatedAt).toBe(expected.second)
 
     const other = defineContent({ workspace, collections: { posts: documents({ path: "posts/**/*.md", fields }) }, logger: false })

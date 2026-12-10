@@ -173,7 +173,7 @@ describe("vitehub content import", { timeout: 30_000 }, () => {
       documents: [{ change: "add", collection: "posts", id: "hello" }],
       pending: true,
       pullRequest,
-      revision: { createdAt: new Date().toISOString(), id: "branch-revision", parentId: null, ref: "vitehub/publish/test" },
+      revision: { createdAt: new Date(), id: "branch-revision", parentId: null, ref: "vitehub/publish/test" },
     })
     const result = await run("import", "posts", "import", "--publish", ...(json ? ["--json"] : []))
     expect(result.code).toBe(0)

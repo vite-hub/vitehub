@@ -521,7 +521,7 @@ function writeRevisions(result: ContentDevRevisionsResult, context: ContentCliCo
   for (const revision of result.revisions) {
     const content: unknown = revision.metadata?.content
     const action: unknown = isRecord(content) ? content.action : undefined
-    context.stdout.write(`${[revision.id, revision.createdAt, String(action) === action ? action : "", revision.message ?? ""].filter(Boolean).join("  ")}\n`)
+    context.stdout.write(`${[revision.id, new Date(revision.createdAt).toISOString(), String(action) === action ? action : "", revision.message ?? ""].filter(Boolean).join("  ")}\n`)
   }
   if (result.cursor) context.stderr.write(`More revisions may exist. Next page: --cursor ${result.cursor}\n`)
 }

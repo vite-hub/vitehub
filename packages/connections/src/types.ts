@@ -413,14 +413,14 @@ export interface ConnectionActionInfo {
 
 export interface ConnectionInspection {
   account?: ConnectionAccount
-  expiresAt?: string
+  expiresAt?: Date
   chatgpt?: {
     clientId?: string
     hostId: string
     plan: "enabled" | "disabled"
   }
   actions: ConnectionActionInfo[]
-  connectedAt?: string
+  connectedAt?: Date
   /** ChatGPT uses loopback OAuth; ordinary OAuth providers also support website callbacks. */
   credential: "api-key" | "app-password" | "oauth2" | "chatgpt"
   /** The provider's MCP endpoint, when it declares one. */
@@ -433,7 +433,7 @@ export interface ConnectionInspection {
   keyError?: string
   name: string
   provider: string
-  refreshedAt?: string
+  refreshedAt?: Date
   scopes: {
     declared: string[]
     granted: string[]
@@ -447,8 +447,8 @@ export type ConnectionApprovalStatus = "approved" | "denied" | "executed" | "fai
 export interface ConnectionApproval {
   action: string
   actor: string
-  createdAt: string
-  decidedAt?: string
+  createdAt: Date
+  decidedAt?: Date
   decidedBy?: string
   error?: string
   id: string
