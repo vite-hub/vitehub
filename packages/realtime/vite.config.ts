@@ -58,7 +58,7 @@ function browserLib0Shims() {
       return null
     },
     load(id: string) {
-      return browserLib0VirtualModules[id] ?? null
+      return Object.hasOwn(browserLib0VirtualModules, id) ? browserLib0VirtualModules[id] : null
     },
   }
 }

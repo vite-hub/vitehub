@@ -15,6 +15,7 @@ class FakeNoticeSocket {
   binaryType = "blob"
   sent: Array<string | Uint8Array> = []
   closed = false
+  deferClose = false
   onopen: (() => void) | null = null
   onmessage: ((event: { data: unknown }) => void) | null = null
   onerror: (() => void) | null = null
@@ -40,6 +41,12 @@ class FakeNoticeSocket {
   close(): void {
     if (this.closed) return
     this.closed = true
+    this.readyState = 2
+    if (this.deferClose) return
+    this.finishClose()
+  }
+
+  finishClose(): void {
     this.readyState = this.CLOSED
     this.onclose?.()
   }
@@ -61,14 +68,14 @@ describe("connectRealtimeNotices", () => {
     const room = connectRealtimeNotices("hosted-comments", "projects/p 1", {
       baseURL: "/console/",
       origin: "https://app.example",
-      params: { token: "tok-1" },
+      params: { token: "tok-1", notices: "0" },
     })
     room.onStatus(status => statuses.push(status))
     room.onNotice(body => received.push(body))
 
     try {
       const socket = FakeNoticeSocket.sockets[0]!
-      expect(socket.url).toBe("wss://app.example/console/_vitehub/realtime/hosted-comments/projects/p%201?token=tok-1")
+      expect(socket.url).toBe("wss://app.example/console/_vitehub/realtime/hosted-comments/projects/p%201?token=tok-1&notices=1")
       expect(socket.binaryType).toBe("arraybuffer")
       expect(room.status()).toBe("connecting")
 
@@ -104,7 +111,8 @@ describe("connectRealtimeNotices", () => {
     const room = connectRealtimeNotices("hosted-comments", "p-1")
     try {
       const first = FakeNoticeSocket.sockets[0]!
-      expect(first.url).toBe("ws://localhost:3000/_vitehub/realtime/hosted-comments/p-1")
+      first.deferClose = true
+      expect(first.url).toBe("ws://localhost:3000/_vitehub/realtime/hosted-comments/p-1?notices=1")
       first.open()
 
       vi.advanceTimersByTime(15_000)
@@ -123,6 +131,7 @@ describe("connectRealtimeNotices", () => {
       expect(FakeNoticeSocket.sockets).toHaveLength(2)
       const second = FakeNoticeSocket.sockets[1]!
       second.open()
+      first.finishClose()
       expect(room.status()).toBe("connected")
 
       room.destroy()

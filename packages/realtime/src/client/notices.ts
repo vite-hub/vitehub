@@ -19,7 +19,7 @@ export interface RealtimeNoticesOptions {
    * page's own origin. The definition must let that page's origin in with `origins`.
    */
   origin?: string
-  /** Query parameters sent to the definition's authorization on connection. */
+  /** Query parameters sent to the Definition's authorization on connection. `notices` is reserved. */
   params?: Record<string, string>
 }
 
@@ -71,8 +71,8 @@ function decodeNotice(bytes: Uint8Array): { body: unknown } | undefined {
 }
 
 /**
- * Joins one room of a Realtime Definition only to receive server `notify()` notices. It opens a plain WebSocket with
- * keepalive and reconnect, and loads no Yjs document or awareness code.
+ * Joins a presence room with `document: false` and without `requests: true` to receive server `notify()` notices.
+ * It opens a plain WebSocket with keepalive and reconnect, and loads no Yjs document or awareness code.
  */
 export function connectRealtimeNotices<TName extends string>(definition: TName, documentId: string, options?: RealtimeNoticesOptions): RealtimeNoticesRoom<RealtimeSchemaOf<TName>>
 export function connectRealtimeNotices(definition: string, documentId: string, options: RealtimeNoticesOptions = {}): RealtimeNoticesRoom {
@@ -90,8 +90,9 @@ export function connectRealtimeNotices(definition: string, documentId: string, o
   const protocol = app.protocol === "https:" ? "wss:" : "ws:"
   const base = `${protocol}//${app.host}${resolveRealtimeApplicationPath(`/_vitehub/realtime/${encodeURIComponent(definition)}`, options.baseURL)}`
   const room = documentId.split("/").map(encodeURIComponent).join("/")
-  const query = options.params ? new URLSearchParams(options.params).toString() : ""
-  const target = `${base}/${room}${query ? `?${query}` : ""}`
+  const query = new URLSearchParams(options.params)
+  query.set("notices", "1")
+  const target = `${base}/${room}?${query}`
 
   function setStatus(next: RealtimeNoticesStatus): void {
     if (currentStatus === next) return
@@ -124,9 +125,19 @@ export function connectRealtimeNotices(definition: string, documentId: string, o
     clearTimeout(reconnectTimer)
     reconnectTimer = undefined
     setStatus("connecting")
+    if (destroyed) return
     const socket = new WebSocket(target)
     socket.binaryType = "arraybuffer"
     active = socket
+
+    function retire(): void {
+      if (active !== socket) return
+      active = undefined
+      clearKeepalive()
+      if (socket.readyState === socket.OPEN || socket.readyState === socket.CONNECTING) socket.close()
+      scheduleReconnect()
+      setStatus("disconnected")
+    }
 
     socket.onopen = () => {
       if (destroyed || active !== socket) {
@@ -135,19 +146,16 @@ export function connectRealtimeNotices(definition: string, documentId: string, o
       }
       reconnects = 0
       lastReceived = Date.now()
-      setStatus("connected")
       clearKeepalive()
       keepaliveTimer = setInterval(() => {
-        if (destroyed || active !== socket) {
-          clearKeepalive()
-          return
-        }
+        if (active !== socket) return
         if (Date.now() - lastReceived > silentReconnectMs) {
-          socket.close()
+          retire()
           return
         }
         if (socket.readyState === socket.OPEN) socket.send(keepalivePing)
       }, keepaliveIntervalMs)
+      setStatus("connected")
     }
 
     socket.onmessage = (event: MessageEvent) => {
@@ -169,19 +177,8 @@ export function connectRealtimeNotices(definition: string, documentId: string, o
       }
     }
 
-    socket.onerror = () => {
-      if (active === socket && (socket.readyState === socket.OPEN || socket.readyState === socket.CONNECTING)) {
-        socket.close()
-      }
-    }
-
-    socket.onclose = () => {
-      if (active !== socket) return
-      active = undefined
-      clearKeepalive()
-      setStatus("disconnected")
-      scheduleReconnect()
-    }
+    socket.onerror = retire
+    socket.onclose = retire
   }
 
   const onOnline = () => {

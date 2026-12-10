@@ -82,6 +82,16 @@ function durableRealtimeRequest(exec: (query: string, ...bindings: unknown[]) =>
 }
 
 describe("realtime server handler", () => {
+  it("refuses notice subscriptions to document rooms before loading the document", async () => {
+    const handler = createRealtimeHandler(realtimeRegistry())
+    const response = await handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/page.md?notices=1", {
+      headers: { upgrade: "websocket" },
+    }))
+
+    expect(response.status).toBe(400)
+    expect(serverMocks.openWorkspaceFiles).not.toHaveBeenCalled()
+  })
+
   it.each(["", "/portal", "/nested/portal"])("accepts document and event connections below app base %s", async (base) => {
     serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
       exists: vi.fn().mockResolvedValue(false),

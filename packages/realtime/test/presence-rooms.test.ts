@@ -125,7 +125,7 @@ describe("rooms of a definition without a document", () => {
   it("sends notices without sharing awareness in a notice-only room", async () => {
     const server = createTestServer({ ...presenceDefinition(), awareness: false })
     const ada = await server.connect("drops/abc")
-    const grace = await server.connect("drops/abc")
+    const grace = await server.connect("drops/abc?notices=1")
     createClientAwareness(ada).set({ user: { name: "Ada" } })
     await settle()
 
@@ -133,6 +133,16 @@ describe("rooms of a definition without a document", () => {
 
     expect(presence(grace).has(ada.doc.clientID)).toBe(false)
     expect(grace.notices).toEqual(["changed"])
+  })
+
+  it("refuses notice subscriptions to request rooms without restricting ordinary clients", async () => {
+    const server = createTestServer({ ...presenceDefinition(), requests: true })
+    const subscriber = await server.connect("drops/abc?notices=1")
+    const client = await server.connect("drops/abc")
+
+    expect(subscriber.closed).toEqual({ code: 400, reason: "rejected" })
+    expect(client.closed).toBeUndefined()
+    client.close()
   })
 
   it("reaches the Durable Object below the app base for every room call", async () => {
