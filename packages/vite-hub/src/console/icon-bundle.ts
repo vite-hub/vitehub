@@ -1,15 +1,20 @@
-import { globSync, readFileSync } from "node:fs";
+import { existsSync, globSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 
 import { invariant } from "@vite-hub/internal/invariant";
 import type { Plugin } from "vite";
 
 import { consoleContributedSectionIcons } from "./contributions";
 
-const virtualId = "virtual:vitehub-console-icons";
+const routeVirtualId = "virtual:vitehub-console-icons/routes";
 const consoleSource = import.meta.dirname;
 const lucideName = /\bi-lucide-([a-z0-9]+(?:-[a-z0-9]+)*)\b/g;
+const staticRelativeImport = /^(?:import|export)\s+(?!type\s)(?:[^;"']*?\sfrom\s+)?["'](\.[^"']+)["']/gm;
+const bootIconRoots = [
+  "runtime/client/main.js",
+  "runtime/components/console-account-sign-in.vue",
+];
 
 interface IconSet {
   aliases?: Record<string, { parent: string }>;
@@ -23,44 +28,94 @@ function isIconSet(value: unknown): value is IconSet {
   return typeof value.icons === "object" && value.icons !== null;
 }
 
-/** The Lucide names that the Console sources and the contributed sections use, without the `i-lucide-` prefix. */
-export function consoleLucideNames(): string[] {
+function resolveConsoleSourceImport(importer: string, specifier: string): string | undefined {
+  const base = resolve(dirname(importer), specifier);
+  const candidates = [base, `${base}.ts`, `${base}.js`, `${base}.vue`, resolve(base, "index.ts")];
+  for (const candidate of candidates) {
+    if (candidate.startsWith(consoleSource) && existsSync(candidate) && statSync(candidate).isFile()) return candidate;
+  }
+}
+
+function collectBootFiles(): string[] {
+  const visited = new Set<string>();
+  const walk = (file: string): void => {
+    if (visited.has(file) || !existsSync(file)) return;
+    visited.add(file);
+    const source = readFileSync(file, "utf8");
+    for (const match of source.matchAll(staticRelativeImport)) {
+      const target = resolveConsoleSourceImport(file, match[1]!);
+      if (target) walk(target);
+    }
+  };
+  for (const root of bootIconRoots) walk(resolve(consoleSource, root));
+  return [...visited].sort();
+}
+
+function extractLucideNames(sources: readonly string[]): string[] {
   const names = new Set<string>();
-  const files = globSync("**/*.{js,ts,vue}", { cwd: consoleSource, exclude: name => name === "node_modules" || /\.test\.[jt]s$/.test(name) });
-  const sources = [...files.map(file => readFileSync(resolve(consoleSource, file), "utf8")), ...consoleContributedSectionIcons];
   for (const source of sources) {
     for (const match of source.matchAll(lucideName)) names.add(match[1]!);
   }
   return [...names].sort();
 }
 
+function buildIconCollection(set: IconSet, names: readonly string[]) {
+  const icons: IconSet["icons"] = {};
+  const aliases: Record<string, { parent: string }> = {};
+  for (const name of names) {
+    if (set.icons[name]) icons[name] = set.icons[name];
+    const parent = set.aliases?.[name]?.parent;
+    if (parent && set.icons[parent]) {
+      icons[parent] = set.icons[parent];
+      aliases[name] = { parent };
+    }
+  }
+  return { prefix: "lucide", icons, aliases, width: set.width, height: set.height };
+}
+
+/** The Lucide names that the Console boot shell and sign-in gate use, without the `i-lucide-` prefix. */
+export function consoleBootLucideNames(): string[] {
+  return extractLucideNames(collectBootFiles().map(file => readFileSync(file, "utf8")));
+}
+
+/** The Lucide names that the Console sources and the contributed sections use, without the `i-lucide-` prefix. */
+export function consoleLucideNames(): string[] {
+  const files = globSync("**/*.{js,ts,vue}", { cwd: consoleSource, exclude: name => name === "node_modules" || /\.test\.[jt]s$/.test(name) });
+  return extractLucideNames([...files.map(file => readFileSync(resolve(consoleSource, file), "utf8")), ...consoleContributedSectionIcons]);
+}
+
+/** The Lucide names that only lazy Console routes and contributed sections use, without the `i-lucide-` prefix. */
+export function consoleRouteLucideNames(): string[] {
+  const boot = new Set(consoleBootLucideNames());
+  return consoleLucideNames().filter(name => !boot.has(name));
+}
+
 /**
- * Bundles the Lucide icons of the Console sources, so the first paint draws them with no request: the Console CSP
- * blocks the Iconify API, and `deferLucideIcons()` loads the full set only after the first render. Contributed sections
- * declare their icons in owner packages, so their names come from the section registry.
+ * Bundles the Lucide icons of the Console in two sets: the boot shell set for first paint, and the lazy route set
+ * loaded on first miss by `deferLucideIcons()`. Contributed sections declare their icons in owner packages, so their
+ * names come from the section registry.
  */
 export function consoleIcons(): Plugin {
+  let cachedSet: IconSet | undefined;
+  const loadLucideSet = (): IconSet => {
+    if (cachedSet) return cachedSet;
+    const require = createRequire(import.meta.url);
+    const set: unknown = JSON.parse(readFileSync(require.resolve("@iconify-json/lucide/icons.json"), "utf8"));
+    invariant(isIconSet(set), "@iconify-json/lucide/icons.json has an `icons` object");
+    cachedSet = set;
+    return set;
+  };
   return {
     name: "vitehub-console-icons",
-    resolveId: { filter: { id: /^virtual:vitehub-console-icons$/ }, handler: () => `\0${virtualId}` },
+    resolveId: {
+      filter: { id: /^virtual:vitehub-console-icons(?:\/routes)?$/ },
+      handler: id => `\0${id}`,
+    },
     load: {
-      filter: { id: /^\0virtual:vitehub-console-icons$/ },
-      handler() {
-        const require = createRequire(import.meta.url);
-        const set: unknown = JSON.parse(readFileSync(require.resolve("@iconify-json/lucide/icons.json"), "utf8"));
-        invariant(isIconSet(set), "@iconify-json/lucide/icons.json has an `icons` object");
-        const icons: IconSet["icons"] = {};
-        const aliases: Record<string, { parent: string }> = {};
-        for (const name of consoleLucideNames()) {
-          if (set.icons[name]) icons[name] = set.icons[name];
-          const parent = set.aliases?.[name]?.parent;
-          if (parent && set.icons[parent]) {
-            icons[parent] = set.icons[parent];
-            aliases[name] = { parent };
-          }
-        }
-        const collection = { prefix: "lucide", icons, aliases, width: set.width, height: set.height };
-        return `export default ${JSON.stringify(collection)};\n`;
+      filter: { id: /^\0virtual:vitehub-console-icons(?:\/routes)?$/ },
+      handler(id) {
+        const names = id === `\0${routeVirtualId}` ? consoleRouteLucideNames() : consoleBootLucideNames();
+        return `export default ${JSON.stringify(buildIconCollection(loadLucideSet(), names))};\n`;
       },
     },
   };

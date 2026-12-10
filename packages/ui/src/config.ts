@@ -1,11 +1,17 @@
-import type { App, Component, ComputedRef, InjectionKey, MaybeRefOrGetter, Plugin } from "vue";
+import type { App, Component, ComputedRef, Directive, InjectionKey, MaybeRefOrGetter, Plugin } from "vue";
 import { computed, inject, toValue } from "vue";
 import { iconComponentKey } from "./internal/icon-component.ts";
-import { vRing } from "./components/motion.ts";
-import { setMotionPressMode, type MotionPressMode } from "./motion/effects/press.ts";
-import { installMotion } from "./motion/install.ts";
+import type { MotionPressMode } from "./motion/effects/press.ts";
 
 export type { MotionPressMode } from "./motion/effects/press.ts";
+
+const lazyRing: Directive<HTMLElement, unknown> = {
+  updated(element, binding) {
+    if (binding.value && !binding.oldValue) {
+      void import("./motion/helpers/ring.ts").then(({ ring }) => ring(element));
+    }
+  },
+};
 
 /**
  * The icons that the parts render, by name. The names from `arrowLeft` to `stop` are Nuxt UI's `appConfig.ui.icons`
@@ -131,10 +137,22 @@ export function createViteHubUI(options: ViteHubUIOptions = {}): Plugin {
       app.provide(motionEnabledKey, motionEnabled);
       if (motionEnabled && typeof document !== "undefined") {
         const press = typeof options.motion === "object" ? options.motion.press : undefined;
-        if (press !== undefined) setMotionPressMode(press);
-        app.onUnmount(installMotion());
+        let stopped = false;
+        let uninstall: (() => void) | undefined;
+        app.onUnmount(() => {
+          stopped = true;
+          uninstall?.();
+        });
+        void Promise.all([
+          import("./motion/install.ts"),
+          press !== undefined ? import("./motion/effects/press.ts") : undefined,
+        ]).then(([{ installMotion }, pressModule]) => {
+          if (stopped) return;
+          if (press !== undefined && pressModule) pressModule.setMotionPressMode(press);
+          uninstall = installMotion();
+        });
       }
-      if (!app.directive("ring")) app.directive("ring", vRing);
+      if (!app.directive("ring")) app.directive("ring", lazyRing);
     },
   };
 }

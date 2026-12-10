@@ -26,7 +26,7 @@ import ConsoleSearch from "./console-search.vue";
 import ConsoleSectionIcon from "./console-section-icon.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
-import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
+import { consoleClientErrorDiagnostics } from "../client-diagnostics";
 import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 
 const props = defineProps<{
@@ -128,7 +128,7 @@ async function loadSections(quiet = false): Promise<void> {
   if (!quiet) loading.value = true;
   try {
     const navigation = await loadConsoleNavigation(props.sectionsBase);
-    if (!navigation) throw consoleNavigationError(props.sectionsBase) ?? viteHubErrorDiagnostics.VITE_HUB_R0101({ message: "The console could not load its configuration." });
+    if (!navigation) throw consoleNavigationError(props.sectionsBase) ?? consoleClientErrorDiagnostics.VITE_HUB_R0101({ message: "The console could not load its configuration." });
     if (request !== currentRequest) return;
     installedNavigation.value = navigation;
     sections.value = [...new Set(navigation.sections)];

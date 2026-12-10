@@ -1,5 +1,5 @@
 import { requestConsole } from "./request.ts"
-import { viteHubErrorDiagnostics } from "../../../error-diagnostics.ts"
+import { consoleClientErrorDiagnostics } from "../client-diagnostics.ts"
 
 /** One Workflow run as the Workflows page shows it. */
 export interface ConsoleWorkflowRunView {
@@ -23,7 +23,7 @@ export function parseConsoleWorkflowRun(value: unknown): ConsoleWorkflowRunView 
   const run = record(record(value)?.run)
   const id = text(run?.id)
   const status = text(run?.status)
-  if (!run || !id || !status) throw viteHubErrorDiagnostics.VITE_HUB_R0098({ message: "The Console returned an invalid Workflow run." })
+  if (!run || !id || !status) throw consoleClientErrorDiagnostics.VITE_HUB_R0098({ message: "The Console returned an invalid Workflow run." })
   const error = text(record(run.error)?.message)
   return {
     ...(error ? { error } : {}),
@@ -42,7 +42,7 @@ export function parseConsoleWorkflowPayload(raw: string): unknown {
     return JSON.parse(raw)
   }
   catch {
-    throw viteHubErrorDiagnostics.VITE_HUB_CONSOLE_JSON_INVALID({ subject: "The payload" })
+    throw consoleClientErrorDiagnostics.VITE_HUB_CONSOLE_JSON_INVALID({ subject: "The payload" })
   }
 }
 

@@ -5,7 +5,7 @@ import { consoleRpcHeader } from "../rpc"
 import { projectFetch } from "./project"
 
 import { consoleDiagnostic, consoleDiagnosticAction, consoleStatusDiagnosticCode, isConsoleDiagnosticCode, type ConsoleDiagnosticData } from "../diagnostics"
-import { viteHubErrorDiagnostics } from "../../../error-diagnostics.ts"
+import { consoleBootErrorDiagnostics } from "../client-diagnostics.ts"
 
 const consoleApiMarker = "/_vitehub/api/"
 
@@ -328,7 +328,7 @@ function assertConsolePage(page: Record<string, unknown>): void {
   const message = typeof page.error === "string" ? page.error : undefined
   const code = typeof page.errorCode === "string" ? page.errorCode : undefined
   if (!message && !code) return
-  const error = viteHubErrorDiagnostics.VITE_HUB_R0041({ message: message ?? `Console request failed with error code ${code}.` })
+  const error = consoleBootErrorDiagnostics.VITE_HUB_R0041({ message: message ?? `Console request failed with error code ${code}.` })
   if (code) Object.assign(error, { code })
   throw error
 }

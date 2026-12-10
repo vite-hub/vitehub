@@ -70,9 +70,11 @@ it("paginates Console usage in Cloudflare without Node compatibility", async () 
       await sourceModule("src/agent/console/usage.ts"),
       await agentUsageModule(),
       await sourceModule("src/error-diagnostics.ts"),
+      await sourceModule("src/console/runtime/client-diagnostics.ts"),
       ...await consoleHttpErrorModules(),
       { type: "ESModule", path: resolve(root, "src/agent/console/valibot"), contents: await readFile(new URL(import.meta.resolve("valibot")), "utf8") },
       { type: "ESModule", path: resolve(root, "src/nostics"), contents: await readFile(new URL(import.meta.resolve("nostics")), "utf8") },
+      { type: "ESModule", path: resolve(root, "src/console/runtime/nostics"), contents: await readFile(new URL(import.meta.resolve("nostics")), "utf8") },
     ],
   });
   try {

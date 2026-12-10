@@ -15,7 +15,7 @@ import type {
 import { Button } from "@ui-sdk/vue/button";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
+import { consoleClientErrorDiagnostics } from "../client-diagnostics";
 import {
   authDate,
   authFieldValue,
@@ -147,7 +147,7 @@ async function refresh() {
     }
     if (!config.storage.enabled) return;
     if (!config.pages.includes(page.value))
-      throw viteHubErrorDiagnostics.VITE_HUB_CONSOLE_AUTH_PLUGIN_MISSING();
+      throw consoleClientErrorDiagnostics.VITE_HUB_CONSOLE_AUTH_PLUGIN_MISSING();
     const query = { offset: offset.value, limit, search: search.value.trim(), filter: filter.value };
     let list: AuthConsoleList<unknown>;
     if (page.value === "users") {

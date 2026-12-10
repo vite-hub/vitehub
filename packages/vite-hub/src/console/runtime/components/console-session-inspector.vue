@@ -12,7 +12,7 @@ import { matchesWorkspaceFile } from "./console-workspace-file";
 import { useConsoleWordWrap } from "./console-wrap";
 import { consoleBytes } from "../client/format";
 import { requestConsole } from "../client/request";
-import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
+import { consoleClientErrorDiagnostics } from "../client-diagnostics";
 import ConsoleEmpty from "./console-empty.vue";
 import ConsoleMenu from "./console-menu.vue";
 import type { ConsoleMenuItem } from "./console-overlay";
@@ -448,7 +448,7 @@ async function loadFile(path: string) {
       ),
     );
     if (!matchesWorkspaceFile(loadedFile, path, workspace.value))
-      throw viteHubErrorDiagnostics.VITE_HUB_R0107({
+      throw consoleClientErrorDiagnostics.VITE_HUB_R0107({
         message: "The host returned a Workspace file for a different path or revision.",
       });
     if (fileRequest !== controller || selectedPath.value !== path) return;
@@ -503,7 +503,7 @@ function parseWorkspaceDescriptor(value: unknown): WorkspaceDescriptor {
     !repository ||
     !revision
   )
-    throw viteHubErrorDiagnostics.VITE_HUB_R0108({
+    throw consoleClientErrorDiagnostics.VITE_HUB_R0108({
       message: "The host returned an invalid Workspace descriptor.",
     });
   const validatedPaths = paths.filter((path): path is string => path !== undefined);
@@ -539,7 +539,7 @@ function parseWorkspaceFile(value: unknown): WorkspaceFile {
   const provenanceValue = record(file?.provenance);
   const source = stringValue(provenanceValue?.source);
   if (content === undefined || !path || !revision || size === undefined)
-    throw viteHubErrorDiagnostics.VITE_HUB_R0109({
+    throw consoleClientErrorDiagnostics.VITE_HUB_R0109({
       message: "The host returned an invalid Workspace file.",
     });
   const result: WorkspaceFile = { content, path, revision, size };

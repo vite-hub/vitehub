@@ -2,7 +2,7 @@ import { isVitehubOwnedPath } from "@vite-hub/internal/owned-paths"
 
 import { ConsoleRequestError, requestConsole } from "./request"
 import { consoleMediaType } from "./media-library"
-import { viteHubErrorDiagnostics } from "../../../error-diagnostics.ts"
+import { consoleClientErrorDiagnostics } from "../client-diagnostics.ts"
 
 import type { ConsoleMediaAccess, ConsoleMediaClient, ConsoleMediaFile, ConsoleMediaListing } from "./media-library"
 
@@ -39,7 +39,7 @@ function text(value: unknown): string | undefined {
 function stringRecord(value: unknown): Record<string, string> {
   const source = record(value)
   if (!source || Object.values(source).some(entry => text(entry) === undefined)) {
-    throw viteHubErrorDiagnostics.VITE_HUB_R0095({ message: "The Console returned invalid Blob metadata." })
+    throw consoleClientErrorDiagnostics.VITE_HUB_R0095({ message: "The Console returned invalid Blob metadata." })
   }
   return Object.fromEntries(Object.entries(source).map(([key, entry]) => [key, String(entry)]))
 }
@@ -49,7 +49,7 @@ function parseBlob(value: unknown): ConsoleBlobObject {
   const pathname = text(source?.pathname)
   const uploadedAt = text(source?.uploadedAt)
   if (!source || pathname === undefined || uploadedAt === undefined) {
-    throw viteHubErrorDiagnostics.VITE_HUB_R0096({ message: "The Console returned an invalid Blob object." })
+    throw consoleClientErrorDiagnostics.VITE_HUB_R0096({ message: "The Console returned an invalid Blob object." })
   }
   const object: ConsoleBlobObject = {
     metadata: stringRecord(source.metadata),
@@ -71,7 +71,7 @@ function parseBlob(value: unknown): ConsoleBlobObject {
 export function parseConsoleBlobPage(value: unknown): ConsoleBlobPage {
   const source = record(value)
   if (!source || !Array.isArray(source.items) || !Array.isArray(source.stores)) {
-    throw viteHubErrorDiagnostics.VITE_HUB_R0097({ message: "The Console returned an invalid Blob page." })
+    throw consoleClientErrorDiagnostics.VITE_HUB_R0097({ message: "The Console returned an invalid Blob page." })
   }
   return {
     cursor: text(source.cursor) || null,

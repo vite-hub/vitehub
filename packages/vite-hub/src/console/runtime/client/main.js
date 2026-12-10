@@ -500,11 +500,28 @@ router.afterEach((to, _from, failure) => {
 });
 addConsoleIcons();
 deferLucideIcons();
+const deferSignInMotion = account && projects.gate.value.kind === "account";
 const app = createApp(App, { sectionsBase })
   .provide(consoleAppearanceKey, appearance)
   .provide(consoleAccountViewsKey, accountViews)
   .use(router)
-  .use(createViteHubUI({ iconComponent: ConsoleIcon, icons: { external: "i-lucide-arrow-up-right" } }));
+  .use(createViteHubUI({ iconComponent: ConsoleIcon, icons: { external: "i-lucide-arrow-up-right" }, motion: !deferSignInMotion }));
+if (deferSignInMotion) {
+  let stopped = false;
+  let uninstall;
+  app.onUnmount(() => {
+    stopped = true;
+    uninstall?.();
+  });
+  const stopMotionWatch = watch(() => projects.gate.value.kind, (kind) => {
+    if (kind === "account") return;
+    stopMotionWatch();
+    void import("@vite-hub/ui/motion").then(({ installMotion }) => {
+      if (stopped) return;
+      uninstall = installMotion();
+    });
+  });
+}
 if (openedAtOnce) await Promise.race([router.isReady().catch(() => undefined), new Promise(resolve => setTimeout(resolve, 1_000))]);
 app.mount("#app");
 if (account) void loadConsolePageTools(consoleBase, { search: window.location.search, cookie: document.cookie });
