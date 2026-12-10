@@ -424,10 +424,10 @@ onBeforeUnmount(() => {
           </ConsoleTooltip>
         </template>
       </ConsolePageHeader>
-      <ConsolePageToolbar v-if="stores.length > 1 || keys.length">
+      <ConsolePageToolbar v-if="stores.length > 1 || keys.length || listLoading">
         <ConsoleSelect v-if="stores.length > 1" v-model="selectedStore" class="w-40" :items="storeItems" aria-label="KV store" />
-        <ConsoleInput v-model="keyFilter" class="w-full sm:w-64" icon="i-lucide-search" placeholder="Filter loaded keys…" aria-label="Filter loaded keys" />
-        <span class="ms-auto text-xs text-muted tabular-nums" aria-live="polite">{{ keyFilter.trim() ? `${visibleKeys.length} of ${keyCount}` : keyCount }}</span>
+        <ConsoleInput v-model="keyFilter" class="w-full sm:w-64" icon="i-lucide-search" placeholder="Filter loaded keys…" :disabled="!keys.length" aria-label="Filter loaded keys" />
+        <span v-if="keys.length" class="ms-auto text-xs text-muted tabular-nums" aria-live="polite">{{ keyFilter.trim() ? `${visibleKeys.length} of ${keyCount}` : keyCount }}</span>
       </ConsolePageToolbar>
 
       <ConsoleState v-if="listError" :error="listError" title="Could not load keys" :retry="refresh" />

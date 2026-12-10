@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { flushPromises, mount } from "@vue/test-utils";
-import { h, nextTick } from "vue";
+import { h } from "vue";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { AgentInvocation, AgentInvocationInspector, workspaceArtifactPath } from "../../src/console/runtime/components/invocation/agent-invocation.ts";
 import type { AgentInvocationView } from "../../src/console/runtime/components/invocation/types.ts";
@@ -58,6 +58,31 @@ describe("Agent Invocation session thread", () => {
       expect(workTitle(wrapper)).toBe("Worked for 9s");
       expect(wrapper.get(".vh-invocation-work__details").attributes("open")).toBeUndefined();
       expect(wrapper.find(".vh-invocation-work__activities").exists()).toBe(false);
+    });
+
+    it("keeps the timer live after a preparation error until the Invocation fails", async () => {
+      const active = invocation([
+        message("user", "Run it.", { "message.id": "user" }),
+        event("vitehub.workspace.error", { "vitehub.activity.kind": "preparation", "vitehub.activity.title": "Workspace failed" }),
+        event("agent.model.call.start", { "model.call.id": "model" }),
+      ], { startedAt: timestamp, status: "running", updatedAt: "2026-08-22T00:00:09.000Z" });
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(active.updatedAt));
+      const wrapper = show(active);
+      try {
+        await vi.advanceTimersByTimeAsync(0);
+        expect(workTitle(wrapper)).toBe("Working…");
+        expect(wrapper.get(".vh-invocation-work__elapsed").text()).toBe("0:09");
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(wrapper.get(".vh-invocation-work__elapsed").text()).toBe("0:10");
+
+        await wrapper.setProps({ invocation: { ...active, failedAt: "2026-08-22T00:00:10.000Z", status: "failed" } });
+        expect(workTitle(wrapper)).toBe("Worked for 10s");
+        expect(wrapper.find(".vh-invocation-work__elapsed").exists()).toBe(false);
+      } finally {
+        wrapper.unmount();
+        vi.useRealTimers();
+      }
     });
   });
 

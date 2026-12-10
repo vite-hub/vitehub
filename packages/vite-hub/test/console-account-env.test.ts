@@ -20,6 +20,7 @@ vi.mock("../src/console/runtime/client/project-session", async () => {
     }),
   }
 })
+import { loadConsoleEnvStage } from "../src/console/runtime/client/account"
 import AccountEnv from "../src/console/runtime/components/console-account-env.vue"
 
 const renderer = createRenderer({
@@ -46,5 +47,21 @@ describe("Env values page", () => {
   it("selects the first app when no app is open", () => {
     opened.id = ""
     expect(selectedApp()).toBe("first")
+  })
+
+  it("does not ask again for another stage once the Console says it stores no values", async () => {
+    opened.id = "first"
+    vi.mocked(loadConsoleEnvStage).mockClear()
+    vi.mocked(loadConsoleEnvStage).mockResolvedValueOnce({ message: "This Console does not store env values.", off: true })
+    const app = renderer.createApp({ ...AccountEnv, render: () => null })
+    app.provide(ssrContextKey, {})
+    const instance = app.mount({})
+    const setup = (instance.$ as unknown as { setupState: { stage: string } }).setupState
+    try {
+      await new Promise(resolve => setTimeout(resolve))
+      setup.stage = "preview"
+      await new Promise(resolve => setTimeout(resolve))
+      expect(loadConsoleEnvStage).toHaveBeenCalledTimes(1)
+    } finally { app.unmount() }
   })
 })
