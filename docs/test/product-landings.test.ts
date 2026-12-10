@@ -9,16 +9,12 @@ const landings = readdirSync(docsRoot, { withFileTypes: true })
   .map((entry) => `${entry.name}/index.md`)
   .filter((path) => existsSync(resolve(docsRoot, path)) && readFileSync(resolve(docsRoot, path), "utf8").includes("\n::product-hero"));
 
-const v2Landings = landings.filter((path) => /^landingTemplate:\s*v2\s*$/m.test(frontmatter(readFileSync(resolve(docsRoot, path), "utf8"))));
-
-function frontmatter(source: string): string {
-  return source.match(/^---\n([\s\S]*?)\n---\n/)?.[1] ?? "";
-}
-
 function heroAttribute(source: string, name: string): string | undefined {
   const hero = source.match(/^::product-hero\{([^\n]*)\}\s*$/m)?.[1] ?? "";
   return hero.match(new RegExp(`(?:^|\\s)${name}="([^"]*)"`))?.[1];
 }
+
+const v2Landings = landings.filter((path) => heroAttribute(readFileSync(resolve(docsRoot, path), "utf8"), "install") !== undefined);
 
 const wordsOf = (text: string) => text.split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word));
 
@@ -97,7 +93,6 @@ describe("product landings", () => {
 const v2Fixture = `---
 title: Example
 layout: landing
-landingTemplate: v2
 ---
 
 ::product-hero{install="vitehub add kv" headline="Save a setting and read it anywhere." tagline="Call \`kv.set()\` and \`kv.get()\` in any route."}
