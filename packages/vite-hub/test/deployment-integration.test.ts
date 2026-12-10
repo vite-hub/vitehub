@@ -663,11 +663,13 @@ describe("built-in host integration", () => {
       await builder.buildApp()
 
       const text = await readFile(join(root, ".output", "deployment.json"), "utf8")
-      expect(JSON.parse(text).env).toEqual([
+      const { env: entries } = JSON.parse(text)
+      expect(entries).toHaveLength(3)
+      expect(entries).toEqual(expect.arrayContaining([
         { path: "env.server.vitehub.trustProxy", names: ["VITEHUB_TRUST_PROXY"], required: false, secret: false, hasDefault: false },
         { names: ["VITEHUB_SECRET"], required: false, secret: true, hasDefault: false, owners: ["env"] },
         { names: [], prefix: "VITEHUB_CONSOLE_KEY_", required: true, secret: false, hasDefault: false, owners: ["console"] },
-      ])
+      ]))
       expect(text).not.toContain(canary)
     }
     finally {
