@@ -1,5 +1,6 @@
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
+import config from "../nuxt.config"
 import {
   formatGitHubReleaseBody,
   generateReleaseNotes,
@@ -14,13 +15,19 @@ describe("docs/releases", () => {
   it("loads and validates every checked-in release file", () => {
     const releases = loadReleases(releasesDir)
     expect(releases.map(release => release.version)).toEqual(expect.arrayContaining(["v0.11.0", "v0.10.0"]))
-    expect(releases[0]?.version).toBe("v0.11.0")
+    expect(releases.findIndex(release => release.version === "v0.11.0"))
+      .toBeLessThan(releases.findIndex(release => release.version === "v0.10.0"))
 
     for (const release of releases) {
       expect(validateRelease(release, release.file)).toEqual([])
       expect(release.counts.breaking).toBe(release.breaking.length)
       expect(release.primitives.length).toBeGreaterThan(0)
     }
+  })
+
+  it("links the site badge to the release list and labels it with the newest release", () => {
+    const [latest] = loadReleases(releasesDir)
+    expect(config.docs?.site?.badge).toMatchObject({ label: latest?.version, to: "/releases" })
   })
 
   it("rejects invalid primitives and missing breaking actions", () => {
