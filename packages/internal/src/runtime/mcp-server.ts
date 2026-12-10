@@ -246,7 +246,6 @@ const headers = { "cache-control": "no-store", "x-content-type-options": "nosnif
 const tooLargeBody: unique symbol = Symbol("too large")
 
 type McpCompressionEncoding = "br" | "gzip"
-type EncodedResponseInit = ResponseInit & { encodeBody?: "automatic" | "manual" }
 
 function nodeZlib() {
   return globalThis.process?.getBuiltinModule?.("node:zlib")
@@ -324,6 +323,9 @@ function record(value: unknown): Record<string, unknown> | undefined {
 }
 
 async function reply(id: JsonRpcId, result: unknown, acceptEncoding: string | null): Promise<Response> {
+  if (typeof Reflect.get(globalThis, "WebSocketPair") === "function" || globalThis.navigator?.userAgent === "Cloudflare-Workers") {
+    return Response.json({ jsonrpc: "2.0", id, result }, { headers })
+  }
   const raw = textEncoder.encode(JSON.stringify({ jsonrpc: "2.0", id, result }))
   if (raw.byteLength <= compressionThresholdBytes) {
     return new Response(raw, { headers: { ...headers, "content-type": "application/json" } })
@@ -333,11 +335,9 @@ async function reply(id: JsonRpcId, result: unknown, acceptEncoding: string | nu
   if (encoding) {
     const compressed = await compressPayload(raw, encoding)
     if (compressed && compressed.byteLength < raw.byteLength) {
-      const init: EncodedResponseInit = {
-        encodeBody: "manual",
+      return new Response(compressed, {
         headers: { ...headers, "content-encoding": encoding, "content-type": "application/json", "vary": "Accept-Encoding" },
-      }
-      return new Response(compressed, init)
+      })
     }
   }
   return new Response(raw, { headers: { ...headers, "content-type": "application/json", "vary": "Accept-Encoding" } })

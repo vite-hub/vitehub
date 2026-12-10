@@ -43,9 +43,22 @@ function request(method: string, params: Record<string, unknown>, acceptEncoding
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 describe("serveMcp response compression", () => {
+  it("leaves large Worker replies unencoded even when Node zlib is available", async () => {
+    vi.stubGlobal("navigator", { userAgent: "Cloudflare-Workers" })
+
+    const response = await serveMcp(request("tools/call", { name: "read_text" }, "br, gzip"), server())
+    expect(response.headers.get("content-encoding")).toBeNull()
+    expect(await response.json()).toEqual({
+      jsonrpc: "2.0",
+      id: 1,
+      result: { content: [{ type: "text", text: largeText }], isError: false },
+    })
+  })
+
   it("compresses JSON replies above 1 KB with brotli when br and gzip are accepted", async () => {
     const plain = await serveMcp(request("tools/call", { name: "read_text" }), server())
     const plainBytes = new Uint8Array(await plain.arrayBuffer())
