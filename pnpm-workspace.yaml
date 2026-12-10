@@ -17,7 +17,7 @@ catalog:
   proper-lockfile: 4.1.2
   comark-chat: 0.12.2
   vite-doctor: 0.3.3
-  wrangler: 4.168.0
+  wrangler: 4.170.0
 
 catalogMode: prefer
 linkWorkspacePackages: true
