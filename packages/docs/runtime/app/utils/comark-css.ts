@@ -86,26 +86,36 @@ export function comarkCssTiers(
   return { base, extra }
 }
 
-function stylesheetLink(key: string, baseUrl: string, asset: DocsComarkCssAsset): Record<string, string> {
-  const marks = Object.fromEntries(asset.names.map(name => [`data-comark-${name}`, ""]))
-  return {
+export interface DocsComarkCssLink {
+  key: string
+  rel: "stylesheet"
+  href: string
+  tagPriority: "low"
+  [attribute: `data-${string}`]: string
+}
+
+function stylesheetLink(key: string, baseUrl: string, asset: DocsComarkCssAsset): DocsComarkCssLink {
+  const link: DocsComarkCssLink = {
     key,
     rel: "stylesheet",
     href: `${baseUrl}_docs/${asset.file}`,
     tagPriority: "low",
-    ...marks,
   }
+  for (const name of asset.names) {
+    link[`data-comark-${name}`] = ""
+  }
+  return link
 }
 
 export function comarkCssLinks(
   baseUrl: string,
   manifest: DocsComarkCssManifest,
   tiers: DocsComarkCssTiers,
-): Array<Record<string, string>> {
+): DocsComarkCssLink[] {
   if (!tiers.base && !tiers.extra) return []
   const normalizedBase = baseUrl.replace(/\/*$/, "/")
   if (manifest.base && manifest.extra) {
-    const links: Array<Record<string, string>> = []
+    const links: DocsComarkCssLink[] = []
     if (tiers.base) links.push(stylesheetLink("vh-docs-comark-base", normalizedBase, manifest.base))
     if (tiers.extra) links.push(stylesheetLink("vh-docs-comark-extra", normalizedBase, manifest.extra))
     return links
