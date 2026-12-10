@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { lstat, mkdir, rm } from "node:fs/promises"
 import { dirname, resolve } from "node:path"
+import { types } from "node:util"
 
 import { blobErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -50,7 +51,7 @@ export function folderWitnessPath(root: string, folderKey: string): string {
 }
 
 function isErrno(error: unknown, code: string): boolean {
-  return error instanceof Error && "code" in error && error.code === code
+  return types.isNativeError(error) && "code" in error && error.code === code
 }
 
 function isUnsafePathError(error: unknown): boolean {
