@@ -25,12 +25,6 @@ const agentRuntimeFeatures: ViteHubCliCommandNamespace = {
         ...(stateUrl ? { stateUrl } : {}),
       })
     },
-  }, {
-    name: "state",
-    run: async (args, context) => {
-      const cli = requireOptionalOwner(await importOptionalOwner("@vite-hub/agent", () => import("@vite-hub/agent/internal/agent-state-cli")), "agent")
-      return cli.runAgentStateCli(args, context)
-    },
   }],
   name: "agent",
 }
@@ -74,7 +68,7 @@ runViteHubCliEntrypoint({
     prepareNuxtTypes: namespace === "email" && feature === "preview",
   }),
   runtimeFeatureGuard: async (namespace, feature, cwd) => {
-    if (namespace !== "agent" || (feature !== "emulator" && feature !== "eval" && feature !== "invocations" && feature !== "state")) return true
+    if (namespace !== "agent" || (feature !== "emulator" && feature !== "eval" && feature !== "invocations")) return true
     const { hasProjectConfig, isAgentCliEnabled, isAgentEmulatorStandalone } = await import("./internal/runtime-feature-guard.ts")
     if (feature === "eval") return !hasProjectConfig(cwd)
     if (feature === "emulator") return isAgentEmulatorStandalone(featureOptions, process.env, cwd)

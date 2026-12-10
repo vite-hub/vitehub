@@ -91,16 +91,6 @@ describe("defineAuth", () => {
     expect(() => defineAuth({ secondaryStorage: false } as never)).toThrow(/secondaryStorage takes only a Better Auth adapter/)
   })
 
-  it("rejects the removed runtime option and shows the callback form", () => {
-    const removed = { advanced: { cookiePrefix: "acme" }, runtime: () => ({ advanced: { trustedProxyHeaders: true } }) }
-    for (const runtime of [removed.runtime, { secret: "secret" }, "secret"]) {
-      expect(() => defineAuth({ ...removed, runtime } as never)).toThrow(expect.objectContaining({
-        code: "AUTH_C0039",
-        fix: expect.stringContaining("defineAuth(({ env }) => ({"),
-      }))
-    }
-  })
-
   it("accepts the Nuxt page guard map in access.pages", () => {
     const pages = { "/dashboard/**": "user", "/dashboard/pricing": false, "/login": "guest", "/team/:id": "user", "/": false } as const
     expect(defineAuth({ access: { pages } }).options.access).toEqual({ pages })
@@ -144,7 +134,6 @@ describe("defineAuth", () => {
     expect(defineAuth({ access: { signIn: "/login", afterSignIn: "/dashboard" } }).options.access).toEqual({ signIn: "/login", afterSignIn: "/dashboard" })
     expect(() => defineAuth({ access: { afterSignIn: "https://evil.example" } })).toThrow(expect.objectContaining({ code: "AUTH_AFTER_SIGN_IN_INVALID" }))
     expect(() => defineAuth({ access: { pages: ["/dashboard/**"] } } as never)).toThrow(expect.objectContaining({ code: "AUTH_PAGE_ROUTES_INVALID" }))
-    expect(() => defineAuth({ access: { signIn: { provider: "github", callbackURL: "/app" } } } as never)).toThrow(expect.objectContaining({ code: "AUTH_SIGN_IN_CALLBACK_URL_MOVED" }))
     expect(() => defineAuth({ access: { signIn: { provider: "" } } } as never)).toThrow(/access\.signIn\.provider/)
     expect(() => defineAuth({ access: { signIn: { provider: "github", requestSignUp: "yes" } } } as never)).toThrow(/requestSignUp/)
     expect(() => defineAuth({ access: { signIn: { provider: "github", scopes: ["read:org", 1] } } } as never)).toThrow(/scopes/)

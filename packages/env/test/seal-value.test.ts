@@ -185,7 +185,7 @@ describe("seal and unseal", () => {
     })
   })
 
-  it.each<[unknown, string]>([[60, '"1m"'], [0, '"0ms"'], [-1, "one unit"], [Number.NaN, "one unit"]])("rejects the number ttl %j with RUNTIME_DURATION_INVALID", async (ttl, fix) => {
+  it.each<[unknown, string]>([[60, '"60ms"'], [0, '"0ms"'], [-1, "one unit"], [Number.NaN, "one unit"]])("rejects the number ttl %j with RUNTIME_DURATION_INVALID", async (ttl, fix) => {
     await expect(seal("app:upload", 1, { ttl: ttl as Duration })).rejects.toMatchObject({ code: "RUNTIME_DURATION_INVALID", fix: expect.stringContaining(fix) })
   })
 

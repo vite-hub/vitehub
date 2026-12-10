@@ -15,9 +15,6 @@ describe("defineQueue", () => {
   })
 
   it.each([
-    ["the removed handler argument", [async () => {}], "`defineQueue(handler, options)` was removed."],
-    ["the removed options argument", [{ run: async () => {} }, { concurrency: 2 }], "`defineQueue(handler, options)` was removed."],
-    ["the removed handler key", [{ handler: async () => {} }], "`handler` was renamed to `run`."],
     ["no object", [undefined], "`defineQueue()` expects one object with `run`."],
     ["no run", [{ concurrency: 2 }], "`defineQueue()` needs a `run` function."],
     ["a schema that is not a Standard Schema", [{ run: async () => {}, schema: { parse: () => {} } }], "`schema` must be a Standard Schema"],

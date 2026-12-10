@@ -76,7 +76,7 @@ it("sends valid Vercel batch items despite bad item timing or region, and reject
   expect(sendBatch).toHaveBeenCalledExactlyOnceWith("audit", [{ payload: "ok", idempotencyKey: "stable", retentionSeconds: 3600 }])
 })
 
-it.each(["cloudflare", "local", "postgres", "vercel"] as const)("rejects removed timing keys before dispatching a %s batch", async (provider) => {
+it.each(["cloudflare", "local", "postgres", "vercel"] as const)("rejects unsupported options before dispatching a %s batch", async (provider) => {
   const dispatch = vi.fn()
   const client = provider === "cloudflare"
     ? createCloudflareQueueClient({ driver: provider, binding: { send: vi.fn(), sendBatch: dispatch } })
@@ -86,17 +86,6 @@ it.each(["cloudflare", "local", "postgres", "vercel"] as const)("rejects removed
         ? createPostgresQueueClient({ enqueue: dispatch } as unknown as PostgresQueueEngine, "audit")
         : createLocalQueueClient({ enqueue: dispatch, rules: localQueueDeliveryRules.local } as unknown as LocalQueueEngine, "audit")
 
-  for (const key of ["delaySeconds", "retentionSeconds"]) {
-    const item = { payload: {}, [key]: 60 }
-    const options = { delay: "1m" as const, [key]: 60 }
-    for (const result of [await client.sendBatch([{ payload: {} }, item]), await client.sendBatch([{ payload: {} }], options)]) {
-      expect(result).toMatchObject([{
-        code: "QUEUE_OPERATION_UNSUPPORTED",
-        data: { operation: key, reason: expect.stringContaining(key) },
-        fix: expect.stringContaining(key === "delaySeconds" ? '{ delay: "60s" }' : '{ retention: "1h" }'),
-      }, undefined])
-    }
-  }
   const window = { dedupeFor: "1h" }
   for (const result of [await client.sendBatch([{ payload: {}, ...window } as never]), await client.sendBatch([{ payload: {} }], window as never)]) {
     expect(result).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED", why: expect.stringContaining("`dedupeFor`") }, undefined])
@@ -153,21 +142,6 @@ it.each(["cloudflare", "vercel"] as const)("preserves business option names thro
   else {
     await expect(client.send(payloads[0], { region: "iad1" })).resolves.toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
   }
-})
-
-it.each(["cloudflare", "vercel"] as const)("rejects a caller message id through %s before the provider call", async (provider) => {
-  const send = vi.fn(async () => ({ messageId: "provider-id" }))
-  const client = provider === "cloudflare"
-    ? createCloudflareQueueClient({ driver: provider, binding: { send, sendBatch: vi.fn(async () => {}) } })
-    : await createVercelQueueClient({ driver: provider, topic: "audit", client: { send, handleCallback: vi.fn() } })
-
-  const [error, result] = await client.send("event", { id: "own-id" } as QueueEnqueueOptions)
-  expect(result).toBeUndefined()
-  expect(error).toMatchObject({
-    code: "QUEUE_OPERATION_UNSUPPORTED",
-    why: expect.stringContaining("ViteHub generates the message ID"),
-  })
-  expect(send).not.toHaveBeenCalled()
 })
 
 it("returns the message id that the Cloudflare envelope carries to the handler", async () => {

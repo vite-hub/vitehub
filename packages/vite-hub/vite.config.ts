@@ -138,6 +138,7 @@ const runtimeEntries = [
   "src/console/runtime/auth-operations.ts",
   "src/console/runtime/definitions.ts",
   "src/console/runtime/mcp-client.ts",
+  "src/console/runtime/primitive-icons.ts",
   "src/console/runtime/rpc.ts",
   "src/console/runtime/sections.ts",
   "src/console/runtime/skills.ts",
@@ -185,6 +186,7 @@ export default defineConfig({
       ...packDefaults,
       copy: [
         { from: "src/cloudflare-prerender.mjs", to: "dist" },
+        { from: "src/console-client-diagnostics.ts", to: "dist" },
         { from: "src/error-diagnostics.ts", to: "dist" },
         { from: "src/console/runtime/diagnostics.ts", to: "dist/console/runtime" },
         {
@@ -564,7 +566,6 @@ export default defineConfig({
         { from: "src/console/runtime/components/console-sidebar-item.vue", to: "dist/console/runtime/components" },
         { from: "src/console/runtime/components/console-app-logo.vue", to: "dist/console/runtime/components" },
         { from: "src/console/runtime/components/console-app-crumb.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/client/document-cache.ts", to: "dist/console/runtime/client" },
         { from: "src/console/runtime/client/format.ts", to: "dist/console/runtime/client" },
         { from: "src/console/runtime/client/markdown-fields.ts", to: "dist/console/runtime/client" },
         { from: "src/console/runtime/client/references.ts", to: "dist/console/runtime/client" },
@@ -634,8 +635,8 @@ export default defineConfig({
         { from: "templates/cloudflare-workers.d.ts", to: "dist" },
       ],
       deps: {
-        neverBundle: ["vite", "#vitehub/console/app", /^@vite-hub\/(?!internal(?:\/|$)|database\/runtime\/libsql-drizzle$)/],
-        alwaysBundle: [/^@vite-hub\/internal/, "@vite-hub/database/runtime/libsql-drizzle"],
+        neverBundle: ["vite", "#vitehub/console/app", /^@vite-hub\/(?!internal(?:\/|$)|icons$|database\/runtime\/libsql-drizzle$)/],
+        alwaysBundle: [/^@vite-hub\/internal/, "@vite-hub/icons", "@vite-hub/database/runtime/libsql-drizzle"],
         onlyBundle: false,
       },
       dts: { entry: runtimeEntries.filter(entry => !["src/index.ts", "src/nuxt.ts"].includes(entry)) },
@@ -701,6 +702,7 @@ export default defineConfig({
           delete exports["./console/runtime/auth-operations"];
           delete exports["./console/runtime/definitions"];
           delete exports["./console/runtime/mcp-client"];
+          delete exports["./console/runtime/primitive-icons"];
           delete exports["./console/runtime/rpc"];
           delete exports["./console/runtime/sections"];
           delete exports["./console/runtime/skills"];

@@ -311,8 +311,6 @@ export interface BabysitterPassResult {
   wait?: BabysitterPassWait;
   /** Current HEAD whose full feedback and failed checks were inspected and addressed. */
   reviewedHead?: string;
-  /** Legacy explicit check checkpoint, accepted while existing provider output migrates. */
-  waitForChecksHead?: string;
   /** Highest class of valid finding in the automated reviews of the head the pass started on. Read with `minorReviewRounds`. */
   automatedReview?: AutomatedReviewClass;
 }

@@ -8,7 +8,6 @@ const driverProblems = {
 } as const
 
 const outboxProblems = {
-  deliver: "`email.outbox.deliver` was removed. `vite dev` keeps sends in the outbox unless `email.remote` is `true`.",
   limit: "`email.outbox.limit` must be an integer from 1 to 1000.",
   type: "`email.outbox` must be `false` or an object.",
 } as const
@@ -144,12 +143,8 @@ export const emailErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Read `error.cause` for the binding or block to change, and fix the template file. A template reads each value as `{{ data.<name> }}`, outside inline code and code blocks.",
     },
     EMAIL_UNKNOWN_DRIVER: {
-      why: ({ driver, renamed }: { driver: string, renamed?: string }) => renamed
-        ? `\`email.driver\` is ${driver}. ViteHub renamed this driver to "${renamed}", and it does not read ${driver}.`
-        : `The Email \`driver\` is ${driver}. It must be "resend", "smtp", "cloudflare", "log", or the path of a driver module that starts with "./" or "../".`,
-      fix: ({ renamed }: { driver: string, renamed?: string }) => renamed
-        ? `Set \`email: { driver: "${renamed}" }\`.`
-        : "Set `email: { driver: 'resend' }`, `email: { driver: 'smtp' }`, or `email: { driver: 'cloudflare' }`. Set `email: { driver: 'log' }` to print messages and send nothing. For another provider, write a driver module and set `email: { driver: './server/email-driver.ts' }`.",
+      why: ({ driver }: { driver: string }) => `The Email \`driver\` is ${driver}. It must be "resend", "smtp", "cloudflare", "log", or the path of a driver module that starts with "./" or "../".`,
+      fix: "Set `email: { driver: 'resend' }`, `email: { driver: 'smtp' }`, or `email: { driver: 'cloudflare' }`. Set `email: { driver: 'log' }` to print messages and send nothing. For another provider, write a driver module and set `email: { driver: './server/email-driver.ts' }`.",
     },
     EMAIL_VUE_MISSING: {
       why: ({ file }: { file: string }) => `The Email template ${file} is a Vue component, and the app cannot import \`vue\`.`,

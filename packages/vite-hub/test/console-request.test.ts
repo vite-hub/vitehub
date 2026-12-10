@@ -217,12 +217,13 @@ describe("Console requests", () => {
     mocks.call.mockResolvedValue({ ok: true, value: { observations: [] } })
 
     await expect(requestConsole(
-      "/_vitehub/api/invocations/run-1?observationCount=100&observationCursor=cursor-100",
+      "/_vitehub/api/invocations/run-1?observationCount=100&observationCursor=cursor-100&summaryCursor=sum-1",
     )).resolves.toEqual({ observations: [] })
     expect(mocks.call).toHaveBeenCalledWith("invocations.get", {
       id: "run-1",
       observationCount: 100,
       observationCursor: "cursor-100",
+      summaryCursor: "sum-1",
     })
   })
 

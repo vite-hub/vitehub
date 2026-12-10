@@ -30,7 +30,6 @@ const renderer = createRenderer({
   patchProp() {}, remove() {}, setElementText() {}, setText() {},
 })
 const cacheKey = "vitehub.console.documents:/documents:content"
-const identity = JSON.stringify(["session", "alice", "alice-session"])
 const definitions = {
   section: "content", kind: "document-editor", setup: { schedule: { message: "Private setup" } },
   collections: [{ name: "private", label: "Private", path: "private/*.md", schema: { type: "object" } }],
@@ -82,37 +81,6 @@ async function mountDocuments(path = "/content") {
 }
 
 describe("Console document cache authorization", () => {
-  it.each([
-    undefined,
-    identity,
-    JSON.stringify(["session", "bob", "bob-session"]),
-    JSON.stringify(["cloudflare-access", "email", "alice@example.com"]),
-  ])("ignores persisted responses while current authorization is pending: %s", async (owner) => {
-    sessionStorage.setItem(cacheKey, JSON.stringify({ identity: owner, definitions, overview }))
-    sessionStorage.setItem("unrelated", "preserved")
-    const { state } = await mountDocuments()
-    await vi.waitFor(() => expect(mocks.request).toHaveBeenCalled())
-    expect(state.collections).toEqual([])
-    expect(state.overview).toBeUndefined()
-    expect(state.loading).toBe(true)
-    expect(sessionStorage.getItem(cacheKey)).toBeNull()
-    expect(sessionStorage.getItem("unrelated")).toBe("preserved")
-  })
-
-  it("only shows current responses after the same identity's grant narrows", async () => {
-    sessionStorage.setItem(cacheKey, JSON.stringify({ identity, definitions, overview }))
-    const currentDefinitions = { ...definitions, collections: [] }
-    const currentOverview = { collections: [], activity: [] }
-    mocks.request.mockResolvedValueOnce(currentDefinitions)
-    mocks.overview.mockResolvedValueOnce(currentOverview)
-    const { state } = await mountDocuments()
-    await vi.waitFor(() => expect(state.loading).toBe(false))
-    expect(state.collections).toEqual([])
-    expect(state.setup).toEqual(definitions.setup)
-    expect(state.overview).toEqual(currentOverview)
-    expect(sessionStorage.getItem(cacheKey)).toBeNull()
-  })
-
   it("renders current authorized responses without persisting a reusable grant", async () => {
     mocks.request.mockResolvedValueOnce(definitions)
     mocks.overview.mockResolvedValueOnce(overview)

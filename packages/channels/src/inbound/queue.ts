@@ -37,7 +37,7 @@ export interface WebhookQueueDelivery {
   }
   scope: string
   webhookId: string
-  /** Persisted terminal failure and notification claim. Legacy failures omit invocationStarted. */
+  /** Persisted terminal failure and notification claim. */
   failure?: { error: string, attempts: number, invocationStarted?: false, notificationStarted?: true, publicErrorCode?: "TIMEOUT" }
 }
 

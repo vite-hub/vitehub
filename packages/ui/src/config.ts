@@ -1,11 +1,19 @@
-import type { App, Component, ComputedRef, InjectionKey, MaybeRefOrGetter, Plugin } from "vue";
+import type { App, Component, ComputedRef, Directive, InjectionKey, MaybeRefOrGetter, Plugin } from "vue";
 import { computed, inject, toValue } from "vue";
-import { iconComponentKey } from "./internal/icon-component.ts";
 import { vRing } from "./components/motion.ts";
+import { iconComponentKey } from "./internal/icon-component.ts";
 import { setMotionPressMode, type MotionPressMode } from "./motion/effects/press.ts";
 import { installMotion } from "./motion/install.ts";
 
 export type { MotionPressMode } from "./motion/effects/press.ts";
+
+const lazyRing: Directive<HTMLElement, unknown> = {
+  updated(element, binding) {
+    if (binding.value && !binding.oldValue) {
+      void import("./motion.ts").then(({ ring }) => ring(element));
+    }
+  },
+};
 
 /**
  * The icons that the parts render, by name. The names from `arrowLeft` to `stop` are Nuxt UI's `appConfig.ui.icons`
@@ -122,7 +130,11 @@ export function useViteHubUIIconComponent(): Component | undefined {
   return inject(iconComponentKey, undefined);
 }
 
-export function createViteHubUI(options: ViteHubUIOptions = {}): Plugin {
+function createUIPlugin(
+  options: ViteHubUIOptions,
+  ringDirective: Directive<HTMLElement, unknown>,
+  startMotion: (app: App, press: MotionPressMode | undefined) => void,
+): Plugin {
   return {
     install(app: App) {
       if (options.iconComponent) app.provide(iconComponentKey, options.iconComponent);
@@ -131,10 +143,33 @@ export function createViteHubUI(options: ViteHubUIOptions = {}): Plugin {
       app.provide(motionEnabledKey, motionEnabled);
       if (motionEnabled && typeof document !== "undefined") {
         const press = typeof options.motion === "object" ? options.motion.press : undefined;
-        if (press !== undefined) setMotionPressMode(press);
-        app.onUnmount(installMotion());
+        startMotion(app, press);
       }
-      if (!app.directive("ring")) app.directive("ring", vRing);
+      if (!app.directive("ring")) app.directive("ring", ringDirective);
     },
   };
+}
+
+export function createViteHubUI(options: ViteHubUIOptions = {}): Plugin {
+  return createUIPlugin(options, vRing, (app, press) => {
+    if (press !== undefined) setMotionPressMode(press);
+    app.onUnmount(installMotion());
+  });
+}
+
+/** Use this when motion must stay out of the boot bundle. It does not animate insertions before motion loads. */
+export function createViteHubUIWithDeferredMotion(options: ViteHubUIOptions = {}): Plugin {
+  return createUIPlugin(options, lazyRing, (app, press) => {
+    let stopped = false;
+    let uninstall: (() => void) | undefined;
+    app.onUnmount(() => {
+      stopped = true;
+      uninstall?.();
+    });
+    void import("./motion.ts").then((motion) => {
+      if (stopped) return;
+      if (press !== undefined) motion.setMotionPressMode(press);
+      uninstall = motion.installMotion();
+    });
+  });
 }

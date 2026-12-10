@@ -169,10 +169,6 @@ export async function extractSandboxTaskDefinitionMetadata(file: string): Promis
   let hasRun = false
   for (const property of input.properties) {
     const key = propertyName(property)
-    if (key === 'handler') {
-      const { line } = sourceFile.getLineAndCharacterOfPosition(property.getStart(sourceFile))
-      throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_C0014({ message: `[vitehub] ${file}:${line + 1}: \`defineSandboxTask({ handler })\` was renamed. Pass the function as \`run\`: \`defineSandboxTask({ run })\`.` })
-    }
     if (key === 'run' && ts.isShorthandPropertyAssignment(property)) {
       hasRun = true
       continue

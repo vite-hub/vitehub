@@ -175,10 +175,6 @@ export const sourceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       ...dynamicError,
       fix: "Write `export default defineContent({ ... })` in the Content file that the message names.",
     },
-    SOURCE_B0009: {
-      ...dynamicError,
-      fix: "Write `export default defineContent({ ... })` in server/content.ts.",
-    },
     SOURCE_B0010: {
       why: ({ route, other }: { route: string, other: string }) => `[vitehub] defineContent({ seo: { mcp } }) serves its MCP server at ${JSON.stringify(route)}, and ${other} answers there too.`,
       fix: "One route serves one MCP server. Give the app MCP server another route, such as `vitehub({ mcp: { route: '/mcp/app' } })`, or another `publicRoute`. Or set `seo: { mcp: false }` in server/content.ts.",

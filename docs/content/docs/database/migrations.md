@@ -122,7 +122,7 @@ Install `drizzle-orm@1.0.0-rc.6` and `drizzle-kit@1.0.0-rc.6`. Four things chang
 
 - **Folders.** Flat `.sql` files and `meta/_journal.json` fail `generate`, `migrate`, `migrateOnStart` builds, and test mode with `DATABASE_MIGRATIONS_OLD_LAYOUT`. [D1 over HTTP](/docs/cli/primitives#manage-database-migrations) can still apply flat files.
 - **Ledger.** The next `migrate` adds and fills the `name` column, so 0.x migrations do not run again. On D1, folders keep their Wrangler names.
-- **Casing.** `defineDatabase()` has no `drizzle` option and throws `DATABASE_DRIZZLE_OPTION_REMOVED`. Use [`snakeCase.table()`](/docs/database/configure#name-columns-in-snake_case).
+- **Casing.** Drizzle 1.0 has no database `casing` option. Use [`snakeCase.table()`](/docs/database/configure#name-columns-in-snake_case).
 - **Queries.** `db.query` uses relational queries v2, with object filters like `where: { id: 1 }`. Read [Query related tables](/docs/database/configure#query-related-tables).
 
 Convert each folder once and commit the result:

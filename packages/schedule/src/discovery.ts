@@ -60,10 +60,6 @@ function readScheduleDiscoveryMetadata(file: string, contribution?: string): Pic
   if (!definition) {
     const call = findCalls(module, ["defineSchedule"])[0]
     const message = "Schedule discovery requires a direct default export of defineSchedule() with literal options."
-    if (call && call.arguments.length > 1) {
-      const line = source.slice(0, call.start).split("\n").length
-      throw scheduleErrorDiagnostics.SCHEDULE_C0007({ message: `[vitehub] ${file}:${line}: \`defineSchedule(cron, handler)\` was removed. Write \`export default defineSchedule({ cron: "...", run })\`.` })
-    }
     if (call) unsupported(call.start, message)
     if (module.errors[0]) unsupported(0, `${message} The file has a syntax error: ${module.errors[0].message}`)
     if (contribution) {

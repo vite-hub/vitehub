@@ -22,27 +22,18 @@ const variableName = /^[A-Z_][A-Z0-9_]*$/i
 
 const signatureNames = new Set(["bearer", "token", "github", "stripe"])
 
-const renamedSignatures: Record<string, string> = { "github-sha256": "github", "stripe-sha256": "stripe" }
-
 function signatureProblem(signature: unknown): [problem: string, fix: string] | undefined {
   if (typeof signature === "string") {
     if (signatureNames.has(signature)) return
-    const renamed = renamedSignatures[signature]
-    return renamed
-      ? [`uses \`signature: '${signature}'\`, which is now \`'${renamed}'\``, `Set \`signature: '${renamed}'\`.`]
-      : [`has an unknown \`signature\``, "Set `signature` to `'bearer'`, `'token'`, `'github'`, `'stripe'`, `{ type: 'hmac-sha256' }`, `{ type: 'stripe', tolerance }`, or `{ verify }`."]
+    return [`has an unknown \`signature\``, "Set `signature` to `'bearer'`, `'token'`, `'github'`, `'stripe'`, `{ type: 'hmac-sha256' }`, `{ type: 'stripe', tolerance }`, or `{ verify }`."]
   }
   if (!isRecord(signature)) return [`has an unknown \`signature\``, "Set `signature` to `'bearer'`, `'token'`, `'github'`, `'stripe'`, `{ type: 'hmac-sha256' }`, `{ type: 'stripe', tolerance }`, or `{ verify }`."]
   if (typeof signature.verify === "function") return
-  if ("preset" in signature) {
-    const type = signature.preset === "stripe-sha256" ? "stripe" : String(signature.preset)
-    return [`sets \`signature: { preset }\`, which is now \`signature: { type }\``, `Set \`signature: { type: '${type}' }\`${"toleranceSeconds" in signature ? " and `tolerance`, such as `tolerance: '5m'`" : ""}.`]
-  }
   if (signature.type === "hmac-sha256") return
   if (signature.type !== "stripe") return [`has an unknown \`signature.type\``, "Set `type: 'hmac-sha256'` or `type: 'stripe'`."]
-  if ("toleranceSeconds" in signature) return ["sets `toleranceSeconds`, which is now `tolerance`", "Set `tolerance` to a duration, such as `tolerance: '5m'`."]
   if (signature.tolerance === undefined) return
   try {
+    // SAFETY: parseDuration checks the value and throws if it is not a duration.
     parseDuration(signature.tolerance as Duration, "tolerance")
   }
   catch {

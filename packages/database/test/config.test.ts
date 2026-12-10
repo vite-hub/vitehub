@@ -241,16 +241,6 @@ describe("discoverDatabaseDefinitions", () => {
     expect(discoverDatabaseDefinitions(rootDir).map(definition => [definition.name, definition.handler])).toEqual([["blog", blog], ["main", main]])
     expect(resolveDBViteConfig(undefined, rootDir)?.databases.main?.migrationsDir).toBe("server/databases/main/migrations")
   })
-
-  it.each([
-    ["server/databases/config.ts", "`server/databases/default.ts` or `server/databases/default/index.ts`"],
-    ["server/databases/analytics/config.ts", "`server/databases/analytics.ts` or `server/databases/analytics/index.ts`"],
-  ])("names the new file when %s uses the former layout", async (path, form) => {
-    const rootDir = await createTempProject()
-    await writeDefinition(rootDir, path)
-
-    expect(() => discoverDatabaseDefinitions(rootDir)).toThrow(expect.objectContaining({ code: "DATABASE_LEGACY_CONFIG_FILE", message: expect.stringContaining(form) }))
-  })
 })
 
 describe("resolveDBViteConfig", () => {
@@ -816,14 +806,6 @@ describe("resolveDBViteConfig", () => {
 
     expect(() => resolveDBViteConfig({ driver: "cloudflare", binding: "DB_SHARED", databaseId: "id", databaseName: "name" }, rootDir))
       .toThrow(/DATABASE_BINDING_CONFLICT|same Cloudflare D1 binding/)
-  })
-
-  it("rejects the former \"d1\" driver of the Vite integration", async () => {
-    const rootDir = await createTempProject()
-    await writeDefinition(rootDir, "server/databases/default.ts")
-
-    expect(() => resolveDBViteConfig({ driver: "d1" } as unknown as Parameters<typeof resolveDBViteConfig>[0], rootDir))
-      .toThrow(expect.objectContaining({ code: "DATABASE_UNKNOWN_DRIVER", fix: expect.stringContaining("driver: \"cloudflare\"") }))
   })
 
   it("checks opaque explicit bindings without an integration binding", async () => {

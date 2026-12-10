@@ -25,32 +25,8 @@ const errorCodes: Record<Exclude<EmailProviderErrorCode, "NOT_CONFIGURED">, Excl
   UNSUPPORTED: "EMAIL_PROVIDER_FAILED",
 }
 
-const renderFirst = "Render it yourself and pass the result as `html` or `text`."
-const removedFields: Record<string, string> = {
-  amp: "Send the HTML version as `html`.",
-  dsn: "Remove it.",
-  handlebars: renderFirst,
-  handlebarsVars: renderFirst,
-  jsx: renderFirst,
-  liquid: renderFirst,
-  liquidVars: renderFirst,
-  locale: "Render the message in that locale, and remove `locale`.",
-  mjml: renderFirst,
-  personalizations: "Send one message per recipient with `to`, `cc`, `bcc`, and `subject`.",
-  preheader: "Put the preview text at the start of `html`.",
-  raw: "Pass `text`, `html`, `headers`, and `attachments`.",
-  scheduledAt: "Use `delay`, a duration such as `\"1h\"`.",
-  react: renderFirst,
-  sandbox: "Use a test recipient or a test account of the provider.",
-  stream: "Remove it.",
-  template: "`createEmail()` clients do not render templates. Send it with `email.send({ template })`, or render it and pass `html` or `text`.",
-  tracking: "Set tracking in the provider dashboard.",
-}
-
 function invalidMessage(message: unknown, driver: string): EmailProviderError | undefined {
   if (!message || typeof message !== "object") return emailProviderError(driver, "INVALID_OPTIONS", "The message must be an object.")
-  const removed = Object.entries(message).find(([field, value]) => value !== undefined && Object.hasOwn(removedFields, field))?.[0]
-  if (removed) return emailProviderError(driver, "INVALID_OPTIONS", `ViteHub Email does not send \`${removed}\`. ${removedFields[removed]}`)
   const delay = "delay" in message ? message.delay : undefined
   if (delay !== undefined) {
     const invalidDelay = (cause?: unknown) => emailProviderError(driver, "INVALID_OPTIONS", "`delay` must be a duration such as \"1h\".", { cause })

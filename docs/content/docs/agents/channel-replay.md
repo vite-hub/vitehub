@@ -157,8 +157,7 @@ Each item gets the run ID `channel:<channel>:<key>`, with percent signs and colo
 - An inline run stays recoverable until ViteHub stores its terminal status. If the process is lost, a retry can claim the run after the lease expires.
 - An unconfirmed pending Invocation that another claim holds reports a retryable failure.
 - A Workflow dispatch records its attempt before it calls the provider. If recovery cannot see the run, the run stays pending with a retryable failure, and a later replay checks the provider again. An `unknown` provider status does not prove a rejection.
-- A reservation without a recorded attempt is recoverable after its claim expires. Older journals without this marker stay pending while the status is unknown.
-- Replay also checks older `channel-replay:<channel>:<key>` IDs.
+- A reservation without a recorded attempt is recoverable after its claim expires.
 
 `force: true` replays handled items under new IDs, as separate Invocations. `dryRun: true` [records Channel message writes](/docs/agents/channel-hooks#dry-run) and does not send them. Dry runs use `channel-dry-run:` IDs, which never block a later live replay.
 

@@ -254,42 +254,6 @@ for (const replaced of [false, true]) test(`a late status write corrects the liv
   } finally { release(); await first }
 })
 
-test('recovery backfills a legacy blocker completed after its first scan', async t => {
-  const { inbox, claim } = await fixture(t)
-  const delivered: string[] = []
-  const recovery = createBabysitterStatusRecovery({ inbox, revision: 'rolling-release', publish: async pending => { delivered.push(pending.text) } })
-  await recovery.recover()
-  const result = { text: 'Waiting for maintainer credentials.', wait: { kind: 'external' as const, headSha: head, reason: 'Authorize external credentials.', evidenceKey: 'credentials' } }
-  await inbox.finish(claim, result)
-  await inbox.deleteMeta('status-outbox:v1:acme/app#239')
-  await recovery.recover()
-  await recovery.flush()
-  assert.deepEqual(delivered, [result.text])
-  await recovery.recover()
-  await recovery.flush()
-  assert.deepEqual(delivered, [result.text], 'reconciliation must not republish an acknowledged result')
-})
-
-test('historical results are backfilled once and worker recovery survives restart', async t => {
-  const { inbox, claim, open } = await fixture(t)
-  const { createBabysitterStatusRecovery } = await loadRecovery()
-  await inbox.finish(claim, blocked())
-  await inbox.deleteMeta('status-outbox:v1:acme/app#239')
-  const recovery = createBabysitterStatusRecovery({ inbox, revision: 'release-1', publish: async () => {} })
-  await recovery.recover()
-  await recovery.flush()
-  const [retry] = await inbox.claim(1)
-  await recovery.recordWorkerBlocker(retry!.snapshot, blocked().wait.reason)
-  await inbox.finish(retry!, blocked())
-  await recovery.flush()
-  await inbox.close()
-  const restored = open()
-  t.onTestFinished(() => restored.close())
-  await createBabysitterStatusRecovery({ inbox: restored, revision: 'release-1', publish: async () => assert.fail('already delivered result must not be reposted') }).recover()
-  assert.equal((await restored.get(repository, 239))?.status, 'waiting')
-  assert.equal((await restored.metaEntries('status-outbox:v1:')).length, 0)
-})
-
 test('a repair result waits for its synchronize webhook and survives restart', async t => {
   const { inbox, claim, open } = await fixture(t)
   const repaired = 'd'.repeat(40)
@@ -452,11 +416,11 @@ test('the publication deadline reaches GitHub credentials and stalled HTTP reque
   assert.equal((entries[0][1] as { attempts: number }).attempts, 1)
 })
 
-for (const legacy of [false, true]) test(`saved waiting activity publishes after the invocation has completed, legacy=${legacy}`, async t => {
+test('saved waiting activity publishes after the invocation has completed', async t => {
   const { inbox, claim } = await fixture(t)
-  claim.runId = `completed-invocation-${legacy}`
+  claim.runId = 'completed-invocation'
   const comments: Array<{ id: number; body: string; user: { login: string } }> = []
-  const channel = github({ activity: true, app: { apiBaseUrl: `https://status-${legacy}.example.test`, token: 'test-token', identity: { login: 'worker[bot]' }, fetch: async (input, init) => {
+  const channel = github({ activity: true, app: { apiBaseUrl: 'https://status.example.test', token: 'test-token', identity: { login: 'worker[bot]' }, fetch: async (input, init) => {
     if ((init?.method ?? 'GET') === 'GET') return Response.json(comments)
     const body = JSON.parse(String(init?.body)).body
     if (init?.method === 'POST') comments.push({ id: 10, body, user: { login: 'worker[bot]' } })
@@ -468,10 +432,6 @@ for (const legacy of [false, true]) test(`saved waiting activity publishes after
     runId: claim.runId!, status: 'completed', updatedAt: new Date().toISOString(), links: [], tasks: [], summary: 'Invocation completed.',
   } })
   await inbox.finish(claim, blocked())
-  if (legacy) {
-    const [pending] = await inbox.pendingStatusDeliveries()
-    await inbox.setMeta('status-outbox:v1:acme/app#239', { ...pending!, activity: { ...pending!.activity, runId: claim.runId! } })
-  }
   await createBabysitterStatusRecovery({ inbox, revision: 'release-1', publish: (pending, abortSignal) =>
     publishAgentActivity(agent, { channelId: 'github', target: { repository, issue: 239 }, activity: pending.activity, abortSignal }) }).flush()
   assert.match(comments[0]!.body, /Cannot commit because \.git is read-only/)
@@ -750,20 +710,6 @@ test('a timed-out writer does not block unrelated publication slots', async t =>
   } finally { release(); await Promise.all([first, second]) }
 })
 
-test('an older release acknowledgement cannot suppress recovery of a silently dropped blocker', async t => {
-  const { inbox, claim } = await fixture(t)
-  const result = { text: 'Waiting for maintainer credentials.', wait: { kind: 'external' as const, headSha: head, reason: 'Provide maintainer credentials.', evidenceKey: 'credentials' } }
-  await inbox.finish(claim, result)
-  const [pending] = await inbox.claimStatusDeliveries()
-  await inbox.finishStatusDelivery(pending!, 'delivered')
-  await inbox.setMeta('status-sent:v1:acme/app#239', { contentKey: pending!.contentKey, head, deliveredAt: Date.now() })
-  const published: string[] = []
-  const recovery = createBabysitterStatusRecovery({ inbox, revision: 'release-1', publish: async delivery => { published.push(delivery.text) } })
-  await recovery.recover()
-  await recovery.flush()
-  assert.deepEqual(published, [result.text])
-})
-
 test('same-head feedback supersedes an older saved waiting activity', async t => {
   const { inbox, claim } = await fixture(t)
   await inbox.finish(claim, { text: 'Waiting for credentials.', wait: { kind: 'external', headSha: head, reason: 'Provide credentials.', evidenceKey: 'credentials' } })
@@ -1032,12 +978,11 @@ test('keeps a durable correction after acknowledgement while a replaced writer c
   assert.deepEqual(await restored.metaEntries('status-outbox:v1:'), [])
 })
 
-for (const legacy of [false, true]) test(`retired writer settlement corrects a late status write, legacy=${legacy}`, async t => {
+test('retired writer settlement corrects a late status write', async t => {
   const { inbox, claim, open, setClock } = await fixture(t)
   await inbox.finish(claim, blocked('Old result'))
   const [orphan] = await inbox.claimStatusDeliveries()
   assert.ok(orphan?.leaseUntil)
-  if (legacy) await inbox.setMeta('status-writers:v1:acme/app#239', [orphan.lease])
   await inbox.ingest('closed-after-crash', 'pull_request', { repository: { full_name: repository }, action: 'closed', pull_request: { ...pr, state: 'closed' } })
   setClock(orphan.leaseUntil + 1)
   await inbox.close()
@@ -1060,12 +1005,11 @@ for (const legacy of [false, true]) test(`retired writer settlement corrects a l
   assert.deepEqual(await restored.metaEntries('status-writers:v1:'), [])
 })
 
-for (const legacy of [false, true]) test(`retires a crashed status writer after a bounded correction window, legacy=${legacy}`, async t => {
+test('retires a crashed status writer after a bounded correction window', async t => {
   const { inbox, claim, open, setClock } = await fixture(t)
   await inbox.finish(claim, blocked('Saved result'))
   const [orphan] = await inbox.claimStatusDeliveries()
   assert.ok(orphan?.leaseUntil)
-  if (legacy) await inbox.setMeta('status-writers:v1:acme/app#239', [orphan.lease])
   await inbox.close()
   const restored = open()
   t.onTestFinished(() => restored.close())
@@ -1076,7 +1020,7 @@ for (const legacy of [false, true]) test(`retires a crashed status writer after 
   const firstMarkers = await restored.meta('status-writers:v1:acme/app#239')
   assert.ok(Array.isArray(firstMarkers))
   const expiry = firstMarkers.find(entry => entry.lease === orphan.lease)?.expiresAt
-  assert.ok(Number.isFinite(expiry), 'legacy writer deadlines must be persisted once')
+  assert.ok(Number.isFinite(expiry), 'writer deadlines must be persisted once')
   setClock(orphan.leaseUntil + 10 * 60_000)
   await recovery.flush()
   const nextMarkers = await restored.meta('status-writers:v1:acme/app#239')

@@ -19,9 +19,9 @@ export interface QueueTimes {
 export function readQueueTimes(options: { dedupeFor?: Duration, delay?: DelayInput, retention?: Duration }, round?: "ceil"): Result<QueueTimes, "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"> {
   const seconds = (milliseconds: number) => round === "ceil" ? Math.ceil(milliseconds / 1000) : milliseconds / 1000
   try {
-    const delaySeconds = options.delay === undefined ? undefined : seconds(parseDelay(options.delay, { legacyUnit: "s", option: "delay" }))
-    const retentionSeconds = options.retention === undefined ? undefined : seconds(parseDuration(options.retention, "retention", undefined, "s"))
-    const dedupeSeconds = options.dedupeFor === undefined ? undefined : seconds(parseDuration(options.dedupeFor, "dedupeFor", undefined, "s"))
+    const delaySeconds = options.delay === undefined ? undefined : seconds(parseDelay(options.delay, { option: "delay" }))
+    const retentionSeconds = options.retention === undefined ? undefined : seconds(parseDuration(options.retention, "retention"))
+    const dedupeSeconds = options.dedupeFor === undefined ? undefined : seconds(parseDuration(options.dedupeFor, "dedupeFor"))
     return [undefined, {
       ...(dedupeSeconds === undefined ? {} : { dedupeSeconds }),
       ...(delaySeconds === undefined ? {} : { delaySeconds }),

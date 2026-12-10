@@ -57,13 +57,13 @@ async function storeInFlatSidecarLayout(blobs: number) {
 }
 
 describe("fs Blob sidecar layout", () => {
-  it("moves old sidecars into one folder per pathname and keeps their metadata", async () => {
+  it("moves sidecars into one folder per pathname and reads only hashed generations", async () => {
     const { base, long } = await storeInFlatSidecarLayout(3)
     const driver = createDriver({ base, driver: "fs" })
 
     await expect(driver.head("docs/1.txt")).resolves.toMatchObject({ contentType: "text/plain", metadata: { index: "1" }, size: 6 })
-    expect((await driver.get("legacy.md"))?.type).toBe("text/markdown")
-    await expect(driver.head(long)).resolves.toMatchObject({ contentType: "text/x-long" })
+    await expect(driver.head("legacy.md")).resolves.toMatchObject({ contentType: undefined, metadata: {} })
+    await expect(driver.head(long)).resolves.toMatchObject({ contentType: undefined, metadata: {} })
     await expect(driver.list({ prefix: "docs/" })).resolves.toMatchObject({
       items: [0, 1, 2].map(index => ({ pathname: `docs/${index}.txt`, contentType: "text/plain", metadata: { index: String(index) } })),
     })
@@ -121,8 +121,8 @@ describe("fs Blob sidecar layout", () => {
 
     await expect(driver.head("docs/0.txt")).resolves.toMatchObject({ contentType: "text/plain", metadata: { index: "0" } })
     await expect(driver.head("docs/1.txt")).resolves.toMatchObject({ contentType: "text/plain", metadata: { index: "1" } })
-    expect((await driver.get("legacy.md"))?.type).toBe("text/markdown")
-    await expect(driver.head(long)).resolves.toMatchObject({ contentType: "text/x-long" })
+    await expect(driver.head("legacy.md")).resolves.toMatchObject({ contentType: undefined, metadata: {} })
+    await expect(driver.head(long)).resolves.toMatchObject({ contentType: undefined, metadata: {} })
     await expect(driver.list({ prefix: "docs/" })).resolves.toMatchObject({
       items: [0, 1, 2].map(index => ({ pathname: `docs/${index}.txt`, metadata: { index: String(index) } })),
     })

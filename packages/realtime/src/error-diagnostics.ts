@@ -1,5 +1,7 @@
 import { defineErrors } from "@vite-hub/runtime"
 
+import { realtimeInvalidUserCode } from "./presence-diagnostics.ts"
+
 export type RealtimeRequestAction = "checkpoint" | "refresh" | "save"
 
 /** The `data` of a `REALTIME_REQUEST_FAILED` error. */
@@ -171,10 +173,7 @@ export const realtimeErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: "The Realtime definition sets `history.checkpoint`, but its document adapter has no `checkpoint()` method, so `history.checkpoint()` could never run.",
       fix: "Add `checkpoint(context, { digest, message, user })` to the document adapter, use `document: { workspace }`, or remove `history`.",
     },
-    REALTIME_INVALID_USER: {
-      why: "The realtime identity needs a user `id` that is a non-empty string of at most 256 characters.",
-      fix: "Return a user with an `id` from the Auth session or from `authorize()`.",
-    },
+    ...realtimeInvalidUserCode,
     REALTIME_MISSING_DIGEST: {
       why: ({ operation }: { operation: "checkpoint" | "save" }) => operation === "save"
         ? "Realtime saves need Workspace file digests, and the Workspace Store did not return one."
@@ -213,10 +212,6 @@ export const realtimeErrorDiagnostics = /*#__PURE__*/ defineErrors({
     REALTIME_MISSING_DRIVER: {
       why: "Realtime production builds need one room driver, and ViteHub cannot select one for this deployment.",
       fix: "Deploy with a Cloudflare host to use Durable Objects, or with the Node or Vercel host to share rooms through Postgres or Redis.",
-    },
-    REALTIME_RENAMED_AUTHORITY_KEY: {
-      why: ({ value }: { value: string }) => `\`realtime.authority\` is ${value}. ViteHub renamed this key to \`driver\`, and it does not read \`authority\`, so Realtime would not use the driver you chose.`,
-      fix: ({ value }: { value: string }) => `Set \`realtime: { driver: ${value} }\`.`,
     },
   },
 })

@@ -181,12 +181,12 @@ describe.each(dialects)("runIdempotent() on %s", (_dialect, fresh) => {
   it("refuses a bare number for ttl or timeout with RUNTIME_DURATION_INVALID", async () => {
     const db = await fresh()
     const fn = vi.fn()
-    const [ttl] = await runIdempotent(db, "k", fn, { ttl: 3600 as never })
+    const [ttl] = await runIdempotent(db, "k", fn, { ttl: 1000 as never })
     const [timeout] = await runIdempotent(db, "k", fn, { timeout: Number.NaN as never })
     const [word] = await runIdempotent(db, "k", fn, { ttl: "soon" as never })
 
     expect([ttl?.code, timeout?.code, word?.code]).toEqual(Array.from({ length: 3 }, () => "RUNTIME_DURATION_INVALID"))
-    expect(ttl?.fix).toContain('"1h"')
+    expect(ttl?.fix).toContain('"1s"')
     expect(fn).not.toHaveBeenCalled()
   })
 })

@@ -182,18 +182,6 @@ describe("hubRateLimit", () => {
     expect(JSON.parse(await readFile(join(root, ".vitehub/hints.json"), "utf8")).hints).toEqual([])
   })
 
-  it("rejects the former provider key instead of picking the host driver", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-provider-key-"))
-    roots.push(root)
-    const plugin = hubRateLimit({ provider: "kv" } as never)
-    const config = (typeof plugin.config === "function" ? plugin.config : plugin.config!.handler) as unknown as (config: Record<string, unknown>, env: { command: "build" }) => void
-
-    expect(() => config({ nitro: { preset: "cloudflare-module" }, root }, { command: "build" })).toThrow(expect.objectContaining({
-      code: "RATE_LIMIT_RENAMED_PROVIDER_KEY",
-      fix: expect.stringContaining('`rateLimit: { driver: "kv" }`'),
-    }))
-  })
-
   it("fails configuration for conflicting policies with the same ID", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-conflicting-policies-"))
     roots.push(root)
@@ -533,13 +521,13 @@ describe("hubRateLimit", () => {
     })
   })
 
-  it("rejects the former cloudflare driver and names the drivers that replace it", async () => {
-    const plugin = hubRateLimit({ driver: "cloudflare" } as never)
+  it("rejects an unknown driver during config", () => {
+    const plugin = hubRateLimit({ driver: "other" } as never)
     const config = (typeof plugin.config === "function" ? plugin.config : plugin.config!.handler) as unknown as (config: Record<string, unknown>, env: { command: "build" }) => void
 
     expect(() => config({ nitro: { preset: "cloudflare-module" }, root: tmpdir() }, { command: "build" })).toThrow(expect.objectContaining({
-      code: "RATE_LIMIT_CLOUDFLARE_DRIVER_RENAMED",
-      fix: expect.stringContaining("cloudflare-binding"),
+      code: "RATE_LIMIT_B0003",
+      why: expect.stringContaining('Unknown Rate Limit driver "other"'),
     }))
   })
 

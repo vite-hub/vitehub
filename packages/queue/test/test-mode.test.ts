@@ -152,12 +152,6 @@ it.each([{ driver: "cloudflare" }, { driver: "local", rules: "cloudflare" }] as 
   expect(mode.peek("queue")).toMatchObject([{ payload: { first: true } }])
 })
 
-it("rejects only the batch item with an explicitly undefined legacy timing key", async () => {
-  const queue = namedQueueHandle("welcome")
-  expect(await queue.sendBatch([{ payload: {} }, { payload: {}, delaySeconds: undefined } as never])).toMatchObject([undefined, { errors: [{ code: "QUEUE_OPERATION_UNSUPPORTED", index: 1 }], sent: [{ index: 0 }] }])
-  expect(mode.peek("queue")).toHaveLength(1)
-})
-
 it("reports a deferred validation failure through the host task and dispatch-error hook", async () => {
   const pending: Promise<unknown>[] = []
   const onDispatchError = vi.fn()

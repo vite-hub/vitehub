@@ -74,16 +74,10 @@ describe("verifyWebhook({ provider: 'stripe' })", () => {
     expect(late).toBeUndefined()
   })
 
-  it("rejects the removed toleranceSeconds option with RUNTIME_DURATION_INVALID", async () => {
-    const body = JSON.stringify({ type: "invoice.paid" })
-    const options = { provider: "stripe", secret: "STRIPE_WEBHOOK_SECRET", toleranceSeconds: 30 } as const
-    await expect(verifyWebhook(post({ "stripe-signature": stripeHeader(body, stripeSecret) }), options)).rejects.toMatchObject({ code: "RUNTIME_DURATION_INVALID", fix: expect.stringContaining('"30s"') })
-  })
-
   it("rejects a number tolerance with RUNTIME_DURATION_INVALID", async () => {
     vi.stubEnv("STRIPE_WEBHOOK_SECRET", stripeSecret)
     const tolerance = 600 as unknown as Duration
-    await expect(verifyWebhook(post({ "stripe-signature": stripeHeader(body, stripeSecret) }), { provider: "stripe", secret: "STRIPE_WEBHOOK_SECRET", tolerance })).rejects.toMatchObject({ code: "RUNTIME_DURATION_INVALID", fix: expect.stringContaining('"10m"') })
+    await expect(verifyWebhook(post({ "stripe-signature": stripeHeader(body, stripeSecret) }), { provider: "stripe", secret: "STRIPE_WEBHOOK_SECRET", tolerance })).rejects.toMatchObject({ code: "RUNTIME_DURATION_INVALID", fix: expect.stringContaining('"600ms"') })
   })
 
   it("accepts each secret of a comma-separated list, for rotation", async () => {

@@ -337,7 +337,7 @@ describe("vitehub agent invocations delete and prune", () => {
   it.each([
     { flags: ["--url", "app.example.com"], message: "--url must be the app URL" },
     { flags: ["--url=http://localhost:3000/?legacy=1"], message: "--url must not contain credentials, a query, or a fragment" },
-    { flags: ["--server", "http://localhost:3000"], message: "--server is now --url" },
+    { flags: ["--server", "http://localhost:3000"], message: "Unknown option: --server" },
   ])("leaves the journal untouched for a delete with an invalid explicit app target ($flags)", async ({ flags, message }) => {
     const { read, rootDir } = await defaultJournal()
     const io = output()
@@ -420,8 +420,6 @@ describe("vitehub agent invocations delete and prune", () => {
     const code = await runAgentInvocationsCli(["prune", ...(source === "explicit" ? ["--database", explicitUrl] : [])], {
       env: {
         ...(source === "explicit" || source === "agent" ? { VITEHUB_AGENT_INVOCATIONS_DATABASE_URL: agentUrl } : {}),
-        VITEHUB_CONSOLE_DATABASE_URL: "https://console.example.com",
-        VITEHUB_CONSOLE_DATABASE_AUTH_TOKEN: "console-secret",
         ...(token ? { VITEHUB_AGENT_INVOCATIONS_DATABASE_AUTH_TOKEN: token } : {}),
       },
       rootDir,

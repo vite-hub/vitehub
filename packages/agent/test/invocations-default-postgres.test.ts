@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -15,6 +15,7 @@ import { withDevPglite } from "../../database/src/runtime/pglite.ts"
 import { createPostgresDatabase } from "../../database/src/runtime/postgres.ts"
 import { agentInvocationsDurability } from "../src/durability.ts"
 import { agentDefaultJournalPostgresSchema, agentInvocationsPostgresSchema } from "../src/invocations/postgres.ts"
+import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
 
 import type { Durability, DurabilityContext } from "@vite-hub/runtime/durability"
 import type { AgentInvocations } from "../src/invocations.ts"
@@ -135,12 +136,19 @@ describe("default Agent journal on a Postgres default Database", () => {
     }
   }, 30_000)
 
-  it("leaves the records of a 0.4 journal file in the file, and reads them when the file is pinned", async () => {
+  it("leaves the records of a journal file in the file, and reads them when the file is pinned", async () => {
     const file = join(projectRoot, ".vitehub/data/agent-invocations.sqlite")
     mkdirSync(dirname(file), { recursive: true })
-    const legacy = createClient({ url: pathToFileURL(file).href })
-    await legacy.executeMultiple(readFileSync(new URL("./fixtures/agent-invocations-0.4.1.sql", import.meta.url), "utf8"))
-    legacy.close()
+    const journalClient = createClient({ url: pathToFileURL(file).href })
+    const journalFile = createLibsqlAgentInvocationStore({ client: journalClient, maxAge: false, maxRecords: false })
+    await journalFile.create({
+      agentName: "support", createdAt: "2026-11-01T10:00:00.000Z", id: "inv-file-completed", status: "completed", traceId: "trace-1", updatedAt: "2026-11-01T10:01:00.000Z",
+      observations: [{ name: "agent.tool.call", sequence: 1, timestamp: "2026-11-01T10:00:30.000Z", type: "capability" }],
+    })
+    await journalFile.create({
+      agentName: "billing", createdAt: "2026-11-01T10:02:00.000Z", error: { message: "card declined" }, id: "inv-file-failed", observations: [], status: "failed", traceId: "trace-2", updatedAt: "2026-11-01T10:03:00.000Z",
+    })
+    journalClient.close()
     const dataDir = mkdtempSync(join(tmpdir(), "vitehub-agent-default-pglite-"))
     const ids = (result: { invocations: ReadonlyArray<{ id: string }> }) => result.invocations.map(invocation => invocation.id)
     try {
@@ -154,19 +162,19 @@ describe("default Agent journal on a Postgres default Database", () => {
         vi.stubEnv("VITEHUB_AGENT_INVOCATIONS_DATABASE_URL", "file:.vitehub/data/agent-invocations.sqlite")
         try {
           const pinnedByEnv = await nodeServer(db, projectRoot)
-          expect(ids(await pinnedByEnv.invocations.list())).toEqual(["inv-041-failed", "inv-041-completed"])
+          expect(ids(await pinnedByEnv.invocations.list())).toEqual(["inv-file-failed", "inv-file-completed"])
         }
         finally {
           vi.unstubAllEnvs()
         }
         const pinnedByConfig = await nodeServer(db, projectRoot, { databaseUrl: "file:.vitehub/data/agent-invocations.sqlite" })
-        expect(ids(await pinnedByConfig.invocations.list())).toEqual(["inv-041-failed", "inv-041-completed"])
-        await expect(pinnedByConfig.invocations.get("inv-041-completed")).resolves.toMatchObject({
+        expect(ids(await pinnedByConfig.invocations.list())).toEqual(["inv-file-failed", "inv-file-completed"])
+        await expect(pinnedByConfig.invocations.get("inv-file-completed")).resolves.toMatchObject({
           agentName: "support",
           observations: [expect.objectContaining({ name: "agent.tool.call" })],
           status: "completed",
         })
-        await expect(pinnedByConfig.invocations.get("inv-041-failed")).resolves.toMatchObject({ error: { message: "card declined" }, status: "failed" })
+        await expect(pinnedByConfig.invocations.get("inv-file-failed")).resolves.toMatchObject({ error: { message: "card declined" }, status: "failed" })
         expect(ids(await (await nodeServer(db, projectRoot)).invocations.list())).toEqual([])
       }
       finally {

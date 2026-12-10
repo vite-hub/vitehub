@@ -32,10 +32,11 @@ describe("@vite-hub/kit package contract", () => {
     expect(kitEntries.filter((entry) => uiSdkEntries.includes(entry))).toEqual([]);
   });
 
-  it("ships the patched web.css inside default.css, not an import of the npm file", () => {
+  it("ships the patched web.css minified inside default.css, not an import of the npm file", () => {
     const packed = readFileSync(new URL("../dist/styles/default.css", import.meta.url), "utf8");
     expect(packed).not.toContain('@import "@ui-sdk');
-    expect(packed).toContain('[data-slot="input-group"]');
+    expect(packed).not.toContain("/*");
+    expect(packed).toMatch(/\[data-slot=["']?input-group["']?\]/);
     expect(packed).toContain("--ui-radius-popup");
   });
 

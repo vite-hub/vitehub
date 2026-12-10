@@ -87,16 +87,6 @@ describe.each([false, true])("Schedule option discovery, server=%s", (server) =>
     expect(discover()).toMatchObject([{ name: "daily", manual: true }])
   })
 
-  it.each([
-    "export default defineSchedule('0 9 * * *', () => {})",
-    "export default defineSchedule('0 9 * * *', () => {}, { manual: true })",
-  ])("names the object form for the removed positional form: %s", async (source) => {
-    const { file, discover } = await fixture(source, server)
-    expect(discover).toThrow(expect.objectContaining({ code: "SCHEDULE_C0007" }))
-    expect(discover).toThrow(`${file}:1:`)
-    expect(discover).toThrow("export default defineSchedule({ cron: \"...\", run })")
-  })
-
   it.each(["é", "𐐀", "a\u0301", "manualé", "manual\u200C", "manual\u200D"])("accepts an unrelated Unicode option key: %s", async (name) => {
     const { discover } = await fixture(`export default defineSchedule({ ${name}: true, cron: '0 9 * * *', run() {} })`, server)
     expect(discover()).toMatchObject([{ name: "daily", manual: true }])
