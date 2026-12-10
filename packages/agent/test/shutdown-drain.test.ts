@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 
-import { agentRuntimeModule } from "../src/vite.ts"
+import { agentRuntimeModule, channelsRuntimeModule } from "../src/vite.ts"
 
 type Drain = (context: { signal: AbortSignal, timeoutMs: number }) => unknown
 
@@ -57,7 +57,8 @@ const context = (timeoutMs: number) => ({ signal: new AbortController().signal, 
 describe("generated Agent shutdown drains", () => {
   it("registers the chat and queue drains with ViteHub shutdown on a persistent server", async () => {
     const source = await generateQueuePlugin({ shutdown: { drainMs: 45_000 } })
-    expect(source).toContain(`import { drainInlineChatInvocations, onAgentRoutesLoad, registerChannelTaskQueueStarter, onShutdown, webhookQueueShutdown } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`)
+    expect(source).toContain(`import { drainInlineChatInvocations, onAgentRoutesLoad, registerChannelTaskQueueStarter, onShutdown } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`)
+    expect(source).toContain(`import { webhookQueueShutdown } from ${JSON.stringify(channelsRuntimeModule("server"))}`)
     expect(source).not.toContain("SIGTERM")
     expect(source).not.toContain("process.exit")
 

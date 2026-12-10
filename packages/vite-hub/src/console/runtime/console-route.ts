@@ -47,6 +47,14 @@ export function resolveUsageSessionsAgent(
   }
 }
 
+/**
+ * The Connections section, filtered to one Connection. A path rather than a route name, because the Console adds the
+ * routes of contributed sections only after its navigation loads, and the pending-section guard resolves the path.
+ */
+export function consoleConnectionLocation(connection: string): { path: string, query: { q: string } } {
+  return { path: "/connections", query: { q: connection } }
+}
+
 export function resolveConsoleRouteName(currentRouteName: string | symbol | null | undefined, targetRouteName: string): string {
   if (typeof currentRouteName !== "string") return targetRouteName
 

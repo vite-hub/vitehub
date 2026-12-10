@@ -363,6 +363,7 @@ export function namedQueueHandle(name: string): QueueHandle<unknown> {
 /**
  * Returns the handle of a discovered Queue Definition: `send()`, `sendBatch()`, `defer()`, `jobs`, and `capabilities`. It
  * loads the driver on the first send. Config errors, for example an unknown name, reject that call.
+ * If the name is a union, dispatch accepts only payloads that fit every possible Queue.
  * Check the handle's `name` to dispatch a payload that fits only one member of a union of names.
  */
 export function useQueue<TName extends QueueName>(name: TName): NamedQueueHandle<TName> {

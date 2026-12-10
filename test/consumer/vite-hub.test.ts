@@ -839,7 +839,7 @@ export default {
         `, "utf8"),
         writeFile(join(appDir, "server/agents/disabled.ts"), `
           import { defineAgent } from "vite-hub/agent"
-          import { webChat } from "vite-hub/channels/adapters"
+          import { webChat } from "vite-hub/agent/channels"
 
           export default defineAgent({
             channels: { web: webChat({ route: false }) },
@@ -849,7 +849,7 @@ export default {
         writeFile(join(appDir, "server/agents/contract.ts"), `
           import { defineAgent } from "vite-hub/agent"
           import { progressSummary, title } from "vite-hub/agent/capabilities"
-          import { webChat } from "vite-hub/channels/adapters"
+          import { webChat } from "vite-hub/agent/channels"
 
           class HybridResult {
             async *[Symbol.asyncIterator]() {

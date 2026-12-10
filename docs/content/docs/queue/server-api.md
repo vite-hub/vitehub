@@ -548,9 +548,11 @@ const [sendError] = await queue.send({ email: 'ada@example.com' })
 if (sendError) throw sendError
 ```
 
-`QueueRegistry` is the generated map of queues. `QueuePayload<'welcome-email'>` gets a payload type. It also works with a generic name and returns a union of payloads for a union of names. A missing name or wrong payload is a type error. Run Vite or Nuxt prepare after you add a queue. For a standalone TypeScript host, extend `QueueRegistry` with `typeof import('./welcome.queue').default`.
+`QueueRegistry` is the generated map of queues. `QueuePayload<'welcome-email'>` gets a payload type. The lookup also works with a generic name. `QueuePayload<'detect' | 'capture'>` is the union of those Queues' payload types. A missing name or wrong payload is a type error. Run Vite or Nuxt prepare after you add a queue. For a standalone TypeScript host, extend `QueueRegistry` with `typeof import('./welcome.queue').default`.
 
 When the name can refer to more than one queue, `send()`, `defer()`, `stage()`, and each item in `sendBatch()` require a payload that fits every possible queue. Check the handle's `name` before you send a payload for just one queue.
+
+`useQueue(topic)` binds to one runtime name. You can also narrow `topic` before you call `useQueue(topic)`. A Queue with a `schema` validates its payload at runtime.
 
 ::note
 The payload and the options are separate arguments: `useQueue(name).send(payload, options)` and `client.send(payload, options)`. An object such as `{ payload, delay }` in the payload argument is sent whole as the payload.

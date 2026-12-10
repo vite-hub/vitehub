@@ -197,6 +197,8 @@ it("checks dispatch against all possible queues until the handle name is narrowe
   queue.defer(auditPayload)
   // @ts-expect-error A batch goes to one queue, not both.
   await queue.sendBatch([{ payload: welcomePayload }, { payload: auditPayload }])
+  // @ts-expect-error The selected Queue could be welcome.
+  await queue.sendBatch([{ payload: auditPayload }])
   // @ts-expect-error Staged jobs must also fit every possible queue.
   await queue.stage(welcomePayload)
 
@@ -218,6 +220,9 @@ it("checks dispatch against all possible queues until the handle name is narrowe
     queue.defer(auditPayload)
     await queue.sendBatch([{ payload: auditPayload }])
   }
+
+  if (selected === "welcome") await useQueue(selected).send(welcomePayload)
+  else await useQueue(selected).send(auditPayload)
 })
 
 it("types a staged job as a Drizzle batch item", () => {
