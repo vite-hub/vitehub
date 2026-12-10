@@ -1,10 +1,15 @@
 import { ownModule } from "@vite-hub/internal/build/paths"
-import { readFileSync } from "node:fs";
+import { consoleOperations } from "@vite-hub/internal/console-operations"
+import { setupCommandNames } from "@vite-hub/internal/operation-definition"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { hubBlob } from "@vite-hub/blob/vite";
 import { hubBundle } from "@vite-hub/bundle/vite";
+import { hubChannels } from "@vite-hub/channels/vite";
+import { hubDaemon } from "@vite-hub/daemon/vite";
 import { createAgentCliContributor } from "@vite-hub/agent/cli";
 import { runViteHubCli } from "@vite-hub/cli";
 import { createCmsCliContributor } from "@vite-hub/cms/vite";
@@ -29,10 +34,36 @@ import { taskOperations } from "../src/task/operations.ts";
 import { viteHubTaskPlugin } from "../src/task/vite.ts";
 import { viteHubCachePlugin } from "../src/cache/vite.ts";
 import { viteHubDurabilityPlugin } from "../src/durability/vite.ts";
+import { resolveConfig } from "vite";
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const cliReference = join(repoRoot, "docs/content/docs/cli/index.md");
 const evalFixtureRoot = join(repoRoot, "packages/agent/test/fixtures");
+
+async function daemonPlugin() {
+  const root = mkdtempSync(join(tmpdir(), "vitehub-cli-docs-daemon-"));
+  mkdirSync(join(root, "server/daemons"), { recursive: true });
+  writeFileSync(join(root, "server/daemons/reader.ts"), "export default { run() {} }\n");
+  const plugin = hubDaemon();
+  const config = plugin.config;
+  if (!config || typeof config !== "object" || !("handler" in config)) throw new TypeError("Expected the Daemon config hook.");
+  await Reflect.apply(config.handler, {}, [{ root }, { command: "serve", mode: "development" }]);
+  return plugin;
+}
+
+async function channelsPlugin() {
+  const root = mkdtempSync(join(tmpdir(), "vitehub-cli-docs-channels-"));
+  try {
+    mkdirSync(join(root, "server/channels"), { recursive: true });
+    writeFileSync(join(root, "server/channels/alerts.ts"), "export default { adapter: { kind: 'fixture' } }\n");
+    const plugin = hubChannels();
+    await resolveConfig({ configFile: false, plugins: [plugin], root }, "serve");
+    return plugin;
+  }
+  finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+}
 
 function stream() {
   let value = "";
@@ -82,10 +113,12 @@ describe("CLI documentation contract", () => {
     const typesPlugin: unknown = viteHubTypesPlugin();
     const plugins: unknown[] = [
       blobPlugin,
+      await channelsPlugin(),
       { vitehub: { cli: agent } },
       { vitehub: { cli: database } },
       { vitehub: { cli: createContentCliContributor() } },
       { vitehub: { cli: createCmsCliContributor() } },
+      await daemonPlugin(),
       hubEnv(),
       hubI18n({ locales: ["en", "es"] }),
       emailPlugin,
@@ -134,7 +167,9 @@ describe("CLI documentation contract", () => {
     }
 
     const projectCommands = helpNames(rootHelp.output().split("Available namespaces:\n", 1)[0]!, "Project:");
-    expect(projectCommands).toEqual(["init", "add", "remove", "update", "catalog", "status", "link", "unlink", "deploy", "deployments", "login", "logout", "whoami", "apps", "teams", "drain"]);
+    const consoleCommands = [...new Set(consoleOperations.flatMap(({ cli }) => (cli ? [cli.namespace] : [])))];
+    expect(projectCommands).toEqual(["init", "add", "remove", "update", "catalog", "status", "link", "unlink", "deploy", "deployments", "login", "logout", ...consoleCommands, "drain"]);
+    expect(setupCommandNames).toEqual(expect.arrayContaining(["whoami", "apps", "teams", "members", "invitations", "keys", "mcp-connections", "account", "app-env", "access"]));
     expect(documentedProjectCommands()).toEqual([...projectCommands].sort());
     expect(documentedNamespaces()).toEqual([...namespaces].sort());
     expect(documentedCommands()).toEqual(commands.sort());

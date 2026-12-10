@@ -1,5 +1,8 @@
-import { normalize, resolve } from "node:path"
+import { existsSync } from "node:fs"
+import { readFile } from "node:fs/promises"
+import { dirname, join, normalize, relative, resolve } from "node:path"
 
+import { unwrapExpression, walk } from "@vite-hub/internal/build/ast-walk"
 import { defaultCloudflareCompatibilityDate } from "@vite-hub/internal/build/cloudflare"
 import {
   contributeProviderDeploymentOutput,
@@ -8,7 +11,7 @@ import {
   finalizeProviderDeploymentOutputs,
   useProviderOutputCatalog,
 } from "@vite-hub/internal/build/deployment-output"
-import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
+import { typeModuleSpecifier, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { summarizeDefinitions } from "@vite-hub/internal/inspect"
 import { cloneRecord } from "@vite-hub/internal/object"
@@ -29,14 +32,12 @@ export { discoverBrowserDefinitions } from "./discovery.ts"
 
 import type { ViteHubDefinitionSummary, ViteHubInspectionPluginMetadata } from "@vite-hub/internal/inspect"
 import type { Plugin, ResolvedConfig } from "vite"
-import type { BrowserEngine, BrowserHostDriver } from "./types.ts"
+import type { BrowserHostDriver } from "./types.ts"
 import { browserErrorDiagnostics } from "./error-diagnostics.ts"
 
 export interface BrowserOptions {
   /** The Cloudflare Browser Run binding. */
   binding?: string
-  /** The Browser Run engine. */
-  engine?: BrowserEngine
   /** Use the Cloudflare Browser Run binding in dev, not a local Chromium. */
   remote?: boolean
 }
@@ -93,14 +94,13 @@ const browserWranglerConfigOwnership = {
 
 function resolveOptions(options: BrowserOptions | false | undefined): Required<BrowserOptions> {
   const binding = options && options.binding || "BROWSER"
-  const engine = !options ? "kitesurf" : options.engine ?? "kitesurf"
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(binding)) {
     throw browserErrorDiagnostics.BROWSER_B0001({ message: "[vitehub:browser] Browser binding must be a valid Cloudflare binding name." })
   }
-  if (engine !== "chromium" && engine !== "kitesurf") {
-    throw browserErrorDiagnostics.BROWSER_B0002({ message: "[vitehub:browser] Browser engine must be \"chromium\" or \"kitesurf\"." })
+  if (options && Object.hasOwn(options, "engine")) {
+    throw browserErrorDiagnostics.BROWSER_B0002({ message: "[vitehub:browser] `browser: { engine }` was removed. Browser Run picks the engine for each session." })
   }
-  return { binding, engine, remote: Boolean(options && options.remote) }
+  return { binding, remote: Boolean(options && options.remote) }
 }
 
 /**
@@ -114,6 +114,58 @@ export function selectBrowserDriver(host: string | undefined, build: boolean, re
 }
 
 const hostDriverModule = ownModule(import.meta.url, "internal/host-driver")
+
+type ObjectProperties = Extract<ReturnType<typeof unwrapExpression>, { type: "ObjectExpression" }>["properties"]
+
+function hasDirectKey(property: ObjectProperties[number], name: string) {
+  return property.type === "Property" && !property.computed
+    && (property.key.type === "Identifier" ? property.key.name : property.key.type === "Literal" && property.key.value) === name
+}
+
+function knownProperty(properties: ObjectProperties, name: string): ReturnType<typeof unwrapExpression> | "absent" | undefined {
+  for (const property of properties.toReversed()) {
+    if (property.type !== "Property" || property.computed) return
+    if (hasDirectKey(property, name)) return unwrapExpression(property.value)
+  }
+  return "absent"
+}
+
+function isLiteral(value: ReturnType<typeof knownProperty>, literal: string) {
+  return typeof value === "object" && value.type === "Literal" && value.value === literal
+}
+
+function definitionOptions(node: Parameters<Parameters<typeof walk>[1]>[0]) {
+  if (node.type !== "CallExpression" || node.callee.type !== "Identifier" || node.callee.name !== "defineBrowser") return
+  const argument = node.arguments[0]
+  if (!argument || argument.type === "SpreadElement") return
+  const options = unwrapExpression(argument)
+  return options.type === "ObjectExpression" ? options : undefined
+}
+
+async function checkDefinitionsForDriver(
+  config: Pick<ResolvedConfig, "logger" | "root">,
+  definitions: ReturnType<typeof discoverBrowserDefinitions>,
+  driver: BrowserHostDriver,
+) {
+  const { parseSync } = await import("vite")
+  for (const definition of definitions) {
+    const source = await readFile(definition.handler, "utf8")
+    const { program } = parseSync(definition.handler, source, { preserveParens: false, sourceType: "module" })
+    let hasExtensions = false
+    walk(program, (node) => {
+      const options = definitionOptions(node)
+      if (options) hasExtensions ||= options.properties.some(property => hasDirectKey(property, "extensions"))
+    })
+    const exported = program.body.find(statement => statement.type === "ExportDefaultDeclaration")
+    const options = exported && exported.declaration.type === "CallExpression" ? definitionOptions(exported.declaration) : undefined
+    const network = options ? knownProperty(options.properties, "network") : undefined
+    const enforce = typeof network === "object" && network.type === "ObjectExpression" ? knownProperty(network.properties, "enforce") : undefined
+    const file = relative(config.root, definition.handler)
+    if (isLiteral(network, "public") || enforce === "absent" || isLiteral(enforce, "connections")) throw browserErrorDiagnostics.BROWSER_NETWORK_ENFORCE_UNAVAILABLE({ definition: definition.name, driver, file })
+    if (!hasExtensions) continue
+    config.logger.warn(`[vitehub:browser] Browser Definition "${definition.name}" (${file}) sets \`extensions\`, but the "${driver}" driver of this build cannot load Chromium extensions. \`browser.open()\` returns BROWSER_OPERATION_UNSUPPORTED, or opens without them when \`extensions.required\` is \`false\`.`)
+  }
+}
 
 function browserBinding(options: Required<BrowserOptions>) {
   return {
@@ -145,6 +197,16 @@ function configureNitroBrowser(value: unknown, options: Required<BrowserOptions>
   }
 }
 
+function hasPackage(root: string, name: string): boolean {
+  let directory = resolve(root)
+  while (true) {
+    if (existsSync(join(directory, "node_modules", name, "package.json"))) return true
+    const parent = dirname(directory)
+    if (parent === directory) return false
+    directory = parent
+  }
+}
+
 function isBrowserDefinitionUpdate(file: string, projectRoot: string, serverDirs: string[] | undefined): boolean {
   const normalized = normalize(file).replace(/\\/g, "/")
   if (/\.browser\.(?:c|m)?[jt]s$/i.test(normalized)) return true
@@ -154,12 +216,12 @@ function isBrowserDefinitionUpdate(file: string, projectRoot: string, serverDirs
   })
 }
 
-function renderBrowserRegistryTypes(definitions: ReturnType<typeof discoverBrowserDefinitions>) {
+function renderBrowserRegistryTypes(typesFile: string, definitions: ReturnType<typeof discoverBrowserDefinitions>) {
   return [
     "declare global {",
     "  interface ViteHubBrowserDefinitionModules {",
     ...definitions.map(definition =>
-      `    ${JSON.stringify(definition.name)}: typeof import(${JSON.stringify(definition.handler)})`
+      `    ${JSON.stringify(definition.name)}: typeof import(${JSON.stringify(typeModuleSpecifier(typesFile, definition.handler))})`
     ),
     "  }",
     "}",
@@ -208,14 +270,13 @@ export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin 
     const config = enabled ? {
       binding: resolvedOptions.binding,
       driver,
-      engine: resolvedOptions.engine,
       ...(host ? { host } : {}),
     } : {}
     const cloudflare = enabled && driver === "cloudflare"
     const workerBuild = cloudflare && building
     return [
       ...(workerBuild ? ['import { env } from "cloudflare:workers"'] : []),
-      cloudflare && resolvedOptions.engine === "chromium"
+      cloudflare && hasPackage(projectRoot, "@cloudflare/playwright")
         ? "export const loadCloudflarePlaywright = () => import(\"@cloudflare/playwright\")"
         : "export const loadCloudflarePlaywright = undefined",
       enabled && !cloudflare
@@ -237,10 +298,8 @@ export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin 
 
   async function refreshRegistryTypes(root: string) {
     const definitions = enabled ? discoverDefinitions(root) : []
-    await writeFileIfChanged(
-      resolve(projectRoot, ".vitehub", "types", "browser.d.ts"),
-      renderBrowserRegistryTypes(definitions),
-    )
+    const typesFile = resolve(projectRoot, ".vitehub", "types", "browser.d.ts")
+    await writeFileIfChanged(typesFile, renderBrowserRegistryTypes(typesFile, definitions))
   }
 
   const applyConfig = (config: { nitro?: unknown, root?: string }, command: string | undefined) => {
@@ -343,6 +402,7 @@ export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin 
         return
       }
       if (!resolved || shouldSkipViteProviderBuild(resolved.command)) return
+      if (enabled && driver !== "local") await checkDefinitionsForDriver(resolved, discoverDefinitions(resolved.root), driver)
       const rootDir = resolved.root
       const clientOutDir = resolved.build.outDir
       const cloudflare = enabled && driver === "cloudflare"

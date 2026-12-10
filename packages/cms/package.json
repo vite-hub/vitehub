@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/cms",
-  "version": "0.9.0",
+  "version": "0.11.0",
   "description": "Editable Content collections on a generated ViteHub Workspace, in Blob and Database or in a GitHub repository.",
   "keywords": [
     "cms",
@@ -26,22 +26,16 @@
   ],
   "type": "module",
   "sideEffects": false,
-  "types": "./dist/index.d.ts",
   "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "default": "./dist/index.js"
-    },
     "./access": {
       "types": "./dist/access.d.ts",
       "import": "./dist/access.js",
       "default": "./dist/access.js"
     },
-    "./preset-discovery": {
-      "types": "./dist/preset-discovery.d.ts",
-      "import": "./dist/preset-discovery.js",
-      "default": "./dist/preset-discovery.js"
+    "./store-discovery": {
+      "types": "./dist/store-discovery.d.ts",
+      "import": "./dist/store-discovery.js",
+      "default": "./dist/store-discovery.js"
     },
     "./vite": {
       "types": "./dist/vite.d.ts",

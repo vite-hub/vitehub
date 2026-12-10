@@ -1,11 +1,11 @@
 import { createRule } from "vite-doctor/extension"
 import type { DoctorRule } from "vite-doctor/extension"
 
-import { isFunctionNode, isIdentifier, isNodeType, isRouteHandler, numberValue, parentOf, resolver, semanticParent, unwrap, walkScript } from "../ast.ts"
+import { isFunctionNode, isIdentifier, isNodeType, isRouteHandler, parentOf, readsAsTuple, resolver, semanticParent, unwrap } from "../ast.ts"
 import type { AstNode, Resolver } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
 
-type HandleKind = "kv" | "blob" | "media" | "email" | "channel" | "queueClient" | "gateway" | "translations"
+type HandleKind = "kv" | "blob" | "media" | "email" | "channel" | "queueClient" | "gateway" | "translations" | "workflowClient" | "sandboxTask" | "scheduleClient" | "browser"
 
 const tupleMethods: Record<HandleKind, Set<string>> = {
   kv: new Set(["clear", "delete", "get", "getAndDelete", "getMany", "has", "increment", "list", "set", "setIfAbsent", "setMany"]),
@@ -16,6 +16,10 @@ const tupleMethods: Record<HandleKind, Set<string>> = {
   queueClient: new Set(["send", "sendBatch"]),
   gateway: new Set(["ask"]),
   translations: new Set(["list", "missing", "save"]),
+  workflowClient: new Set(["cancel", "get", "pause", "restart", "resume", "sendEvent", "start", "startBatch"]),
+  sandboxTask: new Set(["check", "run"]),
+  scheduleClient: new Set(["cancel", "get", "list", "run", "start"]),
+  browser: new Set(["accessibilityTree", "content", "json", "links", "markdown", "pdf", "run", "scrape", "screenshot", "snapshot"]),
 }
 
 const gatewayFactories = new Set(["askWithModel", "cloudflare", "typesafe", "vercel"])
@@ -47,7 +51,11 @@ function handleKind(r: Resolver, node: unknown, seen = new Set<unknown>()): Hand
     if (called && ["channels", "channels/server"].includes(called.module) && called.path.length === 0 && ["useChannel", "createChannel"].includes(called.name)) return "channel"
     if (called?.module === "gateways" && called.path.length === 0 && gatewayFactories.has(called.name)) return "gateway"
     if (called?.module === "i18n/server" && called.path.length === 0 && called.name === "useTranslations") return "translations"
-    if (called?.module === "queue" && (called.name === "useQueue" && called.path.length === 0 || called.name === "dynamicQueue" && called.path.join(".") === "use")) return "queueClient"
+    if (called?.module === "workflow" && called.name === "useWorkflow" && called.path.length === 0) return "workflowClient"
+    if (called?.module === "queue" && called.name === "useQueue" && called.path.length === 0) return "queueClient"
+    if (called?.module === "sandbox/task" && called.name === "useSandboxTask" && called.path.length === 0) return "sandboxTask"
+    if (called?.module === "schedule" && called.name === "useSchedule" && called.path.length === 0) return "scheduleClient"
+    if (called?.module === "browser" && called.name === "useBrowser" && called.path.length === 0) return "browser"
   }
   const binding = r.binding(target)
   if (binding && !binding.origin && isNodeType(binding.declaration, "VariableDeclarator") && isIdentifier(binding.declaration.id)) {
@@ -63,15 +71,9 @@ function tupleCall(r: Resolver, call: { callee: unknown }): string | undefined {
   }
   const reference = r.callee(call)
   if (!reference) return
-  if (reference.module === "queue" && reference.name === "sendQueue" && reference.path.length === 0) return "sendQueue()"
-  if (reference.module === "queue" && reference.name === "dynamicQueue" && reference.path.join(".") === "send") return "dynamicQueue.send()"
-  if (reference.module === "schedule" && reference.name === "runSchedule" && reference.path.length === 0) return "runSchedule()"
-  if (reference.module === "workflow" && ["startWorkflow", "getWorkflowRun", "cancelWorkflow", "resumeWorkflow"].includes(reference.name) && reference.path.length === 0) return `${reference.name}()`
   if (reference.module === "agent/mcp" && reference.name === "callMcpTool" && reference.path.length === 0) return "callMcpTool()"
   if (reference.module === "agent/server" && ["enqueueChannelTask", "cancelChannelTask"].includes(reference.name) && reference.path.length === 0) return `${reference.name}()`
   if (reference.module === "agent" && ["runAgent", "streamAgent"].includes(reference.name) && reference.path.length === 0) return `${reference.name}()`
-  if (reference.module === "browser" && ["runBrowser", "runBrowserContent"].includes(reference.name) && reference.path.length === 0) return `${reference.name}()`
-  if (reference.module === "sandbox/task" && reference.name === "runSandboxTask" && reference.path.length === 0) return "runSandboxTask()"
   if (["auth/server", "auth/runtime/console"].includes(reference.module) && ["listAuthEvents", "aggregateAuthEvents"].includes(reference.name) && reference.path.length === 0) return `${reference.name}()`
 }
 
@@ -85,21 +87,6 @@ function enclosingFunctionOf(node: AstNode): AstNode | undefined {
 }
 
 type Misuse = "value" | "response" | "dropped"
-
-function readsAsTuple(r: Resolver, target: unknown): boolean {
-  if (!isIdentifier(target)) return false
-  const own = r.binding(target)
-  if (!own) return false
-  let found = false
-  walkScript(r.ctx.file.scriptAst, (node) => {
-    if (found || node === target || !isIdentifier(node, target.name) || r.binding(node) !== own) return
-    const { parent, child } = semanticParent(node)
-    if (parent?.type === "MemberExpression" && parent.object === child && parent.computed === true && numberValue(parent.property) !== undefined) found = true
-    else if (parent?.type === "VariableDeclarator" && parent.init === child && isNodeType(parent.id, "ArrayPattern")) found = true
-    else if (parent?.type === "AssignmentExpression" && parent.right === child && isNodeType(parent.left, "ArrayPattern")) found = true
-  })
-  return found
-}
 
 function misuseOf(r: Resolver, awaited: unknown): Misuse | undefined {
   const { parent, child } = semanticParent(awaited)

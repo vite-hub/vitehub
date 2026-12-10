@@ -26,7 +26,7 @@ import { defineSchedule } from "vite-hub/schedule"
 
 export default defineSchedule({
   cron: "* * * * *",
-  handler: () => process.stdout.write("heartbeat ran\\n", () => process.exit(0)),
+  run: () => process.stdout.write("heartbeat ran\\n", () => process.exit(0)),
 })
 `)
 

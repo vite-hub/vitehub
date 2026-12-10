@@ -89,20 +89,20 @@ describe.each(drivers)("createDatabaseLeaseStore() on %s", (_driver, fresh) => {
   it("gives a key to one caller until it releases the lease", async () => {
     const leases = createDatabaseLeaseStore(await fresh())
 
-    const [error, lease] = await leases.acquire("sync:stripe-payouts", { ttl: 30, owner: "web-1" })
+    const [error, lease] = await leases.acquire("sync:stripe-payouts", { ttl: "30s", owner: "web-1" })
     expect(error).toBeUndefined()
     expect(lease).toMatchObject({ key: "sync:stripe-payouts", owner: "web-1" })
     expect(lease!.expiresAt.getTime()).toBeGreaterThan(Date.now() + 25_000)
 
-    expect(await leases.acquire("sync:stripe-payouts", { ttl: 30, owner: "web-2" })).toEqual([undefined, null])
+    expect(await leases.acquire("sync:stripe-payouts", { ttl: "30s", owner: "web-2" })).toEqual([undefined, null])
     expect(await leases.get("sync:stripe-payouts")).toEqual([undefined, { key: "sync:stripe-payouts", id: lease!.id, owner: "web-1", expiresAt: lease!.expiresAt }])
 
-    expect(await lease!.renew({ ttl: 60 })).toEqual([undefined, true])
+    expect(await lease!.renew({ ttl: "60s" })).toEqual([undefined, true])
     expect(lease!.expiresAt.getTime()).toBeGreaterThan(Date.now() + 55_000)
     expect(await lease!.release()).toEqual([undefined, true])
     expect(await leases.get("sync:stripe-payouts")).toEqual([undefined, null])
 
-    const [, next] = await leases.acquire("sync:stripe-payouts", { ttl: 30 })
+    const [, next] = await leases.acquire("sync:stripe-payouts", { ttl: "30s" })
     expect(next).not.toBeNull()
     expect(await lease!.renew()).toEqual([undefined, false])
     expect(await lease!.release()).toEqual([undefined, false])
@@ -111,9 +111,9 @@ describe.each(drivers)("createDatabaseLeaseStore() on %s", (_driver, fresh) => {
   it("gives an expired lease to the next caller", async () => {
     const leases = createDatabaseLeaseStore(await fresh())
 
-    const [, first] = await leases.acquire("leader", { ttl: 0.05 })
+    const [, first] = await leases.acquire("leader", { ttl: "0.05s" })
     await new Promise(resolve => setTimeout(resolve, 100))
-    const [, second] = await leases.acquire("leader", { ttl: 30 })
+    const [, second] = await leases.acquire("leader", { ttl: "30s" })
 
     expect(second).not.toBeNull()
     expect(second!.id).not.toBe(first!.id)
@@ -122,7 +122,7 @@ describe.each(drivers)("createDatabaseLeaseStore() on %s", (_driver, fresh) => {
 
   it("gives one of many callers that race for a key the lease", async () => {
     const db = await fresh()
-    const results = await Promise.all(Array.from({ length: 8 }, () => createDatabaseLeaseStore(db).acquire("report:daily", { ttl: 30 })))
+    const results = await Promise.all(Array.from({ length: 8 }, () => createDatabaseLeaseStore(db).acquire("report:daily", { ttl: "30s" })))
 
     expect(results.filter(([, lease]) => lease).length).toBe(1)
     expect(results.every(([error]) => error === undefined)).toBe(true)
@@ -134,7 +134,7 @@ it("returns RUNTIME_LEASE_FAILED with the Database error as the cause", async ()
   const leases = createDatabaseLeaseStore(drizzleLibsql({ client }))
   client.close()
 
-  const [error] = await leases.acquire("sync:stripe-payouts", { ttl: 30 })
+  const [error] = await leases.acquire("sync:stripe-payouts", { ttl: "30s" })
 
   expect(error).toMatchObject({ code: "RUNTIME_LEASE_FAILED", cause: expect.any(Error) })
 })
@@ -150,11 +150,11 @@ it("returns RUNTIME_LEASE_FAILED when a D1 binding is not active, and reads the 
   })
   const leases = createDatabaseLeaseStore(db as IdempotencyDatabase)
 
-  expect(await leases.acquire("sync:stripe-payouts", { ttl: 30 })).toEqual([expect.objectContaining({ code: "RUNTIME_LEASE_FAILED", cause: missing }), undefined])
+  expect(await leases.acquire("sync:stripe-payouts", { ttl: "30s" })).toEqual([expect.objectContaining({ code: "RUNTIME_LEASE_FAILED", cause: missing }), undefined])
   expect(await leases.get("sync:stripe-payouts")).toEqual([expect.objectContaining({ code: "RUNTIME_LEASE_FAILED", cause: missing }), undefined])
 
   binding = createD1()
-  expect(await leases.acquire("sync:stripe-payouts", { ttl: 30 })).toEqual([undefined, expect.anything()])
+  expect(await leases.acquire("sync:stripe-payouts", { ttl: "30s" })).toEqual([undefined, expect.anything()])
 })
 
 it("warns that leases in a local libSQL file are for one process only", async () => {
@@ -181,13 +181,13 @@ describe("useLeases()", () => {
       const { db, useLeases } = await import("../src/index.ts")
 
       expect(useLeases()).toBe(useLeases())
-      const [, lease] = await useLeases().acquire("sync:github-issues", { ttl: 30, owner: "web-1" })
+      const [, lease] = await useLeases().acquire("sync:github-issues", { ttl: "30s", owner: "web-1" })
       expect(lease).not.toBeNull()
       expect(await db.all(sql`SELECT "key", owner FROM vitehub_leases`)).toEqual([{ key: "sync:github-issues", owner: "web-1" }])
 
       await mode.reset()
       expect(await useLeases().get("sync:github-issues")).toEqual([undefined, null])
-      expect((await useLeases().acquire("sync:github-issues", { ttl: 30 }))[1]).not.toBeNull()
+      expect((await useLeases().acquire("sync:github-issues", { ttl: "30s" }))[1]).not.toBeNull()
       expect(() => useLeases({ database: "analytics" })).toThrow(expect.objectContaining({ code: "DATABASE_NOT_FOUND" }))
     }
     finally {

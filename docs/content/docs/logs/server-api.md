@@ -22,6 +22,9 @@ With the evlog Nitro module, ViteHub primitives add their own fields to the wide
 | `auth` | A sign-in, a Better Auth error, or a refusal of an Auth guard | [Auth](/docs/auth/server-api#see-auth-outcomes-on-each-request) |
 | `user` | A guard such as `requireAuth()` finds a signed-in user, or `requireCaller()` accepts an Agent's MCP access token: `id`, and `role` when the user has one | [Auth](/docs/auth/server-api#see-auth-outcomes-on-each-request) |
 | `session` | The same read, during an impersonation: `impersonatedBy` | [Auth](/docs/auth/server-api#see-auth-outcomes-on-each-request) |
+| `queue` | Each request that enqueues jobs | [Queue](/docs/queue/server-api#see-enqueued-jobs-on-each-request) |
+| `workflow` | Each request that starts Workflow runs | [Workflow](/docs/workflows/server-api#see-started-runs-on-each-request) |
+| `agent` | Each request that starts or resumes Agent Invocations | [Agents](/docs/agents/invocations#see-invocations-on-each-request) |
 | `rateLimit` | A request that a Rate Limit refuses, or that it cannot check | [Rate Limit](/docs/rate-limit/server-api#see-refusals-on-each-request) |
 | `realtime` | A Realtime connection or document request that Realtime refuses | [Realtime](/docs/realtime/limits-and-errors#see-refusals-and-failures-in-logs) |
 | `browserError` | A browser error or warning, with `observability.browserErrors`: an uncaught error or a call to `reportBrowserError()` | [Configure](/docs/logs/configure#log-browser-errors) |
@@ -57,6 +60,8 @@ A `LogSource` has `info` and an asynchronous `query(query, options)` method. `op
 `LogQuery` takes optional `text`, `level`, `service`, `cursor`, and `limit`. Levels are `debug`, `info`, `warn`, and `error`. Apply every filter, or reject those your source cannot support.
 
 Return a `LogPage` with `entries`, an optional next-page `cursor`, and optional `dropped` count. Return the newest events first, with stable IDs. A `LogEntry` has `id`, ISO `timestamp`, `level`, `service`, `message`, and structured `data`.
+
+Set `info.supportsAfter` to `true` to opt in to incremental follow. A query with `after` uses a log entry ID as its lower bound and returns only newer matching entries, newest first. If more matches exist than `limit` allows, return a `cursor` so the Console can reload the latest full page. Without this opt-in, follow requests a full page and does not send `after` to the source.
 
 Throw `logCursorExpiredError()` from `vite-hub/logs` when a cursor points to data that is gone. The Console then answers `LOGS_CURSOR_EXPIRED` with status 409. Keep pages stable while new events arrive.
 

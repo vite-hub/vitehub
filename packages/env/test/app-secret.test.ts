@@ -69,7 +69,7 @@ describe("root app secret", () => {
     const secret = (await readFile(join(root, ".vitehub", "env", "secret"), "utf8")).trim()
     const generated = await import(pathToFileURL(join(root, ".vitehub", "env", "server.mjs")).href)
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-    const sealed: string = await generated.seal("app:upload", { userId: "u_1" }, { ttl: 60 })
+    const sealed: string = await generated.seal("app:upload", { userId: "u_1" }, { ttl: "1m" })
     expect(await generated.unseal("app:upload", sealed)).toEqual([undefined, { userId: "u_1" }])
     expect(await unseal("app:upload", sealed, { secret })).toEqual([undefined, { userId: "u_1" }])
     warn.mockRestore()

@@ -29,6 +29,17 @@ describe("Cloudflare docs artifact", () => {
   });
 
   it.each([
+    ["/docs/frameworks-hosts/nuxt", "/docs/frameworks/nuxt"],
+    ["/docs/frameworks-hosts/nuxt-server-auto-imports", "/docs/frameworks/nuxt-server-auto-imports"],
+    ["/raw/docs/frameworks-hosts/nuxt.md", "/raw/docs/frameworks/nuxt.md"],
+    ["/raw/docs/frameworks-hosts/nuxt-server-auto-imports.md/", "/raw/docs/frameworks/nuxt-server-auto-imports.md"],
+  ])("redirects %s to the Frameworks section", async (from, to) => {
+    const response = await server.fetch(from, { redirect: "manual" });
+    expect(response.status).toBe(301);
+    expect(new URL(response.headers.get("location") ?? "", "http://localhost").pathname).toBe(to);
+  });
+
+  it.each([
     { name: "HTML docs", path: "/docs", status: 200, type: "text/html", content: "<title", accept: "text/html" },
     { name: "raw Markdown", path: "/raw/docs/getting-started.md", status: 200, type: "text/markdown", content: "# Introduction", accept: "text/markdown" },
     { name: "sitemap", path: "/sitemap.xml", status: 200, type: "application/xml", content: "<urlset", accept: "*/*" },
@@ -61,6 +72,16 @@ describe("Cloudflare docs artifact", () => {
       location = new URL(response.headers.get("location") ?? "", "http://localhost").pathname;
     }
     expect(location).toBe("/docs/kv");
+  });
+
+  it.each([
+    ["/docs/sandbox/server-api", "/docs/sandbox/tasks"],
+    ["/docs/sandbox/server-api/", "/docs/sandbox/tasks"],
+    ["/raw/docs/sandbox/server-api.md", "/raw/docs/sandbox/tasks.md"],
+  ])("redirects %s to the renamed Sandbox Tasks page", async (from, to) => {
+    const response = await server.fetch(from, { redirect: "manual" });
+    expect(response.status).toBe(301);
+    expect(new URL(response.headers.get("location") ?? "", "http://localhost").pathname).toBe(to);
   });
 
   it("redirects a removed primitive landing's Markdown URL to Markdown in one hop", async () => {
@@ -119,6 +140,51 @@ describe("Cloudflare docs artifact", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toContain("text/plain");
     expect(await response.text()).toBe(robots);
+  });
+
+  it("negotiates Markdown for the examples page without intercepting example assets", async () => {
+    const response = await server.fetch("/examples", { headers: { accept: "text/markdown" } });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("text/markdown");
+  });
+
+  it.each([
+    ["/api/_docs/search.json", "application/json"],
+    ["/api/_docs/page/docs/kv.json", "application/json"],
+    ["/api/_docs/landing-demo/kv.json", "application/json"],
+    ["/images/learn-workspace-light.webp", "image/webp"],
+    ["/og/vitehub.png", "image/png"],
+    ["/examples/email-labeller.svg", "image/svg+xml"],
+  ])("serves %s directly from the asset store", async (path, type) => {
+    const response = await server.fetch(path);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain(type);
+    expect(response.headers.get("vary")?.toLowerCase().split(/\s*,\s*/) ?? []).not.toContain("accept");
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(readFileSync(resolve(docsRoot, `.output/public${path}`)));
+  });
+
+  it.each(["/api/_docs/page/docs/kv/index.json", "/api/_docs/page/docs/kv"])("resolves %s in the Worker", async (path) => {
+    const options = { headers: { accept: "application/json" } };
+    const response = await server.fetch(path, options);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("application/json");
+    const canonical = await server.fetch("/api/_docs/page/docs/kv.json", options);
+    expect(await response.json()).toEqual(await canonical.json());
+  });
+
+  it("keeps JSON errors for missing docs pages", async () => {
+    const response = await server.fetch("/api/_docs/page/docs/missing-artifact-smoke.json", {
+      headers: { accept: "application/json" },
+    });
+    expect(response.status).toBe(404);
+    expect(response.headers.get("content-type")).toContain("application/json");
+    expect(await response.text()).toContain("Page not found");
+  });
+
+  it.each(["/examples", "/api/_docs/page/docs/kv.json"])("permanently redirects %s with a trailing slash", async (path) => {
+    const response = await server.fetch(`${path}/?source=artifact`, { redirect: "manual" });
+    expect(response.status).toBe(301);
+    expect(response.headers.get("location")).toBe(`${path}?source=artifact`);
   });
 
   it("builds the CSS of every class in the docs design", () => {

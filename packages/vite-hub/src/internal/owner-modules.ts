@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs"
-import { dirname, join, resolve } from "node:path"
+import { resolve } from "node:path"
 
+import { selectContentStorage } from "@vite-hub/internal/build/content-storage"
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { findContentEntry } from "@vite-hub/source/vite"
 import { parseAst } from "vite"
@@ -21,6 +22,7 @@ const [
   commentsVite,
   connectionsVite,
   contentVite,
+  daemonVite,
   databaseConfig,
   databaseVite,
   emailVite,
@@ -34,6 +36,7 @@ const [
   rateLimitVite,
   realtimeVite,
   sandboxTaskVite,
+  sandboxVite,
   scheduleVite,
   syncVite,
   webContainerVite,
@@ -51,6 +54,7 @@ const [
   importOptionalOwner("@vite-hub/comments", () => import("@vite-hub/comments/vite")),
   importOptionalOwner("@vite-hub/connections", () => import("@vite-hub/connections/vite")),
   importOptionalOwner("@vite-hub/content", () => import("@vite-hub/content/vite")),
+  importOptionalOwner("@vite-hub/daemon", () => import("@vite-hub/daemon/vite")),
   importOptionalOwner("@vite-hub/database", () => import("@vite-hub/database/config")),
   importOptionalOwner("@vite-hub/database", () => import("@vite-hub/database/vite")),
   importOptionalOwner("@vite-hub/email", () => import("@vite-hub/email/vite")),
@@ -64,6 +68,7 @@ const [
   importOptionalOwner("@vite-hub/rate-limit", () => import("@vite-hub/rate-limit/vite")),
   importOptionalOwner("@vite-hub/realtime", () => import("@vite-hub/realtime/vite")),
   importOptionalOwner("@vite-hub/sandbox", () => import("@vite-hub/sandbox/task/vite")),
+  importOptionalOwner("@vite-hub/sandbox", () => import("@vite-hub/sandbox/vite")),
   importOptionalOwner("@vite-hub/schedule", () => import("@vite-hub/schedule/vite")),
   importOptionalOwner("@vite-hub/sync", () => import("@vite-hub/sync/vite")),
   importOptionalOwner("@vite-hub/web-container", () => import("@vite-hub/web-container/vite")),
@@ -83,6 +88,7 @@ export const ownerModules = {
   commentsVite,
   connectionsVite,
   contentVite,
+  daemonVite,
   databaseConfig,
   databaseVite,
   emailVite,
@@ -96,6 +102,7 @@ export const ownerModules = {
   rateLimitVite,
   realtimeVite,
   sandboxTaskVite,
+  sandboxVite,
   scheduleVite,
   syncVite,
   webContainerVite,
@@ -128,31 +135,11 @@ export function hasWebhooksDirectory(projectRoot: string, serverDirs: readonly s
   return (serverDirs ?? ["server"]).some(directory => existsSync(resolve(projectRoot, directory, "webhooks")))
 }
 
-function importsCmsPreset(file: string, seen = new Set<string>()): boolean {
-  if (seen.has(file)) return false
-  seen.add(file)
-  const source = readFileSync(file, "utf8")
-  const program = parseAst(source, { lang: /\.[cm]?tsx$/.test(file) ? "tsx" : /\.[cm]?jsx$/.test(file) ? "jsx" : /\.[cm]?ts$/.test(file) ? "ts" : "js" })
-  for (const statement of program.body) {
-    if (statement.type === "ImportDeclaration" && statement.importKind !== "type"
-      && ["@vite-hub/cms", "vite-hub/cms"].includes(statement.source.value)) return true
-    if (statement.type !== "ExportAllDeclaration" && statement.type !== "ExportNamedDeclaration") continue
-    if (!statement.source?.value.startsWith(".")) continue
-    if (statement.type === "ExportNamedDeclaration" && !statement.specifiers.some(specifier =>
-      specifier.exported.type === "Identifier" ? specifier.exported.name === "default" : specifier.exported.value === "default",
-    )) continue
-    const base = resolve(dirname(file), statement.source.value)
-    const extensions = [".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"]
-    const target = [base, ...extensions.map(ext => `${base}${ext}`), ...extensions.map(ext => join(base, `index${ext}`))].find(candidate => existsSync(candidate))
-    if (target && importsCmsPreset(target, seen)) return true
-  }
-  return false
-}
-
 /**
- * Comments, Forms, Sync, Webhooks, Content, and the `cms` preset are on when the app has `server/comments.ts`,
- * `server/forms/`, `server/sync/`, `server/webhooks/`, or `server/content.ts`. This plugin fails the build when such a file
- * exists but its package is not installed.
+ * Comments, Forms, Sync, Webhooks, and Content are on when the app has `server/comments.ts`, `server/forms/`,
+ * `server/sync/`, `server/webhooks/`, or `server/content.ts`. A `server/content.ts` whose `defineContent()` has
+ * `collections` and no `workspace` also needs `@vite-hub/cms`, which adds the default store. This plugin fails the build
+ * when such a file exists but its package is not installed.
  */
 export function optionalOwnerEntriesPlugin(options: { database?: boolean } = {}): Plugin {
   return {
@@ -171,8 +158,14 @@ export function optionalOwnerEntriesPlugin(options: { database?: boolean } = {})
       }
       if (hasSyncDirectory(projectRoot, serverDirs)) features.push("sync", "database")
       if (hasWebhooksDirectory(projectRoot, serverDirs)) features.push("webhooks")
-      if (content) features.push("content")
-      if (content && importsCmsPreset(content)) features.push("cms", "database", "workspace")
+      if (content) {
+        features.push("content")
+        const selection = selectContentStorage(readFileSync(content, "utf8"), content, parseAst)
+        if (selection.kind === "ambiguous" && !ownerModules.cmsVite) {
+          throw viteHubErrorDiagnostics.VITE_HUB_CONTENT_STORE_AMBIGUOUS({ file: selection.file })
+        }
+        if (selection.kind === "default") features.push("cms", "database", "workspace")
+      }
       assertFeaturePackages([...new Set(features)], {}, false)
     },
   }
@@ -199,6 +192,7 @@ const ownerFacadeFeatures = new Map<string, OptionalFeature>(Object.entries({
   "connections": "connections",
   "console/ui": "console ui",
   "choices": "choices",
+  "daemon": "daemon",
   "device": "device",
   "email": "email",
   "forge": "forge",
@@ -210,7 +204,7 @@ const ownerFacadeFeatures = new Map<string, OptionalFeature>(Object.entries({
   "presets": "presets",
   "queue": "queue",
   "rate-limit": "rateLimit",
-  "sandbox": "sandboxTask",
+  "sandbox": "sandbox",
   "shell": "shell",
   "sync": "sync",
   "ui": "ui",

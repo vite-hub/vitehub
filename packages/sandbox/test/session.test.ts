@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { resolveSandbox } from "../src/index.ts";
+import { resolveSandbox } from "../src/internal/resolve.ts";
 import { createTrustedHostRuntime } from "../src/internal/trusted-host.ts";
 
 describe("SandboxSession", () => {
@@ -32,26 +32,26 @@ describe("SandboxSession", () => {
     const session = await sandbox.open();
 
     try {
-      await session.files.mkdir("workspace/nested", { recursive: true });
-      await session.files.write("workspace/nested/data.bin", new Uint8Array([0, 1, 127, 255]));
+      await session.fs.mkdir("workspace/nested", { recursive: true });
+      await session.fs.writeFile("workspace/nested/data.bin", new Uint8Array([0, 1, 127, 255]));
 
-      await expect(session.files.exists("workspace/nested/data.bin")).resolves.toBe(true);
-      await expect(session.files.read("workspace/nested/data.bin")).resolves.toEqual(
+      await expect(session.fs.exists("workspace/nested/data.bin")).resolves.toBe(true);
+      await expect(session.fs.readFile("workspace/nested/data.bin")).resolves.toEqual(
         new Uint8Array([0, 1, 127, 255]),
       );
-      await expect(session.files.list("workspace", { recursive: true })).resolves.toEqual([
+      await expect(session.fs.list("workspace", { recursive: true })).resolves.toEqual([
         { path: "workspace/nested", size: undefined, type: "directory" },
         { path: "workspace/nested/data.bin", size: 4, type: "file" },
       ]);
       await expect(
-        session.files.list("workspace", { exclude: ["/"], recursive: true }),
+        session.fs.list("workspace", { exclude: ["/"], recursive: true }),
       ).resolves.toEqual([]);
 
-      await session.files.move?.("workspace/nested/data.bin", "workspace/data.bin");
-      await session.files.remove("workspace/nested");
-      await expect(session.files.exists("workspace/data.bin")).resolves.toBe(true);
-      await session.files.remove("workspace", { recursive: true });
-      await expect(session.files.exists("workspace")).resolves.toBe(false);
+      await session.fs.rename?.("workspace/nested/data.bin", "workspace/data.bin");
+      await session.fs.rm("workspace/nested");
+      await expect(session.fs.exists("workspace/data.bin")).resolves.toBe(true);
+      await session.fs.rm("workspace", { recursive: true });
+      await expect(session.fs.exists("workspace")).resolves.toBe(false);
     } finally {
       await session.close();
     }
@@ -131,7 +131,7 @@ describe("SandboxSession", () => {
 
     await session.close();
     await session.close();
-    await expect(session.files.exists("workspace")).rejects.toThrow("Sandbox session is closed");
+    await expect(session.fs.exists("workspace")).rejects.toThrow("Sandbox session is closed");
     await expect(session.ports!.expose(4321)).rejects.toThrow("Sandbox session is closed");
     await expect(session.spawn!("true")).rejects.toThrow("Sandbox session is closed");
   });

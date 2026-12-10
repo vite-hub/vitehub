@@ -8,7 +8,7 @@ const spec: CodeResultSpec = {
   "files": [
     {
       "path": "server/schedules/daily-report.ts",
-      "code": "import { defineSchedule } from 'vite-hub/schedule'\n\n// Runs every day at 08:00 UTC.\nexport default defineSchedule({\n  cron: '0 8 * * *',\n  handler({ scheduledAt }) {\n    console.log('Report for', scheduledAt.toISOString())\n  },\n})"
+      "code": "import { defineSchedule } from 'vite-hub/schedule'\n\n// Runs every day at 08:00 UTC.\nexport default defineSchedule({\n  cron: '0 8 * * *',\n  run({ scheduledAt }) {\n    console.log('Report for', scheduledAt.toISOString())\n  },\n})"
     }
   ],
   "config": {
@@ -21,7 +21,7 @@ const spec: CodeResultSpec = {
       "lines": [
         "export default defineSchedule({",
         "cron: '0 8 * * *',",
-        "handler({ scheduledAt }) {",
+        "run({ scheduledAt }) {",
         "console.log('Report for', scheduledAt.toISOString())",
         "},",
         "})"

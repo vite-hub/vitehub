@@ -4,17 +4,18 @@ import { readFileSync } from "node:fs"
 
 import { readDatabaseDefinitionConnectionIsStatic } from "../config.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
+import { resolveCloudflareD1BindingName } from "./cloudflare-config.ts"
 import { listD1Migrations, recordD1MigrationNames } from "./d1-migrations.ts"
 import { readMigrations, readPendingMigration } from "./migration-journal.ts"
 
-import type { MigrationBackup, ShippedMigrations, StartD1Migrations, StartMigration } from "../runtime/migrate-on-start.ts"
+import type { DataLossApproval, MigrationBackup, ShippedMigrations, StartD1Migrations, StartMigration } from "../runtime/migrate-on-start.ts"
 import type { DatabaseDialect, DatabaseIntegrationOptions, MigrationBackupOptions, ResolvedDBViteConfig } from "../types.ts"
 
 /** The Nitro plugin that applies migrations at boot, relative to the Database project root. */
 export const migrateOnStartPluginFile = ".vitehub/nitro/database/migrate-on-start.mjs"
 
 export interface MigrateOnStartSettings {
-  allowDataLoss: boolean
+  allowDataLoss: DataLossApproval
   backup?: MigrationBackup
   /** The app set `migrateOnStart`. Without it, a Node build migrates its Postgres databases and local SQLite files on start. */
   explicit: boolean
@@ -28,7 +29,7 @@ export function resolveMigrateOnStart(options: false | Pick<DatabaseIntegrationO
   if (value === undefined) return { allowDataLoss: false, explicit: false }
   if (value === true) return { allowDataLoss: false, explicit: true }
   const backup = resolveMigrationBackup(value.backup)
-  return { allowDataLoss: value.allowDataLoss === true, ...backup && { backup }, explicit: true }
+  return { allowDataLoss: value.allowDataLoss ?? false, ...backup && { backup }, explicit: true }
 }
 
 function resolveMigrationBackup(value: boolean | MigrationBackupOptions | undefined): MigrationBackup | undefined {
@@ -97,6 +98,7 @@ interface RenderMigrateOnStartOptions {
   databases: string[]
   localDatabases?: string[]
   dev?: boolean
+  postgresServers?: boolean
   registryImport: string
   migrationsImport: string
   runtimeImport: string
@@ -105,15 +107,24 @@ interface RenderMigrateOnStartOptions {
 /**
  * Renders the module of migrations that the server build ships, for the start plugin and `ensureMigrations()`. The
  * migrations are read now, so the server output does not need the migrations folder. A folder that cannot be read
- * fails only the call that needs it, so a build that never migrates in the server does not fail.
+ * fails only the call that needs it, so a build that never migrates in the server does not fail. `unsupported` marks a
+ * build that cannot apply migrations in the server, such as one for a hosted provider. That build still ships the
+ * migrations for the migration status, without the D1 SQL text that only applying needs.
  */
-export function renderShippedMigrationsModule(config: ResolvedDBViteConfig | undefined, settings: Pick<MigrateOnStartSettings, "allowDataLoss" | "backup"> | undefined): string {
+export function renderShippedMigrationsModule(config: ResolvedDBViteConfig | undefined, settings: Pick<MigrateOnStartSettings, "allowDataLoss" | "backup"> | undefined, unsupported?: string, wranglerTables?: ReadonlyMap<string, string>): string {
   const databases: ShippedMigrations["databases"] = {}
   for (const name of config?.databaseNames ?? []) {
     const database = readShippedDatabaseMigrations(config!, name, false)
-    if (database) databases[name] = database
+    if (!database) continue
+    if (unsupported && !("problem" in database)) {
+      const binding = config!.databases[name]?.cloudflare?.binding ?? config!.definitionDefaults.cloudflareProjections[name]?.binding
+      const table = database.sqliteHistory?.table ?? wranglerTables?.get(resolveCloudflareD1BindingName(name, binding))
+      if (database.sqliteHistory && table !== undefined) database.sqliteHistory.table = table
+      if (database.d1) database.d1.files = database.d1.files.map(file => ({ ...file, sql: "" }))
+    }
+    databases[name] = database
   }
-  return `export default ${JSON.stringify({ allowDataLoss: settings?.allowDataLoss ?? false, ...settings?.backup && { backup: settings.backup }, databases })}\n`
+  return `export default ${JSON.stringify({ allowDataLoss: settings?.allowDataLoss ?? false, ...settings?.backup && { backup: settings.backup }, databases, ...unsupported && { unsupported } })}\n`
 }
 
 /**
@@ -131,7 +142,7 @@ export function renderMigrateOnStartPlugin(config: ResolvedDBViteConfig, options
       `import { ensureLocalDatabaseMigrations } from ${JSON.stringify(options.runtimeImport)}`,
       `import migrations from ${JSON.stringify(options.migrationsImport)}`,
       "",
-      `export default () => ensureLocalDatabaseMigrations({ databases, load: async () => migrations }, ${JSON.stringify(databases)})`,
+      `export default () => ensureLocalDatabaseMigrations({ databases, load: async () => migrations }, ${JSON.stringify(databases)}${options.postgresServers ? ", { postgresServers: true }" : ""})`,
       "",
     ].join("\n")
   }

@@ -1533,12 +1533,6 @@ describe("Provider Agent Driver", () => {
       context("thread-dynamic-launch-args") as never,
     )).rejects.toThrow("resolved driver.env.T3CODE_CODEX_LAUNCH_ARGS")
     await expect(createProviderAgentAdapter({
-      env: () => ({ T3_MCP_BEARER_TOKEN: "token" }),
-      provider: "codex",
-    }).generate(
-      context("thread-dynamic-old-mcp-token") as never,
-    )).rejects.toMatchObject({ code: "AGENT_MCP_BEARER_TOKEN_RENAMED" })
-    await expect(createProviderAgentAdapter({
       launch: () => ({ args: [1], command: "wrapper" } as never),
       provider: "codex",
     }).generate(
@@ -5938,7 +5932,7 @@ cli_auth_credentials_store = "keyring"
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
       diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
       readFile: vi.fn(async () => new Uint8Array()),
     }
     const workspace = {
@@ -5985,7 +5979,7 @@ cli_auth_credentials_store = "keyring"
       await chmod(`${root}/group.sh`, 0o010)
       await chmod(`${root}/run.sh`, 0o755)
 
-      await expect(localWorkspaceHost().files.list(root)).resolves.toEqual(expect.arrayContaining([
+      await expect(localWorkspaceHost().fs.list(root)).resolves.toEqual(expect.arrayContaining([
         expect.objectContaining({ executable: false, path: `${root}/group.sh`, type: "file" }),
         expect.objectContaining({ executable: false, path: `${root}/README.md`, type: "file" }),
         expect.objectContaining({ executable: true, path: `${root}/run.sh`, type: "file" }),
@@ -6005,8 +5999,8 @@ cli_auth_credentials_store = "keyring"
       const reason = new DOMException("cleanup deadline", "TimeoutError")
       controller.abort(reason)
 
-      await expect(localWorkspaceHost().files.list(root, { recursive: true, signal: controller.signal })).rejects.toBe(reason)
-      await expect(localWorkspaceHost().files.read(`${root}/README.md`, { signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" })
+      await expect(localWorkspaceHost().fs.list(root, { recursive: true, signal: controller.signal })).rejects.toBe(reason)
+      await expect(localWorkspaceHost().fs.readFile(`${root}/README.md`, { signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" })
     }
     finally {
       await rm(root, { force: true, recursive: true })
@@ -6093,7 +6087,7 @@ cli_auth_credentials_store = "keyring"
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
       diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
       readFile: vi.fn(async () => new Uint8Array()),
     }
     const workspace = {
@@ -6166,7 +6160,7 @@ cli_auth_credentials_store = "keyring"
           committed = await readFile(`${root}/${file}`, "utf8").catch(() => undefined)
           return { entries: [] }
         }),
-        exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+        exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
         readFile: vi.fn(async () => new Uint8Array()),
       }
       const workspace = {
@@ -6310,7 +6304,7 @@ cli_auth_credentials_store = "keyring"
         if (command === "git" && args.includes("add")) {
           expect(await readFile(`${root}/CLAUDE.md`, "utf8")).toBe("")
         }
-        return { code: 0, stderr: "", stdout: "" }
+        return { exitCode: 0, stderr: "", stdout: "" }
       }),
       readFile: vi.fn(async () => new Uint8Array()),
     }
@@ -6372,7 +6366,7 @@ cli_auth_credentials_store = "keyring"
       }),
       commit: vi.fn(async () => undefined),
       diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
       readFile: vi.fn(async () => new Uint8Array()),
     }
     const workspace = {
@@ -6415,7 +6409,7 @@ cli_auth_credentials_store = "keyring"
       }),
       commit: vi.fn(async () => undefined),
       diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
       readFile: vi.fn(async () => new Uint8Array()),
     }
     const workspace = {
@@ -6447,7 +6441,7 @@ cli_auth_credentials_store = "keyring"
       }),
       commit: vi.fn(async () => undefined),
       diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
       readFile: vi.fn(async () => new Uint8Array()),
     }
     const workspace = {
@@ -6486,7 +6480,7 @@ cli_auth_credentials_store = "keyring"
         startSession: vi.fn(async () => ({
           revision: "prepared",
           close: vi.fn(async () => undefined),
-          exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+          exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
           readFile: vi.fn(async () => new Uint8Array()),
         })),
         tools: {},
@@ -6523,7 +6517,7 @@ cli_auth_credentials_store = "keyring"
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
       diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
       readFile: vi.fn(async () => new Uint8Array()),
     }
     const materializeSources = vi.fn(async () => ({ bytes: 0, directories: 0, durationMs: 0, files: 0, path: "", sources: [] }))
@@ -6633,7 +6627,7 @@ cli_auth_credentials_store = "keyring"
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
       diff: vi.fn(async () => ({ entries: [{ path: "result.md", type: "modified" }] })),
-      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
       readFile: vi.fn(async () => new Uint8Array()),
     }
     const workspace = { fs: {}, startSession: vi.fn(async () => session), tools: {} }
@@ -6657,7 +6651,7 @@ cli_auth_credentials_store = "keyring"
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
       diff: vi.fn(async () => ({ entries: [{ path: "result.md", type: "modified" }] })),
-      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
       readFile: vi.fn(async () => new Uint8Array()),
     }
     const materializeSources = vi.fn(async () => ({
@@ -6697,7 +6691,7 @@ cli_auth_credentials_store = "keyring"
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
       diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
       readFile: vi.fn(async () => new Uint8Array()),
     }
     const materializeSources = vi.fn(async () => ({
@@ -6781,7 +6775,7 @@ cli_auth_credentials_store = "keyring"
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
       diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
       readFile: vi.fn(async () => new Uint8Array()),
     }
     const workspace = {
@@ -6865,7 +6859,7 @@ cli_auth_credentials_store = "keyring"
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
       diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
       readFile: vi.fn(async () => new Uint8Array()),
     }
     const materializeSources = vi.fn(async (_options: { path: string }) => ({ bytes: 0, directories: 0, durationMs: 0, files: 0, path: "", sources: [] }))
@@ -6891,7 +6885,7 @@ cli_auth_credentials_store = "keyring"
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
       diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
       readFile: vi.fn(async () => new Uint8Array()),
     }
     const materializeSources = vi.fn(async () => ({
@@ -6943,7 +6937,7 @@ cli_auth_credentials_store = "keyring"
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
       diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
       readFile: vi.fn(async () => new Uint8Array()),
     }
     const workspace = {
@@ -7011,7 +7005,7 @@ cli_auth_credentials_store = "keyring"
         await expect(readFile(join(root, skillPath), "utf8")).resolves.toBe("# Provider edit\n")
         return { entries: [] }
       }),
-      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
       readFile: vi.fn(async () => new Uint8Array()),
     }
     const source = { content: "# Explicit Source\n", workspacePath: skillPath }
@@ -7081,7 +7075,7 @@ cli_auth_credentials_store = "keyring"
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
       diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
       readFile: vi.fn(async () => new Uint8Array()),
     }
     const workspace = {
@@ -7129,7 +7123,7 @@ cli_auth_credentials_store = "keyring"
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
       diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
       readFile: vi.fn(async () => new Uint8Array()),
     }
     const workspace = {
@@ -7163,7 +7157,7 @@ cli_auth_credentials_store = "keyring"
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
       diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
       readFile: vi.fn(async () => new Uint8Array()),
     }
     const workspace = {
@@ -7204,14 +7198,14 @@ cli_auth_credentials_store = "keyring"
         close: vi.fn(async () => undefined),
         commit: vi.fn(async () => undefined),
         diff: vi.fn(async () => ({ entries: [] })),
-        exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+        exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
         readFile: vi.fn(async () => new Uint8Array()),
       },
       {
         close: vi.fn(async () => undefined),
         commit: vi.fn(async () => { throw new Error("write-back failed") }),
         diff: vi.fn(async () => ({ entries: [{ path: "result.md", type: "modified" }] })),
-        exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+        exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
         readFile: vi.fn(async () => new Uint8Array()),
       },
     ]
@@ -7241,7 +7235,7 @@ cli_auth_credentials_store = "keyring"
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
       diff: vi.fn(async () => ({ entries: [{ path: "result.md", type: "modified" }] })),
-      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
       readFile: vi.fn(async () => new Uint8Array()),
     }
     const adapter = createProviderAgentAdapter({ provider: "codex" })
@@ -7267,7 +7261,7 @@ cli_auth_credentials_store = "keyring"
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
       diff: vi.fn(async () => ({ entries: [{ path: "result.md", type: "modified" }] })),
-      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
       readFile: vi.fn(async () => new Uint8Array()),
     }
     const adapter = createProviderAgentAdapter({ provider: "codex" })
@@ -7300,7 +7294,7 @@ cli_auth_credentials_store = "keyring"
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
       diff: vi.fn(async () => ({ entries: [{ path: "result.md", type: "modified" }] })),
-      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
       readFile: vi.fn(async () => new Uint8Array()),
     }
     const adapter = createProviderAgentAdapter({ provider: "codex" })
@@ -7325,7 +7319,7 @@ cli_auth_credentials_store = "keyring"
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
       diff: vi.fn(async () => ({ entries: [{ path: "result.md", type: "modified" }] })),
-      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
       readFile: vi.fn(async () => new Uint8Array()),
     }
     const adapter = createProviderAgentAdapter({ provider: "codex" })
@@ -7349,7 +7343,7 @@ cli_auth_credentials_store = "keyring"
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
       diff: vi.fn(async () => ({ entries: [{ path: "result.md", type: "modified" }] })),
-      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
       readFile: vi.fn(async () => new Uint8Array()),
     }
     const workspace = {
@@ -7881,7 +7875,7 @@ cli_auth_credentials_store = "keyring"
             close: closeWorkspace,
             commit: vi.fn(async () => undefined),
             diff: vi.fn(async () => ({ entries: [] })),
-            exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+            exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
             readFile: vi.fn(async () => new Uint8Array()),
           })),
           tools: {},
@@ -7924,8 +7918,8 @@ cli_auth_credentials_store = "keyring"
       runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
       let observedSignal: AbortSignal | undefined
       const session = {
-        async close(options?: { abortSignal?: AbortSignal }) {
-          observedSignal = options?.abortSignal
+        async close(options?: { signal?: AbortSignal }) {
+          observedSignal = options?.signal
           if (!observedSignal) throw new Error("Expected bounded Workspace cleanup signal.")
           await new Promise<void>((_resolve, reject) => {
             const abort = () => reject(observedSignal!.reason)
@@ -7935,7 +7929,7 @@ cli_auth_credentials_store = "keyring"
         },
         commit: vi.fn(async () => undefined),
         diff: vi.fn(async () => ({ entries: [] })),
-        exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+        exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
         readFile: vi.fn(async () => new Uint8Array()),
       }
       const adapter = createProviderAgentAdapter({ provider: "codex" })
@@ -8196,7 +8190,7 @@ cli_auth_credentials_store = "keyring"
       close,
       commit: async () => undefined,
       diff: async () => ({ entries: [] }),
-      exec: async () => ({ code: 0, stderr: "", stdout: "" }),
+      exec: async () => ({ exitCode: 0, stderr: "", stdout: "" }),
       readFile: async () => new Uint8Array(),
     })
     await vi.waitFor(() => expect(close).toHaveBeenCalledOnce())
@@ -8246,7 +8240,7 @@ cli_auth_credentials_store = "keyring"
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
       diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
       readFile: vi.fn(async () => new Uint8Array()),
     }
     const adapter = createProviderAgentAdapter({ provider: "codex" })
@@ -8302,7 +8296,7 @@ cli_auth_credentials_store = "keyring"
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
       diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
       readFile: vi.fn(async () => new Uint8Array()),
     }
     const adapter = createProviderAgentAdapter({ provider: "codex" })

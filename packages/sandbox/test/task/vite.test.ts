@@ -118,7 +118,7 @@ async function createViteRoot(parentDir = tmpdir()) {
   await writeFile(join(rootDir, "src/tools/release-notes.sandbox-task.ts"), [
     `import { defineSandboxTask } from "@vite-hub/sandbox/task"`,
     ``,
-    `export default defineSandboxTask({ handler: async () => ({ ok: true }) })`,
+    `export default defineSandboxTask({ run: async () => ({ ok: true }) })`,
     ``,
   ].join("\n"))
   return rootDir
@@ -154,18 +154,6 @@ describe("hubSandboxTask", () => {
       expect.objectContaining({ binding: "SANDBOX", host: "cloudflare", kind: "cloudflare-durable-object", name: "Sandbox", owner: "sandbox" }),
       expect.objectContaining({ host: "cloudflare", kind: "cloudflare-container", name: "image-optimizer", owner: "sandbox" }),
     ])
-  })
-
-  it("rejects the former provider key instead of picking the host driver", async () => {
-    const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
-    const plugin = hubSandboxTask({ provider: "vercel" } as never)
-    const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "build", mode: string }) => Promise<unknown>
-
-    await expect(configHook({ root: rootDir, plugins: [{ name: "nitro:main" }], nitro: { preset: "cloudflare-module" } }, { command: "build", mode: "production" })).rejects.toMatchObject({
-      code: "SANDBOX_TASK_RENAMED_PROVIDER_KEY",
-      fix: expect.stringContaining('`sandboxTask: { driver: "vercel" }`'),
-    })
   })
 
   it("lists no host resources for the Vercel provider", async () => {
@@ -209,7 +197,7 @@ describe("hubSandboxTask", () => {
 
     const configResult = await configHook({
       root: rootDir,
-      [VITEHUB_FEATURES]: { sandboxTask: {
+      [VITEHUB_FEATURES]: { sandbox: {
         driver: "vercel",
       } },
     }, {
@@ -239,15 +227,15 @@ describe("hubSandboxTask", () => {
     expect(providerImportAliases["vite-hub/sandbox/task"]).toBe(sandboxTaskAlias)
     expect(providerImportAliases["vitehub-sandbox-task-provider-loader"]).toBe(providerLoaderAlias)
 
-    await configHook({ root: rootDir, [VITEHUB_FEATURES]: { sandboxTask: false } }, { command: "serve", mode: "development" })
+    await configHook({ root: rootDir, [VITEHUB_FEATURES]: { sandbox: false } }, { command: "serve", mode: "development" })
     await configResolved({ root: rootDir, resolve: { alias: [] } })
     expect(providerImportAliases).not.toHaveProperty("@vite-hub/sandbox/task")
     expect(providerImportAliases).not.toHaveProperty("vite-hub/sandbox/task")
     expect(providerImportAliases).not.toHaveProperty("vitehub-sandbox-task-provider-loader")
     expect(registryAlias).toContain(".vitehub/sandbox-task/runtime/sandbox-task-registry.mjs")
     expect(providerLoaderAlias).toContain(".vitehub/sandbox-task/sandbox-task-provider-loader.mjs")
-    expect(readAlias(alias, "@vite-hub/sandbox/task/runtime/state")).toBeUndefined()
-    expect(readAlias(alias, "@vite-hub/sandbox/task/runtime/provider-loader")).toContain(".vitehub/sandbox-task/sandbox-task-provider-loader.mjs")
+    expect(readAlias(alias, "@vite-hub/sandbox/internal/task/runtime/state")).toBeUndefined()
+    expect(readAlias(alias, "@vite-hub/sandbox/internal/task/runtime/provider-loader")).toContain(".vitehub/sandbox-task/sandbox-task-provider-loader.mjs")
 
     const [facade, registry, providerLoader] = await Promise.all([
       readFile(sandboxTaskAlias, "utf8"),
@@ -265,7 +253,7 @@ describe("hubSandboxTask", () => {
       facade.match(/export \* from "([^"]+)"/)?.[1],
     ].filter((specifier): specifier is string => Boolean(specifier))
     expect(facadePackageImports).toEqual([
-      "@vite-hub/sandbox/task/runtime/state",
+      "@vite-hub/sandbox/internal/task/runtime/state",
       "@vite-hub/sandbox/internal/task/runtime",
     ])
     expect(facade).toContain('from "./sandbox-task-registry.mjs"')
@@ -284,7 +272,7 @@ describe("hubSandboxTask", () => {
     const rootDir = await createViteRoot()
     await writeFile(join(rootDir, "src/__proto__.sandbox-task.ts"), [
       `import { defineSandboxTask } from "@vite-hub/sandbox/task"`,
-      `export default defineSandboxTask({ timeout: 5000, handler: async () => ({ message: "prototype sandbox" }) })`,
+      `export default defineSandboxTask({ timeout: "5s", run: async () => ({ message: "prototype sandbox" }) })`,
       ``,
     ].join("\n"))
     const { hubSandboxTask } = await import("../../src/task/vite.ts")
@@ -301,7 +289,7 @@ describe("hubSandboxTask", () => {
     expect(Object.hasOwn(registry, "__proto__")).toBe(true)
     expect(Object.getPrototypeOf(registry)).toBe(Object.prototype)
     const { default: definition } = await registry["__proto__"]!()
-    expect(definition.options).toEqual({ timeout: 5000 })
+    expect(definition.options).toEqual({ timeout: "5s" })
     expect(definition.bundle.modules[definition.bundle.entry]).toContain("prototype sandbox")
   })
 
@@ -309,7 +297,7 @@ describe("hubSandboxTask", () => {
     const rootDir = await createViteRoot()
     await writeFile(join(rootDir, "src/tools/unrelated.sandbox-task.ts"), [
       `import { defineSandboxTask } from "@vite-hub/sandbox/task"`,
-      `export default defineSandboxTask({ handler: async () => ({ unrelated: true }) })`,
+      `export default defineSandboxTask({ run: async () => ({ unrelated: true }) })`,
       ``,
     ].join("\n"))
     const { hubSandboxTask } = await import("../../src/task/vite.ts")
@@ -426,7 +414,7 @@ describe("hubSandboxTask", () => {
     await writeFile(join(rootDir, "src/tools/release-notes.sandbox-task.ts"), [
       `import { message } from "@/lib/message"`,
       ``,
-      `export default defineSandboxTask({ handler: async () => ({ message }) })`,
+      `export default defineSandboxTask({ run: async () => ({ message }) })`,
       ``,
     ].join("\n"))
     const { hubSandboxTask } = await import("../../src/task/vite.ts")
@@ -468,7 +456,7 @@ describe("hubSandboxTask", () => {
       `import { basename } from "node:path"`,
       `import { message } from "../lib/message.ts"`,
       `import { defineSandboxTask } from "@vite-hub/sandbox/task"`,
-      `export default defineSandboxTask({ handler: async () => ({ message, name: basename("/tmp/value") }) })`,
+      `export default defineSandboxTask({ run: async () => ({ message, name: basename("/tmp/value") }) })`,
       ``,
     ].join("\n"))
     const { hubSandboxTask } = await import("../../src/task/vite.ts")
@@ -510,7 +498,7 @@ describe("hubSandboxTask", () => {
       `import kleur from "kleur"`,
       `export default defineSandboxTask({`,
       `  project: false,`,
-      `  async handler(path: string) {`,
+      `  async run(path: string) {`,
       `    await readFile(path)`,
       `    return kleur.green("ready")`,
       `  },`,
@@ -519,7 +507,7 @@ describe("hubSandboxTask", () => {
     await writeFile(join(rootDir, "src/tools/forced-project.sandbox-task.ts"), [
       `const definition = defineSandboxTask({`,
       `  project: true,`,
-      `  handler: async () => "project",`,
+      `  run: async () => "project",`,
       `})`,
       `export default definition`,
     ].join("\n"))
@@ -569,7 +557,7 @@ describe("hubSandboxTask", () => {
     }, null, 2))
     await writeFile(join(rootDir, "src/tools/release-notes.sandbox-task.ts"), [
       `import kleur from "kleur"`,
-      `export default defineSandboxTask({ handler: async () => ({ message: kleur.green("ready") }) })`,
+      `export default defineSandboxTask({ run: async () => ({ message: kleur.green("ready") }) })`,
     ].join("\n"))
     const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "vercel" })
@@ -600,7 +588,7 @@ describe("hubSandboxTask", () => {
       `import { version } from "@/lib/version"`,
       `import { processAlias } from "process/"`,
       ``,
-      `export default defineSandboxTask({ handler: async () => ({ processAlias, version, node: execFileSync(process.execPath, ["--version"]).toString() }) })`,
+      `export default defineSandboxTask({ run: async () => ({ processAlias, version, node: execFileSync(process.execPath, ["--version"]).toString() }) })`,
       ``,
     ].join("\n"))
     const { hubSandboxTask } = await import("../../src/task/vite.ts")
@@ -637,7 +625,7 @@ describe("hubSandboxTask", () => {
     await writeFile(join(packageRoot, "package.json"), JSON.stringify({
       private: true,
       type: "module",
-      vitehub: { sandboxTask: { timeout: 30_000 } },
+      vitehub: { sandboxTask: { timeout: "30s" } },
     }))
     await writeFile(join(packageRoot, "helper.ts"), `export const ok = true\n`)
     await writeFile(join(packageRoot, "index.ts"), [
@@ -682,7 +670,7 @@ describe("hubSandboxTask", () => {
           install: { command: "npm" },
         },
       },
-      options: { timeout: 30_000 },
+      options: { timeout: "30s" },
     })
     const generatedTypes = await readFile(join(rootDir, ".vitehub/sandbox-task/runtime/sandbox-task.d.ts"), "utf8")
     expect(generatedTypes).toContain("TArgs extends [] ? unknown : TArgs[0]")
@@ -1197,7 +1185,7 @@ describe("hubSandboxTask", () => {
     expect(aliases["vitehub-sandbox-task-provider-loader"]).toContain("sandbox-task-provider-loader.mjs")
     expect(Object.keys(aliases)).toEqual(expect.arrayContaining([
       "#vitehub-sandbox-task-provider-loader",
-      "@vite-hub/sandbox/task/runtime/provider-loader",
+      "@vite-hub/sandbox/internal/task/runtime/provider-loader",
       "virtual:vitehub-sandbox-task-provider-loader",
       "vitehub-sandbox-task-provider-loader",
     ]))
@@ -1230,8 +1218,8 @@ describe("hubSandboxTask", () => {
     const definition = join(rootDir, "src/tools/release-notes.sandbox-task.ts")
     const route = join(rootDir, "server/api/release-notes.ts")
     const writeRoute = (label: string) => writeFile(route, [
-      'import { runSandboxTask } from "vite-hub/sandbox/task"',
-      `export default async () => ({ route: ${JSON.stringify(label)}, result: await runSandboxTask("tools/release-notes", {}) })`,
+      'import { useSandboxTask } from "vite-hub/sandbox/task"',
+      `export default async () => ({ route: ${JSON.stringify(label)}, result: await useSandboxTask("tools/release-notes").run({}) })`,
     ].join("\n"))
     await mkdir(dirname(route), { recursive: true })
     await writeRoute("initial")
@@ -1264,7 +1252,7 @@ describe("hubSandboxTask", () => {
     for (const version of [1, 2]) {
       await writeFile(definition, [
         'import { defineSandboxTask } from "@vite-hub/sandbox/task"',
-        `export default defineSandboxTask({ handler: async () => ({ version: ${version} }) })`,
+        `export default defineSandboxTask({ run: async () => ({ version: ${version} }) })`,
       ].join("\n"))
       await refresh()
     }
@@ -1341,7 +1329,7 @@ describe("hubSandboxTask", () => {
     await writeFile(join(rootDir, "src/tools/release-notes.sandbox-task.ts"), [
       `import { message } from "#late/message"`,
       ``,
-      `export default defineSandboxTask({ handler: async () => ({ message }) })`,
+      `export default defineSandboxTask({ run: async () => ({ message }) })`,
       ``,
     ].join("\n"))
     const { hubSandboxTask } = await import("../../src/task/vite.ts")
@@ -1380,7 +1368,7 @@ describe("hubSandboxTask", () => {
 
     await configHook({
       root: rootDir,
-      [VITEHUB_FEATURES]: { sandboxTask: {
+      [VITEHUB_FEATURES]: { sandbox: {
         driver: "vercel",
       } },
     }, {
@@ -1585,7 +1573,7 @@ describe("hubSandboxTask", () => {
     await writeFile(definition, [
       `import { defineSandboxTask } from "@vite-hub/sandbox/task"`,
       ``,
-      `export default defineSandboxTask({ handler: async () => ({ message: "updated" }) })`,
+      `export default defineSandboxTask({ run: async () => ({ message: "updated" }) })`,
       ``,
     ].join("\n"))
     await handleHotUpdate({
@@ -1621,7 +1609,7 @@ describe("hubSandboxTask", () => {
     expect(resolve(dirname(currentResolvedRegistry), definitionImport)).toBe(currentResolvedDefinition)
     await expect(readFile(definitionArtifact, "utf8")).resolves.toContain("updated")
 
-    await writeFile(definition, "export default { handler: async () => ({ message: 'latest' }) }\n")
+    await writeFile(definition, "export default { run: async () => ({ message: 'latest' }) }\n")
     await handleHotUpdate({
       file: definition,
       server: {
@@ -1685,12 +1673,12 @@ describe("hubSandboxTask", () => {
       }
     }
 
-    await writeFile(definition, "export default { handler: async () => ({ message: 'first' }) }\n")
+    await writeFile(definition, "export default { run: async () => ({ message: 'first' }) }\n")
     const firstUpdate = handleHotUpdate(context)
     await firstPrepared.promise
     const firstGenerationSandbox = await realpath(sandboxTaskAlias)
 
-    await writeFile(definition, "export default { handler: async () => ({ message: 'second' }) }\n")
+    await writeFile(definition, "export default { run: async () => ({ message: 'second' }) }\n")
     const secondUpdate = handleHotUpdate(context)
     releaseFirst.resolve()
     await secondStarted.promise
@@ -1742,7 +1730,7 @@ describe("hubSandboxTask", () => {
     }) => Promise<void>
 
     const definition = join(rootDir, "src/tools/release-notes.sandbox-task.ts")
-    await writeFile(definition, "export default { handler: async () => ({ message: 'updated' }) }\n")
+    await writeFile(definition, "export default { run: async () => ({ message: 'updated' }) }\n")
     realpathMock.windowsSeparators = separators === "Windows"
     await handleHotUpdate({
       file: definition,
@@ -1825,7 +1813,7 @@ describe("hubSandboxTask", () => {
     await rm(join(rootDir, "src/tools/release-notes.sandbox-task.ts"))
     await writeFile(join(rootDir, "src/tools/next.sandbox-task.ts"), [
       `import { defineSandboxTask } from "@vite-hub/sandbox/task"`,
-      `export default defineSandboxTask({ handler: async () => ({ next: true }) })`,
+      `export default defineSandboxTask({ run: async () => ({ next: true }) })`,
       ``,
     ].join("\n"))
     await configResolved({ root: rootDir, resolve: { alias: [] } })
@@ -1841,7 +1829,7 @@ describe("hubSandboxTask", () => {
     await writeFile(join(rootDir, "src/tools/release-notes.sandbox-task.ts"), [
       `import { defineSandboxTask } from "@vite-hub/sandbox/task"`,
       `import { notes } from "./notes"`,
-      `export default defineSandboxTask({ handler: async () => ({ notes }) })`,
+      `export default defineSandboxTask({ run: async () => ({ notes }) })`,
       ``,
     ].join("\n"))
     const { prepareSandboxTaskRuntime } = await import("../../src/task/internal/runtime-preparation.ts")
@@ -1860,7 +1848,7 @@ describe("hubSandboxTask", () => {
     await writeFile(join(rootDir, "src/tools/release-notes.sandbox-task.ts"), [
       `import { defineSandboxTask } from "@vite-hub/sandbox/task"`,
       `import { notes } from "@helpers/notes"`,
-      `export default defineSandboxTask({ project: false, handler: async () => ({ notes }) })`,
+      `export default defineSandboxTask({ project: false, run: async () => ({ notes }) })`,
       ``,
     ].join("\n"))
     const { prepareSandboxTaskRuntime } = await import("../../src/task/internal/runtime-preparation.ts")
@@ -1908,9 +1896,9 @@ describe("hubSandboxTask", () => {
     await expect(readFile(stableDefinition, "utf8")).resolves.toContain("release-notes")
 
     const definition = join(rootDir, "src/tools/release-notes.sandbox-task.ts")
-    await writeFile(definition, "export default { handler: async () => ({ message: 'updated' }) }\n")
+    await writeFile(definition, "export default { run: async () => ({ message: 'updated' }) }\n")
     await prepareSandboxTaskRuntime(options)
-    await writeFile(definition, "export default { handler: async () => ({ message: 'latest' }) }\n")
+    await writeFile(definition, "export default { run: async () => ({ message: 'latest' }) }\n")
     await prepareSandboxTaskRuntime(options)
 
     await expect(readFile(previousDefinition, "utf8")).rejects.toMatchObject({ code: "ENOENT" })
@@ -1920,7 +1908,7 @@ describe("hubSandboxTask", () => {
     if (!activeGeneration)
       throw new Error("Expected the active Windows runtime facade to identify its generation.")
     const activeRegistry = await readFile(join(generationsDir, activeGeneration, "sandbox-task-registry.mjs"), "utf8")
-    expect(activeRegistry).toMatch(/^import .* from "@vite-hub\/sandbox\/task\/runtime\/state"/m)
+    expect(activeRegistry).toMatch(/^import .* from "@vite-hub\/sandbox\/internal\/task\/runtime\/state"/m)
     expect(activeRegistry).toMatch(/load: async \(\) => import\("\./)
     expect(activeRegistry).toMatch(/stablePath: "file:/)
     await rm(stableDefinition)
@@ -1963,7 +1951,7 @@ describe("hubSandboxTask", () => {
     const generated = join(rootDir, ".vitehub/sandbox-task/runtime/sandbox-task-definitions/tools__release-notes.mjs")
     const previous = await readFile(generated, "utf8")
     expect((await lstat(join(rootDir, ".vitehub/sandbox-task/runtime"))).isSymbolicLink()).toBe(true)
-    await writeFile(definition, "export default { handler: async () => {\n")
+    await writeFile(definition, "export default { run: async () => {\n")
 
     await expect(configResolved({ root: rootDir, resolve: { alias: [] } })).rejects.toThrow()
     await expect(readFile(generated, "utf8")).resolves.toBe(previous)
@@ -1979,7 +1967,7 @@ describe("hubSandboxTask", () => {
     await writeFile(manifest, JSON.stringify({
       private: true,
       type: "module",
-      vitehub: { sandboxTask: { timeout: 30_000 } },
+      vitehub: { sandboxTask: { timeout: "30s" } },
     }))
     await writeFile(definition, "export default async function run() { return { ok: true } }\n")
     await writeFile(join(projectDir, "prompt.md"), "initial prompt")
@@ -2020,11 +2008,11 @@ describe("hubSandboxTask", () => {
       return Buffer.from(prompt.contents, prompt.encoding).toString()
     }
 
-    await expect(readTimeout()).resolves.toBe(30_000)
+    await expect(readTimeout()).resolves.toBe("30s")
     await writeFile(manifest, JSON.stringify({
       private: true,
       type: "module",
-      vitehub: { sandboxTask: { timeout: 60_000 } },
+      vitehub: { sandboxTask: { timeout: "1m" } },
     }))
     await handleHotUpdate({
       file: manifest,
@@ -2042,7 +2030,7 @@ describe("hubSandboxTask", () => {
     })
 
     expect(invalidated).toEqual(expect.arrayContaining([sandboxTaskAlias, registryAlias, definitionArtifact]))
-    await expect(readTimeout()).resolves.toBe(60_000)
+    await expect(readTimeout()).resolves.toBe("1m")
 
     const prompt = join(projectDir, "prompt.md")
     await writeFile(prompt, "updated prompt")
@@ -2073,7 +2061,7 @@ describe("hubSandboxTask", () => {
     }))
     await writeFile(definition, [
       `import { defineSandboxTask } from "@vite-hub/sandbox/task"`,
-      `export default defineSandboxTask({ project: true, handler: async () => ({ ok: true }) })`,
+      `export default defineSandboxTask({ project: true, run: async () => ({ ok: true }) })`,
       ``,
     ].join("\n"))
 
@@ -2141,7 +2129,7 @@ describe("hubSandboxTask", () => {
       `import { defineSandboxTask } from "@vite-hub/sandbox/task"`,
       `import { message } from "./message"`,
       ``,
-      `export default defineSandboxTask({ handler: async () => ({ message }) })`,
+      `export default defineSandboxTask({ run: async () => ({ message }) })`,
       ``,
     ].join("\n"))
     const { hubSandboxTask } = await import("../../src/task/vite.ts")
@@ -2201,7 +2189,7 @@ describe("hubSandboxTask", () => {
     await writeFile(helper, `export const message = "initial"\n`)
     await writeFile(definition, [
       `import { message } from "./message"`,
-      `export default { handler: async () => ({ message }) }`,
+      `export default { run: async () => ({ message }) }`,
       ``,
     ].join("\n"))
 
@@ -2233,7 +2221,7 @@ describe("hubSandboxTask", () => {
     const definition = join(rootDir, "src/tools/release-notes.sandbox-task.ts")
     await writeFile(definition, [
       `import { readdir } from "node:fs/promises"`,
-      `export default { handler: async () => readdir("./prompts") }`,
+      `export default { run: async () => readdir("./prompts") }`,
       ``,
     ].join("\n"))
 

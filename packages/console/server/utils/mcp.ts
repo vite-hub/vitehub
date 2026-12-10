@@ -1,49 +1,50 @@
 import { HTTPError } from "h3"
 import { isPromptFreeMcpWrite } from "@vite-hub/internal/operations"
+import { defineMcpTool } from "vite-hub/mcp"
 import { z } from "zod"
 
-import { callProjectOperation, consoleActiveTeam, consoleCallerUser, consoleProblem, consoleTeamCaller, consoleTeams, projectNotFound } from "./console.ts"
+import { ConsoleOperationProblem, consoleOperationMember, problemOf, runConsoleOperation } from "../console-operations/index.ts"
+import { callProjectOperation, consoleCallerUser, projectNotFound } from "./console.ts"
 
+import type { ConsoleOperation } from "@vite-hub/internal/console-operations"
 import type { McpToolCaller } from "vite-hub/mcp"
-import type { ConsoleTeamCaller } from "./console.ts"
+import type { ConsoleMember, ConsoleOperationIdentity } from "../console-operations/index.ts"
 
-export interface McpTeamCaller extends ConsoleTeamCaller {
-  team: { id: string, name: string, role: string }
+function toolError(problem: ConsoleOperationProblem): HTTPError {
+  const { code, fix, message, status } = problem
+  return new HTTPError({ message: `${code}: ${message}${fix ? ` Fix: ${fix}` : ""}`, status: status >= 400 && status < 500 ? status : 400 })
+}
+
+function toolErrorOf(error: unknown): never {
+  throw error instanceof ConsoleOperationProblem ? toolError(error) : error
 }
 
 export async function consoleToolError(response: Response): Promise<HTTPError> {
-  const body: unknown = await response.json().catch(() => undefined)
-  const code: unknown = body instanceof Object ? Reflect.get(body, "code") : undefined
-  const fix: unknown = body instanceof Object ? Reflect.get(body, "fix") : undefined
-  const message: unknown = body instanceof Object ? Reflect.get(body, "message") : undefined
-  const text = typeof message === "string" && message ? message : `The Console answered ${response.status}.`
-  return new HTTPError({ message: `${typeof code === "string" ? `${code}: ` : ""}${text}${typeof fix === "string" && fix ? ` Fix: ${fix}` : ""}`, status: response.status >= 400 && response.status < 500 ? response.status : 400 })
+  return toolError(await problemOf(response))
 }
 
 export const teamInput = z.string().optional().describe("The id or slug of a team from list_teams. Without it, the tool acts on the team that you opened last in the Console.")
 
-function mcpUser(caller: McpToolCaller | undefined): McpToolCaller["user"] {
+function mcpIdentity(caller: McpToolCaller | undefined): ConsoleOperationIdentity {
   if (!caller) throw new HTTPError({ message: "This tool needs a Console account. Connect to /mcp/account and sign in.", status: 401 })
-  return caller.user
+  return { user: consoleCallerUser(caller.user) }
 }
 
-export async function mcpTeams(caller: McpToolCaller | undefined) {
-  const user = mcpUser(caller)
-  return consoleTeams(user.id, { defaultId: (await consoleActiveTeam(user.id))?.id })
+export async function mcpTeamCaller(caller: McpToolCaller | undefined, team?: string): Promise<ConsoleMember> {
+  return consoleOperationMember(mcpIdentity(caller), team).catch(toolErrorOf)
 }
 
-export async function mcpTeamCaller(caller: McpToolCaller | undefined, team?: string): Promise<McpTeamCaller> {
-  const user = mcpUser(caller)
-  const found = team === undefined
-    ? await consoleActiveTeam(user.id)
-    : await consoleTeams(user.id).then(teams => teams.find(item => item.id === team) ?? teams.find(item => item.slug === team))
-  if (!found) {
-    if (team !== undefined) throw await consoleToolError(consoleProblem(403, "CONSOLE_TEAM_REQUIRED", "Choose a team that you are a member of."))
-    throw new HTTPError({ message: "CONSOLE_TEAM_REQUIRED: You are not a member of a team. Open the Console to make one.", status: 403 })
-  }
-  const member = await consoleTeamCaller(consoleCallerUser(user), found.id)
-  if (member instanceof Response) throw await consoleToolError(member)
-  return { ...member, team: { id: found.id, name: found.name, role: member.roles.join(",") } }
+export function consoleMcpTool<Name extends string, Input, Output>(operation: ConsoleOperation<Name, Input, Output>) {
+  const { description, input, kind, mcp, name, oauthScope } = operation
+  if (!mcp) throw new Error(`${name} has no MCP tool: ${operation.reason ?? ""}`)
+  return defineMcpTool({
+    title: mcp.title,
+    description,
+    input,
+    annotations: { title: mcp.title, readOnlyHint: kind === "read", destructiveHint: kind === "destructive", idempotentHint: mcp.idempotent === true, openWorldHint: mcp.openWorld === true },
+    ...(oauthScope ? { scopes: [oauthScope] } : {}),
+    handler: (value, { caller, event }) => runConsoleOperation(name, value, { identity: mcpIdentity(caller), request: event.req, scopes: caller?.scopes ?? [], surface: "mcp" }).catch(toolErrorOf),
+  })
 }
 
 export async function consoleToolAnswer(response: Response): Promise<unknown> {

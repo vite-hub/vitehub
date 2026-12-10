@@ -14,6 +14,8 @@ import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { createBlobDatabaseWorkspaceStore } from "../src/blob-database.ts"
 import { defineWorkspace } from "../src/core/define.ts"
 import { createWorkspace } from "../src/core/workspace.ts"
+import { useWorkspace } from "../src/core/use-tools.ts"
+import { runWorkspaceDevCommand } from "../src/server.ts"
 import { custom } from "../src/sources/custom.ts"
 import { url as fetchSource } from "../src/sources/fetch.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
@@ -26,7 +28,7 @@ const execFileAsync = promisify(execFile)
 function localHost(): WorkspaceSessionHost {
   return {
     executionAuthority: unknownExecutionAuthority,
-    files: {
+    fs: {
       async exists(path) {
         return await stat(path).then(() => true, () => false)
       },
@@ -49,13 +51,13 @@ function localHost(): WorkspaceSessionHost {
       async mkdir(path, options) {
         await mkdir(path, { recursive: options?.recursive })
       },
-      async read(path) {
+      async readFile(path) {
         return await readFile(path).catch(() => null)
       },
-      async remove(path, options) {
+      async rm(path, options) {
         await rm(path, { force: true, recursive: options?.recursive })
       },
-      async write(path, content) {
+      async writeFile(path, content) {
         await mkdir(posix.dirname(path), { recursive: true })
         await writeFile(path, content)
       },
@@ -147,7 +149,7 @@ function memoryHost(): WorkspaceSessionHost & { isExecutable(path: string): bool
       const content = files.get(normalize(path))
       return content && new TextDecoder().decode(content)
     },
-    files: {
+    fs: {
       async exists(path) {
         const target = normalize(path)
         return files.has(target) || directories.has(target) || symlinks.has(target)
@@ -186,12 +188,12 @@ function memoryHost(): WorkspaceSessionHost & { isExecutable(path: string): bool
         parentDirectories(target)
         directories.add(target)
       },
-      async read(path) {
+      async readFile(path) {
         const content = files.get(normalize(path))
         if (!content) throw new Error(`Missing host file: ${path}`)
         return content
       },
-      async remove(path) {
+      async rm(path) {
         const target = normalize(path)
         files.delete(target)
         executables.delete(target)
@@ -206,7 +208,7 @@ function memoryHost(): WorkspaceSessionHost & { isExecutable(path: string): bool
           if (link.startsWith(`${target}/`)) symlinks.delete(link)
         }
       },
-      async write(path, content) {
+      async writeFile(path, content) {
         const target = normalize(path)
         parentDirectories(target)
         symlinks.delete(target)
@@ -278,6 +280,13 @@ async function retainedWorkspace() {
 }
 
 describe("workspace host sessions", () => {
+  it("runs a dev command with a public writable handle", async () => {
+    const docs = useWorkspace("docs", { mode: "write", definition: { name: "docs", store: { driver: "memory" } } })
+    await expect(runWorkspaceDevCommand({ command: "write", args: ["guide.txt", "Guide"], host: memoryHost(), workspace: docs }))
+      .resolves.toMatchObject({ exitCode: 0 })
+    expect(await docs.fs.readFile("guide.txt")).toEqual([undefined, "Guide"])
+  })
+
   it.each([
     { workspaceTarget: undefined, target: undefined, expected: "/workspace" },
     { workspaceTarget: "/scratch", target: undefined, expected: "/scratch" },
@@ -291,7 +300,7 @@ describe("workspace host sessions", () => {
       executionAuthority: { ...unknownExecutionAuthority, isolation: "none" as const },
       workspaceTarget,
     }
-    await host.files.write("/caller/keep.txt", new TextEncoder().encode("keep me"))
+    await host.fs.writeFile("/caller/keep.txt", new TextEncoder().encode("keep me"))
     const session = await docs.startSession({ host, target })
     try {
       expect(host.readText(`${expected}/README.md`)).toBe("hello")
@@ -491,8 +500,8 @@ describe("workspace host sessions", () => {
       },
     })
     const host = localHost()
-    const read = vi.spyOn(host.files, "read")
-    const list = vi.spyOn(host.files, "list")
+    const read = vi.spyOn(host.fs, "readFile")
+    const list = vi.spyOn(host.fs, "list")
 
     try {
       const session = await docs.startSession({ host, target, writeBack: false })
@@ -565,7 +574,7 @@ describe("workspace host sessions", () => {
 
     try {
       await expect(docs.startSession({
-        abortSignal: abort.signal,
+        signal: abort.signal,
         host: localHost(),
         onProgress(event) {
           if (event.id === "workspace.prepare.extract-archive" && event.status === "completed") abort.abort()
@@ -588,10 +597,10 @@ describe("workspace host sessions", () => {
     const target = join(targetParent, "workspace")
     const abort = new AbortController()
     const host = localHost()
-    const read = host.files.read.bind(host.files)
+    const read = host.fs.readFile.bind(host.fs)
     let extracted = false
     let aborted = false
-    host.files.read = async (path) => {
+    host.fs.readFile = async (path) => {
       const content = await read(path)
       if (extracted && !aborted) {
         aborted = true
@@ -619,7 +628,7 @@ describe("workspace host sessions", () => {
 
     try {
       await expect(docs.startSession({
-        abortSignal: abort.signal,
+        signal: abort.signal,
         host,
         onProgress(event) {
           if (event.id === "workspace.prepare.extract-archive" && event.status === "completed") extracted = true
@@ -676,7 +685,7 @@ describe("workspace host sessions", () => {
     await docs.snapshot({ name: "baseline" })
 
     await expect(docs.startSession({
-      abortSignal: abort.signal,
+      signal: abort.signal,
       host,
       onProgress(event) {
         if (event.id === "workspace.prepare.read-files" && event.status === "started") abort.abort()
@@ -690,8 +699,8 @@ describe("workspace host sessions", () => {
     const docs = workspace()
     const host = memoryHost()
     const abort = new AbortController()
-    await host.files.mkdir("/workspace", { recursive: true })
-    await host.files.write("/workspace/local.txt", new TextEncoder().encode("untouched"))
+    await host.fs.mkdir("/workspace", { recursive: true })
+    await host.fs.writeFile("/workspace/local.txt", new TextEncoder().encode("untouched"))
     provideWorkspaceRevisionMaterializer(docs, {
       async currentRevision() {
         return "0123456789012345678901234567890123456789"
@@ -703,7 +712,7 @@ describe("workspace host sessions", () => {
       },
     })
 
-    await expect(docs.startSession({ abortSignal: abort.signal, host })).rejects.toThrow()
+    await expect(docs.startSession({ signal: abort.signal, host })).rejects.toThrow()
 
     expect(host.readText("/workspace/local.txt")).toBe("untouched")
   })
@@ -713,18 +722,18 @@ describe("workspace host sessions", () => {
     const host = memoryHost()
     const abort = new AbortController()
     const reason = new DOMException("invocation deadline", "TimeoutError")
-    await host.files.mkdir("/workspace", { recursive: true })
-    await host.files.write("/workspace/local.txt", new TextEncoder().encode("large host state"))
-    const list = host.files.list.bind(host.files)
+    await host.fs.mkdir("/workspace", { recursive: true })
+    await host.fs.writeFile("/workspace/local.txt", new TextEncoder().encode("large host state"))
+    const list = host.fs.list.bind(host.fs)
     let observedSignal: AbortSignal | undefined
-    host.files.list = async (path, options) => {
+    host.fs.list = async (path, options) => {
       observedSignal = options?.signal
       abort.abort(reason)
       options?.signal?.throwIfAborted()
       return await list(path, options)
     }
 
-    await expect(docs.startSession({ abortSignal: abort.signal, host })).rejects.toBe(reason)
+    await expect(docs.startSession({ signal: abort.signal, host })).rejects.toBe(reason)
     expect(observedSignal).toBe(abort.signal)
   })
 
@@ -734,10 +743,10 @@ describe("workspace host sessions", () => {
     for (let index = 0; index < 40; index++)
       await docs.writeFile(`files/${index}.txt`, `file ${index}`)
     await docs.snapshot({ name: "baseline" })
-    const read = host.files.read.bind(host.files)
+    const read = host.fs.readFile.bind(host.fs)
     let active = 0
     let maximum = 0
-    host.files.read = async (path) => {
+    host.fs.readFile = async (path) => {
       active++
       maximum = Math.max(maximum, active)
       await new Promise(resolve => setTimeout(resolve, 1))
@@ -759,13 +768,13 @@ describe("workspace host sessions", () => {
   it("restores the host when post-materialization excluded-state capture fails", async () => {
     const docs = workspace()
     const host = memoryHost()
-    await host.files.mkdir("/workspace/.agent-runs", { recursive: true })
-    await host.files.write("/workspace/.agent-runs/trace.json", new TextEncoder().encode("before"))
+    await host.fs.mkdir("/workspace/.agent-runs", { recursive: true })
+    await host.fs.writeFile("/workspace/.agent-runs/trace.json", new TextEncoder().encode("before"))
     await docs.writeFile("README.md", "authoritative")
     await docs.snapshot({ name: "baseline" })
-    const list = host.files.list.bind(host.files)
+    const list = host.fs.list.bind(host.fs)
     let workspaceLists = 0
-    host.files.list = async (path, options) => {
+    host.fs.list = async (path, options) => {
       if (path === "/workspace" && ++workspaceLists === 3)
         throw new Error("excluded-state capture unavailable")
       return await list(path, options)
@@ -907,9 +916,9 @@ describe("workspace host sessions", () => {
     await docs.writeFile("public/readme.md", "public")
     await docs.writeFile("private/secret.txt", "private")
     const session = await docs.startSession({ host })
-    const list = host.files.list.bind(host.files)
+    const list = host.fs.list.bind(host.fs)
     const inspected: Array<{ options?: { exclude?: readonly string[], recursive?: boolean }, path: string }> = []
-    host.files.list = async (path, options) => {
+    host.fs.list = async (path, options) => {
       inspected.push({ options, path })
       if (path.startsWith("/workspace/private")) throw new Error("excluded subtree inspected")
       return await list(path, options)
@@ -1028,7 +1037,7 @@ describe("workspace host sessions", () => {
     await docs.writeFile("README.md", "before")
     await docs.snapshot({ name: "baseline" })
     const first = await docs.startSession({ host: memoryHost() })
-    const second = await docs.startSession({ abortSignal: abort.signal, host: memoryHost() })
+    const second = await docs.startSession({ signal: abort.signal, host: memoryHost() })
     await first.writeFile("README.md", "first")
     await second.writeFile("README.md", "second")
     const snapshot = docs.snapshot.bind(docs)
@@ -1116,7 +1125,7 @@ describe("workspace host sessions", () => {
       return result
     }
 
-    const session = await docs.startSession({ abortSignal: abort.signal, host })
+    const session = await docs.startSession({ signal: abort.signal, host })
     await session.writeFile("result.txt", "done")
     await expect(session.commit({ message: "published" })).resolves.toBeUndefined()
 
@@ -1140,7 +1149,7 @@ describe("workspace host sessions", () => {
       return result
     }
 
-    await expect(session.commit({ abortSignal: abort.signal, message: "published" })).resolves.toBeUndefined()
+    await expect(session.commit({ signal: abort.signal, message: "published" })).resolves.toBeUndefined()
 
     await expect(docs.readFile("first.txt")).resolves.toBe("first")
     await expect(docs.readFile("second.txt")).resolves.toBe("second")
@@ -1152,9 +1161,9 @@ describe("workspace host sessions", () => {
     const host = memoryHost()
     await docs.writeFile("README.md", "before")
     await docs.snapshot({ name: "baseline" })
-    const list = host.files.list.bind(host.files)
+    const list = host.fs.list.bind(host.fs)
     let rejectInspection = false
-    host.files.list = async (...args) => {
+    host.fs.list = async (...args) => {
       if (rejectInspection) throw new Error("host inspection unavailable")
       return await list(...args)
     }
@@ -1182,7 +1191,7 @@ describe("workspace host sessions", () => {
     let revisionReads = 0
     provideWorkspaceRevisionMaterializer(docs, {
       async currentRevision() {
-        if (++revisionReads > 1) await host.files.write("/workspace/README.md", new TextEncoder().encode("later"))
+        if (++revisionReads > 1) await host.fs.writeFile("/workspace/README.md", new TextEncoder().encode("later"))
         return revision
       },
       async materializeRevision() {
@@ -1364,7 +1373,7 @@ describe("workspace host sessions", () => {
   it("restores an excluded host file named __proto__", async () => {
     const docs = workspace()
     const host = memoryHost()
-    await host.files.write("/workspace/__proto__", new TextEncoder().encode("host state"))
+    await host.fs.writeFile("/workspace/__proto__", new TextEncoder().encode("host state"))
     const session = await docs.startSession({
       host,
       writeBack: { exclude: ["__proto__"] },
@@ -1442,7 +1451,7 @@ describe("workspace host sessions", () => {
     await docs.writeFile("README.md", "# Docs\n")
     await docs.snapshot({ name: "baseline" })
     const host = memoryHost()
-    const read = vi.spyOn(host.files, "read")
+    const read = vi.spyOn(host.fs, "readFile")
     const session = await docs.startSession({ host, writeBack: false })
 
     expect(read).not.toHaveBeenCalled()
@@ -1494,11 +1503,11 @@ describe("workspace host sessions", () => {
     await docs.writeFile("README.md", "before")
     await docs.snapshot({ name: "baseline" })
     const session = await docs.startSession({ host })
-    await host.files.mkdir("/workspace/.agent-runs", { recursive: true })
-    await host.files.write("/workspace/.agent-runs/trace.json", new TextEncoder().encode("transient"))
-    const list = host.files.list.bind(host.files)
+    await host.fs.mkdir("/workspace/.agent-runs", { recursive: true })
+    await host.fs.writeFile("/workspace/.agent-runs/trace.json", new TextEncoder().encode("transient"))
+    const list = host.fs.list.bind(host.fs)
     let failOnce = true
-    host.files.list = async (...args) => {
+    host.fs.list = async (...args) => {
       if (failOnce) {
         failOnce = false
         throw new Error("host inspection unavailable")
@@ -1532,7 +1541,7 @@ describe("workspace host sessions", () => {
       materializeRevision,
     })
 
-    const session = await docs.startSession({ abortSignal: abort.signal, host })
+    const session = await docs.startSession({ signal: abort.signal, host })
     await session.writeFile("README.md", "failed mutation")
     abort.abort()
     await expect(session.close()).resolves.toBeUndefined()
@@ -1543,10 +1552,10 @@ describe("workspace host sessions", () => {
   it("cancels a deferred recursive snapshot during Session close", async () => {
     const docs = workspace()
     const host = memoryHost()
-    const list = host.files.list.bind(host.files)
+    const list = host.fs.list.bind(host.fs)
     const session = await docs.startSession({ host })
     let observedSignal: AbortSignal | undefined
-    host.files.list = async (path, options) => {
+    host.fs.list = async (path, options) => {
       const signal = options?.signal
       observedSignal = signal
       if (!signal) return await list(path, options)
@@ -1559,7 +1568,7 @@ describe("workspace host sessions", () => {
     const controller = new AbortController()
     const reason = new DOMException("cleanup deadline", "TimeoutError")
 
-    const closing = session.close({ abortSignal: controller.signal })
+    const closing = session.close({ signal: controller.signal })
     await vi.waitFor(() => expect(observedSignal).toBe(controller.signal))
     controller.abort(reason)
 
@@ -1570,8 +1579,8 @@ describe("workspace host sessions", () => {
     const docs = workspace()
     const host = memoryHost()
     let materializations = 0
-    await host.files.mkdir("/workspace/.agent-runs", { recursive: true })
-    await host.files.write("/workspace/.agent-runs/trace.json", new TextEncoder().encode("before"))
+    await host.fs.mkdir("/workspace/.agent-runs", { recursive: true })
+    await host.fs.writeFile("/workspace/.agent-runs/trace.json", new TextEncoder().encode("before"))
     await docs.writeFile("README.md", "authoritative")
     await docs.snapshot({ name: "baseline" })
     provideWorkspaceRevisionMaterializer(docs, {
@@ -1624,9 +1633,9 @@ describe("workspace host sessions", () => {
     const docs = workspace()
     const host = Object.assign(memoryHost(), { inspectionConcurrency: 1 })
     const exec = host.exec.bind(host)
-    const exists = host.files.exists.bind(host.files)
-    const list = host.files.list.bind(host.files)
-    const read = host.files.read.bind(host.files)
+    const exists = host.fs.exists.bind(host.fs)
+    const list = host.fs.list.bind(host.fs)
+    const read = host.fs.readFile.bind(host.fs)
     let active = 0
     let maximum = 0
     const inspect = async <T>(operation: () => Promise<T>) => {
@@ -1643,9 +1652,9 @@ describe("workspace host sessions", () => {
     host.exec = async (command, args, options) => command === "test"
       ? await inspect(async () => await exec(command, args, options))
       : await exec(command, args, options)
-    host.files.exists = async (path, options) => await inspect(async () => await exists(path, options))
-    host.files.list = async (path, options) => await inspect(async () => await list(path, options))
-    host.files.read = async (path, options) => await inspect(async () => await read(path, options))
+    host.fs.exists = async (path, options) => await inspect(async () => await exists(path, options))
+    host.fs.list = async (path, options) => await inspect(async () => await list(path, options))
+    host.fs.readFile = async (path, options) => await inspect(async () => await read(path, options))
     for (let index = 0; index < 8; index++) await docs.writeFile(`files/${index}.txt`, String(index))
     await docs.snapshot({ name: "baseline" })
 
@@ -1668,22 +1677,22 @@ describe("workspace host sessions", () => {
     for (let index = 0; index < 3; index++) await docs.writeFile(`files/${index}.txt`, String(index))
     await docs.snapshot({ name: "baseline" })
     const session = await docs.startSession({ host })
-    const exists = host.files.exists.bind(host.files)
-    const read = host.files.read.bind(host.files)
+    const exists = host.fs.exists.bind(host.fs)
+    const read = host.fs.readFile.bind(host.fs)
     let batchReads = 0
     let releaseIndependent!: () => void
     const independentBlocked = new Promise<void>((resolve) => { releaseIndependent = resolve })
     let releaseBatch!: () => void
     const batchBlocked = new Promise<void>((resolve) => { releaseBatch = resolve })
     let independentStarted = false
-    host.files.exists = async (path, options) => {
+    host.fs.exists = async (path, options) => {
       if (path.endsWith("missing.txt")) {
         independentStarted = true
         await independentBlocked
       }
       return await exists(path, options)
     }
-    host.files.read = async (path, options) => {
+    host.fs.readFile = async (path, options) => {
       batchReads++
       if (path.endsWith("files/0.txt")) await batchBlocked
       if (path.endsWith("files/1.txt")) throw new Error("inspection failed")
@@ -1713,17 +1722,17 @@ describe("workspace host sessions", () => {
     await docs.writeFile("README.md", "docs")
     await docs.snapshot({ name: "baseline" })
     const session = await docs.startSession({ host })
-    const read = host.files.read.bind(host.files)
-    const list = host.files.list.bind(host.files)
+    const read = host.fs.readFile.bind(host.fs)
+    const list = host.fs.list.bind(host.fs)
     let release!: () => void
     const blocked = new Promise<void>((resolve) => { release = resolve })
     let reads = 0
     let lists = 0
-    host.files.list = async (path, options) => {
+    host.fs.list = async (path, options) => {
       lists++
       return await list(path, options)
     }
-    host.files.read = async (path, options) => {
+    host.fs.readFile = async (path, options) => {
       reads++
       if (reads === 1) await blocked
       return await read(path, options)
@@ -1733,7 +1742,7 @@ describe("workspace host sessions", () => {
     await vi.waitFor(() => expect(reads).toBe(1))
     const abort = new AbortController()
     const reason = new Error("inspection expired")
-    const second = session.diff({ abortSignal: abort.signal })
+    const second = session.diff({ signal: abort.signal })
     abort.abort(reason)
 
     await expect(second).rejects.toBe(reason)
@@ -1759,10 +1768,10 @@ describe("workspace host sessions", () => {
     for (let index = 0; index < 6; index++) await docs.writeFile(`files/${index}.txt`, String(index))
     await docs.snapshot({ name: "baseline" })
     const host = Object.assign(memoryHost(), { materializationConcurrency: 3 })
-    const write = host.files.write.bind(host.files)
+    const write = host.fs.writeFile.bind(host.fs)
     let active = 0
     let maximum = 0
-    host.files.write = async (path, content, options) => {
+    host.fs.writeFile = async (path, content, options) => {
       active++
       maximum = Math.max(maximum, active)
       await new Promise(resolve => setTimeout(resolve, 5))
@@ -1785,10 +1794,10 @@ describe("workspace host sessions", () => {
     for (let index = 0; index < 6; index++) await docs.writeFile(`files/${index}.txt`, String(index))
     await docs.snapshot({ name: "baseline" })
     const host = Object.assign(memoryHost(), { materializationConcurrency: concurrency })
-    const write = host.files.write.bind(host.files)
+    const write = host.fs.writeFile.bind(host.fs)
     let active = 0
     let maximum = 0
-    host.files.write = async (path, content, options) => {
+    host.fs.writeFile = async (path, content, options) => {
       active++
       maximum = Math.max(maximum, active)
       try {
@@ -1813,14 +1822,14 @@ describe("workspace host sessions", () => {
     for (let index = 0; index < 5; index++) await docs.writeFile(`files/${index}.txt`, String(index))
     await docs.snapshot({ name: "baseline" })
     const host = Object.assign(memoryHost(), { materializationConcurrency: 2 })
-    const write = host.files.write.bind(host.files)
-    const remove = host.files.remove.bind(host.files)
+    const write = host.fs.writeFile.bind(host.fs)
+    const remove = host.fs.rm.bind(host.fs)
     let active = 0
     let recovering = false
     const startedBeforeCleanup: string[] = []
     let releaseFirst!: () => void
     const firstBlocked = new Promise<void>((resolve) => { releaseFirst = resolve })
-    host.files.write = async (path, content, options) => {
+    host.fs.writeFile = async (path, content, options) => {
       active++
       if (!recovering) startedBeforeCleanup.push(path)
       try {
@@ -1832,7 +1841,7 @@ describe("workspace host sessions", () => {
         active--
       }
     }
-    host.files.remove = async (path, options) => {
+    host.fs.rm = async (path, options) => {
       if (!recovering) {
         expect(active).toBe(0)
         recovering = true
@@ -1853,14 +1862,14 @@ describe("workspace host sessions", () => {
     for (let index = 0; index < 5; index++) await docs.writeFile(`files/${index}.txt`, String(index))
     await docs.snapshot({ name: "baseline" })
     const host = Object.assign(memoryHost(), { materializationConcurrency: 2 })
-    const write = host.files.write.bind(host.files)
-    const remove = host.files.remove.bind(host.files)
+    const write = host.fs.writeFile.bind(host.fs)
+    const remove = host.fs.rm.bind(host.fs)
     let active = 0
     let recovering = false
     let startedBeforeCleanup = 0
     let release!: () => void
     const blocked = new Promise<void>((resolve) => { release = resolve })
-    host.files.write = async (path, content, options) => {
+    host.fs.writeFile = async (path, content, options) => {
       active++
       if (!recovering) startedBeforeCleanup++
       try {
@@ -1871,7 +1880,7 @@ describe("workspace host sessions", () => {
         active--
       }
     }
-    host.files.remove = async (path, options) => {
+    host.fs.rm = async (path, options) => {
       if (!recovering) {
         expect(active).toBe(0)
         recovering = true
@@ -1880,7 +1889,7 @@ describe("workspace host sessions", () => {
     }
     const controller = new AbortController()
     const reason = new Error("copy expired")
-    const starting = docs.startSession({ abortSignal: controller.signal, host, writeBack: false })
+    const starting = docs.startSession({ signal: controller.signal, host, writeBack: false })
     await vi.waitFor(() => expect(startedBeforeCleanup).toBe(2))
     controller.abort(reason)
     release()
@@ -1901,11 +1910,11 @@ describe("workspace host sessions", () => {
   it("uses host-reported executable modes without spawning probes", async () => {
     const docs = workspace()
     const host = memoryHost()
-    const list = host.files.list.bind(host.files)
+    const list = host.fs.list.bind(host.fs)
     const exec = host.exec.bind(host)
     let probes = 0
     let runExecutable = true
-    host.files.list = async (path, options) => (await list(path, options)).map(entry => entry.type === "file"
+    host.fs.list = async (path, options) => (await list(path, options)).map(entry => entry.type === "file"
       ? { ...entry, executable: entry.path.endsWith("/scripts/run.sh") ? runExecutable : host.isExecutable(entry.path) }
       : entry)
     host.exec = async (command, args, options) => {
@@ -1970,20 +1979,20 @@ describe("workspace host sessions", () => {
     const docs = workspace()
     const host = memoryHost()
     const abort = new AbortController()
-    const remove = host.files.remove.bind(host.files)
-    const write = host.files.write.bind(host.files)
-    host.files.remove = async (path, options) => {
+    const remove = host.fs.rm.bind(host.fs)
+    const write = host.fs.writeFile.bind(host.fs)
+    host.fs.rm = async (path, options) => {
       await remove(path, options)
       if (path === "/workspace/escape") abort.abort(new Error("cleanup expired"))
     }
-    host.files.write = async (path, content, options) => {
+    host.fs.writeFile = async (path, content, options) => {
       options?.signal?.throwIfAborted()
       await write(path, content, options)
     }
     const session = await docs.startSession({ host })
 
     await expect(session.exec("ln", ["-s", "../../outside", "escape"])).resolves.toMatchObject({ exitCode: 0 })
-    await expect(session.commit({ abortSignal: abort.signal, message: "capture unsafe link" })).resolves.toBeUndefined()
+    await expect(session.commit({ signal: abort.signal, message: "capture unsafe link" })).resolves.toBeUndefined()
 
     expect(host.readText("/workspace/escape")).toBe("../../outside")
     await expect(docs.readFile("escape")).resolves.toBe("../../outside")
@@ -1993,7 +2002,7 @@ describe("workspace host sessions", () => {
   it("keeps an attached escaping host symlink inert after publication and close", async () => {
     const docs = workspace()
     const host = memoryHost()
-    await host.files.mkdir("/workspace", { recursive: true })
+    await host.fs.mkdir("/workspace", { recursive: true })
     const session = await docs.startSession({ attach: true, host })
 
     await expect(session.exec("ln", ["-s", "../../outside", "escape"])).resolves.toMatchObject({ exitCode: 0 })
@@ -2026,8 +2035,8 @@ describe("workspace host sessions", () => {
   it("preserves Git metadata when closing an attached Session", async () => {
     const docs = workspace()
     const host = memoryHost()
-    await host.files.mkdir("/workspace/.git", { recursive: true })
-    await host.files.write("/workspace/.git/config", new TextEncoder().encode("checkout"))
+    await host.fs.mkdir("/workspace/.git", { recursive: true })
+    await host.fs.writeFile("/workspace/.git/config", new TextEncoder().encode("checkout"))
 
     const session = await docs.startSession({ attach: true, host })
     await session.close()
@@ -2038,8 +2047,8 @@ describe("workspace host sessions", () => {
   it("hides and rejects writes to nested Git metadata", async () => {
     const docs = workspace()
     const host = memoryHost()
-    await host.files.mkdir("/workspace/nested/.Git", { recursive: true })
-    await host.files.write("/workspace/nested/.Git/config", new TextEncoder().encode("checkout"))
+    await host.fs.mkdir("/workspace/nested/.Git", { recursive: true })
+    await host.fs.writeFile("/workspace/nested/.Git/config", new TextEncoder().encode("checkout"))
 
     const session = await docs.startSession({ attach: true, host })
     await expect(session.list("", { recursive: true })).resolves.not.toEqual(expect.arrayContaining([
@@ -2058,8 +2067,8 @@ describe("workspace host sessions", () => {
   it("restores excluded host state after an attached commit", async () => {
     const docs = workspace()
     const host = memoryHost()
-    await host.files.mkdir("/workspace/.agent-runs", { recursive: true })
-    await host.files.write("/workspace/.agent-runs/trace.json", new TextEncoder().encode("before"))
+    await host.fs.mkdir("/workspace/.agent-runs", { recursive: true })
+    await host.fs.writeFile("/workspace/.agent-runs/trace.json", new TextEncoder().encode("before"))
 
     const session = await docs.startSession({ attach: true, host })
     await session.writeFile(".agent-runs/trace.json", "invocation")
@@ -2076,15 +2085,15 @@ describe("workspace host sessions", () => {
   it("restores excluded host state when attached rollback fails", async () => {
     const docs = workspace()
     const host = memoryHost()
-    await host.files.mkdir("/workspace/.agent-runs", { recursive: true })
-    await host.files.write("/workspace/.agent-runs/trace.json", new TextEncoder().encode("before"))
-    await host.files.write("/workspace/live.txt", new TextEncoder().encode("before"))
+    await host.fs.mkdir("/workspace/.agent-runs", { recursive: true })
+    await host.fs.writeFile("/workspace/.agent-runs/trace.json", new TextEncoder().encode("before"))
+    await host.fs.writeFile("/workspace/live.txt", new TextEncoder().encode("before"))
 
     const session = await docs.startSession({ attach: true, host })
     await session.writeFile(".agent-runs/trace.json", "invocation")
     await session.writeFile("live.txt", "invocation")
-    const remove = host.files.remove.bind(host.files)
-    host.files.remove = async (path, options) => {
+    const remove = host.fs.rm.bind(host.fs)
+    host.fs.rm = async (path, options) => {
       if (path === "/workspace/live.txt") throw new Error("attached rollback unavailable")
       await remove(path, options)
     }
@@ -2096,8 +2105,8 @@ describe("workspace host sessions", () => {
   it("restores excluded state that existed before non-attached materialization", async () => {
     const docs = workspace()
     const host = memoryHost()
-    await host.files.mkdir("/workspace/.agent-runs", { recursive: true })
-    await host.files.write("/workspace/.agent-runs/trace.json", new TextEncoder().encode("before"))
+    await host.fs.mkdir("/workspace/.agent-runs", { recursive: true })
+    await host.fs.writeFile("/workspace/.agent-runs/trace.json", new TextEncoder().encode("before"))
 
     const session = await docs.startSession({ host })
     await session.writeFile("result.txt", "discarded")
@@ -2110,13 +2119,13 @@ describe("workspace host sessions", () => {
   it("keeps concurrent host changes outside an attached session scope", async () => {
     const docs = workspace()
     const host = memoryHost()
-    await host.files.mkdir("/workspace/src", { recursive: true })
-    await host.files.write("/workspace/README.md", new TextEncoder().encode("before"))
-    await host.files.write("/workspace/src/index.ts", new TextEncoder().encode("before"))
+    await host.fs.mkdir("/workspace/src", { recursive: true })
+    await host.fs.writeFile("/workspace/README.md", new TextEncoder().encode("before"))
+    await host.fs.writeFile("/workspace/src/index.ts", new TextEncoder().encode("before"))
 
     const session = await docs.startSession({ attach: true, host, paths: ["src"] })
     await session.writeFile("src/index.ts", "discarded")
-    await host.files.write("/workspace/README.md", new TextEncoder().encode("concurrent edit"))
+    await host.fs.writeFile("/workspace/README.md", new TextEncoder().encode("concurrent edit"))
     await session.close()
 
     expect(host.readText("/workspace/README.md")).toBe("concurrent edit")

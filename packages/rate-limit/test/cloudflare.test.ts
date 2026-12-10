@@ -14,14 +14,23 @@ describe("Cloudflare Rate Limit driver", () => {
       window: "1m",
     })
 
-    await expect(limiter.consume({ key: "user-1" })).resolves.toMatchObject({ allowed: false, reason: "limited" })
-    expect(limit).toHaveBeenCalledWith({ key: "user-1" })
+    await expect(limiter.consume({ key: "user-1" })).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED" }, undefined])
+    expect(limit).toHaveBeenCalledWith({ delta: 1, key: "user-1" })
     expect(limiter.capabilities).toMatchObject({
       enforcement: "best-effort",
+      exactCost: false,
       rejectedAttempts: "unknown",
       scope: "location",
       windows: [10_000, 60_000],
     })
+  })
+
+  it("passes the cost of a call as the delta of the binding", async () => {
+    const limit = vi.fn(async () => ({ success: true }))
+    const limiter = createRateLimiter({ driver: cloudflareRateLimitDriver({ binding: { limit } }), limit: 10, window: "1m" })
+
+    await limiter.consume({ cost: 3, key: "user-1" })
+    expect(limit).toHaveBeenCalledWith({ delta: 3, key: "user-1" })
   })
 
   it("requires an explicit binding", () => {
@@ -39,11 +48,7 @@ describe("Cloudflare Rate Limit driver", () => {
       window: "10s",
     })
 
-    await expect(limiter.consume({ key: "user-1" })).resolves.toMatchObject({
-      allowed: false,
-      cause,
-      reason: "unavailable",
-    })
+    await expect(limiter.consume({ key: "user-1" })).resolves.toMatchObject([{ cause, code: "RATE_LIMIT_UNAVAILABLE" }, undefined])
   })
 
   it("does not classify malformed provider responses as unavailability", async () => {

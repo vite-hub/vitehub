@@ -54,6 +54,7 @@ import {
   defaultCloudflareAgentStateClassName,
   installCloudflareAgentStateEntrypoint,
 } from "./cloudflare.ts"
+import { discoverAgentChannelHandlers, discoverBuiltInChannelUses } from "./channel-env-discovery.ts"
 import { agentStateAuthTokenEnvNames, normalizeAgentOptions } from "./config.ts"
 import { agentDeploymentEnv } from "./deployment-env.ts"
 import { assertAgentDefaultExport, discoverAgentDefinitions, discoverAgentEvalFiles, discoverAgentOptionsStarts, discoverOpenChannelAuthority, discoverProcessHostAgentNames, isFolderAgentDefinition } from "./discovery.ts"
@@ -97,6 +98,7 @@ export type { NormalizedRetention, RetentionSizeLimit } from "./internal/retenti
 import type { ConfigEnv, Plugin, ResolvedConfig, UserConfig, ViteDevServer } from "vite"
 import type { ProviderDeploymentOutputWriter, ProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
 import type { ViteHubDefinitionSummary, ViteHubInspectionPluginMetadata } from "@vite-hub/internal/inspect"
+import type { ContributionFactory } from "@vite-hub/internal/contributions"
 import type { OperationContributions } from "@vite-hub/internal/operations"
 import type { CloudflareAgentStateMigration, CloudflareAgentStateRollupTarget, CloudflareAgentStateTarget } from "./cloudflare.ts"
 import type { AgentOptions, AgentSqlStateProviderOptions, DiscoveredAgentDefinition, ResolvedAgentModuleOptions } from "./types.ts"
@@ -116,11 +118,29 @@ interface AgentCliContributingPlugin {
       workflowModules: { index: string, runtimeWorkflow: string, serverInternal: string }
     }
     cli?: unknown
+    daemons?: ContributionFactory
     operations?: OperationContributions
     providerOutput?: {
       prepareSources: (sources: { resolve: (path: string) => string }) => Promise<void>
     }
   }
+}
+
+/**
+ * The first Discord Channel with an `on.mention` handler. `vitehub()` turns Daemons on for it, because a Daemon keeps
+ * the Discord Gateway open.
+ */
+export function findDiscordGatewayChannel(options: { projectRoot: string, serverDirs?: readonly string[] }): StandaloneChannel | undefined {
+  return discoverStandaloneChannels(options.projectRoot, options.serverDirs?.slice()).find(channel => channel.gateway)
+}
+
+function renderDiscordGatewayDaemon(channel: string): string {
+  return [
+    `import { discordGatewayDaemon } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`,
+    "",
+    `export default discordGatewayDaemon(${JSON.stringify(channel)})`,
+    "",
+  ].join("\n")
 }
 
 export type AgentVitePlugin = Plugin & AgentCliContributingPlugin & Partial<Pick<ProviderOutputEnvironmentOwner, "nitro">> & {
@@ -162,10 +182,17 @@ export type AgentRuntimeModule =
 export function agentRuntimeModule(entry: AgentRuntimeModule): string {
   return ownModule(import.meta.url, entry)
 }
+export type ChannelsRuntimeModule = "server" | "server/internal"
+
+/** Resolve generated imports from Agent's own Channels dependency, with a source fallback for unbuilt workspaces. */
+export function channelsRuntimeModule(entry: ChannelsRuntimeModule): string {
+  const resolved = fileURLToPath(import.meta.resolve(`@vite-hub/channels/${entry}`))
+  return existsSync(resolved) ? resolved : ownModule(import.meta.resolve("@vite-hub/channels/package.json"), entry)
+}
 const providerAgentWorkerStub = /\/runtime\/provider-agent-worker\.[jt]s$/
 const agentProcessHostDrainRoute = "/_vitehub/host/drain"
 const agentProcessHostHealthRoute = "/_vitehub/host/health"
-const mergeNoExternal = createNoExternalAddition(agentPackageName, "@t3tools/provider-runtime")
+const mergeNoExternal = createNoExternalAddition(agentPackageName, "@vite-hub/channels", "@t3tools/provider-runtime")
 const generatedAgentDenoServer = "agent/deno-server.ts"
 const generatedAgentDiscordGatewayRouteHandler = "agent/discord-gateway-route.ts"
 const generatedAgentDiscordGatewayPlugin = "agent/discord-gateway-plugin.ts"
@@ -193,6 +220,7 @@ const netlifyAgentFunctionName = "vitehub-agent"
 const optionalAskDriverPeer = "advocaat"
 const agentPackageRoot = fileURLToPath(new URL("../", import.meta.url)).replace(/\\/g, "/")
 const gatewaysPackageRoot = fileURLToPath(new URL("../../gateways/", import.meta.url)).replace(/\\/g, "/")
+const channelsPackageRoot = fileURLToPath(new URL("../../channels/", import.meta.url)).replace(/\\/g, "/")
 const optionalAgentRuntimeExternals = [
   "@anthropic-ai/claude-agent-sdk",
   "bufferutil",
@@ -230,6 +258,8 @@ function isAgentPackageImporter(importer: string | undefined): boolean {
   return isAgentModule(importer)
     || normalized.includes("/node_modules/@vite-hub/gateways/")
     || normalized.startsWith(gatewaysPackageRoot)
+    || normalized.includes("/node_modules/@vite-hub/channels/")
+    || normalized.startsWith(channelsPackageRoot)
 }
 
 function resolveNetlifyAgentBundleExternals(options: AgentGeneratedImportOptions): string[] {
@@ -777,6 +807,27 @@ function warnOpenChannelAuthority(config: ViteHubHintsConfig, serverDirs = [join
       capabilities: capabilities.map(name => `${name}()`).join(", "),
       sources: [`${relative(config.root, definition.handler)}:1:1`],
     }))
+  }
+}
+
+const chatSendPackages = { discord: "@chat-adapter/discord", teams: "@chat-adapter/teams" } as const
+
+/** Warns once per Channel kind when the default adapter or a send feature needs more setup. */
+export function warnChatSendPrerequisites(config: ViteHubHintsConfig, serverDirs: string[] | undefined, kvConfigured: boolean): void {
+  const kinds = Object.keys(chatSendPackages)
+  const uses = [...discoverAgentChannelHandlers({ rootDir: config.root, serverDirs })].flatMap(handler =>
+    discoverBuiltInChannelUses(readSourceText(handler), kinds, { typescript: /\.(?:c|m)?ts$/i.test(handler) }),
+  )
+  const importer = join(config.root, "package.json")
+  for (const [channel, packageName] of Object.entries(chatSendPackages)) {
+    const channelUses = uses.filter(use => use.kind === channel)
+    if (!channelUses.length) continue
+    const needsPackage = channelUses.some(use => use.optionKeys && !use.optionKeys.has("adapter"))
+    const missing = [
+      ...needsPackage && !canImportFrom(importer, packageName, [], ["node", "import"]) ? [`${packageName} is installed for the default adapter`] : [],
+      ...kvConfigured ? [] : ["@vite-hub/kv is installed and set as `kv` in vitehub() for threaded or idempotent sends"],
+    ]
+    if (missing.length) reportViteHubHint(config, agentDiagnostics.AGENT_CHANNEL_SEND_PREREQUISITES_MISSING({ channel, missing }))
   }
 }
 
@@ -1575,13 +1626,13 @@ function generatedLibsqlChatStateHelper(state: GeneratedLibsqlAgentStateOptions,
   ]
 }
 
-function generatedWebhookQueueResumeHelper(routeCapabilities: { requestOption: string }, typescript = false, runtimeRouteOption = "", libsqlState = true): string[] {
+function generatedWebhookQueueResumeHelper(routeCapabilities: { requestOption: string }, typescript = false, runtimeRouteOption = "", libsqlState = true, standaloneChannels = false): string[] {
   return [
     `export function resumeWebhookQueues(waitUntil${typescript ? ": AgentWaitUntil | undefined" : ""}, recoverInterruptedBefore${typescript ? "?: number" : ""}, recoverySweep${typescript ? "?: NonNullable<Parameters<ReturnType<typeof createChannelWebhookRouteHandler>[\"resume\"]>[0]>[\"recoverySweep\"]" : ""}) {`,
     `  const queueOpens = ${libsqlState ? "viteHubChatStateQueueOpens()" : "false"}`,
     "  if (!queueOpens && !recoverySweep) return async () => undefined",
     "  const discoveredJournalNames = Object.entries(agents).map(([name, agent]) => agent.name || name)",
-    `  const stops = Object.entries(webhookHandlers).flatMap(([name, handler]) => typeof handler.resume === 'function' ? [handler.resume({ agentIdentity: agentIdentities[name]${runtimeRouteOption}, ${routeCapabilities.requestOption}discoveredJournalNames, recoverInterruptedBefore, recoverySweep: recoverySweep && { ...recoverySweep, withoutQueue: !queueOpens }, ${libsqlState ? "webhookState: queueOpens ? chatStateFromLibsql() : undefined, " : ""}waitUntil })] : [])`,
+    `  const stops = Object.entries(webhookHandlers).flatMap(([name, handler]) => typeof handler.resume === 'function' ? [handler.resume({ agentIdentity: agentIdentities[name]${runtimeRouteOption}, ${routeCapabilities.requestOption}discoveredJournalNames, ${standaloneChannels ? "recoverSharedJournal: Object.hasOwn(standaloneChannelAgents, name), " : ""}recoverInterruptedBefore, recoverySweep: recoverySweep && { ...recoverySweep, withoutQueue: !queueOpens }, ${libsqlState ? "webhookState: queueOpens ? chatStateFromLibsql() : undefined, " : ""}waitUntil })] : [])`,
     "  return async () => await Promise.all(stops.map(stop => stop()))",
     "}",
     "",
@@ -1813,7 +1864,6 @@ async function generateAgentDeploymentCatalog(
     "workspaceAgentOwnsWorkspaceDefinition",
     "workspaceDefinitionFromOptions",
     options.inspection ? "resolveAgentInspectionMetadata" : undefined,
-    channelHandlers || options.inspection ? "createAgentWebhookRequest" : undefined,
     ...(channelHandlers ? ["createChannelChatRouteHandler", "createChannelWebhookRouteHandler", "hasChannelChatRoute", "resolvePublicUrl", "namedChannelHosts"] : []),
     ...(workspaceEntries ? ["markDiscoveredWorkspaceAgentDefinitionRegistered"] : []),
     ...(definitions.some(checksDeclaredWorkspace) ? ["withDeclaredAgentWorkspace"] : []),
@@ -1824,6 +1874,7 @@ async function generateAgentDeploymentCatalog(
       `import { ${typescript ? "type AgentHostIdentity, type AgentInput, type AgentRegistryModule, type AgentWaitUntil, type WorkspaceAgentDefinition, type WorkspaceAgentOptions, " : ""}agentWithColocatedInstructions${standaloneChannels.length ? ", defineAgent" : ""} } from ${JSON.stringify(agentRuntimeModule("index"))}`,
       ...(options.inspection && typescript ? [`import type { ResolvedAgentRuntimeContext } from ${JSON.stringify(agentRuntimeModule("index"))}`] : []),
       `import { ${serverInternalImports} } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`,
+      ...(channelHandlers || options.inspection ? [`import { createWebhookRequest } from ${JSON.stringify(channelsRuntimeModule("server/internal"))}`] : []),
       ...(options.workspaceRegistry !== false
         ? [`import { setAgentWorkspaceDefinitions } from ${JSON.stringify(agentRuntimeModule("server/workspace"))}`]
         : []),
@@ -1883,7 +1934,7 @@ async function generateAgentDeploymentCatalog(
             `const standaloneChannelAgents${typescript ? ": Record<string, AgentInput>" : ""} = {}`,
             ...standaloneChannels.flatMap((channel, index) => [
               `if (!channelHosts[${JSON.stringify(channel.name)}]) {`,
-              `  standaloneChannelAgents[${JSON.stringify(channel.agent)}] = defineAgent({ name: ${JSON.stringify(channel.agent)}, runtime: false, channels: { [${JSON.stringify(channel.name)}]: standaloneChannel${index} }, driver: ${standaloneChannelDriverSource(channel.name)} })`,
+              `  standaloneChannelAgents[${JSON.stringify(channel.agent)}] = defineAgent({ name: ${JSON.stringify(channel.agent)}, invocations: false, runtime: false, channels: { [${JSON.stringify(channel.name)}]: standaloneChannel${index} }, driver: ${standaloneChannelDriverSource(channel.name)} })`,
               `  agentIdentities[${JSON.stringify(channel.agent)}] = { name: ${JSON.stringify(channel.agent)} }`,
               "}",
             ]),
@@ -1904,7 +1955,7 @@ async function generateAgentDeploymentCatalog(
             "",
             `function missingChatRouteMessage(name${typescript ? ": string" : ""})${typescript ? ": string" : ""} {`,
             "  if (!agents[name]) return unknownAgentMessage(name)",
-            "  return `The Agent \"${name}\" has no chat route. Add a web chat Channel to it: channels: { web: webChat() }, with webChat from vite-hub/channels/adapters.`",
+            "  return `The Agent \"${name}\" has no chat route. Add a web chat Channel to it: channels: { web: webChat() }, with webChat from vite-hub/agent/channels.`",
             "}",
           ]
         : []),
@@ -1979,7 +2030,7 @@ async function generateAgentWebhookRouteHandler(
     ...deploymentCatalog.setup,
     "function toWebhookRequest(request: Request): Request {",
     "  const { headers, method, signal, url } = request",
-    "  return createAgentWebhookRequest({ body: request.body ?? undefined, from: request, headers, method, signal, url })",
+    "  return createWebhookRequest({ body: request.body ?? undefined, from: request, headers, method, signal, url })",
     "}",
     "",
     ...generatedRuntimeHelpers(),
@@ -1988,12 +2039,12 @@ async function generateAgentWebhookRouteHandler(
     ...(options.libsqlState ? ["/** Agent State for contributed process hosts. */", "export const agentProcessHostState = () => chatStateFromLibsql()"] : []),
     "",
     ...routeCapabilities.setup,
-    ...(options.libsqlState || options.recoverySweep ? generatedWebhookQueueResumeHelper(routeCapabilities, true, runtimeRouteOption, Boolean(options.libsqlState)) : []),
+    ...(options.libsqlState || options.recoverySweep ? generatedWebhookQueueResumeHelper(routeCapabilities, true, runtimeRouteOption, Boolean(options.libsqlState), Boolean(options.standaloneChannels?.length)) : []),
     ...(options.libsqlState ? generatedWebhookWarmupHelper(routeCapabilities, runtimeRouteOption) : []),
     ...(options.libsqlState ? generatedChannelsConsoleHost(routeCapabilities, runtimeRouteOption) : options.cloudflareState ? generatedChannelsConsoleHost(routeCapabilities, runtimeRouteOption, true) : []),
     ...(options.processDiscordGateway
       ? [
-          "const discordGatewayHandlers = Object.fromEntries(Object.entries(agents).filter(([, agent]) => hasDiscordGatewayChannel(agent)).map(([name, agent]) => [name, createDiscordGatewayHandler(agent)]))",
+          `const discordGatewayHandlers = Object.fromEntries(Object.entries(${options.standaloneChannels?.length ? "{ ...agents, ...standaloneChannelAgents }" : "agents"}).filter(([, agent]) => hasDiscordGatewayChannel(agent, ${JSON.stringify(options.standaloneChannels?.filter(channel => channel.gateway).map(channel => channel.name) ?? [])})).map(([name, agent]) => [name, createDiscordGatewayHandler(agent)]))`,
           `const defaultDiscordGatewayDurationMs = ${JSON.stringify(9 * 60 * 1000)}`,
           "const discordGatewayDurationMs = Number(process.env.VITEHUB_DISCORD_GATEWAY_DURATION_MS || '') || defaultDiscordGatewayDurationMs",
           "",
@@ -2086,7 +2137,7 @@ async function generateAgentWebhookRouteHandler(
       ? [
           "    if (inspectionMatch) {",
           "      const { headers, method, signal, url } = request",
-          "      const inspectionRequest = createAgentWebhookRequest({ headers, method, signal, url })",
+          "      const inspectionRequest = createWebhookRequest({ headers, method, signal, url })",
           `      return await agentInspectionResponse(agent, inspectionRequest, { ${routeCapabilities.requestOption}cloudflare, event: request${runtimeRouteOption || ", runtime: runtimeFromContext(request)"}, waitUntil })`,
           "    }",
         ]
@@ -2366,7 +2417,8 @@ async function writeAgentWebhookRouteHandler(
     const internalImport = JSON.stringify(agentRuntimeModule("server/internal"))
     await writeFileIfChanged(queuePluginPath, [
       `import { resumeWebhookQueues${options.libsqlState ? ", warmWebhookRoutes" : ""}${persistent ? "" : ", waitUntilFromContext"} } from ${JSON.stringify(`./${generatedAgentWebhookRouteHandler.split("/").at(-1)!.replace(/\.ts$/, "")}`)}`,
-      `import { ${shutdown ? "drainInlineChatInvocations, " : ""}${persistent ? "onAgentRoutesLoad, registerChannelTaskQueueStarter, " : ""}onShutdown, webhookQueueShutdown } from ${internalImport}`,
+      `import { ${shutdown ? "drainInlineChatInvocations, " : ""}${persistent ? "onAgentRoutesLoad, registerChannelTaskQueueStarter, " : ""}onShutdown } from ${internalImport}`,
+      `import { webhookQueueShutdown } from ${JSON.stringify(channelsRuntimeModule("server"))}`,
       ...(recoveryLeases ? [`import { agentRecoveryLeases } from ${JSON.stringify(agentRuntimeModule("runtime/recovery-leases"))}`] : []),
       "",
       "export default function viteHubWebhookQueuePlugin(nitroApp) {",
@@ -3043,15 +3095,15 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
           module: moduleImportSpecifier(join(generatedRoot, generatedAgentRegistryDevPlugin), join(generatedRoot, generatedAgentRegistry)),
         },
         {
-          from: registryEntry,
-          install: "installAgentKV",
+          from: channelsRuntimeModule("server/internal"),
+          install: "installChannelKV",
           module: config.plugins?.some(plugin => plugin.name === "@vite-hub/kv/vite")
             ? getInternalAgentOptions(agent)?.kvImport ?? frameworkOptions?.kvImport ?? "@vite-hub/kv"
             : undefined,
         },
         {
-          from: registryEntry,
-          install: "installAgentServerEnv",
+          from: channelsRuntimeModule("server/internal"),
+          install: "installChannelServerEnv",
           module: config.plugins?.some(plugin => plugin.name === "@vite-hub/env/vite") ? "#vitehub/env/server" : undefined,
         },
       ]))
@@ -3069,6 +3121,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       if (normalized.runtime !== "deno" && config.command === "build" && !Reflect.get(config, VITEHUB_NUXT_HINTS)) {
         warnMissingServerlessStateUrl(config, libsqlState(normalized, config))
         warnOpenChannelAuthority(config, definitionServerDirs)
+        warnChatSendPrerequisites(config, definitionServerDirs, Boolean(config.plugins?.some(plugin => plugin.name === "@vite-hub/kv/vite")))
       }
       if (normalized.runtime === "deno") {
         await writeAgentDenoServer(generatedRoot, {
@@ -3319,6 +3372,23 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
             discoverAgentChannelModules(serverDirs ?? [join(resolved.root, "server")]), namedChannelModuleResolver(resolved))
         },
       },
+      async daemons(context) {
+        const channelRoot = frameworkOptions?.channelProjectRoot
+        const channels = channelRoot
+          ? discoverStandaloneChannels(resolve(context.root, channelRoot))
+          : discoverStandaloneChannels(context.projectRoot, context.serverDirs?.map(directory => resolve(context.projectRoot, directory)))
+        const gatewayChannels = channels.filter(channel => channel.gateway)
+        if (gatewayChannels.length > 1) throw agentDiagnostics.AGENT_DISCORD_GATEWAY_CHANNEL_CONFLICT({ channels: gatewayChannels.map(channel => channel.name) })
+        return await Promise.all(gatewayChannels.map(async (channel) => {
+          const module = resolve(context.projectRoot, ".vitehub/nitro/agent/discord-gateway", `${channel.name}.mjs`)
+          await writeFileIfChanged(module, renderDiscordGatewayDaemon(channel.name))
+          return {
+            name: `discord-gateway/${channel.name}`,
+            definition: { module },
+            reason: `The Discord Channel "${channel.name}" has an \`on.mention\` handler, so a Daemon keeps the Discord Gateway open.`,
+          }
+        }))
+      },
       agent: {
         workflowModules: {
           index: agentRuntimeModule("index"),
@@ -3423,6 +3493,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         const buildConfig = { ...config, root, command: environment.command }
         warnMissingServerlessStateUrl(buildConfig, resolveLibsqlAgentState(resolved, buildConfig, stateDatabase))
         warnOpenChannelAuthority(buildConfig, serverDirs)
+        warnChatSendPrerequisites(buildConfig, serverDirs, Boolean(runtimeCapabilities?.some(capability => capability.name === "kv" && capability.packageName !== false)))
       }
       const stateDriver = resolved && resolved.providers.state.driver
       stateDurability = resolved && hasHostedAgents && !denoOutput ? agentStateDurabilityInput(resolved, environment ? { ...config, command: environment.command } : config, installCloudflareState, stateDatabase) : undefined
@@ -3904,7 +3975,7 @@ export type { AgentHostRoute } from './host-routes-vite.ts'
 
 /**
  * The Realtime Definition of page rooms, for `hubRealtime({ contribute })`: a presence room per page, which takes
- * requests, so the `page()` Capability can ask the page through `requestRealtimeRoom()`. vite-hub adds it when the app
+ * requests, so the `page()` Capability can ask the page through `useRealtime(name).room(id).request()`. vite-hub adds it when the app
  * has Agents and Realtime.
  */
 export async function contributeAgentPageRealtime(context: { directory: string }): Promise<{ definitions: Array<{ handler: string, name: string }> }> {

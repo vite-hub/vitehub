@@ -55,7 +55,7 @@ describe("blob operations", () => {
     const call = async (name: string, input: Record<string, unknown>) => await runOperation(registry, `blob.${name}`, input, editor)
 
     expect(await call("put", { store: "media", pathname: "guides/hero.txt", data: Buffer.from("hero").toString("base64") })).toMatchObject({ ok: true, value: { created: true, store: "media" } })
-    expect(await call("list", { store: "media" })).toMatchObject({ ok: true, value: { blobs: [{ pathname: "guides/hero.txt" }], stores: ["media"] } })
+    expect(await call("list", { store: "media" })).toMatchObject({ ok: true, value: { items: [{ pathname: "guides/hero.txt" }], stores: ["media"] } })
     expect(await call("get", { store: "media", pathname: "guides/hero.txt" })).toMatchObject({ ok: true, value: { data: Buffer.from("hero").toString("base64") } })
 
     for (const [name, input] of [
@@ -103,7 +103,7 @@ describe("blob operations", () => {
     await run({ data: Buffer.from("original").toString("base64"), operation: "put", pathname: "original.txt" })
     expect((await run({ operation: "delete", pathname: "original.txt", store })).status).toBe(400)
     expect((await run({ data: "", operation: "put", pathname: "unexpected.txt", store })).status).toBe(400)
-    expect((await run({ operation: "list" })).body).toMatchObject({ blobs: [{ pathname: "original.txt" }] })
+    expect((await run({ operation: "list" })).body).toMatchObject({ items: [{ pathname: "original.txt" }] })
   })
 
   it("lists stores in the Console order", async () => {
@@ -148,10 +148,10 @@ describe("blob operations", () => {
     await run({ data: Buffer.from("c").toString("base64"), operation: "put", pathname: "other.txt", store: "media" })
 
     const page = await run({ limit: 1, operation: "list", prefix: "docs/", store: "media" })
-    expect(page.body).toMatchObject({ blobs: [{ pathname: "docs/a.txt", size: 1 }], hasMore: true, limit: 1, prefix: "docs/", store: "media", stores: ["default", "archive", "media"] })
-    expect(page.body.blobs).toEqual([expect.not.objectContaining({ url: expect.anything() })])
+    expect(page.body).toMatchObject({ items: [{ pathname: "docs/a.txt", size: 1 }], limit: 1, prefix: "docs/", store: "media", stores: ["default", "archive", "media"] })
+    expect(page.body.items).toEqual([expect.not.objectContaining({ url: expect.anything() })])
     const next = await run({ cursor: page.body.cursor, limit: 1, operation: "list", prefix: "docs/", store: "media" })
-    expect(next.body).toMatchObject({ blobs: [{ pathname: "docs/b.txt", size: 2 }], hasMore: false })
+    expect(next.body).toMatchObject({ items: [{ pathname: "docs/b.txt", size: 2 }] })
 
     const head = await run({ operation: "head", pathname: "docs/b.txt", store: "media" })
     expect(head.body).toMatchObject({ object: { contentType: "text/plain; charset=utf-8", pathname: "docs/b.txt", size: 2 }, store: "media" })
@@ -164,7 +164,7 @@ describe("blob operations", () => {
       body: { deleted: false, pathname: "docs/b.txt", store: "media" },
       status: 200,
     })
-    await expect(run({ operation: "list", store: "default" })).resolves.toMatchObject({ body: { blobs: [], hasMore: false, store: "default" } })
+    await expect(run({ operation: "list", store: "default" })).resolves.toMatchObject({ body: { items: [], store: "default" } })
   })
 
   it("reports missing blobs and unknown stores", async () => {
@@ -197,7 +197,7 @@ describe("blob operations", () => {
 
   it("refuses to return a blob over the limit", async () => {
     await run({ data: Buffer.from("x").toString("base64"), operation: "put", pathname: "big.bin" })
-    const head = vi.spyOn(blob, "head").mockResolvedValue([undefined, { contentType: "application/octet-stream", customMetadata: {}, httpEtag: "\"etag\"", httpMetadata: {}, pathname: "big.bin", size: blobDevMaximumUploadBytes + 1, uploadedAt: new Date() }])
+    const head = vi.spyOn(blob, "head").mockResolvedValue([undefined, { contentType: "application/octet-stream", metadata: {}, etag: "\"etag\"", pathname: "big.bin", size: blobDevMaximumUploadBytes + 1, uploadedAt: new Date() }])
     try {
       await expect(run({ operation: "get", pathname: "big.bin" })).resolves.toMatchObject({ body: { error: { code: "BLOB_DOWNLOAD_TOO_LARGE" } }, status: 413 })
     }
@@ -245,10 +245,10 @@ describe("blob operations", () => {
   it("hides the objects of ViteHub unless asked, and folds a listing into folders", async () => {
     await run({ data: Buffer.from("a").toString("base64"), operation: "put", pathname: "docs/a.txt" })
     await blob.put("_vitehub/internal.json", "b")
-    expect((await run({ operation: "list" })).body.blobs).toEqual([expect.objectContaining({ pathname: "docs/a.txt" })])
-    expect((await run({ operation: "list", showVitehub: true })).body.blobs).toHaveLength(2)
+    expect((await run({ operation: "list" })).body.items).toEqual([expect.objectContaining({ pathname: "docs/a.txt" })])
+    expect((await run({ operation: "list", showVitehub: true })).body.items).toHaveLength(2)
     const folded = await run({ folded: true, operation: "list" })
-    expect(folded.body).toMatchObject({ blobs: [], folders: ["docs"] })
+    expect(folded.body).toMatchObject({ items: [], folders: ["docs"] })
   })
 
   it("orders the folders of a folded listing by code unit", async () => {
@@ -261,12 +261,11 @@ describe("blob operations", () => {
     expect(error).toBeUndefined()
     const folders = withFile ? ["docs/"] : ["docs/", "images/"]
     const list = vi.spyOn(blob, "list").mockResolvedValue([undefined, {
-      blobs: withFile ? [object!] : [], cursor: "next-page", folders, hasMore: true,
-    }])
+      items: withFile ? [object!] : [], cursor: "next-page", folders, }])
     try {
       const result = await run({ folded: true, limit: 2, operation: "list" })
-      expect(result).toMatchObject({ status: 200, body: { cursor: "next-page", folders: folders.map(folder => folder.slice(0, -1)), hasMore: true, limit: 2 } })
-      expect(result.body.blobs).toHaveLength(withFile ? 1 : 0)
+      expect(result).toMatchObject({ status: 200, body: { cursor: "next-page", folders: folders.map(folder => folder.slice(0, -1)), limit: 2 } })
+      expect(result.body.items).toHaveLength(withFile ? 1 : 0)
       expect(list).toHaveBeenCalledExactlyOnceWith({ folded: true, limit: 2, prefix: "" })
     }
     finally { list.mockRestore() }
@@ -274,11 +273,11 @@ describe("blob operations", () => {
 
   it("refills only the remaining entries after hiding a provider folder", async () => {
     const list = vi.spyOn(blob, "list")
-      .mockResolvedValueOnce([undefined, { blobs: [], cursor: "page-2", folders: ["_vitehub/", "docs/"], hasMore: true }])
-      .mockResolvedValue([undefined, { blobs: [], cursor: "page-3", folders: ["images/"], hasMore: true }])
+      .mockResolvedValueOnce([undefined, { items: [], cursor: "page-2", folders: ["_vitehub/", "docs/"] }])
+      .mockResolvedValue([undefined, { items: [], cursor: "page-3", folders: ["images/"] }])
     try {
       await expect(run({ folded: true, limit: 2, operation: "list" })).resolves.toMatchObject({
-        status: 200, body: { blobs: [], cursor: "page-3", folders: ["docs", "images"], hasMore: true, limit: 2 },
+        status: 200, body: { items: [], cursor: "page-3", folders: ["docs", "images"], limit: 2 },
       })
       expect(list).toHaveBeenCalledTimes(2)
       expect(list).toHaveBeenNthCalledWith(2, { cursor: "page-2", folded: true, limit: 1, prefix: "" })

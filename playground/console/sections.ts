@@ -33,7 +33,7 @@ export const playgroundConsoleContributions = [
     label: "Rate limits",
     view: {
       kind: "definition-catalog",
-      notice: "The page lists the policies. Enter a key to read its live counter or to reset it. Counters depend on the provider: a Cloudflare binding cannot be read or reset, a memory counter exists only in this server process, and a kv counter is shared by every process that uses the KV store.",
+      notice: "The page lists the policies. Enter a key to read its live counter or to reset it. Counters depend on the driver: the durable-object counter on Cloudflare is one exact counter that every Worker isolate shares, a cloudflare-binding counter checks a local cached count, shares updates asynchronously within each location, and cannot be read or reset, a memory counter exists only in this server process, and a kv counter is one atomic counter that every process and isolate that uses the KV store shares.",
     },
   },
   {
@@ -88,7 +88,7 @@ export const playgroundConsoleContributions = [
         { key: "manual", label: "Manual" },
       ],
       kind: "record-table",
-      notice: "The host runs each Schedule on its cron, in its time zone (UTC by default). A Definition without cron runs when code starts it with `startSchedule()`; each started Schedule has its own row. Static Definitions can also run from the Console or `vitehub schedule run`, unless they set `manual: false`. A development server allows this. A deployed app allows it only when you set `console: { invoke: true }`.",
+      notice: "The host runs each Schedule on its cron, in its time zone (UTC by default). A Definition without cron runs when code starts it with `useSchedule(name).start()`; each started Schedule has its own row. Static Definitions can also run from the Console or `vitehub schedule run`, unless they set `manual: false`. A development server allows this. A deployed app allows it only when you set `console: { invoke: true }`.",
     },
   },
 ] as const

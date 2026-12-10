@@ -1,4 +1,4 @@
-import { viteHubErrorDiagnostics } from "../../error-diagnostics.ts"
+import { consoleBootErrorDiagnostics } from "../../console-client-diagnostics.ts"
 import { decodeRouteSegment, encodeRouteSegment } from "@vite-hub/runtime/internal/console"
 export const consoleDatabasesSchemaPath = "/databases/:database/schema/diagram"
 export const consoleDatabasesTablePath = "/databases/:database?/:table?"
@@ -24,7 +24,7 @@ const consoleRouteNamePattern = /^vitehub-console(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?
 
 export function encodeAgentRouteParam(name: string): string {
   if (!name || name.trim() !== name || name.length > 512) {
-    throw viteHubErrorDiagnostics.VITE_HUB_R0045({ message: `[vitehub] Agent name ${JSON.stringify(name)} must be a non-empty trimmed string of at most 512 characters.` })
+    throw consoleBootErrorDiagnostics.VITE_HUB_R0045({ message: `[vitehub] Agent name ${JSON.stringify(name)} must be a non-empty trimmed string of at most 512 characters.` })
   }
   return encodeRouteSegment(name)
 }
@@ -45,6 +45,14 @@ export function resolveUsageSessionsAgent(
     const name = value.trim()
     if (name && name.length <= 512) return name
   }
+}
+
+/**
+ * The Connections section, filtered to one Connection. A path rather than a route name, because the Console adds the
+ * routes of contributed sections only after its navigation loads, and the pending-section guard resolves the path.
+ */
+export function consoleConnectionLocation(connection: string): { path: string, query: { q: string } } {
+  return { path: "/connections", query: { q: connection } }
 }
 
 export function resolveConsoleRouteName(currentRouteName: string | symbol | null | undefined, targetRouteName: string): string {

@@ -31,7 +31,7 @@ function used() {
         for (const match of readFileSync(path, "utf8").matchAll(pattern)) found.add(match[1])
     }
   }
-  for (const dir of ["packages/vite-hub/src/console", "packages/ui/src", "packages/ui/styles.css", "packages/docs", "docs"]) {
+  for (const dir of ["packages/vite-hub/src/console", "packages/ui/src", "packages/ui/styles.css", "packages/ui/styles", "packages/docs", "docs"]) {
     const path = join(repo, dir)
     if (statSync(path).isDirectory()) walk(path)
     else for (const match of readFileSync(path, "utf8").matchAll(pattern)) found.add(match[1])

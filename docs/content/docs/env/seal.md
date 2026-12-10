@@ -27,7 +27,7 @@ export async function readTicket(ticket: string) {
 ```
 
 - **Purpose.** Each purpose has its own key, so a value sealed for `my-app:upload` does not open as `my-app:invite`. Name the purpose after its owner and its use. ViteHub reserves the `vitehub:` prefix.
-- **`ttl`.** How long until the value expires: a duration such as `'15m'`, or a number of seconds. Without `ttl`, the value does not expire.
+- **`ttl`.** How long until the value expires: a duration such as `'15m'`. A number fails with `RUNTIME_DURATION_INVALID`. Without `ttl`, the value does not expire.
 - **Value.** Any JSON value. Pass a [Standard Schema](https://standardschema.dev), such as a Valibot or Zod schema, as `schema` to check the value and get its type. Without `schema`, the value is `unknown`.
 - **Key.** Each purpose key comes from the [app secret](/docs/env/app-secret), `VITEHUB_SECRET`, with `deriveSecret('vitehub:seal:<purpose>')`. You do not write or store a key.
 - **Hosts.** Web Crypto (AES-GCM) does the work, so a value sealed on Node opens on Cloudflare Workers, and the other way round. On Cloudflare, pass `{ event }` so that ViteHub reads `VITEHUB_SECRET` from the bindings of that request.
@@ -74,7 +74,7 @@ const week = 7 * 24 * 60 * 60
 export default defineEventHandler(async (event) => {
   const body = await readBody<{ pin?: string }>(event)
   if (!body?.pin || body.pin !== process.env.DIARY_PIN) throw new HTTPError({ status: 401, message: 'Wrong PIN.' })
-  const unlocked = await seal('my-app:diary', { unlockedAt: Date.now() }, { event, ttl: week })
+  const unlocked = await seal('my-app:diary', { unlockedAt: Date.now() }, { event, ttl: '7d' })
   setCookie(event, 'diary', unlocked, { httpOnly: true, secure: true, sameSite: 'lax', maxAge: week })
   return { unlocked: true }
 })
@@ -112,7 +112,7 @@ export default defineEventHandler(async (event) => {
 
 - **Atomic.** Each read takes one use with one conditional `UPDATE`. Of two reads of the last use, on any instances, one gets the value and the other gets `ENV_SEAL_USED_UP`.
 - **No values in the database.** The token holds the encrypted value. The `vitehub_env_seal_uses` table holds only a random id, the uses left, and the expiry.
-- **Database.** `db` is a SQLite, libSQL, or D1 Drizzle database, such as `db` from `vite-hub/database`. KV cannot take a use atomically, so it does not work here.
+- **Database.** `db` is a SQLite, libSQL, D1, or Postgres Drizzle database, such as `db` from `vite-hub/database`. KV cannot take a use atomically, so it does not work here.
 - **Failed reads keep their uses.** A value that does not open, has expired, or does not match `schema` keeps its uses. `unseal()` without `db` throws `ENV_SEAL_ARGUMENT_INVALID` for a value sealed with `uses`.
 
 ## Values that you store
@@ -158,13 +158,13 @@ Store the result in a `text` column. `secret` takes a string, a Secret Env value
 | `ENV_SEAL_USED_UP` | The value was sealed with `uses`, and every use is taken. |
 | `ENV_SEAL_WRONG_PURPOSE` | The value was sealed for another purpose. |
 
-A missing root secret is a configuration error, so `seal()` and `unseal()` throw `ENV_REQUIRED_MISSING`, as `deriveSecret()` does. A secret in `VITEHUB_SECRET_PREVIOUS` that is shorter than 32 characters throws `ENV_RUNTIME_VALUE_INVALID`. A bad argument, such as an empty purpose, a `ttl` that is not a positive number, or a value that is not JSON, throws `ENV_SEAL_ARGUMENT_INVALID`.
+A missing root secret is a configuration error, so `seal()` and `unseal()` throw `ENV_REQUIRED_MISSING`, as `deriveSecret()` does. A secret in `VITEHUB_SECRET_PREVIOUS` that is shorter than 32 characters throws `ENV_RUNTIME_VALUE_INVALID`. A bad argument, such as an empty purpose, a zero `ttl`, or a value that is not JSON, throws `ENV_SEAL_ARGUMENT_INVALID`.
 
 ## When to use something else
 
 | Task | Use |
 | --- | --- |
-| Give a client a short-lived link to a file in Blob | [`blob.sign()`](/docs/blob/server-api#signed-requests) |
+| Give a client a short-lived link to a file in Blob | [`blob.sign()`](/docs/blob/signed-requests) |
 | Check a webhook that Stripe or GitHub signed | [`verifyWebhook()`](/docs/env/webhooks) |
 | Let a script or a CI runner call a route | [`requireServiceToken()`](/docs/env/service-tokens) |
 | Sign users in and keep their sessions | [Auth](/docs/auth) |

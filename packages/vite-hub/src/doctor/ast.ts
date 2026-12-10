@@ -116,6 +116,12 @@ export function objectProperty(node: unknown, name: string): AstNode | undefined
   return objectProperties(node).findLast(property => propertyName(property) === name)
 }
 
+export function objectPropertyPaths(node: unknown, path: string): AstNode[] {
+  const [head = "", ...rest] = path.split(".")
+  const matches = head === "*" ? objectProperties(node) : [objectProperty(node, head)].filter(isNode)
+  return rest.length ? matches.flatMap(property => objectPropertyPaths(unwrap(property.value), rest.join("."))) : matches
+}
+
 export function objectValue(node: unknown, name: string): unknown {
   return objectProperty(node, name)?.value
 }
@@ -260,7 +266,7 @@ function buildScopes(root: unknown): WeakMap<object, Scope> {
     scopes.set(node, scope)
     if (isFunction) {
       if (node.type === "FunctionExpression") bind(node.id, scope)
-      if (Array.isArray(node.params)) for (const param of node.params) bind(param, scope)
+      if (Array.isArray(node.params)) for (const param of node.params) bind(param, scope, { declaration: node })
     }
     if (node.type === "ClassExpression" || node.type === "ClassDeclaration") bind(node.id, scope)
     if (node.type === "CatchClause") bind(node.param, scope)
@@ -417,6 +423,21 @@ export function walkScript(root: unknown, visit: (node: AstNode) => void): void 
     if (Array.isArray(value)) for (const child of value) walkScript(child, visit)
     else walkScript(value, visit)
   }
+}
+
+export function readsAsTuple(resolver: Resolver, target: unknown): boolean {
+  if (!isIdentifier(target)) return false
+  const binding = resolver.binding(target)
+  if (!binding) return false
+  let found = false
+  walkScript(resolver.ctx.file.scriptAst, (node) => {
+    if (found || node === target || !isIdentifier(node, target.name) || resolver.binding(node) !== binding) return
+    const { parent, child } = semanticParent(node)
+    if (parent?.type === "MemberExpression" && parent.object === child && parent.computed === true && numberValue(parent.property) !== undefined) found = true
+    else if (parent?.type === "VariableDeclarator" && parent.init === child && isNodeType(parent.id, "ArrayPattern")) found = true
+    else if (parent?.type === "AssignmentExpression" && parent.right === child && isNodeType(parent.left, "ArrayPattern")) found = true
+  })
+  return found
 }
 
 /** The `export default` value of a module, following `export default name` to its `const` initializer. */

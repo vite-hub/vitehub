@@ -108,21 +108,6 @@ describe("Console access policies", () => {
     }
   })
 
-  it.each([
-    { option: { auth: "token" }, fix: "Signed calls are the default now. Remove console.auth, or set console: true." },
-    { option: { auth: "app" }, fix: "Apps do not sign people in to the Console. Set console: true" },
-    { option: { auth: { provider: "github", allowedEmails: ["ada@example.com"] } }, fix: "People sign in to the ViteHub Console at https://console.vitehub.dev" },
-    { option: { auth: { provider: "cloudflare-access" } }, fix: "was removed" },
-    { option: { auth: {} }, fix: "was removed" },
-    { option: { origins: ["https://console.vitehub.dev"] }, fix: "console.origins was removed. Apps take no Console calls from browsers." },
-    { option: { mcp: { resource: "https://app.example.com/_vitehub/mcp" } }, fix: "console.mcp was removed. Apps do not serve a Console MCP at /_vitehub/mcp. Agents use the ViteHub MCP of the Console at https://console.vitehub.dev/mcp." },
-    { option: { mcpClient: true }, fix: "console.mcpClient was removed. Apps do not run an MCP client." },
-    { option: { signInPage: "/sign-in" }, fix: "console.signInPage was removed." },
-    { option: { embed: true }, fix: "console.embed was removed." },
-  ])("refuses the removed option $option with its fix", ({ option, fix }) => {
-    expect(() => resolveConsoleOptions(option)).toThrow(expect.objectContaining({ code: "VITE_HUB_B0020", message: expect.stringContaining(fix) }))
-  })
-
   it("refuses an unknown console.auth value", () => {
     expect(() => resolveConsoleOptions({ auth: "public" })).toThrow(expect.objectContaining({ code: "VITE_HUB_B0004" }))
     expect(() => resolveConsoleOptions("yes")).toThrow(expect.objectContaining({ code: "VITE_HUB_B0004" }))
@@ -443,7 +428,7 @@ describe("generated Console access", () => {
       sources: [{ file: "/server/auth.ts", name: "server/auth.ts", plugins: [], fields: [] }],
       tables: false,
     }
-    const config: { base: string, nitro: { handlers: Array<{ handler: string, meta?: Record<string, unknown>, middleware?: boolean, route: string }> } } = { base, nitro: { handlers: [] } }
+    const config: { base: string, nitro: { baseURL: string, handlers: Array<{ handler: string, meta?: Record<string, unknown>, middleware?: boolean, route: string }> } } = { base, nitro: { baseURL: "/", handlers: [] } }
     const plugin = await generatedPlugin({ console: {}, resolveAuthConfig: () => auth }, "build", config)
     expect(plugin).not.toContain("vite-hub/auth/runtime/server")
     const { authAccessHandlerMeta } = await import("@vite-hub/auth/runtime/server")
@@ -454,7 +439,7 @@ describe("generated Console access", () => {
 
   it("serves development operations with Setup-only navigation", async () => {
     const assets = [{ baseURL: "/public", dir: "/user-owned-assets" }]
-    const config = { base: "/portal/", nitro: { handlers: [], publicAssets: assets } }
+    const config = { base: "/portal/", nitro: { baseURL: "/", handlers: [], publicAssets: assets } }
 
     await expect(generatedPlugin({ rpcOnly: true }, "serve", config)).resolves.toContain('installConsoleAccess({ mode: "local" })')
 
@@ -469,7 +454,7 @@ describe("generated Console access", () => {
     ["/portal/", true, "entry-site-access.js"],
   ] as const)("registers Console routes below %s (Site access: %s)", async (base, siteAccess, file) => {
     const mount = base.replace(/\/$/, "")
-    const config: { base: string, nitro: { handlers: Array<{ handler: string, middleware?: boolean, route: string }>, publicAssets?: Array<{ baseURL?: string }> } } = { base, nitro: { handlers: [] } }
+    const config: { base: string, nitro: { baseURL: string, handlers: Array<{ handler: string, middleware?: boolean, route: string }>, publicAssets?: Array<{ baseURL?: string }> } } = { base, nitro: { baseURL: "/", handlers: [] } }
     await generatedPlugin({ console: {}, comments: siteAccess }, "build", config)
 
     const paths = ["/**", "", "/rpc", "/site"]

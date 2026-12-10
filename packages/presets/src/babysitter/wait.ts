@@ -237,8 +237,7 @@ export function conflictOnlyBlockers(s: Snapshot, checks: { state: GitHubRequire
     && !inherited.has(Number(signal.id)) && !settledReviews?.has(String(signal.name).toLowerCase()))) work.push("failed-check");
   if ((s.humanFeedbackGeneration ?? 0) > s.handled) work.push("human-feedback");
   const feedbackPolicy = { ...policy, automatedReviewSettled: reviewPushBudgetSpent(s, policy), severeReviewSettled: severeReviewSettled(s, policy) };
-  const legacy = feedbackFingerprints(s, feedbackPolicy, true);
-  if (feedbackFingerprints(s, feedbackPolicy).some((id, index) => !assessedFeedback.has(id) && !assessedFeedback.has(legacy[index] ?? ""))) work.push("feedback");
+  if (feedbackFingerprints(s, feedbackPolicy).some(id => !assessedFeedback.has(id))) work.push("feedback");
   if (hasActionableThread(s, policy)) work.push("unresolved-thread");
   if (s.attempts > 0) work.push("unfinished-pass");
   return work;

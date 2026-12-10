@@ -606,8 +606,8 @@ export default {
 
     expect(await runViteHubCli({ args, cwd: "/app", loadConfig, runtimeNamespaces, stdout })).toBe(0)
     expect(loadConfig).toHaveBeenCalledWith("/app", "serve")
-    expect(stdout.output()).toContain("  sandbox      Runtime commands.")
-    expect(stdout.output()).toContain("  blob         Blob commands.")
+    expect(stdout.output()).toMatch(/^  sandbox +Runtime commands\.$/m)
+    expect(stdout.output()).toMatch(/^  blob +Blob commands\./m)
     expect(stdout.output()).toContain("  inspect")
     expect(stdout.output()).toContain("  provision")
   })
@@ -624,8 +624,8 @@ export default {
     expect(stderr.output()).toContain("SWEEP_CONFIG_WAS_LOADED\n")
     expect(stderr.output()).toContain("only `deploy`, `provision run`, and `provision status` load the config")
     const help = stdout.output()
-    expect(help).toContain("  status       Show the host")
-    expect(help).toContain("  sandbox      Runtime commands.")
+    expect(help).toMatch(/^  status +Show the host/m)
+    expect(help).toMatch(/^  sandbox +Runtime commands\.$/m)
     expect(help).toContain("  provision")
     expect(help).toContain("  env")
     expect(help).not.toContain("  inspect")
@@ -713,7 +713,7 @@ export default {
 
     expect(await runViteHubCli({ args: ["--help"], cwd: "/app", loadConfig, runtimeNamespaces, stdout })).toBe(0)
     expect(stdout.output().match(/^  secret /gm)).toHaveLength(1)
-    expect(stdout.output()).toContain("  secret       Runtime secrets.")
+    expect(stdout.output()).toMatch(/^  secret +Runtime secrets\./m)
   })
 
   it("lists project commands in root help", async () => {
@@ -722,12 +722,12 @@ export default {
 
     expect(await runViteHubCli({ args: ["--help"], cwd: "/app", loadConfig, stdout })).toBe(0)
     const help = stdout.output()
-    expect(help).toContain("Project:\n  init         Create a ViteHub app")
-    expect(help).toContain("  add          Turn on features")
-    expect(help).toContain("  remove       Turn off features")
-    expect(help).toContain("  catalog      List every ViteHub feature")
-    expect(help).toContain("  status       Show the host")
-    expect(help).toContain("  drain        Drain a running Node server")
+    expect(help).toMatch(/^Project:\n  init +Create a ViteHub app/m)
+    expect(help).toMatch(/^  add +Turn on features/m)
+    expect(help).toMatch(/^  remove +Turn off features/m)
+    expect(help).toMatch(/^  catalog +List every ViteHub feature/m)
+    expect(help).toMatch(/^  status +Show the host/m)
+    expect(help).toMatch(/^  drain +Drain a running Node server/m)
     expect(help.indexOf("Project:")).toBeLessThan(help.indexOf("Available namespaces:"))
   })
 
@@ -867,9 +867,6 @@ export default {
   it.each([
     [["--host"], "Option --host requires a value."],
     [["--host="], "Option --host requires a value."],
-    [["--provider", "cloudflare"], "Option --provider is now --host.\nfix: run `vitehub provision run --host cloudflare`."],
-    [["--provider=vercel"], "Option --provider is now --host.\nfix: run `vitehub provision run --host vercel`."],
-    [["--provider"], "Option --provider is now --host.\nfix: run `vitehub provision run --host <cloudflare|vercel>`."],
     [["--host", "cloudflare", "unexpected"], "Unknown provision argument: unexpected"],
   ])("rejects invalid provision arguments", async (args, message) => {
     const stderr = stream()

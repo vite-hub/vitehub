@@ -4,9 +4,11 @@ import { join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { createDriver as createFsDriver } from "../src/drivers/fs.ts"
 import { blob } from "../src/runtime/storage.ts"
 import { getNamedBlobRuntimeStorage, resolveNamedBlobRuntimeStorage, setBlobRuntimeConfig, setNamedBlobRuntimeStorage } from "../src/runtime/state.ts"
 import { servedBlobUrl } from "../src/served.ts"
+import { createBlobStorage } from "../src/storage.ts"
 import type { BlobStorage } from "../src/types.ts"
 
 function deferredStorage() {
@@ -28,6 +30,31 @@ describe("served Blob URLs", () => {
     expect(servedBlobUrl("a.png")).toBeUndefined()
     setBlobRuntimeConfig(false)
     expect(servedBlobUrl("a.png", "media")).toBeUndefined()
+  })
+})
+
+describe("blob.url() of a served store", () => {
+  it("returns the served URL for a store without a public URL, and null when the store is not served", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-blob-url-"))
+    try {
+      const store = { driver: "fs" as const, base: root }
+      setBlobRuntimeConfig({ serve: { access: "public", route: "/assets", store: "default" }, store })
+      expect(await blob.url("covers/a b.png")).toEqual([undefined, "/assets/covers/a%20b.png"])
+
+      const media = { driver: "fs" as const, base: join(root, "media") }
+      setBlobRuntimeConfig({ serve: { access: "public", route: "/assets", store: "media" }, store, stores: { default: store, media } })
+      expect(await blob.url("a.png")).toEqual([undefined, null])
+      expect(await blob.store("media").url("a.png")).toEqual([undefined, "/assets/a.png"])
+
+      setBlobRuntimeConfig({ serve: { access: "public", publicBaseUrl: "https://app.example.com", route: "/assets", store: "default" }, store })
+      expect(await blob.url("a.png")).toEqual([undefined, "https://app.example.com/assets/a.png"])
+
+      setBlobRuntimeConfig({ store })
+      expect(await blob.url("a.png")).toEqual([undefined, null])
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
   })
 })
 
@@ -103,13 +130,13 @@ describe("Blob runtime storage lifetime", () => {
   it("invalidates storage when an installed config is mutated in place", async () => {
     const config = { store: { bucket: "before", driver: "s3" as const } }
     setBlobRuntimeConfig(config)
-    const first = blob.store("assets")
+    const first = createBlobStorage(createFsDriver({ base: ".data/before", driver: "fs" }), "assets")
     const create = vi.fn(async () => first)
     await resolveNamedBlobRuntimeStorage("assets", create)
 
     config.store.bucket = "after"
     setBlobRuntimeConfig(config)
-    const second = blob.store("assets")
+    const second = createBlobStorage(createFsDriver({ base: ".data/after", driver: "fs" }), "assets")
     await resolveNamedBlobRuntimeStorage("assets", async () => second)
 
     expect(getNamedBlobRuntimeStorage("assets")).toBe(second)

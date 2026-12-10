@@ -37,7 +37,7 @@ it.each(["//other.test/image", "javascript:alert(1)"])("rolls back an image with
   await expect(upload(`data:image/png;base64,${png}`)).rejects.toMatchObject({ statusCode: 503 })
   const [failure, listing] = await blob.list()
   expect(failure).toBeUndefined()
-  expect(listing?.blobs).toEqual([])
+  expect(listing?.items).toEqual([])
 })
 
 it("retains image bytes and metadata across storage restart without embedding bytes in the message", async () => {
@@ -48,7 +48,7 @@ it("retains image bytes and metadata across storage restart without embedding by
     installConsoleBlob(base, {
       ...blob,
       put(path, bytes, options) {
-        if (options?.customMetadata && Object.keys(options.customMetadata).length) throw new Error("Provider does not support custom metadata")
+        if (options?.metadata && Object.keys(options.metadata).length) throw new Error("Provider does not support custom metadata")
         return blob.put(path, bytes, options)
       },
     })
@@ -66,21 +66,6 @@ it("retains image bytes and metadata across storage restart without embedding by
   expect(Buffer.from(await (bytes as Blob).arrayBuffer()).toString("base64")).toBe(png)
 })
 
-it("reads attachments stored under the legacy prefix", async () => {
-  const base = await mkdtemp(join(tmpdir(), "console-attachments-")); dirs.push(base)
-  setBlobRuntimeConfig({ store: { driver: "fs", base }, serve: { route: "/files/", store: "default", publicBaseUrl: "https://example.test" } })
-  installConsoleBlob(base, blob)
-  const id = crypto.randomUUID()
-  const [putError] = await blob.put(`vitehub-console-attachments/${id}`, Buffer.from(png, "base64"), { contentType: "image/png" })
-  expect(putError).toBeUndefined()
-  const message = await consoleInputMessage("", [{ id, name: "legacy.png" }])
-  const part = message.parts[0]
-  expect(part).toMatchObject({ type: "image", id, mediaType: "image/png", name: "legacy.png" })
-  if (part?.type !== "image") throw new Error("Expected image")
-  const bytes = await part.fetchData!()
-  expect(Buffer.from(await (bytes as Blob).arrayBuffer()).toString("base64")).toBe(png)
-})
-
 it("rejects remote URLs, unsupported files, missing images, and path traversal", async () => {
   await expect(upload("https://example.test/image.png")).rejects.toMatchObject({ statusCode: 415 })
   await expect(upload("data:text/html;base64,PHNjcmlwdD4=")).rejects.toMatchObject({ statusCode: 415 })
@@ -95,7 +80,7 @@ it("removes a rejected upload when Blob serving is not configured", async () => 
   await expect(upload(`data:image/png;base64,${png}`)).rejects.toMatchObject({ statusCode: 503 })
   const [failure, result] = await blob.list({ prefix: "_vitehub/console/attachments/" })
   expect(failure).toBeUndefined()
-  expect(result?.blobs).toEqual([])
+  expect(result?.items).toEqual([])
 })
 
 it("surfaces a rejected upload's cleanup failure", async () => {
@@ -109,7 +94,7 @@ it("surfaces a rejected upload's cleanup failure", async () => {
 
   await expect(upload(`data:image/png;base64,${png}`)).rejects.toMatchObject({ errors: [expect.objectContaining({ statusCode: 503 }), cleanupError] })
   const [, pending] = await blob.list({ prefix: "_vitehub/console/attachments/" })
-  const id = pending!.blobs[0]!.pathname.split("/").at(-1)!
+  const id = pending!.items[0]!.pathname.split("/").at(-1)!
   await expect(consoleInputMessage("retry", [{ id, name: "image" }])).rejects.toMatchObject({ statusCode: 404, message: "The stored image is pending deletion." })
 })
 
@@ -152,7 +137,7 @@ it("rolls back a partially written batch without deleting an earlier successful 
   await expect(uploadBatch([{ url: `data:image/png;base64,${png}` }, { url: `data:image/png;base64,${png}` }])).rejects.toBe(failure)
   const [listError, result] = await blob.list({ prefix: "_vitehub/console/attachments/" })
   expect(listError).toBeUndefined()
-  expect(result?.blobs.map(item => item.pathname)).toEqual([`_vitehub/console/attachments/${retained.id}`])
+  expect(result?.items.map(item => item.pathname)).toEqual([`_vitehub/console/attachments/${retained.id}`])
 })
 
 it("attempts every rollback even when one deletion fails", async () => {
@@ -225,8 +210,8 @@ it.each([false, true])("rolls back a new input batch when reconstruction fails, 
   expect(deletions).toBe(2)
   const [listError, result] = await blob.list({ prefix: "_vitehub/console/attachments/" })
   expect(listError).toBeUndefined()
-  expect(result?.blobs).toHaveLength(failCleanup ? 2 : 1)
-  expect(result?.blobs.map(item => item.pathname)).toContain(`_vitehub/console/attachments/${retained.id}`)
+  expect(result?.items).toHaveLength(failCleanup ? 2 : 1)
+  expect(result?.items.map(item => item.pathname)).toContain(`_vitehub/console/attachments/${retained.id}`)
 })
 
 it.each([false, true])("only rolls back startup failures before runtime handoff: %s", async (handedOff) => {
@@ -241,8 +226,8 @@ it.each([false, true])("only rolls back startup failures before runtime handoff:
   })).rejects.toBe(failure)
   const [listError, result] = await blob.list({ prefix: "_vitehub/console/attachments/" })
   expect(listError).toBeUndefined()
-  expect(result?.blobs).toHaveLength(handedOff ? 2 : 1)
-  expect(result?.blobs.map(item => item.pathname)).toContain(`_vitehub/console/attachments/${retained.id}`)
+  expect(result?.items).toHaveLength(handedOff ? 2 : 1)
+  expect(result?.items.map(item => item.pathname)).toContain(`_vitehub/console/attachments/${retained.id}`)
 })
 
 

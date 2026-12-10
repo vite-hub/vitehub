@@ -8,7 +8,8 @@ import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
-import { registerWorkspacePlugin, useWorkspace } from "@vite-hub/workspace"
+import { registerWorkspacePlugin } from "@vite-hub/workspace"
+import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "@vite-hub/workspace/blob-database"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 
@@ -134,7 +135,7 @@ describe("scheduled publishing", { timeout: 30_000 }, () => {
 
     const [published] = (await content.revisions("posts", "hello", { ref: "published" })).revisions
     expect(published).toMatchObject({ id: result.published[0]!.revision, message: "Launch", metadata: { author: { id: "ada" }, content: { action: "publish", schedule: schedule.id } } })
-    const history = useWorkspace(workspace as never).history
+    const history = openWorkspaceFiles(workspace as never).history
     const { revisions } = await history.list({ ref: contentSchedulesRef })
     expect(revisions.map(revision => revision.metadata?.content)).toMatchObject([
       { action: "schedule-published", schedule: schedule.id, revision: published!.id },
@@ -309,36 +310,20 @@ describe("scheduled publishing", { timeout: 30_000 }, () => {
     await expect(scheduleFiles(store)).resolves.toMatchObject([{ id: schedule.id, running: renewed }])
   })
 
-  it("deletes the cancelled files that earlier versions kept, and still runs due schedules", async () => {
+  it("skips persisted cancellations while publishing other due schedules", async () => {
     const { content, store, posts } = await setup()
     const first = await posts.save("first", { data: { title: "First" }, body: "" })
     const second = await posts.save("second", { data: { title: "Second" }, body: "" })
     const at = later()
-    const cancelled = await content.schedule({ at, expect: [{ collection: "posts", id: "first", digest: first.digest }] })
+    const expectFirst = [{ collection: "posts", id: "first", digest: first.digest }]
+    const cancelled = await content.schedule({ at, expect: expectFirst })
     const due = await content.schedule({ at, expect: [{ collection: "posts", id: "second", digest: second.digest }] })
     await rewriteSchedule(store, cancelled.id, stored => ({ ...stored, cancelled: expiredClaim() }))
-    await expect(content.publishDue({ now: at })).resolves.toMatchObject({ published: [{ schedule: due.id }], failed: [] })
-    await expect(scheduleFiles(store)).resolves.toEqual([])
-    await expect(posts.get("first")).resolves.toBeNull()
-  })
 
-  it("runs due schedules when a write:validate hook rejects the removal of cancelled files, and reports the rejection", async () => {
-    const { content, workspace, store, posts } = await setup()
-    cleanup.push(registerWorkspacePlugin(workspace, { id: "schedule-actions", hooks: { "write:validate": ({ commit }) => {
-      const intent = commit?.metadata.content
-      if (typeof intent === "object" && intent !== null && "action" in intent && intent.action === "schedules-removed") throw new Error("Unknown Content action")
-    } } }))
-    const first = await posts.save("first", { data: { title: "First" }, body: "" })
-    const second = await posts.save("second", { data: { title: "Second" }, body: "" })
-    const at = later()
-    const cancelled = await content.schedule({ at, expect: [{ collection: "posts", id: "first", digest: first.digest }] })
-    const due = await content.schedule({ at, expect: [{ collection: "posts", id: "second", digest: second.digest }] })
-    await rewriteSchedule(store, cancelled.id, stored => ({ ...stored, cancelled: expiredClaim() }))
-    await expect(content.publishDue({ now: at })).rejects.toThrow("Unknown Content action")
-    await expect(posts.get("second")).resolves.toMatchObject({ data: { title: "Second" } })
+    await expect(content.schedules()).resolves.toEqual([expect.objectContaining({ id: due.id })])
+    await expect(content.publishDue({ now: at })).resolves.toMatchObject({ published: [{ schedule: due.id }], failed: [] })
     await expect(posts.get("first")).resolves.toBeNull()
-    await expect(scheduleFiles(store)).resolves.toEqual([expect.objectContaining({ id: cancelled.id, cancelled: expect.any(String) })])
-    await expect(content.schedules()).resolves.not.toContainEqual(expect.objectContaining({ id: due.id }))
+    await expect(content.schedule({ at, expect: expectFirst })).resolves.toMatchObject({ expect: expectFirst })
   })
 
   it("settles each schedule once when runs overlap", async () => {
@@ -355,7 +340,7 @@ describe("scheduled publishing", { timeout: 30_000 }, () => {
 
 describe("scheduled publishing on Schedule hosts", { timeout: 30_000 }, () => {
   function runner(content: Awaited<ReturnType<typeof setup>>["content"]) {
-    return defineSchedule({ cron: "* * * * *", manual: true, handler: () => content.publishDue() })
+    return defineSchedule({ cron: "* * * * *", manual: true, run: () => content.publishDue() })
   }
 
   async function due() {
@@ -390,7 +375,7 @@ describe("scheduled publishing on Schedule hosts", { timeout: 30_000 }, () => {
     const { content, posts } = await due()
     const definition = runner(content)
     const run = await runScheduleFrom({ "content-publish": async () => ({ default: definition }) }, "content-publish")
-    expect(run.status).toBe("succeeded")
+    expect(run.status).toBe("completed")
     await expect(posts.get("hello")).resolves.not.toBeNull()
   })
 })

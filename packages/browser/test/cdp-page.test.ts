@@ -2,13 +2,15 @@ import { runInNewContext } from "node:vm"
 
 import { describe, expect, it, vi } from "vitest"
 
+import { browserProviderError } from "../src/errors.ts"
 import { attachCDPPage } from "../src/internal/cdp-page.ts"
 
 import type { CDPClient } from "../src/controllers/cdp.ts"
+import type { BrowserPage } from "../src/types.ts"
 
 function fakeClient(engine?: CDPClient["engine"]) {
   const listeners = new Map<string, Set<(params: unknown, sessionId?: string) => void>>()
-  const send = vi.fn(async (method: string, params?: { expression?: string, source?: string, type?: string }): Promise<unknown> => {
+  const send = vi.fn(async (method: string, params?: { expression?: string, source?: string, type?: string, width?: number, height?: number }): Promise<unknown> => {
     if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
     if (method === "Target.attachToTarget") return { sessionId: "page-session" }
     if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
@@ -43,6 +45,74 @@ function fakeClient(engine?: CDPClient["engine"]) {
 }
 
 describe("CDP page", () => {
+  it("waits for a rendered frame after the pointer moves in hover", async () => {
+    const fake = fakeClient("kitesurf")
+    const { page } = await attachCDPPage(fake.client)
+    fake.send.mockClear()
+    await page.locator("button").hover()
+    const methods = fake.send.mock.calls.map(([method]) => method)
+    const move = methods.indexOf("Input.dispatchMouseEvent")
+    expect(move).toBeGreaterThan(-1)
+    expect(fake.send.mock.calls.slice(move + 1).some(([method, params]) => method === "Runtime.evaluate" && params?.expression?.includes("requestAnimationFrame"))).toBe(true)
+  })
+
+  it("rejects hover when the frame probe throws", async () => {
+    const fake = fakeClient("kitesurf")
+    const { page } = await attachCDPPage(fake.client)
+    fake.send.mockResolvedValueOnce({ result: { value: { x: 10, y: 20 } } })
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ exceptionDetails: { text: "Frame probe failed" } })
+
+    await expect(page.locator("button").hover()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+  })
+
+  it("bounds hover when no frame arrives", async () => {
+    vi.useFakeTimers()
+    try {
+      const fake = fakeClient("kitesurf")
+      const { page } = await attachCDPPage(fake.client)
+      fake.send.mockResolvedValueOnce({ result: { value: { x: 10, y: 20 } } })
+        .mockResolvedValueOnce({})
+        .mockImplementationOnce(() => new Promise(() => {}))
+
+      const result = expect(page.locator("button").hover()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+      await vi.advanceTimersByTimeAsync(30_000)
+      await result
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("rejects a PDF provider error even when fallback bytes are returned", async () => {
+    const fake = fakeClient("kitesurf")
+    const { page } = await attachCDPPage(fake.client)
+    fake.send.mockResolvedValueOnce({ data: btoa("%PDF-1.4"), error: "Render failed" })
+
+    await expect(page.pdf()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR", cause: "Render failed" })
+  })
+
+  it("bounds waitForLoad by its timeout while an earlier page operation runs", async () => {
+    vi.useFakeTimers()
+    try {
+      const fake = fakeClient()
+      const { page } = await attachCDPPage(fake.client)
+      fake.send.mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve({ result: { value: 1 } }), 100)))
+      const slow = page.evaluate("slow")
+      const result = expect(page.waitForLoad({ timeout: "20ms" })).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+      await vi.advanceTimersByTimeAsync(20)
+      await result
+
+      await vi.advanceTimersByTimeAsync(80)
+      await slow
+      await expect(page.evaluate("true")).resolves.toBe(true)
+      expect(fake.send).not.toHaveBeenCalledWith("Runtime.evaluate", expect.objectContaining({ expression: "document.readyState" }), "page-session")
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("creates a page target when the browser opens empty", async () => {
     const fake = fakeClient()
     fake.send.mockImplementation(async (method: string) => {
@@ -118,6 +188,14 @@ describe("CDP page", () => {
     }
   })
 
+  it("rejects an invalid navigation timeout without sending Page.navigate", async () => {
+    const fake = fakeClient()
+    const { page } = await attachCDPPage(fake.client)
+
+    await expect(page.goto("https://example.com/", { timeout: "-1s" })).rejects.toMatchObject({ code: "RUNTIME_DURATION_INVALID" })
+    expect(fake.send).not.toHaveBeenCalledWith("Page.navigate", expect.anything(), "page-session")
+  })
+
   it("navigates and interacts with locators", async () => {
     const fake = fakeClient()
     const { page } = await attachCDPPage(fake.client)
@@ -172,7 +250,7 @@ describe("CDP page", () => {
     })
     const { page } = await attachCDPPage(fake.client)
 
-    await expect(page.goto("https://example.com", { timeoutMs: 1 })).rejects.toMatchObject({
+    await expect(page.goto("https://example.com", { timeout: "1ms" })).rejects.toMatchObject({
       code: "BROWSER_PROVIDER_ERROR",
     })
     await expect(page.locator("main").count()).rejects.toMatchObject({
@@ -212,7 +290,7 @@ describe("CDP page", () => {
       })
       const { page } = await attachCDPPage(fake.client)
 
-      const wait = page.locator("main").waitFor({ timeoutMs: 10 })
+      const wait = page.locator("main").waitFor({ timeout: "10ms" })
       const result = expect(wait).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
       await vi.advanceTimersByTimeAsync(10)
       await result
@@ -257,6 +335,47 @@ describe("CDP page", () => {
     await vi.waitFor(() => expect(navigation).toBe(2))
     fake.emit("Page.lifecycleEvent", { loaderId: "loader-2", name: "load" })
     await second
+  })
+
+  it("waits for load and network idle of the navigation with waitUntil networkidle", async () => {
+    const fake = fakeClient()
+    const { page } = await attachCDPPage(fake.client)
+    let done = false
+
+    const navigation = page.goto("https://example.com/", { waitUntil: "networkidle" }).then(() => {
+      done = true
+    })
+    await vi.waitFor(() => expect(fake.send).toHaveBeenCalledWith("Page.navigate", { url: "https://example.com/" }, "page-session"))
+    fake.emit("Page.lifecycleEvent", { loaderId: "older-loader", name: "networkIdle" })
+    fake.emit("Page.lifecycleEvent", { loaderId: "document-loader", name: "load" })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(done).toBe(false)
+
+    fake.emit("Page.lifecycleEvent", { loaderId: "document-loader", name: "networkIdle" })
+    await navigation
+    expect(fake.listenerCount("Page.lifecycleEvent")).toBe(0)
+  })
+
+  it("accepts network idle before load, as Chromium can send them in either order", async () => {
+    const fake = fakeClient()
+    const { page } = await attachCDPPage(fake.client)
+
+    const navigation = page.goto("https://example.com/", { waitUntil: "networkidle" })
+    await vi.waitFor(() => expect(fake.send).toHaveBeenCalledWith("Page.navigate", { url: "https://example.com/" }, "page-session"))
+    fake.emit("Page.lifecycleEvent", { loaderId: "document-loader", name: "networkIdle" })
+    fake.emit("Page.lifecycleEvent", { loaderId: "document-loader", name: "load" })
+    await navigation
+  })
+
+  it("rejects an unknown waitUntil before it navigates", async () => {
+    const fake = fakeClient()
+    const { page } = await attachCDPPage(fake.client)
+    fake.send.mockClear()
+
+    await expect(page.goto("https://example.com/", { waitUntil: "networkidle0" } as unknown as Parameters<typeof page.goto>[1])).rejects.toMatchObject({
+      code: "BROWSER_GOTO_OPTIONS_INVALID",
+    })
+    expect(fake.send).not.toHaveBeenCalledWith("Page.navigate", expect.anything(), expect.anything())
   })
 
   it("serializes locator clicks behind explicit navigation", async () => {
@@ -316,7 +435,7 @@ describe("CDP page", () => {
       const fake = fakeClient()
       const { page } = await attachCDPPage(fake.client)
 
-      const navigation = page.goto("https://example.com/slow", { timeoutMs: 60_000 })
+      const navigation = page.goto("https://example.com/slow", { timeout: "1m" })
       await vi.waitFor(() => expect(fake.send).toHaveBeenCalledWith(
         "Page.navigate",
         { url: "https://example.com/slow" },
@@ -597,7 +716,7 @@ describe("CDP page", () => {
     })
     const { page } = await attachCDPPage(fake.client)
 
-    await expect(page.locator("button").waitFor({ timeoutMs: 1 })).rejects.toMatchObject({
+    await expect(page.locator("button").waitFor({ timeout: "1ms" })).rejects.toMatchObject({
       code: "BROWSER_PROVIDER_ERROR",
     })
   })
@@ -814,20 +933,144 @@ describe("CDP page", () => {
     }, "page-session")
   })
 
-  it("rejects a viewport that Kitesurf clamps", async () => {
+  it("applies a Kitesurf viewport that the engine keeps until the first navigation", async () => {
     const fake = fakeClient("kitesurf")
-    fake.send.mockImplementation(async (method: string) => {
+    let requested = { width: 1280, height: 720 }
+    let applied = { width: 1280, height: 720 }
+    fake.send.mockImplementation(async (method, params) => {
       if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
       if (method === "Target.attachToTarget") return { sessionId: "page-session" }
-      if (method === "Runtime.evaluate") return { result: { value: false } }
+      if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
+      if (method === "Emulation.setDeviceMetricsOverride" && params?.width !== undefined && params.height !== undefined) {
+        requested = { width: params.width, height: params.height }
+      }
+      if (method === "Page.navigate") {
+        applied = requested
+        return { loaderId: "document-loader" }
+      }
+      if (method === "Runtime.evaluate") return { result: { value: applied.width === requested.width && applied.height === requested.height } }
       return {}
     })
-    await expect(attachCDPPage(fake.client, { viewport: { width: 3000, height: 1000 } })).rejects.toMatchObject({
+
+    const { page } = await attachCDPPage(fake.client, { viewport: { width: 1280, height: 800 } })
+    expect(fake.send).toHaveBeenCalledWith("Emulation.setDeviceMetricsOverride", {
+      deviceScaleFactor: 1, height: 800, mobile: false, width: 1280,
+    }, "page-session")
+    expect(fake.send).not.toHaveBeenCalledWith("Runtime.evaluate", expect.anything(), "page-session")
+
+    const navigation = page.goto("https://example.com/")
+    await vi.waitFor(() => expect(fake.send).toHaveBeenCalledWith("Page.navigate", expect.anything(), "page-session"))
+    fake.emit("Page.lifecycleEvent", { frameId: "main-frame", loaderId: "document-loader", name: "load" })
+    await navigation
+    expect(applied).toEqual({ width: 1280, height: 800 })
+  })
+
+  it.each([
+    [{ width: 3000, height: 1000 }],
+    [{ width: 1280, height: 2600 }],
+    [{ width: 2560, height: 1600 }],
+    [{ width: 15, height: 800 }],
+  ])("rejects the Kitesurf viewport %j before it opens the page", async (viewport) => {
+    const fake = fakeClient("kitesurf")
+    await expect(attachCDPPage(fake.client, { viewport })).rejects.toMatchObject({
       code: "BROWSER_DEFINITION_INVALID",
-      message: expect.stringContaining('engine: "chromium"'),
+      message: expect.stringMatching(/from 16 to 2560 pixels.*2560 × 1440 pixels.*browser.open\(\{ viewport \}\)/),
     })
-    expect(fake.send).toHaveBeenCalledWith("Runtime.evaluate", {
-      expression: "innerWidth === 3000 && innerHeight === 1000", returnByValue: true,
+    expect(fake.send).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [{ width: 2560, height: 1440 }],
+    [{ width: 16, height: 2560 }],
+  ])("accepts the Kitesurf viewport %j at the engine limits", async (viewport) => {
+    const fake = fakeClient("kitesurf")
+    await attachCDPPage(fake.client, { viewport })
+    expect(fake.send).toHaveBeenCalledWith("Emulation.setDeviceMetricsOverride", { deviceScaleFactor: 1, mobile: false, ...viewport }, "page-session")
+  })
+
+  it("names a Kitesurf page crash instead of a dead session", async () => {
+    const fake = fakeClient("kitesurf")
+    const answer = fake.send.getMockImplementation()
+    const dead = "session is dead (page engine crashed (Maximum call stack size exceeded))"
+    fake.send.mockImplementation(async (method: string, params) => {
+      if (method === "Runtime.evaluate") return { exceptionDetails: { exception: { description: `PageScript.evaluate: ${dead}` }, text: "Uncaught" } }
+      if (method === "Page.captureScreenshot") throw new Error(`Page.captureScreenshot failed: getRenderPort failed: PageScript ${dead}`)
+      return await answer?.(method, params)
+    })
+    const crashed = {
+      code: "BROWSER_PAGE_CRASHED",
+      message: expect.stringContaining("Kitesurf stopped the page (page engine crashed (Maximum call stack size exceeded))"),
+      fix: expect.stringContaining("`browser.open({ require: [\"fullChromium\"] })`"),
+    }
+
+    const { page } = await attachCDPPage(fake.client)
+    await expect(page.addStyle("body { color: red }")).rejects.toMatchObject(crashed)
+    await expect(page.title()).rejects.toMatchObject(crashed)
+
+    const second = await attachCDPPage(fake.client)
+    await expect(second.page.screenshot()).rejects.toMatchObject(crashed)
+  })
+
+  it("keeps a Kitesurf page usable after a script exception mentioning a dead session", async () => {
+    const fake = fakeClient("kitesurf")
+    const answer = fake.send.getMockImplementation()
+    fake.send.mockImplementation(async (method, params) => {
+      if (method === "Runtime.evaluate") return params?.expression === "document.title"
+        ? { result: { value: "Still alive" } }
+        : { exceptionDetails: { exception: { description: "Error: session is dead (application ended)\n    at <anonymous>:1:1" }, text: "Uncaught" } }
+      return await answer?.(method, params)
+    })
+
+    const { page } = await attachCDPPage(fake.client)
+    await expect(page.evaluate(() => { throw new Error("session is dead (application ended)") })).rejects.toMatchObject({
+      code: "BROWSER_PROVIDER_ERROR",
+      message: expect.stringContaining("session is dead (application ended)"),
+    })
+    await expect(page.title()).resolves.toBe("Still alive")
+  })
+
+  const deadSessionReason = "page engine crashed (Maximum call stack size exceeded)"
+  const deadSession = `session is dead (${deadSessionReason})`
+  const evaluateCrash = { exceptionDetails: { exception: { description: `PageScript.evaluate: ${deadSession}` }, text: "Uncaught" } }
+
+  it.each<{ name: string, method: string, result: () => unknown, step: (page: BrowserPage) => Promise<unknown> }>([
+    { name: "full-page screenshot", method: "Runtime.evaluate", result: () => evaluateCrash, step: page => page.screenshot({ fullPage: true }) },
+    { name: "locator count", method: "Runtime.evaluate", result: () => evaluateCrash, step: page => page.locator("a").count() },
+    { name: "locator click", method: "Runtime.evaluate", result: () => evaluateCrash, step: page => page.locator("a").click() },
+    { name: "navigation result", method: "Page.navigate", result: () => ({ errorText: deadSession }), step: page => page.goto("https://example.com") },
+    { name: "navigation rejection", method: "Page.navigate", result: () => { throw browserProviderError("cdp", deadSession) }, step: page => page.goto("https://example.com") },
+    { name: "key dispatch", method: "Input.dispatchKeyEvent", result: () => { throw browserProviderError("cdp", deadSession) }, step: page => page.press("Enter") },
+  ])("recognizes a Kitesurf crash first reported by $name", async ({ method, result, step }) => {
+    const fake = fakeClient("kitesurf")
+    const answer = fake.send.getMockImplementation()
+    fake.send.mockImplementation(async (command, params) => command === method ? result() : await answer?.(command, params))
+
+    const { page } = await attachCDPPage(fake.client)
+    const failure = await step(page).catch((error: unknown) => error)
+    expect(failure).toMatchObject({ code: "BROWSER_PAGE_CRASHED", message: expect.stringContaining(deadSessionReason) })
+    await expect(page.title()).rejects.toBe(failure)
+  })
+
+  it("stops a page step when the page target crashes", async () => {
+    const fake = fakeClient("kitesurf")
+    const { page } = await attachCDPPage(fake.client)
+
+    const navigation = expect(page.goto("https://example.com")).rejects.toMatchObject({
+      code: "BROWSER_PAGE_CRASHED",
+      message: expect.stringContaining("Kitesurf stopped the page, so"),
+    })
+    await vi.waitFor(() => expect(fake.send).toHaveBeenCalledWith("Page.navigate", { url: "https://example.com" }, "page-session"))
+    fake.emit("Inspector.targetCrashed", {})
+
+    await navigation
+    await expect(page.evaluate(() => 1)).rejects.toMatchObject({ code: "BROWSER_PAGE_CRASHED" })
+  })
+
+  it("accepts a viewport over the Kitesurf limits on Chromium", async () => {
+    const fake = fakeClient()
+    await attachCDPPage(fake.client, { viewport: { width: 3000, height: 1000 } })
+    expect(fake.send).toHaveBeenCalledWith("Emulation.setDeviceMetricsOverride", {
+      deviceScaleFactor: 1, height: 1000, mobile: false, width: 3000,
     }, "page-session")
   })
 

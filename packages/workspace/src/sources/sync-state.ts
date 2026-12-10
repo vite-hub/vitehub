@@ -55,9 +55,9 @@ export function readWorkspaceSourceSyncState(value: unknown): WorkspaceSourceSyn
   return state
 }
 
-/** Legacy records contain one claim per path; new records retain overlapping mounts. */
+/** A path has one claim, or several when Sources mount over the same path. */
 export function sourceSyncPathClaims(state: WorkspaceSourceSyncState, path: string): WorkspaceSourceSyncStatePath[] {
-  return state.claims?.[path] ?? [{ ...state.paths[path]!, mountPath: state.paths[path]!.mountPath ?? state.mountPath }]
+  return state.claims?.[path] ?? [state.paths[path]!]
 }
 
 export function workspaceSourceSyncStateEquals(left: WorkspaceSourceSyncState | undefined, right: WorkspaceSourceSyncState): boolean {

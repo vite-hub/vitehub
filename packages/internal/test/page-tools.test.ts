@@ -304,11 +304,55 @@ describe("installViteHubPageTools on Nitro 3", () => {
     const page = await app.fetch(request)
     expect(page.status).toBe(200)
     expect(await page.text()).toBe(`<body>Page${search ? loaderTag : bootstrap}</body>`)
-    expect(page.headers.has("etag")).toBe(false)
+    expect(page.headers.get("etag")).toEqual(search ? null : expect.stringMatching(/^W\/"vh-/))
     expect(page.headers.has("last-modified")).toBe(false)
     expect(page.headers.has("content-length")).toBe(false)
     expect(page.headers.get("cache-control")).toBe(search ? "private, no-store" : "public, max-age=60")
     expect(request.headers.has("if-none-match") || request.headers.has("if-modified-since")).toBe(false)
+  })
+
+  it("revalidates the installed bootstrap and cancels the upstream body on a hit", async () => {
+    const cancel = vi.fn()
+    let nonce = "first"
+    let cacheControl = "public, max-age=60"
+    const app = { fetch: (request: Request) => {
+      expect(request.headers.has("if-none-match")).toBe(false)
+      return new Response(new ReadableStream({ cancel }), { headers: {
+        "content-type": "text/html; charset=utf-8", etag: '"page"', "cache-control": cacheControl,
+        vary: "Accept-Encoding", "content-security-policy": `script-src 'nonce-${nonce}'`,
+      } })
+    } }
+    registerViteHubPageTool(app, comments)
+    installViteHubPageTools(app)
+    const request = (etag?: string, path = "/") => app.fetch(new Request(`http://site.test${path}`, {
+      headers: { accept: "text/html", ...(etag ? { "if-none-match": etag } : {}) },
+    }))
+
+    const first = await request()
+    const etag = first.headers.get("etag")
+    expect(etag).toMatch(/^W\/"vh-/)
+    const repeat = await request(`"unrelated,tag", ${etag?.slice(2)}`)
+    expect(repeat.status).toBe(304)
+    expect(repeat.body).toBeNull()
+    expect(repeat.headers.get("etag")).toBe(etag)
+    expect(repeat.headers.get("cache-control")).toBe(cacheControl)
+    expect(repeat.headers.get("vary")).toBe("Accept-Encoding")
+    expect(cancel).toHaveBeenCalledOnce()
+
+    nonce = "next"
+    const changed = await request(etag ?? undefined)
+    expect(changed.status).toBe(200)
+    expect(changed.headers.get("etag")).not.toBe(etag)
+
+    const loader = await request(etag ?? undefined, "/?vitehub")
+    expect(loader.status).toBe(200)
+    expect(loader.headers.get("cache-control")).toBe("private, no-store")
+    expect(loader.headers.has("etag")).toBe(false)
+
+    cacheControl = "private, no-store"
+    const uncacheable = await request("*")
+    expect(uncacheable.status).toBe(200)
+    expect(uncacheable.headers.has("etag")).toBe(false)
   })
 
   it.each([undefined, "*/*", "text/css,*/*;q=0.1", "application/rss+xml", "application/rss+xml, text/html;q=0", "text/html; Q=0.000, */*;q=1"])("keeps conditional requests for non-HTML resources on ordinary paths with Accept %s", async (accept) => {

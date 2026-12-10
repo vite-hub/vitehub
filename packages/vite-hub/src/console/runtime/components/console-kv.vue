@@ -15,7 +15,7 @@ import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
-import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
+import { consoleClientErrorDiagnostics } from "../../../console-client-diagnostics";
 import ConsoleConfirm from "./console-confirm.vue";
 import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
@@ -37,6 +37,7 @@ interface KVListResponse {
 interface KVValueResponse {
   editable?: boolean;
   found: boolean;
+  expiresAt?: string | null;
   expiry?: "unknown";
   format?: "json" | "text";
   key: string;
@@ -110,7 +111,7 @@ function queryString(value: LocationQueryValue | LocationQueryValue[]): string |
 function parseList(value: unknown): KVListResponse {
   const source = record(value);
   if (!source || !Array.isArray(source.keys) || !Array.isArray(source.stores)) {
-    throw viteHubErrorDiagnostics.VITE_HUB_R0103({ message: "The Console returned an invalid KV key list." });
+    throw consoleClientErrorDiagnostics.VITE_HUB_R0103({ message: "The Console returned an invalid KV key list." });
   }
   return {
     cursor: typeof source.cursor === "string" ? source.cursor : undefined,
@@ -125,7 +126,7 @@ function parseList(value: unknown): KVListResponse {
 function parseValue(value: unknown): KVValueResponse {
   const source = record(value);
   if (!source || typeof source.key !== "string" || typeof source.store !== "string") {
-    throw viteHubErrorDiagnostics.VITE_HUB_R0104({ message: "The Console returned an invalid KV value." });
+    throw consoleClientErrorDiagnostics.VITE_HUB_R0104({ message: "The Console returned an invalid KV value." });
   }
   const parsed: KVValueResponse = {
     found: source.found === true,
@@ -138,6 +139,7 @@ function parseValue(value: unknown): KVValueResponse {
   if (source.truncated === true) parsed.truncated = true;
   parsed.editable = source.editable === true;
   if (source.expiry === "unknown") parsed.expiry = source.expiry;
+  if (typeof source.expiresAt === "string" || source.expiresAt === null) parsed.expiresAt = source.expiresAt;
   return parsed;
 }
 
@@ -150,7 +152,9 @@ const editable = computed(() => {
 
 function startEdit(): void {
   editText.value = selectedValue.value?.value ?? "";
-  editTtl.value = "";
+  const expiresAt = selectedValue.value?.expiresAt;
+  const remaining = expiresAt ? Math.ceil((Date.parse(expiresAt) - Date.now()) / 1000) : 0;
+  editTtl.value = remaining > 0 ? String(remaining) : "";
   editError.value = undefined;
   editing.value = true;
 }
@@ -160,7 +164,7 @@ function editedValue(): unknown {
   try {
     return JSON.parse(editText.value);
   } catch {
-    throw viteHubErrorDiagnostics.VITE_HUB_CONSOLE_JSON_INVALID({ subject: "This value" });
+    throw consoleClientErrorDiagnostics.VITE_HUB_CONSOLE_JSON_INVALID({ subject: "This value" });
   }
 }
 
@@ -498,6 +502,9 @@ onBeforeUnmount(() => {
                 <ConsoleInput v-model="editTtl" class="w-40" type="number" min="1" placeholder="No expiry" aria-label="Expires in seconds" />
                 <span class="text-xs text-muted">Expires in seconds</span>
               </div>
+              <p v-if="selectedValue.expiresAt" class="text-xs text-warning" role="status">
+                This key expires. The field above keeps the time that is left. Clear it to remove the expiry.
+              </p>
               <p v-if="selectedValue.expiry === 'unknown'" class="text-xs text-warning" role="status">
                 This store cannot report when the key expires. Saving replaces the value and removes any expiry unless you set one here.
               </p>

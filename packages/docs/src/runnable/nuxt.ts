@@ -11,14 +11,9 @@ import { buildPlaygroundTemplates, snapshotSources } from "./playground.ts"
 import { buildTutorialSnapshots, readTutorialSnapshots, tutorialSnapshotInputs } from "./snapshots.ts"
 import { checkRunnableIds, checkWorkspacePage, checkWorkspacePageIds, learnLessonSource, pageExamples, playgroundExampleSources, renderExamples, workspacePageModule, workspacePages, workspacePageSlug, workspaceTabComponent } from "./workspaces.ts"
 
-import type { RunnableTutorialSource } from "./build.ts"
-import type { PlaygroundTemplateSource } from "./playground.ts"
 import type { TutorialSnapshot, TutorialSnapshots } from "./snapshots.ts"
 import type { RunnableTutorialData } from "./steps.ts"
 import type { WorkspaceContentPage, WorkspacePage } from "./workspaces.ts"
-
-export type DocsRunnableLesson = RunnableTutorialSource
-export type DocsRunnableExample = PlaygroundTemplateSource
 
 /** `runnable` of the docs module options. */
 export interface DocsRunnableOptions {
@@ -27,16 +22,6 @@ export interface DocsRunnableOptions {
    * is a folder in it. The npm lockfile that pins its snapshot sits beside it as `<folder>.package-lock.json`.
    */
   fixtures?: string
-  /**
-   * @deprecated Give each lesson a page with `layout: learn` instead, which sets its `fixture` in the frontmatter. This
-   * list is for an app page that renders the workspace itself and imports `#build/runnable-tutorials.mjs`.
-   */
-  lessons?: DocsRunnableLesson[]
-  /**
-   * @deprecated List the examples in the frontmatter of a page with `layout: playground` instead. This list is for an
-   * app page that renders the workspace itself and imports `#build/playground-templates.mjs`.
-   */
-  examples?: DocsRunnableExample[]
   /**
    * A docs page, such as `/docs/getting-started/installation`, whose code blocks give the version of a file before the
    * lesson step that writes it. Without it, a file that a step writes does not exist before that step.
@@ -73,14 +58,11 @@ const baseURL = "/_tutorials"
  * Runnable lessons and playground examples.
  *
  * The pages with `layout: learn` and `layout: playground` are the lessons and the examples. Their frontmatter is the
- * only list. `lessons` and `examples` of the options add more, for app pages that render a workspace themselves. Both
- * share one snapshot build, so a lesson and an example with the same dependencies share one snapshot.
+ * only list. Both share one snapshot build, so a lesson and an example with the same dependencies share one snapshot.
  *
  * At build time this reads each lesson and its fixture, and writes:
  * - `#build/docs/workspaces/<page>.mjs`: the workspace data of each `learn` and `playground` page. The result's
  *   `workspaces` is the source of `#docs/workspaces`, which loads them by page path.
- * - `#build/runnable-tutorials.mjs`: the files before step 1 and the files that each step writes, for `lessons`.
- * - `#build/playground-templates.mjs`: the files of each example of `examples`, read from its fixture.
  * - `#build/learn-facts.mjs`: the step count and reading time of each page with `layout: tutorial` or `layout: learn`.
  * - `/_tutorials/snapshots/<slug>.<hash>.<part>.bin`: the `node_modules` of the workspace, so the browser skips
  *   `npm install`. An example with the dependencies of a lesson mounts the snapshot of that lesson. `nuxt build` writes
@@ -98,9 +80,8 @@ export async function setupDocsRunnable(options: DocsRunnableOptions, input: { n
   const learnPages = pages.filter(page => page.layout === "learn")
   const containerPages = pages.filter(page => page.layout === "playground" && !page.workspace.render)
   const renderPages = pages.filter(page => page.layout === "playground" && page.workspace.render)
-  const pageLessons = learnPages.map(learnLessonSource)
-  const lessons = [...options.lessons ?? [], ...pageLessons]
-  const examples = [...options.examples ?? [], ...containerPages.flatMap(page => playgroundExampleSources(page, rootDir))]
+  const lessons = learnPages.map(learnLessonSource)
+  const examples = containerPages.flatMap(page => playgroundExampleSources(page, rootDir))
   checkRunnableIds(lessons, examples)
   const workspaceRoot = options.pnpmWorkspace === undefined ? undefined : resolve(rootDir, options.pnpmWorkspace)
   const versions = workspaceRoot ? await readWorkspaceVersions(workspaceRoot) : noWorkspaceVersions
@@ -144,18 +125,6 @@ export async function setupDocsRunnable(options: DocsRunnableOptions, input: { n
 
   const currentTutorials = async () => (nuxt.options.dev ? await build() : tutorials).map(tutorial => ({ ...tutorial, snapshot: snapshotOf(tutorial.slug, snapshots) }))
   const currentTemplates = async () => (nuxt.options.dev ? await buildTemplates() : templates).map(template => ({ ...template, snapshot: snapshotOf(template.snapshotOf, snapshots) }))
-  const configLessons = new Set((options.lessons ?? []).map(lesson => lesson.slug))
-  const configExamples = new Set((options.examples ?? []).map(example => example.id))
-  addTemplate({
-    filename: "runnable-tutorials.mjs",
-    write: true,
-    getContents: async () => `export const runnableTutorials = ${JSON.stringify((await currentTutorials()).filter(tutorial => configLessons.has(tutorial.slug)))}\n`,
-  })
-  addTemplate({
-    filename: "playground-templates.mjs",
-    write: true,
-    getContents: async () => `export const playgroundTemplates = ${JSON.stringify((await currentTemplates()).filter(template => configExamples.has(template.id)).map(({ assets: _assets, ...template }) => template))}\n`,
-  })
 
   const pageModule = async (page: WorkspacePage): Promise<string> => {
     const port = page.workspace.port ?? 3000
@@ -191,12 +160,6 @@ export async function setupDocsRunnable(options: DocsRunnableOptions, input: { n
   addTypeTemplate({
     filename: "types/runnable-tutorials.d.ts",
     getContents: () => [
-      `declare module "#build/runnable-tutorials.mjs" {`,
-      `  export const runnableTutorials: import(${types}).RunnableTutorialData[]`,
-      `}`,
-      `declare module "#build/playground-templates.mjs" {`,
-      `  export const playgroundTemplates: import(${types}).PlaygroundTemplate[]`,
-      `}`,
       `declare module "#build/learn-facts.mjs" {`,
       `  export const learnFacts: Record<string, import(${types}).LearnPageFacts>`,
       `}`,

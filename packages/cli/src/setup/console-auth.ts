@@ -1,7 +1,10 @@
+import childProcess from "node:child_process"
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { homedir, hostname } from "node:os"
 import { dirname, join } from "node:path"
 import { parseArgs } from "node:util"
+
+import { consoleTeamHeader } from "@vite-hub/internal/operations"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 import { setupExitCodes, writeSetupError, writeSetupJson } from "./envelope.ts"
@@ -15,6 +18,14 @@ export const defaultConsoleUrl = "https://console.vitehub.dev"
 /** An API key for CI. It wins over the saved key for its origin, and `vitehub logout` does not remove it. */
 export const consoleTokenVariable = "VITEHUB_CONSOLE_TOKEN"
 export const consoleUrlVariable = "VITEHUB_CONSOLE_URL"
+/** The team that a Console call acts on, by id or slug. `--team` sets it for one run. Only an account-wide key can name another team than its own. */
+export const consoleTeamVariable = "VITEHUB_CONSOLE_TEAM"
+
+/** The header that names the team of `--team` or `VITEHUB_CONSOLE_TEAM`. Empty without one, so the call acts on the default team of the key. */
+export function consoleTeamHeaders(env: NodeJS.ProcessEnv): Record<string, string> {
+  const team = env[consoleTeamVariable]?.trim()
+  return team ? { [consoleTeamHeader]: team } : {}
+}
 
 const clientId = "vitehub-cli"
 
@@ -92,7 +103,8 @@ export async function readConsoleCredential(env: NodeJS.ProcessEnv, console?: st
   return (await resolveConsole(env, console ?? env[consoleUrlVariable], undefined, signal)).credential
 }
 
-type ResolvedCredential = { origin: string, token: string, source: "env" | "file", saved?: ConsoleCredential }
+/** The key of a Console, with where it came from. `saved` is the login that `vitehub login` wrote. */
+export type ResolvedCredential = { origin: string, token: string, source: "env" | "file", saved?: ConsoleCredential }
 
 async function resolveConsole(env: NodeJS.ProcessEnv, explicit: string | undefined, app: string | undefined, signal?: AbortSignal): Promise<{ origin: string, credential?: ResolvedCredential }> {
   const file = await readCredentials(consoleCredentialsFile(env), signal)
@@ -104,17 +116,18 @@ async function resolveConsole(env: NodeJS.ProcessEnv, explicit: string | undefin
   return credential ? { origin, credential: { origin, saved: credential, source: "file", token: credential.token } } : { origin }
 }
 
-function readArgs(args: string[], usage: string, extra: { console?: true } = {}) {
+function readArgs(args: string[], usage: string, extra: { console?: true, open?: true } = {}) {
   try {
     return parseArgs({
       args,
       options: {
         ...(extra.console ? { console: { type: "string" as const } } : {}),
+        ...(extra.open ? { "no-open": { type: "boolean" as const, default: false } } : {}),
         help: { short: "h", type: "boolean", default: false },
         json: { type: "boolean", default: false },
       },
       strict: true,
-    }).values as { console?: string, help: boolean, json: boolean }
+    }).values as { console?: string, help: boolean, json: boolean, "no-open"?: boolean }
   }
   catch (error: unknown) {
     throw cliErrorDiagnostics.CLI_R0003({ message: `[vitehub] ${error instanceof Error ? error.message : String(error)} Usage: ${usage}` })
@@ -134,6 +147,7 @@ interface TokenAnswer {
   access_token: string
   expires_in: number
   key_id: string
+  account_wide?: boolean
   team: { id: string, name: string }
   user: { id: string, name: string, email?: string }
 }
@@ -150,13 +164,27 @@ function loginFailed(origin: string, message: string) {
 
 const wait = (seconds: number) => new Promise(resolve => setTimeout(resolve, seconds * 1000))
 
-const dateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })
+/** A date as `13 Feb 2027`, in UTC. */
+export const dateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })
 
 function groupCode(code: string): string {
   return code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code
 }
 
-async function deviceLogin(origin: string, context: ViteHubCliContext, prompt: ViteHubCliContext["stdout"]): Promise<TokenAnswer> {
+function approvalUrl(value: unknown, origin: string): string | undefined {
+  if (typeof value !== "string") return
+  const url = URL.parse(value)
+  if (url && (url.protocol === "https:" || url.protocol === "http:") && url.origin === origin && !url.username && !url.password) return url.href
+}
+
+function openBrowser(url: string, output: ViteHubCliContext["stderr"]): void {
+  const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer.exe" : "xdg-open"
+  const child = childProcess.spawn(command, [url], { detached: true, shell: false, stdio: "ignore", windowsHide: true })
+  child.once("error", () => output.write("Could not open the browser. Open the approval URL above.\n"))
+  child.unref()
+}
+
+async function deviceLogin(origin: string, context: ViteHubCliContext, prompt: ViteHubCliContext["stdout"], open: boolean): Promise<TokenAnswer> {
   const started = await postJson(context, `${origin}/api/auth/device/code`, { client_id: clientId, client_name: `vitehub CLI on ${hostname()}` }).catch((error: unknown) => {
     throw loginFailed(origin, `The Console did not answer: ${error instanceof Error ? error.message : String(error)}`)
   })
@@ -165,8 +193,12 @@ async function deviceLogin(origin: string, context: ViteHubCliContext, prompt: V
   }
   // SAFETY: The Console's device flow answers RFC 8628 fields; device_code was checked above.
   const code = started.data as unknown as DeviceCode
-  prompt.write(`Open ${code.verification_uri} and enter the code ${groupCode(code.user_code)}\n`)
-  if (code.verification_uri_complete) prompt.write(`Or open ${code.verification_uri_complete}\n`)
+  const url = approvalUrl(code.verification_uri, origin)
+  const completeUrl = approvalUrl(code.verification_uri_complete, origin)
+  if (!url) throw loginFailed(origin, "The Console did not return a valid approval URL on its origin.")
+  prompt.write(`Open ${url} and enter the code ${groupCode(code.user_code)}\n`)
+  if (completeUrl) prompt.write(`Or open ${completeUrl}\n`)
+  if (open) openBrowser(completeUrl ?? url, prompt)
   prompt.write("Waiting for approval...\n")
   let interval = Number.isFinite(code.interval) ? code.interval : 5
   const deadline = Date.now() + code.expires_in * 1000
@@ -194,7 +226,7 @@ async function deviceLogin(origin: string, context: ViteHubCliContext, prompt: V
   throw loginFailed(origin, "The code expired before anyone approved it.")
 }
 
-const loginUsage = "vitehub login [--console <url>] [--json]"
+const loginUsage = "vitehub login [--console <url>] [--no-open] [--json]"
 
 export const loginCommand: ViteHubCliCommand = {
   description: `Sign in to a ViteHub Console with the device flow, and save an API key for this machine. The default Console is ${defaultConsoleUrl}; --console, ${consoleUrlVariable}, or console.url in the app config names another.`,
@@ -203,58 +235,23 @@ export const loginCommand: ViteHubCliCommand = {
   run: async (args, context) => {
     const json = args.includes("--json")
     try {
-      const values = readArgs(args, loginUsage, { console: true })
+      const values = readArgs(args, loginUsage, { console: true, open: true })
       if (values.help) {
         context.stdout.write(`Usage: ${loginUsage}\n\n${loginCommand.description}\n`)
         return setupExitCodes.done
       }
       const origin = consoleOrigin(values.console ?? context.env[consoleUrlVariable] ?? await appConsole(context) ?? defaultConsoleUrl)
-      const answer = await deviceLogin(origin, context, json ? context.stderr : context.stdout)
+      const interactive = !json && !values["no-open"] && !!process.stdin.isTTY && !!process.stderr.isTTY
+      const answer = await deviceLogin(origin, context, json ? context.stderr : context.stdout, interactive)
       const file = consoleCredentialsFile(context.env)
       const saved = await readCredentials(file)
       const credential: ConsoleCredential = { expiresAt: Date.now() + answer.expires_in * 1000, keyId: answer.key_id, team: answer.team, token: answer.access_token, user: answer.user }
       await writeCredentials(file, { version: 1, consoles: { ...saved.consoles, [origin]: credential } })
-      const result = { console: origin, expiresAt: new Date(credential.expiresAt).toISOString(), file, team: credential.team, user: credential.user }
+      const accountWide = answer.account_wide === true
+      const result = { accountWide, console: origin, expiresAt: new Date(credential.expiresAt).toISOString(), file, team: credential.team, user: credential.user }
       if (json) writeSetupJson(context, result)
-      else context.stdout.write(`Signed in to ${origin} as ${credential.user.name}${credential.user.email ? ` (${credential.user.email})` : ""} in team ${credential.team.name}.\nThe API key expires on ${dateFormat.format(new Date(credential.expiresAt))}. Saved in ${file}.\n`)
+      else context.stdout.write(`Signed in to ${origin} as ${credential.user.name}${credential.user.email ? ` (${credential.user.email})` : ""} in team ${credential.team.name}.\n${accountWide ? `The key works on every team that you are in, and team ${credential.team.name} is its default. Put --team <id|slug> before the command to act on another. Revoke the key in the Console if it leaks.\n` : ""}The API key expires on ${dateFormat.format(new Date(credential.expiresAt))}. Saved in ${file}.\n\nNext, paste this into your coding agent:\n  Set up ViteHub for me on ${origin}. Fetch https://vitehub.dev/docs/console/agent-setup.md and follow it.\n`)
       if (context.env[consoleTokenVariable]) context.stderr.write(`[vitehub] ${consoleTokenVariable} is set, so commands use it instead of this key.\n`)
-      return setupExitCodes.done
-    }
-    catch (error: unknown) {
-      return writeSetupError(context, json, error)
-    }
-  },
-}
-
-const whoamiUsage = "vitehub whoami [--console <url>] [--json]"
-
-export const whoamiCommand: ViteHubCliCommand = {
-  description: `Show the person and the team of the Console API key: ${consoleTokenVariable}, else the key of \`vitehub login\`.`,
-  name: "whoami",
-  usage: whoamiUsage,
-  run: async (args, context) => {
-    const json = args.includes("--json")
-    try {
-      const values = readArgs(args, whoamiUsage, { console: true })
-      if (values.help) {
-        context.stdout.write(`Usage: ${whoamiUsage}\n\n${whoamiCommand.description}\n`)
-        return setupExitCodes.done
-      }
-      const { origin, credential } = await selectConsole(context, values.console)
-      if (!credential) throw cliErrorDiagnostics.CLI_CONSOLE_SIGNED_OUT({ console: origin })
-      const response = await (context.fetch ?? fetch)(`${credential.origin}/api/whoami`, { headers: { accept: "application/json", authorization: `Bearer ${credential.token}` } })
-      if (response.status === 401) throw cliErrorDiagnostics.CLI_CONSOLE_SIGNED_OUT({ console: credential.origin })
-      if (!response.ok) throw cliErrorDiagnostics.CLI_R0001({ message: `[vitehub] ${credential.origin} answered ${response.status} to /api/whoami.` })
-      // SAFETY: The Console's `/api/whoami` answer.
-      const me = await response.json() as { user: ConsoleCredential["user"], team: { id: string, name: string }, roles: string[], projectIds: string[] | null, key: { id: string, expiresAt: number } }
-      const source = credential.source === "env" ? consoleTokenVariable : consoleCredentialsFile(context.env)
-      if (json) {
-        writeSetupJson(context, { console: credential.origin, expiresAt: new Date(me.key.expiresAt).toISOString(), projectIds: me.projectIds, roles: me.roles, source, team: me.team, user: me.user })
-      }
-      else {
-        context.stdout.write(`${me.user.name}${me.user.email ? ` (${me.user.email})` : ""} in team ${me.team.name} (${me.roles.join(", ")}) on ${credential.origin}\n`)
-        context.stdout.write(`Key from ${source}, for ${me.projectIds ? `${me.projectIds.length} project${me.projectIds.length === 1 ? "" : "s"}` : "every project of the team"}, expires on ${dateFormat.format(new Date(me.key.expiresAt))}.\n`)
-      }
       return setupExitCodes.done
     }
     catch (error: unknown) {

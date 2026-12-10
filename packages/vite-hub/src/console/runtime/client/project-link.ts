@@ -15,7 +15,7 @@ export const consoleProjectProtocol = 1
 
 /**
  * What the production build of a project recorded: when it ran, its host and framework, and its Git commit when the
- * build found one. An older vite-hub sends no host, framework, or login.
+ * build found one.
  */
 export interface ConsoleProjectBuild {
   time: string
@@ -41,13 +41,13 @@ export interface ConsoleProjectInfo {
   name?: string
   /** The `vite-hub` version of the app. */
   vitehub?: string
-  /** The build that serves the project. A development server and an older vite-hub send none. */
+  /** The build that serves the project. A development server sends none. */
   build?: ConsoleProjectBuild
-  /** The open Comments threads, when this access may open Comments. An older vite-hub sends none. */
+  /** The open Comments threads, when this access may open Comments. */
   comments?: ConsoleProjectComments
   sections: string[]
   operations: string[]
-  /** The answer of `sections.list`, which apps send to the Console page with `project.get`. Older apps leave it out. */
+  /** The answer of `sections.list`, which apps send to the Console page with `project.get`. */
   navigation?: ConsoleNavigation
 }
 
@@ -56,7 +56,7 @@ export interface ConsoleProjectInfo {
  * - `ready`: the project answered with protocol 1.
  * - `signed`: the project takes only signed requests, and refused this one. `code` says why, such as
  *   `CONSOLE_KEY_UNKNOWN` before the app has the public key of the link.
- * - `protocol`: the project answered with another protocol, or runs a vite-hub without `project.get`.
+ * - `protocol`: the project answered with another protocol.
  * - `unreachable`: the request failed before a response, from the network or a project that is offline.
  * - `missing`: no ViteHub Console answers at the URL: a 404, or a page that is not JSON without a server error.
  * - `failed`: the project answered with another error, such as a key that is not configured.
@@ -203,7 +203,6 @@ export function consoleProjectFailure(status: number, { code, message, fix }: Co
   const details = { ...(message ? { message } : {}), ...(fix ? { fix } : {}) }
   if (status === 401) return { kind: "signed", code: code ?? "CONSOLE_SIGNATURE_INVALID", ...details }
   if (code === "CONSOLE_FORWARD_UNREACHABLE") return { kind: "unreachable" }
-  if (status === 404 && (code === "CONSOLE_NOT_FOUND" || message === "Console operation not found.")) return { kind: "protocol" }
   if (!code?.startsWith("CONSOLE_") && (status === 404 || (missingBody && status < 500))) return { kind: "missing" }
   return { kind: "failed", status, ...(code ? { code } : {}), ...details }
 }
@@ -252,9 +251,7 @@ export function consoleProjectProblem(probe: Exclude<ConsoleProjectProbe, { kind
       return {
         kind: probe.kind,
         title: "Update vite-hub",
-        message: probe.vitehub
-          ? `This project runs vite-hub ${probe.vitehub}. This Console needs protocol ${consoleProjectProtocol}. Update vite-hub.`
-          : `This project runs an older vite-hub. This Console needs protocol ${consoleProjectProtocol}. Update vite-hub.`,
+        message: `This project ${probe.vitehub ? `runs vite-hub ${probe.vitehub}` : "answers with another protocol"}. This Console needs protocol ${consoleProjectProtocol}. Update vite-hub.`,
         docs: projectDocs.update,
       }
     case "unreachable":

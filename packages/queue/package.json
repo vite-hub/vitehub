@@ -1,12 +1,13 @@
 {
   "name": "@vite-hub/queue",
-  "version": "0.9.0",
+  "version": "0.11.0",
   "description": "Queue primitives and Vite deployment integration for ViteHub.",
   "keywords": [
     "background-jobs",
     "cloudflare",
     "h3",
     "job-queue",
+    "netlify",
     "nuxt",
     "postgres",
     "queue",
@@ -46,15 +47,35 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./capabilities": {
+      "types": "./dist/capabilities.d.ts",
+      "import": "./dist/capabilities.js",
+      "default": "./dist/capabilities.js"
+    },
+    "./cloudflare": {
+      "types": "./dist/cloudflare.d.ts",
+      "import": "./dist/cloudflare.js",
+      "default": "./dist/cloudflare.js"
+    },
     "./durability": {
       "types": "./dist/durability.d.ts",
       "import": "./dist/durability.js",
       "default": "./dist/durability.js"
     },
+    "./netlify": {
+      "types": "./dist/netlify.d.ts",
+      "import": "./dist/netlify.js",
+      "default": "./dist/netlify.js"
+    },
     "./runtime/hosted": {
       "types": "./dist/runtime/hosted.d.ts",
       "import": "./dist/runtime/hosted.js",
       "default": "./dist/runtime/hosted.js"
+    },
+    "./vercel": {
+      "types": "./dist/vercel.d.ts",
+      "import": "./dist/vercel.js",
+      "default": "./dist/vercel.js"
     },
     "./vite": {
       "types": "./dist/vite.d.ts",
@@ -70,19 +91,24 @@
     "test": "vp run --cache -t @vite-hub/queue#build && vp test"
   },
   "dependencies": {
+    "@standard-schema/spec": "catalog:runtime",
     "@valibot/to-json-schema": "catalog:runtime",
     "@vite-hub/runtime": "workspace:*",
+    "confbox": "^0.3.2",
     "defu": "catalog:unjs",
     "nostics": "catalog:runtime",
     "pathe": "catalog:unjs"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "catalog:database",
     "@types/node": "catalog:tooling",
     "@vercel/functions": "catalog:vercel",
     "@vercel/queue": "catalog:vercel",
     "@vite-hub/database": "workspace:*",
     "@vite-hub/internal": "workspace:*",
+    "drizzle-orm": "catalog:database",
     "fast-check": "catalog:tooling",
+    "miniflare": "4.20260730.0",
     "postgres": "catalog:database",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",

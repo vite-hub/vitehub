@@ -41,16 +41,16 @@ describe("contributeContentRealtime", () => {
     const definition = await readFile(join(directory, "content.mjs"), "utf8")
     expect(definition).toContain("export default contentRealtime(content, consoleRealtimeAccess(\"content\"))")
     const plugin = await readFile(join(directory, "content-live.mjs"), "utf8")
-    expect(plugin).toContain("installContentLive({ definition: \"content\", refresh: documentId => refreshRealtimeDocument(\"content\", documentId) })")
+    expect(plugin).toContain("installContentLive({ definition: \"content\", refresh: documentId => useRealtime(\"content\").room(documentId).refresh() })")
     expect(plugin).not.toContain("cloudflare:workers")
   })
 
-  it("reaches the Durable Object of each room on Cloudflare, and uses the app session without the Console", async () => {
+  it("writes the same refresh on Cloudflare, and uses the app session without the Console", async () => {
     const root = await project(`{ ${collections} }`)
     const directory = join(root, ".vitehub/nitro/realtime")
     await contributeContentRealtime({ driver: "cloudflare", contentImport: "vite-hub/content/realtime", directory, projectRoot: root, realtimeImport: "vite-hub/realtime/server" })
     expect(await readFile(join(directory, "content.mjs"), "utf8")).toContain("export default contentRealtime(content)")
-    expect(await readFile(join(directory, "content-live.mjs"), "utf8")).toContain("{ durableObjects: env.$DurableObject }")
+    expect(await readFile(join(directory, "content-live.mjs"), "utf8")).not.toContain("cloudflare:workers")
   })
 
   it("contributes nothing with live: false or without collections", async () => {

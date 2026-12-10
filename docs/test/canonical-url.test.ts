@@ -24,6 +24,19 @@ describe("canonical page URLs", () => {
     expect(redirect("https://vitehub.dev/mcp/", "POST")).toBeUndefined();
   });
 
+  it.each([
+    ["/docs/sandbox/server-api", "/docs/sandbox/tasks"],
+    ["/docs/sandbox/server-api/", "/docs/sandbox/tasks"],
+    ["/raw/docs/sandbox/server-api.md", "/raw/docs/sandbox/tasks.md"],
+    ["/raw/docs/frameworks-hosts/nuxt.md", "/raw/docs/frameworks/nuxt.md"],
+    ["/raw/docs/frameworks-hosts/nuxt-server-auto-imports.md/", "/raw/docs/frameworks/nuxt-server-auto-imports.md"],
+  ])("permanently redirects the renamed page %s", async (from, to) => {
+    const app = new H3().use(canonicalUrl);
+    const response = await app.request(`https://vitehub.dev${from}?ref=docs`);
+    expect(response.status).toBe(301);
+    expect(response.headers.get("location")).toBe(`${to}?ref=docs`);
+  });
+
   it("answers a duplicate URL with a permanent redirect", async () => {
     const app = new H3().use(canonicalUrl).get("/docs/queue", () => "page");
     const response = await app.request("https://www.vitehub.dev/docs/queue/?a=1");

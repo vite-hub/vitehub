@@ -1,0 +1,27 @@
+/* Collaboration: the carets of TipTap's CollaborationCaret. */
+@layer components {
+  /* TipTap's CollaborationCaret markup, which Realtime's RealtimeCaret also renders. The inline style sets the color. */
+  .collaboration-carets__caret {
+    border-inline: 1px solid;
+    margin-inline: -1px;
+    pointer-events: none;
+    position: relative;
+    word-break: normal;
+  }
+
+  .collaboration-carets__label {
+    border-radius: calc(var(--vh-radius) * 0.5) calc(var(--vh-radius) * 0.5) calc(var(--vh-radius) * 0.5) 0;
+    /* The label fill is the person's color. Its text is inverted, as on a solid Nuxt UI badge. */
+    color: var(--vh-inverted);
+    font-size: 0.75rem;
+    font-style: normal;
+    font-weight: 600;
+    inset-inline-start: -1px;
+    line-height: 1.25;
+    padding: 0.0625rem 0.375rem;
+    position: absolute;
+    top: -1.4em;
+    user-select: none;
+    white-space: nowrap;
+  }
+}

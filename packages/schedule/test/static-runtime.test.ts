@@ -17,7 +17,7 @@ describe("Static Schedule runtime", () => {
   it("rejects an invalid scheduledAt value before formatting the run id", async () => {
     await expect(executeStaticSchedule({
       cron: "0 4 * * *",
-      definition: { cron: "0 4 * * *", handler: async () => {} },
+      definition: { cron: "0 4 * * *", run: async () => {} },
       name: "report",
       scheduledAt: new Date("invalid"),
     })).rejects.toMatchObject({
@@ -30,7 +30,7 @@ describe("Static Schedule runtime", () => {
     const scheduledAt = { get [Symbol.toStringTag]() { throw new Error("tag access") } } as unknown as Date
     await expect(executeStaticSchedule({
       cron: "0 4 * * *",
-      definition: { cron: "0 4 * * *", handler: async () => {} },
+      definition: { cron: "0 4 * * *", run: async () => {} },
       name: "report",
       scheduledAt,
     })).rejects.toMatchObject({
@@ -46,7 +46,7 @@ describe("Static Schedule runtime", () => {
       registry: {
         report: async () => {
           loaded = true
-          return { cron: "0 4 * * *", handler: async () => {} }
+          return { cron: "0 4 * * *", run: async () => {} }
         },
       },
       scheduledAt: new Date("invalid"),
@@ -61,7 +61,7 @@ describe("Static Schedule runtime", () => {
     let loaded = false
     const registry = { report: async () => {
       loaded = true
-      return { cron: "0 4 * * *", handler: async () => {} }
+      return { cron: "0 4 * * *", run: async () => {} }
     } }
     await expect(executeMatchingStaticSchedules({ cron: cron as never, registry }))
       .rejects.toMatchObject({ code: "SCHEDULE_INVALID_CRON", details: { field: "cron" } })
@@ -76,18 +76,18 @@ describe("Static Schedule runtime", () => {
       cleanup: async () => ({
         default: {
           cron: "0 4 * * *",
-          handler: async ({ scheduledAt }) => calls.push(`cleanup:${scheduledAt.toISOString()}`),
+          run: async ({ scheduledAt }) => calls.push(`cleanup:${scheduledAt.toISOString()}`),
         },
       }),
       report: async () => ({
         cron: "0 4 * * *",
-        handler: async ({ scheduledAt }) => calls.push(`report:${scheduledAt.toISOString()}`),
+        run: async ({ scheduledAt }) => calls.push(`report:${scheduledAt.toISOString()}`),
       }),
-      cronless: async () => ({ handler: async () => calls.push("cronless") }) as unknown as ScheduleDefinition,
+      cronless: async () => ({ run: async () => calls.push("cronless") }) as unknown as ScheduleDefinition,
       skipped: async () => ({
         default: {
           cron: "0 5 * * *",
-          handler: async () => calls.push("skipped"),
+          run: async () => calls.push("skipped"),
         },
       }),
     }
@@ -107,8 +107,8 @@ describe("Static Schedule runtime", () => {
   it("matches a provider trigger to the cron that the host registered for a Schedule", async () => {
     const calls: string[] = []
     const registry: ScheduleDefinitionRegistry = {
-      cleanup: async () => ({ cron: "0 * * * *", handler: async () => calls.push("cleanup") }),
-      report: async () => ({ cron: "0 * * * *", handler: async () => calls.push("report") }),
+      cleanup: async () => ({ cron: "0 * * * *", run: async () => calls.push("cleanup") }),
+      report: async () => ({ cron: "0 * * * *", run: async () => calls.push("report") }),
     }
 
     await executeCloudflareStaticSchedules({ cron: "0 0 * * *" }, { cronOverrides: { cleanup: "0 0 * * *" }, registry })
@@ -120,14 +120,14 @@ describe("Static Schedule runtime", () => {
   it("runs a time-zoned Schedule only on the UTC wakes that are local occurrences", async () => {
     const runs: string[] = []
     const registry: ScheduleDefinitionRegistry = {
-      brief: async () => ({ cron: "0 8 * * *", handler: async ({ idempotencyKey }) => runs.push(idempotencyKey), timeZone: "Europe/Madrid" }),
+      brief: async () => ({ cron: "0 8 * * *", run: async ({ id }) => runs.push(id), timeZone: "Europe/Madrid" }),
     }
     const wake = async (scheduledTime: string) => await executeCloudflareStaticSchedules(
       { cron: "0 6,7 * * *", scheduledTime },
       { registry, timeZoneCrons: { brief: "0 6,7 * * *" } },
     )
     for (const time of ["2026-07-15T06:00:00Z", "2026-07-15T07:00:00Z", "2026-01-15T06:00:00Z", "2026-01-15T07:00:00Z"]) await wake(time)
-    expect(runs).toEqual(["schedule:brief:2026-07-15T06:00:00.000Z", "schedule:brief:2026-01-15T07:00:00.000Z"])
+    expect(runs).toEqual(["srun_static_brief_2026-07-15T06:00:00.000Z", "srun_static_brief_2026-01-15T07:00:00.000Z"])
   })
 
   it("runs a cron override in UTC, without the time zone check", async () => {
@@ -135,7 +135,7 @@ describe("Static Schedule runtime", () => {
     await executeMatchingStaticSchedules({
       cron: "0 7 * * *",
       cronOverrides: { brief: "0 7 * * *" },
-      registry: { brief: async () => ({ cron: "0 8 * * *", handler: async () => runs.push("brief"), timeZone: "Europe/Madrid" }) },
+      registry: { brief: async () => ({ cron: "0 8 * * *", run: async () => runs.push("brief"), timeZone: "Europe/Madrid" }) },
       scheduledAt: new Date("2026-07-15T07:00:00Z"),
       timeZoneCrons: { brief: "0 6,7 * * *" },
     })
@@ -144,27 +144,27 @@ describe("Static Schedule runtime", () => {
 
   it("gives timestamp-free deliveries within the same host cron interval the same key", async () => {
     const keys: string[] = []
-    const definition = { cron: "0 4 * * *", handler: async ({ idempotencyKey }) => keys.push(idempotencyKey) } satisfies ScheduleDefinition
+    const definition = { cron: "0 4 * * *", run: async ({ id }) => keys.push(id) } satisfies ScheduleDefinition
     for (const now of ["2026-06-12T04:00:02Z", "2026-06-12T04:03:40Z"]) {
       await executeStaticSchedule({ cron: definition.cron, definition, name: "report", scheduledAt: scheduledWakeTime(definition.cron, new Date(now)) })
     }
-    expect(keys).toEqual(["schedule:report:2026-06-12T04:00:00.000Z", "schedule:report:2026-06-12T04:00:00.000Z"])
+    expect(keys).toEqual(["srun_static_report_2026-06-12T04:00:00.000Z", "srun_static_report_2026-06-12T04:00:00.000Z"])
   })
 
   it("estimates timestamp-free deliveries from the latest host match across cron boundaries", async () => {
     const keys: string[] = []
-    const definition = { cron: "* * * * *", handler: async ({ idempotencyKey }) => keys.push(idempotencyKey) } satisfies ScheduleDefinition
+    const definition = { cron: "* * * * *", run: async ({ id }) => keys.push(id) } satisfies ScheduleDefinition
     for (const now of ["2026-06-12T12:00:59Z", "2026-06-12T12:01:00Z"]) {
       await executeStaticSchedule({ cron: definition.cron, definition, name: "report", scheduledAt: scheduledWakeTime(definition.cron, new Date(now)) })
     }
-    expect(keys).toEqual(["schedule:report:2026-06-12T12:00:00.000Z", "schedule:report:2026-06-12T12:01:00.000Z"])
+    expect(keys).toEqual(["srun_static_report_2026-06-12T12:00:00.000Z", "srun_static_report_2026-06-12T12:01:00.000Z"])
   })
 
   it("matches a Cloudflare trigger with weekday names to the standard cron of a Schedule", async () => {
     const calls: string[] = []
     const registry: ScheduleDefinitionRegistry = {
-      monday: async () => ({ cron: "0 4 * * 1", handler: async () => calls.push("monday") }),
-      weekdays: async () => ({ cron: "0 4 * * 1-5", handler: async () => calls.push("weekdays") }),
+      monday: async () => ({ cron: "0 4 * * 1", run: async () => calls.push("monday") }),
+      weekdays: async () => ({ cron: "0 4 * * 1-5", run: async () => calls.push("weekdays") }),
     }
 
     await executeCloudflareStaticSchedules({ cron: "0 4 * * MON" }, { registry })
@@ -175,13 +175,13 @@ describe("Static Schedule runtime", () => {
 
   it("matches standard weekday numbers outside the Cloudflare adapter", async () => {
     const cron = "0 4 * * 1"
-    const registry: ScheduleDefinitionRegistry = { monday: async () => ({ cron, handler: async () => "monday" }) }
+    const registry: ScheduleDefinitionRegistry = { monday: async () => ({ cron, run: async () => "monday" }) }
 
     await expect(executeMatchingStaticSchedules({ cron, registry })).resolves.toEqual(["monday"])
   })
 
   it.each(["0 4 * * MON-FRI", "0 4 * * 1"])("matches an explicitly registered Cloudflare override %s", async (cron) => {
-    const registry: ScheduleDefinitionRegistry = { report: async () => ({ cron: "0 4 * * 1", handler: async () => "report" }) }
+    const registry: ScheduleDefinitionRegistry = { report: async () => ({ cron: "0 4 * * 1", run: async () => "report" }) }
 
     await expect(executeCloudflareStaticSchedules({ cron }, { cronOverrides: { report: cron }, registry })).resolves.toEqual(["report"])
   })
@@ -190,12 +190,12 @@ describe("Static Schedule runtime", () => {
     const cron = "0 4 * * 1"
     const trigger = "0 4 * * MON"
     const handler = vi.fn()
-    const registry: ScheduleDefinitionRegistry = { report: async () => ({ cron: "0 8 * * *", handler }) }
+    const registry: ScheduleDefinitionRegistry = { report: async () => ({ cron: "0 8 * * *", run: handler }) }
     const options = { cronOverrides: { report: cron }, registry, triggerCrons: { report: trigger } }
 
     await expect(executeCloudflareStaticSchedules({ cron }, options)).resolves.toEqual([])
     await executeCloudflareStaticSchedules({ cron: trigger }, options)
-    expect(handler).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cron }))
+    expect(handler).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: expect.stringMatching(/^srun_static_report_/) }))
   })
 
   it("matches equivalent cron whitespace from provider events", async () => {
@@ -205,7 +205,7 @@ describe("Static Schedule runtime", () => {
       registry: {
         report: async () => ({
           cron: "0  4   * * *",
-          handler: async () => calls.push("report"),
+          run: async () => calls.push("report"),
         }),
       },
     })
@@ -217,18 +217,18 @@ describe("Static Schedule runtime", () => {
     await executeMatchingStaticSchedules({
       cron: "0 4 * * *",
       registry: {
-        malformed: async () => ({ cron: 42 as never, handler: () => calls.push("invalid") }),
-        report: async () => ({ cron: "0  4 * * *", handler: () => calls.push("report") }),
+        malformed: async () => ({ cron: 42 as never, run: () => calls.push("invalid") }),
+        report: async () => ({ cron: "0  4 * * *", run: () => calls.push("report") }),
       },
     })
     expect(calls).toEqual(["report"])
-    expect(unwrapScheduleDefinition({ default: { cron: null, handler: () => {} } })).toBeUndefined()
+    expect(unwrapScheduleDefinition({ default: { cron: null, run: () => {} } })).toBeUndefined()
   })
 
   it("executes and unwraps static definitions with cross-realm handlers", async () => {
     const calls: string[] = []
     const handler = runInNewContext('() => calls.push("cross-realm")', { calls }) as () => void
-    const definition = { cron: "0 4 * * *", handler }
+    const definition = { cron: "0 4 * * *", run: handler }
     expect(handler).not.toBeInstanceOf(Function)
     expect(unwrapScheduleDefinition({ default: definition })).toBe(definition)
 
@@ -244,7 +244,7 @@ describe("Static Schedule runtime", () => {
     const inherited = {
       default: {
         cron: "0 4 * * *",
-        handler: async () => calls.push("inherited"),
+        run: async () => calls.push("inherited"),
       },
     }
     const registry: ScheduleDefinitionRegistry = {
@@ -268,7 +268,7 @@ describe("Static Schedule runtime", () => {
       sync: async () => ({
         default: {
           cron: "0 4 * * *",
-          handler: async ({ waitUntil }) => {
+          run: async ({ waitUntil }) => {
             seen.push((globalThis as { __env__?: Record<string, unknown> }).__env__?.AIRTABLE_TOKEN as string | undefined)
             waitUntil(new Promise<string>((resolve) => {
               releaseDeferred = () => {
@@ -309,7 +309,7 @@ describe("Static Schedule runtime", () => {
       registry: {
         report: async () => ({
           cron: "0 4 * * *",
-          handler: async ({ waitUntil }) => waitUntil(Promise.resolve("recorded")),
+          run: async ({ waitUntil }) => waitUntil(Promise.resolve("recorded")),
         }),
       },
       waitUntil: promise => deferred.push(Promise.resolve(promise)),
@@ -329,7 +329,7 @@ describe("Static Schedule runtime", () => {
       registry: {
         report: async () => ({
           cron: "0 4 * * *",
-          handler: async ({ waitUntil }) => waitUntil(Promise.resolve("recorded")),
+          run: async ({ waitUntil }) => waitUntil(Promise.resolve("recorded")),
         }),
       },
     })
@@ -344,7 +344,7 @@ describe("Static Schedule runtime", () => {
       cron: "0 4 * * *",
       definition: {
         cron: "0 4 * * *",
-        handler: async ({ waitUntil }) => {
+        run: async ({ waitUntil }) => {
           waitUntil(new Promise<void>((resolve) => {
             releaseDeferred = () => {
               deferredCompleted = true
@@ -369,8 +369,8 @@ describe("Static Schedule runtime", () => {
     const finished: string[] = []
     const cause = Object.assign(new Error("Gmail returned 502"), { status: 502 })
     const registry: ScheduleDefinitionRegistry = {
-      broken: async () => ({ cron: "*/5 * * * *", handler: async () => { throw new Error("sync failed", { cause }) } }),
-      healthy: async () => ({ cron: "*/5 * * * *", handler: async () => { finished.push("healthy") } }),
+      broken: async () => ({ cron: "*/5 * * * *", run: async () => { throw new Error("sync failed", { cause }) } }),
+      healthy: async () => ({ cron: "*/5 * * * *", run: async () => { finished.push("healthy") } }),
     }
     try {
       await expect(executeMatchingStaticSchedules({ cron: "*/5 * * * *", registry })).rejects.toThrow("sync failed")
@@ -391,8 +391,8 @@ describe("Static Schedule runtime", () => {
   it("rejects with every failure when several schedules fail on one cron", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {})
     const registry: ScheduleDefinitionRegistry = {
-      first: async () => ({ cron: "0 4 * * *", handler: async () => { throw new Error("first failed") } }),
-      second: async () => ({ cron: "0 4 * * *", handler: async () => { throw new Error("second failed") } }),
+      first: async () => ({ cron: "0 4 * * *", run: async () => { throw new Error("first failed") } }),
+      second: async () => ({ cron: "0 4 * * *", run: async () => { throw new Error("second failed") } }),
     }
     try {
       const error = await executeMatchingStaticSchedules({ cron: "0 4 * * *", registry }).catch((error: unknown) => error)

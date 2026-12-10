@@ -1,3 +1,4 @@
+import { githubSourceCapabilities } from "../../capabilities.ts"
 import { normalizeGitHubRoot } from "./root.ts"
 
 import type { GitHubSource, GitHubSourceOptions } from "./types.ts"
@@ -23,6 +24,7 @@ export function github(options: GitHubSourceOptions): GitHubSource {
       root,
     },
     name: "github",
+    capabilities: githubSourceCapabilities,
     authenticated: async () => await (await load()).authenticated(),
     history: async (key, historyOptions) => await (await load()).history(key, historyOptions),
     latest: async (keys, latestOptions) => await (await load()).latest(keys, latestOptions),

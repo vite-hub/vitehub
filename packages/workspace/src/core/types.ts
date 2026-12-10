@@ -177,7 +177,7 @@ export interface WorkspaceSyncOptions {
 }
 
 export interface WorkspaceSessionOptions {
-  abortSignal?: AbortSignal
+  signal?: AbortSignal
   attach?: boolean
   /**
    * Set when the caller owns `target` and deletes it after `close()`.
@@ -207,13 +207,13 @@ export interface WorkspaceSessionHostFiles {
   exists(path: string, options?: { signal?: AbortSignal }): Promise<boolean>
   list(path: string, options?: { exclude?: readonly string[], recursive?: boolean, signal?: AbortSignal }): Promise<readonly WorkspaceSessionHostFileEntry[]>
   mkdir(path: string, options?: { recursive?: boolean, signal?: AbortSignal }): Promise<void>
-  read(path: string, options?: { signal?: AbortSignal }): Promise<Uint8Array | null>
-  remove(path: string, options?: { recursive?: boolean, signal?: AbortSignal }): Promise<void>
-  write(path: string, content: Uint8Array, options?: { signal?: AbortSignal }): Promise<void>
+  readFile(path: string, options?: { signal?: AbortSignal }): Promise<Uint8Array | null>
+  rm(path: string, options?: { recursive?: boolean, signal?: AbortSignal }): Promise<void>
+  writeFile(path: string, content: Uint8Array, options?: { signal?: AbortSignal }): Promise<void>
 }
 
 export interface WorkspaceSessionHost {
-  /** Maximum compressed archive bytes accepted by `files.write`, after allowing for transport overhead. Omit to copy files individually. */
+  /** Maximum compressed archive bytes accepted by `fs.writeFile`, after allowing for transport overhead. Omit to copy files individually. */
   readonly archiveMaxBytes?: number
   readonly executionAuthority: ExecutionAuthority
   readonly inspectionConcurrency?: number
@@ -222,7 +222,7 @@ export interface WorkspaceSessionHost {
   /** Maximum independent workspace files copied into this host concurrently. Defaults to 1. */
   readonly materializationConcurrency?: number
   detachAbortSignal?(): void
-  files: WorkspaceSessionHostFiles
+  fs: WorkspaceSessionHostFiles
   exec(
     command: string,
     args?: readonly string[],
@@ -236,7 +236,7 @@ export interface WorkspaceSessionHost {
 }
 
 export interface ExecOptions {
-  abortSignal?: AbortSignal
+  signal?: AbortSignal
   cwd?: string
   env?: Record<string, string>
   timeout?: number
@@ -261,13 +261,13 @@ export interface WorkspaceSession {
   list(path?: string, options?: ListOptions): Promise<WorkspaceEntry[]>
   glob(pattern: string | string[], options?: GlobOptions): Promise<WorkspaceEntry[]>
   search(query: WorkspaceSearchQuery): Promise<WorkspaceSearchHit[]>
-  diff(options?: { abortSignal?: AbortSignal }): Promise<WorkspaceDiff>
-  commit(options?: { abortSignal?: AbortSignal, message?: string }): Promise<void>
+  diff(options?: { signal?: AbortSignal }): Promise<WorkspaceDiff>
+  commit(options?: { signal?: AbortSignal, message?: string }): Promise<void>
   exec(command: string, args?: string[], options?: ExecOptions): Promise<ExecResult>
   tools?: {
     aiSdk?(): Promise<Record<string, unknown>>
   }
-  close(options?: { abortSignal?: AbortSignal }): Promise<void>
+  close(options?: { signal?: AbortSignal }): Promise<void>
 }
 
 declare global {
@@ -339,7 +339,7 @@ export interface WorkspaceStat extends WorkspaceEntry {
 export interface WorkspaceSnapshot {
   id: string
   name?: string
-  createdAt: string
+  createdAt: Date
   entries: Record<string, {
     type: "file" | "directory"
     digest?: string
@@ -353,7 +353,7 @@ export interface WorkspaceRevision {
   /** The history ref this revision was committed to. */
   ref: string
   parentId: string | null
-  createdAt: string
+  createdAt: Date
   message?: string
   metadata?: Record<string, unknown>
   /**
@@ -461,8 +461,8 @@ export interface WorkspaceRevisionView {
 export interface WorkspaceLastChange {
   /** The revision id: the commit sha for the GitHub Store. */
   id: string
-  /** When the revision was made, as an ISO date: the commit's author date for the GitHub Store. */
-  createdAt: string
+  /** When the revision was made, as a `Date`: the commit's author date for the GitHub Store. */
+  createdAt: Date
 }
 
 /** An open pull request on a forge, for a Store whose refs are branches. */
@@ -642,6 +642,7 @@ export interface WorkspaceRebaseOptions {
 }
 
 export interface WorkspaceStore {
+  readonly capabilities?: WorkspaceCapabilities
   [replaceStorePath]?(replacement: WorkspaceReplacement): Promise<void>
   history?: WorkspaceStoreHistory
   readFile(path: string): Promise<WorkspaceFile | undefined>
@@ -663,6 +664,7 @@ export interface WorkspaceStore {
   snapshot(options?: SnapshotOptions): Promise<WorkspaceSnapshot>
   rebase?(options?: WorkspaceRebaseOptions): Promise<void>
   diff(options?: DiffOptions): Promise<WorkspaceDiff>
+  /** Callers must not mutate the returned value. The local Store returns a frozen value; other Stores may return a copy. */
   getMeta?(key: string): Promise<unknown>
   setMeta?(key: string, value: unknown, capability?: symbol): Promise<void>
 }
@@ -909,7 +911,7 @@ export interface WorkspaceLoaderSource extends WorkspaceSource {
 }
 
 export interface LoaderContext {
-  abortSignal?: AbortSignal
+  signal?: AbortSignal
   workspace: string
   rootDir: string
   sourceRootDir?: string
@@ -974,6 +976,20 @@ export interface VercelBlobWorkspaceStoreOptions {
   access?: "private" | "public"
 }
 
+/**
+ * Keeps files in a Blob store and history in a Database, with retained history on every host. Add
+ * `workspaceHistorySchema` from `@vite-hub/workspace/blob-database` to the Database.
+ */
+export interface DatabaseWorkspaceStoreOptions {
+  driver: "database"
+  /** The Blob store name. Defaults to `"default"`. */
+  blob?: string
+  /** The Database name. Defaults to `"default"`. */
+  database?: string
+  /** A namespace under `_vitehub/workspace-history/`. */
+  prefix?: string
+}
+
 export type GitHubWorkspaceOption = string | (() => string | undefined)
 
 /**
@@ -1007,6 +1023,7 @@ export type WorkspaceStoreOptions =
   | CloudflareArtifactsWorkspaceStoreOptions
   | VercelBlobWorkspaceStoreOptions
   | GitHubWorkspaceStoreOptions
+  | DatabaseWorkspaceStoreOptions
   | WorkspaceStore
 
 export interface WorkspaceDefinition {
@@ -1040,15 +1057,27 @@ export interface ResolvedWorkspaceModuleOptions {
   store: Exclude<WorkspaceStoreOptions, WorkspaceStore>
 }
 
-export interface WorkspaceCapabilities {
-  conditionalWrites: boolean
-  retainedHistory?: boolean
+/** What a Workspace Store can do. Each `false` flag has a reason in `vitehub inspect capabilities`. */
+export type WorkspaceCapabilities = {
+  /** The files stay after the process ends. */
+  readonly persistent: boolean
+  /** `history` keeps revisions that a later call can open. */
+  readonly retainedHistory: boolean
+  /** `writeFile()` can check the digest of the file that it replaces. */
+  readonly conditionalWrites: boolean
+  /** `history.deleteRef()` removes a ref. */
+  readonly deleteRef: boolean
+  /** `history.usage()` counts the bytes and objects that revisions keep. */
+  readonly revisionStats: boolean
+  /** A revision has a Git author that the Store gives to the commit. */
+  readonly gitAuthor: boolean
 }
 
 export interface Workspace {
   name: string
   history: WorkspaceRetainedHistory
-  capabilities?(): Promise<WorkspaceCapabilities>
+  capabilities(): Promise<WorkspaceCapabilities>
+  readonly storeCapabilities?: WorkspaceCapabilities
   sync(options: WorkspaceSyncOptions): Promise<WorkspaceSourceSyncResult>
   materializeSources?(options?: WorkspaceMaterializeSourcesOptions): Promise<WorkspaceMaterializeSourcesResult>
   getMeta?(key: string): Promise<unknown>
@@ -1142,7 +1171,7 @@ export interface WorkspaceMaterializeSourcesProgressEvent {
 }
 
 export interface WorkspaceMaterializeSourcesOptions {
-  abortSignal?: AbortSignal
+  signal?: AbortSignal
   details?: "paths"
   onProgress?: (event: WorkspaceMaterializeSourcesProgressEvent) => void | Promise<void>
   sources?: string[]

@@ -5,14 +5,14 @@ import { dirname, relative, resolve, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
-import { getResolvedFeatureOptions, resolveNuxtServerDirs, resolveViteHubGeneratedRoot, resolveViteHubProjectRoot, setResolvedFeatureOptions, VITEHUB_GENERATED_ROOT, type NuxtServerDirOptions } from "@vite-hub/internal/build/vite"
+import { getResolvedFeatureOptions, resolveNuxtServerDirs, resolveViteHubGeneratedRoot, resolveViteHubProjectRoot, setResolvedFeatureOptions, VITEHUB_GENERATED_ROOT, VITEHUB_PROJECT_ROOT, type NuxtServerDirOptions } from "@vite-hub/internal/build/vite"
 import { resolveRuntimeModule } from "@vite-hub/internal/build/paths"
 import { resolveHost, resolveHostPreset } from "@vite-hub/internal/hosting"
 import { createNitroServerKit, mergeNitroExternal } from "@vite-hub/internal/nitro-kit"
 import { isPlainObject as isRecord } from "@vite-hub/internal/object"
 import { readProvisionStateSync } from "@vite-hub/internal/provision-state"
 
-import { mergeCloudflareD1Bindings, mergeCloudflareHyperdriveBindings, resolveCloudflareD1Binding, resolveCloudflareD1Bindings, resolveCloudflareHyperdriveBindings } from "./internal/cloudflare.ts"
+import { mergeCloudflareD1Bindings, mergeCloudflareHyperdriveBindings, resolveCloudflareD1Binding, resolveCloudflareD1Bindings, resolveCloudflareHyperdriveBindings, resolveWranglerMigrationTables } from "./internal/cloudflare.ts"
 import { resolveCloudflareD1BindingName } from "./internal/cloudflare-config.ts"
 import { assertD1MigrationTargets, collapseGeneratedWranglerD1Bindings, writeManagedD1Bindings } from "./internal/wrangler-output.ts"
 import { copyD1MigrationFiles } from "./internal/d1-migrations.ts"
@@ -24,7 +24,7 @@ import { renderNuxtContentDatabasePlugin, resolveNuxtContentDatabase, type NuxtC
 import { generatedDatabaseTypesFile, removeGeneratedDatabaseTypes, renderContributionImport, renderContributionRelationsImport, renderMergedRelations, writeGeneratedDatabaseArtifacts } from "./internal/generated.ts"
 import { resolveSourceImport } from "./internal/source-dependencies.ts"
 import { assertDistinctLoadedSchemas, loadContributedDatabaseSchema, loadDefinitionSchemas, mergeLoadedSchemas } from "./internal/schema-tables.ts"
-import { assertContributedTablesGenerated } from "./internal/contributed-tables-check.ts"
+import { assertContributedTablesGenerated, warnContributedTablesNotGenerated } from "./internal/contributed-tables-check.ts"
 import { assertDrizzlePostgresHost, drizzlePostgresDatabases, installDrizzlePostgresTransport } from "./internal/drizzle-postgres.ts"
 import { collectDatabaseContributions, describeDatabaseContribution } from "./contributions.ts"
 import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, hasRemoteDefinitionRuntime, unsetConnectionUrlEnv, usesD1HttpOnly, usesLongRunningServerEntry, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
@@ -114,6 +114,12 @@ interface ResolvedDatabaseNuxtD1Options {
   viteOptions: DatabaseOptions
 }
 
+function stringAliases(alias: unknown): Record<string, string> | undefined {
+  return isRecord(alias)
+    ? Object.fromEntries(Object.entries(alias).filter((entry): entry is [string, string] => String(entry[1]) === entry[1]))
+    : undefined
+}
+
 export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): DatabaseNuxtModule {
   // SAFETY: This callback receives both required module metadata methods below before it is returned to Nuxt.
   const module = async function viteHubDatabaseNuxtModule(inlineOptions, nuxt) {
@@ -124,7 +130,8 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
       return
     }
 
-    const root = resolveViteHubProjectRoot(resolve(nuxtOptions.rootDir || process.cwd()), {
+    const nuxtRoot = resolve(nuxtOptions.rootDir || process.cwd())
+    const root = resolveViteHubProjectRoot(nuxtRoot, {
       projectRoot: resolvedOptions.projectRoot,
     })
     const viteConfig = ensureRecord(nuxtOptions, "vite")
@@ -197,6 +204,7 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
         ...(serverDirs ?? [resolve(root, "server")]).map(directory => resolve(directory, "databases")),
         resolve(root, "src"),
       ])
+      let warnedContributedTables = false
       const refreshLocalRuntime = () => {
         const refresh = async () => {
           if (!localNitroConfig || closed) return
@@ -210,6 +218,10 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
           }
           else {
             await removeGeneratedDatabaseTypes(root)
+          }
+          if (runtime && !warnedContributedTables) {
+            warnedContributedTables = true
+            await warnContributedTablesNotGenerated(runtime, message => console.warn(message), { alias: stringAliases(localNitroConfig.alias) })
           }
           const migrateOnStart = resolveMigrateOnStart(resolvedOptions)
           const ownRegistry = isRecord(localNitroConfig.alias) && localNitroConfig.alias[databaseRegistryImport] === resolve(generatedRoot, generatedNitroLocalDatabaseRuntime)
@@ -275,7 +287,10 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
         paths[databaseRegistryImport] ??= [databaseRegistryTypes]
       })
       hook("nitro:config", async (config) => {
+        const appRoot = nuxtOptions.vite?.[VITEHUB_PROJECT_ROOT]
         contributions = await collectDatabaseContributions(nuxtOptions.vite?.plugins, {
+          appDiscovery: { projectRoot: typeof appRoot === "string" ? resolve(appRoot) : resolveViteHubProjectRoot(nuxtRoot), serverDirs: resolveNuxtServerDirs(nuxtOptions) },
+          database: resolvedOptions,
           projectRoot: root,
           root: resolve(nuxtOptions.srcDir || nuxtOptions.rootDir || root),
           rootDir: root,
@@ -345,7 +360,8 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
             }
             const shipped = nodeD1Http ? resolve(root, ".vitehub", generatedNitroShippedMigrations) : undefined
             if (shipped) await writeFileIfChanged(shipped, renderShippedMigrationsModule(runtime, migrateOnStart))
-            await writeHostedDatabaseRuntimeModules(resolve(root, ".vitehub/database"), runtime, [runtimeProvider], shipped)
+            const tables = provider === "cloudflare" ? resolveWranglerMigrationTables(provisionRoot, ensureRecord(ensureRecord(config, "cloudflare"), "wrangler").d1_databases) : undefined
+            await writeHostedDatabaseRuntimeModules(resolve(root, ".vitehub/database"), runtime, [runtimeProvider], shipped, tables)
           }
           const host = { hosting: nuxtOptions.nitro?.preset, nitro: config }
           const preset = resolveHostPreset(host)
@@ -515,9 +531,7 @@ async function installNitroLocalDatabaseRuntime(
   if (customRegistry) return runtime
 
   const tableNameOptions = {
-    alias: isRecord(config.alias)
-      ? Object.fromEntries(Object.entries(config.alias).filter((entry): entry is [string, string] => String(entry[1]) === entry[1]))
-      : undefined,
+    alias: stringAliases(config.alias),
     onFallback: (message: string) => console.warn(message),
   }
   const loadedContributionsByDatabase = new Map<string, Set<CollectedDatabaseContribution>>()
@@ -663,6 +677,12 @@ function resolveDatabaseViteOptions(options: ResolvedDatabaseNuxtIntegrationOpti
   }
   if (options.connection) {
     viteOptions.connection = options.connection
+  }
+  if (options.dialect === "postgresql") {
+    viteOptions.dialect = options.dialect
+    viteOptions.driver = options.driver
+    viteOptions.migrationsSchema = options.migrationsSchema
+    viteOptions.cloudflare = options.cloudflare
   }
   if (options.driver === "cloudflare") {
     viteOptions.driver = "cloudflare"
@@ -874,6 +894,7 @@ async function installNitroMigrateOnStart(config: Record<string, unknown>, root:
     databases,
     dev,
     localDatabases,
+    postgresServers: dev && settings.explicit,
     registryImport: databaseRegistryImport,
     migrationsImport: pathToFileURL(resolve(generatedRoot, generatedNitroShippedMigrations)).href,
     runtimeImport: pathToFileURL(resolve(databaseRuntimeDir, "migrate-on-start.js")).href,

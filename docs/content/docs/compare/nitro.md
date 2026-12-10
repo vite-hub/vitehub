@@ -32,7 +32,7 @@ Look at ViteHub when the app needs Agents found from files, explicit
 Capabilities, shared server APIs, or host resources that a service generates.
 
 Do not set conflicting Nitro presets and ViteHub deployment hosts. Read
-[Nitro and UnJS](/docs/frameworks-hosts/nitro-unjs) to see who owns what.
+[How ViteHub uses Nitro](/docs/frameworks/nitro#how-vitehub-uses-nitro) to see who owns what.
 
 ## Check the Nitro generation
 

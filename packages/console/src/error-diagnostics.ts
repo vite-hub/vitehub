@@ -9,10 +9,6 @@ export interface ConsoleMcpFailure {
 export const consoleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/development/diagnostics",
   codes: {
-    CONSOLE_APP_VITEHUB_OUTDATED: {
-      fix: "Upgrade vite-hub in the app to the latest version and deploy it. Until then, the Console page still opens the app.",
-      why: ({ version }: { version?: unknown }) => `The app runs vite-hub ${String(version)}, which does not accept this call of the ViteHub MCP. An older app knows fewer fields of the signed caller.`,
-    },
     CONSOLE_CONFLICT: {
       why: ({ message }: ConsoleMcpFailure) => message,
       fix: "Reload the Console, then try again.",
@@ -83,6 +79,14 @@ export const consoleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ message }: ConsoleMcpFailure) => message,
       fix: "Reload the Console to see the current data.",
       data: ({ status }: ConsoleMcpFailure) => ({ status }),
+    },
+    CONSOLE_OPERATION_NOT_FOUND: {
+      why: ({ name }: { name: string }) => `The Console has no account operation ${JSON.stringify(name)}.`,
+      fix: "Update the vitehub CLI and the Console to the same version. The MCP tools of /mcp/account list the operations.",
+    },
+    CONSOLE_OPERATION_UNCONFIRMED: {
+      why: ({ name }: { name: string }) => `${name} changes or deletes data that you cannot get back.`,
+      fix: ({ key }: { key: string }) => `Ask the user to agree, then send ${key}: true. In the CLI, pass --yes.`,
     },
     CONSOLE_PROJECT_URL_INVALID: {
       why: ({ value }: { value: string }) => `"${value}" is not a project URL.`,

@@ -26,18 +26,38 @@ const sandboxDefinitions = vi.hoisted(() => vi.fn());
 const remoteSandboxes = vi.hoisted(() => new Map<string, { path: string; closed: boolean }>());
 vi.mock("@vite-hub/sandbox", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@vite-hub/sandbox")>();
-  const resolveSandbox: typeof actual.resolveSandbox = async (definition, context, options) => {
-    sandboxDefinitions(definition);
-    const sandbox = await actual.resolveSandbox(definition, context, options);
-    const remote = remoteSandboxes.get(sandbox.plan.workspace.path ?? "");
-    if (!remote) return sandbox;
-    const copied = await actual.resolveSandbox({ ...definition, cwd: remote.path }, context, options);
-    return { plan: { ...copied.plan, runtime: "crabbox" }, async open(openOptions) {
-      const session = await copied.open(openOptions);
-      return { ...session, async close() { remote.closed = true; await session.close(); } };
-    } };
+  const useSandbox: typeof actual.useSandbox = (id, options = {}) => {
+    sandboxDefinitions(options);
+    const sandbox = actual.useSandbox(id, options);
+    let copied: ReturnType<typeof actual.useSandbox> | undefined;
+    const remote = async () => {
+      const [, plan] = await sandbox.plan();
+      const target = remoteSandboxes.get(plan?.workspace.path ?? "");
+      if (target) copied ??= actual.useSandbox(id, { ...options, cwd: target.path });
+      return target;
+    };
+    return {
+      ...sandbox,
+      async plan() {
+        const target = await remote();
+        if (!target || !copied) return await sandbox.plan();
+        const [error, plan] = await copied.plan();
+        return error ? [error, undefined] : [undefined, { ...plan, runtime: "crabbox" }];
+      },
+      async open(openOptions) {
+        const target = await remote();
+        if (!target || !copied) return await sandbox.open(openOptions);
+        const [error, session] = await copied.open(openOptions);
+        if (error) return [error, undefined];
+        return [undefined, { ...session, async close() { target.closed = true; await session.close(); } }];
+      },
+      async close() {
+        await sandbox.close();
+        await copied?.close();
+      },
+    };
   };
-  return { ...actual, resolveSandbox };
+  return { ...actual, useSandbox };
 });
 
 import { type AgentDriverCapacityOptions, agentWithColocatedInstructions, codexDriver, defineAgent, defineCapability, loadAgent } from "@vite-hub/agent";
@@ -49,7 +69,9 @@ import { createBabysitterRuntime, isProviderRateLimit } from "../src/babysitter/
 import { createPullRequestWorkspaces, type PullRequestWorkspaces } from "../src/babysitter/pr-workspaces.ts";
 import { agentDiagnostics } from "../../agent/src/agent-diagnostics.ts";
 import { agentSettings } from "@vite-hub/agent";
-import { github as githubChannel } from "@vite-hub/agent/channels";
+import { github as githubChannel } from "@vite-hub/channels/adapters"
+import { agentForgeChannel } from "@vite-hub/agent/channels"
+;
 import { readForgeAccess } from "../../agent/src/internal/forge-access.ts";
 import { approvedIfOutside, feedbackFingerprints, liveMergeReadiness, mergeReviewEvidenceKey, resolveBabysitterMerge } from "../src/babysitter/merge.ts";
 import * as githubRuns from "../src/github/pull-requests.ts";
@@ -297,7 +319,8 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
     identity: () => testHostLogin,
     forge: async () => provider,
     channel: (options) => {
-      const channel = githubChannel({ ...options, app: { token: async (_context, scope) => (await github.access(scope)).token } });
+      const channel = agentForgeChannel(githubChannel({ ...options, app: { token: async (_context, scope) => (await github.access(scope)).token } }));
+      if (!channel) throw new Error("github() returns a forge Channel");
       expect(readForgeAccess(channel)).toBeDefined();
       if (preset.activityBarrier) channel.activity = { update: async () => { await preset.activityBarrier; } };
       return channel;
@@ -5114,7 +5137,7 @@ describe("Babysitter preset runtime", () => {
     f.choose("pushRepair");
     await f.reconcile();
     expect(f.prepare).not.toHaveBeenCalled();
-    expect(sandboxDefinitions).toHaveBeenCalledWith(expect.objectContaining({ requires: ["sh", "git"] }));
+    expect(sandboxDefinitions).toHaveBeenCalledWith(expect.objectContaining({ requires: ["sh", "git", expect.any(String)] }));
     expect(f.push.mock.calls[0]?.[0]).toBe(f.checkout);
     expect(f.passes).toHaveLength(1);
   });

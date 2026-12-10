@@ -294,7 +294,7 @@ describe("host documentation fixtures", () => {
       .sort()
 
     expect(builtHosts).toEqual([...hostFixtures].sort())
-    expect(contracts.filter(contract => contract.verification === "json")).toHaveLength(5)
+    expect(contracts.filter(contract => contract.verification === "json")).toHaveLength(6)
     expect(contracts.every(contract => !contract.fixture.startsWith("../") && !contract.page.startsWith("../"))).toBe(true)
 
     for (const contract of contracts.filter(contract => contract.verification === "json")) {

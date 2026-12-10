@@ -52,7 +52,7 @@ Each Invocation opens a new Sandbox session. It creates a private Home, installs
 
 ## Cage the provider in a container
 
-A `container` Sandbox runs the provider in a Docker container on an internal network. The provider has no network access, except to the hosts in `egress`, through a broker. Real credential values stay in the broker. The provider sees only placeholders in its environment, and the broker swaps each one in only for the hosts of that credential.
+A `container` Sandbox runs the provider in a Docker container on an internal network. The provider has no network access, except to the hosts in `networkPolicy` and the hosts of each credential, through a broker. Real credential values stay in the broker. The provider sees only placeholders in its environment, and the broker swaps each one in only for the hosts of that credential.
 
 ```ts [server/agents/review/agent.ts]
 import { codexDriver, defineAgent } from 'vite-hub/agent'
@@ -62,7 +62,7 @@ export default defineAgent({
     runtime: {
       kind: 'container',
       image: 'node:24-bookworm',
-      egress: { allow: ['registry.npmjs.org', 'api.openai.com', 'chatgpt.com'] },
+      networkPolicy: { allow: ['registry.npmjs.org', 'api.openai.com', 'chatgpt.com'] },
       credentials: {
         GH_TOKEN: {
           hosts: ['api.github.com', 'github.com', 'codeload.github.com'],
@@ -264,9 +264,6 @@ For each Invocation, the Driver adds to the Sandbox:
 - `driver.env` values for the provider process, which replace Sandbox `env` values with the same name.
 
 ViteHub rejects the Invocation when a declared Home file uses a path that the Driver writes.
-
-> [!WARNING]
-> Breaking change: the Driver no longer writes Skills to all three of `.agents/skills`, `.codex/skills`, and `.claude/skills`. A Codex Sandbox has them only in `$HOME/.agents/skills`, and a Claude Code Sandbox only in `$HOME/.claude/skills`. Outside a Sandbox, the Driver keeps Skills in a private folder outside the checkout. See [Give the provider its Skills](/docs/agents/agent-drivers#give-the-provider-its-skills).
 
 A session lasts one Invocation, so the provider does not resume its session next time. Send the context it needs in the prompt, Home files, or the checkout.
 

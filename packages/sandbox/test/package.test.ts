@@ -7,6 +7,8 @@ describe("@vite-hub/sandbox package contract", () => {
     await verifyBuiltPackageExports(new URL("../", import.meta.url), "@vite-hub/sandbox", [
       ".",
       "./internal/cloudflare",
+      "./internal/task/runtime/empty-registry",
+      "./internal/task/runtime/state",
       "./internal/toolchain",
       "./internal/vercel",
     ])

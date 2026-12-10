@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { H3 } from 'h3'
-import { build, createServer } from 'vite'
+import { build, createServer, type PluginOption } from 'vite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { hubChannels } from '@vite-hub/channels/vite'
 import { hubAgent } from '../src/vite.ts'
 import { discoverStandaloneChannels, standaloneChannelWebhookAliases } from '../src/vite/standalone-channels.ts'
 
@@ -27,14 +28,14 @@ async function app(files: Record<string, string>) {
   return root
 }
 
-async function server(root: string, aliases: Record<string, string> = {}, options?: Parameters<typeof hubAgent>[0]) {
+async function server(root: string, aliases: Record<string, string> = {}, options?: Parameters<typeof hubAgent>[0], plugins: PluginOption[] = []) {
   const packageRoot = fileURLToPath(new URL('..', import.meta.url))
   await mkdir(join(root, 'node_modules/@vite-hub'), { recursive: true })
   await symlink(packageRoot, join(root, 'node_modules/@vite-hub/agent'), 'dir')
   await symlink(join(packageRoot, '../workspace'), join(root, 'node_modules/@vite-hub/workspace'), 'dir')
   await symlink(join(packageRoot, '../channels'), join(root, 'node_modules/@vite-hub/channels'), 'dir')
   await symlink(join(packageRoot, '../../node_modules/h3'), join(root, 'node_modules/h3'), 'dir')
-  return await createServer({ root, configFile: false, appType: 'custom', logLevel: 'silent', plugins: [hubAgent(options)],
+  return await createServer({ root, configFile: false, appType: 'custom', logLevel: 'silent', plugins: [hubAgent(options), ...plugins],
     resolve: { alias: { '@vite-hub/agent/server/internal': join(packageRoot, 'src/server/internal.ts'), ...aliases } },
     server: { middlewareMode: true, watch: null } })
 }
@@ -108,6 +109,45 @@ export default defineChannel({
       const generated = await readFile(join(root, '.vitehub/agent/chat-webhook-route.ts'), 'utf8')
       expect(generated).toContain('"/api/intake/webhook":{"agent":"channel-intake","webhook":"intake"}')
       expect(generated).not.toContain('label')
+    } finally { await vite.close() }
+  }, 30_000)
+
+  it('runs the mention handler of a chat Channel once, without an Agent Definition', async () => {
+    vi.stubEnv('VITEHUB_CHANNELS', 'simulate')
+    vi.stubEnv('NODE_ENV', 'development')
+    const root = await app({ 'server/channels/discord.ts': `import { discord } from '@vite-hub/channels/adapters'
+import { defineChannel } from '@vite-hub/channels'
+export default defineChannel({
+  adapter: discord(),
+  on: { mention: event => { (globalThis[Symbol.for('test.mentions')] ??= []).push(event.data.text) } },
+})
+` })
+    expect(discoverStandaloneChannels(root)).toMatchObject([{ agent: 'channel-discord', gateway: true, inbound: true, paths: ['/_vitehub/channels/discord'] }])
+    const mentions = Symbol.for('test.mentions')
+    const vite = await server(root, {}, undefined, [hubChannels()])
+    try {
+      const { app } = await nitroApp(vite)
+      const body = JSON.stringify({ id: 'conversation-1', messages: [{ id: 'message-1', role: 'user', parts: [{ type: 'text', text: 'check https://example.com' }] }] })
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const delivered = await app.request('/_vitehub/channels/discord', { method: 'POST', body, headers: { 'content-type': 'application/json' } })
+        expect(delivered.status).toBe(200)
+        await delivered.text()
+      }
+      expect(Reflect.get(globalThis, mentions)).toEqual(['check https://example.com'])
+    } finally {
+      Reflect.deleteProperty(globalThis, mentions)
+      await vite.close()
+    }
+  }, 30_000)
+
+  it('hosts a Channel with no Agent without an Invocation journal, so recovery has no tables to read', async () => {
+    const root = await app({ 'server/channels/intake/index.ts': intake, 'server/channels/intake/label.ts': label })
+    const vite = await server(root)
+    try {
+      await nitroApp(vite)
+      const generated = await readFile(join(root, '.vitehub/agent/chat-webhook-route.ts'), 'utf8')
+      expect(generated).toMatch(/defineAgent\(\{ name: "channel-intake", invocations: false, /)
+      expect(generated).toContain('recoverSharedJournal: Object.hasOwn(standaloneChannelAgents, name)')
     } finally { await vite.close() }
   }, 30_000)
 
@@ -341,7 +381,7 @@ const options = { path: '/flat/one', aliases: ['/flat/old'], secret: false }
 const channel = channels.defineChannel({ adapter: adapters.webhook({ ...options }) })
 export default channel
 `,
-      'server/channels/teams/index.ts': `import { teams } from '@vite-hub/agent/channels'
+      'server/channels/teams/index.ts': `import { teams } from '@vite-hub/channels/adapters'
 import { defineChannel } from '@vite-hub/channels'
 export default defineChannel({ adapter: teams() })
 `,
@@ -368,7 +408,7 @@ export default defineChannel({ adapter: webhook({ path: '/api/intake', aliases: 
 
 describe('standalone Channel aliases', () => {
   it('preserves an explicitly configured owner for a shared path', () => {
-    const channels = [{ agent: 'channel-intake', handler: '/server/channels/intake.ts', inbound: true, name: 'intake', paths: ['/shared'] }]
+    const channels = [{ agent: 'channel-intake', agentOptions: [], checksSignature: true, gateway: false, handler: '/server/channels/intake.ts', inbound: true, name: 'intake', paths: ['/shared'], webhook: true }]
     expect(standaloneChannelWebhookAliases(channels, { '/shared': { agent: 'support', webhook: 'github' } })).toEqual({
       '/shared': { agent: 'support', webhook: 'github' },
     })

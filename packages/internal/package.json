@@ -28,6 +28,11 @@
       "import": "./dist/cli.js",
       "default": "./dist/cli.js"
     },
+    "./console-operations": {
+      "types": "./dist/console-operations/index.d.ts",
+      "import": "./dist/console-operations/index.js",
+      "default": "./dist/console-operations/index.js"
+    },
     "./console-signature": {
       "types": "./dist/console-signature.d.ts",
       "import": "./dist/console-signature.js",
@@ -57,6 +62,11 @@
       "types": "./dist/env.d.ts",
       "import": "./dist/env.js",
       "default": "./dist/env.js"
+    },
+    "./renames": {
+      "types": "./dist/renames/index.d.ts",
+      "import": "./dist/renames/index.js",
+      "default": "./dist/renames/index.js"
     },
     "./hints": {
       "types": "./dist/hints.d.ts",
@@ -153,6 +163,11 @@
       "import": "./dist/object.js",
       "default": "./dist/object.js"
     },
+    "./windows-1252": {
+      "types": "./dist/windows-1252.d.ts",
+      "import": "./dist/windows-1252.js",
+      "default": "./dist/windows-1252.js"
+    },
     "./operation-definition": {
       "types": "./dist/operation-definition.d.ts",
       "import": "./dist/operation-definition.js",
@@ -233,6 +248,11 @@
       "import": "./dist/runtime/vercel-hosted.js",
       "default": "./dist/runtime/vercel-hosted.js"
     },
+    "./runtime/vercel-oidc": {
+      "types": "./dist/runtime/vercel-oidc.d.ts",
+      "import": "./dist/runtime/vercel-oidc.js",
+      "default": "./dist/runtime/vercel-oidc.js"
+    },
     "./runtime/sqlite-wasm": {
       "types": "./dist/runtime/sqlite-wasm.d.ts",
       "import": "./dist/runtime/sqlite-wasm.js",
@@ -292,6 +312,11 @@
       "types": "./dist/runtime/page-account.d.ts",
       "import": "./dist/runtime/page-account.js",
       "default": "./dist/runtime/page-account.js"
+    },
+    "./runtime/page-actions": {
+      "types": "./dist/runtime/page-actions.d.ts",
+      "import": "./dist/runtime/page-actions.js",
+      "default": "./dist/runtime/page-actions.js"
     },
     "./runtime/page-pill": {
       "types": "./dist/runtime/page-pill.d.ts",
@@ -408,6 +433,11 @@
       "import": "./dist/build/bundle-options.js",
       "default": "./dist/build/bundle-options.js"
     },
+    "./build/content-storage": {
+      "types": "./dist/build/content-storage.d.ts",
+      "import": "./dist/build/content-storage.js",
+      "default": "./dist/build/content-storage.js"
+    },
     "./build/esbuild": {
       "types": "./dist/build/esbuild.d.ts",
       "import": "./dist/build/esbuild.js",
@@ -417,6 +447,11 @@
       "types": "./dist/build/rolldown.d.ts",
       "import": "./dist/build/rolldown.js",
       "default": "./dist/build/rolldown.js"
+    },
+    "./build/ast-walk": {
+      "types": "./dist/build/ast-walk.d.ts",
+      "import": "./dist/build/ast-walk.js",
+      "default": "./dist/build/ast-walk.js"
     },
     "./build/scan-module": {
       "types": "./dist/build/scan-module.d.ts",

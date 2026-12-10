@@ -10,8 +10,6 @@ import { VITEHUB_GENERATED_ROOT, VITEHUB_PROJECT_ROOT } from "@vite-hub/internal
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { build, createServer } from "vite"
 
-import { hubWorkflow } from "@vite-hub/workflow/vite"
-
 import { createEmail } from "../src/client.ts"
 import { renderEmailMarkdown } from "../src/markdown.ts"
 import { EMAIL_DEFINITION_ID, hubEmail, hubEmailOptionalPeerResolver, resolveEmailTemplateModulePath } from "../src/vite.ts"
@@ -259,6 +257,18 @@ describe("hubEmail", () => {
     expect(source).toContain("runWithCloudflareEnv(env,()=>resolveServerEnv(registry))")
   })
 
+  it("passes withIdempotency of the Database to the Email definition", async () => {
+    const root = await createTempProject()
+    const database = join(root, "database.mjs")
+    await writeFile(database, "export const withIdempotency = async () => []\n")
+    const plugin = hubEmail({ driver: "log", databaseImport: database } as Parameters<typeof hubEmail>[0])
+    await resolvePlugin(plugin, root)
+
+    const source = await loadConfiguredDefinition(plugin)
+    expect(source).toContain("get idempotency()")
+    expect(source).toContain("withIdempotency")
+  })
+
   it("wires the Cloudflare Email driver to its Worker binding", async () => {
     const root = await createTempProject()
     const plugin = hubEmail({ driver: "cloudflare" })
@@ -276,9 +286,8 @@ describe("hubEmail", () => {
 
     await resolvePlugin(plugin, root)
     const source = await loadConfiguredDefinition(plugin)
-    expect(source).toContain("cloudflare:email")
     expect(source).toContain("binding:env.EMAIL")
-    expect(source).toContain("EmailMessage")
+    expect(source).not.toContain("cloudflare:email")
     expect(source).not.toContain("fileURLToPath(import.meta.url)")
   })
 
@@ -522,57 +531,6 @@ describe("hubEmail", () => {
     await buildStart.call({ addWatchFile: vi.fn() })
     expect(await readFile(join(root, ".vitehub", "email", "templates", "monthly-recap.mjs"), "utf8"))
       .toContain("Updated template")
-  })
-
-  it("exposes its generated definition to explicitly selected Vercel Workflows", async () => {
-    const root = await createTempProject()
-    const plugin = hubEmail({
-      driver: "resend",
-      workflowDriver: "vercel",
-    } as Parameters<typeof hubEmail>[0])
-    const config = buildConfigHook(plugin)
-
-    expect(await config({ root })).toMatchObject({ resolve: { alias: [
-      { find: EMAIL_DEFINITION_ID, replacement: join(root, ".vitehub", "email", "definition.mjs") },
-    ] } })
-  })
-
-  it("exposes its generated definition to directly composed Vercel Workflows", async () => {
-    const root = await createTempProject()
-    await mkdir(join(root, "server", "emails"), { recursive: true })
-    await writeFile(join(root, "server", "emails", "monthly-recap.md"), "Hello there")
-    await symlink(join(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), process.platform === "win32" ? "junction" : "dir")
-    const workflow = hubWorkflow({ driver: "vercel" })
-    const server = await createServer({
-      appType: "custom",
-      configFile: false,
-      plugins: [
-        hubEmail({ driver: "resend" }),
-        workflow,
-      ],
-      root,
-      server: { middlewareMode: true },
-    })
-    try {
-      expect(server.config.plugins.find(plugin => plugin.name === "@vite-hub/email/vite"))
-        .toHaveProperty("api.getDefinition")
-      const contributions = await Promise.all([
-        workflow.vitehub?.workflow?.prepareScheduleRuntime?.(),
-        workflow.vitehub?.workflow?.prepareScheduleRuntime?.(),
-      ])
-      expect(contributions[0]).toMatchObject({
-        bundleAlias: {
-          [EMAIL_DEFINITION_ID]: join(root, ".vitehub", "email", "definition.mjs"),
-          "#vitehub/emails/monthly-recap": join(root, ".vitehub", "email", "templates", "monthly-recap.mjs"),
-        },
-      })
-      expect(contributions[1]).toMatchObject({ bundleAlias: contributions[0]?.bundleAlias })
-      await expect(readFile(join(root, ".vitehub", "email", "templates", "monthly-recap.mjs"), "utf8"))
-        .resolves.toContain("Hello there")
-    }
-    finally {
-      await server.close()
-    }
   })
 
   it("renders Email templates in development and materialized output without a Markdown import plugin", async () => {
@@ -1136,15 +1094,7 @@ describe("hubEmail", () => {
 
 })
 
-describe("renamed Email drivers", () => {
-  it("names the new driver for the former cloudflare-email", () => {
-    expect(() => hubEmail({ driver: "cloudflare-email" } as never)).toThrow(expect.objectContaining({
-      code: "EMAIL_UNKNOWN_DRIVER",
-      fix: expect.stringContaining("email: { driver: \"cloudflare\" }"),
-      why: expect.stringContaining("renamed this driver to \"cloudflare\""),
-    }))
-  })
-
+describe("unknown Email drivers", () => {
   it("keeps the driver list for a name that was never a driver", () => {
     expect(() => hubEmail({ driver: "postmark" } as never)).toThrow(expect.objectContaining({
       code: "EMAIL_UNKNOWN_DRIVER",

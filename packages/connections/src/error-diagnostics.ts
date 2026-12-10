@@ -57,7 +57,7 @@ const codes = {
   },
   CONNECTIONS_NEEDS_RECONNECT: {
     why: ({ apiKey, connection, message, problem }: { apiKey?: boolean, connection: string, message?: string, problem?: "approval" | "mutation" | "refresh-token" | "rejected" | "unauthorized" }): string => {
-      if (apiKey) return `The API key of Connection "${connection}" must be set again.`
+      if (apiKey) return `The key of Connection "${connection}" must be set again.`
       if (problem === "unauthorized") return `The provider rejected a new access token of Connection "${connection}" with 401${message ? `: ${message}` : ""}. The grant behind the token is no longer valid. ${connect(connection)}`
       if (problem === "approval") return `Connection "${connection}" must be connected again before requesting approval.`
       if (problem === "mutation") return `Connection "${connection}" has an unconfirmed token mutation. Confirm the provider outcome and repair its mutation lease before connecting again.`
@@ -72,7 +72,7 @@ const codes = {
   },
   CONNECTIONS_NOT_CONNECTED: {
     why: ({ apiKey, connection }: { apiKey?: boolean, connection: string }): string => {
-      if (apiKey) return `Connection "${connection}" uses an API key. Set it with \`vitehub connections set-key ${arg(connection)}\`.`
+      if (apiKey) return `Connection "${connection}" has no key, such as an API key or an app password. Set it with \`vitehub connections set-key ${arg(connection)}\`.`
       return `Connection "${connection}" is not connected. ${connect(connection)}`
     },
     fix: ({ apiKey, connection }: { apiKey?: boolean, connection: string }): string => {
@@ -114,8 +114,12 @@ const codes = {
     fix: "Request the action again, so that ViteHub creates a new approval for the current grant.",
   },
   CONNECTIONS_KEY_REJECTED: {
-    why: ({ provider }: { provider: string }): string => `Provider "${provider}" rejected the key.`,
-    fix: "Check the key in the provider dashboard, then set it again.",
+    why: ({ actual, expected, provider }: { actual?: string, expected?: string, provider: string }): string => expected
+      ? `The key signed in to ${provider} as @${actual}, but the Connection allows only @${expected}. ViteHub did not store it.`
+      : `Provider "${provider}" rejected the key.`,
+    fix: ({ expected }: { actual?: string, expected?: string, provider: string }): string => expected
+      ? `Set an app password of @${expected}, or change \`handle\` in the Connection Definition.`
+      : "Check the key in the provider dashboard, then set it again.",
   },
 
   // Config errors.
@@ -129,17 +133,24 @@ const codes = {
     fix: "Pass `actor` as `user:<id>` or `service:<id>` from server code. Agents get their actor from the Agent runtime.",
   },
   CONNECTIONS_INVALID_CONFIG: {
-    why: ({ name, problem }: { name?: string, problem: "activity-retention" | "database" | "path" | "segment" | "slash" | "type" }): string => {
+    why: ({ name, problem }: { name?: string, problem: "activity-retention" | "database" | "legacy-activity-retention" | "path" | "segment" | "slash" | "type" }): string => {
       if (problem === "database") return `connections.database must be a Database name, such as "users". Got ${JSON.stringify(name)}.`
-      if (problem === "activity-retention") return `Connections activityRetention.${name} must be a positive integer, or set activityRetention to false to keep all activity.`
+      if (problem === "activity-retention") return `Connections activityRetention.${name} must be positive, or set activityRetention to false to keep all activity.`
+      if (problem === "legacy-activity-retention") return "Connections activityRetention.maxAgeMs has been renamed to activityRetention.maxAge."
       if (problem === "type") return "Connections basePath must be a string."
       if (problem === "slash") return "Connections basePath must start with `/`."
       if (problem === "path") return "Connections basePath must be a pathname without a query or fragment."
       return "Connections basePath must include a route segment."
     },
-    fix: ({ problem }: { problem: "activity-retention" | "database" | "path" | "segment" | "slash" | "type" }): string => {
+    fix: ({ maxAgeMs, problem }: { maxAgeMs?: unknown, problem: "activity-retention" | "database" | "legacy-activity-retention" | "path" | "segment" | "slash" | "type" }): string => {
       if (problem === "database") return "Set `connections.database` to the name of a Database that the app defines, such as `\"default\"`."
-      if (problem === "activity-retention") return "Set `maxAgeMs` and `maxRecords` of `activityRetention` to positive integers, such as `activityRetention: { maxAgeMs: 1_209_600_000, maxRecords: 10_000 }`, or set `activityRetention: false` to keep all activity."
+      if (problem === "activity-retention") return "Set `maxAge` of `activityRetention` to a Duration and `maxRecords` to a positive integer, such as `activityRetention: { maxAge: \"14d\", maxRecords: 10_000 }`, or set `activityRetention: false` to keep all activity."
+      if (problem === "legacy-activity-retention") {
+        if (typeof maxAgeMs !== "number" || !Number.isSafeInteger(maxAgeMs) || maxAgeMs < 1) return "Replace `maxAgeMs` with `maxAge` and set it to a positive Duration string."
+        const day = 86_400_000
+        const duration = maxAgeMs % day === 0 ? `${maxAgeMs / day}d` : `${maxAgeMs}ms`
+        return `Replace \`maxAgeMs\` with \`maxAge: "${duration}"\` in \`activityRetention\`.`
+      }
       return "Set `basePath` to a pathname with a route segment and no query or fragment, such as `\"/_vitehub/connections\"`."
     },
   },
@@ -169,7 +180,8 @@ const codes = {
       : "Use the file name of the Connection Definition, for example `useConnection('github')`.",
   },
   CONNECTIONS_INVALID_PROVIDER: {
-    why: ({ connection, origin, problem }: { connection?: string, origin?: string, problem?: "chatgpt" | "fallback-key" }): string => {
+    why: ({ connection, origin, problem }: { connection?: string, origin?: string, problem?: "bluesky" | "chatgpt" | "fallback-key" }): string => {
+      if (problem === "bluesky") return "bluesky() requires a `handle` and a `service` origin that uses HTTPS, or HTTP for a loopback host, without a path."
       if (problem === "chatgpt") return "chatgpt() requires a non-empty appName and appVersion without control characters."
       if (problem === "fallback-key") return `The fallback key of Connection "${connection}" must contain 1 to 8192 visible ASCII characters.`
       if (origin) return `The API key provider origin ${origin} contains a wildcard. ViteHub sends the key only to exact origins.`
@@ -201,8 +213,8 @@ const codes = {
     fix: ({ missing }: { missing: string }): string => {
       if (missing === "key") return "Add `VITEHUB_CONNECTIONS_KEY=<key>` to `.env` (create the key with `openssl rand -base64 32`) and restart the server. On a host, set it as a secret."
       if (missing === "invalid-key") return "Correct the invalid entry in the configured variable. Each key must encode 32 bytes as base64 or hex. Keep the keys that decrypt stored tokens, then restart the server."
-      if (missing === "database") return "Build the app with `vitehub()` or `vite-hub/nuxt`, which turn on `database` for Connections, or call `setConnectionsRuntime({ definitions, store })` with a custom store."
-      return "Use the default Database-backed Connections runtime, or call `setConnectionsRuntime({ definitions, store })` with a store that supports the operation."
+      if (missing === "database") return "Build the app with `vitehub()` or `vite-hub/nuxt`, which turn on `database` for Connections, or call `setConnectionsRuntimeConfig({ definitions, store })` with a custom store."
+      return "Use the default Database-backed Connections runtime, or call `setConnectionsRuntimeConfig({ definitions, store })` with a store that supports the operation."
     },
   },
   CONNECTIONS_NOT_FOUND: {
@@ -220,12 +232,10 @@ const codes = {
   CONNECTIONS_AUTH_REQUIRED: {
     why: ({ problem }: { problem: "actor-policy" | "development" | "management-actor" }): string => {
       if (problem === "actor-policy") return "createConnectionsHandler() requires an actor policy."
-      if (problem === "management-actor") return "Connections management in a production build requires an actor module."
+      if (problem === "management-actor") return "The configured Connections management actor module path is blank."
       return "Connections management requires an actor module outside local development."
     },
-    fix: ({ problem }: { problem: "actor-policy" | "development" | "management-actor" }): string => problem === "management-actor"
-      ? "Set `connections: { management: { actor: './server/connections-auth.ts' } }`. The actor module decides who may manage Connections."
-      : "Pass an actor function to createConnectionsHandler(), or set an actor module.",
+    fix: "Pass an actor function to createConnectionsHandler(), or set an actor module.",
   },
   CONNECTIONS_AUTHORIZATION_EXPIRED: {
     why: "The authorization link expired or was already used. Each link works one time, for 10 minutes.",
@@ -302,6 +312,10 @@ const codes = {
   CONNECTIONS_CLI_CREDENTIAL_FILE_INVALID: {
     why: ({ problem }: { problem: string }): string => problem,
     fix: "Pass `--file` a ChatGPT credential file that `vitehub connections export` wrote, of at most 60 KiB, that only your user can read (`chmod 600`).",
+  },
+  CONNECTIONS_CLI_MANAGEMENT_OFF: {
+    why: ({ origin }: { origin: string }): string => `${origin} does not serve the Connections management route. A production build mounts it only when the ViteHub config sets \`connections.management\`.`,
+    fix: "Set `connections: { management: true }` in the ViteHub config, then build and deploy again. The route then accepts requests that a Console key signs. To use your own check, set `management: { actor: './server/connections-actor.ts' }` with a session-based actor such as the signed-in admin example at https://vitehub.dev/docs/connections/server-api#management-routes, and pass a manager's session cookie with `--cookie` or `VITEHUB_CONNECTIONS_COOKIE`.",
   },
   CONNECTIONS_CLI_REQUEST_FAILED: {
     why: ({ problem }: { problem: string }): string => problem,

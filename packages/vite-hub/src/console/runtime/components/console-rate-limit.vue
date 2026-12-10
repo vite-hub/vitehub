@@ -39,7 +39,7 @@ function message(failure: unknown, fallback: string): string {
   return failure instanceof Error && failure.message ? failure.message : fallback;
 }
 
-function expiry(resetAt: number | undefined): string {
+function expiry(resetAt: string | undefined): string {
   return resetAt === undefined ? "–" : consoleTimeOfDay(resetAt, { seconds: true });
 }
 
@@ -80,7 +80,7 @@ async function confirmReset(): Promise<void> {
     const result = await resetConsoleRateLimit(props.base, target.name, targetKey);
     resetOpen.value = false;
     if (result.status === "reset") toast.show({ title: "Counter reset" });
-    else toast.error(result.reason ?? "The provider could not reset this counter.");
+    else toast.error(result.reason ?? "The driver could not reset this counter.");
     await peek();
   } catch (failure) {
     resetOpen.value = false;
@@ -157,7 +157,8 @@ onBeforeUnmount(() => request?.abort());
       </div>
       <p v-else class="text-[13px] text-muted">{{ peeked.status === "unused" ? "No counter" : peeked.status === "unsupported" ? "Counter not readable" : "Counter unknown" }}: {{ peeked.reason }}</p>
       <p v-if="peeked.status === 'known' && peeked.scope === 'process'" class="text-xs text-muted">The counter exists only in this server process.</p>
-      <p class="text-xs text-dimmed">Provider: {{ peeked.provider }}</p>
+      <p v-else-if="peeked.status === 'known' && peeked.scope === 'global'" class="text-xs text-muted">One atomic counter that every server process shares.</p>
+      <p class="text-xs text-dimmed">Driver: {{ peeked.driver }}</p>
     </div>
 
     <ConsoleConfirm v-model:open="resetOpen" title="Reset this counter?" confirm-label="Reset" destructive :loading="resetting" @confirm="confirmReset">

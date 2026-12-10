@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { BlobNotFoundError, BlobServiceNotAvailable } from "@vercel/blob"
 import { registerWorkspace, resetWorkspaceRegistry } from "../src/core/registry.ts"
-import { useWorkspace } from "../src/core/use-tools.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { createWorkspaceSourceResolutionFacade } from "../src/sources/resolution.ts"
 import type { WritableWorkspaceFacade } from "../src/core/use.ts"
 import { checkGlobCwd, seedGlobCwdStore } from "./glob-cwd-checks.ts"
@@ -93,7 +93,7 @@ describe("Vercel Blob workspace store", () => {
     const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "append-alias")
     const definition = registerWorkspace("append-alias", { store })
-    const base = useWorkspace("append-alias", { mode: "write" })
+    const base = useWorkspaceFacade("append-alias", { mode: "write" })
     const invocation = { context: { entries: () => new Map<string, unknown>().entries(), get: () => undefined, has: () => false, toJSON: () => ({}) } }
     const resolved = (await createWorkspaceSourceResolutionFacade(base, definition, { invocation, overlay: true })).workspace as WritableWorkspaceFacade
 
@@ -169,7 +169,7 @@ describe("Vercel Blob workspace store", () => {
     blobMock.list.mockResolvedValueOnce({ blobs: [], cursor: "terminal", hasMore: false })
     const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "docs")
     await expect(store.list()).resolves.toEqual([])
-    expect(blobMock.list).toHaveBeenCalledTimes(2)
+    expect(blobMock.list).toHaveBeenCalledTimes(1)
   })
   it("loads @vercel/blob again on the next call after a failed load", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
@@ -185,20 +185,7 @@ describe("Vercel Blob workspace store", () => {
     await expect(store.readFile("notes.md")).resolves.toBeUndefined()
   })
 
-  it("prefers current-root entries over legacy entries", async () => {
-    process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
-    const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "docs")
-
-    await blobMock.put(".vitehub/workspaces/docs/files/readme.md", "legacy")
-    await blobMock.put("_vitehub/workspaces/docs/files/readme.md", "current")
-
-    await expect(store.list()).resolves.toEqual([
-      expect.objectContaining({ path: "readme.md", type: "file", size: 7 }),
-    ])
-    await expect(store.readFile("readme.md")).resolves.toMatchObject({ content: new TextEncoder().encode("current") })
-  })
-  it("slices current entries correctly when a custom prefix overlaps the legacy root", async () => {
+  it("slices current entries correctly when a custom prefix repeats the default root", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
     const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({
@@ -302,16 +289,12 @@ describe("Vercel Blob workspace store", () => {
     expect((await blobMock.list({ prefix: "_vitehub/workspaces/docs/" })).blobs).toEqual([])
   })
 
-  it.each(["current", "legacy", "missing", "clear"])("restores %s state when updating attributes fails", async (state) => {
+  it.each(["current", "missing", "clear"])("restores %s state when updating attributes fails", async (state) => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
     const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "docs")
     const original = { path: "readme.md", content: "original", mediaType: "text/markdown", metadata: { owner: "original" } }
-    if (state === "legacy") {
-      await blobMock.put(".vitehub/workspaces/docs/files/readme.md", original.content)
-      await blobMock.put(".vitehub/workspaces/docs/.vitehub/file-attributes/readme.md.json", JSON.stringify(original))
-    }
-    else if (state !== "missing") await store.writeFile(original.path, original)
+    if (state !== "missing") await store.writeFile(original.path, original)
     const before = await store.readFile(original.path)
     const failure = new Error("sidecar unavailable")
     if (state === "clear") blobMock.del.mockRejectedValueOnce(failure)
@@ -342,53 +325,11 @@ describe("Vercel Blob workspace store", () => {
     await expect(store.readFile(file.path)).resolves.toBeUndefined()
   })
 
-  it("scopes current and legacy attribute listings to the requested subtree", async () => {
-    process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
-    const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "docs")
-    await store.writeFile("dir/current.md", { path: "dir/current.md", content: "current", metadata: { root: "current" } })
-    await blobMock.put(".vitehub/workspaces/docs/files/dir/legacy.md", "legacy")
-    await blobMock.put(".vitehub/workspaces/docs/.vitehub/file-attributes/dir/legacy.md.json", JSON.stringify({ metadata: { root: "legacy" } }))
-
-    expect(await store.list("dir")).toEqual(expect.arrayContaining([
-      expect.objectContaining({ path: "dir/current.md", metadata: { root: "current" } }),
-      expect.objectContaining({ path: "dir/legacy.md", metadata: { root: "legacy" } }),
-    ]))
-    const attributePrefixes = blobMock.list.mock.calls.map(([options]) => options.prefix).filter(prefix => prefix?.includes("file-attributes"))
-    expect(attributePrefixes.toSorted()).toEqual([
-      ".vitehub/workspaces/docs/.vitehub/file-attributes/dir/",
-      "_vitehub/workspaces/docs/.vitehub/file-attributes/dir/",
-    ])
-  })
-
-  it.each(["current", "legacy"])("keeps %s bytes paired with attributes from the same root", async (root) => {
-    process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
-    const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "docs")
-    const selectedRoot = root === "current" ? "_vitehub/workspaces/docs" : ".vitehub/workspaces/docs"
-    const otherRoot = root === "current" ? ".vitehub/workspaces/docs" : "_vitehub/workspaces/docs"
-    await blobMock.put(`${selectedRoot}/files/readme.md`, root)
-    await blobMock.put(`${otherRoot}/.vitehub/file-attributes/readme.md.json`, JSON.stringify({ mediaType: "text/stale", metadata: { stale: true } }))
-
-    await expect(store.readFile("readme.md")).resolves.toEqual({ path: "readme.md", content: new TextEncoder().encode(root) })
-    expect(await store.stat("readme.md")).not.toHaveProperty("metadata")
-    expect(await store.stat("readme.md")).not.toHaveProperty("mediaType")
-    expect((await store.list())[0]).not.toHaveProperty("metadata")
-
-    const attributes = { mediaType: "text/markdown", metadata: { root } }
-    await blobMock.put(`${selectedRoot}/.vitehub/file-attributes/readme.md.json`, JSON.stringify(attributes))
-    await expect(store.readFile("readme.md")).resolves.toMatchObject(attributes)
-    await expect(store.stat("readme.md")).resolves.toMatchObject(attributes)
-    await expect(store.list()).resolves.toEqual([expect.objectContaining(attributes)])
-  })
-
-  it("downloads listing attributes concurrently with a bounded limit and current-root precedence", async () => {
+  it("downloads listing attributes concurrently with a bounded limit", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
     const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "docs")
     for (let index = 0; index < 20; index++) {
-      await blobMock.put(`.vitehub/workspaces/docs/files/${index}.md`, "legacy")
-      await blobMock.put(`.vitehub/workspaces/docs/.vitehub/file-attributes/${index}.md.json`, JSON.stringify({ metadata: { root: "legacy" } }))
       await store.writeFile(`${index}.md`, { path: `${index}.md`, content: "current", metadata: { index } })
     }
     const get = blobMock.get.getMockImplementation()!
@@ -535,22 +476,6 @@ describe("Vercel Blob workspace store", () => {
 
     await expect(store.readFile("docs")).resolves.toBeUndefined()
     await expect(store.readFile("docs/readme.md")).resolves.toBeUndefined()
-  })
-
-  it("removes files from the legacy root during migration", async () => {
-    process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
-    const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "docs")
-
-    await blobMock.put(".vitehub/workspaces/docs/files/legacy.md", "legacy")
-    await blobMock.put(".vitehub/workspaces/docs/files/archive/old.md", "old")
-    await store.rm("legacy.md")
-    await store.rm("archive", { recursive: true })
-
-    expect(blobMock.del).toHaveBeenCalledWith(".vitehub/workspaces/docs/files/legacy.md", { token: "token" })
-    expect(blobMock.del).toHaveBeenCalledWith(".vitehub/workspaces/docs/files/archive/old.md", { token: "token" })
-    await expect(store.readFile("legacy.md")).resolves.toBeUndefined()
-    await expect(store.readFile("archive/old.md")).resolves.toBeUndefined()
   })
 
   it("recognizes the not-found class of the loaded Blob SDK", async () => {

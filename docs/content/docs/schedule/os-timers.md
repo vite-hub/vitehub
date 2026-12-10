@@ -18,13 +18,13 @@ This CLI syncs photos every hour. `photo-sync install` installs the timer. The t
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { defineSchedule } from '@vite-hub/schedule'
-import { executeStaticSchedule } from '@vite-hub/schedule/runtime'
+import { executeStaticSchedule } from '@vite-hub/schedule/internal/runtime'
 import { installOsSchedule } from '@vite-hub/schedule/os'
 
 const photoSync = defineSchedule({
   cron: '0 * * * *',
   timeZone: 'Europe/Madrid',
-  async handler({ scheduledAt }) {
+  async run({ scheduledAt }) {
     console.log(`Syncing photos for ${scheduledAt.toISOString()}`)
   },
 })
@@ -65,7 +65,7 @@ The function returns `[error, unit]`. It does not throw when the OS cannot run t
 
 Set `scope: 'system'` to run the command when nobody is signed in. System scope needs root or an Administrator.
 
-`catchUp` is `true` by default. When the computer is off or asleep at a time, the OS runs the command once after it starts or wakes. launchd runs a missed time only after sleep, not after the Mac was off, and you cannot turn it off: `catchUp: false` is rejected on macOS. `randomDelaySeconds` starts each run up to that many seconds late on Linux and Windows.
+`catchUp` is `true` by default. When the computer is off or asleep at a time, the OS runs the command once after it starts or wakes. launchd runs a missed time only after sleep, not after the Mac was off, and you cannot turn it off: `catchUp: false` is rejected on macOS. `randomDelay` is a duration in whole seconds, such as `"5m"`. It starts each run up to that long late on Linux and Windows. A bare number or a negative value returns `SCHEDULE_OS_INVALID_OPTIONS`.
 
 ### Keep a Linux timer running after you sign out
 
@@ -144,7 +144,7 @@ The Process Runtime and the host crons run a skipped time once, at the next vali
 | `SCHEDULE_OS_INVALID_OPTIONS` | The name, cron, time zone, or an option is not valid, or `command[0]` is not an absolute path. |
 | `SCHEDULE_OS_CRON_UNSUPPORTED` | The OS cannot run the cron exactly. Windows rejects a cron that limits both the weekday and the month, and a cron that needs more than 48 triggers. Task Scheduler repeats a trigger in elapsed time, so a repetition that a clock change of the computer's zone would move becomes one trigger per time. macOS rejects a cron that needs more than 1000 calendar entries. |
 | `SCHEDULE_OS_NAME_TAKEN` | The OS has a timer, unit, plist, or task with that name that ViteHub did not install in that scope. `error.data.resource` names it. |
-| `SCHEDULE_OS_OPTION_UNSUPPORTED` | macOS gets `catchUp: false` or `randomDelaySeconds`. |
+| `SCHEDULE_OS_OPTION_UNSUPPORTED` | macOS gets `catchUp: false` or `randomDelay`. |
 | `SCHEDULE_OS_TIME_ZONE_UNSUPPORTED` | macOS or Windows cannot run the cron in `timeZone`. |
 | `SCHEDULE_OS_PERMISSION_REQUIRED` | System scope without root or an Administrator. |
 | `SCHEDULE_OS_PLATFORM_UNSUPPORTED` | The OS is not Linux, macOS, or Windows. |

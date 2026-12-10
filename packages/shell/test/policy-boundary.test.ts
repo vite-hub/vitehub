@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
-import { createShellRuntime } from "../src/index.ts"
+import { useShell } from "../src/index.ts"
+import { unwrap } from "./unwrap.ts"
 
 import type { ShellDriver } from "../src/index.ts"
 
@@ -22,9 +23,9 @@ const driver: ShellDriver = {
 describe("shell runtime policy boundaries", () => {
   it("does not inherit policy limits from a prototype", async () => {
     const policy = Object.create({ maxShellCalls: 0 }) as { maxShellCalls?: number }
-    const runtime = createShellRuntime({ driver, policy })
+    const runtime = useShell({ driver, policy })
 
-    await expect(runtime.exec("echo ok")).resolves.toMatchObject({
+    await expect(unwrap(runtime.exec("echo ok"))).resolves.toMatchObject({
       event: "command_finished",
       stdout: "ok",
     })
@@ -32,10 +33,10 @@ describe("shell runtime policy boundaries", () => {
 
   it("snapshots policy values when the runtime is created", async () => {
     const policy = { maxShellCalls: 1 }
-    const runtime = createShellRuntime({ driver, policy })
+    const runtime = useShell({ driver, policy })
     policy.maxShellCalls = 0
 
-    await expect(runtime.exec("echo ok")).resolves.toMatchObject({
+    await expect(unwrap(runtime.exec("echo ok"))).resolves.toMatchObject({
       event: "command_finished",
       stdout: "ok",
     })

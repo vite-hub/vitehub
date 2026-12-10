@@ -120,11 +120,42 @@ function status(code: string): number {
   }
 }
 
+const textEncoder = new TextEncoder()
+
+function matchesIfNoneMatch(header: string | null, etag: string): boolean {
+  if (!header) return false
+  if (header.trim() === "*") return true
+  const target = etag.replace(/^W\//, "")
+  return header.match(/(?:W\/)?"[^"]*"/g)?.some(tag => tag.replace(/^W\//, "") === target) ?? false
+}
+
+async function weakEtag(text: string): Promise<string> {
+  const bytes = textEncoder.encode(text)
+  const digest = new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", bytes))
+  let hex = ""
+  for (let index = 0; index < 16; index++) hex += digest[index]!.toString(16).padStart(2, "0")
+  return `W/"${hex}"`
+}
+
 function json(value: unknown, init: ResponseInit = {}): Response {
   const headers = new Headers(init.headers)
   headers.set("content-type", "application/json; charset=utf-8")
   headers.set("cache-control", "private, no-store")
   return new Response(JSON.stringify(value), { ...init, headers })
+}
+
+async function conditionalJson(request: Request, value: unknown): Promise<Response> {
+  const body = JSON.stringify(value)
+  const etag = await weakEtag(body)
+  const headers = new Headers({
+    "cache-control": "private, no-store",
+    etag,
+  })
+  if (matchesIfNoneMatch(request.headers.get("if-none-match"), etag)) {
+    return new Response(null, { headers, status: 304 })
+  }
+  headers.set("content-type", "application/json; charset=utf-8")
+  return new Response(body, { headers })
 }
 
 function failure(error: ResultError): Response {
@@ -506,7 +537,7 @@ export function createCommentsHandler(options: CommentsHandlerOptions): { fetch(
         return await act(request, "read", async (who) => {
           await mayRead(who, query.subject)
           return await commentActions.list(query, who)
-        }, async (threads, who) => json({ data: await Promise.all(threads.map(thread => permissions(who, thread))), people: await people(who, threads) }))
+        }, async (threads, who) => conditionalJson(request, { data: await Promise.all(threads.map(thread => permissions(who, thread))), people: await people(who, threads) }))
       }
       if (method === "POST") {
         const parsed = v.safeParse(createBody, await readJson(request))

@@ -302,8 +302,7 @@ export async function createPostgresRealtimeBus(connection: ({ client: unknown }
   try {
     await sql.begin(async (transaction) => {
       await transaction`select pg_advisory_xact_lock(${postgresSetupLock})`
-      await transaction`create table if not exists vitehub_realtime_rooms (namespace text not null, room_key text not null, epoch text not null, digest text, state bytea not null, updated_at timestamptz not null default now(), primary key (namespace, room_key))`
-      await transaction`alter table vitehub_realtime_rooms add column if not exists pending boolean not null default false`
+      await transaction`create table if not exists vitehub_realtime_rooms (namespace text not null, room_key text not null, epoch text not null, digest text, state bytea not null, pending boolean not null default false, updated_at timestamptz not null default now(), primary key (namespace, room_key))`
       await transaction`create table if not exists vitehub_realtime_messages (id bigserial primary key, payload bytea not null, created_at timestamptz not null default now())`
     })
   }

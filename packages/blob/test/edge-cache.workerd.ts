@@ -7,7 +7,7 @@ import type { BlobDriverAdapter, BlobObject } from "../src/types.ts"
 function memoryStore() {
   const objects = new Map<string, Blob>()
   const reads: string[] = []
-  const object = (pathname: string, body: Blob): BlobObject => ({ contentType: body.type, customMetadata: {}, httpEtag: "\"1\"", httpMetadata: {}, pathname, size: body.size, uploadedAt: new Date(0) })
+  const object = (pathname: string, body: Blob): BlobObject => ({ contentType: body.type, metadata: {}, etag: "\"1\"", pathname, size: body.size, uploadedAt: new Date(0) })
   const driver: BlobDriverAdapter<object> = {
     name: "memory",
     options: {},
@@ -21,7 +21,7 @@ function memoryStore() {
       const body = objects.get(pathname)
       return body ? object(pathname, body) : null
     },
-    async list() { return { blobs: [], hasMore: false } },
+    async list() { return { cursor: null, folders: [], items: [] } },
     async put(pathname, body) {
       const blob = body instanceof Blob ? body : new Blob([String(body)])
       objects.set(pathname, blob)

@@ -17,7 +17,7 @@ import { validBabysitterAdmission, type BabysitterAdmissionOptions } from "./bab
 import { validWarmWorkspaces, type BabysitterWarmWorkspaces } from "./babysitter/pr-workspaces.ts";
 import type { BabysitterMainRepair } from "./babysitter/main-repair.ts";
 import { channelAdapter, defineChannelTrigger } from "@vite-hub/agent/channels";
-import { channelEnvValue } from "@vite-hub/agent/channels";
+import { channelEnvValue } from "@vite-hub/channels/server";
 import { agentProcessHostIntake, withAgentProcessHost, type AgentProcessHostContribution } from "@vite-hub/agent/process";
 import { hasRuntimeType, isRuntimeRecord } from "./internal/runtime-type.ts";
 import { githubAuthorAssociations } from "./babysitter/pull-request-filter.ts";
@@ -311,8 +311,6 @@ export interface BabysitterPassResult {
   wait?: BabysitterPassWait;
   /** Current HEAD whose full feedback and failed checks were inspected and addressed. */
   reviewedHead?: string;
-  /** Legacy explicit check checkpoint, accepted while existing provider output migrates. */
-  waitForChecksHead?: string;
   /** Highest class of valid finding in the automated reviews of the head the pass started on. Read with `minorReviewRounds`. */
   automatedReview?: AutomatedReviewClass;
 }

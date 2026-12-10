@@ -3,7 +3,9 @@ import { toArray } from "@vite-hub/internal/arrays"
 import { isPlainObject } from "@vite-hub/internal/object"
 
 import type { BlobDriverAdapter, BlobObject, BlobPutBody, BlobPutOptions, NetlifyBlobsStoreConfig } from "../types.ts"
+import { netlifyBlobsCapabilities } from "../capabilities.ts"
 import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
+import { readBlobBytes } from "../internal/bounded-read.ts"
 import isBlob from "../internal/is-blob.ts"
 
 type StoredMetadata = {
@@ -11,10 +13,6 @@ type StoredMetadata = {
   __lastModified?: number
   __size?: number
   __user?: Record<string, string>
-  contentType?: string
-  customMetadata?: Record<string, string>
-  size?: number
-  uploadedAt?: string
   [key: string]: unknown
 }
 
@@ -70,35 +68,17 @@ function isStringRecord(value: unknown): value is Record<string, string> {
     && Object.values(value).every(isString)
 }
 
-function isValidDateString(value: unknown): value is string {
-  return isString(value) && !Number.isNaN(Date.parse(value))
-}
-
-function metadataEnvelope(metadata: StoredMetadata): "files-sdk" | "legacy" | undefined {
-  if (
-    isString(metadata.__contentType)
+function isFilesSdkEnvelope(metadata: StoredMetadata): boolean {
+  return isString(metadata.__contentType)
     && isNumber(metadata.__lastModified)
     && Number.isFinite(metadata.__lastModified)
     && isNumber(metadata.__size)
     && Number.isFinite(metadata.__size)
     && metadata.__size >= 0
-  ) return "files-sdk"
-  if (
-    isString(metadata.contentType)
-    && isNumber(metadata.size)
-    && Number.isFinite(metadata.size)
-    && metadata.size >= 0
-    && isValidDateString(metadata.uploadedAt)
-  ) return "legacy"
-  return undefined
 }
 
-function rawCustomMetadata(metadata: StoredMetadata, envelope = metadataEnvelope(metadata)): Record<string, string> {
-  const reservedFields = envelope === "files-sdk"
-    ? new Set(["__contentType", "__lastModified", "__size", "__user"])
-    : envelope === "legacy"
-      ? new Set(["contentType", "customMetadata", "size", "uploadedAt"])
-      : new Set<string>()
+function rawCustomMetadata(metadata: StoredMetadata, envelope = isFilesSdkEnvelope(metadata)): Record<string, string> {
+  const reservedFields = envelope ? new Set(["__contentType", "__lastModified", "__size", "__user"]) : new Set<string>()
   return Object.fromEntries(Object.entries(metadata).flatMap(([key, value]): [string, string][] =>
     !reservedFields.has(key) && isString(value) ? [[key, value]] : [],
   ))
@@ -125,7 +105,7 @@ function readProperty(value: unknown, key: string) {
     : undefined
 }
 
-function decodeCursor(cursor: string | undefined): FoldedCursor {
+function decodeCursor(cursor: string | null | undefined): FoldedCursor {
   if (!cursor) return { directoriesConsumed: false, index: 0 }
   if (!/^[A-Za-z0-9_-]*$/.test(cursor) || cursor.length % 4 === 1) throw blobErrors.BLOB_INVALID_CURSOR()
   const decoded = decodeBase64(cursor)
@@ -218,7 +198,7 @@ function resolveNetlifyConnection(options: NetlifyBlobsStoreConfig): ResolvedNet
   const siteID = options.siteID ?? context.siteID
   const token = options.token ?? context.token
   if (!siteID || !token) {
-    throw blobErrorDiagnostics.BLOB_R0006({ message: "The environment has not been configured to use Netlify Blobs. Supply siteID and token when creating the store." })
+    throw blobErrorDiagnostics.BLOB_NETLIFY_CONTEXT_MISSING({ message: "The environment has not been configured to use Netlify Blobs. Supply siteID and token when creating the store." })
   }
   return { context, siteID, token }
 }
@@ -232,16 +212,16 @@ function createListPageFetcher(options: NetlifyBlobsStoreConfig, connection: Res
     ? options.consistency === "strong" ? context.uncachedEdgeURL : context.edgeURL
     : undefined
   if (options.consistency === "strong" && context.edgeURL && !edgeURL) {
-    throw blobErrorDiagnostics.BLOB_R0007({ message: "Netlify Blobs strong consistency requires an uncached edge URL." })
+    throw blobErrorDiagnostics.BLOB_NETLIFY_STRONG_CONSISTENCY_UNAVAILABLE({ message: "Netlify Blobs strong consistency requires an uncached edge URL." })
   }
 
   return async (parameters: Record<string, string>) => {
     const region = options.deployScoped && edgeURL ? context.primaryRegion : undefined
     if (options.deployScoped && !context.deployID) {
-      throw blobErrorDiagnostics.BLOB_R0008({ message: "The environment has not been configured with a Netlify deploy ID." })
+      throw blobErrorDiagnostics.BLOB_NETLIFY_DEPLOY_ID_MISSING({ message: "The environment has not been configured with a Netlify deploy ID." })
     }
     if (options.deployScoped && edgeURL && !region) {
-      throw blobErrorDiagnostics.BLOB_R0009({ message: "Netlify Blobs deploy stores require a primary region when using the edge endpoint." })
+      throw blobErrorDiagnostics.BLOB_NETLIFY_DEPLOY_REGION_MISSING({ message: "Netlify Blobs deploy stores require a primary region when using the edge endpoint." })
     }
     const storePath = `${region ? `region:${region}/` : ""}${siteID}/${storeName}`
     const url = edgeURL
@@ -266,11 +246,11 @@ async function listPage(fetchPage: (parameters: Record<string, string>) => Promi
   }
   if (response.status !== 200) {
     await response.body?.cancel()
-    throw blobErrorDiagnostics.BLOB_R0010({ message: `Netlify Blobs list failed with status ${response.status}.` })
+    throw blobErrorDiagnostics.BLOB_NETLIFY_LIST_RESPONSE_INVALID({ message: `Netlify Blobs list failed with status ${response.status}.` })
   }
   const body: unknown = await response.json()
   if (!isPlainObject(body)) {
-    throw blobErrorDiagnostics.BLOB_R0010({ message: "Netlify Blobs list returned an invalid response." })
+    throw blobErrorDiagnostics.BLOB_NETLIFY_LIST_RESPONSE_INVALID({ message: "Netlify Blobs list returned an invalid response." })
   }
   const blobs = Object.hasOwn(body, "blobs") ? readProperty(body, "blobs") : []
   const directories = Object.hasOwn(body, "directories") ? readProperty(body, "directories") : []
@@ -280,32 +260,32 @@ async function listPage(fetchPage: (parameters: Record<string, string>) => Promi
     || !Array.isArray(directories)
     || (nextCursor !== undefined && !isString(nextCursor))
   ) {
-    throw blobErrorDiagnostics.BLOB_R0010({ message: "Netlify Blobs list returned an invalid response." })
+    throw blobErrorDiagnostics.BLOB_NETLIFY_LIST_RESPONSE_INVALID({ message: "Netlify Blobs list returned an invalid response." })
   }
   const normalizedBlobs: NetlifyListBlob[] = []
   for (const value of blobs) {
     const etag = readProperty(value, "etag")
     const key = readProperty(value, "key")
     if (!isString(etag) || !isString(key)) {
-      throw blobErrorDiagnostics.BLOB_R0010({ message: "Netlify Blobs list returned an invalid response." })
+      throw blobErrorDiagnostics.BLOB_NETLIFY_LIST_RESPONSE_INVALID({ message: "Netlify Blobs list returned an invalid response." })
     }
     const blob: NetlifyListBlob = { etag, key }
     const size = readProperty(value, "size")
     if (size !== undefined && (!isNumber(size) || !Number.isFinite(size) || size < 0)) {
-      throw blobErrorDiagnostics.BLOB_R0010({ message: "Netlify Blobs list returned an invalid response." })
+      throw blobErrorDiagnostics.BLOB_NETLIFY_LIST_RESPONSE_INVALID({ message: "Netlify Blobs list returned an invalid response." })
     }
     if (isNumber(size)) blob.size = size
     for (const field of ["last_modified", "lastModified", "uploaded_at", "uploadedAt"] as const) {
       const timestamp = readProperty(value, field)
       if (timestamp !== undefined && !isString(timestamp)) {
-        throw blobErrorDiagnostics.BLOB_R0010({ message: "Netlify Blobs list returned an invalid response." })
+        throw blobErrorDiagnostics.BLOB_NETLIFY_LIST_RESPONSE_INVALID({ message: "Netlify Blobs list returned an invalid response." })
       }
       if (isString(timestamp)) blob[field] = timestamp
     }
     normalizedBlobs.push(blob)
   }
   if (!directories.every(isString)) {
-    throw blobErrorDiagnostics.BLOB_R0010({ message: "Netlify Blobs list returned an invalid response." })
+    throw blobErrorDiagnostics.BLOB_NETLIFY_LIST_RESPONSE_INVALID({ message: "Netlify Blobs list returned an invalid response." })
   }
   return {
     blobs: normalizedBlobs,
@@ -345,27 +325,18 @@ function toBlobObject(
   etag: string | undefined,
   metadata: StoredMetadata = {},
 ): BlobObject {
-  const envelope = metadataEnvelope(metadata)
-  const contentType = envelope === "files-sdk"
-    ? metadata.__contentType
-    : envelope === "legacy" ? metadata.contentType : undefined
+  const envelope = isFilesSdkEnvelope(metadata)
+  const contentType = envelope ? metadata.__contentType : undefined
   let customMetadata = rawCustomMetadata(metadata, envelope)
-  if (isStringRecord(metadata.customMetadata)) customMetadata = { ...customMetadata, ...metadata.customMetadata }
   if (isStringRecord(metadata.__user)) customMetadata = { ...customMetadata, ...metadata.__user }
-  const metadataSize = envelope === "files-sdk"
-    ? metadata.__size
-    : envelope === "legacy" ? metadata.size : undefined
-  const size = metadataSize ?? 0
-  const uploadedAt = envelope === "files-sdk"
-    ? new Date(metadata.__lastModified!)
-    : envelope === "legacy" ? new Date(metadata.uploadedAt!) : new Date(0)
+  const metadataSize = envelope ? metadata.__size : undefined
+  const uploadedAt = envelope ? new Date(metadata.__lastModified!) : new Date(0)
   return {
     contentType,
-    customMetadata,
-    httpEtag: etag,
-    httpMetadata: contentType ? { contentType } : {},
+    etag,
+    metadata: customMetadata,
     pathname,
-    size,
+    ...(metadataSize === undefined ? {} : { size: metadataSize }),
     uploadedAt,
   }
 }
@@ -374,9 +345,8 @@ function listedBlobObject(listed: NetlifyListBlob): BlobObject {
   const uploadedAt = listed.uploaded_at ?? listed.uploadedAt ?? listed.last_modified ?? listed.lastModified
   return {
     contentType: undefined,
-    customMetadata: {},
-    httpEtag: listed.etag,
-    httpMetadata: {},
+    etag: listed.etag,
+    metadata: {},
     pathname: listed.key,
     ...(listed.size === undefined ? {} : { size: listed.size }),
     uploadedAt: uploadedAt ? new Date(uploadedAt) : new Date(0),
@@ -411,7 +381,7 @@ export function createDriver(options: NetlifyBlobsStoreConfig): BlobDriverAdapte
       __contentType: contentType,
       __lastModified: uploadedAt.getTime(),
       __size: size,
-      __user: putOptions.customMetadata,
+      __user: putOptions.metadata,
     }
     const result = await store.set(pathname, normalizedBody, { metadata, ...condition })
     return condition && !result.modified ? null : toBlobObject(pathname, result.etag, metadata)
@@ -420,6 +390,7 @@ export function createDriver(options: NetlifyBlobsStoreConfig): BlobDriverAdapte
   return {
     name: options.driver,
     options,
+    capabilities: netlifyBlobsCapabilities,
     async delete(pathnames) {
       await Promise.all(toArray(pathnames).map(pathname => store.delete(pathname)))
     },
@@ -427,15 +398,19 @@ export function createDriver(options: NetlifyBlobsStoreConfig): BlobDriverAdapte
       const result = await store.getWithMetadata(pathname, { consistency: options.consistency, type: "blob" })
       if (!result) return null
       const metadata = result.metadata as StoredMetadata
-      const envelope = metadataEnvelope(metadata)
-      const contentType = envelope === "files-sdk"
-        ? metadata.__contentType
-        : envelope === "legacy" ? metadata.contentType : undefined
+      const contentType = isFilesSdkEnvelope(metadata) ? metadata.__contentType : undefined
       return new Blob([result.data], { type: contentType ?? result.data.type })
     },
     async getArrayBuffer(pathname) {
       const result = await store.getWithMetadata(pathname, { consistency: options.consistency, type: "arrayBuffer" })
       return result?.data || null
+    },
+    async getBounded(pathname, maxBytes) {
+      const result = await store.getWithMetadata(pathname, { consistency: options.consistency, type: "stream" })
+      if (!result) return null
+      const { contentType, size } = toBlobObject(pathname, result.etag, result.metadata)
+      const bytes = await readBlobBytes(pathname, maxBytes, result.data, size)
+      return new Blob([bytes], { type: contentType ?? "" })
     },
     async head(pathname) {
       const result = await store.getMetadata(pathname, { consistency: options.consistency })
@@ -479,7 +454,7 @@ export function createDriver(options: NetlifyBlobsStoreConfig): BlobDriverAdapte
         if (hasMore) break
         if (!page.next_cursor) break
         if (seenProviderCursors.has(page.next_cursor)) {
-          throw blobErrorDiagnostics.BLOB_R0017({ message: "Netlify Blobs listing returned a repeated pagination cursor." })
+          throw blobErrorDiagnostics.BLOB_LIST_CURSOR_REPEATED({ message: "Netlify Blobs listing returned a repeated pagination cursor." })
         }
         seenProviderCursors.add(page.next_cursor)
         providerCursor = page.next_cursor
@@ -487,10 +462,9 @@ export function createDriver(options: NetlifyBlobsStoreConfig): BlobDriverAdapte
         directoriesConsumed = false
       }
       return {
-        blobs: selected.map(listedBlobObject),
-        cursor: hasMore && nextCursor ? encodeCursor(nextCursor) : undefined,
-        folders: listOptions.folded ? [...folders] : undefined,
-        hasMore,
+        cursor: hasMore && nextCursor ? encodeCursor(nextCursor) : null,
+        folders: listOptions.folded ? [...folders] : [],
+        items: selected.map(listedBlobObject),
       }
     },
     put: (pathname, body, putOptions = {}) => write(pathname, body, putOptions),

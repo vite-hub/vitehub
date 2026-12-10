@@ -16,7 +16,7 @@ export interface WorkflowDevRunRecord {
   createdAt: Date
   error?: unknown
   id: string
-  provider: WorkflowDriver
+  driver: WorkflowDriver
   result?: unknown
   startedAt?: Date
   status: "completed" | "failed" | "queued" | "running"
@@ -36,7 +36,7 @@ export interface WorkflowDevRecorder {
   /** The recorded runs, newest first. */
   list(): WorkflowDevRunRecord[]
   /** Records a new queued run. */
-  start(workflow: string, id: string, provider: WorkflowDriver): WorkflowDevRunner
+  start(workflow: string, id: string, driver: WorkflowDriver): WorkflowDevRunner
   /** Runs one step and records it on the active run. */
   step<T>(name: string, run: () => T | Promise<T>): Promise<T>
 }

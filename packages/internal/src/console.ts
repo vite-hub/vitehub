@@ -392,6 +392,8 @@ export interface ViteHubConsoleDocumentCollection {
   schema: Record<string, unknown>
   /** String field that names a document in lists, for example `title`. Lists use the id without it. */
   titleField?: string
+  /** The order that the list starts with. Documents without a sort in the request use it. */
+  sort?: { field: string, direction: "asc" | "desc" }
   /** Comark components that bodies may use. The editor offers them in its insert menu. */
   components?: readonly ViteHubConsoleDocumentComponent[]
   /**
@@ -549,8 +551,12 @@ export interface ViteHubConsoleDocument {
   /** When the document last changed on the draft, as an ISO timestamp, or null when the owner cannot tell. */
   updatedAt: string | null
   state?: ViteHubConsoleDocumentState
+  /** The draft must be published together with the other side of a pending rename. */
+  pendingRename?: true
   /** Public URL path of the document, such as `/blog/hello`, when the owner maps documents to pages. */
   url?: string | null
+  /** App-relative route for a token-free draft share link, when the app supports direct previews. */
+  draftSharePath?: string
   /** The scheduled publish of the document, when it has one. */
   schedule?: ViteHubConsoleDocumentSchedule
   /**
@@ -577,6 +583,19 @@ export interface ViteHubConsoleDocument {
   source?: { path: string, digest: string }
   /** The state of each translation of the document, by locale, in a collection with `locales`. */
   translations?: Record<string, ViteHubConsoleDocumentTranslationState>
+  /**
+   * The draft documents the user may read that refer to this one, such as posts whose `author` names it. Only `get` of
+   * a draft sets it, and only when another document refers to this one. A rename or delete does not change them.
+   */
+  usedIn?: ViteHubConsoleDocumentLink[]
+}
+
+/** A stored version of a document that refers to another document. */
+export interface ViteHubConsoleDocumentLink {
+  collection: string
+  id: string
+  locale?: string
+  title: string
 }
 
 /** One stored file as written, without parsing or validation, so any version can be shown and compared. */
@@ -602,11 +621,13 @@ export interface ViteHubConsoleDocumentRevision {
   id: string
   ref: string
   createdAt: string
-  /** `save`, `remove`, `restore`, or `publish`. */
+  /** `save`, `remove`, `restore`, `rename`, or `publish`. */
   action: string
   message?: string
   /** Display name of the person or Agent that made the change, when recorded. */
   author?: string
+  /** The id the document had before a `rename` revision. */
+  renamedFrom?: string
 }
 
 export interface ViteHubConsoleDocumentPublished {
@@ -634,6 +655,16 @@ export interface ViteHubConsoleDocumentOverviewCollection {
   changes: ViteHubConsoleDocumentPendingChange[]
   /** Every document with a scheduled publish, soonest first. Its length is the collection's scheduled count. */
   scheduled: ViteHubConsoleDocumentScheduledChange[]
+  /** The three readable documents changed last, newest first. Empty when `activity` is 0. */
+  recent: ViteHubConsoleDocumentRecent[]
+}
+
+/** One document that someone changed lately, for the dashboard row of its collection. */
+export interface ViteHubConsoleDocumentRecent {
+  id: string
+  title: string
+  /** When the latest revision that changed the document was made, as an ISO timestamp. */
+  updatedAt: string
 }
 
 /** One document with a scheduled publish, for the dashboard. */
@@ -871,6 +902,12 @@ export interface ViteHubConsoleDocumentActions {
   /** `live: true` when the tab edits in the live room of the document, which holds the lease for everyone in it. */
   remove(input: { collection: string, id: string, ifDigest: string, session?: string, live?: boolean, locale?: string }, context: ViteHubConsoleDocumentActionContext): MaybePromise<void>
   /**
+   * Moves a document and its translations to the id `to` on the draft, and returns it at `to`. `ifDigest` is the draft
+   * digest that the editor read. Fails with `409 CONTENT_RENAME_TARGET_EXISTS` when the draft has `to`, and with
+   * `409 CONTENT_RENAME_SCHEDULED` while a schedule publishes `id`. A singleton has no rename.
+   */
+  rename(input: { collection: string, id: string, to: string, ifDigest: string, session?: string, live?: boolean }, context: ViteHubConsoleDocumentActionContext): MaybePromise<ViteHubConsoleDocument>
+  /**
    * Publishes exactly the reviewed drafts. When a draft digest no longer matches, it publishes nothing and fails with
    * `WORKSPACE_CONFLICT` and `details.documents`: `{ id, expected, actual }` for each document that changed.
    */
@@ -906,7 +943,7 @@ export interface ViteHubConsoleDocumentActions {
 
 export type ViteHubConsoleDocumentActionName = Exclude<keyof ViteHubConsoleDocumentActions, "collections" | "mediaAccess" | "setup">
 
-export const viteHubConsoleDocumentActionNames: readonly ViteHubConsoleDocumentActionName[] = ["get", "list", "overview", "preview", "publish", "raw", "references", "remove", "resolve", "restore", "revisions", "save", "schedule", "search", "session", "sessions", "unschedule"]
+export const viteHubConsoleDocumentActionNames: readonly ViteHubConsoleDocumentActionName[] = ["get", "list", "overview", "preview", "publish", "raw", "references", "remove", "rename", "resolve", "restore", "revisions", "save", "schedule", "search", "session", "sessions", "unschedule"]
 
 /** Creates the document actions from the namespace of the application module that `entry` found. */
 export type ViteHubConsoleDocumentActionsFactory = (module: Record<string, unknown>) => ViteHubConsoleDocumentActions

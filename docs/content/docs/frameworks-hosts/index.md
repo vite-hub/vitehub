@@ -1,25 +1,15 @@
 ---
-title: Frameworks and hosts
-description: Choose a framework integration and a host, and see what ViteHub builds for each host.
+title: Hosts
+description: Choose a deployment host, and see what ViteHub builds and deploys for each host.
 navigation.title: Overview
 navigation.order: 40
 navigation.group: Choose a target
 icon: i-lucide-network
 ---
 
-Pick one framework integration and one deployment host. A host is a named target, such as `node` or `cloudflare`. At build time, ViteHub finds your Definitions and writes the files and bindings that the host needs. Your code keeps ViteHub imports, not generated paths or provider SDKs.
+Pick one deployment host. A host is a named target, such as `node` or `cloudflare`. At build time, ViteHub finds your Definitions and writes the files and bindings that the host needs. Your code keeps ViteHub imports, not generated paths or provider SDKs.
 
-## Choose a framework
-
-| Framework | Register | Guide |
-| --- | --- | --- |
-| Vite | `vitehub()` from `vite-hub`. It includes Nitro's Vite plugin. | [Installation](/docs/getting-started/installation) |
-| Nuxt | The `vite-hub/nuxt` module, on Nuxt 4.7 with `nitro` and ViteHub 0.5.1 or newer, or on Nuxt 5 | [Nuxt](/docs/frameworks-hosts/nuxt) |
-
-Both build the server output with Nitro.
-[Nitro and UnJS](/docs/frameworks-hosts/nitro-unjs) explains where ViteHub
-packages register Nitro handlers. To move a Nuxt app off NuxtHub, read
-[Migrate from NuxtHub](/docs/compare/nuxthub#migrate-from-nuxthub).
+Frameworks register ViteHub and build the server with Nitro. See the [Frameworks overview](/docs/frameworks) to choose one. [How ViteHub uses Nitro](/docs/frameworks/nitro#how-vitehub-uses-nitro) explains where ViteHub packages register Nitro handlers. To move a Nuxt app off NuxtHub, read [Migrate from NuxtHub](/docs/compare/nuxthub#migrate-from-nuxthub).
 
 ## Choose a host
 
@@ -29,10 +19,12 @@ Set `host` in this app's ViteHub config to a deployment host that supports the f
 
 `host` sets the target host, the Nitro preset, and each feature's default provider. Without it, ViteHub detects the host in this order:
 
-1. `VITEHUB_HOST`
-2. `NITRO_PRESET`, then `SERVER_PRESET`
+1. The `preset` in `nitro.config.ts`, such as `cloudflare-module`
+2. `VITEHUB_HOST`, `NITRO_PRESET`, then `SERVER_PRESET`
 3. Build variables that the host sets and Nitro reads: `WORKERS_CI` on Cloudflare Workers Builds, `NETLIFY`, `NOW_BUILDER`, `VERCEL` or `VERCEL_ENV`, then `DENO_DEPLOY` or `DENO_DEPLOYMENT_ID`
 4. `node` when none is set
+
+ViteHub reads `nitro.config.ts` from the Vite root. It uses Nitro's development config on `vite dev`, its production config on `vite build`, and the dotenv files for the Vite mode. If `host` and the preset name different hosts, ViteHub stops with [`VITE_HUB_HOST_PRESET_CONFLICT`](/docs/development/diagnostics/vite_hub_host_preset_conflict). Remove one of them, or make them name the same host. `vitehub deploy --host` overrides both values.
 
 If you set `host` and a variable from step 3 names a different host, the production build fails with [`VITE_HUB_HOST_PROVIDER_CONFLICT`](/docs/development/diagnostics/vite_hub_host_provider_conflict), and dev prints a warning once. Remove `host`, or set `VITEHUB_HOST` to build for another host on purpose.
 

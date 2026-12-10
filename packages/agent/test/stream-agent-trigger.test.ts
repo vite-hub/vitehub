@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest"
+import { readUIMessageStream } from "ai"
 import type { UIMessage, UIMessageChunk, UIMessageStreamOnEndCallback } from "ai"
 import { channelAdapter, defineChannelTrigger } from "../src/channels.ts"
 import { defineAgent, streamAgentTrigger } from "../src/index.ts"
 import { createAgentRuntimeContext } from "../src/runtime/context.ts"
+import { isUIMessageStreamResponse, uiMessageStreamFromResponse } from "../src/stream-output.ts"
 
 function setup(run: () => string | Response | { toUIMessageStream: () => ReadableStream<UIMessageChunk> }, abortSignal?: AbortSignal) {
   const agent = defineAgent({
@@ -46,6 +48,32 @@ describe("streamAgentTrigger finish tracking", () => {
     finally {
       log.mockRestore()
     }
+  })
+
+  it("keeps reasoning parts identical in the finish callback and the client response", async () => {
+    const id = "provider-part"
+    const send = setup(() => ({ toUIMessageStream: () => ReadableStream.from<UIMessageChunk>([
+      { type: "start", messageId: "assistant" },
+      { type: "reasoning-start", id },
+      { type: "reasoning-delta", id, delta: "Plan " },
+      { type: "reasoning-delta", id, delta: "step " },
+      { type: "reasoning-delta", id, delta: "one." },
+      { type: "reasoning-end", id },
+      { type: "finish", finishReason: "stop" },
+    ]) }))
+    const onFinish = vi.fn<UIMessageStreamOnEndCallback<UIMessage>>()
+    const response = await send({ onFinish })
+    expect.assert(isUIMessageStreamResponse(response))
+    let clientMessage: UIMessage | undefined
+    for await (const message of readUIMessageStream({
+      stream: uiMessageStreamFromResponse(response) as ReadableStream<UIMessageChunk>,
+      terminateOnError: true,
+    })) {
+      clientMessage = message
+    }
+    expect(onFinish).toHaveBeenCalledOnce()
+    expect(clientMessage?.parts).toEqual(onFinish.mock.calls[0]![0].responseMessage.parts)
+    expect(clientMessage?.parts).toMatchObject([{ type: "reasoning", id, text: "Plan step one.", state: "done" }])
   })
 
   it("passes through a handled UI stream Response without reading it", async () => {

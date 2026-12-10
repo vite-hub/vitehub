@@ -13,7 +13,7 @@ import type { CollectedContribution, ContributingPlugin, Contribution, Contribut
  *
  * The build reads the cron and the `manual` option from the source of the Definition module without running it, as it
  * does for discovered files. `definition.module` must therefore be an absolute file path or `file:` URL, and
- * `definition.export` must be `default`: `export default defineSchedule({ cron: "...", handler })` with literal options.
+ * `definition.export` must be `default`: `export default defineSchedule({ cron: "...", run })` with literal options.
  */
 export type ScheduleContribution = Contribution
 

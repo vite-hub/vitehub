@@ -2,11 +2,13 @@ import { redactInspectionText } from "@vite-hub/internal/inspect"
 
 import { scheduleErrorDiagnostics } from "../error-diagnostics.ts"
 import { createScheduleError } from "../errors.ts"
+import { runScheduleErrors } from "../run-errors.ts"
 import { loadScheduleRegistry } from "../run.ts"
 import { loadStaticScheduleDefinition, runScheduleFrom } from "./execute.ts"
-import { startedSchedulesTickName } from "./started-name.ts"
+import { scheduleCapabilities } from "../internal/capabilities.ts"
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { getHostScheduleInventory, getProcessScheduleDefinitions, getScheduleRunStore, getStartedScheduleRuntime, waitForProcessScheduleRuntime } from "./state.ts"
-import { cancelSchedule, listSchedules, startSchedule } from "../started.ts"
+import { cancelStartedSchedule, listStartedSchedules, startStartedSchedule } from "../started.ts"
 
 import type { ResultError } from "@vite-hub/runtime"
 import type { ScheduleDefinitionRegistry, ScheduleRunAttemptRecord, ScheduleRunAttemptStatus, ScheduleRunError, ScheduleRunRecord, ScheduleRunStatus, StartedSchedule, StartScheduleOptions } from "../types.ts"
@@ -149,7 +151,7 @@ function withStatus<TError extends Error>(error: TError, status: number, fix?: s
 
 const errorFix: Readonly<Record<string, string>> = {
   SCHEDULE_INVALID_SCHEDULED_AT: "Pass `at` as an ISO 8601 date-time with a time zone, such as 2026-01-31T23:59:00Z or 2026-01-31T23:59:00+01:00.",
-  SCHEDULE_MANUAL_RUN_DISABLED: "Remove `manual: false` from defineSchedule() to let `vitehub schedule run`, the Console, and `runSchedule()` start the Schedule.",
+  SCHEDULE_MANUAL_RUN_DISABLED: "Remove `manual: false` from defineSchedule() to let `vitehub schedule run`, the Console, and `useSchedule(name).run()` start the Schedule.",
 }
 
 const errorStatus: Readonly<Record<string, number>> = {
@@ -215,11 +217,11 @@ export async function runScheduleNow(input: { at?: string, name: string }, regis
     await waitForProcessScheduleRuntime()
     if (!Object.hasOwn(registry, input.name)) {
       const definitions = await loadScheduleRegistry().catch((cause: unknown) => {
-        throw scheduleErrorDiagnostics.SCHEDULE_DEFINITION_NOT_FOUND({ cause })
+        throw runScheduleErrors.SCHEDULE_DEFINITION_NOT_FOUND({ cause, name: input.name })
       })
       const definition = await loadStaticScheduleDefinition(input.name, definitions)
       if (definition && definition.options?.manual === false) throw createScheduleError("SCHEDULE_MANUAL_RUN_DISABLED")
-      throw scheduleErrorDiagnostics.SCHEDULE_DEFINITION_NOT_FOUND()
+      throw runScheduleErrors.SCHEDULE_DEFINITION_NOT_FOUND({ name: input.name })
     }
     return { run: summarizeManualScheduleRun(await runScheduleFrom(registry, input.name, { scheduledAt: input.at })) }
   })
@@ -252,6 +254,7 @@ const startedErrorStatus: Readonly<Record<string, number>> = {
   SCHEDULE_INVALID_OPTIONS: 400,
   SCHEDULE_NOT_FOUND: 404,
   SCHEDULE_NOT_STARTABLE: 404,
+  SCHEDULE_OPERATION_UNSUPPORTED: 501,
   SCHEDULE_RUNTIME_INSTALL_FAILED: 503,
   SCHEDULE_STORE_FAILED: 503,
   SCHEDULE_STORE_MISSING: 503,
@@ -272,7 +275,7 @@ export interface ScheduleDefinitionSummary {
 export interface ScheduleListResult {
   /** The Static Schedule Definitions of this server, by name. */
   definitions: ScheduleDefinitionSummary[]
-  /** The Schedules that code started with `startSchedule()`, oldest first. Empty when no Definition can be started. */
+  /** The Schedules that code started with `useSchedule(name).start()`, oldest first. Empty when no Definition can be started. */
   schedules: StartedScheduleSummary[]
 }
 
@@ -286,7 +289,7 @@ async function listStaticSchedules(filter?: string): Promise<ScheduleDefinitionS
   const registry = inventory?.registry ?? {}
   const timings = new Map([...Object.entries(inventory?.timings ?? {}), ...(getProcessScheduleDefinitions() ?? [])])
   const names = [...new Set([...timings.keys(), ...Object.keys(registry)])]
-    .filter(name => name !== startedSchedulesTickName && (filter === undefined || name === filter))
+    .filter(name => filter === undefined || name === filter)
     .sort((left, right) => left.localeCompare(right))
   const definitions = await Promise.all(names.map(async name => [name, timings.get(name) ?? await loadStaticScheduleDefinition(name, registry)] as const))
   return definitions.flatMap(([name, definition]) => definition?.cron === undefined
@@ -295,28 +298,30 @@ async function listStaticSchedules(filter?: string): Promise<ScheduleDefinitionS
 }
 
 /**
- * Lists the Static Schedule Definitions and the Schedules that code started. An app with only cron Schedules has no store
- * for started Schedules, so it lists only its Definitions.
+ * Lists the Static Schedule Definitions and the Schedules that code started. An app with only cron Schedules lists only
+ * its Definitions. A host that cannot list started Schedules returns `SCHEDULE_OPERATION_UNSUPPORTED`.
  */
 export async function runScheduleList(input: { name?: string }): Promise<ScheduleListResult> {
   await waitForProcessScheduleRuntime()
   const definitions = await listStaticSchedules(input.name)
   if (!getStartedScheduleRuntime()) return { definitions, schedules: [] }
-  const [error, schedules] = await listSchedules(input.name === undefined ? {} : { name: input.name })
+  const capabilities = scheduleCapabilities()
+  if (!capabilities.list) throw operationError(unsupportedOperation("SCHEDULE", capabilities, "list"))
+  const [error, schedules] = await listStartedSchedules(input.name === undefined ? {} : { name: input.name })
   if (error) throw operationError(error)
   return { definitions, schedules: schedules.map(summarizeStartedSchedule) }
 }
 
 export async function runScheduleStart(input: { at?: string, cron?: string, name: string, payload?: unknown, timeZone?: string }): Promise<StartedScheduleResult> {
   const { name, ...options } = input
-  // SAFETY: startSchedule() validates the options, including at/cron exclusivity, and returns an error for bad input.
-  const [error, schedule] = await startSchedule(name, options as StartScheduleOptions)
+  // SAFETY: useSchedule(name).start() validates the options, including at/cron exclusivity, and returns an error for bad input.
+  const [error, schedule] = await startStartedSchedule(name, options as StartScheduleOptions)
   if (error) throw operationError(error)
   return { schedule: summarizeStartedSchedule(schedule) }
 }
 
-export async function runScheduleCancel(input: { id: string }): Promise<StartedScheduleResult> {
-  const [error, schedule] = await cancelSchedule(input.id)
+export async function runScheduleCancel(input: { id: string, name?: string }): Promise<StartedScheduleResult> {
+  const [error, schedule] = await cancelStartedSchedule(input.id, input.name)
   if (error) throw operationError(error)
   return { schedule: summarizeStartedSchedule(schedule) }
 }

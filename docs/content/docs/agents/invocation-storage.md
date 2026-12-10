@@ -61,7 +61,7 @@ The default journal keeps prompts, messages, final text, tool input and output, 
 
 A Cloudflare build warns when the default journal uses isolate memory. The journal loses its records when the isolate stops. To keep them, [configure a D1 binding](/docs/frameworks-hosts/cloudflare#configure-the-host) on the `default` or only Database Definition, or set `agent.invocations.databaseUrl` to a remote libSQL URL.
 
-On the Node host, a production build uses the resolved `default` Database, including plugin contributions. When it is Postgres, the default journal uses the [Postgres store](#store-invocations-in-a-postgres-database) of that Database, and the Database migrations create its tables. An app that upgrades from 0.4 does not see its old records there: see [Upgrade a Node app from 0.4](#upgrade-a-node-app-from-04). Development, a SQLite `default` Database, an explicit `databaseUrl`, and `dataDir` keep the local file. The `agent-invocations` line of the boot Durability report says `shared` only for a Postgres server, and `process` for PGlite. When no dev server runs, `vitehub agent invocations` reads the `default` Database Definition of the app and reads the journal from it. Run it in the app directory with the same environment variables as the server. Use `--url` if the Database comes from a plugin or the Nuxt app uses layers or custom `rootDir`, `srcDir`, or `serverDir` settings. The CLI does not infer the Database in those cases.
+On the Node host, a production build uses the resolved `default` Database, including plugin contributions. When it is Postgres, the default journal uses the [Postgres store](#store-invocations-in-a-postgres-database) of that Database, and the Database migrations create its tables. Development, a SQLite `default` Database, an explicit `databaseUrl`, and `dataDir` keep the local file. The `agent-invocations` line of the boot Durability report says `shared` only for a Postgres server, and `process` for PGlite. When no dev server runs, `vitehub agent invocations` reads the `default` Database Definition of the app and reads the journal from it. Run it in the app directory with the same environment variables as the server. Use `--url` if the Database comes from a plugin or the Nuxt app uses layers or custom `rootDir`, `srcDir`, or `serverDir` settings. The CLI does not infer the Database in those cases.
 
 The default journal requires Nitro-hosted Agents. For the Netlify host or `agent.runtime: 'deno'`, set `agent.invocations: false` and configure `invocations` on each Agent Definition. These standalone outputs reject an omitted or configured app-wide journal with `VITE_HUB_R0132`, including a remote `databaseUrl`.
 
@@ -119,33 +119,6 @@ VITEHUB_AGENT_INVOCATIONS_DATABASE_AUTH_TOKEN=secret-token
 On the Cloudflare host, a production build includes the libSQL client only when `databaseUrl` is set. A Worker that stores the journal in D1 or memory does not ship it, so `VITEHUB_AGENT_INVOCATIONS_DATABASE_URL` throws `AGENT_R1036` there. To move such a Worker to libSQL at runtime, set `databaseUrl` to a libSQL URL in the build. The variable still wins over it.
 
 The server opens the journal on the first record or read, so libSQL does not load at server start. Read it in server code with `getAgentInvocations()` from `vite-hub/agent`. `await getAgentInvocationsDatabase()` from `vite-hub/agent/invocations/drizzle` opens Drizzle over the same database for queries and `db.batch()` writes. Check `driver` before you destructure `db` and `schema`. D1 inserts require non-null `search` and `summary`, and the D1 `db.transaction()` method rejects. It resolves to `undefined` when `agent.invocations` selects another store or `false`, for the memory journal of a Worker, and for the default journal in a Postgres Database. Query those tables with `useDatabase()`.
-
-Earlier releases kept this journal in the Console, at `.vitehub/data/console.sqlite`, with `console.databaseUrl`, `console.retention`, `console.observations`, and `VITEHUB_CONSOLE_DATABASE_URL`. These options are removed, and ViteHub does not move the old records. Set `databaseUrl` to the old file to keep reading it.
-
-### Upgrade a Node app from 0.4
-
-In 0.4, a Node production build kept the default journal in a local SQLite file: `.vitehub/data/agent-invocations.sqlite` in the project root, or `agent-invocations.sqlite` next to a `file:` Agent State database. From 0.5, when the `default` Database uses Postgres, the build keeps it in the Postgres tables `vitehub_default_agent_invocations` and `vitehub_default_agent_invocations_observations`. ViteHub does not copy the old records to Postgres, and it does not change or delete the file. The Console and `vitehub agent invocations` read from the selected journal. Choose one of these paths before you deploy.
-
-To keep the SQLite file, follow the [configuration examples above](#use-the-default-journal) and set `agent.invocations.databaseUrl` to an absolute `file:` URL for the existing journal on the production volume, such as `file:/app/.vitehub/data/agent-invocations.sqlite`. Unlike the implicit fallback, a relative `file:` URL still resolves from the project root in a production build. This config selects SQLite at build time and keeps support for `retention.maxSize`.
-
-To select the file at runtime, set the same URL in your service environment. For example, save this variable in `.env` and start the server with `node --env-file=.env .output/server/index.mjs`.
-
-```dotenv [.env]
-VITEHUB_AGENT_INVOCATIONS_DATABASE_URL=file:/app/.vitehub/data/agent-invocations.sqlite
-```
-
-If your build selects Postgres, remove `retention.maxSize` or replace it with `maxAge` or `maxRecords` before building. A runtime override cannot bypass this check. To keep `maxSize`, select SQLite with `databaseUrl` in the build config.
-
-With either journal, run `pnpm vitehub database generate` using the config you will build with, and commit any new migrations before building. A SQLite pin in the build config omits the two default journal tables, but Postgres can still need migrations for other Agent tables. A runtime pin does not change which migrations the build requires.
-
-Before you start the upgraded server, apply the migrations with `pnpm vitehub database migrate` using the production Database connection. If the server uses the Postgres journal and its tables are missing from the live Database, the first journal operation fails with `AGENT_INVOCATION_POSTGRES_TABLES_MISSING`. See [Store invocations in a Postgres Database](#store-invocations-in-a-postgres-database).
-
-When you keep SQLite, the journal updates the file schema on first use and keeps its records. The file stays local to one server instance. ViteHub has no command to import the old records into Postgres. To read or export the SQLite records without the app, pass `--database` with the file. The standalone CLI does not read `databaseUrl` from the build config, but also accepts `VITEHUB_AGENT_INVOCATIONS_DATABASE_URL` from its environment:
-
-```sh
-vitehub agent invocations list --database /app/.vitehub/data/agent-invocations.sqlite
-vitehub agent invocations export --database /app/.vitehub/data/agent-invocations.sqlite > old-invocations.jsonl
-```
 
 ### AGENT_R1029: Local file on a Cloudflare Worker
 
@@ -386,8 +359,6 @@ export default defineDatabase({
 #### AGENT_INVOCATION_POSTGRES_TABLES_MISSING: Postgres journal tables are missing
 
 The first journal operation fails with `AGENT_INVOCATION_POSTGRES_TABLES_MISSING` when a table does not exist. The error names the tables. Run `vitehub database generate` and `vitehub database migrate`, or add `postgresAgentInvocationTables()` to the schema of the Database that the store uses.
-
-The Postgres journal records each claim that another owner replaced in a `superseded_claim_ids` column, so a replaced owner cannot claim the Invocation again. When you upgrade from a release without this column, run `vitehub database generate` and `vitehub database migrate` before you start the server, or the journal fails with this error.
 
 #### AGENT_INVOCATIONS_POSTGRES_DRIVER_UNSUPPORTED: the Postgres client is not supported
 
@@ -682,7 +653,7 @@ Cloudflare and OpenWorkflow create the journal after durable recovery dispatch, 
 
 Each Agent turn on Cloudflare Workflows or OpenWorkflow starts two Workflow runs: the turn, and a recovery run named `vitehub-agent-invocation-recovery-<workflow>`. The recovery run reads the turn run until it ends, then writes the same final status to the journal record. The turn writes its own outcome when its handler returns or throws. But when the process stops and the provider fails the run after its last retry, or a run is cancelled or terminated from outside, no turn code runs, and only the recovery run can close the record. ViteHub starts the recovery run right after the provider accepts the turn, and creates the journal record only after that, so no record exists without a run that can close it. The recovery run cannot be skipped when a turn ends normally, because it must exist before anyone knows how the turn ends.
 
-The recovery run reads every second for one minute, then every minute for one hour, then every 30 minutes, for up to one day. After a normal turn it ends at its next read, about one second later. Count two runs per turn when you size the OpenWorkflow worker concurrency. In `vitehub workflow` output and `getWorkflowRun()`, the recovery run is a normal run; its result is empty.
+The recovery run reads every second for one minute, then every minute for one hour, then every 30 minutes, for up to one day. After a normal turn it ends at its next read, about one second later. Count two runs per turn when you size the OpenWorkflow worker concurrency. In `vitehub workflow` output and `useWorkflow(name).get()`, the recovery run is a normal run; its result is empty.
 
 An Agent turn on a Workflow runs its Driver at most once. When the process stops during the Driver, the provider retries the run, but the retry finds the record `running` and does not start the Driver again, because a second run could repeat model calls and tool side effects. This is true when the claim of the stopped attempt has expired too. The retry fails with `AGENT_INVOCATION_DRIVER_INTERRUPTED`, and the Workflow run and the journal record show `failed`. Further attempts of that run also fail before dispatch, even when error redaction removes the stored diagnostic. A retry of a turn that never reached `running` still starts the Driver. To try again, start a new turn.
 
@@ -697,7 +668,7 @@ Use the D1 adapter when the app has a D1 database. The binding resolves per oper
 ```ts [server/invocations.ts]
 import { createD1AgentInvocationStore } from 'vite-hub/agent/invocations'
 import { defineAgentInvocations } from 'vite-hub/agent/server'
-import { useDatabaseBinding } from 'vite-hub/database'
+import { useDatabaseBinding } from 'vite-hub/database/cloudflare'
 
 export const invocations = defineAgentInvocations({
   store: createD1AgentInvocationStore({
@@ -719,7 +690,7 @@ import { d1AgentInvocationSchema } from 'vite-hub/agent/invocations'
 console.log(d1AgentInvocationSchema().join(';\n') + ';')
 ```
 
-When you upgrade with `migrate: false`, apply the statements again. They add the `vitehub_agent_invocations_superseded_claims` table and its triggers, which fence replaced claims, and leave existing rows as they are.
+When you upgrade with `migrate: false`, apply the statements again.
 
 When using a stable D1 binding without request sessions, you can omit `migrate: false` to create the table and indexes on first use of each binding in a Worker isolate. The statements use `CREATE ... IF NOT EXISTS`, so concurrent isolates and existing tables are safe. A failed creation is retried on the next operation.
 

@@ -5,6 +5,7 @@ import { compileMessages } from "./catalogs.ts"
 import { parseRecordPath, recordPath, recordSegment } from "./record-format.ts"
 
 import type { Messages } from "@lingui/core"
+import type { Result } from "@vite-hub/runtime"
 import type { MessageSegment, TranslationRecord, TranslationRecords } from "./record-format.ts"
 
 /** The ref that readers see. Writes go to `draft`, and `publish()` copies them here. */
@@ -12,19 +13,19 @@ export const publishedRef = "published"
 export const draftRef = "draft"
 
 interface RevisionView {
-  list(path: string, options?: { recursive?: boolean }): Promise<ReadonlyArray<{ path: string, type: string }>>
-  readFile(path: string, options: { encoding: "utf8" }): Promise<string>
+  list(path: string, options?: { recursive?: boolean }): Promise<Result<ReadonlyArray<{ path: string, type: string }>>>
+  readFile(path: string, options: { encoding: "utf8" }): Promise<Result<string>>
 }
 
 interface Revision {
   id: string
 }
 
-/** The parts of a Workspace with retained history that i18n uses. `useWorkspaceFiles(name)` returns them. */
+/** The parts of a Workspace with retained history that i18n uses. `useWorkspace(name)` returns them. */
 export interface TranslationsWorkspace {
   history: {
-    head(options: { ref: string }): Promise<Revision | null>
-    open(id: string): Promise<RevisionView>
+    head(options: { ref: string }): Promise<Result<Revision | null>>
+    open(id: string): Promise<Result<RevisionView>>
   }
 }
 
@@ -38,21 +39,27 @@ export interface WritableTranslationsWorkspace extends TranslationsWorkspace {
       onHeadConflict?: (error: unknown) => void
       changes: { put?: Record<string, string>, delete?: string[] }
       message?: string
-    }): Promise<Revision>
+    }): Promise<Result<Revision>>
   }
 }
 
+/** The data of a Workspace result. The live reader and `publish()` report a Workspace error by throwing it. */
+export function workspaceData<T>([error, data]: Result<T>): T {
+  if (error) throw error
+  return data
+}
+
 async function readRecord(view: RevisionView, path: string, hash: string) {
-  const contents = await view.readFile(path, { encoding: "utf8" })
+  const contents = workspaceData(await view.readFile(path, { encoding: "utf8" }))
   const record = parseRecordFile(contents, hash)
   return record && recordSegment(record).hash === hash ? record : undefined
 }
 
 export async function readRevisionRecord(workspace: TranslationsWorkspace, revision: Revision | null, locale: string, segment: Pick<MessageSegment, "hash" | "skeleton" | "salt">): Promise<TranslationRecord | undefined> {
   if (!revision) return
-  const view = await workspace.history.open(revision.id)
+  const view = workspaceData(await workspace.history.open(revision.id))
   const path = recordPath(locale, segment.hash)
-  const entries = await view.list(path.slice(0, path.lastIndexOf("/")))
+  const entries = workspaceData(await view.list(path.slice(0, path.lastIndexOf("/"))))
   if (!entries.some(entry => entry.type === "file" && entry.path === path)) return
   const record = await readRecord(view, path, segment.hash)
   if (record && record.source === segment.skeleton && (record.salt || undefined) === segment.salt) return record
@@ -63,7 +70,7 @@ export async function readRevisionRecords(view: RevisionView, locales: readonly 
   const result: Record<string, TranslationRecords> = {}
   await Promise.all(locales.map(async (locale) => {
     const records: TranslationRecords = {}
-    const entries = await view.list(`${locale}/segments`, { recursive: true })
+    const entries = workspaceData(await view.list(`${locale}/segments`, { recursive: true }))
     await Promise.all(entries.map(async (entry) => {
       const path = entry.type === "file" ? parseRecordPath(entry.path) : undefined
       if (!path || path.locale !== locale) return
@@ -126,9 +133,9 @@ export function createLiveTranslations(options: LiveTranslationsOptions): LiveTr
   const read = async (): Promise<void> => {
     try {
       const workspace = await options.workspace()
-      const head = await workspace.history.head({ ref: publishedRef })
+      const head = workspaceData(await workspace.history.head({ ref: publishedRef }))
       if (!head || head.id === revision) return
-      const records = await readRevisionRecords(await workspace.history.open(head.id), translated)
+      const records = await readRevisionRecords(workspaceData(await workspace.history.open(head.id)), translated)
       server = Object.fromEntries(translated.map(locale => [locale, { ...options.snapshot[locale], ...compile(records[locale] ?? {}) }]))
       client = Object.fromEntries(translated.map(locale => [locale, compile(records[locale] ?? {}, clientIds)]))
       revision = head.id

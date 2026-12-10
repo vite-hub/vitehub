@@ -4,6 +4,7 @@ import { checkAuthMember, withAuthorization } from "vite-hub/auth/server"
 import { useDatabase } from "vite-hub/database"
 
 import { callOperationRpc, operationRpcPath } from "@vite-hub/internal/operation-rpc"
+import { consoleTeamHeader } from "@vite-hub/internal/operations"
 
 import { consoleErrorDiagnostics } from "../../src/error-diagnostics.ts"
 import { forwardProjectRequest } from "../../src/forward.ts"
@@ -11,12 +12,14 @@ import { runHostedCommentsOperation } from "../../src/hosted-comments.ts"
 import { consumeForwardBudget, forwardBudget } from "../../src/forward-budget.ts"
 import { consoleCallerOf, consoleCallerUser, type ConsoleCallOptions } from "../../src/caller.ts"
 import { consoleApiKeyOf, createConsoleApiKey, defaultApiKeyDays, maxApiKeyDays, verifyConsoleApiKey } from "../../src/api-keys.ts"
-import { createConsoleProjectStore, listConsoleProjects, scopeConsoleProjectStore } from "../../src/projects.ts"
+import { bothProjectLists, consoleMemberApps, memberAppIds, memberAppsFor } from "../../src/member-apps.ts"
+import { createConsoleProjectStore, listConsoleProjects, moveConsoleProject, scopeConsoleProjectStore } from "../../src/projects.ts"
 import { allowPrivateVariable, parseProjectUrl } from "../../src/project-url.ts"
 import { consoleSecretProblem, consoleSecretVariable } from "../../src/token-box.ts"
 
 import type { ConsoleCallerUser } from "@vite-hub/internal/console-signature"
 import type { Diagnostic } from "nostics"
+import type { ConsoleApiKeyCaller } from "../../src/api-keys.ts"
 import type { ConsoleProjectStore } from "../../src/projects.ts"
 
 export { consoleCallerOf, consoleCallerUser, type ConsoleCallOptions } from "../../src/caller.ts"
@@ -48,6 +51,11 @@ export interface ConsoleTeamCaller {
   roles: string[]
   projects: ConsoleProjectStore
   projectIds?: string[] | null
+  memberProjectIds?: string[] | null
+}
+
+export function effectiveProjectIds(caller: Pick<ConsoleTeamCaller, "memberProjectIds" | "projectIds">): string[] | null {
+  return bothProjectLists(caller.projectIds ?? null, caller.memberProjectIds ?? null)
 }
 
 export function canManageProjects(caller: ConsoleTeamCaller): boolean {
@@ -58,17 +66,20 @@ export async function consoleTeamCaller(user: ConsoleCallerUser, teamId: string)
   const userId = user.id
   const { db } = useDatabase("default")
   const [membership] = teamId
-    ? await db.select({ role: member.role, email: authUser.email, emailVerified: authUser.emailVerified }).from(member)
-      .innerJoin(authUser, eq(authUser.id, member.userId)).where(and(eq(member.organizationId, teamId), eq(member.userId, userId))).limit(1)
+    ? await db.select({ role: member.role, email: authUser.email, emailVerified: authUser.emailVerified, projectIds: consoleMemberApps.projectIds }).from(member)
+      .innerJoin(authUser, eq(authUser.id, member.userId))
+      .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, member.id)).where(and(eq(member.organizationId, teamId), eq(member.userId, userId))).limit(1)
     : []
   if (!membership) return consoleProblem(403, "CONSOLE_TEAM_REQUIRED", "Choose a team that you are a member of.")
   const projects = useConsoleProjects(teamId)
   if (projects instanceof Response) return projects
-  return { projects, roles: String(membership.role).split(",").map(role => role.trim()), teamId, user: consoleCallerUser({ ...user, email: membership.email, emailVerified: membership.emailVerified }) }
+  const roles = String(membership.role).split(",").map(role => role.trim())
+  const memberProjectIds = memberAppsFor(roles, membership.projectIds)
+  return { memberProjectIds, projects: scopeConsoleProjectStore(projects, memberProjectIds), roles, teamId, user: consoleCallerUser({ ...user, email: membership.email, emailVerified: membership.emailVerified }) }
 }
 
 export interface ConsoleKeyCaller extends ConsoleTeamCaller {
-  key: { id: string, expiresAt: number }
+  key: { id: string, expiresAt: number, accountWide: boolean }
   team: { id: string, name: string }
 }
 
@@ -79,22 +90,45 @@ export async function verifyConsoleKey(request: Request) {
   return found ?? consoleProblem(401, "CONSOLE_API_KEY_INVALID", "The API key is unknown, revoked, or expired. Run `vitehub login` again.")
 }
 
-export async function consoleKeyCaller(request: Request): Promise<ConsoleKeyCaller | Response | undefined> {
+export async function consoleKeyHolder(request: Request): Promise<ConsoleApiKeyCaller | Response | undefined> {
   const found = await verifyConsoleKey(request)
   if (!found || found instanceof Response) return found
   const [refused] = await checkAuthMember(found.user.id, request)
   if (refused) return consoleDiagnosticProblem(refused.code === "AUTH_GITHUB_UNAVAILABLE" ? 503 : 403, refused)
-  const projects = useConsoleProjects(found.teamId)
+  return found
+}
+
+export async function consoleKeyCallerOn(found: ConsoleApiKeyCaller, asked?: string): Promise<ConsoleKeyCaller | Response> {
+  let team = { id: found.teamId, name: found.teamName }
+  let roles = found.roles
+  if (asked || !roles.length) {
+    const teams = await consoleTeams(found.user.id)
+    const chosen = asked ? consoleTeamOf(teams, asked) : teams.find(item => item.id === found.teamId)
+    if (!chosen || (!found.accountWide && chosen.id !== found.teamId)) {
+      return consoleProblem(403, "CONSOLE_TEAM_REQUIRED", found.accountWide ? "Choose a team that you are a member of." : "Choose a team that you are a member of. A key that you made in the Console acts only on its own team.")
+    }
+    team = { id: chosen.id, name: chosen.name }
+    roles = chosen.roles
+  }
+  const projects = useConsoleProjects(team.id)
   if (projects instanceof Response) return projects
+  const memberProjectIds = await memberAppIds(useDatabase("default").db, team.id, found.user.id)
   return {
-    key: { expiresAt: found.expiresAt, id: found.keyId },
+    key: { accountWide: found.accountWide, expiresAt: found.expiresAt, id: found.keyId },
+    memberProjectIds,
     projectIds: found.projectIds,
-    projects: scopeConsoleProjectStore(projects, found.projectIds),
-    roles: found.roles,
-    team: { id: found.teamId, name: found.teamName },
-    teamId: found.teamId,
+    projects: scopeConsoleProjectStore(scopeConsoleProjectStore(projects, memberProjectIds), found.projectIds),
+    roles,
+    team,
+    teamId: team.id,
     user: consoleCallerUser(found.user),
   }
+}
+
+export async function consoleKeyCaller(request: Request): Promise<ConsoleKeyCaller | Response | undefined> {
+  const found = await consoleKeyHolder(request)
+  if (!found || found instanceof Response) return found
+  return consoleKeyCallerOn(found, request.headers.get(consoleTeamHeader)?.trim())
 }
 
 export async function createApiKeyFor(userId: string, sessionTeam: unknown, body: unknown): Promise<Response> {
@@ -111,7 +145,8 @@ export async function createApiKeyFor(userId: string, sessionTeam: unknown, body
   const { db } = useDatabase("default")
   const ids: string[] | null = Array.isArray(projectIds) && projectIds.length ? projectIds.map(String) : null
   if (ids) {
-    const known = new Set((await listConsoleProjects(db, teamId)).map(project => project.id))
+    const reached = await memberAppIds(db, teamId, userId)
+    const known = new Set((await listConsoleProjects(db, teamId)).map(project => project.id).filter(id => !reached || reached.includes(id)))
     const unknown = ids.filter(id => !known.has(id))
     if (unknown.length) return consoleProblem(400, "CONSOLE_API_KEY_PROJECT_UNKNOWN", `The team has no project ${unknown.join(", ")}.`)
   }
@@ -162,6 +197,14 @@ export interface ConsoleTeam {
   logo: string | null
   roles: string[]
   default: boolean
+}
+
+export function consoleTeamOf(teams: readonly ConsoleTeam[], ref: string): ConsoleTeam | undefined {
+  return teams.find(team => team.id === ref) ?? teams.find(team => team.slug === ref)
+}
+
+export function consoleKeyTeams(key: { accountWide: boolean, teamId: string, user: { id: string } }): Promise<ConsoleTeam[]> {
+  return consoleTeams(key.user.id, key.accountWide ? { defaultId: key.teamId } : { teamId: key.teamId })
 }
 
 export async function consoleTeams(userId: string, scope: { defaultId?: string } | { teamId: string } = {}): Promise<ConsoleTeam[]> {
@@ -227,6 +270,18 @@ export async function renameProject(caller: ConsoleTeamCaller, id: string, body:
   return project ? consoleJson({ project }) : consoleProblem(404, "CONSOLE_PROJECT_NOT_FOUND", "There is no such project.")
 }
 
+export async function moveProject(caller: ConsoleTeamCaller, id: string, target: Pick<ConsoleTeam, "id" | "name" | "roles">): Promise<Response> {
+  if (!canManageProjects(caller)) return consoleProblem(403, "CONSOLE_PROJECT_FORBIDDEN", caller.projectIds ? "An API key for some projects cannot move projects." : "Only owners and admins of the team move projects.")
+  if (!target.roles.some(role => role === "owner" || role === "admin")) return consoleProblem(403, "CONSOLE_PROJECT_FORBIDDEN", `Only owners and admins of ${target.name} receive projects. Ask one of them to move it, or to make you an admin.`)
+  if (target.id === caller.teamId) return consoleProblem(400, "CONSOLE_PROJECT_INVALID", "The project is already in this team. Choose another team.")
+  const moved = await moveConsoleProject(useDatabase("default").db, id, caller.teamId, target.id)
+  if (moved === "exists") {
+    const url = (await caller.projects.get(id))?.url ?? ""
+    return consoleProblem(409, "CONSOLE_PROJECT_EXISTS", `${target.name} already linked ${url}. Unlink it there, or unlink project ${id} here, then try again.`)
+  }
+  return moved ? consoleJson({ project: moved.project, revokedKeys: moved.revokedKeys }) : consoleProblem(404, "CONSOLE_PROJECT_NOT_FOUND", "There is no such project.")
+}
+
 export async function unlinkProject(caller: ConsoleTeamCaller, id: string, deleteHostedComments: boolean): Promise<Response> {
   if (!canManageProjects(caller)) return consoleProblem(403, "CONSOLE_PROJECT_FORBIDDEN", "Only owners and admins of the team unlink projects.")
   if (!deleteHostedComments) return consoleDiagnosticProblem(409, consoleErrorDiagnostics.CONSOLE_HOSTED_COMMENTS_DELETE_UNCONFIRMED())
@@ -255,10 +310,7 @@ function failureOf(value: unknown, status: number): ProjectOperationFailure {
 }
 
 export async function callProjectOperation(caller: ConsoleTeamCaller, id: string, operation: string, input: unknown, options: ConsoleCallOptions = {}): Promise<ProjectOperationResult | undefined> {
-  const result = await signedProjectCall(caller, id, operation, input, options)
-  if (!result || !refusedCallerFields(result, options)) return result
-  const outdated = outdatedApp(await signedProjectCall(caller, id, "project.get", {}))
-  return outdated ? { error: outdated, ok: false, status: result.status } : result
+  return await signedProjectCall(caller, id, operation, input, options)
 }
 
 async function spentBudgetResult(caller: ConsoleTeamCaller, id: string): Promise<ProjectOperationResult | undefined> {
@@ -291,20 +343,8 @@ async function signedProjectCall(caller: ConsoleTeamCaller, id: string, operatio
   return { error: failureOf(outcome.error ?? body, response.status), ok: false, status: response.status }
 }
 
-function refusedCallerFields(result: ProjectOperationResult, options: ConsoleCallOptions): boolean {
-  return !result.ok && result.status === 401 && result.error.code === "CONSOLE_SIGNATURE_INVALID" && Boolean(options.surface || options.readOnly)
-}
-
-function outdatedApp(project: ProjectOperationResult | undefined): ProjectOperationFailure | undefined {
-  const version: unknown = project?.ok && project.value instanceof Object ? Reflect.get(project.value, "vitehub") : undefined
-  if (typeof version !== "string") return undefined
-  const { code, fix, why } = consoleErrorDiagnostics.CONSOLE_APP_VITEHUB_OUTDATED({ version })
-  return { code, fix, message: why }
-}
-
 export async function checkProject(caller: ConsoleTeamCaller, id: string, options: ConsoleCallOptions = {}): Promise<Response> {
-  const first = await signedProjectCall(caller, id, "project.get", {}, options)
-  const result = first && refusedCallerFields(first, options) ? await signedProjectCall(caller, id, "project.get", {}) : first
+  const result = await signedProjectCall(caller, id, "project.get", {}, options)
   if (!result) return projectNotFound()
   return consoleJson({ answer: result.ok ? result.value : result.error, linked: result.ok, status: result.status })
 }

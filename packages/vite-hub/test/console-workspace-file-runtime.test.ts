@@ -3,10 +3,9 @@ import { readBuiltWorkspaceImports } from "../../internal/test-utils/built-works
 
 it.each([
   ["Console", "../dist/agent/console/invocation-workspace.get.js"],
-  ["framework", "../dist/workspace/files.js"],
 ])("keeps built %s file access off the Workspace Agent tool graph", async (_name, entry) => {
   const graph = await readBuiltWorkspaceImports(new URL(entry, import.meta.url))
-  expect(graph.imports).toEqual(["@vite-hub/workspace/files"])
+  expect(graph.imports).toEqual(["@vite-hub/workspace/internal/files"])
   expect(graph.code).not.toContain("maxShellCalls")
   expect(graph.code).not.toContain("@vite-hub/shell/workspace")
 })

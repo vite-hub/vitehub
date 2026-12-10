@@ -1,8 +1,10 @@
+import { parseDuration } from "@vite-hub/runtime"
 import * as v from "valibot"
 
-import { isSafeEndpoint, isValidApiKeyProvider } from "./api-key.ts"
+import { apiKeyOrigin, isSafeEndpoint, isValidApiKeyProvider } from "./api-key.ts"
 import { chatgptProviderSchema } from "./chatgpt.ts"
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
+import type { Duration } from "@vite-hub/runtime"
 import type { ConnectionApiSelection, ConnectionDefinition, ConnectionInstancesDefinition } from "./types.ts"
 
 const connectionValue = v.union([v.string(), v.function()])
@@ -13,25 +15,27 @@ const accessRuleSchema = v.union([v.literal("mcp"), v.pipe(v.unknown(), v.check(
 }))])
 const apiCatalogsSchema = v.record(v.string(), v.object({
   rootUrl: v.string(),
-  methods: v.record(v.string(), v.tuple([v.string(), v.string(), v.boolean()])),
+  methods: v.record(v.string(), v.tuple([v.string(), v.string(), v.union([v.boolean(), v.literal("binary")])])),
   highRisk: v.optional(v.array(v.string())),
 }))
 const mcpSchema = v.optional(v.pipe(v.string(), v.check(isSafeEndpoint)))
-const delaySchema = v.pipe(v.number(), v.finite(), v.minValue(0))
-const spanSchema = v.pipe(v.number(), v.finite(), v.gtValue(0))
+const durationSchema = (option: string, zero = false) => v.custom<Duration>(value => {
+  // SAFETY: parseDuration checks the input's type and syntax before using it as a duration.
+  return parseDuration(value as Duration, `requests.${option}`) > 0 || zero
+})
 const requestsSchema = v.optional(v.strictObject({
   bucket: v.optional(v.pipe(v.string(), v.minLength(1))),
   rate: v.optional(v.union([
-    v.strictObject({ intervalMs: spanSchema }),
-    v.strictObject({ limit: v.pipe(v.number(), v.integer(), v.minValue(1)), perMs: spanSchema }),
+    v.strictObject({ interval: durationSchema("rate.interval") }),
+    v.strictObject({ limit: v.pipe(v.number(), v.integer(), v.minValue(1)), per: durationSchema("rate.per") }),
   ])),
   retry: v.optional(v.strictObject({
     attempts: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1))),
     methods: v.optional(v.array(v.pipe(v.string(), v.regex(/^[A-Za-z]+$/)))),
-    delayMs: v.optional(delaySchema),
-    on429: v.optional(v.strictObject({ minDelayMs: v.optional(delaySchema) })),
+    delay: v.optional(durationSchema("retry.delay", true)),
+    on429: v.optional(v.strictObject({ minDelay: v.optional(durationSchema("retry.on429.minDelay", true)) })),
   })),
-  timeoutMs: v.optional(spanSchema),
+  timeout: v.optional(durationSchema("timeout")),
 }))
 
 const rulesSchema = {
@@ -80,13 +84,30 @@ const apiKeyDefinitionSchema = v.looseObject({
   scopes: v.optional(v.undefined()),
   ...rulesSchema,
 })
+const blueskyDefinitionSchema = v.looseObject({
+  provider: v.pipe(
+    v.nonNullish(v.unknown()),
+    v.check(provider => Object.prototype.hasOwnProperty.call(provider, "kind")),
+    v.strictObject({
+      kind: v.literal("bluesky"),
+      id: v.literal("bluesky"),
+      handle: v.union([v.pipe(v.string(), v.minLength(1)), v.function()]),
+      service: v.pipe(v.string(), v.check(value => apiKeyOrigin(value) === value)),
+      apis: apiCatalogsSchema,
+      requests: requestsSchema,
+    }),
+    v.check(provider => Object.values(provider.apis).every(catalog => URL.canParse(catalog.rootUrl) && new URL(catalog.rootUrl).origin === provider.service)),
+  ),
+  scopes: v.optional(v.undefined()),
+  ...rulesSchema,
+})
 const definitionSchema = v.pipe(
-  v.union([oauthDefinitionSchema, apiKeyDefinitionSchema, v.strictObject({
+  v.union([oauthDefinitionSchema, apiKeyDefinitionSchema, blueskyDefinitionSchema, v.strictObject({
     provider: chatgptProviderSchema,
     access: v.record(v.string(), v.strictObject({ read: v.optional(v.boolean()) })),
     docs: v.optional(v.string()),
   })]),
-  v.check(definition => definition.provider.mcp !== undefined || !Object.values(definition.access ?? {}).includes("mcp")),
+  v.check(definition => ("mcp" in definition.provider && definition.provider.mcp !== undefined) || !Object.values(definition.access ?? {}).includes("mcp")),
 )
 const instancesSchema = v.strictObject({
   instances: v.pipe(v.array(v.pipe(v.string(), v.regex(/^[\w.-]{1,128}$/))), v.check(instances => new Set(instances).size === instances.length)),

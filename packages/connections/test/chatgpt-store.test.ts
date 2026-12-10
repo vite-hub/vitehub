@@ -29,7 +29,7 @@ it("keeps pending nonce, registration, host identity and encrypted tokens across
     const after = runtime()
     const callback = await fake.callback(pending.url)
     const connected = await after.complete({ actor: "user:owner", state: pending.state, code: callback.searchParams.get("code")!, clientId: callback.searchParams.get("client_id")! })
-    expect(connected).toMatchObject({ credential: "chatgpt", account: { email: "test@example.com" }, chatgpt: { hostId: host, plan: "enabled" }, expiresAt: expect.any(String) })
+    expect(connected).toMatchObject({ credential: "chatgpt", account: { email: "test@example.com" }, chatgpt: { hostId: host, plan: "enabled" }, expiresAt: expect.any(Date) })
     client.close()
     client = createClient({ url: `file:${path}` })
     const restarted = runtime()

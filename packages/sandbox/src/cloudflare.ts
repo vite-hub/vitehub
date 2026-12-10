@@ -21,6 +21,8 @@ import { markBuiltInSandboxRuntime } from "./internal/runtime.ts";
 import { killOnAbort } from "./internal/abortable.ts";
 import { sandboxErrorDiagnostics } from "./error-diagnostics.ts"
 import { cloudflareSignalNumber, type CloudflareSandboxDurableObject } from "./internal/cloudflare-durable-object.ts";
+import { decodeBase64, encodeBase64 } from "./internal/file-stream.ts";
+import { stdinUnsupported } from "./internal/driver-capabilities.ts";
 import {
   cloudflareInterceptedHttpsEnv,
   normalizeCloudflareNetworkPolicy,
@@ -147,6 +149,7 @@ export function createCloudflareRuntime(options: CloudflareSandboxOptions): Sand
         initialize: openOptions?.initialize,
         preserveHome: true,
         preserveWorkspace: !input.checkout,
+        resume: openOptions.resume,
         runtime: "cloudflare",
         signal: openOptions?.signal,
       }, env);
@@ -344,7 +347,7 @@ function createCloudflareSession(
     run,
     async runWithInput(options, input) {
       if (builtIn) return await run(options, false, input);
-      if (!stub.startProcess) throw sandboxErrorDiagnostics.SANDBOX_EXEC_STDIN_UNSUPPORTED();
+      if (!stub.startProcess) throw stdinUnsupported("cloudflare", "The custom getSandbox stub has no startProcess() that exposes stdin.");
       const deadline = AbortSignal.timeout(options.timeout ?? cloudflareExecTimeout);
       const signal = options.abortSignal ? AbortSignal.any([options.abortSignal, deadline]) : deadline;
       signal.throwIfAborted();
@@ -352,7 +355,7 @@ function createCloudflareSession(
       try {
         const process = await abortable(starting, signal);
         signal.throwIfAborted();
-        if (!process.stdin) throw sandboxErrorDiagnostics.SANDBOX_EXEC_STDIN_UNSUPPORTED();
+        if (!process.stdin) throw stdinUnsupported("cloudflare", "The process of the custom getSandbox stub has no writable stdin.");
         const [result] = await abortable(Promise.all([
           process.waitForExit().then(async ({ exitCode }) => ({ ...await process.getLogs(), exitCode })),
           writeCommandInput(process.stdin, input),
@@ -385,18 +388,7 @@ function createCloudflareSession(
   };
 }
 
-function decodeBase64(value: string) {
-  const decoded = atob(value);
-  return Uint8Array.from(decoded, character => character.charCodeAt(0));
-}
 
-function encodeBase64(value: Uint8Array) {
-  let binary = "";
-  for (let offset = 0; offset < value.length; offset += 8192) {
-    binary += String.fromCharCode(...value.subarray(offset, offset + 8192));
-  }
-  return btoa(binary);
-}
 
 function cloudflareProcess(
   process: Awaited<ReturnType<NonNullable<CloudflareSandboxStub["startProcess"]>>>,

@@ -2,10 +2,11 @@ import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join, relative, resolve } from "node:path"
-import { isDeepStrictEqual, parseArgs } from "node:util"
+import { parseArgs } from "node:util"
 
 import { createMCPClient, MCPClientError, type ListToolsResult } from "@ai-sdk/mcp"
 import { generateText, type LanguageModel, type LanguageModelUsage, type StopCondition, type ToolSet } from "ai"
+import { mcpBudgetCost, mcpBudgetDiff, type McpBudget } from "is-mcp-ok"
 import { createOut, failure, FailureError, readerFlags, resolveProfile, type DiagnosticInput, type Out } from "readerly"
 
 import { mcpErrorDiagnostics } from "./error-diagnostics.ts"
@@ -16,7 +17,6 @@ import { mcpOkReport } from "./eval/mcp-ok.ts"
 import { scoreMcpEvalRun, type McpEvalBudgets, type McpEvalScore } from "./eval/score.ts"
 import { caseVerdict, gradeSample, needsAnotherSample, type McpEvalCall, type McpEvalCase, type McpEvalCaseStatus, type McpEvalCheck } from "./eval/grade.ts"
 
-export type { McpEvalTokens } from "./eval/mcp-ok.ts"
 export type { McpEvalRun, McpEvalRunCase, McpEvalRunUsage, McpEvalSize } from "./eval/baseline.ts"
 export { scoreMcpEvalRun } from "./eval/score.ts"
 export type { McpEvalBudgets, McpEvalCaseScore, McpEvalLost, McpEvalSampleScore, McpEvalScore } from "./eval/score.ts"
@@ -293,7 +293,7 @@ function signed(value: number): string {
   return value > 0 ? `+${value.toLocaleString("en-US")}` : value.toLocaleString("en-US")
 }
 
-function sizeSection(size: McpEvalSize, base: McpEvalSize | undefined): string[] {
+function sizeSection(size: McpEvalSize & { budget: McpBudget }, base: McpEvalSize | undefined): string[] {
   const currentTools = new Map(Object.entries(size.tools))
   const baselineTools = new Map(Object.entries(base?.tools ?? {}))
   const names = [...new Set([...currentTools.keys(), ...baselineTools.keys()])]
@@ -305,10 +305,13 @@ function sizeSection(size: McpEvalSize, base: McpEvalSize | undefined): string[]
   ]
   const cell = (now: number | undefined) => now === undefined ? "removed" : now.toLocaleString("en-US")
   const delta = (now: number | undefined, before: number | undefined) => now === undefined ? signed(-(before ?? 0)) : before === undefined ? "new" : signed(now - before)
+  const tokens = base?.budget?.ratio === size.budget.ratio ? mcpBudgetDiff(base.budget, size.budget) : undefined
   return [
     "## Tool list size",
     "",
     "The characters the model reads: the server instructions, and the name, description, and input schema of each tool.",
+    "",
+    `is-mcp-ok estimates ${mcpBudgetCost(size.budget).toLocaleString("en-US")} Claude tokens for the raw tool list and the server instructions${tokens ? ` (${signed(tokens.delta)} against the baseline)` : ""}.`,
     "",
     base ? "| Part | Characters | Delta |" : "| Part | Characters |",
     base ? "| --- | --: | --: |" : "| --- | --: |",
@@ -466,41 +469,13 @@ function isSample(value: unknown): value is McpEvalSavedSample {
     && (value.ms === undefined || typeof value.ms === "number") && (value.mcpMs === undefined || Number.isFinite(value.mcpMs))
 }
 
-function matchesLegacySamples(run: McpEvalRun, samples: McpEvalSavedSample[]): boolean {
-  if (!isDeepStrictEqual(sumUsage(samples.map(sample => sample.usage)), run.usage)) return false
-  if (samples.reduce((total, sample) => total + sample.calls.length, 0) !== run.toolCalls) return false
-  const cases = new Map(run.cases.map(testCase => [testCase.id, testCase]))
-  const graded = new Map<string, { samples: number, passed: number }>()
-  for (const sample of samples) {
-    const testCase = cases.get(sample.id)
-    if (!testCase || sample.model !== run.model || sample.kind !== testCase.kind) return false
-    if (sample.error) continue
-    const count = graded.get(sample.id) ?? { samples: 0, passed: 0 }
-    count.samples++
-    if (sample.pass) count.passed++
-    graded.set(sample.id, count)
-  }
-  return run.cases.every(testCase => testCase.samples === (graded.get(testCase.id)?.samples ?? 0)
-    && testCase.passed === (graded.get(testCase.id)?.passed ?? 0))
-}
-
 async function readBaselineScore(base: { path: string, run: McpEvalRun }, budgets: McpEvalBudgets): Promise<McpEvalScore | undefined> {
   const dir = dirname(base.path)
   const path = join(dir, "results.jsonl")
   try {
     const text = await readFile(path, "utf8")
-    if (base.run.resultsHash !== undefined) {
-      if (createHash("sha256").update(text).digest("hex") !== base.run.resultsHash) return undefined
-    }
-    else {
-      const runPath = join(dir, "run.json")
-      if (resolve(base.path) !== resolve(runPath)) {
-        const sibling = await readBaseline(runPath)
-        if (!("run" in sibling) || !isDeepStrictEqual(sibling.run, base.run)) return undefined
-      }
-    }
+    if (createHash("sha256").update(text).digest("hex") !== base.run.resultsHash) return undefined
     const samples = parseSamples(text, path)
-    if (base.run.resultsHash === undefined && !matchesLegacySamples(base.run, samples)) return undefined
     const score = scoreMcpEvalRun(samples, budgets)
     return score.score === undefined ? undefined : score
   }
@@ -603,7 +578,7 @@ async function executeEval<MODELS extends Record<string, LanguageModel>>(
     const base = baseline && "run" in baseline ? { path: flags.baseline ?? "", run: baseline.run } : undefined
     const surfaceChanged = base !== undefined && base.run.surface !== surface
     const mcpTools = client.toolsFromDefinitions(toolList)
-    const size: McpEvalSize = { ...await measureSize(mcpTools, client.instructions, surface), tokens: mcpOk.tokens }
+    const size = { ...await measureSize(mcpTools, client.instructions, surface), budget: mcpOk.budget }
     report.size = size
     const baseSize = baseline && "size" in baseline ? baseline.size : base?.run.size
     const sizeLines = sizeSection(size, baseSize)

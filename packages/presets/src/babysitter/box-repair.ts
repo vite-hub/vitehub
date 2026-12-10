@@ -24,7 +24,7 @@ async function sandboxParent(session: SandboxSession, path: string, signal: Abor
   let parent = session.cwd;
   for (const part of path.split("/").slice(0, -1)) {
     if (!part || part === ".") continue;
-    const entry = (await session.files.list(parent, { signal })).find(entry => posix.basename(entry.path) === part);
+    const entry = (await session.fs.list(parent, { signal })).find(entry => posix.basename(entry.path) === part);
     if (!entry) return false;
     if (entry.type !== "directory") throw presetsErrorDiagnostics.PRESETS_SANDBOX_REPAIR_PARENT_INVALID();
     parent = posix.join(parent, part);
@@ -44,10 +44,10 @@ export async function importSandboxRepairFiles(session: SandboxSession, checkout
     if (!inside(root, await realpath(parent))) throw presetsErrorDiagnostics.PRESETS_SANDBOX_REPAIR_DESTINATION_OUTSIDE();
     const remote = posix.join(session.cwd, path);
     const entry = await sandboxParent(session, path, signal)
-      ? (await session.files.list(posix.dirname(remote), { signal })).find(entry => posix.basename(entry.path) === posix.basename(remote))
+      ? (await session.fs.list(posix.dirname(remote), { signal })).find(entry => posix.basename(entry.path) === posix.basename(remote))
       : undefined;
     if (entry?.type === "directory") throw presetsErrorDiagnostics.PRESETS_SANDBOX_REPAIR_PATH_DIRECTORY();
-    const contents = entry?.type === "file" ? await session.files.read(remote, { signal }) : undefined;
+    const contents = entry?.type === "file" ? await session.fs.readFile(remote, { signal }) : undefined;
     if (entry?.type === "file" && !contents) throw presetsErrorDiagnostics.PRESETS_SANDBOX_REPAIR_FILE_MISSING();
     const link = entry?.type === "symlink"
       ? (await sandboxCommand(session, "sh", ["-c", 'readlink "$1"', "sh", remote], signal)).replace(/\n$/, "") : undefined;
@@ -84,7 +84,7 @@ export async function publishSandboxDependencies(session: SandboxSession, checko
   }
   await visit("");
   async function visitSandbox(path: string) {
-    for (const entry of await session.files.list(posix.join(session.cwd, path), { signal })) {
+    for (const entry of await session.fs.list(posix.join(session.cwd, path), { signal })) {
       const name = posix.basename(entry.path);
       if (name === ".git" || name === ".yarn") continue;
       const child = path ? `${path}/${name}` : name;
@@ -96,7 +96,7 @@ export async function publishSandboxDependencies(session: SandboxSession, checko
   const present: string[] = [];
   for (const path of outputs) {
     if (await lstat(join(checkout, path)).catch(() => undefined)) present.push(path);
-    if (await sandboxParent(session, path, signal)) await session.files.remove(posix.join(session.cwd, path), { recursive: true, signal });
+    if (await sandboxParent(session, path, signal)) await session.fs.rm(posix.join(session.cwd, path), { recursive: true, signal });
   }
   if (!present.length) return;
   const directory = await mkdtemp(join(checkout, ".git", "vitehub-sandbox-dependencies-"));
@@ -104,10 +104,10 @@ export async function publishSandboxDependencies(session: SandboxSession, checko
   try {
     const archive = join(directory, "dependencies.tar");
     await exec("tar", ["-C", checkout, "-cf", archive, "--", ...present], { signal });
-    await session.files.write(remote, await readFile(archive), { signal });
+    await session.fs.writeFile(remote, await readFile(archive), { signal });
     await sandboxCommand(session, "tar", ["-C", session.cwd, "--no-same-owner", "-xf", remote], signal);
   } finally {
     await rm(directory, { recursive: true, force: true });
-    await session.files.remove(remote, { signal }).catch(() => {});
+    await session.fs.rm(remote, { signal }).catch(() => {});
   }
 }

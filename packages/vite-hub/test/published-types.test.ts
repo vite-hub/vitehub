@@ -33,7 +33,18 @@ it("keeps the installed test facade independent of optional Primitives", async (
       const options: DeliverChannelOptions = { headers: { "x-secret": "secret" } }
       const subject: string | undefined = hub.emails[0]?.subject
       void [options, subject, hub.jobs, hub.workflows]
+      hub.setBrowser("capture", async ({ url }) => ({ image: new Uint8Array(url.length) }))
+      // @ts-expect-error The stand-in returns the result type of the Definition.
+      hub.setBrowser("capture", () => ({ title: "Example" }))
+      hub.setBrowser("untyped", (input: unknown) => input)
+      const run: { browser: string, input: unknown } | undefined = hub.browserRuns[0]
+      void run
       await hub.reset()
+      declare global {
+        interface ViteHubBrowserDefinitionModules {
+          capture: { default: { run: (input: { url: string }) => Promise<{ image: Uint8Array }> } }
+        }
+      }
     `)
     await writeFile(resolve(consumerRoot, "package.json"), JSON.stringify({ private: true, type: "module" }))
     await writeFile(resolve(consumerRoot, "tsconfig.json"), JSON.stringify({

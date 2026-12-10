@@ -1,9 +1,12 @@
 import fc from "fast-check"
+import { parseDuration } from "@vite-hub/runtime"
 import { describe, expect, it } from "vitest"
 
 import { propertyRuns } from "../../internal/test-utils/property.ts"
+import { durableObjectRateLimitDriver } from "../src/drivers/durable-object.ts"
 import { kvRateLimitDriver } from "../src/drivers/kv.ts"
 import { memoryRateLimitDriver } from "../src/drivers/memory.ts"
+import { memoryDurableObjects } from "./fixtures/memory-durable-object.ts"
 
 import type { Result } from "@vite-hub/runtime"
 import type { RateLimitKVStorage } from "../src/drivers/kv.ts"
@@ -69,9 +72,9 @@ function memoryKV(clock: Clock): RateLimitKVStorage {
     async get(name) {
       return [undefined, live(name)?.value ?? null]
     },
-    async increment(name, ttl) {
+    async increment(name, { ttl }) {
       const item = live(name)
-      const next = item ? { ...item, value: item.value + 1 } : { expiresAt: clock.now + ttl * 1_000, value: 1 }
+      const next = item ? { ...item, value: item.value + 1 } : { expiresAt: clock.now + parseDuration(ttl), value: 1 }
       values.set(name, next)
       return [undefined, next.value]
     },
@@ -81,10 +84,11 @@ function memoryKV(clock: Clock): RateLimitKVStorage {
 interface Setup {
   driver: Driver
   maxEntries?: number
-  name: "kv" | "memory"
+  name: "durable-object" | "kv" | "memory"
 }
 
 const setups = {
+  "durable-object": (clock: Clock): Setup => ({ driver: wrap(durableObjectRateLimitDriver({ binding: memoryDurableObjects(() => clock.now) })), name: "durable-object" }),
   kv: (clock: Clock): Setup => ({ driver: wrap(kvRateLimitDriver({ now: () => clock.now, storage: memoryKV(clock) })), name: "kv" }),
   memory: (clock: Clock, maxEntries: number): Setup => ({ driver: wrap(memoryRateLimitDriver({ maxEntries, now: () => clock.now })), maxEntries, name: "memory" }),
 }
@@ -101,12 +105,12 @@ async function play(setup: Setup, clock: Clock, limit: number, windows: [number,
   const held: Held[] = []
   const lastRemaining = new Map<string, number>()
   const windowOf = (index: number) => windows[Math.floor(index / keys.length)]!
-  const input = (index: number): RateLimitDriverInput => ({ key: keys[index % keys.length]!, limit, name: "model", windowMs: windowOf(index) })
+  const input = (index: number): RateLimitDriverInput => ({ algorithm: "fixed-window", cost: 1, key: keys[index % keys.length]!, limit, name: "model", windowMs: windowOf(index) })
   const liveEntry = (name: string) => {
     const entry = entries.get(name)
     return entry && entry.resetAt > clock.now ? entry : undefined
   }
-  const used = (entry: Entry) => setup.name === "kv" ? entry.count + entry.rejected : entry.count
+  const used = (entry: Entry) => setup.name === "memory" ? entry.count : entry.count + entry.rejected
 
   for (const step of commands) {
     const name = "key" in step ? `${windowOf(step.key)}:${keys[step.key % keys.length]}` : ""
@@ -128,7 +132,7 @@ async function play(setup: Setup, clock: Clock, limit: number, windows: [number,
         expect(result.resetAt! - windowMs).toBeLessThanOrEqual(clock.now)
         expect(result.resetAt).toBeGreaterThan(clock.now)
         if (entry.count >= limit) {
-          if (setup.name === "kv") entry.rejected += 1
+          if (setup.name !== "memory") entry.rejected += 1
           entries.set(name, entry)
           expect(result).toEqual({ allowed: false, remaining: 0, resetAt, retryAfter: Math.max(1, Math.ceil((resetAt - clock.now) / 1_000)), used: used(entry) })
           expect(result.retryAfter).toBeLessThanOrEqual(Math.ceil(windowMs / 1_000))
@@ -160,7 +164,8 @@ async function play(setup: Setup, clock: Clock, limit: number, windows: [number,
         break
       case "peek": {
         const entry = liveEntry(name)
-        await expect(setup.driver.peek(input(step.key))).resolves.toEqual(entry ? { resetAt: entry.resetAt, used: used(entry) } : { resetAt: undefined, used: 0 })
+        const remaining = setup.name === "durable-object" || setup.name === "kv" ? { remaining: limit - (entry?.count ?? 0) } : {}
+        await expect(setup.driver.peek(input(step.key))).resolves.toEqual({ ...remaining, resetAt: entry?.resetAt, used: entry ? used(entry) : 0 })
         break
       }
     }
@@ -222,7 +227,7 @@ function checkLog(log: Event[], allowed: Map<number, number>, limit: number): vo
 }
 
 describe("rate limit drivers against KVRateLimit.tla", () => {
-  for (const name of ["memory", "kv"] as const) {
+  for (const name of ["memory", "kv", "durable-object"] as const) {
     it(`${name} driver matches the fixed-window model for two window lengths, with rollover at the window end`, async () => {
       await fc.assert(
         fc.asyncProperty(
@@ -233,7 +238,7 @@ describe("rate limit drivers against KVRateLimit.tla", () => {
           fc.array(command, { maxLength: 50, size: "max" }),
           async (limit, windows, maxEntries, start, commands) => {
             const clock = { now: start }
-            await play(name === "kv" ? setups.kv(clock) : setups.memory(clock, maxEntries), clock, limit, windows, commands)
+            await play(name === "memory" ? setups.memory(clock, maxEntries) : setups[name](clock), clock, limit, windows, commands)
           },
         ),
         propertyRuns(),
@@ -252,7 +257,7 @@ describe("rate limit drivers against KVRateLimit.tla", () => {
           const log: Event[] = []
           const storage = scheduledKV(scheduler, log)
           const allowed = new Map<number, number>()
-          const input: RateLimitDriverInput = { key: "user", limit, name: "model", windowMs: 60_000 }
+          const input: RateLimitDriverInput = { algorithm: "fixed-window", cost: 1, key: "user", limit, name: "model", windowMs: 60_000 }
           const callers = refunds.map(async (refund, caller) => {
             const driver = wrap(kvRateLimitDriver({ now: () => 1_000, storage: storage(caller) }))
             const result = await driver.consume(input)
@@ -279,13 +284,13 @@ describe("rate limit drivers against KVRateLimit.tla", () => {
     const gate = new Promise<void>((resolve) => { release = resolve })
     const slow: RateLimitKVStorage = {
       ...storage,
-      async increment(name, ttl) {
+      async increment(name, options) {
         entered()
         await gate
-        return await storage.increment(name, ttl)
+        return await storage.increment(name, options)
       },
     }
-    const input: RateLimitDriverInput = { key: "user", limit: 1, windowMs: 60_000 }
+    const input: RateLimitDriverInput = { algorithm: "fixed-window", cost: 1, key: "user", limit: 1, windowMs: 60_000 }
     const first = wrap(kvRateLimitDriver({ now: () => clock.now, storage }))
     const allowed = await first.consume(input)
     expect(allowed).toMatchObject({ allowed: true })
@@ -297,11 +302,11 @@ describe("rate limit drivers against KVRateLimit.tla", () => {
     await expect(first.consume(input)).resolves.toMatchObject({ allowed: true })
   })
 
-  for (const name of ["memory", "kv"] as const) {
+  for (const name of ["memory", "kv", "durable-object"] as const) {
     it(`${name} driver ignores a refund from before a reset or a window end`, async () => {
       const clock = { now: 1_000 }
-      const { driver } = name === "kv" ? setups.kv(clock) : setups.memory(clock, 10)
-      const input: RateLimitDriverInput = { key: "user", limit: 1, windowMs: 60_000 }
+      const { driver } = name === "memory" ? setups.memory(clock, 10) : setups[name](clock)
+      const input: RateLimitDriverInput = { algorithm: "fixed-window", cost: 1, key: "user", limit: 1, windowMs: 60_000 }
       const beforeReset = await driver.consume(input)
       await driver.reset(input)
       await expect(driver.consume(input)).resolves.toMatchObject({ allowed: true })

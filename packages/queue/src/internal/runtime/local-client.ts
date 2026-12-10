@@ -1,10 +1,10 @@
 import { resolve } from "pathe"
 
 import { defaultLocalQueueBase } from "../../config.ts"
-import { createLocalQueueClient, createLocalQueueEngine, localQueueDeliveryRules } from "../../providers/local.ts"
+import { createLocalQueueClient, createLocalQueueEngine, localQueueDeliveryRules } from "../../drivers/local.ts"
 import { loadQueueDefinition, missingQueueDefinitionError } from "./state.ts"
 
-import type { LocalQueueEngine, LocalQueueStatus } from "../../providers/local.ts"
+import type { LocalQueueEngine, LocalQueueStatus } from "../../drivers/local.ts"
 import type { LocalQueueRules, QueueClient } from "../../types.ts"
 import type { QueueRuntimeOptions, QueueRuntimeDriverOptions } from "./types.ts"
 import { queueErrorDiagnostics } from "../../error-diagnostics.ts"
@@ -29,10 +29,10 @@ export async function createLocalQueueRuntimeClient(options: QueueRuntimeDriverO
     throw queueErrorDiagnostics.QUEUE_DRIVER_MISMATCH({ driver: options.driver, expected: "local" })
   }
   if (!options.queue) throw queueErrorDiagnostics.QUEUE_MISSING_QUEUE()
-  return createLocalQueueClient(getLocalQueueEngine(options), options.queue)
+  return createLocalQueueClient(getLocalQueueEngine(options), options.queue, options.defaultDatabase)
 }
 
-const providerNames: Readonly<Record<LocalQueueRules, string>> = { cloudflare: "Cloudflare", local: "local", postgres: "Postgres", vercel: "Vercel" }
+const providerNames: Readonly<Record<LocalQueueRules, string>> = { cloudflare: "Cloudflare", local: "local", netlify: "Netlify", postgres: "Postgres", vercel: "Vercel" }
 
 /**
  * Starts delivery of the stored jobs when the server starts, so jobs from before a restart run without a new send.

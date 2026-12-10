@@ -47,7 +47,7 @@ Configuration errors throw instead, such as an unknown store name or a missing `
 | `KV_KEY_TOO_LONG` | `delete()`, `get()`, `getMany()`, `has()`, `set()`, `setMany()` | |
 | `KV_VALUE_TOO_LARGE` | `set()`, `setMany()` | |
 | `KV_OPERATION_FAILED` | Every method | |
-| `KV_UNSUPPORTED_OPERATION` | `deleteIfEquals()`, `getAndDelete()`, `increment()`, `lock()`, `setIfAbsent()` | |
+| `KV_OPERATION_UNSUPPORTED` | `deleteIfEquals()`, `getAndDelete()`, `increment()`, `lock()`, `setIfAbsent()` | |
 | `KV_INVALID_STORE_MODE` | | When calling `kv.store()` |
 | `KV_DATABASE_UNAVAILABLE`, `KV_DENO_KV_UNAVAILABLE`, `KV_DISABLED`, `KV_INVALID_BATCH`, `KV_MISSING_ENV`, `KV_STORE_NOT_FOUND` | | When an operation starts |
 | `KV_INVALID_CONFIG`, `KV_INVALID_DRIVER`, `KV_INVALID_REMOTE`, `KV_MISSING_DEFAULT_STORE`, `KV_REMOTE_CONFLICT` | | When Vite reads the config |
@@ -91,11 +91,11 @@ The `cursor` of `kv.list()` expired, is in use, belongs to another store, or is 
 
 ### KV_INVALID_TTL
 
-The `ttl` of `kv.increment(key, ttl)`, `kv.set()`, `kv.setMany()`, `kv.setIfAbsent()`, and `kv.lock()` must be a positive duration, such as `'1h'`, or a positive number of seconds. Upstash rounds up to whole seconds.
+The `ttl` of `kv.increment(key, { ttl })`, `kv.set()`, `kv.setMany()`, `kv.setIfAbsent()`, and `kv.lock()` must be a positive duration string, such as `'1h'` or `'90s'`. A number returns this error. Upstash rounds up to whole seconds.
 
 ### KV_INVALID_WAIT
 
-`kv.lock()`'s `wait` needs zero or positive seconds. Omit it to return `{ acquired: false }` at once when another runner holds the lock.
+`kv.lock()`'s `wait` needs a duration string, such as `'5s'`. Omit it to return `{ acquired: false }` at once when another runner holds the lock.
 
 ### KV_KEY_TOO_LONG
 
@@ -105,11 +105,11 @@ The key is longer than 512 UTF-8 bytes, the Cloudflare KV limit. ViteHub measure
 
 The provider failed. `error.why` names the operation and the store. `error.cause` has the provider error. A retry can help when the provider is back.
 
-### KV_UNSUPPORTED_OPERATION
+### KV_OPERATION_UNSUPPORTED
 
-`deleteIfEquals()`, `getAndDelete()`, `increment()`, and `lock()` need atomic operations. The `redis`, `database`, and `upstash` drivers support them across servers, and `fs-lite` across the processes of one host. Deno KV and Cloudflare KV return this code. For request budgets, use the [Rate Limit primitive](/docs/rate-limit).
+The driver of the store cannot run the method. `error.data` has the `driver`, the `operation`, and the `reason`. Read `kv.capabilities` (or `kv.store(name).capabilities`) before you call the method. The [capabilities table](/docs/kv/hosts#capabilities) lists the flags of every driver.
 
-`setIfAbsent()` works on `redis`, `database`, `upstash`, `deno-kv`, and `fs-lite`. Cloudflare KV returns this code, because Workers KV is eventually consistent and cannot write a key only when it is missing.
+Cloudflare KV is eventually consistent. `vitehub inspect capabilities kv` prints the flags and reasons of every driver. For request budgets, use the [Rate Limit primitive](/docs/rate-limit).
 
 On Cloudflare Workers, follow the [D1 binding guide](/docs/guides/cloudflare-d1) to install Database, enable it with `database: true`, and configure a binding for `server/databases/default.ts`. In your [KV store configuration](/docs/kv/configure#configuration-options), keep `stores.default` on `cloudflare` and add `stores.claims` with `{ driver: 'database' }`. Use that store for single-use tokens and locks:
 
@@ -143,7 +143,7 @@ In `vitehub()`, set `kv: true` for the default store, `kv: { driver: 'redis' }` 
 
 ### KV_INVALID_DRIVER
 
-`kv.driver` is not `cloudflare`, `database`, `deno-kv`, `fs-lite`, `redis`, or `upstash`. The former `cloudflare-kv-binding` is now `cloudflare`. Rename it by hand.
+`kv.driver` is not `cloudflare`, `database`, `deno-kv`, `fs-lite`, `redis`, or `upstash`.
 
 ### KV_INVALID_REMOTE
 

@@ -27,7 +27,7 @@ File methods, Sessions, and history commits throw these codes as a `ViteHubError
 
 Retained-history methods need a Store with `history`.
 
-- `WORKSPACE_R0069`: the Store does not support history, or the Workspace scope is partial.
+- `WORKSPACE_OPERATION_UNSUPPORTED`: the Store does not support history, or the Workspace scope is partial.
 - `WORKSPACE_R0070`: a list limit is not an integer from `1` to `100`, or a cursor comes from another ref.
 - `WORKSPACE_R0071`: a ref name is not valid.
 - `WORKSPACE_R0077`: the `database` of the Blob + Database Store is not a Drizzle database on SQLite, libSQL, D1, or Postgres, for example a Database Definition.
@@ -36,7 +36,7 @@ Retained-history methods need a Store with `history`.
 
 Blob operations keep their `BLOB_*` error codes. If workspace deletion fails, fix the storage error and retry.
 
-The [GitHub Store](/docs/workspace/configure#github-store) uses branches as refs and commits as revisions. It has no pruning API and never deletes commits; `history.deleteRef()` deletes branches other than `main`, the Store's working branch, and the repository default branch.
+The [GitHub Store](/docs/workspace/stores#github-store) uses branches as refs and commits as revisions. It has no pruning API and never deletes commits; `history.deleteRef()` deletes branches other than `main`, the Store's working branch, and the repository default branch.
 
 - `WORKSPACE_R0072`: the repository or token is missing, at the first request.
 - `WORKSPACE_R0073`: the commit message or metadata is too large, or the message has a `Vitehub-Metadata:` line.
@@ -48,6 +48,8 @@ The Blob + Database Store keeps every committed revision on every ref and has no
 ## Local filesystem access
 
 Local Stores reject symlinks when they read, write, read file metadata, create directories, or resolve a listing prefix. Directory listings skip symlinks. Removing a leaf symlink removes the link itself. Removal cannot follow a symlink in a parent directory. Empty-directory cleanup keeps symlinks.
+
+A Local Store keeps `getMeta` and `setMeta` values, including Source sync state, in `<root>/.vitehub/metadata.json`, inside the root. If the new file does not exist, the Store migrates a regular `<root>.meta.json` file from an older release. If the Store can read but cannot remove the old file, it copies the metadata into the root and leaves the old file in place. The Store uses only the new file after migration.
 
 To include files from another location, use [Source Bindings](/docs/workspace/configure#source-binding-options). Symlink aliases, including links into `.vitehub` metadata, are not valid Workspace paths.
 

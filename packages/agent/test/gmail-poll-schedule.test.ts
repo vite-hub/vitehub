@@ -20,7 +20,7 @@ it("polls from an isolated generated Netlify Schedule without loading a server p
     await mkdir(join(root, "server/agents"), { recursive: true })
     await mkdir(join(root, "server/schedules"), { recursive: true })
     await writeFile(join(root, "server/inbox.ts"), [
-      "import { gmail } from '@vite-hub/agent/channels'",
+      "import { gmail } from '@vite-hub/channels/adapters'",
       "globalThis.gmailPollCalls = []",
       "export const inbox = gmail({ client: async ({ path, query }) => {",
       "  globalThis.gmailPollCalls.push({ path, cursor: query?.startHistoryId })",
@@ -39,7 +39,7 @@ it("polls from an isolated generated Netlify Schedule without loading a server p
       "import { defineSchedule } from '@vite-hub/schedule'",
       "import { pollGmailChannel } from '@vite-hub/agent/channels'",
       "import { inbox } from '../inbox'",
-      "export default defineSchedule({ cron: '*/5 * * * *', handler: async () => await pollGmailChannel(inbox) })",
+      "export default defineSchedule({ cron: '*/5 * * * *', run: async () => await pollGmailChannel(inbox) })",
     ].join("\n"))
     const plugin = hubAgent({ providers: { state: { driver: "libsql", url: `file:${join(root, "state.db")}` } } })
     if (typeof plugin.config !== "function") throw new Error("Expected config hook")
@@ -84,7 +84,7 @@ it("installs the Deno polling host before importing cron registrations", async (
     await mkdir(join(root, "server/agents"), { recursive: true })
     await mkdir(join(root, ".vitehub/schedule"), { recursive: true })
     await writeFile(join(root, "server/inbox.ts"), [
-      "import { gmail } from '@vite-hub/agent/channels'",
+      "import { gmail } from '@vite-hub/channels/adapters'",
       "export const inbox = gmail({ client: async ({ path }) => {",
       "  if (path !== 'profile') throw new Error('Unexpected Gmail request: ' + path)",
       "  globalThis.gmailPollCalls = (globalThis.gmailPollCalls || 0) + 1",
@@ -137,7 +137,7 @@ it("registers a named Channel from retained Netlify Agent sources", async () => 
     await writeFile(join(root, "server/channel-options.ts"), "export const adapter = { userName: 'Bot' }\n")
     await writeFile(join(root, "server/channels/teams.ts"), [
       "import { defineChannel } from '@vite-hub/channels'",
-      "import { teams } from '@vite-hub/agent/channels'",
+      "import { teams } from '@vite-hub/channels/adapters'",
       "import { adapter } from '../channel-options'",
       "export default defineChannel({ adapter: teams({ adapter }) })",
     ].join("\n"))

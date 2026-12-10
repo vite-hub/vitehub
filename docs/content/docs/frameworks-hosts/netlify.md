@@ -7,8 +7,8 @@ icon: i-simple-icons-netlify
 ---
 
 The `netlify` host deploys your app to Netlify. Support depends on the
-package. ViteHub has Netlify output for Blob, generated Agent HTTP routes, and
-static Schedule wake functions. Other primitives need an explicit remote
+package. ViteHub has Netlify output for Blob, Queue, generated Agent HTTP
+routes, and static Schedule wake functions. Other primitives need an explicit remote
 provider or are not available.
 
 ## Available boundaries
@@ -17,6 +17,7 @@ provider or are not available.
 | --- | --- |
 | Blob | `vitehub({ blob })` selects the `netlify-blobs` driver when the build reports Netlify hosting. Your code still uses `vite-hub/blob`. |
 | Agent routes | When Agent is on, `vitehub()` writes one `vitehub-agent` function when hosted Agent Definitions exist. It mounts the standard chat dispatcher and webhook route. Route-enabled Channels pick which Agents answer chat requests. `routes.discordGateway` stays explicit. |
+| Queue | `vitehub({ queue })` selects the `netlify` driver. Each Queue Definition gets one Async Workloads function, and a person turns on the Async Workloads extension. See [Run on Netlify](/docs/queue/hosts#run-on-netlify). |
 | Static schedules | `vitehub({ schedule })` writes one scheduled Netlify function per static Schedule Definition. |
 | Local proof | Pull-request CI runs a real-project fixture through Netlify CLI. |
 
@@ -88,7 +89,7 @@ In Nuxt, inspect the wrapper with `find .nuxt/vitehub/agent -maxdepth 2 -type f 
 
 ## Features without a Netlify provider
 
-- **Queue, Rate Limit, Sandbox, Workflow:** ViteHub picks no Netlify driver. `queue: true`, `rateLimit: true`, and `sandboxTask: true` fail the build. `sandboxTask: { driver: 'vercel' }` uses Vercel Sandbox with Vercel credentials. Workflow stays off when only `agent` turns it on. An explicit `workflow` option needs `workflow.driver`. Pick an external driver only when it works from the Netlify runtime.
+- **Rate Limit, Sandbox, Workflow:** ViteHub picks no Netlify driver. `rateLimit: true` and `sandbox: { tasks: true }` fail the build. `sandbox: { tasks: { driver: 'vercel' } }` uses Vercel Sandbox with Vercel credentials. Workflow stays off when only `agent` turns it on. An explicit `workflow` option needs `workflow.driver`. Pick an external driver only when it works from the Netlify runtime.
 - **Provisioning:** The ViteHub Provision CLI does not create Netlify resources. It accepts only Cloudflare and Vercel plans. Netlify Blobs stores need no provisioning; see [Resources without provisioning](/docs/development/provisioning#resources-without-provisioning).
 - **KV:** There is no Netlify KV output. Set a remote KV driver for deployed state. Do not rely on the local `fs-lite` fallback in a serverless deployment.
 - **Workspace:** There is no Netlify hosted store. Set a durable remote Workspace store. The local filesystem fallback does not persist safely across serverless instances.

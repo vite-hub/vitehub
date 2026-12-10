@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest"
 
 import { cloudflareBrowserTerminated } from "../src/internal/connections.ts"
-import { cloudflareBrowser } from "../src/providers/cloudflare.ts"
+import { cloudflareBrowser } from "../src/drivers/cloudflare.ts"
+
+const chromium = { require: ["liveHandoff"] } as const
 
 describe("cloudflareBrowser", () => {
   it("opens Kitesurf without acquiring a persistent Browser Run session", async () => {
@@ -12,7 +14,7 @@ describe("cloudflareBrowser", () => {
     }
     const provider = cloudflareBrowser({ binding, driver })
 
-    expect(provider.features.liveHandoff).toBe(false)
+    expect(provider.features.liveHandoff).toBe(true)
     const session = await provider.open()
 
     expect(session.connection).toMatchObject({ binding, engine: "kitesurf", kind: "cloudflare-binding" })
@@ -22,10 +24,34 @@ describe("cloudflareBrowser", () => {
     await session.close()
   })
 
-  it("rejects idle timeouts that sessionless Kitesurf cannot honor", async () => {
-    const provider = cloudflareBrowser({ binding: { fetch: vi.fn() } })
+  it.each([
+    ["an idle timeout", { idleTimeout: "2m" }],
+    ["live handoff", { require: ["liveHandoff"] }],
+    ["a screenshot scale", { require: ["scale"] }],
+    ["a viewport wider than 2560 pixels", { viewport: { width: 3000, height: 1000 } }],
+    ["a viewport with more than 2560 x 1440 pixels", { viewport: { width: 2000, height: 2000 } }],
+  ] as const)("uses Chromium for %s", async (_name, options) => {
+    const binding = { fetch: vi.fn() }
+    const driver = { acquire: vi.fn(async () => ({ sessionId: "cf-session" })), connect: vi.fn() }
 
-    await expect(provider.open({ idleTimeoutMs: 120_000 })).rejects.toThrow("configure an idle timeout for Kitesurf")
+    const session = await cloudflareBrowser({ binding, driver }).open(options)
+
+    expect(driver.acquire).toHaveBeenCalledOnce()
+    expect(session.connection).toEqual({ binding, kind: "cloudflare-binding", sessionId: "cf-session" })
+  })
+
+  it("uses Kitesurf for a viewport that it can render", async () => {
+    const driver = { acquire: vi.fn(), connect: vi.fn() }
+
+    const session = await cloudflareBrowser({ binding: { fetch: vi.fn() }, driver }).open({ viewport: { width: 1280, height: 720 } })
+
+    expect(session.connection).toMatchObject({ engine: "kitesurf" })
+    expect(driver.acquire).not.toHaveBeenCalled()
+  })
+
+  it("has no engine option", () => {
+    // @ts-expect-error
+    expect(() => cloudflareBrowser({ engine: "chromium" })).toThrow(expect.objectContaining({ code: "BROWSER_B0002", fix: expect.stringContaining("require") }))
   })
 
   it("acquires without attaching and terminates independently", async () => {
@@ -40,9 +66,9 @@ describe("cloudflareBrowser", () => {
         newBrowserCDPSession: async () => ({ detach, send }),
       })),
     }
-    const provider = cloudflareBrowser({ binding, driver, engine: "chromium" })
+    const provider = cloudflareBrowser({ binding, driver })
 
-    const session = await provider.open()
+    const session = await provider.open(chromium)
     expect(session.connection).toEqual({ binding, kind: "cloudflare-binding", sessionId: "00000000-0000-4000-8000-000000000000" })
     expect(driver.acquire).toHaveBeenCalledWith(binding)
     expect(driver.connect).not.toHaveBeenCalled()
@@ -61,10 +87,9 @@ describe("cloudflareBrowser", () => {
         acquire: vi.fn(async () => ({ sessionId: "" })),
         connect: vi.fn(),
       },
-      engine: "chromium",
     })
 
-    await expect(provider.open()).rejects.toMatchObject({
+    await expect(provider.open(chromium)).rejects.toMatchObject({
       code: "BROWSER_PROVIDER_ERROR",
       details: { operation: "acquire a Browser Run session" },
     })
@@ -90,10 +115,9 @@ describe("cloudflareBrowser", () => {
     const provider = cloudflareBrowser({
       binding: { fetch: vi.fn() },
       driver: { acquire: vi.fn(async () => ({ sessionId })), connect: vi.fn() },
-      engine: "chromium",
     })
 
-    await expect(provider.open()).rejects.toMatchObject({
+    await expect(provider.open(chromium)).rejects.toMatchObject({
       code: "BROWSER_PROVIDER_ERROR",
       details: { operation: "acquire a Browser Run session" },
     })
@@ -106,10 +130,9 @@ describe("cloudflareBrowser", () => {
         acquire: vi.fn(async () => ({ sessionId: "cf-session" })),
         connect: vi.fn(),
       },
-      engine: "chromium",
     })
 
-    const session = await provider.open()
+    const session = await provider.open(chromium)
 
     expect(session.id).toBe("cf-session")
   })
@@ -126,11 +149,10 @@ describe("cloudflareBrowser", () => {
     const provider = cloudflareBrowser({
       binding: "CUSTOM_BROWSER",
       driver,
-      engine: "chromium",
       resolveBinding: async name => name === "CUSTOM_BROWSER" ? binding : undefined,
     })
 
-    const session = await provider.open()
+    const session = await provider.open(chromium)
     expect(driver.acquire).toHaveBeenCalledWith(binding)
     await session.close()
   })
@@ -139,7 +161,7 @@ describe("cloudflareBrowser", () => {
     const runtime = globalThis as typeof globalThis & { __env__?: Record<string, unknown> }
     runtime.__env__ = Object.create({ BROWSER: { fetch: vi.fn() } })
     try {
-      const provider = cloudflareBrowser({ engine: "kitesurf" })
+      const provider = cloudflareBrowser()
 
       await expect(provider.open()).rejects.toMatchObject({ code: "BROWSER_BINDING_MISSING", fix: expect.stringContaining("`wrangler dev`") })
     }
@@ -148,10 +170,10 @@ describe("cloudflareBrowser", () => {
     }
   })
 
-  it.each(["kitesurf", "chromium"] as const)("reports a string runtime variable as a missing %s binding", async engine => {
+  it.each([{}, chromium])("reports a string runtime variable as a missing binding (%j)", async (options) => {
     vi.stubGlobal("__env__", { BROWSER: "firefox" })
     try {
-      await expect(cloudflareBrowser({ engine }).open()).rejects.toMatchObject({
+      await expect(cloudflareBrowser().open(options)).rejects.toMatchObject({
         code: "BROWSER_BINDING_MISSING",
         fix: expect.stringContaining("`wrangler dev`"),
       })
@@ -167,7 +189,7 @@ describe("cloudflareBrowser", () => {
       acquire: vi.fn(async () => ({ sessionId: "00000000-0000-4000-8000-000000000000" })),
       connect: vi.fn(),
     }
-    const session = await cloudflareBrowser({ binding, driver, engine: "chromium" }).open()
+    const session = await cloudflareBrowser({ binding, driver }).open(chromium)
     session.connection[cloudflareBrowserTerminated] = true
 
     await session.close()
@@ -181,11 +203,27 @@ describe("cloudflareBrowser", () => {
       acquire: vi.fn(async () => ({ sessionId: "00000000-0000-4000-8000-000000000000" })),
       connect: vi.fn(),
     }
-    const provider = cloudflareBrowser({ binding, driver, engine: "chromium" })
+    const provider = cloudflareBrowser({ binding, driver })
 
-    await provider.open({ idleTimeoutMs: 120_000 })
+    await provider.open({ idleTimeout: "2m" })
 
     expect(driver.acquire).toHaveBeenCalledWith(binding, { keep_alive: 120_000 })
+  })
+
+  it("rejects a bare number idle timeout with the duration code", async () => {
+    const driver = { acquire: vi.fn(), connect: vi.fn() }
+    const provider = cloudflareBrowser({ binding: { fetch: vi.fn() }, driver })
+
+    await expect(provider.open({ idleTimeout: 120000 as never })).rejects.toMatchObject({ code: "RUNTIME_DURATION_INVALID" })
+    expect(driver.acquire).not.toHaveBeenCalled()
+  })
+
+  it("validates the idle timeout before looking up the binding", async () => {
+    const resolveBinding = vi.fn()
+    const provider = cloudflareBrowser({ resolveBinding })
+
+    await expect(provider.open({ idleTimeout: 120_000 as never })).rejects.toMatchObject({ code: "RUNTIME_DURATION_INVALID" })
+    expect(resolveBinding).not.toHaveBeenCalled()
   })
 
   it("retries provider termination after a transient connection failure", async () => {
@@ -199,7 +237,7 @@ describe("cloudflareBrowser", () => {
           newBrowserCDPSession: async () => ({ detach: vi.fn(), send }),
         }),
     }
-    const session = await cloudflareBrowser({ binding: { fetch: vi.fn() }, driver, engine: "chromium" }).open()
+    const session = await cloudflareBrowser({ binding: { fetch: vi.fn() }, driver }).open(chromium)
 
     await expect(session.close()).rejects.toThrow("terminate a Browser Run session")
     await session.close()
@@ -219,7 +257,7 @@ describe("cloudflareBrowser", () => {
         newBrowserCDPSession: async () => ({ detach: vi.fn(), send }),
       })),
     }
-    const session = await cloudflareBrowser({ binding: { fetch: vi.fn() }, driver, engine: "chromium" }).open()
+    const session = await cloudflareBrowser({ binding: { fetch: vi.fn() }, driver }).open(chromium)
 
     await expect(session.close()).rejects.toThrow("terminate a Browser Run session")
     await session.close()

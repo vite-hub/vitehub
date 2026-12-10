@@ -51,6 +51,16 @@ ViteHub Schedule needs a five-field UTC cron string and does not retry a
 failed run. Read [Schedule hosts](/docs/schedule/hosts) and the
 [Vercel Cron Jobs](/docs/guides/vercel-cron-jobs) guide.
 
+## Daemons
+
+| Host | Host service | From the host docs | ViteHub on this host |
+| --- | --- | --- | --- |
+| Vercel | [Vercel Daemons](https://vercel.com/docs/daemons) | Public beta on all plans. Containers that stay on, in production deployments only. Hobby has monthly quotas for Active CPU and Provisioned Memory. | One Vercel Daemon container for each Daemon. The Functions and Daemon containers need access to the same Database. Commit the files from `vitehub prepare`. See [Daemon hosts](/docs/daemon/hosts#vercel). |
+| Netlify | None | No process that stays on. | No. A Daemon fails the build with `DAEMON_HOST_UNSUPPORTED`. See [Daemon host support](/docs/daemon/hosts#host-support). |
+| Cloudflare | [Durable Objects](https://developers.cloudflare.com/durable-objects/) | Cloudflare bills the time that an object is active in memory. | One `ViteHubDaemon` Durable Object for each Daemon. A deploy or an eviction stops it without `onStop()`. See [Daemon hosts](/docs/daemon/hosts#cloudflare). |
+
+Read [Daemon hosts](/docs/daemon/hosts).
+
 ## Blob storage
 
 | Host | Host service | From the host docs | ViteHub on this host |
@@ -87,7 +97,7 @@ Read [Database hosts](/docs/database/hosts).
 | Host | Host service | From the host docs | ViteHub on this host |
 | --- | --- | --- | --- |
 | Vercel | [Vercel Sandbox](https://vercel.com/docs/sandbox) | Each sandbox runs in a Firecracker microVM. Vercel bills CPU only while code is active. | Vercel Sandbox is the default Sandbox provider. |
-| Netlify | None that ViteHub uses | Not checked for this page | No Netlify Sandbox provider. `sandboxTask: true` fails the build. Vercel Sandbox works with Vercel credentials. |
+| Netlify | None that ViteHub uses | Not checked for this page | No Netlify Sandbox provider. `sandbox: { tasks: true }` fails the build. Vercel Sandbox works with Vercel credentials. |
 | Cloudflare | [Sandbox SDK](https://developers.cloudflare.com/sandbox/) | Runs on Containers or Dynamic Workers. Needs the Workers Paid plan. Containers use a Durable Object scheduling policy that is in public beta. | Cloudflare Sandbox, with a generated Container and Durable Object binding. Local runs need `wrangler dev` and Docker. |
 
 Read [Sandbox hosts](/docs/sandbox/hosts) and
@@ -183,7 +193,7 @@ before you serve traffic.
 ::agent-only
 Use this page when a user asks which host to choose for a ViteHub app, or compares Vercel, Netlify, and Cloudflare for Vite apps or Agents.
 
-Base every ViteHub claim on the support matrix and the host pages, not on this summary. On the `netlify` host, `queue: true`, `rateLimit: true`, and `sandboxTask: true` fail the build, and Workflow needs an explicit `workflow.driver`. On the `vercel` host, `rateLimit: true` turns KV on and counts in Upstash Redis.
+Base every ViteHub claim on the support matrix and the host pages, not on this summary. On the `netlify` host, `queue: true`, `rateLimit: true`, and `sandbox: { tasks: true }` fail the build, and Workflow needs an explicit `workflow.driver`. On the `vercel` host, `rateLimit: true` turns KV on and counts in Upstash Redis.
 
 Vendor limits and prices change. Link the vendor source and give the date that you checked it.
 ::

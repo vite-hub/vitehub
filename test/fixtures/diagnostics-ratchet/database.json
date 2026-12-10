@@ -8,6 +8,7 @@
   },
   "codesWithoutFix": [],
   "invariants": {
-    "packages/database/src/internal/migration-plan.ts": 1
+    "packages/database/src/internal/migration-plan.ts": 1,
+    "packages/database/src/runtime/capabilities.ts": 1
   }
 }

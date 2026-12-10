@@ -1,9 +1,9 @@
-import type { Result } from "@vite-hub/runtime"
+import type { Duration, Result } from "@vite-hub/runtime"
 import * as v from "valibot"
 
 import type { ConnectionsErrorCode } from "./errors.ts"
 import type { EnvAccessContext } from "@vite-hub/env/bridge"
-import type { EnvDatabase } from "@vite-hub/env/database"
+import type { EnvStoreDatabase } from "@vite-hub/env/database"
 
 /** Maximum name length that fits the Env Bridge `connection/<name>` key. */
 export const CONNECTION_NAME_MAX_LENGTH = 501
@@ -30,8 +30,8 @@ export function isConnectionReadMethod(method: string): method is ConnectionRead
 export interface ConnectionApiCatalog {
   /** Base URL that method paths are relative to. */
   readonly rootUrl: string
-  /** Method id to `[HTTP method, path template, accepts a JSON body]`. */
-  readonly methods: Readonly<Record<string, readonly [string, string, boolean]>>
+  /** Method id to `[HTTP method, path template, body]`. The body is `true` for JSON, `"binary"` for raw bytes, or `false` for none. */
+  readonly methods: Readonly<Record<string, readonly [string, string, boolean | "binary"]>>
   /** Write methods that an access rule must name exactly. A trailing `.*` matches a subtree. */
   readonly highRisk?: readonly string[]
 }
@@ -52,6 +52,8 @@ export interface ConnectionTokenResponse {
 
 export interface ConnectionAccount {
   email?: string
+  /** The account handle, for providers that have one, such as Bluesky. */
+  handle?: string
   id: string
 }
 
@@ -65,24 +67,24 @@ export interface ConnectionRequestPolicy {
    * two keys for the same provider account. Default: the Connection name.
    */
   bucket?: string
-  /** Space request starts evenly. `{ limit: 5, perMs: 1000 }` starts one request every 200 ms. */
-  rate?: { intervalMs: number } | { limit: number, perMs: number }
+  /** Space request starts evenly. `{ limit: 5, per: "1s" }` starts one request every 200 ms. */
+  rate?: { interval: Duration } | { limit: number, per: Duration }
   /** Retry failed requests. Omit to send each request once. */
   retry?: {
     /** Attempts in total, including the first. Default: `3`. */
     attempts?: number
     /** Methods retried after a network error or a 5xx response. Default: `["GET", "HEAD", "OPTIONS"]`. */
     methods?: readonly string[]
-    /** First backoff after a network error or a 5xx response. It doubles per attempt. Default: `250`. */
-    delayMs?: number
+    /** First backoff after a network error or a 5xx response. It doubles per attempt. Default: `"250ms"`. */
+    delay?: Duration
     /**
      * A 429 is retried for every method after `Retry-After`, and pauses every request in the
-     * bucket until then. `minDelayMs` sets the shortest pause, for providers that require one.
+     * bucket until then. `minDelay` sets the shortest pause, for providers that require one.
      */
-    on429?: { minDelayMs?: number }
+    on429?: { minDelay?: Duration }
   }
-  /** Abort each attempt after this many milliseconds, also while the caller reads the body. */
-  timeoutMs?: number
+  /** Abort each attempt after this time, also while the caller reads the body. */
+  timeout?: Duration
 }
 
 interface ConnectionProviderOptions<TApis extends object> {
@@ -197,6 +199,21 @@ export interface ConnectionApiKeyProvider<TApis extends object = object> {
   readonly "~apis"?: TApis
 }
 
+/** A Bluesky account that signs in with an app password. `bluesky()` from `@vite-hub/connections/bluesky` creates it. */
+export interface ConnectionBlueskyProvider<TApis extends object = object> {
+  readonly kind: "bluesky"
+  readonly id: "bluesky"
+  /** The account handle that ViteHub signs in with. `set-key` rejects a session with another handle. */
+  readonly handle: ConnectionValue
+  /** The PDS or entryway origin. The app password and session tokens go only here. */
+  readonly service: string
+  readonly apis: { readonly [TApi in keyof TApis]: ConnectionApiCatalog }
+  readonly requests?: ConnectionRequestPolicy
+  readonly mcp?: never
+  /** Type-only method map. It has no runtime value. */
+  readonly "~apis"?: TApis
+}
+
 interface ConnectionDefinitionRules<TApis extends object, TSelection extends ConnectionApiSelection<TApis>> {
   docs?: string
   api?: TSelection
@@ -219,6 +236,15 @@ export interface ConnectionApiKeyDefinition<
   TSelection extends ConnectionApiSelection<TApis> = ConnectionApiSelection<TApis>,
 > extends ConnectionDefinitionRules<TApis, TSelection> {
   provider: ConnectionApiKeyProvider<TApis>
+  scopes?: undefined
+}
+
+/** A Bluesky Connection. An admin sets the app password with `vitehub connections set-key`. */
+export interface ConnectionBlueskyDefinition<
+  TApis extends object = object,
+  TSelection extends ConnectionApiSelection<TApis> = ConnectionApiSelection<TApis>,
+> extends ConnectionDefinitionRules<TApis, TSelection> {
+  provider: ConnectionBlueskyProvider<TApis>
   scopes?: undefined
 }
 
@@ -251,7 +277,7 @@ export interface ConnectionChatGPTDefinition {
 export type ConnectionDefinition<
   TApis extends object = object,
   TSelection extends ConnectionApiSelection<TApis> = ConnectionApiSelection<TApis>,
-> = ConnectionOAuthDefinition<TApis, TSelection> | ConnectionApiKeyDefinition<TApis, TSelection> | ConnectionChatGPTDefinition
+> = ConnectionOAuthDefinition<TApis, TSelection> | ConnectionApiKeyDefinition<TApis, TSelection> | ConnectionBlueskyDefinition<TApis, TSelection> | ConnectionChatGPTDefinition
 
 /**
  * One definition for several Connections of the same kind, such as one per tenant. Each instance is a
@@ -275,15 +301,15 @@ export type ConnectionFetchInit = Pick<RequestInit, "headers" | "method" | "redi
 export type ConnectionDefinitionRegistry = Record<string, () => Promise<unknown>>
 
 /** Loads the ViteHub Database that the default store uses. */
-export type ConnectionsDatabaseLoader = () => Promise<EnvDatabase>
+export type ConnectionsDatabaseLoader = () => Promise<EnvStoreDatabase>
 
 /**
  * How long the database keeps Connection activity. Connections write one activity event per
  * provider request. Each limit is a positive integer.
  */
 export interface ConnectionActivityRetention {
-  /** Delete events older than this many milliseconds. Defaults to 14 days. */
-  maxAgeMs?: number
+  /** Delete events older than this time. Default: `"14d"`. */
+  maxAge?: Duration
   /** Keep at most this many events, the newest first. Defaults to 10,000. */
   maxRecords?: number
 }
@@ -341,10 +367,10 @@ export type ConnectionClient<TApis extends object = object, TSelection = Connect
    */
   fetch: (input: string | URL, init?: ConnectionFetchInit) => Promise<Result<Response, ConnectionsErrorCode>>
   /**
-   * The Connection status, for example "connected". An unknown name, or a store without its key or
+   * Returns `[error, status]`. The status is for example "connected". An unknown name, or a store without its key or
    * database, is "disconnected". Other failures, such as a database that cannot open, reject.
    */
-  status: () => Promise<ConnectionStatus>
+  status: () => Promise<Result<ConnectionStatus, ConnectionsErrorCode>>
 } & {
   readonly [TApi in keyof TApis & keyof TSelection]: ConnectionClientTree<SelectedMethods<TApis[TApi], SelectionPatterns<TSelection, TApi>>, TDryRun>
 }
@@ -387,16 +413,16 @@ export interface ConnectionActionInfo {
 
 export interface ConnectionInspection {
   account?: ConnectionAccount
-  expiresAt?: string
+  expiresAt?: Date
   chatgpt?: {
     clientId?: string
     hostId: string
     plan: "enabled" | "disabled"
   }
   actions: ConnectionActionInfo[]
-  connectedAt?: string
+  connectedAt?: Date
   /** ChatGPT uses loopback OAuth; ordinary OAuth providers also support website callbacks. */
-  credential: "api-key" | "oauth2" | "chatgpt"
+  credential: "api-key" | "app-password" | "oauth2" | "chatgpt"
   /** The provider's MCP endpoint, when it declares one. */
   mcp?: string
   /** Markdown for the person who connects it, from the definition's `docs` or a `<name>.md` next to it. */
@@ -407,7 +433,7 @@ export interface ConnectionInspection {
   keyError?: string
   name: string
   provider: string
-  refreshedAt?: string
+  refreshedAt?: Date
   scopes: {
     declared: string[]
     granted: string[]
@@ -421,8 +447,8 @@ export type ConnectionApprovalStatus = "approved" | "denied" | "executed" | "fai
 export interface ConnectionApproval {
   action: string
   actor: string
-  createdAt: string
-  decidedAt?: string
+  createdAt: Date
+  decidedAt?: Date
   decidedBy?: string
   error?: string
   id: string

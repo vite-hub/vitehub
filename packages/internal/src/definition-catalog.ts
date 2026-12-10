@@ -105,6 +105,17 @@ export function hasDefinitionFiles(path: string): boolean {
   return statSync(path).isFile() || listSourceFiles(path).length > 0
 }
 
+const daemonSuffixPattern = /\.daemon\.(?:c|m)?[jt]s$/i
+
+/** Finds Daemon definitions, even when the optional Daemon package is not installed. */
+export function discoverDaemons(options: { rootDir: string, serverDirs?: readonly string[] }): DiscoveredDefinition[] {
+  const serverDirs = [...new Set((options.serverDirs ?? ["server"]).map(dir => resolve(options.rootDir, dir)))]
+  return discoverDefinitions("daemon", [
+    createSuffixDefinitionSource("vite-suffix", [options.rootDir], daemonSuffixPattern, (root, file) => normalizeSuffixDefinitionName(root, file, daemonSuffixPattern, { stripPrefix: "src/" })),
+    createDirectoryDefinitionSource("server-daemons", serverDirs, "daemons"),
+  ])
+}
+
 const databaseExtension = /\.(?:c|m)?[jt]s$/i
 const databaseIndexFiles = ["index.ts", "index.mts", "index.cts", "index.js", "index.mjs", "index.cjs"]
 
@@ -375,6 +386,15 @@ export async function writeRuntimeRegistryFiles<TDefinition extends Pick<Discove
     pluginFile: options.pluginFile,
     registryFile: options.registryFile,
   }
+}
+
+/**
+ * The specifier of `file` for an `import()` type in the generated declaration `typesFile`. It is relative to that
+ * file, like the types of `.nuxt`, so the types stay valid when the project is checked out at another path.
+ */
+export function typeModuleSpecifier(typesFile: string, file: string): string {
+  const path = relative(dirname(typesFile), file).replaceAll("\\", "/")
+  return path.startsWith("../") ? path : `./${path}`
 }
 
 /**

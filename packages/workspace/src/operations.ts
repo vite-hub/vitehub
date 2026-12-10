@@ -15,6 +15,8 @@ function defineWorkspaceOperation<Input, Output>(definition: Omit<OperationDefin
   return defineOperation({ ...definition, kind, section: "workspaces", ...(kind === "read" ? { user: false as const } : {}) })
 }
 
+const isoTime = (time: Date) => new Date(time).toISOString()
+
 function oneLine(value: string | undefined): string {
   return value?.split(/\r?\n/, 1)[0]?.trim() || "-"
 }
@@ -23,7 +25,7 @@ function formatHistory(result: WorkspaceHistoryList): string {
   if (!result.revisions.length) return result.ref ? `No revisions on ref ${result.ref}.\n` : "No revisions.\n"
   const lines = [table([
     ["REVISION", "REF", "CREATED AT", "AUTHOR", "FILES", "MESSAGE"],
-    ...result.revisions.map(revision => [revision.id, revision.ref, revision.createdAt, revision.author ?? "-", String(revision.files), oneLine(revision.message)]),
+    ...result.revisions.map(revision => [revision.id, revision.ref, isoTime(revision.createdAt), revision.author ?? "-", String(revision.files), oneLine(revision.message)]),
   ])]
   if (result.cursor && result.ref) lines.push(`More revisions: vitehub workspace history ${result.workspace} --ref ${result.ref} --cursor ${result.cursor}`)
   else if (result.more) lines.push("More revisions exist. Use --ref <ref> to page through one ref.")
@@ -34,7 +36,7 @@ function formatRefs(result: WorkspaceHistoryRefs): string {
   if (!result.refs.length) return "No refs. The Workspace has no retained revisions yet.\n"
   return `${table([
     ["REF", "HEAD", "CREATED AT", "AUTHOR", "MESSAGE"],
-    ...result.refs.map(ref => [ref.name, ref.head.id, ref.head.createdAt, ref.head.author ?? "-", oneLine(ref.head.message)]),
+    ...result.refs.map(ref => [ref.name, ref.head.id, isoTime(ref.head.createdAt), ref.head.author ?? "-", oneLine(ref.head.message)]),
   ])}\n`
 }
 
@@ -51,7 +53,7 @@ function formatRevision(revision: WorkspaceHistoryRevision): string[] {
     `Revision: ${revision.id}`,
     `Ref: ${revision.ref}`,
     `Parent: ${revision.parentId ?? "-"}`,
-    `Created at: ${revision.createdAt}`,
+    `Created at: ${isoTime(revision.createdAt)}`,
     `Author: ${revision.author ?? "-"}`,
     `Message: ${revision.message ?? "-"}`,
     `Files: ${revision.files} (${revision.bytes} bytes)`,

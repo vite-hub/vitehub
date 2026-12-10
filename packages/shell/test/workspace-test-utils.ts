@@ -1,3 +1,7 @@
+import { toResultError } from "@vite-hub/runtime"
+import { Diagnostic } from "nostics"
+
+import type { Result } from "@vite-hub/runtime"
 import type {
   ShellContent,
   ShellEntry,
@@ -6,6 +10,7 @@ import type {
   ShellSearchQuery,
   ShellStat,
   WritableShellWorkspace,
+  WritableShellWorkspaceHandle,
 } from "../src/workspace/index.ts"
 
 type Node = {
@@ -117,5 +122,26 @@ export class MemoryWorkspace implements WritableShellWorkspace {
       const dir = parts.slice(0, index).join("/")
       if (!this.#nodes.has(dir)) this.#nodes.set(dir, { type: "directory" })
     }
+  }
+}
+
+async function result<T>(run: () => Promise<T>): Promise<Result<T>> {
+  try {
+    return [undefined, await run()]
+  }
+  catch (cause) {
+    return [toResultError(new Diagnostic<undefined>({ code: "WORKSPACE_FAILED", why: cause instanceof Error ? cause.message : String(cause), fix: "Check the path.", cause })), undefined]
+  }
+}
+
+export function workspaceHandle(workspace: MemoryWorkspace): WritableShellWorkspaceHandle {
+  return {
+    readFile: async (path, options) => await result(() => workspace.readFile(path, options)),
+    exists: async path => await result(() => workspace.exists(path)),
+    stat: async path => await result(() => workspace.stat(path)),
+    list: async (path, options) => await result(() => workspace.list(path, options)),
+    writeFile: async (path, content) => await result(() => workspace.writeFile(path, content)),
+    mkdir: async path => await result(() => workspace.mkdir(path)),
+    rm: async (path, options) => await result(() => workspace.rm(path, options)),
   }
 }

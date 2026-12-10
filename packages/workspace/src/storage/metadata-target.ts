@@ -5,6 +5,7 @@ import { forwardWorkspaceStoreTarget } from "./target.ts"
 import type { ListOptions, MkdirOptions, RmOptions, Workspace, WorkspaceEntry, WorkspaceFile } from "../core/types.ts"
 
 import type { ReadonlyWorkspaceFiles, ReadonlyWorkspaceFs, WritableWorkspaceFiles, WritableWorkspaceFs } from "../core/use.ts"
+import type { WorkspaceHandle, WorkspaceHandleFs, WritableWorkspaceHandle, WritableWorkspaceHandleFs } from "../core/handle.ts"
 
 export interface WorkspaceMetadataTarget {
   workspaceName?: string
@@ -17,7 +18,7 @@ export interface WorkspaceMetadataTarget {
 }
 
 /** An object that can carry a metadata target: a Workspace, a Workspace facade, or the `fs` of a facade. */
-export type WorkspaceMetadataCarrier = Workspace | ReadonlyWorkspaceFiles | WritableWorkspaceFiles | ReadonlyWorkspaceFs | WritableWorkspaceFs
+export type WorkspaceMetadataCarrier = Workspace | ReadonlyWorkspaceFiles | WritableWorkspaceFiles | ReadonlyWorkspaceFs | WritableWorkspaceFs | WorkspaceHandle | WritableWorkspaceHandle | WorkspaceHandleFs | WritableWorkspaceHandleFs
 
 type WorkspaceMetadataTargetResolver = () => Promise<WorkspaceMetadataTarget | undefined> | WorkspaceMetadataTarget | undefined
 

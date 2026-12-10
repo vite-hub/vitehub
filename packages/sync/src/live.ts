@@ -38,10 +38,10 @@ export interface LiveStream {
    * One check. `first` is `true` for the check when the stream opens. Returns the events to send, whether to check
    * again at once, such as when a pull has `more`, and whether the stream ends, such as when no store is left.
    */
-  check: (first: boolean) => Promise<{ events?: readonly SyncLiveEvent[], again?: boolean, end?: boolean }>
+  check: (first: boolean) => Promise<{ events?: readonly SyncLiveEvent<true>[], again?: boolean, end?: boolean }>
 }
 
-function format(event: SyncLiveEvent): string {
+function format(event: SyncLiveEvent<true>): string {
   const { type, ...data } = event
   return `event: ${type}\ndata: ${JSON.stringify(data, jsonReplacer)}\n\n`
 }

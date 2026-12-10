@@ -345,7 +345,7 @@ export const VITEHUB_DEPLOYMENT_HOST = "__vitehubDeploymentHost" as const
 export const VITEHUB_FEATURES = "__vitehubFeatures" as const
 
 /** The features whose resolved options ViteHub passes to their owner plugins through the Vite config. */
-export type ViteHubResolvedFeature = "blob" | "database" | "queue" | "rateLimit" | "sandboxTask"
+export type ViteHubResolvedFeature = "blob" | "database" | "queue" | "rateLimit" | "sandbox"
 
 /** The options that ViteHub resolved for a feature on this Vite config. The owner plugin names their type. */
 export function getResolvedFeatureOptions<T>(config: object, feature: ViteHubResolvedFeature): T | undefined {
@@ -444,6 +444,11 @@ export function shouldSkipViteProviderBuild(command: "build" | "serve" | undefin
 export function generatedViteHubWatchIgnoredAddition(ignored: WatchIgnoredValue): string[] | undefined {
   const values = Array.isArray(ignored) ? ignored : [ignored]
   return values.includes(generatedViteHubFilesPattern) ? undefined : [generatedViteHubFilesPattern]
+}
+
+/** Finds the optional config in this project, without looking in its ancestors. */
+export function findViteHubConfigFile(root: string): string | undefined {
+  return ["ts", "mts", "js", "mjs"].map(ext => resolve(root, `vitehub.config.${ext}`)).find(existsSync)
 }
 
 export function resolveViteHubProjectRoot(root: string, options: { projectRoot?: string } = {}): string {

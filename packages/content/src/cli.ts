@@ -28,8 +28,10 @@ import type {
   ContentDevPreviewsResult,
   ContentDevPublishResult,
   ContentDevRemoveResult,
+  ContentDevRenameResult,
   ContentDevRevisionsResult,
   ContentDevSaveResult,
+  ContentDevSchemaResult,
   ContentDevSchedulesResult,
   ContentDevShareResult,
   ContentDevShowResult,
@@ -53,13 +55,13 @@ export interface ContentCliOptions {
 
 type ContentCliOption =
   | "at" | "collection" | "cursor" | "dir" | "dry-run" | "file" | "id" | "if-digest" | "ignore" | "limit" | "max-age"
-  | "message" | "override-lease" | "page-url" | "post" | "pr" | "ref" | "revision" | "schema" | "search" | "sha" | "site"
+  | "message" | "override-lease" | "page-url" | "post" | "pr" | "publish" | "ref" | "revision" | "schema" | "search" | "sha" | "site"
   | "status" | "title-template" | "xml" | "yes"
 
 type ContentCliCommandName =
-  | "collections" | "list" | "get" | "status" | "diff" | "share" | "revisions" | "edit" | "delete" | "restore"
-  | "publish" | "schedule" | "scheduled" | "unschedule" | "sitemap" | "previews" | "head" | "advance" | "pin" | "unpin"
-  | "check"
+  | "collections" | "list" | "get" | "status" | "diff" | "share" | "revisions" | "edit" | "delete" | "rename" | "restore"
+  | "publish" | "schedule" | "scheduled" | "unschedule" | "sitemap" | "schema" | "previews" | "head" | "advance" | "pin" | "unpin"
+  | "check" | "infer" | "import"
 
 interface ContentCliCommand {
   description: string
@@ -87,8 +89,10 @@ interface ParsedContentArgs {
   message?: string
   overrideLease: boolean
   pageUrl?: string
+  pattern?: string
   post: boolean
   pr?: number
+  publish: boolean
   ref?: ContentRef
   revision?: string
   schedule?: string
@@ -100,12 +104,13 @@ interface ParsedContentArgs {
   status?: ContentScheduleStatus
   timeout?: number
   titleTemplate?: string
+  to?: string
   url: string
   xml: boolean
   yes: boolean
 }
 
-interface ContentCliFailure {
+export interface ContentCliFailure {
   code?: string
   details?: unknown
   fix?: string
@@ -122,17 +127,19 @@ const contentDevTargetErrors = {
 
 const contentCommands: readonly ContentCliCommand[] = [
   { description: "List collections and singletons with their fields and document counts.", name: "collections", options: [], positionals: [] },
+  { description: "Show the fields of one collection with type, required, default, and description, then its paths, format, and URL pattern. --json also prints the JSON Schema.", name: "schema", options: [], positionals: ["collection"] },
   { description: "List the documents of a collection with their state, title, and field issues. Reads the draft unless --ref published.", name: "list", options: ["ref", "search", "limit", "cursor"], positionals: ["collection"] },
   { description: "Print the stored file of one document, frontmatter included, and its field issues. Omit the id for a singleton.", name: "get", options: ["ref"], positionals: ["collection", "id?"] },
   { description: "Show whether each document is draft, published, changed, or deleted, with field issues and schedules.", name: "status", options: [], positionals: ["collection?", "id?"] },
   { description: "Print a unified diff of one document from published to draft, frontmatter included. Omit the id for a singleton.", name: "diff", options: [], positionals: ["collection", "id?"] },
-  { description: "Print a token-free link to the draft of one document. It opens the Content tool on the published page, or opens the Console preview directly for an unpublished or moved page. The person who opens it must have draft read access. Omit the id for a singleton.", name: "share", options: [], positionals: ["collection", "id?"] },
+  { description: "Print a token-free link to the draft of one document. It opens the draft on the page of the document for a person who is signed in to the Console. The person who opens it must have draft read access. Omit the id for a singleton.", name: "share", options: [], positionals: ["collection", "id?"] },
   { description: "List the revisions that saved, removed, restored, or published one document, newest first.", name: "revisions", options: ["ref", "limit", "cursor"], positionals: ["collection", "id?"] },
   { description: "Edit the draft of one document in $EDITOR, or save it from --file. Fails while someone else holds the edit lease, unless --override-lease.", name: "edit", options: ["file", "if-digest", "message", "override-lease"], positionals: ["collection", "id?"] },
   { description: "Delete one document from the draft. The next publish deletes it from the site. Asks for confirmation unless --yes. Fails while someone else holds the edit lease, unless --override-lease.", name: "delete", options: ["message", "override-lease", "yes"], positionals: ["collection", "id?"] },
+  { description: "Move one document and its translations to a new id on the draft, pinned to the draft you read. The site keeps the old URL until the next publish. Fails when the new id exists or a schedule for the old id is pending.", name: "rename", options: ["message", "override-lease"], positionals: ["collection", "id", "to"] },
   { description: "Save the version of one document from an earlier revision as its draft. Publishes nothing. Fails while someone else holds the edit lease, unless --override-lease.", name: "restore", options: ["revision", "message", "override-lease"], positionals: ["collection", "id?"] },
   { description: "Publish the listed draft documents in one revision, pinned to the digests shown. Asks for confirmation unless --yes. A draft saved after the list fails the publish.", name: "publish", options: ["collection", "id", "message", "dry-run", "yes"], positionals: [] },
-  { description: "Publish the listed draft documents at a later time, pinned to the digests shown. A Schedule Definition that calls content.publishDue() runs it.", name: "schedule", options: ["at", "collection", "id", "message", "dry-run", "yes"], positionals: [] },
+  { description: "Publish the listed source-locale drafts at a later time, pinned to the digests shown. A Schedule Definition that calls content.publishDue() runs it.", name: "schedule", options: ["at", "collection", "id", "message", "dry-run", "yes"], positionals: [] },
   { description: "List pending, overdue, and failed schedules, earliest first.", name: "scheduled", options: ["status"], positionals: ["collection?", "id?"] },
   { description: "Cancel a pending schedule, or dismiss a failed one.", name: "unschedule", options: [], positionals: ["schedule"] },
   { description: "Print the sitemap URLs of published documents of collections, and documents of Sources, with a url.", name: "sitemap", options: ["site", "xml"], positionals: [] },
@@ -141,7 +148,9 @@ const contentCommands: readonly ContentCliCommand[] = [
   { description: "Move the head of a github() Source to the latest commit of its branch when every document parses and `content check` finds no error. Exits 1 when the head is held back.", name: "advance", options: [], positionals: ["source?"] },
   { description: "Serve one full commit SHA of a github() Source until unpin, for example to roll back. The commit must parse and pass the check.", name: "pin", options: [], positionals: ["sha", "source?"] },
   { description: "Remove the pin of a github() Source and move its head to the latest valid commit of its branch.", name: "unpin", options: [], positionals: ["source?"] },
-  { description: "Check documents for frontmatter that does not match the schema, links to missing pages or headings, and title and description rules. With --dir it checks a folder without a running app. Exits 1 on errors.", name: "check", options: ["sha", "dir", "page-url", "schema", "site", "ignore", "title-template"], positionals: ["source?"] },
+  { description: "Check documents for frontmatter that does not match the schema, links to missing pages or headings, and title and description rules. Without a Source name it also checks each document of each collection on --ref (default published) against its fields, and warns about references with no target. With --dir it checks a folder without a running app. Exits 1 on errors.", name: "check", options: ["ref", "sha", "dir", "page-url", "schema", "site", "ignore", "title-template"], positionals: ["source?"] },
+  { description: "Read the frontmatter of existing files and print the documents() call that describes them, with each field's type and whether it is optional. --json also lists the files that disagree on a type. It writes no file and needs no running app.", name: "infer", options: [], positionals: ["pattern"] },
+  { description: "Save each Markdown, JSON, or YAML file of a folder as a draft of a collection. The id is the file path below the folder, without the extension. A file with field issues is still saved. A file that the draft already holds is skipped. Exits 1 when a write fails.", name: "import", options: ["dry-run", "publish", "message", "override-lease"], positionals: ["collection", "dir"] },
 ]
 
 const optionUsage: Record<ContentCliOption, string> = {
@@ -161,6 +170,7 @@ const optionUsage: Record<ContentCliOption, string> = {
   "page-url": "[--page-url <pattern>]",
   "post": "[--post]",
   "pr": "--pr <number>",
+  "publish": "[--publish]",
   "ref": "[--ref draft|published]",
   "revision": "--revision <id>",
   "schema": "[--schema <file>]",
@@ -190,11 +200,12 @@ const optionHelp: Record<ContentCliOption, string> = {
   "page-url": "  --page-url <pattern> With --dir: the page URL of each document, such as /blog/:id. Defaults to the document path.",
   "post": "  --post               Create or update the comment on GitHub with VITEHUB_GITHUB_TOKEN instead of printing it.",
   "pr": "  --pr <number>        The pull request of the github() Source that previews read.",
-  "ref": "  --ref <ref>          `draft` (default) or `published`. For revisions, `draft` lists saves and `published` publishes.",
+  "publish": "  --publish            Publish the imported drafts in one revision after the import.",
+  "ref": "  --ref <ref>          `draft` or `published`. Defaults to `draft`, and to `published` for check. For revisions, `draft` lists saves and `published` publishes.",
   "revision": "  --revision <id>      The revision to restore from, as `vitehub content revisions` lists it.",
   "schema": "  --schema <file>      With --dir: a JSON Schema file that the frontmatter must match.",
   "search": "  --search <text>      Only documents whose search fields contain the text.",
-  "sha": "  --sha <sha>          Check this full commit SHA of a github() Source. Defaults to the latest commit of its branch.",
+  "sha": "  --sha <sha>          Check this full commit SHA of a github() Source, or of the collections on the GitHub store when the app has no github() Source.",
   "site": "  --site <url>         Public origin of the URLs. Defaults to defineContent({ seo: { site } }).",
   "status": "  --status <status>    Only pending, overdue, or failed schedules.",
   "title-template": "  --title-template <p> With --dir: the <title> pattern of the site, such as \"%s · ViteHub\", for the title length rule.",
@@ -202,7 +213,7 @@ const optionHelp: Record<ContentCliOption, string> = {
   "yes": "  --yes, -y            Do it without asking for confirmation.",
 }
 
-const booleanOptions = { "dry-run": "dryRun", "override-lease": "overrideLease", "post": "post", "xml": "xml", "yes": "yes" } as const
+const booleanOptions = { "dry-run": "dryRun", "override-lease": "overrideLease", "post": "post", "publish": "publish", "xml": "xml", "yes": "yes" } as const
 const valueOptions = ["at", "collection", "cursor", "dir", "file", "id", "if-digest", "ignore", "limit", "max-age", "message", "page-url", "pr", "ref", "revision", "schema", "search", "sha", "site", "status", "title-template"] as const
 
 function commandUsage(command: ContentCliCommand): string {
@@ -219,7 +230,7 @@ function writeUsage(command: ContentCliCommand, stream: ViteHubCliStreams["stdou
     "The command runs the content.* operation of the running app, so it reads and writes the same Workspace Store",
     "as the app. Without --url it calls the dev server. With --url it calls a deployed app; set",
     "VITEHUB_CONSOLE_PRIVATE_KEY_<NAME> to sign the calls.",
-    ...command.name === "check" ? ["With --dir, check reads a folder instead and needs no running app."] : [],
+    ...command.name === "check" ? ["With --dir, check reads a folder instead and needs no running app."] : command.name === "infer" ? ["infer reads files of the working folder and needs no running app."] : [],
     "",
     "Options:",
     ...command.options.map(option => optionHelp[option]),
@@ -289,7 +300,7 @@ function setValueOption(parsed: ParsedContentArgs, option: typeof valueOptions[n
 }
 
 function parseArgs(command: ContentCliCommand, args: readonly string[], env: NodeJS.ProcessEnv): ParsedContentArgs {
-  const parsed: ParsedContentArgs = { dryRun: false, help: false, json: false, overrideLease: false, post: false, url: "", xml: false, yes: false }
+  const parsed: ParsedContentArgs = { dryRun: false, help: false, json: false, overrideLease: false, post: false, publish: false, url: "", xml: false, yes: false }
   const positionals: string[] = []
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]!
@@ -346,6 +357,9 @@ function parseArgs(command: ContentCliCommand, args: readonly string[], env: Nod
     else if (name.startsWith("source")) parsed.source = value
     else if (name === "sha") parsed.sha = value
     else if (name === "action") parsed.action = value
+    else if (name === "to") parsed.to = value
+    else if (name === "pattern") parsed.pattern = value
+    else if (name === "dir") parsed.dir = value
     else parsed.id = value
   })
   if (parsed.ids && parsed.collection === undefined) throw usageError("--id requires --collection.")
@@ -367,6 +381,8 @@ function parseArgs(command: ContentCliCommand, args: readonly string[], env: Nod
       throw usageError("--page-url, --schema, --site, --ignore, and --title-template need --dir. A running app reads them from defineContent({ check }).")
     }
     if (parsed.dir !== undefined && parsed.sha !== undefined) throw usageError("--sha checks a commit of a github() Source in the running app, and --dir checks a folder. Pass one.")
+    if (parsed.dir !== undefined && parsed.ref !== undefined) throw usageError("--ref checks the collections of the running app, and --dir checks a folder. Pass one.")
+    if (parsed.sha !== undefined && parsed.ref !== undefined) throw usageError("--sha checks one commit, and --ref checks the head of a ref. Pass one.")
   }
   return parsed
 }
@@ -458,16 +474,33 @@ function statusNotes(status: Pick<ContentDocumentStatus, "issues" | "schedule" |
   return notes.join("; ")
 }
 
+function renameKey(document: { collection: string, id: string, locale?: string | undefined }): string {
+  return JSON.stringify([document.collection, document.locale ?? null, document.id])
+}
+
+function referenceLabel(document: { collection: string, id: string, locale?: string }): string {
+  return `${document.collection}/${document.id}${document.locale === undefined ? "" : ` (${document.locale})`}`
+}
+
+function renamedOldIds<TDocument extends { collection: string, locale?: string | undefined, renamedFrom?: string | undefined }>(documents: readonly TDocument[]): Set<string> {
+  return new Set(documents.flatMap(document => document.renamedFrom === undefined ? [] : [renameKey({ ...document, id: document.renamedFrom })]))
+}
+
 function writeStatus(result: ContentDevStatusResult, context: ContentCliContext): void {
-  if (!result.documents.length) {
+  if (!result.documents.length && !result.warnings?.length) {
     context.stderr.write("No documents.\n")
     return
   }
-  const width = Math.max(...result.documents.map(document => document.state.length))
-  context.stdout.write(`${result.documents.map((document) => {
+  const moved = renamedOldIds(result.documents)
+  const documents = result.documents.filter(document => !moved.has(renameKey(document)))
+  const stateOf = (document: ContentDocumentStatus) => document.renamedFrom === undefined ? document.state : "rename"
+  const width = Math.max(...documents.map(document => stateOf(document).length))
+  if (documents.length) context.stdout.write(`${documents.map((document) => {
     const notes = statusNotes(document)
-    return `${document.state.padEnd(width)}  ${document.collection}/${document.id}${notes ? `  (${notes})` : ""}`
+    const from = document.renamedFrom === undefined ? "" : `${document.collection}/${document.renamedFrom} to `
+    return `${stateOf(document).padEnd(width)}  ${from}${document.collection}/${document.id}${notes ? `  (${notes})` : ""}`
   }).join("\n")}\n`)
+  for (const warning of result.warnings ?? []) context.stdout.write(`warning  ${referenceLabel(warning)}  ${warning.field}: ${warning.target.collection}/${warning.target.id} does not exist on draft\n`)
 }
 
 function writeList(result: ContentDevListResult, context: ContentCliContext): void {
@@ -488,7 +521,7 @@ function writeRevisions(result: ContentDevRevisionsResult, context: ContentCliCo
   for (const revision of result.revisions) {
     const content: unknown = revision.metadata?.content
     const action: unknown = isRecord(content) ? content.action : undefined
-    context.stdout.write(`${[revision.id, revision.createdAt, String(action) === action ? action : "", revision.message ?? ""].filter(Boolean).join("  ")}\n`)
+    context.stdout.write(`${[revision.id, new Date(revision.createdAt).toISOString(), String(action) === action ? action : "", revision.message ?? ""].filter(Boolean).join("  ")}\n`)
   }
   if (result.cursor) context.stderr.write(`More revisions may exist. Next page: --cursor ${result.cursor}\n`)
 }
@@ -504,6 +537,24 @@ function writeSchedules(result: ContentDevSchedulesResult, context: ContentCliCo
     const line = `${schedule.status.padEnd(width)}  ${schedule.at}  ${schedule.id}  ${documents}`
     return schedule.failure ? [line, `  ${schedule.failure.code}: ${schedule.failure.message.replace(/^\[vitehub\]\s*/, "").split("\n")[0]}`] : [line]
   })
+  context.stdout.write(`${lines.join("\n")}\n`)
+}
+
+function writeSchema(result: ContentDevSchemaResult, context: ContentCliContext): void {
+  const width = Math.max(0, ...result.fields.map(field => field.name.length))
+  const typeWidth = Math.max(0, ...result.fields.map(field => field.type.length))
+  const lines = result.fields.map((field) => {
+    const notes = [field.required ? "required" : "optional", ...(field.references ? [`references ${field.references}`] : []), ...(field.default === undefined ? [] : [`default ${JSON.stringify(field.default)}`]), ...(field.description ? [field.description] : [])]
+    return `${field.name.padEnd(width)}  ${field.type.padEnd(typeWidth)}  ${notes.join(", ")}`
+  })
+  lines.push(
+    `\n${result.name}  ${result.kind}  ${result.format}`,
+    `  Path: ${result.paths.join(", ")}`,
+    ...(result.url ? [`  URL: ${result.url}`] : []),
+    ...(result.titleField ? [`  Title field: ${result.titleField}`] : []),
+    ...(result.sort ? [`  Sorted by: ${result.sort.field} ${result.sort.direction}`] : []),
+    ...(result.locales ? [`  Locales: ${result.locales.join(", ")}`] : []),
+  )
   context.stdout.write(`${lines.join("\n")}\n`)
 }
 
@@ -526,10 +577,13 @@ function writeCheck(result: ContentCheckResult, parsed: Pick<ParsedContentArgs, 
   }
   const several = result.sources.length > 1
   for (const finding of result.findings) {
-    const at = `${several ? `${finding.source}/` : ""}${finding.line === null ? finding.path : `${finding.path}:${finding.line}`}`
+    const at = `${several && finding.collection === undefined ? `${finding.source}/` : ""}${finding.line === null ? finding.path : `${finding.path}:${finding.line}`}`
     context.stdout.write(`${at}  ${finding.severity}  ${finding.code}  ${finding.message}\n`)
   }
-  const sources = result.sources.map(({ source, sha, pages }) => `${plural(pages, "page")} in ${source}${sha ? ` at ${sha}` : ""}`).join(", ")
+  const sources = [
+    ...result.sources.map(({ source, sha, pages }) => `${plural(pages, "page")} in ${source}${sha ? ` at ${sha}` : ""}`),
+    ...(result.collections ?? []).map(({ collection, ref, revision, documents }) => `${plural(documents, "document")} in ${collection} ${ref ? `on ${ref}` : `at ${revision}`}`),
+  ].join(", ")
   const summary = `${sources || "No Sources"}: ${plural(result.errors, "error")}, ${plural(result.warnings, "warning")}.`
   if (result.findings.length) context.stdout.write("\n")
   ;(result.ok ? context.stdout : context.stderr).write(`${summary}\n`)
@@ -561,6 +615,29 @@ async function runLocalCheck(parsed: ParsedContentArgs, context: ContentCliConte
       ...(parsed.titleTemplate === undefined ? {} : { titleTemplate: parsed.titleTemplate }),
     })
     return writeCheck(result, parsed, context)
+  }
+  catch (error) {
+    return writeFailure(parsed, context, failureOf(error))
+  }
+}
+
+async function runInfer(parsed: ParsedContentArgs, context: ContentCliContext): Promise<number> {
+  const { inferCollection } = await import("./infer.ts")
+  try {
+    const result = await inferCollection(parsed.pattern!, context.cwd)
+    if (parsed.json) {
+      context.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+      return 0
+    }
+    context.stdout.write(`${result.block}\n`)
+    const conflicts = result.fields.filter(field => field.conflicts)
+    context.stderr.write([
+      `Read ${plural(result.files, "file")} of ${result.path}.`,
+      ...conflicts.map(field => `${field.name} is ${field.type} in most files, but ${Object.entries(field.conflicts!).map(([type, files]) => `${type} in ${files.join(", ")}`).join("; ")}.`),
+      ...result.skipped.map(entry => `Skipped ${entry.file}: ${entry.reason}`),
+      "",
+    ].join("\n"))
+    return 0
   }
   catch (error) {
     return writeFailure(parsed, context, failureOf(error))
@@ -632,10 +709,17 @@ function shortDigest(digest: string | null | undefined): string {
 }
 
 function changeLines(documents: ContentDevPublishResult["documents"]): string {
-  return documents.map((document) => {
-    const line = `  ${document.change.padEnd(6)}  ${document.collection}/${document.id}`
-    if (document.digest === undefined) return line
-    return `${line}  ${shortDigest(document.digest)}${document.issues ? `  (${plural(document.issues, "issue")})` : ""}`
+  const moved = renamedOldIds(documents)
+  const deletions = new Map(documents.filter(document => document.change === "delete").map(document => [renameKey(document), document]))
+  return documents.filter(document => !moved.has(renameKey(document))).map((document) => {
+    const locale = document.locale === undefined ? "" : ` (${document.locale})`
+    const line = document.renamedFrom === undefined
+      ? `  ${document.change.padEnd(6)}  ${document.collection}/${document.id}`
+      : `  rename  ${document.collection}/${document.renamedFrom} to ${document.collection}/${document.id}`
+    if (document.digest === undefined) return line + locale
+    const uses = document.renamedFrom === undefined ? document.usedIn : deletions.get(renameKey({ ...document, id: document.renamedFrom }))?.usedIn
+    const usedIn = uses?.length ? `  (still used by ${[...new Set(uses.map(referenceLabel))].join(", ")})` : ""
+    return `${line}${locale}  ${shortDigest(document.digest)}${document.issues ? `  (${plural(document.issues, "issue")})` : ""}${usedIn}`
   }).join("\n")
 }
 
@@ -735,9 +819,11 @@ interface ContentDevResults {
   previews: ContentDevPreviewsResult
   publish: ContentDevPublishResult
   remove: ContentDevRemoveResult
+  rename: ContentDevRenameResult
   restore: ContentDevSaveResult
   revisions: ContentDevRevisionsResult
   save: ContentDevSaveResult
+  schema: ContentDevSchemaResult
   schedule: ContentSchedule
   schedules: ContentDevSchedulesResult
   share: ContentDevShareResult
@@ -748,7 +834,7 @@ interface ContentDevResults {
   unschedule: ContentDevUnscheduleResult
 }
 
-type ContentDevCall = <TOperation extends ContentDevOperation>(
+export type ContentDevCall = <TOperation extends ContentDevOperation>(
   operation: TOperation,
   options: ContentDevRequestOptions,
 ) => Promise<{ failure: ContentCliFailure, result?: undefined } | { failure?: undefined, result: ContentDevResults[TOperation] }>
@@ -772,7 +858,7 @@ async function runPublish(
   options: ContentCliOptions,
 ): Promise<number> {
   const scheduling = command.name === "schedule"
-  const plan = await call("publish", { ...requestBody(parsed), dryRun: true })
+  const plan = await call("publish", { ...requestBody(parsed), dryRun: true, ...(scheduling ? { sourceOnly: true } : {}) })
   if (plan.failure) return writeFailure(parsed, context, plan.failure)
   const pending = plan.result
   const verb = scheduling ? "schedule" : "publish"
@@ -790,7 +876,7 @@ async function runPublish(
     const declined = await confirmWrite(parsed, context, options, scheduling ? "Schedule" : "Publish")
     if (declined !== undefined) return declined
   }
-  const expect = pending.documents.map(({ collection, id, digest }) => ({ collection, id, digest: digest ?? null }))
+  const expect = pending.documents.map(({ collection, id, digest, locale }) => ({ collection, id, digest: digest ?? null, ...(locale === undefined || scheduling ? {} : { locale }) }))
   const message = parsed.message === undefined ? {} : { message: parsed.message }
   if (scheduling) {
     const scheduled = await call("schedule", { at: parsed.at, expect, ...message })
@@ -936,6 +1022,24 @@ async function runRemove(parsed: ParsedContentArgs, context: ContentCliContext, 
   return 0
 }
 
+async function runRename(parsed: ParsedContentArgs, context: ContentCliContext, call: ContentDevCall): Promise<number> {
+  const shown = await call("show", { collection: parsed.collection, id: parsed.id })
+  if (shown.failure) return writeFailure(parsed, context, shown.failure)
+  const from = `${shown.result.collection}/${shown.result.id}`
+  const renamed = await call("rename", {
+    collection: shown.result.collection,
+    id: shown.result.id,
+    ifDigest: shown.result.digest,
+    to: parsed.to,
+    ...(parsed.message === undefined ? {} : { message: parsed.message }),
+    ...(parsed.overrideLease ? { lease: "override" } : {}),
+  })
+  if (renamed.failure) return writeSaveFailure(parsed, context, renamed.failure, from, undefined, "Run the command again.")
+  if (parsed.json) context.stdout.write(`${JSON.stringify(renamed.result, null, 2)}\n`)
+  else context.stdout.write(`Renamed ${from} to ${renamed.result.collection}/${renamed.result.id} on the draft. The site keeps the old URL until you publish.\n`)
+  return 0
+}
+
 async function runRestore(parsed: ParsedContentArgs, context: ContentCliContext, call: ContentDevCall): Promise<number> {
   const target = { collection: parsed.collection!, ...(parsed.id === undefined ? {} : { id: parsed.id }) }
   const shown = await call("show", { ...target, create: true })
@@ -1017,6 +1121,7 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
     return 0
   }
   if (command.name === "check" && parsed.dir !== undefined) return await runLocalCheck(parsed, context)
+  if (command.name === "infer") return await runInfer(parsed, context)
   const roots = parsed.url ? undefined : projectRoots(context.rootDir)
   if (!parsed.url) {
     const found = findViteHubDevServerUrl(roots ?? [], context.env)
@@ -1045,6 +1150,10 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
   }
   const print = (result: unknown) => context.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
   switch (command.name) {
+    case "import": {
+      const { runImport } = await import("./import.ts")
+      return await runImport({ collection: parsed.collection!, dir: parsed.dir!, dryRun: parsed.dryRun, json: parsed.json, overrideLease: parsed.overrideLease, publish: parsed.publish, ...parsed.message === undefined ? {} : { message: parsed.message } }, context, call)
+    }
     case "publish":
     case "schedule":
       return await runPublish(command, parsed, context, call, options)
@@ -1052,6 +1161,8 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
       return await runEdit(parsed, context, call, options)
     case "delete":
       return await runRemove(parsed, context, call, options)
+    case "rename":
+      return await runRename(parsed, context, call)
     case "restore":
       return await runRestore(parsed, context, call)
     case "advance":
@@ -1061,7 +1172,7 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
     case "previews":
       return await runPreviewComment(parsed, context, call)
     case "check": {
-      const { failure, result } = await call("check", { ...(parsed.source === undefined ? {} : { source: parsed.source }), ...(parsed.sha === undefined ? {} : { sha: parsed.sha }) })
+      const { failure, result } = await call("check", { ...(parsed.source === undefined ? {} : { source: parsed.source }), ...(parsed.sha === undefined ? {} : { sha: parsed.sha }), ...(parsed.ref === undefined ? {} : { ref: parsed.ref }) })
       if (failure) return writeFailure(parsed, context, failure)
       return writeCheck(result, parsed, context)
     }
@@ -1112,6 +1223,13 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
       if (failure) return writeFailure(parsed, context, failure)
       if (parsed.json) print(result)
       else writeSitemap(result, parsed, context)
+      return 0
+    }
+    case "schema": {
+      const { failure, result } = await call("schema", requestBody(parsed))
+      if (failure) return writeFailure(parsed, context, failure)
+      if (parsed.json) print(result)
+      else writeSchema(result, context)
       return 0
     }
     case "collections": {

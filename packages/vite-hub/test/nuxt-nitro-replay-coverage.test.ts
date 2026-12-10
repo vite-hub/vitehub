@@ -35,12 +35,11 @@ const viteBuild = "Nuxt runs it in its own Vite build of the app, with the same 
 const configResolvedNotReplayed: Record<string, string> = {
   "@vite-hub/agent/vite": `${viteBuild} It writes the Agent registry that Nitro aliases. KNOWN GAP: A Nuxt build cache hit skips Vite and can leave the registry pointing to stale Agent Definition paths.`,
   "@vite-hub/channels/vite": "The config hook writes the Nitro Channels registry when it sees the Nitro replay (configureNitroChannels).",
-  "@vite-hub/cms/vite": `${viteBuild} It only checks the cms preset requirements.`,
+  "@vite-hub/cms/vite": `${viteBuild} It only checks the default store requirements.`,
   "@vite-hub/comments/vite": `${viteBuild} It only checks the Comments Definition.`,
   "@vite-hub/connections/types-cleanup": "Nuxt calls the plugin's prepareTypes API itself.",
   "@vite-hub/connections/vite": "The config hook writes the Nitro Connections registry when it sees the Nitro replay.",
   "@vite-hub/email/optional-peer-resolver": "Nuxt calls the plugin's prepareTypes API itself.",
-  "@vite-hub/queue/vite": "Nuxt calls the plugin's Queue Nitro config handler in the replay (queueNitroConfigHandler).",
   "@vite-hub/rate-limit/vite": "The config hook merges the Nitro config. Nuxt calls validateNitroBuild for a build.",
   "@vite-hub/workspace/vite": `${viteBuild} The Nitro config hook aliases the assets registry. KNOWN GAP: A Nuxt build cache hit skips the Vite hooks that write the registry, so it can be missing when only the Nuxt cache is restored.`,
   "vite-hub/cloudflare-redirects-file": "It keeps the config only to report hints, and Nuxt defers hints to the Nitro build.",
@@ -59,7 +58,7 @@ const configResolvedNotReplayed: Record<string, string> = {
 const features: ViteHubOptions = {
   agent: true, auth: true, blob: true, browser: true, cache: true, channels: true, comments: true, connections: true,
   console: { auth: false }, database: true, email: { driver: "log" }, env: {}, i18n: { locales: ["en", "es"] }, kv: true,
-  logs: true, mcp: { auth: false }, observability: true, queue: true, rateLimit: true, realtime: true, sandboxTask: true,
+  logs: true, mcp: { auth: false }, observability: true, queue: true, rateLimit: true, realtime: true, sandbox: { tasks: true },
   schedule: true, seo: { sitemap: true }, workflow: true, workspace: true,
 }
 

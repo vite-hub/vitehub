@@ -2,7 +2,7 @@ import * as v from "valibot"
 import { describe, expect, it, vi } from "vitest"
 
 import { createConsoleKeyPair } from "../src/console-signature.ts"
-import { callOperation, collectOperationContributions, createOperationRegistry, defineOperation, isPromptFreeMcpWrite, operationCliPath, operationInputJsonSchema, operationListed, operationSection, operationToolName, projectRootHash, promptFreeMcpWriteList, runOperation, table } from "../src/operations.ts"
+import { callOperation, collectOperationContributions, createOperationRegistry, defineOperation, isPromptFreeMcpWrite, operationCliPath, operationInputJsonSchema, operationListed, operationSection, operationsOf, operationToolName, projectRootHash, promptFreeMcpWriteList, runOperation, table } from "../src/operations.ts"
 
 import type { OperationContext } from "../src/operations.ts"
 import { operationRpcResponse } from "../test-utils/operation-rpc.ts"
@@ -19,6 +19,50 @@ const greet = defineOperation({
 function context(sections: "all" | string[]): OperationContext {
   return { access: { mode: "open", sections }, surface: "console", user: null }
 }
+
+const fromPath = { description: "Greet someone.", input: v.object({}), kind: "read", run: () => "hello" } as const
+
+describe("operations named by their file path", () => {
+  it("takes the section from the name when `section` is missing", () => {
+    expect(defineOperation({ ...fromPath, name: "demo.greet" })).toMatchObject({ name: "demo.greet", section: "demo" })
+    expect(defineOperation({ ...fromPath, name: "demo.greet", section: false })).toMatchObject({ section: false })
+  })
+
+  it("names an operation in `<section>/<verb>` from its path", () => {
+    const [operation] = operationsOf(defineOperation(fromPath), "reports/list-all")
+    expect(operation).toMatchObject({ name: "reports.list-all", section: "reports" })
+    expect(operationCliPath(operation!)).toEqual({ command: "list-all", namespace: "reports" })
+  })
+
+  it("lets an explicit name or section win over the path", () => {
+    expect(operationsOf(defineOperation({ ...fromPath, section: false }), "reports/list")[0]).toMatchObject({ name: "reports.list", section: false })
+    expect(operationsOf(defineOperation({ ...fromPath, name: "digest.send" }), "reports/list")[0]).toMatchObject({ name: "digest.send", section: "digest" })
+    expect(operationsOf(defineOperation({ ...fromPath, name: "digest.send" }), "digest")[0]).toMatchObject({ name: "digest.send" })
+  })
+
+  it("asks for a name when the path cannot give one", () => {
+    expect(() => operationsOf(defineOperation(fromPath), "ping")).toThrow("put the file in `server/operations/<section>/<verb>.ts`")
+    expect(() => operationsOf(defineOperation(fromPath))).toThrow("put the file in `server/operations/<section>/<verb>.ts`")
+    expect(() => operationsOf([defineOperation(fromPath)], "reports/list")).toThrow("an operation in a list needs a `name`")
+    expect(() => operationsOf(defineOperation(fromPath), "reports/listAll")).toThrow("the folder and the file must be lower case words")
+  })
+
+  it("skips section helpers but rejects invalid flat exports and mixed lists", () => {
+    expect(operationsOf(undefined, "reports/lib")).toEqual([])
+    expect(operationsOf({ name: "helper" }, "reports/lib")).toEqual([])
+    expect(operationsOf(["helper"], "reports/lib")).toEqual([])
+    expect(() => operationsOf(undefined, "reports")).toThrow("a contributed export must hold defineOperation() results")
+    expect(() => operationsOf([defineOperation({ ...fromPath, name: "reports.list" }), false], "reports/lib")).toThrow("a contributed export must hold defineOperation() results")
+  })
+
+  it("keeps the path of an app operation file when it collects contributions", async () => {
+    const plugin = { name: "app", vitehub: { operations: [{ module: "/app/server/operations/reports/list.ts", path: "reports/list" }, { module: "/app/server/operations/ping.ts" }] } }
+    expect(await collectOperationContributions([plugin])).toEqual([
+      { export: "default", module: "/app/server/operations/reports/list.ts", path: "reports/list", plugin: "app" },
+      { export: "default", module: "/app/server/operations/ping.ts", plugin: "app" },
+    ])
+  })
+})
 
 describe("operations", () => {
   it("runs an operation by name with a checked input", async () => {
@@ -252,15 +296,25 @@ describe("operations", () => {
   it("rejects a request limit below the default and a key that clashes with a CLI flag", () => {
     expect(() => defineOperation({ ...greet, maxRequestBytes: 1024 })).toThrowError(/can only raise the limit above 65536 bytes/)
     expect(defineOperation({ ...greet, maxRequestBytes: 128 * 1024 }).maxRequestBytes).toBe(128 * 1024)
-    for (const key of ["url", "timeout", "json", "yes", "input"]) {
+    for (const key of ["timeout", "json", "yes", "input"]) {
       expect(() => defineOperation({ ...greet, input: v.object({ [key]: v.string() }) as never }), key).toThrowError(new RegExp(`input key "${key}" is a CLI flag`))
     }
+    expect(defineOperation({ ...greet, input: v.object({ url: v.string() }) as never }).name).toBe(greet.name)
     try {
-      defineOperation({ ...greet, input: v.object({ url: v.string() }) as never })
+      defineOperation({ ...greet, input: v.object({ timeout: v.string() }) as never })
     }
     catch (error) {
       expect(error).toMatchObject({ code: "INTERNAL_R0020" })
     }
+  })
+
+  it("allows a key that names a CLI flag when it is positional or the operation has no CLI command", () => {
+    for (const key of ["timeout", "json", "yes", "input"]) {
+      const input = v.object({ [key]: v.string() }) as never
+      expect(defineOperation({ ...greet, cli: { positional: [key] }, input }), key).toMatchObject({ cli: { positional: [key] } })
+      expect(defineOperation({ ...greet, cli: false, input }), key).toMatchObject({ cli: false })
+    }
+    expect(() => defineOperation({ ...greet, cli: { positional: ["name"] }, input: v.object({ name: v.string(), json: v.string() }) as never })).toThrowError(/input key "json" is a CLI flag.*cli\.positional/)
   })
 
   it("hashes a project root the same with or without a trailing slash", () => {

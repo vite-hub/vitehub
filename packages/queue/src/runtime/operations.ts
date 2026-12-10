@@ -4,16 +4,17 @@ import { runtimeErrorDiagnostics } from "@vite-hub/runtime/internal/error-diagno
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { isQueueError, normalizePublicQueueIdentifier } from "../errors.ts"
 import { getQueueRuntimeConfig, getQueueRuntimeJobStore, getQueueRuntimeJobWorkers, listQueueDefinitionNames, loadQueueDefinition } from "../internal/runtime/state.ts"
-import { dynamicQueue } from "./client.ts"
+import { sendToNamedQueue, useQueueOutbox } from "./client.ts"
+import { loadQueueJobStore, queueJobsUnavailable } from "./jobs.ts"
 
-import type { LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, QueueJobStore } from "../providers/local.ts"
+import type { LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, QueueJobStore } from "../drivers/local.ts"
 
-import type { Duration } from "@vite-hub/runtime"
-import type { LocalQueueRules, QueueEnqueueOptions, QueueDriver, QueueRetryDeadResult } from "../types.ts"
+import type { Duration, Result, ResultError } from "@vite-hub/runtime"
+import type { LocalQueueRules, QueueEnqueueOptions, QueueDriver, QueueOutboxEntry, QueueOutboxSweepResult, QueueRetryDeadResult, QueueSendStatus } from "../types.ts"
 
 export interface QueueListResult {
   /** `undefined` when the runtime has not installed a Queue configuration. */
-  provider?: QueueDriver
+  driver?: QueueDriver
   /** The local provider only: the provider whose delivery rules the jobs follow. In `vite dev`, the provider of the build. */
   rules?: LocalQueueRules
   /**
@@ -61,7 +62,7 @@ export interface QueueJobsListResult {
   cursor?: string
   /** One page of stored jobs, newest first. Completed jobs are deleted, so the list has pending, running, and dead jobs. */
   jobs: LocalQueueJob[]
-  provider: QueueJobStore["provider"]
+  driver: QueueJobStore["driver"]
   /** The provider whose delivery rules the jobs follow. */
   rules: LocalQueueRules
 }
@@ -75,9 +76,9 @@ export type { LocalQueueJob, LocalQueueJobDetail, QueueRetryDeadResult }
 
 export interface QueueSendOperationResult {
   messageId?: string
-  provider?: QueueDriver
+  driver?: QueueDriver
   queue: string
-  status: "queued"
+  status: QueueSendStatus
 }
 
 export interface QueueSendOperationInput {
@@ -97,13 +98,19 @@ const statuses: Readonly<Record<string, number>> = {
   QUEUE_JOBS_UNAVAILABLE: 409,
   QUEUE_JOB_NOT_FOUND: 404,
   QUEUE_JOB_RUNNING: 409,
+  QUEUE_OUTBOX_UNAVAILABLE: 409,
+  QUEUE_PAYLOAD_INVALID: 400,
   QUEUE_PROVIDER_FAILED: 502,
   QUEUE_PROVIDER_INVALID_RESPONSE: 502,
-  QUEUE_UNSUPPORTED_OPTION: 400,
+}
+
+function isOperationUnsupported(error: unknown): error is ResultError<"QUEUE_OPERATION_UNSUPPORTED"> {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "QUEUE_OPERATION_UNSUPPORTED"
 }
 
 function failure(error: unknown): unknown {
-  if (runtimeErrorDiagnostics.RUNTIME_DURATION_INVALID.is(error)) return Object.assign(error, { status: 400, statusMessage: redactInspectionText(error.message) })
+  if (runtimeErrorDiagnostics.RUNTIME_DURATION_INVALID.is(error) || runtimeErrorDiagnostics.RUNTIME_DELAY_INVALID.is(error)) return Object.assign(error, { status: 400, statusMessage: redactInspectionText(error.message) })
+  if (isOperationUnsupported(error)) return Object.assign(error, { statusMessage: redactInspectionText(error.message) })
   if (!isQueueError(error)) return error
   return Object.assign(error, { status: statuses[error.code] ?? 500, statusMessage: redactInspectionText(error.message) })
 }
@@ -121,7 +128,7 @@ export async function listQueues(): Promise<QueueListResult> {
       const empty = { dead: 0, pending: 0, running: 0 }
       const workers = config.driver === "postgres" ? getQueueRuntimeJobWorkers() : undefined
       return {
-        provider: config.driver,
+        driver: config.driver,
         ...(config.driver === "local" && config.rules && config.rules !== "local" ? { rules: config.rules } : {}),
         queues: names.map((name, index) => ({ concurrency: concurrency[index]!, name, ...empty, ...status.queues[name] })),
         storage: { base: status.base, ...(status.deadLimit === undefined ? {} : { deadLimit: status.deadLimit }), durability: status.durability },
@@ -130,7 +137,7 @@ export async function listQueues(): Promise<QueueListResult> {
     }
   }
   return {
-    ...(config ? { provider: config.driver } : {}),
+    ...(config ? { driver: config.driver } : {}),
     queues: names.map((name, index) => ({ concurrency: concurrency[index]!, name })),
   }
 }
@@ -145,7 +152,7 @@ export async function sendToQueue(input: QueueSendOperationInput): Promise<Queue
   }
   let result
   try {
-    result = await dynamicQueue.send(queue, input.payload, options)
+    result = await sendToNamedQueue(queue, input.payload, options)
   }
   catch (error) {
     throw failure(error)
@@ -155,20 +162,18 @@ export async function sendToQueue(input: QueueSendOperationInput): Promise<Queue
   const config = getQueueRuntimeConfig()
   return {
     ...(sent?.messageId ? { messageId: sent.messageId } : {}),
-    ...(config ? { provider: config.driver } : {}),
+    ...(config ? { driver: config.driver } : {}),
     queue,
-    status: "queued",
+    status: sent.status,
   }
 }
 
 async function localJobs(): Promise<QueueJobStore> {
-  const config = getQueueRuntimeConfig()
-  if (config === false) throw failure(queueErrorDiagnostics.QUEUE_DISABLED())
-  const store = config?.driver === "postgres"
-    ? await getQueueRuntimeJobStore()
-    : config ? (await import("../internal/runtime/local-client.ts")).useLocalQueueEngine(config) : undefined
+  const store = await loadQueueJobStore().catch((error: unknown) => {
+    throw failure(error)
+  })
   if (!store) {
-    throw failure(queueErrorDiagnostics.QUEUE_JOBS_UNAVAILABLE({ driver: config?.driver ?? "configured" }))
+    throw failure(queueJobsUnavailable())
   }
   return store
 }
@@ -182,7 +187,7 @@ export async function listQueueJobs(input: QueueJobsListInput): Promise<QueueJob
   const page = await engine.jobsPage(input).catch((error: unknown) => {
     throw failure(error)
   })
-  return { base: engine.base, ...page, provider: engine.provider, rules: engine.rules.rules }
+  return { base: engine.base, ...page, driver: engine.driver, rules: engine.rules.rules }
 }
 
 export async function showQueueJob(id: string): Promise<{ job: LocalQueueJobDetail }> {
@@ -213,4 +218,22 @@ export async function retryDeadQueueJobs(queue: string): Promise<QueueRetryDeadR
 
 export async function clearQueueJobs(input: QueueJobsClearInput): Promise<{ cleared: number }> {
   return { cleared: await (await localJobs()).clear(input) }
+}
+
+async function outboxValue<T>(result: Promise<Result<T, "QUEUE_OUTBOX_UNAVAILABLE">>): Promise<T> {
+  const [error, value] = await result
+  if (error) throw failure(error)
+  return value
+}
+
+export async function listQueueOutbox(input: { limit?: number, queue?: string, state?: QueueOutboxEntry["state"] }): Promise<{ entries: QueueOutboxEntry[] }> {
+  return { entries: await outboxValue(useQueueOutbox().list(input)) }
+}
+
+export async function sweepQueueOutboxNow(input: { limit?: number }): Promise<QueueOutboxSweepResult> {
+  return await outboxValue(useQueueOutbox().sweep(input))
+}
+
+export async function retryQueueOutbox(id: string): Promise<{ retried: boolean }> {
+  return await outboxValue(useQueueOutbox().retry(id))
 }

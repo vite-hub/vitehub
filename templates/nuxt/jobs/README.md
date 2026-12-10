@@ -8,10 +8,10 @@ A nightly repository reviewer: every night it clones each repository, runs its t
 
 - **Schedule**: `server/schedules/nightly-review.ts` starts the review every day at 03:00 UTC. "Run nightly now" starts it by hand.
 - **Queue**: `server/queues/review.ts` starts one Workflow run per repository. If the fourth start attempt fails, Jobs records the failure and includes it in the nightly digest. The handler returns when the run starts, so Queue `concurrency` does not limit how many runs go at once. See [Parallel runs](#parallel-runs).
-- **Workflow**: `server/workflows/review/` checks out, runs the checks, writes the report, and sends the digest. Each step retries on its own.
+- **Workflow**: `server/workflows/review.ts` checks out, runs the checks, writes the report, and sends the digest. Each step retries on its own.
 - **Sandbox**: `server/sandbox-tasks/review/` installs and runs `npm test` and `npm run lint` in an isolated container.
 - **Forge**: clones the repository at its branch and posts the `jobs/nightly-review` commit status.
-- **Markdown Template**: `report.template.md` and `server/emails/digest.md` render the run report and the digest.
+- **Markdown Template**: `server/utils/review/report.template.md` and `server/emails/digest.md` render the run report and the digest.
 - **Email**: sends the digest to `DIGEST_TO`.
 - **Realtime**: run steps and log lines appear live in the browser.
 - **Database**: `server/databases/default/` keeps repositories, runs, log lines, and digests.
@@ -65,7 +65,7 @@ Jobs runs without any key. The Setup page checks the Sandbox, GitHub, Email and 
 
 Jobs does not limit how many reviews run at once. The Queue retries a failed start, and its handler returns as soon as the Workflow run starts, so `concurrency` on `defineQueue` does not limit runs. ViteHub has no Workflow option for this yet. The host sets the only limit, on Sandboxes:
 
-- Cloudflare runs at most 12 Containers at once. Set `sandboxTask: { maxInstances: 3 }` in `nuxt.config.ts` to change it.
+- Cloudflare runs at most 12 Containers at once. Set `sandbox: { tasks: { maxInstances: 3 } }` in `nuxt.config.ts` to change it.
 - Vercel limits concurrent Sandboxes per plan.
 - Docker starts one container per run, so the Docker host is the limit.
 
@@ -124,7 +124,7 @@ Every route under `/api/**` is for the owner only, so a GitHub webhook gets `401
 
 ```ts
 // server/routes/github.post.ts
-import { defineEventHandler, HTTPError } from "nitro/h3"
+import { defineEventHandler, HTTPError } from "vite-hub/server"
 import { useDatabase } from "vite-hub/database"
 import { verifyWebhook } from "vite-hub/env"
 

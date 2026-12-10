@@ -12,6 +12,7 @@ vi.mock("@vite-hub/internal/runtime/cloudflare-env", () => ({ getActiveCloudflar
 vi.mock("#vitehub-sandbox-task-provider-loader", () => ({
   loadSandboxTaskRuntimeProvider: async () => ({
     resolveTaskSandbox: async ({ provider }: { provider: { driver: "cloudflare" | "vercel" } }) => ({
+      capabilities: { exec: true },
       check: providerMocks.check,
       provider: provider.driver,
       resolveSandbox: async () => ({ plan: { executionAuthority: unknownExecutionAuthority }, open: providerMocks.open }),
@@ -20,7 +21,7 @@ vi.mock("#vitehub-sandbox-task-provider-loader", () => ({
 }))
 
 import { sandboxErrorDiagnostics } from "../../src/error-diagnostics.ts"
-import { checkSandboxTask } from "../../src/task/index.ts"
+import { useSandboxTask } from "../../src/task/index.ts"
 import { resolveCloudflareTaskSandbox } from "../../src/task/runtime/providers/cloudflare.ts"
 import { resolveContainerTaskSandbox } from "../../src/task/runtime/providers/container.ts"
 import { resolveLocalTaskSandbox } from "../../src/task/runtime/providers/local.ts"
@@ -44,30 +45,30 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe("checkSandboxTask", () => {
+describe("useSandboxTask().check", () => {
   it("returns the provider when it is configured, and opens no Sandbox", async () => {
-    expect(await checkSandboxTask("review")).toEqual([undefined, { provider: "cloudflare" }])
+    expect(await useSandboxTask("review").check()).toEqual([undefined, { driver: "cloudflare", capabilities: { exec: true }, executionAuthority: unknownExecutionAuthority }])
     expect(providerMocks.check).toHaveBeenCalledOnce()
     expect(providerMocks.open).not.toHaveBeenCalled()
   })
 
   it("returns the code that a run would get when the provider is not configured", async () => {
     providerMocks.check.mockRejectedValue(sandboxErrorDiagnostics.SANDBOX_CLOUDFLARE_CONTAINER_MISSING())
-    const [error, data] = await checkSandboxTask("review")
+    const [error, data] = await useSandboxTask("review").check()
     expect(data).toBeUndefined()
     expect(error).toMatchObject({ code: "SANDBOX_TASK_CLOUDFLARE_CONTAINER_MISSING" })
     expect(providerMocks.open).not.toHaveBeenCalled()
   })
 
   it("returns an error for an unknown task", async () => {
-    const [error] = await checkSandboxTask("missing")
+    const [error] = await useSandboxTask("missing").check()
     expect(error).toMatchObject({ code: "SANDBOX_TASK_R0053" })
   })
 
   it("throws the abort reason when the signal is aborted", async () => {
     const controller = new AbortController()
     controller.abort(new Error("stop"))
-    await expect(checkSandboxTask("review", { signal: controller.signal })).rejects.toThrow("stop")
+    await expect(useSandboxTask("review").check({ signal: controller.signal })).rejects.toThrow("stop")
   })
 })
 

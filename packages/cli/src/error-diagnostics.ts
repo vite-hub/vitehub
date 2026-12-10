@@ -7,9 +7,17 @@ const dynamicError = {
 export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/cli/diagnostics",
   codes: {
+    CLI_CAPABILITIES_PACKAGE_MISSING: {
+      fix: ({ specifier }: { specifier: string }) => `Install the package of \`${specifier}\` in the project, then run the command again.`,
+      why: ({ rootDir, specifier }: { rootDir: string, specifier: string }) => `The CLI cannot find \`${specifier}\` from ${rootDir}, so it cannot read its capabilities.`,
+    },
     CLI_CONSOLE_LOGIN_FAILED: {
       fix: "Run `vitehub login` again, and approve the code in the browser within 15 minutes. Pass --console <url> for a self-hosted Console.",
       why: ({ console, message }: { console?: unknown, message?: unknown }) => `Sign-in to ${String(console)} did not finish. ${String(message)}`,
+    },
+    CLI_CONSOLE_OUTDATED: {
+      fix: "Update the Console, or pin `@vite-hub/cli` to the version that your Console runs.",
+      why: ({ console, name }: { console?: unknown, name?: unknown }) => `${String(console)} has no operation ${String(name)}: this Console is older than the CLI.`,
     },
     CLI_CONSOLE_REQUEST_FAILED: {
       fix: ({ fix }: { fix?: unknown }) => typeof fix === "string" ? fix : "Check that you are an owner or admin of the team, and that the key opens the app. Run `vitehub whoami` to see both.",
@@ -78,10 +86,6 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SETUP_CONFIG_NOT_LITERAL: {
       fix: "Write the options as an object literal, such as `vitehub({ kv: true })`, or edit the config by hand.",
       why: ({ file, reason }: { file?: unknown, reason?: unknown }) => `The vitehub() options in ${String(file)} cannot be read without running the config (${String(reason)}).`,
-    },
-    SETUP_LOGS_OPTION_MOVED: {
-      why: "`observability.logs` is no longer a ViteHub option.",
-      fix: "Remove the option from the command. Configure the top-level `logs` key by hand, for example `logs: { source: './server/logs.ts' }` to set `logs.source`.",
     },
     SETUP_NOT_A_PROJECT: {
       fix: "Run the command in the folder of your Vite or Nuxt app, where its package.json is.",

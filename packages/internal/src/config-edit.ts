@@ -1,15 +1,20 @@
 import MagicString from "magic-string"
 import { invariant } from "./invariant.ts"
 
-import { detectStyle, end, indentAt, keyName, line, listItemRemoval, parseProgram, quoteString, start, walk } from "./ast.ts"
+import { detectStyle, end, indentAt, isReference, keyName, line, listItemRemoval, parseProgram, quoteString, start, walk } from "./ast.ts"
 
 import type { ArrayExpression, CallExpression, Expression, File, ObjectExpression, ObjectMethod, ObjectProperty, SpreadElement } from "@babel/types"
 import type { CodeStyle, Node } from "./ast.ts"
 
 export type JsonValue = null | boolean | number | string | readonly JsonValue[] | { readonly [key: string]: JsonValue }
-export type ConfigForm = "vite-call" | "nuxt-module-tuple" | "nuxt-config-key"
+export type ConfigForm = "vite-call" | "nuxt-module-tuple" | "nuxt-config-key" | "config-file"
 export type ManualReason = "parse-error" | "no-vitehub" | "multiple-vitehub" | "dynamic-options" | "spread" | "computed-key"
 export type ConfigValue = { kind: "literal", value: JsonValue } | { kind: "expression", source: string, line: number }
+export interface ConfigLayer {
+  keys: Readonly<Record<string, ConfigValue>>
+  spread: boolean
+  passthrough?: ReadonlySet<string>
+}
 export interface ViteHubConfigSite {
   form: ConfigForm
   /** Byte range of the options object. Absent when the call or tuple has no options. */
@@ -18,6 +23,7 @@ export interface ViteHubConfigSite {
   keys: Readonly<Record<string, ConfigValue>>
   /** True when a spread can supply keys that are not in `keys`. */
   spread: boolean
+  layers: readonly ConfigLayer[]
   /** Top-level Nuxt options used to locate server discovery directories. */
   nuxt?: { keys: Readonly<Record<string, ConfigValue>>, spread: boolean }
   viteRoot?: string | false
@@ -53,6 +59,10 @@ function fail(reason: ManualReason, at?: Node | number): Failure {
 
 function isNuxtFile(file: string): boolean {
   return /(?:^|[/\\])nuxt\.config\.[cm]?[jt]s$/.test(file)
+}
+
+function isViteHubConfigFile(file: string): boolean {
+  return /(?:^|[/\\])vitehub\.config\.m?[jt]s$/.test(file)
 }
 
 function importedNames(program: File, source: string, accept: (imported: string | undefined) => boolean): Set<string> {
@@ -93,7 +103,7 @@ function defaultExport(program: File): Node | undefined {
   if (declaration?.type !== "Identifier") return declaration
   for (const statement of program.program.body) {
     const variables = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement
-    if (variables?.type !== "VariableDeclaration") continue
+    if (variables?.type !== "VariableDeclaration" || variables.kind !== "const") continue
     for (const declarator of variables.declarations) {
       if (declarator.id.type === "Identifier" && declarator.id.name === declaration.name && declarator.init) return declarator.init
     }
@@ -119,7 +129,7 @@ function knownProperty(properties: ObjectExpression["properties"], name: string)
   }
 }
 
-function literalOf(node: Node): { value: JsonValue } | undefined {
+function literalOf(node: Node, skips?: (node: Node) => boolean): { value: JsonValue } | undefined {
   switch (node.type) {
     case "NullLiteral": return { value: null }
     case "BooleanLiteral":
@@ -135,7 +145,7 @@ function literalOf(node: Node): { value: JsonValue } | undefined {
     case "ArrayExpression": {
       const items: JsonValue[] = []
       for (const element of node.elements) {
-        const item = element && element.type !== "SpreadElement" ? literalOf(element) : undefined
+        const item = element && element.type !== "SpreadElement" ? literalOf(unwrap(element), skips) : undefined
         if (!item) return undefined
         items.push(item.value)
       }
@@ -146,7 +156,11 @@ function literalOf(node: Node): { value: JsonValue } | undefined {
       for (const property of node.properties) {
         if (property.type !== "ObjectProperty" || property.shorthand) return undefined
         const key = keyName(property.key, property.computed)
-        const value = literalOf(property.value)
+        if (key !== undefined && skips?.(unwrap(property.value))) {
+          delete object[key]
+          continue
+        }
+        const value = literalOf(unwrap(property.value), skips)
         if (key === undefined || key === "__proto__" || !value) return undefined
         object[key] = value.value
       }
@@ -156,33 +170,41 @@ function literalOf(node: Node): { value: JsonValue } | undefined {
   }
 }
 
-function readKeys(code: string, object: Pick<ObjectExpression, "properties">): { keys: Record<string, ConfigValue>, spread: boolean } | Failure {
+function readKeys(code: string, object: Pick<ObjectExpression, "properties">, skips?: (node: Node) => boolean): ConfigLayer | Failure {
   const keys: Record<string, ConfigValue> = {}
+  const passthrough = new Set<string>()
   let spread = false
   for (const member of object.properties) {
     if (member.type === "SpreadElement") {
       spread = true
+      passthrough.clear()
       for (const key of Object.keys(keys)) keys[key] = { kind: "expression", source: code.slice(start(member), end(member)), line: line(member) }
       continue
     }
     const key = keyName(member.key, member.computed)
     if (key === undefined) return fail("computed-key", member)
-    const value = member.type === "ObjectProperty" && !member.shorthand ? member.value : member
-    const literal = member.type === "ObjectProperty" && !member.shorthand ? literalOf(member.value) : undefined
+    const value = member.type === "ObjectProperty" ? member.value : member
+    if (skips?.(unwrap(value))) {
+      delete keys[key]
+      passthrough.add(key)
+      continue
+    }
+    passthrough.delete(key)
+    const literal = member.type === "ObjectProperty" && !member.shorthand ? literalOf(unwrap(member.value), skips) : undefined
     keys[key] = literal
       ? { kind: "literal", value: literal.value }
       : { kind: "expression", source: code.slice(start(value), end(value)), line: line(value) }
   }
-  return { keys, spread }
+  return { keys, spread, ...(passthrough.size ? { passthrough } : {}) }
 }
 
 function siteFor(code: string, form: ConfigForm, options: Node | undefined, container: Container, program: File): Located | Failure {
-  if (!options) return { site: { form, keys: {}, spread: false }, container, program }
+  if (!options) return { site: { form, keys: {}, spread: false, layers: [] }, container, program }
   const object = unwrap(options)
   if (object.type !== "ObjectExpression") return fail("dynamic-options", options)
   const read = readKeys(code, object)
   if ("ok" in read) return read
-  return { site: { form, options: { start: start(object), end: end(object) }, keys: read.keys, spread: read.spread }, object, container, program }
+  return { site: { form, options: { start: start(object), end: end(object) }, ...read, layers: [] }, object, container, program }
 }
 
 function locateVite(code: string, program: File): Located | Failure {
@@ -225,6 +247,44 @@ function locateVite(code: string, program: File): Located | Failure {
     ? false
     : value?.value
   return { ...located, site: { ...located.site, ...(typeof viteRoot === "string" || viteRoot === false ? { viteRoot } : {}) } }
+}
+
+function configFileOptions(program: File): Node | undefined {
+  const exported = program.program.body.find(statement => statement.type === "ExportDefaultDeclaration")?.declaration
+  if (!exported) return
+  const root = unwrap(exported)
+  if (root.type !== "CallExpression") return root
+  const { callee } = root
+  const names = importedNames(program, viteModule, imported => imported === "defineVitehubConfig")
+  const namespaces = importedNamespaces(program, viteModule)
+  if ((callee.type === "Identifier" && names.has(callee.name))
+    || (callee.type === "MemberExpression" && callee.object.type === "Identifier" && namespaces.has(callee.object.name)
+      && keyName(callee.property, callee.computed) === "defineVitehubConfig")) return root.arguments[0] ?? root
+  return root
+}
+
+export function staticViteHubConfigObject(code: string): ObjectExpression | undefined {
+  const program = parse(code)
+  if ("ok" in program) return
+  const options = configFileOptions(program)
+  const object = options && unwrap(options)
+  if (object?.type === "ObjectExpression") return object
+}
+
+/** Resolves the config root option without evaluating the framework config. False means unknown. */
+export function staticViteHubConfigRoot(file: string, code: string): string | false {
+  const program = parse(code)
+  if ("ok" in program) return false
+  const exported = defaultExport(program)
+  if (!exported) return false
+  const root = unwrap(exported)
+  const object = root.type === "CallExpression" && root.arguments[0] ? unwrap(root.arguments[0]) : root
+  if (object.type !== "ObjectExpression") return false
+  const read = readKeys(code, object)
+  if ("ok" in read) return false
+  const value = read.keys[isNuxtFile(file) ? "rootDir" : "root"]
+  if (value) return value.kind === "literal" && typeof value.value === "string" ? value.value : false
+  return read.spread ? false : "."
 }
 
 function findMember(object: ObjectExpression, name: string): ObjectProperty | undefined {
@@ -318,17 +378,31 @@ function locate(file: string, code: string): Located | Failure {
     if (object.type === "Identifier" && object.name === "module" && keyName(property, computed) === "exports") commonjs = node
   })
   if (commonjs) return fail("dynamic-options", commonjs)
+  if (isViteHubConfigFile(file)) {
+    const options = configFileOptions(program)
+    return options ? siteFor(code, "config-file", options, { kind: "key" }, program) : fail("dynamic-options")
+  }
   return isNuxtFile(file) ? locateNuxt(code, program) : locateVite(code, program)
 }
 
-/** Finds the ViteHub options in a `vite.config` or `nuxt.config` file without evaluating it. */
+/** Finds the ViteHub options in a `vite.config`, `nuxt.config`, or `vitehub.config` file without evaluating it. */
 export function locateViteHubConfig(file: string, code: string): LocateResult {
   const located = locate(file, code)
   if ("ok" in located) return located
+  let shadowed = false
+  walk(located.program, (node, ancestors) => {
+    if (node.type === "Identifier" && node.name === "undefined" && !isReference(node, ancestors.at(-1))) shadowed = true
+  })
+  const skips = (node: Node) => (!shadowed && node.type === "Identifier" && node.name === "undefined") || (node.type === "UnaryExpression" && node.operator === "void")
+  const layers = [located.defaults?.object, located.object].flatMap((object) => {
+    if (!object) return []
+    const read = readKeys(code, object, skips)
+    return "ok" in read ? [] : [read]
+  })
   const options = knownProperty([...(located.defaults?.object?.properties ?? []), ...(located.object?.properties ?? [])], "console")
   const url = options?.type === "ObjectExpression" ? knownProperty(options.properties, "url") : undefined
   const value = url && literalOf(url)?.value
-  return { ok: true, site: typeof value === "string" ? { ...located.site, consoleUrl: value } : located.site }
+  return { ok: true, site: { ...located.site, layers, ...(typeof value === "string" ? { consoleUrl: value } : {}) } }
 }
 
 function propertyKey(name: string, style: CodeStyle): string {

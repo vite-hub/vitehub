@@ -48,12 +48,12 @@ export const noInternalImports: DoctorRule = createRule({
 const serverOnlyAliases = new Set(["#vitehub/env/server", "#vitehub/auth/server"])
 const serverOnlyModules = new Set([
   "agent", "agent/capabilities", "agent/channels", "agent/mcp",
-  "blob", "browser", "channels", "channels/adapters", "comments", "content",
-  "choices", "database", "email", "forms", "forms/database", "forms/operations", "forms/runtime",
+  "blob", "browser", "channels", "channels/adapters", "channels/operations", "comments", "content",
+  "choices", "daemon", "daemon/cloudflare", "daemon/database", "daemon/operations", "daemon/runtime", "database", "email", "forms", "forms/database", "forms/operations", "forms/runtime",
   "env", "env/bridge", "env/database", "env/seal",
   "forge", "gateways", "kv", "markdown-template/file", "queue", "rate-limit",
   "sandbox", "sandbox/ssh", "sandbox/task",
-  "schedule", "schedule/os", "schedule/runtime", "schedule/runtime/kv", "schedule/runtime/process",
+  "schedule", "schedule/os",
   "sync", "sync/database", "sync/operations", "sync/runtime",
   "webhooks", "webhooks/database", "webhooks/operations", "webhooks/runtime",
   "workflow", "workspace", "workspace/runtime",
@@ -99,7 +99,7 @@ const facadePaths = new Set(Object.keys(frameworkPackageManifest.exports).flatMa
   const path = subpath.replace(/^\.\/?/, "")
   return path && ownerPackages.has(`@vite-hub/${path.split("/")[0]}`) ? [path] : []
 }))
-const renamedFacades = new Map([["agent/observability", "observability"]])
+const facadeAliases = new Map([["agent/observability", "observability"]])
 const h3Imports = new Set(["h3", "nitro/h3"])
 /** The `vite-hub` package and the owner packages import each other through `@vite-hub/*`. */
 export const viteHubPackage: RegExp = /^(?:vite-hub|@vite-hub\/.+)$/
@@ -119,13 +119,15 @@ export const preferViteHubImports: DoctorRule = createRule({
       if (h3Imports.has(specifier)) {
         ctx.report(diagnostics.VHUB0036({
           why: `This app uses \`vite-hub\`, but imports the H3 server API from \`${specifier}\`. \`vite-hub/server\` re-exports the H3 API of Nitro 3, so the app does not install \`h3\` and keeps its imports when Nitro changes.`,
-          fix: `Import \`vite-hub/server\` instead of \`${specifier}\`.`,
+          fix: specifier === "h3"
+            ? "Check your imports against Nitro 3's H3 API and migrate any incompatible APIs before switching to `vite-hub/server`."
+            : "Import `vite-hub/server` instead of `nitro/h3`.",
         }), { range: ctx.range(node) })
         return
       }
       const path = specifier.startsWith("@vite-hub/") ? vitehubModule(specifier) : undefined
       if (!path) return
-      const facade = renamedFacades.get(path) ?? (facadePaths.has(path) ? path : undefined)
+      const facade = facadeAliases.get(path) ?? (facadePaths.has(path) ? path : undefined)
       if (!facade) return
       ctx.report(diagnostics.VHUB0036({
         why: `This app uses \`vite-hub\`, but imports \`${specifier}\` from the owner package. Apps import ViteHub features from \`vite-hub/*\`, and \`vite-hub/${facade}\` re-exports \`${specifier}\`.`,

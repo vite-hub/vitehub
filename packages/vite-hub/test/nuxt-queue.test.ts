@@ -12,6 +12,42 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
+it("keeps Vercel Queue handlers registered before app templates change contributions", async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-nuxt-queue-replay-"))
+  roots.push(rootDir)
+  const buildDir = join(rootDir, ".nuxt")
+  const module = join(rootDir, "consumer.ts")
+  await writeFile(module, "export default {}\n")
+  await writeFile(join(rootDir, "package.json"), JSON.stringify({ name: "nuxt-queue-replay" }))
+
+  let name = "alpha"
+  const hooks = new Map<string, Array<(config: Record<string, unknown>) => Promise<void> | void>>()
+  const nuxt = {
+    hook(name: string, callback: (config: Record<string, unknown>) => Promise<void> | void) {
+      hooks.set(name, [...hooks.get(name) ?? [], callback])
+    },
+    options: {
+      buildDir,
+      dev: false,
+      rootDir,
+      serverDir: join(rootDir, "server"),
+      srcDir: rootDir,
+      vite: { plugins: [{ name: "fixture-queues", vitehub: { queues: () => [{ name, definition: { module } }] } }] },
+    },
+  }
+  const config = { preset: "vercel" } as { preset: string, handlers?: Array<{ handler: string, route?: string }> }
+  await viteHubNuxtModule({ host: "vercel", console: false, queue: true }, nuxt)
+  for (const hook of hooks.get("nitro:config") ?? []) await hook(config)
+  const consumer = config.handlers?.find(entry => entry.route?.startsWith("/api/vitehub/queues/vercel/"))
+  if (!consumer) throw new Error("Expected a Vercel Queue handler.")
+  const source = await readFile(consumer.handler, "utf8")
+
+  await rm(buildDir, { force: true, recursive: true })
+  name = "beta"
+  for (const hook of hooks.get("build:before") ?? []) await hook({})
+  await expect(readFile(consumer.handler, "utf8")).resolves.toBe(source)
+})
+
 it.each([
   { queue: true, viteRoot: "app" },
   { queue: { driver: "cloudflare" as const }, viteRoot: "app" },
@@ -23,6 +59,8 @@ it.each([
   await mkdir(join(serverDir, "queues"), { recursive: true })
   await writeFile(join(serverDir, "queues", "sync.ts"), "export default {}\n", "utf8")
   await writeFile(join(rootDir, "package.json"), JSON.stringify({ name: "nuxt-queue-app" }), "utf8")
+  await mkdir(join(serverDir, "databases"), { recursive: true })
+  await writeFile(join(serverDir, "databases", "default.ts"), 'export default defineDatabase({ cloudflare: { binding: "APP_DB", databaseName: "app" }, schema: {} })\n')
 
   let nitroConfigHook: ((config: Record<string, unknown>) => Promise<void>) | undefined
   const nuxt = {
@@ -36,7 +74,7 @@ it.each([
       serverDir,
       srcDir: join(rootDir, "app"),
       vite: { define: {}, root: join(rootDir, viteRoot) },
-      vitehub: { host: "cloudflare" as const, queue },
+      vitehub: { host: "cloudflare" as const, database: true, queue },
     },
   }
 
@@ -59,4 +97,5 @@ it.each([
   const runtime = await readFile(join(rootDir, ".vitehub/nitro/queue/plugin.ts"), "utf8")
   expect(runtime).toContain(`"namePrefix": "nuxt-queue-app-"`)
   expect(runtime).toContain(`"${name}": "sync"`)
+  expect(runtime).toContain('import { useOutbox, withIdempotency } from "vite-hub/database"')
 })

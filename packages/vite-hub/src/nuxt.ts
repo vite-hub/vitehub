@@ -1,10 +1,10 @@
 import { agentJournalStateUrl, defaultDatabaseD1Binding, explicitWranglerD1Bindings, usesOnlyPostgresDatabases, withCloudflareD1Default, withComments, withConnectionsDatabase, withDataDir } from "./storage-config.ts"
 import { readProjectWranglerConfig } from "./cloudflare-custom-domain.ts"
-import { assertAgentInvocationsRetention, assertAgentInvocationsUrl, cloudflareAgentJournalHint, defaultJournalNeedsLibsql, VITEHUB_AGENT_JOURNAL_STORE, writeAgentInvocationsNitroPlugin } from "./agent-invocations-vite.ts"
+import { assertAgentInvocationsRetention, assertAgentInvocationsUrl, cloudflareAgentJournalHint, defaultJournalNeedsLibsql, hasAgentDefinitions, VITEHUB_AGENT_JOURNAL_STORE, writeAgentInvocationsNitroPlugin } from "./agent-invocations-vite.ts"
 import { isDefaultAgentJournal } from "./agent-invocations-setting.ts"
 import { invariant } from "@vite-hub/internal/invariant"
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { findPackageJSON } from "node:module"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -26,7 +26,7 @@ import { withPrintedDiagnostics } from "./hook-errors.ts"
 import { nitroCacheBypass } from "@vite-hub/internal/build/nitro-cache-bypass"
 import { hostFromNitroPreset, normalizeNitroPreset, resolveBuildHost, resolveDeploymentPlan } from "@vite-hub/internal/deployment"
 import { cloudflareExportConditions } from "./deployment.ts"
-import { isPlainObject as isRecord, isPlainRecord } from "@vite-hub/internal/object"
+import { isPlainObject as isRecord } from "@vite-hub/internal/object"
 import { nuxtPageRoutes } from "@vite-hub/bundle/vite"
 import { createEnvImportAliases } from "@vite-hub/env/vite"
 import { mergeGeneratedSourceNitroConfig, type GeneratedSourceHandler } from "@vite-hub/source/vite"
@@ -36,7 +36,7 @@ import { isIncludedNitroPlugin } from "@vite-hub/internal/build/included-nitro-r
 import { applyCloudflareNodeCompatOptOut, resolveCloudflareNames, resolveDeploymentIdentity, resolveSandboxTaskDriver, viteHubPlugins, type ViteHubOptions } from "./plugins.ts"
 import { installBrowserErrorsNuxt } from "./browser-errors-vite.ts"
 import { installStaleChunkReloadNuxt, staleChunkReloadPluginName } from "./stale-chunk-reload.ts"
-import { markCmsPresetFeaturesResolved, resolveCmsPresetFeatures, resolveNuxtCmsDiscoveryProject } from "./internal/cms-preset-features.ts"
+import { markCmsStoreFeaturesResolved, resolveCmsStoreFeatures, resolveNuxtCmsDiscoveryProject } from "./internal/cms-store-features.ts"
 import { resolveDefinitionFeatures } from "./internal/definition-features.ts"
 import { disabledKVConfigModule, disabledRedisDriver, disabledUpstashDriver, hasRedisStore, hasUpstashStore, redisDriverSpecifier, upstashDriverSpecifier } from "./internal/kv-runtime.ts"
 import { consoleDevAccessNotice } from "./console/dev-access-notice.ts"
@@ -63,7 +63,8 @@ import type { resolveKVViteConfig } from "@vite-hub/kv/vite"
 import type { WorkflowVitePlugin } from "@vite-hub/workflow/vite"
 import type { ConfigEnv, HookHandler, Plugin, PluginOption, ResolvedConfig, UserConfig } from "vite"
 import { viteHubErrorDiagnostics } from "./error-diagnostics.ts"
-import { assertViteHubOptions, supportsViteHubOptionTrueWithObject } from "./option-checks.ts"
+import { configFilePlugin, layerViteHubOptions, loadVitehubConfig, withDefaultHost } from "./config-file.ts"
+import { assertViteHubOptions } from "./option-checks.ts"
 import { nuxtServerAutoImportsEnabled, resolveViteHubServerImports } from "./nuxt-server-imports.ts"
 
 const doctorExtensionEntry = fileURLToPath(new URL("./doctor", import.meta.url))
@@ -159,7 +160,7 @@ type NuxtLike = {
     }) => Promise<void> | void): void
     (name: "close" | "nitro:config", callback: ((config: Record<string, unknown>) => Promise<void>) | (() => Promise<void>)): void
     (name: "listen", callback: (server: unknown, listener: { url: string }) => void): void
-    (name: "build:before" | "modules:done" | "nitro:build:before" | "ready", callback: () => void): void
+    (name: "build:before" | "modules:done" | "nitro:build:before" | "ready", callback: () => Promise<void> | void): void
     (name: "prepare:types", callback: (context: NuxtPrepareTypesContext) => void): void
     (name: "imports:context", callback: (context: NuxtVueImportContext) => Promise<void>): void
   }
@@ -326,7 +327,7 @@ async function finalizeNitroReplayPlugins(plugins: Plugin[], config: UserConfig,
     const configResolved = pluginConfigResolvedHandler(plugin)
     if (!configResolved) continue
     // SAFETY: Rollup supplies an opaque plugin context; the replayed hook does not read it.
-    await configResolved.call({} as never, plugin.name === "@vite-hub/agent/vite" ? { ...resolvedConfig, command } : resolvedConfig)
+    await configResolved.call({} as never, plugin.name === "@vite-hub/agent/vite" || plugin.name === "@vite-hub/queue/vite" ? { ...resolvedConfig, command } : resolvedConfig)
   }
 }
 
@@ -818,6 +819,8 @@ function resolvedKVFromPlugin(plugin: Plugin | undefined, configured: ViteHubOpt
   return configured ? requireOptionalOwner(ownerModules.kvVite, "kv").resolveKVViteConfig(configured === true ? undefined : configured).kv : false
 }
 
+type NuxtDependencyContext = { options?: Partial<NuxtLike["options"]> }
+
 type ViteHubNuxtModule = {
   (inlineOptions: Partial<ViteHubNuxtOptions> | undefined, nuxt?: unknown): Promise<void>
   getModuleDependencies: (nuxt?: unknown) => Promise<Record<string, { optional?: boolean; defaults?: Record<string, unknown>; overrides?: Record<string, unknown> }>>
@@ -865,23 +868,6 @@ function assertSupportedNuxt(nuxt: NuxtLike): void {
   })
 }
 
-function mergeOptionLeaves(inline: Record<string, unknown>, config: Record<string, unknown>): Record<string, unknown> {
-  const merged: Record<string, unknown> = { ...config }
-  for (const [key, value] of Object.entries(inline)) {
-    if (value === undefined) continue
-    const current = merged[key]
-    merged[key] = isPlainRecord(value) && isPlainRecord(current) ? mergeOptionLeaves(value, current) : value
-  }
-  return merged
-}
-
-function mergeNuxtModuleOptions(inline: unknown, config: unknown): Record<string, unknown> {
-  const configured = isPlainRecord(config) ? config : {}
-  if (!isPlainRecord(inline)) return { ...configured }
-  const features = Object.fromEntries(Object.entries(inline).filter(([key, value]) => !(value === true && supportsViteHubOptionTrueWithObject(key) && isPlainRecord(configured[key]))))
-  return mergeOptionLeaves(features, configured)
-}
-
 const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(inlineOptions, nuxtInstance): Promise<void> {
   if (!nuxtInstance) return
   // SAFETY: Nuxt supplies this module callback with its instance; NuxtLike describes only the members this integration uses.
@@ -895,14 +881,18 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
 
   await installViteHubUIRuntime(nuxt)
 
-  const configuredModuleOptions = mergeNuxtModuleOptions(inlineOptions, nuxt.options.vitehub) as ViteHubNuxtOptions
+  const rootDir = nuxt.options.rootDir || process.cwd()
+  const configFile = nuxtConfigFiles.get(nuxt) ?? loadVitehubConfig(rootDir)
+  nuxtConfigFiles.delete(nuxt)
+  if (configFile.file) (nuxt.options.watch ??= []).push(configFile.file.replaceAll("\\", "/"))
+  const layered = layerViteHubOptions(configFile.file, [["file", configFile.options], ["nuxt.config", nuxt.options.vitehub], ["inline", inlineOptions]])
+  const configuredModuleOptions: ViteHubNuxtOptions = layered.options
   assertViteHubOptions(configuredModuleOptions, "the `vitehub` options of nuxt.config.ts")
   const moduleOptions = { ...configuredModuleOptions, host: resolveNuxtBuildHost(configuredModuleOptions.host, nuxt.options.nitro) }
-  const rootDir = nuxt.options.rootDir || process.cwd()
   const viteRoot = resolve(rootDir, typeof nuxt.options.vite?.root === "string" ? nuxt.options.vite.root : rootDir)
   const discoveryProject = resolveNuxtCmsDiscoveryProject(nuxt.options, viteRoot)
   const { projectRoot } = discoveryProject
-  const options = markCmsPresetFeaturesResolved(withConnectionsDatabase(withDataDir(resolveCmsPresetFeatures(withComments(resolveDefinitionFeatures({
+  const options = markCmsStoreFeaturesResolved(withConnectionsDatabase(withDataDir(resolveCmsStoreFeatures(withComments(resolveDefinitionFeatures({
     ...moduleOptions,
     console: moduleOptions.console === false ? false : resolveConsoleOptions(moduleOptions.console),
   } as ViteHubOptions, discoveryProject)), discoveryProject))))
@@ -916,7 +906,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     ? withCloudflareD1Default(
       configuredDatabase,
       resolveCloudflareNames(resolveDeploymentIdentity(viteRoot, options.name, workersBuildsName), projectRoot, workersBuildsName).resourceScope,
-      () => usesOnlyPostgresDatabases(databaseDefinitionRoot, databaseDefinitionDirs),
+      () => usesOnlyPostgresDatabases(databaseDefinitionRoot, databaseDefinitionDirs, configuredDatabase),
       explicitWranglerD1Bindings(nuxt.options.nitro, readProjectWranglerConfig(viteRoot)),
       !requireOptionalOwner(ownerModules.databaseConfig, "database").discoverDatabaseDefinitions(databaseDefinitionRoot, { serverDirs: databaseDefinitionDirs }).length,
     )
@@ -939,7 +929,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     ;(nuxt.options.vite as Record<string, unknown>)[VITEHUB_AGENT_JOURNAL_STORE] = { d1: d1Binding }
     const libsql = defaultJournalNeedsLibsql({ build: true, databaseUrl: agentJournal?.databaseUrl, host: plan.host })
     await writeAgentInvocationsNitroPlugin({ build: !nuxt.options.dev, database: Boolean(options.database), d1Binding, default: agentJournal, libsql, projectRoot, stateUrl: agentJournalStateUrl(options) })
-    return cloudflareAgentJournalHint(plan.host, d1Binding, agentJournal?.databaseUrl)
+    return hasAgentDefinitions(projectRoot, definitions.serverDirs) ? cloudflareAgentJournalHint(plan.host, d1Binding, agentJournal?.databaseUrl) : undefined
   }
   const nitro = (nuxt.options.nitro ??= {})
   const nitroPreset = plan.host === "deno" ? "deno-server" : plan.nitroPreset
@@ -1013,7 +1003,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     blob: consoleBlobEnabled,
     kv: effectiveKV,
     queue: effectiveQueue,
-    sandboxTask: resolveSandboxTaskDriver(options.sandboxTask, plan) !== undefined,
+    sandbox: { tasks: resolveSandboxTaskDriver(options.sandbox?.tasks, plan) !== undefined },
   })
   if (nuxt.options.dev) consoleSections.splice(0, consoleSections.length, ...insertConsoleSection(consoleSections, "setup"))
   const runtimeCapabilityImports = {
@@ -1038,7 +1028,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     env: options.env !== false,
     kv: effectiveKV,
     queue: effectiveQueue && plan.services.queue.supported,
-    sandboxTask: resolveSandboxTaskDriver(options.sandboxTask, plan) !== undefined,
+    sandbox: resolveSandboxTaskDriver(options.sandbox?.tasks, plan) !== undefined,
     seo: Boolean(options.seo?.sitemap),
     source: true,
     workflow: Boolean(options.workflow),
@@ -1069,6 +1059,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   const consoleSiteAccess = resolveConsoleSiteAccess(options.comments, { projectRoot, serverDirs: resolveNuxtServerDirs(nuxt.options) })
   const consoleHostedComments = resolveConsoleHostedComments(options.comments, { projectRoot, serverDirs: resolveNuxtServerDirs(nuxt.options) })
   let consoleDocumentEditors: boolean | undefined
+  let consoleRateLimitConfig: ResolvedConfig | undefined
   const writeNuxtConsoleApp = (file: string, catalog: ConsoleBuildCatalog) => {
     const appModule: ConsoleAppModuleOptions = {
       file,
@@ -1151,7 +1142,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     : database
   await writeNuxtAgentJournal(journalDatabase, journalDatabaseRoot)
 
-  const installedPlugins = flattenPlugins(viteHubPlugins(markCmsPresetFeaturesResolved({
+  const installedPlugins = flattenPlugins(viteHubPlugins(markCmsStoreFeaturesResolved({
     ...options,
     ...(effectiveKV !== undefined ? { kv: effectiveKV } : {}),
   } as ViteHubOptions), true, discoveryProject.layerAliases))
@@ -1161,6 +1152,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     .filter(plugin => plugin.name !== staleChunkReloadPluginName)
   const plugins = [
     ...installedPlugins.filter(plugin => plugin.name !== "vite-hub/deployment-output"),
+    configFilePlugin(withDefaultHost(layered, moduleOptions.host), false),
     ...(nuxt.options.vitehubCliDiscovery ? [{
       name: "vite-hub/deployment-inspect",
       vitehub: {
@@ -1341,7 +1333,8 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     __VITEHUB_APP_BASE_URL__: JSON.stringify(nuxt.options.app?.baseURL || "/"),
     ...consoleUrlDefine,
   }
-  viteConfig[VITEHUB_GENERATED_ROOT] = join(nuxt.options.buildDir, "vitehub")
+  const generatedRoot = join(nuxt.options.buildDir, "vitehub")
+  viteConfig[VITEHUB_GENERATED_ROOT] = generatedRoot
   viteConfig[VITEHUB_NITRO_CONFIG_CONTEXT] = true
   viteConfig[VITEHUB_NUXT_HINTS] = true
   const hints: ViteHubHintsConfig = { root: projectRoot, [VITEHUB_PROJECT_ROOT]: projectRoot, command: nuxt.options.dev ? "serve" : "build" }
@@ -1395,6 +1388,19 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     })
   })
   const nitro3ExternalLists = new WeakMap<object, readonly unknown[]>()
+  let generatedFiles: Array<{ path: string, contents: Buffer, mtime: number }> | undefined
+  const restoreGeneratedFiles = async (replacedByCache: boolean) => {
+    if (!generatedFiles) return
+    if (replacedByCache) await rm(generatedRoot, { force: true, recursive: true })
+    for (const { path, contents, mtime } of generatedFiles) {
+      await mkdir(dirname(path), { recursive: true })
+      await writeFile(path, contents)
+      await utimes(path, mtime, mtime)
+    }
+    generatedFiles = undefined
+  }
+  nuxt.hook?.("build:before", () => restoreGeneratedFiles(false))
+  nuxt.hook?.("nitro:build:before", () => restoreGeneratedFiles(true))
   nuxt.hook?.("nitro:config", async (config) => {
     if (consoleUrl !== undefined) config.replace = { ...isRecord(config.replace) ? config.replace : {}, ...consoleUrlDefine }
     const previousExternalList = nitro3ExternalLists.get(config)
@@ -1406,6 +1412,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
       hasReplayedDatabaseDiscoveryRoot,
       replayedDatabaseDiscoveryRoot,
     } = await applyNitroConfig(replayPlugins, config, nuxt, projectRoot, hint => nextHints.push(hint))
+    consoleRateLimitConfig = asReplayResolvedConfig(Object.assign({}, replayConfig, { command: nuxt.options.dev ? "serve" : "build" }))
     if (options.env !== false) await envPlugin?.api?.prepareTypes?.(envPlugin.api.resolveDeclarations?.(replayConfig), viteRoot, generatedOwner)
     await typesPlugin?.api?.prepareTypes?.({ projectRoot })
     consoleWorkflowConfigResolved = true
@@ -1443,7 +1450,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
           : effectiveQueue === undefined
             ? undefined
             : getResolvedFeatureOptions(replayConfig, "queue") ?? effectiveQueue,
-        sandboxTask: Boolean(getResolvedFeatureOptions(replayConfig, "sandboxTask") ?? options.sandboxTask) && resolveSandboxTaskDriver(options.sandboxTask, plan) !== undefined,
+        sandbox: { tasks: Boolean(getResolvedFeatureOptions(replayConfig, "sandbox") ?? options.sandbox?.tasks) && resolveSandboxTaskDriver(options.sandbox?.tasks, plan) !== undefined },
         workspace: options.workspace,
         workflow: options.workflow,
       })
@@ -1468,6 +1475,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
           plugins: nuxt.options.vite?.plugins,
           projectRoot,
           queueDiscoveryRoot: rootDir,
+          rateLimitConfig: consoleRateLimitConfig,
           rateLimitDiscoveryRoot: configuredProjectRoot(viteRoot, getResolvedFeatureOptions(replayConfig, "rateLimit") ?? options.rateLimit),
           rateLimitScanDirs: configuredScanDirs(getResolvedFeatureOptions(replayConfig, "rateLimit") ?? options.rateLimit),
           sections: consoleSections,
@@ -1495,7 +1503,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
       await installNitroViteImports(config, rootDir)
     }
     normalizeGeneratedNitroPlugins(config, projectRoot)
-    installNitroBuildPlugins(config, [join(projectRoot, ".vitehub"), join(nuxt.options.buildDir, "vitehub")], nuxt.options.dev === true && plan.host === "cloudflare", consoleSections, !nuxt.options.dev, () => nuxt.options.dev ? consoleDocumentEditorSectionIds.length > 0 : consoleDocumentEditors, nuxt.options.dev === true)
+    installNitroBuildPlugins(config, [join(projectRoot, ".vitehub"), generatedRoot], nuxt.options.dev === true && plan.host === "cloudflare", consoleSections, !nuxt.options.dev, () => nuxt.options.dev ? consoleDocumentEditorSectionIds.length > 0 : consoleDocumentEditors, nuxt.options.dev === true)
     if (nuxt.options.dev && plan.host === "cloudflare") {
       await writeCloudflareDevShims(nuxt.options.buildDir, (config.alias ??= {}) as Record<string, string>)
     }
@@ -1526,6 +1534,16 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     }
     if (!hasUpstashStore(kv)) alias[upstashDriverSpecifier] ??= disabledUpstashDriver
     if (!hasRedisStore(kv)) alias[redisDriverSpecifier] ??= disabledRedisDriver
+    if (!nuxt.options.dev) {
+      const entries = await readdir(generatedRoot, { recursive: true, withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return []
+        throw error
+      })
+      generatedFiles = await Promise.all(entries.filter(entry => entry.isFile()).map(async (entry) => {
+        const path = join(entry.parentPath, entry.name)
+        return { path, contents: await readFile(path), mtime: (await stat(path)).mtimeMs / 1000 }
+      }))
+    }
   })
   if (options.agent) {
     addNuxtVueImports(nuxt, "vite-hub/agent/vue", agentVueComposables)
@@ -1597,6 +1615,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
         discoveryRoot: viteRoot,
         plugins: nuxt.options.vite?.plugins,
         queueDiscoveryRoot: rootDir,
+        get rateLimitConfig() { return consoleRateLimitConfig },
         rateLimitDiscoveryRoot: configuredProjectRoot(viteRoot, options.rateLimit),
         rateLimitScanDirs: configuredScanDirs(options.rateLimit),
         scheduleDiscoveryRoot: configuredProjectRoot(viteRoot, options.schedule),
@@ -1618,22 +1637,29 @@ viteHubNuxtModule.getMeta = async () => ({
   name: "vite-hub/nuxt",
 })
 
-viteHubNuxtModule.getModuleDependencies = async (nuxt) => {
+const nuxtConfigFiles = new WeakMap<object, ReturnType<typeof loadVitehubConfig>>()
+
+viteHubNuxtModule.getModuleDependencies = async (nuxtInstance) => {
   startPackageChecks()
-  const image = nuxtImageProviderDependency((nuxt as { options?: Parameters<typeof nuxtImageProviderDependency>[0] } | undefined)?.options ?? {})
-  const content = await resolveNuxtContentDatabaseDependencies(nuxt)
+  // SAFETY: Nuxt passes its instance to `getModuleDependencies`; NuxtDependencyContext describes only the options read here.
+  const nuxt = nuxtInstance as NuxtDependencyContext | undefined
+  const nuxtOptions = nuxt?.options
+  const file = nuxt && nuxtOptions ? nuxtConfigFiles.get(nuxt) ?? loadVitehubConfig(nuxtOptions.rootDir || process.cwd()) : undefined
+  if (nuxt && file) nuxtConfigFiles.set(nuxt, file)
+  const inline = nuxtOptions?.modules?.find(entry => Array.isArray(entry) && (entry[0] === "vite-hub/nuxt" || entry[0] === viteHubNuxtModule))
+  const { options } = layerViteHubOptions(file?.file, [["file", file?.options], ["nuxt.config", nuxtOptions?.vitehub], ["inline", Array.isArray(inline) ? inline[1] : undefined]])
+  const image = nuxtImageProviderDependency({ ...nuxtOptions, vitehub: options })
+  const content = await resolveNuxtContentDatabaseDependencies(nuxt, options)
   const ui = await importOptionalOwner("@vite-hub/ui", () => import("@vite-hub/ui/nuxt"))
   return { ...ui?.viteHubUIIconDependencies, ...content, ...image }
 }
 
-async function resolveNuxtContentDatabaseDependencies(nuxtInstance: unknown) {
-  // SAFETY: Nuxt passes its instance to `getModuleDependencies`; NuxtLike describes only the options read here.
-  const nuxtOptions = (nuxtInstance as NuxtLike | undefined)?.options
+async function resolveNuxtContentDatabaseDependencies(nuxtInstance: NuxtDependencyContext | undefined, configured: ViteHubOptions) {
+  const nuxtOptions = nuxtInstance?.options
   if (!nuxtOptions || nuxtOptions.dev) return {}
-  const configured = { ...nuxtOptions.vitehub } as ViteHubNuxtOptions
   if (resolveNuxtBuildHost(configured.host, nuxtOptions.nitro) === "cloudflare") return {}
   const project = resolveNuxtCmsDiscoveryProject(nuxtOptions)
-  const { database } = withConnectionsDatabase(resolveCmsPresetFeatures(withComments(configured as ViteHubOptions), project))
+  const { database } = withConnectionsDatabase(resolveCmsStoreFeatures(withComments(configured), project))
   if (!database || (database !== true && database.driver !== undefined)) return {}
   const owner = await importOptionalOwner("@vite-hub/database", () => import("@vite-hub/database/nuxt"))
   return owner?.hubDatabase(database === true ? {} : { ...database }).getModuleDependencies(nuxtInstance) ?? {}

@@ -1,6 +1,6 @@
 import { back, fail, guardRequest, json } from "./guard.ts"
 
-import { isFormsDiagnostic } from "./errors.ts"
+import { formsDiagnostics, isFormsDiagnostic } from "./errors.ts"
 import { checkForm, coerceFormFields } from "./fields.ts"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
@@ -37,6 +37,16 @@ function emailMessage<TSchema extends StandardSchemaV1>(name: string, definition
 }
 
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i
+
+function checkJson(value: unknown, seen: Set<object>): void {
+  if (value === null || typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) return
+  if (typeof value !== "object" || seen.has(value)) throw formsDiagnostics.FORMS_SUBMIT_ANSWER_INVALID()
+  const prototype: unknown = Object.getPrototypeOf(value)
+  if (!Array.isArray(value) && prototype !== null && Object.getPrototypeOf(prototype) !== null) throw formsDiagnostics.FORMS_SUBMIT_ANSWER_INVALID()
+  seen.add(value)
+  for (const entry of Array.isArray(value) ? value : Object.values(value)) checkJson(entry, seen)
+  seen.delete(value)
+}
 
 /**
  * Answers one form submission: `POST` with a JSON, URL-encoded, or multipart body. It returns 201 with the id, 400
@@ -85,7 +95,7 @@ export async function handleFormRequest<TSchema extends StandardSchemaV1>(name: 
   const store = options.store === false ? undefined : services.store
   if (options.store !== false && !store) return stop(503, "This form cannot store messages now.")
   const storeFailed = (error: unknown): Response => {
-    if (!isFormsDiagnostic(error)) throw error
+    if (!isFormsDiagnostic(error) || error.code === "FORMS_SUBMIT_ANSWER_INVALID") throw error
     services.log?.(`[vitehub] The ${name} form could not store a submission.`, error)
     return html ? back(request, page, "error", name) : json(500, { code: error.code, message: error.why, fix: error.fix })
   }
@@ -116,18 +126,23 @@ export async function handleFormRequest<TSchema extends StandardSchemaV1>(name: 
     updatedAt: now,
   }
 
-  const prepared: { answer?: Response, message?: FormEmailMessage } = {}
+  const prepared: { answer?: Response, success?: Response, message?: FormEmailMessage } = {}
   const prepare = async () => {
     const result = await options.onSubmit?.(submission, { request })
     if (result instanceof Response) {
       prepared.answer = result
       return false
     }
+    if (result !== undefined) {
+      if (!result || typeof result !== "object" || Array.isArray(result)) throw formsDiagnostics.FORMS_SUBMIT_ANSWER_INVALID()
+      checkJson(result, new Set())
+    }
+    prepared.success = html ? back(request, page, "sent", name) : json(201, { ...result, id: key ?? submission.id })
     const message = emailMessage(name, definition, submission)
     if (message) prepared.message = message
     return true
   }
-  const beforeInsert = key && store && options.onSubmit ? prepare : undefined
+  const beforeInsert = store && options.onSubmit ? prepare : undefined
   if (!beforeInsert) {
     await prepare()
     if (prepared.answer) return prepared.answer
@@ -167,5 +182,5 @@ export async function handleFormRequest<TSchema extends StandardSchemaV1>(name: 
     }
   }
 
-  return html ? back(request, page, "sent", name) : json(201, { id: key ?? submission.id })
+  return prepared.success ?? stop(500, "The form did not prepare a reply.")
 }

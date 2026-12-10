@@ -15,7 +15,7 @@ import { createScheduleNitroConfig, hubSchedule } from "../src/vite.ts"
 
 const roots: string[] = []
 const scheduleGlobal = globalThis as typeof globalThis & {
-  vitehubNetlifyScheduleRun?: { cron: string, nitroPlugin: unknown, scheduledAt: unknown }
+  vitehubNetlifyScheduleRun?: { id: string, nitroPlugin: unknown, scheduledAt: unknown }
   vitehubNetlifyNitroPlugin?: string
   vitehubNetlifyDrained?: unknown
   vitehubNetlifyStartup?: Promise<void>
@@ -66,8 +66,8 @@ describe("Netlify scheduled functions in a Nitro build", () => {
       `import { defineSchedule } from ${JSON.stringify(fileURLToPath(import.meta.resolve("@vite-hub/schedule")))}`,
       "export default defineSchedule({",
       "  cron: '0 * * * *',",
-      "  handler({ cron, scheduledAt }) {",
-      "    globalThis.vitehubNetlifyScheduleRun = { cron, nitroPlugin: globalThis.vitehubNetlifyNitroPlugin, scheduledAt }",
+      "  run({ id, scheduledAt }) {",
+      "    globalThis.vitehubNetlifyScheduleRun = { id, nitroPlugin: globalThis.vitehubNetlifyNitroPlugin, scheduledAt }",
       "  },",
       "})",
       "",
@@ -152,7 +152,7 @@ describe("Netlify scheduled functions in a Nitro build", () => {
     const response = scheduled.default(new Request("https://app.netlify.app/", { body: "{\"next_run\":\"\"}", method: "POST" }))
     setImmediate(finishStartup)
     expect((await response).status).toBe(204)
-    expect(scheduleGlobal.vitehubNetlifyScheduleRun).toMatchObject({ cron: "0 0 * * *", nitroPlugin: "configured" })
+    expect(scheduleGlobal.vitehubNetlifyScheduleRun).toMatchObject({ id: expect.stringMatching(/^srun_static_cleanup_/), nitroPlugin: "configured" })
     expect(scheduleGlobal.vitehubNetlifyScheduleRun?.scheduledAt).toBeInstanceOf(Date)
     expect(scheduleGlobal.vitehubNetlifyDrained).toMatchObject({ name: "cleanup", outcome: "success" })
   })
@@ -170,7 +170,7 @@ describe("Netlify scheduled functions in a Nitro build", () => {
     roots.push(root)
     await mkdir(join(root, "server", "schedules"), { recursive: true })
     for (const name of ["foo.bar", "foo_bar"]) {
-      await writeFile(join(root, "server", "schedules", `${name}.ts`), "export default defineSchedule({ cron: '0 * * * *', handler() {} })\n")
+      await writeFile(join(root, "server", "schedules", `${name}.ts`), "export default defineSchedule({ cron: '0 * * * *', run() {} })\n")
     }
     const config = await createScheduleNitroConfig({ command, nitroOwnsPaths: true, root })
     expect(config).not.toBeNull()

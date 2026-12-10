@@ -16,20 +16,18 @@ icon: i-lucide-file-text
 import sqlite from 'comark-content/database/sqlite-node'
 import sqliteFullTextSearch
   from 'comark-content/plugins/sqlite-full-text-search'
-import { cms } from 'vite-hub/cms'
 import { defineContent } from 'vite-hub/content'
 import { documents } from 'vite-hub/content/collections'
 import { glob } from 'vite-hub/source'
 import { z } from 'zod'
 
 export default defineContent({
-  // Stores drafts and published posts
-  extends: cms,
   // Keep a search index in SQLite
   plugins: [
     sqliteFullTextSearch({ database: sqlite() }),
   ],
-  // Posts that people edit and publish, with no deploy
+  // Posts that people edit and publish, with no deploy.
+  // Drafts and published posts use the default store.
   collections: {
     posts: documents({
       path: 'posts/**/*.md',
@@ -98,11 +96,11 @@ Search uses optional `comark-content` plugins. [Search configuration](/docs/cont
 
 ## Pick it when
 
-Pick Content to edit, publish, and query documents. Start with collections. Add Sources for files that change with your code. Pick CMS for storage options and roles, or Source for raw files.
+Pick Content to edit, publish, and query documents. Start with collections. Add Sources for files that change with your code. Pick CMS for the store options and roles, or Source for raw files.
 
 ::product-features
   :::product-feature-item{title="Draft first, publish with no deploy" icon="i-lucide-file-pen-line" to="/docs/content/configure#document-collections"}
-  Collections need `extends: cms` or a history Workspace. `publish()` rejects invalid fields.
+  Collections use the default store, or a Workspace with retained history. `publish()` rejects invalid fields.
   :::
 
   :::product-feature-item{title="Read, list, and search pages" icon="i-lucide-search" to="/docs/content/server-api#runtime-api"}
@@ -110,7 +108,7 @@ Pick Content to edit, publish, and query documents. Start with collections. Add 
   :::
 
   :::product-feature-item{title="Edit leases and scheduled posts" icon="i-lucide-timer" to="/docs/content/editing-together"}
-  Leases need SQLite, libSQL, or D1, not Postgres. `schedule()` needs Blob and Database, not GitHub.
+  Leases work on SQLite, libSQL, D1, and Postgres. `schedule()` needs Blob and Database, not GitHub.
   :::
 
   :::product-feature-item{title="SEO and terminal CLI" icon="i-lucide-terminal" to="/docs/content/seo"}

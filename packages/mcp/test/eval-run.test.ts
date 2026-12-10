@@ -4,7 +4,7 @@ import { join } from "node:path"
 
 import { MockLanguageModelV4 } from "ai/test"
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest"
-import { mcpReport, normalizeToolList } from "is-mcp-ok"
+import { mcpBudgetCost, mcpReport, normalizeToolList } from "is-mcp-ok"
 import { z } from "zod"
 
 import { readMcpEvalRun, runMcpEval } from "../src/eval.ts"
@@ -303,7 +303,7 @@ describe("runMcpEval", () => {
     expect(samples.map(sample => sample.calls.map(call => call.result))).toEqual([[searchText, undefined]])
   })
 
-  it("reports the is-mcp-ok findings and tokens of the raw tools/list, and keeps the exit code", async () => {
+  it("reports the is-mcp-ok findings and token budget of the raw tools/list, and keeps the exit code", async () => {
     const dry = join(out, "mcp-ok")
     const report = await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases, models: {}, check: () => [{ message: "Own rule." }], argv: ["--dry-run", "--out", dry] })
     await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases, models: { mock: docsModel() }, argv: ["--out", join(out, "model"), "--case", "queue-retries", "--samples", "1"] })
@@ -317,8 +317,9 @@ describe("runMcpEval", () => {
     const found = report.findings.slice(1)
     expect(found.map(finding => [finding.code, finding.tool])).toEqual(expected.diagnostics.toSorted((a, b) => ["info", "warn", "error"].indexOf(b.severity) - ["info", "warn", "error"].indexOf(a.severity)).map(diagnostic => [diagnostic.code, diagnostic.tool]))
     expect(found.every(finding => finding.fix)).toBe(true)
-    expect(size.tokens).toEqual({ total: expected.budget.total + expected.budget.instructions, instructions: expected.budget.instructions, tools: Object.fromEntries(expected.budget.tools.map(tool => [tool.tool, tool.total])) })
+    expect(size.budget).toEqual(expected.budget)
     const summary = await readFile(join(dry, "summary.md"), "utf8")
+    expect(summary).toContain(`is-mcp-ok estimates ${mcpBudgetCost(expected.budget)} Claude tokens for the raw tool list and the server instructions.`)
     expect(summary).toContain(`${found[0]?.code} `)
     expect(summary).toContain("Fix: ")
   })
@@ -383,7 +384,9 @@ describe("runMcpEval", () => {
     baselineTools.delete("toString")
     baselineTools.set("search-docs", size.tools["search-docs"]! + 10)
     baselineTools.set("constructor", 40)
-    await writeFile(baseline, JSON.stringify({ ...size, surface: "0".repeat(64), chars: size.chars + 50 - added, tools: Object.fromEntries(baselineTools) }))
+    const budget = size.budget!
+    const baselineBudget = { ...budget, total: budget.total + 7, tools: budget.tools.map(tool => tool.tool === "search-docs" ? { ...tool, total: tool.total + 7 } : tool) }
+    await writeFile(baseline, JSON.stringify({ ...size, surface: "0".repeat(64), chars: size.chars + 50 - added, tools: Object.fromEntries(baselineTools), budget: baselineBudget }))
     const dry = join(out, "dry")
     const dryModel = docsModel()
     const report = await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases, models: { mock: dryModel }, argv: ["--dry-run", "--baseline", baseline, "--out", dry] })
@@ -395,6 +398,11 @@ describe("runMcpEval", () => {
     expect(summary).toContain(`| \`search-docs\` | ${size.tools["search-docs"]} | -10 |`)
     expect(summary).toContain(`| \`toString\` | ${added} | new |`)
     expect(summary).toContain("| `constructor` | removed | -40 |")
+    expect(summary).toContain(`is-mcp-ok estimates ${mcpBudgetCost(budget)} Claude tokens for the raw tool list and the server instructions (-7 against the baseline).`)
+
+    await writeFile(baseline, JSON.stringify({ ...size, budget: undefined }))
+    await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases, models: {}, argv: ["--dry-run", "--baseline", baseline, "--out", dry] })
+    expect(await readFile(join(dry, "summary.md"), "utf8")).toContain(`is-mcp-ok estimates ${mcpBudgetCost(budget)} Claude tokens for the raw tool list and the server instructions.`)
   })
 
   it("reads a version 1 run written before sample timing", async () => {
@@ -563,7 +571,7 @@ describe("runMcpEval with a baseline", () => {
     }
   })
 
-  it.each(["copied", "legacy copy", "mismatched", "untimed", "malformed", "replaced"])("runs with a %s baseline without changing the model result", async (scenario) => {
+  it.each(["copied", "mismatched", "untimed", "malformed", "replaced"])("runs with a %s baseline without changing the model result", async (scenario) => {
     const budgets = { toolListTokens: 100, resultTokens: 10, answerTokens: 10, mcpMsPerCall: 1000, idealCalls: { "queue-retries": 1 } }
     const first = join(out, "first")
     const second = join(out, "second")
@@ -571,20 +579,14 @@ describe("runMcpEval with a baseline", () => {
     const args = ["--samples", "1", "--case", "queue-retries"]
     const saved = await runMcpEval({ server, cases, models: { mock: docsModel() }, argv: ["--out", first, ...args] })
     const runPath = join(first, "run.json")
-    const baseline = join(first, ["copied", "legacy copy", "mismatched"].includes(scenario) ? "baseline.json" : "run.json")
+    const baseline = join(first, ["copied", "mismatched"].includes(scenario) ? "baseline.json" : "run.json")
     const resultsPath = join(first, "results.jsonl")
     if (scenario === "copied") {
       await writeFile(baseline, JSON.stringify(saved.run))
       await rm(runPath)
     }
-    if (scenario === "legacy copy") {
-      const metadata = JSON.stringify({ ...saved.run, resultsHash: undefined })
-      await writeFile(runPath, metadata)
-      await writeFile(baseline, metadata)
-    }
-    if (scenario === "mismatched") await writeFile(baseline, JSON.stringify({ ...saved.run, model: "other", resultsHash: undefined }))
+    if (scenario === "mismatched") await writeFile(baseline, JSON.stringify({ ...saved.run, resultsHash: "0".repeat(64) }))
     if (scenario === "untimed") {
-      await writeFile(baseline, JSON.stringify({ ...saved.run, resultsHash: undefined }))
       const { samples } = await readMcpEvalRun(first)
       await writeFile(resultsPath, `${JSON.stringify({ ...samples[0], mcpMs: undefined })}\n`)
     }
@@ -598,7 +600,7 @@ describe("runMcpEval with a baseline", () => {
     expect(report.cases).toHaveLength(1)
     const summary = await readFile(join(second, "summary.md"), "utf8")
     expect(summary).toContain("Score: 87 of 100")
-    if (scenario === "copied" || scenario === "legacy copy") expect(summary).toContain("(0 since the baseline)")
+    if (scenario === "copied") expect(summary).toContain("(0 since the baseline)")
     else expect(summary).not.toContain("Score baseline")
   })
 
@@ -645,6 +647,18 @@ describe("runMcpEval with a baseline", () => {
     expect(report.baseline?.stale).toEqual([])
     expect(report.exitCode).toBe(0)
     expect(process.exitCode).toBeUndefined()
+  })
+
+  it("reports an invalid run baseline when its size budget has no tool list", async () => {
+    const baseline = await baselineRun()
+    const run: McpEvalRun = JSON.parse(await readFile(baseline, "utf8"))
+    const { ratio, instructions, total } = run.size!.budget!
+    await writeFile(baseline, JSON.stringify({ ...run, size: { ...run.size, budget: { ratio, instructions, total } } }))
+
+    const report = await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases, models: { mock: docsModel() }, argv: ["--dry-run", "--baseline", baseline] })
+
+    expect(report.problems).toContain(`--baseline ${baseline}: the file is not the run.json or the size.json of an MCP eval run (version 1).`)
+    expect(report.exitCode).toBe(1)
   })
 
   it("fails a dry run when the tool list or the cases changed since the baseline", async () => {

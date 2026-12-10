@@ -63,7 +63,7 @@ describe("Email development outbox output", () => {
     const file = join(root, "public-email-server.mjs")
     await build({
       bundle: true,
-      entryPoints: [resolve("src/index.ts")],
+      stdin: { contents: `export { email } from ${JSON.stringify(resolve("src/index.ts"))}\nexport { emailOutboxRuntimeId } from ${JSON.stringify(resolve("src/runtime/console.ts"))}`, loader: "ts", resolveDir: process.cwd() },
       format: "esm",
       outfile: file,
       packages: "external",
@@ -243,8 +243,6 @@ describe("Email development outbox output", () => {
 
   it("rejects invalid outbox options", () => {
     expect(() => hubEmail({ driver: "resend", outbox: true as unknown as false })).toThrow("`email.outbox` must be `false` or an object.")
-    expect(() => hubEmail({ driver: "resend", outbox: { deliver: true } as unknown as { limit: number } }))
-      .toThrow(expect.objectContaining({ code: "EMAIL_INVALID_OUTBOX", why: expect.stringContaining("`email.outbox.deliver` was removed") }))
     expect(() => hubEmail({ driver: "resend", outbox: { limit: 0 } })).toThrow("`email.outbox.limit` must be an integer from 1 to 1000.")
     expect(() => hubEmail({ driver: "resend", outbox: { limit: 1001 } })).toThrow("email.outbox.limit")
     expect(() => hubEmail({ driver: "resend", outbox: { limit: 2.5 } })).toThrow("email.outbox.limit")

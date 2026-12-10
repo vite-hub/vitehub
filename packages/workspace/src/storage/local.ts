@@ -1,6 +1,6 @@
+import { localStoreCapabilities } from "../core/capabilities.ts"
 import { createHash, randomUUID } from "node:crypto"
-import { readFileSync, readlinkSync } from "node:fs"
-import { constants, createReadStream, createWriteStream } from "node:fs"
+import { constants, createReadStream, createWriteStream, readFileSync, readlinkSync } from "node:fs"
 import { chmod, chown, copyFile, link, lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, rmdir, stat, utimes, writeFile } from "node:fs/promises"
 import { Readable, Transform } from "node:stream"
 import { hostname } from "node:os"
@@ -8,12 +8,13 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { pipeline } from "node:stream/promises"
 import { setTimeout as delay } from "node:timers/promises"
 
-import { check, fallback, literal, object, optional, pipe, record, safeParse, string, unknown } from "valibot"
+import { check, fallback, object, optional, pipe, record, safeParse, string, unknown } from "valibot"
 
 import { assertWorkspaceDigest, workspaceConflictError, workspaceError } from "../core/errors.ts"
 import { copyJsonFileMetadata } from "../core/file-metadata.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
-import { contentStreamChunks, contentToBytes, isExcludedWorkspacePath, normalizeWorkspacePath, resolveInside, sha256 } from "../core/path.ts"
+import { compareWorkspacePaths, contentStreamChunks, contentToBytes, isExcludedWorkspacePath, normalizeWorkspacePath, resolveInside, sha256 } from "../core/path.ts"
+import { deepFreeze } from "./freeze.ts"
 import { provideWorkspaceStoreTarget } from "./target.ts"
 import { replaceStorePath, replacementRecoveryError, type WorkspaceReplacement } from "./replacement.ts"
 
@@ -789,6 +790,13 @@ async function walk(
   return entries
 }
 
+async function mkdirParent(absolute: string, path: string): Promise<void> {
+  await mkdir(dirname(absolute), { recursive: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "EEXIST" || error.code === "ENOTDIR") throw workspaceError(`[vitehub] Workspace parent is not a directory: ${path}.`, { cause: error })
+    throw error
+  })
+}
+
 async function fileDigest(path: string): Promise<string> {
   return await new Promise((resolve, reject) => {
     const hash = createHash("sha256")
@@ -800,6 +808,7 @@ async function fileDigest(path: string): Promise<string> {
 }
 
 class LocalWorkspaceStore implements WorkspaceStore {
+  readonly capabilities = localStoreCapabilities
   #storeTarget() {
     return {
       provider: "local",
@@ -827,6 +836,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
   #metaCache: { ino: number, mtimeMs: number, size: number, value: Map<string, unknown> } | undefined
   #fileMetadataRoot: string
   #metaPath: string
+  #legacyMetaMove: Promise<void> | undefined
   #ignoreGit: boolean
   #processLocks: boolean
 
@@ -834,7 +844,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
     this.#ignoreGit = options.ignore === "git"
     this.#processLocks = options.locks === "process"
     this.#fileMetadataRoot = `${root}/.vitehub/file-metadata`
-    this.#metaPath = `${root}.meta.json`
+    this.#metaPath = `${root}/.vitehub/metadata.json`
     provideWorkspaceStoreTarget(this, () => this.#storeTarget())
   }
 
@@ -950,7 +960,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
     try { value = JSON.parse(content) }
     catch { throw workspaceError(`[vitehub] Invalid Workspace metadata for ${path}.`) }
     const parsed = safeParse(object({
-      path: literal(path),
+      path: pipe(string(), check(storedPath => storedPath.replace(/\/{2,}/g, "/") === path)),
       mediaType: fallback(optional(string()), undefined),
       metadata: fileMetadataSchema,
     }), value)
@@ -1035,7 +1045,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
     const absolute = resolveInside(this.root, path)
     await this.#assertPathComponents(path)
     const bytes = await readFile(absolute).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return undefined
+      if (error.code === "ENOENT" || error.code === "EISDIR" || error.code === "ENOTDIR") return undefined
       throw error
     })
     if (!bytes) return undefined
@@ -1064,7 +1074,6 @@ class LocalWorkspaceStore implements WorkspaceStore {
 
   async #writeFile(path: string, file: WorkspaceFile, createOnly = false): Promise<void> {
     file = { ...file, metadata: assertFileMetadata(path, file.metadata) }
-    const { dirname } = await import("node:path")
     const absolute = resolveInside(this.root, path)
     const tempRoot = `${this.root}/.vitehub/tmp`
     const temp = `${tempRoot}/${randomUUID()}.tmp`
@@ -1085,7 +1094,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
       return
     }
     await Promise.all([
-      mkdir(dirname(absolute), { recursive: true }),
+      mkdirParent(absolute, normalized),
       mkdir(tempRoot, { recursive: true }),
     ])
     try {
@@ -1152,7 +1161,6 @@ class LocalWorkspaceStore implements WorkspaceStore {
   async #writeFileStream(path: string, file: WorkspaceStreamFile): Promise<WorkspaceStat & { digest: string }> {
     await this.#assertPathComponents(path)
     file = { ...file, metadata: assertFileMetadata(path, file.metadata) }
-    const { dirname } = await import("node:path")
     const normalized = normalizeWorkspacePath(path)
     const absolute = resolveInside(this.root, path)
     const tempRoot = `${this.root}/.vitehub/tmp`
@@ -1163,7 +1171,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
     let size = 0
 
     await Promise.all([
-      mkdir(dirname(absolute), { recursive: true }),
+      mkdirParent(absolute, normalized),
       mkdir(tempRoot, { recursive: true }),
     ])
     try {
@@ -1236,7 +1244,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
     await this.#assertPathComponents(prefix)
     const normalizedPrefix = normalizeWorkspacePath(prefix)
     const current = normalizedPrefix ? resolveInside(this.root, normalizedPrefix) : this.root
-    const privatePaths = [this.#fileMetadataRoot, this.#metaPath]
+    const privatePaths = [this.#fileMetadataRoot]
     let excluded = this.#ignoreGit ? [...options.exclude ?? [], ...await gitIgnoredWorkspacePaths(this.root)] : options.exclude
     if (this.#ignoreGit) excluded = await gitIgnoredWorkspacePathsForPrefix(this.root, current, excluded ?? [])
     const all = await walk(this.root, current, privatePaths, excluded, options.recursive === true)
@@ -1287,7 +1295,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
         throw error
       }
     }
-    return entries.sort((a, b) => a.path.localeCompare(b.path))
+    return entries.sort((a, b) => compareWorkspacePaths(a.path, b.path))
   }
 
   async glob(pattern: string | string[], options: GlobOptions = {}): Promise<WorkspaceEntry[]> {
@@ -1326,7 +1334,14 @@ class LocalWorkspaceStore implements WorkspaceStore {
   async mkdir(path: string, options: MkdirOptions = {}): Promise<void> {
     await this.#pathLock(this.root, path, async () => {
       await this.#assertPathComponents(path)
-      await mkdir(resolveInside(this.root, path), { recursive: options.recursive ?? true })
+      const absolute = resolveInside(this.root, path)
+      await mkdir(absolute, { recursive: options.recursive ?? true }).catch(async (error: NodeJS.ErrnoException) => {
+        const exists = await lstat(absolute).then(() => true, () => false)
+        if (error.code === "EEXIST" && exists) throw workspaceError(`[vitehub] Workspace path already exists: ${path}.`, { cause: error })
+        if (error.code === "ENOENT") throw workspaceError(`[vitehub] Workspace parent does not exist: ${path}.`, { cause: error })
+        if (error.code === "EEXIST" || error.code === "ENOTDIR") throw workspaceError(`[vitehub] Workspace parent is not a directory: ${path}.`, { cause: error })
+        throw error
+      })
     })
   }
 
@@ -1425,11 +1440,12 @@ class LocalWorkspaceStore implements WorkspaceStore {
       }
       throw error
     }).catch(async (error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") {
+      if (error.code === "ENOENT" || error.code === "ENOTDIR") {
         if (!options.force) missingTargetError = error
         return
       }
       if (createdMarker && !options.recursive) await rm(marker, { force: true })
+      if (error.code === "ENOTEMPTY") throw workspaceError(`[vitehub] Workspace directory is not empty: ${path}.`, { cause: error })
       throw error
     })
     for (const key of this.#files.keys()) {
@@ -1437,7 +1453,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
     }
     if (metadata.root) await rm(resolveInside(this.#fileMetadataRoot, normalized), { force: true, recursive: true })
     await rm(marker, { force: true })
-    if (missingTargetError) throw missingTargetError
+    if (missingTargetError) throw workspaceError(`[vitehub] Workspace path does not exist: ${path}.`, { cause: missingTargetError })
   }
 
   async snapshot(options: SnapshotOptions = {}): Promise<WorkspaceSnapshot> {
@@ -1465,7 +1481,8 @@ class LocalWorkspaceStore implements WorkspaceStore {
   }
 
   async getMeta(key: string): Promise<unknown> {
-    return structuredClone((await this.#readMeta()).get(key))
+    await this.#moveLegacyMeta()
+    return deepFreeze((await this.#readMeta()).get(key))
   }
 
   async setMeta(key: string, value: unknown): Promise<void> {
@@ -1473,6 +1490,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
   }
 
   async #setMetaEntries(entries: Readonly<Record<string, unknown>>): Promise<void> {
+    await this.#moveLegacyMeta()
     await this.#pathLock(this.root, ".vitehub/metadata", async () => {
       const metadata = new Map(await this.#readMeta())
       for (const [key, value] of Object.entries(entries)) metadata.set(key, value)
@@ -1501,9 +1519,43 @@ class LocalWorkspaceStore implements WorkspaceStore {
     return {
       id: await sha256({ name, entries, createdAt: Date.now() }),
       name,
-      createdAt: new Date().toISOString(),
+      createdAt: new Date(),
       entries,
     }
+  }
+
+  async #moveLegacyMeta(): Promise<void> {
+    const lookup = (path: string) => lstat(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error
+      return undefined
+    })
+    const legacy = `${this.root}.meta.json`
+    const move = this.#legacyMetaMove ??= (async () => {
+      if (!(await lookup(legacy))?.isFile()) return
+      await this.#pathLock(this.root, ".vitehub/metadata", async () => {
+        if (await lookup(this.#metaPath) || !(await lookup(legacy))?.isFile()) return
+        const permissionErrors = ["EACCES", "EPERM", "EROFS"]
+        await rename(legacy, this.#metaPath).catch(async (error: NodeJS.ErrnoException) => {
+          if (error.code !== "EXDEV" && !permissionErrors.includes(error.code ?? "")) throw error
+          const temp = `${this.#metaPath}.${randomUUID()}.tmp`
+          try {
+            await copyFile(legacy, temp)
+            await rename(temp, this.#metaPath)
+          }
+          catch (error) {
+            await rm(temp, { force: true }).catch(() => undefined)
+            throw error
+          }
+          await rm(legacy, { force: true }).catch((error: NodeJS.ErrnoException) => {
+            if (!permissionErrors.includes(error.code ?? "")) throw error
+          })
+        })
+      })
+    })()
+    await move.catch((error: unknown) => {
+      if (this.#legacyMetaMove === move) this.#legacyMetaMove = undefined
+      throw error
+    })
   }
 
   async #readMeta(): Promise<Map<string, unknown>> {
@@ -1537,7 +1589,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
     const temp = `${this.#metaPath}.${randomUUID()}.tmp`
     await mkdir(dirname(this.#metaPath), { recursive: true })
     try {
-      await writeFile(temp, JSON.stringify(Object.fromEntries(metadata), null, 2))
+      await writeFile(temp, JSON.stringify(Object.fromEntries([...metadata].filter(([key, value]) => value !== null || !key.startsWith("workspace-file-owner:"))), null, 2))
       await rename(temp, this.#metaPath)
     }
     catch (error) {

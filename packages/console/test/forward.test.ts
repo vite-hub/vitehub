@@ -140,6 +140,16 @@ describe("forwardProjectRequest", () => {
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(body)
   })
 
+  it("forwards If-None-Match and passes through 304 Not Modified with ETag", async () => {
+    const send = upstream(new Response(null, { headers: { "cache-control": "no-store", etag: 'W/"abc"' }, status: 304 }))
+    const response = await forwardProjectRequest(call({ headers: { "if-none-match": 'W/"abc"' } }), target, "/_vitehub/rpc", send)
+    expect(response.status).toBe(304)
+    expect(response.headers.get("etag")).toBe('W/"abc"')
+    expect(new Uint8Array(await response.arrayBuffer()).byteLength).toBe(0)
+    const [, init] = send.mock.calls[0]!
+    expect(new Headers(init?.headers).get("if-none-match")).toBe('W/"abc"')
+  })
+
   it("stops at a redirect, so the signed request does not follow it", async () => {
     const send = upstream(new Response(null, { headers: { location: "http://169.254.169.254/" }, status: 302 }))
     const response = await forwardProjectRequest(call(), target, "/_vitehub/rpc", send)

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process"
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest"
 
 import { vitehub } from "vite-hub"
 import { consoleTestKey, signedRpcRequest } from "./support/console-signature.ts"
+import { productionConsole } from "./support/console-authorize.ts"
 import { operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
 
 const ci = await consoleTestKey("CI")
@@ -50,6 +51,30 @@ async function withBuiltServer<T>(root: string, run: (fetchServer: (path: string
 }
 
 describe("Plugin order with the Nitro Vite plugin", () => {
+  it("generates Console counter guarantees on a clean build and after a driver change", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-console-rate-limit-"))
+    try {
+      await writeFile(join(root, "package.json"), '{"type":"module"}')
+      await mkdir(join(root, "policies", "rules"), { recursive: true })
+      await writeFile(join(root, "policies", "rules", "login.ts"), 'import { requireRateLimit } from "vite-hub/rate-limit"\nrequireRateLimit(event, "login", { limit: 5, window: "1m" })\n')
+      const app = join(root, ".vitehub/nitro/console/app.mjs")
+      const configure = (driver: "kv" | "memory") => resolveConfig({
+        configFile: false,
+        logLevel: "silent",
+        plugins: [vitehub({ console: productionConsole, host: "node", kv: { driver: "upstash" }, rateLimit: { driver, projectRoot: "policies", scanDirs: ["rules"] } })],
+        root,
+      }, "build")
+
+      await configure("kv")
+      await expect(readFile(app, "utf8")).resolves.toContain('"label":"Counter","value":"kv, strict, one counter that every instance shares"')
+      await configure("memory")
+      await expect(readFile(app, "utf8")).resolves.toContain('"label":"Counter","value":"memory, strict, one counter in each server process or Worker isolate"')
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
   it.each(["before", "after"] as const)("keeps the Console routes when nitro() comes %s vitehub()", async (nitroPosition) => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-plugin-order-"))
     try {

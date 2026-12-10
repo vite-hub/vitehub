@@ -115,12 +115,12 @@ function fakeContainer(cancellationGate?: Promise<void>) {
 
 const task = (source: string, timeout?: number) => ({
   bundle: { entry: "index.mjs", modules: { "index.mjs": `export default () => "${source}"` } },
-  ...(timeout ? { options: { timeout } } : {}),
+  ...(timeout ? { options: { timeout: `${timeout}ms` as const } } : {}),
 })
 
 async function isolate(namespace: unknown, config: Record<string, unknown>) {
   vi.resetModules()
-  const { resolveSandboxTaskRunner } = await import("../../src/task/runtime/runtime.ts")
+  const { useSandboxTask } = await import("../../src/task/runtime/runtime.ts")
   const { setSandboxTaskRuntimeConfig, setSandboxTaskRuntimeRegistry } = await import("../../src/task/runtime/state.ts")
   const { runWithActiveCloudflareEnv } = await import("@vite-hub/internal/runtime/cloudflare-env")
   setSandboxTaskRuntimeConfig({ driver: "cloudflare", ...config })
@@ -141,8 +141,9 @@ async function isolate(namespace: unknown, config: Record<string, unknown>) {
     },
   })
   return async (name: string, options?: { sandboxId?: string; signal?: AbortSignal }) => {
-    const runner = await runWithActiveCloudflareEnv({ SANDBOX: namespace }, () => resolveSandboxTaskRunner(name))
-    return await runner.run(undefined, options)
+    const [error, data] = await runWithActiveCloudflareEnv({ SANDBOX: namespace }, () => useSandboxTask(name).run(undefined, options))
+    if (error) throw error
+    return data
   }
 }
 

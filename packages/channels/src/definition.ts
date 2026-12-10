@@ -22,27 +22,18 @@ const variableName = /^[A-Z_][A-Z0-9_]*$/i
 
 const signatureNames = new Set(["bearer", "token", "github", "stripe"])
 
-const renamedSignatures: Record<string, string> = { "github-sha256": "github", "stripe-sha256": "stripe" }
-
 function signatureProblem(signature: unknown): [problem: string, fix: string] | undefined {
   if (typeof signature === "string") {
     if (signatureNames.has(signature)) return
-    const renamed = renamedSignatures[signature]
-    return renamed
-      ? [`uses \`signature: '${signature}'\`, which is now \`'${renamed}'\``, `Set \`signature: '${renamed}'\`.`]
-      : [`has an unknown \`signature\``, "Set `signature` to `'bearer'`, `'token'`, `'github'`, `'stripe'`, `{ type: 'hmac-sha256' }`, `{ type: 'stripe', tolerance }`, or `{ verify }`."]
+    return [`has an unknown \`signature\``, "Set `signature` to `'bearer'`, `'token'`, `'github'`, `'stripe'`, `{ type: 'hmac-sha256' }`, `{ type: 'stripe', tolerance }`, or `{ verify }`."]
   }
   if (!isRecord(signature)) return [`has an unknown \`signature\``, "Set `signature` to `'bearer'`, `'token'`, `'github'`, `'stripe'`, `{ type: 'hmac-sha256' }`, `{ type: 'stripe', tolerance }`, or `{ verify }`."]
   if (typeof signature.verify === "function") return
-  if ("preset" in signature) {
-    const type = signature.preset === "stripe-sha256" ? "stripe" : String(signature.preset)
-    return [`sets \`signature: { preset }\`, which is now \`signature: { type }\``, `Set \`signature: { type: '${type}' }\`${"toleranceSeconds" in signature ? " and `tolerance`, such as `tolerance: '5m'`" : ""}.`]
-  }
   if (signature.type === "hmac-sha256") return
   if (signature.type !== "stripe") return [`has an unknown \`signature.type\``, "Set `type: 'hmac-sha256'` or `type: 'stripe'`."]
-  if ("toleranceSeconds" in signature) return ["sets `toleranceSeconds`, which is now `tolerance`", "Set `tolerance` to a duration, such as `tolerance: '5m'`."]
   if (signature.tolerance === undefined) return
   try {
+    // SAFETY: parseDuration checks the value and throws if it is not a duration.
     parseDuration(signature.tolerance as Duration, "tolerance")
   }
   catch {
@@ -72,6 +63,15 @@ function validateWebhookVerification(kind: string, webhook: Record<string, unkno
   }
 }
 
+function validateWebhookAckTimeout(kind: string, webhook: Record<string, unknown>): void {
+  if ("ackTimeoutMs" in webhook) {
+    throw channelsErrorDiagnostics.CHANNELS_C0011({ message: `The "${kind}" webhook adapter sets \`ackTimeoutMs\`, which is now \`ackTimeout\`. Set \`ackTimeout\` to a duration, such as \`ackTimeout: '5s'\`, or to \`false\`.` })
+  }
+  const { ackTimeout } = webhook
+  // SAFETY: parseDuration checks the value and throws RUNTIME_DURATION_INVALID for one that is not a duration.
+  if (ackTimeout !== undefined && ackTimeout !== false) parseDuration(ackTimeout as Duration, "ackTimeout")
+}
+
 export function validateChannelDefinition(value: unknown): asserts value is ChannelDefinitionOptions {
   if (!isRecord(value)) {
     throw channelsErrorDiagnostics.CHANNELS_C0001({ message: "`defineChannel()` expects an object with an `adapter`." })
@@ -80,10 +80,15 @@ export function validateChannelDefinition(value: unknown): asserts value is Chan
   if (!isRecord(adapter) || typeof adapter.kind !== "string" || !adapter.kind.trim()) {
     throw channelsErrorDiagnostics.CHANNELS_C0007({ message: "`defineChannel()` needs an `adapter` with a non-empty `kind`, such as `stripe()`, `webhook()`, or `slack()` from `vite-hub/channels/adapters`, or `{ kind, send }`." })
   }
-  if (adapter.send !== undefined && typeof adapter.send !== "function") {
-    throw channelsErrorDiagnostics.CHANNELS_C0008({ message: `The "${adapter.kind}" adapter \`send\` must be a function.` })
+  for (const method of ["send", "receive", "pull", "update", "delete", "react"] as const) {
+    if (adapter[method] !== undefined && typeof adapter[method] !== "function") {
+      throw channelsErrorDiagnostics.CHANNELS_C0008({ message: `The "${adapter.kind}" adapter \`${method}\` must be a function.` })
+    }
   }
-  if (isWebhookChannelAdapter(adapter)) validateWebhookVerification(adapter.kind, adapter.webhook)
+  if (isWebhookChannelAdapter(adapter)) {
+    validateWebhookVerification(adapter.kind, adapter.webhook)
+    validateWebhookAckTimeout(adapter.kind, adapter.webhook)
+  }
   if (value.on === undefined) return
   if (!isRecord(value.on)) {
     throw channelsErrorDiagnostics.CHANNELS_C0009({ message: "`defineChannel({ on })` expects an object of targets by event name." })
@@ -92,12 +97,7 @@ export function validateChannelDefinition(value: unknown): asserts value is Chan
     if (!name.trim()) {
       throw channelsErrorDiagnostics.CHANNELS_C0009({ message: "`defineChannel({ on })` event names must be non-empty." })
     }
-    if (typeof target === "function") {
-      if (!isWebhookChannelAdapter(adapter)) {
-        throw channelsErrorDiagnostics.CHANNELS_C0010({ message: `The \`on\` handler "${name}" needs an adapter that receives webhooks, such as \`webhook()\` or \`stripe()\`. The "${adapter.kind}" adapter sends its messages to the Agent that lists the Channel. Use \`defineChannelTrigger()\` for a custom trigger.` })
-      }
-      continue
-    }
+    if (typeof target === "function") continue
     if (!isRecord(target) || typeof target.invoke !== "function") {
       throw channelsErrorDiagnostics.CHANNELS_C0009({ message: `The \`on\` target "${name}" must be a function or a trigger from \`defineChannelTrigger()\`.` })
     }
@@ -106,13 +106,13 @@ export function validateChannelDefinition(value: unknown): asserts value is Chan
 
 /**
  * Defines a Channel: one connection to a platform, in both directions. Put it in `server/channels/<name>.ts`.
- * Inbound events go to the targets in `on`, or to the Agent that lists the Channel. `useChannel(name).send()` sends
- * through the adapter.
+ * Inbound events, from a webhook or from `useChannel(name).receive()`, go to the targets in `on`, or to the Agent that
+ * lists the Channel. `useChannel(name).send()` sends through the adapter.
  *
  * @example
  * export default defineChannel({
  *   adapter: stripe(),
- *   on: { 'checkout.session.completed': event => sendQueue('fulfil', event.data) },
+ *   on: { 'checkout.session.completed': event => useQueue('fulfil').send(event.data) },
  * })
  */
 export function defineChannel<TAdapter extends ChannelAdapter<never, never>>(

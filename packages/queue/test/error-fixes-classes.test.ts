@@ -6,8 +6,8 @@ import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest"
 
 import { queueErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { missingQueueDefinitionError, setQueueRuntimeConfig } from "../src/internal/runtime/state.ts"
-import { createLocalQueueClient, createLocalQueueEngine, localQueueDeliveryRules } from "../src/providers/local.ts"
-import { createVercelQueueClient } from "../src/providers/vercel.ts"
+import { createLocalQueueClient, createLocalQueueEngine, localQueueDeliveryRules } from "../src/drivers/local.ts"
+import { createVercelQueueClient } from "../src/drivers/vercel.ts"
 import { listQueueJobs, sendToQueue } from "../src/runtime/operations.ts"
 
 const codes = {
@@ -58,11 +58,11 @@ it("gives an operation failure its code, fix, and HTTP status", async () => {
 it("puts a local provider limit in the cause of QUEUE_PROVIDER_FAILED with a fix", async () => {
   const engine = createLocalQueueEngine({
     base,
-    load: async () => ({ handler: async () => {} }),
+    load: async () => ({ run: async () => {} }),
     missing: missingQueueDefinitionError,
     rules: localQueueDeliveryRules.cloudflare,
   })
-  const [error] = await createLocalQueueClient(engine, "welcome").sendBatch(Array.from({ length: 101 }, () => ({ body: {} })))
+  const [error] = await createLocalQueueClient(engine, "welcome").sendBatch(Array.from({ length: 101 }, () => ({ payload: {} })))
   expect(error).toMatchObject({ code: "QUEUE_PROVIDER_FAILED" })
   expect(error?.cause).toMatchObject({
     code: "QUEUE_LOCAL_LIMIT_EXCEEDED",
@@ -79,6 +79,6 @@ it("keeps the per-job results on the cause when Vercel rejects jobs of a batch",
     region: "iad1",
     topic: "welcome",
   } as never)
-  const [error] = await client.sendBatch([{ body: 1 }, { body: 2 }])
+  const [error] = await client.sendBatch([{ payload: 1 }, { payload: 2 }])
   expect(error?.cause).toMatchObject({ code: "QUEUE_VERCEL_BATCH_REJECTED", results, message: "@vercel/queue did not accept 1 of 2 batch messages." })
 })

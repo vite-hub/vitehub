@@ -2,20 +2,43 @@
 title: Sandbox
 layout: landing
 navigation.title: Overview
-description: Run a small package in an isolated cloud machine on Vercel or Cloudflare, and use its result in your app.
+description: Run commands, read files, and open ports in a Sandbox with one API on Vercel, Cloudflare, Docker, or your own host. Or run a package as a Task.
 navigation.order: 1
 icon: i-lucide-terminal-square
 ---
 
-::product-hero{headline="Run code packages in isolated machines from routes." tagline="Put a package in `server/sandbox-tasks` and call `runSandboxTask()`." hosts="Vercel, Cloudflare"}
+::product-hero{headline="Run code packages in Sandboxes from routes." tagline="Put a package in `server/sandbox-tasks` and call `useSandboxTask(name).run()`." hosts="Vercel, Cloudflare"}
   :landing-demo{name="sandbox"}
 ::
 
-::code-tree{feature="sandboxTask"}
+A Sandbox is a machine that is not your server process. You open one with `useSandbox()`, run commands and read files in it, and close it. The same calls run on Vercel, Cloudflare, a Docker container, `trusted-host`, and Crabbox. `capabilities` tells what each driver can do, and a call that it cannot run returns `SANDBOX_OPERATION_UNSUPPORTED`.
+
+```ts [server/api/node-version.get.ts]
+import { defineEventHandler } from 'vite-hub/server'
+import { useSandbox } from 'vite-hub/sandbox'
+
+export default defineEventHandler(async () => {
+  const sandbox = useSandbox()
+  try {
+    const [error, result] = await sandbox.exec('node', ['--version'], { timeout: '30s' })
+    if (error) throw error
+    return { version: result.stdout.trim() }
+  }
+  finally {
+    await sandbox.close()
+  }
+})
+```
+
+On the `vercel` and `cloudflare` hosts, `useSandbox()` uses the Sandbox of the host. Anywhere else, set `vitehub({ sandbox: { driver } })`, as [Configure](/docs/sandbox/configure) shows.
+
+For a fixed package with a typed result, use a [Task](/docs/sandbox/tasks). The code below is a Task.
+
+::code-tree{feature="sandbox"}
 ```ts [server/sandbox-tasks/pixels/index.ts]
 type ImageSize = { width: number, height: number }
 
-// This runs in its own isolated machine.
+// This runs in the Sandbox, not in your server.
 // It is a normal function, with no special imports.
 export default async function count(
   { width, height }: ImageSize,
@@ -31,7 +54,7 @@ export default async function count(
   "type": "module",
   "exports": "./index.ts",
   "vitehub": {
-    "sandboxTask": { "timeout": 30000 }
+    "sandboxTask": { "timeout": "30s" }
   }
 }
 ```
@@ -39,14 +62,14 @@ export default async function count(
 ```ts [server/api/pixels.post.ts]
 import { defineEventHandler, readBody } from 'vite-hub/server'
 import { toResponse } from 'vite-hub/runtime'
-import { runSandboxTask } from 'vite-hub/sandbox/task'
+import { useSandboxTask } from 'vite-hub/sandbox/task'
 
 type ImageSize = { width: number, height: number }
 
 // Run the pixels package and return its result
 export default defineEventHandler(async (event) => {
   const input = await readBody<ImageSize>(event)
-  const [error, pixels] = await runSandboxTask('pixels', input)
+  const [error, pixels] = await useSandboxTask('pixels').run(input)
 
   // A failed or timed-out run answers with an error status
   if (error)
@@ -65,7 +88,7 @@ export default defineNuxtConfig({
   vitehub: {
     host: 'vercel',
     // Each run starts a Vercel Sandbox
-    sandboxTask: true,
+    sandbox: { tasks: true },
   },
 })
 ```
@@ -80,7 +103,7 @@ export default defineConfig({
     vitehub({
       host: 'vercel',
       // Each run starts a Vercel Sandbox
-      sandboxTask: true,
+      sandbox: { tasks: true },
     }),
   ],
 })
@@ -90,36 +113,39 @@ export default defineConfig({
 
 ## Pick it when
 
-Pick Sandbox for isolated packages with npm dependencies. Pick Shell for bounded commands on Workspace files.
+Pick Sandbox for commands with npm dependencies or for a long process. For code that you do not trust, pick Vercel, Cloudflare, or `container`. `trusted-host` and Crabbox have no isolation and run trusted code only. Pick [Shell](/docs/shell) for bounded commands on Workspace files.
 
 ::product-features
-  :::product-feature-item{title="One folder per package" icon="i-lucide-folder" to="/docs/sandbox/configure#package-projects"}
-  Add `package.json` and `index.ts` under `server/sandbox-tasks`. Dependencies install inside the Sandbox.
+  :::product-feature-item{title="Commands and processes" icon="i-lucide-terminal" to="/docs/sandbox/commands"}
+  `exec()` runs a command and returns `[error, result]`. `spawn()` streams a long process, with stdin and kill.
   :::
 
-  :::product-feature-item{title="Call with typed results" icon="i-lucide-code-2" to="/docs/sandbox/server-api#run-a-sandbox-task"}
-  `runSandboxTask()` infers input and output types and returns `[error, data]`. Pass `error` to `toResponse()`.
+  :::product-feature-item{title="Files in text, bytes, or streams" icon="i-lucide-files" to="/docs/sandbox/files"}
+  `readFile()` and `writeFile()` take a string, bytes, or a stream. `stat`, `list`, `rename`, and `copyFile` work the same on every driver.
   :::
 
-  :::product-feature-item{title="Set timeouts and network rules" icon="i-lucide-timer" to="/docs/sandbox/hosts#network-policy"}
-  Timeouts return 504; Vercel and Cloudflare default to 5 minutes. Set `networkPolicy` to restrict hosts (Docker: rootful native Linux only).
+  :::product-feature-item{title="Ports and resume" icon="i-lucide-plug" to="/docs/sandbox/ports"}
+  `fetch(port, request)` calls a server in the Sandbox. `useSandbox(id)` reaches a kept Sandbox again, and a snapshot starts a new one.
   :::
 
-  :::product-feature-item{title="Vercel, Cloudflare, or Docker" icon="i-lucide-cloud-cog" to="/docs/sandbox/hosts#drivers"}
-  Vercel and Cloudflare are live-tested. Node and dev run containers on your Docker. Netlify needs `driver: 'vercel'` and credentials. No Deno.
+  :::product-feature-item{title="One API on five drivers" icon="i-lucide-cloud-cog" to="/docs/sandbox/hosts#capabilities"}
+  Vercel, Cloudflare, `container`, `trusted-host`, and Crabbox pass the same conformance tests. The capability table is tested against the drivers.
   :::
 ::
 
 ## Next
 
-- [Run your first Sandbox task](/docs/sandbox/get-started)
+- [Open your first Sandbox](/docs/sandbox/get-started)
+- [Run commands](/docs/sandbox/commands)
 - [Compare Sandbox hosts](/docs/sandbox/hosts)
 - [Read Sandbox limits and errors](/docs/sandbox/limits-and-errors)
 
 ::agent-only
-Use a Sandbox Task to run a named project inside an isolated Cloudflare or Vercel Sandbox. A Sandbox Task run is an execution boundary, not a general-purpose local shell.
+Use `useSandbox()` to run code away from the server. Only the Vercel, Cloudflare, and `container` drivers isolate it. `trusted-host` and Crabbox run trusted code only. Every method returns `[error, data]` and does not throw. Close the Sandbox in a `finally` block.
 
-Keep images, mounts, network access, timeouts, and resource bounds explicit. Pass only the files and secrets the run needs.
+Read `sandbox.capabilities` before you use `fetch`, `extend`, `setNetworkPolicy`, `snapshot`, `cpu`, `memory`, `networkPolicy`, or `credentials`. A call that the driver cannot run returns `SANDBOX_OPERATION_UNSUPPORTED` with the `reason`.
 
-Prove successful execution, cancellation, timeout, and cleanup on the selected provider. Verify result-size limits only when the provider documents them. Inspect generated bindings and provider output.
+A Sandbox Task is an execution boundary for a fixed package, not a general-purpose local shell. Keep images, network access, timeouts, and resources explicit. Pass only the files and secrets that the run needs.
+
+Prove one successful run, one timeout, and cleanup on the selected driver. `status()` reports the state of one handle, not of a Sandbox that another handle opened.
 ::

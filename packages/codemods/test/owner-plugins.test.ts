@@ -32,6 +32,38 @@ describe("owner-plugins", () => {
     await expect(formatReport(run)).toMatchFileSnapshot(join(fixtures, "output", "report.txt"))
   })
 
+  it("moves hubSandboxTask() into sandbox.tasks", async () => {
+    const { config } = await migrateConfig([
+      `import { hubSandboxTask } from "@vite-hub/sandbox/task/vite"`,
+      ``,
+      `export default { plugins: [hubSandboxTask({ driver: "vercel" })] }`,
+      ``,
+    ].join("\n"))
+    expect(config).toBe(`import { vitehub } from "vite-hub"\n\nexport default { plugins: [vitehub({ sandbox: { tasks: { driver: "vercel" } } })] }\n`)
+  })
+
+  it("enables sandbox.tasks for hubSandboxTask() without options", async () => {
+    const { config } = await migrateConfig([
+      `import { hubSandboxTask } from "@vite-hub/sandbox/task/vite"`,
+      ``,
+      `export default { plugins: [hubSandboxTask()] }`,
+      ``,
+    ].join("\n"))
+    expect(config).toContain("vitehub({ sandbox: { tasks: true } })")
+  })
+
+  it("leaves hubSandboxTask() when vitehub() already sets sandbox", async () => {
+    const { config } = await migrateConfig([
+      `import { hubSandboxTask } from "@vite-hub/sandbox/task/vite"`,
+      `import { vitehub } from "vite-hub"`,
+      ``,
+      `export default { plugins: [vitehub({ sandbox: { driver: "container" } }), hubSandboxTask()] }`,
+      ``,
+    ].join("\n"))
+    expect(config).toContain(`sandbox: { driver: "container" }`)
+    expect(config).toContain("hubSandboxTask()")
+  })
+
   it("adds options to an existing vitehub() call", async () => {
     const { config } = await migrateConfig([
       `import { hubDatabase } from "@vite-hub/database/vite"`,
@@ -126,7 +158,7 @@ describe("owner-plugins", () => {
 
   it.each([
     ["hubQueue", "queue", "", `nitro: { preset: process.env.NITRO_PRESET }, `, "cannot preserve the Nitro preset"],
-    ["hubQueue", "queue", `{ driver: "vercel" }`, `nitro: { preset: "netlify" }, `, "does not support Queue on Netlify"],
+    ["hubQueue", "queue", `{ driver: "vercel" }`, `nitro: { preset: "netlify" }, `, "supports only the netlify Queue driver on Netlify"],
     ["hubRateLimit", "rate-limit", `{ namespace: "existing" }`, `nitro: { preset: "cloudflare-module" }, `, "sets the Rate Limit namespace"],
     ["hubForms", "forms", "", "", "can require Database"],
   ])("leaves %s intact when the migration could change behavior", async (name, pkg, args, settings, reason) => {

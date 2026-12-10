@@ -1,7 +1,5 @@
 import { expectTypeOf, it } from "vitest"
 
-import type { Result } from "@vite-hub/runtime"
-
 import {
   createEmail,
   type EmailAddress,
@@ -11,8 +9,10 @@ import {
   type EmailDriver,
   type EmailDriverFactory,
   type EmailErrorCode,
+  type EmailResult,
   type EmailMessage,
   type EmailSendMessage,
+  type EmailSendOptions,
   type EmailSendResult,
   type RenderedEmail,
 } from "../src/index.ts"
@@ -61,8 +61,8 @@ it("exports the portable Email contract", () => {
   expectTypeOf<EmailAddress>().toEqualTypeOf<string | { email: string; name?: string }>()
   expectTypeOf(createEmail).parameters.toEqualTypeOf<[options: EmailDefinition]>()
   expectTypeOf(createEmail).returns.toEqualTypeOf<EmailClient>()
-  expectTypeOf(email.send).parameters.toEqualTypeOf<[message: EmailSendMessage]>()
-  expectTypeOf(email.send).returns.toEqualTypeOf<Promise<Result<EmailSendResult, EmailErrorCode>>>()
+  expectTypeOf(email.send).parameters.toEqualTypeOf<[message: EmailSendMessage, options?: EmailSendOptions | undefined]>()
+  expectTypeOf(email.send).returns.toEqualTypeOf<Promise<EmailResult<EmailSendResult>>>()
   expectTypeOf(email.canSend).toEqualTypeOf<boolean>()
   expectTypeOf(message.to).toEqualTypeOf<EmailAddressList>()
   expectTypeOf(message.from).toEqualTypeOf<EmailAddress>()
@@ -70,7 +70,7 @@ it("exports the portable Email contract", () => {
 
 it("types the codes that send returns", async () => {
   expectTypeOf<EmailErrorCode>().toEqualTypeOf<
-    "EMAIL_AUTHENTICATION" | "EMAIL_INVALID_MESSAGE" | "EMAIL_NETWORK" | "EMAIL_PROVIDER_FAILED" | "EMAIL_RATE_LIMITED" | "EMAIL_TEMPLATE_RENDER_FAILED" | "EMAIL_TIMEOUT"
+    "EMAIL_AUTHENTICATION" | "EMAIL_INVALID_MESSAGE" | "EMAIL_NETWORK" | "EMAIL_OPERATION_UNSUPPORTED" | "EMAIL_PROVIDER_FAILED" | "EMAIL_RATE_LIMITED" | "EMAIL_TEMPLATE_RENDER_FAILED" | "EMAIL_TIMEOUT"
   >()
 
   const [error, sent] = await email.send(message)

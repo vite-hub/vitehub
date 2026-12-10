@@ -1,6 +1,6 @@
 ---
 title: Shell configuration
-description: Choose a Shell driver and set the runtime, session, and exec options that control what commands can run.
+description: Choose a Shell driver and set the Shell, policy, and exec options that control what commands can run.
 navigation.title: Configure
 navigation.order: 3
 icon: i-lucide-sliders-horizontal
@@ -13,7 +13,17 @@ A Shell driver implements `ShellDriver`. Shell has no Vite plugin and generates 
 | Driver | Configure with | Boundary |
 | --- | --- | --- |
 | Just Bash | `createJustBashDriver({ fs, commands?, cwd?, executionLimits?, executionLimitProfile?, networkGrants? })` | Runs `just-bash` on the filesystem adapter you give it. Network is off unless you pass `networkGrants`. No background or interactive processes. Output callbacks run once, after the command ends. |
+| Sandbox | `sandboxShell(useSandbox())` from `vite-hub/shell` | Runs each command with `sh -c` through `exec()` of the Sandbox, It can write files. The Sandbox gets the timeout, and the Shell also aborts the command when the timeout ends. The boundary reports unknown isolation, because isolation depends on the Sandbox driver. No background processes. Output callbacks run once, after the command ends. An error of the Sandbox, such as `SANDBOX_COMMAND_FAILED`, keeps its code. |
 | Custom | A `ShellDriver` object | Implement `boundary`, `exec`, and optional `analyze` and `startProcess`. |
+
+```ts fragment
+const shell = useShell({ driver: sandboxShell(useSandbox()), policy: { timeout: "30s" } })
+const [error, observation] = await shell.exec("pnpm test")
+```
+
+`sandboxShell()` takes any object with the `exec()` of `CommandRunner` from `@vite-hub/runtime/execution`.
+
+The [capabilities table](/docs/shell/hosts#capabilities) lists what each driver can do.
 
 Without `cwd`, Just Bash starts in `/workspace`. A driver `cwd` sets the default directory, and an `exec` `cwd` wins over it. Observations report the directory used, also for controlled curl and timeout results. Set `cwd` when your custom filesystem uses another root.
 
@@ -32,29 +42,34 @@ Controlled `curl` is a Just Bash command that goes through the Source network gr
 > [!WARNING]
 > Source responses are buffered before output checks and truncation. The Source executor must limit response bytes or memory while it reads.
 
-Read `runtime.boundary` or `session.boundary` to see what the driver declares: CWD, env, filesystem mount point and write access, network, background and interactive processes, streaming, timeout enforcement, execution model, and output limits. These are declarations for inspection. They do not make an in-process driver an OS isolate. When a driver declares `timeout.enforcedBy: "runtime"`, the runtime enforces the timeout: The time starts when the call starts, so driver startup counts. `exec()` returns `command_timed_out` and aborts the driver signal. `startProcess()` throws `SHELL_R0024` if the process does not start in time, and the runtime stops the process if the driver returns it later. A started background process is stopped when the time ends.
+Read `shell.boundary` to see what the driver declares: CWD, env, filesystem mount point and write access, network, background and interactive processes, streaming, timeout enforcement, execution model, and output limits. These are declarations for inspection. They do not make an in-process driver an OS isolate. When a driver declares `timeout.enforcedBy: "runtime"`, the runtime enforces the timeout: The time starts when the call starts, so driver startup counts. `exec()` returns `command_timed_out` and aborts the driver signal. `startProcess()` returns `SHELL_R0024` if the process does not start in time, and the runtime stops the process if the driver returns it later. A started background process is stopped when the time ends.
 
 To run Shell calls in another runtime, implement a custom `ShellDriver`.
 
-## Runtime options
+Read `shell.capabilities` to see what the Shell can do: `processes`, `streaming`, and `write`. Each `false` value has a reason in `capabilities.reasons`. A call that needs a missing capability returns `SHELL_OPERATION_UNSUPPORTED`.
+
+## Shell options
 
 | Option | Type | Description |
 | --- | --- | --- |
-| `driver` | `ShellDriver` | Required driver. |
-| `policy` | `ShellSessionPolicy` | Default policy for `runtime.exec()` and new sessions. |
+| `workspace` | `Workspace` or `Workspace["fs"]` | Workspace to mount at `/workspace` with Just Bash. Use this or `driver`. |
+| `mode` | `"read"` or `"write"` | Workspace access. Default `"read"`. `"write"` needs a writable Workspace. |
+| `commands` | `string[]` | Just Bash commands to allow, with `workspace`. |
+| `cwd` | `string` | Start directory, with `workspace`. Default `/workspace`. |
+| `driver` | `ShellDriver` | Custom driver. Use this or `workspace`. |
+| `policy` | `ShellPolicy` | Limits for every call on this Shell. |
+| `env` | `Record<string, string>` | Command environment. `exec` values win. |
 
-`runtime.exec(command, options?)` creates a short session, runs one command, closes the session, and returns a Shell Observation (the command result).
+`shell.exec(command, options?)` returns `[error, observation]`. `error` is set when the driver fails or an option is not valid. `shell.close()` stops tracked processes. After `close()`, `exec()` returns a `policy_denied` observation.
 
-## Session and exec options
+## Policy and exec options
 
 | Option | Type | Applies to | Description |
 | --- | --- | --- | --- |
-| `policy` | `ShellSessionPolicy` | `createSession` | Session policy, merged over the runtime policy. |
-| `env` | `Record<string, string>` | `createSession`, `exec` | Command environment. `exec` values win. |
 | `maxOutputLength` | `number` | `policy`, `exec` | Character limit (zero or more) for stdout and stderr. When both are set, the lower one applies. |
-| `maxShellCalls` | `number` | `policy` | Most `exec()` calls in one session. |
+| `maxShellCalls` | `number` | `policy` | Most `exec()` calls on one Shell. |
 | `maxProcesses` | `number` | `policy` | Most tracked background processes, when the driver supports them. |
-| `timeout` | `number` | `policy`, `exec` | Command timeout in milliseconds. When both are set, the lower one applies. |
+| `timeout` | `Duration` | `policy`, `exec` | Command timeout, such as `"30s"`. When both are set, the lower one applies. A number returns `RUNTIME_DURATION_INVALID`. |
 | `signal` | `AbortSignal` | `exec` | Cancels the command and driver work, such as a controlled Source request. |
 | `cwd` | `string` | `exec` | Working directory, when the driver supports CWD. |
 | `stdin` | `string` | `exec` | Standard input, when the driver supports it. Just Bash passes it to the script. |

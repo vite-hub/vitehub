@@ -5,9 +5,10 @@ import { basename, dirname, join, resolve } from "node:path"
 import { isRuntimeRecord } from "./runtime-type.ts"
 import { deployedChannelWebhookUrl, loadChannelTargets, type ChannelTargetSignature, type LoadedChannelTarget } from "./channel-sync-cli.ts"
 import { agentChannelHistoryHeader } from "./channel-history.ts"
-import { agentChannelSyncProviderHeader } from "./channel-sync.ts"
+import { channelSyncProviderHeader } from "@vite-hub/channels/server/internal"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { decodeViteHubBase64Key } from "@vite-hub/internal/secret"
+import { inboundWebhookSignatureHeader } from "@vite-hub/webhooks/verify"
 import { formatRuntimeDiagnosticError } from "@vite-hub/runtime"
 
 interface ChannelHistoryCliContext {
@@ -94,11 +95,12 @@ function normalizedOrigin(value: string): string {
 
 function historyHeaders(target: LoadedChannelTarget, body: string): Headers {
   const registration = target.registration
-  const secretHeader = registration?.secretHeader || (registration?.signature === "bearer" ? "authorization" : undefined)
-  if (!secretHeader || !registration?.secretToken) {
+  const signatureName = registration?.signature === "bearer" || registration?.signature === "github" || registration?.signature === "stripe" ? registration.signature : undefined
+  const secretHeader = registration?.secretHeader || (signatureName && inboundWebhookSignatureHeader(signatureName))
+  const secret = registration?.secretToken ? registration.secretToken.split(",").map(item => item.trim()).filter(Boolean).at(-1) : undefined
+  if (!registration || !secretHeader || !secret) {
     throw agentDiagnostics.AGENT_R0524({ message: `Channel ${target.agent}/${target.channel} needs a configured webhook secret before history can be exported.` })
   }
-  const secret = registration.secretToken
   const timestamp = Math.floor(Date.now() / 1000)
   const signature: ChannelTargetSignature | undefined = registration.signature === "github" ? { type: "hmac-sha256", prefix: "sha256=" } : registration.signature
   let hmacSecret: string | Uint8Array = secret
@@ -133,8 +135,8 @@ async function verifyHistoryDeployment(url: string, provider: string, fetchImpl:
   catch {
     throw agentDiagnostics.AGENT_R0525({ message: "Channel history deployment preflight request failed." })
   }
-  if (!response.ok || response.headers.get(agentChannelSyncProviderHeader) !== provider) {
-    throw agentDiagnostics.AGENT_R0526({ message: `Channel history deployment preflight failed; expected ${agentChannelSyncProviderHeader}: ${provider}.` })
+  if (!response.ok || response.headers.get(channelSyncProviderHeader) !== provider) {
+    throw agentDiagnostics.AGENT_R0526({ message: `Channel history deployment preflight failed; expected ${channelSyncProviderHeader}: ${provider}.` })
   }
 }
 

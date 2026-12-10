@@ -9,9 +9,9 @@ import { isWebContainer } from "@vite-hub/web-container/env"
 
 import { STATE_DATABASE_NOW as DB_NOW } from "../internal/state-database-clock.ts"
 import { parseAgentStateQueueEntry } from "../internal/state-queue.ts"
-import { parseAgentWebhookQueueDelivery } from "../internal/webhook-queue.ts"
+import { parseWebhookQueueDelivery } from "@vite-hub/channels/server/internal"
 
-import type { AgentWebhookQueueDelivery, AgentWebhookQueueLease, AgentWebhookQueueStateAdapter } from "../internal/webhook-queue.ts"
+import type { WebhookQueueDelivery, WebhookQueueLease, WebhookQueueStateAdapter } from "@vite-hub/channels/server/internal"
 
 import type { Lock, QueueEntry } from "chat"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
@@ -48,7 +48,7 @@ export interface AgentStateSqlDialect {
   readonly time: string
   /** Reads the string `field` of the JSON text in `column`. */
   json(column: string, field: string): string
-  serializeWebhook(delivery: AgentWebhookQueueDelivery): string
+  serializeWebhook(delivery: WebhookQueueDelivery): string
   webhookPayload(value: string): string
   encodeWebhookKey(value: string): string
   decodeWebhookKey(value: string): string
@@ -57,7 +57,7 @@ export interface AgentStateSqlDialect {
   /** Matches the keys of Chat user transcript lists. */
   readonly transcriptKeys: string
   placeholders(statement: string): string
-  /** Creates or migrates the tables to the current schema version. */
+  /** Creates the tables of the current schema version in a new store. */
   migrate(store: { execute: SqliteAgentStateExecutor, tables: AgentStateTables, transaction: <T>(run: (executor: SqliteAgentStateExecutor) => MaybePromise<T>) => Promise<T> }): Promise<void>
 }
 
@@ -188,41 +188,27 @@ async function migrateSqliteTables({ execute: driver, tables, transaction }: Par
   try {
     const rows = await execute(driver, `SELECT COALESCE(MAX(version), 0) as version FROM ${tables.schemaVersion}`)
     currentVersion = numberValue(rows[0]?.version)
-    if (currentVersion >= 5) return
+    if (currentVersion !== 0) return
   } catch (error) {
     if (!(error instanceof Error) || !/no such table/i.test(error.message)) throw error
   }
   await transaction(async (tx) => {
     await execute(tx, `CREATE TABLE IF NOT EXISTS ${tables.schemaVersion} (version INTEGER PRIMARY KEY)`)
     const versionRows = await execute(tx, `SELECT COALESCE(MAX(version), 0) as version FROM ${tables.schemaVersion}`)
-    const version = numberValue(versionRows[0]?.version)
-    if (version < 1) {
-      await execute(tx, `CREATE TABLE IF NOT EXISTS ${tables.subscriptions} (thread_id TEXT PRIMARY KEY)`)
-      await execute(tx, `CREATE TABLE IF NOT EXISTS ${tables.locks} (thread_id TEXT PRIMARY KEY, token TEXT NOT NULL, expires_at INTEGER NOT NULL)`)
-      await execute(tx, `CREATE TABLE IF NOT EXISTS ${tables.cache} (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires_at INTEGER)`)
-      await execute(tx, `CREATE INDEX IF NOT EXISTS idx_${tables.locks}_expires ON ${tables.locks}(expires_at)`)
-      await execute(tx, `CREATE INDEX IF NOT EXISTS idx_${tables.cache}_expires ON ${tables.cache}(expires_at) WHERE expires_at IS NOT NULL`)
-      await execute(tx, `INSERT INTO ${tables.schemaVersion} (version) VALUES (1)`)
-    }
-    if (version < 2) {
-      await execute(
-        tx,
-        `CREATE TABLE IF NOT EXISTS ${tables.queue} (id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id TEXT NOT NULL, value TEXT NOT NULL, enqueued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)`,
-      )
-      await execute(tx, `CREATE INDEX IF NOT EXISTS idx_${tables.queue}_thread ON ${tables.queue}(thread_id, id)`)
-      await execute(tx, `CREATE INDEX IF NOT EXISTS idx_${tables.queue}_expires ON ${tables.queue}(expires_at)`)
-      await execute(
-        tx,
-        `CREATE TABLE IF NOT EXISTS ${tables.lists} (id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, value TEXT NOT NULL, expires_at INTEGER)`,
-      )
-      await execute(tx, `CREATE INDEX IF NOT EXISTS idx_${tables.lists}_key ON ${tables.lists}(key, id)`)
-      await execute(tx, `CREATE INDEX IF NOT EXISTS idx_${tables.lists}_expires ON ${tables.lists}(expires_at) WHERE expires_at IS NOT NULL`)
-      await execute(tx, `INSERT INTO ${tables.schemaVersion} (version) VALUES (2)`)
-    }
-    if (version < 3) {
-      await execute(
-        tx,
-        `CREATE TABLE IF NOT EXISTS ${tables.webhookQueue} (
+    if (numberValue(versionRows[0]?.version) !== 0) return
+    for (const statement of [
+      `CREATE TABLE IF NOT EXISTS ${tables.subscriptions} (thread_id TEXT PRIMARY KEY)`,
+      `CREATE TABLE IF NOT EXISTS ${tables.locks} (thread_id TEXT PRIMARY KEY, token TEXT NOT NULL, expires_at INTEGER NOT NULL)`,
+      `CREATE TABLE IF NOT EXISTS ${tables.cache} (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires_at INTEGER)`,
+      `CREATE INDEX IF NOT EXISTS idx_${tables.locks}_expires ON ${tables.locks}(expires_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_${tables.cache}_expires ON ${tables.cache}(expires_at) WHERE expires_at IS NOT NULL`,
+      `CREATE TABLE IF NOT EXISTS ${tables.queue} (id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id TEXT NOT NULL, value TEXT NOT NULL, enqueued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)`,
+      `CREATE INDEX IF NOT EXISTS idx_${tables.queue}_thread ON ${tables.queue}(thread_id, id)`,
+      `CREATE INDEX IF NOT EXISTS idx_${tables.queue}_expires ON ${tables.queue}(expires_at)`,
+      `CREATE TABLE IF NOT EXISTS ${tables.lists} (id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, value TEXT NOT NULL, expires_at INTEGER)`,
+      `CREATE INDEX IF NOT EXISTS idx_${tables.lists}_key ON ${tables.lists}(key, id)`,
+      `CREATE INDEX IF NOT EXISTS idx_${tables.lists}_expires ON ${tables.lists}(expires_at) WHERE expires_at IS NOT NULL`,
+      `CREATE TABLE IF NOT EXISTS ${tables.webhookQueue} (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         scope TEXT NOT NULL,
         delivery_id TEXT NOT NULL,
@@ -239,67 +225,12 @@ async function migrateSqliteTables({ execute: driver, tables, transaction }: Par
         lease_expires_at INTEGER,
         UNIQUE (scope, delivery_id)
       )`,
-      )
-      await execute(tx, `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_claim ON ${tables.webhookQueue}(scope, status, available_at, id)`)
-      await execute(
-        tx,
-        `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_group ON ${tables.webhookQueue}(concurrency_group, status, lease_expires_at)`,
-      )
-      await execute(
-        tx,
-        `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_key ON ${tables.webhookQueue}(concurrency_key, status, lease_expires_at) WHERE concurrency_key IS NOT NULL`,
-      )
-      await execute(tx, `INSERT INTO ${tables.schemaVersion} (version) VALUES (3)`)
-      await execute(tx, `INSERT INTO ${tables.schemaVersion} (version) VALUES (4)`)
-    } else if (version < 4) {
-      const migratedWebhookQueue = `${tables.webhookQueue}_v4`
-      await execute(
-        tx,
-        `CREATE TABLE ${migratedWebhookQueue} (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        scope TEXT NOT NULL,
-        delivery_id TEXT NOT NULL,
-        value TEXT NOT NULL,
-        concurrency_group TEXT NOT NULL,
-        concurrency_key TEXT,
-        concurrency_limit INTEGER NOT NULL,
-        lease_ttl_ms INTEGER NOT NULL,
-        status TEXT NOT NULL,
-        enqueued_at INTEGER NOT NULL,
-        available_at INTEGER NOT NULL,
-        attempts INTEGER NOT NULL DEFAULT 0,
-        lease_token TEXT,
-        lease_expires_at INTEGER,
-        UNIQUE (scope, delivery_id)
-      )`,
-      )
-      await execute(
-        tx,
-        `INSERT INTO ${migratedWebhookQueue} (
-        scope, delivery_id, value, concurrency_group, concurrency_key, concurrency_limit,
-        lease_ttl_ms, status, enqueued_at, available_at, attempts, lease_token, lease_expires_at
-      ) SELECT
-        scope, delivery_id, value, concurrency_group, concurrency_key, concurrency_limit,
-        lease_ttl_ms, status, enqueued_at, available_at, attempts, lease_token, lease_expires_at
-      FROM ${tables.webhookQueue} ORDER BY enqueued_at ASC, rowid ASC`,
-      )
-      await execute(tx, `DROP TABLE ${tables.webhookQueue}`)
-      await execute(tx, `ALTER TABLE ${migratedWebhookQueue} RENAME TO ${tables.webhookQueue}`)
-      await execute(tx, `CREATE INDEX idx_${tables.webhookQueue}_claim ON ${tables.webhookQueue}(scope, status, available_at, id)`)
-      await execute(tx, `CREATE INDEX idx_${tables.webhookQueue}_group ON ${tables.webhookQueue}(concurrency_group, status, lease_expires_at)`)
-      await execute(
-        tx,
-        `CREATE INDEX idx_${tables.webhookQueue}_key ON ${tables.webhookQueue}(concurrency_key, status, lease_expires_at) WHERE concurrency_key IS NOT NULL`,
-      )
-      await execute(tx, `INSERT INTO ${tables.schemaVersion} (version) VALUES (4)`)
-    }
-    if (version < 5) {
-      await execute(
-        tx,
-        `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_active_scope ON ${tables.webhookQueue}(scope) WHERE status != 'completed'`,
-      )
-      await execute(tx, `INSERT INTO ${tables.schemaVersion} (version) VALUES (5)`)
-    }
+      `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_claim ON ${tables.webhookQueue}(scope, status, available_at, id)`,
+      `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_group ON ${tables.webhookQueue}(concurrency_group, status, lease_expires_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_key ON ${tables.webhookQueue}(concurrency_key, status, lease_expires_at) WHERE concurrency_key IS NOT NULL`,
+      `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_active_scope ON ${tables.webhookQueue}(scope) WHERE status != 'completed'`,
+      `INSERT INTO ${tables.schemaVersion} (version) VALUES (5)`,
+    ]) await execute(tx, statement)
   })
 }
 
@@ -322,7 +253,7 @@ export const sqliteAgentStateDialect: AgentStateSqlDialect = {
   migrate: migrateSqliteTables,
 }
 
-export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAdapter {
+export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter {
   readonly durable: boolean
   private readonly preserveTranscripts: boolean
   private connected = false
@@ -421,7 +352,7 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
     this.nextCleanupAt = now + SQLITE_STATE_CLEANUP_INTERVAL_MS
   }
 
-  async claimWebhookDelivery(scope: string): Promise<AgentWebhookQueueLease | null> {
+  async claimWebhookDelivery(scope: string): Promise<WebhookQueueLease | null> {
     await this.cleanupExpiredStateIfDue()
     return await this.transaction(async (tx) => {
       const hostNow = Date.now()
@@ -500,7 +431,7 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
     })
   }
 
-  async claimWebhookSteering(delivery: AgentWebhookQueueDelivery, leaseToken: string, leaseExpiresAt: number): Promise<boolean> {
+  async claimWebhookSteering(delivery: WebhookQueueDelivery, leaseToken: string, leaseExpiresAt: number): Promise<boolean> {
     const inserted = await retrySqliteBusy(async () => {
       await this.cleanupExpiredStateIfDue()
       return await this.transaction(
@@ -651,7 +582,7 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
     await this.driver.disconnect?.()
   }
 
-  async enqueueWebhookDelivery(delivery: AgentWebhookQueueDelivery, options?: { absoluteAvailableAt?: boolean }): Promise<boolean> {
+  async enqueueWebhookDelivery(delivery: WebhookQueueDelivery, options?: { absoluteAvailableAt?: boolean }): Promise<boolean> {
     return await retrySqliteBusy(async () => {
       await this.cleanupExpiredStateIfDue()
       return await this.transaction(async tx => await this.insertWebhookDelivery(tx, delivery, options?.absoluteAvailableAt))
@@ -700,7 +631,7 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
     })
   }
 
-  async cancelWebhookDeliveries(scope: string, debounceKey: string): Promise<AgentWebhookQueueDelivery[]> {
+  async cancelWebhookDeliveries(scope: string, debounceKey: string): Promise<WebhookQueueDelivery[]> {
     return await retrySqliteBusy(async () => {
       await this.cleanupExpiredStateIfDue()
       return await this.transaction(async (tx) => {
@@ -722,18 +653,7 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
     })
   }
 
-  private async insertWebhookDelivery(tx: SqliteAgentStateExecutor, delivery: AgentWebhookQueueDelivery, absoluteAvailableAt = false): Promise<boolean> {
-    const debounceKey = delivery.debounceKey
-    if (debounceKey) {
-      await this.sql(
-        tx,
-        `UPDATE ${this.tables.webhookQueue}
-          SET status = 'completed', value = ${this.dialect.supersededValue}, lease_token = NULL, lease_expires_at = NULL
-          WHERE scope = ? AND delivery_id != ? AND ${this.dialect.json("value", "debounceKey")} = ?
-            AND (status = 'queued' OR (status IN ('running', 'steering', 'notifying') AND lease_expires_at <= ${this.dialect.now}))`,
-        [delivery.scope, delivery.deliveryId, this.dialect.encodeWebhookKey(debounceKey)],
-      )
-    }
+  private async insertWebhookDelivery(tx: SqliteAgentStateExecutor, delivery: WebhookQueueDelivery, absoluteAvailableAt = false): Promise<boolean> {
     const availableAt = delivery.availableAt ?? delivery.enqueuedAt
     await this.sql(
       tx,
@@ -758,7 +678,18 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
         absoluteAvailableAt ? availableAt : untilHostTime(availableAt),
       ],
     )
-    return inserted.length > 0
+    if (inserted.length === 0) return false
+    if (delivery.debounceKey) {
+      await this.sql(
+        tx,
+        `UPDATE ${this.tables.webhookQueue}
+          SET status = 'completed', value = ${this.dialect.supersededValue}, lease_token = NULL, lease_expires_at = NULL
+          WHERE scope = ? AND delivery_id != ? AND ${this.dialect.json("value", "debounceKey")} = ?
+            AND (status = 'queued' OR (status IN ('running', 'steering', 'notifying') AND lease_expires_at <= ${this.dialect.now}))`,
+        [delivery.scope, delivery.deliveryId, this.dialect.encodeWebhookKey(delivery.debounceKey)],
+      )
+    }
+    return true
   }
 
   async enqueue(threadId: string, entry: QueueEntry, maxSize: number): Promise<number> {
@@ -970,7 +901,7 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
     return retried.length > 0
   }
 
-  async webhookDeliveries(scope: string): Promise<AgentWebhookQueueDelivery[]> {
+  async webhookDeliveries(scope: string): Promise<WebhookQueueDelivery[]> {
     await this.cleanupExpiredStateIfDue()
     const rows = await this.sql(
       this.driver,
@@ -982,7 +913,7 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
     return rows.flatMap((row) => (typeof row.value === "string" ? [this.parseWebhook(row.value)] : []))
   }
 
-  async queuedWebhookDeliveries(scope: string): Promise<AgentWebhookQueueDelivery[]> {
+  async queuedWebhookDeliveries(scope: string): Promise<WebhookQueueDelivery[]> {
     await this.cleanupExpiredStateIfDue()
     const rows = await this.sql(
       this.driver,
@@ -1078,8 +1009,8 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
     else await this.serialize(() => cleanup(this.driver))
   }
 
-  private parseWebhook(value: string): AgentWebhookQueueDelivery {
-    return parseAgentWebhookQueueDelivery(this.dialect.webhookPayload(value))
+  private parseWebhook(value: string): WebhookQueueDelivery {
+    return parseWebhookQueueDelivery(this.dialect.webhookPayload(value))
   }
 
   /**

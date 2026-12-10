@@ -13,13 +13,12 @@ Find the symptom first, then the `code` that the failed call returned.
 
 | Symptom | Fix |
 | --- | --- |
-| A section is missing | Configure its primitive, such as `agent`, `kv`, `blob`, `database`, `rateLimit`, `workspace` or `sandboxTask`, in the same ViteHub configuration, and allow it in `authorize`. |
+| A section is missing | Configure its primitive, such as `agent`, `kv`, `blob`, `database`, `rateLimit`, `workspace` or `sandbox`, in the same ViteHub configuration, and allow it in `authorize`. |
 | A KV key list stops at 200 entries | Load the next page, or enter a key prefix. |
 | KV or Blob inspection returns a provider error | Give the deployed app credentials that can read the store. |
 | Agents has no sessions | Invoke a discovered Agent, and check that it uses the default or the app-wide `agent.invocations` journal. |
 | Agent Console startup fails on a deployment host | The default SQLite journal needs a writable, persistent file system. Set `agent.invocations: 'database'`, or give every Agent one durable journal. |
 | The Console cannot reach the app | Link the app with its public HTTPS URL. The hosted Console cannot reach `vite dev` on your machine or a server on a private network. Use an HTTPS tunnel or [link the app from a self-hosted Console](/docs/console/get-started#link-a-deployed-app) with private addresses enabled. |
-| The build fails with `VITE_HUB_B0020` and names a `console` option | The option is removed. Follow the fix in the message, or see [Move from earlier releases](/docs/console/migrate). |
 | `console.impersonation` fails with `VITE_HUB_B0005` | Set `auth: true` and add an Auth Definition with Better Auth's `admin` plugin, such as `server/auth.ts`. |
 | The server warns that the Console endpoint takes unsigned calls | Remove `console.auth`, and set a `VITEHUB_CONSOLE_KEY_<NAME>` variable. |
 | Console routes return `500` with "console.authorize must return" | Return `true`, `false`, a global `Response`, or `{ sections: string[] }` from `authorize`. |
@@ -58,7 +57,7 @@ A failed request returns JSON with a stable `code`, a `message`, a `fix` and a `
 
 Before each image upload, the Console retries up to 100 pending rollback records in the Blob store and moves malformed batch records, unchanged, to `_vitehub/console/quarantine/batch/<id>`. Uploads continue and no image bytes are deleted, but stored attachment references stay unavailable while any quarantine record exists, because the Console cannot tell which upload owns them.
 
-To repair a record, write its original attachment UUIDs, from trusted storage history, as a JSON array of 1 to 10 to `_vitehub/console/cleanup/batch/<id>`, or `vitehub-console-attachment-cleanup/<id>` for a legacy record. Once a later upload drains it, delete the quarantine object through the Blob provider.
+To repair a record, write its original attachment UUIDs, from trusted storage history, as a JSON array of 1 to 10 to `_vitehub/console/cleanup/batch/<id>`. Once a later upload drains it, delete the quarantine object through the Blob provider.
 
 ::warning
 If you cannot get the original UUIDs, keep the quarantine record. A guess can delete images that you meant to keep.

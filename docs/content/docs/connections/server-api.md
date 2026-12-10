@@ -13,11 +13,13 @@ icon: i-lucide-code-2
 | `defineConnection`, `apiKey` from `vite-hub/connections` | Define a Connection or a [keyed Connection](/docs/connections/configure#keyed-connections), with an [OAuth provider object](/docs/connections/configure#oauth-provider-objects) or an API key. |
 | `google` from `vite-hub/connections/google` | Google OAuth preset with typed Gmail methods for messages, attachments, drafts, labels, threads, history, the profile, and filters. `fetch()` reaches the other Gmail endpoints. |
 | `useConnection` from `vite-hub/connections` | Call a Connection from server code. |
-| `createConnectionsRuntime`, `getConnectionsRuntime`, `setConnectionsRuntime` from `vite-hub/connections/server` | Runtime access for hosts and tests. |
+| `createConnectionsRuntime`, `getConnectionsRuntime`, `setConnectionsRuntimeConfig` from `vite-hub/connections/server` | Runtime access for hosts and tests. |
 | `createConnectionsHandler` from `vite-hub/connections` | Management, connect, and callback routes. `connections.management` mounts them. It requires an `actor` access policy. |
 | `hubConnections` from `@vite-hub/connections/vite` | The plugin that `vitehub({ connections })` adds, for `vitehub()` and library authors. |
 
 Existing imports of `useConnection` from `vite-hub/connections/server` still work.
+
+`inspect()` returns `connectedAt`, `refreshedAt` and `expiresAt` as `Date` values. An approval has `createdAt` and `decidedAt` as `Date` values. Over JSON they are ISO strings.
 
 The runtime methods that make a decision are `approve`, `deny`, `authorize`, `complete`, `revoke`, and `setKey`. Each one requires `actor`, such as `user:<id>`, and records it as the manager. There is no default actor. Pass the signed-in user of your app:
 
@@ -32,7 +34,11 @@ A missing or empty `actor` fails with `CONNECTIONS_INVALID_ACTOR`. The managemen
 
 The routes are `POST /_vitehub/connections`, `GET /_vitehub/connections/connect/:name`, and `GET /_vitehub/connections/callback`, after the Vite `base` if set.
 
-These routes are an API of your app. The development server mounts them with the `'development'` actor. A production build mounts them only with `connections: { management: { actor: './server/connections-actor.ts' } }`, a module whose default export is the actor policy below. Each route checks it before it reads or changes a Connection, and names the manager in activity.
+These routes are an API of your app. The development server mounts them with the `'development'` actor. A production build mounts them only with `connections: { management: true }`. They then accept requests that a Console key signed, the same check that operations use, so the app needs no auth file. Set `VITEHUB_CONSOLE_KEY_<NAME>` on the app, and set `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>` where you run `vitehub connections`. The CLI signs each request, and the manager in activity is `user:cli:<NAME>`. To use your own check instead, set `connections: { management: { actor: './server/connections-actor.ts' } }`, a module whose default export is the actor policy below. A custom actor replaces the Console key. Each route checks the policy before it reads or changes a Connection, and names the manager in activity.
+
+On Node, signed requests also need the app's public origin configured through `vitehub({ publicUrl })` or `VITEHUB_PUBLIC_URL`.
+
+The browser settings link below needs a session-based actor because the provider's redirect carries no Console signature. The CLI uses a loopback callback, and the Console uses its own callback flow.
 
 This actor module lets a signed-in admin connect and manage Connections in production. It uses the role from Better Auth's `admin()` plugin in `server/auth.ts`:
 
@@ -56,6 +62,7 @@ Without `management`, a production build mounts only `GET /_vitehub/connections/
 With `createConnectionsHandler()`, pass `actor` as one of these:
 
 - a function that returns `user:<id>` to allow a manager, `undefined` to reject with `403` and `CONNECTIONS_FORBIDDEN`, or a `Response` to reject with that response
+- `'console-key'`, which accepts a request that a Console key signed. The manager is `user:<id>` of the signed Console user, or `user:cli:<NAME>` for the CLI. `management: true` sets it in production
 - `'development'`, which allows `user:local` only when `NODE_ENV` is `development` and the request comes from this machine. A request from another machine returns `403` with `CONNECTIONS_FORBIDDEN`, and another runtime returns `500` with `CONNECTIONS_AUTH_REQUIRED`
 
 The provider redirects to the OAuth callback. It finishes the flow only for the browser that started it (the `state` cookie) and the same manager. The `state` works once and expires after 10 minutes. A `state` from another manager returns `403`.
@@ -81,7 +88,7 @@ Behind a proxy that ends TLS, the server can see `http://` while the browser sen
 | --- | --- |
 | `<api>.<method>(input, { signal })` | `[error, data]`. Each method that `api` lists in the definition, such as `gmail.users.labels.list({ userId: 'me' })`. `data` is the provider response body. A provider error status is an `error` with `CONNECTIONS_PROVIDER_FAILED`. |
 | `fetch(url, init)` | `[error, response]`. Sends an authenticated request to the provider API. An HTTP error from that API is in `response.status`, not in `error`. Token refresh failures are handled separately. `GET`, `HEAD`, and `OPTIONS` are reads. Other methods are writes. The Operation ID is `fetch` for all methods. |
-| `status()` | The status, such as `'connected'`. An unknown name, or a store without `VITEHUB_CONNECTIONS_KEY` or the ViteHub Database, returns `'disconnected'`. Other failures, such as a database that cannot open, reject. |
+| `status()` | `[error, status]`, such as `[undefined, 'connected']`. An unknown name, or a store without `VITEHUB_CONNECTIONS_KEY` or the ViteHub Database, returns `'disconnected'`. Other failures, such as a database that cannot open, reject. |
 | `name` | The Connection name. |
 
 Methods and `fetch()` return errors in the first item of the tuple only for these codes: `CONNECTIONS_APPROVAL_REQUIRED`, `CONNECTIONS_DENIED`, `CONNECTIONS_INVALID_INPUT`, `CONNECTIONS_NEEDS_RECONNECT`, `CONNECTIONS_NOT_CONNECTED`, `CONNECTIONS_ORIGIN_NOT_ALLOWED`, `CONNECTIONS_PROVIDER_FAILED`, or `CONNECTIONS_UNAVAILABLE`. Other failures can reject the call, such as cancellation, network errors, or configuration errors like a missing `VITEHUB_CONNECTIONS_KEY`. `isConnectionError(error, codes)` from `vite-hub/connections/server` checks the code.

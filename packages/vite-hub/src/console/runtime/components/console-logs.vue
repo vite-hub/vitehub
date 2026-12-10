@@ -139,7 +139,19 @@ function exactTitle(value: string): string | undefined {
 function field(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
-async function load(older = false) {
+function isPageVisible(): boolean {
+  return typeof document === "undefined" || (!document.hidden && document.visibilityState !== "hidden");
+}
+function isExpiredCursorError(cause: unknown): boolean {
+  if (typeof cause !== "object" || cause === null) return false;
+  return Reflect.get(cause, "code") === "LOGS_CURSOR_EXPIRED" || Reflect.get(cause, "status") === 409;
+}
+async function load(
+  olderOrOptions: boolean | { force?: boolean; incremental?: boolean; older?: boolean } = false,
+): Promise<void> {
+  const older = typeof olderOrOptions === "boolean" ? olderOrOptions : olderOrOptions.older === true;
+  const incremental = typeof olderOrOptions === "object" && olderOrOptions.incremental === true && !older && source.value?.supportsAfter === true && entries.value.length > 0;
+  const force = typeof olderOrOptions === "object" && olderOrOptions.force === true;
   request?.abort();
   const controller = new AbortController();
   request = controller;
@@ -149,10 +161,12 @@ async function load(older = false) {
   if (text.value.trim()) params.set("text", text.value.trim());
   if (level.value !== "all") params.set("level", level.value);
   if (older && cursor.value) params.set("cursor", cursor.value);
+  if (incremental && entries.value[0]) params.set("after", entries.value[0].id);
   try {
     const result = v.parse(
       responseSchema,
       await requestConsole(props.logsBase, {
+        ...(force ? { force: true } : {}),
         signal: controller.signal,
         query: Object.fromEntries(params),
       }),
@@ -164,30 +178,63 @@ async function load(older = false) {
       return;
     }
     const page = result.page;
-    entries.value = older
-      ? [
+    if (incremental && result.source.supportsAfter) {
+      if (page.cursor) {
+        await load({ force: true });
+        return;
+      }
+      if (page.entries.length > 0) {
+        entries.value = [
           ...new Map(
-            [...entries.value, ...page.entries].map((entry) => [entry.id, entry]),
+            [...page.entries, ...entries.value].map((entry) => [entry.id, entry]),
           ).values(),
-        ].slice(0, 1000)
-      : page.entries;
-    cursor.value = entries.value.length < 1000 ? page.cursor : undefined;
-    if (!older) scrollTo(0);
-    dropped.value = page.dropped ?? 0;
+        ].slice(0, 1000);
+        if (entries.value.length >= 1000) cursor.value = undefined;
+        scrollTo(0);
+      }
+      dropped.value = page.dropped ?? dropped.value;
+    } else {
+      entries.value = older
+        ? [
+            ...new Map(
+              [...entries.value, ...page.entries].map((entry) => [entry.id, entry]),
+            ).values(),
+          ].slice(0, 1000)
+        : page.entries;
+      cursor.value = entries.value.length < 1000 ? page.cursor : undefined;
+      if (!older) scrollTo(0);
+      dropped.value = page.dropped ?? 0;
+    }
   } catch (cause) {
-    if (!controller.signal.aborted && !disposed)
+    if (!controller.signal.aborted && !disposed) {
+      if (incremental && isExpiredCursorError(cause)) {
+        if (request === controller) loading.value = false;
+        await load({ force: true });
+        return;
+      }
       error.value = cause;
+    }
   } finally {
     if (request === controller) loading.value = false;
   }
 }
 function schedule() {
   clearTimeout(timer);
-  if (following.value && !disposed)
+  if (following.value && !disposed && isPageVisible())
     timer = setTimeout(async () => {
-      await load();
+      if (!following.value || disposed || !isPageVisible()) return;
+      await load({ incremental: true });
       schedule();
     }, 2000);
+}
+function onVisibilityChange() {
+  if (!following.value || disposed) return;
+  if (!isPageVisible()) {
+    clearTimeout(timer);
+    return;
+  }
+  clearTimeout(timer);
+  void load({ incremental: true }).then(() => schedule());
 }
 watch(following, schedule);
 watch([text, level], () => {
@@ -196,9 +243,13 @@ watch([text, level], () => {
   request?.abort();
   debounce = setTimeout(() => load(), 250);
 });
-onMounted(() => load());
+onMounted(() => {
+  if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibilityChange);
+  void load();
+});
 onBeforeUnmount(() => {
   disposed = true;
+  if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibilityChange);
   request?.abort();
   clearTimeout(timer);
   clearTimeout(debounce);
@@ -224,7 +275,7 @@ onBeforeUnmount(() => {
               data-square
               :disabled="loading"
               :aria-busy="loading || undefined"
-              @click="load()"
+              @click="load({ force: true })"
             >
               <Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" />
               <Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" />

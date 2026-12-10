@@ -32,7 +32,7 @@ describe("Workflow preparation Invocation journal", () => {
       state: stage === "state" ? async () => { throw failure } : workflowState,
       workflow: async () => ({
         ...await import("@vite-hub/workflow"),
-        createWorkflow: () => {
+        useWorkflow: () => {
           if (stage === "definition") throw failure
           return { start: providerRun } as never
         },
@@ -179,7 +179,7 @@ it.each(["preparation", "provider-preparation", "provider"] as const)("signals i
     state: stage === "preparation" ? async () => { throw failure } : workflowState,
     workflow: async () => ({
       ...await import("@vite-hub/workflow"),
-      createWorkflow: () => ({ start: providerRun }) as never,
+      useWorkflow: () => ({ start: providerRun }) as never,
     }),
   })
   const agent = defineAgent({ driver: { run: () => "unreachable" }, name: "handoff", runtime: agentWorkflow("handoff") })

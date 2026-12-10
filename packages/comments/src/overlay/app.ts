@@ -1,11 +1,10 @@
-import { mountViteHubPageAccount } from "@vite-hub/internal/runtime/page-account"
 import { viteHubPageToolsQuery } from "@vite-hub/internal/runtime/page-tools-shared"
 import { CommentLayer, CommentPanel, CommentSelectionBar } from "@vite-hub/ui/comments"
 import { useComments } from "@vite-hub/ui/headless"
 import { createMotionList, installMotion, rollNumber } from "@vite-hub/ui/motion"
 import { ViteHubButton, ViteHubIcon } from "@vite-hub/ui/standalone/parts"
 import standaloneCss from "@vite-hub/ui/standalone/styles.css?inline"
-import uiCss from "@vite-hub/ui/styles.css?inline"
+import uiCss from "@vite-hub/ui/styles/comments.css?inline"
 import { computed, createApp, defineComponent, h, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, shallowRef, Teleport, toRaw, watch } from "vue"
 
 import { createAnchor, fieldAttribute, fieldElementOf, selectorOf } from "../anchor.ts"
@@ -21,7 +20,7 @@ import { usePillClearance } from "./island-top.ts"
 import { captureMarked, markerBox, markerColors, markerTips, startMarker } from "./marker.ts"
 import { overlayStyles, panelStyles } from "./styles.ts"
 
-import type { ViteHubPageToolContext } from "@vite-hub/internal/runtime/page-tools-loader"
+import type { ViteHubPageAction, ViteHubPageToolContext } from "@vite-hub/internal/runtime/page-tools-loader"
 import type { RealtimeRoom } from "@vite-hub/realtime/client"
 import type { CommentStatusSlotScope } from "@vite-hub/ui/comments"
 import type { CommentCan, CommentVisibility } from "@vite-hub/ui/headless"
@@ -98,6 +97,8 @@ export interface OverlayControl {
   navigated: (page: string) => void
   /** Reads the threads again, for polling and a tab that becomes visible. */
   refresh: () => void
+  /** Whether the Realtime WebSocket rooms for this page are connected. */
+  realtimeConnected?: () => boolean
   /** The pointer moved over `target` of the page: presence cursors and the hover outline of edit mode. */
   pointer: (event: PointerEvent, target: Element | undefined) => void
   leave: () => void
@@ -201,6 +202,9 @@ const eyePath = "M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 
 const eyeOffPath = "M10.73 5.08A10.43 10.43 0 0 1 12 5c4.97 0 8.9 3.06 9.94 6.65a1 1 0 0 1 0 .7 10.8 10.8 0 0 1-1.44 2.49M14.08 14.16a3 3 0 0 1-4.24-4.24M17.48 17.5a10.75 10.75 0 0 1-15.42-5.15 1 1 0 0 1 0-.7 10.75 10.75 0 0 1 4.45-5.14M2 2l20 20"
 const listPath = "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"
 const signOutPath = "m16 17 5-5-5-5M21 12H9M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"
+const commentPath = "M7.9 20A9 9 0 1 0 4 16.1L2 22Z"
+const copyPath = "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"
+const checkPath = "M20 6 9 17l-5-5"
 
 const commentIcon = () => h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M7.9 20A9 9 0 1 0 4 16.1L2 22Z" }))
 
@@ -629,8 +633,15 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     const baseURL = commentsApiRoute(import.meta.url).slice(0, -commentsRoute.length)
     const joined = realtime.connectRealtimeRoom(commentsRealtimeDefinition, commentRoom(page.value), { identity, baseURL, params: { page: page.value } })
     let changes = new Map<number, string>()
+    let disconnected = false
     joined.onUpdate(() => {
       tick.value++
+      const status = joined.status?.()
+      if (status === "disconnected") disconnected = true
+      else if (status === "connected" && disconnected) {
+        disconnected = false
+        refreshFromRoom()
+      }
       const next = new Map<number, string>()
       let changed = false
       for (const [id, state] of joined.states()) {
@@ -641,8 +652,17 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       changes = next
       if (changed) refreshFromRoom()
     })
-    noticeRoom = realtime.connectRealtimeRoom(commentsNoticeDefinition, commentNoticeRoom(subject.value), { baseURL, params: { page: page.value } })
-    noticeRoom.onNotice(refreshFromRoom)
+    const notices = realtime.connectRealtimeRoom(commentsNoticeDefinition, commentNoticeRoom(subject.value), { baseURL, params: { page: page.value } })
+    let noticesConnected = false
+    const updateNoticeConnection = () => {
+      const connected = notices.status?.() === "connected"
+      if (connected && !noticesConnected) refreshFromRoom()
+      noticesConnected = connected
+    }
+    notices.onUpdate(updateNoticeConnection)
+    notices.onNotice(refreshFromRoom)
+    updateNoticeConnection()
+    noticeRoom = notices
     room = joined
   }
   function leaveRoom() {
@@ -672,7 +692,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       const theme = () => {
         panelHost.classList.toggle("dark", dark())
         target.classList.toggle("dark", dark())
-        opened.syncColorScheme?.()
+        opened.syncColorScheme()
       }
       theme()
       const themes = new MutationObserver(theme)
@@ -842,20 +862,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
         })
       }, { immediate: true })
       watch(() => state.counts.value.open, () => tick.value++)
-      const menuItems = computed(collectMenuItems)
-      if (context?.menu) watch(menuItems, items => context.menu(items), { immediate: true })
-      const LegacyMenu = defineComponent({
-        setup() {
-          const bar = ref<HTMLElement>()
-          const lifetime = new AbortController()
-          onMounted(() => {
-            const menu = mountViteHubPageAccount({ bar: bar.value!, pill: context?.bar.parentElement ?? null, items: () => [menuItems.value], signal: lifetime.signal })
-            watch(menuItems, menu.update)
-          })
-          onBeforeUnmount(() => lifetime.abort())
-          return () => h("span", { ref: bar, "data-slot": "legacy-comments-menu" })
-        },
-      })
+      if (context?.actions) watch(computed(collectActions), actions => context.actions(actions), { immediate: true })
       let cursorList: { element: HTMLElement; motion: MotionList } | undefined
       const moveCursors = () => {
         const element = cursorLayer.value
@@ -940,7 +947,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
             }, { status: delivery, actions: threadActions, "list-actions": listActions })))
           }
         }
-        if (pageCan.value?.read && options.toolbar) nodes.push(h(Teleport, { to: options.toolbar }, toolbar(context?.menu ? null : h(LegacyMenu))))
+        if (pageCan.value?.read && options.toolbar) nodes.push(h(Teleport, { to: options.toolbar }, toolbar()))
         if (naming.value) nodes.push(h(NameCard))
         const current = toast.value
         nodes.push(h("section", { role: "region", "aria-label": "Comments notifications" }, h("ol", { class: "toasts" }, current
@@ -993,7 +1000,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     ])
   }
 
-  function toolbar(legacyMenu: VNode | null): VNode {
+  function toolbar(): VNode {
     void tick.value
     if (marking.value) return markerToolbar()
     const people = showPresence ? others(room?.people() ?? [], me.value?.id) : []
@@ -1003,6 +1010,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     const open = state.counts.value.open
     const commenting = commentOn.value
     const badge = (shown: boolean) => shown && open > 0 ? h(OpenCount, { value: open }) : null
+    if (context?.actions) return h("div", { class: "toolbar", role: "group", "aria-label": "Comments" }, avatars.length > 0 ? [h("span", { "aria-label": peopleLabel, class: "people" }, avatars)] : [])
     return h("div", { class: "toolbar", role: "group", "aria-label": "Comments" }, [
       canComment.value
         ? h("button", {
@@ -1038,22 +1046,35 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
           ]))
         : null,
       avatars.length > 0 ? h("span", { "aria-label": peopleLabel, class: "people" }, avatars) : null,
-      legacyMenu,
     ])
   }
 
-  function collectMenuItems() {
+  /**
+   * The actions of Comments in the pill. Comments and Copy prompt are one group in the bar. The others are in the menu,
+   * and Edit text and Hide comments show in the bar while they are on. While the person highlights, the marker toolbar
+   * takes the place of the actions.
+   */
+  function collectActions(): ViteHubPageAction[] {
+    if (!pageCan.value?.read || marking.value) return []
+    const open = state.counts.value.open
+    const commenting = commentOn.value
+    const hidden = visibility.value === "hidden"
+    const editingText = mode.value === "edit"
     const signOutUrl = session?.signOut
     const github = signOutUrl ? session?.github : undefined
-    const hidden = visibility.value === "hidden"
     const hasComments = state.threads.value.length > 0
+    const comments: ViteHubPageAction = canComment.value
+      ? { id: "comments", label: "Comments", icon: commentPath, keys: "C", group: "Comments", bar: true, named: true, pressed: commenting, count: open, title: commenting ? "Stop commenting (C)" : "Comment on the page (C)", press: () => setMode(commenting ? "view" : "comment") }
+      : { id: "comments", label: "Comments", icon: commentPath, group: "Comments", bar: true, named: true, pressed: panelOpen.value, count: open, title: "Show comments", press: () => (panelOpen.value ? pageWindow?.hide() : showPanel()) }
     return [
+      comments,
+      canCopyPagePrompt.value ? { id: "prompt", label: pageCopied.value ? "Copied" : "Copy prompt", icon: pageCopied.value ? checkPath : copyPath, group: "Comments", bar: true, named: true, title: copyPromptTitle(), press: () => void copyPagePrompt() } : undefined,
       canAttach.value ? { id: "highlight", label: "Highlight", icon: highlightPath, keys: "B", press: () => setMode("mark") } : undefined,
-      session?.content && canComment.value ? { id: "edit", label: "Edit text", icon: editPath, keys: "E", press: () => setMode("edit") } : undefined,
-      canComment.value && (hasComments || hidden) ? { id: "visibility", label: hidden ? "Show comments" : "Hide comments", icon: hidden ? eyePath : eyeOffPath, keys: "⇧C", press: toggleVisibility } : undefined,
+      session?.content && canComment.value ? { id: "edit", label: "Edit text", icon: editPath, keys: "E", named: true, pressed: editingText, title: editingText ? "Stop editing text (E)" : "Edit text (E)", press: () => setMode(editingText ? "view" : "edit") } : undefined,
+      canComment.value && (hasComments || hidden) ? { id: "visibility", label: "Hide comments", icon: eyeOffPath, keys: "⇧C", pressed: hidden, title: hidden ? "Comments are hidden. Show comments (Shift+C)" : "Hide comments (Shift+C)", press: toggleVisibility } : undefined,
       canComment.value && hasComments ? { id: "all-comments", label: "All comments", icon: listPath, press: showPanel } : undefined,
       signOutUrl && github ? { id: "sign-out", label: `Sign out @${github.login}`, icon: signOutPath, press: () => void signOut(signOutUrl) } : undefined,
-    ].filter(item => item !== undefined)
+    ].filter(action => action !== undefined)
   }
 
   function areas(): VNode[] {
@@ -1233,6 +1254,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       leaveRoom()
     },
     refresh,
+    realtimeConnected: () => Boolean(room?.status?.() === "connected" && (!noticeRoom || noticeRoom.status?.() === "connected")),
     pointer(event, target) {
       if (editing.value) {
         const field = target ? fieldElementOf(target) : undefined

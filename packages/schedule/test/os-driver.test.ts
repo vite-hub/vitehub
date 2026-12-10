@@ -451,8 +451,8 @@ describe("launchd driver", () => {
 
   it.each([
     [{ catchUp: false }, "catchUp"],
-    [{ randomDelaySeconds: 30 }, "randomDelaySeconds"],
-  ])("rejects %j", async (options, option) => {
+    [{ randomDelay: "30s" }, "randomDelay"],
+  ] as const)("rejects %j", async (options, option) => {
     const [error] = await createOsSchedules(launchd().host).installOsSchedule("skync", { cron: "0 * * * *" }, { command, ...options })
     expect(osScheduleErrors.SCHEDULE_OS_OPTION_UNSUPPORTED.is(error) && error.data).toMatchObject({ platform: "darwin", option })
   })
@@ -616,7 +616,9 @@ describe("options", () => {
     ["skync", { cron: "0 * * * *" }, { command, env: { "BAD-NAME": "1" } }, "invalid variable name"],
     ["skync", { cron: "0 * * * *" }, { command, env: { TOKEN: "a\nExecStartPre=/bin/false" } }, "one line"],
     ["skync", { cron: "0 * * * *" }, { command, cwd: "srv" }, "`cwd` must be an absolute path"],
-    ["skync", { cron: "0 * * * *" }, { command, randomDelaySeconds: 1.5 }, "randomDelaySeconds"],
+    ["skync", { cron: "0 * * * *" }, { command, randomDelay: "1500ms" }, "randomDelay"],
+    ["skync", { cron: "0 * * * *" }, { command, randomDelay: "-1s" }, "randomDelay"],
+    ["skync", { cron: "0 * * * *" }, { command, randomDelay: 30 as never }, "randomDelay"],
   ])("rejects %j %j %j", async (name, schedule, options, problem) => {
     const [error] = await install(name, schedule, options)
     expect(osScheduleErrors.SCHEDULE_OS_INVALID_OPTIONS.is(error) && error.data.problem).toContain(problem)
@@ -638,7 +640,7 @@ describe("options", () => {
 
   it("takes a defineSchedule() result", async () => {
     const { defineSchedule } = await import("../src/definition.ts")
-    const [error, unit] = await install("skync", defineSchedule({ cron: "0 9 * * *", timeZone: "Europe/Madrid", handler: () => {} }), { command })
+    const [error, unit] = await install("skync", defineSchedule({ cron: "0 9 * * *", timeZone: "Europe/Madrid", run: () => {} }), { command })
     expect(error).toBeUndefined()
     expect(unit?.files).toHaveLength(2)
   })

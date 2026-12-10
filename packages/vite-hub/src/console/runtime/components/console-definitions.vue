@@ -26,7 +26,7 @@ import ConsoleState from "./console-state.vue";
 import ConsoleWorkflowActions from "./console-workflow-actions.vue";
 import ConsoleValue from "./console-value.vue";
 import ConsoleWorkspaceBrowser from "./console-workspace-browser.vue";
-import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
+import { consoleClientErrorDiagnostics } from "../../../console-client-diagnostics";
 import ConsoleEmpty from "./console-empty.vue";
 import ConsoleSection from "./console-section.vue";
 import Icon from "./console-icon.vue";
@@ -215,7 +215,7 @@ async function loadDefinitions(): Promise<void> {
       current,
     );
     if (!installed || installed.kind !== kind) {
-      throw viteHubErrorDiagnostics.VITE_HUB_R0098({ message: "The Console returned an invalid definition catalog." });
+      throw consoleClientErrorDiagnostics.VITE_HUB_R0098({ message: "The Console returned an invalid definition catalog." });
     }
     if (request !== controller) return;
     content.value = installed;
@@ -574,7 +574,7 @@ onBeforeUnmount(() => request?.abort());
           </header>
           <ConsolePropertyList v-if="selectedDefinition.fields.length" title="Configuration" :items="selectedDefinition.fields" />
           <ConsoleRateLimit v-if="rateLimitBase" :base="rateLimitBase" :name="selectedDefinition.name" :read-only="sectionReadOnly" />
-          <ConsoleWorkflowActions v-if="workflowBase && selectedDefinition" :base="workflowBase" :can-resume="registeredOperations.includes('workflow.resume')" :can-start="registeredOperations.includes('workflow.start')" :workflow="selectedDefinition.name" />
+          <ConsoleWorkflowActions v-if="workflowBase && selectedDefinition" :base="workflowBase" :operations="registeredOperations" :workflow="selectedDefinition.name" />
           <p class="flex gap-2 text-xs leading-relaxed text-pretty text-muted">
             <Icon name="i-lucide-info" class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
             <ConsoleSetupHint :hint="{ message: sectionDetails.view.notice }" />

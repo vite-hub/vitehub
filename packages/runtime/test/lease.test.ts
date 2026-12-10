@@ -81,32 +81,32 @@ function postgresTarget(url: string): Target {
 describe.each(targets)("$name lease store", (target) => {
   it("gives a free key to one caller and refuses the others", async () => {
     const store = await target.store()
-    const lease = ok(await store.acquire("report:daily", { ttl: 30, owner: "instance-a" }))
+    const lease = ok(await store.acquire("report:daily", { ttl: "30s", owner: "instance-a" }))
 
     expect(lease).toMatchObject({ key: "report:daily", owner: "instance-a" })
     expect(lease!.expiresAt.getTime()).toBeGreaterThan(Date.now() + 25_000)
-    expect(ok(await store.acquire("report:daily", { ttl: 30, owner: "instance-a" }))).toBeNull()
-    expect(ok(await store.acquire("report:daily", { ttl: 30, owner: "instance-b" }))).toBeNull()
+    expect(ok(await store.acquire("report:daily", { ttl: "30s", owner: "instance-a" }))).toBeNull()
+    expect(ok(await store.acquire("report:daily", { ttl: "30s", owner: "instance-b" }))).toBeNull()
     expect(ok(await store.get("report:daily"))).toEqual({ key: "report:daily", id: lease!.id, owner: "instance-a", expiresAt: lease!.expiresAt })
-    expect(ok(await store.acquire("report:weekly", { ttl: 30 }))).toMatchObject({ key: "report:weekly", owner: getInstanceId() })
+    expect(ok(await store.acquire("report:weekly", { ttl: "30s" }))).toMatchObject({ key: "report:weekly", owner: getInstanceId() })
   })
 
   it("frees the key on release", async () => {
     const store = await target.store()
-    const lease = ok(await store.acquire("job", { ttl: 30 }))!
+    const lease = ok(await store.acquire("job", { ttl: "30s" }))!
 
     expect(ok(await lease.release())).toBe(true)
     expect(ok(await store.get("job"))).toBeNull()
     expect(ok(await lease.release())).toBe(false)
-    expect(ok(await store.acquire("job", { ttl: 30 }))).not.toBeNull()
+    expect(ok(await store.acquire("job", { ttl: "30s" }))).not.toBeNull()
   })
 
   it("lets a new owner in after the TTL, and the old holder cannot release or renew it", async () => {
     const store = await target.store()
-    const old = ok(await store.acquire("job", { ttl: 0.2, owner: "old" }))!
+    const old = ok(await store.acquire("job", { ttl: "0.2s", owner: "old" }))!
     await sleep(400)
 
-    const next = ok(await store.acquire("job", { ttl: 30, owner: "new" }))!
+    const next = ok(await store.acquire("job", { ttl: "30s", owner: "new" }))!
     expect(next).toMatchObject({ owner: "new" })
     expect(next.id).not.toBe(old.id)
     expect(ok(await old.release())).toBe(false)
@@ -116,45 +116,45 @@ describe.each(targets)("$name lease store", (target) => {
 
   it("does not renew an expired lease that no other caller took", async () => {
     const store = await target.store()
-    const old = ok(await store.acquire("job", { ttl: 0.2, owner: "old" }))!
+    const old = ok(await store.acquire("job", { ttl: "0.2s", owner: "old" }))!
     const first = old.expiresAt
     await sleep(400)
 
     expect(ok(await store.get("job"))).toBeNull()
-    expect(ok(await old.renew({ ttl: 30 }))).toBe(false)
+    expect(ok(await old.renew({ ttl: "30s" }))).toBe(false)
     expect(old.expiresAt).toBe(first)
     expect(ok(await store.get("job"))).toBeNull()
-    expect(ok(await store.acquire("job", { ttl: 30, owner: "new" }))).toMatchObject({ owner: "new" })
+    expect(ok(await store.acquire("job", { ttl: "30s", owner: "new" }))).toMatchObject({ owner: "new" })
   })
 
   it("keeps a renewed lease past its first TTL", async () => {
     const store = await target.store()
-    const lease = ok(await store.acquire("leader", { ttl: 2 }))!
+    const lease = ok(await store.acquire("leader", { ttl: "2s" }))!
     const first = lease.expiresAt.getTime()
 
-    expect(ok(await lease.renew({ ttl: 30 }))).toBe(true)
+    expect(ok(await lease.renew({ ttl: "30s" }))).toBe(true)
     expect(lease.expiresAt.getTime()).toBeGreaterThan(first)
     await sleep(Math.max(0, first - Date.now()) + 200)
-    expect(ok(await store.acquire("leader", { ttl: 30 }))).toBeNull()
+    expect(ok(await store.acquire("leader", { ttl: "30s" }))).toBeNull()
     expect(ok(await store.get("leader"))?.id).toBe(lease.id)
   })
 
   it("keeps the later end when a renew asks for a shorter TTL", async () => {
     const store = await target.store()
-    const lease = ok(await store.acquire("leader", { ttl: 30 }))!
+    const lease = ok(await store.acquire("leader", { ttl: "30s" }))!
     const first = lease.expiresAt.getTime()
 
-    expect(ok(await lease.renew({ ttl: 0.2 }))).toBe(true)
+    expect(ok(await lease.renew({ ttl: "0.2s" }))).toBe(true)
     expect(lease.expiresAt.getTime()).toBe(first)
     await sleep(400)
     expect(ok(await store.get("leader"))).toMatchObject({ id: lease.id, expiresAt: new Date(first) })
-    expect(ok(await store.acquire("leader", { ttl: 30 }))).toBeNull()
+    expect(ok(await store.acquire("leader", { ttl: "30s" }))).toBeNull()
   })
 
   it("gives one key to exactly one of many concurrent callers", async () => {
     const stores = target.stores ? await target.stores(8) : [await target.store()]
     const attempts = await Promise.all(Array.from({ length: 64 }, (_, index) =>
-      stores[index % stores.length]!.acquire("schedule:nightly:2026-11-09", { ttl: 30, owner: `caller-${index}` })))
+      stores[index % stores.length]!.acquire("schedule:nightly:2026-11-09", { ttl: "30s", owner: `caller-${index}` })))
 
     const winners = attempts.map(ok).filter(lease => lease !== null)
     expect(winners).toHaveLength(1)
@@ -163,11 +163,11 @@ describe.each(targets)("$name lease store", (target) => {
 
   it("gives an expired lease to exactly one of many concurrent callers", async () => {
     const stores = target.stores ? await target.stores(8) : [await target.store()]
-    const expired = ok(await stores[0]!.acquire("leader", { ttl: 0.2, owner: "crashed" }))!
+    const expired = ok(await stores[0]!.acquire("leader", { ttl: "0.2s", owner: "crashed" }))!
     await sleep(400)
 
     const attempts = await Promise.all(Array.from({ length: 64 }, (_, index) =>
-      stores[index % stores.length]!.acquire("leader", { ttl: 30, owner: `caller-${index}` })))
+      stores[index % stores.length]!.acquire("leader", { ttl: "30s", owner: `caller-${index}` })))
 
     const winners = attempts.map(ok).filter(lease => lease !== null)
     expect(winners).toHaveLength(1)
@@ -175,14 +175,18 @@ describe.each(targets)("$name lease store", (target) => {
     expect(ok(await stores[0]!.get("leader"))).toMatchObject({ id: winners[0]!.id })
   }, 30_000)
 
-  it("rejects a TTL that is not a positive number of seconds", async () => {
+  it("rejects a TTL that is not a duration longer than 0", async () => {
     const store = await target.store()
-    for (const ttl of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
-      const [error] = await store.acquire("job", { ttl })
-      expect(error).toMatchObject({ code: "RUNTIME_LEASE_INVALID_TTL" })
+    const [zero] = await store.acquire("job", { ttl: "0s" })
+    expect(zero).toMatchObject({ code: "RUNTIME_LEASE_INVALID_TTL" })
+    for (const ttl of [30, -1, Number.NaN, "soon", "-5s"]) {
+      const [error] = await store.acquire("job", { ttl: ttl as never })
+      expect(error).toMatchObject({ code: "RUNTIME_DURATION_INVALID" })
     }
-    const lease = ok(await store.acquire("job", { ttl: 30 }))!
-    expect((await lease.renew({ ttl: 0 }))[0]).toMatchObject({ code: "RUNTIME_LEASE_INVALID_TTL" })
+    const [bare] = await store.acquire("job", { ttl: 30 as never })
+    expect(bare).toMatchObject({ code: "RUNTIME_DURATION_INVALID", fix: expect.stringContaining('"30ms"') })
+    const lease = ok(await store.acquire("job", { ttl: "30s" }))!
+    expect((await lease.renew({ ttl: "0s" }))[0]).toMatchObject({ code: "RUNTIME_LEASE_INVALID_TTL" })
   })
 })
 
@@ -195,13 +199,13 @@ describe.skipIf(!postgresUrl)("Postgres lease lock waits", () => {
     await sql.unsafe(`drop table if exists ${leaseTable}`)
     const store = createSqlLeaseStore({ dialect: "postgresql", query: async (text, params) => await sql.unsafe(text, params) })
     const [connection] = await sql.unsafe("select pg_backend_pid() as pid")
-    const original = ok(await store.acquire("blocked-job", { ttl: 5 }))!
+    const original = ok(await store.acquire("blocked-job", { ttl: "5s" }))!
     const expiresAt = original.expiresAt.getTime()
     await blocker.unsafe("begin")
     let pending: ReturnType<typeof original.renew> | undefined
     try {
       await blocker.unsafe(`select "key" from ${leaseTable} where "key" = 'blocked-job' for update`)
-      pending = original.renew({ ttl: 60 })
+      pending = original.renew({ ttl: "60s" })
       await expect.poll(async () => {
         const [row] = await blocker.unsafe("select cardinality(pg_blocking_pids($1)) > 0 as blocked", [connection!.pid])
         return row!.blocked
@@ -227,14 +231,14 @@ describe.skipIf(!postgresUrl)("Postgres lease lock waits", () => {
     cleanups.push(() => sql.end(), () => blocker.end(), () => observer.end())
     await sql.unsafe(`drop table if exists ${leaseTable}`)
     const store = createSqlLeaseStore({ dialect: "postgresql", query: async (text, params) => await sql.unsafe(text, params) })
-    const original = ok(await store.acquire("blocked-job", { ttl: 30 }))!
+    const original = ok(await store.acquire("blocked-job", { ttl: "30s" }))!
     if (operation === "acquire") await sql.unsafe(`update ${leaseTable} set expires_at = 0 where "key" = 'blocked-job'`)
     const [connection] = await sql.unsafe("select pg_backend_pid() as pid")
     await blocker.unsafe("begin")
     let pending: Promise<unknown> | undefined
     try {
       await blocker.unsafe(`select "key" from ${leaseTable} where "key" = 'blocked-job' for update`)
-      const ttl = 60
+      const ttl = "60s"
       const result = (async () => {
         if (operation === "acquire") return ok(await store.acquire("blocked-job", { ttl }))
         expect(ok(await original.renew({ ttl }))).toBe(true)
@@ -252,10 +256,10 @@ describe.skipIf(!postgresUrl)("Postgres lease lock waits", () => {
       const held = await result
       expect(held).not.toBeNull()
       const [row] = await observer.unsafe(`select id, expires_at from ${leaseTable} where "key" = 'blocked-job'`)
-      expect(Number(row!.expires_at) - Number(released!.now)).toBeGreaterThanOrEqual(ttl * 1000)
+      expect(Number(row!.expires_at) - Number(released!.now)).toBeGreaterThanOrEqual(60_000)
       expect(row!.id).toBe(held!.id)
       expect(ok(await store.get("blocked-job"))).toMatchObject({ id: held!.id, expiresAt: held!.expiresAt })
-      expect(ok(await store.acquire("blocked-job", { ttl: 30 }))).toBeNull()
+      expect(ok(await store.acquire("blocked-job", { ttl: "30s" }))).toBeNull()
     }
     finally {
       await blocker.unsafe("rollback")
@@ -289,7 +293,7 @@ describe("node:sqlite lease store across processes", () => {
     expect(first).toHaveLength(1)
     expect(ok(await store.get("nightly"))).toMatchObject(first[0]!)
 
-    const crashed = ok(await store.acquire("leader", { ttl: 0.2, owner: "crashed" }))!
+    const crashed = ok(await store.acquire("leader", { ttl: "0.2s", owner: "crashed" }))!
     await sleep(400)
     const expired = await race(file, "leader")
     expect(expired.filter(outcome => outcome && "error" in outcome)).toEqual([])
@@ -305,7 +309,7 @@ describe("SQL lease store", () => {
     const cause = new Error("connection refused")
     const store = createSqlLeaseStore({ dialect: "postgresql", query: async () => { throw cause } })
 
-    const [error, lease] = await store.acquire("job", { ttl: 30 })
+    const [error, lease] = await store.acquire("job", { ttl: "30s" })
 
     expect(lease).toBeUndefined()
     expect(error).toMatchObject({ code: "RUNTIME_LEASE_FAILED", cause })
@@ -315,12 +319,12 @@ describe("SQL lease store", () => {
   it("creates the table again when it is gone, as after a test reset", async () => {
     const db = new DatabaseSync(":memory:")
     const store = createSqlLeaseStore({ dialect: "sqlite", query: async (sql, params) => db.prepare(sql).all(...params) })
-    ok(await store.acquire("job", { ttl: 30 }))
+    ok(await store.acquire("job", { ttl: "30s" }))
 
     db.exec(`drop table ${leaseTable}`)
 
     expect(ok(await store.get("job"))).toBeNull()
-    expect(ok(await store.acquire("job", { ttl: 30 }))).not.toBeNull()
+    expect(ok(await store.acquire("job", { ttl: "30s" }))).not.toBeNull()
   })
 
   it("runs a statement again on SQLITE_BUSY that a driver wraps in `cause`, as Drizzle does", async () => {
@@ -336,7 +340,7 @@ describe("SQL lease store", () => {
       },
     })
 
-    expect(ok(await store.acquire("job", { ttl: 30 }))).not.toBeNull()
+    expect(ok(await store.acquire("job", { ttl: "30s" }))).not.toBeNull()
     expect(busy).toBe(-1)
   })
 
@@ -351,8 +355,8 @@ describe("SQL lease store", () => {
       },
     })
 
-    const lease = ok(await store.acquire("job", { ttl: 1.5, owner: "a" }))!
-    ok(await store.acquire("other", { ttl: 1 }))
+    const lease = ok(await store.acquire("job", { ttl: "1.5s", owner: "a" }))!
+    ok(await store.acquire("other", { ttl: "1s" }))
 
     expect(lease.expiresAt).toEqual(new Date(1_800_000_000_000))
     const ddl = statements.filter(statement => statement.sql.includes("create table"))

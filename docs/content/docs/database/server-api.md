@@ -12,12 +12,14 @@ icon: i-lucide-code-2
 | --- | --- |
 | `defineDatabase` from `vite-hub/database` | Declare a Database Definition. |
 | `useDatabase` from `vite-hub/database` | Select a generated Drizzle database and its schema, by name or the only one. |
-| `useDatabaseBinding` from `vite-hub/database` | Get the D1 binding or request session of a database. |
+| `useDatabaseBinding` from `vite-hub/database/cloudflare` | Get the D1 binding or request session of a database. |
 | `chunkParameters` from `vite-hub/database` | Split values so each statement stays under the D1 parameter limit. |
-| `getPostgresConnectionUrl` from `vite-hub/database` | Read the connection URL of a Postgres Database, for a package that opens its own Postgres client, such as OpenWorkflow. |
+| `getPostgresConnectionUrl` from `vite-hub/database/postgres` | Read the connection URL of a Postgres Database, for a package that opens its own Postgres client, such as OpenWorkflow. |
 | `ensureMigrations` from `vite-hub/database` | Apply the pending migrations once in this process, from a task, a test, or a plugin. |
 | `withIdempotency` from `vite-hub/database` | Run work once for a key, such as a webhook delivery id, and give repeats the first result. |
 | `useLeases` from `vite-hub/database` | Let one server at a time hold a key, such as a sync or a leader job, and renew it while the work runs. |
+| `afterCommit` from `vite-hub/database` | Run a function after the outermost transaction commits, and not after a rollback. |
+| `useOutbox` from `vite-hub/database` | The transactional outbox that Queue uses for `send(payload, { transaction: tx })`. |
 | `hubDatabase` from `@vite-hub/database/vite` | The plugin that `vitehub({ database })` adds, for `vitehub()` and library authors. It adds database discovery, the generated schema, and Nitro host bindings. |
 | `@vite-hub/database/config` | Resolve config values and discovery config. |
 | `@vite-hub/database/cli` | The `vitehub database` CLI commands. |
@@ -101,7 +103,7 @@ export default defineEventHandler(() => {
 
 ### Run queries in one batch
 
-On SQLite Databases (D1, D1 over HTTP, and libSQL), `db.batch()` runs a list of queries in one transaction and one call. A literal list types each result. A list that the handler builds works too:
+On every Database, `db.batch()` runs a list of queries in one transaction. On SQLite, D1, and libSQL it is one call. On Postgres and PGlite, ViteHub runs the queries in order in one `db.transaction()`. A literal list types each result. A list that the handler builds works too:
 
 ```ts [server/api/notes/import.post.ts]
 import type { BatchItem } from 'drizzle-orm/batch'
@@ -119,6 +121,74 @@ export default defineEventHandler(async (event) => {
 
 An empty list runs nothing and resolves `[]`. D1 rejects an empty batch, so ViteHub does not send it.
 
+Type a Postgres list with `BatchItem<'pg'>`.
+
+### Run SQL with positional parameters
+
+`db.$query(text, params)` runs one SQL statement and returns its rows as objects. `tx.$query(text, params)` does the same in `db.transaction()` and in a nested `tx.transaction()`, and rolls back with the transaction. Every dialect has it, with the same signature and the same return shape. Write the parameters in the syntax of the dialect:
+
+| Dialect | Parameters | Example |
+| --- | --- | --- |
+| SQLite, libSQL, D1 | `?` | `db.$query('select id from notes where title = ?', [title])` |
+| Postgres, PGlite | `$1`, `$2` | `db.$query('select id from notes where title = $1', [title])` |
+
+```ts [server/api/notes/search.get.ts]
+import { defineEventHandler, getQuery } from 'vite-hub/server'
+import { useDatabase } from 'vite-hub/database'
+
+export default defineEventHandler(async (event) => {
+  const { db } = useDatabase('default')
+  const { title } = getQuery<{ title?: string }>(event)
+  return await db.$query<{ id: number, title: string }>('select id, title from notes where title = ?', [title ?? ''])
+})
+```
+
+- `$query<Row>()` types the rows as `Row[]`. ViteHub does not check that the SQL returns these columns. Without `Row`, each row is a `Record<string, unknown>`.
+- A statement with no rows, such as an `update` without `returning`, resolves `[]`.
+- D1 has no interactive transactions, so `db.transaction()` rejects with `DATABASE_OPERATION_UNSUPPORTED` and there is no `tx.$query()`. Use `db.$query()` for one statement, or `db.batch()` for statements that must commit together.
+- After the callback of `db.transaction()` ends, `tx.$query()` rejects with [`DATABASE_TRANSACTION_ENDED`](/docs/database/diagnostics/database_transaction_ended).
+- `isDatabaseTransaction(value, dialect?)` from `vite-hub/database` returns `true` for a `tx` of `db.transaction()` and `false` for the root `db`. With a dialect, `'sqlite'` or `'postgresql'`, it also checks the dialect of the transaction.
+
+### Run code after a commit
+
+`afterCommit(tx, hook)` runs `hook` after the outermost transaction of `tx` commits. `await db.transaction()` resolves after the hooks. A rollback drops them, and a hook of a nested `tx.transaction()` waits for the outermost commit:
+
+```ts [server/api/notes.post.ts]
+import { afterCommit, useDatabase } from 'vite-hub/database'
+
+const { db, schema } = useDatabase()
+await db.transaction(async (tx) => {
+  const [note] = await tx.insert(schema.notes).values({ title: 'Hello' }).returning()
+  afterCommit(tx, () => console.log(`note ${note.id} saved`))
+})
+```
+
+It works on Postgres, PGlite, libSQL, and SQLite. Outside an open transaction it throws `DATABASE_AFTER_COMMIT_NO_TRANSACTION`, or `DATABASE_TRANSACTION_ENDED` after the callback ends. A hook that fails cannot undo the commit, so ViteHub logs the error. A process that stops after the commit does not run the hooks: to send a Queue job, use `send(payload, { transaction: tx })`, which keeps the job in the outbox until it is sent. See [Send after a Database commit](/docs/queue/server-api#send-after-a-database-commit).
+
+### Check what the driver can do
+
+`useDatabase(name).capabilities` tells what the active driver supports. Each `false` flag has a reason.
+
+| Flag | `false` on | Reason |
+| --- | --- | --- |
+| `batch` | none | Every driver runs `db.batch()`. |
+| `transaction` | D1, D1 over HTTP | D1 rejects `BEGIN` and `SAVEPOINT`. Use `db.batch()`. |
+| `replicas` | D1 over HTTP, libSQL, local SQLite, PGlite | These drivers query one database, so `db.$replica` is that database. |
+
+On D1, `db.transaction()` rejects with `DATABASE_OPERATION_UNSUPPORTED` and does not run the callback. `error.data` has `driver`, `operation`, and `reason`. The local SQLite stand-in for D1 does the same, so code that works in dev works on Cloudflare.
+
+```ts [server/api/database/capabilities.get.ts]
+import { defineEventHandler } from 'vite-hub/server'
+import { useDatabase } from 'vite-hub/database'
+
+export default defineEventHandler(() => {
+  const { capabilities } = useDatabase('default')
+  return capabilities
+})
+```
+
+`vitehub inspect capabilities database` prints the flags and reasons of every driver. `@vite-hub/database/capabilities` exports them.
+
 ### Pass the D1 binding to other code
 
 Some code takes a Cloudflare D1 binding instead of a Drizzle client, such as the [D1 Agent Invocation store](/docs/agents/invocation-storage#store-invocations-in-cloudflare-d1). `useDatabaseBinding(name)` returns the D1 binding of a database, or the D1 session of the request when `cloudflare.readReplication` is on. Call it for each operation, inside the request or the task that uses it, because the binding belongs to the running Worker. It is the same value as `db.$client`, so its calls do not appear in the [request database stats](#see-database-work-on-each-request).
@@ -129,7 +199,7 @@ It throws `DATABASE_NO_D1_BINDING` when the database does not run on a D1 bindin
 
 ### Stay under the bound parameter limit
 
-D1 binds at most 100 parameters per statement. A longer `inArray()` list or a multi-row insert rejects with [`DATABASE_D1_TOO_MANY_PARAMETERS`](/docs/database/limits-and-errors#database_d1_too_many_parameters) on D1, and in a Cloudflare dev server on local SQLite. `chunkParameters(values, options)` splits the values into arrays that each fit one statement. This example uses the `files` table of the Default Database above:
+D1 binds at most 100 parameters per statement. A longer `inArray()` list or a multi-row insert rejects with [`DATABASE_D1_TOO_MANY_PARAMETERS`](/docs/database/limits-and-errors#database_d1_too_many_parameters) on D1, and in a Cloudflare dev server on local SQLite. `chunkParameters(values, options)` splits the values into arrays that each fit one statement. ViteHub does not split a statement for you, because the parts of one statement would no longer commit or fail together. Send the chunks of a write in one `db.batch()`, which D1 runs as one transaction, so all chunks commit or none does. Reads can run one query for each chunk. This example uses the `files` table of the Default Database above:
 
 ```ts [server/utils/files.ts]
 import { and, eq, inArray } from 'drizzle-orm'
@@ -139,7 +209,8 @@ const { db, schema } = useDatabase('default')
 
 export async function saveFiles(rows: (typeof schema.files.$inferInsert)[]) {
   // For rows of plain values, allow one parameter for each column of each row.
-  for (const chunk of chunkParameters(rows, { per: schema.files })) await db.insert(schema.files).values(chunk)
+  const [first, ...rest] = chunkParameters(rows, { per: schema.files }).map(chunk => db.insert(schema.files).values(chunk))
+  if (first) await db.batch([first, ...rest])
 }
 
 export async function deleteFiles(ownerId: string, ids: string[]) {
@@ -196,8 +267,8 @@ export default defineEventHandler(async (event) => {
 
 | Option | Default | Use |
 | --- | --- | --- |
-| `ttl` | `86400` | Seconds that the stored result answers repeats. After that, the key is new again. |
-| `timeout` | `300` | Seconds that a running call holds the key. When a call crashes, the next call after `timeout` runs `fn` again. |
+| `ttl` | `"1d"` | How long the stored result answers repeats. After that, the key is new again. |
+| `timeout` | `"5m"` | How long a running call holds the key. When a call crashes, the next call after `timeout` runs `fn` again. |
 | `database` | the default or only Database | The Database that stores the keys. |
 
 The keys live in the table `vitehub_idempotency_keys`, which the first call creates, on SQLite, D1, libSQL, and Postgres. Read it with `vitehub database sql "SELECT * FROM vitehub_idempotency_keys"`. The result must be JSON: a repeat gets `JSON.parse(JSON.stringify(result))`, so a `Date` comes back as a string. Pick a `timeout` longer than `fn` can run. A call that runs past it no longer holds the key, and a repeat runs `fn` a second time.
@@ -213,7 +284,7 @@ import { defineEventHandler, HTTPError } from 'vite-hub/server'
 import { useLeases } from 'vite-hub/database'
 
 export default defineEventHandler(async () => {
-  const [error, lease] = await useLeases().acquire('sync:stripe-payouts', { ttl: 60 })
+  const [error, lease] = await useLeases().acquire('sync:stripe-payouts', { ttl: '1m' })
   if (error) throw new HTTPError({ status: 503, statusText: error.why })
   if (!lease) return { skipped: true }
   try {

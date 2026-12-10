@@ -5,14 +5,23 @@ import { commentsButton, pageTools, serveComments, startOverlay } from "./overla
 
 import type { CommentsHandlerOptions } from "../src/runtime/handler.ts"
 
-const room = vi.hoisted(() => ({ people: [] as { id: string, name: string, color: string, clientId: number }[], update: undefined as (() => void) | undefined, notice: undefined as ((body: unknown) => void) | undefined }))
+const room = vi.hoisted(() => ({
+  notice: undefined as ((body: unknown) => void) | undefined,
+  noticeStatus: undefined as ("connected" | "connecting" | "disconnected") | undefined,
+  noticeUpdate: undefined as (() => void) | undefined,
+  people: [] as { id: string, name: string, color: string, clientId: number }[],
+  status: undefined as ("connected" | "connecting" | "disconnected") | undefined,
+  update: undefined as (() => void) | undefined,
+}))
 
 vi.mock("@vite-hub/realtime/client", () => ({
-  connectRealtimeRoom: vi.fn(() => ({
+  connectRealtimeRoom: vi.fn((definition: string) => ({
     states: () => new Map(),
     people: () => room.people,
+    status: () => definition === "comments-notices" ? room.noticeStatus : room.status,
     onUpdate: (listener: () => void) => {
-      room.update = listener
+      if (definition === "comments-notices") room.noticeUpdate = listener
+      else room.update = listener
       queueMicrotask(listener)
     },
     onChange: vi.fn(),
@@ -28,8 +37,11 @@ vi.mock("@vite-hub/realtime/client", () => ({
 const ada = { id: "ada", name: "Ada Lovelace" }
 
 beforeEach(() => {
+  room.status = undefined
   room.update = undefined
   room.notice = undefined
+  room.noticeStatus = undefined
+  room.noticeUpdate = undefined
   localStorage.clear()
   history.replaceState(null, "", "/pricing")
   document.body.innerHTML = "<main><h1>Pricing</h1></main>"
@@ -44,6 +56,7 @@ beforeEach(() => {
 afterEach(() => {
   for (const element of document.querySelectorAll("vitehub-comments, vitehub-pill")) element.remove()
   document.documentElement.className = ""
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -92,10 +105,64 @@ describe("a server write", () => {
     const reads = () => server.requests.filter(request => request.path.includes("/threads?")).length
     const before = reads()
     await server.comments.create({ page: "/pricing", anchor: { kind: "element", selector: "h1", x: 500, y: 500 }, body: "From the MCP", author: ada })
-    expect(commentsButton(tools.bar)?.getAttribute("aria-label")).toBe("Comments")
+    expect(commentsButton(tools.bar)?.textContent).toBe("Comments")
     room.notice!({ type: "comments" })
     room.notice!({ type: "comments" })
     await vi.waitFor(() => expect(reads()).toBe(before + 1))
-    await vi.waitFor(() => expect(commentsButton(tools.bar)?.getAttribute("aria-label")).toBe("Comments, 1 open"))
+    await vi.waitFor(() => expect(commentsButton(tools.bar)?.getAttribute("aria-label")).toBe("Comments, 1"))
+  })
+
+  it("catches up on writes before the notice socket first connects", async () => {
+    room.status = "connected"
+    room.noticeStatus = "connecting"
+    const server = await serveComments({ identify: () => ada, authorize: () => true }, { realtime: true })
+    const tools = pageTools()
+    document.documentElement.append(tools.pill)
+    await startOverlay(tools)
+    await vi.waitFor(() => expect(room.noticeUpdate).toBeDefined())
+    expect(commentsButton(tools.bar)?.textContent).toBe("Comments")
+
+    await server.comments.create({ page: "/pricing", anchor: { kind: "element", selector: "h1", x: 500, y: 500 }, body: "Before the socket opened", author: ada })
+    room.noticeStatus = "connected"
+    room.noticeUpdate!()
+
+    await vi.waitFor(() => expect(commentsButton(tools.bar)?.getAttribute("aria-label")).toBe("Comments, 1"))
+  })
+
+  it("skips 30s HTTP polling while Realtime WebSocket is connected and refreshes on reconnect", async () => {
+    vi.useFakeTimers()
+    room.status = "connected"
+    room.noticeStatus = "connected"
+    const server = await serveComments({ identify: () => ada, authorize: () => true }, { realtime: true })
+    const tools = pageTools()
+    document.documentElement.append(tools.pill)
+    await startOverlay(tools)
+    await vi.waitFor(() => expect(room.noticeUpdate).toBeDefined())
+    await vi.advanceTimersByTimeAsync(150)
+    const reads = () => server.requests.filter(request => request.method === "GET" && request.path.includes("/threads")).length
+    const before = reads()
+
+    await vi.advanceTimersByTimeAsync(90_000)
+    expect(reads()).toBe(before)
+
+    room.status = "disconnected"
+    room.update!()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(reads()).toBe(before + 1)
+
+    room.status = "connected"
+    room.update!()
+    await vi.advanceTimersByTimeAsync(150)
+    expect(reads()).toBe(before + 2)
+
+    await vi.advanceTimersByTimeAsync(90_000)
+    expect(reads()).toBe(before + 2)
+
+    room.noticeStatus = "disconnected"
+    room.noticeUpdate?.()
+    room.noticeStatus = "connected"
+    room.noticeUpdate?.()
+    await vi.advanceTimersByTimeAsync(150)
+    expect(reads()).toBe(before + 3)
   })
 })

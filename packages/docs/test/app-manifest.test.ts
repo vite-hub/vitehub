@@ -107,4 +107,35 @@ describe("docsAppManifestSource", () => {
     expect(docsManifestPages(nested.app)).toHaveLength(5)
     expect(nested.loaders).toEqual({})
   })
+
+  it("strips default fields in serialized output and hydrates all non-default page and section fields losslessly", async () => {
+    const files = {
+      "docs/index.md": "---\ntitle: Docs\ndescription: All docs.\n---\n",
+      "docs/kv/.navigation.yml": "title: KV\nicon: i-lucide-database\ncategory: Data\ngroup: Storage\nfold: true\norder: 5\nrelated: [blob]\n",
+      "docs/kv/index.md": "---\ntitle: KV\ndescription: Store values.\nlayout: landing\nsidebar: collapsed\ntoc: false\nicon: i-lucide-database\n---\n",
+      "docs/kv/quickstart.md": "---\ntitle: KV quickstart\nnavigation.title: Quickstart\nnavigation.group: Guides\nnavigation.kind: guide\nnavigation.order: 2\nlayout: tutorial\ntutorial: quickstart\ncodePanel: true\nicon: i-lucide-rocket\n---\n",
+      "docs/kv/hidden.md": "---\ntitle: Hidden\nnavigation: false\nsidebar: false\n---\n",
+      "about.md": "---\ntitle: About\ndescription: About us.\n---\n",
+    }
+    const { app } = await appManifest(files, true)
+    const dir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "vitehub-docs-app-compact-"))
+    try {
+      for (const [file, contents] of Object.entries(files)) {
+        mkdirSync(dirname(join(dir, file)), { recursive: true })
+        writeFileSync(join(dir, file), contents)
+      }
+      const full = await createDocsManifest({ dir, base: "/docs" })
+      const split = docsAppManifest(full, { panels: true })
+      const source = docsAppManifestSource(split.manifest)
+      expect(source).not.toContain('"layout":"article"')
+      expect(source).not.toContain('"sidebar":true')
+      expect(source).not.toContain('"toc":true')
+      expect(source).not.toContain('"navigation":true')
+      expect(source).not.toContain("9007199254740991")
+      expect(app).toEqual(split.manifest)
+    }
+    finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
 })

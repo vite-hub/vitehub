@@ -8,7 +8,7 @@ navigation.group: Concepts
 icon: i-lucide-gauge
 ---
 
-Rate limiting caps a client's requests per period and rejects the extra ones, usually with HTTP `429 Too Many Requests`. Throttling queues or delays them, so work goes out at a steady rate. Four algorithms do most of this: fixed window, sliding window (as a log or a counter), token bucket, and leaky bucket. They differ in what happens at the edge of a window. ViteHub Rate Limit rejects and does not delay. On Node it uses a fixed window counter.
+Rate limiting caps a client's requests per period and rejects the extra ones, usually with HTTP `429 Too Many Requests`. Throttling queues or delays them, so work goes out at a steady rate. Four algorithms do most of this: fixed window, sliding window (as a log or a counter), token bucket, and leaky bucket. They differ in what happens at the edge of a window. ViteHub Rate Limit rejects and does not delay. It counts fixed windows by default, and `algorithm` picks a sliding window or a token bucket on drivers that support them.
 
 ## Rate limiting vs throttling
 
@@ -93,7 +93,7 @@ Result: never more than 1 request every 6 seconds. This is throttling: the clien
 
 ## What ViteHub Rate Limit does
 
-ViteHub Rate Limit counts and rejects. It does not queue or delay. The algorithm depends on the provider.
+ViteHub Rate Limit counts and rejects. It does not queue or delay. It counts fixed windows unless a policy sets `algorithm`. `algorithm: 'sliding-window'` works on `memory` and `kv`, and `algorithm: 'token-bucket'` works on `memory`. See [Compare the drivers](/docs/rate-limit/hosts#compare-the-drivers).
 
 **Memory provider (Node, Docker, `vite dev`).** The memory driver uses a fixed window. Per Rate Limit ID and key, it stores a count and the window end, aligned to the clock: `Math.floor(now / windowMs) * windowMs + windowMs`. A `1m` window starts at second 0 of each minute, and a `1d` window at midnight UTC. The worked example above is exactly what it does, including 20 requests in 2 seconds. Also:
 
@@ -103,7 +103,7 @@ ViteHub Rate Limit counts and rejects. It does not queue or delay. The algorithm
 
 **Cloudflare provider.** On a Cloudflare host, ViteHub writes a [Workers Rate Limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) per Rate Limit ID, with your `limit` and a `period` of 10 or 60 seconds. Cloudflare does not document the algorithm. It says counts are local to each Cloudflare location and eventually consistent, so requests can pass the limit before counts reach other instances. The binding returns only success or failure, so there is no `retryAfter` and no `Retry-After` header. A window other than 10 or 60 seconds fails the build, and so does `enforcement: 'strict'`.
 
-The build writes these guarantees to `.vitehub/rate-limit/manifest.json`. Memory reports `enforcement: "strict"`, `scope: "process"`, and `rejectedAttempts: "not-counted"`. Cloudflare reports `enforcement: "best-effort"`, `scope: "location"`, `rejectedAttempts: "unknown"`, and `windows: [10000, 60000]`. See [Rate Limit hosts](/docs/rate-limit/hosts#inspect-generated-guarantees).
+The build writes these guarantees to `.vitehub/rate-limit/manifest.json`. Memory reports `enforcement: "strict"`, `scope: "process"`, and `rejectedAttempts: "not-counted"`. The Cloudflare binding reports `enforcement: "best-effort"`, `scope: "location"`, `rejectedAttempts: "unknown"`, and `windows: [10000, 60000]`. See [Rate Limit hosts](/docs/rate-limit/hosts#inspect-generated-guarantees).
 
 If the edge burst is a problem, use a shorter window and smaller limit. `limit: 2, window: '10s'` allows at most 4 requests in 2 seconds at an edge, not 20. The sustained rate goes from 10 to 12 per minute.
 
@@ -161,19 +161,19 @@ import { defineEventHandler } from 'vite-hub/server'
 import { checkRateLimit } from 'vite-hub/rate-limit'
 
 export default defineEventHandler(async (event) => {
-  const [error, decision] = await checkRateLimit(event, 'search', {
+  const [error] = await checkRateLimit(event, 'search', {
     limit: 30,
     window: '1m',
   })
-  if (error) throw error
-  if (!decision.allowed) {
-    return { results: [], limited: true, retryAfter: decision.retryAfter }
+  if (error?.code === 'RATE_LIMIT_LIMITED') {
+    return { results: [], limited: true, retryAfter: error.data.retryAfter }
   }
+  if (error) throw error
   return { results: [], limited: false }
 })
 ```
 
-On the memory provider, `decision.remaining`, `decision.used`, and `decision.resetAt` are also set. On Cloudflare only `allowed` is, so do not build billing or UI on the others.
+On the memory provider, `remaining`, `used`, and `resetAt` (a `Date`) are also set. On Cloudflare only `limit` and `windowMs` are, so do not build billing or UI on the others.
 
 Read one key's counter while the dev server runs. `peek` uses no token:
 

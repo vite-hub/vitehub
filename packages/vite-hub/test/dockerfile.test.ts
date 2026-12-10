@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process"
 import { once } from "node:events"
+import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
@@ -117,8 +118,10 @@ describe("vitehub({ docker })", () => {
   interface NitroModuleHost {
     hooks: { hook(name: string, callback: (...args: unknown[]) => unknown): void }
     logger: { warn(message: string): void }
-    options: { commands: Record<string, unknown>, output: { dir: string, serverDir: string }, preset: string, rootDir: string }
+    options: { commands: Record<string, unknown>, output: { dir: string, serverDir: string }, preset: string, rollupConfig?: { output?: { entryFileNames?: string } }, rootDir: string }
   }
+
+  let serverDir = ""
 
   async function build(options: ViteHubOptions, command: "build" | "serve" = "build") {
     const root = await temporaryDir()
@@ -130,8 +133,8 @@ describe("vitehub({ docker })", () => {
     }, command)
     const modules = (config as typeof config & { nitro?: { modules?: unknown[] } }).nitro?.modules ?? []
     const outputDir = join(root, ".output")
-    await mkdir(join(outputDir, "server"), { recursive: true })
-    await writeFile(join(outputDir, "server/index.mjs"), "")
+    serverDir = join(outputDir, "server")
+    await mkdir(serverDir, { recursive: true })
     const compiled: Array<() => unknown> = []
     const nitro: NitroModuleHost = {
       hooks: { hook: (name, callback) => { if (name === "compiled") compiled.push(callback as () => unknown) } },
@@ -139,6 +142,7 @@ describe("vitehub({ docker })", () => {
       options: { commands: {}, output: { dir: outputDir, serverDir: join(outputDir, "server") }, preset: "node-server", rootDir: root },
     }
     for (const module of modules) if (typeof module === "function") await (module as (nitro: NitroModuleHost) => unknown)(nitro)
+    await writeFile(join(serverDir, nitro.options.rollupConfig?.output?.entryFileNames ?? "index.mjs"), "nitro")
     for (const callback of compiled) await callback()
     return readFile(join(outputDir, "Dockerfile"), "utf8").catch(() => undefined)
   }
@@ -148,16 +152,27 @@ describe("vitehub({ docker })", () => {
     expect(text).toContain("#   docker run --init --stop-timeout 50 -p 3000:3000 --env-file .env -v acme-agent-server-data:/app/.vitehub acme-agent-server\n")
     expect(text).toContain("\\\"/healthz\\\"")
     expect(text).toContain("CMD [\"node\",\".output/server/index.mjs\"]\n")
+    expect(text).toContain("\"/app/.output/server/.compile-cache\"]")
+  })
+
+  it("starts the node server through the compile cache entry unless node.compileCache is false", async () => {
+    await build({ host: "node" })
+    expect(await readFile(join(serverDir, "server.mjs"), "utf8")).toBe("nitro")
+    expect(await readFile(join(serverDir, "index.mjs"), "utf8")).toContain("enableCompileCache")
+    const text = await build({ host: "node", node: { compileCache: false } })
+    expect(await readFile(join(serverDir, "index.mjs"), "utf8")).toBe("nitro")
+    expect(existsSync(join(serverDir, "server.mjs"))).toBe(false)
+    expect(text).not.toContain(".compile-cache")
   })
 
   it("adds the Docker CLI and the daemon socket mount when Sandbox Tasks use the container driver", async () => {
-    const text = await build({ host: "node", sandboxTask: true })
+    const text = await build({ host: "node", sandbox: { tasks: true } })
     expect(text).toContain("#   docker run --init --stop-timeout 30 -p 3000:3000 --env-file .env -v acme-agent-server-data:/app/.vitehub -v /var/run/docker.sock:/var/run/docker.sock --group-add $(stat -c %g /var/run/docker.sock) acme-agent-server\n")
     expect(text).toContain("set DOCKER_HOST=tcp://sandbox-host:2376 with")
     expect(text).toContain("The image has no ssh client.")
     expect(text).not.toContain("ssh://")
     expect(text).toContain("WORKDIR /app\nCOPY --from=docker:29-cli /usr/local/bin/docker /usr/local/bin/docker\nCOPY . .output/\n")
-    expect(await build({ host: "node", sandboxTask: { driver: "vercel" } })).not.toContain("docker.sock")
+    expect(await build({ host: "node", sandbox: { tasks: { driver: "vercel" } } })).not.toContain("docker.sock")
   })
 
   it("writes no Dockerfile with docker: false, in development, or on other presets", async () => {

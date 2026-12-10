@@ -34,7 +34,7 @@ import { formatDiagnostics } from "./core/diagnostics.ts"
 import { env, runtimeValueSchema } from "./core/declarations.ts"
 import { createRuntimeRegistry, createSourceContext, markBuiltInServerEnv, markPackageServerEnv, resolveBuildConfig, resolveEnvEntries, validateEnvConfigShape } from "./core/resolve.ts"
 
-export { deploymentServerEnvRegistry } from "./core/resolve.ts"
+export { buildEnvVariableNames, deploymentServerEnvRegistry } from "./core/resolve.ts"
 import { parseSchema } from "./schema.ts"
 import {
   isRuntimeEnvEntry as isEnvEntry,
@@ -84,6 +84,7 @@ export { env }
 
 export interface EnvVitePluginAPI {
   createServerEnvRegistry: (declarations: EnvRuntimeConfigOptions | undefined) => EnvRuntimeRegistry
+  describeServerEnv: () => ReturnType<typeof describeServerEnv>
   /** `VITEHUB_SECRET`, which `deriveSecret()` and `seal()` read at runtime. Optional here: features that need it say so. */
   deploymentEnv: DeploymentEnvContribution
   getPublicEnv: () => Record<string, unknown>
@@ -281,6 +282,7 @@ export function hubEnv(options: EnvOptions = {}): EnvVitePlugin {
     name: ENV_VITE_PLUGIN_NAME,
     api: {
       createServerEnvRegistry,
+      describeServerEnv: () => describeServerEnv(serverRegistry),
       deploymentEnv: () => [{ names: ["VITEHUB_SECRET"], required: false, secret: true, hasDefault: false, owners: ["env"] }],
       getPublicEnv,
       getServerEnvRegistry,
@@ -298,6 +300,10 @@ export function hubEnv(options: EnvOptions = {}): EnvVitePlugin {
       return { resolve: { noExternal: envNoExternal(config.resolve?.noExternal) } }
     },
     async config(config, env) {
+      if (Reflect.get(config, "vitehubEnvMetadataOnly") === true) {
+        serverRegistry = createServerEnvRegistry(resolveDeclarations(options, config)?.server)
+        return
+      }
       let developmentSecret: string | undefined
       let developmentSecretGenerated = false
       let developmentSecretEnvKey: string | undefined
@@ -329,6 +335,7 @@ export function hubEnv(options: EnvOptions = {}): EnvVitePlugin {
       }
     },
     async configResolved(config) {
+      if (Reflect.get(config, "vitehubEnvMetadataOnly") === true) return
       const projectRoot = resolveProjectRoot(config.root)
       const configStateId = String(Object.getOwnPropertyDescriptor(config, configStateKey)?.value ?? "")
       const state = pendingConfigStates.get(configStateId) ?? resolvedStates.get(projectRoot)

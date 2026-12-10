@@ -4,6 +4,8 @@ import type { ViteHubConsoleRecord } from "@vite-hub/internal/console"
 import type { ViteHubDefinitionField } from "@vite-hub/internal/inspect"
 import type { EmailOutboxDelivery, EmailOutboxMessage } from "./outbox.ts"
 
+export { outboxRuntimeId as emailOutboxRuntimeId } from "#vitehub/email/definition"
+
 export type { EmailOutboxAttachment, EmailOutboxDelivery, EmailOutboxMessage } from "./outbox.ts"
 
 /** One row of `vitehub email outbox list`. Bodies, headers, and attachments are not included. */
@@ -105,7 +107,7 @@ function consoleRecord(message: EmailOutboxMessage): ViteHubConsoleRecord {
     { label: "Provider", value: message.provider },
     { label: "Delivery", value: formatEmailOutboxDelivery(message.delivery) },
     { label: "Captured", value: message.capturedAt },
-    ...(message.scheduledAt ? [{ label: "Scheduled at", value: message.scheduledAt }] : []),
+    ...(message.delay ? [{ label: "Delay", value: message.delay }] : []),
     { label: "Headers", value: headers.length ? headers.map(([name, value]) => `${name}: ${value}`).join("\n") : "None" },
     {
       label: "Attachments",

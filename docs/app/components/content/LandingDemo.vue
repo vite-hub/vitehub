@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import QueueStage from "~/components/landing-demo/QueueStage.vue";
-import { highlightLines, highlightedPreClass, langOfPath, plainLines } from "~/utils/highlight";
-import { demoState, demoTabs, isLandingDemoName, landingDemos, lastStepAt, rowAt, rowStates } from "~/utils/landing-demo";
-import type { ChatMessage, DemoTab, ResultRow, SurfaceLine } from "~/utils/landing-demo";
+import { highlightedPreClass, plainLines } from "~/utils/highlight-plain";
+import { demoPanes, demoState, demoTabs, isLandingDemoName, lastStepAt, loadLandingDemo, rowAt, rowStates } from "~/utils/landing-demo/runtime";
+import type { ChatMessage, DemoPane, DemoTab, ResultRow, SurfaceLine } from "~/utils/landing-demo/runtime";
 import { useDemoPlayer } from "~/utils/landing-demo/player";
 import { queueFrame, queuePlan } from "~/utils/landing-demo/queue";
 
@@ -11,18 +11,20 @@ const props = defineProps<{
 }>();
 
 if (!isLandingDemoName(props.name)) throw new Error(`No landing demo named "${props.name}".`);
-const spec = landingDemos[props.name];
-const { tabs, at } = demoTabs(spec);
+const name = props.name;
 const framework = useFramework();
 const frameworkKey = computed(() => (framework.value === "Nuxt" ? "nuxt" : "vite"));
 const configPath = computed(() => (framework.value === "Nuxt" ? "nuxt.config.ts" : "vite.config.ts"));
 
-interface Pane { id: string; tab: number; code: string; path: string; framework?: "nuxt" | "vite" }
-const panes = tabs.flatMap((tab, index): Pane[] => tab.kind === "file"
-  ? [{ id: `${index}`, tab: index, code: tab.code, path: tab.path }]
-  : (["nuxt", "vite"] as const).map((key) => ({ id: `${index}:${key}`, tab: index, code: tab.config[key], path: key === "nuxt" ? "nuxt.config.ts" : "vite.config.ts", framework: key })));
-const { data: highlighted } = await useAsyncData(`landing-demo-${props.name}`, async () =>
-  Object.fromEntries(await Promise.all(panes.map(async (pane) => [pane.id, await highlightLines(pane.code, langOfPath(pane.path))] as const))));
+const highlightPath = `/api/_docs/landing-demo/${name}.json`;
+if (import.meta.server) prerenderRoutes([highlightPath]);
+const highlightedRequest = useAsyncData(
+  `landing-demo-${name}`,
+  () => $fetch<Record<string, string[]>>(highlightPath),
+);
+const [spec, { data: highlighted }] = await Promise.all([loadLandingDemo(name), highlightedRequest]);
+const { tabs, at } = demoTabs(spec);
+const panes = demoPanes(tabs);
 const linesOf = (id: string, code: string) => highlighted.value?.[id] ?? plainLines(code);
 
 const root = useTemplateRef<HTMLElement>("root");
@@ -56,7 +58,7 @@ const openPath = computed(() => {
   const tab = tabs[openTab.value];
   return !tab ? "" : tab.kind === "config" ? configPath.value : tab.path;
 });
-const paneOn = (pane: Pane) => pane.tab === openTab.value && (!pane.framework || pane.framework === frameworkKey.value);
+const paneOn = (pane: DemoPane) => pane.tab === openTab.value && (!pane.framework || pane.framework === frameworkKey.value);
 
 function replay() {
   picked.value = undefined;

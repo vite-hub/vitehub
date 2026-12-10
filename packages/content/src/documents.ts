@@ -109,6 +109,11 @@ export interface DocumentsOptions<TFields extends ContentFields> {
    */
   search?: ReadonlyArray<keyof TFields & string | "body" | "id">
   /**
+   * The order of `list()` and the Console list when the call gives no `sort`, such as
+   * `{ field: 'date', direction: 'desc' }`. `field` names one of the fields. Defaults to id order.
+   */
+  sort?: { field: keyof TFields & string, direction?: "asc" | "desc" }
+  /**
    * Comark components that bodies may use, keyed by tag, such as `alert` for `::alert`. Editors such as the Console
    * offer them in their insert menu. Content still stores and returns the Markdown as written.
    */
@@ -239,6 +244,7 @@ export interface DocumentsDefinition<TFields extends ContentFields = ContentFiel
   /** The globs with `{locale}`, as the definition wrote them, when the collection has locales. */
   readonly localePaths?: readonly string[]
   readonly search?: ReadonlyArray<string>
+  readonly sort?: { readonly field: string, readonly direction: "asc" | "desc" }
   readonly components?: Readonly<Record<string, DocumentComponent>>
 }
 
@@ -296,6 +302,7 @@ export function documents<const TFields extends ContentFields>(options: Document
   if (options.search !== undefined && (!Array.isArray(options.search) || options.search.some(field => String(field) !== field))) {
     throw contentErrorDiagnostics.CONTENT_DOCUMENTS_OPTIONS_INVALID({ problem: `documents(${JSON.stringify(display)}) search must be a list of field names.` })
   }
+  const sort = sortOption(display, options.sort, options.fields)
   assertUrl("documents", display, options.url, options.fields, locales !== undefined)
   const definition: { -readonly [K in keyof DocumentsDefinition<TFields>]: DocumentsDefinition<TFields>[K] } = {
     [collectionDefinition]: true,
@@ -311,6 +318,7 @@ export function documents<const TFields extends ContentFields>(options: Document
     definition.localePaths = [...globs]
   }
   if (options.search) definition.search = [...options.search]
+  if (sort) definition.sort = sort
   if (options.components !== undefined) definition.components = documentComponents(display, options.components)
   if (options.url !== undefined) definition.url = options.url
   const markdown = markdownOption("documents", display, options.markdown, options.url)
@@ -374,6 +382,19 @@ function titleFieldOption(helper: string, path: string, value: unknown, fields: 
     throw contentErrorDiagnostics.CONTENT_DOCUMENTS_LABEL_INVALID({ problem: `${helper}(${JSON.stringify(path)}) titleField must name one of its fields, such as 'title'.` })
   }
   return value
+}
+
+function sortOption(path: string, value: unknown, fields: ContentFields): { field: string, direction: "asc" | "desc" } | undefined {
+  if (value === undefined) return
+  const field: unknown = Object(value) === value ? Reflect.get(Object(value), "field") : undefined
+  const direction: unknown = Object(value) === value ? Reflect.get(Object(value), "direction") : undefined
+  if (String(field) !== field || !Object.hasOwn(fields, field)) {
+    throw contentErrorDiagnostics.CONTENT_DOCUMENTS_SORT_INVALID({ problem: `documents(${JSON.stringify(path)}) sort.field must name one of its fields, such as 'date'.` })
+  }
+  if (direction !== undefined && direction !== "asc" && direction !== "desc") {
+    throw contentErrorDiagnostics.CONTENT_DOCUMENTS_SORT_INVALID({ problem: `documents(${JSON.stringify(path)}) sort.direction must be 'asc' or 'desc'.` })
+  }
+  return { field, direction: direction ?? "asc" }
 }
 
 const componentTag = /^[a-z][a-z0-9-]*$/
@@ -778,6 +799,16 @@ export function normalizeFrontmatter(data: unknown): { data: Record<string, unkn
   return { data: normalized }
 }
 
+/** Put declared fields first, in collection order, and keep the remaining fields in input order. */
+export function orderFrontmatter(values: Record<string, unknown>, fields: Iterable<string>): Record<string, unknown> {
+  const own = new Map(Object.entries(values))
+  const ordered: Record<string, unknown> = {}
+  for (const field of fields) {
+    if (own.has(field)) ordered[field] = own.get(field)
+  }
+  return Object.assign(ordered, values)
+}
+
 /**
  * JSON Schema for the frontmatter, for forms and tools. A Zod `Date` field, such as `z.coerce.date()`, becomes a
  * `date-time` string. Fields without a Standard JSON Schema, such as plain Valibot schemas, become `{}`.
@@ -856,7 +887,7 @@ export interface ParsedDocumentFile {
   body: string
 }
 
-const yamlOptions = { lineWidth: 0 } as const
+export const yamlOptions = { lineWidth: 0 } as const
 
 function yamlIssue(cause: unknown, what: string): ContentFieldIssue {
   return { message: `${what} is not valid YAML: ${cause instanceof Error ? cause.message.split("\n")[0] : String(cause)}`, path: [] }

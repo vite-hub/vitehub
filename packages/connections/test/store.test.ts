@@ -7,6 +7,23 @@ import { describe, expect, it, vi } from "vitest"
 
 import { createDatabaseConnectionStore } from "../src/store.ts"
 
+it("reads safe bigint expiries without rounding out-of-range values", async () => {
+  const client = createClient({ intMode: "bigint", url: ":memory:" })
+  try {
+    const db = drizzle({ client })
+    const store = createDatabaseConnectionStore({ db, encryptionKeys: [new Uint8Array(32).fill(9)] })
+    const authorization = { actor: "user:local", expiresAt: Date.now() + 60_000, name: "mail", redirectUri: "https://app.example/callback", state: "bigint", verifier: "verifier" }
+    await store.authorizations.put(authorization)
+    expect(await store.authorizations.take(authorization.state)).toEqual(authorization)
+    await store.authorizations.put(authorization)
+    await db.run(sql`UPDATE vitehub_connection_authorizations SET expires_at = 9007199254740993 WHERE state = 'bigint'`)
+    await expect(store.authorizations.take(authorization.state)).rejects.toMatchObject({ name: "ValiError" })
+  }
+  finally {
+    client.close()
+  }
+})
+
 describe("stored Connection scopes", () => {
   it("rejects corrupt scopes instead of reporting a partial grant", async () => {
     const client = createClient({ url: ":memory:" })
@@ -54,7 +71,7 @@ describe("approval execution leases", () => {
     try {
       const db = drizzleD1(await worker.getD1Database("DB"))
       const store = createDatabaseConnectionStore({ db, encryptionKeys: [new Uint8Array(32).fill(9)] })
-      await store.approvals.create({ id: "d1", name: "mail", actor: "agent:test", action: "mail.write", input: {}, status: "pending", createdAt: "2026-09-30T00:00:00.000Z" })
+      await store.approvals.create({ id: "d1", name: "mail", actor: "agent:test", action: "mail.write", input: {}, status: "pending", createdAt: new Date("2026-09-30T00:00:00.000Z") })
       expect(await store.approvals.renew("d1", "2026-09-30T00:10:00.000Z")).toBe(false)
       expect(await store.approvals.transition("d1", "pending", "approved", { executionExpiresAt: "2026-09-30T00:05:00.000Z" })).toMatchObject({ status: "approved" })
       expect(await store.approvals.renew("d1", "2026-09-30T00:10:00.000Z")).toBe(true)
@@ -70,13 +87,10 @@ describe("approval execution leases", () => {
     }
   }, 30_000)
 
-  it("adds leases to an existing approvals table and only renews active executions", async () => {
+  it("only renews active executions", async () => {
     const client = createClient({ url: ":memory:" })
     try {
       const db = drizzle({ client: client })
-      await db.run(
-        sql`CREATE TABLE vitehub_connection_approvals (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, input TEXT NOT NULL, status TEXT NOT NULL, trace_id TEXT, invocation_id TEXT, created_at TEXT NOT NULL, decided_at TEXT, decided_by TEXT, error TEXT)`,
-      )
       const store = createDatabaseConnectionStore({
         db,
         encryptionKeys: [new Uint8Array(32).fill(9)],
@@ -88,7 +102,7 @@ describe("approval execution leases", () => {
         action: "mail.write",
         input: {},
         status: "pending",
-        createdAt: "2026-09-30T00:00:00.000Z",
+        createdAt: new Date("2026-09-30T00:00:00.000Z"),
       })
       await store.approvals.transition("a1", "pending", "approved", {
         decidedAt: "2026-09-30T00:00:00.000Z",
@@ -98,7 +112,7 @@ describe("approval execution leases", () => {
       await store.approvals.recover("2026-09-30T00:06:00.000Z")
       expect(await store.approvals.get("a1")).toMatchObject({
         status: "approved",
-        decidedAt: "2026-09-30T00:00:00.000Z",
+        decidedAt: new Date("2026-09-30T00:00:00.000Z"),
       })
       await store.approvals.recover("2026-09-30T00:10:00.000Z")
       expect(await store.approvals.get("a1")).toMatchObject({
@@ -162,10 +176,10 @@ it.each(["pending", "executed"] as const)("paginates %s approvals without skippi
         action: "mail.write",
         input: {},
         status,
-        createdAt: "2026-09-30T00:00:00.000Z",
+        createdAt: new Date("2026-09-30T00:00:00.000Z"),
       })
     }
-    await store.approvals.create({ id: "other-connection", name: "calendar", actor: "agent:test", action: "calendar.write", input: {}, status, createdAt: "2026-09-30T00:00:00.000Z" })
+    await store.approvals.create({ id: "other-connection", name: "calendar", actor: "agent:test", action: "calendar.write", input: {}, status, createdAt: new Date("2026-09-30T00:00:00.000Z") })
     const first = await store.approvals.list({ name: "mail", status })
     expect(first.approvals.map(approval => approval.id)).toEqual(Array.from({ length: 100 }, (_, index) => `approval-${204 - index}`))
     expect(first.nextCursor).toBe("approval-105")

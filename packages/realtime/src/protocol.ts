@@ -1,9 +1,6 @@
 import * as decoding from "lib0/decoding"
 import * as encoding from "lib0/encoding"
 import type { RealtimeReadOnlyReason, RealtimeResetReason, RealtimeWorkspaceChange } from "./types.ts"
-import { normalizeSafeWorkspacePath } from "@vite-hub/workspace/internal/path"
-
-import { realtimeErrorDiagnostics } from "./error-diagnostics.ts"
 
 export const messageWorkspaceChange = 4
 /** Server-to-client JSON control frame: the room session on open, or a reset before closing. */
@@ -70,14 +67,15 @@ export function decodeRealtimeControlPayload(decoder: decoding.Decoder): Realtim
 
 function validPath(value: unknown): value is string {
   if (typeof value !== "string" || value.length === 0 || value.length > 4096 || value.includes("\0")) return false
-
   if (value.startsWith("/") || value.endsWith("/") || value.includes("\\") || value.includes("//") || /^[a-z]:/i.test(value)) return false
-  try {
-    return normalizeSafeWorkspacePath(value) === value
-  }
-  catch {
-    return false
-  }
+  return value.split("/").every((part, index) => {
+    const withoutStream = part.toLowerCase().split(":", 1)[0]!
+    if (/^(?:\.(?: +[. ]*)?|\.\.(?: +[. ]*)?)$/.test(withoutStream)) return false
+    const normalized = withoutStream.replace(/[ .]+$/, "")
+    if (normalized === ".git" || /^git~\d+$/.test(normalized)) return false
+    if (index === 0 && (normalized === ".vitehub" || /^vitehu~\d+$/.test(normalized))) return false
+    return true
+  })
 }
 
 export function decodeWorkspaceChangePayload(decoder: decoding.Decoder): RealtimeWorkspaceChange | undefined {
@@ -104,19 +102,6 @@ export function encodeWorkspaceChange(change: RealtimeWorkspaceChange): Uint8Arr
   encoding.writeVarUint(encoder, messageWorkspaceChange)
   encoding.writeVarString(encoder, JSON.stringify(change))
   return encoding.toUint8Array(encoder)
-}
-
-export function readAwarenessClientIds(update: Uint8Array): number[] {
-  const decoder = decoding.createDecoder(update)
-  const length = decoding.readVarUint(decoder)
-  if (length > maxAwarenessClients) throw realtimeErrorDiagnostics.REALTIME_TOO_MANY_AWARENESS_CLIENTS({})
-  const clients: number[] = []
-  for (let index = 0; index < length; index++) {
-    clients.push(decoding.readVarUint(decoder))
-    decoding.readVarUint(decoder)
-    decoding.readVarString(decoder)
-  }
-  return clients
 }
 
 export type RealtimeRequestFrame =
