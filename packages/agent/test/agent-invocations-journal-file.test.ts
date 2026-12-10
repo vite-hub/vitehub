@@ -2,6 +2,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import { createClient } from "@libsql/client"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { runAgentInvocationsCli } from "../src/internal/agent-invocations-cli.ts"
@@ -121,12 +122,12 @@ describe("vitehub agent invocations --database", () => {
     ])
   })
 
-  it("reads an older read-only journal without migrating it", async () => {
+  it("reads a read-only journal without writing to it", async () => {
     const path = join(await temporaryDirectory(), "journal.sqlite")
-    const db = new DatabaseSync(path)
-    db.exec("CREATE TABLE custom_invocations (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, status TEXT NOT NULL, record TEXT NOT NULL)")
-    db.prepare("INSERT INTO custom_invocations (id, status, record) VALUES (?, ?, ?)").run("old", "failed", JSON.stringify(invocation("old", "failed")))
-    db.close()
+    const client = createClient({ url: `file:${path}` })
+    await createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false, tablePrefix: "custom_" }).create(invocation("old", "failed"))
+    await client.execute("PRAGMA journal_mode = DELETE")
+    client.close()
     await chmod(path, 0o444)
     const before = await readFile(path)
 

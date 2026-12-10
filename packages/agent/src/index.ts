@@ -980,7 +980,7 @@ async function runAgentAsWorkflow<
     callerAbortSignal: agentInvocationCallerAbortSignal(input),
     ...(context.request ? { requestUrl: context.request.url } : {}),
     ...(parsedMessageMeta !== undefined ? { parsedMessageMeta } : {}),
-    ...(hasResolvedAgentInvokerInput(input) ? { resolvedInvoker: true, resolvedInvokerReplay: agentInvokerInputReplayProvenance(input) } : {}),
+    ...(hasResolvedAgentInvokerInput(input) ? { resolvedInvokerReplay: agentInvokerInputReplayProvenance(input) } : {}),
     runtime: context.runtime,
     runtimeConfig: resolvedContext.runtimeConfig,
     ...(inheritedRun ? { run: inheritedRun } : {}),

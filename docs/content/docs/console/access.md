@@ -112,9 +112,7 @@ Change `console.authorize` in this app so that read-only callers get `'<section>
 
 `'<section>:read'` allows only `kind: 'read'` operations and calls that `readOnlyWhen` marks as reads. It holds on every surface (Console RPC, `vitehub <namespace> --url`, agent tools and MCP) and refuses Schedule runs and writes such as `channels.replay`, `agents.invoke` and `media.upload`, which the Console then hides. With both `'kv:read'` and `'kv'`, the full grant wins.
 
-::warning
-Breaking change: a section grant now includes its writes. `'kv'` sets and deletes keys, `'blob'` uploads and deletes blobs, and `'rate-limits'` resets counters. For a read-only role, grant `'<section>:read'`, such as `{ sections: ['kv:read', 'blob:read'] }`.
-::
+A section grant includes its writes. `'kv'` sets and deletes keys, `'blob'` uploads and deletes blobs, and `'rate-limits'` resets counters. For a read-only role, grant `'<section>:read'`, such as `{ sections: ['kv:read', 'blob:read'] }`.
 
 ## Grant one Blob store
 

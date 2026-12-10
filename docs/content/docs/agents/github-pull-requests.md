@@ -115,8 +115,6 @@ The Workspace gets the pull request checkout at `pullRequest.workspace.mount`.
 | `{ mount: "path" }` | The specified path |
 | `false` | No checkout |
 
-To keep the former default, set `workspace: { mount: "portal" }`. To keep the root mount formerly used by `workspace: {}`, set `workspace: true`.
-
 With the Workspace, the Channel also adds the `vitehub-resolving-merge-conflicts` Skill at `.agents/skills/vitehub-resolving-merge-conflicts/SKILL.md`. The prompt tells the Agent to use it for merge and rebase conflicts. Without the Workspace, the prompt gives the same steps in one line.
 
 The checkout uses the exact head SHA, so the pull request loads before the Invocation starts. If that fails, the delivery fails with `AGENT_R0370` and the GitHub error, such as a connection reset, 401, or 404. With `workspace: false`, pull request details are best effort: a failure leaves them out and sets `pullRequest.metadata.unavailable`.

@@ -159,9 +159,6 @@ Sessions still report presence, and `kind: 'edit'` shows who edits. `acquire()` 
 
 ## Live editing
 
-> [!NOTE]
-> The live editor was part of the Console that the app served, which is removed. The Console edits with the edit lease. The rooms below stay for [your own live editor](#build-your-own-live-editor).
-
 With Realtime, several people edit one Markdown document at the same time. Turn on Realtime next to Content:
 
 ::tabs{sync="framework"}

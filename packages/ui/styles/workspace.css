@@ -1,0 +1,16 @@
+/* Pin the layer order, so utility classes on a part override its defaults below. */
+@layer theme, base, comark, components, utilities;
+@import "@xterm/xterm/css/xterm.css" layer(components);
+@import "../theme-focus-ring.css";
+@import "../registry/status/status.css";
+@import "../registry/copy-button/copy-button.css";
+@import "../registry/motion/motion.css";
+@import "../registry/tooltip/tooltip.css";
+@import "../registry/device-frame/device-frame.css";
+@import "../registry/code-block/code-block.css";
+@import "../registry/code-view/code-view.css";
+@import "../registry/file-tree/file-tree.css";
+@import "../registry/markdown/markdown.css";
+@import "./tokens.css";
+@import "./workspace-parts.css";
+@import "./visually-hidden.css";

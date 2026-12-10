@@ -113,7 +113,7 @@ describe("built-in Channel discovery", () => {
   it("finds namespace calls and ignores plain options under built-in names", () => {
     expect(uses(`
       import { defineAgent } from "vite-hub/agent"
-      import * as channels from "@vite-hub/agent/channels"
+      import * as channels from "@vite-hub/channels/adapters"
       export default defineAgent({
         channels: {
           discord: channels.discord({ adapter: true }),
@@ -200,7 +200,7 @@ describe("built-in Channel discovery", () => {
   it.each(["", " = fallback"])("preserves factory kinds in shorthand and renamed namespace bindings: %s", initializer => {
     expect(uses(`
       import { defineAgent } from "vite-hub/agent"
-      import * as channels from "@vite-hub/agent/channels"
+      import * as channels from "vite-hub/channels/adapters"
       const { telegram${initializer}, github: repo } = channels
       export default defineAgent({ channels: { support: telegram, repo } })
     `)).toEqual([{ kind: "telegram", keys: [] }, { kind: "github", keys: [] }])
@@ -1164,13 +1164,13 @@ describe("built-in Channel discovery", () => {
 })
 
 describe("Telegram adapter Env requirements", () => {
-  it.each(["vite-hub/channels/adapters", "vite-hub/agent/channels"])("discovers the required token in source that imports %s", async (importPath) => {
+  it("discovers the required token in source that imports vite-hub/channels/adapters", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-channel-env-"))
     try {
       await mkdir(join(root, "server", "agents"), { recursive: true })
       await writeFile(join(root, "server", "agents", "support.ts"), `
         import { defineAgent } from "vite-hub/agent"
-        import { telegram } from "${importPath}"
+        import { telegram } from "vite-hub/channels/adapters"
         export default defineAgent({ channels: { telegram: telegram({ mode: "webhook" }) } })
       `)
       expect(discoverAgentChannelEnv({ rootDir: root }).telegram?.botToken?.required).toBe(true)

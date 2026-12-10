@@ -145,41 +145,6 @@ it('prunes only the delivery payloads that crossed the window since the last pru
   await inbox.close()
 })
 
-it('imports an older inbox file once and converts its waits and leases', async () => {
-  const root = await directory()
-  const legacyPath = join(root, 'pull-request-inbox.sqlite')
-  const legacy = new DatabaseSync(legacyPath)
-  legacy.exec(`CREATE TABLE pr_snapshots (repository TEXT, number INTEGER, value TEXT NOT NULL, PRIMARY KEY(repository,number));
-    CREATE TABLE deliveries (id TEXT PRIMARY KEY, event TEXT, received INTEGER, payload TEXT, result TEXT);
-    CREATE TABLE inbox_meta (key TEXT PRIMARY KEY, value TEXT);`)
-  const base = { repository: 'Vite-Hub/ViteHub', generation: 3, handled: 3, dirtyAt: 1, nextAt: 0, attempts: 0, hydrated: true, refresh: false, feedbackRefresh: false,
-    comments: {}, reviews: {}, reviewComments: {}, checks: {}, statuses: {}, threads: [], reasons: [] }
-  const insert = legacy.prepare('INSERT INTO pr_snapshots VALUES (?,?,?)')
-  insert.run(repository, 7, JSON.stringify({ ...base, number: 7, pr: pr(7), status: 'waiting', lease: null, leaseUntil: 0,
-    waitForChecks: { headSha: 'head-7', contextKey: 'context', knownFailures: [] } }))
-  insert.run(repository, 8, JSON.stringify({ ...base, number: 8, pr: pr(8), generation: 4, status: 'working', lease: 'old-lease', leaseUntil: Date.now() + 60_000 }))
-  insert.run(repository, 9, JSON.stringify({ ...base, number: 9, pr: pr(9), status: 'attention', lease: null, leaseUntil: 0, generation: 5 }))
-  insert.run(repository, 10, '{"not":"a snapshot"}')
-  legacy.prepare('INSERT INTO inbox_meta VALUES (?,?)').run(`bootstrap-rest-v1:${repository}`, JSON.stringify({ at: '2026-09-30T00:00:00Z' }))
-  legacy.prepare('INSERT INTO inbox_meta VALUES (?,?)').run(`snapshot-probe:${repository}:7`, '123')
-  legacy.prepare('INSERT INTO deliveries VALUES (?,?,?,?,?)').run('delivery-1', 'issue_comment', Date.now(), '{}', '{}')
-  legacy.close()
-
-  const inbox = new PullRequestInbox({ path: join(root, 'state.sqlite'), repositories: [repository] })
-  await inbox.setMeta(`bootstrap-rest-v1:${repository}`, { at: '2026-10-01T00:00:00Z' })
-  expect(await inbox.importLegacyFile(legacyPath)).toEqual({ imported: true, snapshots: 3, skipped: 1, deliveries: 1 })
-  expect(await inbox.importLegacyFile(legacyPath)).toMatchObject({ imported: false })
-  expect((await inbox.get(repository, 7))?.wait).toEqual({ headSha: 'head-7', reason: 'checks', evidenceKey: 'context' })
-  expect(await inbox.get(repository, 8)).toMatchObject({ lease: null, status: 'ready' })
-  expect((await inbox.get(repository, 9))?.status).toBe('ready')
-  expect(await inbox.meta(`bootstrap-rest-v1:${repository}`)).toEqual({ at: '2026-10-01T00:00:00Z' })
-  expect(await inbox.meta(`snapshot-probe:${repository}:7`)).toBeUndefined()
-  const duplicate = await inbox.ingest('delivery-1', 'issue_comment', { repository: { full_name: repository }, action: 'created', issue: { number: 7, pull_request: {} }, comment: { id: 3, body: 'Again', user: { login: 'human' } } })
-  expect(duplicate.duplicate).toBe(true)
-  expect((await inbox.claim(5)).map(claim => claim.snapshot.number)).toEqual([8, 9])
-  await inbox.close()
-})
-
 it('finds stack parents in the summary through the refs index instead of every PR value', async () => {
   const state = createLibsqlAgentState({ url: `file:${join(await directory(), 'state.db')}` })
   const storage = state.extension('babysitter')
@@ -200,37 +165,4 @@ it('finds stack parents in the summary through the refs index instead of every P
   const plan = (await execute(`EXPLAIN QUERY PLAN ${statement}`, args)).map(row => String(row.detail)).join('\n')
   expect(plan).toMatch(/SEARCH parent USING INDEX vitehub_agent_state_babysitter_pull_requests_refs/)
   await state.disconnect()
-})
-
-it('moves the JSON columns of a version 1 inbox last and fills its pending heads', async () => {
-  const path = join(await directory(), 'inbox.db')
-  const db = new DatabaseSync(path)
-  db.exec(`CREATE TABLE vitehub_babysitter_schema_version (version INTEGER PRIMARY KEY);
-    INSERT INTO vitehub_babysitter_schema_version VALUES (1);
-    CREATE TABLE vitehub_babysitter_pull_requests (scope TEXT NOT NULL, repository TEXT NOT NULL, number INTEGER NOT NULL,
-      value TEXT NOT NULL, summary TEXT NOT NULL, status TEXT NOT NULL, generation INTEGER NOT NULL, handled INTEGER NOT NULL,
-      dirty_at INTEGER NOT NULL, next_at INTEGER NOT NULL, lease TEXT, lease_until INTEGER NOT NULL, waiting INTEGER NOT NULL,
-      progress_blocked INTEGER NOT NULL, state TEXT, head_sha TEXT, head_ref TEXT, base_ref TEXT, PRIMARY KEY(scope, repository, number));
-    CREATE TABLE vitehub_babysitter_deliveries (scope TEXT NOT NULL, id TEXT NOT NULL, event TEXT, received INTEGER NOT NULL,
-      payload TEXT, result TEXT, PRIMARY KEY(scope, id));
-    CREATE TABLE vitehub_babysitter_meta (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT, PRIMARY KEY(scope, key));`)
-  const insert = db.prepare(`INSERT INTO vitehub_babysitter_pull_requests VALUES ('', ?, ?, ?, '{}', 'waiting', 1, 1, 0, 0, ?, 0, ?, 0, 'open', 'h', 'f', 'main')`)
-  insert.run(repository, 1, JSON.stringify({ wait: { headSha: 'a' } }), null, 1)
-  insert.run(repository, 2, JSON.stringify({ lease: 't', sourcePushHeads: ['b'], prospectivePush: { token: 't', heads: ['c', 'b'] } }), 't', 0)
-  insert.run(repository, 3, JSON.stringify({ lease: 't', prospectivePush: { token: 'old', heads: ['d'] } }), 't', 0)
-  insert.run(repository, 4, 'not json', null, 0)
-  db.close()
-  const inbox = new PullRequestInbox({ path, repositories: [repository] })
-  await inbox.metaNumber('init')
-  await inbox.close()
-  const migrated = new DatabaseSync(path)
-  const columns = migrated.prepare(`SELECT name FROM pragma_table_info('vitehub_babysitter_pull_requests')`).all().map(row => row.name)
-  expect(columns.slice(-4)).toEqual(['wait_head', 'lease_heads', 'summary', 'value'])
-  const rows = migrated.prepare('SELECT number, wait_head, lease_heads, value FROM vitehub_babysitter_pull_requests ORDER BY number').all()
-  expect(rows.map(row => [row.number, row.wait_head, row.lease_heads && JSON.parse(String(row.lease_heads)).sort()])).toEqual([
-    [1, 'a', null], [2, null, ['b', 'c']], [3, null, []], [4, null, null],
-  ])
-  expect(rows[3]?.value).toBe('not json')
-  expect(migrated.prepare('SELECT MAX(version) AS version FROM vitehub_babysitter_schema_version').get()?.version).toBe(2)
-  migrated.close()
 })

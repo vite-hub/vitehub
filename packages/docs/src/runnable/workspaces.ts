@@ -53,9 +53,7 @@ export function checkWorkspacePageIds(pages: readonly WorkspacePage[]): void {
 }
 
 /**
- * Fails the build when two lessons, two examples, or two snapshots get one id, configured or from a page. A configured
- * lesson `learn-first-kv` and the page `/learn/first-kv` collide, and so do the lesson of `/playground/kv` and the
- * snapshot `playground-kv` of an example `kv`.
+ * Fails the build when two lessons, two examples, or two snapshots get one id.
  */
 export function checkRunnableIds(lessons: readonly RunnableTutorialSource[], examples: readonly PlaygroundTemplateSource[]): void {
   const seen = new Map<string, string>()

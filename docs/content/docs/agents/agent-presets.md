@@ -158,7 +158,7 @@ const detailed = defineAgent({
 })
 ```
 
-To put options next to the preset, use `extends: [notes, options]`, such as `defineAgent({ extends: [notes, { format: 'detailed' }] })`. The block and tuple combine, and the tuple wins on the same key. The legacy `extends` plus `options` form still works but cannot mix with either.
+To put options next to the preset, use `extends: [notes, options]`, such as `defineAgent({ extends: [notes, { format: 'detailed' }] })`. The block and tuple combine, and the tuple wins on the same key. The `options` key of the same Agent cannot mix with either.
 
 ## Option defaults and overrides
 

@@ -17,7 +17,7 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
   codes: {
     // Runtime errors.
     KV_INVALID_CLEAR_OPTIONS: {
-      why: "`kv.clear()` needs an options object with an optional string `prefix`, or no argument. It rejects a legacy string argument before deleting any keys.",
+      why: "`kv.clear()` needs an options object with an optional string `prefix`, or no argument. It rejects a string argument before deleting any keys.",
       fix: "Use `kv.clear({ prefix: 'drafts:' })` to clear the keys below `drafts`, or `kv.clear()` to clear the whole store.",
     },
     KV_INVALID_CURSOR: {
@@ -123,12 +123,8 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
         : "Set `kv.stores` to an object of named stores, such as `kv: { stores: { default: { driver: 'redis' } } }`.",
     },
     KV_INVALID_DRIVER: {
-      why: ({ driver, renamed }: { driver: string, renamed?: string }) => renamed
-        ? `\`kv.driver\` is ${driver}. ViteHub renamed this driver to "${renamed}", and it does not read ${driver}.`
-        : `\`kv.driver\` ${driver} is not a KV driver.`,
-      fix: ({ renamed }: { driver: string, renamed?: string }) => renamed
-        ? `Set \`kv: { driver: "${renamed}" }\`.`
-        : "Set `kv.driver` to \"cloudflare\", \"database\", \"deno-kv\", \"fs-lite\", \"redis\", or \"upstash\".",
+      why: ({ driver }: { driver: string }) => `\`kv.driver\` ${driver} is not a KV driver.`,
+      fix: "Set `kv.driver` to \"cloudflare\", \"database\", \"deno-kv\", \"fs-lite\", \"redis\", or \"upstash\".",
     },
     KV_INVALID_REMOTE: {
       why: ({ store }: { store: string }) => `\`remote\` of the KV store "${store}" must be \`true\` or \`false\`.`,
@@ -177,7 +173,7 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: ({ drivers, driver, key, stores }: { drivers: readonly string[], driver?: string, key: string, path: string, stores?: true }) => stores
         ? `Move \`${key}\` into a store under \`stores\`, for example \`stores: { default: { driver: "fs-lite" } }\`.`
         : drivers.length && !driver
-          ? `Set \`driver\` to ${drivers.map(name => `"${name}"`).join(" or ")}, which reads \`${key}\`. ViteHub renamed some drivers, so replace an old driver name with one of these.`
+          ? `Set \`driver\` to ${drivers.map(name => `"${name}"`).join(" or ")}, which reads \`${key}\`.`
           : drivers.length
             ? `Remove \`${key}\`, or set \`driver\` to ${drivers.map(name => `"${name}"`).join(" or ")}, which reads it.`
             : `Remove \`${key}\`. A KV store takes \`driver\`, \`remote\`, and the options of its driver.`,

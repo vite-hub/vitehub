@@ -39,10 +39,7 @@ export function defineWorkflow<TPayload = undefined, TResult = unknown>(definiti
   run: (event: WorkflowRunEvent<TPayload>, step: WorkflowStep) => TResult | Promise<TResult>
   schema?: undefined
 }): WorkflowDefinition<TPayload, TResult>
-export function defineWorkflow(definition: unknown, ...removed: unknown[]): WorkflowDefinition {
-  if (typeof definition === "string" || typeof definition === "function" || removed.length) {
-    throw workflowErrorDiagnostics.WORKFLOW_C0015({ message: "`defineWorkflow(name, handler, options)` was removed. The file path is the Workflow name. Pass one object: `defineWorkflow({ run })`." })
-  }
+export function defineWorkflow(definition: unknown): WorkflowDefinition {
   if (!isRecord(definition)) {
     throw workflowErrorDiagnostics.WORKFLOW_C0015({ message: "`defineWorkflow()` expects one object with `run`." })
   }

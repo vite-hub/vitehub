@@ -99,7 +99,7 @@ type Milliseconds = Result<number, "DATABASE_IDEMPOTENCY_INVALID_OPTIONS" | "RUN
 function readMilliseconds(value: Duration | undefined, option: "timeout" | "ttl", fallback: number): Milliseconds {
   if (value === undefined) return [undefined, fallback]
   try {
-    const milliseconds = parseDuration(value, option, "ceil", "s")
+    const milliseconds = parseDuration(value, option, "ceil")
     return milliseconds > 0 ? [undefined, milliseconds] : [databaseErrorDiagnostics.DATABASE_IDEMPOTENCY_INVALID_OPTIONS({ option }), undefined]
   }
   catch (error) {

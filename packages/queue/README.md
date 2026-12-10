@@ -316,5 +316,3 @@ When the name can refer to more than one queue, `send()`, `defer()`, `stage()`, 
 `useQueue(topic)` binds to one runtime name. You can also narrow `topic` before you call `useQueue(topic)`.
 
 For a name read from external input, check it against your own list before you call `useQueue()`. At runtime, `send()` throws `QUEUE_DEFINITION_NOT_FOUND` for an unknown name. A Queue with a `schema` validates its payload at runtime. Validate external payloads in your application if the Queue has no schema.
-
-This is a breaking change: replace `useQueue(name).send({ payload, ...options })` with `useQueue(name).send(payload, options)`. There is no envelope detection. Existing envelope objects are delivered whole as payloads.

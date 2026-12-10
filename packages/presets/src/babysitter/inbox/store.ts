@@ -179,8 +179,6 @@ const databaseNow = "CAST(ROUND((julianday('now') - 2440587.5) * 86400000) AS IN
 const clockSampleIntervalMs = 30_000
 const ciEvidencePrefix = 'ci-evidence:v1:'
 const ciEvidenceAtPrefix = 'ci-evidence-at:v1:'
-const legacyRecordSchema = v.record(v.string(), v.unknown())
-const legacyWaitSchema = v.object({ headSha: v.pipe(v.string(), v.minLength(1)), contextKey: v.pipe(v.string(), v.minLength(1)) })
 const summarySchema = v.object({
   repository: v.string(), number: v.number(), head: v.optional(v.string()), mergeReady: v.optional(v.boolean()), generation: v.number(), handled: v.number(),
   status: v.picklist(['ready', 'working', 'waiting', 'terminal']), reasons: v.array(v.string()), wait: v.optional(v.unknown()),
@@ -195,22 +193,6 @@ function parseSummary(value: unknown): GitHubInboxSummary {
   if (reviewPushBudget !== undefined) parsed.reviewPushBudget = parseReviewPushBudget(reviewPushBudget)
   if (dailyPassBudget !== undefined) parsed.dailyPassBudget = parseDailyPassBudget(dailyPassBudget)
   return parsed
-}
-
-function legacySnapshot(raw: unknown): Snapshot | undefined {
-  const record = v.safeParse(legacyRecordSchema, raw)
-  if (!record.success) return undefined
-  const value = { ...record.output }
-  const legacyWait = v.safeParse(legacyWaitSchema, value.waitForChecks)
-  if (!value.wait && legacyWait.success) {
-    value.wait = { headSha: legacyWait.output.headSha, reason: 'checks', evidenceKey: legacyWait.output.contextKey }
-  }
-  if (value.status === 'attention' || value.status === 'working') value.status = value.wait ? 'waiting' : 'ready'
-  value.lease = null
-  value.leaseUntil = 0
-  if (isRuntimeString(value.repository)) value.repository = value.repository.toLowerCase()
-  try { return parseSnapshot(value) }
-  catch { return undefined }
 }
 
 const passing = new Set(['success', 'neutral', 'skipped'])
@@ -329,31 +311,14 @@ export class PullRequestInbox {
         lease_until INTEGER NOT NULL, waiting INTEGER NOT NULL, progress_blocked INTEGER NOT NULL, state TEXT, head_sha TEXT,
         head_ref TEXT, base_ref TEXT, wait_head TEXT, lease_heads TEXT, summary TEXT NOT NULL, value TEXT NOT NULL,
         PRIMARY KEY(scope, repository, number)`
-      if (version === 1) {
-        await tx.execute(`DROP TABLE IF EXISTS ${t.pullRequests}_v2`)
-        await tx.execute(`CREATE TABLE ${t.pullRequests}_v2 (${columns})`)
-        await tx.execute(`INSERT INTO ${t.pullRequests}_v2 (scope, repository, number, status, generation, handled, dirty_at, next_at, lease,
-          lease_until, waiting, progress_blocked, state, head_sha, head_ref, base_ref, wait_head, lease_heads, summary, value)
-          SELECT p.scope, p.repository, p.number, p.status, p.generation, p.handled, p.dirty_at, p.next_at, p.lease, p.lease_until, p.waiting,
-            p.progress_blocked, p.state, p.head_sha, p.head_ref, p.base_ref, json_extract(p.doc, '$.wait.headSha'),
-            CASE WHEN p.lease IS NULL THEN NULL ELSE (SELECT json_group_array(h.head) FROM (
-              SELECT value AS head FROM json_each(p.doc, '$.sourcePushHeads')
-              UNION SELECT value FROM json_each(p.doc, '$.prospectivePush.heads') WHERE json_extract(p.doc, '$.prospectivePush.token')=p.lease) h) END,
-            p.summary, p.value
-          FROM (SELECT *, CASE WHEN json_valid(value) THEN value ELSE '{}' END AS doc FROM ${t.pullRequests}) p`)
-        await tx.execute(`DROP TABLE ${t.pullRequests}`)
-        await tx.execute(`ALTER TABLE ${t.pullRequests}_v2 RENAME TO ${t.pullRequests}`)
-      }
-      else await tx.execute(`CREATE TABLE IF NOT EXISTS ${t.pullRequests} (${columns})`)
+      await tx.execute(`CREATE TABLE IF NOT EXISTS ${t.pullRequests} (${columns})`)
       await tx.execute(`CREATE INDEX IF NOT EXISTS ${t.pullRequests}_head ON ${t.pullRequests}(scope, repository, state, head_sha)`)
       await tx.execute(`CREATE INDEX IF NOT EXISTS ${t.pullRequests}_refs ON ${t.pullRequests}(scope, repository, state, head_ref, base_ref)`)
       await tx.execute(`CREATE INDEX IF NOT EXISTS ${t.pullRequests}_queue ON ${t.pullRequests}(scope, status, dirty_at)`)
-      if (version === 0) {
-        await tx.execute(`CREATE TABLE IF NOT EXISTS ${t.deliveries} (scope TEXT NOT NULL, id TEXT NOT NULL, event TEXT, received INTEGER NOT NULL,
+      await tx.execute(`CREATE TABLE IF NOT EXISTS ${t.deliveries} (scope TEXT NOT NULL, id TEXT NOT NULL, event TEXT, received INTEGER NOT NULL,
         payload TEXT, result TEXT, PRIMARY KEY(scope, id))`)
-        await tx.execute(`CREATE INDEX IF NOT EXISTS ${t.deliveries}_received ON ${t.deliveries}(scope, received)`)
-        await tx.execute(`CREATE TABLE IF NOT EXISTS ${t.meta} (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT, PRIMARY KEY(scope, key))`)
-      }
+      await tx.execute(`CREATE INDEX IF NOT EXISTS ${t.deliveries}_received ON ${t.deliveries}(scope, received)`)
+      await tx.execute(`CREATE TABLE IF NOT EXISTS ${t.meta} (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT, PRIMARY KEY(scope, key))`)
       await tx.execute(`INSERT INTO ${t.schemaVersion} (version) VALUES (2)`)
     }).catch((error: unknown) => {
       this.ready = undefined
@@ -575,12 +540,11 @@ export class PullRequestInbox {
     await this.setMetaIn(tx, `${statusOutboxPrefix}${key}`, delivery)
   }
   private async statusWritersIn(tx: PullRequestInboxExecutor, target: string): Promise<Array<{ lease: string; expiresAt: number }>> {
-    const parsed = v.safeParse(v.array(v.union([v.string(), v.object({ lease: v.string(), expiresAt: v.number() })])), await this.metaIn(tx, `${statusWriterPrefix}${target}`))
+    const parsed = v.safeParse(v.array(v.object({ lease: v.string(), expiresAt: v.number() })), await this.metaIn(tx, `${statusWriterPrefix}${target}`))
     const now = this.clock()
     if (!parsed.success) return []
-    const writers = parsed.output.map(value => v.is(v.string(), value) ? { lease: value, expiresAt: now + 900_000 } : value)
-      .filter(value => Number.isFinite(value.expiresAt) && value.expiresAt > now)
-    if (writers.length !== parsed.output.length || parsed.output.some(value => v.is(v.string(), value))) {
+    const writers = parsed.output.filter(value => Number.isFinite(value.expiresAt) && value.expiresAt > now)
+    if (writers.length !== parsed.output.length) {
       if (writers.length) await this.setMetaIn(tx, `${statusWriterPrefix}${target}`, writers)
       else await tx.execute(`DELETE FROM ${this.tables.meta} WHERE scope=? AND key=?`, [this.scope, `${statusWriterPrefix}${target}`])
     }
@@ -771,19 +735,6 @@ export class PullRequestInbox {
       ...pending.output.activity, runId: `${pending.output.activity.runId}:${pending.output.version}`,
     } })
     return true
-  }
-  /** Upgrade historical waiting results without synthetic webhooks or model passes. */
-  async backfillStatusDeliveries(signal?: AbortSignal): Promise<void> {
-    for (const observed of await this.waitsToEvaluate(true, true)) {
-      signal?.throwIfAborted()
-      await this.transaction(async tx => {
-        const current = await this.getIn(tx, observed.repository, observed.number)
-        signal?.throwIfAborted()
-        if (!current || current.lease || current.status !== 'waiting' || current.generation !== current.handled || current.generation !== observed.generation
-          || (current.revision ?? 0) !== (observed.revision ?? 0)) return
-        await this.enqueueStatusResult(tx, current, undefined, current.wait?.headSha)
-      })
-    }
   }
   async recordWorkerBlocker(observed: Snapshot, revision: string): Promise<void> {
     await this.transaction(async tx => {
@@ -1656,63 +1607,12 @@ export class PullRequestInbox {
       ORDER BY probed_at, p.repository, p.number LIMIT 1`, [this.scope, ...repositories.args])
     return row ? { repository: stringValue(row.repository), number: Number(row.number), probedAt: Number(row.probed_at) } : undefined
   }
-  /**
-   * Copies a pre-Agent-State inbox file once: snapshots, metadata except probe schedules, and
-   * delivery IDs from the last 30 days. Leases are cleared, so stop the old process first.
-   * The source file is opened read-only and left unchanged.
-   */
-  async importLegacyFile(path: string): Promise<{ imported: boolean; snapshots: number; skipped: number; deliveries: number }> {
-    const { existsSync } = await import('node:fs')
-    if (await this.meta('legacy-import:v1') !== undefined || !existsSync(path)) return { imported: false, snapshots: 0, skipped: 0, deliveries: 0 }
-    const { DatabaseSync } = await import('node:sqlite')
-    const source = new DatabaseSync(path, { readOnly: true })
-    try {
-      const tables = new Set(source.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => stringValue(row.name)))
-      const requiredTables = ['pr_snapshots', 'deliveries', 'inbox_meta']
-      if (!requiredTables.every(table => tables.has(table))) return { imported: false, snapshots: 0, skipped: 0, deliveries: 0 }
-      const snapshots = source.prepare('SELECT value FROM pr_snapshots').all()
-      const meta = source.prepare('SELECT key, value FROM inbox_meta').all()
-      const deliveries = source.prepare(`SELECT id, event, received FROM deliveries WHERE received >= ${this.clock() - 30 * 24 * 60 * 60_000}`).all()
-      return await this.transaction(async tx => {
-        if (await this.metaIn(tx, 'legacy-import:v1') !== undefined) return { imported: false, snapshots: 0, skipped: 0, deliveries: 0 }
-        let imported = 0, skipped = 0
-        for (const row of snapshots) {
-          const snapshot = legacySnapshot(JSON.parse(stringValue(row.value)))
-          if (!snapshot || !this.repositories.includes(snapshot.repository)) { skipped++; continue }
-          const existing = await this.getIn(tx, snapshot.repository, snapshot.number)
-          if (existing && (existing.lease !== null || existing.generation >= snapshot.generation)) { skipped++; continue }
-          await this.put(tx, snapshot); imported++
-        }
-        for (const row of meta) {
-          const key = stringValue(row.key)
-          if (key.startsWith('snapshot-probe:') || key === 'snapshot-reconcile-next') continue
-          await tx.execute(`INSERT OR IGNORE INTO ${this.tables.meta} (scope, key, value) VALUES (?,?,?)`, [this.scope, key, stringValue(row.value)])
-        }
-        for (const row of deliveries) {
-          await tx.execute(`INSERT OR IGNORE INTO ${this.tables.deliveries} (scope, id, event, received, payload, result) VALUES (?,?,?,?,NULL,NULL)`,
-            [this.scope, stringValue(row.id), row.event === null ? null : stringValue(row.event), Number(row.received)])
-        }
-        const result = { imported: true, snapshots: imported, skipped, deliveries: deliveries.length }
-        await this.setMetaIn(tx, 'legacy-import:v1', { at: new Date(this.clock()).toISOString(), source: path, ...result })
-        return result
-      })
-    }
-    finally {
-      source.close()
-    }
-  }
   /** Drops delivery payloads after `payloadMs` and delivery IDs after `idMs`. Recent IDs still deduplicate redeliveries. */
   async pruneDeliveries({ payloadMs = 864e5, idMs = 6048e5, signal }: { payloadMs?: number; idMs?: number; signal?: AbortSignal } = {}): Promise<void> {
     const now = this.clock()
     await this.transaction(async tx => {
       signal?.throwIfAborted()
-      const meta = this.tables.meta, evidenceKeys = `key>='${ciEvidencePrefix}' AND key<'ci-evidence:v1;'`
-      const unindexed = `scope=? AND ${evidenceKeys} AND NOT EXISTS (SELECT 1 FROM ${meta} WHERE scope=evidence.scope
-        AND key='${ciEvidenceAtPrefix}' || substr(evidence.key, ${ciEvidencePrefix.length + 1}))`
-      await tx.execute(`INSERT INTO ${meta} (scope, key, value) SELECT scope, '${ciEvidenceAtPrefix}' || substr(key, ${ciEvidencePrefix.length + 1}),
-        json_extract(value, '$.fetchedAt') FROM ${meta} AS evidence WHERE ${unindexed} AND json_valid(value) AND json_type(value)='object'
-        AND json_type(value, '$.fetchedAt') IN ('integer', 'real')`, [this.scope])
-      await tx.execute(`DELETE FROM ${meta} AS evidence WHERE ${unindexed}`, [this.scope])
+      const meta = this.tables.meta
       const expiredAt = `key>='${ciEvidenceAtPrefix}' AND key<'ci-evidence-at:v1;' AND CAST(value AS REAL)<?`
       await tx.execute(`DELETE FROM ${meta} WHERE scope=? AND key IN (SELECT '${ciEvidencePrefix}' || substr(key, ${ciEvidenceAtPrefix.length + 1})
         FROM ${meta} WHERE scope=? AND ${expiredAt})`, [this.scope, this.scope, now - payloadMs])

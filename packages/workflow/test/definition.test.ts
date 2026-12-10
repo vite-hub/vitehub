@@ -17,8 +17,6 @@ afterEach(async () => {
 
 describe("workflow definitions", () => {
   it("takes one object with run() and no name", () => {
-    // @ts-expect-error The name argument was removed.
-    expect(() => defineWorkflow("onboard", async () => ({ ok: true }))).toThrow(expect.objectContaining({ code: "WORKFLOW_C0015", message: expect.stringContaining("The file path is the Workflow name") }))
     expect(() => defineWorkflow((async () => ({ ok: true })) as never)).toThrow(expect.objectContaining({ code: "WORKFLOW_C0015" }))
     expect(() => defineWorkflow({ name: "onboard", run: async () => undefined } as never)).toThrow(/does not support the "name" option/)
     expect(() => defineWorkflow({} as never)).toThrow(expect.objectContaining({ code: "WORKFLOW_C0014" }))

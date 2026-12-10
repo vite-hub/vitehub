@@ -13,7 +13,6 @@ export const adminsVariable = "VITEHUB_ADMINS"
 /** The id of the Better Auth plugin that gives the admin role. The Auth Console reads its `options.admins`. */
 export const adminsPluginId = "vitehub-admins"
 
-const removedVariable = "VITEHUB_ADMIN_EMAILS"
 const emailVerificationPaths = new Set(["/verify-email", "/email-otp/verify-email", "/email-otp/change-email"])
 
 /** A `VITEHUB_ADMINS` account entry: the `providerId` and `accountId` that Better Auth stores in the `account` table. */
@@ -54,9 +53,6 @@ function parseEntry(entry: string): AdminEntry {
 /** The accounts and emails in `VITEHUB_ADMINS`, separated by commas. */
 export function readAdmins(event?: ViteHubContext): AdminEntry[] {
   const env: Record<string, unknown> = { ...globalThis.process?.env, ...authCloudflareEnv(event) }
-  if (typeof env[removedVariable] === "string" && env[removedVariable].trim()) {
-    throw authErrorDiagnostics.AUTH_C0057({ message: `\`${removedVariable}\` is removed. List the admin's social account or email in \`${adminsVariable}\`, such as \`${adminsVariable}=github:22072217,ada@example.com\`, and unset \`${removedVariable}\`.` })
-  }
   const value = env[adminsVariable]
   if (typeof value !== "string") return []
   const entries = value.split(",").map(entry => entry.trim()).filter(Boolean).map(parseEntry)

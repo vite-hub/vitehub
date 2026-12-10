@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
-import { link, lstat, mkdir, mkdtemp, opendir, readFile, readdir, rename, rm, stat, unlink, writeFile } from "node:fs/promises"
-import { basename, join, relative, resolve, sep } from "node:path"
+import { link, lstat, mkdir, opendir, readFile, readdir, rename, rm, stat, unlink, writeFile } from "node:fs/promises"
+import { join, resolve } from "node:path"
 
 import type { TransactionOptions } from "unstorage"
 import createDriver from "unstorage/drivers/fs-lite"
@@ -11,10 +11,8 @@ import type { KVRuntimeDriver } from "./driver.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 import { createKVContinuations } from "./continuations.ts"
 
-const temporaryFile = /^\.unstorage-tmp-[\da-z-]+$/
+const layoutName = ".unstorage-tmp-vitehub-flat-v1"
 const layoutRecord = /^\.unstorage-tmp-vitehub-layout-v1(?:-\d+)?$/
-const layoutRecordName = ".unstorage-tmp-vitehub-layout-v1"
-const layoutMarkerName = ".unstorage-tmp-vitehub-record"
 const keyPrefix = "key-"
 const canonicalInteger = /^(?:0|-?[1-9]\d{0,15})$/
 const lockRetries = { retries: 100, minTimeout: 20, maxTimeout: 100 }
@@ -34,102 +32,27 @@ function hasCode(error: unknown, ...codes: string[]): boolean {
   return error instanceof Error && "code" in error && typeof error.code === "string" && codes.includes(error.code)
 }
 
-async function exists(path: string): Promise<boolean> {
-  try {
-    await stat(path)
-    return true
-  }
-  catch (error) {
-    if (hasCode(error, "ENOENT")) return false
-    throw error
-  }
-}
-
-async function migrateKeys(root: string): Promise<string> {
+async function openLayout(root: string): Promise<string> {
   await mkdir(root, { recursive: true })
-  let recordPath = ""
-  let layout = ""
-  const candidates: string[] = []
-  while (!layout) {
-    const entries = await readdir(root, { withFileTypes: true })
-    for (const entry of entries) {
-      if (!entry.isFile() || !layoutRecord.test(entry.name)) continue
-      const path = join(root, entry.name)
-      const value = await readFile(path, "utf8").catch((error: unknown) => {
-        if (hasCode(error, "ENOENT")) return ""
-        throw error
-      })
-      if (!/^\.unstorage-tmp-vitehub-migration-[a-z\d]{6}$/i.test(value)) continue
-      const identity = await Promise.all([lstat(path), lstat(join(root, value, layoutMarkerName))]).catch((error: unknown) => {
-        if (hasCode(error, "ENOENT", "ENOTDIR")) return undefined
-        throw error
-      })
-      if (!identity) continue
-      const [record, marker] = identity
-      if (!record.isFile() || !marker.isFile() || record.dev !== marker.dev || record.ino !== marker.ino) continue
-      recordPath = path
-      layout = join(root, value)
-      break
-    }
-    if (layout) break
-    let name = layoutRecordName
-    for (let suffix = 1; entries.some(entry => entry.name === name); suffix++) name = `${layoutRecordName}-${suffix}`
-    const candidate = await mkdtemp(join(root, ".unstorage-tmp-vitehub-migration-"))
-    candidates.push(candidate)
-    const temporary = join(root, `.unstorage-tmp-${randomUUID()}`)
-    try {
-      await writeFile(temporary, basename(candidate))
-      await link(temporary, join(candidate, layoutMarkerName))
-      await link(temporary, join(root, name))
-      layout = candidate
-      recordPath = join(root, name)
-    }
-    catch (error) {
-      if (!hasCode(error, "EEXIST", "ENOENT")) throw error
-    }
-    finally {
-      await rm(temporary, { force: true })
-    }
-  }
-  const release = await lock(layout, { lockfilePath: join(layout, "lock"), retries: lockRetries })
-  try {
-    for (const candidate of candidates) {
-      if (candidate !== layout) await rm(candidate, { force: true, recursive: true })
-    }
-    const complete = join(layout, "complete")
-    if (await exists(complete)) return layout
-    const legacy = join(layout, "legacy")
-    await mkdir(legacy, { recursive: true })
-    const staged = join(layout, "staged")
-    if (!await exists(staged)) {
-      for (const entry of await readdir(root, { withFileTypes: true })) {
-        if (entry.name === basename(layout) || join(root, entry.name) === recordPath) continue
-        if (!entry.isDirectory() && (!entry.isFile() || (temporaryFile.test(entry.name) && !layoutRecord.test(entry.name)))) continue
-        await rename(join(root, entry.name), join(legacy, entry.name))
-      }
-      await writeFile(staged, "")
-    }
-    for (const file of await readdir(legacy, { recursive: true, withFileTypes: true })) {
-      if (!file.isFile() || (temporaryFile.test(file.name) && !layoutRecord.test(file.name))) continue
-      const path = join(file.parentPath, file.name)
-      const destination = join(root, fileName(relative(legacy, path).split(sep).join(":")))
-      try {
-        await link(path, destination)
-      }
-      catch (error) {
-        if (!hasCode(error, "EEXIST")) throw error
-        const source = await lstat(path)
-        const target = await lstat(destination)
-        if (!target.isFile() || target.dev !== source.dev || target.ino !== source.ino) throw error
-      }
-    }
-    await writeFile(complete, "")
-    await rm(legacy, { force: true, recursive: true })
+  for (const entry of await readdir(root, { withFileTypes: true })) {
+    if (!entry.isFile() || !layoutRecord.test(entry.name)) continue
+    const path = join(root, entry.name)
+    const name = await readFile(path, "utf8")
+    if (!/^\.unstorage-tmp-vitehub-migration-[a-z\d]{6}$/i.test(name)) continue
+    const layout = join(root, name)
+    const identity = await Promise.all([lstat(path), lstat(join(layout, ".unstorage-tmp-vitehub-record"))]).catch((error: unknown) => {
+      if (hasCode(error, "ENOENT", "ENOTDIR")) return undefined
+      throw error
+    })
+    if (!identity) continue
+    const [record, marker] = identity
+    if (!record.isFile() || !marker.isFile() || record.dev !== marker.dev || record.ino !== marker.ino) continue
+    await stat(join(layout, "complete"))
     return layout
   }
-  finally {
-    await release()
-  }
+  const layout = join(root, layoutName)
+  await mkdir(layout, { recursive: true })
+  return layout
 }
 
 interface LockedTask {
@@ -211,7 +134,7 @@ function setExpiry(options: { ttl?: number } | undefined): number | undefined {
 
 export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStoreConfig): Promise<KVRuntimeDriver> {
   const root = resolve(options.base)
-  const layout = await migrateKeys(root)
+  const layout = await openLayout(root)
   const expiries = join(layout, "expires")
   const metadataFolder = join(layout, "metadata")
   const digest = (key: string) => createHash("sha256").update(key).digest("hex")
@@ -310,7 +233,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
       throw error
     }
     for await (const entry of entries) {
-      if (entry.name === basename(layout) || layoutRecord.test(entry.name)) continue
+      if (entry.name === layoutName) continue
       yield entry.isFile() ? keyOf(entry.name) : undefined
     }
   }

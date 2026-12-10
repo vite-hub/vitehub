@@ -57,7 +57,7 @@ export interface InterruptedChatRecord {
   startedAt: string
   threadId: string
   /** Message.toJSON omits the resolved transcript identity. Null preserves an explicit opt-out. */
-  transcriptUserKey?: string | null
+  transcriptUserKey: string | null
 }
 
 export interface DrainInlineChatInvocationsOptions {
@@ -224,7 +224,6 @@ async function interruptedChatFallbackText(
 
 export async function resumeInterruptedChatInvocation(options: {
   adapter: Adapter
-  adapterName: string
   agent: AgentInput<ViteAgentRouteRuntimeContext>
   agentName: string
   chat: Chat
@@ -233,7 +232,7 @@ export async function resumeInterruptedChatInvocation(options: {
   persistNotice: (messageId: string) => Promise<void>
   waitUntil: ViteAgentRouteRuntimeContext["waitUntil"]
 }): Promise<boolean> {
-  const { adapter, adapterName, agent, agentName, chat, chatOptions, persistNotice, record, waitUntil } = options
+  const { adapter, agent, agentName, chat, chatOptions, persistNotice, record, waitUntil } = options
   if (!isRuntimeRecord(record) || typeof record.threadId !== "string" || !isRuntimeRecord(record.message) || typeof record.message.id !== "string") return false
   // SAFETY: Agent Definitions expose the invocation journal; only its optional summary reader is used.
   const invocations = isRuntimeRecord(agent) && isRuntimeRecord(agent.invocations) ? agent.invocations as { getSummary?: (id: string) => unknown } : undefined
@@ -247,20 +246,11 @@ export async function resumeInterruptedChatInvocation(options: {
   const notice = await interruptedChatFallbackText(chatOptions, thread, message, exhausted ? "exhausted" : "pending")
   if (notice && !record.recoveryNoticeId) {
     const recorder = transcriptRecorders.get(chat)
-    let userKey = record.transcriptUserKey
-    if (recorder && userKey === undefined) {
-      try {
-        userKey = chatOptions?.identity
-          ? await chatOptions.identity({ adapter: adapter.name, author: message.author, message })
-          : message.author.isBot ? null : `${adapterName}:${message.author.userId}`
-      }
-      catch { userKey = null }
-    }
     const editedId = typeof record.placeholderId === "string"
       ? await Promise.resolve(adapter.editMessage(record.threadId, record.placeholderId, notice)).then(() => record.placeholderId, () => undefined)
       : undefined
     const messageId = editedId ?? (await thread.post(notice)).id
-    await recorder?.outbound(adapter, record.threadId, messageId, notice, userKey ?? null)
+    await recorder?.outbound(adapter, record.threadId, messageId, notice, record.transcriptUserKey)
     await persistNotice(messageId)
   }
   if (exhausted) return true

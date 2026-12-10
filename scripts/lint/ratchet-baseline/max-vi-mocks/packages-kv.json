@@ -7,7 +7,6 @@
   "packages/kv/test/dev-remote.test.ts": 1,
   "packages/kv/test/fs-atomic-failures.test.ts": 1,
   "packages/kv/test/fs-concurrent-operations.test.ts": 1,
-  "packages/kv/test/fs-key-layout.test.ts": 1,
   "packages/kv/test/fs-ttl.test.ts": 1,
   "packages/kv/test/get-set-many.test.ts": 1,
   "packages/kv/test/lock.test.ts": 2,

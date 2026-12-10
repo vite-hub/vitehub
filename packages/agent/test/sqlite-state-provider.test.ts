@@ -389,55 +389,6 @@ describe("SQLite Agent State Provider", () => {
     client.close()
   })
 
-  it("migrates the production-patched webhook queue to database ordering", async () => {
-    const { state, url } = await createState()
-    await state.connect()
-    await state.disconnect()
-    const client = createClient({ url })
-    const delivery = webhookDelivery("patched-delivery")
-    await client.execute("DELETE FROM test_agent_state_schema_version WHERE version >= 4")
-    await client.execute("DROP TABLE test_agent_state_webhook_queue")
-    await client.execute(`CREATE TABLE test_agent_state_webhook_queue (
-      scope TEXT NOT NULL,
-      delivery_id TEXT NOT NULL,
-      value TEXT NOT NULL,
-      concurrency_group TEXT NOT NULL,
-      concurrency_key TEXT,
-      concurrency_limit INTEGER NOT NULL,
-      lease_ttl_ms INTEGER NOT NULL,
-      status TEXT NOT NULL,
-      enqueued_at INTEGER NOT NULL,
-      available_at INTEGER NOT NULL,
-      attempts INTEGER NOT NULL DEFAULT 0,
-      lease_token TEXT,
-      lease_expires_at INTEGER,
-      PRIMARY KEY (scope, delivery_id)
-    )`)
-    await client.execute({
-      args: [
-        delivery.scope,
-        delivery.deliveryId,
-        JSON.stringify(delivery),
-        delivery.concurrencyGroup,
-        delivery.concurrencyKey || null,
-        delivery.concurrencyLimit,
-        delivery.leaseTtlMs,
-        delivery.enqueuedAt,
-        delivery.enqueuedAt,
-      ],
-      sql: `INSERT INTO test_agent_state_webhook_queue (
-        scope, delivery_id, value, concurrency_group, concurrency_key, concurrency_limit,
-        lease_ttl_ms, status, enqueued_at, available_at, attempts
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, 0)`,
-    })
-    client.close()
-
-    const restored = createLibsqlAgentState({ tablePrefix: "test_agent_state_", url })
-    await restored.connect()
-    await expect(restored.claimWebhookDelivery(delivery.scope)).resolves.toMatchObject({ deliveryId: "patched-delivery" })
-    await restored.disconnect()
-  })
-
   it("requires custom libSQL clients to support transactions", async () => {
     const state = createLibsqlAgentState({
       client: {
@@ -466,7 +417,7 @@ describe("SQLite Agent State Provider", () => {
     let migrations = 0
     const driver: SqliteAgentStateDriver = {
       async execute(statement: string) {
-        if (statement.includes("COALESCE(MAX(version)")) return { rows: [{ version: 2 }] }
+        if (statement.includes("COALESCE(MAX(version)")) return { rows: [{ version: 0 }] }
         return { rows: [] }
       },
       async transaction(run) {
@@ -515,7 +466,7 @@ describe("SQLite Agent State Provider", () => {
     })
     const driver: SqliteAgentStateDriver = {
       async execute(statement: string) {
-        if (statement.includes("COALESCE(MAX(version)")) return { rows: [{ version: 2 }] }
+        if (statement.includes("COALESCE(MAX(version)")) return { rows: [{ version: 0 }] }
         return { rows: [] }
       },
       async transaction(run) {
@@ -569,7 +520,7 @@ describe("SQLite Agent State Provider", () => {
       driver: {
         async execute(statement) {
           executed.push(statement)
-          if (statement.includes("COALESCE(MAX(version)")) return { rows: [{ version: 2 }] }
+          if (statement.includes("COALESCE(MAX(version)")) return { rows: [{ version: 0 }] }
           return { rows: [] }
         },
         async transaction(run) {

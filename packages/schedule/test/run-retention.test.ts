@@ -179,38 +179,3 @@ it("expires runs and attempts after retention, and keeps the newest run of each 
     await controller.close()
   }
 })
-
-it("moves a version 2 history to the newest-first index once, with retention on older runs", async () => {
-  const { data, kvStore } = createExpiringKVStore()
-  const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString()
-  for (const minute of [0, 1, 2]) {
-    const id = `srun_static_daily_${at(minute)}`
-    await kvStore.set(`vitehub:schedule/schedule-runs/${encodeURIComponent(id)}`, { id, scheduleId: "daily", target: "daily",
-      scheduledAt: at(minute), createdAt: at(minute), updatedAt: at(minute), status: "completed", attemptCount: 1 })
-    await kvStore.set(`vitehub:schedule/run-index/${encodeURIComponent(id)}`, { scheduleId: "daily", scheduledAt: Date.parse(at(minute)) })
-    await kvStore.set(`vitehub:schedule/schedule-run-attempts/attempt-${minute}`, { id: `attempt-${minute}`, runId: id,
-      createdAt: at(minute), startedAt: at(minute), updatedAt: at(minute), status: "completed" })
-    await kvStore.set(`vitehub:schedule/attempt-index/attempt-${minute}`, { runId: id })
-  }
-  await kvStore.set("vitehub:schedule/indexes-v2", true)
-  const oldOneShot = "sched_completed_once"
-  const oldOneShotRun = staticRun(oldOneShot, new Date(at(0)), "started")
-  await kvStore.set(`vitehub:schedule/schedule-runs/${encodeURIComponent(oldOneShotRun.id)}`, {
-    ...oldOneShotRun, createdAt: at(0), scheduledAt: at(0), updatedAt: at(0),
-  })
-
-  const store = createKVScheduleRunStore({ kvStore })
-  expect((await store.listRuns({ scheduleId: "daily", limit: 2 })).map(run => run.scheduledAt.toISOString())).toEqual([at(2), at(1)])
-  expect((await store.listAttempts(`srun_static_daily_${at(0)}`)).map(attempt => attempt.id)).toEqual(["attempt-0"])
-  expect([...data.keys()].filter(key => /\/(?:run-index|attempt-index|indexes-v2)(?:\/|$)/.test(key))).toEqual([])
-  const expiring = (key: string) => data.get(key)?.expiresAt !== undefined
-  expect(expiring(`vitehub:schedule/schedule-runs/${encodeURIComponent(`srun_static_daily_${at(0)}`)}`)).toBe(true)
-  expect(expiring("vitehub:schedule/schedule-run-attempts/attempt-0")).toBe(true)
-  expect(expiring(`vitehub:schedule/schedule-runs/${encodeURIComponent(`srun_static_daily_${at(2)}`)}`)).toBe(false)
-  expect(expiring("vitehub:schedule/schedule-run-attempts/attempt-2")).toBe(false)
-  expect(expiring(`vitehub:schedule/schedule-runs/${encodeURIComponent(oldOneShotRun.id)}`)).toBe(true)
-
-  const set = vi.spyOn(kvStore, "set")
-  await createKVScheduleRunStore({ kvStore }).listRuns()
-  expect(set).not.toHaveBeenCalled()
-})

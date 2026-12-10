@@ -9,18 +9,12 @@ const invocation = (id: string, capabilityId: string) => ({ id, agentName: "revi
 
 it("filters cached capability candidates in cursor order and keeps pagination", async () => {
   const client = createClient({ url: "file::memory:" })
-  await client.execute(`CREATE TABLE vitehub_agent_invocations (
-    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
-    id TEXT NOT NULL UNIQUE,
-    status TEXT NOT NULL,
-    record TEXT NOT NULL
-  )`)
   const plans: string[] = []
   const connection = new Proxy(client, {
     get(target, property) {
       if (property === "execute") return async (statement: InStatement) => {
         const sql = typeof statement === "string" ? statement : statement.sql
-        if (sql.startsWith("SELECT sequence, COALESCE(summary,") && sql.includes("ORDER BY sequence DESC LIMIT ?")) {
+        if (sql.startsWith("SELECT sequence, summary") && sql.includes("ORDER BY sequence DESC LIMIT ?")) {
           const plan = await target.execute(typeof statement === "string"
             ? `EXPLAIN QUERY PLAN ${statement}`
             : { ...statement, sql: `EXPLAIN QUERY PLAN ${statement.sql}` })

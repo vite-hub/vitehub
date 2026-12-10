@@ -27,9 +27,22 @@ interface ConsoleInvocationActions {
 
 interface ConsoleInvocationDetail {
   appendObservations?: boolean
-  invocation: AgentInvocationSummary & { actions?: ConsoleInvocationActions, usage?: ReturnType<typeof invocationUsage> }
+  invocation?: AgentInvocationSummary & { actions?: ConsoleInvocationActions, usage?: ReturnType<typeof invocationUsage> }
+  invocationUpdatedAt?: string
   observationCursor: string
   observations: readonly TraceEventLogEntry[]
+  summaryCursor: string
+}
+
+function formatSummaryCursor(
+  invocation: AgentInvocationSummary & { actions?: ConsoleInvocationActions, usage?: ReturnType<typeof invocationUsage> },
+): { cursor: string, stableHash: string } {
+  const { updatedAt, ...stable } = invocation
+  const stableHash = createHash("sha256").update(JSON.stringify(stable)).digest("base64url").slice(0, 16)
+  return {
+    cursor: `${stableHash}|${updatedAt}`,
+    stableHash,
+  }
 }
 
 function formatObservationCursor(count: number, digest: string): string {
@@ -168,14 +181,24 @@ export async function getConsoleInvocationDetail(event: ConsoleRequestEvent): Pr
     && observationCount <= observations.length
   const cursors = observationCursors(observations, hasRequestedPrefix ? observationCount : undefined)
   const canAppend = hasRequestedPrefix && requestedCursor === cursors.prefix
+  const fullInvocation = { ...summary, ...(actions ? { actions } : {}), ...(usage ? { usage } : {}) }
+  const summaryState = formatSummaryCursor(fullInvocation)
+  const requestedSummaryCursor = requestURL.searchParams.get("summaryCursor")
+  const summaryUnchanged = canAppend && requestedSummaryCursor === summaryState.cursor
+  const summaryStableOnlyUpdatedAt = canAppend
+    && !summaryUnchanged
+    && requestedSummaryCursor !== null
+    && requestedSummaryCursor.startsWith(`${summaryState.stableHash}|`)
   const detail: ConsoleInvocationDetail = {
-    invocation: { ...summary, ...(actions ? { actions } : {}), ...(usage ? { usage } : {}) },
     observationCursor: cursors.cursor,
     observations: canAppend
       ? observations.slice(observationCount)
       : observations,
+    summaryCursor: summaryState.cursor,
   }
   if (canAppend) detail.appendObservations = true
+  if (summaryStableOnlyUpdatedAt) detail.invocationUpdatedAt = summary.updatedAt
+  else if (!summaryUnchanged) detail.invocation = fullInvocation
   return detail
 }
 

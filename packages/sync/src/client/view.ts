@@ -2,7 +2,7 @@ import { syncErrors } from "../errors.ts"
 import { provisionalAccount } from "./account.ts"
 import { SyncError } from "./types.ts"
 
-import type { SyncErrorCode, SyncKey, SyncMutation, SyncMutationResult, SyncPullResponse, SyncRow, SyncValues, SyncWireError } from "../protocol.ts"
+import type { SyncErrorCode, SyncKey, SyncMutation, SyncMutationResult, SyncPullDelta, SyncPullResponse, SyncRow, SyncValues, SyncWireError } from "../protocol.ts"
 import type { SyncKeySource, SyncMeta, SyncNewWrite, SyncQueuedWrite, SyncStorageChange } from "./storage.ts"
 import type { SyncClientErrorCode, SyncLocal } from "./types.ts"
 
@@ -382,6 +382,16 @@ function isPull(value: unknown): value is SyncPullResponse {
     && Boolean(scope) && typeof scope === "object" && typeof Reflect.get(scope as object, "id") === "string"
 }
 
+/** Whether a JSON value is a `SyncPullDelta` from a live stream with `delta: true`. */
+function isPullDelta(value: unknown): value is SyncPullDelta {
+  if (!value || typeof value !== "object") return false
+  return typeof Reflect.get(value, "cursor") === "number"
+    && Reflect.get(value, "reset") === false
+    && Array.isArray(Reflect.get(value, "rows"))
+    && Array.isArray(Reflect.get(value, "deleted"))
+    && typeof Reflect.get(value, "more") === "boolean"
+}
+
 function readIssues(value: unknown): { path?: string, message: string }[] | undefined {
   if (!Array.isArray(value)) return undefined
   return value.flatMap((issue: unknown) => {
@@ -435,5 +445,5 @@ function toWireError(error: SyncError): SyncWireError {
   return { code, message: error.message, ...(error.issues ? { issues: error.issues } : {}) }
 }
 
-export { buildView, cleanWhere, clientError, generationOf, insertedRow, isActive, isOwnFailure, isPull, keyColumnOf, keyedWrite, keySourceOf, linkWrite, linkWrites, mergeTarget, pullChange, pushChange, readAnswerError, readError, resolvedKey, retryAfterOf, singleValues, toMutation, toWireError, whereKey }
+export { buildView, cleanWhere, clientError, generationOf, insertedRow, isActive, isOwnFailure, isPull, isPullDelta, keyColumnOf, keyedWrite, keySourceOf, linkWrite, linkWrites, mergeTarget, pullChange, pushChange, readAnswerError, readError, resolvedKey, retryAfterOf, singleValues, toMutation, toWireError, whereKey }
 export type { SyncLinkedWrite, SyncView, SyncViewContext, SyncViewPage }

@@ -350,7 +350,7 @@ function resolveExplicitStore(
     default: {
       // SAFETY: The invalid driver branch reads only the driver field for diagnostics, without using it as a supported driver.
       const driver = (store as { driver: unknown }).driver
-      throw blobErrorDiagnostics.BLOB_C0001({ driver: JSON.stringify(driver) ?? String(driver), renamed: renamedBlobDrivers.get(String(driver)) })
+      throw blobErrorDiagnostics.BLOB_C0001({ driver: JSON.stringify(driver) ?? String(driver) })
     }
   }
 }
@@ -382,7 +382,6 @@ function assertKnownBlobStoreKeys(store: object, driver: BlobStoreConfig["driver
 
 const moduleOptions = ["images", "serve"]
 
-const renamedBlobDrivers = new Map([["cloudflare-r2", "cloudflare"], ["vercel-blob", "vercel"]])
 
 function normalizeServeHeaders(value: unknown): Record<string, string> | undefined {
   if (value === undefined) return

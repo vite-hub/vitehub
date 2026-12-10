@@ -160,16 +160,12 @@ function comparePayloadKeys(left: string, right: string): number {
   return englishHostKeyOrder.compare(left, right) || (left < right ? -1 : left > right ? 1 : 0)
 }
 
-function compareHostLocaleKeys(left: string, right: string): number {
-  return left.localeCompare(right)
-}
-
-function stablePayload(value: unknown, compare: (left: string, right: string) => number): string {
+function stablePayload(value: unknown): string {
   if (!value || typeof value !== "object") return JSON.stringify(value)
-  if (Array.isArray(value)) return `[${value.map(entry => stablePayload(entry, compare)).join(",")}]`
+  if (Array.isArray(value)) return `[${value.map(entry => stablePayload(entry)).join(",")}]`
   return `{${Object.entries(value as Record<string, unknown>)
-    .sort(([left], [right]) => compare(left, right))
-    .map(([key, entry]) => `${JSON.stringify(key)}:${stablePayload(entry, compare)}`)
+    .sort(([left], [right]) => comparePayloadKeys(left, right))
+    .map(([key, entry]) => `${JSON.stringify(key)}:${stablePayload(entry)}`)
     .join(",")}}`
 }
 
@@ -180,18 +176,12 @@ async function sha256Hex(text: string): Promise<string> {
 
 export async function agentChannelDeliveryPayloadFingerprint(payload: unknown): Promise<string | undefined> {
   if (payload === undefined) return
-  return await sha256Hex(stablePayload(payload, comparePayloadKeys))
+  return await sha256Hex(stablePayload(payload))
 }
 
-/**
- * The payload fingerprint, then the fingerprint that earlier releases stored on this host when its locale orders the
- * payload keys differently. Bind and resume with both so a delivery admitted before an upgrade settles after it.
- */
 export async function agentChannelDeliveryPayloadFingerprints(payload: unknown): Promise<string[]> {
-  if (payload === undefined) return []
-  const fixed = stablePayload(payload, comparePayloadKeys)
-  const hostLocale = stablePayload(payload, compareHostLocaleKeys)
-  return hostLocale === fixed ? [await sha256Hex(fixed)] : await Promise.all([sha256Hex(fixed), sha256Hex(hostLocale)])
+  const fingerprint = await agentChannelDeliveryPayloadFingerprint(payload)
+  return fingerprint ? [fingerprint] : []
 }
 
 function log(event: AgentChannelDeliveryEvent, delivery: AgentChannelDelivery): void {

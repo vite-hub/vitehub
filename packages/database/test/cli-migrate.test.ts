@@ -802,16 +802,6 @@ describe("vitehub database generate", () => {
     }
     expect(spawn.mock.calls.map(([, , options]) => options?.stdin)).toEqual([undefined, undefined, "ignore"])
   })
-
-  it("fails for the removed --non-interactive and names what replaces it", async () => {
-    const project = await createProject()
-    const spawn = vi.fn<typeof realSpawn>(async () => ({ exitCode: 0 }))
-    const result = await project.run("generate", ["--non-interactive"], process.env, spawn)
-    expect(result.exitCode).toBe(1)
-    expect(result.stderr).toContain("--non-interactive was removed")
-    expect(result.stderr).toContain("CI=1")
-    expect(spawn).not.toHaveBeenCalled()
-  })
 })
 
 describe("vitehub database migrate", () => {

@@ -7,7 +7,6 @@ import { TimeInput, TimeInputSegment } from "@ui-sdk/vue/time-input";
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
 import { AvatarStack, ConnectionStatus, ConnectionStatusIndicator, ConnectionStatusLabel, CopyButton, Status, StatusIndicator, StatusLabel, useCopy } from "@vite-hub/ui";
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from "vue-router";
-
 import {
   consoleDocumentSlug,
   consoleDocumentHasBody,
