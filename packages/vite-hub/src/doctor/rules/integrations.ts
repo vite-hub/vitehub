@@ -9,8 +9,7 @@ import type { DoctorRule, RuleContext } from "vite-doctor/extension"
 import { callArguments, defaultExport, isFunctionNode, isIdentifier, isNode, isNodeType, moduleSourceVisitors, numberValue, objectProperties, objectProperty, objectValue, propertyName, resolver, semanticParent, stringValue, unwrap, vitehubModule, walkScript } from "../ast.ts"
 import type { AstNode, Resolver } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
-import { checkErrorCode, checkNumberDurations, checkOptions, checkRemovedCall, checkRemovedImports, contextFieldVisitors, handleFieldVisitors, renamedMethodVisitors, resultFieldVisitors, tupleResultVisitors, workspaceOptionCall } from "./renames.ts"
-import { requireCallerVisitors } from "./require-caller.ts"
+import { checkNumberDurations, checkOptions, checkRemovedCall, checkRemovedImports, resultFieldVisitors } from "./renames.ts"
 import { viteHubInventory } from "../inventory.ts"
 import { frameworkConfig, highestConfigLayer, standaloneConfig, workspacePrefix } from "../config-object.ts"
 import { closestViteHubOptionKey, isViteHubOptionKey, viteHubNestedOptionKeys } from "../../option-checks.ts"
@@ -558,34 +557,8 @@ export const workflowApiRemoved: DoctorRule = createRule({
   },
   create(ctx) {
     const r = resolver(ctx)
-    const imported = new Set(importsOf(ctx).flatMap(entry => vitehubModule(entry.source) ?? []))
-    const importsModule = (module: string): boolean => imported.has(module)
-    const methods = renamedMethodVisitors(ctx, r, importsModule)
-    const fields = resultFieldVisitors(ctx, r)
-    const context = contextFieldVisitors(ctx, r)
-    const tuples = tupleResultVisitors(ctx, r)
-    const handles = handleFieldVisitors(ctx, r)
-    const callers = requireCallerVisitors(ctx, r)
     return {
-      AwaitExpression(node) {
-        tuples.AwaitExpression?.(node)
-        callers.AwaitExpression?.(node)
-      },
-      MemberExpression(node) {
-        fields.MemberExpression?.(node)
-        context.MemberExpression?.(node)
-        handles.MemberExpression?.(node)
-      },
-      VariableDeclarator(node) {
-        handles.VariableDeclarator?.(node)
-      },
-      Literal(node) {
-        checkErrorCode(ctx, node)
-      },
-      Property(node) {
-        methods.Property?.(node)
-        context.Property?.(node)
-      },
+      ...resultFieldVisitors(ctx, r),
       ...moduleSourceVisitors((node, source) => {
         const module = vitehubModule(source.specifier)
         if (module && isNodeType(node, "ImportDeclaration") && Array.isArray(node.specifiers)) checkRemovedImports(ctx, module, node.specifiers)
@@ -593,14 +566,9 @@ export const workflowApiRemoved: DoctorRule = createRule({
       CallExpression(node) {
         const options = callArguments(node)[0]
         if (checkRemovedCall(ctx, r, node)) return
-        methods.CallExpression?.(node)
-        checkNumberDurations(ctx, r, importsModule, node)
+        checkNumberDurations(ctx, r, node)
         const reference = r.callee(node)
-        if (reference) checkOptions(ctx, reference.module, [reference.name, ...reference.path].join("."), callArguments(node))
-        else {
-          const call = workspaceOptionCall(r, node.callee)
-          if (call) checkOptions(ctx, "workspace", call, callArguments(node))
-        }
+        if (reference?.module === "workflow") checkOptions(ctx, reference.name, callArguments(node))
         if (calls(r, node, ["workflow"], "defineWorkflow")) {
           checkWorkflowDefinition(ctx, options)
         }

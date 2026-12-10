@@ -172,6 +172,10 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       data: ({ timeout }: { timeout: number }) => ({ timeout }),
       fix: "Check that the Sandbox can reach the npm registry, and that the install works in a clean copy of the package with the lockfile. Remove dependencies that the task does not need, or set `project: false` in `defineSandboxTask()` so that ViteHub bundles the task and installs nothing.",
     },
+    SANDBOX_TASK_RUN_OPTIONS_VALIDATION: {
+      why: "A Sandbox Task cannot restore a snapshot and reuse a named Sandbox in the same run.",
+      fix: "Pass either `sandboxId` to reuse a named Sandbox or `snapshot` to start a new one.",
+    },
     SANDBOX_TASK_SIZE_INVALID: {
       why: ({ key, value }: { key: string, value: string }) => `[vitehub] Sandbox Task option ${key} must be a positive number${key === 'maxInstances' ? ' and a whole number' : ''}. Received ${value}.`,
       fix: "Set `cpu` to a number of vCPUs, such as `2` or `0.5`, `memory` to a number of MiB, such as `4096`, and `maxInstances` to a whole number, such as `20`.",

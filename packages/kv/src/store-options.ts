@@ -136,7 +136,7 @@ function resolveStoreDriver(store: KVStoreConfig, env: Record<string, string | u
     default: {
       // SAFETY: The invalid driver branch reads only the driver field for diagnostics, without using it as a supported driver.
       const driver = (store as { driver: unknown }).driver
-      throw kvErrorDiagnostics.KV_INVALID_DRIVER({ driver: JSON.stringify(driver) ?? String(driver), renamed: renamedKVDrivers.get(String(driver)) })
+      throw kvErrorDiagnostics.KV_INVALID_DRIVER({ driver: JSON.stringify(driver) ?? String(driver) })
     }
   }
 }
@@ -158,8 +158,6 @@ function assertKnownKVStoreKeys(store: object, driver: KVStoreConfig["driver"] |
   const drivers = (Object.keys(kvDriverOptions) as KVStoreConfig["driver"][]).filter(name => kvDriverOptions[name].includes(key))
   throw kvErrorDiagnostics.KV_UNKNOWN_STORE_OPTION({ drivers, driver, key, path })
 }
-
-const renamedKVDrivers = new Map([["cloudflare-kv-binding", "cloudflare"]])
 
 function createResolvedConfig(store: ResolvedKVModuleOptions["store"], stores?: Record<string, ResolvedKVModuleOptions["store"]>): ResolvedKVModuleOptions {
   return stores ? { store, stores: { default: store, ...stores } } : { store }

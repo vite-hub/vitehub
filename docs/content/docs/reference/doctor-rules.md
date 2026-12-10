@@ -1080,24 +1080,10 @@ The rule runs when `package.json` lists `vite-hub` or `nuxt.config.ts` lists `vi
 
 | Removed | Use |
 | --- | --- |
-| `vite-hub/content/presets/cms`, `@vite-hub/content/presets/cms`, `vite-hub/cms`, `@vite-hub/cms` | `defineContent({ collections })` from `vite-hub/content`, and `authorize: cmsContentAuthorize` from `vite-hub/cms/access` for the CMS roles |
-| `vite-hub/schedule/runtime/driver` | `defineSchedule()` in `server/schedules/` |
-| `vite-hub/schedule/runtime`, `/kv`, `/process`, and `@vite-hub/schedule/runtime`, `/kv`, `/process`, `/static` | `useSchedule(name)` from `vite-hub/schedule` |
-| `vite-hub/database/drizzle`, `@vite-hub/database/drizzle` | `vite-hub/database`, `@vite-hub/database`. |
-| `vite-hub/email/server`, `@vite-hub/email/server` | `vite-hub/email`, `@vite-hub/email`. |
-| `#vitehub/env/server` | `vite-hub/env`. |
-| `cost()` from `vite-hub/agent/capabilities` | `usage()` |
-| `gmail({ mode })` | `gmail({ operations })` |
-| `documents({ route })` | `documents({ url })` |
-| `AgentChat`, `AgentChatMessage`, `AgentChatPrompt`, `AgentSession`, `AgentMarkdown` from `@vite-hub/ui` | `Chat`, `ChatMessage`, `PromptInput`, `ChatSession`, `Markdown` |
-| `AgentCodeView`, `AgentFile`, `AgentFileDiff`, `AgentMultiFileDiff`, `AgentPatchDiff`, `AgentUnresolvedFile` | `CodeView`, `FileView`, `FileDiff`, `MultiFileDiff`, `PatchDiff`, `UnresolvedFile` |
 | `startWorkflow()`, `getWorkflowRun()`, `cancelWorkflow()` | `useWorkflow(name).start()`, `.get()`, `.cancel()` |
 | `resumeWorkflow()`, `deferWorkflow()` | `useWorkflow(name).resume()` or `.sendEvent()`, `.defer()` |
 | `createWorkflow()`, `createSignal()` | `defineWorkflow()` in `server/workflows/`, `step.waitForEvent()` |
 | `defineWorkflow({ handler })`, `native`, `rootStep`, `context.sleep()` | `defineWorkflow({ run(event, step) })`, no `native` or `rootStep`, `step.sleep()` |
-| `defineQueue({ handler })`, a number for `delay` or `retention` in seconds | `defineQueue({ run })`, a duration such as `"30s"` |
-| `defineSandboxTask({ handler })`, a number for `timeout` in milliseconds | `defineSandboxTask({ run })`, a duration such as `"30s"` |
-| `AgentFileTree`, `useAgentFileTree`, `useAgentFileTreeSelection`, `AgentToolList`, `AgentTrace` | `FileTree`, `useFileTree`, `useFileTreeSelection`, `ToolList`, `TraceRun` |
 | Number durations in `step.sleep()`, `step.do()` timeouts, and `step.waitForEvent()` timeouts | Duration strings such as `"30s"` |
 | `runs` on a Workflow list page, `provider` on a Workflow run | `items`, `driver` |
 

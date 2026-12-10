@@ -521,13 +521,13 @@ describe("hubRateLimit", () => {
     })
   })
 
-  it("rejects the former cloudflare driver and names the drivers that replace it", async () => {
-    const plugin = hubRateLimit({ driver: "cloudflare" } as never)
+  it("rejects an unknown driver during config", () => {
+    const plugin = hubRateLimit({ driver: "other" } as never)
     const config = (typeof plugin.config === "function" ? plugin.config : plugin.config!.handler) as unknown as (config: Record<string, unknown>, env: { command: "build" }) => void
 
     expect(() => config({ nitro: { preset: "cloudflare-module" }, root: tmpdir() }, { command: "build" })).toThrow(expect.objectContaining({
-      code: "RATE_LIMIT_CLOUDFLARE_DRIVER_RENAMED",
-      fix: expect.stringContaining("cloudflare-binding"),
+      code: "RATE_LIMIT_B0003",
+      why: expect.stringContaining('Unknown Rate Limit driver "other"'),
     }))
   })
 

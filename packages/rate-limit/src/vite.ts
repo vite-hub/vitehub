@@ -169,7 +169,11 @@ function resolveRateLimitNamespace(configured?: string): string | undefined {
 }
 
 function resolveDriver(options: RateLimitOptions, command: "build" | "serve", nitro: unknown, deferUnknown = false): ResolvedRateLimitDriver | undefined {
-  if (options.driver && options.driver !== "auto") return options.driver
+  const { driver } = options
+  if (driver === "durable-object" || driver === "cloudflare-binding" || driver === "kv" || driver === "memory") return driver
+  if (driver !== undefined && driver !== "auto") {
+    throw rateLimitErrorDiagnostics.RATE_LIMIT_B0003({ message: `[vitehub] Unknown Rate Limit driver ${JSON.stringify(driver)}.` })
+  }
   if (command === "serve") return "memory"
   const hosting = getHostingProvider(resolveHost({ nitro }))
   if (hosting === "cloudflare") return "durable-object"
