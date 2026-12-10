@@ -548,11 +548,11 @@ function writeSchema(result: ContentDevSchemaResult, context: ContentCliContext)
     return `${field.name.padEnd(width)}  ${field.type.padEnd(typeWidth)}  ${notes.join(", ")}`
   })
   lines.push(
-    "",
-    `${result.name}  ${result.kind}  ${result.format}`,
+    `\n${result.name}  ${result.kind}  ${result.format}`,
     `  Path: ${result.paths.join(", ")}`,
     ...(result.url ? [`  URL: ${result.url}`] : []),
     ...(result.titleField ? [`  Title field: ${result.titleField}`] : []),
+    ...(result.sort ? [`  Sorted by: ${result.sort.field} ${result.sort.direction}`] : []),
     ...(result.locales ? [`  Locales: ${result.locales.join(", ")}`] : []),
   )
   context.stdout.write(`${lines.join("\n")}\n`)

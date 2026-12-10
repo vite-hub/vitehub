@@ -7,7 +7,7 @@ import type { CDPBrowserConnection } from "./connections.ts"
 
 /**
  * The driver of Browser Definitions on a Node.js host. `BROWSER_CDP_URL` connects to a remote Chromium, with
- * `BROWSER_CDP_TOKEN` as its bearer token when it is set. Without the URL, `local` starts a Chromium on this server, and `cdp` fails with the fix. `BROWSER_SANDBOX=false` runs the local
+ * `BROWSER_CDP_TOKEN` as its bearer token when it is set, and `BROWSER_CDP_EGRESS=vitehub-sidecar` for a ViteHub Browser sidecar. Without the URL, `local` starts a Chromium on this server, and `cdp` fails with the fix. `BROWSER_SANDBOX=false` runs the local
  * Chromium without its sandbox.
  */
 export function hostBrowserDriver(
@@ -16,7 +16,9 @@ export function hostBrowserDriver(
 ): BrowserDriver<CDPBrowserConnection> {
   const url = env.BROWSER_CDP_URL?.trim()
   if (url) {
-    return cdpBrowser({ url, token: env.BROWSER_CDP_TOKEN })
+    const egress = env.BROWSER_CDP_EGRESS?.trim()
+    if (egress && egress !== "vitehub-sidecar") throw browserErrorDiagnostics.BROWSER_CDP_EGRESS_INVALID()
+    return cdpBrowser({ url, token: env.BROWSER_CDP_TOKEN, ...(egress === "vitehub-sidecar" ? { egress } : {}) })
   }
   if (driver === "cdp") {
     throw browserErrorDiagnostics.BROWSER_CDP_URL_REQUIRED()

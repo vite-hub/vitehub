@@ -392,6 +392,8 @@ export interface ViteHubConsoleDocumentCollection {
   schema: Record<string, unknown>
   /** String field that names a document in lists, for example `title`. Lists use the id without it. */
   titleField?: string
+  /** The order that the list starts with. Documents without a sort in the request use it. */
+  sort?: { field: string, direction: "asc" | "desc" }
   /** Comark components that bodies may use. The editor offers them in its insert menu. */
   components?: readonly ViteHubConsoleDocumentComponent[]
   /**
