@@ -1,0 +1,358 @@
+import { brotliDecompressSync, gunzipSync } from "node:zlib"
+import { createRenderer, nextTick, ssrContextKey } from "vue"
+import * as v from "valibot"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { defineOperation } from "@vite-hub/internal/operations"
+
+import { consoleStateKey } from "../src/console/internal.ts"
+import { clearConsoleRpcCache, ConsoleRequestError, requestConsole, requestConsoleOperation } from "../src/console/runtime/client/request.ts"
+import { consoleProject, setConsoleProject } from "../src/console/runtime/client/project.ts"
+import { consoleActiveInvocationPollMs, consoleIdleInvocationPollMs, hasActiveConsoleInvocations, resolveConsoleInvocationListPollInterval } from "../src/console/runtime/components/console-polling.ts"
+import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
+import { installConsoleAccess } from "../src/console/runtime/server/access.ts"
+import { installConsoleOperations } from "../src/console/runtime/server/operation-contributions.ts"
+import { installConsoleSections } from "../src/console/runtime/server/sections.ts"
+import { installLogSource } from "../src/logs/host.ts"
+import { createLogBuffer } from "../src/logs/memory.ts"
+import { installViteHubConsoleOperations } from "./support/console-operations.ts"
+import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
+import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+
+import type { LogEntry } from "../src/logs/source.ts"
+
+const callURL = "http://vitehub.local/_vitehub/rpc"
+const pageProject = consoleProject()
+
+function rpcCall(body: string, headers: Record<string, string> = {}): Promise<Response> {
+  return handleConsoleRpcRequest(new Request(callURL, {
+    body,
+    headers: { "content-type": "application/json", [consoleRpcHeader]: "1", ...headers },
+    method: "POST",
+  }))
+}
+
+function logEntry(id: string, extra?: Record<string, unknown>): LogEntry {
+  return {
+    data: { request: id, ...extra },
+    id,
+    level: "info",
+    message: `Event ${id}`,
+    service: "api",
+    timestamp: "2026-11-15T12:00:00.000Z",
+  }
+}
+
+beforeEach(async () => {
+  clearConsoleRpcCache()
+  installConsoleAccess({ mode: "open" })
+  await installViteHubConsoleOperations()
+})
+
+afterEach(() => {
+  clearConsoleRpcCache()
+  setConsoleProject(pageProject)
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  Reflect.deleteProperty(globalThis, consoleStateKey)
+})
+
+describe("Console RPC ETag and compression", () => {
+  it("returns weak ETag and 304 Not Modified on unchanged read-only operations across call ids", async () => {
+    installConsoleSections("/etag-test", ["agents", "logs"])
+    const first = await rpcCall(operationRpcBody("sections.list", {}))
+    expect(first.status).toBe(200)
+    const etag = first.headers.get("etag")
+    expect(etag).toMatch(/^W\/"[0-9a-f]+"$/)
+
+    const secondBody = JSON.stringify({ a: [{}], i: "different-call-id", m: "sections.list", t: "q" })
+    const second = await rpcCall(secondBody, { "if-none-match": etag! })
+    expect(second.status).toBe(304)
+    expect(second.headers.get("etag")).toBe(etag)
+    expect(new Uint8Array(await second.arrayBuffer()).byteLength).toBe(0)
+
+    installConsoleSections("/etag-test", ["agents", "logs", "kv"])
+    const third = await rpcCall(secondBody, { "if-none-match": etag! })
+    expect(third.status).toBe(200)
+    expect(third.headers.get("etag")).not.toBe(etag)
+    await expect(operationRpcResponseResult(third)).resolves.toMatchObject({
+      ok: true,
+      value: { sections: ["agents", "logs", "kv"] },
+    })
+  })
+
+  it("never emits ETag or returns 304 for write or destructive operations", async () => {
+    let count = 0
+    const writeOp = defineOperation({
+      description: "Mutate a counter.",
+      input: v.object({}),
+      kind: "write",
+      name: "fixture.write",
+      run: () => ({ count: ++count }),
+      section: false,
+    })
+    installConsoleOperations([{ operations: [writeOp], plugin: "fixture" }])
+    try {
+      const first = await rpcCall(operationRpcBody("fixture.write", {}))
+      expect(first.status).toBe(200)
+      expect(first.headers.get("etag")).toBeNull()
+
+      const second = await rpcCall(operationRpcBody("fixture.write", {}), { "if-none-match": "*" })
+      expect(second.status).toBe(200)
+      expect(second.headers.get("etag")).toBeNull()
+      await expect(operationRpcResponseResult(second)).resolves.toMatchObject({ ok: true, value: { count: 2 } })
+    }
+    finally {
+      installConsoleOperations([])
+    }
+  })
+
+  it("compresses JSON responses over 1 KiB with br or gzip and skips small payloads", async () => {
+    installConsoleSections("/compress-test", ["logs"])
+    const small = await rpcCall(operationRpcBody("sections.list", {}), { "accept-encoding": "br, gzip" })
+    expect(small.status).toBe(200)
+    expect(small.headers.get("content-encoding")).toBeNull()
+
+    const buffer = createLogBuffer({ maxEntries: 256 })
+    for (let index = 0; index < 80; index++) {
+      buffer.append(logEntry(`entry-${index}`, { detail: "repeated structured payload value for compression" }))
+    }
+    installLogSource("/compress-test", buffer.source)
+
+    const raw = await rpcCall(operationRpcBody("logs.list", { limit: 80 }))
+    const rawBytes = new Uint8Array(await raw.arrayBuffer())
+    expect(raw.headers.get("content-encoding")).toBeNull()
+    expect(rawBytes.byteLength).toBeGreaterThan(1_024)
+
+    const brotli = await rpcCall(operationRpcBody("logs.list", { limit: 80 }), { "accept-encoding": "gzip, br" })
+    expect(brotli.status).toBe(200)
+    expect(brotli.headers.get("content-encoding")).toBe("br")
+    expect(brotli.headers.get("vary")).toContain("Accept-Encoding")
+    const brBytes = new Uint8Array(await brotli.arrayBuffer())
+    expect(brBytes.byteLength).toBeLessThan(rawBytes.byteLength / 3)
+    expect(JSON.parse(brotliDecompressSync(brBytes).toString("utf8"))).toMatchObject({
+      r: { page: { entries: expect.arrayContaining([expect.objectContaining({ id: "entry-79" })]) } },
+      t: "s",
+    })
+
+    const gzipped = await rpcCall(operationRpcBody("logs.list", { limit: 80 }), { "accept-encoding": "gzip" })
+    expect(gzipped.status).toBe(200)
+    expect(gzipped.headers.get("content-encoding")).toBe("gzip")
+    const gzBytes = new Uint8Array(await gzipped.arrayBuffer())
+    expect(gzBytes.byteLength).toBeLessThan(rawBytes.byteLength / 2)
+    expect(JSON.parse(gunzipSync(gzBytes).toString("utf8"))).toMatchObject({ t: "s" })
+  })
+
+  it("falls back to Web CompressionStream gzip when node:zlib is unavailable", async () => {
+    const buffer = createLogBuffer({ maxEntries: 256 })
+    for (let index = 0; index < 40; index++) {
+      buffer.append(logEntry(`cf-${index}`, { detail: "cloudflare worker payload text repeated" }))
+    }
+    installLogSource("/cf-compress-test", buffer.source)
+    vi.spyOn(process, "getBuiltinModule").mockReturnValue(undefined)
+
+    const response = await rpcCall(operationRpcBody("logs.list", { limit: 40 }), { "accept-encoding": "br, gzip" })
+    expect(response.status).toBe(200)
+    expect(response.headers.get("content-encoding")).toBe("gzip")
+    const decoded = JSON.parse(gunzipSync(new Uint8Array(await response.arrayBuffer())).toString("utf8"))
+    expect(decoded).toMatchObject({
+      r: { page: { entries: expect.arrayContaining([expect.objectContaining({ id: "cf-39" })]) } },
+      t: "s",
+    })
+  })
+})
+
+describe("Console client ETag cache", () => {
+  it("sends If-None-Match, reuses cloned cached data on 304, and invalidates on force or mutation", async () => {
+    installConsoleSections("/client-etag-test", ["logs", "kv"])
+    const seenHeaders: Array<string | null> = []
+    const seenStatuses: number[] = []
+    vi.stubGlobal("fetch", vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const request = new Request(callURL, init)
+      seenHeaders.push(request.headers.get("if-none-match"))
+      const response = await handleConsoleRpcRequest(request)
+      seenStatuses.push(response.status)
+      return response
+    }))
+
+    const first = await requestConsole("/_vitehub/api/sections") as { sections: string[] }
+    expect(first.sections).toEqual(["logs", "kv"])
+    first.sections.push("mutated-by-caller")
+
+    const second = await requestConsole("/_vitehub/api/sections") as { sections: string[] }
+    expect(second.sections).toEqual(["logs", "kv"])
+    expect(seenHeaders[0]).toBeNull()
+    expect(seenHeaders[1]).toMatch(/^W\/"[0-9a-f]+"$/)
+    expect(seenStatuses).toEqual([200, 304])
+
+    await requestConsole("/_vitehub/api/sections", { force: true })
+    expect(seenHeaders[2]).toBeNull()
+    expect(seenStatuses[2]).toBe(200)
+
+    await requestConsoleOperation("kv.set", { key: "k", store: "default", value: "v" }).catch(() => undefined)
+    await requestConsole("/_vitehub/api/sections")
+    expect(seenHeaders.at(-1)).toBeNull()
+    expect(seenStatuses.at(-1)).toBe(200)
+  })
+})
+
+describe("Incremental log cursor and Console polling", () => {
+  it("returns only newer entries with after cursor and rejects evicted cursors", async () => {
+    const buffer = createLogBuffer({ maxEntries: 3 })
+    buffer.append(logEntry("e1"))
+    buffer.append(logEntry("e2"))
+    installLogSource("/after-cursor-test", buffer.source)
+
+    const initial = await rpcCall(operationRpcBody("logs.list", { limit: 10 }))
+    await expect(operationRpcResponseResult(initial)).resolves.toMatchObject({
+      ok: true,
+      value: { page: { entries: [expect.objectContaining({ id: "e2" }), expect.objectContaining({ id: "e1" })] } },
+    })
+
+    const idle = await rpcCall(operationRpcBody("logs.list", { after: "e2", limit: 10 }))
+    await expect(operationRpcResponseResult(idle)).resolves.toMatchObject({
+      ok: true,
+      value: { page: { entries: [] } },
+    })
+
+    buffer.append(logEntry("e3"))
+    const delta = await rpcCall(operationRpcBody("logs.list", { after: "e2", limit: 10 }))
+    await expect(operationRpcResponseResult(delta)).resolves.toMatchObject({
+      ok: true,
+      value: { page: { entries: [expect.objectContaining({ id: "e3" })] } },
+    })
+
+    buffer.append(logEntry("e4"))
+    buffer.append(logEntry("e5"))
+    const expired = await rpcCall(operationRpcBody("logs.list", { after: "e2", limit: 10 }))
+    expect(expired.status).toBe(409)
+  })
+
+  it("resolves Agent Invocations list polling intervals by visibility, activity, and error retryability", () => {
+    expect(hasActiveConsoleInvocations([{ status: "completed" }], [])).toBe(false)
+    expect(hasActiveConsoleInvocations([{ status: "running" }], [])).toBe(true)
+    expect(hasActiveConsoleInvocations([{ status: "completed" }], ["pending"])).toBe(true)
+    expect(hasActiveConsoleInvocations([{ status: "completed" }], [], "running")).toBe(true)
+
+    expect(resolveConsoleInvocationListPollInterval({ enabled: false, error: null, hasActiveInvocations: true, retryableError: false })).toBe(false)
+    expect(resolveConsoleInvocationListPollInterval({ enabled: true, error: null, hasActiveInvocations: true, retryableError: false })).toBe(consoleActiveInvocationPollMs)
+    expect(resolveConsoleInvocationListPollInterval({ enabled: true, error: null, hasActiveInvocations: false, retryableError: false })).toBe(consoleIdleInvocationPollMs)
+    expect(resolveConsoleInvocationListPollInterval({ enabled: true, error: new ConsoleRequestError(502), hasActiveInvocations: false, retryableError: true })).toBe(consoleActiveInvocationPollMs)
+    expect(resolveConsoleInvocationListPollInterval({ enabled: true, error: new ConsoleRequestError(401), hasActiveInvocations: false, retryableError: false })).toBe(false)
+  })
+
+  it("pauses Console Logs follow polling when hidden and resumes with incremental after cursor", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] })
+    let hidden = false
+    const visibilityListeners = new Set<() => void>()
+    const fakeDocument = {
+      addEventListener(type: string, listener: () => void) {
+        if (type === "visibilitychange") visibilityListeners.add(listener)
+      },
+      get hidden() {
+        return hidden
+      },
+      removeEventListener(type: string, listener: () => void) {
+        if (type === "visibilitychange") visibilityListeners.delete(listener)
+      },
+      get visibilityState() {
+        return hidden ? "hidden" : "visible"
+      },
+    }
+    vi.stubGlobal("document", fakeDocument)
+
+    const buffer = createLogBuffer({ maxEntries: 50 })
+    buffer.append(logEntry("e1"))
+    buffer.append(logEntry("e2"))
+    installLogSource("/logs-follow-visibility", buffer.source)
+
+    const requests: Array<{ input: Record<string, unknown>, status: number, wireBytes: number }> = []
+    vi.stubGlobal("fetch", vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as { a?: [Record<string, unknown>] }
+      const request = new Request(callURL, init)
+      const response = await handleConsoleRpcRequest(request)
+      const clone = response.clone()
+      const wireBytes = new Uint8Array(await clone.arrayBuffer()).byteLength
+      requests.push({ input: parsed.a?.[0] ?? {}, status: response.status, wireBytes })
+      return response
+    }))
+
+    const { default: Logs } = await import("../src/console/runtime/components/console-logs.vue")
+    const renderer = createRenderer({
+      createComment: () => ({}), createElement: () => ({}), createText: () => ({}),
+      insert() {}, nextSibling: () => null, parentNode: () => null,
+      patchProp() {}, remove() {}, setElementText() {}, setText() {},
+    })
+    const app = renderer.createApp({ ...Logs, render: () => null }, { logsBase: "/_vitehub/api/logs", sectionsBase: "/_vitehub/api/sections" })
+    app.provide(ssrContextKey, {})
+    try {
+      const instance = app.mount({})
+      const state = (instance.$ as unknown as { setupState: { entries: LogEntry[], following: boolean } }).setupState
+      await vi.waitFor(() => expect(state.entries.map(entry => entry.id)).toEqual(["e2", "e1"]))
+
+      state.following = true
+      await nextTick()
+      await vi.advanceTimersByTimeAsync(2_000)
+      await vi.waitFor(() => expect(requests).toHaveLength(2))
+      expect(requests.at(-1)).toMatchObject({ input: { after: "e2", limit: 200 }, status: 200 })
+
+      await vi.advanceTimersByTimeAsync(2_000)
+      await vi.waitFor(() => expect(requests).toHaveLength(3))
+      expect(requests.at(-1)).toMatchObject({ input: { after: "e2", limit: 200 }, status: 304, wireBytes: 0 })
+
+      const countBeforeHide = requests.length
+      hidden = true
+      for (const listener of visibilityListeners) listener()
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(requests.length).toBe(countBeforeHide)
+
+      buffer.append(logEntry("e3"))
+      hidden = false
+      for (const listener of visibilityListeners) listener()
+      await vi.waitFor(() => expect(state.entries.map(entry => entry.id)).toEqual(["e3", "e2", "e1"]))
+    }
+    finally {
+      app.unmount()
+    }
+  })
+
+  it("cuts simulated 60s idle Logs follow wire bytes by over 95%", async () => {
+    const buffer = createLogBuffer({ maxEntries: 256 })
+    for (let index = 0; index < 200; index++) {
+      buffer.append(logEntry(`log-${index}`, { detail: "structured application log entry payload", route: `/api/items/${index}` }))
+    }
+    installLogSource("/wire-benchmark", buffer.source)
+
+    let beforeBytes = 0
+    for (let poll = 0; poll < 30; poll++) {
+      const response = await rpcCall(operationRpcBody("logs.list", { limit: 200 }))
+      beforeBytes += new Uint8Array(await response.arrayBuffer()).byteLength
+    }
+
+    let afterBytes = 0
+    vi.stubGlobal("fetch", vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const request = new Request(callURL, {
+        ...init,
+        headers: { ...Object.fromEntries(new Headers(init?.headers)), "accept-encoding": "br, gzip" },
+      })
+      const response = await handleConsoleRpcRequest(request)
+      const raw = new Uint8Array(await response.arrayBuffer())
+      afterBytes += raw.byteLength
+      if (response.status === 304) return new Response(null, { headers: response.headers, status: 304 })
+      const encoding = response.headers.get("content-encoding")
+      const decoded = encoding === "br" ? brotliDecompressSync(raw) : encoding === "gzip" ? gunzipSync(raw) : raw
+      const headers = new Headers(response.headers)
+      headers.delete("content-encoding")
+      return new Response(new Uint8Array(decoded), { headers, status: response.status })
+    }))
+
+    const initial = await requestConsole("/_vitehub/api/logs", { query: { limit: 200 } }) as { page: { entries: LogEntry[] } }
+    const newestId = initial.page.entries[0]!.id
+    for (let poll = 1; poll < 30; poll++) {
+      await requestConsole("/_vitehub/api/logs", { query: { after: newestId, limit: 200 } })
+    }
+
+    expect(beforeBytes).toBeGreaterThan(500_000)
+    expect(afterBytes).toBeLessThan(beforeBytes * 0.05)
+  })
+})

@@ -5,12 +5,18 @@ import { commentsButton, pageTools, serveComments, startOverlay } from "./overla
 
 import type { CommentsHandlerOptions } from "../src/runtime/handler.ts"
 
-const room = vi.hoisted(() => ({ people: [] as { id: string, name: string, color: string, clientId: number }[], update: undefined as (() => void) | undefined, notice: undefined as ((body: unknown) => void) | undefined }))
+const room = vi.hoisted(() => ({
+  notice: undefined as ((body: unknown) => void) | undefined,
+  people: [] as { id: string, name: string, color: string, clientId: number }[],
+  status: undefined as ("connected" | "connecting" | "disconnected") | undefined,
+  update: undefined as (() => void) | undefined,
+}))
 
 vi.mock("@vite-hub/realtime/client", () => ({
   connectRealtimeRoom: vi.fn(() => ({
     states: () => new Map(),
     people: () => room.people,
+    status: () => room.status,
     onUpdate: (listener: () => void) => {
       room.update = listener
       queueMicrotask(listener)
@@ -28,6 +34,7 @@ vi.mock("@vite-hub/realtime/client", () => ({
 const ada = { id: "ada", name: "Ada Lovelace" }
 
 beforeEach(() => {
+  room.status = undefined
   room.update = undefined
   room.notice = undefined
   localStorage.clear()
@@ -44,6 +51,7 @@ beforeEach(() => {
 afterEach(() => {
   for (const element of document.querySelectorAll("vitehub-comments, vitehub-pill")) element.remove()
   document.documentElement.className = ""
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -97,5 +105,33 @@ describe("a server write", () => {
     room.notice!({ type: "comments" })
     await vi.waitFor(() => expect(reads()).toBe(before + 1))
     await vi.waitFor(() => expect(commentsButton(tools.bar)?.getAttribute("aria-label")).toBe("Comments, 1"))
+  })
+
+  it("skips 30s HTTP polling while Realtime WebSocket is connected and refreshes on reconnect", async () => {
+    vi.useFakeTimers()
+    room.status = "connected"
+    const server = await serveComments({ identify: () => ada, authorize: () => true }, { realtime: true })
+    const tools = pageTools()
+    document.documentElement.append(tools.pill)
+    await startOverlay(tools)
+    await vi.waitFor(() => expect(room.update).toBeDefined())
+    const reads = () => server.requests.filter(request => request.method === "GET" && request.path.includes("/threads")).length
+    const before = reads()
+
+    await vi.advanceTimersByTimeAsync(90_000)
+    expect(reads()).toBe(before)
+
+    room.status = "disconnected"
+    room.update!()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(reads()).toBe(before + 1)
+
+    room.status = "connected"
+    room.update!()
+    await vi.advanceTimersByTimeAsync(150)
+    expect(reads()).toBe(before + 2)
+
+    await vi.advanceTimersByTimeAsync(90_000)
+    expect(reads()).toBe(before + 2)
   })
 })

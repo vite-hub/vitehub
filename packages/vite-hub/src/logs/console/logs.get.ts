@@ -33,6 +33,7 @@ export async function consoleLogsHandler(
       level: params.get("level") ?? undefined,
       service: params.get("service") ?? undefined,
       cursor: params.get("cursor") ?? undefined,
+      after: params.get("after") ?? undefined,
       limit: params.has("limit") ? Number(params.get("limit")) : undefined,
     });
     for (const filter of ["text", "level", "service"] as const) {

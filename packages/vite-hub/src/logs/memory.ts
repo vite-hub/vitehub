@@ -55,13 +55,20 @@ export function createLogBuffer(
     async query(input, queryOptions) {
       queryOptions?.signal?.throwIfAborted();
       const query = parseLogQuery(input);
-      const cursorIndex = query.cursor
-        ? entries.findIndex((entry) => entry.id === query.cursor)
-        : entries.length;
+      const afterIndex = query.after
+        ? entries.findIndex((entry) => entry.id === query.after)
+        : -1;
+      if (query.after && afterIndex === -1) throw logCursorExpiredError();
+      const cursorIndex = query.after
+        ? entries.length
+        : query.cursor
+          ? entries.findIndex((entry) => entry.id === query.cursor)
+          : entries.length;
       if (cursorIndex === -1) throw logCursorExpiredError();
+      const stopIndex = query.after ? afterIndex + 1 : 0;
       const text = query.text?.toLowerCase();
       const page: LogEntry[] = [];
-      for (let index = cursorIndex - 1; index >= 0; index--) {
+      for (let index = cursorIndex - 1; index >= stopIndex; index--) {
         const entry = entries[index]!;
         if (query.level && entry.level !== query.level) continue;
         if (query.service && entry.service !== query.service) continue;

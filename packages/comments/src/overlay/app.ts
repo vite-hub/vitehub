@@ -98,6 +98,8 @@ export interface OverlayControl {
   navigated: (page: string) => void
   /** Reads the threads again, for polling and a tab that becomes visible. */
   refresh: () => void
+  /** Whether the Realtime WebSocket rooms for this page are connected. */
+  realtimeConnected?: () => boolean
   /** The pointer moved over `target` of the page: presence cursors and the hover outline of edit mode. */
   pointer: (event: PointerEvent, target: Element | undefined) => void
   leave: () => void
@@ -632,8 +634,15 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     const baseURL = commentsApiRoute(import.meta.url).slice(0, -commentsRoute.length)
     const joined = realtime.connectRealtimeRoom(commentsRealtimeDefinition, commentRoom(page.value), { identity, baseURL, params: { page: page.value } })
     let changes = new Map<number, string>()
+    let disconnected = false
     joined.onUpdate(() => {
       tick.value++
+      const status = joined.status?.()
+      if (status === "disconnected") disconnected = true
+      else if (status === "connected" && disconnected) {
+        disconnected = false
+        refreshFromRoom()
+      }
       const next = new Map<number, string>()
       let changed = false
       for (const [id, state] of joined.states()) {
@@ -1266,6 +1275,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       leaveRoom()
     },
     refresh,
+    realtimeConnected: () => Boolean(room?.status?.() === "connected" && (!noticeRoom || noticeRoom.status?.() === "connected")),
     pointer(event, target) {
       if (editing.value) {
         const field = target ? fieldElementOf(target) : undefined

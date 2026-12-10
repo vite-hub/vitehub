@@ -18,6 +18,7 @@ export interface LogQuery {
   level?: LogLevel;
   service?: string;
   cursor?: string;
+  after?: string;
   limit?: number;
 }
 export interface LogPage {
@@ -53,6 +54,7 @@ export const logQuerySchema: v.GenericSchema<unknown, LogQuery & { limit: number
   level: v.optional(logLevelSchema),
   service: v.optional(v.pipe(v.string(), v.maxLength(512))),
   cursor: v.optional(v.pipe(v.string(), v.maxLength(1024))),
+  after: v.optional(v.pipe(v.string(), v.maxLength(1024))),
   limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(500)), 200),
 });
 export const logSourceInfoSchema: v.GenericSchema<unknown, LogSourceInfo> = v.object({
