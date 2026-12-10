@@ -1,6 +1,6 @@
 # Release Notes Format
 
-Each ViteHub release lives at `docs/releases/vX.Y.Z.md`. The `/releases` page on `vitehub.dev` and the GitHub release workflow both read this folder.
+Store curated ViteHub release notes at `docs/releases/vX.Y.Z.md`. The `/releases` page and GitHub release workflow integration are planned; adding a file here does not publish it. The current workflow uses the release PR changelog or falls back to GitHub-generated notes.
 
 ## Frontmatter
 
@@ -38,7 +38,7 @@ Use these `##` headings in the Markdown body:
 - `## Performance`
 - `## Refactors`
 
-Prefix scoped entries with `**primitive**:` so `/releases` can filter entries by primitive.
+Prefix scoped entries with `**primitive**:` to record the primitive for future filtering.
 
 ## Scripts
 
