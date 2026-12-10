@@ -14,6 +14,19 @@ const idempotencyTtl = "365d"
 const reconnectMin = 1_000
 const reconnectMax = 30_000
 
+/** The cursors that a Channel keeps in its store. */
+export interface ChannelKeptCursors {
+  firehose?: string
+  pull?: string
+}
+
+const cursorReaders = new WeakMap<object, () => Promise<ChannelKeptCursors>>()
+
+/** Reads the firehose cursor and the pull cursor that a client from `createChannel()` keeps, from the store that the client uses. */
+export async function readChannelCursors(channel: object): Promise<ChannelKeptCursors> {
+  return await cursorReaders.get(channel)?.() ?? {}
+}
+
 const memoryKeys = new Map<string, { done: boolean, expiresAt: number, result?: unknown }>()
 const memoryLeases = createMemoryLeaseStore()
 
@@ -567,5 +580,9 @@ export function createChannel(
       }
     },
   }
+  cursorReaders.set(client, async () => {
+    const [pull, firehose] = await Promise.all([cursors.get(cursorKey), cursors.get(firehoseKey)])
+    return { ...(typeof firehose === "string" ? { firehose } : {}), ...(typeof pull === "string" ? { pull } : {}) }
+  })
   return client
 }

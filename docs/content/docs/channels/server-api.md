@@ -375,6 +375,24 @@ Each event is a Jetstream commit: `{ did, time_us, kind: 'commit', commit: { ope
 
 `bluesky({ jetstream })` sets another Jetstream subscribe URL. The default is `wss://jetstream2.us-east.bsky.network/subscribe`. Jetstream is public, so `firehose()` does not use the Connection. It needs a server that keeps a WebSocket open: the Node and Docker Daemon, or the Vercel Daemon.
 
+### Read the kept cursors
+
+`vitehub channels cursors` shows the cursors that `firehose()` and `pull()` kept, so you can see where a Daemon or a Schedule will continue after a restart. It lists each Channel of `server/channels` with its driver, whether its adapter has `firehose()` and `pull()`, and the firehose cursor and pull cursor, or `-` when it kept none. Pass a name to read one Channel.
+
+```bash
+pnpm vitehub channels cursors ticks
+```
+
+```txt
+CHANNEL  DRIVER  FIREHOSE  PULL  FIREHOSE CURSOR  PULL CURSOR
+ticks    ticker  yes       yes   2                page-7
+```
+
+- It reads the store that the Channel uses, so it needs no Agent. Without the Database integration, the cursors live in the memory of the server that answers, so use the dev server or `--url`.
+- It shows the cursor, not the time when the Channel saved it. The store keeps no time.
+- It does not list a Channel that an Agent defines inline. `channels status` and `channels deliveries` of the [Agent package](/docs/agents/channel-conversations) cover those.
+- The operation is `channels.cursors` with the optional input `name`. The Console and MCP run it too.
+
 ## Send through a chat adapter
 
 The chat adapters in `vite-hub/channels/adapters` also send: `teams()`, `slack({ adapter })`, `discord()`, and `telegram()`. Each one resolves its Chat SDK adapter on the first send. Text is Markdown. An object goes to the Chat SDK adapter as is, so a card from `Card()` in `chat` shows as an Adaptive Card in Teams and as Block Kit in Slack. Use `{ raw }` for text without Markdown conversion. Enable KV when you use `thread` or `idempotencyKey`.

@@ -1,8 +1,9 @@
 import discoveredRegistry, { adapters as discoveredAdapters, enqueue as discoveredEnqueue, loadAgentChannel as discoveredAgentChannel, store as discoveredStore } from "#vitehub/channels/registry"
 import { isPlainObject } from "@vite-hub/internal/object"
-import { unavailableCapabilities } from "@vite-hub/runtime/capabilities"
+import { inspectCapabilities, unavailableCapabilities } from "@vite-hub/runtime/capabilities"
 
-import { createChannel, runChannelHandler } from "../client.ts"
+import { createChannel, readChannelCursors, runChannelHandler } from "../client.ts"
+import type { ChannelKeptCursors } from "../client.ts"
 import { defineChannel, isChannelDefinition, validateChannelDefinition } from "../definition.ts"
 
 import { blueskyCapabilities, stripeCapabilities, webhookCapabilities } from "../capabilities.ts"
@@ -160,6 +161,30 @@ function resolveCachedChannel(name: string): Promise<RuntimeClient> {
   })
   runtime.channels.set(name, pending)
   return pending
+}
+
+/** One Channel with its driver, the operations of its adapter, and the cursors that its store keeps. */
+export interface ChannelCursorInfo {
+  channel: string
+  cursors: ChannelKeptCursors
+  driver: string
+  firehose: boolean
+  pull: boolean
+}
+
+/** Reads the cursors that the store of each discovered Channel keeps, or of the one Channel `name`. A Channel without a kept cursor has no key. */
+export async function inspectChannelCursors(name?: string): Promise<ChannelCursorInfo[]> {
+  const names = name === undefined ? Object.keys(getRuntime().registry).sort() : [name]
+  return await Promise.all(names.map(async (channel) => {
+    const client = await resolveCachedChannel(channel)
+    return {
+      channel,
+      cursors: await readChannelCursors(client),
+      driver: inspectCapabilities(client.capabilities)?.driver ?? "unknown",
+      firehose: client.capabilities.firehose,
+      pull: client.capabilities.pull,
+    }
+  }))
 }
 
 /**

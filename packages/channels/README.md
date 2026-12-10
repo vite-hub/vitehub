@@ -224,6 +224,19 @@ export default defineDaemon({
 
 Any adapter can define `firehose({ collections, cursor, signal })`, an async iterable of `{ cursor, event }` for one connection. An item `{ cursor }` without `event` is a start position that the Channel keeps before the first batch.
 
+## Inspect the kept cursors
+
+`vitehub channels cursors [name]` shows, for each Channel of `server/channels`, its driver, whether its adapter has `firehose()` and `pull()`, and the firehose cursor and pull cursor that the Channel kept, or `-` for none. Pass a name to read one Channel. It reads the store that `useChannel()` uses, so it works without `@vite-hub/agent`, on the dev server, and on a deployed app with `--url`. It shows the cursors only, not when they were saved: the store keeps no time. A Channel that an Agent defines inline is not listed. `channels.cursors` is the same read operation for the Console and MCP.
+
+```sh
+pnpm vitehub channels cursors
+```
+
+```txt
+CHANNEL  DRIVER  FIREHOSE  PULL  FIREHOSE CURSOR  PULL CURSOR
+ticks    ticker  yes       yes   2                page-7
+```
+
 ## Draw a chat page for a demo
 
 `@vite-hub/channels/simulator` renders a full HTML page that looks like a direct message in Slack, Discord, Microsoft Teams, or Telegram. It needs no Vue and no Agent. The page uses no logo, font, or asset of the chat app, loads nothing from the network, and shows a strip that says it is an unofficial simulator. Agent simulated Channels use the same page.
