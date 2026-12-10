@@ -266,10 +266,96 @@ jobs:
             echo "GitHub release $release_tag already exists."
           else
             repo_owner="${GH_REPO%%/*}"
+            docs_notes_file="$(mktemp)"
             release_prs_file="$(mktemp)"
-            trap 'rm -f "$release_prs_file"' EXIT
+            tags_file="$(mktemp)"
+            trap 'rm -f "$docs_notes_file" "$release_prs_file" "$tags_file"' EXIT
             notes=""
-            if gh api "repos/${GH_REPO}/pulls?state=closed&base=main&head=${repo_owner}:release/${release_tag}&sort=updated&direction=desc&per_page=100" > "$release_prs_file" 2>/dev/null; then
+            if gh api "repos/${GH_REPO}/contents/docs/releases/${release_tag}.md?ref=${artifact_commit}" -H "Accept: application/vnd.github.raw+json" > "$docs_notes_file" 2>/dev/null; then
+              notes="$(
+                DOCS_NOTES_FILE="$docs_notes_file" RELEASE_TAG="$release_tag" node <<'NODE'
+          const { readFileSync } = require("node:fs")
+          const raw = readFileSync(process.env.DOCS_NOTES_FILE, "utf8").replaceAll("\r\n", "\n")
+          const match = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(raw)
+          if (!match) process.exit(0)
+
+          function unquote(value) {
+            const trimmed = value.trim()
+            if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
+              return trimmed.slice(1, -1).replace(/\\"/g, '"')
+            }
+            return trimmed
+          }
+
+          let title = ""
+          const highlights = []
+          const breaking = []
+          let section = ""
+          let currentBreaking = null
+          let currentField = ""
+
+          for (const line of match[1].split("\n")) {
+            if (!line.trim()) continue
+            const top = /^([a-z]+):(.*)$/.exec(line)
+            if (top) {
+              section = top[1]
+              currentBreaking = null
+              currentField = ""
+              if (section === "title") title = unquote(top[2])
+              continue
+            }
+            if (section === "highlights") {
+              const item = /^\s+-\s+(.*)$/.exec(line)
+              if (item) highlights.push(unquote(item[1]))
+              else if (highlights.length && /^\s{4,}\S/.test(line)) highlights[highlights.length - 1] += ` ${line.trim()}`
+              continue
+            }
+            if (section === "breaking") {
+              const start = /^\s+-\s+([a-z]+):(.*)$/.exec(line)
+              if (start) {
+                currentBreaking = { [start[1]]: unquote(start[2]) }
+                currentField = start[1]
+                breaking.push(currentBreaking)
+                continue
+              }
+              const field = /^\s{4}([a-z]+):(.*)$/.exec(line)
+              if (field && currentBreaking) {
+                currentBreaking[field[1]] = unquote(field[2])
+                currentField = field[1]
+                continue
+              }
+              if (currentBreaking && currentField && /^\s{6,}\S/.test(line)) {
+                currentBreaking[currentField] = `${currentBreaking[currentField]} ${line.trim()}`.trim()
+              }
+            }
+          }
+
+          const body = match[2].trim()
+          if (!title && !highlights.length && !breaking.length && !body) process.exit(0)
+
+          const out = []
+          if (title) out.push(`### ${title}`, "")
+          if (highlights.length) {
+            for (const item of highlights) out.push(`- ${item}`)
+            out.push("")
+          }
+          if (breaking.length) {
+            out.push("## Breaking Changes", "")
+            for (const item of breaking) {
+              const action = item.action === "codemod" && item.codemod
+                ? `codemod: \`${item.codemod}\``
+                : `action: ${item.action || "manual"}`
+              out.push(`- **${item.primitive || "core"}**: ${item.summary || ""} (${action})`)
+            }
+            out.push("")
+          }
+          if (body) out.push(body, "")
+          out.push(`Full release notes and primitive filters: https://vitehub.dev/releases#${process.env.RELEASE_TAG}`)
+          process.stdout.write(out.join("\n").trimEnd())
+          NODE
+              )"
+            fi
+            if [[ -z "$notes" ]] && gh api "repos/${GH_REPO}/pulls?state=closed&base=main&head=${repo_owner}:release/${release_tag}&sort=updated&direction=desc&per_page=100" > "$release_prs_file" 2>/dev/null; then
               notes="$(
                 RELEASE_PRS_FILE="$release_prs_file" RELEASE_REPO="$GH_REPO" RELEASE_TAG="$release_tag" ARTIFACT_COMMIT="$artifact_commit" node <<'NODE'
           const { readFileSync } = require("node:fs")
@@ -304,10 +390,41 @@ jobs:
           NODE
               )"
             fi
-            rm -f "$release_prs_file"
             if [[ -z "$notes" ]]; then
               notes="$(gh api "repos/${GH_REPO}/releases/generate-notes" -f "tag_name=${release_tag}" --jq .body)"
             fi
+            if gh api "repos/${GH_REPO}/tags?per_page=100" > "$tags_file" 2>/dev/null; then
+              prev_tag="$(
+                TAGS_FILE="$tags_file" RELEASE_TAG="$release_tag" node <<'NODE'
+          const { readFileSync } = require("node:fs")
+          let tags = []
+          try {
+            const parsed = JSON.parse(readFileSync(process.env.TAGS_FILE, "utf8"))
+            if (Array.isArray(parsed)) tags = parsed
+          }
+          catch {
+            tags = []
+          }
+          const parseSemver = (name) => {
+            const m = /^v(\d+)\.(\d+)\.(\d+)$/.exec(name)
+            return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null
+          }
+          const compare = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]
+          const current = parseSemver(process.env.RELEASE_TAG)
+          if (!current) process.exit(0)
+          const previous = tags
+            .map(tag => typeof tag?.name === "string" ? tag.name : "")
+            .map(name => ({ name, parts: parseSemver(name) }))
+            .filter(entry => entry.parts && compare(entry.parts, current) < 0)
+            .sort((a, b) => compare(b.parts, a.parts))[0]
+          if (previous) process.stdout.write(previous.name)
+          NODE
+              )"
+              if [[ -n "$prev_tag" ]] && ! gh api "repos/${GH_REPO}/contents/docs/releases/${prev_tag}.md?ref=${artifact_commit}" >/dev/null 2>&1; then
+                echo "::warning::Previous release tag ${prev_tag} is missing docs/releases/${prev_tag}.md."
+              fi
+            fi
+            rm -f "$docs_notes_file" "$release_prs_file" "$tags_file"
             # GitHub rejects release bodies over 125000 characters. Keep only the compare line, which picks the previous tag, prereleases included.
             if (( ${#notes} > 120000 )); then
               notes="$(grep -Em1 '^(\*\*Full Changelog\*\*: |\[compare changes\]\(https://[^)]+\)$)' <<< "$notes" || echo "**Full Changelog**: https://github.com/${GH_REPO}/commits/${release_tag}")"

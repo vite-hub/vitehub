@@ -206,12 +206,17 @@ describe("release workflow artifact handoff", () => {
     const digest = "b".repeat(64)
 
     function runReleaseNotes(options: {
+      docsNotes?: string
       generateNotesBody?: string
+      prevDocsExists?: boolean
       pullsFail?: boolean
       pullsJson: unknown
+      tagsJson?: unknown
     }) {
       const directory = mkdtempSync(join(tmpdir(), "vitehub-release-notes-"))
+      const docsNotesFile = join(directory, "docs-notes.md")
       const pullsFile = join(directory, "pulls.json")
+      const tagsFile = join(directory, "tags.json")
       const generatedFile = join(directory, "generated.txt")
       const createdFile = join(directory, "created.txt")
       const callsFile = join(directory, "calls.log")
@@ -223,16 +228,27 @@ describe("release workflow artifact handoff", () => {
         refName: "v0.11.0",
         runId: "42",
       }))
+      if (options.docsNotes !== undefined) writeFileSync(docsNotesFile, options.docsNotes)
       writeFileSync(pullsFile, JSON.stringify(options.pullsJson))
+      writeFileSync(tagsFile, JSON.stringify(options.tagsJson ?? [{ name: "v0.11.0" }, { name: "v0.10.0" }]))
       writeFileSync(generatedFile, options.generateNotesBody ?? "## What's Changed\n- fallback\n\n**Full Changelog**: https://github.com/vite-hub/vitehub/compare/v0.10.0...v0.11.0")
       writeFileSync(callsFile, "")
       try {
-        execFileSync("bash", ["--noprofile", "--norc", "-c", `
+        const stdout = execFileSync("bash", ["--noprofile", "--norc", "-c", `
           gh() {
             printf '%s\\n' "$*" >> "$CALLS_FILE"
             case "$1:$2" in
               api:repos/vite-hub/vitehub/commits/v0.11.0) echo "$ARTIFACT_SHA" ;;
               release:view) return 1 ;;
+              api:repos/vite-hub/vitehub/contents/docs/releases/v0.11.0.md*)
+                if [[ -f "$DOCS_NOTES_FILE" ]]; then cat "$DOCS_NOTES_FILE"; else return 1; fi
+                ;;
+              api:repos/vite-hub/vitehub/contents/docs/releases/v0.10.0.md*)
+                if [[ "$PREV_DOCS_EXISTS" == "1" ]]; then echo "{}"; else return 1; fi
+                ;;
+              api:repos/vite-hub/vitehub/tags*)
+                cat "$TAGS_FILE"
+                ;;
               api:repos/vite-hub/vitehub/pulls*)
                 if [[ "$PULLS_FAIL" == "1" ]]; then return 1; fi
                 cat "$PULLS_FILE"
@@ -245,11 +261,13 @@ describe("release workflow artifact handoff", () => {
           ${script}
         `], {
           cwd: directory,
+          encoding: "utf8",
           env: {
             ...process.env,
             ARTIFACT_SHA: commitSha,
             CALLS_FILE: callsFile,
             CREATED_FILE: createdFile,
+            DOCS_NOTES_FILE: docsNotesFile,
             EXPECTED_ARTIFACT_DIGEST: digest,
             EXPECTED_ARTIFACT_NAME: "release-packages-test",
             GENERATED_FILE: generatedFile,
@@ -258,13 +276,16 @@ describe("release workflow artifact handoff", () => {
             GITHUB_REF_NAME: "v0.11.0",
             GITHUB_RUN_ID: "42",
             GITHUB_SHA: commitSha,
+            PREV_DOCS_EXISTS: options.prevDocsExists === false ? "0" : "1",
             PULLS_FAIL: options.pullsFail ? "1" : "0",
             PULLS_FILE: pullsFile,
+            TAGS_FILE: tagsFile,
           },
         })
         return {
           body: readFileSync(createdFile, "utf8").trimEnd(),
           calls: readFileSync(callsFile, "utf8").trim().split("\n"),
+          stdout,
         }
       }
       finally {
@@ -349,6 +370,53 @@ describe("release workflow artifact handoff", () => {
       pullsJson: [],
     })
     expect(oversizedFallback.body).toBe("**Full Changelog**: https://github.com/vite-hub/vitehub/compare/v0.10.0...v0.11.0")
+
+    const docsRelease = runReleaseNotes({
+      docsNotes: [
+        "---",
+        "version: v0.11.0",
+        "date: 2026-12-10",
+        "title: Portable capabilities and Date instants",
+        "highlights:",
+        "  - One capabilities shape across primitives.",
+        "breaking:",
+        "  - primitive: core",
+        "    summary: Import server helpers from vite-hub/server (#6277)",
+        "    action: codemod",
+        "    codemod: npx @vite-hub/codemods vite-hub-server",
+        "  - primitive: database",
+        "    summary: Run every postgres database on in-memory pglite in app tests",
+        "      (#6581)",
+        "    action: manual",
+        "---",
+        "",
+        "## Enhancements",
+        "",
+        "- **database**: Run $query on SQLite (#6591)",
+      ].join("\n"),
+      pullsJson: [],
+    })
+    expect(docsRelease.body).toContain("### Portable capabilities and Date instants")
+    expect(docsRelease.body).toContain("- One capabilities shape across primitives.")
+    expect(docsRelease.body).toContain("## Breaking Changes")
+    expect(docsRelease.body).toContain("codemod: `npx @vite-hub/codemods vite-hub-server`")
+    expect(docsRelease.body).toContain("Run every postgres database on in-memory pglite in app tests (#6581) (action: manual)")
+    expect(docsRelease.body).toContain("## Enhancements")
+    expect(docsRelease.body).toContain("https://vitehub.dev/releases#v0.11.0")
+    expect(docsRelease.calls.some(call => call.includes("/pulls?"))).toBe(false)
+    expect(docsRelease.calls.some(call => call.includes("releases/generate-notes"))).toBe(false)
+    expect(docsRelease.stdout).not.toContain("::warning::")
+
+    const checkedInNotes = readFileSync(new URL("../docs/releases/v0.11.0.md", import.meta.url), "utf8")
+    const fromCheckedIn = runReleaseNotes({
+      docsNotes: checkedInNotes,
+      prevDocsExists: false,
+      pullsJson: [],
+    })
+    expect(fromCheckedIn.body).toContain("### Portable capabilities, Date instants, and runtime bundle cuts")
+    expect(fromCheckedIn.body).toContain("## Breaking Changes")
+    expect(fromCheckedIn.body).toContain("https://vitehub.dev/releases#v0.11.0")
+    expect(fromCheckedIn.stdout).toContain("::warning::Previous release tag v0.10.0 is missing docs/releases/v0.10.0.md.")
   })
 
   it("validates and dry-runs the exact packed files before upload", () => {
