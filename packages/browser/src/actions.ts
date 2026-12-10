@@ -3,10 +3,10 @@ import availability from "#vitehub/browser/availability"
 import runtimeConfig from "#vitehub/browser/runtime"
 
 import { browserActionsUnavailableError, browserUnavailableError } from "./availability.ts"
-import { activeBrowserDriver, isCloudflareBrowserHost } from "./internal/host-provider.ts"
+import { activeBrowserDriver, isCloudflareBrowserHost, usesBrowserSidecar } from "./internal/host-provider.ts"
 import { browserErrorDiagnostics } from "./error-diagnostics.ts"
 import { createBrowserActions } from "./internal/browser-actions.ts"
-import { cdpBrowserCapabilities, cloudflareBrowserCapabilities, localBrowserCapabilities } from "./internal/capabilities.ts"
+import { cdpBrowserCapabilities, cdpSidecarBrowserCapabilities, cloudflareBrowserCapabilities, localBrowserCapabilities } from "./internal/capabilities.ts"
 import { resolveHostClient, usesBrowserRun } from "./internal/host-client.ts"
 
 import type { Result } from "@vite-hub/runtime"
@@ -47,6 +47,7 @@ async function connect(): Promise<BrowserActionTarget> {
 export const browserHandle: BrowserHandle = createBrowserActions({
   get capabilities() {
     const driver = activeBrowserDriver()
+    if (availability.available && driver === "cdp" && usesBrowserSidecar()) return cdpSidecarBrowserCapabilities
     return availability.available && driver && Object.hasOwn(driverCapabilities, driver) ? driverCapabilities[driver] : undefined
   },
   connect,
