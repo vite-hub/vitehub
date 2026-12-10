@@ -5,7 +5,9 @@ import { createRequire } from "node:module"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
+import { collectDeploymentEnv } from "@vite-hub/internal/build/deployment-plan-output"
 import { viteHubEnvServerModulePath, viteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
+import { resolveBuildHost } from "@vite-hub/internal/deployment"
 import { appUrlError, createCliDiscoveryNitroCloser, writeCliFailure } from "@vite-hub/internal/cli"
 import { callOperationFromCli } from "@vite-hub/internal/operations"
 import { loadAllEnv, withViteStageServer } from "@vite-hub/internal/vite-stage"
@@ -221,7 +223,8 @@ async function describeStage(input: EnvCliInspectInput): Promise<ServerEnvDescri
       secret: v.boolean(), source: v.picklist(["env", "literal", "provider"]),
     })) }), describe.output.describeServerEnv())
     if (!description.success) throw envErrorDiagnostics.ENV_R0028({ message: "[vitehub] describeServerEnv() returned an invalid result." })
-    return description.output
+    const viteHub = collectDeploymentEnv(config.plugins, { host: resolveBuildHost(undefined, input.env) }).filter(entry => !entry.path)
+    return { ...description.output, viteHub }
   })
 }
 
@@ -356,7 +359,7 @@ async function runEnvCli(command: EnvCliCommand, args: string[], context: ViteHu
 async function runEnvExample(description: ServerEnvDescription, parsed: ParsedEnvCliArgs, context: ViteHubCliContext): Promise<number> {
   const file = join(context.cwd, ".env.example")
   if (!parsed.check) {
-    await writeFile(file, createEnvExample(description.entries))
+    await writeFile(file, createEnvExample(description.entries, description.viteHub))
     if (parsed.json) context.stdout.write(`${JSON.stringify({ file }, null, 2)}\n`)
     else context.stdout.write(`Wrote ${file}. Values are not written.\n`)
     return 0
@@ -365,7 +368,7 @@ async function runEnvExample(description: ServerEnvDescription, parsed: ParsedEn
     if (error.code === "ENOENT") return ""
     throw error
   })
-  const result = checkEnvExample(text, description.entries)
+  const result = checkEnvExample(text, description.entries, description.viteHub)
   if (parsed.json) context.stdout.write(`${JSON.stringify({ file, ...result }, null, 2)}\n`)
   else {
     const lines = result.missing.map(names => `Missing: ${names.join(" or ")}`)

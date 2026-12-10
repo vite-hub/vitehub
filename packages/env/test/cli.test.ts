@@ -250,8 +250,34 @@ it("writes and checks a Vite stage template without resolving values", async () 
   const { context } = captureContext(root)
   expect(await realFeature("example").run(["--stage", "staging"], context)).toBe(0)
   const template = await readFile(join(root, ".env.example"), "utf8")
-  expect(template.split("\n").filter(line => line.endsWith("="))).toEqual(["ENV_EXAMPLE_STAGE="])
+  expect(template.split("\n").filter(line => line.endsWith("="))).toEqual(["ENV_EXAMPLE_STAGE=", "VITEHUB_SECRET="])
   expect(await realFeature("example").run(["--stage", "staging", "--check"], context)).toBe(0)
+}, 60_000)
+
+it("counts the variables that ViteHub reads as declared in a defineEnv() app", async () => {
+  const root = await createStageFixture()
+  await writeFile(join(root, "server/env.mjs"), `
+    import { defineEnv, env } from "@vite-hub/env"
+    export default defineEnv({
+      prefix: false,
+      server: { accessToken: env({ secret: true, source: env.source("ACCESS_TOKEN") }) },
+    })
+  `)
+  await writeFile(join(root, "vite.config.mjs"), `
+    import { hubEnv } from "@vite-hub/env/vite"
+    import appEnv from "./server/env.mjs"
+    export default { plugins: [hubEnv({ ...appEnv, diagnostics: "off" })] }
+  `)
+  const { context } = captureContext(root)
+  expect(await realFeature("example").run([], context)).toBe(0)
+  const template = await readFile(join(root, ".env.example"), "utf8")
+  expect(template).toContain("# ViteHub variables")
+  expect(template.split("\n").filter(line => line.endsWith("="))).toEqual(["ACCESS_TOKEN=", "VITEHUB_SECRET="])
+
+  await writeFile(join(root, ".env.example"), "ACCESS_TOKEN=\nVITEHUB_SECRET=\nOLD_NAME=\n")
+  const check = captureContext(root)
+  expect(await realFeature("example").run(["--check", "--json"], check.context)).toBe(0)
+  expect(JSON.parse(check.output.stdout)).toEqual({ file: join(root, ".env.example"), missing: [], ok: true, unknown: ["OLD_NAME"] })
 }, 60_000)
 
 describe("Env CLI stage regeneration for Nuxt", () => {
