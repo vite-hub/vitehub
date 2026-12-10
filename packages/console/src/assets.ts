@@ -138,14 +138,14 @@ function serveScript(request: Request, entry: CachedAsset, cacheControl: string)
       status: 304,
     })
   }
-  const headers: Record<string, string> = {
+  const baseHeaders = {
     ...scriptHeaders,
     "cache-control": cacheControl,
     "content-length": String(payload.byteLength),
     etag,
     vary: "Accept-Encoding",
-    ...(encoding ? { "content-encoding": encoding } : {}),
   }
+  const headers = encoding ? { ...baseHeaders, "content-encoding": encoding } : baseHeaders
   return new Response(request.method === "HEAD" ? null : payload, { headers })
 }
 
