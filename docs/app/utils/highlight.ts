@@ -1,8 +1,8 @@
 import type { HighlighterCore } from "shiki/core";
+import { escapeHtml, plainLines } from "./highlight-plain";
+import type { HighlightLang } from "./highlight-plain";
 
 let highlighter: Promise<HighlighterCore> | undefined;
-
-export type HighlightLang = "md" | "ts" | "vue";
 
 function loadHighlighter(): Promise<HighlighterCore> {
   highlighter ??= Promise.all([import("shiki/core"), import("shiki/engine/javascript")]).then(([{ createHighlighterCore }, { createJavaScriptRegexEngine }]) =>
@@ -12,19 +12,6 @@ function loadHighlighter(): Promise<HighlighterCore> {
       engine: createJavaScriptRegexEngine(),
     }));
   return highlighter;
-}
-
-const escapeHtml = (text: string) => text.replace(/[&<>"]/g, (char) => `&${({ "&": "amp", "<": "lt", ">": "gt", "\"": "quot" })[char]};`);
-
-export function langOfPath(path: string): HighlightLang | undefined {
-  if (path.endsWith(".vue")) return "vue";
-  if (path.endsWith(".md")) return "md";
-  if (/\.[cm]?[jt]sx?$/.test(path)) return "ts";
-  return undefined;
-}
-
-export function plainLines(code: string): string[] {
-  return code.split("\n").map(escapeHtml);
 }
 
 export async function highlightLines(code: string, lang: HighlightLang | undefined): Promise<string[]> {
@@ -53,5 +40,3 @@ export async function highlightCodeLines(code: string, lang: HighlightLang, mark
   });
   return (html.match(/<code>([\s\S]*)<\/code>/)?.[1] ?? "").replaceAll("</span>\n<span class=\"line", "\n</span><span class=\"line");
 }
-
-export const highlightedPreClass = "shiki shiki-themes github-light-default github-dark-default";
