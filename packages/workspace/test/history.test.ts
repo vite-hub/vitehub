@@ -35,16 +35,18 @@ afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
-async function setup(driver: "libsql" | "d1" | "d1-http", workspace = "drop-1") {
+async function setup(driver: "libsql" | "d1" | "d1-http", workspace = "drop-1", recordQueries = false) {
   await mkdir(join(homedir(), ".cache/fleet/tmp"), { recursive: true })
   const root = await mkdtemp(join(homedir(), ".cache/fleet/tmp/workspace-history-"))
   cleanup.push(() => rm(root, { recursive: true, force: true }))
+  const queries: string[] = []
+  const logger = recordQueries ? { logQuery(query: string) { queries.push(query) } } : undefined
   let database: SqliteHistoryDatabase
   let blob = createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") }))
   if (driver === "libsql") {
     const client = createClient({ url: `file:${join(root, "history.sqlite")}` })
     cleanup.push(() => client.close())
-    database = drizzleLibsql({ client })
+    database = drizzleLibsql({ client, logger })
   }
   else {
     const worker = new Miniflare({
@@ -67,9 +69,13 @@ async function setup(driver: "libsql" | "d1" | "d1-http", workspace = "drop-1") 
     setActiveCloudflareEnv({ HISTORY_R2: await worker.getR2Bucket("HISTORY_R2") })
     cleanup.push(() => setActiveCloudflareEnv(undefined))
     blob = createBlobStorage(createR2Driver({ driver: "cloudflare", binding: "HISTORY_R2" }))
-    database = driver === "d1" ? drizzleD1(await worker.getD1Database("DB")) : createCloudflareD1HttpResolver({
+    database = driver === "d1" ? drizzleD1(await worker.getD1Database("DB"), { logger }) : createCloudflareD1HttpResolver({
       name: "history", cloudflare: { databaseId: "history", http: { authToken: "test", url: "https://d1.test/raw" } },
     }, defineRelations(workspaceHistorySchema), async (url, options) => {
+      if (recordQueries) {
+        const body = JSON.parse(String(options?.body)) as { sql?: string, batch?: Array<{ sql: string }> }
+        for (const item of body.batch ?? (body.sql ? [{ sql: body.sql }] : [])) queries.push(item.sql)
+      }
       const response = await worker.dispatchFetch(String(url), {
         body: String(options?.body),
         headers: Object.fromEntries(new Headers(options?.headers)),
@@ -83,7 +89,7 @@ async function setup(driver: "libsql" | "d1" | "d1-http", workspace = "drop-1") 
   const uploads = vi.spyOn(blob, "put")
   const store = createBlobDatabaseWorkspaceStore({ blob, database, workspace })
   const facade = () => useWorkspaceFacade("history", { mode: "write", definition: { name: "history", store } })
-  return { blob, database, store, uploads, facade, fresh: () => createBlobDatabaseWorkspaceStore({ blob, database, workspace }) }
+  return { blob, database, queries, store, uploads, facade, fresh: () => createBlobDatabaseWorkspaceStore({ blob, database, workspace }) }
 }
 
 function rawFiles(files: Record<string, string | Uint8Array>) {
@@ -550,6 +556,66 @@ describe.each(["libsql", "d1", "d1-http"] as const)("retained history on %s", { 
     expect(uploads).toHaveBeenCalledTimes(200)
     expect(await workspace.history.usage()).toEqual({ bytes: 200 * 20 * 1024, objects: 200 })
   }, 30_000)
+
+  it("reads head, refs, and list without selecting the entries manifest", async () => {
+    const { database, facade, queries, store } = await setup(driver, "drop-1", true)
+    const workspace = facade()
+    const first = await workspace.history.commit({
+      ifHead: null,
+      files: { "docs/a.md": "alpha", "docs/b.md": "beta" },
+      message: "first",
+      metadata: { author: "ada" },
+    })
+    const second = await workspace.history.commit({
+      ifHead: first.id,
+      files: { "docs/a.md": "alpha-2", "docs/b.md": "beta" },
+    })
+    const draft = await workspace.history.commit({
+      ref: "draft",
+      ifHead: null,
+      files: { "docs/draft.md": "draft" },
+      message: "draft",
+    })
+    const [workspaceRow] = await database.select({ workspace: workspaceHistorySchema.workspaceHistoryWorkspaces.workspace }).from(workspaceHistorySchema.workspaceHistoryWorkspaces)
+    await database.insert(workspaceHistorySchema.workspaceHistoryRefs).values({ workspace: workspaceRow!.workspace, ref: "empty", head: null, sequence: 0 })
+
+    async function runQueries<T>(run: () => Promise<T>, expectedCount: number, selectOnly = false): Promise<T> {
+      queries.length = 0
+      const result = await run()
+      for (const query of queries) {
+        const fromIndex = selectOnly ? query.toLowerCase().indexOf(" from ") : -1
+        const sqlText = fromIndex === -1 ? query : query.slice(0, fromIndex)
+        expect(sqlText.toLowerCase()).not.toContain("entries")
+      }
+      expect(queries).toHaveLength(expectedCount)
+      return result
+    }
+
+    expect(await runQueries(() => workspace.history.head(), 1)).toEqual(second)
+    expect(await runQueries(() => workspace.history.head({ ref: "draft" }), 1)).toEqual(draft)
+    expect(await runQueries(() => workspace.history.head({ ref: "missing" }), 1)).toBeNull()
+    expect(await runQueries(() => workspace.history.head({ ref: "empty" }), 1)).toBeNull()
+    expect(await runQueries(() => workspace.history.refs(), 1)).toEqual([
+      { name: "draft", head: draft },
+      { name: "main", head: second },
+    ])
+    const page = await runQueries(() => workspace.history.list({ limit: 1 }), 1)
+    expect(page).toEqual({ revisions: [second], cursor: second.id })
+    expect(await runQueries(() => workspace.history.list({ cursor: page.cursor, limit: 1 }), 2)).toEqual({ revisions: [first] })
+    expect(await runQueries(() => workspace.history.list({ path: "docs/b.md" }), 1, true)).toEqual({ revisions: [first] })
+
+    expect(await (await workspace.history.open(first.id)).readFile("docs/a.md")).toBe("alpha")
+
+    await database.update(workspaceHistorySchema.workspaceHistoryRevisions)
+      .set({ committed: false })
+      .where(eq(workspaceHistorySchema.workspaceHistoryRevisions.id, draft.id))
+    await expect(workspace.history.head({ ref: "draft" })).rejects.toMatchObject({ code: "WORKSPACE_NOT_FOUND" })
+    expect(await workspace.history.refs()).toEqual([{ name: "main", head: second }])
+
+    await store.delete()
+    expect(await workspace.history.head()).toBeNull()
+    expect(await workspace.history.refs()).toEqual([])
+  })
 })
 
 describe("history policy and capabilities", () => {

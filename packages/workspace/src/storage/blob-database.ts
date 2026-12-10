@@ -18,7 +18,7 @@ import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
 
 import type { BlobStorage } from "@vite-hub/blob"
 import type { HistoryManifestFile } from "./history-schema.ts"
-import type { HistoryIndex, HistoryRevisionRow } from "./history-index.ts"
+import type { HistoryIndex, HistoryRevisionRow, HistoryRevisionSummary } from "./history-index.ts"
 import type { PostgresHistoryDatabase } from "./history-index-postgres.ts"
 import type { SqliteHistoryDatabase } from "./history-index-sqlite.ts"
 import type { BlobDatabaseSources } from "./blob-database-sources.ts"
@@ -67,7 +67,7 @@ export interface BlobDatabaseWorkspaceStore extends WorkspaceStore {
   delete(): Promise<void>
 }
 
-function publicRevision(row: HistoryRevisionRow): WorkspaceRevision {
+function publicRevision(row: HistoryRevisionSummary): WorkspaceRevision {
   const revision: WorkspaceRevision = {
     id: row.id,
     ref: row.ref,
@@ -186,8 +186,10 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
 
   async #head(ref: string) {
     const workspace = await this.#key()
-    const row = await this.#ref(workspace, ref)
-    return row?.head ? publicRevision(await this.#revision(row.head)) : null
+    const row = await (await this.#index()).head(workspace, ref)
+    if (!row?.head) return null
+    if (!row.revision) throw new ViteHubError("WORKSPACE_NOT_FOUND", `[vitehub] Workspace revision does not exist: ${row.head}.`)
+    return publicRevision(row.revision)
   }
 
   async #refs(): Promise<WorkspaceHistoryRef[]> {
@@ -211,13 +213,20 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
     return row
   }
 
+  async #revisionSummary(id: string): Promise<HistoryRevisionSummary> {
+    const workspace = await this.#key()
+    const row = await (await this.#index()).revisionSummary(workspace, id)
+    if (!row) throw new ViteHubError("WORKSPACE_NOT_FOUND", `[vitehub] Workspace revision does not exist: ${id}.`)
+    return row
+  }
+
   async #listHistory(options: WorkspaceHistoryListOptions = {}) {
     const limit = options.limit ?? 20
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw workspaceErrorDiagnostics.WORKSPACE_R0070({ message: "[vitehub] History list limit must be an integer from 1 to 100." })
     const ref = normalizeHistoryRef(options.ref)
     const path = options.path === undefined ? undefined : normalizeHistoryPath(options.path)
     const workspace = await this.#key()
-    const cursor = options.cursor ? await this.#revision(options.cursor) : undefined
+    const cursor = options.cursor ? await this.#revisionSummary(options.cursor) : undefined
     if (cursor && cursor.ref !== ref) throw workspaceErrorDiagnostics.WORKSPACE_R0070({ message: `[vitehub] History cursor belongs to ref "${cursor.ref}". Pass it with the ref that returned it.` })
     const rows = await (await this.#index()).list(workspace, { ref, before: cursor?.sequence, path, limit: limit + 1 })
     const result: WorkspaceHistoryListResult = { revisions: rows.slice(0, limit).map(publicRevision) }
@@ -377,7 +386,7 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
       if (attempt === 4) throw workspaceConflict("[vitehub] History objects of this commit are being deleted by history.deleteRef(). Retry the commit.", { details: { workspace: this.options.workspace, ref } })
       await new Promise(resolve => setTimeout(resolve, 50 * 2 ** attempt))
     }
-    return publicRevision({ ...row, committed: true })
+    return publicRevision(row)
   }
 
   async #deleteRef({ ref, ifHead }: WorkspaceHistoryDeleteRefOptions): Promise<boolean> {
