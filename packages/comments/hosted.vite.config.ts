@@ -18,9 +18,9 @@ export const hostedFrame = "hosted-comments/frame.js"
 export const hostedTools = "hosted-comments/tools.js"
 
 const hostedParts = {
-  host: { input: "src/embed/host.ts", file: hostedEntry, split: false },
-  frame: { input: "src/embed/frame.ts", file: hostedFrame, split: false },
-  tools: { input: "src/embed/tools.ts", file: hostedTools, split: true },
+  host: { input: "src/embed/host.ts", file: hostedEntry },
+  frame: { input: "src/embed/frame.ts", file: hostedFrame },
+  tools: { input: "src/embed/tools.ts", file: hostedTools },
 }
 
 const hostedToolStubs: Record<string, string> = {
@@ -66,7 +66,7 @@ export default defineConfig({
   },
   plugins: [slimHostedTools(), standaloneUI(), standaloneStyles()],
   resolve: { alias: overlayAliases, dedupe: ["vue"] },
-  environments: Object.fromEntries(Object.entries(hostedParts).map(([name, { input, file, split }]) => [name, {
+  environments: Object.fromEntries(Object.entries(hostedParts).map(([name, { input, file }]) => [name, {
     consumer: "client",
     build: {
       emptyOutDir: false,
@@ -75,9 +75,7 @@ export default defineConfig({
       rolldownOptions: {
         input: resolve(root, input),
         preserveEntrySignatures: "exports-only",
-        output: split
-          ? { chunkFileNames: "hosted-comments/[name]-[hash].js", entryFileNames: file }
-          : { codeSplitting: false, entryFileNames: file },
+        output: { codeSplitting: false, entryFileNames: file },
       },
       target: browserTarget,
     },

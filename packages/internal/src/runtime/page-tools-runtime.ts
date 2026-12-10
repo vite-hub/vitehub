@@ -247,6 +247,7 @@ export interface MountViteHubPageToolsInput {
   turnedOn: boolean
 }
 
+/** Mounts the tools after activation. Keep this export and its input compatible with cached loaders that import runtime-v1.js. */
 export async function mountViteHubPageTools(input: MountViteHubPageToolsInput): Promise<ViteHubPageToolInfo[]> {
   const { activation, givenSession, initialUrl, options, query, rawSession, restart, scriptsKey, sessionRoute, stopped, turnedOn } = input
   const controls = options.pill ?? defaultPill

@@ -55,11 +55,8 @@ describe("the hosted Comments embed", () => {
 
   it("serves the embed scripts to any site, with a short cache for their stable names", async () => {
     const assets = readConsoleAssets()
-    const paths = Object.keys(assets.hostedComments)
-    expect(paths).toEqual(expect.arrayContaining(["hosted-comments.js", "hosted-comments/frame.js", "hosted-comments/tools.js"]))
-    for (const path of paths) expect(path).toMatch(/^(?:hosted-comments\.js|hosted-comments\/[\w.-]+\.js)$/)
-    expect(assets.hostedComments["hosted-comments.js"]).not.toMatch(/-[\w-]{8}\.js/)
-    for (const path of paths.map(file => `/${file}`)) {
+    expect(Object.keys(assets.hostedComments)).toEqual(["hosted-comments.js", "hosted-comments/frame.js", "hosted-comments/tools.js"])
+    for (const path of ["/hosted-comments.js", "/hosted-comments/frame.js", "/hosted-comments/tools.js"]) {
       const response = serveHostedComments(get(path), assets)
       expect(response.status, path).toBe(200)
       expect(response.headers.get("access-control-allow-origin")).toBe("*")

@@ -15,12 +15,9 @@ function listJs(dir: string): string[] {
 }
 
 describe("built page tools and hosted bundles", () => {
-  it("keeps dist/page/loader.js as a tiny gatekeeper stub with a lazy sibling runtime chunk", () => {
+  it("keeps the gatekeeper tiny and its v1 runtime URL and export stable across deploys", async () => {
     const pageDir = join(distDir, "page")
-    const files = listJs(pageDir)
-    expect(files).toContain("loader.js")
-    const chunks = files.filter(file => file !== "loader.js")
-    expect(chunks.length).toBeGreaterThanOrEqual(1)
+    expect(listJs(pageDir)).toEqual(["loader.js", "runtime-v1.js"])
 
     const loader = readFileSync(join(pageDir, "loader.js"))
     const loaderText = loader.toString("utf8")
@@ -32,32 +29,28 @@ describe("built page tools and hosted bundles", () => {
     expect(loaderText).not.toMatch(/\bexport\s*\{/)
     expect(loaderText).not.toContain("vitehub-pill-hover")
     expect(loaderText).not.toContain("createSpring")
-    for (const chunk of chunks) {
-      expect(loaderText).toContain(`import(\`./${chunk}\`)`)
-    }
+    expect(loaderText).toMatch(/import\(["'`]\.\/runtime-v1\.js["'`]\)/)
+    const runtime = await import(new URL("../dist/page/runtime-v1.js", import.meta.url).href)
+    expect(runtime.mountViteHubPageTools).toBeTypeOf("function")
   })
 
-  it("keeps hosted-comments/tools.js code-split and free of unreachable realtime and screenshot code", () => {
+  it("keeps hosted tools self-contained and free of unreachable app code", () => {
     const hostedDir = join(distDir, "hosted")
-    const files = listJs(hostedDir)
-    expect(files).toEqual(expect.arrayContaining([
+    expect(listJs(hostedDir)).toEqual([
       "hosted-comments.js",
       "hosted-comments/frame.js",
       "hosted-comments/tools.js",
-    ]))
+    ])
 
     const hostText = readFileSync(join(hostedDir, "hosted-comments.js"), "utf8")
     expect(hostText).not.toMatch(/-[\w-]{8}\.js/)
 
-    const toolsEntry = readFileSync(join(hostedDir, "hosted-comments/tools.js"))
-    expect(toolsEntry.length).toBeLessThan(10_240)
-
-    const toolsFiles = files.filter(file => file !== "hosted-comments.js" && file !== "hosted-comments/frame.js")
-    expect(toolsFiles.length).toBeGreaterThan(1)
-    const combinedTools = toolsFiles.map(file => readFileSync(join(hostedDir, file), "utf8")).join("\n")
-    expect(combinedTools).not.toContain("WebSocket")
-    expect(combinedTools).not.toContain("domToCanvas")
-    expect(combinedTools).not.toContain("modern-screenshot")
-    expect(combinedTools).not.toContain("Saved as a draft. Publish it in the Console.")
+    const tools = readFileSync(join(hostedDir, "hosted-comments/tools.js"), "utf8")
+    expect(tools.length).toBeLessThan(700_000)
+    expect(tools).not.toMatch(/-[\w-]{8}\.js/)
+    expect(tools).not.toContain("WebSocket")
+    expect(tools).not.toContain("domToCanvas")
+    expect(tools).not.toContain("modern-screenshot")
+    expect(tools).not.toContain("Saved as a draft. Publish it in the Console.")
   })
 })
