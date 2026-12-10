@@ -307,8 +307,12 @@ const queue = useQueue("welcome-email")
 const [sendError] = await queue.send({ email: "ada@example.com" })
 ```
 
-`QueueRegistry` is the generated definition map. `QueuePayload<"welcome-email">` extracts a payload type. A missing name or wrong payload is a type error. Run Vite configuration or the Nuxt prepare step after you add a definition. For a standalone TypeScript host, you can extend `QueueRegistry` with `typeof import("./welcome.queue").default`.
+`QueueRegistry` is the generated definition map. `QueuePayload<"welcome-email">` extracts a payload type. The lookup also works with a generic name. `QueuePayload<"detect" | "capture">` is the union of those Queues' payload types. A missing name or wrong payload is a type error. Run Vite configuration or the Nuxt prepare step after you add a definition. For a standalone TypeScript host, you can extend `QueueRegistry` with `typeof import("./welcome.queue").default`.
 
-For a name read from external input, check it against your own list before you call `useQueue()`. At runtime, `send()` throws `QUEUE_DEFINITION_NOT_FOUND` for an unknown name. ViteHub does not validate payload shape. Validate external data in your application.
+When the name can refer to more than one queue, `send()`, `defer()`, `stage()`, and each item in `sendBatch()` require a payload that fits every possible queue. Check the handle's `name` before you send a payload for just one queue.
+
+`useQueue(topic)` binds to one runtime name. You can also narrow `topic` before you call `useQueue(topic)`.
+
+For a name read from external input, check it against your own list before you call `useQueue()`. At runtime, `send()` throws `QUEUE_DEFINITION_NOT_FOUND` for an unknown name. A Queue with a `schema` validates its payload at runtime. Validate external payloads in your application if the Queue has no schema.
 
 This is a breaking change: replace `useQueue(name).send({ payload, ...options })` with `useQueue(name).send(payload, options)`. There is no envelope detection. Existing envelope objects are delivered whole as payloads.

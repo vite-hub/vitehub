@@ -7,6 +7,9 @@ import {
   AgentSessionTitle,
 } from "@vite-hub/ui";
 import { computed, type FunctionalComponent, h, ref, watch } from "vue";
+import { RouterLink } from "vue-router";
+import { consoleConnectionLocation } from "../console-route";
+import ConsoleAlert from "./console-alert.vue";
 import ConsoleIcon from "./console-icon.vue";
 import { AgentInvocation, invocationActivities, type AgentInvocationView } from "./invocation";
 import ConsolePageChanges from "./console-page-changes.vue";
@@ -140,6 +143,16 @@ const harnessMark = () => invocationBrandMark(harness.value, "");
 const makerMark = () => invocationBrandMark(maker.value, "");
 const skills = computed(() => configuration.value?.skills ?? []);
 const mcpServers = computed(() => configuration.value?.mcpServers ?? []);
+const mcpIssues = computed(() => (configuration.value?.capabilities ?? []).flatMap((capability) => {
+  const servers = capability.inspection?.state?.servers;
+  if (!Array.isArray(servers)) return [];
+  return servers.flatMap((server) => {
+    if (!server || typeof server !== "object" || Array.isArray(server)) return [];
+    const { connectionName, kind, name, status } = server;
+    if (typeof name !== "string" || typeof status !== "string" || (kind !== "credential" && kind !== "permission" && kind !== "availability")) return [];
+    return [{ name, status, reconnect: kind === "credential" && typeof connectionName === "string" ? consoleConnectionLocation(connectionName) : undefined }];
+  });
+}));
 const pageChanges = computed(() => props.invocation?.observations.filter(observation => observation.name === "agent.page.change").length ?? 0);
 const changedFiles = computed(() => {
   const invocation = props.invocation;
@@ -180,6 +193,23 @@ const changedFiles = computed(() => {
         <div v-if="invocation && error" class="m-3 shrink-0">
           <ConsoleState compact :error="error" title="Could not refresh this session" :retry="() => emit('refresh')" />
         </div>
+        <ConsoleAlert
+          v-if="mcpIssues.length"
+          class="m-3 w-auto shrink-0"
+          color="warning"
+          icon="i-lucide-plug-zap"
+          :title="mcpIssues.length === 1 ? 'This session ran without the tools of 1 MCP server' : `This session ran without the tools of ${mcpIssues.length} MCP servers`"
+        >
+          <template #description>
+            <ul class="grid gap-1">
+              <li v-for="issue in mcpIssues" :key="issue.name" class="flex flex-wrap items-baseline gap-x-2">
+                <span class="font-medium text-highlighted">{{ issue.name }}</span>
+                <span>{{ issue.status }}</span>
+                <RouterLink v-if="issue.reconnect" :to="issue.reconnect" class="underline underline-offset-2">Reconnect</RouterLink>
+              </li>
+            </ul>
+          </template>
+        </ConsoleAlert>
         <ConsoleSessionLoading v-if="loading && !invocation" class="min-h-0 flex-1" />
         <ConsoleState
           v-else-if="error && !invocation"
