@@ -7,6 +7,7 @@ interface LightningCssModule {
   transform(options: { filename: string; code: Uint8Array; minify: boolean }): { code: Uint8Array };
 }
 
+// SAFETY: Vite depends on `lightningcss`, whose runtime export provides `transform({ filename, code, minify })`.
 const lightningcss = createRequire(createRequire(import.meta.url).resolve("vite"))("lightningcss") as LightningCssModule;
 
 export function minifyCss(css: string, filename = "styles.css"): string {
