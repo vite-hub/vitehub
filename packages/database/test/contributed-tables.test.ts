@@ -688,17 +688,28 @@ describe("contributed tables at build time", () => {
     await expect(assertContributedTablesGenerated(d1)).resolves.toBeUndefined()
   }, 60_000)
 
-  it("fails while hand-written SQL migrations create no table that a package added", async () => {
+  it("checks quoted table names in hand-written D1 migrations, not comments or strings", async () => {
     const rootDir = await createProject()
-    const config = await generate(rootDir)
-    await writeProjectFile(rootDir, `${migrationsPath}/0001_history.sql`, "CREATE TABLE history_refs (workspace text PRIMARY KEY, head text);\n-- CREATE TABLE history_revisions (id integer);\n")
+    const config = resolveDBViteConfig({ driver: "cloudflare" }, rootDir, { contributions: { tables: contributions(historyContribution) } })!
+    await writeProjectFile(rootDir, `${migrationsPath}/0001_history.sql`, "CREATE TABLE history_refs (workspace text PRIMARY KEY, head text DEFAULT '/*');\n-- CREATE TABLE history_revisions (id integer);\nSELECT 'CREATE TABLE history_revisions (id integer)';\n")
     expect(await failure(assertContributedTablesGenerated(config))).toMatchObject({
       code: "DATABASE_CONTRIBUTED_TABLES_NOT_GENERATED",
       fix: expect.stringContaining("vitehub database generate"),
       why: expect.stringMatching(/the table "history_revisions" from "history" \(history-tables\/schema#historySchema from plugin "history-owner\/vite"\)/),
     })
-    await writeProjectFile(rootDir, `${migrationsPath}/0002_revisions.sql`, "create table if not exists `History_Revisions` (id integer);\n")
+    await writeProjectFile(rootDir, `${migrationsPath}/0002_revisions.sql`, "create table if not exists 'History_Revisions' (id integer);\nCREATE TABLE tail (value text DEFAULT '*/');\n")
     await expect(assertContributedTablesGenerated(config)).resolves.toBeUndefined()
+  })
+
+  it("ignores flat SQLite files outside D1 and checks surviving tables in folder order", async () => {
+    const rootDir = await createProject()
+    const config = await generate(rootDir)
+    await writeProjectFile(rootDir, `${migrationsPath}/0003_revisions/migration.sql`, "ALTER TABLE revisions RENAME TO [History_Revisions];\n")
+    await writeProjectFile(rootDir, `${migrationsPath}/0001_history/migration.sql`, "CREATE TABLE history_refs (workspace text);\nCREATE TABLE revisions (id integer);\n")
+    await writeProjectFile(rootDir, `${migrationsPath}/0004_ignored.sql`, "CREATE TABLE history_revisions (id integer);\n")
+    await expect(assertContributedTablesGenerated(config)).resolves.toBeUndefined()
+    await writeProjectFile(rootDir, `${migrationsPath}/0003_revisions/migration.sql`, "CREATE TEMP TABLE history_revisions (id integer);\n")
+    expect((await failure(assertContributedTablesGenerated(config))).why).toContain('the table "history_revisions"')
   })
 
   it("fails while hand-written Postgres migrations lack a table that a package added to the implicit Database", async () => {
@@ -710,15 +721,27 @@ describe("contributed tables at build time", () => {
     const tables = contributions({ definition: { module: join(rootDir, "vendor/submissions.ts") }, dialect: "postgresql", name: "forms", plugin: "vitehub:forms" })
     const config = resolveDBViteConfig({ dialect: "postgresql" }, rootDir, { contributions: { tables }, implicitDefault: true })!
     await writeProjectFile(rootDir, `${migrationsPath}/0001_init/migration.sql`, "CREATE TABLE \"Users\" (id text PRIMARY KEY);\n")
+    await writeProjectFile(rootDir, `${migrationsPath}/0002_ignored.sql`, "CREATE TABLE vitehub_form_submissions (id text);\n")
     expect(await failure(assertContributedTablesGenerated(config))).toMatchObject({
       code: "DATABASE_CONTRIBUTED_TABLES_NOT_GENERATED",
       why: expect.stringContaining("the table \"vitehub_form_submissions\" from \"forms\""),
     })
-    for (const sql of ["CREATE TABLE \"VITEHUB_FORM_SUBMISSIONS\" (id text);", "CREATE TABLE other.vitehub_form_submissions (id text);"]) {
+    for (const sql of [
+      "CREATE TABLE \"VITEHUB_FORM_SUBMISSIONS\" (id text);",
+      "CREATE TABLE other.vitehub_form_submissions (id text);",
+      "CREATE TABLE other.submissions (id text); ALTER TABLE other.submissions RENAME TO vitehub_form_submissions;",
+      "CREATE TABLE public.vitehub_form_submissions (id text); ALTER TABLE public.vitehub_form_submissions RENAME TO submissions;",
+      "CREATE TABLE public.vitehub_form_submissions (id text); DROP TABLE IF EXISTS missing, public.vitehub_form_submissions;",
+      "DO $$ BEGIN RAISE NOTICE 'CREATE TABLE vitehub_form_submissions (id text);'; END $$;",
+    ]) {
       await writeProjectFile(rootDir, `${migrationsPath}/0002_forms/migration.sql`, `${sql}\n`)
       expect((await failure(assertContributedTablesGenerated(config))).code).toBe("DATABASE_CONTRIBUTED_TABLES_NOT_GENERATED")
     }
-    for (const sql of ["CREATE TABLE IF NOT EXISTS Vitehub_Form_Submissions (id text);", "CREATE UNLOGGED TABLE \"public\".\"vitehub_form_submissions\" (id text);"]) {
+    for (const sql of [
+      "CREATE TABLE IF NOT EXISTS Vitehub_Form_Submissions (id text);",
+      "CREATE UNLOGGED TABLE \"public\".\"vitehub_form_submissions\" (id text);",
+      "CREATE TABLE public.submissions (id text); ALTER TABLE IF EXISTS public.submissions RENAME TO Vitehub_Form_Submissions;",
+    ]) {
       await writeProjectFile(rootDir, `${migrationsPath}/0002_forms/migration.sql`, `${sql}\n`)
       await expect(assertContributedTablesGenerated(config)).resolves.toBeUndefined()
     }
