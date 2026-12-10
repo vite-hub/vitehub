@@ -20,7 +20,7 @@ Hooks let the Agent act on the message that started it, for example to label an 
 
 ```ts [server/agents/labeller.ts] fragment
 import { defineAgent } from 'vite-hub/agent'
-import { channelAdapter } from 'vite-hub/channels/adapters'
+import { channelAdapter } from 'vite-hub/agent/channels'
 import { defineChannelTrigger } from 'vite-hub/channels'
 import * as v from 'valibot'
 import { applyLabels, readEmail } from '../lib/mailbox'

@@ -230,7 +230,6 @@ function ownerOnlyReason(packageName: string, subpath: string): string | undefin
   const path = subpath.replace(/^\.\//, "");
 
   if (subpath === "./package.json") return "package metadata";
-  if (specifier === "@vite-hub/channels/adapters") return "subset composed into the Agent adapter facade";
   if (specifier === "@vite-hub/cms/store-discovery") return "static CMS discovery for tools that do not load Vite";
   if (specifier === "@vite-hub/content/store") return "store option rules shared with the CMS build";
   if (packageName === "@vite-hub/cli") return "framework tooling";

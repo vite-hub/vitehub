@@ -182,6 +182,13 @@ export type AgentRuntimeModule =
 export function agentRuntimeModule(entry: AgentRuntimeModule): string {
   return ownModule(import.meta.url, entry)
 }
+export type ChannelsRuntimeModule = "server" | "server/internal"
+
+/** Resolve generated imports from Agent's own Channels dependency, with a source fallback for unbuilt workspaces. */
+export function channelsRuntimeModule(entry: ChannelsRuntimeModule): string {
+  const resolved = fileURLToPath(import.meta.resolve(`@vite-hub/channels/${entry}`))
+  return existsSync(resolved) ? resolved : ownModule(import.meta.resolve("@vite-hub/channels/package.json"), entry)
+}
 const providerAgentWorkerStub = /\/runtime\/provider-agent-worker\.[jt]s$/
 const agentProcessHostDrainRoute = "/_vitehub/host/drain"
 const agentProcessHostHealthRoute = "/_vitehub/host/health"
@@ -1857,7 +1864,6 @@ async function generateAgentDeploymentCatalog(
     "workspaceAgentOwnsWorkspaceDefinition",
     "workspaceDefinitionFromOptions",
     options.inspection ? "resolveAgentInspectionMetadata" : undefined,
-    channelHandlers || options.inspection ? "createWebhookRequest" : undefined,
     ...(channelHandlers ? ["createChannelChatRouteHandler", "createChannelWebhookRouteHandler", "hasChannelChatRoute", "resolvePublicUrl", "namedChannelHosts"] : []),
     ...(workspaceEntries ? ["markDiscoveredWorkspaceAgentDefinitionRegistered"] : []),
     ...(definitions.some(checksDeclaredWorkspace) ? ["withDeclaredAgentWorkspace"] : []),
@@ -1868,6 +1874,7 @@ async function generateAgentDeploymentCatalog(
       `import { ${typescript ? "type AgentHostIdentity, type AgentInput, type AgentRegistryModule, type AgentWaitUntil, type WorkspaceAgentDefinition, type WorkspaceAgentOptions, " : ""}agentWithColocatedInstructions${standaloneChannels.length ? ", defineAgent" : ""} } from ${JSON.stringify(agentRuntimeModule("index"))}`,
       ...(options.inspection && typescript ? [`import type { ResolvedAgentRuntimeContext } from ${JSON.stringify(agentRuntimeModule("index"))}`] : []),
       `import { ${serverInternalImports} } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`,
+      ...(channelHandlers || options.inspection ? [`import { createWebhookRequest } from ${JSON.stringify(channelsRuntimeModule("server/internal"))}`] : []),
       ...(options.workspaceRegistry !== false
         ? [`import { setAgentWorkspaceDefinitions } from ${JSON.stringify(agentRuntimeModule("server/workspace"))}`]
         : []),
@@ -1948,7 +1955,7 @@ async function generateAgentDeploymentCatalog(
             "",
             `function missingChatRouteMessage(name${typescript ? ": string" : ""})${typescript ? ": string" : ""} {`,
             "  if (!agents[name]) return unknownAgentMessage(name)",
-            "  return `The Agent \"${name}\" has no chat route. Add a web chat Channel to it: channels: { web: webChat() }, with webChat from vite-hub/channels/adapters.`",
+            "  return `The Agent \"${name}\" has no chat route. Add a web chat Channel to it: channels: { web: webChat() }, with webChat from vite-hub/agent/channels.`",
             "}",
           ]
         : []),
@@ -2410,7 +2417,8 @@ async function writeAgentWebhookRouteHandler(
     const internalImport = JSON.stringify(agentRuntimeModule("server/internal"))
     await writeFileIfChanged(queuePluginPath, [
       `import { resumeWebhookQueues${options.libsqlState ? ", warmWebhookRoutes" : ""}${persistent ? "" : ", waitUntilFromContext"} } from ${JSON.stringify(`./${generatedAgentWebhookRouteHandler.split("/").at(-1)!.replace(/\.ts$/, "")}`)}`,
-      `import { ${shutdown ? "drainInlineChatInvocations, " : ""}${persistent ? "onAgentRoutesLoad, registerChannelTaskQueueStarter, " : ""}onShutdown, webhookQueueShutdown } from ${internalImport}`,
+      `import { ${shutdown ? "drainInlineChatInvocations, " : ""}${persistent ? "onAgentRoutesLoad, registerChannelTaskQueueStarter, " : ""}onShutdown } from ${internalImport}`,
+      `import { webhookQueueShutdown } from ${JSON.stringify(channelsRuntimeModule("server"))}`,
       ...(recoveryLeases ? [`import { agentRecoveryLeases } from ${JSON.stringify(agentRuntimeModule("runtime/recovery-leases"))}`] : []),
       "",
       "export default function viteHubWebhookQueuePlugin(nitroApp) {",
@@ -3087,14 +3095,14 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
           module: moduleImportSpecifier(join(generatedRoot, generatedAgentRegistryDevPlugin), join(generatedRoot, generatedAgentRegistry)),
         },
         {
-          from: registryEntry,
+          from: channelsRuntimeModule("server/internal"),
           install: "installChannelKV",
           module: config.plugins?.some(plugin => plugin.name === "@vite-hub/kv/vite")
             ? getInternalAgentOptions(agent)?.kvImport ?? frameworkOptions?.kvImport ?? "@vite-hub/kv"
             : undefined,
         },
         {
-          from: registryEntry,
+          from: channelsRuntimeModule("server/internal"),
           install: "installChannelServerEnv",
           module: config.plugins?.some(plugin => plugin.name === "@vite-hub/env/vite") ? "#vitehub/env/server" : undefined,
         },
