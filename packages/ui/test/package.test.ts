@@ -137,6 +137,13 @@ describe("@vite-hub/ui package contract", () => {
     expect(workspaceCss).not.toContain("comment-layer");
   });
 
+  it("styles fenced Markdown replies in the scoped Comments stylesheet", () => {
+    const commentsCss = readFileSync(new URL("../dist/styles/comments.css", import.meta.url), "utf8");
+    expect(commentsCss).toMatch(/\[data-slot=["']?code-block-line["']?\]\{[^}]*display:block/);
+    expect(commentsCss).toMatch(/\[data-slot=["']?code-block-content["']?\]\{[^}]*overflow:auto/);
+    expect(commentsCss).toMatch(/\[data-slot=["']?copy-button["']?\]\{[^}]*display:inline-flex/);
+  });
+
   it("keeps AgentSession as a private component module", () => {
     expect(existsSync(new URL("../dist/parts/components/agent-session.js", import.meta.url))).toBe(true);
     expect(readFileSync(new URL("../dist/index.js", import.meta.url), "utf8")).toMatch(/from "\.\/(parts\/components\/agent-session|agent-session-[\w-]+)\.js"/);
