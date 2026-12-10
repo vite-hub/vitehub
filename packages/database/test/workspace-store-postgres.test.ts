@@ -4,6 +4,7 @@ import { join } from "node:path"
 
 import { PGlite } from "@electric-sql/pglite"
 import { generateDrizzleJson, generateMigration } from "drizzle-kit/api-postgres"
+import { eq } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/pglite"
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -129,6 +130,70 @@ describe("Blob + Database Store on PGlite", () => {
     const head = await direct.history.commit({ ifHead: null, files: {} })
     expect(await factory.history.head()).toEqual(head)
   })
+
+  it("reads head, refs, and list without selecting entries or file_index", async () => {
+    const queries: string[] = []
+    const client = new PGlite("memory://")
+    cleanup.push(() => client.close())
+    for (const statement of await historyMigration()) await client.exec(statement)
+    const db = drizzle({
+      client,
+      logger: {
+        logQuery(query: string) {
+          queries.push(query)
+        },
+      },
+    })
+    const store = createBlobDatabaseWorkspaceStore({ blob: await sharedBlob(), database: db, workspace: "handbook" })
+    const first = await store.history.commit({
+      ifHead: null,
+      files: { "docs/a.md": { content: "one", path: "docs/a.md" }, "docs/b.md": { content: "two", path: "docs/b.md" } },
+      message: "first",
+      metadata: { author: "ada" },
+    })
+    const second = await store.history.commit({
+      ifHead: first.id,
+      changes: { put: { "docs/a.md": { content: "three", path: "docs/a.md" } } },
+    })
+    const draft = await store.history.commit({
+      ref: "draft",
+      ifHead: null,
+      files: { "draft.md": { content: "draft", path: "draft.md" } },
+    })
+    const [workspaceRow] = await db.select({ workspace: workspaceHistorySchema.workspaceHistoryWorkspaces.workspace }).from(workspaceHistorySchema.workspaceHistoryWorkspaces)
+    await db.insert(workspaceHistorySchema.workspaceHistoryRefs).values({ workspace: workspaceRow!.workspace, ref: "empty", head: null, sequence: 0 })
+
+    async function runQueries<T>(run: () => Promise<T>, expectedCount: number, selectOnly = false): Promise<T> {
+      queries.length = 0
+      const result = await run()
+      for (const query of queries) {
+        const fromIndex = selectOnly ? query.toLowerCase().indexOf(" from ") : -1
+        const sqlText = (fromIndex === -1 ? query : query.slice(0, fromIndex)).toLowerCase()
+        expect(sqlText).not.toContain("entries")
+        expect(sqlText).not.toContain("file_index")
+      }
+      expect(queries).toHaveLength(expectedCount)
+      return result
+    }
+
+    expect(await runQueries(() => store.history.head(), 1)).toEqual(second)
+    expect(await runQueries(() => store.history.head({ ref: "missing" }), 1)).toBeNull()
+    expect(await runQueries(() => store.history.head({ ref: "empty" }), 1)).toBeNull()
+    expect(await runQueries(() => store.history.refs(), 1)).toEqual([
+      { name: "draft", head: draft },
+      { name: "main", head: second },
+    ])
+    const page = await runQueries(() => store.history.list({ limit: 1 }), 1)
+    expect(page).toEqual({ revisions: [second], cursor: second.id })
+    expect(await runQueries(() => store.history.list({ cursor: page.cursor, limit: 1 }), 2)).toEqual({ revisions: [first] })
+    expect(await runQueries(() => store.history.list({ path: "docs/b.md" }), 1, true)).toEqual({ revisions: [first] })
+
+    await db.update(workspaceHistorySchema.workspaceHistoryRevisions)
+      .set({ committed: false })
+      .where(eq(workspaceHistorySchema.workspaceHistoryRevisions.id, draft.id))
+    await expect(store.history.head({ ref: "draft" })).rejects.toMatchObject({ code: "WORKSPACE_NOT_FOUND" })
+    expect(await store.history.refs()).toEqual([{ name: "main", head: second }])
+  }, 30_000)
 
   it("registers more objects than can fit in one parameter per column", async () => {
     const index = postgresHistoryIndex(await migratedDatabase())

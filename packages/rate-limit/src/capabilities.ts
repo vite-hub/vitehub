@@ -59,11 +59,10 @@ export const durableObjectRateLimitCapabilities: RateLimitCapabilities = defineD
   peek: true,
   refund: true,
   reset: true,
-  "sliding-window": false,
+  "sliding-window": true,
   "token-bucket": false,
 }, {
-  "sliding-window": "The Durable Object driver keeps one fixed window for each window length. Use the `kv` driver to count a sliding window on Cloudflare.",
-  "token-bucket": "The Durable Object driver keeps one fixed window for each window length. It does not keep a token count.",
+  "token-bucket": "The Durable Object driver counts fixed and sliding windows. It does not keep a token count.",
 })
 
 /** The `cloudflare` driver counts in the Workers Rate Limiting binding, which has only `limit()`. */

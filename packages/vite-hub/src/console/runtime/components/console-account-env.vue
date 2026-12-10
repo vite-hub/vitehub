@@ -74,6 +74,7 @@ async function load(): Promise<void> {
 }
 
 watch([appId, stage], () => {
+  if (state.value?.off) return;
   state.value = undefined;
   void load();
 }, { immediate: true });

@@ -7,7 +7,7 @@ Some code in ViteHub works around a bug or a gap in another project. Each workar
 - A row names a symbol, not a line number. Line numbers change.
 - Before you remove code, read what it does. An upstream fix can leave the code needed. The third section lists such code.
 
-The tables list the state on 2026-12-04.
+The tables list the state on 2026-12-10.
 
 ## Waiting
 
@@ -23,8 +23,7 @@ The upstream issue or pull request is still open.
 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
-| `packages/agent/src/server/chat-delivery.ts` | `postChatStream` (the `chatThread._adapter` Proxy around `stream`) | [chat#1178](https://github.com/vercel/chat/issues/1178) | Chat SDK tells the caller whether native streaming was accepted. |
-| `packages/agent/src/server/chat-delivery.ts` | `postChatStream` (the `adapter.postMessage(thread.id, fallback)` placeholder and `clearPlaceholder`) | [chat#1178](https://github.com/vercel/chat/issues/1178) | Chat SDK has a fallback option for each stream. |
+| `packages/agent/src/server/chat-delivery.ts` | `postChatStream` (the `adapter.postMessage(thread.id, fallback)` placeholder and `clearPlaceholder`) | [chat#1178](https://github.com/vercel/chat/issues/1178) (closed `not_planned` 2026-12-09; upstream invited a separate issue or pull request for per-post `fallbackStreamingPlaceholderText`) | Chat SDK adds a per-post fallback placeholder option on `StreamingPlanOptions`. |
 
 ### better-auth/better-auth
 
@@ -119,19 +118,19 @@ The latest Nitro release is `v3.0.261103-rc` (2026-11-03). It is older than ever
 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
-| `packages/agent/src/vite.ts` | `resolveWorkerPackageAliases` | [pkce-challenge#50](https://github.com/crouchcd/pkce-challenge/pull/50) (merged 2026-07-30) | The lowest supported `@ai-sdk/mcp` depends on `pkce-challenge` 6.0.1 or newer, which has a `workerd` export. `pkce-challenge` 6.0.1 is released, but `@ai-sdk/mcp` 2.0.110 still depends on `^5.0.1`, and ViteHub allows `@ai-sdk/mcp` `^2.0.103`. |
+| `packages/agent/src/vite.ts` | `resolveWorkerPackageAliases` | [pkce-challenge#50](https://github.com/crouchcd/pkce-challenge/pull/50) (merged 2026-07-30) | The lowest supported `@ai-sdk/mcp` depends on `pkce-challenge` 6.0.1 or newer, which has a `workerd` export. `pkce-challenge` 6.0.1 is released, but `@ai-sdk/mcp` 2.0.114 still depends on `^5.0.1`, and ViteHub pins `@ai-sdk/mcp` `2.0.103`. |
 
 ### nuxt/ui
 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
-| `packages/docs/runtime/app/composables/docs-theme.ts` | `withDocsTheme` | [ui#7050](https://github.com/nuxt/ui/pull/7050) (merged 2026-09-29) | The lowest supported `@nuxt/ui` is v5, where `<UTheme>` merges `ui`. The latest release is v4.13.1, and the docs package allows `^4.11.0`. |
+| `packages/docs/runtime/app/composables/docs-theme.ts` | `withDocsTheme` | [ui#7050](https://github.com/nuxt/ui/pull/7050) (merged 2026-09-29) | The lowest supported `@nuxt/ui` is v5, where `<UTheme>` merges `ui`. The latest release is v4.13.2, and the docs package allows `^4.11.0`. |
 
 ### onmax/comark-ui
 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
-| `packages/docs/src/markdown.ts` | `docsBlocks` (the `diagrams: false` to `{ draw: false }` mapping) | [comark-ui#447](https://github.com/onmax/comark-ui/pull/447) (merged 2026-11-17, released in 0.14.3) | comark-ui keeps the authored `::diagram` SVG check when `diagrams: false` is set. In 0.14.3, `diagrams: false` drops the plugin, so the SVG renders unchecked. The default is fixed and the docs default no longer sets `diagrams`. |
+| `packages/docs/src/markdown.ts` | `docsBlocks` (the `diagrams: false` to `{ draw: false }` mapping) | [comark-ui#446](https://github.com/onmax/comark-ui/issues/446), fixed by [comark-ui#447](https://github.com/onmax/comark-ui/pull/447) (merged 2026-11-17, released in 0.14.3) | comark-ui keeps the authored `::diagram` SVG check when `diagrams: false` is set. In 0.14.3, `diagrams: false` drops the plugin, so the SVG renders unchecked. The default is fixed and the docs default no longer sets `diagrams`. |
 
 ### nuxt-modules/mcp-toolkit
 
@@ -145,6 +144,7 @@ An upstream change exists, but it does not replace this code. Do not remove the 
 
 | File | Symbol | Upstream | Why the code stays |
 | --- | --- | --- | --- |
+| `packages/agent/src/server/chat-delivery.ts` | `postChatStream` (the `chatThread._adapter` Proxy around `stream`) | [chat#1178](https://github.com/vercel/chat/issues/1178) (closed `not_planned` 2026-12-09) | Chat SDK closed the request because adapters such as Slack and Telegram can switch to post-and-edit fallback after streaming starts, or buffer the full stream, so the SDK cannot expose native streaming upfront. Keep the proxy around `stream`. |
 | `packages/agent/src/vite.ts` | `generatedNetlifyRuntimeHelpers` (`waitUntilFromContext`) | [nitro#5143](https://github.com/nitrojs/nitro/issues/5143), fixed by [nitro#5144](https://github.com/nitrojs/nitro/pull/5144) (merged 2026-11-25) | #5144 sets `req.waitUntil` in Nitro's own Netlify entries. `writeNetlifyAgentProviderOutput` bundles a separate entry, `viteHubAgentNetlifyFunction(request, context)`, that does not use them. It reads `context.waitUntil` itself. Keep that read unless the function moves to an entry that sets `request.waitUntil`. |
 | `packages/vite-hub/src/hook-errors.ts` | `report` | [rolldown#11739](https://github.com/rolldown/rolldown/issues/11739), fixed by [rolldown#11744](https://github.com/rolldown/rolldown/pull/11744) (merged 2026-11-17) | The code has no handling of `url`. It prints a ViteHub diagnostic with its `fix`, which no bundler prints. #11744 makes Rolldown print the `url` of a plugin error, not `fix` or `docs`. The row records only that Rolldown dropped `url`. |
 | `packages/internal/src/provider-failure.ts` | `kvCodes` (code `10014` as `conflict`) | [workers-sdk#14284](https://github.com/cloudflare/workers-sdk/issues/14284) | The issue was closed as a duplicate, and its fix pull request [workers-sdk#14286](https://github.com/cloudflare/workers-sdk/pull/14286) was closed without a merge. Code `10014` is a Cloudflare API error code, so the mapping is correct. |

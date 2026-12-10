@@ -93,7 +93,7 @@ Result: never more than 1 request every 6 seconds. This is throttling: the clien
 
 ## What ViteHub Rate Limit does
 
-ViteHub Rate Limit counts and rejects. It does not queue or delay. It counts fixed windows unless a policy sets `algorithm`. `algorithm: 'sliding-window'` works on `memory` and `kv`, and `algorithm: 'token-bucket'` works on `memory`. See [Compare the drivers](/docs/rate-limit/hosts#compare-the-drivers).
+ViteHub Rate Limit counts and rejects. It does not queue or delay. It counts fixed windows unless a policy sets `algorithm`. `algorithm: 'sliding-window'` works on `memory`, `durable-object`, and `kv`, and `algorithm: 'token-bucket'` works on `memory`. See [Compare the drivers](/docs/rate-limit/hosts#compare-the-drivers).
 
 **Memory provider (Node, Docker, `vite dev`).** The memory driver uses a fixed window. Per Rate Limit ID and key, it stores a count and the window end, aligned to the clock: `Math.floor(now / windowMs) * windowMs + windowMs`. A `1m` window starts at second 0 of each minute, and a `1d` window at midnight UTC. The worked example above is exactly what it does, including 20 requests in 2 seconds. Also:
 

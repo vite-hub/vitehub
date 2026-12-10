@@ -6,5 +6,5 @@ export const teamsUiActions: ConsoleUiActions = {
   "team-leave": { operation: "teams.leave" },
   "team-logo": { operation: "teams.update" },
   "team-rename": { operation: "teams.update" },
-  "team-switch": { uiOnly: "Every tool takes team, and the default team is the one that you opened last in the Console, so a CLI call or an MCP call needs no switch." },
+  "team-switch": { uiOnly: "Each MCP tool accepts a team argument and defaults to the team last opened in the Console; each CLI command accepts `--team` and defaults to the key's team, so neither surface needs a switch." },
 }
