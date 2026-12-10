@@ -178,6 +178,20 @@ Write for a developer who has never used ViteHub. Explain a term the first time 
 - Show the real output of each command that the reader runs. Copy it from a real run.
 - Use comark-ui blocks, not hand-made Markdown. Write install commands once as a `bash pm` fence, so the reader picks npm, pnpm, yarn, or bun. Use `> [!NOTE]` for the one thing the reader must not miss, `::tabs` for Vite and Nuxt versions of a step, `::details` for text most readers skip, and `::card-group` for the next pages.
 
+### Primitive landing pages
+
+A primitive landing (`index.md` with `layout: landing`) shows what the primitive does, how to add it, and where to go next, in one screen of prose. Set `landingTemplate: v2` in the frontmatter to opt in to the template. `docs/test/product-landings.test.ts` checks every page that opts in:
+
+1. `::product-hero` sets `install`, such as `install="vitehub add kv"`, a `headline` of 8 words or fewer, and a `tagline` of 20 words or fewer.
+2. The hero holds only `:landing-demo{name="<primitive>"}`. The demo shows the code, so the page has no `::code-tree`.
+3. `## Use it when` compares the primitive with its neighbors, such as KV with Database and Rate Limit.
+4. `::support-matrix` shows the hosts.
+5. `## Limits` gives the hard numbers and links to `limits-and-errors`.
+6. `## Next` links to the next pages.
+7. `::agent-only` holds what only a coding agent needs.
+
+The prose has 90 to 180 words. Code, frontmatter, component lines, and `::agent-only` text do not count. Run `corepack pnpm --dir docs exec vp test run test/product-landings.test.ts` after you change a landing.
+
 ### Code blocks
 
 CI type-checks every `ts` block in `docs/content/docs/` and in the package READMEs against the built packages. Run the same package build and check as CI:
