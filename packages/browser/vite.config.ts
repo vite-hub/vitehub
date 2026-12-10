@@ -25,6 +25,7 @@ export default defineConfig({
       "src/drivers/cdp.ts",
       "src/drivers/cloudflare.ts",
       "src/drivers/local.ts",
+      "src/sidecar.ts",
       "src/vite.ts",
     ],
     exports: {

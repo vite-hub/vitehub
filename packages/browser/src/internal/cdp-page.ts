@@ -384,7 +384,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
   }
   let lastBlocked: { reason: string, url: string } | undefined
   if (network === "public") {
-    await setup(guardPublicNetwork(client, sessionId, (url, reason) => {
+    await setup(guardPublicNetwork(client, { sessionId, targetId }, (url, reason) => {
       lastBlocked = { reason, url }
     }, (targetType) => {
       const error = browserErrorDiagnostics.BROWSER_NETWORK_UNSUPPORTED({

@@ -105,6 +105,7 @@ One server of a deployment runs `run()`. When it returns or throws before a stop
 | --- | --- |
 | `state.get()` | Returns the value that `set()` stored last, or `undefined` before the first `set()`. |
 | `state.set(value)` | Stores `value` and resolves when it is stored. |
+| `state.set(value, { transaction: tx })` | Stores `value` in `tx`, a transaction of the Default Database. See [Commit state with your rows](#commit-state-with-your-rows). |
 
 Keep a cursor or a small summary in `state`. Keep large data in the Database, KV, or Blob. `state.set()` throws:
 
@@ -114,6 +115,32 @@ Keep a cursor or a small summary in `state`. Keep large data in the Database, KV
 | [`DAEMON_STATE_INVALID`](/docs/daemon/diagnostics/daemon_state_invalid) | The value is not JSON, such as a function, `undefined`, a BigInt, or a cycle. |
 | [`DAEMON_STATE_CLOSED`](/docs/daemon/diagnostics/daemon_state_closed) | The stop has ended or the server lost its Lease. An old server cannot overwrite the state of the next one. |
 | [`DAEMON_STORE_FAILED`](/docs/daemon/diagnostics/daemon_store_failed) | ViteHub could not write the record. Read `cause`. |
+| [`DAEMON_STATE_TRANSACTION_UNSUPPORTED`](/docs/daemon/diagnostics/daemon_state_transaction_unsupported) | You passed `transaction`, and the state is not in the Default Database. |
+
+### Commit state with your rows
+
+A Daemon that writes rows and then moves its cursor can lose one of the two in a crash. Pass the `tx` of `db.transaction()` to `state.set()`, and the cursor commits or rolls back with the rows:
+
+```ts [server/daemons/reader.ts] fragment
+import { defineDaemon } from 'vite-hub/daemon'
+import { useDatabase } from 'vite-hub/database'
+
+export default defineDaemon<{ cursor: number }>({
+  async run({ signal, state }) {
+    const { db, schema } = useDatabase()
+    for await (const batch of readStream({ cursor: (await state.get())?.cursor, signal })) {
+      await db.transaction(async (tx) => {
+        await tx.insert(schema.events).values(batch.events)
+        await state.set({ cursor: batch.cursor }, { transaction: tx })
+      })
+    }
+  },
+})
+```
+
+- It works when Daemon state lives in the Default Database: Postgres or libSQL, on the node and vercel hosts. On Cloudflare the state is in a Durable Object, and without a Default Database it is in `.vitehub/data/daemons/`. There `state.set()` throws `DAEMON_STATE_TRANSACTION_UNSUPPORTED`.
+- `tx` must be an open transaction of the Default Database. Another value throws `DATABASE_AFTER_COMMIT_NO_TRANSACTION`, an ended one `DATABASE_TRANSACTION_ENDED`, and one of another Database `DATABASE_AFTER_COMMIT_WRONG_DATABASE`.
+- The write checks the Lease of the Daemon in `tx`. When this server lost the Lease, `state.set()` throws `DAEMON_STATE_CLOSED`, and the transaction rolls back unless you catch it. On Postgres, the Lease row stays locked until the commit, so keep the transaction short.
 
 ## Stop a Daemon
 

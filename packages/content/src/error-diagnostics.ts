@@ -280,6 +280,10 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Set the `documents()` path to relative globs with `*`, `**`, or `?` that end in one shared extension, such as `posts/**/*.md`, and the `singleton()` path to one file, such as `settings.json`.",
       why: ({ problem }: { problem: string }) => `[vitehub] ${problem}`,
     },
+    CONTENT_DOCUMENTS_SORT_INVALID: {
+      fix: "Set `sort` to `{ field, direction? }`, where `field` is the name of one of the fields and `direction` is `asc` or `desc`, such as `{ field: \"date\", direction: \"desc\" }`.",
+      why: ({ problem }: { problem: string }) => `[vitehub] ${problem}`,
+    },
     CONTENT_DOCUMENTS_URL_INVALID: {
       fix: "Set `url` to a pattern that starts with `/` and names only `:id`, `:locale`, and fields, such as `/blog/:id`, or to a function that returns such a path or null. Set `markdown` to a function, and only with `url`.",
       why: ({ problem }: { problem: string }) => `[vitehub] ${problem}`,

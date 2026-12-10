@@ -127,6 +127,18 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     expect(await actions.collections(anonymous)).toEqual([])
   })
 
+  it("returns the default sort of a collection", async () => {
+    const sorted = defineContent({
+      workspace: await historyWorkspace(),
+      collections: { posts: documents({ path: "posts/**/*.md", fields: { title: z.string(), date: z.coerce.date() }, sort: { field: "date", direction: "desc" } }) },
+      authorize: roles,
+      logger: false,
+    })
+    cleanup.push(() => sorted.dispose())
+    const [posts] = await createContentConsoleActions({ default: sorted }).collections(writer)
+    expect(posts!.sort).toEqual({ field: "date", direction: "desc" })
+  })
+
   it("checks content.can() with the user before each action", async () => {
     const { actions } = await setup()
     await expect(failure(actions.save(hello, reader))).resolves.toMatchObject({ status: 403, code: "CONTENT_FORBIDDEN" })

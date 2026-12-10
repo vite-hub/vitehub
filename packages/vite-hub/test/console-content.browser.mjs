@@ -28,7 +28,7 @@ const collections = ["en", "es", "th"].map((name, index) => ({
 }));
 
 async function fixture(page, collectionDefinitions = collections) {
-  const controls = { delay: {}, hold: {}, fail: {}, saves: [], publishes: [], renames: [] };
+  const controls = { delay: {}, hold: {}, fail: {}, saves: [], publishes: [], renames: [], lists: [] };
   const documents = Array.from({ length: 9 }, (_, index) => ({
     id: index ? `document-${index}` : "weather",
     collection: "en",
@@ -96,6 +96,7 @@ async function fixture(page, collectionDefinitions = collections) {
           totals: states(),
         };
       else if (action === "list") {
+        controls.lists.push(query.sort);
         const offset = Number(query.cursor ?? 0);
         const end = offset + (query.limit ?? 20);
         const items = documents.filter(
@@ -105,6 +106,11 @@ async function fixture(page, collectionDefinitions = collections) {
             (!query.search || (doc.searchText ?? doc.data.title).toLowerCase().includes(query.search.toLowerCase())) &&
             (!query.state || doc.state === query.state),
         );
+        if (query.sort) {
+          const { field, direction } = query.sort;
+          const valueOf = (doc) => field === "id" ? doc.id : String(doc.data[field] ?? "");
+          items.sort((left, right) => valueOf(left).localeCompare(valueOf(right)) * (direction === "desc" ? -1 : 1));
+        }
         value = {
           items: items.slice(offset, end).map((doc) => ({ ...doc, title: doc.data.title })),
           changes: documents
@@ -848,6 +854,40 @@ test("A collection header opens a read-only list of its fields", { timeout: 120_
     await captureMatrix(page, "fields");
     await page.keyboard.press("Escape");
     await list.waitFor({ state: "hidden" });
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("A collection with a default sort opens its list in that order", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const sortField = "title:sort";
+    const controls = await fixture(page, collections.map(collection => collection.name === "es" ? {
+      ...collection,
+      sort: { field: sortField, direction: "desc" },
+      schema: {
+        ...collection.schema,
+        properties: { ...collection.schema.properties, [sortField]: { type: "string" } },
+      },
+    } : collection));
+    for (const document of controls.documents) {
+      document.collection = "es";
+      document.path = `content/es/${document.id}.md`;
+      document.data[sortField] = document.data.title;
+    }
+    await page.goto(`${origin}/_vitehub/content/es`);
+    await page.getByText("July in Thailand").first().waitFor();
+    assert.deepEqual(controls.lists[0], { field: sortField, direction: "desc" });
+    const titles = await page.locator("tbody td > a > span:first-child > span:first-child").allInnerTexts();
+    assert.deepEqual(titles.slice(0, 3), ["July in Thailand", "Document 8", "Document 7"]);
+    await page.getByRole("button", { name: "Fields of Español" }).click();
+    assert.ok((await page.locator(".console-popover").innerText()).includes("Sorted by"));
+    assert.ok((await page.locator(".console-popover").innerText()).includes(`${sortField} desc`));
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();
