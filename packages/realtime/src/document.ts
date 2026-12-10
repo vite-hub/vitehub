@@ -142,7 +142,8 @@ export function writeRealtimeStatus(document: Y.Doc, status: Partial<RealtimeDoc
   document.transact(() => {
     for (const [key, value] of Object.entries(status)) {
       if (value === undefined) continue
-      if (!map.has(key) || !realtimeJsonEqual(map.get(key), value)) map.set(key, value === null ? null : structuredClone(value))
+      const stored = value instanceof Date ? value.toISOString() : value
+      if (!map.has(key) || !realtimeJsonEqual(map.get(key), stored)) map.set(key, stored === null ? null : structuredClone(stored))
     }
   }, origin)
 }

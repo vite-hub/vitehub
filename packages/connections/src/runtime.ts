@@ -923,7 +923,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       const approval: ConnectionApproval = {
         action: providerRequest.action,
         actor: context.actor,
-        createdAt: new Date(now()).toISOString(),
+        createdAt: new Date(now()),
         id: `approval_${randomToken().slice(0, 20)}`,
         input: { ...approvalInput, grantId, ...(context.inherited?.length ? { inherited: [...context.inherited] } : {}) },
         name: context.name,
@@ -1014,9 +1014,9 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     return {
       account: state?.accountId ? { id: state.accountId, ...(isBlueskyProvider(provider) ? { handle: state.accountEmail } : { email: state.accountEmail }) } : undefined,
       actions: connectionActions(loaded),
-      connectedAt: state?.connectedAt,
+      connectedAt: state?.connectedAt ? new Date(state.connectedAt) : undefined,
       ...(isChatGPTProvider(provider) ? {
-        expiresAt: state?.status === "connected" && state.chatgpt?.expiresAt ? new Date(state.chatgpt.expiresAt).toISOString() : undefined,
+        expiresAt: state?.status === "connected" && state.chatgpt?.expiresAt ? new Date(state.chatgpt.expiresAt) : undefined,
         chatgpt: { clientId: state?.chatgpt?.clientId, hostId: await hostId(), plan: state?.status === "connected" && chatgptScopes.every(scope => granted.includes(scope)) ? "enabled" as const : "disabled" as const },
       } : {}),
       credential: apiKeyProvider ? "api-key" : isBlueskyProvider(provider) ? "app-password" : isChatGPTProvider(provider) ? "chatgpt" : "oauth2",
@@ -1026,7 +1026,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       ...(keyError ? { keyError } : {}),
       name,
       provider: provider.id,
-      refreshedAt: state?.refreshedAt,
+      refreshedAt: state?.refreshedAt ? new Date(state.refreshedAt) : undefined,
       scopes: {
         declared,
         granted,

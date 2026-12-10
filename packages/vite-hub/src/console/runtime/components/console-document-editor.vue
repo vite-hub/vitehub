@@ -326,7 +326,7 @@ if (live) {
     if (stableConsoleJSON(compact(fields)) === stableConsoleJSON(compact(draft.value.data))) return;
     draft.value = { ...draft.value, data: clone(fields) };
   });
-  watch(() => live.saveStatus.value?.savedAt, (at, before) => {
+  watch(() => live.saveStatus.value?.savedAt?.toISOString(), (at, before) => {
     if (!at || at === before || !liveActive.value) return;
     savedAt.value = at;
     void refreshState();
@@ -492,7 +492,7 @@ const headerStatus = computed<{ action?: HeaderAction, label: string, pending?: 
     if (errorCount.value) return { action: "fields", label: `${errorCount.value === 1 ? "1 field needs" : `${errorCount.value} fields need`} attention`, tone: "error" };
     if (base.value?.conflict) return { action: "site", label: "Changed on the site too", tone: "warning" };
     if (!state.value) return undefined;
-    return { label: consoleDocumentStateLabel(state.value), savedAt: live.saveStatus.value?.savedAt ?? savedAt.value ?? base.value?.updatedAt ?? undefined, tone: consoleDocumentStateColor(state.value) };
+    return { label: consoleDocumentStateLabel(state.value), savedAt: live.saveStatus.value?.savedAt?.toISOString() ?? savedAt.value ?? base.value?.updatedAt ?? undefined, tone: consoleDocumentStateColor(state.value) };
   }
   if (conflict.value) return { action: "conflict", label: "Not saved · newer version", tone: "error" };
   if (errorCount.value) return { action: "fields", label: `${errorCount.value === 1 ? "1 field needs" : `${errorCount.value} fields need`} attention`, tone: "error" };

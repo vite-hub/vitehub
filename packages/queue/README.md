@@ -9,6 +9,8 @@
 
 Apps turn on Queue in `vitehub()` and import from `vite-hub/queue`. The [Queue guide](https://vitehub.dev/docs/queue) covers that setup.
 
+Times on a job are `Date` values: `job.enqueuedAt` in a handler, and `enqueuedAt`, `availableAt`, `expiresAt` and `failedAt` of a stored job. Over JSON they are ISO strings.
+
 ## Install
 
 ```sh

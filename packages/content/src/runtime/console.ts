@@ -799,7 +799,7 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
         ])
         const revisions: ViteHubConsoleDocumentRevision[] = [...draft.revisions, ...published?.revisions ?? []]
           .map((revision) => {
-            const entry: ViteHubConsoleDocumentRevision = { id: revision.id, ref: revision.ref, createdAt: revision.createdAt, action: revisionAction(revision.metadata) }
+            const entry: ViteHubConsoleDocumentRevision = { id: revision.id, ref: revision.ref, createdAt: revision.createdAt.toISOString(), action: revisionAction(revision.metadata) }
             if (revision.message) entry.message = revision.message
             const by = revisionAuthor(revision.metadata)
             if (by) entry.author = by
@@ -919,7 +919,7 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
           ? await Promise.all((["draft", "published"] as const).map(loadRevisions))
           : [[], []]
         const revisions = [...draft, ...published]
-          .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+          .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime())
         const mentioned = new Map<string, Set<string>>()
         const activity: ViteHubConsoleDocumentActivity[] = revisions.flatMap((revision) => {
           const content = revision.metadata?.content
@@ -930,7 +930,7 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
             return [{ collection: document.collection, id: document.id, title: document.id }]
           })
           if (!documents.length) return []
-          const entry: ViteHubConsoleDocumentActivity = { id: revision.id, ref: revision.ref, createdAt: revision.createdAt, action: revisionAction(revision.metadata), documents }
+          const entry: ViteHubConsoleDocumentActivity = { id: revision.id, ref: revision.ref, createdAt: revision.createdAt.toISOString(), action: revisionAction(revision.metadata), documents }
           const by = revisionAuthor(revision.metadata)
           if (by) entry.author = by
           return [entry]
