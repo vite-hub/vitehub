@@ -91,7 +91,7 @@ export function createCommentsRestRequest(options: RestTransportOptions & { rout
       etagCache.delete(oldest)
     }
   }
-  return async <T>(path: string, init: RequestInit = {}): Promise<CommentsRestAnswer<T>> => {
+  const request = async (path: string, init: RequestInit = {}): Promise<CommentsRestAnswer<unknown>> => {
     const send = options.fetch ?? globalThis.fetch
     const method = (init.method ?? "GET").toUpperCase()
     const isGet = method === "GET"
@@ -119,8 +119,7 @@ export function createCommentsRestRequest(options: RestTransportOptions & { rout
     if (response.status === 304 && cached && cacheKey) {
       const nextEtag = response.headers.get("etag") ?? cached.etag
       writeCache(cacheKey, { etag: nextEtag, answer: cached.answer })
-      // SAFETY: the cached answer was stored for this exact GET route and caller identity.
-      const cloned = structuredClone(cached.answer) as CommentsRestAnswer<T>
+      const cloned = structuredClone(cached.answer)
       options.onAnswer?.(cloned)
       return cloned
     }
@@ -132,9 +131,9 @@ export function createCommentsRestRequest(options: RestTransportOptions & { rout
       throw commentsAnswerError({ code, why, ...(typeof fix === "string" ? { fix } : {}), ...(retryAfter === undefined ? {} : { retryAfter }), status: response.status })
     }
     if (isRecord(value) && "data" in value) {
-      const answer: CommentsRestAnswer<T> = {
-        // SAFETY: each route answers with the data type that its caller names.
-        data: value.data as T,
+      const answer: CommentsRestAnswer<unknown> = {
+        data: value.data,
+        // SAFETY: the Comments API returns comment users in the people array.
         people: Array.isArray(value.people) ? value.people as CommentUser[] : [],
         // SAFETY: a reply answers with the thread that it changed.
         ...(isRecord(value.thread) ? { thread: value.thread as unknown as RestCommentThread } : {}),
@@ -149,6 +148,8 @@ export function createCommentsRestRequest(options: RestTransportOptions & { rout
     }
     throw commentsUnansweredError(response.status, undefined, retryAfter)
   }
+  // SAFETY: each route answers with the data type that its caller names.
+  return request as CommentsRestRequest
 }
 
 function listSearch(query: CommentListQuery): URLSearchParams {

@@ -143,7 +143,8 @@ function isPageVisible(): boolean {
   return typeof document === "undefined" || (!document.hidden && document.visibilityState !== "hidden");
 }
 function isExpiredCursorError(cause: unknown): boolean {
-  return cause instanceof Error && (Reflect.get(cause, "code") === "LOGS_CURSOR_EXPIRED" || Reflect.get(cause, "status") === 409);
+  if (typeof cause !== "object" || cause === null) return false;
+  return Reflect.get(cause, "code") === "LOGS_CURSOR_EXPIRED" || Reflect.get(cause, "status") === 409;
 }
 async function load(
   olderOrOptions: boolean | { force?: boolean; incremental?: boolean; older?: boolean } = false,
