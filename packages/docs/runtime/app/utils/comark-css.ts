@@ -53,10 +53,13 @@ export function comarkCssTiers(
 ): DocsComarkCssTiers {
   let base = false
   let extra = false
+  function hasComponent(components: Readonly<Record<string, unknown>>, key: string): boolean {
+    return Object.hasOwn(components, key) && Boolean(components[key])
+  }
   function resolveKey(tag: string): string | undefined {
     const key = pascalCase(tag)
-    if (overrides[`Prose${key}`] || overrides[key]) return ""
-    return comarkBlocks[key] ? key : undefined
+    if (hasComponent(overrides, `Prose${key}`) || hasComponent(overrides, key)) return ""
+    return hasComponent(comarkBlocks, key) ? key : undefined
   }
   const visit = (list: readonly ComarkNode[], parent?: string) => {
     for (const node of list) {
