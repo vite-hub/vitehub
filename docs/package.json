@@ -8,7 +8,7 @@
     "postinstall": "node scripts/postinstall.mjs",
     "pretest": "vp run --cache -t vite-hub#build && nuxi prepare",
     "dev": "nuxi dev",
-    "build": "NODE_OPTIONS=--max-old-space-size=8192 nuxi build",
+    "build": "MIMALLOC_PURGE_DELAY=0 NODE_OPTIONS=--max-old-space-size=4096 nuxi build",
     "deploy:cloudflare": "vp run test && vp run build && wrangler deploy --config .output/server/wrangler.json",
     "test": "vp run --cache -t vite-hub#build && vp test --exclude test/artifact.test.ts",
     "test:links": "vp run build",
@@ -19,7 +19,7 @@
     "eval:mcp": "node evals/mcp/run.ts",
     "eval:mcp:artifact": "node evals/mcp/artifact.ts",
     "typecheck": "nuxi prepare && node scripts/typecheck.mjs",
-    "generate": "NODE_OPTIONS='--max-old-space-size=8192' nuxi generate",
+    "generate": "MIMALLOC_PURGE_DELAY=0 NODE_OPTIONS=--max-old-space-size=4096 nuxi generate",
     "preview": "nuxi preview",
     "preview:cloudflare": "vp run build && wrangler dev --config .output/server/wrangler.json"
   },
