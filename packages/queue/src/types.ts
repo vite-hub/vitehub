@@ -306,9 +306,9 @@ export interface QueueJob<TPayload = unknown> {
    */
   retry: (options: QueueJobRetryOptions) => void
   /**
-   * Aborts when ViteHub enforces the attempt's `timeout` (`QUEUE_JOB_TIMEOUT`), or when the postgres provider finds that
-   * another worker took the job's claim (`QUEUE_CLAIM_LOST`). A host can stop the attempt first. Pass it to `fetch()`
-   * and other calls.
+   * Aborts when ViteHub enforces the attempt's `timeout` (`QUEUE_JOB_TIMEOUT`), or when the postgres provider loses the
+   * job's claim (`QUEUE_CLAIM_LOST`), because another worker took it or renewal did not succeed before the lease
+   * expired. A host can stop the attempt first. Pass it to `fetch()` and other calls.
    */
   signal: AbortSignal
 }

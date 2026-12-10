@@ -190,7 +190,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   const times = sql`to_json(run_at) #>> '{}' as run_at, to_json(created_at) #>> '{}' as created_at, to_json(failed_at) #>> '{}' as failed_at`
 
   const running = new Map<string, Promise<void>>()
-  const renewals = new Set<ReturnType<typeof setInterval>>()
+  const renewals = new Set<() => void>()
   const runningPerQueue = new Map<string, number>()
   const concurrency = new Map<string, number>()
   let ready: Promise<void> | undefined
@@ -296,7 +296,8 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
         if (limit === undefined) continue
         const free = limit - (runningPerQueue.get(queue) ?? 0)
         if (free <= 0) continue
-        for (const row of await claim(queue, free)) start(row)
+        const claimedAt = performance.now()
+        for (const row of await claim(queue, free)) start(row, claimedAt)
       }
     }
     catch (error) {
@@ -333,9 +334,9 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       returning id, message_id, queue, payload, payload is null as no_payload, attempts, status, ${times}, last_error, idempotency_key, true as locked`)
   }
 
-  function start(row: JobRow) {
+  function start(row: JobRow, claimedAt: number) {
     runningPerQueue.set(row.queue, (runningPerQueue.get(row.queue) ?? 0) + 1)
-    const delivery = deliver(row).finally(() => {
+    const delivery = deliver(row, claimedAt).finally(() => {
       running.delete(row.id)
       runningPerQueue.set(row.queue, (runningPerQueue.get(row.queue) ?? 1) - 1)
       wake()
@@ -355,7 +356,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     return options.retryDelayMs ? { ...policy, delayMs: options.retryDelayMs } : policy
   }
 
-  async function deliver(row: JobRow) {
+  async function deliver(row: JobRow, claimedAt: number) {
     const retries = await options.load(row.queue).then(retryPolicy).catch(() => retryPolicy(undefined))
     if (row.attempts > retries.limit + 1) {
       await markDead(row, { message: "[vitehub] The process stopped during the last attempt of this job.", name: "Error" }, `after ${row.attempts - 1} attempts`)
@@ -363,21 +364,61 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       return
     }
     let handling = true
+    let renewing = false
+    const lockMs = lockSeconds * 1000
+    let deadline = claimedAt + lockMs
+    let expiry: ReturnType<typeof setTimeout> | undefined
     const claim = new AbortController()
+    const stopTimers = () => {
+      clearInterval(renew)
+      if (expiry) {
+        clearTimeout(expiry)
+        expiry = undefined
+      }
+      renewals.delete(stopTimers)
+    }
+    const loseClaim = () => {
+      if (!handling || claim.signal.aborted) return
+      stopTimers()
+      claim.abort(queueErrorDiagnostics.QUEUE_CLAIM_LOST({ queue: row.queue }))
+    }
+    const armExpiry = (nextDeadline: number) => {
+      deadline = nextDeadline
+      if (expiry) {
+        clearTimeout(expiry)
+        expiry = undefined
+      }
+      if (!handling || claim.signal.aborted) return
+      const remaining = deadline - performance.now()
+      if (remaining <= 0) {
+        loseClaim()
+        return
+      }
+      expiry = setTimeout(loseClaim, remaining)
+      expiry.unref?.()
+    }
     const renew = setInterval(() => {
+      if (!handling || claim.signal.aborted || renewing) return
+      renewing = true
+      const nextDeadline = performance.now() + lockMs
       void run(sql`update ${t} set locked_until = now() + make_interval(secs => ${lockSeconds}), updated_at = now()
         where id = ${row.id} and locked_by = ${workerId} and attempts = ${row.attempts}`).then((result) => {
-        if (!result.count && handling) {
-          clearInterval(renew)
-          renewals.delete(renew)
-          claim.abort(queueErrorDiagnostics.QUEUE_CLAIM_LOST({ queue: row.queue }))
+        if (!handling || claim.signal.aborted) return
+        if (!result.count) {
+          loseClaim()
+          return
         }
+        armExpiry(nextDeadline)
       }).catch((error: unknown) => {
         console.error(`[vitehub:queue] The postgres provider cannot renew the claim of a "${row.queue}" job.`, error)
+        if (handling && performance.now() >= deadline) loseClaim()
+      }).finally(() => {
+        renewing = false
       })
-    }, Math.max(250, lockSeconds * 1000 / 3))
-    renewals.add(renew)
+    }, Math.max(10, Math.floor(lockMs / 3)))
     renew.unref?.()
+    renewals.add(stopTimers)
+    armExpiry(deadline)
     let failure: { error: unknown } | undefined
     let retryLater: QueueRetryLater | undefined
     try {
@@ -390,8 +431,14 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     }
     finally {
       handling = false
-      clearInterval(renew)
-      renewals.delete(renew)
+      stopTimers()
+    }
+    if (claim.signal.aborted) {
+      if (failure) {
+        const context = { attempts: row.attempts, development: options.development, id: row.message_id, provider: "postgres", queue: row.queue } as const
+        reportQueueDeliveryError(failure.error, context)
+      }
+      return
     }
     try {
       if (retryLater) {
@@ -550,7 +597,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
         }),
       ])
       clearTimeout(drainTimer)
-      for (const renew of renewals) clearInterval(renew)
+      for (const stop of renewals) stop()
       renewals.clear()
       if (running.size) console.warn(`[vitehub:queue] The postgres provider stopped with ${running.size} running job${running.size === 1 ? "" : "s"}. Another instance runs ${running.size === 1 ? "it" : "them"} again in ${lockSeconds} s.`)
       await unlisten?.().catch(() => {})
