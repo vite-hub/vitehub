@@ -17,6 +17,7 @@ import { authTableNames } from "./table-names.ts"
 import { readAuthExistingTables } from "./existing-tables.ts"
 import { authJoinRelations, authSqlName, resolveAuthTableSpecs } from "./table-specs.ts"
 
+import type { DatabaseContributionContext } from "@vite-hub/database/vite"
 import type { DeploymentEnvContribution } from "@vite-hub/internal/build/deployment-plan-output"
 import type { ViteHubCliPluginMetadata } from "@vite-hub/internal/cli"
 import type { ContributionContext } from "@vite-hub/internal/contributions"
@@ -72,6 +73,8 @@ export interface AuthVitePluginAPI {
 export interface AuthDatabaseContributionContext extends ContributionContext {
   /** The root that Database Definitions are discovered from. */
   rootDir: string
+  /** The `database` option of the app. Without a Definition file, `dialect: "postgresql"` sets the dialect of the default Database. */
+  database?: DatabaseContributionContext["database"]
   plugins?: readonly unknown[]
 }
 
@@ -137,13 +140,13 @@ function renderAuthSchemaModule(file: string, schema: AuthSchemaOptions, existin
 }
 
 async function readTargetDatabase(context: AuthDatabaseContributionContext, database: string): Promise<{ dialect: "postgresql" | "sqlite", migrationsDir: string }> {
-  const { discoverDatabaseDefinitions, getDefaultMigrationsDir, readDatabaseDefinitionDialect } = await import("@vite-hub/database/config")
+  const { discoverAppDatabases, getDefaultMigrationsDir } = await import("@vite-hub/database/config")
   const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
   const contributions = await collectDatabaseContributions(context.plugins, context, { skipTableFactories: true })
   const serverDirs = context.serverDirs?.slice()
-  const target = discoverDatabaseDefinitions(context.rootDir, { contributions, serverDirs }).find(definition => definition.name === database)
+  const target = discoverAppDatabases(context.rootDir, { contributions, database: context.database, serverDirs }).get(database)
   if (!target) return { dialect: "sqlite", migrationsDir: resolve(serverDirs?.[0] ?? resolve(context.rootDir, "server"), "databases", database, "migrations") }
-  return { dialect: readDatabaseDefinitionDialect(target.handler), migrationsDir: resolve(context.rootDir, getDefaultMigrationsDir(context.rootDir, target, serverDirs)) }
+  return { dialect: target.dialect, migrationsDir: resolve(context.rootDir, getDefaultMigrationsDir(context.rootDir, target, serverDirs)) }
 }
 
 interface AuthInspectionOptions {
