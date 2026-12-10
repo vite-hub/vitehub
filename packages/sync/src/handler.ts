@@ -988,7 +988,7 @@ export async function handleSyncLiveRequest(request: Request, services: SyncLive
         for (const change of changed) seen = Math.max(seen, change.seq ?? 0)
         due = entries.filter(entry => entry.more || tables.has(entry.scoped.table.name))
       }
-      const events: SyncLiveEvent[] = first ? [...refusals, { type: "open" }] : []
+      const events: SyncLiveEvent<true>[] = first ? [...refusals, { type: "open" }] : []
       const pulled = await pullAll(db, due)
       calls += pulled.calls
       for (const [index, entry] of due.entries()) {

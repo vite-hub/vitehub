@@ -184,14 +184,15 @@ export type SyncPullDelta = Pick<SyncPullResponse, "cursor" | "reset" | "rows" |
  * - `open`: the stream is open for every store that the server did not refuse.
  * - `pull`: the changes since the client's cursor, as a normal pull. The server sends one when the stream opens if
  *   anything changed, then one after each change that the caller can see. A pull with `reset: true` replaces the rows.
+ *   Use `SyncLiveEvent<true>` if the request opts into deltas with `delta: true`.
  *
  * The server sends a comment line (`: open`) when the stream opens, so the headers reach the client at once, and
  * `: ping` every 15 seconds, so proxies keep the connection open.
  */
-export type SyncLiveEvent =
+export type SyncLiveEvent<Delta extends boolean = false> =
   | { type: "error", name: string, where?: SyncValues, error: SyncWireError }
   | { type: "open" }
-  | { type: "pull", name: string, where?: SyncValues, pull: SyncPullResponse | SyncPullDelta }
+  | { type: "pull", name: string, where?: SyncValues, pull: SyncPullResponse | (Delta extends true ? SyncPullDelta : never) }
 
 /** An error on the wire. `code` is a `SYNC_*` diagnostic code. */
 export interface SyncWireError {

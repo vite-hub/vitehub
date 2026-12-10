@@ -1,8 +1,9 @@
 /**
  * Compresses JSON Sync responses above 1 KiB according to `Accept-Encoding`.
  * Uses Node's built-in `node:zlib` (Brotli quality 4 in text mode, or gzip) when available,
- * and falls back to Web-standard `CompressionStream("gzip")` on runtimes such as Cloudflare Workers.
- * Passes `encodeBody: "manual"` so `workerd` does not double-compress pre-encoded bodies.
+ * and falls back to Web-standard `CompressionStream("gzip")` where available.
+ * Cloudflare Workers handle compression at the HTTP boundary, since Nitro/H3 can rebuild a Response
+ * and drop the Workers-specific `encodeBody` option.
  */
 
 import { jsonReplacer } from "./canonical.ts"
@@ -28,10 +29,6 @@ interface NodeZlib {
     BROTLI_PARAM_MODE: number
     BROTLI_MODE_TEXT: number
   }
-}
-
-interface ManualEncodedResponseInit extends ResponseInit {
-  encodeBody?: "manual"
 }
 
 let cachedZlib: NodeZlib | null | undefined
@@ -164,6 +161,9 @@ export async function compressedJsonResponse(
     return new Response(bytes, { status, headers: responseHeaders })
   }
   responseHeaders.vary = "Accept-Encoding"
+  if (globalThis.navigator?.userAgent === "Cloudflare-Workers") {
+    return new Response(bytes, { status, headers: responseHeaders })
+  }
   const encoding = negotiateEncoding(request.headers.get("accept-encoding"))
   if (!encoding) {
     return new Response(bytes, { status, headers: responseHeaders })
@@ -174,8 +174,7 @@ export async function compressedJsonResponse(
       return new Response(bytes, { status, headers: responseHeaders })
     }
     responseHeaders["content-encoding"] = encoding
-    const init: ManualEncodedResponseInit = { status, headers: responseHeaders, encodeBody: "manual" }
-    return new Response(compressed, init)
+    return new Response(compressed, { status, headers: responseHeaders })
   }
   catch {
     return new Response(bytes, { status, headers: responseHeaders })
