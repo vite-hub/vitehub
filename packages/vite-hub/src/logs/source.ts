@@ -18,6 +18,7 @@ export interface LogQuery {
   level?: LogLevel;
   service?: string;
   cursor?: string;
+  after?: string;
   limit?: number;
 }
 export interface LogPage {
@@ -32,6 +33,7 @@ export interface LogSourceInfo {
     | { kind: "memory"; maxEntries: number; maxEntryBytes: number }
     | { kind: "external"; description: string };
   filters: ("text" | "level" | "service")[];
+  supportsAfter?: boolean;
 }
 
 export const logLevelSchema: v.GenericSchema<unknown, LogLevel> = v.picklist([
@@ -53,6 +55,7 @@ export const logQuerySchema: v.GenericSchema<unknown, LogQuery & { limit: number
   level: v.optional(logLevelSchema),
   service: v.optional(v.pipe(v.string(), v.maxLength(512))),
   cursor: v.optional(v.pipe(v.string(), v.maxLength(1024))),
+  after: v.optional(v.pipe(v.string(), v.maxLength(1024))),
   limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(500)), 200),
 });
 export const logSourceInfoSchema: v.GenericSchema<unknown, LogSourceInfo> = v.object({
@@ -63,6 +66,7 @@ export const logSourceInfoSchema: v.GenericSchema<unknown, LogSourceInfo> = v.ob
     v.object({ kind: v.literal("external"), description: v.string() }),
   ]),
   filters: v.array(v.picklist(["text", "level", "service"])),
+  supportsAfter: v.optional(v.boolean()),
 });
 export const logPageSchema: v.GenericSchema<unknown, LogPage> = v.object({
   entries: v.array(logEntrySchema),

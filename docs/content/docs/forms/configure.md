@@ -113,7 +113,7 @@ The email body starts with `New message from the <name> form.`, a blank line, an
 
 ## Run code on each submit
 
-Set [`onSubmit`](/docs/forms/server-api#onsubmit-arguments) to run server code after validation and before storage. It receives `(submission, { request })`:
+Set [`onSubmit`](/docs/forms/server-api#onsubmit-arguments) to run server code after validation and before storage. When the form stores submissions, the store reserves the submission first, so a missing table or a Database failure answers before `onSubmit` runs. It receives `(submission, { request })`:
 
 ```ts [server/forms/report.ts] fragment
 import * as v from 'valibot'

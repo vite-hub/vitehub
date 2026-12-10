@@ -197,13 +197,32 @@ class CommentsOverlay extends HTMLElement {
     this.on(document, "pointerleave" as keyof DocumentEventMap, () => this.control?.leave())
     this.on(document, "click", event => this.clicked(event), { capture: true })
     this.on(document, "keydown", event => this.control?.key(event))
+    const isVisible = () => !document.hidden && document.visibilityState === "visible"
+    let poll: ReturnType<typeof setInterval> | undefined
+    const stopPoll = () => {
+      if (poll !== undefined) clearInterval(poll)
+      poll = undefined
+    }
+    const startPoll = () => {
+      stopPoll()
+      if (!this.active || !isVisible()) return
+      poll = setInterval(() => {
+        if (!this.active || !isVisible()) {
+          stopPoll()
+          return
+        }
+        if (!this.control?.realtimeConnected?.()) this.control?.refresh()
+      }, 30_000)
+    }
     this.on(document, "visibilitychange", () => {
-      if (document.visibilityState === "visible") this.control?.refresh()
+      if (isVisible()) {
+        this.control?.refresh()
+        startPoll()
+      }
+      else stopPoll()
     })
-    const poll = setInterval(() => {
-      if (document.visibilityState === "visible") this.control?.refresh()
-    }, 30_000)
-    this.cleanups.push(() => clearInterval(poll))
+    startPoll()
+    this.cleanups.push(stopPoll)
   }
 
   private ours(event: Event): boolean {

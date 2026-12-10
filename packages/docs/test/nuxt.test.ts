@@ -99,7 +99,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
-async function setupDocs(docs: DocsModuleOptions, appBase = "/", dev = false, layers: Array<{ cwd?: string, config: Record<string, unknown> }> = []) {
+async function setupDocs(docs: DocsModuleOptions, appBase = "/", dev = false, layers: Array<{ cwd?: string, config: Record<string, unknown> }> = [], iconOptions: Record<string, unknown> = {}) {
   const buildDir = mkdtempSync(join(tmpdir(), "docs-nuxt-"))
   templateDir = buildDir
   roots.push(buildDir)
@@ -108,7 +108,7 @@ async function setupDocs(docs: DocsModuleOptions, appBase = "/", dev = false, la
     srcDir: "/app", appDir: "/node_modules/nuxt-nightly/dist/app", dev, build: { transpile: [] }, appConfig: {}, extensions: [".js", ".ts", ".vue"], _layers: layers,
     experimental: { defaults: { nuxtLink: { prefetchOn: { visibility: true } as Record<string, boolean> } }, nitroViteEnvironment: true },
     app: { baseURL: appBase, head: {} }, runtimeConfig: { public: {} }, alias: {}, css: [],
-    imports: { dirs: [] }, watch: [] as string[], docs,
+    imports: { dirs: [] }, watch: [] as string[], docs, ...iconOptions,
   }
   const nuxt = {
     options,
@@ -380,19 +380,27 @@ describe("docs Nuxt setup", () => {
     expect(readdirSync(stylesDir).sort()).toEqual(files)
   })
 
-  it("bundles the icons that pages name, so no page loads one from the icon endpoint", async () => {
+  it.each([
+    { name: "server provider", options: { appConfig: { icon: { provider: "server" } } }, bundleContent: false },
+    { name: "bundle-only provider", options: { appConfig: { icon: { provider: "none" } } }, bundleContent: true },
+    { name: "bundle-only client", options: { appConfig: { icon: { provider: { server: "server", client: "none" } } } }, bundleContent: true },
+    { name: "static Nitro output with a server provider", options: { nitro: { static: true }, appConfig: { icon: { provider: "server" } } }, bundleContent: true },
+  ])("bundles the right icons for $name", async ({ options, bundleContent }) => {
     const app = appWithDocs({ "docs/guide/index.md": "Guide" })
+    writeFileSync(join(app.dir, "docs/guide/.navigation.yml"), "title: Guide\nicon: i-lucide-compass\n")
     writeFileSync(join(app.dir, "docs/guide/index.md"), [
-      "---", "title: Guide", "---", "",
+      "---", "title: Guide", "icon: i-lucide-flame", "---", "",
       ":::product-feature-item{title=\"Locks\" icon=\"i-lucide-lock\"}", ":::", "",
       "Runs on :icon{name=\"i-simple-icons-nodedotjs\"} Node, not on multi-step-ui or i-.", "",
     ].join("\n"))
-    await setupDocs({ dir: app.dir })
+    await setupDocs({ dir: app.dir }, "/", false, [], options)
     const icons = new Set<string>()
     await callHook("icon:clientBundleIcons", icons)
-    expect(icons).toContain("lucide:lock")
-    expect(icons).toContain("simple-icons:nodedotjs")
-    expect([...icons].filter(icon => icon.startsWith("step"))).toEqual([])
+    expect(icons).toContain("lucide:search")
+    expect(icons).toContain("lucide:compass")
+    for (const icon of ["lucide:flame", "lucide:lock", "simple-icons:nodedotjs"]) {
+      expect(icons.has(icon), icon).toBe(bundleContent)
+    }
   })
 
   it("prefetches a link when the reader points at it or focuses it, not when it scrolls into view", async () => {
@@ -730,15 +738,19 @@ describe("docs Nuxt setup", () => {
   });
 
   it("reads a page that a files() Source generates while Nuxt generates the templates of a build", async () => {
+    const seen: string[] = [];
     const options = await setupDocs({
       base: "/",
-      sources: [{ source: files({ "catalog.md": () => "---\ntitle: All skills\n---\n:icon{name=\"i-lucide-library\"} Every skill" }), mount: "/skills" }],
+      sources: [{ source: files({ "catalog.md": () => "---\ntitle: All skills\n---\nEvery skill" }), mount: "/skills" }],
+      rawMarkdown: (markdown) => {
+        seen.push(markdown);
+        return markdown;
+      },
     });
     expect(findDocsPage(manifestTemplate() as never, "/skills/catalog")?.page).toMatchObject({ title: "All skills" });
     rmSync(join(options.buildDir, "docs"), { recursive: true, force: true });
-    const icons = new Set<string>();
-    await callHook("icon:clientBundleIcons", icons);
-    expect(icons).toContain("lucide:library");
+    for (const hook of hooks.get("build:before") ?? []) await hook();
+    expect(seen).toEqual(["---\ntitle: All skills\n---\nEvery skill"]);
   });
 
   it("packs the pages and rewritten agent copies of a build into one module instead of a server asset per file", async () => {

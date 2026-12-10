@@ -1,8 +1,25 @@
-import { authErrorDiagnostics } from "./error-diagnostics.ts"
-import { assertUniquePluginIds } from "./extension.ts"
+import { authClientErrorDiagnostics } from "./client-error-diagnostics.ts"
 
 import type { BetterAuthClientOptions } from "better-auth"
 import type { OnlyKeys } from "./extension.ts"
+
+/** One file of the resolved source list, with the plugin ids it adds. */
+export interface AuthPluginSource {
+  file: string
+  ids: readonly string[]
+}
+
+/** Fails when two sources add a plugin with the same id, or one source adds it twice. */
+export function assertUniquePluginIds(sources: readonly AuthPluginSource[]): void {
+  const owners = new Map<string, string>()
+  for (const { file, ids } of sources) {
+    for (const id of ids) {
+      const first = owners.get(id)
+      if (first !== undefined) throw authClientErrorDiagnostics.AUTH_DUPLICATE_PLUGIN({ plugin: id, files: [first, file] })
+      owners.set(id, file)
+    }
+  }
+}
 
 /** What a part of the Auth client options can add. Every other option stays in `defineAuthClient()`. */
 export interface AuthClientExtensionOptions {
@@ -21,7 +38,7 @@ export interface AuthClientExtension<TOptions extends AuthClientExtensionOptions
  */
 export function extendAuthClient<const TOptions extends AuthClientExtensionOptions>(options: OnlyKeys<TOptions, "plugins">): AuthClientExtension<TOptions> {
   const option = Object.keys(options).find(key => key !== "plugins")
-  if (option) throw authErrorDiagnostics.AUTH_EXTENSION_OPTION_INVALID({ file: "`extendAuthClient()`", option })
+  if (option) throw authClientErrorDiagnostics.AUTH_EXTENSION_OPTION_INVALID({ file: "`extendAuthClient()`", option })
   return { extension: options }
 }
 

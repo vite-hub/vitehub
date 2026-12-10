@@ -5,7 +5,7 @@ import { invariantError } from "@vite-hub/internal/invariant"
 import { viteHubSessionMarkerCookie } from "@vite-hub/internal/runtime/page-tools-shared"
 
 import { resolveAuthMountPath } from "../application-path.ts"
-import { authErrorDiagnostics } from "../error-diagnostics.ts"
+import { authRoleErrorDiagnostics } from "../client-error-diagnostics.ts"
 import { hasRole, isAuthRole } from "../roles.ts"
 import { setDefaultAuthBasePath, setNuxtAppResolver, setNuxtErrorFactory, setRequestFetchResolver, setSessionSeedResolver, setSignOutHandler } from "../nuxt-bridge.ts"
 
@@ -135,7 +135,7 @@ const viteHubAuthPlugin: unknown = defineNuxtPlugin({
       const redirectTo = typeof meta === "object" ? meta.redirectTo : undefined
       const role = typeof meta === "object" ? meta.role : undefined
       if (role !== undefined && !isAuthRole(role)) {
-        throw authErrorDiagnostics.AUTH_ACCESS_ROLE_INVALID({ message: "`definePageMeta()` auth.role must be a role name or a non-empty list of role names." })
+        throw authRoleErrorDiagnostics.AUTH_ACCESS_ROLE_INVALID({ message: "`definePageMeta()` auth.role must be a role name or a non-empty list of role names." })
       }
       const isThisPage = (target: string) => {
         const page = (useRouter() as RouterLike).resolve(target)

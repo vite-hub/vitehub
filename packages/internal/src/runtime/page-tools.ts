@@ -384,8 +384,25 @@ function startHandoff(send: (request: Request) => Promise<unknown>, request: Req
   return pending
 }
 
-function injectPageToolsBootstrap(response: Response, base = "", policyHeaders?: Headers): Response {
-  return transformPage(response, () => viteHubPageToolsInlineScript(base, scriptNonce(policyHeaders ?? response.headers)), false)
+async function injectPageToolsBootstrap(response: Response, request: Request, base: string, ifNoneMatch: string | null): Promise<Response> {
+  if (!rewritablePage(response)) return response
+  const tag = viteHubPageToolsInlineScript(base, scriptNonce(response.headers))
+  const upstream = /^(?:W\/)?("[\x21\x23-\x7e\x80-\xff]*")$/.exec(response.headers.get("etag") ?? "")?.[1]
+  const control = response.headers.get("cache-control") ?? ""
+  if (request.method !== "GET" || request.headers.has("authorization") || request.headers.has("cookie")
+    || response.headers.has("set-cookie") || /(?:^|,)\s*(?:private|no-store)\s*(?:[=,]|$)/i.test(control) || !upstream) {
+    return transformPage(response, () => tag, false)
+  }
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([upstream, tag])))
+  const opaque = `"vh-${Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")}"`
+  const etag = `W/${opaque}`
+  const candidate = ifNoneMatch?.trim()
+  if (candidate === "*" || candidate?.match(/(?:W\/)?"[^"]*"/g)?.some(value => value === opaque || value === etag)) {
+    const headers = transformedPageHeaders(response, false, etag)
+    void response.body?.cancel().catch(() => undefined)
+    return new Response(null, { headers, status: 304 })
+  }
+  return transformPage(response, () => tag, false, undefined, etag)
 }
 
 /**
@@ -444,16 +461,25 @@ function isHtmlPage(response: Response): boolean {
   return response.status === 200 && (response.headers.get("content-type") ?? "").toLowerCase().startsWith("text/html")
 }
 
-function transformPage(response: Response, tag: () => string, personal: boolean, late?: (nonce: string | undefined) => string): Response {
-  if (!isHtmlPage(response) || !response.body) return response
+function rewritablePage(response: Response): boolean {
+  if (!isHtmlPage(response) || !response.body || response.headers.has("content-range")) return false
   const type = response.headers.get("content-type") ?? ""
   const encoding = response.headers.get("content-encoding")
-  if (encoding && encoding.toLowerCase() !== "identity") return response
-  const charset = htmlCharset(type)
-  if (!/^utf-?8$/i.test(charset ?? "")) return response
+  if (encoding && encoding.toLowerCase() !== "identity") return false
+  return /^utf-?8$/i.test(htmlCharset(type) ?? "")
+}
+
+function transformedPageHeaders(response: Response, personal: boolean, etag?: string): Headers {
   const headers = new Headers(response.headers)
   for (const name of pageBodyHeaders) headers.delete(name)
   if (personal) headers.set("cache-control", "private, no-store")
+  if (etag) headers.set("etag", etag)
+  return headers
+}
+
+function transformPage(response: Response, tag: () => string, personal: boolean, late?: (nonce: string | undefined) => string, etag?: string): Response {
+  if (!response.body || !rewritablePage(response)) return response
+  const headers = transformedPageHeaders(response, personal, etag)
   return new Response(response.body.pipeThrough(pageToolsHtmlTransform(tag(), late)), { headers, status: response.status, statusText: response.statusText })
 }
 
@@ -522,7 +548,9 @@ export function installViteHubPageTools(nitroApp: unknown, options: ViteHubPageT
         state().apps.set(inner, nitroApp)
         return await Reflect.apply(fetch, nitroApp, [inner])
       }, request, base) : undefined
-      if (early && revalidatesPage(request)) request = withoutPageConditions(request)
+      const revalidates = early && revalidatesPage(request)
+      const ifNoneMatch = revalidates ? request.headers.get("if-none-match") : null
+      if (revalidates) request = withoutPageConditions(request)
       if (request instanceof Request) state().apps.set(request, nitroApp)
       const response: unknown = await Reflect.apply(fetch, nitroApp, [request, ...rest])
       if (!(response instanceof Response) || !(request instanceof Request) || !isHtmlPage(response)) return response
@@ -532,7 +560,7 @@ export function installViteHubPageTools(nitroApp: unknown, options: ViteHubPageT
         const late = handoff && ((nonce: string | undefined) => handoff.current ? handoffMarkup(handoff.current, nonce) : "")
         return transformPage(response, () => loaderTag(base, scriptNonce(response.headers)), true, late)
       }
-      return addition === "bootstrap" ? injectPageToolsBootstrap(response, base) : response
+      return addition === "bootstrap" ? injectPageToolsBootstrap(response, request, base, ifNoneMatch) : response
     })
     return
   }

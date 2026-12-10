@@ -317,6 +317,8 @@ export default defineConfig({
 
 Put the migrations in `server/databases/default/migrations/`. A Definition file replaces these options: when `server/databases/default.ts` exists, ViteHub ignores `dialect`, `driver`, `migrationsSchema`, `connection`, and `cloudflare` for Postgres, and the Definition sets them. `vitehub inspect definitions --kind database` shows the Database as `Implicit`.
 
+Packages such as Forms add their own tables to this Database. Run `vitehub database generate` to write a migration for them, and commit it. Until a migration creates each added table, the build fails with [`DATABASE_CONTRIBUTED_TABLES_NOT_GENERATED`](/docs/database/diagnostics/database_contributed_tables_not_generated).
+
 ## Connect without a Definition
 
 A package such as [Comments](/docs/comments/configure#choose-the-database) can reach the app's database without a Definition. `connectDatabase()` takes a location and returns a Drizzle SQLite database:

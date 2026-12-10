@@ -5,7 +5,7 @@ import { relative, resolve } from "pathe"
 import { describeDatabaseContribution } from "../contributions.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { describeContributedMigration, planContributedMigrations } from "./contributed-migrations.ts"
-import { migrationTableKey, readContributedMigrationHistory, readMigratedTables, sqliteIdentifier } from "./contributed-migration-history.ts"
+import { migrationTableKey, readContributedMigrationHistory, readMigratedTables, readSqlMigrationTables, sqliteIdentifier } from "./contributed-migration-history.ts"
 import { loadContributedTableColumns } from "./schema-tables.ts"
 
 import type { ResolvedDBViteConfig } from "../types.ts"
@@ -14,7 +14,8 @@ import type { ResolvedDBViteConfig } from "../types.ts"
  * Fails the build when the migrations of a Database do not create the tables and columns that Vite plugins contribute
  * to it, or do not hold their contributed SQL yet. The app did not write those tables, so it cannot see that a new
  * version of the plugin changed them. Without this check, the first request that uses them fails after the deploy.
- * Only report missing tables and columns when the generated history establishes what the migrations create.
+ * When the generated history establishes what the migrations create, report missing tables and columns. Without that
+ * history, for example with hand-written SQL migrations, check the table names left by the migration SQL.
  */
 export async function assertContributedTablesGenerated(config: ResolvedDBViteConfig, options: { alias?: Record<string, string> } = {}): Promise<void> {
   const missing: string[] = []
@@ -42,13 +43,19 @@ export async function assertContributedTablesGenerated(config: ResolvedDBViteCon
     const migrated = tables.length && !missingSql.size
       ? await readMigratedTables(history, new Set(plan.added.map(migration => migration.folder)), postgres)
       : undefined
-    if (migrated) {
+    const written = tables.length && !missingSql.size && !migrated ? readSqlMigrationTables(history, postgres) : undefined
+    if (migrated || written) {
       for (const contribution of tables) {
         const owner = describeDatabaseContribution(contribution)
         const parent = config.generatedSchemaFilesByDatabase[name] ?? resolve(config.rootDir, "package.json")
         for (const { name: table, schema, columns } of await loadContributedTableColumns(contribution, parent, options)) {
-          const created = migrated.get(migrationTableKey(table, postgres ? schema ?? "public" : undefined))
+          const key = migrationTableKey(table, postgres ? schema ?? "public" : undefined)
           const label = postgres && schema !== "public" ? `${schema ?? "public"}.${table}` : table
+          if (!migrated) {
+            if (!written?.(table, schema)) missing.push(`the table "${label}" from ${owner}`)
+            continue
+          }
+          const created = migrated.get(key)
           if (!created) {
             missing.push(`the table "${label}" from ${owner}`)
             continue

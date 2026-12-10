@@ -14,9 +14,11 @@ const sitePort = Number(process.env.COMMENTS_HOSTED_SITE_PORT ?? 4799)
 const consoleOrigin = `http://127.0.0.1:${consolePort}`
 const siteOrigin = `http://localhost:${sitePort}`
 const hosted = new URL("../../dist/hosted/", import.meta.url)
+const pageTools = new URL("../../dist/page/", import.meta.url)
 const appOverlay = new URL("../../dist/overlay/", import.meta.url)
 const appAssets = "/_vitehub/comments/assets/"
-const pageToolsLoader = "/_vitehub/page/assets/loader.js"
+const pageToolsAssets = "/_vitehub/page/assets/"
+const pageToolsLoader = `${pageToolsAssets}loader.js`
 const harness = fileURLToPath(new URL("../harness.ts", import.meta.url))
 const handlerFile = fileURLToPath(new URL("../../src/runtime/handler.ts", import.meta.url))
 const projects = { "p-1": siteOrigin, "p-2": "http://localhost:1", "p-3": siteOrigin, "p-4": siteOrigin, "p-5": siteOrigin }
@@ -172,10 +174,14 @@ async function fakeConsole({ script = readHosted } = {}) {
   return { server, vite, seen, hold, threads: async () => (await comments.list())[1] }
 }
 
-async function fakeSite() {
+async function fakeSite({ pageScript = path => readFile(new URL(path, pageTools)).catch(() => undefined) } = {}) {
   const pages = { "/app/": vueRouterHashHistoryPage, "/app-comments/": appCommentsPage, "/app-comments-later/": appCommentsLaterPage, "/app-comments-lazy/": lazyAppCommentsPage }
   const server = createServer(async (req, res) => {
-    if (req.url === pageToolsLoader) return send(res, 200, { "content-type": "text/javascript; charset=utf-8" }, await readFile(new URL("../../dist/page/loader.js", import.meta.url)))
+    const requestUrl = new URL(req.url, siteOrigin)
+    if (requestUrl.pathname.startsWith(pageToolsAssets)) {
+      const file = await pageScript(requestUrl.pathname.slice(pageToolsAssets.length))
+      return file ? send(res, 200, { "content-type": "text/javascript; charset=utf-8" }, file) : send(res, 404, {}, "")
+    }
     if (req.url.startsWith("/_vitehub/page/tools?")) return send(res, 200, { "content-type": "application/json" }, JSON.stringify({ tools: [{ id: "comments", label: "Comments", script: `${appAssets}overlay.js`, lazy: true }] }))
     if (req.url.startsWith("/_vitehub/comments/")) return void appComments(req, res)
     const base = req.url.startsWith("/linked/") ? "/linked" : req.url.startsWith("/stale/") ? "/stale" : ""
@@ -425,7 +431,9 @@ test("lazy app sign-in waits for an unsent Hosted Comments draft", { timeout: 12
 })
 
 test("the Hosted Comments pill of a ViteHub app finds its project from the Console keys of the page", { timeout: 120_000 }, async (t) => {
-  const api = await fakeConsole()
+  const first = await scriptBuild(hosted)
+  let served = first
+  const api = await fakeConsole({ script: async path => served.get(path) })
   t.after(() => Promise.all([close(api.server), api.vite.close()]))
   const site = await fakeSite()
   t.after(() => close(site))
@@ -442,7 +450,10 @@ test("the Hosted Comments pill of a ViteHub app finds its project from the Conso
   assert.equal(await page.locator("vitehub-hosted-comments-pill").count(), 0)
 
   await page.goto(`${siteOrigin}/linked/?vitehub`)
-  await page.getByRole("combobox", { name: "Choose a team for Comments" }).selectOption({ label: "Second team" }, { timeout: 20_000 })
+  const chooser = page.getByRole("combobox", { name: "Choose a team for Comments" })
+  await chooser.waitFor({ timeout: 20_000 })
+  served = nextBuildWithEveryFileChanged(first)
+  await chooser.selectOption({ label: "Second team" }, { timeout: 20_000 })
   await page.getByRole("button", { name: "Comments", exact: true, disabled: false }).click({ timeout: 20_000 })
   assert.deepEqual(api.seen.projects, [{ keys: [consoleKey, secondKey], base: "/linked", origin: siteOrigin, cookie: undefined }])
   const signIn = page.locator("vitehub-hosted-comments a", { hasText: "Sign in to ViteHub" })
@@ -469,10 +480,10 @@ test("the Hosted Comments pill of a ViteHub app finds its project from the Conso
   assert.deepEqual(errors, [])
 })
 
-async function hostedBuild() {
-  const paths = (await readdir(hosted, { recursive: true, withFileTypes: true })).filter(entry => entry.isFile() && entry.name.endsWith(".js"))
-    .map(entry => relative(fileURLToPath(hosted), join(entry.parentPath, entry.name)).split(sep).join("/"))
-  return new Map(await Promise.all(paths.map(async path => [path, await readFile(new URL(path, hosted), "utf8")])))
+async function scriptBuild(dir) {
+  const paths = (await readdir(dir, { recursive: true, withFileTypes: true })).filter(entry => entry.isFile() && entry.name.endsWith(".js"))
+    .map(entry => relative(fileURLToPath(dir), join(entry.parentPath, entry.name)).split(sep).join("/"))
+  return new Map(await Promise.all(paths.map(async path => [path, await readFile(new URL(path, dir), "utf8")])))
 }
 
 function nextBuildWithEveryFileChanged(build) {
@@ -482,7 +493,7 @@ function nextBuildWithEveryFileChanged(build) {
 }
 
 test("a page that cached the entry before a Console deploy starts Comments after it", { timeout: 120_000 }, async (t) => {
-  const first = await hostedBuild()
+  const first = await scriptBuild(hosted)
   const second = nextBuildWithEveryFileChanged(first)
   let served = first
   const requested = []
@@ -509,5 +520,33 @@ test("a page that cached the entry before a Console deploy starts Comments after
   await page.getByRole("button", { name: "Comments", exact: true, disabled: false }).waitFor({ timeout: 20_000 })
   assert.ok(!requested.includes("hosted-comments.js"), "the page runs the entry of the first build from the cache")
   assert.ok(requested.includes("hosted-comments/tools.js"), "the tools come from the second build")
+  assert.deepEqual(errors, [])
+})
+
+test("an app loader waiting for its session mounts the runtime after a deploy", { timeout: 120_000 }, async (t) => {
+  const first = await scriptBuild(pageTools)
+  let served = first
+  const requested = []
+  const site = await fakeSite({ pageScript: async path => {
+    requested.push(path)
+    return served.get(path)
+  } })
+  t.after(() => close(site))
+  const api = await fakeConsole()
+  t.after(() => Promise.all([close(api.server), api.vite.close()]))
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  const errors = []
+  page.on("pageerror", error => errors.push(error.message))
+  await page.route("**/_vitehub/page/tools?*", async (route) => {
+    assert.deepEqual(requested, ["loader.js"], "only the old stub has loaded")
+    served = nextBuildWithEveryFileChanged(first)
+    await route.continue()
+  })
+
+  await page.goto(`${siteOrigin}/app-comments-lazy/?vitehub`)
+  await page.locator("vitehub-pill").waitFor({ timeout: 20_000 })
+  assert.deepEqual(requested, ["loader.js", "runtime-v1.js"])
   assert.deepEqual(errors, [])
 })

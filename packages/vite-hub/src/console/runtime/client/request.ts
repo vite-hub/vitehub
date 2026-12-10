@@ -2,7 +2,7 @@ import { callOperationRpc, operationRpcPath } from "@vite-hub/internal/operation
 import { Diagnostic } from "nostics"
 
 import { consoleRpcHeader } from "../rpc"
-import { projectFetch } from "./project"
+import { projectFetch, projectUrl } from "./project"
 
 import { consoleDiagnostic, consoleDiagnosticAction, consoleStatusDiagnosticCode, isConsoleDiagnosticCode, type ConsoleDiagnosticData } from "../diagnostics"
 import { consoleBootErrorDiagnostics } from "../../../console-client-diagnostics.ts"
@@ -138,7 +138,7 @@ const consoleRoutes: Record<string, ConsoleRoute> = {
   "search": { numbers: ["limit"], operation: "search.query", strings: ["cursor", "search"] },
   "skills": { operation: "skills.inspect", strings: ["agent", "path"] },
   "status": { operation: "status.get", strings: ["agent"] },
-  "logs": { operation: "logs.list", numbers: ["limit"], strings: ["text", "level", "service", "cursor"] },
+  "logs": { operation: "logs.list", numbers: ["limit"], strings: ["text", "level", "service", "cursor", "after"] },
   "usage": { operation: "usage.get", strings: ["agent", "cursor", "search", "status", "window"] },
   "workspace-files": { operation: "workspaces.files", strings: ["cursor", "name", "path", "ref", "revision"] },
 }
@@ -242,10 +242,112 @@ export function isRetryableConsoleRequestError(error: unknown): boolean {
   return transientStatus
 }
 
+const maxRpcEtagEntries = 128
+
+const readOnlyOperationSuffixes = [
+  ".list",
+  ".get",
+  ".browse",
+  ".query",
+  ".inspect",
+  ".peek",
+  ".usage",
+  ".capabilities",
+  ".conversation",
+  ".deliveries",
+  ".threads",
+  ".files",
+  ".workspace",
+  ".export",
+  ".status",
+  ".search",
+  ".count",
+  ".read",
+  ".preview",
+  ".history",
+  ".diff",
+] as const
+
+const readOnlyActionNames = new Set([
+  "diff",
+  "get",
+  "history",
+  "inspect",
+  "list",
+  "preview",
+  "read",
+  "search",
+])
+
+interface ConsoleRpcCacheEntry {
+  etag: string
+  value: unknown
+}
+
+const rpcEtagCache = new Map<string, ConsoleRpcCacheEntry>()
+
+/** Clear cached ETag responses for Console RPC read calls. */
+export function clearConsoleRpcCache(): void {
+  rpcEtagCache.clear()
+}
+
+function isReadOnlyConsoleOperation(operation: string, input: Record<string, unknown>): boolean {
+  if (operation === "documents.action" || operation === "media.action") {
+    return typeof input.action === "string" && readOnlyActionNames.has(input.action)
+  }
+  return readOnlyOperationSuffixes.some(suffix => operation.endsWith(suffix))
+}
+
+function normalizeCacheInput(value: unknown, seen: Set<object>): unknown {
+  if (value === null || typeof value !== "object") return value
+  if (seen.has(value)) throw new TypeError("Circular input")
+  seen.add(value)
+  try {
+    if (Array.isArray(value)) return value.map(item => normalizeCacheInput(item, seen))
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([, entry]) => entry !== undefined)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([key, entry]) => [key, normalizeCacheInput(entry, seen)]),
+    )
+  }
+  finally {
+    seen.delete(value)
+  }
+}
+
+function rpcCacheKey(targetUrl: string, operation: string, input: Record<string, unknown>): string | undefined {
+  try {
+    return `${targetUrl}\0${operation}\0${JSON.stringify(normalizeCacheInput(input, new Set()))}`
+  }
+  catch {
+    return undefined
+  }
+}
+
+function readRpcCache(key: string): ConsoleRpcCacheEntry | undefined {
+  const entry = rpcEtagCache.get(key)
+  if (!entry) return undefined
+  rpcEtagCache.delete(key)
+  rpcEtagCache.set(key, entry)
+  return entry
+}
+
+function writeRpcCache(key: string, entry: ConsoleRpcCacheEntry): void {
+  rpcEtagCache.delete(key)
+  rpcEtagCache.set(key, entry)
+  while (rpcEtagCache.size > maxRpcEtagEntries) {
+    const oldest = rpcEtagCache.keys().next().value
+    if (oldest === undefined) break
+    rpcEtagCache.delete(oldest)
+  }
+}
+
 export async function requestConsole(
   path: string,
   options: {
     body?: unknown
+    force?: boolean
     method?: "GET" | "POST"
     /** Let the request finish after the page unloads, such as a release sent on `pagehide`. */
     keepalive?: boolean
@@ -271,15 +373,23 @@ export async function requestConsole(
 export async function requestConsoleOperation(
   operation: string,
   input: Record<string, unknown>,
-  options: { keepalive?: boolean, path?: string, signal?: AbortSignal } = {},
+  options: { force?: boolean, keepalive?: boolean, path?: string, signal?: AbortSignal } = {},
 ): Promise<unknown> {
+  const rpcPath = options.path ?? operationRpcPath
+  const readOnly = isReadOnlyConsoleOperation(operation, input)
+  if (!readOnly) rpcEtagCache.clear()
+  const cacheKey = readOnly ? rpcCacheKey(projectUrl(rpcPath), operation, input) : undefined
+  if (options.force && cacheKey) rpcEtagCache.delete(cacheKey)
+  const cached = cacheKey && !options.force ? readRpcCache(cacheKey) : undefined
   const outcome = await callOperationRpc(operation, input, async (body) => {
+    const baseHeaders = { "content-type": "application/json", [consoleRpcHeader]: "1" }
+    const headers = cached ? { ...baseHeaders, "if-none-match": cached.etag } : baseHeaders
     let response: Response
     try {
-      response = await projectFetch(options.path ?? operationRpcPath, {
+      response = await projectFetch(rpcPath, {
         body,
         cache: "no-store",
-        headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
+        headers,
         ...(options.keepalive ? { keepalive: true } : {}),
         method: "POST",
         signal: options.signal,
@@ -289,9 +399,22 @@ export async function requestConsoleOperation(
       if (error instanceof Error && error.name === "AbortError") throw error
       throw consoleNetworkError(error)
     }
+    if (response.status === 304 && cached && cacheKey) {
+      const nextEtag = response.headers.get("etag") ?? cached.etag
+      writeRpcCache(cacheKey, { etag: nextEtag, value: cached.value })
+      const callId: unknown = Reflect.get(Object(JSON.parse(body)), "i")
+      return { body: { t: "s", i: callId, r: structuredClone(cached.value) }, response }
+    }
     return { body: await response.clone().json().catch(() => undefined), response }
   })
-  if (outcome.ok) return outcome.value
+  if (outcome.ok) {
+    if (readOnly && cacheKey && outcome.answer.response.status !== 304) {
+      const etag = outcome.answer.response.headers.get("etag")
+      if (etag) writeRpcCache(cacheKey, { etag, value: structuredClone(outcome.value) })
+      else rpcEtagCache.delete(cacheKey)
+    }
+    return outcome.value
+  }
   const { response } = outcome.answer
   if (outcome.error) {
     const status = !response.ok ? response.status : outcome.error.status >= 400 ? outcome.error.status : 502
