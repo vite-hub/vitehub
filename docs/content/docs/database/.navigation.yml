@@ -1,5 +1,5 @@
 title: Database
 icon: i-vitehub-database
-order: 410
+order: 310
 category: Data
 related: [kv, blob]

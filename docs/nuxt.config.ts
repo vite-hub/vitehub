@@ -99,7 +99,7 @@ export default defineNuxtConfig({
       logo: "/vitehub-mark.svg",
       badge: { label: "alpha", tooltip: "Just a library where I test different solutions and agents. APIs break all the time." },
     },
-    categories: ["Start", "Agents", "UI", "Data", "Compute", "Access", "Delivery", "Files", "Develop and deploy", "Reference"],
+    categories: ["Start", "Agents", "Data", "Compute", "Access", "Messaging", "App and UI", "Content and files", "Develop and deploy", "Reference"],
     railExclude: ["Develop and deploy", "Reference"],
     start: {
       section: "getting-started",

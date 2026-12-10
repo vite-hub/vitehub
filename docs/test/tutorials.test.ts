@@ -61,7 +61,7 @@ describe("documentation tutorials", () => {
     const docs = resolve(docsRoot, "content/docs");
     const entries = await readdir(docs, { withFileTypes: true });
     const tutorialPaths: string[] = [];
-    const primitiveCategories = new Set(["Data", "Compute", "Access", "Delivery", "Files"]);
+    const primitiveCategories = new Set(["Data", "Compute", "Access", "Messaging", "App and UI", "Content and files"]);
 
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;

@@ -1,5 +1,5 @@
 title: Blob
 icon: i-vitehub-blob
-order: 420
+order: 320
 category: Data
 related: [kv, workspace]

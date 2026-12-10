@@ -72,8 +72,8 @@ describe("docs product navigation", () => {
       expect(railSectionIds).not.toContain(sectionId);
     }
     expect(rail.map(group => group[0]?.category)).toEqual(categories.filter(category => !railExclude.includes(category)));
-    expect(rail.find(group => group[0]?.category === "Agents")?.map(candidate => candidate.id)).toEqual(["agents", "presets"]);
-    expect(rail.find(group => group[0]?.category === "UI")?.map(candidate => candidate.id)).toEqual(["ui", "docs-site"]);
+    expect(rail.find(group => group[0]?.category === "Agents")?.map(candidate => candidate.id)).toEqual(["agents", "presets", "gateways", "choices", "mcp"]);
+    expect(rail.find(group => group[0]?.category === "App and UI")?.map(candidate => candidate.id)).toEqual(["ui", "docs-site", "comments", "forms", "i18n"]);
   });
 
   it("files every section under one catalog category", () => {
@@ -83,13 +83,19 @@ describe("docs product navigation", () => {
     expect(catalog.map(group => group.category)).toEqual(categories);
     expect(catalog.find(group => group.category === "Start")?.sections.map(candidate => candidate.id)).toEqual([config.docs?.start?.section]);
 
-    const productIds = catalog
-      .filter(group => ["Data", "Compute", "Access", "Delivery", "Files"].includes(group.category))
-      .flatMap(group => group.sections.map(candidate => candidate.id))
-      .sort();
-    expect(productIds).toEqual(serverPrimitiveSections);
-    expect(catalog.find(group => group.category === "Agents")?.sections.map(candidate => candidate.id)).toEqual(["agents", "presets"]);
-    expect(catalog.find(group => group.category === "UI")?.sections.map(candidate => candidate.id)).toEqual(["ui", "docs-site"]);
+    const byCategory = Object.fromEntries(catalog.map(group => [group.category, group.sections.map(candidate => candidate.id)]));
+    expect(byCategory).toEqual({
+      Start: ["getting-started"],
+      Agents: ["agents", "presets", "gateways", "choices", "mcp"],
+      Data: ["kv", "database", "blob", "sync", "device"],
+      Compute: ["queue", "schedule", "workflows", "daemon", "sandbox", "shell", "browser"],
+      Access: ["auth", "env", "connections", "forge", "rate-limit"],
+      Messaging: ["email", "channels", "webhooks", "realtime"],
+      "App and UI": ["ui", "docs-site", "comments", "forms", "i18n"],
+      "Content and files": ["workspace", "source", "content", "cms", "markdown-template"],
+      "Develop and deploy": ["frameworks", "frameworks-hosts", "development", "cli", "console", "logs", "guides", "bundle", "codemods", "web-container"],
+      Reference: ["reference", "runtime", "compare"],
+    });
   });
 
   it("orders every Server Primitive section by the product page template", () => {
