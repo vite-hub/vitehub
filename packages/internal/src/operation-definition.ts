@@ -236,8 +236,8 @@ type OperationOptions = { flags?: readonly string[] }
  * Define one operation. The Console, the CLI, MCP, and agent tools call the same definition. Contribute it with
  * `vitehub: { operations: [{ module, export }] }` on a Vite plugin. `flags` are the CLI flags that an input key cannot
  * use; they default to `reservedOperationFlags`. A positional key, such as `json` in `cli: { positional: ['json'] }`,
- * is not a flag, so it may have one of these names. An input key `url` is a flag after the command name, and
- * `vitehub --url <origin> <namespace> <command>` still names the app. An operation with `cli: false` has no flags.
+ * is not a flag, so it may have one of these names. If `url` is not positional, `--url` after the command name is
+ * the input. Otherwise `--url` always names the app. An operation with `cli: false` has no flags.
  */
 export function defineOperation<Input, Output>(definition: OperationFields<Input, Output> & { name: string, section?: OperationSection<Input> }, options?: OperationOptions): OperationDefinition<Input, Output>
 /** An operation in `server/operations/<section>/<verb>.ts` takes its name and section from the path. */

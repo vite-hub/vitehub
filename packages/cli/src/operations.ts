@@ -120,16 +120,16 @@ function usageOf(operation: AnyOperation, flags: readonly Flag[], transport: Ope
     const name = `--${kebab(flag.key)}${flag.type === "boolean" ? "" : " <value>"}`
     return flag.required ? name : `[${name}]`
   })
-  const [before, after] = splitTransportFlags(flags, transport)
+  const [before, after] = splitTransportFlags(flags, positional, transport)
   return ["vitehub", ...before.map(flag => `[--${flag.name} ${flag.value}]`), ...commandWords(operation), ...names, ...options, "[--input <json|@file>]", "[--json]", ...(operation.kind === "destructive" ? ["[--yes]"] : []), ...after.map(flag => `[--${flag.name} ${flag.value}]`)].join(" ")
 }
 
-function shadowsTransport(flags: readonly Flag[], name: string): boolean {
-  return flags.some(flag => kebab(flag.key) === name)
+function shadowsTransport(flags: readonly Flag[], positional: readonly string[], name: string): boolean {
+  return flags.some(flag => kebab(flag.key) === name && !positional.includes(flag.key))
 }
 
-function splitTransportFlags(flags: readonly Flag[], transport: OperationTransport): [before: OperationTransportFlag[], after: OperationTransportFlag[]] {
-  return [transport.flags.filter(flag => shadowsTransport(flags, flag.name)), transport.flags.filter(flag => !shadowsTransport(flags, flag.name))]
+function splitTransportFlags(flags: readonly Flag[], positional: readonly string[], transport: OperationTransport): [before: OperationTransportFlag[], after: OperationTransportFlag[]] {
+  return [transport.flags.filter(flag => shadowsTransport(flags, positional, flag.name)), transport.flags.filter(flag => !shadowsTransport(flags, positional, flag.name))]
 }
 
 function shadowedFlagError(operation: AnyOperation, flag: OperationTransportFlag): Error {
@@ -151,7 +151,7 @@ function helpOf(operation: AnyOperation, flags: readonly Flag[], transport: Oper
     "  --input <json|@file>  Pass the whole input as JSON or from a file. Flags override it.",
     "  --json         Print JSON.",
     ...(operation.kind === "destructive" ? ["  --yes          Run without asking. This operation changes or removes data."] : []),
-    ...transport.flags.flatMap(flag => shadowsTransport(flags, flag.name) ? [...flag.help, `                 Put --${flag.name} ${flag.value} before the command name: --${flag.name} after it is the input.`] : flag.help),
+    ...transport.flags.flatMap(flag => shadowsTransport(flags, positional, flag.name) ? [...flag.help, `                 Put --${flag.name} ${flag.value} before the command name: --${flag.name} after it is the input.`] : flag.help),
     `  --timeout <ms> Wait this long for the answer. ${transport === appTransport && operationCliOptions(operation)?.longRunning ? "No default CLI deadline; transport and host limits still apply." : "Default 30000."}`,
     "  -h, --help     Show this help.",
     "",
@@ -283,7 +283,7 @@ function parseCall(operation: AnyOperation, flags: readonly Flag[], transport: O
         return next
       }
       const transportFlag = transport.flags.find(flag => flag.name === name)
-      const shadowing = transportFlag && index >= routed && shadowsTransport(flags, name) ? transportFlag : undefined
+      const shadowing = transportFlag && index >= routed && shadowsTransport(flags, positional, name) ? transportFlag : undefined
       if (shadowing) {
         if (named.has(camel(name)) && flags.find(flag => flag.key === camel(name))?.type !== "list") throw shadowedFlagError(operation, shadowing)
         shadowed = shadowing
@@ -317,7 +317,7 @@ function parseCall(operation: AnyOperation, flags: readonly Flag[], transport: O
   for (const key of Object.keys(whole)) named.add(key)
   const count = assignments.filter(value => typeof value === "string").length
   const keys = positionalKeysSkippingLeadingOptionals(positional, flags, named, count)
-  if (shadowed && (Object.hasOwn(whole, camel(shadowed.name)) || keys.slice(0, count).includes(camel(shadowed.name)))) throw shadowedFlagError(operation, shadowed)
+  if (shadowed && Object.hasOwn(whole, camel(shadowed.name))) throw shadowedFlagError(operation, shadowed)
   let position = 0
   for (const assignment of assignments) {
     if (typeof assignment !== "string") assignment()

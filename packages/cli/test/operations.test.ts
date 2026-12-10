@@ -245,6 +245,19 @@ describe("generated operation commands", () => {
       expect(operationRpcRequest(result.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { url: "https://site.example" }, operation: "scans.submit" })
     })
 
+    it("shows where to put the app address for a url input flag", async () => {
+      const help = (await run(["scans", "submit", "--help"], { operations: [submit] })).stdout
+      expect(help).toContain("Usage: vitehub [--url <origin>] scans submit --url <value>")
+      expect(help).toContain("Put --url <origin> before the command name")
+    })
+
+    it("accepts repeated --url input flags for a list", async () => {
+      const batch = defineOperation({ description: "Submit sites.", input: v.strictObject({ url: v.array(v.string()) }), kind: "write", name: "scans.batch", run: input => input, section: "scans" })
+      const result = await run(["--url", "https://app.example.com", "scans", "batch", "--url", "https://one.example", "--url", "https://two.example"], { fetch: server("https://app.example.com", {}, [batch]), operations: [batch] })
+      expect(result.code, result.stderr).toBe(0)
+      expect(operationRpcRequest(result.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { url: ["https://one.example", "https://two.example"] }, operation: "scans.batch" })
+    })
+
     it.each([
       [["--url", "https://app.example.com", "scans", "submit", "--url", "https://site.example"]],
       [["scans", "--url=https://app.example.com", "submit", "--url=https://site.example"]],
@@ -254,20 +267,27 @@ describe("generated operation commands", () => {
       expect(operationRpcRequest(result.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { url: "https://site.example" }, operation: "scans.submit" })
     })
 
-    it("takes a positional url and the app address before the command name", async () => {
-      const result = await run(["--url", "https://app.example.com", "pages", "fetch", "https://example.com/a"], { fetch: server("https://app.example.com", {}, [fetchPage]), operations: [fetchPage] })
+    it.each([
+      [["--url", "https://app.example.com", "pages", "fetch", "https://example.com/a"]],
+      [["pages", "fetch", "https://example.com/a", "--url", "https://app.example.com"]],
+      [["pages", "fetch", "--input", '{"url":"https://example.com/a"}', "--url", "https://app.example.com"]],
+    ])("takes --url as the app address when the input is positional: %j", async (args) => {
+      const result = await run(args, { fetch: server("https://app.example.com", {}, [fetchPage]), operations: [fetchPage] })
       expect(result.code, result.stderr).toBe(0)
-      expect(JSON.parse(result.stdout)).toEqual({ url: "https://example.com/a" })
+      expect(result.fetch).toHaveBeenCalledTimes(1)
+      expect(operationRpcRequest(result.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { url: "https://example.com/a" }, operation: "pages.fetch" })
+    })
+
+    it("shows --url as an app option after a positional url", async () => {
       const help = (await run(["pages", "fetch", "--help"], { operations: [fetchPage] })).stdout
-      expect(help).toContain("Usage: vitehub [--url <origin>] pages fetch <url>")
-      expect(help).toContain("Put --url <origin> before the command name")
+      expect(help).toContain("Usage: vitehub pages fetch <url> [--input <json|@file>] [--json] [--url <origin>]")
+      expect(help).not.toContain("Put --url <origin> before the command name")
     })
 
     it.each([
-      [["pages", "fetch", "https://example.com/a", "--url", "https://app.example.com"]],
       [["scans", "submit", "--url", "https://app.example.com", "--url", "https://site.example"]],
-      [["pages", "fetch", "--input", "{\"url\":\"https://example.com/a\"}", "--url", "https://app.example.com"]],
       [["scans", "submit", "--url", "https://app.example.com", "--input", "{\"url\":\"https://site.example\"}"]],
+      [["scans", "submit", "--input", "{\"url\":\"https://site.example\"}", "--url", "https://app.example.com"]],
     ])("rejects a second url after the command name: %j", async (args) => {
       const result = await run(args, { operations: [submit, fetchPage] })
       expect(result.code).toBe(1)
