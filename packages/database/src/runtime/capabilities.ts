@@ -17,7 +17,7 @@ export type DatabaseCapabilities = {
   readonly transaction: boolean
 }
 
-const d1Transaction = "Cloudflare D1 has no interactive transaction: it rejects BEGIN and SAVEPOINT. Use `db.batch([...])`, which D1 runs as one atomic transaction."
+const d1Transaction = "Cloudflare D1 has no interactive transaction: it rejects BEGIN and SAVEPOINT. Use `db.batch([...])`, which D1 runs as one atomic transaction, or `db.$query()` for one statement."
 const noReplicas = "ViteHub does not open libSQL embedded replicas, so every query goes to the database URL."
 
 export const d1DatabaseCapabilities: DatabaseCapabilities = defineDriverCapabilities("d1", { batch: true, replicas: true, transaction: false }, {

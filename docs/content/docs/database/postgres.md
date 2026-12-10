@@ -231,11 +231,11 @@ export async function addNote(tx: DatabaseTransaction<'replicas'>, title: string
 ```
 
 - `db.$query()` takes a connection from the pool of the driver for each call. It ignores `connection.replicas`.
-- SQLite, libSQL, and D1 have no `$query()`. Use `db.run()` and `db.all()` with the `sql` template of Drizzle.
+- SQLite, libSQL, and D1 have `$query()` too, with `?` parameters. See [Run SQL with positional parameters](/docs/database/server-api#run-sql-with-positional-parameters).
 - The name is `$query`, not `query`: Drizzle keeps `tx.query` for its relational API, such as `tx.query.notes.findMany()`.
 - A nested `tx.transaction()` has `$query` too.
 - Await it inside the callback. After the callback ends, `$query` rejects with [`DATABASE_TRANSACTION_ENDED`](/docs/database/diagnostics/database_transaction_ended).
-- The [Queue](/docs/queue/server-api) postgres provider uses it to save a job in your transaction.
+- The [Queue](/docs/queue/server-api) postgres provider uses it to save a job in your transaction. It checks the `tx` with `isDatabaseTransaction(tx, 'postgresql')`, so the root `db` and a SQLite `tx` reject.
 
 ### Retry a transaction after a serialization failure
 

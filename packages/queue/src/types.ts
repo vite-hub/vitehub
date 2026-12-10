@@ -420,8 +420,9 @@ export interface QueueEnqueueOptions {
 }
 
 /**
- * A live Drizzle transaction of a ViteHub Database, the `tx` of `db.transaction()`. A Drizzle Database is not a
- * transaction: it has no `rollback()`. Postgres transactions also have `$query()`.
+ * A live Drizzle transaction of a ViteHub Database, the `tx` of `db.transaction()`. The root `db` is not a transaction.
+ * The Postgres driver also requires `isDatabaseTransaction(tx, "postgresql")`; a SQLite `tx` can stage an outbox send
+ * for other drivers, but cannot write to the Postgres jobs table.
  */
 export interface QueueTransaction {
   $query?: (text: string, params?: readonly unknown[]) => Promise<Record<string, unknown>[]>

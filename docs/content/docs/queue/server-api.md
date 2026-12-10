@@ -302,6 +302,8 @@ The driver decides how:
 | Postgres | The job goes into the jobs table in the transaction, and a worker runs it after the commit. The `NOTIFY` that wakes the workers runs on the connection of `tx`. The transaction must reach the jobs table: the Default Database, or the database of `QUEUE_POSTGRES_URL`. |
 | Cloudflare, Vercel, Netlify, local, and `vite dev` | The job goes into the outbox of the Default Database in the transaction. After the commit, `await db.transaction()` sends it to the driver, then resolves. The result has `outboxId` and no `messageId`. |
 
+The Postgres driver accepts transactions from postgres.js and node-postgres. It checks `isDatabaseTransaction(tx, 'postgresql')`, so passing a SQLite transaction returns `QUEUE_TRANSACTION_DATABASE_MISMATCH`. For this driver, the delay starts at the send, not at the start of the transaction.
+
 The outbox is the table `vitehub_outbox` in the Default Database. The first send creates it in the transaction. A transaction from another Database returns `QUEUE_TRANSACTION_DATABASE_MISMATCH` and saves nothing. Without a Default Database, `capabilities.transaction` is `false` on every driver except Postgres, and `send()` returns `QUEUE_OPERATION_UNSUPPORTED`.
 
 A job in the outbox is sent at least once:

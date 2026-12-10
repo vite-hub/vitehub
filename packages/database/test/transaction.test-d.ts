@@ -1,11 +1,16 @@
 import { useDatabase } from "@vite-hub/database"
 import { pgTable, text } from "drizzle-orm/pg-core"
+import { sqliteTable, text as sqliteText } from "drizzle-orm/sqlite-core"
 import { describe, expectTypeOf, it } from "vitest"
 
-import type { DatabaseSeed, DatabaseTransaction, PostgresTransaction, RuntimePostgresDatabase } from "@vite-hub/database"
+import type { DatabaseSeed, DatabaseTransaction, PostgresTransaction, RuntimeDrizzleDatabase, RuntimePostgresDatabase, SqliteTransaction } from "@vite-hub/database"
 
 const ledgerSchema = {
   entries: pgTable("entries", { id: text("id").primaryKey() }),
+}
+
+const notesSchema = {
+  notes: sqliteTable("notes", { id: sqliteText("id").primaryKey() }),
 }
 
 declare module "@vite-hub/database" {
@@ -13,6 +18,10 @@ declare module "@vite-hub/database" {
     ledger: {
       dialect: "postgresql"
       schema: typeof ledgerSchema
+    }
+    notes: {
+      dialect: "sqlite"
+      schema: typeof notesSchema
     }
   }
 }
@@ -54,6 +63,29 @@ describe("db.transaction()", () => {
   })
 
   it("does not expose the server's db.$query() in a Postgres seed", () => {
-    expectTypeOf<Parameters<DatabaseSeed<"ledger">>[0]["db"]>().not.toHaveProperty("$query")
+    type Seed = Parameters<DatabaseSeed<"ledger">>[0]["db"]
+    expectTypeOf<Seed>().not.toHaveProperty("$query")
+    expectTypeOf<Parameters<Parameters<Seed["transaction"]>[0]>[0]>().not.toHaveProperty("$query")
+  })
+})
+
+describe("db.transaction() on SQLite", () => {
+  it("names the tx of a SQLite Database, with tx.$query()", async () => {
+    type Tx = DatabaseTransaction<"notes">
+    expectTypeOf<Tx>().toEqualTypeOf<SqliteTransaction<RuntimeDrizzleDatabase<typeof notesSchema>["_"]["relations"]>>()
+    async function save(tx: Tx): Promise<Entry[]> {
+      await tx.insert(notesSchema.notes).values({ id: "a" })
+      return await tx.$query<Entry>("select id from notes where id = ?", ["a"])
+    }
+    expectTypeOf(await useDatabase("notes").db.transaction(save)).toEqualTypeOf<Entry[]>()
+    expectTypeOf(await useDatabase("notes").db.transaction(async tx => await tx.transaction(save))).toEqualTypeOf<Entry[]>()
+  })
+
+  it("does not expose $query() on the SQLite seed database or its transactions", () => {
+    type Seed = Parameters<DatabaseSeed<"notes">>[0]["db"]
+    type SeedTx = Parameters<Parameters<Seed["transaction"]>[0]>[0]
+    expectTypeOf<Seed>().not.toHaveProperty("$query")
+    expectTypeOf<SeedTx>().not.toHaveProperty("$query")
+    expectTypeOf<Parameters<Parameters<SeedTx["transaction"]>[0]>[0]>().not.toHaveProperty("$query")
   })
 })
