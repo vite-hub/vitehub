@@ -162,3 +162,32 @@ it("stores long keys under a hashed file name and cleans up the key record on de
     clock.mockRestore()
   }
 }))
+
+it.skipIf(process.platform !== "win32")("reopens legacy Unicode filenames over 255 UTF-8 bytes", () => withStore(async (storage, base) => {
+  const key = `legacy${"é".repeat(130)}`
+  const layout = join(base, ".unstorage-tmp-vitehub-flat-v1")
+  const digest = createHash("sha256").update(key).digest("hex")
+  const expiresAt = Date.now() + 60_000
+  await mkdir(join(layout, "expires"), { recursive: true })
+  await mkdir(join(layout, "metadata"), { recursive: true })
+  await writeFile(join(layout, "expires", digest), String(expiresAt))
+  await writeFile(join(layout, "metadata", digest), '{"old":true}')
+  await writeFile(join(base, `key-${key}`), "9")
+
+  await expect(storage.getItem(key)).resolves.toBe(9)
+  await expect(storage.hasItem(key)).resolves.toBe(true)
+  await expect(storage.listKeys({ limit: 10 })).resolves.toEqual({
+    keys: [key],
+    details: new Map([[key, { expiresAt, metadata: { old: true } }]]),
+  })
+  await expect(storage.setIfAbsentItem?.(key, 0)).resolves.toBe(false)
+  await expect(storage.incrementItem?.(key, undefined)).resolves.toBe(10)
+  await expect(storage.expiryItem?.(key)).resolves.toBe(expiresAt)
+  await expect(storage.getAndDeleteItem?.(key)).resolves.toBe(10)
+  await expect(storage.getKeys()).resolves.toEqual([])
+
+  await writeFile(join(base, `key-${key}`), "11")
+  await storage.clear("legacy")
+  await expect(storage.getItem(key)).resolves.toBeNull()
+  expect(await readdir(base)).not.toContain(`key-${key}`)
+}))

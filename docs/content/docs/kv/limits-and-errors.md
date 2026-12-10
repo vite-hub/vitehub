@@ -57,6 +57,7 @@ See [KV diagnostics](/docs/kv/diagnostics) for the complete list of codes, inclu
 ## Limits
 
 Every driver limits a normalized key to 512 UTF-8 bytes and returns `KV_KEY_TOO_LONG` above it, so the same keys work on every host.
+Existing entries above that limit in a database store still appear in `kv.list()`, including when `values: true` is set.
 
 A store with the `cloudflare` driver also checks the other [Workers KV limits](https://developers.cloudflare.com/kv/platform/limits/) before it calls the binding, and returns a named code instead of `KV_OPERATION_FAILED`. The same check runs in production and in `vite dev` with the Cloudflare host, so a write that Cloudflare rejects fails during development with the same code. When the dev runtime has no binding, the local `fs-lite` store of the Cloudflare host checks the same limits.
 

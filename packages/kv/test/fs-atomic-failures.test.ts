@@ -26,6 +26,18 @@ afterEach(async () => {
   await promises.rm(base, { force: true, recursive: true })
 })
 
+it("does not publish a hashed claim when writing its key record fails", async () => {
+  const driver = await createFsLiteKVDriver({ driver: "fs-lite", base })
+  const key = "x".repeat(512)
+  const records = join(base, ".unstorage-tmp-vitehub-flat-v1", "keys")
+  await promises.writeFile(records, "blocks key record writes")
+  await expect(driver.setIfAbsentItem?.(key, "first", 60)).rejects.toMatchObject({ code: "EEXIST" })
+  await promises.unlink(records)
+  await expect(driver.getItem(key, {})).resolves.toBeNull()
+  await expect(driver.setIfAbsentItem?.(key, "retry", 60)).resolves.toBe(true)
+  await expect(driver.getKeys("")).resolves.toEqual([key])
+})
+
 it.each(["getAndDeleteItem", "deleteIfEqualsItem"] as const)("%s rejects a failed unlink and keeps the expiry", async (operation) => {
   const driver = await createFsLiteKVDriver({ driver: "fs-lite", base })
   await driver.setItem?.("ticket", "single-use", { ttl: 10 })

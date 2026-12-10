@@ -33,7 +33,7 @@ export function kvInvalidKeyError(keys: unknown): ResultError<"KV_INVALID_KEY"> 
     if (typeof key !== "string") continue
     if (key.includes("\u0000")) return kvErrorDiagnostics.KV_INVALID_KEY({ key })
     const normalized = normalizeKey(key)
-    if (!normalized || normalized.split(":").some(segment => segment === "." || segment === "..")) return kvErrorDiagnostics.KV_INVALID_KEY({ key })
+    if (!normalized || /\p{Surrogate}/u.test(normalized) || normalized.split(":").some(segment => segment === "." || segment === "..")) return kvErrorDiagnostics.KV_INVALID_KEY({ key })
   }
 }
 
@@ -125,7 +125,7 @@ export async function listKVKeys(listKeys: (options: KVPageOptions) => Promise<K
 }
 
 /** One page of `list()`: the keys of the driver page as items, with the values when `options.values` is set. */
-export async function kvListPage(storage: Pick<RuntimeStorage, "getMany" | "listKeys">, options: KVListOptions): Promise<KVListPage> {
+export async function kvListPage(storage: Pick<RuntimeStorage, "getListedValues" | "listKeys">, options: KVListOptions): Promise<KVListPage> {
   const page = await listKVKeys(driverPage => storage.listKeys(driverPage), options)
   const items: KVListItem[] = page.keys.map((key) => {
     const detail = page.details?.get(key)
@@ -136,7 +136,7 @@ export async function kvListPage(storage: Pick<RuntimeStorage, "getMany" | "list
     }
   })
   if (options.values) {
-    const values = await storage.getMany(page.keys)
+    const values = await storage.getListedValues(page.keys)
     for (const [index, item] of items.entries()) {
       const value = values[index]
       if (value !== undefined) item.value = value

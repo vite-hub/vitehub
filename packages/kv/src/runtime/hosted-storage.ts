@@ -18,6 +18,7 @@ export interface RuntimeStorage {
   getAndDeleteItem?<T = unknown>(key: string, options?: { type?: "text" }): Promise<T | null>
   expiryItem?(key: string): Promise<number | null | undefined>
   getKeys(base?: string, options?: unknown): Promise<string[]>
+  getListedValues(keys: readonly string[]): Promise<unknown[]>
   // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- This mirrors the KV caller-typed read contract.
   getMany<T = unknown>(keys: readonly string[], options?: unknown): Promise<(T | null)[]>
   incrementItem?(key: string, ttl: number | undefined, by?: number): Promise<number>

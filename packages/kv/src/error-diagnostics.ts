@@ -25,8 +25,8 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Pass the `cursor` of the previous page once, to the same store. If it fails, start again without `cursor`.",
     },
     KV_INVALID_KEY: {
-      why: ({ key }: { key: string }) => `The key ${JSON.stringify(key)} is empty, has a "." or ".." segment, or has a NUL character. Both "/" and ":" separate segments.`,
-      fix: "Use a key with at least one segment, no `.` or `..` segment, and no NUL character, such as `users:alice`. For request text, use `` `users:id-${encodeURIComponent(text)}` ``.",
+      why: ({ key }: { key: string }) => `The key ${JSON.stringify(key)} is empty, has a "." or ".." segment, has a NUL character, or contains an unpaired surrogate. Both "/" and ":" separate segments.`,
+      fix: "Use a well-formed Unicode key with at least one segment, no `.` or `..` segment, and no NUL character, such as `users:alice`. For well-formed request text, use `` `users:id-${encodeURIComponent(text)}` ``.",
       status: 400,
     },
     KV_INVALID_LIMIT: {
