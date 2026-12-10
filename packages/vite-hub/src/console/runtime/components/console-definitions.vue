@@ -26,7 +26,7 @@ import ConsoleState from "./console-state.vue";
 import ConsoleWorkflowActions from "./console-workflow-actions.vue";
 import ConsoleValue from "./console-value.vue";
 import ConsoleWorkspaceBrowser from "./console-workspace-browser.vue";
-import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
+import { consoleClientErrorDiagnostics } from "../../../console-client-diagnostics";
 import ConsoleEmpty from "./console-empty.vue";
 import ConsoleSection from "./console-section.vue";
 import Icon from "./console-icon.vue";
@@ -215,7 +215,7 @@ async function loadDefinitions(): Promise<void> {
       current,
     );
     if (!installed || installed.kind !== kind) {
-      throw viteHubErrorDiagnostics.VITE_HUB_R0098({ message: "The Console returned an invalid definition catalog." });
+      throw consoleClientErrorDiagnostics.VITE_HUB_R0098({ message: "The Console returned an invalid definition catalog." });
     }
     if (request !== controller) return;
     content.value = installed;
