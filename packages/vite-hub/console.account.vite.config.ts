@@ -46,6 +46,7 @@ export const createHighlighter = createBundledHighlighter({ engine: createJavaSc
 }
 
 const katexStyleImport = /^@import\s+["']katex\/dist\/katex\.min\.css["'];?\s*$/m;
+const accountEntryPattern = /(?:account\.html|[\\/]console[\\/]runtime[\\/]client[\\/]main\.js)(?:\?|$)/;
 
 export default defineConfig({
   base: "/",
@@ -86,7 +87,7 @@ export default defineConfig({
     },
   ],
   build: {
-    assetsInlineLimit: filePath => /\.(?:woff2?|ttf|otf)$/.test(filePath) ? true : undefined,
+    assetsInlineLimit: filePath => /\.(?:woff2?|ttf|otf)$/.test(filePath) ? false : undefined,
     emptyOutDir: true,
     outDir,
     rolldownOptions: {
@@ -94,7 +95,14 @@ export default defineConfig({
       output: {
         assetFileNames: "assets/[name]-[hash][extname]",
         chunkFileNames: "assets/chunks/[name]-[hash].js",
-        codeSplitting: { groups: [{ name: "vueuse", test: /[\\/]@vueuse[\\/]core[\\/]/ }] },
+        codeSplitting: {
+          includeDependenciesRecursively: false,
+          groups: [
+            { name: "vue", priority: 30, tags: ["$initial"], test: /[\\/]node_modules[\\/](?:vue|@vue|vue-router|@vueuse)[\\/]/ },
+            { name: "vendor", priority: 20, tags: ["$initial"], test: /[\\/]node_modules[\\/]/ },
+            { name: "boot", priority: 10, tags: ["$initial"], test: id => !accountEntryPattern.test(id) },
+          ],
+        },
         entryFileNames: "assets/console-[hash].js",
       },
     },
