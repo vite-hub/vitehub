@@ -112,6 +112,23 @@ describe("a server write", () => {
     await vi.waitFor(() => expect(commentsButton(tools.bar)?.getAttribute("aria-label")).toBe("Comments, 1"))
   })
 
+  it("catches up on writes before the notice socket first connects", async () => {
+    room.status = "connected"
+    room.noticeStatus = "connecting"
+    const server = await serveComments({ identify: () => ada, authorize: () => true }, { realtime: true })
+    const tools = pageTools()
+    document.documentElement.append(tools.pill)
+    await startOverlay(tools)
+    await vi.waitFor(() => expect(room.noticeUpdate).toBeDefined())
+    expect(commentsButton(tools.bar)?.textContent).toBe("Comments")
+
+    await server.comments.create({ page: "/pricing", anchor: { kind: "element", selector: "h1", x: 500, y: 500 }, body: "Before the socket opened", author: ada })
+    room.noticeStatus = "connected"
+    room.noticeUpdate!()
+
+    await vi.waitFor(() => expect(commentsButton(tools.bar)?.getAttribute("aria-label")).toBe("Comments, 1"))
+  })
+
   it("skips 30s HTTP polling while Realtime WebSocket is connected and refreshes on reconnect", async () => {
     vi.useFakeTimers()
     room.status = "connected"
@@ -120,7 +137,8 @@ describe("a server write", () => {
     const tools = pageTools()
     document.documentElement.append(tools.pill)
     await startOverlay(tools)
-    await vi.waitFor(() => expect(room.update).toBeDefined())
+    await vi.waitFor(() => expect(room.noticeUpdate).toBeDefined())
+    await vi.advanceTimersByTimeAsync(150)
     const reads = () => server.requests.filter(request => request.method === "GET" && request.path.includes("/threads")).length
     const before = reads()
 
