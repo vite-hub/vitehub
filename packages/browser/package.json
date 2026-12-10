@@ -88,6 +88,11 @@
       "import": "./dist/drivers/local.js",
       "default": "./dist/drivers/local.js"
     },
+    "./sidecar": {
+      "types": "./dist/sidecar.d.ts",
+      "import": "./dist/sidecar.js",
+      "default": "./dist/sidecar.js"
+    },
     "./vite": {
       "types": "./dist/vite.d.ts",
       "import": "./dist/vite.js",

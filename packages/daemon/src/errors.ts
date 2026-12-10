@@ -40,6 +40,11 @@ export const daemonErrors = /*#__PURE__*/ defineErrors({
       why: ({ name, bytes }: { name: string, bytes: number }) => `The Daemon ${JSON.stringify(name)} passed ${bytes} bytes of JSON to state.set(). The limit is 65536 bytes.`,
       fix: "Store a cursor or a small summary in Daemon state, and keep large data in the Database, KV, or Blob.",
     },
+    DAEMON_STATE_TRANSACTION_UNSUPPORTED: {
+      status: 400,
+      why: ({ name }: { name: string }) => `The Daemon ${JSON.stringify(name)} passed \`transaction\` to state.set(), and its state is not in the Default Database. The app has no Default Database, or the host keeps Daemon state outside it, such as in a Durable Object on Cloudflare.`,
+      fix: "Add a Postgres or libSQL Default Database, so Daemon state lives in it. Otherwise call state.set(value) without `transaction` after the transaction commits, and make the work safe to run twice.",
+    },
     DAEMON_STORE_FAILED: {
       status: 500,
       why: ({ name }: { name: string }) => `ViteHub could not read or write the record of the Daemon ${JSON.stringify(name)}.`,

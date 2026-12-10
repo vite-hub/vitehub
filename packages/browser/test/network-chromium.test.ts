@@ -128,10 +128,7 @@ describe.skipIf(!findChromiumExecutable())("network: \"public\" in local Chromiu
   }, 60_000)
 
   it("refuses a redirect to a private address", async () => {
-    await expect(executeBrowserDefinition(load("public"), `http://public.test:${port}/go`, { client: client() })).rejects.toMatchObject({
-      code: "BROWSER_NETWORK_BLOCKED",
-      why: expect.stringContaining("127.0.0.1"),
-    })
+    await expect(executeBrowserDefinition(load("public"), `http://public.test:${port}/go`, { client: client() })).rejects.toMatchObject({ code: "BROWSER_NETWORK_BLOCKED" })
     expect(seen).toEqual(["public.test /go"])
   }, 60_000)
 

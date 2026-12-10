@@ -989,7 +989,7 @@ describe("approvals", () => {
     const test = createTestRuntime()
     for (let index = 0; index < 101; index++) {
       const id = `interrupted-${index}`
-      await test.store.approvals.create({ action: "mail.messages.modify", actor: "agent:labeller", createdAt: new Date(test.now.value).toISOString(), id, input: { input: { id: "m1", userId: "me" }, kind: "method" }, name: "mail", status: "pending" })
+      await test.store.approvals.create({ action: "mail.messages.modify", actor: "agent:labeller", createdAt: new Date(test.now.value), id, input: { input: { id: "m1", userId: "me" }, kind: "method" }, name: "mail", status: "pending" })
       await test.store.approvals.transition(id, "pending", "approved", { decidedAt: new Date(test.now.value).toISOString() })
     }
     test.now.value += 5 * 60_000

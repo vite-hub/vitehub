@@ -182,7 +182,7 @@ describe("GitHub Workspace history", () => {
     await expect(history.refs()).resolves.toEqual([
       {
         name: "feature/draft",
-        head: expect.objectContaining({ id: c3, ref: "feature/draft", parentId: c1, files: 1, bytes: 6, message: "Draft guide", createdAt: "2026-10-15T10:00:00.000Z", metadata: { author: "Katherine Johnson", url: `https://github.com/onmax/repo/commit/${c3}` } }),
+        head: expect.objectContaining({ id: c3, ref: "feature/draft", parentId: c1, files: 1, bytes: 6, message: "Draft guide", createdAt: new Date("2026-10-15T10:00:00.000Z"), metadata: { author: "Katherine Johnson", url: `https://github.com/onmax/repo/commit/${c3}` } }),
       },
       {
         name: "main",

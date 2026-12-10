@@ -521,7 +521,7 @@ function writeRevisions(result: ContentDevRevisionsResult, context: ContentCliCo
   for (const revision of result.revisions) {
     const content: unknown = revision.metadata?.content
     const action: unknown = isRecord(content) ? content.action : undefined
-    context.stdout.write(`${[revision.id, revision.createdAt, String(action) === action ? action : "", revision.message ?? ""].filter(Boolean).join("  ")}\n`)
+    context.stdout.write(`${[revision.id, new Date(revision.createdAt).toISOString(), String(action) === action ? action : "", revision.message ?? ""].filter(Boolean).join("  ")}\n`)
   }
   if (result.cursor) context.stderr.write(`More revisions may exist. Next page: --cursor ${result.cursor}\n`)
 }
@@ -548,11 +548,11 @@ function writeSchema(result: ContentDevSchemaResult, context: ContentCliContext)
     return `${field.name.padEnd(width)}  ${field.type.padEnd(typeWidth)}  ${notes.join(", ")}`
   })
   lines.push(
-    "",
-    `${result.name}  ${result.kind}  ${result.format}`,
+    `\n${result.name}  ${result.kind}  ${result.format}`,
     `  Path: ${result.paths.join(", ")}`,
     ...(result.url ? [`  URL: ${result.url}`] : []),
     ...(result.titleField ? [`  Title field: ${result.titleField}`] : []),
+    ...(result.sort ? [`  Sorted by: ${result.sort.field} ${result.sort.direction}`] : []),
     ...(result.locales ? [`  Locales: ${result.locales.join(", ")}`] : []),
   )
   context.stdout.write(`${lines.join("\n")}\n`)

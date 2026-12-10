@@ -23,4 +23,8 @@ export const workspaceRenames: readonly RenameRow[] = [
   { kind: "tuple-result", module: "workspace", use: "useWorkspace", receiver: "fs", methods: ["appendFile", "copyFile", "copyPath", "exists", "glob", "list", "materializeSources", "mkdir", "movePath", "readFile", "rename", "rm", "search", "stat", "writeFile"] },
   { kind: "tuple-result", module: "workspace", use: "useWorkspace", receiver: "history", methods: ["checkpoint", "commit", "deleteRef", "diff", "digest", "forksFrom", "head", "list", "merge", "open", "openPullRequest", "pullRequests", "rebase", "refs", "usage"] },
   { kind: "tuple-result", module: "workspace", use: "useWorkspace", receiver: "history.open()", methods: ["lastChanged", "list", "preload", "readFile", "stat"] },
+  { kind: "note", module: "workspace", was: "`WorkspaceRevision.createdAt` is an ISO string", now: "`WorkspaceRevision.createdAt` is a `Date`. Over JSON it is still an ISO string." },
+  { kind: "note", module: "workspace", was: "`WorkspaceSnapshot.createdAt` is an ISO string", now: "`WorkspaceSnapshot.createdAt` is a `Date`. Over JSON it is still an ISO string." },
+  { kind: "note", module: "workspace", was: "`WorkspaceLastChange.createdAt` is an ISO string", now: "`WorkspaceLastChange.createdAt` is a `Date`. Over JSON it is still an ISO string." },
+  { kind: "note", module: "workspace", was: "`HistoryCheckpoint.createdAt` is an ISO string", now: "`HistoryCheckpoint.createdAt` is a `Date`. Over JSON it is still an ISO string." },
 ]

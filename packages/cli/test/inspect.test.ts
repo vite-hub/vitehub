@@ -1,8 +1,6 @@
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
-import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
-import { pathToFileURL } from "node:url"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -760,17 +758,14 @@ describe("vitehub inspect capabilities", () => {
 
     expect(result).toMatchObject({ exitCode: 0, stderr: "" })
     const reports: Array<{ driver: string, flags: Record<string, unknown>, reasons: Record<string, string> }> = JSON.parse(result.stdout).capabilities
-    const require = createRequire(join(rootDir, "package.json"))
-    const browser = await import(pathToFileURL(require.resolve("@vite-hub/browser/capabilities")).href)
+    expect(reports.map(report => report.driver).sort()).toEqual(["cdp", "cdp", "cloudflare", "local"])
     const cdpReports = reports.filter(report => report.driver === "cdp")
-    const expectedNetwork = Object.hasOwn(browser, "cdpSidecarBrowserCapabilities") ? [["connections"], ["requests"]] : [["requests"]]
-    expect(cdpReports.map(report => report.flags.publicNetwork).sort()).toEqual(expectedNetwork)
-    expect(reports.filter(report => report.driver !== "cdp").map(report => report.driver).sort()).toEqual(["cloudflare", "local"])
-    expect(reports.find(report => report.driver === "local")?.reasons.actions).toContain("Browser Run")
+    expect(cdpReports.map(report => report.flags.publicNetwork).sort()).toEqual([["connections"], ["requests"]])
     for (const report of cdpReports) {
       expect(report.flags).toMatchObject({ actions: ["accessibilityTree", "content", "links", "markdown", "pdf", "scrape", "screenshot", "snapshot"], liveHandoff: false })
       expect(report.reasons.liveHandoff).toContain("Browser Context")
     }
+    expect(reports.find(report => report.driver === "local")?.reasons.actions).toContain("Browser Run")
     for (const report of reports) {
       for (const [key, value] of Object.entries(report.flags)) if (value === false) expect(report.reasons[key], `${report.driver}.${key}`).toBeTruthy()
     }

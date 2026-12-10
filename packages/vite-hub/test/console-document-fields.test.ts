@@ -56,6 +56,11 @@ it("lists the fields of a collection with type and optional, and its title field
   expect(text).toContain("Defined in code. Change the fields of this collection to change this form.")
 })
 
+it("shows the default sort of a collection", async () => {
+  const host = await open({ format: "markdown", label: "Posts", path: "posts/**/*.md", schema, sort: { field: "publishedAt", direction: "desc" }, titleField: "title" })
+  expect(words(host)).toContain("Sorted by publishedAt desc")
+})
+
 it("names the id as the title when the collection has no title field, and the format of a data file", async () => {
   const host = await open({ format: "json", label: "Settings", path: "settings.json", schema: { type: "object", properties: {} } })
   const text = words(host)

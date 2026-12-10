@@ -179,7 +179,7 @@ export function renderDaemonPlugin(daemons: readonly DiscoveredDefinition[], imp
       ? [
           `import { createDatabaseDaemonStore } from ${JSON.stringify(imports.database)}`,
           `import { useDatabase } from ${JSON.stringify(imports.databases)}`,
-          `import { useLeases } from ${JSON.stringify(imports.leases)}`,
+          `import { joinTransaction, useLeases } from ${JSON.stringify(imports.leases)}`,
         ]
       : [],
     ...daemonEntries(daemons),
@@ -188,7 +188,7 @@ export function renderDaemonPlugin(daemons: readonly DiscoveredDefinition[], imp
     "  if (import.meta.prerender) return",
     `  ${start}(nitroApp, {`,
     `    daemons: ${daemonMap(daemons)},`,
-    ...database ? ["    database: () => ({ store: createDatabaseDaemonStore(() => useDatabase().db), leases: useLeases() }),"] : [],
+    ...database ? ["    database: () => ({ store: createDatabaseDaemonStore(() => useDatabase().db, { joinTransaction }), leases: useLeases() }),"] : [],
     "  })",
     "})",
     "",

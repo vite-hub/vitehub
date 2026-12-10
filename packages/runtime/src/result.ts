@@ -127,6 +127,23 @@ export function toResultError<TCode extends string, TData>(
   return result as ResultError<TCode, TData>
 }
 
+export type RetryableError<TError extends ResultError> = {
+  readonly retryable: boolean
+  toJSON(): ReturnType<TError["toJSON"]> & { retryable: boolean }
+} & TError
+
+/**
+ * Tells if a failed call can run again. Every primitive that sets `error.retryable` uses this function.
+ * `retryable` is an own, enumerable property, so a log line, `{ ...error }` and `error.toJSON()` all show it.
+ */
+export function withRetryable<TError extends ResultError>(error: TError, retryable: boolean): RetryableError<TError>
+export function withRetryable(error: ResultError, retryable: boolean): ResultError & { readonly retryable: boolean } {
+  const marked = Object.assign(error, { retryable })
+  const json = error.toJSON()
+  Object.defineProperty(marked, "toJSON", { configurable: true, value: () => ({ ...json, retryable }) })
+  return marked
+}
+
 /**
  * Defines the error catalog of a package with Nostics.
  * Return runtime errors as `[error, undefined]`. Throw definition and config errors.

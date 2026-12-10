@@ -65,11 +65,16 @@ const fields = computed(() => describeConsoleSchemaFields(props.collection.schem
 const facetFields = computed(() => fields.value.filter(field => field.kind === "enum" || field.kind === "boolean" || field.kind === "string-list").slice(0, 3));
 const dateField = computed(() => fields.value.find(field => field.kind === "date" || field.kind === "date-time"));
 const tagField = computed(() => fields.value.find(field => field.kind === "string-list" || field.kind === "enum"));
-const sortOptions = computed(() => [
-  ...(dateField.value ? [{ label: `${dateField.value.label}, newest`, value: `${dateField.value.name}:desc` }, { label: `${dateField.value.label}, oldest`, value: `${dateField.value.name}:asc` }] : []),
-  ...(props.collection.titleField ? [{ label: "Title A–Z", value: `${props.collection.titleField}:asc` }] : []),
-  { label: "Id A–Z", value: "id:asc" },
-]);
+const sortOptions = computed(() => {
+  const configured = props.collection.sort;
+  const options = [
+    ...(configured ? [{ label: `${fields.value.find(field => field.name === configured.field)?.label ?? configured.field}, ${configured.direction === "desc" ? "descending" : "ascending"}`, value: `${configured.field}:${configured.direction}` }] : []),
+    ...(dateField.value ? [{ label: `${dateField.value.label}, newest`, value: `${dateField.value.name}:desc` }, { label: `${dateField.value.label}, oldest`, value: `${dateField.value.name}:asc` }] : []),
+    ...(props.collection.titleField ? [{ label: "Title A–Z", value: `${props.collection.titleField}:asc` }] : []),
+    { label: "Id A–Z", value: "id:asc" },
+  ];
+  return options.filter((option, index) => options.findIndex(other => other.value === option.value) === index);
+});
 const defaultSort = computed(() => sortOptions.value[0]!.value);
 
 function readView() {
@@ -154,7 +159,9 @@ async function load(append = false): Promise<void> {
   error.value = undefined;
   if (append) loadingMore.value = true;
   else loading.value = true;
-  const [field, direction] = sort.value.split(":");
+  const separator = sort.value.lastIndexOf(":");
+  const field = sort.value.slice(0, separator);
+  const direction = sort.value.slice(separator + 1);
   try {
     const result = await props.client.list(props.collection.name, {
       cursor: append ? page.value?.nextCursor ?? undefined : undefined,
@@ -162,7 +169,7 @@ async function load(append = false): Promise<void> {
       filter: filterQuery(),
       limit: 50,
       search: search.value.trim() || undefined,
-      sort: { direction: direction === "desc" ? "desc" : "asc", field: field! },
+      sort: { direction: direction === "desc" ? "desc" : "asc", field },
       scheduled: state.value === "scheduled" || undefined,
       state: state.value === "all" || state.value === "scheduled" ? undefined : state.value,
     });

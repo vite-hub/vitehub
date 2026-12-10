@@ -33,7 +33,7 @@ function createVercelJobHandler(name: string, definition: QueueDefinition, limit
     if (attempts > limit + 1) return
     const retryLater = await runQueueJob(definition, {
       attempts,
-      ...(meta?.createdAt === undefined ? {} : { enqueuedAt: new Date(meta.createdAt).toISOString() }),
+      ...(meta?.createdAt === undefined ? {} : { enqueuedAt: new Date(meta.createdAt) }),
       id: meta?.messageId ?? "vercel-message",
       metadata,
       payload,
