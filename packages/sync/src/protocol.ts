@@ -60,6 +60,11 @@ export interface SyncLivePull {
 /** The body of `POST /_vitehub/sync`: the stores that one live stream sends pulls for. */
 export interface SyncLiveRequest {
   pulls: SyncLivePull[]
+  /**
+   * When `true`, incremental `pull` events after the first full pull for a store on this stream omit unchanged static
+   * fields (`key`, `scope`, `account`, `version`, and `defaults`).
+   */
+  delta?: boolean
 }
 
 /** The answer to a pull. */
@@ -165,6 +170,12 @@ export interface SyncPushResponse {
 }
 
 /**
+ * The incremental fields of a `SyncPullResponse` sent in a live stream with `delta: true` after the stream already sent
+ * the static fields (`key`, `scope`, `account`, `version`, and `defaults`) for that store.
+ */
+export type SyncPullDelta = Pick<SyncPullResponse, "cursor" | "reset" | "rows" | "deleted" | "more" | "after">
+
+/**
  * One event of a live stream (`POST /_vitehub/sync`), as Server-Sent Events. The event name is the `type`, and
  * the data is the JSON of the rest. `name` and `where` tell the store of the event, as the `SyncLivePull` had them.
  *
@@ -173,14 +184,15 @@ export interface SyncPushResponse {
  * - `open`: the stream is open for every store that the server did not refuse.
  * - `pull`: the changes since the client's cursor, as a normal pull. The server sends one when the stream opens if
  *   anything changed, then one after each change that the caller can see. A pull with `reset: true` replaces the rows.
+ *   Use `SyncLiveEvent<true>` if the request opts into deltas with `delta: true`.
  *
  * The server sends a comment line (`: open`) when the stream opens, so the headers reach the client at once, and
  * `: ping` every 15 seconds, so proxies keep the connection open.
  */
-export type SyncLiveEvent =
+export type SyncLiveEvent<Delta extends boolean = false> =
   | { type: "error", name: string, where?: SyncValues, error: SyncWireError }
   | { type: "open" }
-  | { type: "pull", name: string, where?: SyncValues, pull: SyncPullResponse }
+  | { type: "pull", name: string, where?: SyncValues, pull: SyncPullResponse | (Delta extends true ? SyncPullDelta : never) }
 
 /** An error on the wire. `code` is a `SYNC_*` diagnostic code. */
 export interface SyncWireError {
