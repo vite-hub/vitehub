@@ -16,6 +16,6 @@
     "packages/internal/src/dev-endpoint.ts": 2,
     "packages/internal/src/features.ts": 1,
     "packages/internal/src/operation-rpc.ts": 1,
-    "packages/internal/src/runtime/page-tools-loader.ts": 1
+    "packages/internal/src/runtime/page-tools-runtime.ts": 1
   }
 }
