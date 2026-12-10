@@ -1,9 +1,14 @@
 import { isRecord } from "@vite-hub/internal/object"
 
+import { assertUniquePluginIds } from "./client-extension.ts"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
 
 import type { BetterAuthOptions } from "better-auth"
+import type { AuthPluginSource } from "./client-extension.ts"
 import type { AuthDefinition, AuthDefinitionInput } from "./types.ts"
+
+export { assertUniquePluginIds }
+export type { AuthPluginSource }
 
 type UserAdditionalFields = NonNullable<NonNullable<BetterAuthOptions["user"]>["additionalFields"]>
 
@@ -40,24 +45,6 @@ export function extendAuth<const TOptions extends AuthExtensionOptions>(options:
     ?? Object.keys(options.user ?? {}).filter(key => key !== "additionalFields").map(key => `user.${key}`)[0]
   if (option) throw authErrorDiagnostics.AUTH_EXTENSION_OPTION_INVALID({ option })
   return { extension: options }
-}
-
-/** One file of the resolved source list, with the plugin ids it adds. */
-export interface AuthPluginSource {
-  file: string
-  ids: readonly string[]
-}
-
-/** Fails when two sources add a plugin with the same id, or one source adds it twice. */
-export function assertUniquePluginIds(sources: readonly AuthPluginSource[]): void {
-  const owners = new Map<string, string>()
-  for (const { file, ids } of sources) {
-    for (const id of ids) {
-      const first = owners.get(id)
-      if (first !== undefined) throw authErrorDiagnostics.AUTH_DUPLICATE_PLUGIN({ plugin: id, files: [first, file] })
-      owners.set(id, file)
-    }
-  }
 }
 
 /** The attributes that two declarations of one field do not share. */

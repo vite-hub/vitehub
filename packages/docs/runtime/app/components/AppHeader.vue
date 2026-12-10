@@ -160,7 +160,7 @@ const touchIconButton = "pointer-coarse:size-11 max-[22.5rem]:pointer-coarse:w-1
               class="pointer-coarse:h-11"
             />
           </nav>
-          <DocsSidebars class="vh-docs-menu-sidebars" panel labeled />
+          <LazyDocsSidebars v-if="menuOpen" class="vh-docs-menu-sidebars" panel labeled />
         </div>
         <nav v-else-if="!isDocsRoute" class="grid gap-1">
           <UButton

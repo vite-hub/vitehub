@@ -848,16 +848,22 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     nuxt.options.css.unshift(docsCss.dst)
 
     Reflect.apply(nuxt.hook, nuxt, ["icon:clientBundleIcons", (icons: Set<string>) => {
+      const { nitro, appConfig } = nuxt.options
+      const iconConfig: unknown = appConfig.icon
+      const provider = typeof iconConfig === "object" && iconConfig !== null && "provider" in iconConfig ? iconConfig.provider : undefined
+      const bundleContent = nitro?.static || provider === "none"
+        || (typeof provider === "object" && provider !== null && "client" in provider && provider.client === "none")
+      const pages = bundleContent ? docsManifestPages(manifest) : []
       const names = [
-        ...docsManifestPages(manifest).flatMap(page => readPage(page).match(markdownIconName) ?? []),
         ...shellIcons,
         ...Object.values(vitehubTheme.icons),
         config.icons.page,
         config.icons.section,
         ...[...config.start?.links ?? [], ...config.socials].map(link => link.icon),
-        ...docsManifestPages(manifest).map(page => docsPageIcon(config.icons, page)),
         ...manifest.sections.flatMap(section => [docsSectionIcon(config.icons, section), docsRailIcon(config.icons, section)]),
         ...config.groups.map(group => group.icon),
+        ...pages.map(page => docsPageIcon(config.icons, page)),
+        ...pages.flatMap(page => readPage(page).match(markdownIconName) ?? []),
       ]
       for (const name of names) {
         const icon = name && iconifyName(name)
