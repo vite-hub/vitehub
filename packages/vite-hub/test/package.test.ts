@@ -113,6 +113,7 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/source/capabilities",
   "@vite-hub/webhooks/verify",
   "@vite-hub/realtime/client/browser.js",
+  "@vite-hub/realtime/client/notices",
   "@vite-hub/agent/messages",
   "@vite-hub/agent/state/postgres",
   "@vite-hub/agent/sessions",

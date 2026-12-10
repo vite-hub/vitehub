@@ -195,6 +195,7 @@ export function consoleOperationCall(path: string, call: { body?: unknown, metho
     const count = first(call.query.observationCount)
     if (count !== undefined) input.observationCount = count.trim() !== "" && Number.isFinite(Number(count)) ? Number(count) : count
     if (first(call.query.observationCursor) !== undefined) input.observationCursor = first(call.query.observationCursor)
+    if (first(call.query.summaryCursor) !== undefined) input.summaryCursor = first(call.query.summaryCursor)
     return { input, operation: "invocations.get" }
   }
   if (route === "documents" || route === "media") {

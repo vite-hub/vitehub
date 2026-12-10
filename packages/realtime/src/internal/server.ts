@@ -1922,7 +1922,8 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       allows({ definition: definitionName, documentId: id, event, mode, request: event.req })
     const scope = roomScope(definition, user?.id ?? null)
     const awareness = definition.document !== false || definition.awareness !== false
-    return { access, awareness, definitionName, documentId, fields, resolved, scope, searchParams, user, workspaceEvents }
+    const requests = definition.document === false && definition.requests === true
+    return { access, awareness, definitionName, documentId, fields, requests, resolved, scope, searchParams, user, workspaceEvents }
   }
 
   function logRefusal(event: H3Event, error: unknown, upgrade: boolean): void {
@@ -1982,6 +1983,9 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
   const websocketHandler = defineWebSocketHandler(async (event) => {
     const request = await requestContext(event)
     if (!(await request.access("read"))) throw refusal("authorize", new HTTPError({ status: request.user ? 403 : 401 }))
+    if (request.searchParams.get("notices") === "1" && (request.resolved || request.workspaceEvents || request.requests)) {
+      throw refusal("room", new HTTPError({ status: 400, message: "Notice subscriptions require a presence room without requests." }))
+    }
     const writable = !request.workspaceEvents && !!request.resolved && await request.access("write")
     const identity: RealtimeIdentity | undefined = request.user ? createRealtimeIdentity({ ...request.user }) : undefined
     const room = await refusing<Room>("room", () => request.workspaceEvents
