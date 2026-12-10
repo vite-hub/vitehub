@@ -189,6 +189,35 @@ describe("stop", () => {
     expect(events).toEqual(["abort", "second", "first"])
   })
 
+  it("runs onStop callbacks registered while run() finishes acquiring a resource during shutdown", async () => {
+    const events: string[] = []
+    const acquiring = Promise.withResolvers<void>()
+    const acquired = Promise.withResolvers<void>()
+    const started = host("a", defineDaemon({
+      async run({ signal, onStop }) {
+        onStop(() => {
+          events.push("early")
+        })
+        acquiring.resolve()
+        await untilAborted(signal)
+        await acquired.promise
+        onStop(() => {
+          events.push("late-first")
+        })
+        onStop(async () => {
+          await sleep(10)
+          events.push("late-second")
+        })
+      },
+    }))
+    await acquiring.promise
+    const stopped = started.stop()
+    await vi.waitFor(() => expect(events).toEqual(["early"]))
+    acquired.resolve()
+    await stopped
+    expect(events).toEqual(["early", "late-second", "late-first"])
+  })
+
   it("stops waiting after shutdownTimeout, and closes the state", async () => {
     let set: ((value: number) => Promise<void>) | undefined
     const errors: unknown[] = []
