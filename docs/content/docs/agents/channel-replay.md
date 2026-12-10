@@ -56,7 +56,7 @@ export async function applyLabels(id: string, labels: string[]) {
 
 ```ts [server/agents/labeller.ts]
 import { defineAgent } from 'vite-hub/agent'
-import { channelAdapter } from 'vite-hub/channels/adapters'
+import { channelAdapter } from 'vite-hub/agent/channels'
 import { defineChannelTrigger } from 'vite-hub/channels'
 import { defineCollection } from 'vite-hub/source'
 import * as v from 'valibot'

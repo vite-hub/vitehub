@@ -40,7 +40,7 @@ describe("journal reads after a sequence", () => {
     const database = await miniflare.getD1Database("DB")
     await database.batch(d1AgentInvocationSchema().map(sql => database.prepare(sql)))
     stores = {
-      d1: createD1AgentInvocationStore({ database, maxAge: false }),
+      d1: createD1AgentInvocationStore({ database, maxAge: false, maxRecords: false }),
       libsql: createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false }),
       memory: createMemoryAgentInvocationStore(),
     }
