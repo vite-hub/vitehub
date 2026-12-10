@@ -1,17 +1,22 @@
+import { DOMSerializer } from "@tiptap/pm/model"
 import { ContentImage } from "@vite-hub/content/editor"
-import { projectAppUrl, resolveProjectUrl } from "./project"
+import { projectAppUrl } from "./project"
 import type { DOMOutputSpec } from "@tiptap/pm/model"
 import type { ConsoleDocumentComponent } from "../definitions"
 import type { ConsoleMediaPicker } from "./media"
 
-/** Resolve media for display while the shared codec keeps its stored pathname. */
+/** Resolve media in the editor view only, so HTML and Markdown keep the stored path. */
 export function consoleEditorMedia(resolveSrc: ConsoleMediaPicker["resolveSrc"]): typeof ContentImage {
   return ContentImage.extend({
-    renderHTML({ node, HTMLAttributes }) {
-      const spec: DOMOutputSpec = this.parent?.({ node, HTMLAttributes }) ?? ["img", HTMLAttributes]
-      const src = resolveSrc?.(String(node.attrs.src))
-      if (src && Array.isArray(spec) && typeof spec[1] === "object" && spec[1] !== null) spec[1] = { ...spec[1], src }
-      return spec
+    addNodeView() {
+      return ({ node, view, HTMLAttributes }) => {
+        const spec = node.type.spec.toDOM?.(node) ?? ["img", HTMLAttributes]
+        const src = resolveSrc?.(String(node.attrs.src))
+        const output: DOMOutputSpec = src && Array.isArray(spec) && typeof spec[1] === "object" && spec[1] !== null
+          ? [spec[0], { ...spec[1], src }, ...spec.slice(2)]
+          : spec
+        return { dom: DOMSerializer.renderSpec(view.dom.ownerDocument, output).dom }
+      }
     },
   })
 }
@@ -19,12 +24,12 @@ export function consoleEditorMedia(resolveSrc: ConsoleMediaPicker["resolveSrc"])
 /**
  * The app URL of a relative media `src` in the body, such as `/images/a.png` or `./a.png`, as the published page at
  * `page` loads it. The Console can be on another origin or path than the app, so the browser cannot resolve it there.
- * `page` is an app path or URL and defaults to the app root. `consolePage` is the URL of the Console page, for an app on
+ * `page` is a route path within the app and defaults to the app root. `consolePage` is the URL of the Console page, for an app on
  * the same origin. Undefined for an absolute URL.
  */
 export function consoleAppMediaSrc(src: string, page: string | undefined, consolePage: string): string | undefined {
   if (!src || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(src)) return undefined
-  const base = new URL(resolveProjectUrl(page ?? projectAppUrl("/")), consolePage)
+  const base = new URL(projectAppUrl(page ?? "/"), consolePage)
   return new URL(src, base).href
 }
 

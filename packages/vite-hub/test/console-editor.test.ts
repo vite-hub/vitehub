@@ -1,4 +1,6 @@
-import { getSchema } from "@tiptap/core"
+// @vitest-environment happy-dom
+import { Editor } from "@tiptap/core"
+import { NodeSelection } from "@tiptap/pm/state"
 import StarterKit from "@tiptap/starter-kit"
 import { createContentEditorCodec } from "@vite-hub/content/editor"
 import { afterEach, describe, expect, it } from "vitest"
@@ -31,33 +33,58 @@ afterEach(() => {
 describe("Console body editor menus", () => {
   it("resolves media for display without rewriting stored paths", async () => {
     const codec = createContentEditorCodec()
-    const schema = getSchema([StarterKit, consoleEditorMedia(src => `/served/${src}`)])
-    for (const { file, tag } of [{ file: "photo.png", tag: "img" }, { file: "movie.mp4", tag: "video" }, { file: "sound.mp3", tag: "audio" }]) {
-      const markdown = `![Media](uploads/${file})`
-      const doc = await codec.fromMarkdown(markdown)
-      const image = schema.nodeFromJSON(doc).firstChild?.firstChild
-      if (!image) throw new Error("The document has no media node")
-      expect(image.type.spec.toDOM?.(image)).toEqual([tag, expect.objectContaining({ src: `/served/uploads/${file}` })])
-      expect(await codec.toMarkdown(doc)).toContain(`](uploads/${file})`)
+    const editor = new Editor({ extensions: [StarterKit, consoleEditorMedia(src => `/served/${src}`)] })
+    try {
+      for (const { file, tag } of [{ file: "photo.png", tag: "img" }, { file: "movie.mp4", tag: "video" }, { file: "sound.mp3", tag: "audio" }]) {
+        const markdown = `![Media](uploads/${file})`
+        editor.commands.setContent(await codec.fromMarkdown(markdown))
+        expect(editor.view.dom.querySelector(`${tag}[src]`)?.getAttribute("src")).toBe(`/served/uploads/${file}`)
+        expect(await codec.toMarkdown(editor.getJSON())).toContain(`](uploads/${file})`)
+      }
+    } finally {
+      editor.destroy()
     }
   })
   it("shows relative body media from the app, not from the Console page", async () => {
     setConsoleProject({ app: { base: "/site", origin: "https://app.example.com" }, base: "/p/site", origin: "", remote: true })
+    expect(consoleAppMediaSrc("./towers.jpg", "/blog/paris", consolePage)).toBe("https://app.example.com/site/blog/towers.jpg")
     const codec = createContentEditorCodec()
-    const schema = getSchema([StarterKit, consoleEditorMedia(src => consoleAppMediaSrc(src, "/site/blog/paris", consolePage))])
-    for (const [src, shown] of [
-      ["/images/towers.jpg", "https://app.example.com/images/towers.jpg"],
-      ["./towers.jpg", "https://app.example.com/site/blog/towers.jpg"],
-      ["https://cdn.example.com/towers.jpg", "https://cdn.example.com/towers.jpg"],
-    ]) {
-      const image = schema.nodeFromJSON(await codec.fromMarkdown(`![Towers](${src})`)).firstChild?.firstChild
-      if (!image) throw new Error("The document has no media node")
-      expect(image.type.spec.toDOM?.(image)).toEqual(["img", expect.objectContaining({ src: shown })])
+    const editor = new Editor({ extensions: [StarterKit, consoleEditorMedia(src => consoleAppMediaSrc(src, "/blog/paris", consolePage))] })
+    try {
+      for (const [src, shown] of [
+        ["/images/towers.jpg", "https://app.example.com/images/towers.jpg"],
+        ["./towers.jpg", "https://app.example.com/site/blog/towers.jpg"],
+        ["https://cdn.example.com/towers.jpg", "https://cdn.example.com/towers.jpg"],
+      ]) {
+        editor.commands.setContent(await codec.fromMarkdown(`![Towers](${src})`))
+        expect(editor.view.dom.querySelector("img[src]")?.getAttribute("src")).toBe(shown)
+      }
+    } finally {
+      editor.destroy()
     }
     expect(consoleAppMediaSrc("images/towers.jpg", undefined, consolePage)).toBe("https://app.example.com/site/images/towers.jpg")
     expect(consoleAppMediaSrc("data:image/png;base64,AA==", undefined, consolePage)).toBeUndefined()
     setConsoleProject(pageProject)
     expect(consoleAppMediaSrc("./towers.jpg", "/blog/paris", "https://app.example.com/_vitehub/content/blog/paris")).toBe("https://app.example.com/blog/towers.jpg")
+  })
+
+  it("keeps the original image path when copied and pasted", async () => {
+    const codec = createContentEditorCodec()
+    const markdown = "![Towers](./towers.jpg)"
+    const editor = new Editor({
+      content: await codec.fromMarkdown(markdown),
+      extensions: [StarterKit, consoleEditorMedia(src => consoleAppMediaSrc(src, "/blog/paris", consolePage))],
+    })
+    try {
+      const { doc } = editor.state
+      const { dom } = editor.view.serializeForClipboard(NodeSelection.create(doc, 1).content())
+      expect(dom.querySelector("img")?.getAttribute("src")).toBe("./towers.jpg")
+      editor.commands.clearContent()
+      expect(editor.view.pasteHTML(dom.innerHTML)).toBe(true)
+      expect((await codec.toMarkdown(editor.getJSON())).trim()).toBe(markdown)
+    } finally {
+      editor.destroy()
+    }
   })
 
   it("groups the slash menu and lists collection components last with their Markdown", () => {
