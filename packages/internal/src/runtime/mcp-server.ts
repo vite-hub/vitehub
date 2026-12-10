@@ -239,8 +239,63 @@ export interface McpServer {
 type JsonRpcId = string | number | null
 
 const maximumBodyBytes = 2 * 1_024 * 1_024
+const compressionThresholdBytes = 1_024
+const brotliQuality = 5
+const textEncoder = new TextEncoder()
 const headers = { "cache-control": "no-store", "x-content-type-options": "nosniff", "x-robots-tag": "noindex, nofollow" }
 const tooLargeBody: unique symbol = Symbol("too large")
+
+type McpCompressionEncoding = "br" | "gzip"
+type EncodedResponseInit = ResponseInit & { encodeBody?: "automatic" | "manual" }
+
+function nodeZlib() {
+  return globalThis.process?.getBuiltinModule?.("node:zlib")
+}
+
+function parseQuality(parameters: readonly string[]): number {
+  for (const parameter of parameters) {
+    const match = /^q\s*=\s*(.+)$/i.exec(parameter.trim())
+    if (!match) continue
+    const value = Number(match[1])
+    if (!Number.isFinite(value) || value < 0 || value > 1) return 0
+    return value
+  }
+  return 1
+}
+
+function preferredEncoding(header: string | null, supportsBrotli: boolean, supportsGzip: boolean): McpCompressionEncoding | undefined {
+  if (!header) return undefined
+  let br = 0
+  let gzip = 0
+  for (const part of header.split(",")) {
+    const [rawToken, ...parameters] = part.split(";")
+    const token = rawToken?.trim().toLowerCase()
+    if (!token) continue
+    const quality = parseQuality(parameters)
+    if (token === "br" && supportsBrotli) br = quality
+    else if ((token === "gzip" || token === "x-gzip") && supportsGzip) gzip = quality
+  }
+  if (br === 0 && gzip === 0) return undefined
+  return br >= gzip ? "br" : "gzip"
+}
+
+async function compressPayload(raw: Uint8Array<ArrayBuffer>, encoding: McpCompressionEncoding): Promise<Uint8Array<ArrayBuffer> | undefined> {
+  const zlib = nodeZlib()
+  if (encoding === "br") {
+    if (!zlib) return undefined
+    const compressed = zlib.brotliCompressSync(raw, {
+      params: {
+        [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT,
+        [zlib.constants.BROTLI_PARAM_QUALITY]: brotliQuality,
+      },
+    })
+    return new Uint8Array(compressed)
+  }
+  if (zlib) return new Uint8Array(zlib.gzipSync(raw))
+  if (typeof CompressionStream !== "function") return undefined
+  const stream = new Blob([raw]).stream().pipeThrough(new CompressionStream("gzip"))
+  return new Uint8Array(await new Response(stream).arrayBuffer())
+}
 
 async function readText(body: ReadableStream<Uint8Array>, limit: number): Promise<string | typeof tooLargeBody> {
   const reader = body.getReader()
@@ -268,8 +323,24 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value instanceof Object && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : undefined
 }
 
-function reply(id: JsonRpcId, result: unknown): Response {
-  return Response.json({ jsonrpc: "2.0", id, result }, { headers })
+async function reply(id: JsonRpcId, result: unknown, acceptEncoding: string | null): Promise<Response> {
+  const raw = textEncoder.encode(JSON.stringify({ jsonrpc: "2.0", id, result }))
+  if (raw.byteLength <= compressionThresholdBytes) {
+    return new Response(raw, { headers: { ...headers, "content-type": "application/json" } })
+  }
+  const zlib = nodeZlib()
+  const encoding = preferredEncoding(acceptEncoding, Boolean(zlib), Boolean(zlib) || typeof CompressionStream === "function")
+  if (encoding) {
+    const compressed = await compressPayload(raw, encoding)
+    if (compressed && compressed.byteLength < raw.byteLength) {
+      const init: EncodedResponseInit = {
+        encodeBody: "manual",
+        headers: { ...headers, "content-encoding": encoding, "content-type": "application/json", "vary": "Accept-Encoding" },
+      }
+      return new Response(compressed, init)
+    }
+  }
+  return new Response(raw, { headers: { ...headers, "content-type": "application/json", "vary": "Accept-Encoding" } })
 }
 
 function rpcError(id: JsonRpcId, code: number, message: string, status = 200, data?: unknown): Response {
@@ -325,9 +396,9 @@ function stringRecord(value: unknown): Record<string, string> | undefined {
   return entries as Record<string, string>
 }
 
-async function answer(id: JsonRpcId, run: () => Promise<unknown>): Promise<Response> {
+async function answer(id: JsonRpcId, run: () => Promise<unknown>, acceptEncoding: string | null): Promise<Response> {
   try {
-    return reply(id, await run())
+    return await reply(id, await run(), acceptEncoding)
   }
   catch (error) {
     const rpcCode = mcpMethodRpcCode(error)
@@ -420,9 +491,10 @@ function answerElicitation(request: Request, server: McpServer, id: JsonRpcId, m
 }
 
 async function callTool(request: Request, server: McpServer, tool: McpTool, input: Record<string, unknown>, id: JsonRpcId): Promise<Response> {
+  const acceptEncoding = request.headers.get("accept-encoding")
   const session = request.headers.get("mcp-session-id")
   if (!session?.startsWith(elicitationSession) || id === null) {
-    return reply(id, await tool.handler(input, { canElicit: false, elicit: async () => ({ action: "cancel" }) }))
+    return await reply(id, await tool.handler(input, { canElicit: false, elicit: async () => ({ action: "cancel" }) }), acceptEncoding)
   }
   const binding = sessionBinding(request, server)
   const key = toolCallKey(binding, session, id)
@@ -487,7 +559,7 @@ async function callTool(request: Request, server: McpServer, tool: McpTool, inpu
   await Promise.race([result.catch(() => undefined), streaming])
   if (!stream) {
     try {
-      return reply(id, await result)
+      return await reply(id, await result, acceptEncoding)
     }
     finally {
       finish()
@@ -566,23 +638,24 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
   if (names.size !== server.tools.length) return rpcError(id, -32603, "Two tools of this server have the same name.", 500)
   const prompts = server.prompts ?? []
   const resources = server.resources ?? []
+  const acceptEncoding = request.headers.get("accept-encoding")
 
   if (prompts.length && method === "prompts/list") {
-    return reply(id, {
+    return await reply(id, {
       prompts: prompts.map(prompt => ({
         name: prompt.name,
         ...(prompt.title ? { title: prompt.title } : {}),
         ...(prompt.description ? { description: prompt.description } : {}),
         ...(prompt.arguments?.length ? { arguments: prompt.arguments } : {}),
       })),
-    })
+    }, acceptEncoding)
   }
   if (prompts.length && method === "prompts/get") {
     const prompt = prompts.find(candidate => candidate.name === params.name)
     if (!prompt) return rpcError(id, -32602, `Unknown prompt: ${String(params.name)}. Call prompts/list for the prompts of this server.`)
     const input = params.arguments === undefined ? {} : stringRecord(params.arguments)
     if (!input) return rpcError(id, -32602, `Invalid arguments for ${prompt.name}: expected an object of strings.`)
-    return await answer(id, () => prompt.get(input))
+    return await answer(id, () => prompt.get(input), acceptEncoding)
   }
   if (resources.length && method === "resources/list") {
     return await answer(id, async () => {
@@ -600,10 +673,10 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
         return await resource.list?.() ?? []
       }))
       return { resources: listed.flat() }
-    })
+    }, acceptEncoding)
   }
   if (resources.length && method === "resources/templates/list") {
-    return reply(id, {
+    return await reply(id, {
       resourceTemplates: resources.filter(resource => resource.uriTemplate !== undefined).map(resource => ({
         uriTemplate: resource.uriTemplate,
         name: resource.name,
@@ -612,7 +685,7 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
         ...(resource.mimeType ? { mimeType: resource.mimeType } : {}),
         ...(resource._meta ? { _meta: resource._meta } : {}),
       })),
-    })
+    }, acceptEncoding)
   }
   if (resources.length && method === "resources/read") {
     const uri = params.uri
@@ -621,13 +694,13 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
       const contents = await readResource(server, uri)
       if (!contents) throw Object.assign(internalErrorDiagnostics.INTERNAL_MCP_RESOURCE_NOT_FOUND({ uri }), { data: { uri } })
       return { contents }
-    })
+    }, acceptEncoding)
   }
 
   switch (method) {
     case "initialize": {
       const requested = params.protocolVersion
-      const response = reply(id, {
+      const response = await reply(id, {
         protocolVersion: typeof requested === "string" && mcpProtocolVersions.includes(requested) ? requested : mcpProtocolVersions[0],
         capabilities: {
           tools: { listChanged: false },
@@ -636,14 +709,14 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
         },
         serverInfo: server.serverInfo,
         instructions: server.instructions,
-      })
+      }, acceptEncoding)
       if (declaresFormElicitation(params)) response.headers.set("mcp-session-id", await issueElicitationSession(sessionBinding(request, server)))
       return response
     }
     case "ping":
-      return reply(id, {})
+      return await reply(id, {}, acceptEncoding)
     case "tools/list":
-      return reply(id, {
+      return await reply(id, {
         tools: server.tools.filter(tool => !missingScopes(server, tool).length).map(tool => ({
           name: tool.name,
           ...(tool.title ? { title: tool.title } : {}),
@@ -653,7 +726,7 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
           ...(tool._meta ? { _meta: tool._meta } : {}),
           ...(tool.securitySchemes ? { securitySchemes: tool.securitySchemes } : {}),
         })),
-      })
+      }, acceptEncoding)
     case "tools/call": {
       const tool = called
       if (!tool) return rpcError(id, -32602, `Unknown tool: ${String(params.name)}. Call tools/list for the tools this user may use.`)
@@ -666,7 +739,7 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
       const input = params.arguments === undefined ? {} : record(params.arguments)
       if (!input) return rpcError(id, -32602, `Invalid arguments for ${tool.name}: expected an object.`)
       const invalid = await tool.validate?.(input)
-      if (invalid) return version === "2025-11-25" ? reply(id, { content: [{ type: "text", text: invalid }], isError: true }) : rpcError(id, -32602, invalid)
+      if (invalid) return version === "2025-11-25" ? await reply(id, { content: [{ type: "text", text: invalid }], isError: true }, acceptEncoding) : rpcError(id, -32602, invalid)
       return await callTool(request, server, tool, input, id)
     }
     default:

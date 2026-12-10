@@ -1,0 +1,129 @@
+import { brotliDecompressSync, gunzipSync } from "node:zlib"
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+import { serveMcp } from "../src/runtime/mcp-server.ts"
+
+import type { McpServer } from "../src/runtime/mcp-server.ts"
+
+const largeText = Array.from({ length: 80 }, (_, index) => `Row ${index}: Configure server primitives across Node and Cloudflare Workers.`).join("\n")
+
+function server(text = largeText): McpServer {
+  return {
+    serverInfo: { name: "fixture", title: "Fixture", version: "1" },
+    instructions: "Use the tools to inspect fixture data.",
+    tools: [
+      {
+        name: "read_text",
+        description: "Return text for compression checks.",
+        inputSchema: { type: "object" },
+        handler: async () => ({ content: [{ type: "text", text }], isError: false }),
+      },
+      {
+        name: "small",
+        description: "Return a short string.",
+        inputSchema: { type: "object" },
+        handler: async () => ({ content: [{ type: "text", text: "ok" }], isError: false }),
+      },
+    ],
+  }
+}
+
+function request(method: string, params: Record<string, unknown>, acceptEncoding?: string): Request {
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+    "mcp-protocol-version": "2025-11-25",
+  }
+  if (acceptEncoding !== undefined) headers["accept-encoding"] = acceptEncoding
+  return new Request("https://app.example.com/mcp", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  })
+}
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+describe("serveMcp response compression", () => {
+  it("compresses JSON replies above 1 KB with brotli when br and gzip are accepted", async () => {
+    const plain = await serveMcp(request("tools/call", { name: "read_text" }), server())
+    const plainBytes = new Uint8Array(await plain.arrayBuffer())
+    expect(plain.headers.get("content-encoding")).toBeNull()
+    expect(plain.headers.get("vary")).toBe("Accept-Encoding")
+    expect(plainBytes.byteLength).toBeGreaterThan(1_024)
+
+    const response = await serveMcp(request("tools/call", { name: "read_text" }, "gzip, deflate, br"), server())
+    const wireBytes = new Uint8Array(await response.arrayBuffer())
+    expect(response.headers.get("content-encoding")).toBe("br")
+    expect(response.headers.get("vary")).toBe("Accept-Encoding")
+    expect(response.headers.get("content-type")).toBe("application/json")
+    expect(wireBytes.byteLength).toBeLessThan(plainBytes.byteLength / 3)
+    expect(JSON.parse(brotliDecompressSync(wireBytes).toString("utf8"))).toEqual({
+      jsonrpc: "2.0",
+      id: 1,
+      result: { content: [{ type: "text", text: largeText }], isError: false },
+    })
+  })
+
+  it("compresses with gzip when gzip is preferred or br is excluded", async () => {
+    for (const header of ["gzip", "x-gzip", "br;q=0, gzip;q=1", "br;q=0.5, gzip;q=0.9"]) {
+      const response = await serveMcp(request("tools/call", { name: "read_text" }, header), server())
+      const wireBytes = new Uint8Array(await response.arrayBuffer())
+      expect(response.headers.get("content-encoding"), header).toBe("gzip")
+      expect(response.headers.get("vary"), header).toBe("Accept-Encoding")
+      expect(JSON.parse(gunzipSync(wireBytes).toString("utf8"))).toEqual({
+        jsonrpc: "2.0",
+        id: 1,
+        result: { content: [{ type: "text", text: largeText }], isError: false },
+      })
+    }
+  })
+
+  it("leaves responses at or below 1 KB uncompressed", async () => {
+    const response = await serveMcp(request("tools/call", { name: "small" }, "br, gzip"), server())
+    expect(response.headers.get("content-encoding")).toBeNull()
+    expect(response.headers.get("vary")).toBeNull()
+    expect(await response.json()).toEqual({
+      jsonrpc: "2.0",
+      id: 1,
+      result: { content: [{ type: "text", text: "ok" }], isError: false },
+    })
+  })
+
+  it("leaves large responses uncompressed when no supported encoding is accepted", async () => {
+    for (const header of [undefined, "identity", "deflate", "br;q=0, gzip;q=0"]) {
+      const response = await serveMcp(request("tools/call", { name: "read_text" }, header), server())
+      expect(response.headers.get("content-encoding"), header ?? "none").toBeNull()
+      expect(response.headers.get("vary"), header ?? "none").toBe("Accept-Encoding")
+      expect(await response.json()).toEqual({
+        jsonrpc: "2.0",
+        id: 1,
+        result: { content: [{ type: "text", text: largeText }], isError: false },
+      })
+    }
+  })
+
+  it("falls back to Web CompressionStream gzip when node:zlib is unavailable", async () => {
+    vi.spyOn(process, "getBuiltinModule").mockReturnValue(undefined)
+
+    const gzipResponse = await serveMcp(request("tools/call", { name: "read_text" }, "br, gzip"), server())
+    const wireBytes = new Uint8Array(await gzipResponse.arrayBuffer())
+    expect(gzipResponse.headers.get("content-encoding")).toBe("gzip")
+    expect(gzipResponse.headers.get("vary")).toBe("Accept-Encoding")
+    expect(JSON.parse(gunzipSync(wireBytes).toString("utf8"))).toEqual({
+      jsonrpc: "2.0",
+      id: 1,
+      result: { content: [{ type: "text", text: largeText }], isError: false },
+    })
+
+    const brOnly = await serveMcp(request("tools/call", { name: "read_text" }, "br"), server())
+    expect(brOnly.headers.get("content-encoding")).toBeNull()
+    expect(brOnly.headers.get("vary")).toBe("Accept-Encoding")
+    expect(await brOnly.json()).toEqual({
+      jsonrpc: "2.0",
+      id: 1,
+      result: { content: [{ type: "text", text: largeText }], isError: false },
+    })
+  })
+})
