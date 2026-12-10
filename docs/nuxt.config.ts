@@ -97,7 +97,7 @@ export default defineNuxtConfig({
       url: "https://vitehub.dev",
       description: "Portable Agents for Vite, built on Server Primitives.",
       logo: "/vitehub-mark.svg",
-      badge: { label: "alpha", tooltip: "Just a library where I test different solutions and agents. APIs break all the time." },
+      badge: { label: "v0.11.0", to: "/releases", tooltip: "View ViteHub releases and breaking changes." },
     },
     categories: ["Start", "Agents", "UI", "Data", "Compute", "Access", "Delivery", "Files", "Develop and deploy", "Reference"],
     railExclude: ["Develop and deploy", "Reference"],
@@ -122,7 +122,7 @@ export default defineNuxtConfig({
     github: { repo: "vite-hub/vitehub", dir: "docs/content" },
     icons: docsIcons,
     mcp: { name: "vitehub", guide: "/docs/console/mcp" },
-    sitemap: ["/learn", "/examples", "/projects", "/templates"],
+    sitemap: ["/learn", "/examples", "/projects", "/templates", "/releases"],
     seoAudit: "error",
     rawMarkdown: async (markdown: string) => expandCapabilityTools(expandLandingDemos(markdown), await capabilityReferences()),
     llms: {
@@ -306,7 +306,7 @@ export default defineNuxtConfig({
     },
     prerender: {
       failOnError: true,
-      routes: ["/openapi.json", "/robots.txt"],
+      routes: ["/openapi.json", "/robots.txt", "/releases"],
     },
   },
   compatibilityDate: "2026-05-30",
