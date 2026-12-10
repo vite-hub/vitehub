@@ -1,7 +1,12 @@
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 
-const stylesheet = await readFile(new URL("../styles.css", import.meta.url), "utf8");
+const stylesDir = new URL("../styles/", import.meta.url);
+const styleFiles = (await readdir(stylesDir)).filter((name) => name.endsWith(".css")).sort();
+const stylesheet = [
+  await readFile(new URL("../styles.css", import.meta.url), "utf8"),
+  ...(await Promise.all(styleFiles.map((name) => readFile(new URL(name, stylesDir), "utf8")))),
+].join("\n");
 const standalone = await readFile(new URL("../src/standalone/styles.css", import.meta.url), "utf8");
 const overlay = await readFile(new URL("../../comments/src/overlay/styles.ts", import.meta.url), "utf8");
 const block = /:where\(([^)]*)\) \{\n((?:\s+(?:\/\*.*\*\/|--vh-[\w-]+: .*;)\n)+)\}/.exec(stylesheet);
