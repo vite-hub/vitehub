@@ -19,7 +19,7 @@ describe("workspace lifecycle", () => {
       async stat() { return undefined },
       async mkdir() {},
       async rm() {},
-      async snapshot() { return { id: "test", createdAt: new Date(0).toISOString(), entries: {} } },
+      async snapshot() { return { id: "test", createdAt: new Date(0), entries: {} } },
       async diff() { return { to: "test", entries: [] } },
     }))
 
@@ -92,7 +92,7 @@ describe("workspace lifecycle", () => {
       async stat() { return undefined },
       async mkdir() {},
       async rm() {},
-      async snapshot() { return { id: "test", createdAt: new Date(0).toISOString(), entries: {} } },
+      async snapshot() { return { id: "test", createdAt: new Date(0), entries: {} } },
       async diff() { return { to: "test", entries: [] } },
     }))
 

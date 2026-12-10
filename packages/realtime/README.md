@@ -11,6 +11,8 @@
 
 Realtime is for collaborative documents, presence, explicit Workspace checkpoints, and requests from the server to one browser in a room. It is not a general-purpose WebSocket or event-broadcasting API.
 
+The save status has `savedAt` as a `Date`, or `null` before the first save. Over JSON it is an ISO string.
+
 ## Install
 
 ```sh
@@ -151,7 +153,7 @@ const room = connectRealtimeRoom("tabs", tabId)
 room.onRequest(body => ({ title: document.title }))
 
 // On the server
-import { useRealtime } from "@vite-hub/realtime/server"
+import { useRealtime } from "@vite-hub/realtime"
 
 const [error, answer] = await useRealtime("tabs").room(tabId).request({ want: "title" })
 ```
@@ -185,14 +187,14 @@ With the evlog Nitro module registered, a refused connection, save, checkpoint, 
 
 | Import | Purpose |
 | --- | --- |
-| `@vite-hub/realtime` | `defineRealtime()` and portable Realtime types. |
+| `@vite-hub/realtime` | `defineRealtime()`, `useRealtime()`, and portable Realtime types. |
 | `@vite-hub/realtime/vite` | `hubRealtime()`, the plugin that `vitehub({ realtime })` adds. It discovers definitions and generates the server wiring. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040). |
 | `@vite-hub/realtime/editor` | `defineRealtimeEditor()`, `realtimeMarkdownEditor`, `createRealtimeEditorExtensions()`, `readRealtimeStatus()`, and `realtimeDocumentLayout`, for a custom editor codec or a server that reads a room document. |
 | `@vite-hub/realtime/vue` | `useRealtimeTiptap()` for Vue, TipTap, presence, status, and checkpoints. |
 | `@vite-hub/realtime/agent` | `agentRealtime`, the handle that ViteHub passes to the Agent `page()` Capability. Apps do not import it. |
 | `@vite-hub/realtime/client` | `connectRealtimeRoom()` to share presence without an editor, in any framework. |
 | `@vite-hub/realtime/client/browser.js` | The same client as one prebuilt ES module with no imports, for a script that another site loads from your app without a bundler. |
-| `@vite-hub/realtime/server` | `useRealtime()`, `isRealtimeAvailable()`, `workspaceDocument()`, and `blobDocument()`. ViteHub generates the Realtime route. |
+| `@vite-hub/realtime/server` | `isRealtimeAvailable()`, `workspaceDocument()`, and `blobDocument()`. ViteHub generates the Realtime route. |
 | `@vite-hub/realtime/bus` | `useRealtimeBus()` and `closeRealtimeBuses()`, the Postgres and Redis buses that the generated Node handler uses, and the `RealtimeBus` types. |
 
 Generated files under `.vitehub/nitro/realtime` are inspectable build output, not application imports.

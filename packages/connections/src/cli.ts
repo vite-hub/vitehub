@@ -10,6 +10,7 @@ import * as v from "valibot"
 
 import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
 import { askOnTerminal, requireViteHubDevServerUrl } from "@vite-hub/internal/cli"
+import { readConsoleSigningKey, signConsoleRequest } from "@vite-hub/internal/console-signature"
 import { isViteHubSecretEqual } from "@vite-hub/internal/secret"
 import { formatRuntimeDiagnosticError } from "@vite-hub/runtime"
 
@@ -38,6 +39,7 @@ export interface ConnectionsCliOptions {
 
 interface ParsedArgs {
   credentials: Headers
+  signingKey: ReturnType<typeof readConsoleSigningKey>
   flags: Map<string, string | true>
   json: boolean
   positionals: string[]
@@ -79,6 +81,7 @@ function parse(args: string[], context: CliContext): ParsedArgs {
   if (cookie) credentials.set("cookie", cookie)
   return {
     credentials,
+    signingKey: cookie ? undefined : readConsoleSigningKey(env),
     flags,
     json: flags.has("--json"),
     positionals,
@@ -127,12 +130,13 @@ function isLoopback(url: URL): boolean {
   return url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]"
 }
 
+const instantSchema = v.pipe(v.string(), v.isoTimestamp(), v.transform(value => new Date(value)))
 const inspectionSchema = v.object({
-  connectedAt: v.optional(v.string()),
-  refreshedAt: v.optional(v.string()),
+  connectedAt: v.optional(instantSchema),
+  refreshedAt: v.optional(instantSchema),
   mcp: v.optional(v.string()),
   docs: v.optional(v.string()),
-  expiresAt: v.optional(v.string()),
+  expiresAt: v.optional(instantSchema),
   chatgpt: v.optional(v.object({ clientId: v.optional(v.string()), hostId: v.string(), plan: v.picklist(["enabled", "disabled"]) })),
   account: v.optional(v.looseObject({ email: v.optional(v.string()), handle: v.optional(v.string()), id: v.string() })),
   actions: v.array(v.looseObject({ highRisk: v.boolean(), id: v.string(), method: v.string(), write: v.boolean() })),
@@ -145,7 +149,7 @@ const inspectionSchema = v.object({
   status: v.picklist(["connected", "disconnected", "reauth_required", "revoked"]),
 })
 const approvalSchema = v.looseObject({
-  action: v.string(), actor: v.string(), createdAt: v.string(), id: v.string(), input: v.unknown(), name: v.string(),
+  action: v.string(), actor: v.string(), createdAt: instantSchema, id: v.string(), input: v.unknown(), name: v.string(),
   status: v.picklist(["approved", "denied", "executed", "failed", "pending"]),
 })
 const connectionResponse = v.looseObject({ connection: inspectionSchema })
@@ -156,10 +160,10 @@ const activityResponse = v.looseObject({ activity: v.array(v.looseObject({
   operation: v.optional(v.string()), outcome: v.string(), timestamp: v.string(),
 })) })
 
-const managementRouteFix = "If the management route is not mounted, configure `connections: { management: { actor } }` in the production build. See https://vitehub.dev/docs/connections/server-api#management-routes."
+const managementRouteFix = "If the management route is not mounted, set `connections: { management: true }` in the production build. See https://vitehub.dev/docs/connections/server-api#management-routes."
 
 function statusFix(status: number, code: string | undefined): string | undefined {
-  if (status === 401 || status === 403) return "Pass --cookie (or set VITEHUB_CONNECTIONS_COOKIE) with a session that the app's Connections actor accepts."
+  if (status === 401 || status === 403) return "Set VITEHUB_CONSOLE_PRIVATE_KEY_<NAME> to the private key of a VITEHUB_CONSOLE_KEY_<NAME> of the app, or pass --cookie (or set VITEHUB_CONNECTIONS_COOKIE) with a session that the app's Connections actor accepts."
   if (status === 404 && !code) return managementRouteFix
   return undefined
 }
@@ -171,10 +175,12 @@ async function request<T>(parsed: ParsedArgs, options: ConnectionsCliOptions, bo
   let response: Response
   let text: string
   try {
+    const payload = JSON.stringify(body)
     const init: RequestInit = {
-      body: JSON.stringify(body),
+      body: payload,
       headers: {
         ...Object.fromEntries(parsed.credentials),
+        ...(parsed.signingKey ? await signConsoleRequest({ body: payload, caller: { via: "cli" }, key: parsed.signingKey, method: "POST", url: endpoint }) : {}),
         "content-type": "application/json",
         origin: base.origin,
       },
@@ -219,14 +225,14 @@ function describeConnection(connection: ConnectionInspection): string {
   const lines = [
     `${connection.name}  ${connection.provider}  ${connection.status}${connection.account?.email ? `  ${connection.account.email}` : ""}${connection.account?.handle ? `  @${connection.account.handle}  ${connection.account.id}` : ""}`,
   ]
-  if (connection.chatgpt) lines.push(`  plan: ${connection.chatgpt.plan}`, `  expires: ${connection.expiresAt ?? "none"}`, `  host: ${connection.chatgpt.hostId}`, `  client: ${connection.chatgpt.clientId ?? "not registered"}`)
+  if (connection.chatgpt) lines.push(`  plan: ${connection.chatgpt.plan}`, `  expires: ${connection.expiresAt?.toISOString() ?? "none"}`, `  host: ${connection.chatgpt.hostId}`, `  client: ${connection.chatgpt.clientId ?? "not registered"}`)
   if (connection.keySource === "fallback") lines.push(connection.keyError ? `  key: provider fallback failed (${connection.keyError})` : "  key: provider fallback")
   if (connection.scopes.missing.length) lines.push(`  missing scopes: ${connection.scopes.missing.join(" ")}`)
   return lines.join("\n")
 }
 
 function describeApproval(approval: ConnectionApproval): string {
-  return `${approval.id}  ${approval.status}  ${approval.name}  ${approval.action}  ${approval.actor}  ${approval.createdAt}`
+  return `${approval.id}  ${approval.status}  ${approval.name}  ${approval.action}  ${approval.actor}  ${approval.createdAt.toISOString()}`
 }
 
 function warnMissingCodex(connection: ConnectionInspection, parsed: ParsedArgs, context: CliContext): void {
@@ -526,6 +532,7 @@ function usage(): string {
     "Options:",
     "  --url <url>   App URL, including its base path. Defaults to VITEHUB_CONNECTIONS_URL, then the running dev server of this project.",
     "  --cookie <value>  App session cookie (or VITEHUB_CONNECTIONS_COOKIE) that the app's Connections actor accepts.",
+    "  Without --cookie, VITEHUB_CONSOLE_PRIVATE_KEY_<NAME> signs the request. The app accepts the matching VITEHUB_CONSOLE_KEY_<NAME>.",
     "  --port <port> Loopback callback port for connect. The OAuth client must allow http://127.0.0.1:<port>/callback.",
     "  --json        Print JSON.",
     "",

@@ -133,7 +133,7 @@ afterEach(async () => {
 
 afterAll(async () => {
   if (!sql) return
-  for (const name of tables) await sql`drop table if exists ${sql(name)}`
+  for (const name of tables) await sql`drop table if exists ${sql(name)}, ${sql(`${name}_dedupe`)}`
   await sql.end()
 })
 
@@ -166,6 +166,39 @@ describe("postgres Queue connection", () => {
 })
 
 describe.skipIf(!url)("postgres Queue provider", () => {
+  it("starts with preprovisioned tables and a DML-only role", async () => {
+    const admin = sql!
+    const name = table()
+    const schema = admin(`${name}_schema`)
+    const roleName = `${name}_runtime`
+    const role = admin(roleName)
+    const connection = new URL(url!)
+    connection.searchParams.set("search_path", `${name}_schema`)
+    await admin`create schema ${schema}`
+    let runtime: PostgresQueueEngine | undefined
+    try {
+      await admin`create role ${role}`
+      await engine({ connection: { url: connection.href }, table: name }).status()
+      await admin`grant usage on schema ${schema} to ${role}`
+      await admin`grant select, insert, update, delete on all tables in schema ${schema} to ${role}`
+      connection.searchParams.set("role", roleName)
+      runtime = engine({ connection: { url: connection.href }, table: name })
+      await runtime.start()
+      await runtime.status()
+      const client = createPostgresQueueClient(runtime, "jobs")
+      const options = { dedupeFor: "1h", idempotencyKey: "key" } as const
+      const [error, receipt] = await client.send({}, options)
+      expect(error).toBeUndefined()
+      expect(receipt).toEqual({ messageId: expect.any(String), status: "queued" })
+      expect(await client.send({}, options)).toEqual([undefined, { messageId: receipt?.messageId, status: "duplicate" }])
+    }
+    finally {
+      await runtime?.close()
+      await admin`drop schema ${schema} cascade`
+      await admin`drop role if exists ${role}`
+    }
+  })
+
   it.each(["URL", "borrowed client"])("claims and retries jobs without postgres.js type discovery (%s)", async (source) => {
     const name = table()
     const connectionUrl = new URL(url!)
@@ -231,7 +264,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const [, nullSent] = await client.send(null)
     const [, emptySent] = await client.send(undefined)
     await until(async () => ran.length, count => count === 3)
-    expect(ran.find(job => job.id === sent?.messageId)).toEqual({ attempts: 1, enqueuedAt: expect.any(String), id: sent?.messageId, payload: { hello: "world" }, retry: expect.any(Function), signal: expect.any(AbortSignal) })
+    expect(ran.find(job => job.id === sent?.messageId)).toEqual({ attempts: 1, enqueuedAt: expect.any(Date), id: sent?.messageId, payload: { hello: "world" }, retry: expect.any(Function), signal: expect.any(AbortSignal) })
     expect(ran.find(job => job.id === nullSent!.messageId)?.payload).toBeNull()
     expect(ran.find(job => job.id === emptySent!.messageId)?.payload).toBeUndefined()
     await until(() => consumer.jobs(), jobs => jobs.length === 0)
@@ -445,13 +478,53 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const [, first] = await client.send({ n: 1 }, { delay: "1m", idempotencyKey: "order-1" })
     const [, second] = await client.send({ n: 2 }, { delay: "1m", idempotencyKey: "order-1" })
     const [, batch] = await client.sendBatch([{ payload: { n: 3 }, idempotencyKey: "order-2" }, { payload: { n: 4 }, idempotencyKey: "order-2" }, { payload: { n: 5 }, idempotencyKey: "order-1" }], { delay: "1m" })
-    expect(second?.messageId).toBe(first?.messageId)
-    expect(batch![1]!.messageId).toBe(batch![0]!.messageId)
-    expect(batch![2]!.messageId).toBe(first?.messageId)
+    expect(first).toEqual({ messageId: expect.any(String), status: "queued" })
+    expect(second).toEqual({ messageId: first?.messageId, status: "duplicate" })
+    expect(batch).toEqual([
+      { messageId: expect.any(String), status: "queued" },
+      { messageId: batch?.[0]?.messageId, status: "duplicate" },
+      { messageId: first?.messageId, status: "duplicate" },
+    ])
     expect(await producer.jobs()).toHaveLength(2)
     expect((await producer.job(first!.messageId!))?.payload).toEqual({ n: 1 })
     const [, other] = await createPostgresQueueClient(producer, "other").send({}, { delay: "1m", idempotencyKey: "order-1" })
     expect(other?.messageId).not.toBe(first?.messageId)
+  })
+
+  it("keeps a key taken for dedupeFor after the job has run, until the window ends", async () => {
+    const producer = engine({ table: table() })
+    const client = createPostgresQueueClient(producer, "jobs")
+    const [, first] = await client.send({ n: 1 }, { dedupeFor: "1h", idempotencyKey: "capture:a.com" })
+    await producer.clear()
+    expect(await producer.jobs()).toHaveLength(0)
+
+    const [, again] = await client.send({ n: 2 }, { idempotencyKey: "capture:a.com" })
+    expect(again?.messageId).toBe(first?.messageId)
+    expect(await producer.jobs()).toHaveLength(0)
+    const [, other] = await client.send({ n: 3 }, { dedupeFor: "1h", idempotencyKey: "capture:b.com" })
+    expect(other?.messageId).not.toBe(first?.messageId)
+
+    await sql!.unsafe(`update "${tables.at(-1)}_dedupe" set until = now() - interval '1 second'`)
+    const [, next] = await client.send({ n: 4 }, { dedupeFor: "1h", idempotencyKey: "capture:a.com" })
+    expect(next?.messageId).not.toBe(first?.messageId)
+    expect(await producer.jobs()).toHaveLength(2)
+    expect((await client.send({}, { dedupeFor: "1h" }))[0]).toMatchObject({ code: "QUEUE_DEDUPE_NEEDS_KEY" })
+  })
+
+  it("holds the accepted ID when a live job gains a dedupe window", async () => {
+    const producer = engine({ table: table() })
+    const client = createPostgresQueueClient(producer, "jobs")
+    const key = { idempotencyKey: "existing" }
+    const [error, first] = await client.send({}, { ...key, delay: "1h" })
+    expect(error).toBeUndefined()
+    expect(first).toEqual({ messageId: expect.any(String), status: "queued" })
+    const duplicate = { ...first, status: "duplicate" }
+    expect(await client.send({}, { ...key, dedupeFor: "1h" })).toEqual([undefined, duplicate])
+    const [job] = await producer.jobs()
+    await sql!`delete from ${sql!(tables.at(-1)!)} where message_id = ${job!.id}`
+    expect(await client.send({}, key)).toEqual([undefined, duplicate])
+    expect(await client.send({}, { ...key, dedupeFor: "1h" })).toEqual([undefined, duplicate])
+    expect(await producer.jobs()).toEqual([])
   })
 
   it("pages jobs with a cursor, keeps jobs created at the same time once, and ends without a cursor", async () => {
@@ -522,7 +595,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     expect(attempts).toEqual([1, 2, 3, 4])
     const dead = await consumer.job(id)
     expect(dead).toMatchObject({ attempts: 4, error: { message: "[vitehub] Queue Delivery failed." }, payload: { key: 1 }, state: "dead" })
-    expect(dead?.failedAt).toEqual(expect.any(String))
+    expect(dead?.failedAt).toEqual(expect.any(Date))
     expect(await consumer.status()).toMatchObject({ durability: "shared", queues: { jobs: { dead: 1, pending: 0, running: 0 } } })
 
     fail = false
@@ -558,7 +631,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const failed = Date.now()
     const [, sent] = await createPostgresQueueClient(consumer, "jobs").send({})
     const [job] = await until(() => consumer.jobs(), jobs => jobs[0]?.attempts === 1 && jobs[0].state === "pending", 10_000)
-    expect(Date.parse(job!.availableAt)).toBeGreaterThanOrEqual(failed + 9_000)
+    expect(job!.availableAt.getTime()).toBeGreaterThanOrEqual(failed + 9_000)
     expect(await consumer.job(sent!.messageId!)).toMatchObject({ attempts: 1, state: "pending" })
   }, 20_000)
 
@@ -568,8 +641,8 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const failed = Date.now()
     await createPostgresQueueClient(consumer, "jobs").send({})
     const [job] = await until(() => consumer.jobs(), jobs => jobs[0]?.attempts === 1 && jobs[0].state === "pending", 10_000)
-    expect(Date.parse(job!.availableAt)).toBeGreaterThanOrEqual(failed + 2_000)
-    expect(Date.parse(job!.availableAt)).toBeLessThan(failed + 10_000)
+    expect(job!.availableAt.getTime()).toBeGreaterThanOrEqual(failed + 2_000)
+    expect(job!.availableAt.getTime()).toBeLessThan(failed + 10_000)
   }, 20_000)
 
   it("runs a job again after the job.retry delay and counts the attempt", async () => {
@@ -580,7 +653,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const started = Date.now()
     const [, sent] = await createPostgresQueueClient(consumer, "jobs").send({})
     const [job] = await until(() => consumer.jobs(), jobs => jobs[0]?.attempts === 1 && jobs[0].state === "pending", 10_000)
-    expect(Date.parse(job!.availableAt)).toBeGreaterThanOrEqual(started + 1_000)
+    expect(job!.availableAt.getTime()).toBeGreaterThanOrEqual(started + 1_000)
     expect(job!.error).toBeUndefined()
     await until(() => consumer.job(sent!.messageId!), found => found === undefined, 10_000)
     expect(attempts).toEqual([1, 2])
@@ -666,8 +739,8 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       const store = await getQueueRuntimeJobStore()
       expect(store?.base).toBe(`postgres://${new URL(url!).hostname}:${new URL(url!).port}${new URL(url!).pathname} (table vitehub_queue_jobs)`)
       const [pending] = await store!.jobs()
-      expect(pending?.availableAt).toBe(new Date(pending!.availableAt).toISOString())
-      expect(Date.parse(pending!.availableAt) - Date.now()).toBeGreaterThan(50_000)
+      expect(pending?.availableAt).toBeInstanceOf(Date)
+      expect(pending!.availableAt.getTime() - Date.now()).toBeGreaterThan(50_000)
     }
     finally {
       await closePostgresQueues()
@@ -1159,7 +1232,7 @@ describe.skipIf(!url)("postgres Queue sends in a Database transaction", () => {
         await expect(tx.execute("select 1")).resolves.toBeDefined()
       })
       const [driverError] = await namedQueueHandle(queue).send("no-transaction", { transaction: db as unknown as QueueTransaction })
-      expect(driverError).toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH", why: expect.stringContaining("not a Drizzle transaction") })
+      expect(driverError).toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH", why: expect.stringContaining("not the `tx` of `db.transaction()`") })
       await expect(namedQueueHandle(queue).send("outside", { delay: "1h" })).resolves.toMatchObject([undefined, { status: "queued" }])
       const other = postgres(otherUrl(), { onnotice: () => {} })
       try {

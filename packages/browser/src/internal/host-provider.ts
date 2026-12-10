@@ -2,6 +2,7 @@ import runtimeConfig from "#vitehub/browser/runtime"
 
 export const browserCdpUrlVariable = "BROWSER_CDP_URL"
 export const browserExecutablePathVariable = "BROWSER_EXECUTABLE_PATH"
+export const browserCdpEgressVariable = "BROWSER_CDP_EGRESS"
 
 function workerEnv(): Record<string, unknown> | undefined {
   // SAFETY: Nitro's Cloudflare entry sets the Worker env on this global for each request; values stay unknown.
@@ -23,6 +24,11 @@ export function activeBrowserDriver(): string | undefined {
   const driver = runtimeConfig.driver
   if (driver === "local" && globalThis.process?.env?.[browserCdpUrlVariable]?.trim()) return "cdp"
   return driver
+}
+
+/** True when `BROWSER_CDP_EGRESS=vitehub-sidecar` says that the remote Chromium is a ViteHub Browser sidecar. */
+export function usesBrowserSidecar(): boolean {
+  return globalThis.process?.env?.[browserCdpEgressVariable]?.trim() === "vitehub-sidecar"
 }
 
 /** Says why no provider is set, for `BROWSER_UNAVAILABLE`. */

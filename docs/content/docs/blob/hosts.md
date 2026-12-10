@@ -36,7 +36,7 @@ The Cloudflare column is an R2 binding. A Cloudflare store without a binding use
 Two reads work on every host and have no flag:
 
 - `blob.stream(pathname, { range })` reads only the bytes of the range on R2, S3, MinIO, GCS, and Azure. `fs`, Vercel, and Netlify read the object and cut the range from it.
-- `blob.url(pathname)` returns the public URL, or `null`. `fs`, Netlify, an R2 binding, and a private Vercel store have none. Use `blob.sign()` or `blob.serve()` there.
+- `blob.url(pathname)` returns the public URL, or `null`. `fs`, Netlify, an R2 binding, and a private Vercel store have none, so when `blob.serve` serves the store, they return the served URL. Otherwise use `blob.sign()`.
 
 ## Read and write blobs during development
 

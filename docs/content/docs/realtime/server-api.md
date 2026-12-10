@@ -17,7 +17,7 @@ icon: i-lucide-code-2
 | `useRealtimeTiptap` from `vite-hub/realtime/vue` | Connect a Vue TipTap editor, fields, presence, saves, and resets. |
 | `connectRealtimeRoom` from `vite-hub/realtime/client` | Join one room for [presence without an editor](/docs/realtime/presence#presence-without-an-editor), in any framework. |
 | `@vite-hub/realtime/client/browser.js` | The same client as one prebuilt ES module, for a script on [another site](/docs/realtime/presence#from-another-site) that has no bundler. |
-| `useRealtime` from `vite-hub/realtime/server` | Get a room with `useRealtime(name).room(id)`. Its `refresh()`, `request()`, `notify()`, and `people()` return `[error, data]` ([Requests to a browser](/docs/realtime/presence#requests-to-a-browser), [Notices to every browser](/docs/realtime/presence#notices-to-every-browser)). `capabilities` tells what the room driver supports. |
+| `useRealtime` from `vite-hub/realtime` | Get a room with `useRealtime(name).room(id)`. Its `refresh()`, `request()`, `notify()`, and `people()` return `[error, data]` ([Requests to a browser](/docs/realtime/presence#requests-to-a-browser), [Notices to every browser](/docs/realtime/presence#notices-to-every-browser)). `capabilities` tells what the room driver supports. |
 | `isRealtimeAvailable` from `vite-hub/realtime/server` | Check if this build has a room driver ([Builds without Realtime](/docs/realtime/configure#builds-without-realtime)). |
 | `workspaceDocument` from `vite-hub/realtime/server` | The Workspace document adapter, to wrap or combine. |
 | `blobDocument` from `vite-hub/realtime/server` | A document adapter that stores each document as one Blob file ([Blob documents](#blob-documents)). |
@@ -371,7 +371,7 @@ carets out.
 | Client call | Endpoint | Result |
 | --- | --- | --- |
 | Idle save | none | 2 s after the last edit, at most 10 s, and when the last client leaves ([Configure](/docs/realtime/configure#control-saves)). |
-| `realtime.save()` | `POST …?document=save` | Saves now, including every edit this client sent. Returns `[error, saved]`, where `saved` is `{ digest, document, issues, savedAt, savedBy, error }`. |
+| `realtime.save()` | `POST …?document=save` | Saves now, including every edit this client sent. Returns `[error, saved]`, where `saved` is `{ digest, document, issues, savedAt, savedBy, error }`. `savedAt` is a `Date`, or `null`. The Y.Map `status` and the HTTP response keep it as an ISO string. |
 | `realtime.refresh()` | `POST …?document=refresh` | Reloads the stored digest. If it changed, re-seeds the room and resets clients. Returns `[error, { digest, reseeded }]`. |
 | `realtime.history.checkpoint()` | `POST …?history=checkpoint` | Saves, then records a history entry through the adapter, in one room operation. Returns `[error, checkpoint]`: the save plus `snapshot`. |
 
@@ -396,7 +396,7 @@ write. The open room re-seeds and resets its clients at once, so people see
 the change without a browser `refresh()`:
 
 ```ts [server/api/pages/[id].put.ts] fragment
-import { useRealtime } from 'vite-hub/realtime/server'
+import { useRealtime } from 'vite-hub/realtime'
 
 await db.pages.update(id, { body })
 const [error, refreshed] = await useRealtime('pages').room(id).refresh()

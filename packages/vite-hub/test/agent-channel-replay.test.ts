@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { createRequire } from "node:module"
 import { join } from "node:path"
@@ -16,7 +16,9 @@ it("journals authenticated Vite SSR dry-run replays in the configured Agent jour
   const nitroEntry = createRequire(import.meta.url).resolve("nitro/vite")
   const { nitro } = await import(nitroEntry) as { nitro: () => PluginOption }
   const { vitehub } = await import(hostEntry) as { vitehub: (options: Record<string, unknown>) => PluginOption }
-  const root = await mkdtemp(join(tmpdir(), "vitehub-replay-console-"))
+  const directory = await mkdtemp(join(tmpdir(), "vitehub-replay-console-"))
+  const root = join(directory, "app")
+  await mkdir(root)
   const packageRoot = fileURLToPath(new URL("../../agent", import.meta.url))
   const databaseUrl = `file:${join(root, "configured-journal.sqlite")}`
   let server: Awaited<ReturnType<typeof createServer>> | undefined
@@ -79,5 +81,11 @@ export default defineAgent({ runtime: false, workspace: { mode: 'read' },
     expect(failed.rows).toHaveLength(1)
     expect(JSON.parse(String(failed.rows[0].record)).error).toMatchObject({ code: "CHANNEL_DELIVERY_REQUIRED" })
 
-  } finally { await server?.close(); client.close(); await rm(root, { recursive: true, force: true }) }
+  }
+  finally {
+    await server?.close()
+    client.close()
+    await rename(root, join(directory, "closed"))
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 })
+  }
 }, 60_000)

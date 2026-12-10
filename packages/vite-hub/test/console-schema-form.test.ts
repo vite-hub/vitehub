@@ -16,10 +16,14 @@ import {
 } from "../src/console/runtime/client/documents.ts"
 import {
   compactConsoleFieldValues,
+  consoleEnumControl,
+  consoleEnumListValue,
   consoleFieldIssueMessage,
   consoleItemTitle,
   consoleFieldLabel,
+  consolePairedFields,
   consoleFieldValueIssue,
+  consoleHexColor,
   consoleSchemaDefaults,
   consoleSchemaItemValue,
   consoleTextInputAttributes,
@@ -102,7 +106,7 @@ describe("Console schema form model", () => {
         },
       },
       rows: { type: "array", items: { type: "array", items: { type: "string" } } },
-      menus: { type: "array", items: { type: "string", enum: ["product", "company"] } },
+      menus: { type: "array", uniqueItems: true, items: { type: "string", enum: ["product", "company"] } },
       video: { type: "object", properties: { src: { type: "string" } } },
     },
   }
@@ -119,14 +123,15 @@ describe("Console schema form model", () => {
     ])
     expect(fields.productMenu?.fields?.[0]).toMatchObject({ kind: "list", item: { kind: "object" } })
     expect(fields.rows).toMatchObject({ kind: "list", item: { kind: "string-list" } })
-    expect(fields.menus).toMatchObject({ kind: "list", item: { kind: "enum", enum: ["product", "company"] } })
+    expect(fields.menus).toMatchObject({ kind: "enum-list", enum: ["product", "company"] })
+    expect(fields.menus?.item).toBeUndefined()
   })
 
   it("starts new list items from their schema", () => {
     const fields = Object.fromEntries(describeConsoleSchemaFields(site).map(field => [field.name, field]))
     expect(consoleSchemaItemValue(fields.navigation!.item!)).toEqual({})
     expect(consoleSchemaItemValue(fields.rows!.item!)).toEqual([])
-    expect(consoleSchemaItemValue(fields.menus!.item!)).toBe("product")
+    expect(consoleSchemaItemValue(fields.menus!)).toEqual([])
   })
 
   it("titles list items by their label, name, or title field", () => {
@@ -136,7 +141,7 @@ describe("Console schema form model", () => {
     expect(consoleItemTitle(item, {})).toEqual({ title: "" })
     const group = describeConsoleSchemaFields({ type: "object", properties: { footer: { type: "array", items: { type: "object", properties: { title: { type: "string" }, links: site.properties.navigation } } } } })[0]!.item!
     expect(consoleItemTitle(group, { title: "Company", links: [{ label: "About", to: "/about" }] })).toEqual({ detail: "Links 1", title: "Company" })
-    const enumItem = describeConsoleSchemaFields(site).find(field => field.name === "menus")!.item!
+    const enumItem = describeConsoleSchemaFields(site).find(field => field.name === "navigation")!.item!.fields!.find(field => field.name === "menu")!
     expect(consoleItemTitle(enumItem, "company")).toEqual({ title: "company" })
   })
 
@@ -194,6 +199,151 @@ describe("Console schema form model", () => {
       { autocomplete: "email", inputmode: "email", type: "email" },
       { type: "text" },
     ])
+  })
+
+  it("shows small enums of a field that always has a value as a segmented control", () => {
+    const fields = Object.fromEntries(describeConsoleSchemaFields({
+      type: "object",
+      properties: {
+        status: { type: "string", enum: ["draft", "review", "live"] },
+        category: { type: "string", enum: ["guide", "release"], default: "guide" },
+        level: { type: "integer", enum: [1, 2, 3] },
+        tone: { type: "string", enum: ["calm", "loud"] },
+        size: { type: "string", enum: ["small", "medium", "large", "huge"] },
+        region: { type: "string", enum: ["Northern Europe", "Southeast Asia", "Americas"] },
+      },
+      required: ["status", "level", "size", "region"],
+    }).map(field => [field.name, field]))
+    expect(Object.fromEntries(Object.entries(fields).map(([name, field]) => [name, consoleEnumControl(field)]))).toEqual({
+      status: "segmented",
+      category: "segmented",
+      level: "segmented",
+      tone: "select",
+      size: "select",
+      region: "select",
+    })
+  })
+
+  it("chooses many enum values as checkboxes or one menu, in schema order", () => {
+    const many = Array.from({ length: 20 }, (_, index) => `topic-${index + 1}`)
+    const fields = Object.fromEntries(describeConsoleSchemaFields({
+      type: "object",
+      properties: {
+        channels: { type: "array", uniqueItems: true, items: { type: "string", enum: ["email", "sms", "push"] } },
+        topics: { type: "array", items: { type: "string", enum: many }, uniqueItems: true },
+        sizes: { type: "array", uniqueItems: true, items: { type: "integer", enum: [1, 2, 3, 4, 5] } },
+      },
+      required: ["channels"],
+    }).map(field => [field.name, field]))
+    expect(Object.values(fields).map(field => [field.kind, field.enum?.length, consoleEnumControl(field)])).toEqual([
+      ["enum-list", 3, "checkboxes"],
+      ["enum-list", 20, "select"],
+      ["enum-list", 5, "checkboxes"],
+    ])
+    expect(consoleEnumListValue(fields.channels!, ["push", "email"])).toEqual(["email", "push"])
+    expect(consoleEnumListValue(fields.topics!, ["topic-20", "old", "topic-2", "topic-11"])).toEqual(["topic-2", "topic-11", "topic-20"])
+    expect(consoleEnumListValue(fields.sizes!, [5, 1])).toEqual([1, 5])
+    expect(consoleEnumListValue(fields.channels!, undefined)).toEqual([])
+    expect(consoleFieldValueIssue(fields.channels!, [])).toBe("Channels is required.")
+    expect(consoleValueSummary(fields.channels, ["email", "push"])).toBe("email, push")
+  })
+
+  it("shows a color() field as a color control that checks hex values", () => {
+    const [accent, background] = describeConsoleSchemaFields({
+      type: "object",
+      properties: {
+        accent: { type: "string", pattern: "^#[0-9a-fA-F]{6}$", "x-vitehub-color": true },
+        background: { anyOf: [{ type: "string", pattern: "^#[0-9a-fA-F]{6}$", "x-vitehub-color": true }, { type: "null" }] },
+      },
+      required: ["accent"],
+    })
+    expect([accent?.kind, background?.kind]).toEqual(["color", "color"])
+    expect(consoleHexColor("#1E90FF")).toBe("#1e90ff")
+    expect(["1e90ff", "#fff", "blue", undefined].map(consoleHexColor)).toEqual([undefined, undefined, undefined, undefined])
+    expect(consoleFieldValueIssue(accent!, "#1e90ff")).toBeUndefined()
+    expect(consoleFieldValueIssue(accent!, "blue")).toBe("Accent must be a hex color with six digits after the #.")
+    expect(consoleFieldValueIssue(accent!, "#11223380")).toBe("Accent must be a hex color with six digits after the #.")
+    expect(consoleFieldValueIssue(accent!, "")).toBe("Accent is required.")
+    expect(consoleFieldValueIssue(background!, "")).toBeUndefined()
+    expect(consoleSchemaItemValue(accent!)).toBe("")
+    expect(humanizeConsoleFieldIssues([accent!], [{ field: "accent", message: "Expected a hex color, such as #1e90ff.", path: [] }])[0]?.message)
+      .toBe("Accent must be a hex color with six digits after the #.")
+    expect(consoleFieldValueIssue(background!, "   ")).toBe("Background must be a hex color with six digits after the #.")
+    expect(compactConsoleFieldValues([background!], { background: "" })).toEqual({})
+    expect(compactConsoleFieldValues([background!], { background: "   " })).toEqual({ background: "   " })
+  })
+
+  it("keeps custom color validation messages with different constraints", () => {
+    const message = "Expected a hex color with an alpha channel."
+    expect(consoleFieldIssueMessage("Accent", message)).toBe(message)
+  })
+
+  it("shows a markdown() field as a full-width Markdown editor", () => {
+    const [hours, notes] = describeConsoleSchemaFields({
+      type: "object",
+      properties: {
+        hours: { type: "string", contentMediaType: "text/markdown", "x-vitehub-markdown": true },
+        notes: { anyOf: [{ type: "string", contentMediaType: "text/markdown", "x-vitehub-markdown": true }, { type: "null" }] },
+      },
+      required: ["hours"],
+    })
+    expect([hours?.kind, notes?.kind]).toEqual(["markdown", "markdown"])
+    expect(consoleFieldValueIssue(hours!, "**Open** daily\n")).toBeUndefined()
+    expect(consoleFieldValueIssue(hours!, "")).toBe("Hours is required.")
+    expect(consoleFieldValueIssue(notes!, "")).toBeUndefined()
+    expect(consoleSchemaItemValue(hours!)).toBe("")
+  })
+
+  it("pairs short fields that follow each other and keeps strings and other fields full width", () => {
+    const fields = describeConsoleSchemaFields({
+      type: "object",
+      properties: {
+        date: { type: "string", format: "date" },
+        category: { type: "string", enum: ["guide", "release"] },
+        status: { type: "string", enum: ["draft", "live"], default: "draft" },
+        summary: { type: "string", maxLength: 500 },
+        price: { type: "number" },
+        stock: { type: "integer" },
+        featured: { type: "boolean" },
+        accent: { type: "string", "x-vitehub-color": true },
+        publishedAt: { type: "string", format: "date-time" },
+        author: { type: "string" },
+        tags: { type: "array", items: { type: "string" } },
+        hours: { type: "string", "x-vitehub-markdown": true },
+        sku: { type: "string" },
+        title: { type: "string", maxLength: 60 },
+      },
+    })
+    expect(fields.filter(field => field.short).map(field => field.name))
+      .toEqual(["date", "category", "price", "stock", "featured", "accent", "publishedAt"])
+    expect([...consolePairedFields(fields)]).toEqual(["date", "category", "price", "stock", "featured", "accent"])
+    expect([...consolePairedFields(fields.filter(field => field.name !== "date"))]).toEqual(["price", "stock", "featured", "accent"])
+  })
+
+  it("describes document references, one and many, and pairs a single reference", () => {
+    const fields = describeConsoleSchemaFields({
+      type: "object",
+      properties: {
+        author: { type: "string", minLength: 1, "x-vitehub-document": { collection: "authors" } },
+        date: { type: "string", format: "date" },
+        related: { type: "array", items: { type: "string", minLength: 1, "x-vitehub-document": { collection: "posts" } } },
+        editor: { anyOf: [{ type: "string", "x-vitehub-document": { collection: "authors" } }, { type: "null" }] },
+      },
+      required: ["author"],
+    })
+    expect(fields.map(({ collection, kind, name, short }) => ({ collection, kind, name, short }))).toEqual([
+      { collection: "authors", kind: "reference", name: "author", short: true },
+      { collection: undefined, kind: "date", name: "date", short: true },
+      { collection: "posts", kind: "reference-list", name: "related", short: undefined },
+      { collection: "authors", kind: "reference", name: "editor", short: true },
+    ])
+    expect([...consolePairedFields(fields)]).toEqual(["author", "date"])
+    const [author, , related] = fields
+    expect(consoleSchemaItemValue(author!)).toBe("")
+    expect(consoleSchemaItemValue(related!)).toEqual([])
+    expect(consoleFieldValueIssue(author!, "")).toBe("Author is required.")
+    expect(consoleFieldValueIssue(author!, "ada")).toBeUndefined()
+    expect(consoleFieldValueIssue(related!, ["gone"])).toBeUndefined()
   })
 
   it("keeps acronyms in field labels", () => {

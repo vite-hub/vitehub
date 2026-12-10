@@ -19,7 +19,7 @@ import { hubSource } from "@vite-hub/source/vite"
 import { parsePublicOrigin } from "@vite-hub/runtime/internal/public-url"
 import { viteHubHintsPlugin } from "@vite-hub/internal/hints"
 import { composeNitroCloudflareProviderOutput, contributeCloudflareProviderOutput, createProviderDeploymentOutputGenerationState, finalizeProviderDeploymentOutputs, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
-import { collapseWranglerConfigFile, defaultCloudflareCompatibilityDate } from "@vite-hub/internal/build/cloudflare"
+import { collapseWranglerConfigFile, defaultCloudflareCompatibilityDate, renderCloudflareWorkerEnvPlugin } from "@vite-hub/internal/build/cloudflare"
 import { collectDeploymentEnv, describeDeploymentPlanOutput, finalizeDeploymentPlanOutput, mergeDeploymentEnv } from "@vite-hub/internal/build/deployment-plan-output"
 import type { DeploymentDeployManifest, DeploymentEnvEntry } from "@vite-hub/internal/build/deployment-plan-output"
 import { denoServerPackagesPlugin, finalizeDenoDeploymentOutput, type DenoServerPackages } from "@vite-hub/internal/build/deno-runtime-packages"
@@ -57,6 +57,7 @@ import { defaultHealthRoute, healthVitePlugin, type HealthOptions } from "./heal
 import { resolveDeployManifest, writeIndexNowKeyFile, type DeployOptions } from "./deploy-options.ts"
 import { viteHubSeoPlugin, type SeoOptions } from "./seo/vite.ts"
 import { envStartCheckVitePlugin } from "./env-start-check-vite.ts"
+import { generatedNitroPlugin } from "./generated-nitro-plugin.ts"
 import { requestPolicyVitePlugin, trustProxyEnvPlugin, type SameOriginWritesOptions } from "./request-policy-vite.ts"
 import { resolveSecurityPolicy, type SecurityOptions } from "./security-vite.ts"
 import { redirectsVitePlugin, resolveRedirectsPolicy, type RedirectsOptions } from "./redirects-vite.ts"
@@ -1029,7 +1030,7 @@ function deploymentNitroModule(
         removeCheck = nitro.hooks.hookOnce("compiled", async () => {
           if (nitro.options.cloudflare?.deployConfig === false) return
           const project = readProjectWranglerConfig(nitro.options.rootDir)
-          await assertCloudflareResources(nitro.options.output.serverDir, resolvedPlugins() ?? [], { project, realtime })
+          await assertCloudflareResources(nitro.options.output.serverDir, resolvedPlugins() ?? [], { project, realtime, rootDir: nitro.options.rootDir })
         })
       })
     }
@@ -1222,7 +1223,7 @@ function deploymentPlugins(
             const database = resolvedDatabase ?? (options.database === true ? {} : options.database)
             const databaseRoot = resolve(root, database.projectRoot ?? ".")
             const externalBindings = explicitWranglerD1Bindings(Reflect.get(config, "nitro"), readProjectWranglerConfig(root))
-            setResolvedFeatureOptions(config, "database", withCloudflareD1Default(database, name, () => usesOnlyPostgresDatabases(databaseRoot, resolvedDatabase?.nuxtServerDirs), externalBindings))
+            setResolvedFeatureOptions(config, "database", withCloudflareD1Default(database, name, () => usesOnlyPostgresDatabases(databaseRoot, resolvedDatabase?.nuxtServerDirs, database), externalBindings))
           }
           const configuredQueue = queueConfigObject(options.queue)
           if (requestedServices.includes("queue") && plan.services.queue.supported && (options.queue === true || configuredQueue)) {
@@ -1742,6 +1743,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       blob: blobStoreNames,
     }))
   }
+  if (plan.host === "cloudflare") plugins.push({ ...generatedNitroPlugin("vite-hub/cloudflare-worker-env", "cloudflare-worker-env.mjs", renderCloudflareWorkerEnvPlugin, { position: "start" }), apply: "build" })
   if (envPlugin) plugins.push(envStartCheckVitePlugin(plan.host, () => envPlugin.api.getServerEnvRegistry()))
   const redirects = resolveRedirectsPolicy(options.redirects)
   if (redirects) plugins.push(redirectsVitePlugin(redirects))

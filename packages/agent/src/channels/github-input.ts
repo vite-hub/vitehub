@@ -23,7 +23,7 @@ import {
   type GitHubPullRequestRunContext,
   type GitHubPullRequestTrigger,
 } from "./github-options.ts"
-import { maybeNumber, maybeString } from "./values.ts"
+import { maybeNumber, maybeString } from "@vite-hub/channels/server/internal"
 
 export interface GitHubPullRequestWorkspacePolicy {
   enabled: boolean

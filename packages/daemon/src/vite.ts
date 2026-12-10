@@ -14,7 +14,7 @@ import { daemonBinding, daemonClassName, daemonMigrationTag } from "./cloudflare
 import { collectDaemonContributions } from "./contributions.ts"
 import { daemonErrors } from "./errors.ts"
 import { daemonMemoryBytes, defaultDaemonShutdownTimeout } from "./index.ts"
-import { prepareVercelDaemons, staleVercelDaemonFiles, vercelDaemonDockerfile } from "./vercel.ts"
+import { prepareVercelDaemons, staleVercelDaemonFiles, vercelDaemonDockerfile, vercelPrepareCommand } from "./vercel.ts"
 
 import type { ViteHubCliContributor } from "@vite-hub/internal/cli"
 import type { ObjectExpression, ScannedModule } from "@vite-hub/internal/build/scan-module"
@@ -179,7 +179,7 @@ export function renderDaemonPlugin(daemons: readonly DiscoveredDefinition[], imp
       ? [
           `import { createDatabaseDaemonStore } from ${JSON.stringify(imports.database)}`,
           `import { useDatabase } from ${JSON.stringify(imports.databases)}`,
-          `import { useLeases } from ${JSON.stringify(imports.leases)}`,
+          `import { joinTransaction, useLeases } from ${JSON.stringify(imports.leases)}`,
         ]
       : [],
     ...daemonEntries(daemons),
@@ -188,7 +188,7 @@ export function renderDaemonPlugin(daemons: readonly DiscoveredDefinition[], imp
     "  if (import.meta.prerender) return",
     `  ${start}(nitroApp, {`,
     `    daemons: ${daemonMap(daemons)},`,
-    ...database ? ["    database: () => ({ store: createDatabaseDaemonStore(() => useDatabase().db), leases: useLeases() }),"] : [],
+    ...database ? ["    database: () => ({ store: createDatabaseDaemonStore(() => useDatabase().db, { joinTransaction }), leases: useLeases() }),"] : [],
     "  })",
     "})",
     "",
@@ -203,7 +203,10 @@ function checkVercelBuild(projectRoot: string, daemons: readonly DiscoveredDaemo
     return
   }
   const stale = staleVercelDaemonFiles(projectRoot, daemons, options.vercelBuildArgs?.())
-  if (stale.length) throw daemonErrors.DAEMON_VERCEL_CONFIG_STALE({ files: stale.join(", ") })
+  if (stale.length) {
+    const missing = stale.filter(name => !existsSync(join(projectRoot, name)))
+    throw daemonErrors.DAEMON_VERCEL_CONFIG_STALE({ command: vercelPrepareCommand(projectRoot), files: stale.join(", "), missing: missing.join(", ") })
+  }
 }
 
 function checkVercelRuntime(nitro: Nitro): void {

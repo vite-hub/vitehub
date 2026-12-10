@@ -92,7 +92,7 @@ describe("custom document adapters", () => {
       { editors: [], ifDigest: "v1", reason: "idle", user: undefined },
     ])
     expect(readRealtimeStatus(client.doc)).toMatchObject({ digest: "v2", error: null, issues: [], savedBy: null })
-    expect(readRealtimeStatus(client.doc).savedAt).toEqual(expect.any(String))
+    expect(readRealtimeStatus(client.doc).savedAt).toEqual(expect.any(Date))
     client.close()
   })
 
@@ -754,7 +754,7 @@ describe("history checkpoints", () => {
 
   it("saves and records history through the adapter in one room operation", async () => {
     const memory = createMemoryAdapter({ page: { body: "Start" } })
-    const snapshot = { createdAt: "2026-10-14T00:00:00.000Z", entries: { page: { digest: "v2", type: "file" as const } }, id: "snapshot-1" }
+    const snapshot = { createdAt: new Date("2026-10-14T00:00:00.000Z"), entries: { page: { digest: "v2", type: "file" as const } }, id: "snapshot-1" }
     const checkpoint = vi.fn(async () => snapshot)
     const server = createTestServer(liveDefinition({ ...memory.adapter, checkpoint }, { history: { checkpoint: { message: "Publish" } } }))
     const client = await server.connect("page")
@@ -765,7 +765,7 @@ describe("history checkpoints", () => {
     const response = await server.post("page", "checkpoint", { state: Y.encodeStateAsUpdate(client.doc) })
 
     expect(response.status).toBe(200)
-    await expect(response.json()).resolves.toMatchObject({ digest: "v2", document: { body: "Start\n\nEdit" }, snapshot })
+    await expect(response.json()).resolves.toMatchObject({ digest: "v2", document: { body: "Start\n\nEdit" }, snapshot: { ...snapshot, createdAt: "2026-10-14T00:00:00.000Z" } })
     expect(checkpoint).toHaveBeenCalledWith(expect.objectContaining({ documentId: "page" }), { digest: "v2", message: "Publish", user: undefined })
     client.close()
   })
@@ -809,7 +809,7 @@ describe("history checkpoints", () => {
       history: {
         checkpoint: vi.fn(async () => {
           if (checkpoints++ === 0) throw Object.assign(new Error("remote moved"), { code: "WORKSPACE_CONFLICT", name: "ViteHubError" })
-          return { createdAt: "2026-10-14T00:00:00.000Z", entries: { "page.md": { digest, type: "file" } }, id: "snapshot" }
+          return { createdAt: new Date("2026-10-14T00:00:00.000Z"), entries: { "page.md": { digest, type: "file" } }, id: "snapshot" }
         }),
         rebase,
       },

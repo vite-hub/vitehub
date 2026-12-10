@@ -10,8 +10,19 @@ export { daemonErrors }
 export interface DaemonState<State> {
   /** The value that `set()` stored last, or `undefined` before the first `set()`. */
   get(): Promise<State | undefined>
-  /** Stores `value`. Resolves when the value is stored. */
-  set(value: State): Promise<void>
+  /**
+   * Stores `value`. Resolves when the value is stored. With `transaction`, it writes in that `tx` of `db.transaction()`
+   * on the Default Database, so the state commits or rolls back with the rows of the transaction.
+   */
+  set(value: State, options?: DaemonStateSetOptions): Promise<void>
+}
+
+export interface DaemonStateSetOptions {
+  /**
+   * The `tx` of a `db.transaction()` callback on the Default Database. It works only where Daemon state lives in that
+   * Database; elsewhere `set()` throws `DAEMON_STATE_TRANSACTION_UNSUPPORTED`.
+   */
+  transaction?: unknown
 }
 
 /** What `run()` gets. */
@@ -42,6 +53,12 @@ export interface DaemonDefinitionOptions<State> {
    * How long ViteHub waits for `run()` and the `onStop()` callbacks after it aborts `signal`. Default: `"25s"`.
    */
   shutdownTimeout?: Duration
+  /**
+   * Why this server keeps the Daemon off, such as a missing variable. ViteHub calls it once when the server starts. A
+   * string keeps the Daemon off: ViteHub logs it once, does not run the Daemon, and inspection shows it in `disabled`.
+   * `undefined` runs the Daemon.
+   */
+  disabled?(): string | undefined | Promise<string | undefined>
   /** The memory of the Daemon process, on hosts that run it in its own process. The build reads the literal. */
   memory?: DaemonMemory
   /**
@@ -87,6 +104,7 @@ export function daemonMemoryBytes(memory: string): number | undefined {
  */
 export function defineDaemon<State = unknown>(options: DaemonDefinitionOptions<State>): DaemonDefinition<State> {
   if (typeof options?.run !== "function") throw daemonErrors.DAEMON_DEFINITION_INVALID({ message: "defineDaemon() needs a `run` function." })
+  if (options.disabled !== undefined && typeof options.disabled !== "function") throw daemonErrors.DAEMON_DEFINITION_INVALID({ message: "The Daemon `disabled` option is not a function." })
   if (options.shutdownTimeout !== undefined) parseDuration(options.shutdownTimeout, "shutdownTimeout")
   if (options.memory !== undefined && daemonMemoryBytes(options.memory) === undefined) {
     throw daemonErrors.DAEMON_DEFINITION_INVALID({ message: `The Daemon memory ${JSON.stringify(options.memory)} is not a size such as "1GB" or "512MB".` })

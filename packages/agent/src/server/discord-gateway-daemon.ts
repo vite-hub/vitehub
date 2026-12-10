@@ -1,11 +1,11 @@
 import { isRecord } from "@vite-hub/internal/object"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
-import { channelEnvValue } from "../channel-env.ts"
-import { cleanSecret } from "../channels/values.ts"
+import { channelEnvValue } from "@vite-hub/channels/server"
+import { cleanSecret } from "@vite-hub/channels/server/internal"
 
 import type { ChannelEvent, ChannelReceiveOutcome } from "@vite-hub/channels"
-import type { ChatMention } from "../internal/chat-channel-handlers.ts"
+import type { ChatMention } from "@vite-hub/channels/adapters"
 
 /** The Discord Gateway that a Daemon connects to when no `url` is set. */
 export const discordGatewayUrl = "wss://gateway.discord.gg/?v=10&encoding=json"
@@ -311,8 +311,15 @@ async function channelReceiver(channel: string): Promise<(event: ChannelEvent<Ch
  * and hands each message that mentions the bot to `useChannel(channel).receive()`, so the handler runs once per
  * message, and through the Queue when the app has one.
  */
-export function discordGatewayDaemon(channel: string, options: DiscordGatewayDaemonOptions = {}): { run: (context: DiscordGatewayDaemonContext) => Promise<void> } {
+export function discordGatewayDaemon(channel: string, options: DiscordGatewayDaemonOptions = {}): {
+  disabled: () => Promise<string | undefined>
+  run: (context: DiscordGatewayDaemonContext) => Promise<void>
+} {
   return {
+    async disabled() {
+      if (cleanSecret(options.token ?? await channelEnvValue("discord", "botToken", {}))) return undefined
+      return `Set DISCORD_BOT_TOKEN to turn on the Discord Channel "${channel}".`
+    },
     async run({ signal, state }) {
       const token = cleanSecret(options.token ?? await channelEnvValue("discord", "botToken", { abortSignal: signal }))
       if (!token) throw agentDiagnostics.AGENT_R0896({ message: `The Discord Channel "${channel}" has an \`on.mention\` handler, so its Daemon keeps the Discord Gateway open. Set DISCORD_BOT_TOKEN.` })

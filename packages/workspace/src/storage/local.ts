@@ -1,7 +1,6 @@
 import { localStoreCapabilities } from "../core/capabilities.ts"
 import { createHash, randomUUID } from "node:crypto"
-import { readFileSync, readlinkSync } from "node:fs"
-import { constants, createReadStream, createWriteStream } from "node:fs"
+import { constants, createReadStream, createWriteStream, readFileSync, readlinkSync } from "node:fs"
 import { chmod, chown, copyFile, link, lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, rmdir, stat, utimes, writeFile } from "node:fs/promises"
 import { Readable, Transform } from "node:stream"
 import { hostname } from "node:os"
@@ -15,6 +14,7 @@ import { assertWorkspaceDigest, workspaceConflictError, workspaceError } from ".
 import { copyJsonFileMetadata } from "../core/file-metadata.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
 import { compareWorkspacePaths, contentStreamChunks, contentToBytes, isExcludedWorkspacePath, normalizeWorkspacePath, resolveInside, sha256 } from "../core/path.ts"
+import { deepFreeze } from "./freeze.ts"
 import { provideWorkspaceStoreTarget } from "./target.ts"
 import { replaceStorePath, replacementRecoveryError, type WorkspaceReplacement } from "./replacement.ts"
 
@@ -1482,7 +1482,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
 
   async getMeta(key: string): Promise<unknown> {
     await this.#moveLegacyMeta()
-    return structuredClone((await this.#readMeta()).get(key))
+    return deepFreeze((await this.#readMeta()).get(key))
   }
 
   async setMeta(key: string, value: unknown): Promise<void> {
@@ -1519,7 +1519,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
     return {
       id: await sha256({ name, entries, createdAt: Date.now() }),
       name,
-      createdAt: new Date().toISOString(),
+      createdAt: new Date(),
       entries,
     }
   }
@@ -1589,7 +1589,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
     const temp = `${this.#metaPath}.${randomUUID()}.tmp`
     await mkdir(dirname(this.#metaPath), { recursive: true })
     try {
-      await writeFile(temp, JSON.stringify(Object.fromEntries(metadata), null, 2))
+      await writeFile(temp, JSON.stringify(Object.fromEntries([...metadata].filter(([key, value]) => value !== null || !key.startsWith("workspace-file-owner:"))), null, 2))
       await rename(temp, this.#metaPath)
     }
     catch (error) {

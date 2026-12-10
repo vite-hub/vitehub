@@ -40,7 +40,7 @@ room.onChange(change => reload(change))
 | `states()` | The fields that each other client set with `setLocal()`, by client id. |
 | `setLocal(field, value)` | Sets one field of this browser's awareness state. `null` removes it. |
 | `status()` | `connecting`, `connected`, or `disconnected`. |
-| `saveStatus()` | The save status of the room document: `digest`, `savedAt`, `savedBy`, `error`, and `issues`. `undefined` until the room syncs. |
+| `saveStatus()` | The save status of the room document: `digest`, `savedAt`, `savedBy`, `error`, and `issues`. `savedAt` is a `Date`, or `null` before the first save. `undefined` until the room syncs. |
 | `notify(change)`, `onChange(listener)` | Send and receive change hints through the workspace events room. Both need `changes: true`. |
 | `onUpdate(listener)` | Runs when people, their fields, the status, or the save status change. Returns a function that removes it. |
 | `destroy()` | Leaves the room. |
@@ -84,7 +84,7 @@ room.onRequest(body => ({ title: document.title, asked: body }))
 Server code asks it with `useRealtime(definition).room(id).request(body, options?)`:
 
 ```ts fragment
-import { useRealtime } from 'vite-hub/realtime/server'
+import { useRealtime } from 'vite-hub/realtime'
 
 const [error, answer] = await useRealtime('tabs').room(tab).request({ want: 'title' })
 if (error) console.warn(error.code, error.why)
@@ -122,7 +122,7 @@ const [error, answer] = await useRealtime('tabs').room(tab, { user: session.user
 Server code can tell every browser in a room that something changed, and not wait for an answer. Use it when the server changes data that open pages show, so they load it again:
 
 ```ts fragment
-import { useRealtime } from 'vite-hub/realtime/server'
+import { useRealtime } from 'vite-hub/realtime'
 
 const [error, sent] = await useRealtime('tabs').room(tab).notify({ type: 'orders' })
 ```

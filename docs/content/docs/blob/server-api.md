@@ -107,8 +107,8 @@ Every async method except `serve()` returns a `Result` from `vite-hub/runtime`: 
 | Method | Description |
 | --- | --- |
 | `blob.put(pathname, body, options?)` | Stores text, bytes, streams, ArrayBuffers, or `Blob` objects. |
-| `blob.get(pathname)` | Reads a `Blob` or returns `null`. |
-| `blob.head(pathname)` | Reads metadata or returns `null`. |
+| `blob.get(pathname, { maxBytes }?)` | Reads a `Blob` or returns `null`. `maxBytes` must be a non-negative safe integer. Built-in drivers reject a known oversized object before buffering it. They count the bytes they read and stop if the count goes over the limit. An oversized object returns `BLOB_READ_TOO_LARGE` with status `413`. |
+| `blob.head(pathname)` | Reads metadata or returns `null`. `size` is set on every driver except Netlify Blobs, for an object that something other than ViteHub wrote; check `object.size !== undefined`. |
 | `blob.list(options?)` | Lists files with optional `prefix`, `limit`, `cursor`, and folded folders. Returns `{ items, folders, cursor }`. `cursor` is `null` on the last page. |
 | `blob.copy(from, to, options?)` | Copies a file in the same store, with its content type, cache control, and metadata. Read [Copy a file](#copy-a-file). |
 | `blob.delete(pathnames)` | Deletes one or more files. |
@@ -294,7 +294,7 @@ export default defineEventHandler(async () => {
 
 Every driver reads a range. The `cloudflare`, `s3`, `minio`, `gcs`, and `azure` drivers read only the bytes in the range. `fs`, `vercel`, and `netlify-blobs` read the file and cut it. A range past the end gives an empty body.
 
-`blob.url(pathname)` returns `[error, url]`. The URL is the public address of the file at the provider, and it is `null` when the store has no public address, such as `fs` or a private Vercel store. Use [`sign()`](/docs/blob/signed-requests) for a private file.
+`blob.url(pathname)` returns `[error, url]`. The URL is the public address of the file at the provider. If the driver has no public address, it returns the URL of the [`blob.serve`](/docs/blob/configure) route for that store, or `null` if the store is not served. The route URL uses `serve.publicBaseUrl` when set. Otherwise it is the route path including the Nitro `baseURL`. Use [`sign()`](/docs/blob/signed-requests) for a private file.
 
 ## Capabilities
 

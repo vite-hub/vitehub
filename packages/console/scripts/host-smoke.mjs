@@ -163,15 +163,15 @@ const hosts = {
     const database = "/data/database/sqlite.db"
     let container
     let starts = 0
-    cleanups.push(() => spawnSync("docker", ["volume", "rm", "--force", name], { stdio: "ignore" }))
+    for (const volume of [name, `${name}-upgrade`]) cleanups.push(() => spawnSync("docker", ["volume", "rm", "--force", volume], { stdio: "ignore" }))
     const inside = (args, env) => exec("docker", ["exec", ...Object.keys(env ?? {}).flatMap(key => ["--env", key]), container, ...args], env)
     return {
-      async start(vars) {
+      async start(vars, { from = image, volume = name } = {}) {
         const env = { ...secrets, BETTER_AUTH_URL: base, PORT: String(port), VITEHUB_PUBLIC_URL: base, ...vars }
         container = `${name}-${++starts}`
         const current = container
         cleanups.unshift(() => spawnSync("docker", ["rm", "--force", current], { stdio: "ignore" }))
-        const child = run("docker", ["run", "--rm", "--name", current, "--publish", `127.0.0.1:${port}:${port}`, "--volume", `${name}:/data`, ...Object.keys(env).flatMap(key => ["--env", key]), image], env)
+        const child = run("docker", ["run", "--rm", "--name", current, "--publish", `127.0.0.1:${port}:${port}`, "--volume", `${volume}:/data`, ...Object.keys(env).flatMap(key => ["--env", key]), from], env)
         await ready(child)
         return async () => {
           await exec("docker", ["rm", "--force", current])
@@ -182,6 +182,7 @@ const hosts = {
         const script = "const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(process.argv[1], { timeout: 10000 }); const text = process.env.SMOKE_SQL; try { process.stdout.write(JSON.stringify(/^\\s*select/i.test(text) ? db.prepare(text).all() : (db.exec(text), []))) } finally { db.close() }"
         return JSON.parse(await inside(["node", "-e", script, database], { SMOKE_SQL: text }))
       },
+      upgradeDataVolume: `${name}-upgrade`,
       async upgradeVolume() {
         const chown = owner => exec("docker", ["run", "--rm", "--user", "0:0", "--volume", `${name}:/data`, "--entrypoint", "chown", image, "-R", owner, "/data"])
         await chown("0:0")
@@ -299,6 +300,42 @@ async function serveVercel(dir) {
   children.push({ kill: () => server.close() })
 }
 
+async function upgradeFromRelease(server) {
+  const release = "ghcr.io/vite-hub/console:latest"
+  if (spawnSync("docker", ["pull", "--quiet", release], { stdio: "ignore" }).status !== 0) {
+    print(`Skipped: cannot pull ${release}`)
+    return []
+  }
+  const volume = server.upgradeDataVolume
+  const id = `smoke-upgrade-${randomBytes(4).toString("hex")}`
+  const now = Date.now()
+  let stopServer = await server.start({}, { from: release, volume })
+  await server.sql(`INSERT INTO "user" ("created_at", "email", "email_verified", "id", "name", "updated_at") VALUES (${now}, '${id}@smoke.invalid', 1, '${id}', 'Smoke upgrade', ${now});`)
+  await stopServer()
+  const upgradeOutputStart = output.length
+  try {
+    stopServer = await server.start({}, { volume })
+  }
+  catch (error) {
+    const logs = Buffer.concat(output.slice(upgradeOutputStart).map(chunk => Buffer.from(chunk))).toString()
+    const hint = logs.includes("DATABASE_MIGRATION_DATA_LOSS") ? " The log shows DATABASE_MIGRATION_DATA_LOSS: a migration drops data and `migrateOnStart.allowDataLoss` does not approve it." : ""
+    const message = `The image under test does not start on the data of ${release}: ${error.message}.${hint}`
+    printError(message)
+    return [message]
+  }
+  const failures = await runChecks([
+    ["answers the health route on the data of the latest release", async (base) => {
+      const { response } = await request(base, "/api/health")
+      check(response.status === 200, `GET /api/health answered ${response.status}`)
+    }],
+    ["keeps the rows of the latest release", async () => {
+      check((await server.sql(`SELECT id FROM "user" WHERE id = '${id}'`)).length === 1, `the user ${id} is gone after the upgrade`)
+    }],
+  ], [base], print)
+  await stopServer()
+  return failures
+}
+
 function stop() {
   for (const cleanup of cleanups) cleanup()
   for (const child of children) {
@@ -316,12 +353,16 @@ if (!Object.hasOwn(hosts, host)) {
   process.exit(2)
 }
 
-let failures = []
+const failures = []
 try {
   print(`Console on ${host} at ${base}`)
   const server = await hosts[host]()
+  if (server.upgradeDataVolume) {
+    print("\nStart on the data of the latest release")
+    failures.push(...await upgradeFromRelease(server))
+  }
   let stopServer = await server.start({})
-  failures = await smoke(base, print)
+  failures.push(...await smoke(base, print))
   failures.push(...await runChecks([githubSignIn(false)], [base], print))
   failures.push(...await runChecks(server.extra, [], print))
   const ctx = await seedOwner(server.sql)

@@ -9,6 +9,8 @@
 
 Apps turn on Queue in `vitehub()` and import from `vite-hub/queue`. The [Queue guide](https://vitehub.dev/docs/queue) covers that setup.
 
+Times on a job are `Date` values: `job.enqueuedAt` in a handler, and `enqueuedAt`, `availableAt`, `expiresAt` and `failedAt` of a stored job. Over JSON they are ISO strings.
+
 ## Install
 
 ```sh
@@ -125,7 +127,7 @@ When a production server reopens a dev store, it redacts stored errors without a
 - A failed job runs again after the `retries` delay of its Queue Definition: 10, 20, then 40 seconds by default. After `retries.limit` retries (3 by default), or after a Queue error that a retry cannot fix, it becomes a dead job. A dead job stays in its file with the last error. The provider keeps the 100 newest dead jobs of each Queue Definition.
 - The server writes the attempt count before the handler runs. A job whose handler was running when the process stopped runs again after the restart. If that was the last attempt, the job becomes a dead job instead.
 - Delivery is at least once. A successful handler can run again after a restart if the process stops before completion is saved, or if both deleting the job and saving its completed state fail. Make handler side effects idempotent.
-- `delay` survives a restart. `idempotencyKey` returns the message ID of a pending or running job with the same key. A dead job does not hold its key. `sendBatch()` stores all jobs or none.
+- `delay` survives a restart. `idempotencyKey` returns the message ID of a pending or running job with the same key. A dead job does not hold its key. With `dedupeFor: '24h'`, the key also holds after the job has run, until the window ends. `sendBatch()` stores all jobs or none.
 - The jobs survive a restart on the same disk. Another host, a new container, or an ephemeral filesystem does not have them. Run one server process per directory: there is no lock between processes, so two processes can run the same job.
 - `onError` and `callbackOptions` are Cloudflare and Vercel options. The local provider does not call them.
 
@@ -150,10 +152,30 @@ export default defineConfig({
 - A claim holds a job for 30 seconds, and a running handler renews it. When a process stops during a handler, another instance runs the job again with the next attempt number after the claim ends.
 - Set `QUEUE_WORKERS=false` on a server process that must send jobs but not run them, such as a web server. The same build then runs as a web server or as a worker. Workers run by default. The startup log and `vitehub queue list` show `workers: false`. Another value than `true` or `false` stops the server with `QUEUE_WORKERS_INVALID`.
 - Retries, dead jobs, `delay`, `idempotencyKey`, `sendBatch()`, and `concurrency` follow the local rules above, but dead jobs have no limit: they stay in the table until you retry or clear them. `concurrency` applies per process.
-- Await `useQueue(name).send(payload, { transaction: tx })` inside a ViteHub Postgres Database transaction on postgres.js or node-postgres. The job rolls back with your changes and runs only after a commit. An ended transaction or one that reaches a different jobs table returns `QUEUE_TRANSACTION_DATABASE_MISMATCH` and saves nothing. Other providers, `vite dev`, the Queue test client, `sendBatch()`, and `useQueue(name).defer()` reject `transaction` with `QUEUE_OPERATION_UNSUPPORTED`.
+- Await `useQueue(name).send(payload, { transaction: tx })` inside a ViteHub Postgres Database transaction on postgres.js or node-postgres. The job goes into the jobs table in the transaction, so it rolls back with your changes and runs only after a commit. An ended transaction or one that reaches a different jobs table returns `QUEUE_TRANSACTION_DATABASE_MISMATCH` and saves nothing. Other drivers send through the outbox: see [Send after a Database commit](#send-after-a-database-commit).
 - When Nitro closes, the workers stop taking jobs and wait up to 10 seconds for the running jobs.
 - `vitehub queue list` shows the table and its database without the password, and `durability: "shared"`. `vitehub queue jobs` and the Console read the table, so any instance shows the jobs of all instances.
 - `vite dev` runs the jobs of a postgres app with the local provider and the same rules, so development needs no Postgres.
+
+## Send after a Database commit
+
+`useQueue(name).send(payload, { transaction: tx })` sends the job only when the transaction of `tx` commits, on every driver. `tx` is the callback argument of `db.transaction()` on the Default Database: Postgres, PGlite, libSQL, or SQLite.
+
+```ts fragment
+await db.transaction(async (tx) => {
+  await tx.insert(orders).values(order)
+  const [error] = await useQueue("send-receipt").send({ orderId: order.id }, { transaction: tx })
+  if (error) throw error
+})
+```
+
+- The postgres driver saves the job in its jobs table in the transaction.
+- The other drivers, and `vite dev`, save the job in the outbox, the table `vitehub_outbox` of the Default Database, in the transaction. After the commit, `await db.transaction()` sends it to the driver, then resolves. The result has `outboxId`. A rollback saves and sends nothing.
+- A job is sent at least once. A failed send, or a process that stops after the commit, leaves the job `pending`, and the sweep sends it later: 30 seconds after the failure, then twice as long each time, at most one hour. After 10 failed sends the job is `failed` until `useQueueOutbox().retry(id)`.
+- The outbox passes the `idempotencyKey` of the send, or the outbox ID, to the driver, so Cloudflare, Vercel, Postgres, and local drop a second copy. Netlify has no idempotency key and can run a job sent again twice. A second send with the same key and queue returns the first `outboxId`.
+- The sweep runs after an outbox send, at most once a minute in each process. Call `useQueueOutbox().sweep()` from a Schedule when the app sends few jobs. `useQueueOutbox().list()` shows `pending`, `failed`, and `sent` jobs. `vitehub queue outbox list|sweep|retry` runs the same calls. Sent jobs are deleted after 7 days.
+- Cloudflare D1 has no `db.transaction()`. Put the statement of `useQueue(name).stage(payload)` in `db.batch([...])`: the job is sent after the batch commits.
+- The transaction must run on the Default Database. Without a Default Database, `capabilities.transaction` is `false` on every driver except postgres, and the outbox calls return `QUEUE_OUTBOX_UNAVAILABLE`.
 
 ## Run jobs in vite dev
 
@@ -167,7 +189,7 @@ The dev server follows the limits of the provider of the build and the `retries`
 | Retention | None | `retention` from `"1m"` to `"7d"`, default `"1d"` | None |
 | Largest payload | 128 KB of JSON | 100 MB of JSON | No limit |
 | Largest `sendBatch()` | 100 jobs, 256 KB | 100 jobs | No limit |
-| Rejected options | `region`, `retention`, `transaction` | `contentType`, `transaction` | `contentType`, `region`, `retention`, and `transaction` on local |
+| Rejected options | `region`, `retention` | `contentType` | `contentType`, `region`, and `retention` on local |
 
 The sources are the [Cloudflare Queues limits](https://developers.cloudflare.com/queues/platform/limits/), [Cloudflare batching and retries](https://developers.cloudflare.com/queues/configuration/batching-retries/), the [Vercel Queues concepts](https://vercel.com/docs/queues/concepts), and the [Vercel Queues limits](https://vercel.com/docs/queues/pricing#limits). A broken limit fails `useQueue(name).send()` with `QUEUE_PROVIDER_FAILED`, and `error.cause` names the limit. A rejected option fails with `QUEUE_OPERATION_UNSUPPORTED` and names the provider of the build.
 
@@ -201,11 +223,11 @@ Keep any `--queue` and `--state` filters unchanged when passing a cursor to read
 ```ts
 type QueueSendResult = {
   messageId?: string;
-  status: "queued";
+  status: "queued" | "duplicate" | "accepted";
 };
 ```
 
-ViteHub generates the message ID; an `id` option returns `QUEUE_OPERATION_UNSUPPORTED`. Pass `idempotencyKey` to deduplicate sends on the local, postgres, and Vercel providers, and on Cloudflare with a Default Database. When `send()` returns a `messageId`, the handler receives the same `id`. The local and postgres providers return the ID of the stored job, and Vercel returns the ID from its enqueue response. Cloudflare returns the ID that ViteHub puts in the message body, and the handler gets it as `id`. A `text` or `bytes` message has no room for it and gets the ID that Cloudflare assigns. In every case, `status: "queued"` is the portable acceptance signal. Queue handlers run later and return no value to the producer. Use a [Workflow](https://vitehub.dev/docs/workflows) when the caller needs a tracked run, durable steps, waits, or progress.
+ViteHub generates the message ID; an `id` option returns `QUEUE_OPERATION_UNSUPPORTED`. Pass `idempotencyKey`, and `dedupeFor` for a window such as `'24h'`, to deduplicate sends on the local, postgres, and Vercel providers, and on Cloudflare with a Default Database. When `send()` returns a `messageId`, the handler receives the same `id`. The local and postgres providers return the ID of the stored job, and Vercel returns the ID from its enqueue response. Cloudflare returns the ID that ViteHub puts in the message body, and the handler gets it as `id`. A `text` or `bytes` message has no room for it and gets the ID that Cloudflare assigns. `status` is `"queued"` for a new job. It is `"duplicate"` when the `idempotencyKey` is taken and the send stored nothing: the local and postgres providers then return the first job's ID, and Cloudflare returns no ID. Vercel dedupes on its side, so a send with `idempotencyKey` returns `"accepted"`: the job may be new or a duplicate. Queue handlers run later and return no value to the producer. Use a [Workflow](https://vitehub.dev/docs/workflows) when the caller needs a tracked run, durable steps, waits, or progress.
 
 `useQueue(name).defer()` does not wait for provider acceptance. It schedules enqueue work through the current request's `waitUntil`, logs dispatch failures, and calls the Queue Definition's `onDispatchError` hook when present.
 
@@ -227,7 +249,7 @@ Set `retries.maxDelay`, such as `"5m"`, to cap the default wait. The backoff sto
 
 Providers, the local one included, can retry failed delivery, so handlers must tolerate another invocation after a partial side effect. ViteHub does not expose an exactly-once delivery guarantee. Vercel sends an idempotency key, using the generated message ID by default; pass a stable application key when repeated enqueue attempts should share one key. Cloudflare deduplicates `idempotencyKey` in the Default Database for 24 hours, so protect non-repeatable side effects inside the handler.
 
-On Cloudflare, successful handlers acknowledge the message. Failed handlers retry by default unless the error is a Queue error that a retry cannot fix or `onError` returns an explicit acknowledge or retry action. For `QUEUE_RETRY_EXHAUSTED`, ViteHub leaves the message to Cloudflare's retry limit so it can reach a configured dead-letter queue, unless `onError` overrides the action. On Vercel, `callbackOptions.retry` can return an explicit directive while retries remain. Returning nothing uses the Queue Definition's delay, capped at 1 hour and shortened if the message expires sooner. ViteHub acknowledges deliveries beyond the attempt limit without calling the handler. Application error codes do not choose retry policy.
+On Cloudflare, successful handlers acknowledge the message. Failed handlers retry by default unless the error is a Queue error that a retry cannot fix or `onError` returns an explicit acknowledge or retry action. For `QUEUE_RETRY_EXHAUSTED`, ViteHub leaves the message to Cloudflare's retry limit so it can reach a configured dead-letter queue, unless `onError` overrides the action. On Vercel, `callbackOptions.retry` can return an explicit directive while retries remain. Returning nothing uses the Queue Definition's delay, capped at 1 hour and shortened if the message expires sooner. ViteHub acknowledges deliveries beyond the attempt limit without calling the handler. Application error codes do not choose retry policy, but an error with `isRetryable: false` fails the job at once.
 
 `send()` and `sendBatch()` of `useQueue(name)` return `[error, data]`. `error.code` is `QUEUE_DELAY_TOO_LONG`, `QUEUE_IDEMPOTENCY_NEEDS_DATABASE`, `QUEUE_OPERATION_UNSUPPORTED`, `QUEUE_PROVIDER_FAILED`, `QUEUE_PROVIDER_INVALID_RESPONSE`, `QUEUE_TRANSACTION_DATABASE_MISMATCH`, or `RUNTIME_DURATION_INVALID`, and each error has `why`, `fix`, `docs`, and `cause`. Configuration errors, for example an unknown Queue name or a missing Cloudflare binding, throw. `JSON.stringify(error)` and Queue delivery reports omit `cause`, so keep credentials and provider responses there. Throw `ViteHubError` from a handler for an application code. See the [Queue error reference](https://vitehub.dev/docs/queue/limits-and-errors) for each code and the retry policy.
 
@@ -287,8 +309,12 @@ const queue = useQueue("welcome-email")
 const [sendError] = await queue.send({ email: "ada@example.com" })
 ```
 
-`QueueRegistry` is the generated definition map. `QueuePayload<"welcome-email">` extracts a payload type. A missing name or wrong payload is a type error. Run Vite configuration or the Nuxt prepare step after you add a definition. For a standalone TypeScript host, you can extend `QueueRegistry` with `typeof import("./welcome.queue").default`.
+`QueueRegistry` is the generated definition map. `QueuePayload<"welcome-email">` extracts a payload type. The lookup also works with a generic name. `QueuePayload<"detect" | "capture">` is the union of those Queues' payload types. A missing name or wrong payload is a type error. Run Vite configuration or the Nuxt prepare step after you add a definition. For a standalone TypeScript host, you can extend `QueueRegistry` with `typeof import("./welcome.queue").default`.
 
-For a name read from external input, check it against your own list before you call `useQueue()`. At runtime, `send()` throws `QUEUE_DEFINITION_NOT_FOUND` for an unknown name. ViteHub does not validate payload shape. Validate external data in your application.
+When the name can refer to more than one queue, `send()`, `defer()`, `stage()`, and each item in `sendBatch()` require a payload that fits every possible queue. Check the handle's `name` before you send a payload for just one queue.
+
+`useQueue(topic)` binds to one runtime name. You can also narrow `topic` before you call `useQueue(topic)`.
+
+For a name read from external input, check it against your own list before you call `useQueue()`. At runtime, `send()` throws `QUEUE_DEFINITION_NOT_FOUND` for an unknown name. A Queue with a `schema` validates its payload at runtime. Validate external payloads in your application if the Queue has no schema.
 
 This is a breaking change: replace `useQueue(name).send({ payload, ...options })` with `useQueue(name).send(payload, options)`. There is no envelope detection. Existing envelope objects are delivered whole as payloads.

@@ -206,6 +206,79 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     })
   })
 
+  it("prints the default sort of a collection", async () => {
+    const workspace = await historyWorkspace()
+    const content = defineContent({ workspace, collections: { posts: documents({ path: "posts/**/*.md", fields: { title: z.string(), date: z.string() }, sort: { field: "date", direction: "desc" } }) }, logger: false })
+    cleanup.push(() => content.dispose())
+    const { run } = cli(content)
+
+    expect((await run("schema", "posts")).stdout).toContain("  Sorted by: date desc\n")
+    expect(JSON.parse((await run("schema", "posts", "--json")).stdout)).toMatchObject({ sort: { field: "date", direction: "desc" } })
+  })
+
+  it("prints the fields and the JSON Schema of a collection", async () => {
+    const { content } = await setup()
+    const { run } = cli(content)
+
+    expect(await run("schema", "posts")).toEqual({
+      code: 0,
+      stderr: "",
+      stdout: [
+        "title  string    required",
+        "tags   string[]  optional, default []",
+        "",
+        "posts  documents  markdown",
+        "  Path: posts/**/*.md",
+        "  Title field: title",
+        "",
+      ].join("\n"),
+    })
+    const json = JSON.parse((await run("schema", "posts", "--json")).stdout)
+    expect(json).toMatchObject({
+      name: "posts",
+      kind: "documents",
+      format: "markdown",
+      paths: ["posts/**/*.md"],
+      titleField: "title",
+      fields: [{ name: "title", type: "string", required: true }, { name: "tags", type: "string[]", required: false, default: [] }],
+      schema: { type: "object", required: ["title"] },
+    })
+    expect(await run("schema", "missing")).toMatchObject({ code: 1, stderr: expect.stringContaining("missing") })
+    expect((await run("schema", "posts", "--url", "https://app.example.com")).code).toBe(0)
+  })
+
+  it("prints unions in text and JSON field summaries", async () => {
+    const content = defineContent({
+      workspace: await historyWorkspace(),
+      collections: {
+        posts: documents({
+          path: "posts/*.md",
+          fields: {
+            tags: z.array(z.string().nullable()),
+            author: z.union([z.object({ name: z.string() }), z.string()]),
+            related: z.array(z.xor([z.number(), z.string()])),
+          },
+        }),
+      },
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    const { run } = cli(content)
+
+    const result = await run("schema", "posts")
+    expect(result.code).toBe(0)
+    expect(result.stdout).toMatch(/^tags +\(string \| null\)\[\] +required$/m)
+    expect(result.stdout).toMatch(/^author +object \| string +required$/m)
+    expect(result.stdout).toMatch(/^related +\(number \| string\)\[\] +required$/m)
+    const json = await run("schema", "posts", "--json")
+    expect(json.code).toBe(0)
+    expect(JSON.parse(json.stdout).fields).toEqual([
+      { name: "tags", type: "(string | null)[]", required: true },
+      { name: "author", type: "object | string", required: true },
+      { name: "related", type: "(number | string)[]", required: true },
+    ])
+  })
+
   it("reports draft, published, changed, and deleted documents", async () => {
     const { content, pages, posts } = await setup()
     await posts.save("hello", hello)
@@ -536,6 +609,23 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect((await cli(content).run("delete", "posts", "hello", "--yes")).stderr).toContain("exists on neither draft")
   })
 
+  it("renames a document on the draft, and status and publish --dry-run print one rename", async () => {
+    const { content, posts } = await setup()
+    const saved = await posts.save("old-id", hello)
+    await content.publish({ expect: [{ collection: "posts", id: "old-id", digest: saved.digest }] })
+    const { run } = cli(content)
+
+    expect(await run("rename", "posts", "old-id", "new-id")).toEqual({ code: 0, stderr: "", stdout: "Renamed posts/old-id to posts/new-id on the draft. The site keeps the old URL until you publish.\n" })
+    expect(await posts.get("new-id", { ref: "draft" })).toMatchObject({ data: { title: "Hello" } })
+    expect(await posts.get("old-id", { ref: "published" })).toMatchObject({ data: { title: "Hello" } })
+    expect((await run("status", "posts")).stdout).toBe("rename  posts/old-id to posts/new-id\n")
+    expect((await run("publish", "--collection", "posts", "--dry-run")).stdout).toBe(`Would publish 2 documents:\n  rename  posts/old-id to posts/new-id  ${saved.digest.slice(0, 12)}\n`)
+    expect((await run("publish", "--collection", "posts", "--id", "new-id", "--dry-run")).stdout).toBe(`Would publish 1 document:\n  add     posts/new-id  ${saved.digest.slice(0, 12)}\n`)
+    const taken = await run("rename", "posts", "new-id", "new-id", "--json")
+    expect(JSON.parse(taken.stdout)).toMatchObject({ error: { code: "CONTENT_RENAME_TARGET_EXISTS" } })
+    expect((await run("revisions", "posts", "new-id")).stdout).toContain("rename  Rename posts/old-id to posts/new-id\n")
+  })
+
   it("restores a document from an earlier revision as a draft", async () => {
     const { content, posts } = await setup()
     await posts.save("hello", hello)
@@ -772,10 +862,10 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect(help.code).toBe(0)
     expect(help.stdout).toContain("Usage: vitehub content publish [--collection <name>] [--id <id>...] [--message <text>] [--dry-run] [--yes] [--json] [--url <url>]")
     expect(help.stdout).toContain("With --url it calls a deployed app")
-    expect((await run("nope")).stderr).toBe("Unknown content command: nope\nCommands: collections, list, get, status, diff, share, revisions, edit, delete, restore, publish, schedule, scheduled, unschedule, sitemap, previews, head, advance, pin, unpin, check\n")
+    expect((await run("nope")).stderr).toBe("Unknown content command: nope\nCommands: collections, schema, list, get, status, diff, share, revisions, edit, delete, rename, restore, publish, schedule, scheduled, unschedule, sitemap, previews, head, advance, pin, unpin, check, infer, import\n")
     const [namespace] = createContentCliContributor().namespaces
     expect(namespace?.name).toBe("content")
-    expect(namespace?.features.map(feature => feature.name)).toEqual(["collections", "list", "get", "status", "diff", "share", "revisions", "edit", "delete", "restore", "publish", "schedule", "scheduled", "unschedule", "sitemap", "previews", "head", "advance", "pin", "unpin", "check"])
+    expect(namespace?.features.map(feature => feature.name)).toEqual(["collections", "schema", "list", "get", "status", "diff", "share", "revisions", "edit", "delete", "rename", "restore", "publish", "schedule", "scheduled", "unschedule", "sitemap", "previews", "head", "advance", "pin", "unpin", "check", "infer", "import"])
   })
 })
 
@@ -1293,5 +1383,40 @@ describe("Content operations in a development server and for Agents", () => {
     expect(publish.readOnlyWhen?.({ dryRun: true } as never)).toBe(true)
     expect(publish.readOnlyWhen?.({ expect: [] } as never)).toBe(false)
     expect(publish.kind).toBe("destructive")
+  })
+})
+
+describe("vitehub content infer", () => {
+  it("prints the documents() call of existing files without a running app", async () => {
+    const stdout = stream()
+    const stderr = stream()
+    const cwd = fileURLToPath(new URL("./fixtures/infer", import.meta.url))
+    const code = await runContentCli(["infer", "posts/**/*.md"], { cwd, env: {}, rootDir, stderr, stdout })
+    expect(code).toBe(0)
+    expect(stdout.output()).toContain("title: z.string(),")
+    expect(stderr.output()).toContain("Read 4 files of posts/**/*.md.")
+    expect(stderr.output()).toContain("views is number in most files, but string in posts/nested.md.")
+  })
+
+  it("prints JSON with --json and fails for a pattern without files", async () => {
+    const cwd = fileURLToPath(new URL("./fixtures/infer", import.meta.url))
+    const json = stream()
+    expect(await runContentCli(["infer", "posts/*.md", "--json"], { cwd, env: {}, rootDir, stderr: stream(), stdout: json })).toBe(0)
+    expect(JSON.parse(json.output())).toMatchObject({ files: 4, titleField: "title" })
+    const stderr = stream()
+    expect(await runContentCli(["infer", "none/*.md"], { cwd, env: {}, rootDir, stderr, stdout: stream() })).toBe(1)
+    expect(stderr.output()).toContain("found no file")
+  })
+})
+
+describe("vitehub content import usage", () => {
+  it("prints the usage of import and needs a collection and a folder", async () => {
+    const stdout = stream()
+    const stderr = stream()
+    expect(await runContentCli(["import", "--help"], { cwd: rootDir, env: {}, rootDir, stderr, stdout })).toBe(0)
+    expect(stdout.output()).toContain("Usage: vitehub content import <collection> <dir> [--dry-run] [--publish] [--message <text>] [--override-lease] [--json] [--url <url>]")
+    const missing = stream()
+    expect(await runContentCli(["import", "posts"], { cwd: rootDir, env: {}, rootDir, stderr: missing, stdout: stream() })).toBe(1)
+    expect(missing.output()).toContain("Missing dir.")
   })
 })

@@ -49,12 +49,12 @@ const kvCli = namespace === "kv" ? await importOptionalOwner("@vite-hub/kv", () 
 
 const bundleCli = namespace === "bundle" ? await import("@vite-hub/bundle/cli") : undefined
 
-const contentCli = namespace === "content" && feature === "check" && featureOptions.includes("--dir")
+const contentCli = namespace === "content" && (feature === "infer" || (feature === "check" && featureOptions.includes("--dir")))
   ? await import("@vite-hub/content/cli")
   : undefined
 const contentRuntimeFeatures = contentCli?.createContentCliContributor().namespaces.map(namespace => ({
   ...namespace,
-  features: namespace.features.filter(feature => feature.name === "check"),
+  features: namespace.features.filter(command => command.name === feature),
 })) ?? []
 
 const secretCli = namespace === "secret" ? await import("@vite-hub/env/cli") : undefined
@@ -70,6 +70,7 @@ runViteHubCliEntrypoint({
     database: async () => (await importOptionalOwner("@vite-hub/database", () => import("@vite-hub/database/cli")))?.createDbCliContributor()?.namespaces[0],
   },
   loadConfig: (root, command, mode) => loadViteHubCliConfig(root, command, mode, {
+    envMetadataOnly: namespace === "env" && feature === "example",
     prepareNuxtTypes: namespace === "email" && feature === "preview",
   }),
   runtimeFeatureGuard: async (namespace, feature, cwd) => {

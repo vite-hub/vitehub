@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest"
 
 import { ignored, rejected, retryLater } from "@vite-hub/channels"
 import { channelAdapter, defineChannelTrigger } from "@vite-hub/agent/channels"
-import { github } from "../src/channels.ts"
+import { github } from "@vite-hub/channels/adapters"
 import { defineAgent, runAgentTrigger } from "../src/index.ts"
 import { createAgentRuntimeContext } from "../src/runtime/context.ts"
 import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"

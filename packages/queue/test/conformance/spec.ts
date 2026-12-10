@@ -11,7 +11,7 @@ import type { QueueConformanceHost } from "./host.ts"
 const TEST_TIMEOUT = 20_000
 
 interface Delivery {
-  enqueuedAt?: string
+  enqueuedAt?: Date
   id: string
   payload: unknown
   queue: string
@@ -114,6 +114,22 @@ export function defineQueueConformanceSuite(host: QueueConformanceHost): void {
         if (host.behavior.stableId) expect(job?.id).toBe(sent?.messageId)
       }, TEST_TIMEOUT)
 
+      it.runIf(host.capabilities.idempotency)("tells a new job from a repeated idempotencyKey", async () => {
+        const options = { dedupeFor: "1h", idempotencyKey: `repeat-${Date.now().toString(36)}` } as const
+        const [firstError, first] = await host.queue("conformance").send({ order: 1 }, options)
+        const [repeatError, repeat] = await host.queue("conformance").send({ order: 2 }, options)
+        expect(firstError).toBeUndefined()
+        expect(repeatError).toBeUndefined()
+        if (host.behavior.repeatedKey === "accepted") {
+          expect([first?.status, repeat?.status]).toEqual(["accepted", "accepted"])
+          return
+        }
+        expect(first?.status).toBe("queued")
+        expect(repeat?.status).toBe("duplicate")
+        const jobs = await delivered("conformance", 1)
+        expect(jobs.map(job => job.payload)).toEqual([{ order: 1 }])
+      }, TEST_TIMEOUT)
+
       it("sends every job of a batch", async () => {
         const [error, sent] = await host.queue("conformance").sendBatch([{ payload: { order: 1 } }, { payload: { order: 2 } }])
         expect(error).toBeUndefined()
@@ -163,7 +179,7 @@ export function defineQueueConformanceSuite(host: QueueConformanceHost): void {
         await host.queue("conformance").send({ order: 5 })
         const found = (await delivered("conformance", 1)).at(-1)
         if (!host.behavior.enqueuedAt) return expect(found?.enqueuedAt).toBeUndefined()
-        expect(Date.parse(found?.enqueuedAt ?? "")).toBeGreaterThanOrEqual(before)
+        expect((found?.enqueuedAt ?? new Date(Number.NaN)).getTime()).toBeGreaterThanOrEqual(before)
       }, TEST_TIMEOUT)
 
       it("gives run() the schema output", async () => {

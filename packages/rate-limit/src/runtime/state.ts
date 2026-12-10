@@ -23,6 +23,7 @@ let runtimeConfig: RateLimitRuntimeConfig = { driver: "memory" }
 let prerendering = false
 let kvRuntime: RateLimitKVRuntime | undefined
 let activeDriver: Promise<RateLimitRuntimeConfig["driver"]> | undefined
+let resolvedKVDriver: RateLimitRuntimeConfig["driver"] | undefined
 const runtimeLimiters = new Map<string, Map<string, RateLimiter>>()
 
 function limiters(): Map<string, Map<string, RateLimiter>> {
@@ -36,6 +37,7 @@ export function setRateLimitRuntimeConfig(config: RateLimitRuntimeConfig, kv?: R
   prerendering = prerender
   kvRuntime = kv
   activeDriver = undefined
+  resolvedKVDriver = undefined
   runtimeLimiters.clear()
 }
 
@@ -45,7 +47,7 @@ export function isRateLimitPrerender(): boolean {
 
 /** In app tests, Rate Limit counts in memory for the current test, whatever the host. */
 export function getRateLimitRuntimeConfig(): RateLimitRuntimeConfig {
-  return getViteHubTestMode() ? { driver: "memory" } : runtimeConfig
+  return getViteHubTestMode() ? { driver: "memory", policies: runtimeConfig.policies } : runtimeConfig
 }
 
 function requireKVRuntime(): RateLimitKVRuntime {
@@ -77,10 +79,19 @@ export async function resolveRateLimitDriver(): Promise<RateLimitRuntimeConfig["
   if (activeDriver) return await activeDriver
   const pending = resolveKVDriver(requireKVRuntime(), memoryFallback)
   activeDriver = pending
+  void pending.then((resolved) => {
+    if (activeDriver === pending) resolvedKVDriver = resolved
+  }, () => undefined)
   void pending.catch(() => {
     if (activeDriver === pending) activeDriver = undefined
   })
   return await pending
+}
+
+/** The driver that counts in this process, or `undefined` while `kv` has not asked its store yet. It never throws. */
+export function getResolvedRateLimitDriver(): RateLimitRuntimeConfig["driver"] | undefined {
+  const { driver } = getRateLimitRuntimeConfig()
+  return driver === "kv" ? resolvedKVDriver : driver
 }
 
 /** The Rate Limiter of one name and policy in this process. `kv` limiters share their counters through KV. */

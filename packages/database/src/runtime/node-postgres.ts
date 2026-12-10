@@ -13,7 +13,7 @@ const connectNodePostgres: PostgresDriverConnect = ({ max, relations, url }) => 
   const pool = new pg.Pool({ ...url ? { connectionString: url } : username !== undefined ? { user: username } : {}, ...max === undefined ? {} : { max } })
   pool.on("connect", client => client.on("notice", printPostgresWarning))
   pool.on("error", error => console.error(`[vitehub] Postgres connection error: ${error.message}`))
-  return { db: keepOwnClient(drizzle({ client: trackNodePostgresClient(pool), relations }), pool), end: () => pool.end() }
+  return { db: keepOwnClient(drizzle({ client: trackNodePostgresClient(pool), relations }), pool), transactionQueryOptions: { queryMode: "extended", checkForAbortedCommit: true }, end: () => pool.end() }
 }
 
 /**

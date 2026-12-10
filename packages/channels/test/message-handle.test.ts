@@ -43,7 +43,7 @@ describe("capabilities", () => {
 
   it("infers the flags of a custom adapter from its methods", () => {
     const channel = createChannel("custom", { adapter: { kind: "custom", send: async () => ({}), delete: async () => {} } })
-    expect({ ...channel.capabilities }).toEqual({ send: true, pull: false, thread: true, update: false, delete: true, react: false })
+    expect({ ...channel.capabilities }).toEqual({ send: true, pull: false, firehose: false, thread: true, update: false, delete: true, react: false })
     expect(inspectCapabilities(channel.capabilities)).toMatchObject({ driver: "custom", reasons: { update: 'The "custom" adapter has no `update()`.' } })
   })
 

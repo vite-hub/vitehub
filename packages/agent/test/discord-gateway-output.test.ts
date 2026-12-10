@@ -33,7 +33,7 @@ async function file(path: string, source: string) {
 }
 
 function channel(on: string) {
-  return `import { discord } from "@vite-hub/agent/channels"
+  return `import { discord } from "@vite-hub/channels/adapters"
 import { defineChannel } from "@vite-hub/channels"
 export default defineChannel({ adapter: discord(), ${on} })
 `

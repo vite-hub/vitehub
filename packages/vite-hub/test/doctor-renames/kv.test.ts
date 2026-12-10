@@ -38,6 +38,6 @@ describe("vitehub/no-removed-apis: kv", () => {
     expect(await codes(noRemovedApis, files)).toEqual(Array(3).fill("VHUB0033"))
     const text = JSON.stringify((await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })).diagnostics)
     expect(text).toContain("Write `\\\"1m\\\"` instead of `60`")
-    expect(text).toContain("items")
+    expect(text).toContain("page.items.map(item => item.key)")
   })
 })
