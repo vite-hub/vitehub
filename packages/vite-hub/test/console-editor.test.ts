@@ -1,9 +1,10 @@
 import { getSchema } from "@tiptap/core"
 import StarterKit from "@tiptap/starter-kit"
 import { createContentEditorCodec } from "@vite-hub/content/editor"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
 
 import {
+  consoleAppMediaSrc,
   consoleComponentDefaults,
   consoleComponentProp,
   consoleComponentWithProp,
@@ -13,11 +14,19 @@ import {
   consoleSlashGroups,
   splitConsoleFrontmatter,
 } from "../src/console/runtime/client/editor.ts"
+import { consoleProject, setConsoleProject } from "../src/console/runtime/client/project.ts"
 
 import type { ConsoleDocumentComponent } from "../src/console/runtime/definitions.ts"
 
 const alert: ConsoleDocumentComponent = { description: "A highlighted note", kind: "block", label: "Alert", name: "alert", props: { type: { default: "info", type: "string" } } }
 const badge: ConsoleDocumentComponent = { kind: "inline", label: "Badge", name: "badge", props: {} }
+
+const pageProject = consoleProject()
+const consolePage = "https://console.example.com/p/site/content/blog/paris"
+
+afterEach(() => {
+  setConsoleProject(pageProject)
+})
 
 describe("Console body editor menus", () => {
   it("resolves media for display without rewriting stored paths", async () => {
@@ -32,6 +41,25 @@ describe("Console body editor menus", () => {
       expect(await codec.toMarkdown(doc)).toContain(`](uploads/${file})`)
     }
   })
+  it("shows relative body media from the app, not from the Console page", async () => {
+    setConsoleProject({ app: { base: "/site", origin: "https://app.example.com" }, base: "/p/site", origin: "", remote: true })
+    const codec = createContentEditorCodec()
+    const schema = getSchema([StarterKit, consoleEditorMedia(src => consoleAppMediaSrc(src, "/site/blog/paris", consolePage))])
+    for (const [src, shown] of [
+      ["/images/towers.jpg", "https://app.example.com/images/towers.jpg"],
+      ["./towers.jpg", "https://app.example.com/site/blog/towers.jpg"],
+      ["https://cdn.example.com/towers.jpg", "https://cdn.example.com/towers.jpg"],
+    ]) {
+      const image = schema.nodeFromJSON(await codec.fromMarkdown(`![Towers](${src})`)).firstChild?.firstChild
+      if (!image) throw new Error("The document has no media node")
+      expect(image.type.spec.toDOM?.(image)).toEqual(["img", expect.objectContaining({ src: shown })])
+    }
+    expect(consoleAppMediaSrc("images/towers.jpg", undefined, consolePage)).toBe("https://app.example.com/site/images/towers.jpg")
+    expect(consoleAppMediaSrc("data:image/png;base64,AA==", undefined, consolePage)).toBeUndefined()
+    setConsoleProject(pageProject)
+    expect(consoleAppMediaSrc("./towers.jpg", "/blog/paris", "https://app.example.com/_vitehub/content/blog/paris")).toBe("https://app.example.com/blog/towers.jpg")
+  })
+
   it("groups the slash menu and lists collection components last with their Markdown", () => {
     const groups = consoleSlashGroups([alert, badge])
     expect(groups.map(group => group[0])).toEqual([

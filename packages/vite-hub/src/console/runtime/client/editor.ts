@@ -1,4 +1,5 @@
 import { ContentImage } from "@vite-hub/content/editor"
+import { projectAppUrl, resolveProjectUrl } from "./project"
 import type { DOMOutputSpec } from "@tiptap/pm/model"
 import type { ConsoleDocumentComponent } from "../definitions"
 import type { ConsoleMediaPicker } from "./media"
@@ -13,6 +14,18 @@ export function consoleEditorMedia(resolveSrc: ConsoleMediaPicker["resolveSrc"])
       return spec
     },
   })
+}
+
+/**
+ * The app URL of a relative media `src` in the body, such as `/images/a.png` or `./a.png`, as the published page at
+ * `page` loads it. The Console can be on another origin or path than the app, so the browser cannot resolve it there.
+ * `page` is an app path or URL and defaults to the app root. `consolePage` is the URL of the Console page, for an app on
+ * the same origin. Undefined for an absolute URL.
+ */
+export function consoleAppMediaSrc(src: string, page: string | undefined, consolePage: string): string | undefined {
+  if (!src || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(src)) return undefined
+  const base = new URL(resolveProjectUrl(page ?? projectAppUrl("/")), consolePage)
+  return new URL(src, base).href
 }
 
 /**
