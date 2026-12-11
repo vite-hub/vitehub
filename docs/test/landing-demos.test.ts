@@ -64,6 +64,13 @@ describe("landing demos", () => {
     }
   });
 
+  it("includes the Workflow definition and start route in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("workflows")));
+    for (const { path, code } of landingDemos.workflows.files) {
+      expect(raw).toContain(`\`\`\`ts [${path}]\n${code}\n\`\`\``);
+    }
+  });
+
   it("shows only requests handled by the Database demo POST route", () => {
     expect(landingDemos.database.rows.map((row) => row.req.split(" · ")[0])).toEqual([
       "POST /api/notes",
