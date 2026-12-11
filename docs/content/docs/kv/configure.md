@@ -54,9 +54,9 @@ export default defineConfig({
 | `kv: { driver: 'fs-lite', base?: string }` | Saves values as local files. Default `base`: `.vitehub/data/kv` for the default store and `.vitehub/data/kv-stores/<store>` for a named store, so stores never share keys. |
 | `kv: { driver: 'cloudflare', binding?: string, namespaceId?: string, namespaceName?: string }` | Uses Cloudflare KV. Default `binding`: `KV`. `namespaceId` can come from `KV_NAMESPACE_ID`. |
 | `kv: { driver: 'deno-kv', path?: string }` | Uses native Deno KV through `Deno.openKv()`. |
-| `kv: { driver: 'redis', url?: string, base?: string }` | Uses a Redis 6 or later server over TCP. Default `url`: `env:REDIS_URL`, which the server reads when the store starts. `env:<NAME>` reads another variable. A literal URL goes into the build output. `base` prefixes the keys. Default `base`: `vitehub:kv:<store>`, so keys that are not ViteHub's stay apart, and `kv.clear()` deletes only this store. Two ViteHub apps on one Redis database share the default, so give each app its own database or `base`. |
-| `kv: { driver: 'database', database?: string }` | Keeps the keys in the table `vitehub_kv` of a Database. Default `database`: `default`. The store creates the table when it is missing. Works with Postgres (postgres.js, node-postgres, or PGlite), libSQL, and native D1 bindings or sessions, not D1 over HTTP. On Cloudflare, [use a D1 binding for atomic operations](/docs/kv/limits-and-errors#kv_operation_unsupported). |
-| `kv: { driver: 'upstash', url?: string, token?: string, base?: string }` | Uses Upstash REST KV. Values can come from `KV_REST_API_URL` and `KV_REST_API_TOKEN`, or from `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` when the first pair is unset. `base` prefixes the keys, as for `redis`. Default `base`: `vitehub:kv:<store>`, so `kv.clear()` deletes only this store. Upstash takes whole seconds, so KV rounds a TTL up. |
+| `kv: { driver: 'redis', url?: string, base?: string }` | Uses Redis 6 or later over TCP. Default `url`: `env:REDIS_URL`, read when the store starts. `env:<NAME>` reads another variable; a literal URL enters the build output. `base` prefixes keys (default `vitehub:kv:<store>`) so non-ViteHub keys stay separate and `kv.clear()` deletes only this store. Two apps on one Redis database share the default prefix, so give each app its own database or `base`. |
+| `kv: { driver: 'database', database?: string }` | Stores keys in the `vitehub_kv` table of a Database (default: `default`), creating the table if missing. Supports Postgres (postgres.js, node-postgres, or PGlite), libSQL, and native D1 bindings or sessions, not D1 over HTTP. On Cloudflare, [use a D1 binding for atomic operations](/docs/kv/limits-and-errors#kv_operation_unsupported). |
+| `kv: { driver: 'upstash', url?: string, token?: string, base?: string }` | Uses Upstash REST KV. Reads `KV_REST_API_URL` and `KV_REST_API_TOKEN`, or `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` when the first pair is unset. `base` defaults to `vitehub:kv:<store>`, so `kv.clear()` deletes only this store. Upstash requires whole seconds, so KV rounds TTLs up. |
 | `kv: { remote?: boolean }` | Infers the driver from the host and the env. `remote: true` lets `vite dev` use the inferred hosted store. See [Development stays local](#development-stays-local). |
 | `kv: { stores: Record<string, KVStoreConfig> }` | Defines named KV Stores. `stores.default` is required. |
 
@@ -82,13 +82,15 @@ Several Node processes share KV keys only through a shared store. Without a `dri
 1. `database` when the app has a Default Database on Postgres. The build reads the Database integration's resolved configuration, without running the Database.
 2. `fs-lite` in `.vitehub/data/kv`, which only one host can read.
 
-The driver is selected at build time. To use Redis, set `kv: { driver: 'redis' }` and supply the same `REDIS_URL` on every process. A missing URL fails instead of falling back to another store. Setting `REDIS_URL` for another service does not move KV keys or change its driver. When a Node or Vercel build without a `driver` has `REDIS_URL`, or a `KV_URL` that starts with `rediss://`, the build reports the hint [`KV_REDIS_URL_UNUSED`](/docs/kv/diagnostics/kv_redis_url_unused) in its output and in `.vitehub/hints.json`, with the fix: `kv: { driver: 'redis' }`, or `kv: { driver: 'redis', url: 'env:KV_URL' }` for `KV_URL`. Apps that move from NuxtHub need this line if they kept KV in Redis.
+ViteHub selects the driver at build time. To use Redis, set `kv: { driver: 'redis' }` and provide the same `REDIS_URL` on every process. A missing URL fails instead of falling back to another store. Setting `REDIS_URL` for another service does not move KV keys or change the driver. When a Node or Vercel build has no `driver` and sees `REDIS_URL` or a `rediss://` `KV_URL`, the build prints [`KV_REDIS_URL_UNUSED`](/docs/kv/diagnostics/kv_redis_url_unused) and writes it to `.vitehub/hints.json` with the fix: `kv: { driver: 'redis' }`, or `kv: { driver: 'redis', url: 'env:KV_URL' }`. Apps migrating from NuxtHub need this line if they kept KV in Redis.
 
 `vitehub inspect definitions --kind kv` and `vitehub kv list` report the selected driver. `vitehub({ dataDir })` selects `fs-lite` in that directory. `vite dev` keeps the inferred store on `fs-lite`.
 
-The Nitro cache follows KV with `cache: { driver: 'kv' }`, so cached responses are shared too. See [Nitro cache in KV](#nitro-cache-in-kv).
+The Nitro cache follows KV with `cache: { driver: 'kv' }`, sharing cached responses too. See [Nitro cache in KV](#nitro-cache-in-kv).
 
-`fs-lite` writes each key as one file in `base`. The file name starts with `key-`, followed by the key with `%` and `:` escaped as in a URL, and a final `.` escaped as `%2E` when the key ends in `..`, so `signups` and `signups:reset-at` are the files `key-signups` and `key-signups%3Areset-at`. Most file systems limit a file name to 255 bytes, so an escaped key longer than 251 bytes fails with `KV_OPERATION_FAILED`. The store keeps a hidden layout folder in `base`. A key written with `ttl` also has its expiry time in that folder. After that time, reads, `has()`, and listings treat the key as missing and delete its file. The file lock for the atomic operations and `lock()` stays in that folder, so only `base` needs write access. That lock holds for the processes of one host only. Copies and backups must preserve hidden files.
+`fs-lite` writes each key as one file in `base`, prefixed with `key-`. It URL-escapes `%` and `:`, and escapes a trailing `.` as `%2E` when the key ends in `..` (`signups:reset-at` becomes `key-signups%3Areset-at`). Most file systems cap file names at 255 bytes, so escaped keys over 251 bytes fail with `KV_OPERATION_FAILED`.
+
+A hidden folder inside `base` stores expiry times and the file lock for atomic operations and `lock()`. Expired keys read as missing and get deleted on read, `has()`, or `list()`. That lock covers one host only. Backups must include hidden files.
 
 ## Development stays local
 
@@ -130,7 +132,7 @@ With `remote: true`, development infers the driver as a build does: Upstash env,
 
 Upstash credentials in development can come from Vite's `.env` files for the current mode and `envDir`. Existing process environment values take precedence. These credentials stay in the development server runtime.
 
-An explicit `driver` is honored in development as before: an `upstash` store uses Upstash and prints the notice. Only inference and the Cloudflare fallback depend on `remote`. Builds ignore `remote`, so the build output does not change. `remote: true` with `fs-lite` or `deno-kv`, `remote: false` with `upstash`, and `remote: true` in development without a hosted store fail with [`KV_REMOTE_CONFLICT`](/docs/kv/limits-and-errors#kv_remote_conflict).
+Development honors an explicit `driver`: an `upstash` store connects to Upstash and prints the notice. Only driver inference and the Cloudflare fallback check `remote`. Builds ignore `remote`. `remote: true` with `fs-lite` or `deno-kv`, `remote: false` with `upstash`, and `remote: true` in development without a hosted store fail with [`KV_REMOTE_CONFLICT`](/docs/kv/limits-and-errors#kv_remote_conflict).
 
 ## Seed values
 
@@ -153,7 +155,7 @@ pnpm vitehub seed kv
 Created key habits in store default (object).
 ```
 
-The key is the path without its extension, so `server/seed/kv/settings/theme.json` is the key `settings/theme`. A `.json` file is a JSON value. Any other file, such as `welcome.txt`, is a string. Files that start with `.` are skipped. The command writes each value again on every run, so it replaces a value that the app changed.
+The key is the path without its extension, so `server/seed/kv/settings/theme.json` writes `settings/theme`. `.json` files store JSON values; other files, such as `welcome.txt`, store strings. `vitehub seed` skips dotfiles and overwrites existing keys on every run.
 
 Without `--remote`, `vitehub seed` writes the stores of the running dev server. With `--remote`, it writes the deployed app at `--url`, or at `vitehub({ publicUrl })`, like `vitehub kv set --url`. Only the default store has seed files. `pnpm vitehub seed` also runs the [Database](/docs/database/manage-data#seed-data) and [Blob](/docs/blob/configure#seed-files) seeds.
 

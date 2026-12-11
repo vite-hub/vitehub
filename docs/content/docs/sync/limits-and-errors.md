@@ -10,18 +10,18 @@ icon: i-lucide-circle-alert
 
 | Limit | Value |
 | --- | --- |
-| Writes in one push | 100, in a body of at most 1 MiB. The client sends a longer or larger queue in parts. When the server or a proxy answers 413, the client sends pushes of half that size. A single write that is too large alone is refused with `SYNC_BAD_REQUEST`. |
-| Push Database call budget | 40, where a batch is one call. The budget does not count request setup or stop the first mutation. The browser sends any mutations without results in its next push. On the Workers Free plan, D1 allows 50 calls in an invocation. |
-| Changes in one pull | 500. The client pulls again until it has all. |
-| Rows in one page of a full snapshot | 500, by key. The first pull, a new table version, or an old cursor gets every row in pages, so no answer holds the whole table. A reload goes on from the last stored page. |
-| Values in a `where` list | No fixed limit. A list is one SQL parameter, also on D1. |
-| Live stream | The server sends `: open` at once, checks the change log every second, sends `: ping` every 15 seconds, and ends the stream after 25 seconds. A push in the same server process wakes the stream at once. The browser opens a new one at once. |
-| Database calls of one live stream | 40, where a batch is one call. A check makes at most 3. The server ends the stream before a check could pass 40, and the browser opens a new one, which is a new Worker invocation. On the Workers Free plan, D1 allows 50 calls in an invocation. |
-| Live streams per browser | One for each tab that shows, for all the synced tables and subsets of the tab. A table or subset that two tabs show streams in one of them. |
-| Pull while the page shows | Every 30 seconds. Set `interval` in `useSync()`. Every 5 minutes at most while the live stream is open. |
-| Retry after a network or server error | 1 second, doubling to 30 seconds, with a random part. A `Retry-After` header sets the wait for automatic retries, up to one hour. When the network comes back or you call `refresh()`, the client tries at once. A proxy's 429, 408, or uncoded 404 is a server error, so the writes stay queued. A 404 with `SYNC_UNKNOWN_NAME` refuses the request. |
-| Write ids and action results that the server keeps | 7 days. A retry after that applies the write again. |
-| Deletes and moves that the server keeps | 30 days. An older cursor gets every row again. |
+| Writes in one push | 100 writes, max 1 MiB body. The client splits larger queues across pushes, halving the batch size if a server or proxy responds with 413. A single oversized write fails with `SYNC_BAD_REQUEST`. |
+| Push Database call budget | 40 calls (one batch counts as one call), excluding request setup and the first mutation. Remaining mutations go in the next push. Workers Free caps D1 at 50 calls per invocation. |
+| Changes in one pull | 500. The client keeps pulling until caught up. |
+| Rows in one page of a full snapshot | 500, ordered by key. First pulls, new table versions, and expired cursors paginate so no response holds the full table. Reloads resume from the last stored page. |
+| Values in a `where` list | No fixed limit. Lists bind as one SQL parameter, including on D1. |
+| Live stream | Sends `: open` immediately, checks the change log every second, sends `: ping` every 15 seconds, and closes after 25 seconds. Same-process pushes wake the stream immediately, and the browser reconnects right away. |
+| Database calls of one live stream | 40 calls (one batch counts as one call, at most 3 per check). The server closes the stream before hitting 40, and the browser opens a fresh Worker invocation. Workers Free caps D1 at 50 calls per invocation. |
+| Live streams per browser | One per visible tab across all synced tables and subsets. When two tabs show the same table or subset, only one streams it. |
+| Pull while the page shows | Every 30 seconds (configure with `interval` in `useSync()`), or at most every 5 minutes while the live stream is open. |
+| Retry after a network or server error | Starts at 1 second, doubles up to 30 seconds with jitter. `Retry-After` overrides automatic retry delay up to one hour. Reconnecting or calling `refresh()` retries immediately. Proxy 429, 408, or uncoded 404 responses keep writes queued; a 404 with `SYNC_UNKNOWN_NAME` rejects the request. |
+| Write ids and action results that the server keeps | 7 days. Later retries apply again. |
+| Deletes and moves that the server keeps | 30 days. Older cursors trigger a full snapshot. |
 
 ## Not in Sync yet
 
@@ -50,11 +50,11 @@ icon: i-lucide-circle-alert
 
 ## Browser storage
 
-The rows and the queue are in the IndexedDB database `vitehub-sync`, with one copy for each synced table and subset. When IndexedDB does not open, such as in some private windows, they stay in memory and `persisted` is `false`: a reload then loses the writes that wait. Clear them on sign-out so the next person on the device does not see the rows. ViteHub Auth in Nuxt calls `clearSync({ keepWrites: true })` on sign-out, which clears cached rows and keeps queued writes for their account; call `clearSync()` without `keepWrites: true` to drop queued writes too. See [Accounts and sign-out](/docs/sync/vue#accounts-and-sign-out).
+IndexedDB stores rows and queued writes in `vitehub-sync`, with one copy per synced table and subset. If IndexedDB fails to open (such as in some private windows), data stays in memory (`persisted` is `false`) and reloads lose queued writes. Clear local data on sign-out so the next person on the device cannot see it. ViteHub Auth in Nuxt calls `clearSync({ keepWrites: true })` on sign-out, clearing cached rows while keeping queued writes for that account; call `clearSync()` without `keepWrites: true` to drop queued writes too. See [Accounts and sign-out](/docs/sync/vue#accounts-and-sign-out).
 
-When the table of a definition changes, such as after a deploy that adds a column, the client drops the rows that it stored for that definition and pulls them again. The writes that wait stay and go out.
+When a definition's table schema changes (for example after adding a column), the client drops cached rows for that definition and pulls fresh data while keeping queued writes.
 
-If another tab or the browser deletes, upgrades, or closes the `vitehub-sync` IndexedDB database, an open tab loses its old stored copy. Every unconfirmed write from that copy rejects with `SYNC_CLEARED`, even if the server already applied the write. The tab reopens the database, drops its cursor to pull a full snapshot, and queues writes made after the loss on the new copy. When another tab upgrades to a newer database format, the older tab falls back to memory storage and sets `persisted` to `false` without changing the newer database.
+If another tab or the browser deletes, upgrades, or closes `vitehub-sync`, open tabs lose their cached copy and reject unconfirmed writes with `SYNC_CLEARED`, even if the server already applied them. Each tab reopens the database, pulls a full snapshot, and queues new writes on the fresh copy. If another tab upgrades the database format, older tabs fall back to memory (`persisted: false`) without touching the newer database.
 
 The next full snapshot shows current rows in scope. It does not tell you whether the server applied a specific write: an action can change another table without changing these rows. Repeat the write only if you can verify it did not apply or know it is safe to repeat.
 

@@ -7,7 +7,7 @@ navigation.order: 2
 icon: i-lucide-rocket
 ---
 
-On reload, a list that the browser fetches can show a spinner until the server answers. You build a project list that can show a saved copy while it fetches a fresh one. A client-only app can show the copy on its first render. A server-rendered Nuxt app starts with an empty list and can show the copy after hydration. You need a Nuxt app, or a Vue app with Vite, and a route that returns the projects as JSON, such as `GET /api/projects`.
+On reload, a fetched list normally shows a spinner until the server responds. In this tutorial, you build a project list that shows a saved copy from the browser while fetching fresh data. A client-only app shows the copy on its first render; a server-rendered Nuxt app shows it after hydration. You need a Nuxt app or a Vue + Vite app with a JSON route such as `GET /api/projects`.
 
 ::tutorial-step{title="Install Device"}
 ## Install Device
@@ -77,7 +77,7 @@ export function useSession() {
 }
 ```
 
-Call `useSession()` in `App.vue`. The answer of the session read is stored under its account and can show on the next visit. The other reads store only the answers of requests that start after the session answered. A read that started before shows its answer and asks again. Another account, or `null` after a sign-out, deletes every copy. A stored copy of the session names no account. An answer that is not 2xx names no account either. Only a session that the server sent names the account.
+Call `useSession()` in `App.vue`. Device stores the session response under its account for the next visit. Other reads store responses only for requests started after the session responds; earlier reads display their data and refetch. Another account, or `null` after sign-out, deletes every copy. Stored session copies and non-2xx responses never set the account; only a fresh 2xx server response does.
 
 If your app knows the account another way, such as from the HTML or an auth client, call `setDeviceAccount(id)` instead.
 
@@ -121,7 +121,7 @@ For a request that is not a GET of JSON, use `useStoredData()` with your own loa
 ::tutorial-step{title="Reload the page"}
 ## Reload the page
 
-Open the page and wait for the list to load after the app names the account. Reload it. If a copy is available, a client-only app shows it in the first render, with "Saved" above it. With server rendering, the page starts with the server's empty list. The saved list can show after hydration if it is ready before the fresh answer. When the server answers, the new list replaces it and the "Saved" line goes away.
+Open the page, wait for the list to load after naming the account, then reload. A client-only app renders the saved copy immediately with "Saved" above it. A server-rendered app starts with the server's empty list and shows the saved copy after hydration if it arrives before the fresh response. Once the server responds, the fresh list replaces it and "Saved" disappears.
 
 To see what the device holds, log `inspectDevice()` from your app:
 
@@ -137,7 +137,7 @@ It returns the account that you named, `persisted: true`, `storage: 'indexeddb'`
 
 ## In production
 
-The stored copy is a copy in the browser, not a cache on the server. Each read still calls your route, and your route still checks the session. On a shared computer, the next person sees the copy of the last account until your app names the new account, so call `setDeviceAccount(null)` on a sign-out. ViteHub Auth in Nuxt does this for you.
+The stored copy lives in the browser, not on the server. Each read still calls your route, and your route still checks the session. On a shared computer, the next visitor sees the previous account's copies until your app sets the new account, so call `setDeviceAccount(null)` on sign-out. ViteHub Auth in Nuxt does this automatically.
 
 ## Next
 

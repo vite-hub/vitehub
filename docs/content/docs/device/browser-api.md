@@ -6,7 +6,7 @@ navigation.order: 4
 icon: i-lucide-code
 ---
 
-The device keeps server answers in the browser so they can show while a fresh request runs. `vite-hub/device` opens it, names its account, clears it, and inspects it. `vite-hub/device/vue` has `useStoredData()` and `useStoredFetch()`. Both run in the browser. On the server, they store nothing. In Nuxt, the [ViteHub module](#nuxt) opens the device and auto-imports them.
+Device stores server responses in the browser so the page renders them while a fresh request runs. `vite-hub/device` opens storage, sets the account, clears copies, and inspects state. `vite-hub/device/vue` exports `useStoredData()` and `useStoredFetch()`. Both run in the browser only and store nothing on the server. In Nuxt, the [ViteHub module](#nuxt) opens the device and auto-imports them.
 
 ## `openDevice()`
 
@@ -42,13 +42,13 @@ export async function onSession(user: { id: string } | null) {
 
 | Call | Result |
 | --- | --- |
-| The same account as the stored copies | The copies stay. Each read that runs calls its loader again, and its next answer goes to the disk. |
-| Another account | Every copy goes, in every tab. A read that shows a copy of the other account, and every read after the page named an account, shows its default and calls its loader again. |
-| `null` | Every copy goes, in every tab. The device stores nothing until the page names an account again. A read that shows a copy of the other account, and every read after the page named an account, shows its default and calls its loader again. |
+| Same account as stored copies | Copies stay. Each active read runs its loader again and saves the new response. |
+| Different account | Deletes every copy across all tabs. Reads showing the old account's copy, and reads started after naming an account, reset to their default and rerun their loader. |
+| `null` | Deletes every copy across all tabs and pauses persistence until the page sets an account again. Active reads reset to their default and rerun their loader. |
 
-The device stores an answer only when its loader call started after the page named its account, and nothing made the answers old since then. An answer that came before the page named its account stays on the screen until the new one, and the device never stores it. The one exception is the read with the `account` option: its answer says who is signed in, so it names that account and is stored under it, also though its call started before. If your app knows the account before it mounts, such as from the HTML, call `setDeviceAccount()` before `app.mount()`, so each read calls its loader once.
+Device persists a response only when its loader started after the page set the account and nothing invalidated it since. Earlier responses display until replaced, without persisting. The one exception is a read with the `account` option: its fresh response sets the account and persists under it. If your app knows the account before mount (for example, from server HTML), call `setDeviceAccount()` before `app.mount()` so each read runs once.
 
-After `openDevice()`, the page names the account during the call. A read that starts on the next line can be stored. The promise resolves when IndexedDB follows, such as after it deleted the copies of another account, so you do not need to wait for it before your reads.
+After `openDevice()`, `setDeviceAccount()` updates the in-memory account synchronously, so reads started on the next line can persist. The returned promise resolves once IndexedDB finishes updating; you do not need to await it before starting reads.
 
 It returns `[error, undefined]`. `error` is `DEVICE_STORAGE_FAILED` when IndexedDB failed to delete the copies of the previous account. An empty string or another value throws `DEVICE_INVALID_ACCOUNT`.
 
@@ -98,7 +98,7 @@ A loader that does not throw on an error answer returns the error body as data, 
 | --- | --- | --- |
 | `default` | `() => undefined` | The value when the device has no copy. |
 | `maxAge` | 7 days | A stored copy that is older does not show, and the disk deletes it at the next `openDevice()` or write. In milliseconds. |
-| `account` | none | For the read that says who is signed in, such as `/api/session`: returns the account of an answer, or `null` when nobody is signed in. Each answer names its account, as `setDeviceAccount()` does, and is stored under it, also though its call started before the naming. The read keeps its answer and does not call its loader again. A stored copy and a failed call name nothing. An answer whose call started before another account, a sign-out, or a clear names nothing, and the read calls its loader again. While it runs and the page named no account, a read that shows a stored copy waits for it, so its loader runs once. |
+| `account` | none | Identifies the signed-in user from a read such as `/api/session`; returns the account id or `null`. Each fresh response sets the account (like `setDeviceAccount()`), persists under it even though the call started earlier, and skips re-running its own loader. Stored copies, failed calls, and stale calls started before an account change or clear never set the account. While this read runs before an account is set, reads showing a stored copy wait for it so their loaders run once. |
 
 | Field | Holds |
 | --- | --- |
@@ -108,9 +108,9 @@ A loader that does not throw on an error answer returns the error body as data, 
 | `storedAt` | The time of the stored copy while `data` holds it. `undefined` once `data` is an answer of this page, or the default. |
 | `refresh()` | Calls the loader again and aborts the older call. It never throws: a failure goes to `error`. |
 
-Reads of one key share one state and one loader call, also in different components. The first read of a key always calls the loader, also when it shows a stored copy. The state of a key goes away when its last read unmounts, so the next read calls the loader again. The answer goes to the device when the loader returns, if the call started after the page named its account. The device keeps it as JSON, so return plain data: objects, arrays, strings, numbers, booleans, and null.
+Reads for the same key share state and one loader call across components. The first read always runs the loader, even when displaying a stored copy. State clears when the last component unmounts. Responses persist as JSON if the call started after the page set an account, so return plain JSON values.
 
-After another account or a sign-out in a page that named an account, after `clearDevice()`, and after any change of the disk by another tab, also for the same account, every read shows its default and calls its loader again, also a read whose loader answered. The answer of a loader call that started before the change does not show and does not go to the device. When a page names its first account, a read that shows a stored copy of another account goes back to the default, every other read keeps what it shows, and each read calls its loader again. The read with `account` whose answer named the account keeps it, and does not call its loader again for that naming.
+When the account changes, the user signs out, `clearDevice()` runs, or another tab writes to disk, every read resets to its default and reruns its loader; in-flight calls started before the change neither display nor persist. When a page sets its first account, reads displaying a different account's copy reset to their default, while all reads rerun their loader (except the `account` read itself).
 
 ## `useStoredFetch()`
 
@@ -168,4 +168,4 @@ The plugin does this in the browser:
 
 On the server, `useStoredData()` reads no storage and calls no loader. `data` is the default and `status` is `idle`. The functions of `vite-hub/device` store nothing on the server, so no account or copy stays in server memory between requests.
 
-In an app that the server renders, the first render in the browser must match the server. `useStoredData()` does this for you. A component that hydrates server HTML renders the default and `idle`, as the server did, also when the device is open or another component of the key has an answer. When the component mounts, it shows the stored copy or the answer and calls the loader. So you can await `openDevice()` before `app.mount()`, as in an app without server rendering. If the device opens later, the stored copy shows when it opens, if the loader has not answered yet. A component that mounts after hydration shows the stored copy in its first render.
+In a server-rendered app, the first client render must match the server HTML. `useStoredData()` handles this automatically: hydrating components render the default and `idle` even if the device is already open, then display the stored copy and run the loader on mount. You can therefore await `openDevice()` before `app.mount()` just like a client-only app. Components mounted after hydration show stored copies on their first render.
