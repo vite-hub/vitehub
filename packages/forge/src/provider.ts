@@ -1,7 +1,8 @@
+import { ForgeNetworkError, ForgeTimeoutError } from "forges"
 import type { AnonymousAuth, ForgeOptionsBase, ForgeProvider, TokenAuth } from "forges"
 import type { GitHubProvider } from "forges/github"
 
-import { conditionalFetch } from "./conditional.ts"
+import { createConditionalFetch } from "./conditional.ts"
 import { forgeDiagnostics } from "./error-diagnostics.ts"
 
 import type { ForgeConditionalRequests } from "./conditional.ts"
@@ -38,7 +39,20 @@ export function forgeProviderOptions(connection: ForgeConnection): ForgeOptionsB
     : { type: "anonymous" as const }
   const conditional = connection.conditionalRequests ?? connection.forge === "github"
   const fetcher = conditional
-    ? conditionalFetch(connection.fetch ?? ((input, init) => globalThis.fetch(input, init)), conditional === true ? {} : conditional)
+    ? createConditionalFetch(
+        connection.fetch ?? ((input, init) => globalThis.fetch(input, init)),
+        conditional === true ? {} : conditional,
+        (cause, url, signal) => {
+          const reason: unknown = signal?.aborted ? signal.reason : cause
+          const context = { forge: connection.forge, url, method: "GET" }
+          if (reason instanceof DOMException && reason.name === "TimeoutError") {
+            const timeout = connection.timeout ?? 30_000
+            return new ForgeTimeoutError(`Request to ${url} timed out after ${timeout}ms`, timeout, context, { cause })
+          }
+          if (signal?.aborted) return reason
+          return new ForgeNetworkError(`Request to ${url} failed: ${cause instanceof Error ? cause.message : String(cause)}`, context, { cause })
+        },
+      )
     : connection.fetch
   return {
     ...(connection.baseUrl ? { baseUrl: connection.baseUrl } : {}),
