@@ -547,4 +547,23 @@ describe("public @vite-hub/compress/nitro installer", () => {
     installPublicNodeCompress(noopApp, { compressor: "off", etag: false })
     expect(noopApp.fetch).toBe(originalFetch)
   })
+
+  it("wraps nitroApp.h3.fetch when present so captured nitroApp.fetch wrappers stay active after async plugin init", async () => {
+    const h3 = {
+      fetch: async (_request: Request) => new Response(payloadJson, { headers: { "content-type": "application/json" } }),
+    }
+    const nitroApp: NitroAppLike = {
+      h3,
+      fetch: (request: Request) => h3.fetch(request),
+    }
+    const capturedFetch = nitroApp.fetch as (request: Request) => Promise<Response>
+
+    installPublicNodeCompress(nitroApp)
+
+    const response = await capturedFetch(
+      externalRequest("http://localhost/late", { headers: { "accept-encoding": "gzip" } }),
+    )
+    expect(response.headers.get("content-encoding")).toBe("gzip")
+    expect(response.headers.get("etag")).toMatch(/^W\/"/)
+  })
 })
