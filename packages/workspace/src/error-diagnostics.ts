@@ -1,17 +1,14 @@
+import { diagnosticMessage, withFix } from "@vite-hub/internal/diagnostics"
 import { defineDiagnostics } from "nostics"
 
-const dynamicError = {
-  why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
-}
-
-const withFix = (fix: string) => ({ ...dynamicError, fix })
+const invalidSourceRequest = withFix("Send the request with the method, URL, query, and body that the Source declares. Read `.vitehub/sources/<source>.json` in the Workspace to get them.")
 
 export const workspaceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/workspace/diagnostics",
   codes: {
     // Operation errors. The file API and the `workspace.*` operations of the CLI, the Console, and Agents throw them. The operations add an HTTP status.
     WORKSPACE_CONFLICT: {
-      ...dynamicError,
+      why: diagnosticMessage,
       fix: ({ conditionalRemovalUnsupported }: { conditionalRemovalUnsupported?: boolean, message: string }) => conditionalRemovalUnsupported
         ? "Use a Store that supports conditional removal to keep the `ifDigest` check. Remove a file without `ifDigest` only if you intend to delete it even if it changed since you read it."
         : "Another write changed the file or ref after you read it. Read it again, apply your change to the new content, and retry with its new digest in `ifDigest` or its new head in `ifHead`. For a merge conflict or a publish that is in progress, do the step that the message names first.",
@@ -212,11 +209,11 @@ export const workspaceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     WORKSPACE_R0052: withFix("Use `body` for a fixed body or `bodySchema` for a body that the Agent sets. Remove the other one."),
     WORKSPACE_R0053: withFix("Set `method: \"POST\"` to send a body, or remove `body` and `bodySchema`."),
     WORKSPACE_R0054: withFix("Pass a schema that has `~standard.jsonSchema.input()`, the Standard JSON Schema interface. Or use a fixed `query` or `body`."),
-    WORKSPACE_R0055: withFix("Send the request with the method, URL, query, and body that the Source declares. Read `.vitehub/sources/<source>.json` in the Workspace to get them."),
-    WORKSPACE_R0056: withFix("Send the request with the method, URL, query, and body that the Source declares. Read `.vitehub/sources/<source>.json` in the Workspace to get them."),
-    WORKSPACE_R0057: withFix("Send the request with the method, URL, query, and body that the Source declares. Read `.vitehub/sources/<source>.json` in the Workspace to get them."),
-    WORKSPACE_R0058: withFix("Send the request with the method, URL, query, and body that the Source declares. Read `.vitehub/sources/<source>.json` in the Workspace to get them."),
-    WORKSPACE_R0059: withFix("Send the request with the method, URL, query, and body that the Source declares. Read `.vitehub/sources/<source>.json` in the Workspace to get them."),
+    WORKSPACE_R0055: invalidSourceRequest,
+    WORKSPACE_R0056: invalidSourceRequest,
+    WORKSPACE_R0057: invalidSourceRequest,
+    WORKSPACE_R0058: invalidSourceRequest,
+    WORKSPACE_R0059: invalidSourceRequest,
     WORKSPACE_R0060: withFix("Read this Source in an Agent Invocation. The Agent runs the resolver with the Invocation context before it reads the Source. Outside an Invocation, the Source has no files."),
     WORKSPACE_R0061: withFix("Return `repo` from the `github()` resolver, for example `{ repo: \"owner/name\" }`, or start the Agent Invocation with a `pullRequest` context value."),
     WORKSPACE_R0063: withFix("Use the URL of exactly one Source that the Workspace scope can see. Read `.vitehub/sources/<source>.json` in the Workspace and send the URL, method, query, and body that it declares."),

@@ -118,6 +118,15 @@ describe("catalog object references", () => {
       .toThrow("Cannot read diagnostic codes in packages/example/src/diagnostics.ts:1")
   })
 
+  it("reads the fix of a shared diagnostic without inventing a message", () => {
+    const [code] = readFixture(`
+      import { withFix as recover } from "@vite-hub/internal/diagnostics"
+      const retry = recover("Retry.")
+      defineDiagnostics({ codes: { EXAMPLE_FAILED: retry } })
+    `)
+    expect(code).toMatchObject({ why: null, fix: "Retry." })
+  })
+
   it("reads `why` and `fix` that a same-file helper takes by parameter name", () => {
     const found = readFixture(`
       const guide = "https://example.com/guide";

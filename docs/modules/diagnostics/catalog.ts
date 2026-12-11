@@ -89,21 +89,36 @@ function ownerPackage(code: string, packages: ReadonlySet<string>): string | nul
   return null
 }
 
-function helperText(value: ts.Expression, key: "why" | "fix"): string | null {
-  if (!ts.isCallExpression(value) || !ts.isIdentifier(value.expression)) return null
-  const index = helperParameters(value.expression)?.findIndex(parameter => ts.isIdentifier(parameter.name) && parameter.name.text === key) ?? -1
-  const argument = index < 0 ? undefined : value.arguments[index]
-  return argument && (ts.isStringLiteralLike(argument) || ts.isTemplateExpression(argument)) ? templateText(argument) : null
+function diagnosticText(value: ts.Expression | null) {
+  if (value && ts.isObjectLiteralExpression(value)) {
+    return {
+      why: textOf(value, "why"),
+      fix: textOf(value, "fix"),
+      docs: stringValue(value.properties.find(property => propertyName(property) === "docs")),
+    }
+  }
+  if (!value || !ts.isCallExpression(value) || !ts.isIdentifier(value.expression)) return { why: null, fix: null, docs: null }
+  const parameters = helperParameters(value.expression)
+  const args = value.arguments
+  function argument(key: string) {
+    const arg = args[parameters?.indexOf(key) ?? -1]
+    return arg && (ts.isStringLiteralLike(arg) || ts.isTemplateExpression(arg)) ? templateText(arg) : null
+  }
+  return { why: argument("why"), fix: argument("fix"), docs: null }
 }
 
-function helperParameters(name: ts.Identifier): ts.NodeArray<ts.ParameterDeclaration> | null {
+function helperParameters(name: ts.Identifier): string[] | null {
   for (let scope = name.parent; scope; scope = scope.parent) {
     if (!ts.isSourceFile(scope) && !ts.isBlock(scope)) continue
     for (const statement of scope.statements) {
-      if (ts.isFunctionDeclaration(statement) && statement.name?.text === name.text) return statement.parameters
+      if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier) && statement.moduleSpecifier.text === "@vite-hub/internal/diagnostics") {
+        const imports = statement.importClause?.namedBindings
+        if (imports && ts.isNamedImports(imports) && imports.elements.some(entry => entry.name.text === name.text && (entry.propertyName ?? entry.name).text === "withFix")) return ["fix"]
+      }
+      if (ts.isFunctionDeclaration(statement) && statement.name?.text === name.text) return statement.parameters.map(parameter => parameter.name.getText())
       if (!ts.isVariableStatement(statement)) continue
       const initializer = statement.declarationList.declarations.find(candidate => ts.isIdentifier(candidate.name) && candidate.name.text === name.text)?.initializer
-      if (initializer && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer))) return initializer.parameters
+      if (initializer && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer))) return initializer.parameters.map(parameter => parameter.name.getText())
     }
   }
   return null
@@ -135,29 +150,26 @@ function fileCatalogs(root: string, file: string, source: ts.SourceFile, package
     for (let parent = node.parent; parent; parent = parent.parent) {
       if (ts.isFunctionDeclaration(parent) && parent.name && catalogCalls.has(parent.name.text)) return
     }
-    const options = objectValue(node.arguments[0])
-    if (!options) throw new Error(`Cannot read diagnostic options in ${relative(root, file)}:${lineOf(source, node)}. Use a same-file object literal.`)
-    const docsBase = stringValue(source, options.properties.find(property => ["docs", "docsBase"].includes(propertyName(property) ?? "")))
+    const options = resolveValue(node.arguments[0])
+    if (!options || !ts.isObjectLiteralExpression(options)) throw new Error(`Cannot read diagnostic options in ${relative(root, file)}:${lineOf(source, node)}. Use a same-file object literal.`)
+    const docsBase = stringValue(options.properties.find(property => ["docs", "docsBase"].includes(propertyName(property) ?? "")))
     const codesProperty = options.properties.find(property => propertyName(property) === "codes")
-    const codes = objectValue(propertyValue(codesProperty))
-    if (!codes) throw new Error(`Cannot read diagnostic codes in ${relative(root, file)}:${lineOf(source, node)}. Use a same-file object literal.`)
+    const codes = resolveValue(propertyValue(codesProperty))
+    if (!codes || !ts.isObjectLiteralExpression(codes)) throw new Error(`Cannot read diagnostic codes in ${relative(root, file)}:${lineOf(source, node)}. Use a same-file object literal.`)
     const found: DiagnosticCode[] = []
     let group: string | null = null
     for (const property of codes.properties) {
       const code = propertyName(property)
       if (!code || !codePattern.test(code) || !ts.isPropertyAssignment(property)) continue
       group = commentGroup(source, property) ?? group
-      const definition = objectValue(property.initializer)
       found.push({
         code,
         pkg: ownerPackage(code, packages) ?? declaring,
         file: relative(root, file),
         line: lineOf(source, property),
-        why: definition ? textOf(definition, "why") : helperText(property.initializer, "why"),
-        fix: definition ? textOf(definition, "fix") : helperText(property.initializer, "fix"),
+        ...diagnosticText(resolveValue(property.initializer)),
         group,
         docsBase,
-        docs: definition ? stringValue(source, definition.properties.find(property => propertyName(property) === "docs")) : null,
         sites: [],
       })
     }
@@ -166,18 +178,17 @@ function fileCatalogs(root: string, file: string, source: ts.SourceFile, package
   return catalogs
 }
 
-function objectValue(value: ts.Expression | undefined, seen = new Set<ts.Expression>()): ts.ObjectLiteralExpression | null {
+function resolveValue(value: ts.Expression | undefined, seen = new Set<ts.Expression>()): ts.Expression | null {
   if (!value || seen.has(value)) return null
   seen.add(value)
-  if (ts.isObjectLiteralExpression(value)) return value
-  if (ts.isParenthesizedExpression(value) || ts.isAsExpression(value) || ts.isSatisfiesExpression(value) || ts.isTypeAssertionExpression(value) || ts.isNonNullExpression(value)) return objectValue(value.expression, seen)
-  if (!ts.isIdentifier(value)) return null
+  if (ts.isParenthesizedExpression(value) || ts.isAsExpression(value) || ts.isSatisfiesExpression(value) || ts.isTypeAssertionExpression(value) || ts.isNonNullExpression(value)) return resolveValue(value.expression, seen)
+  if (!ts.isIdentifier(value)) return value
   for (let scope = value.parent; scope; scope = scope.parent) {
     if (!ts.isSourceFile(scope) && !ts.isBlock(scope)) continue
     for (const statement of scope.statements) {
       if (!ts.isVariableStatement(statement)) continue
       const declaration = statement.declarationList.declarations.find(candidate => ts.isIdentifier(candidate.name) && candidate.name.text === value.text)
-      if (declaration) return objectValue(declaration.initializer, seen)
+      if (declaration) return resolveValue(declaration.initializer, seen)
     }
   }
   return null
@@ -232,17 +243,9 @@ function placeholderName(expression: ts.Expression): string {
   return "value"
 }
 
-function stringValue(source: ts.SourceFile, property: ts.ObjectLiteralElementLike | undefined): string | null {
-  if (!property) return null
-  const value = ts.isPropertyAssignment(property) ? property.initializer : ts.isShorthandPropertyAssignment(property) ? property.name : null
-  if (!value) return null
-  if (ts.isStringLiteralLike(value)) return value.text
-  if (!ts.isIdentifier(value)) return null
-  let found: string | null = null
-  visit(source, (node) => {
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === value.text && node.initializer && ts.isStringLiteralLike(node.initializer)) found = node.initializer.text
-  })
-  return found
+function stringValue(property: ts.ObjectLiteralElementLike | undefined): string | null {
+  const value = resolveValue(propertyValue(property))
+  return value && ts.isStringLiteralLike(value) ? value.text : null
 }
 
 function propertyName(property: ts.ObjectLiteralElementLike): string | null {

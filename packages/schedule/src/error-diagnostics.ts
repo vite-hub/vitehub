@@ -1,8 +1,5 @@
+import { withFix } from "@vite-hub/internal/diagnostics"
 import { defineDiagnostics } from "nostics"
-
-const dynamicError = {
-  why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
-}
 
 export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/schedule/diagnostics",
@@ -17,134 +14,38 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
 
     // Published numbered errors.
-    SCHEDULE_C0001: {
-      ...dynamicError,
-      fix: "Pass `cron` to `defineSchedule()` as a non-empty string without spaces around it, such as `defineSchedule({ cron: \"0 9 * * *\", run })`. Remove `cron` for a Schedule that only `useSchedule(name).start()` starts.",
-    },
-    SCHEDULE_C0002: {
-      ...dynamicError,
-      fix: "Write `cron` as five fields with one space between them (minute, hour, day of month, month, day of week), such as `\"0 9 * * 1-5\"`.",
-    },
-    SCHEDULE_C0003: {
-      ...dynamicError,
-      fix: "Pass one object with a `run` function to `defineSchedule()`, such as `defineSchedule({ cron: \"0 9 * * *\", run })`.",
-    },
-    SCHEDULE_C0004: {
-      ...dynamicError,
-      fix: "Use only the `cron`, `manual`, `retries`, `run`, `schema`, `timeZone`, and `timeout` options in `defineSchedule()`, written in the object itself. Remove the other options.",
-    },
-    SCHEDULE_C0005: {
-      ...dynamicError,
-      fix: "Set `run` in `defineSchedule()` to a function, such as `run: async () => { ... }`.",
-    },
-    SCHEDULE_C0006: {
-      ...dynamicError,
-      fix: "Set `manual` in `defineSchedule()` to `true` or `false`. Set `timeZone` only together with `cron`, and use an IANA time zone, such as `\"Europe/Madrid\"`.",
-    },
-    SCHEDULE_R0003: {
-      ...dynamicError,
-      fix: "Write `cron` of `defineSchedule()` as a five-field cron string, such as `\"0 9 * * 1\"`, and `timeZone` as a string literal with an IANA name, such as `\"Europe/Madrid\"`.",
-    },
-    SCHEDULE_R0004: {
-      ...dynamicError,
-      fix: "Write `cron` of `defineSchedule()` as a string literal, such as `cron: \"0 9 * * *\"`.",
-    },
-    SCHEDULE_R0005: {
-      ...dynamicError,
-      fix: "Rename one of the two Schedule files that the message names, so that their Vercel function paths are different.",
-    },
-    SCHEDULE_R0006: {
-      ...dynamicError,
-      fix: "Rename one of the two Schedule files that the message names, so that their Netlify function files are different.",
-    },
-    SCHEDULE_R0022: {
-      ...dynamicError,
-      fix: "Set `timeZone` of the Schedule to an IANA time zone that the host supports, such as `\"Europe/Madrid\"`, or remove it to use UTC.",
-    },
-    SCHEDULE_R0023: {
-      ...dynamicError,
-      fix: "Write `cron` of the Schedule as five fields: minute, hour, day of the month, month, and day of the week.",
-    },
-    SCHEDULE_R0024: {
-      ...dynamicError,
-      fix: "Set Schedule `runtime.leaseTtl` and `runtime.interval` to durations longer than zero, such as `\"1m\"`, with `interval` at most `\"1m\"`, and `runtime.catchUp` to a duration of `\"0s\"` or more. Or omit them to use the defaults.",
-    },
-    SCHEDULE_R0025: {
-      ...dynamicError,
-      fix: "Set Schedule `runtime.concurrency` to a whole number of 1 or more, or omit it to run one Schedule at a time.",
-    },
-    SCHEDULE_R0026: {
-      ...dynamicError,
-      fix: "Do not call the Process Schedule Runtime after `close()`. Install a new runtime with `installProcessScheduleRuntime()` if the process must run Schedules again.",
-    },
-    SCHEDULE_R0027: {
-      ...dynamicError,
-      fix: "Send the Cloudflare scheduled event with a cron string. With `wrangler dev --test-scheduled`, call `/__scheduled?cron=*+*+*+*+*`.",
-    },
-    SCHEDULE_R0028: {
-      ...dynamicError,
-      fix: "Send the Cloudflare scheduled event with `scheduledTime` as a Unix time in milliseconds, or without `scheduledTime` to use the current time.",
-    },
-    SCHEDULE_R0030: {
-      ...dynamicError,
-      fix: "Pass a new `id` to `createAttempt()` of the Schedule Run store.",
-    },
-    SCHEDULE_R0031: {
-      ...dynamicError,
-      fix: "Pass a new `id` to `createRun()` of the Schedule Run store, or read the existing Run with `getRun(id)`.",
-    },
-    SCHEDULE_R0032: {
-      ...dynamicError,
-      fix: "Pass a new `id` to `createAttempt()` of the Schedule Run store.",
-    },
-    SCHEDULE_R0033: {
-      ...dynamicError,
-      fix: "Pass a new `id` to `createRun()` of the Schedule Run store, or read the existing Run with `getRun(id)`.",
-    },
-    SCHEDULE_R0034: {
-      ...dynamicError,
-      fix: "Deploy the output of the current build, and keep the file under `server/schedules/` of each Schedule that the host still triggers.",
-    },
-    SCHEDULE_R0035: {
-      ...dynamicError,
-      fix: "Read `error.cause` for the value that the Schedule `run` threw, and fix `run` in `server/schedules/<name>.ts`. Throw an `Error` so that the run keeps its stack.",
-    },
-    SCHEDULE_B0001: {
-      ...dynamicError,
-      fix: "Set `runtime: { driver: \"process\" }` in `hubSchedule()` or in `vitehub({ schedule })`, or remove `runtime` to let the host wake Schedules.",
-    },
-    SCHEDULE_B0002: {
-      ...dynamicError,
-      fix: "Set `runtime.prefix` in `hubSchedule()` or in `vitehub({ schedule })` to a string, such as `\"my-app:schedule\"`, or remove it to use `vitehub:schedule`.",
-    },
-    SCHEDULE_B0003: {
-      ...dynamicError,
-      fix: "Set `runtime.interval` in `hubSchedule()` or in `vitehub({ schedule })` to a duration longer than zero and at most `\"1m\"`, such as `\"30s\"`, or remove it to use `\"1m\"`.",
-    },
-    SCHEDULE_B0004: {
-      ...dynamicError,
-      fix: "Set `runtime.concurrency` in `hubSchedule()` or in `vitehub({ schedule })` to an integer of 1 or more, or remove it to use 1.",
-    },
-    SCHEDULE_B0005: {
-      ...dynamicError,
-      fix: "Write the Schedule file that the message names as `export default defineSchedule({ cron: \"...\", run })`, with literal option values and no spread or computed keys. If the file has a syntax error, correct it first.",
-    },
-    SCHEDULE_B0006: {
-      ...dynamicError,
-      fix: "Rename or remove one of the two Schedule definitions that the message lists. Each Schedule name must have one file in `server/schedules/` or one plugin contribution.",
-    },
-    SCHEDULE_B0007: {
-      ...dynamicError,
-      fix: "Correct the `vitehub.schedules` entry of the plugin that the message names. Give it a `name` and `definition: { module, export: \"default\" }`, where `module` is the absolute path or `file:` URL of a file that exists.",
-    },
-    SCHEDULE_B0008: {
-      ...dynamicError,
-      fix: "Set `cron` in `hubSchedule()` or in `vitehub({ schedule })` to a map of Schedule names to cron strings, such as `{ cleanup: \"0 0 * * *\" }`, and use only the names of existing Schedules.",
-    },
-    SCHEDULE_B0009: {
-      ...dynamicError,
-      fix: "Set Schedule `runtime.leaseTtl` to a duration longer than zero, such as `\"1m\"`, or omit it to use the `\"1m\"` default.",
-    },
+    SCHEDULE_C0001: withFix("Pass `cron` to `defineSchedule()` as a non-empty string without spaces around it, such as `defineSchedule({ cron: \"0 9 * * *\", run })`. Remove `cron` for a Schedule that only `useSchedule(name).start()` starts."),
+    SCHEDULE_C0002: withFix("Write `cron` as five fields with one space between them (minute, hour, day of month, month, day of week), such as `\"0 9 * * 1-5\"`."),
+    SCHEDULE_C0003: withFix("Pass one object with a `run` function to `defineSchedule()`, such as `defineSchedule({ cron: \"0 9 * * *\", run })`."),
+    SCHEDULE_C0004: withFix("Use only the `cron`, `manual`, `retries`, `run`, `schema`, `timeZone`, and `timeout` options in `defineSchedule()`, written in the object itself. Remove the other options."),
+    SCHEDULE_C0005: withFix("Set `run` in `defineSchedule()` to a function, such as `run: async () => { ... }`."),
+    SCHEDULE_C0006: withFix("Set `manual` in `defineSchedule()` to `true` or `false`. Set `timeZone` only together with `cron`, and use an IANA time zone, such as `\"Europe/Madrid\"`."),
+    SCHEDULE_R0003: withFix("Write `cron` of `defineSchedule()` as a five-field cron string, such as `\"0 9 * * 1\"`, and `timeZone` as a string literal with an IANA name, such as `\"Europe/Madrid\"`."),
+    SCHEDULE_R0004: withFix("Write `cron` of `defineSchedule()` as a string literal, such as `cron: \"0 9 * * *\"`."),
+    SCHEDULE_R0005: withFix("Rename one of the two Schedule files that the message names, so that their Vercel function paths are different."),
+    SCHEDULE_R0006: withFix("Rename one of the two Schedule files that the message names, so that their Netlify function files are different."),
+    SCHEDULE_R0022: withFix("Set `timeZone` of the Schedule to an IANA time zone that the host supports, such as `\"Europe/Madrid\"`, or remove it to use UTC."),
+    SCHEDULE_R0023: withFix("Write `cron` of the Schedule as five fields: minute, hour, day of the month, month, and day of the week."),
+    SCHEDULE_R0024: withFix("Set Schedule `runtime.leaseTtl` and `runtime.interval` to durations longer than zero, such as `\"1m\"`, with `interval` at most `\"1m\"`, and `runtime.catchUp` to a duration of `\"0s\"` or more. Or omit them to use the defaults."),
+    SCHEDULE_R0025: withFix("Set Schedule `runtime.concurrency` to a whole number of 1 or more, or omit it to run one Schedule at a time."),
+    SCHEDULE_R0026: withFix("Do not call the Process Schedule Runtime after `close()`. Install a new runtime with `installProcessScheduleRuntime()` if the process must run Schedules again."),
+    SCHEDULE_R0027: withFix("Send the Cloudflare scheduled event with a cron string. With `wrangler dev --test-scheduled`, call `/__scheduled?cron=*+*+*+*+*`."),
+    SCHEDULE_R0028: withFix("Send the Cloudflare scheduled event with `scheduledTime` as a Unix time in milliseconds, or without `scheduledTime` to use the current time."),
+    SCHEDULE_R0030: withFix("Pass a new `id` to `createAttempt()` of the Schedule Run store."),
+    SCHEDULE_R0031: withFix("Pass a new `id` to `createRun()` of the Schedule Run store, or read the existing Run with `getRun(id)`."),
+    SCHEDULE_R0032: withFix("Pass a new `id` to `createAttempt()` of the Schedule Run store."),
+    SCHEDULE_R0033: withFix("Pass a new `id` to `createRun()` of the Schedule Run store, or read the existing Run with `getRun(id)`."),
+    SCHEDULE_R0034: withFix("Deploy the output of the current build, and keep the file under `server/schedules/` of each Schedule that the host still triggers."),
+    SCHEDULE_R0035: withFix("Read `error.cause` for the value that the Schedule `run` threw, and fix `run` in `server/schedules/<name>.ts`. Throw an `Error` so that the run keeps its stack."),
+    SCHEDULE_B0001: withFix("Set `runtime: { driver: \"process\" }` in `hubSchedule()` or in `vitehub({ schedule })`, or remove `runtime` to let the host wake Schedules."),
+    SCHEDULE_B0002: withFix("Set `runtime.prefix` in `hubSchedule()` or in `vitehub({ schedule })` to a string, such as `\"my-app:schedule\"`, or remove it to use `vitehub:schedule`."),
+    SCHEDULE_B0003: withFix("Set `runtime.interval` in `hubSchedule()` or in `vitehub({ schedule })` to a duration longer than zero and at most `\"1m\"`, such as `\"30s\"`, or remove it to use `\"1m\"`."),
+    SCHEDULE_B0004: withFix("Set `runtime.concurrency` in `hubSchedule()` or in `vitehub({ schedule })` to an integer of 1 or more, or remove it to use 1."),
+    SCHEDULE_B0005: withFix("Write the Schedule file that the message names as `export default defineSchedule({ cron: \"...\", run })`, with literal option values and no spread or computed keys. If the file has a syntax error, correct it first."),
+    SCHEDULE_B0006: withFix("Rename or remove one of the two Schedule definitions that the message lists. Each Schedule name must have one file in `server/schedules/` or one plugin contribution."),
+    SCHEDULE_B0007: withFix("Correct the `vitehub.schedules` entry of the plugin that the message names. Give it a `name` and `definition: { module, export: \"default\" }`, where `module` is the absolute path or `file:` URL of a file that exists."),
+    SCHEDULE_B0008: withFix("Set `cron` in `hubSchedule()` or in `vitehub({ schedule })` to a map of Schedule names to cron strings, such as `{ cleanup: \"0 0 * * *\" }`, and use only the names of existing Schedules."),
+    SCHEDULE_B0009: withFix("Set Schedule `runtime.leaseTtl` to a duration longer than zero, such as `\"1m\"`, or omit it to use the `\"1m\"` default."),
     SCHEDULE_CRON_UNSUPPORTED: {
       why: ({ cron, reason, where }: { cron: string, reason: string, where: string }) => `${where} uses cron "${cron}", which the Schedule runtime cannot read: ${reason}`,
       fix: "Write `cron` with numbers, `*`, `,`, `-`, and `/`, such as `\"0 9 * * 1-5\"`. `L` and `?` are not supported. To run on the last day of a month, run on days 28-31 and return early in `run` when tomorrow is not the 1st.",

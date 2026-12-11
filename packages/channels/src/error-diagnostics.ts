@@ -1,4 +1,5 @@
 import { defineErrors } from "@vite-hub/runtime"
+import { withFix } from "@vite-hub/internal/diagnostics"
 import { defineDiagnostics } from "nostics"
 
 export const agentHostOptions = ["ackTimeout", "durableState", "stateScope"] as const
@@ -252,49 +253,21 @@ export const blueskyErrors = /*#__PURE__*/ defineErrors({
   },
 })
 
-const dynamicError = {
-  why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
-}
-
 export const channelsErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/channels/diagnostics",
   codes: {
-    CHANNELS_C0001: {
-      ...dynamicError,
-      fix: "Pass an object with an `adapter` to `defineChannel()`, such as `export default defineChannel({ adapter: stripe() })` in server/channels/<name>.ts.",
-    },
-    CHANNELS_C0007: {
-      ...dynamicError,
-      fix: "Give `defineChannel({ adapter })` an adapter with a non-empty `kind`: `stripe()`, `webhook()`, or `slack()` from `vite-hub/channels/adapters`, or your own `{ kind, send }`.",
-    },
-    CHANNELS_C0008: {
-      ...dynamicError,
-      fix: "Make `send` and `receive` of the adapter in `defineChannel({ adapter })` functions, or remove them from the adapter.",
-    },
-    CHANNELS_C0009: {
-      ...dynamicError,
-      fix: "Pass `defineChannel({ on })` an object that maps each non-empty event name to a function or to a trigger from `defineChannelTrigger()`.",
-    },
-    CHANNELS_C0011: {
-      ...dynamicError,
-      fix: "Set both `signature` and `secret` in `webhook()`. `secret` names the server variable that holds the secret, such as `webhook({ signature: 'github', secret: 'PREFECT_WEBHOOK_SECRET' })`, or is a function that returns it. `signature` is `'bearer'`, `'token'` with a `header`, `'github'`, `'stripe'`, `{ type: 'hmac-sha256' }`, `{ type: 'stripe', tolerance: '5m' }`, or `{ verify }`. To accept unsigned requests, set `secret: false` and no `signature`.",
-    },
-    CHANNELS_R0002: {
-      ...dynamicError,
-      fix: "Add a Channel Definition in `server/channels/<name>.ts` whose file name is the name that the message names, or pass the name of an existing Channel to `useChannel()`.",
-    },
-    CHANNELS_R0003: {
-      ...dynamicError,
-      fix: "Pass a nonempty Channel name to `useChannel()`, such as `useChannel(\"alerts\")`.",
-    },
+    CHANNELS_C0001: withFix("Pass an object with an `adapter` to `defineChannel()`, such as `export default defineChannel({ adapter: stripe() })` in server/channels/<name>.ts."),
+    CHANNELS_C0007: withFix("Give `defineChannel({ adapter })` an adapter with a non-empty `kind`: `stripe()`, `webhook()`, or `slack()` from `vite-hub/channels/adapters`, or your own `{ kind, send }`."),
+    CHANNELS_C0008: withFix("Make `send` and `receive` of the adapter in `defineChannel({ adapter })` functions, or remove them from the adapter."),
+    CHANNELS_C0009: withFix("Pass `defineChannel({ on })` an object that maps each non-empty event name to a function or to a trigger from `defineChannelTrigger()`."),
+    CHANNELS_C0011: withFix("Set both `signature` and `secret` in `webhook()`. `secret` names the server variable that holds the secret, such as `webhook({ signature: 'github', secret: 'PREFECT_WEBHOOK_SECRET' })`, or is a function that returns it. `signature` is `'bearer'`, `'token'` with a `header`, `'github'`, `'stripe'`, `{ type: 'hmac-sha256' }`, `{ type: 'stripe', tolerance: '5m' }`, or `{ verify }`. To accept unsigned requests, set `secret: false` and no `signature`."),
+    CHANNELS_R0002: withFix("Add a Channel Definition in `server/channels/<name>.ts` whose file name is the name that the message names, or pass the name of an existing Channel to `useChannel()`."),
+    CHANNELS_R0003: withFix("Pass a nonempty Channel name to `useChannel()`, such as `useChannel(\"alerts\")`."),
     CHANNELS_ROUTE_TAKEN: {
       why: ({ route, first, second }: { route: string, first: string, second: string }) => `The Channels "${first}" and "${second}" both declare the webhook route ${route}.`,
       fix: "Give each Channel its own `path` and `aliases`.",
     },
-    CHANNELS_ROUTE_UNREADABLE: {
-      ...dynamicError,
-      fix: "Write `path` and `aliases` of the adapter as string literals, or `const` values in the same module that hold string literals. ViteHub reads them from the source without running the module.",
-    },
+    CHANNELS_ROUTE_UNREADABLE: withFix("Write `path` and `aliases` of the adapter as string literals, or `const` values in the same module that hold string literals. ViteHub reads them from the source without running the module."),
     CHANNELS_WEBHOOK_NEEDS_AGENT: {
       why: ({ channel, options }: { channel: string, options: string }) => `The webhook of Channel "${channel}" sets ${options}, which only the Agent host honors.`,
       fix: "Install `@vite-hub/agent` so that Agent hosts the route, or remove the option from the adapter.",

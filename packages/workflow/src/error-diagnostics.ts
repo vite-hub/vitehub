@@ -1,10 +1,7 @@
+import { withFix } from "@vite-hub/internal/diagnostics"
 import { defineDiagnostics } from "nostics"
 
 import type { WorkflowProviderFailure } from "./errors.ts"
-
-const dynamicError = {
-  why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
-}
 
 export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/workflows/diagnostics",
@@ -71,66 +68,21 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "[vitehub] Agent Workflows need the Agent package, and the project does not resolve `@vite-hub/agent`.",
       fix: "Install `@vite-hub/agent`, or turn the Agent on with `vitehub({ agent: true })`.",
     },
-    WORKFLOW_C0001: {
-      ...dynamicError,
-      fix: "Set the `workflow` option that the message names to a non-empty string, or remove it.",
-    },
-    WORKFLOW_C0002: {
-      ...dynamicError,
-      fix: "Set the `workflow` option that the message names to a string, or to an env declaration such as `{ kind: \"env-variable\", source: { kind: \"env\", name: \"OPENWORKFLOW_POSTGRES_URL\" } }`.",
-    },
-    WORKFLOW_C0003: {
-      ...dynamicError,
-      fix: "Set the `runMigrations` option that the message names to `true` or `false`, or remove it.",
-    },
-    WORKFLOW_C0004: {
-      ...dynamicError,
-      fix: "Set `workflow.worker.concurrency` to an integer of 1 or more, or remove it.",
-    },
-    WORKFLOW_C0005: {
-      ...dynamicError,
-      fix: "Set `workflow.postgres` to an object, such as `{ url: \"postgres://...\" }`, or remove it.",
-    },
-    WORKFLOW_C0006: {
-      ...dynamicError,
-      fix: "Set `workflow.sqlite` to an object, such as `{ path: \".vitehub/data/workflow.sqlite\" }`, or remove it.",
-    },
-    WORKFLOW_C0007: {
-      ...dynamicError,
-      fix: "Set `workflow.worker` to an object, such as `{ concurrency: 4 }`, or remove it.",
-    },
-    WORKFLOW_C0008: {
-      ...dynamicError,
-      fix: "On Netlify, set `workflow: { driver: \"openworkflow\" }` with `workflow.sqlite.path` or `workflow.postgres.url`, or set `workflow: false`.",
-    },
-    WORKFLOW_C0009: {
-      ...dynamicError,
-      fix: "Set `workflow.driver` to `\"cloudflare\"`, `\"openworkflow\"`, or `\"vercel\"`, or remove it to let ViteHub select the driver of the host.",
-    },
-    WORKFLOW_C0012: {
-      ...dynamicError,
-      fix: "Set only one of `workflow.postgres.url` and `workflow.sqlite.path`, and remove the other.",
-    },
-    WORKFLOW_C0013: {
-      ...dynamicError,
-      fix: "Set `workflow` to an object, such as `{ driver: \"openworkflow\" }`, or remove it.",
-    },
-    WORKFLOW_C0014: {
-      ...dynamicError,
-      fix: "Set `run` to a function in the object that you pass to `defineWorkflow()`, such as `defineWorkflow({ async run(event, step) { ... } })`.",
-    },
-    WORKFLOW_C0015: {
-      ...dynamicError,
-      fix: "Pass one object to `defineWorkflow()` with only `run`, `schema`, and `concurrency`, such as `defineWorkflow({ schema, async run(event, step) { ... } })`. `handler` is now `run(event, step)`: read the payload from `event.payload` and wrap each side effect in `step.do(name, fn)`. The file path is the Workflow name, so do not pass a name.",
-    },
-    WORKFLOW_C0017: {
-      ...dynamicError,
-      fix: "Remove `workflow.database`, and set `workflow.sqlite.path` or `workflow.postgres.url`.",
-    },
-    WORKFLOW_C0020: {
-      ...dynamicError,
-      fix: "Set `workflow: { driver: \"openworkflow\", sqlite: { path: \".vitehub/data/workflow.sqlite\" } }` or `workflow.postgres.url`, and start the worker with `startOpenWorkflowWorker()`.",
-    },
+    WORKFLOW_C0001: withFix("Set the `workflow` option that the message names to a non-empty string, or remove it."),
+    WORKFLOW_C0002: withFix("Set the `workflow` option that the message names to a string, or to an env declaration such as `{ kind: \"env-variable\", source: { kind: \"env\", name: \"OPENWORKFLOW_POSTGRES_URL\" } }`."),
+    WORKFLOW_C0003: withFix("Set the `runMigrations` option that the message names to `true` or `false`, or remove it."),
+    WORKFLOW_C0004: withFix("Set `workflow.worker.concurrency` to an integer of 1 or more, or remove it."),
+    WORKFLOW_C0005: withFix("Set `workflow.postgres` to an object, such as `{ url: \"postgres://...\" }`, or remove it."),
+    WORKFLOW_C0006: withFix("Set `workflow.sqlite` to an object, such as `{ path: \".vitehub/data/workflow.sqlite\" }`, or remove it."),
+    WORKFLOW_C0007: withFix("Set `workflow.worker` to an object, such as `{ concurrency: 4 }`, or remove it."),
+    WORKFLOW_C0008: withFix("On Netlify, set `workflow: { driver: \"openworkflow\" }` with `workflow.sqlite.path` or `workflow.postgres.url`, or set `workflow: false`."),
+    WORKFLOW_C0009: withFix("Set `workflow.driver` to `\"cloudflare\"`, `\"openworkflow\"`, or `\"vercel\"`, or remove it to let ViteHub select the driver of the host."),
+    WORKFLOW_C0012: withFix("Set only one of `workflow.postgres.url` and `workflow.sqlite.path`, and remove the other."),
+    WORKFLOW_C0013: withFix("Set `workflow` to an object, such as `{ driver: \"openworkflow\" }`, or remove it."),
+    WORKFLOW_C0014: withFix("Set `run` to a function in the object that you pass to `defineWorkflow()`, such as `defineWorkflow({ async run(event, step) { ... } })`."),
+    WORKFLOW_C0015: withFix("Pass one object to `defineWorkflow()` with only `run`, `schema`, and `concurrency`, such as `defineWorkflow({ schema, async run(event, step) { ... } })`. `handler` is now `run(event, step)`: read the payload from `event.payload` and wrap each side effect in `step.do(name, fn)`. The file path is the Workflow name, so do not pass a name."),
+    WORKFLOW_C0017: withFix("Remove `workflow.database`, and set `workflow.sqlite.path` or `workflow.postgres.url`."),
+    WORKFLOW_C0020: withFix("Set `workflow: { driver: \"openworkflow\", sqlite: { path: \".vitehub/data/workflow.sqlite\" } }` or `workflow.postgres.url`, and start the worker with `startOpenWorkflowWorker()`."),
     WORKFLOW_CONCURRENCY_BINDING_MISSING: {
       why: ({ name }: { name: string }) => `[vitehub] The Workflow ${JSON.stringify(name)} sets \`concurrency\`, but the Worker has no \`VITEHUB_WORKFLOW_CONCURRENCY\` Durable Object binding to count its runs. The build adds the binding when it reads \`concurrency\` as a number in the \`defineWorkflow()\` call.`,
       fix: "Write `concurrency` as a number literal in the object that the Workflow file passes to `defineWorkflow()`, such as `defineWorkflow({ concurrency: 3, async run(event, step) { ... } })`, and build again.",
@@ -185,94 +137,28 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "[vitehub] The request has the `application/json` content type, but its body is not valid JSON.",
       fix: "Send a JSON body with `content-type: application/json`, or send another content type to read the body as text. Read `error.cause` for the parse error.",
     },
-    WORKFLOW_R0001: {
-      ...dynamicError,
-      fix: "Remove `workflow.binding` and `workflow.name`, which apply only to an app with one Workflow, or keep one Workflow under `server/workflows/`.",
-    },
-    WORKFLOW_R0003: {
-      ...dynamicError,
-      fix: "Delete the `.vercel/output` folder and `.vitehub/workflow/vercel-output.json`, then build again, so that ViteHub writes these JSON files again.",
-    },
-    WORKFLOW_R0004: {
-      ...dynamicError,
-      fix: "Move the file with `\"use workflow\"` that the message names into the folder of its Workflow under `server/workflows/`.",
-    },
-    WORKFLOW_R0005: {
-      ...dynamicError,
-      fix: "Build all native Vercel Workflow source folders in one build, or delete the Workflow DevKit functions that the message lists from `.vercel/output`.",
-    },
-    WORKFLOW_R0006: {
-      ...dynamicError,
-      fix: "Install the `workflow` and `@workflow/builders` packages, such as with `pnpm add workflow @workflow/builders`, then build again.",
-    },
-    WORKFLOW_R0008: {
-      ...dynamicError,
-      fix: "Rename the Workflow that the message names. Names that start with `vitehub-agent-invocation-recovery-` are for the Workflows that ViteHub generates for Agents.",
-    },
-    WORKFLOW_R0011: {
-      ...dynamicError,
-      fix: "Pass `useWorkflow()` the name of a Workflow, its file path in `server/workflows/`, as `useWorkflow(\"welcome\")`.",
-    },
-    WORKFLOW_R0015: {
-      ...dynamicError,
-      fix: "Deploy the Worker with the output of the current build, and keep the file under `server/workflows/` of every Workflow that still has runs on Cloudflare.",
-    },
-    WORKFLOW_R0017: {
-      ...dynamicError,
-      fix: "Set `workflow: { driver: \"openworkflow\" }` in `vitehub()`, or pass a `config` with that driver to `createOpenWorkflowWorker()`.",
-    },
-    WORKFLOW_R0018: {
-      ...dynamicError,
-      fix: "Set `workflow.sqlite.path` to a local SQLite file, such as `.vitehub/data/workflow.sqlite`. OpenWorkflow cannot use a remote libSQL or HTTP database.",
-    },
-    WORKFLOW_R0019: {
-      ...dynamicError,
-      fix: "Set `workflow.sqlite.path` to a local file path or a `file:` URL.",
-    },
-    WORKFLOW_R0020: {
-      ...dynamicError,
-      fix: "Set `workflow: { driver: \"openworkflow\" }` in `vitehub()` before you use the OpenWorkflow runtime.",
-    },
-    WORKFLOW_R0021: {
-      ...dynamicError,
-      fix: "Send a payload that the schema accepts. Use a schema whose failed `safeParse()` returns an `error`, so that the error names the field.",
-    },
-    WORKFLOW_R0022: {
-      ...dynamicError,
-      fix: "Pass `validatePayload()` or `readValidatedPayload()` a function, or a schema with a `safeParse()` or `parse()` method, such as a Zod schema.",
-    },
-    WORKFLOW_R0023: {
-      ...dynamicError,
-      fix: "Give the inline Workflow a non-empty name. Agent Workflows take the name of their Agent, or the name that `agentWorkflow()` sets.",
-    },
-    WORKFLOW_R0024: {
-      ...dynamicError,
-      fix: "Give each Agent Workflow a different name with `agentWorkflow(\"other-name\")`.",
-    },
-    WORKFLOW_R0025: {
-      ...dynamicError,
-      fix: "Give the Agent Workflow and the file under `server/workflows/` different names with `agentWorkflow(\"other-name\")`, or remove one of them.",
-    },
-    WORKFLOW_R0026: {
-      ...dynamicError,
-      fix: "Install the `workflow` package version that `@vite-hub/workflow` lists as a peer dependency, then build again. A retry does not help.",
-    },
-    WORKFLOW_R0027: {
-      ...dynamicError,
-      fix: "Remove `workflow.database`, and set `workflow.sqlite.path` or `workflow.postgres.url`.",
-    },
-    WORKFLOW_R0028: {
-      ...dynamicError,
-      fix: "Set the env variable that `workflow.sqlite.path` reads to a local SQLite file path, or set `workflow.sqlite.path` to a string.",
-    },
-    WORKFLOW_R0029: {
-      ...dynamicError,
-      fix: "Set the env variable that `workflow.postgres.url` reads to a Postgres URL, or set `workflow.postgres.url` to a string.",
-    },
-    WORKFLOW_R0030: {
-      ...dynamicError,
-      fix: "Keep only one of `workflow.postgres.url` and `workflow.sqlite.path`.",
-    },
+    WORKFLOW_R0001: withFix("Remove `workflow.binding` and `workflow.name`, which apply only to an app with one Workflow, or keep one Workflow under `server/workflows/`."),
+    WORKFLOW_R0003: withFix("Delete the `.vercel/output` folder and `.vitehub/workflow/vercel-output.json`, then build again, so that ViteHub writes these JSON files again."),
+    WORKFLOW_R0004: withFix("Move the file with `\"use workflow\"` that the message names into the folder of its Workflow under `server/workflows/`."),
+    WORKFLOW_R0005: withFix("Build all native Vercel Workflow source folders in one build, or delete the Workflow DevKit functions that the message lists from `.vercel/output`."),
+    WORKFLOW_R0006: withFix("Install the `workflow` and `@workflow/builders` packages, such as with `pnpm add workflow @workflow/builders`, then build again."),
+    WORKFLOW_R0008: withFix("Rename the Workflow that the message names. Names that start with `vitehub-agent-invocation-recovery-` are for the Workflows that ViteHub generates for Agents."),
+    WORKFLOW_R0011: withFix("Pass `useWorkflow()` the name of a Workflow, its file path in `server/workflows/`, as `useWorkflow(\"welcome\")`."),
+    WORKFLOW_R0015: withFix("Deploy the Worker with the output of the current build, and keep the file under `server/workflows/` of every Workflow that still has runs on Cloudflare."),
+    WORKFLOW_R0017: withFix("Set `workflow: { driver: \"openworkflow\" }` in `vitehub()`, or pass a `config` with that driver to `createOpenWorkflowWorker()`."),
+    WORKFLOW_R0018: withFix("Set `workflow.sqlite.path` to a local SQLite file, such as `.vitehub/data/workflow.sqlite`. OpenWorkflow cannot use a remote libSQL or HTTP database."),
+    WORKFLOW_R0019: withFix("Set `workflow.sqlite.path` to a local file path or a `file:` URL."),
+    WORKFLOW_R0020: withFix("Set `workflow: { driver: \"openworkflow\" }` in `vitehub()` before you use the OpenWorkflow runtime."),
+    WORKFLOW_R0021: withFix("Send a payload that the schema accepts. Use a schema whose failed `safeParse()` returns an `error`, so that the error names the field."),
+    WORKFLOW_R0022: withFix("Pass `validatePayload()` or `readValidatedPayload()` a function, or a schema with a `safeParse()` or `parse()` method, such as a Zod schema."),
+    WORKFLOW_R0023: withFix("Give the inline Workflow a non-empty name. Agent Workflows take the name of their Agent, or the name that `agentWorkflow()` sets."),
+    WORKFLOW_R0024: withFix("Give each Agent Workflow a different name with `agentWorkflow(\"other-name\")`."),
+    WORKFLOW_R0025: withFix("Give the Agent Workflow and the file under `server/workflows/` different names with `agentWorkflow(\"other-name\")`, or remove one of them."),
+    WORKFLOW_R0026: withFix("Install the `workflow` package version that `@vite-hub/workflow` lists as a peer dependency, then build again. A retry does not help."),
+    WORKFLOW_R0027: withFix("Remove `workflow.database`, and set `workflow.sqlite.path` or `workflow.postgres.url`."),
+    WORKFLOW_R0028: withFix("Set the env variable that `workflow.sqlite.path` reads to a local SQLite file path, or set `workflow.sqlite.path` to a string."),
+    WORKFLOW_R0029: withFix("Set the env variable that `workflow.postgres.url` reads to a Postgres URL, or set `workflow.postgres.url` to a string."),
+    WORKFLOW_R0030: withFix("Keep only one of `workflow.postgres.url` and `workflow.sqlite.path`."),
     WORKFLOW_R0036: {
       why: ({ binding, name }: { binding: string, name: string }) => `[vitehub] The Cloudflare Workflow ${JSON.stringify(name)} needs the binding ${JSON.stringify(binding)}, and the Worker has no binding of that name. ViteHub does not run the Workflow inline outside a development server, because an inline run is not durable.`,
       fix: "Deploy with the Wrangler config that the build writes, or add the Workflow binding to your own Wrangler config. Set `workflow.binding` when the binding has another name.",

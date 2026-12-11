@@ -1,4 +1,5 @@
 import { defineErrors } from "@vite-hub/runtime"
+import { withFix } from "@vite-hub/internal/diagnostics"
 import { defineDiagnostics } from "nostics"
 
 import type { BlobOperation } from "./types.ts"
@@ -103,12 +104,6 @@ export const blobErrors = /*#__PURE__*/ defineErrors({
   },
 })
 
-
-const dynamicError = {
-  why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
-}
-
-const withFix = (fix: string) => ({ ...dynamicError, fix })
 
 export const blobErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/blob/diagnostics",

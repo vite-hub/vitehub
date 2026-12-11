@@ -1,10 +1,7 @@
+import { withFix } from "@vite-hub/internal/diagnostics"
 import { defineDiagnostics } from "nostics"
 
-const dynamicError = {
-  why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
-}
-
-const withFix = (fix: string) => ({ ...dynamicError, fix })
+const invalidVariable = withFix("Change the value so that it matches the schema of the variable. The value comes from `.env`, the host environment, a source, a provider, or the `default` of the declaration. The message names each issue.")
 
 export const envErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/env/diagnostics",
@@ -22,10 +19,10 @@ export const envErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     ENV_R0012: withFix("Make package.json contain one JSON object."),
     ENV_R0013: withFix("Pass an object with a `read({ env, keys, signal })` method to `defineEnvProvider()`."),
     ENV_R0014: withFix("Use a schema that validates without a Promise for this variable."),
-    ENV_R0015: withFix("Change the value so that it matches the schema of the variable. The value comes from `.env`, the host environment, a source, a provider, or the `default` of the declaration. The message names each issue."),
-    ENV_R0016: withFix("Change the value so that it matches the schema of the variable. The value comes from `.env`, the host environment, a source, a provider, or the `default` of the declaration. The message names each issue."),
-    ENV_R0017: withFix("Change the value so that it matches the schema of the variable. The value comes from `.env`, the host environment, a source, a provider, or the `default` of the declaration. The message names each issue."),
-    ENV_R0018: withFix("Change the value so that it matches the schema of the variable. The value comes from `.env`, the host environment, a source, a provider, or the `default` of the declaration. The message names each issue."),
+    ENV_R0015: invalidVariable,
+    ENV_R0016: invalidVariable,
+    ENV_R0017: invalidVariable,
+    ENV_R0018: invalidVariable,
     ENV_R0019: withFix("Make the provider module default-export `defineEnvProvider({ read })`, and list it in `vitehub({ env: { providers } })` or `hubEnv({ providers })`. If you call `loadServerEnv()` directly, pass the provider in `options.providers`."),
     ENV_R0020: withFix("The caller aborted the load. Load Server Env again with a signal that is not aborted."),
     ENV_R0021: withFix("This is a ViteHub bug. Report it at https://github.com/vite-hub/vitehub/issues with the message and your Vite config."),

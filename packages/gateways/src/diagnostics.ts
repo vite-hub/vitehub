@@ -1,22 +1,19 @@
+import { withFix } from "@vite-hub/internal/diagnostics"
 import { defineDiagnostics } from "nostics"
 
 import { recordPublicAiGatewayDiagnostic } from "./public-diagnostics.ts"
-
-const dynamicError = {
-  why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
-}
 
 export const gatewayDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/gateways/diagnostics",
   reporters: [recordPublicAiGatewayDiagnostic],
   codes: {
-    GATEWAYS_R0001: { ...dynamicError, fix: "Change the gateway option that the message names in the preset call, such as `vercel()` or `chatgpt()`, in `defineAiGateway()`, or in `languageModel()`, as the message says." },
-    GATEWAYS_R0002: { ...dynamicError, fix: "Set the API key env variable that the message names in the Server Env, or pass the key option that the message names to the gateway." },
-    GATEWAYS_R0003: { ...dynamicError, fix: "Set the header value that the message names, in the env variable or the gateway option that the message names, as one line without line breaks." },
-    GATEWAYS_R0004: { ...dynamicError, fix: "Set the gateway URL, account ID, or gateway ID that the message names by env variable or option, or pass an `api` that the gateway serves to `languageModel(gateway, modelId, { api })`." },
-    GATEWAYS_R0005: { ...dynamicError, fix: "Call `ask()` on a gateway from `typesafe()`, `vercel()`, or `cloudflare()`." },
-    GATEWAYS_R0006: { ...dynamicError, fix: "Install the `advocaat` package with `pnpm add advocaat`." },
-    GATEWAYS_R0007: { ...dynamicError, fix: "Build each question with `ask.choice()`, `ask.score()`, `ask.chance()`, `ask.if()`, or `ask.switch()`, within the limits that the message names." },
+    GATEWAYS_R0001: withFix("Change the gateway option that the message names in the preset call, such as `vercel()` or `chatgpt()`, in `defineAiGateway()`, or in `languageModel()`, as the message says."),
+    GATEWAYS_R0002: withFix("Set the API key env variable that the message names in the Server Env, or pass the key option that the message names to the gateway."),
+    GATEWAYS_R0003: withFix("Set the header value that the message names, in the env variable or the gateway option that the message names, as one line without line breaks."),
+    GATEWAYS_R0004: withFix("Set the gateway URL, account ID, or gateway ID that the message names by env variable or option, or pass an `api` that the gateway serves to `languageModel(gateway, modelId, { api })`."),
+    GATEWAYS_R0005: withFix("Call `ask()` on a gateway from `typesafe()`, `vercel()`, or `cloudflare()`."),
+    GATEWAYS_R0006: withFix("Install the `advocaat` package with `pnpm add advocaat`."),
+    GATEWAYS_R0007: withFix("Build each question with `ask.choice()`, `ask.score()`, `ask.chance()`, `ask.if()`, or `ask.switch()`, within the limits that the message names."),
     GATEWAYS_R0008: {
       why: ({ provider, status }: { provider: string, status: number, env?: string, option?: string }) => `[vitehub] The ${provider} Jev provider rejected the API key with HTTP ${status}. The key is missing, expired, or not allowed to call Jev.`,
       fix: ({ env, option = "apiKey" }: { provider: string, status: number, env?: string, option?: string }) => env ? `Set or rotate ${env}.` : `Pass a valid ${option} to the gateway, or rotate the key.`,
@@ -25,9 +22,9 @@ export const gatewayDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ provider, status, attempts }: { provider: string, status?: number, attempts: number }) => `[vitehub] The ${provider} Jev provider failed${status === undefined ? " to respond" : ` with HTTP ${status}`} after ${attempts} attempts.`,
       fix: "This is usually temporary. Retry later. The cause has the provider response.",
     },
-    GATEWAYS_R0010: { ...dynamicError, fix: "Install the AI SDK provider package that the message names with `pnpm add <package>`." },
-    GATEWAYS_R0011: { ...dynamicError, fix: "Install the `ai` package with `pnpm add ai`." },
-    GATEWAYS_R0012: { ...dynamicError, fix: "Ask the question again, or make its prompt and options clearer so that the model picks one of the options or gives a probability. A retry often helps." },
+    GATEWAYS_R0010: withFix("Install the AI SDK provider package that the message names with `pnpm add <package>`."),
+    GATEWAYS_R0011: withFix("Install the `ai` package with `pnpm add ai`."),
+    GATEWAYS_R0012: withFix("Ask the question again, or make its prompt and options clearer so that the model picks one of the options or gives a probability. A retry often helps."),
     // Named errors.
     GATEWAYS_ASK_EACH_KEY_DUPLICATE: {
       why: ({ key }: { key: string }) => `ask.each produced duplicate key ${key}`,

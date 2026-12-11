@@ -1,24 +1,17 @@
+import { withFix } from "@vite-hub/internal/diagnostics"
 import { defineDiagnostics } from "nostics"
 
-const dynamicError = {
-  why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
-}
-
 export const consoleBootErrorDefinitions = {
-  VITE_HUB_R0041: {
-    ...dynamicError,
-    fix: "Look up the error code that the app returned and fix that cause in the app. Without a code, read the app logs for the store call that failed.",
-  },
-  VITE_HUB_R0045: {
-    ...dynamicError,
-    fix: "Give the Agent a name of 1 to 512 characters without spaces at the start or the end, in its file or folder name under `server/agents/`.",
-  },
+  VITE_HUB_R0041: withFix("Look up the error code that the app returned and fix that cause in the app. Without a code, read the app logs for the store call that failed."),
+  VITE_HUB_R0045: withFix("Give the Agent a name of 1 to 512 characters without spaces at the start or the end, in its file or folder name under `server/agents/`."),
 } as const
 
 export const consoleBootErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/development/diagnostics",
   codes: consoleBootErrorDefinitions,
 })
+
+const incompatibleConsole = withFix("Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.")
 
 export const consoleClientErrorDefinitions = {
   VITE_HUB_CONSOLE_AUTH_PLUGIN_MISSING: {
@@ -37,66 +30,21 @@ export const consoleClientErrorDefinitions = {
     why: "Enter a number.",
     fix: "Enter a number in the field before you save it.",
   },
-  VITE_HUB_R0042: {
-    ...dynamicError,
-    fix: "Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.",
-  },
-  VITE_HUB_R0043: {
-    ...dynamicError,
-    fix: "Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.",
-  },
-  VITE_HUB_R0044: {
-    ...dynamicError,
-    fix: "Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.",
-  },
-  VITE_HUB_R0095: {
-    ...dynamicError,
-    fix: "Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.",
-  },
-  VITE_HUB_R0096: {
-    ...dynamicError,
-    fix: "Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.",
-  },
-  VITE_HUB_R0097: {
-    ...dynamicError,
-    fix: "Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.",
-  },
-  VITE_HUB_R0098: {
-    ...dynamicError,
-    fix: "Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.",
-  },
-  VITE_HUB_R0101: {
-    ...dynamicError,
-    fix: "Check that the app runs and answers on its `/_vitehub/rpc` route, then reload the Console page.",
-  },
-  VITE_HUB_R0102: {
-    ...dynamicError,
-    fix: "Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.",
-  },
-  VITE_HUB_R0103: {
-    ...dynamicError,
-    fix: "Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.",
-  },
-  VITE_HUB_R0104: {
-    ...dynamicError,
-    fix: "Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.",
-  },
-  VITE_HUB_R0106: {
-    ...dynamicError,
-    fix: "Check that the app runs and answers on its `/_vitehub/rpc` route, then reload the Console page.",
-  },
-  VITE_HUB_R0107: {
-    ...dynamicError,
-    fix: "Reload the Workspace view, so that the Console reads the file at the current revision of the Workspace.",
-  },
-  VITE_HUB_R0108: {
-    ...dynamicError,
-    fix: "Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.",
-  },
-  VITE_HUB_R0109: {
-    ...dynamicError,
-    fix: "Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.",
-  },
+  VITE_HUB_R0042: incompatibleConsole,
+  VITE_HUB_R0043: incompatibleConsole,
+  VITE_HUB_R0044: incompatibleConsole,
+  VITE_HUB_R0095: incompatibleConsole,
+  VITE_HUB_R0096: incompatibleConsole,
+  VITE_HUB_R0097: incompatibleConsole,
+  VITE_HUB_R0098: incompatibleConsole,
+  VITE_HUB_R0101: withFix("Check that the app runs and answers on its `/_vitehub/rpc` route, then reload the Console page."),
+  VITE_HUB_R0102: incompatibleConsole,
+  VITE_HUB_R0103: incompatibleConsole,
+  VITE_HUB_R0104: incompatibleConsole,
+  VITE_HUB_R0106: withFix("Check that the app runs and answers on its `/_vitehub/rpc` route, then reload the Console page."),
+  VITE_HUB_R0107: withFix("Reload the Workspace view, so that the Console reads the file at the current revision of the Workspace."),
+  VITE_HUB_R0108: incompatibleConsole,
+  VITE_HUB_R0109: incompatibleConsole,
 } as const
 
 export const consoleClientErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
