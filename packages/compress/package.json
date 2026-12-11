@@ -37,10 +37,20 @@
       "node": "./dist/index.node.js",
       "default": "./dist/index.js"
     },
+    "./url": {
+      "types": "./dist/url.d.ts",
+      "import": "./dist/url.js",
+      "default": "./dist/url.js"
+    },
     "./vite": {
       "types": "./dist/vite.d.ts",
       "import": "./dist/vite.js",
       "default": "./dist/vite.js"
+    },
+    "./vue": {
+      "types": "./dist/vue.d.ts",
+      "import": "./dist/vue.js",
+      "default": "./dist/vue.js"
     },
     "./package.json": "./package.json"
   },
@@ -51,8 +61,12 @@
     "test": "vp run --cache -t @vite-hub/compress#build && vp test"
   },
   "dependencies": {
+    "@standard-schema/spec": "catalog:runtime",
+    "@valibot/to-json-schema": "catalog:runtime",
     "@vite-hub/runtime": "workspace:*",
-    "nostics": "catalog:runtime"
+    "fflate": "catalog:runtime",
+    "nostics": "catalog:runtime",
+    "valibot": "catalog:runtime"
   },
   "devDependencies": {
     "@types/node": "catalog:tooling",
@@ -60,20 +74,26 @@
     "esbuild": "catalog:tooling",
     "fast-check": "catalog:tooling",
     "h3": "catalog:unjs",
+    "happy-dom": "21.0.4",
     "miniflare": "4.20260730.0",
     "nitro": "catalog:unjs",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",
     "vite": "catalog:vite",
     "vite-plus": "catalog:tooling",
-    "vitest": "catalog:tooling"
+    "vitest": "catalog:tooling",
+    "vue": "catalog:ui"
   },
   "peerDependencies": {
     "nitro": "catalog:nitro-compat",
-    "vite": "catalog:vite-compat"
+    "vite": "catalog:vite-compat",
+    "vue": "catalog:vue-compat"
   },
   "peerDependenciesMeta": {
     "vite": {
+      "optional": true
+    },
+    "vue": {
       "optional": true
     }
   },

@@ -21,13 +21,23 @@ export default defineConfig({
     ...packDefaults,
     exports: {
       ...packDefaults.exports,
-      exclude: ["runtime/install", "runtime/install.node"],
+      exclude: ["operations", "runtime/install", "runtime/install.node"],
       customExports: withNodeBuilds,
     },
     deps: {
-      neverBundle: ["vite"],
+      neverBundle: ["vite", "vue"],
       alwaysBundle: [/^@vite-hub\/internal/],
+      onlyBundle: false,
     },
-    entry: ["src/index.ts", "src/index.node.ts", "src/runtime/install.ts", "src/runtime/install.node.ts", "src/vite.ts"],
+    entry: [
+      "src/index.ts",
+      "src/index.node.ts",
+      "src/operations.ts",
+      "src/runtime/install.ts",
+      "src/runtime/install.node.ts",
+      "src/url.ts",
+      "src/vite.ts",
+      "src/vue.ts",
+    ],
   },
 })
