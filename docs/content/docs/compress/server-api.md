@@ -73,18 +73,22 @@ The automatic ETag is a hash of the body, so the route still builds the whole bo
 import { defineHandler, getRouterParam } from 'vite-hub/server'
 import { notModified } from 'vite-hub/compress'
 
+declare function lastSaturday(): string
+declare function loadDownloads(name: string, until: string): Promise<{ downloads: number[] }>
+
 export default defineHandler(async (event) => {
   const name = getRouterParam(event, 'name')!
   const until = lastSaturday()
   const etag = `W/"${encodeURIComponent(name)}-${until}"`
-  return notModified(event.req, etag, { headers: { 'Cache-Control': 'max-age=3600' } })
+  const headers = { 'Cache-Control': 'max-age=3600', 'Vary': 'Accept-Encoding' }
+  return notModified(event.req, etag, { headers })
     ?? Response.json(await loadDownloads(name, until), {
-      headers: { 'ETag': etag, 'Cache-Control': 'max-age=3600' },
+      headers: { ...headers, 'ETag': etag },
     })
 })
 ```
 
-The `etag` must be a quoted entity-tag such as `W/"v1"` or `"v1"`. A bare value throws `COMPRESS_OPTION_INVALID`. Set the same tag on the full response: the compressor keeps a route's `ETag` and marks it weak when it encodes the body, and `notModified` compares tags the weak way, so both forms match. Requests other than GET and HEAD always get `undefined`.
+The `etag` must be a quoted entity-tag such as `W/"v1"` or `"v1"`. A bare value throws `COMPRESS_OPTION_INVALID`. When one tag covers several encodings, use the same weak tag on both paths. Pass the full response's cache headers to `notModified`, including `Vary: Accept-Encoding` when compression can vary the response. The compressor passes an existing 304 through without adding those headers. `notModified` compares tags using weak comparison and returns `undefined` for methods other than GET and HEAD.
 
 ## Streams
 

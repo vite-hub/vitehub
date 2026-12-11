@@ -29,7 +29,7 @@ import {
 import { createCompressOperations } from "./operations.ts"
 
 import type { OperationContributionEntry } from "@vite-hub/internal/operations"
-import type { Plugin } from "vite"
+import type { Plugin, ResolvedConfig, UserConfig } from "vite"
 import type { CompressMode, CompressOption, CompressOptions, CompressPolicy, Encoding } from "./types.ts"
 
 const packageName = "@vite-hub/compress"
@@ -79,7 +79,7 @@ function isCloudflarePlugin(value: unknown): boolean {
   return typeof name === "string" && (name === "vite-plugin-cloudflare" || name.startsWith("vite-plugin-cloudflare:"))
 }
 
-function hasWorkerdCondition(config: object): boolean {
+function hasWorkerdCondition(config: UserConfig | ResolvedConfig): boolean {
   const environments: unknown = Reflect.get(config, "environments")
   if (!environments || typeof environments !== "object") return false
   for (const name of ["nitro", "ssr"]) {
@@ -95,7 +95,7 @@ function hasWorkerdCondition(config: object): boolean {
   return false
 }
 
-function resolveCompressHost(config: object, explicitHost?: CompressHost): CompressHost {
+function resolveCompressHost(config: UserConfig | ResolvedConfig, explicitHost?: CompressHost): CompressHost {
   if (explicitHost !== undefined) return explicitHost
   const nitro = Reflect.get(config, "nitro")
   const resolved = resolveHost({ hosting: getDeploymentHost(config), nitro }) ?? detectHost()

@@ -45,6 +45,8 @@ const filters = useUrlState('f', {
 
 When a page already stores state in a parameter in another format, such as `btoa(JSON.stringify(value))`, pass `migrate` so links people already shared keep working. `useUrlState` calls it when the parameter is not in the compressed format. If the result passes `schema`, the page uses it and rewrites the parameter in the compressed format on load. If `migrate` throws or returns `undefined`, the page uses `initial` and leaves the URL as it is.
 
+Migration replaces the current history entry, even with `history: 'push'`. It preserves an explicit legacy value even when it equals the current default.
+
 ```vue [app/pages/[...pkg].vue]
 <script setup lang="ts">
 import { useUrlState } from 'vite-hub/compress/vue'

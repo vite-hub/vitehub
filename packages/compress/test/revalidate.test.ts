@@ -46,4 +46,21 @@ describe("notModified", () => {
     expect(sent).toBe(`W/${etag}`)
     expect(notModified(new Request(url, { headers: { "if-none-match": sent! } }), etag)?.status).toBe(304)
   })
+
+  it("keeps the same cache metadata on a gzip 200 and an early 304", async () => {
+    const etag = 'W/"vite-2026-12-05"'
+    const headers = { "cache-control": "max-age=3600", vary: "Accept-Encoding" }
+    const compressor = createCompressor()
+    const initialRequest = new Request(url, { headers: { "accept-encoding": "gzip" } })
+    const first = await compressor.respond(initialRequest, Response.json({ downloads: Array.from({ length: 400 }, (_, day) => day) }, { headers: { ...headers, etag } }))
+    expect(first.headers.get("content-encoding")).toBe("gzip")
+    const request = new Request(url, { headers: { "accept-encoding": "gzip", "if-none-match": etag } })
+    const early = notModified(request, etag, { headers })!
+    const result = await compressor.respond(request, early)
+    expect(result.status).toBe(304)
+    expect(result.body).toBeNull()
+    for (const header of ["etag", "vary", "cache-control"]) {
+      expect(result.headers.get(header)).toBe(first.headers.get(header))
+    }
+  })
 })

@@ -122,6 +122,53 @@ describe("useUrlState", () => {
     invalidScope.stop()
   })
 
+  it("restores compressed null on load and navigation without calling migrate", () => {
+    const encoded = encodeUrlState(null)
+    history.replaceState(null, "", `/items?s=${encoded}`)
+    const migrate = vi.fn(() => "legacy")
+    const scope = effectScope()
+    const state = scope.run(() => useUrlState<string | null>("s", "default", { migrate }))!
+    expect(state.value).toBeNull()
+
+    history.replaceState(null, "", `/items?s=${encodeUrlState("other")}`)
+    window.dispatchEvent(new window.PopStateEvent("popstate"))
+    expect(state.value).toBe("other")
+    history.replaceState(null, "", `/items?s=${encoded}`)
+    window.dispatchEvent(new window.PopStateEvent("popstate"))
+    expect(state.value).toBeNull()
+    expect(migrate).not.toHaveBeenCalled()
+    scope.stop()
+  })
+
+  it("replaces a legacy value equal to the default after initial router navigation", async () => {
+    let ready!: () => void
+    const readyPromise = new Promise<void>((resolve) => { ready = resolve })
+    const { calls, currentRoute, router } = createFakeRouter({ path: "/", matched: [] }, { readyPromise })
+    const Host = defineComponent({
+      setup() {
+        const state = useUrlState("s", "default", {
+          history: "push",
+          migrate: raw => raw === "old" ? "default" : undefined,
+          schema: v.string(),
+        })
+        return () => h("div", state.value)
+      },
+    })
+    const app = createApp(Host)
+    app.config.globalProperties.$router = router
+    app.mount(document.createElement("div"))
+    try {
+      currentRoute.value = { fullPath: "/items?s=old&other=1#top", path: "/items", matched: [{}], query: { s: "old", other: "1" }, hash: "#top" }
+      ready()
+      await nextTick()
+      await nextTick()
+      expect(calls).toEqual([{ method: "replace", query: { s: encodeUrlState("default"), other: "1" }, hash: "#top" }])
+    }
+    finally {
+      app.unmount()
+    }
+  })
+
   it("coalesces a burst of 10 mutations into 1 write and removes param when returning to initial", async () => {
     history.replaceState({ kept: 42 }, "", "/items?tab=all#section")
     const replaceSpy = vi.spyOn(history, "replaceState")

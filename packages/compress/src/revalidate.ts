@@ -10,7 +10,8 @@ const ENTITY_TAG = /^(?:W\/)?"[\x21\x23-\x7E\x80-\xFF]*"$/
 
 /**
  * Answers a conditional GET or HEAD with 304 before the handler builds its body.
- * Set the same `etag` on the full response so the client sends it back.
+ * Use the same `etag` on the full response (a weak tag if shared across encodings).
+ * Pass the full response's cache headers, including `Vary` when it varies by encoding.
  */
 export function notModified(request: Request, etag: string, init?: { headers?: ConstructorParameters<typeof Headers>[0] }): Response | undefined {
   if (!ENTITY_TAG.test(etag)) {
