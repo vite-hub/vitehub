@@ -314,7 +314,7 @@ Provider cursors resume a thread while the process runs. Set `sessionStorePath` 
 - Use one file per provider Agent on one persistent host. The store does not stop two workers from using one thread.
 - Chat cursors stay separate by origin, invoker, and Chat Session, so a new session cannot inherit an old one's context.
 - If the provider cannot resume, for example after its session files were deleted, ViteHub sends the full history to a new thread and records `agent.provider.session.resume-failed`.
-- ViteHub records the provider in the stored cursor. When a thread moves to another provider, for example after you set a [Channel `driver`](/docs/agents/channels#run-one-channel-with-its-own-driver), it starts a new session and sends the full history.
+- ViteHub records the provider in the stored cursor. When a thread moves to another provider, for example after you set a [Channel `driver`](/docs/channels/agent-channels#run-one-channel-with-its-own-driver), it starts a new session and sends the full history.
 
 ### Keep the session log
 
