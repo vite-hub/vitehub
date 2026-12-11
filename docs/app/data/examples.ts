@@ -136,6 +136,29 @@ export const examples: readonly Example[] = [
     startPath: "server/agents/assistant.ts",
   },
   {
+    slug: "dashboard",
+    name: "Dashboard",
+    description:
+      "A team feedback hub. Customers send feedback and read the blog, and the team triages a live inbox, writes posts, and asks an assistant about the numbers. It runs in your browser with an AI emulator when there is no key.",
+    builtWith: ["Auth", "Database", "Forms", "Sync", "Agent Definitions", "MCP", "Choices", "Content", "Comments", "Webhooks"],
+    kind: "template",
+    status: "published",
+    preview: {
+      kind: "screenshot",
+      src: "/examples/dashboard-template.png",
+      alt: "Dashboard template with an Inbox page that shows four counters and a list of customer feedback with status menus.",
+      source: "https://github.com/vite-hub/vitehub/blob/main/templates/nuxt/dashboard/screenshot.png",
+    },
+    action: {
+      kind: "open",
+      label: "Open in browser",
+      to: "/templates/dashboard",
+    },
+    source: "https://github.com/vite-hub/vitehub/tree/main/templates/nuxt/dashboard",
+    command: "pnpm dlx vite-hub init my-dashboard --template dashboard",
+    startPath: "server/auth.ts",
+  },
+  {
     slug: "calories",
     name: "Calories",
     description:
