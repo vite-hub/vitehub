@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
-const supportMatrixPath = resolve(repoRoot, "docs/content/docs/frameworks-hosts/support-matrix.md");
+const supportMatrixPath = resolve(repoRoot, "docs/content/docs/hosts/support-matrix.md");
 
 describe("support matrix test status", () => {
   it("marks a primitive Live tested only when the live smoke calls it on that host", () => {

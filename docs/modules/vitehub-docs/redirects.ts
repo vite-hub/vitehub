@@ -259,6 +259,7 @@ export const docsPageRedirects = {
   ...Object.fromEntries(movedLearningPages),
   ...Object.fromEntries(["", "/get-started", "/concepts", "/client", "/recipes", "/server-api", "/limits-and-errors", "/diagnostics"].map(page => [`/docs/decisions${page}`, `/docs/choices${page}`])),
   ...Object.fromEntries(["", "/get-started", "/configure", "/server-api", "/steps", "/sleep-and-events", "/durable-execution", "/hosts", "/limits-and-errors", "/diagnostics"].map(page => [`/docs/workflows${page}`, `/docs/workflow${page}`])),
+  ...Object.fromEntries(["", "/cloudflare", "/deno", "/netlify", "/node-instances", "/node-self-hosted", "/production", "/redirects", "/sitemap", "/support-matrix", "/vercel"].map(page => [`/docs/frameworks-hosts${page}`, `/docs/hosts${page}`])),
   ...Object.fromEntries(Object.entries(movedDiagnostics).flatMap(([section, { from, codes }]) => codes.map(code => [`/docs/${from}/diagnostics/${code}`, `/docs/${section}/diagnostics/${code}`]))),
 } satisfies Record<string, string>;
 

@@ -21,10 +21,10 @@ host rejects Queue, Rate Limit, and Sandbox when you turn them on with
 `true`.
 
 The ViteHub column in each table comes from the
-[Cloudflare](/docs/frameworks-hosts/cloudflare),
-[Vercel](/docs/frameworks-hosts/vercel), and
-[Netlify](/docs/frameworks-hosts/netlify) pages and the
-[support matrix](/docs/frameworks-hosts/support-matrix).
+[Cloudflare](/docs/hosts/cloudflare),
+[Vercel](/docs/hosts/vercel), and
+[Netlify](/docs/hosts/netlify) pages and the
+[support matrix](/docs/hosts/support-matrix).
 
 ## Queues
 
@@ -143,7 +143,7 @@ changes. To switch hosts:
 
 1. Change `host` in your app config.
 2. Check each feature you use against the
-   [support matrix](/docs/frameworks-hosts/support-matrix). A feature the new
+   [support matrix](/docs/hosts/support-matrix). A feature the new
    host cannot provide fails the build.
 3. Set the credentials and bindings from the new host page.
 4. Run `pnpm build`, then `pnpm vitehub inspect output` to list the
@@ -186,7 +186,7 @@ export default defineConfig({
 :::
 ::
 
-Read [Prepare a production deployment](/docs/frameworks-hosts/production)
+Read [Prepare a production deployment](/docs/hosts/production)
 before you serve traffic.
 
 ::agent-only

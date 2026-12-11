@@ -166,7 +166,7 @@ Agent Definitions run through generated output when the Agent integration owns t
 
 ## Next steps
 
-- Use [Runtime and host support](/docs/frameworks-hosts/support-matrix) for exact package and proof coverage.
+- Use [Runtime and host support](/docs/hosts/support-matrix) for exact package and proof coverage.
 - Use [Provisioning](/docs/development/provisioning) for provider resource ids.
 - Use [Config options](/docs/reference/config-options) for Provider Selection placement.
 - Use [Provider output](/docs/reference/provider-output) for generated Vercel output.

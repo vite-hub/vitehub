@@ -36,7 +36,7 @@ pnpm add vite-hub
 See [Add feature packages](/docs/reference/packages#add-feature-packages) for the features you enable.
 
 Register the module. It takes the same options as `vitehub()`. ViteHub
-detects the [deployment host](/docs/frameworks-hosts#choose-a-host) from the build.
+detects the [deployment host](/docs/hosts#choose-a-host) from the build.
 
 ```ts [nuxt.config.ts]
 import viteHubNuxt from "vite-hub/nuxt"
@@ -214,7 +214,7 @@ pnpm vitehub inspect output
 
 ## Next steps
 
-- Choose a host guide from [Hosts](/docs/frameworks-hosts).
+- Choose a host guide from [Hosts](/docs/hosts).
 - Read [Generated files](/docs/development/generated-files) for the other generated paths.
 - Read [Nuxt server folders and auto-imports](/docs/frameworks/nuxt-server-auto-imports) for each feature's helpers.
 - Read [Import paths](/docs/reference/import-paths) for public imports.

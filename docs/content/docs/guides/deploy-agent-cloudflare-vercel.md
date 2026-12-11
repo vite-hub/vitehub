@@ -97,7 +97,7 @@ Deploys can cost money.
 pnpm exec nitro deploy --prebuilt
 ```
 
-Read [Cloudflare](/docs/frameworks-hosts/cloudflare) before you add bindings,
+Read [Cloudflare](/docs/hosts/cloudflare) before you add bindings,
 Sandbox, or provisioning.
 
 ## Build for Vercel
@@ -136,7 +136,7 @@ The local `pnpm build` does not read the Vercel project environment. It can
 warn about a local journal even when you set the remote URL for Production.
 To skip that warning, set `VITEHUB_AGENT_INVOCATIONS_DATABASE_URL` to the
 same remote URL in the shell that runs the build. See
-[Vercel](/docs/frameworks-hosts/vercel) for hosted storage and environment variables.
+[Vercel](/docs/hosts/vercel) for hosted storage and environment variables.
 
 ## Check each deployment
 
@@ -170,5 +170,5 @@ persistent stores before you add history or memory.
 
 The Codex and Claude Code Drivers need a local Node.js process and their
 runtime dependencies, so this Worker cannot run them. Check
-[runtime support](/docs/frameworks-hosts/support-matrix) before you change the
+[runtime support](/docs/hosts/support-matrix) before you change the
 Driver or add a feature.

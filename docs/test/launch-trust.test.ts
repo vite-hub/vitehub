@@ -17,7 +17,7 @@ const generatedPages = diagnosticPages({
 });
 const ownedDocs = [
   resolve(docsRoot, "frameworks"),
-  resolve(docsRoot, "frameworks-hosts"),
+  resolve(docsRoot, "hosts"),
   resolve(docsRoot, "reference"),
   resolve(docsRoot, "development"),
 ];

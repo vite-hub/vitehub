@@ -88,7 +88,7 @@ pnpm vite build
 
 A successful build writes `.vitehub/queue/registry.mjs` with the `welcome-email` definition. Nitro writes the Worker and `.output/server/wrangler.json`. The Wrangler configuration contains one generated producer binding and one consumer for the Queue Definition.
 
-That build proves discovery and generated output only. In the built Worker, `useQueue(name).send()` needs a deployed Cloudflare binding and an existing queue before it can return `[undefined, { status: "queued" }]`. In `vite dev`, it needs neither: see [Run jobs in vite dev](#run-jobs-in-vite-dev). Use the [Cloudflare host guide](https://vitehub.dev/docs/frameworks-hosts/cloudflare) for provisioning and deployment checks. Do not import `.vitehub` or `dist` files from application code.
+That build proves discovery and generated output only. In the built Worker, `useQueue(name).send()` needs a deployed Cloudflare binding and an existing queue before it can return `[undefined, { status: "queued" }]`. In `vite dev`, it needs neither: see [Run jobs in vite dev](#run-jobs-in-vite-dev). Use the [Cloudflare host guide](https://vitehub.dev/docs/hosts/cloudflare) for provisioning and deployment checks. Do not import `.vitehub` or `dist` files from application code.
 
 ## Choose a driver
 
@@ -100,11 +100,11 @@ That build proves discovery and generated output only. In the built Worker, `use
 | Local      | One Node server runs the jobs: `node .output/server/index.mjs`, Docker, or a WebContainer               | A Nitro plugin that runs stored jobs in the server process         | `delay`, `idempotencyKey`                                      |
 | Postgres   | One or more Node servers share a Postgres database                                                    | A Nitro plugin that starts workers in each server process           | `delay`, `idempotencyKey`, `transaction`                       |
 
-The ViteHub framework host selects Cloudflare for `host: "cloudflare"`, Netlify for `host: "netlify"`, and Vercel for `host: "vercel"`. For `host: "node"` and a Nitro `node-server` preset, it selects the postgres driver when the app has a Postgres Default Database, else the local driver. `vitehub({ queue: { driver: "postgres" } })` or `{ driver: "local" }` picks one on Node. The `cloudflare`, `netlify`, and `vercel` drivers work only on their own host, because their Queues deliver jobs only to that platform. ViteHub provides no Queue driver for Deno, so `vitehub({ queue })` fails there, also with `driver`. Set `queue: false` on Deno. Netlify keeps each job, and its scheduler can start a delayed job or a retry 1 to 2 minutes late; see [Run on Netlify](https://vitehub.dev/docs/queue/hosts#run-on-netlify). Check the [runtime and host support matrix](https://vitehub.dev/docs/frameworks-hosts/support-matrix) before choosing a deployment target.
+The ViteHub framework host selects Cloudflare for `host: "cloudflare"`, Netlify for `host: "netlify"`, and Vercel for `host: "vercel"`. For `host: "node"` and a Nitro `node-server` preset, it selects the postgres driver when the app has a Postgres Default Database, else the local driver. `vitehub({ queue: { driver: "postgres" } })` or `{ driver: "local" }` picks one on Node. The `cloudflare`, `netlify`, and `vercel` drivers work only on their own host, because their Queues deliver jobs only to that platform. ViteHub provides no Queue driver for Deno, so `vitehub({ queue })` fails there, also with `driver`. Set `queue: false` on Deno. Netlify keeps each job, and its scheduler can start a delayed job or a retry 1 to 2 minutes late; see [Run on Netlify](https://vitehub.dev/docs/queue/hosts#run-on-netlify). Check the [runtime and host support matrix](https://vitehub.dev/docs/hosts/support-matrix) before choosing a deployment target.
 
 Cloudflare needs a concrete request-scoped binding at runtime. Its generated queue resources can be created through the ViteHub Cloudflare provision step when the required account credentials are present. Cloudflare accepts `idempotencyKey` when the app has a Default Database (D1 or Postgres), and holds a key for 24 hours. Without a Database it returns `QUEUE_IDEMPOTENCY_NEEDS_DATABASE`. Cloudflare rejects Vercel-only options such as `region` and `retention`.
 
-Vercel needs a generated topic and the `@vercel/queue` runtime. It rejects Cloudflare's `contentType` option. The [Vercel host guide](https://vitehub.dev/docs/frameworks-hosts/vercel) explains the generated Build Output boundary.
+Vercel needs a generated topic and the `@vercel/queue` runtime. It rejects Cloudflare's `contentType` option. The [Vercel host guide](https://vitehub.dev/docs/hosts/vercel) explains the generated Build Output boundary.
 
 ## Run jobs on a Node server
 
@@ -292,7 +292,7 @@ export function webhooks(): Plugin & QueueContributingPlugin {
 ## Go deeper
 
 - [Queue guide](https://vitehub.dev/docs/queue)
-- [Runtime and host support](https://vitehub.dev/docs/frameworks-hosts/support-matrix)
+- [Runtime and host support](https://vitehub.dev/docs/hosts/support-matrix)
 - [Definitions and discovery](https://vitehub.dev/docs/development/definition-discovery)
 - [Public import paths](https://vitehub.dev/docs/reference/import-paths)
 

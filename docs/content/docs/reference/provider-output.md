@@ -73,9 +73,9 @@ Nuxt writes generated Agent files to `<buildDir>/vitehub/agent` (usually `.nuxt/
 
 ## Related
 
-- [Cloudflare](/docs/frameworks-hosts/cloudflare)
-- [Vercel](/docs/frameworks-hosts/vercel)
-- [Netlify](/docs/frameworks-hosts/netlify)
-- [Deno](/docs/frameworks-hosts/deno)
-- [Runtime and host support](/docs/frameworks-hosts/support-matrix)
+- [Cloudflare](/docs/hosts/cloudflare)
+- [Vercel](/docs/hosts/vercel)
+- [Netlify](/docs/hosts/netlify)
+- [Deno](/docs/hosts/deno)
+- [Runtime and host support](/docs/hosts/support-matrix)
 - [Verification](/docs/development/verification)

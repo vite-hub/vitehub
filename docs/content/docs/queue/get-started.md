@@ -172,7 +172,7 @@ export default defineConfig({
 
 `pnpm dev` still runs the jobs in the dev server, now with the Cloudflare limits. Retries follow `retries` of the Queue Definition, as on Cloudflare. [Dev delivery](/docs/queue/limits-and-errors#dev-delivery) lists the rules.
 
-Install Wrangler, the Cloudflare CLI, to deploy and read the logs. With pnpm 11 or later, first [set the Wrangler builds in `allowBuilds`](/docs/frameworks-hosts/cloudflare#install-wrangler).
+Install Wrangler, the Cloudflare CLI, to deploy and read the logs. With pnpm 11 or later, first [set the Wrangler builds in `allowBuilds`](/docs/hosts/cloudflare#install-wrangler).
 
 ```bash pm [commands/install-wrangler]
 pnpm add -D wrangler
@@ -218,7 +218,7 @@ curl -X POST "$QUEUE_URL/api/welcome" \
 
 The route returns `{ "status": "queued", "messageId": "..." }`. This means that Cloudflare accepted the job, not that the handler ran. The `Processing welcome job` line in `wrangler tail` shows that your handler ran. Its ID differs from the `messageId`, because Cloudflare gives each delivery its own ID.
 
-The HTTP caller does not get the handler's return value. To track a background job until it finishes, use a [Workflow](/docs/workflow/get-started). Before real users can call this route, add an access check to it. See [Cloudflare](/docs/frameworks-hosts/cloudflare) for the full host setup.
+The HTTP caller does not get the handler's return value. To track a background job until it finishes, use a [Workflow](/docs/workflow/get-started). Before real users can call this route, add an access check to it. See [Cloudflare](/docs/hosts/cloudflare) for the full host setup.
 
 ## List Queues and send a test job
 

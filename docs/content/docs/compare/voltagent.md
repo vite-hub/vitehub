@@ -35,7 +35,7 @@ its host guide for runtime and console limits. Do not assume every Node integrat
 runs unchanged in a Worker.
 
 ViteHub also has host limits. Check the
-[support matrix](/docs/frameworks-hosts/support-matrix) and each service's
+[support matrix](/docs/hosts/support-matrix) and each service's
 Hosts page. The Codex and Claude Code Drivers need their documented
 Node process environment.
 

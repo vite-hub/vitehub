@@ -83,7 +83,7 @@ export default defineConfig({
 })
 ```
 
-A preset that names a different host stops the build with [`VITE_HUB_HOST_PRESET_CONFLICT`](/docs/development/diagnostics/vite_hub_host_preset_conflict). See [Choose a host](/docs/frameworks-hosts#choose-a-host) for the full detection order.
+A preset that names a different host stops the build with [`VITE_HUB_HOST_PRESET_CONFLICT`](/docs/development/diagnostics/vite_hub_host_preset_conflict). See [Choose a host](/docs/hosts#choose-a-host) for the full detection order.
 
 ## What ViteHub changes
 
@@ -159,7 +159,7 @@ pnpm vitehub types prepare
 
 ## Hosts
 
-The hosts and their defaults are the same as in a Vite app. Set `host` in `vitehub()`, or let ViteHub detect it. Read [Hosts](/docs/frameworks-hosts) for each host guide.
+The hosts and their defaults are the same as in a Vite app. Set `host` in `vitehub()`, or let ViteHub detect it. Read [Hosts](/docs/hosts) for each host guide.
 
 ## How ViteHub uses Nitro
 
@@ -201,13 +201,13 @@ The kit is internal, not a public Nitro module API. It has one implementation, f
 Generated Nitro handlers are Provider Output. They are not a general Nitro integration or a public `@vite-hub/*/nitro` API.
 ::
 
-Your code uses the Runtime Helpers or the stable server handler of each package, not generated Nitro route files. For example, [Auth](/docs/auth) generates its route from the Auth Definition and also exports `createAuthHandler()` for frameworks that mount the handler themselves. [Node and self-hosted](/docs/frameworks-hosts/node-self-hosted#mount-a-server-handler) shows it.
+Your code uses the Runtime Helpers or the stable server handler of each package, not generated Nitro route files. For example, [Auth](/docs/auth) generates its route from the Auth Definition and also exports `createAuthHandler()` for frameworks that mount the handler themselves. [Node and self-hosted](/docs/hosts/node-self-hosted#mount-a-server-handler) shows it.
 
 ## Next steps
 
 - Use [Nuxt](/docs/frameworks/nuxt) for the Nuxt module.
 - Save and read a value in [First Server Primitive](/docs/getting-started/first-server-primitive).
-- Use [Runtime and host support](/docs/frameworks-hosts/support-matrix) for the complete matrix.
+- Use [Runtime and host support](/docs/hosts/support-matrix) for the complete matrix.
 - Use [Provider output](/docs/reference/provider-output) for generated Nitro and host files.
 - Use [Import paths](/docs/reference/import-paths) for public imports.
 - Read [ViteHub and Nitro](/docs/compare/nitro) to decide what stays in Nitro.

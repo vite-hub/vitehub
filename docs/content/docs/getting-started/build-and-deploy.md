@@ -9,9 +9,9 @@ Start with [Installation](/docs/getting-started/installation) and run one route 
 
 ## Choose your framework and host
 
-Use the [Nuxt module](/docs/frameworks/nuxt) in Nuxt, or the [Vite](/docs/frameworks/vite) or [Nitro](/docs/frameworks/nitro) guide when configuring the server build yourself. The [overview](/docs/frameworks-hosts) explains hosts and the default provider for each feature.
+Use the [Nuxt module](/docs/frameworks/nuxt) in Nuxt, or the [Vite](/docs/frameworks/vite) or [Nitro](/docs/frameworks/nitro) guide when configuring the server build yourself. The [overview](/docs/hosts) explains hosts and the default provider for each feature.
 
-To deploy, follow the guide for [Cloudflare](/docs/frameworks-hosts/cloudflare), [Vercel](/docs/frameworks-hosts/vercel), [Netlify](/docs/frameworks-hosts/netlify), [Deno](/docs/frameworks-hosts/deno), or [Node](/docs/frameworks-hosts/node-self-hosted), and read [Production](/docs/frameworks-hosts/production) before connecting real resources.
+To deploy, follow the guide for [Cloudflare](/docs/hosts/cloudflare), [Vercel](/docs/hosts/vercel), [Netlify](/docs/hosts/netlify), [Deno](/docs/hosts/deno), or [Node](/docs/hosts/node-self-hosted), and read [Production](/docs/hosts/production) before connecting real resources.
 
 ## Inspect your app while you build
 

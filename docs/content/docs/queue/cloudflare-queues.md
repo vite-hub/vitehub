@@ -19,7 +19,7 @@ You write the handler and the send call. ViteHub makes the bindings, queue names
 
 ### Enable Queue with the Cloudflare host
 
-With pnpm 11 or later, first [set the Wrangler builds in `allowBuilds`](/docs/frameworks-hosts/cloudflare#install-wrangler).
+With pnpm 11 or later, first [set the Wrangler builds in `allowBuilds`](/docs/hosts/cloudflare#install-wrangler).
 
 ```bash [Terminal]
 pnpm add vite-hub @vite-hub/queue
@@ -93,7 +93,7 @@ Cloudflare accepts `delay`, such as `'1m'`, and `contentType` (`'bytes'`, `'json
 
 ## What the build generates
 
-ViteHub builds the Cloudflare names from the queue name and the app name. The app name comes from `vitehub({ name })`, then `WRANGLER_CI_OVERRIDE_NAME` in Workers Builds, then `package.json`. A linked app uses the [Cloudflare resource scope](/docs/frameworks-hosts/cloudflare). For an app named `my-app`:
+ViteHub builds the Cloudflare names from the queue name and the app name. The app name comes from `vitehub({ name })`, then `WRANGLER_CI_OVERRIDE_NAME` in Workers Builds, then `package.json`. A linked app uses the [Cloudflare resource scope](/docs/hosts/cloudflare). For an app named `my-app`:
 
 | Item | Value for `welcome-email` |
 | --- | --- |
@@ -194,7 +194,7 @@ curl -X POST https://your-worker.workers.dev/api/signup \
   -d '{"email":"dev@example.com"}'
 ```
 
-The response is `{ "status": "queued", "messageId": "..." }`. The handler log shows in the tail when Cloudflare delivers the batch. [Process a welcome job with Queue](/docs/queue/get-started) covers these steps with checks. See [Provisioning](/docs/development/provisioning) and [Cloudflare](/docs/frameworks-hosts/cloudflare) for host setup.
+The response is `{ "status": "queued", "messageId": "..." }`. The handler log shows in the tail when Cloudflare delivers the batch. [Process a welcome job with Queue](/docs/queue/get-started) covers these steps with checks. See [Provisioning](/docs/development/provisioning) and [Cloudflare](/docs/hosts/cloudflare) for host setup.
 
 ## Cloudflare Queues limits
 
@@ -222,4 +222,4 @@ The queue file and route stay the same. To move to Vercel Queues:
 3. Remove `contentType` from `useQueue(name).send()` calls. Vercel returns `QUEUE_OPERATION_UNSUPPORTED` for it.
 4. Replace `onError` with `callbackOptions.retry`, which returns `{ acknowledge: true }`, `{ afterSeconds }`, or `undefined`. `concurrency` stays the same: on Vercel it sets `maxConcurrency` on the trigger.
 
-See [Vercel Queues](/docs/queue/vercel-queues) for all steps. Self-hosted Node uses the local driver. Deno has no Queue Provider. See [Queue hosts](/docs/queue/hosts) and the [runtime and host support matrix](/docs/frameworks-hosts/support-matrix).
+See [Vercel Queues](/docs/queue/vercel-queues) for all steps. Self-hosted Node uses the local driver. Deno has no Queue Provider. See [Queue hosts](/docs/queue/hosts) and the [runtime and host support matrix](/docs/hosts/support-matrix).

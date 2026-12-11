@@ -8,7 +8,7 @@ export const docsLegacyFragmentRedirects = {
     "install-one-package-without-vite-hub": "/docs/reference/packages#install-one-package-without-vite-hub",
     "model-and-coding-providers": "/docs/reference/packages#model-and-coding-providers",
   },
-  "/docs/frameworks-hosts": {
+  "/docs/hosts": {
     "choose-a-framework": "/docs/frameworks#pick-your-framework",
   },
   "/docs/compare/nuxthub": {

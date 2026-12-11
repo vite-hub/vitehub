@@ -295,7 +295,7 @@ no Provision Step:
 | --- | --- | --- |
 | Vercel Queues topics and consumer groups | None. A topic exists once a message is sent to it. Push consumers come from the deployed function configuration. | [Vercel Queues concepts](https://vercel.com/docs/queues/concepts) |
 | Netlify Blobs stores | None. A store is created on first write and needs no site setting. | [Netlify Blobs](https://docs.netlify.com/build/data-and-storage/netlify-blobs/) |
-| Node and self-hosted drivers, such as KV `fs-lite` and Blob `fs` | None. They use the local filesystem. | [Node and self-hosted](/docs/frameworks-hosts/node-self-hosted) |
+| Node and self-hosted drivers, such as KV `fs-lite` and Blob `fs` | None. They use the local filesystem. | [Node and self-hosted](/docs/hosts/node-self-hosted) |
 
 Deno KV on Deno Deploy needs a KV database created and assigned to the app
 before `Deno.openKv()` works. ViteHub does not provision it. The Deno Deploy API
@@ -326,5 +326,5 @@ non-secret provider ids belong in source control. The root repository ignores
 ## Next steps
 
 - [Provider output](/docs/reference/provider-output): generated host files.
-- [Cloudflare](/docs/frameworks-hosts/cloudflare) or [Vercel](/docs/frameworks-hosts/vercel): host details.
+- [Cloudflare](/docs/hosts/cloudflare) or [Vercel](/docs/hosts/vercel): host details.
 - [Troubleshooting](/docs/development/troubleshooting): credential and output failures.

@@ -26,7 +26,7 @@ Primitives give different guarantees. Start with the smallest one that fits.
 | Execute commands | [Shell](/docs/shell) | Commands, file access, network access, and timeouts the Shell driver allows. |
 | Isolate a process from the application host | [Sandbox](/docs/sandbox) | The provider's isolation and resource limits. Command parsing and Workspace rules do not isolate a host process. |
 
-Check the [test status](/docs/frameworks-hosts/support-matrix#test-status) of each host and primitive. Live tested, Tested locally, and Experimental prove different things. A live test shows what CI checks on the host, not that your deployment works.
+Check the [test status](/docs/hosts/support-matrix#test-status) of each host and primitive. Live tested, Tested locally, and Experimental prove different things. A live test shows what CI checks on the host, not that your deployment works.
 
 ## Decide which state must survive
 
@@ -56,7 +56,7 @@ The [Console](/docs/console) can show stored KV values, prompts, model output, a
 
 The Console endpoint takes only [signed requests](/docs/console/signed-requests) from the ViteHub Console and the CLI. `console: { auth: false }` is for development; a production build fails with `VITE_HUB_B0022`, even with `authorize` set. You can also set `authorize`, a server file that default-exports `defineConsoleAuthorize()`. Every Console call runs it after the signature check and before it reads data.
 
-Set `vitehub({ sameOriginWrites: true })` when browsers call your API with cookies. It refuses writes with cookies from other origins, sibling subdomains included, before any route runs. Behind a proxy that ends TLS, also set `trustProxy: true`, or `VITEHUB_TRUST_PROXY=1` on the server. See [Run behind a reverse proxy](/docs/frameworks-hosts/node-self-hosted#run-behind-a-reverse-proxy).
+Set `vitehub({ sameOriginWrites: true })` when browsers call your API with cookies. It refuses writes with cookies from other origins, sibling subdomains included, before any route runs. Behind a proxy that ends TLS, also set `trustProxy: true`, or `VITEHUB_TRUST_PROXY=1` on the server. See [Run behind a reverse proxy](/docs/hosts/node-self-hosted#run-behind-a-reverse-proxy).
 
 ### Add security headers and a body limit
 

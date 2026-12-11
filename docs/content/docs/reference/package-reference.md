@@ -93,4 +93,4 @@ The `/vite` path of an owner package exports the plugin that `vitehub({ key })` 
 - [Import paths](/docs/reference/import-paths)
 - [Config options](/docs/reference/config-options)
 - [Provider output](/docs/reference/provider-output)
-- [Runtime and host support](/docs/frameworks-hosts/support-matrix)
+- [Runtime and host support](/docs/hosts/support-matrix)

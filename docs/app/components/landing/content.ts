@@ -236,7 +236,7 @@ export const closing = {
   ],
   release: "0.x, APIs can change",
   license: { label: "Apache-2.0", to: "https://github.com/vite-hub/vitehub/blob/main/LICENSE" },
-  matrix: { label: "Support matrix", to: "/docs/frameworks-hosts/support-matrix" },
+  matrix: { label: "Support matrix", to: "/docs/hosts/support-matrix" },
 } as const;
 
 export const landingPrimitives = [

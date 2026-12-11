@@ -14,7 +14,7 @@ Frameworks register ViteHub and build the server with Nitro. See the [Frameworks
 ## Choose a host
 
 ::copy-prompt
-Set `host` in this app's ViteHub config to a deployment host that supports the features the app uses. Follow https://vitehub.dev/docs/frameworks-hosts#choose-a-host
+Set `host` in this app's ViteHub config to a deployment host that supports the features the app uses. Follow https://vitehub.dev/docs/hosts#choose-a-host
 ::
 
 `host` sets the target host, the Nitro preset, and each feature's default provider. Without it, ViteHub detects the host in this order:
@@ -62,11 +62,11 @@ export default defineConfig({
 
 | Host | Guide | Production output | Default providers | Rejected when enabled with `true` |
 | --- | --- | --- | --- | --- |
-| `node` | [Node and self-hosted](/docs/frameworks-hosts/node-self-hosted) | `.output/server/index.mjs` | Blob `fs`, KV `database` with Postgres or `fs-lite`, Queue `postgres` with Postgres or `local`, Rate Limit `kv` with shared KV or `memory`, Schedule `process` | Sandbox |
-| `cloudflare` | [Cloudflare](/docs/frameworks-hosts/cloudflare) | `.output/server/wrangler.json` | Blob R2, KV Workers KV, Queue, Rate Limit, and Sandbox on Cloudflare | None |
-| `vercel` | [Vercel](/docs/frameworks-hosts/vercel) | `.vercel/output/**` | Blob Vercel Blob, KV Upstash Redis, Realtime on Redis or Postgres, Vercel Queues, Rate Limit `kv` on Upstash Redis, Vercel Sandbox | None |
-| `netlify` | [Netlify](/docs/frameworks-hosts/netlify) | `.netlify/**` | Blob Netlify Blobs | Agent, Queue, Rate Limit, Realtime, Sandbox |
-| `deno` | [Deno](/docs/frameworks-hosts/deno) | `.output/main.ts` with static Schedules, otherwise `.output/server/index.mjs` | KV Deno KV, Schedule `Deno.cron` | Blob, Queue, Rate Limit, Realtime, Sandbox |
+| `node` | [Node and self-hosted](/docs/hosts/node-self-hosted) | `.output/server/index.mjs` | Blob `fs`, KV `database` with Postgres or `fs-lite`, Queue `postgres` with Postgres or `local`, Rate Limit `kv` with shared KV or `memory`, Schedule `process` | Sandbox |
+| `cloudflare` | [Cloudflare](/docs/hosts/cloudflare) | `.output/server/wrangler.json` | Blob R2, KV Workers KV, Queue, Rate Limit, and Sandbox on Cloudflare | None |
+| `vercel` | [Vercel](/docs/hosts/vercel) | `.vercel/output/**` | Blob Vercel Blob, KV Upstash Redis, Realtime on Redis or Postgres, Vercel Queues, Rate Limit `kv` on Upstash Redis, Vercel Sandbox | None |
+| `netlify` | [Netlify](/docs/hosts/netlify) | `.netlify/**` | Blob Netlify Blobs | Agent, Queue, Rate Limit, Realtime, Sandbox |
+| `deno` | [Deno](/docs/hosts/deno) | `.output/main.ts` with static Schedules, otherwise `.output/server/index.mjs` | KV Deno KV, Schedule `Deno.cron` | Blob, Queue, Rate Limit, Realtime, Sandbox |
 
 - A rejected feature fails the build instead of falling back to another provider.
 - On `node`, `schedule: true` runs Schedules in the server process. Set
@@ -79,7 +79,7 @@ export default defineConfig({
 - KV without an explicit driver uses Upstash Redis on every host except `deno` when `KV_REST_API_URL` and `KV_REST_API_TOKEN` are set at build time.
 - ViteHub sets the Nitro preset. The build fails if `nitro.preset`, `NITRO_PRESET`, or `SERVER_PRESET` names a different one.
 
-The [support matrix](/docs/frameworks-hosts/support-matrix) lists every primitive on every host, with explicit provider choices.
+The [support matrix](/docs/hosts/support-matrix) lists every primitive on every host, with explicit provider choices.
 
 ## Keep runtime imports stable
 
@@ -105,7 +105,7 @@ pnpm vitehub inspect output
 
 ## Next steps
 
-- Read [Production deployment](/docs/frameworks-hosts/production) before you serve traffic.
+- Read [Production deployment](/docs/hosts/production) before you serve traffic.
 - Use [Provider output](/docs/reference/provider-output) for generated host artifacts.
 - Use [File conventions](/docs/reference/file-conventions) for discovery paths.
 - Use [Local development](/docs/development) for local checks.

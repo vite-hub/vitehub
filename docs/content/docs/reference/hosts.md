@@ -9,7 +9,7 @@ icon: i-lucide-cloud-cog
 
 Your code does not change from host to host. A driver does the work on each host, and a driver can lack a feature. Each primitive has a `hosts` page, and most of them have a table that a test checks against the drivers. Read the table before you rely on a feature, or read `capabilities` on the handle at run time. See [Capabilities](/docs/reference/grammar#capabilities).
 
-To see which host runs which driver, read the [support matrix](/docs/frameworks-hosts/support-matrix). To see the flags of every driver from the terminal, run `vitehub inspect capabilities`.
+To see which host runs which driver, read the [support matrix](/docs/hosts/support-matrix). To see the flags of every driver from the terminal, run `vitehub inspect capabilities`.
 
 ## Server primitives
 

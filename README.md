@@ -109,7 +109,7 @@ This route does not change between hosts. The host selects the provider:
 | Deno       | Deno KV                                                                     | S3-compatible         | libSQL                      |
 | Node       | Postgres table, `fs-lite`, Upstash, or Redis with `kv: { driver: 'redis' }` | `fs` or S3-compatible | SQLite, libSQL, or Postgres |
 
-Support is different for each primitive. Read the [support matrix](https://vitehub.dev/docs/frameworks-hosts/support-matrix) before you select a host.
+Support is different for each primitive. Read the [support matrix](https://vitehub.dev/docs/hosts/support-matrix) before you select a host.
 
 ## Get started
 
@@ -140,7 +140,7 @@ Agents are one more primitive. Their Capabilities wrap the same primitives that 
 
 ## Status
 
-ViteHub is in active development and has not reached 1.0. Interfaces can change between 0.x releases, and security fixes land on `main` only. Pin your versions, and read [Prepare a production deployment](https://vitehub.dev/docs/frameworks-hosts/production) before you serve traffic.
+ViteHub is in active development and has not reached 1.0. Interfaces can change between 0.x releases, and security fixes land on `main` only. Pin your versions, and read [Prepare a production deployment](https://vitehub.dev/docs/hosts/production) before you serve traffic.
 
 ## Contributing
 

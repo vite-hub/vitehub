@@ -141,7 +141,7 @@ pnpm vitehub secret generate
 pnpm exec wrangler secret put VITEHUB_SECRET --config .output/server/wrangler.json
 ```
 
-Auth reads `VITEHUB_SECRET` from each request's Cloudflare bindings. `BETTER_AUTH_SECRET` wins if set. With no secret, Better Auth fails in production. See [App secret](/docs/env/app-secret) and [Cloudflare](/docs/frameworks-hosts/cloudflare).
+Auth reads `VITEHUB_SECRET` from each request's Cloudflare bindings. `BETTER_AUTH_SECRET` wins if set. With no secret, Better Auth fails in production. See [App secret](/docs/env/app-secret) and [Cloudflare](/docs/hosts/cloudflare).
 
 ### Get the first admin
 

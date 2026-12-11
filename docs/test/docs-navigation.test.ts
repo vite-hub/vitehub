@@ -60,14 +60,14 @@ describe("docs product navigation", () => {
     const rail = docsRailGroups(docsManifest, categories, railExclude);
     expect(railExclude).toEqual(["Develop and deploy", "Reference"]);
     expect(catalog.find(group => group.category === "Develop and deploy")?.sections.map(candidate => candidate.id))
-      .toEqual(expect.arrayContaining(["console", "development", "frameworks", "frameworks-hosts", "guides"]));
+      .toEqual(expect.arrayContaining(["console", "development", "frameworks", "hosts", "guides"]));
     expect(catalog.find(group => group.category === "Reference")?.sections.map(candidate => candidate.id))
       .toEqual(expect.arrayContaining(["reference", "compare"]));
     const railSectionIds = rail.flat().map(candidate => candidate.id);
     const excludedSectionIds = catalog
       .filter(group => railExclude.includes(group.category))
       .flatMap(group => group.sections.map(candidate => candidate.id));
-    expect(excludedSectionIds).toEqual(expect.arrayContaining(["development", "frameworks", "frameworks-hosts", "guides", "reference", "compare"]));
+    expect(excludedSectionIds).toEqual(expect.arrayContaining(["development", "frameworks", "hosts", "guides", "reference", "compare"]));
     for (const sectionId of excludedSectionIds) {
       expect(railSectionIds).not.toContain(sectionId);
     }
@@ -93,7 +93,7 @@ describe("docs product navigation", () => {
       Messaging: ["email", "channels", "webhooks", "realtime"],
       "App and UI": ["ui", "docs-site", "comments", "forms", "i18n"],
       "Content and files": ["workspace", "source", "content", "cms", "markdown-template"],
-      "Develop and deploy": ["frameworks", "frameworks-hosts", "development", "cli", "console", "logs", "guides", "bundle", "codemods", "web-container"],
+      "Develop and deploy": ["frameworks", "hosts", "development", "cli", "console", "logs", "guides", "bundle", "codemods", "web-container"],
       Reference: ["reference", "compare"],
     });
   });
@@ -194,7 +194,7 @@ describe("docs product navigation", () => {
   });
 
   it("groups every navigable page of a large section", () => {
-    for (const sectionId of ["agents", "cli", "console", "development", "frameworks", "frameworks-hosts", "reference", "ui"]) {
+    for (const sectionId of ["agents", "cli", "console", "development", "frameworks", "hosts", "reference", "ui"]) {
       const groups = docsSidebarGroups(section(sectionId));
 
       expect(groups.length, sectionId).toBeGreaterThan(0);
@@ -258,10 +258,11 @@ describe("docs product navigation", () => {
       .toBe("/docs/console/site-access#how-the-app-checks-a-visit");
   });
 
-  it("redirects the old framework bookmark without redirecting the Hosts page", () => {
-    expect(docsLegacyFragmentRedirects["/docs/frameworks-hosts"]["choose-a-framework"])
+  it("redirects the old framework bookmark and renames the Hosts path", () => {
+    expect(createDocsRedirectRouteRules()["/docs/frameworks-hosts"]?.redirect.to).toBe("/docs/hosts");
+    expect(docsLegacyFragmentRedirects["/docs/hosts"]["choose-a-framework"])
       .toBe("/docs/frameworks#pick-your-framework");
-    expect(createDocsRedirectRouteRules()["/docs/frameworks-hosts"]).toBeUndefined();
+    expect(createDocsRedirectRouteRules()["/docs/hosts"]).toBeUndefined();
   });
 
   it("redirects the old Nitro guide and its raw Markdown", () => {

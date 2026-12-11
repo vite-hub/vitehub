@@ -22,4 +22,4 @@ Set `QUEUE_WORKERS=false` on a server process that sends jobs but must not run t
 
 - [Queue hosts](/docs/queue/hosts)
 - [Postgres delivery](/docs/queue/limits-and-errors#postgres-delivery)
-- [Node instances](/docs/frameworks-hosts/node-instances)
+- [Node instances](/docs/hosts/node-instances)

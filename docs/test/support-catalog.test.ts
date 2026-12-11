@@ -14,7 +14,7 @@ import {
 
 const catalogGroups = ["server-primitives", "application-features"] as const;
 const rowFeatures: Record<string, FeatureId> = { "rate-limit": "rateLimit", sandbox: "sandbox" };
-const supportPage = resolve(import.meta.dirname, "../content/docs/frameworks-hosts/support-matrix.md");
+const supportPage = resolve(import.meta.dirname, "../content/docs/hosts/support-matrix.md");
 
 function catalogRows() {
   return supportMatrixGroups

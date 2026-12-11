@@ -37,6 +37,6 @@ Each product has a tutorial, task guides, and an API reference. Deeper topics li
 - [Workspaces and Sources](/docs/workspace/concepts) cover writable files and read-only mounts.
 - [Invoker identity](/docs/agents/invokers) covers the trusted caller of an Agent run.
 - [Runtime policy](/docs/agents/runtime-policy) covers approval decisions and recorded events.
-- [Frameworks](/docs/frameworks) and [Hosts](/docs/frameworks-hosts) cover setup and deployment configuration.
+- [Frameworks](/docs/frameworks) and [Hosts](/docs/hosts) cover setup and deployment configuration.
 
 Browse [Learn](/learn) to pick a result to build, or use the [documentation catalog](/docs) to find an API.

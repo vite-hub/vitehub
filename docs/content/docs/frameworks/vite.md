@@ -162,14 +162,14 @@ export default defineConfig({
 })
 ```
 
-`host` also sets the Nitro preset and the default provider of each feature. If you keep `host: "cloudflare"`, follow the [Cloudflare guide](/docs/frameworks-hosts/cloudflare). To test a production build on your computer with Node, remove the host override or set `host: "node"`, then build and start the Node output:
+`host` also sets the Nitro preset and the default provider of each feature. If you keep `host: "cloudflare"`, follow the [Cloudflare guide](/docs/hosts/cloudflare). To test a production build on your computer with Node, remove the host override or set `host: "node"`, then build and start the Node output:
 
 ```bash [Terminal]
 pnpm build
 pnpm start
 ```
 
-See [Choose a host](/docs/frameworks-hosts#choose-a-host) for the detection order and each host guide.
+See [Choose a host](/docs/hosts#choose-a-host) for the detection order and each host guide.
 
 ## Next steps
 
