@@ -38,7 +38,7 @@ Requires Nitro 3 with request async context.
 
 ## Limits
 
-- Nitro 3 only; Nitro 2 and Nuxt before 4.7 fail with `I18N_UNSUPPORTED_HOST`. On Nuxt 4, `i18n.workspace` is unsupported.
+- Nitro 3 only (Nuxt 4.7+ or Nuxt 5); older hosts fail with `I18N_UNSUPPORTED_HOST`. On Nuxt 4.7, `i18n.workspace` is unsupported.
 - Workspace catalogs poll the `published` head at most once every 5 seconds. The live catalog route ignores the app base URL.
 - `save()` rejects messages exceeding 256 distinct tag sequences per ICU branch expansion with `I18N_INVALID_TRANSLATION`.
 
@@ -50,7 +50,7 @@ See [Limits and errors](/docs/i18n/limits-and-errors).
 - [Read the server API](/docs/i18n/server-api)
 
 ::agent-only
-Use i18n to translate a Vue app and its server routes without message keys. Enable it with `vitehub add i18n` and set `i18n.locales` with the source language first, such as `["en", "es"]`. Do not add another i18n library config.
+Use i18n to translate a Vue app and its server routes without message keys. Enable it with `vitehub add i18n --option 'i18n.locales=["en","es"]'` with the source language first. Do not add another i18n library config.
 
 In Vue templates, write ``{{ t`Text` }}`` and `<Trans>` with no import. In scripts and server routes, import `t`, `plural`, `select`, `selectOrdinal`, and `msg` from `vite-hub/i18n`, and `useLocale` from `vite-hub/i18n/vue`. Never call `t` at module top level; wrap it in `msg` and call `translate()` inside a request or component.
 
