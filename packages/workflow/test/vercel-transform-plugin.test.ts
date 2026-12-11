@@ -17,7 +17,7 @@ async function loadHook(rootDir: string, mode?: "step"): Promise<(id: string) =>
   if (!plugin) throw new Error("@workflow/builders is not installed")
   const load = plugin.load
   if (typeof load !== "function") throw new TypeError("Expected the transform plugin to have a load hook.")
-  return async id => await load.call({} as never, id)
+  return async id => await load.call({} as never, id, { attributes: {}, rawId: id })
 }
 
 describe("Vercel Workflow transform plugin", () => {

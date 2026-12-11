@@ -777,6 +777,11 @@ export default defineConfig({
       }, {
         name: "vite-hub-env-config-declarations",
         generateBundle(_options, bundle) {
+          for (const chunk of Object.values(bundle)) {
+            if (chunk.type === "chunk" && chunk.fileName.endsWith(".d.ts")) {
+              chunk.code = chunk.code.replace(/^\/\/\/ <reference path="\.\.?\/host-declarations\.d\.ts" \/>\r?\n/gm, "");
+            }
+          }
           const chunk = bundle["index.d.ts"];
           if (chunk?.type === "chunk") chunk.code = `import "@vite-hub/env/vite";\n${chunk.code}`;
         },
