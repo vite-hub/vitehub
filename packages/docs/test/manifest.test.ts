@@ -264,6 +264,14 @@ describe("createDocsManifest", () => {
     })
   })
 
+  it("keeps the start field of a playground page", async () => {
+    const manifest = await manifestOf({
+      "docs/try.md": "---\ntitle: Try\nlayout: playground\nstart: false\nexamples:\n  - { id: hello, label: Hello, dir: examples/hello }\n  - { id: bye, label: Bye, dir: examples/bye }\n---\n",
+    }, "/docs")
+
+    expect(findDocsPage(manifest, "/docs/try")?.page.workspace?.start).toBe(false)
+  })
+
   it.each([
     ["layuot: landing", "layuot"],
     ["navigation:\n  titel: Guide", "titel"],
