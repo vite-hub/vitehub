@@ -2,6 +2,8 @@ import * as zlib from "node:zlib"
 import { H3 } from "h3"
 import { describe, expect, it, vi } from "vitest"
 
+import { installCompress as installPublicWebCompress } from "../src/nitro.ts"
+import { installCompress as installPublicNodeCompress } from "../src/nitro.node.ts"
 import { resolveCompressPlan, type CompressHost } from "../src/plan.ts"
 import { installCompress as installWebCompress } from "../src/runtime/install.ts"
 import { installCompress as installNodeCompress } from "../src/runtime/install.node.ts"
@@ -457,5 +459,92 @@ describe("guards and policy semantics", () => {
     )
     expect(live.headers.get("content-encoding")).toBeNull()
     expect(await live.text()).toBe("live-first live-second")
+  })
+})
+
+describe("public @vite-hub/compress/nitro installer", () => {
+  it("applies production defaults when options are omitted on Node and Web entries", async () => {
+    for (const [label, install] of [
+      ["node", installPublicNodeCompress],
+      ["web", installPublicWebCompress],
+    ] as const) {
+      const nitroApp: NitroAppLike & { fetch: (req: Request) => Promise<Response> } = {
+        fetch: async (req: Request) => {
+          if (new URL(req.url).pathname === "/logo.png") {
+            return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]), {
+              headers: { "content-type": "image/png" },
+            })
+          }
+          return new Response(payloadJson, { headers: { "content-type": "application/json" } })
+        },
+      }
+      install(nitroApp)
+
+      const res = await nitroApp.fetch(
+        externalRequest("http://localhost/api/data", { headers: { "accept-encoding": "gzip" } }),
+      )
+      expect(res.status, label).toBe(200)
+      expect(res.headers.get("content-encoding"), label).toBe("gzip")
+      expect(res.headers.get("vary"), label).toContain("Accept-Encoding")
+      expect(res.headers.get("server-timing"), label).toBeNull()
+      const tag = res.headers.get("etag") ?? ""
+      expect(tag, label).toMatch(/^W\/"/)
+      expect(decodeBody(new Uint8Array(await res.arrayBuffer()), "gzip"), label).toBe(payloadJson)
+
+      const revalidated = await nitroApp.fetch(
+        externalRequest("http://localhost/api/data", {
+          headers: { "accept-encoding": "gzip", "if-none-match": tag },
+        }),
+      )
+      expect(revalidated.status, label).toBe(304)
+
+      const png = await nitroApp.fetch(
+        externalRequest("http://localhost/logo.png", { headers: { "accept-encoding": "gzip" } }),
+      )
+      expect(png.status, label).toBe(200)
+      expect(png.headers.get("content-encoding"), label).toBeNull()
+      expect(png.headers.get("vary"), label).toBeNull()
+      expect(png.headers.get("etag"), label).toMatch(/^W\/"/)
+    }
+  })
+
+  it("defaults compressor to off when dev is true and honors partial overrides", async () => {
+    const devApp: NitroAppLike & { fetch: (req: Request) => Promise<Response> } = {
+      fetch: async () => new Response(payloadJson, { headers: { "content-type": "application/json" } }),
+    }
+    installPublicNodeCompress(devApp, { dev: true })
+
+    const devRes = await devApp.fetch(
+      externalRequest("http://localhost/api/data", { headers: { "accept-encoding": "zstd, br, gzip" } }),
+    )
+    expect(devRes.status).toBe(200)
+    expect(devRes.headers.get("content-encoding")).toBeNull()
+    expect(devRes.headers.get("etag")).toMatch(/^W\/"/)
+    expect(devRes.headers.get("server-timing")).toMatch(/^vitehub-compress;dur=\d+\.\d;desc="identity:dev"$/)
+
+    const excludedApp: NitroAppLike & { fetch: (req: Request) => Promise<Response> } = {
+      fetch: async () => new Response("tiny", { headers: { "content-type": "text/plain" } }),
+    }
+    installPublicNodeCompress(excludedApp, {
+      encodings: ["gzip"],
+      exclude: ["/skip"],
+      threshold: 0,
+    })
+
+    const skipped = await excludedApp.fetch(
+      externalRequest("http://localhost/skip/item", { headers: { "accept-encoding": "gzip" } }),
+    )
+    expect(skipped.headers.get("content-encoding")).toBeNull()
+    expect(skipped.headers.get("etag")).toBeNull()
+
+    const smallEncoded = await excludedApp.fetch(
+      externalRequest("http://localhost/ok", { headers: { "accept-encoding": "gzip, identity;q=0" } }),
+    )
+    expect(smallEncoded.headers.get("content-encoding")).toBe("gzip")
+
+    const originalFetch = vi.fn(async () => new Response(payloadJson, { headers: { "content-type": "application/json" } }))
+    const noopApp: NitroAppLike = { fetch: originalFetch }
+    installPublicNodeCompress(noopApp, { compressor: "off", etag: false })
+    expect(noopApp.fetch).toBe(originalFetch)
   })
 })

@@ -37,6 +37,15 @@
       "node": "./dist/index.node.js",
       "default": "./dist/index.js"
     },
+    "./nitro": {
+      "types": "./dist/nitro.d.ts",
+      "workerd": "./dist/nitro.js",
+      "worker": "./dist/nitro.js",
+      "browser": "./dist/nitro.js",
+      "edge-light": "./dist/nitro.js",
+      "node": "./dist/nitro.node.js",
+      "default": "./dist/nitro.js"
+    },
     "./url": {
       "types": "./dist/url.d.ts",
       "import": "./dist/url.js",
