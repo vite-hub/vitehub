@@ -88,6 +88,11 @@ export interface WebContainerRun {
   output: ReadableStream<string>
   /** Resolves with the exit code. */
   exit: Promise<number>
+  /**
+   * For `dev` runs: resolves with the preview server when this run's port becomes ready, and rejects if this run
+   * exits, the container reports an error, or the container is torn down before readiness. Undefined for other runs.
+   */
+  readonly previewReady?: Promise<WebContainerPreviewServer>
   /** Resolves with the last 65,536 characters of output after the process exits. */
   text: () => Promise<string>
   /** Writes to the process stdin. */
@@ -429,6 +434,7 @@ export async function bootWebContainer(options: BootWebContainerOptions = {}): P
   let ready: Promise<WebContainerPreviewServer> | undefined
   let serverReadyCount = 0
   let devRunning = false
+  let activeDevRun: { port: number, settle: (result: PromiseSettledResult<WebContainerPreviewServer>) => void } | undefined
   function settleReady(result: PromiseSettledResult<WebContainerPreviewServer>) {
     if (readyResult) return
     readyResult = result
@@ -458,9 +464,14 @@ export async function bootWebContainer(options: BootWebContainerOptions = {}): P
     serverReadyCount++
     server = { port, url }
     settleReady({ status: "fulfilled", value: server })
+    if (activeDevRun?.port === port) activeDevRun.settle({ status: "fulfilled", value: server })
     if (status.current.stage === "starting") status.enter("ready")
   })
-  container.on("error", ({ message }) => fail(new Error(message)))
+  container.on("error", ({ message }) => {
+    const error = new Error(message)
+    activeDevRun?.settle({ status: "rejected", reason: error })
+    fail(error)
+  })
 
   return {
     get status() { return status.current },
@@ -507,12 +518,42 @@ export async function bootWebContainer(options: BootWebContainerOptions = {}): P
         }, (cause: unknown) => fail(cause instanceof Error ? cause : new Error(String(cause))))
       }
       if (stage === "starting") {
+        let runReadyResult: PromiseSettledResult<WebContainerPreviewServer> | undefined
+        let deliverRunReady: ((result: PromiseSettledResult<WebContainerPreviewServer>) => void) | undefined
+        let runReady: Promise<WebContainerPreviewServer> | undefined
+        const settleRunReady = (result: PromiseSettledResult<WebContainerPreviewServer>) => {
+          if (runReadyResult) return
+          runReadyResult = result
+          deliverRunReady?.(result)
+        }
+        const devEntry = { port: previewPort, settle: settleRunReady }
+        activeDevRun = devEntry
+        Object.defineProperty(run, "previewReady", {
+          configurable: true,
+          enumerable: true,
+          get() {
+            if (!runReady) {
+              runReady = new Promise<WebContainerPreviewServer>((resolve, reject) => {
+                deliverRunReady = result => result.status === "fulfilled" ? resolve(result.value) : reject(result.reason)
+                if (runReadyResult) deliverRunReady(runReadyResult)
+              })
+              void runReady.catch(() => undefined)
+            }
+            return runReady
+          },
+        })
         void run.exit.then((code) => {
           devRunning = false
-          if (serverReadyCount === readyCountAtStart) fail(new Error(`The dev server exited with code ${code} before it was ready.`))
+          if (activeDevRun === devEntry) activeDevRun = undefined
+          const error = new Error(`The dev server exited with code ${code} before it was ready.`)
+          settleRunReady({ status: "rejected", reason: error })
+          if (serverReadyCount === readyCountAtStart) fail(error)
         }, (cause: unknown) => {
           devRunning = false
-          fail(cause instanceof Error ? cause : new Error(String(cause)))
+          if (activeDevRun === devEntry) activeDevRun = undefined
+          const error = cause instanceof Error ? cause : new Error(String(cause))
+          settleRunReady({ status: "rejected", reason: error })
+          fail(error)
         })
       }
       return run
@@ -534,7 +575,10 @@ export async function bootWebContainer(options: BootWebContainerOptions = {}): P
       return () => status.listeners.delete(listener)
     },
     teardown() {
-      rejectPendingReady(new Error("The WebContainer was torn down before the preview was ready."))
+      const error = new Error("The WebContainer was torn down before the preview was ready.")
+      activeDevRun?.settle({ status: "rejected", reason: error })
+      activeDevRun = undefined
+      rejectPendingReady(error)
       status.listeners.clear()
       container.teardown()
     },
