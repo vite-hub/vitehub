@@ -155,7 +155,7 @@ export default defineAgent({
   Invocation context.
 - A colocated `instructions.md` cannot extend the parent's document.
 
-Read [Extend an Agent](/docs/agents/agent-presets#extend-an-agent) for other
+Read [Extend an Agent](/docs/presets/inheritance#extend-an-agent) for other
 rules.
 
 ## Insert trusted invocation values
