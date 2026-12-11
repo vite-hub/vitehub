@@ -33,6 +33,12 @@ export interface DocsPlaygroundExample {
    * them. A path that is not a text file of `dir` fails the build with `DOCS_WORKSPACE_READONLY_MISSING`.
    */
   readonly?: string[]
+  /**
+   * Packages of the `devDependencies` of `dir` that the snapshot installs with its `dependencies`, such as
+   * `["@emulators/ai"]` for an app whose dev server loads an emulator. A name that is not in `devDependencies` fails the
+   * build with `DOCS_RUNNABLE_INCLUDE_MISSING`.
+   */
+  include?: string[]
 }
 
 /** An output tab of a `layout: playground` page. */
@@ -189,6 +195,7 @@ const exampleFields: Fields<DocsPlaygroundExample> = {
   open: z.string().optional(),
   preview: z.string().startsWith("/").optional(),
   readonly: z.array(z.string()).optional(),
+  include: z.array(z.string()).optional(),
 }
 
 const pageFields: Fields<DocsPageFrontmatter> = {

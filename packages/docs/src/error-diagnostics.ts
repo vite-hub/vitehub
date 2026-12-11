@@ -64,6 +64,10 @@ export const docsErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ fixture, label, page }: { fixture: string, label: string, page: string }) => `[@vite-hub/docs] ${page} shows ${label}, but the fixture ${fixture} has no such file.`,
       fix: "Add the file to the fixture folder, or correct the label of the code block in the lesson page.",
     },
+    DOCS_RUNNABLE_INCLUDE_MISSING: {
+      why: ({ fixture, name }: { fixture: string, name: string }) => `[@vite-hub/docs] An example on ${fixture} names ${name} in include, but ${name} is not in the devDependencies of that fixture. The snapshot of docs.runnable cannot add it.`,
+      fix: "Add the package that the message names to `devDependencies` in the package.json of the fixture, or remove it from `include` of the example.",
+    },
     DOCS_RUNNABLE_PACK_FAILED: {
       why: ({ name }: { name: string }) => `[@vite-hub/docs] pnpm pack wrote no tarball for ${name}, so the snapshot of docs.runnable cannot install it.`,
       fix: "Run `pnpm pack` in the folder of the package that the message names, and fix the error that it shows.",

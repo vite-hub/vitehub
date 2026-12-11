@@ -4,8 +4,9 @@ import { resolve } from "node:path"
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
-import { noWorkspaceVersions } from "../src/runnable/build.ts"
-import { buildTutorialSnapshots, devServerInDevDependencies, readManifest, readTutorialSnapshots, sortPackedManifest, tutorialLockfile, tutorialSnapshotInputs } from "../src/runnable/snapshots.ts"
+import { noWorkspaceVersions, resolveDependencies } from "../src/runnable/build.ts"
+import { buildTutorialSnapshots, devServerInDevDependencies, localDependencies, readManifest, readTutorialSnapshots, snapshotDependencies, sortPackedManifest, tutorialLockfile, tutorialSnapshotInputs } from "../src/runnable/snapshots.ts"
+import { dependencyKey } from "../src/runnable/steps.ts"
 
 let dir: string
 beforeEach(async () => { dir = await mkdtemp(resolve(tmpdir(), "runnable-snapshots-")) })
@@ -76,6 +77,12 @@ describe("tutorial snapshot inputs", () => {
     expect(await inputs()).not.toBe(before)
   })
 
+  it("changes with the devDependencies that include names", async () => {
+    await layout()
+    const included = await tutorialSnapshotInputs({ tutorials: [{ ...source, include: ["@emulators/ai"] }], workspaceRoot: dir, fixturesDir: resolve(dir, "fixtures"), versions })
+    expect(included).not.toBe(await inputs())
+  })
+
   it("changes with a catalog version", async () => {
     await layout()
     expect(await inputs({ ...versions, catalogs: { default: { zod: "4.7.0" } } })).not.toBe(await inputs())
@@ -109,6 +116,48 @@ describe("fixture manifests", () => {
     expect(devServerInDevDependencies(readManifest(JSON.stringify({ scripts: { dev: "vite --host" }, devDependencies: { vite: "^8.0.0" } })))).toBe("vite")
     expect(devServerInDevDependencies(readManifest(JSON.stringify({ scripts: { dev: "vite" }, dependencies: { vite: "^8.0.0" } })))).toBeUndefined()
     expect(devServerInDevDependencies(readManifest(JSON.stringify({ dependencies: { vite: "^8.0.0" } })))).toBeUndefined()
+  })
+})
+
+describe("workspace dependencies of a fixture", () => {
+  const versions = { catalogs: {}, packages: { "@vite-hub/kv": "0.0.7", "vite-hub": "0.0.7" } }
+  const isPublic = (name: string) => name in versions.packages
+
+  it("packs a dependency named like a public workspace package, whatever its specifier", () => {
+    expect(localDependencies({ "@vite-hub/kv": "*", "vite-hub": "workspace:*", "zod": "*", "nuxt": "^4.7.0" }, isPublic)).toEqual(["@vite-hub/kv", "vite-hub"])
+    expect(localDependencies({ "@vite-hub/kv": "*" }, () => false)).toEqual([])
+  })
+
+  it("writes an installable npm range for a workspace package with the specifier *", () => {
+    expect(resolveDependencies({ "@vite-hub/kv": "*", "vite-hub": "workspace:*", "zod": "*" }, versions)).toEqual({ "@vite-hub/kv": "^0.0.7", "vite-hub": "^0.0.7", "zod": "*" })
+  })
+})
+
+describe("devDependencies in a snapshot", () => {
+  const manifest = readManifest(JSON.stringify({
+    dependencies: { nuxt: "^4.7.0" },
+    devDependencies: { "@emulators/ai": "0.14.0", "@emulators/core": "0.14.0", "typescript": "^6.0.3" },
+  }))
+
+  it("installs the devDependencies that include names, and they count for snapshot sharing", () => {
+    expect(snapshotDependencies(manifest, { fixture: "agent", include: ["@emulators/ai", "@emulators/core"] })).toEqual({ "nuxt": "^4.7.0", "@emulators/ai": "0.14.0", "@emulators/core": "0.14.0" })
+    expect(snapshotDependencies(manifest, { fixture: "agent" })).toEqual({ nuxt: "^4.7.0" })
+    const source = JSON.stringify({ dependencies: manifest.dependencies, devDependencies: manifest.devDependencies })
+    expect(dependencyKey(source, ["@emulators/ai"])).not.toBe(dependencyKey(source))
+    expect(dependencyKey(source, ["@emulators/ai", "@emulators/core"])).toBe(dependencyKey(source, ["@emulators/core", "@emulators/ai"]))
+  })
+
+  it("fails the build when include names a package that is not in devDependencies", async () => {
+    expect(() => snapshotDependencies(manifest, { fixture: "agent", include: ["nuxt"] })).toThrow(expect.objectContaining({ code: "DOCS_RUNNABLE_INCLUDE_MISSING" }))
+    await mkdir(resolve(dir, "fixtures/agent"), { recursive: true })
+    await writeFile(resolve(dir, "fixtures/agent/package.json"), JSON.stringify({ scripts: { dev: "nuxt dev" }, dependencies: { nuxt: "^4.7.0" }, devDependencies: { typescript: "^6.0.3" } }))
+    await expect(buildTutorialSnapshots({
+      tutorials: [{ slug: "agent", page: "/templates/agent", fixture: "agent", include: ["@emulators/ai"] }],
+      fixturesDir: resolve(dir, "fixtures"),
+      versions: noWorkspaceVersions,
+      outDir: resolve(dir, "out"),
+      workDir: resolve(dir, "work"),
+    })).rejects.toMatchObject({ code: "DOCS_RUNNABLE_INCLUDE_MISSING", message: expect.stringContaining("@emulators/ai") })
   })
 })
 

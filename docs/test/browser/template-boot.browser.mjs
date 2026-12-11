@@ -1,136 +1,33 @@
 import { execFileSync } from "node:child_process"
-import { createHash } from "node:crypto"
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { stripVTControlCharacters } from "node:util"
+import { workspacePageSlug } from "@vite-hub/internal/playground"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
-import { createNodeModulesSnapshot, packSnapshot } from "@vite-hub/web-container/snapshot"
 import { webContainerVitePlugin } from "@vite-hub/web-container/vite"
 
 const root = fileURLToPath(new URL("../../../", import.meta.url))
-const apps = (process.env.TEMPLATE_BOOT_APPS ?? "agent,dashboard").split(",").map(app => app.trim()).filter(Boolean)
-const phase = process.env.TEMPLATE_BOOT_PHASE ?? "all"
-const work = resolve(process.env.TEMPLATE_BOOT_DIR ?? resolve(root, ".cache/template-boot"))
+const pages = (process.env.TEMPLATE_BOOT_PAGES ?? "/templates/agent").split(",").map(page => page.trim()).filter(Boolean)
+const out = resolve(process.env.TEMPLATE_BOOT_OUT ?? resolve(root, "docs/node_modules/.cache/runnable-tutorials"))
+const reports = resolve(process.env.TEMPLATE_BOOT_DIR ?? resolve(root, ".cache/template-boot"))
 const port = Number(process.env.TEMPLATE_BOOT_PORT ?? 4794)
 const devTimeout = Number(process.env.TEMPLATE_BOOT_TIMEOUT ?? 600_000)
-const devIncludes = ["@emulators/ai", "@emulators/core"]
-const skipFiles = /\.(png|jpe?g|webp|gif|ico)$/
 
 const readJson = async path => JSON.parse(await readFile(path, "utf8"))
 
-async function workspacePackages() {
-  const listed = JSON.parse(execFileSync("pnpm", ["ls", "-r", "--depth", "-1", "--json"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 2 ** 20 }))
-  const packages = new Map()
-  for (const { name, path } of listed) {
-    if (!name) continue
-    packages.set(name, { dir: path, manifest: await readJson(resolve(path, "package.json")) })
-  }
-  return packages
-}
-
-function closure(workspace, names) {
-  const seen = new Set()
-  const visit = (name) => {
-    const found = workspace.get(name)
-    if (!found || found.manifest.private || seen.has(name)) return
-    seen.add(name)
-    for (const dependency of Object.keys(found.manifest.dependencies ?? {})) visit(dependency)
-  }
-  names.forEach(visit)
-  return [...seen].sort()
-}
-
-async function packAll(workspace, names, tarballDir) {
-  await mkdir(tarballDir, { recursive: true })
-  const files = {}
-  for (const name of names) {
-    const before = new Set(await readdir(tarballDir))
-    execFileSync("pnpm", ["pack", "--pack-destination", tarballDir], { cwd: workspace.get(name).dir, stdio: ["ignore", "ignore", "inherit"] })
-    const file = (await readdir(tarballDir)).find(candidate => !before.has(candidate))
-    if (!file) throw new Error(`pnpm pack wrote nothing for ${name}`)
-    files[name] = file
-  }
-  return files
-}
-
-async function buildSnapshot(app, workspace) {
-  const source = await readJson(resolve(root, "templates/nuxt", app, "package.json"))
-  const appDir = resolve(work, app)
-  const installDir = resolve(appDir, "install")
-  const out = resolve(appDir, "parts")
-  await rm(installDir, { recursive: true, force: true })
-  await rm(out, { recursive: true, force: true })
-  await mkdir(out, { recursive: true })
-
-  const dependencies = { ...source.dependencies }
-  for (const name of devIncludes) if (source.devDependencies?.[name]) dependencies[name] = source.devDependencies[name]
-  const local = Object.keys(dependencies).filter(name => workspace.has(name))
-  const packed = closure(workspace, local)
-  const started = performance.now()
-  execFileSync(resolve(root, "node_modules/.bin/vp"), ["run", "--cache", ...packed.flatMap(name => ["--filter", name]), "build"], { cwd: root, stdio: ["ignore", "ignore", "inherit"] })
-  const tarballs = await packAll(workspace, packed, resolve(installDir, "tarballs"))
-  const overrides = Object.fromEntries(packed.map(name => [name, `file:./tarballs/${tarballs[name]}`]))
-  for (const name of packed) {
-    const manifest = JSON.parse(execFileSync("tar", ["-xOzf", resolve(installDir, "tarballs", tarballs[name]), "package/package.json"], { encoding: "utf8" }))
-    for (const [peer, specifier] of Object.entries(manifest.peerDependencies ?? {})) {
-      const optional = manifest.peerDependenciesMeta?.[peer]?.optional === true
-      if (!optional && !overrides[peer] && !peer.startsWith("@types/") && !dependencies[peer]) dependencies[peer] = specifier
-    }
-  }
-  for (const name of local) dependencies[name] = overrides[name]
-  await writeFile(resolve(installDir, "package.json"), `${JSON.stringify({ name: source.name, private: true, type: "module", dependencies, overrides }, null, 2)}\n`)
-  await writeFile(resolve(installDir, ".npmrc"), "legacy-peer-deps=true\n")
-
-  const lockPath = resolve(appDir, "package-lock.json")
-  const lockfile = await readFile(lockPath, "utf8").catch(() => undefined)
-  let result
-  try {
-    result = await createNodeModulesSnapshot({ dir: installDir, lockfile })
-  }
-  catch (error) {
-    if (lockfile === undefined || error?.code !== "WEB_CONTAINER_SNAPSHOT_LOCKFILE_MISMATCH") throw error
-    result = await createNodeModulesSnapshot({ dir: installDir, lockfile, frozenLockfile: false })
-  }
-  await writeFile(lockPath, result.lockfile)
-  const buildMs = Math.round(performance.now() - started)
-  const parts = packSnapshot(result.snapshot)
-  const hash = createHash("sha256")
-  for (const part of parts) hash.update(part)
-  const sha256 = hash.digest("hex")
-  const names = []
-  for (const [index, part] of parts.entries()) {
-    const file = `${app}.${sha256.slice(0, 12)}.${index}.bin`
-    await writeFile(resolve(out, file), part)
-    names.push(file)
-  }
-  const meta = {
-    app,
-    packed,
-    parts: names,
-    sha256,
-    bytes: result.snapshot.byteLength,
-    gzipBytes: parts.reduce((total, part) => total + part.byteLength, 0),
-    buildMs,
-    nativeFiles: execFileSync("find", [resolve(installDir, "node_modules"), "-name", "*.node", "-type", "f"], { encoding: "utf8" }).split("\n").filter(Boolean).map(path => path.slice(installDir.length + 1)),
-    wasiBindings: execFileSync("find", [resolve(installDir, "node_modules"), "-path", "*wasm32-wasi*", "-name", "package.json", "-not", "-path", "*/node_modules/*/node_modules/*/node_modules/*"], { encoding: "utf8" }).split("\n").filter(Boolean).map(path => path.slice(installDir.length + 1)),
-  }
-  await writeFile(resolve(appDir, "meta.json"), `${JSON.stringify(meta, null, 2)}\n`)
-  await rm(installDir, { recursive: true, force: true })
-  console.log(`[snapshot] ${app}: ${(meta.bytes / 2 ** 20).toFixed(1)} MiB, ${(meta.gzipBytes / 2 ** 20).toFixed(1)} MiB gzip, ${names.length} parts, ${(buildMs / 1000).toFixed(0)} s`)
-  return meta
-}
-
-async function templateFiles(app) {
-  const dir = `templates/nuxt/${app}`
-  const tracked = execFileSync("git", ["ls-files", dir], { cwd: root, encoding: "utf8" }).split("\n").filter(Boolean)
-  const files = {}
-  for (const path of tracked) {
-    if (skipFiles.test(path)) continue
-    files[path.slice(dir.length + 1)] = await readFile(resolve(root, path), "utf8")
-  }
+async function builtExample(page) {
+  const slug = workspacePageSlug(page)
+  const index = await readJson(resolve(out, "projects", `${slug}.json`))
+  const example = index.examples.find(item => item.id === index.defaultExample)
+  const manifest = await readJson(resolve(out, "projects", example.manifest.split("/").at(-1)))
+  const { tutorials } = await readJson(resolve(out, "snapshots.json"))
+  const key = `playground-${slug}--${example.id}`
+  const snapshot = tutorials[key]
+  if (!snapshot) throw new Error(`${out}/snapshots.json has no snapshot ${key}. Build the docs with TUTORIAL_SNAPSHOTS=1 first.`)
+  const files = { ...manifest.files }
   files[".oracle/fetch.mjs"] = [
     "const started = Date.now()",
     "const statuses = []",
@@ -146,7 +43,8 @@ async function templateFiles(app) {
     "}",
     "console.log(JSON.stringify({ status: response?.status, ms: Date.now() - started, polls: statuses.length, firstStatuses: [...new Set(statuses)], bytes: body.length, title: body.match(/<title[^>]*>([^<]*)<\\/title>/)?.[1], body: response?.status === 200 ? body.slice(-300) : body.slice(0, 3000) }))",
   ].join("\n")
-  return files
+  const sizes = await Promise.all(snapshot.parts.map(part => readFile(resolve(out, "snapshots", part)).then(bytes => bytes.byteLength)))
+  return { app: slug, files, parts: snapshot.parts, sha256: snapshot.sha256, gzipBytes: sizes.reduce((total, size) => total + size, 0) }
 }
 
 function chromiumRss(profile) {
@@ -162,13 +60,12 @@ function chromiumRss(profile) {
   return rows.filter(row => tree.has(row.pid)).reduce((total, row) => total + row.rss, 0)
 }
 
-async function boot(app, meta) {
-  const files = await templateFiles(app)
+async function boot({ app, files, ...meta }) {
   const server = await createServer({
     configFile: false,
     logLevel: "warn",
     plugins: [webContainerVitePlugin({ routes: ["/**"] })],
-    publicDir: resolve(work, app, "parts"),
+    publicDir: resolve(out, "snapshots"),
     root: resolve(root, "packages/web-container/test/browser/page"),
     server: { host: "127.0.0.1", port, strictPort: true, fs: { allow: [root] }, watch: null, hmr: false },
   })
@@ -225,7 +122,7 @@ async function boot(app, meta) {
       result.pageHeapBytes = performance.memory?.usedJSHeapSize
       return result
     }, { files, meta: { parts: meta.parts, sha256: meta.sha256 }, app, devTimeout })
-    return { ...report, devLog: stripVTControlCharacters(report.devLog ?? "").slice(-4000), snapshotBytes: meta.bytes, snapshotGzipBytes: meta.gzipBytes, parts: meta.parts.length, peakChromiumRssBytes: peakRss, pageErrors: errors.slice(-20) }
+    return { ...report, devLog: stripVTControlCharacters(report.devLog ?? "").slice(-4000), snapshotGzipBytes: meta.gzipBytes, parts: meta.parts.length, peakChromiumRssBytes: peakRss, pageErrors: errors.slice(-20) }
   }
   finally {
     clearInterval(sampler)
@@ -235,17 +132,12 @@ async function boot(app, meta) {
   }
 }
 
-await mkdir(work, { recursive: true })
-const workspace = phase === "boot" ? undefined : await workspacePackages()
-for (const app of apps) {
-  const meta = phase === "boot" ? await readJson(resolve(work, app, "meta.json")) : await buildSnapshot(app, workspace)
-  if (phase === "snapshot") {
-    console.log(JSON.stringify({ app, bytes: meta.bytes, gzipBytes: meta.gzipBytes, parts: meta.parts.length, buildMs: meta.buildMs, nativeFiles: meta.nativeFiles, wasiBindings: meta.wasiBindings }))
-    continue
-  }
-  const report = await boot(app, meta)
-  await writeFile(resolve(work, app, "report.json"), `${JSON.stringify(report, null, 2)}\n`)
+await mkdir(reports, { recursive: true })
+for (const page of pages) {
+  const example = await builtExample(page)
+  const report = await boot(example)
+  await writeFile(resolve(reports, `${example.app}.json`), `${JSON.stringify(report, null, 2)}\n`)
   const { devLog, ...summary } = report
   console.log(JSON.stringify(summary, null, 2))
-  console.log(`--- ${app} dev log tail ---\n${devLog?.slice(-2500) ?? ""}`)
+  console.log(`--- ${page} dev log tail ---\n${devLog?.slice(-2500) ?? ""}`)
 }

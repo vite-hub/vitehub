@@ -47,6 +47,20 @@ describe("examples catalog", () => {
         preview: expect.objectContaining({ kind: "screenshot", src: "/examples/tidepool.jpg" }),
       }),
       expect.objectContaining({
+        name: "Agent",
+        kind: "template",
+        status: "published",
+        action: {
+          kind: "open",
+          label: "Open in browser",
+          to: "/templates/agent",
+        },
+        source: "https://github.com/vite-hub/vitehub/tree/main/templates/nuxt/agent",
+        command: "pnpm dlx vite-hub init my-agent --template agent",
+        startPath: "server/agents/assistant.ts",
+        preview: expect.objectContaining({ kind: "screenshot", src: "/examples/agent-template.png" }),
+      }),
+      expect.objectContaining({
         name: "Calories",
         kind: "template",
         status: "published",
@@ -120,8 +134,20 @@ describe("examples catalog", () => {
 
     expectTypeOf<Project["action"]["kind"]>().toEqualTypeOf<"source">();
     expectTypeOf<PublishedProject["action"]["to"]>().toEqualTypeOf<string>();
-    expectTypeOf<Template["action"]["kind"]>().toEqualTypeOf<"use">();
+    expectTypeOf<Template["action"]["kind"]>().toEqualTypeOf<"use" | "open">();
     expectTypeOf<Template["startPath"]>().toEqualTypeOf<string>();
+  });
+
+  it("opens a browser template with a full page load at a playground page of the docs", () => {
+    const catalog = readFileSync(resolve(docsRoot, "app/components/ExampleCatalog.vue"), "utf8");
+    expect(catalog).toMatch(/:to="example\.action\.to"\s+external/);
+    for (const example of examples) {
+      if (example.status !== "published" || example.action.kind !== "open") continue;
+      const page = readFileSync(resolve(docsRoot, "content", `${example.action.to.slice(1)}.md`), "utf8");
+      expect(page).toContain("layout: playground");
+      expect(page).toContain("start: true");
+      expect(existsSync(resolve(docsRoot, "public", example.action.to.slice(1)))).toBe(false);
+    }
   });
 
   it("keeps the old examples hub while giving each catalog its own page", () => {

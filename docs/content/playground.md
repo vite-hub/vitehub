@@ -2,6 +2,7 @@
 title: Playground
 description: Edit and run a ViteHub app in your browser. Start from an example, then share a link or download the files.
 layout: playground
+start: false
 connect: [anthropic, github, netlify, openai, vercel]
 examples:
   - { id: kv, label: KV, group: Server Primitives, description: Store and read a value., dir: ../fixtures/tutorials/server-primitives, open: server/api/settings.post.ts, preview: /api/health }
@@ -19,4 +20,5 @@ examples:
 - The app runs in a WebContainer, a Node.js runtime inside the browser tab. The first start downloads the dependencies of the app.
 - A share link keeps your files in the part of the URL after `#`, which the browser does not send to a server.
 - Download saves the files of the app as a zip, so you can run it on your machine.
+- Run locally gives one `vitehub init --from` command that copies the app, with your edits, to a folder on your machine.
 - Connect adds a token for GitHub, a deploy host, or a model provider. The token stays in this tab, and the app gets it as an environment variable.

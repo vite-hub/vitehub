@@ -187,6 +187,13 @@ describe("checkWorkspacePage", () => {
       expect(code(() => check(page([path]))), path).toBe("DOCS_WORKSPACE_READONLY_MISSING")
     }
   })
+
+  it("fails the build for an include name that is not in the devDependencies of the example", async () => {
+    await write("examples/hello/package.json", JSON.stringify({ dependencies: { nuxt: "^4.7.0" }, devDependencies: { "@emulators/ai": "0.14.0" } }))
+    const page = (include: string[]): WorkspacePage => ({ path: "/docs/try", layout: "playground", workspace: { examples: [{ ...hello, include }] } })
+    expect(code(() => check(page(["@emulators/ai"])))).toBeUndefined()
+    expect(code(() => check(page(["nuxt"])))).toBe("DOCS_RUNNABLE_INCLUDE_MISSING")
+  })
 })
 
 describe("render examples with binary files", () => {
