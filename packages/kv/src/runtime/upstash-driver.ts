@@ -30,7 +30,7 @@ export default function createUpstashKVDriver(options: ResolvedUpstashKVStoreCon
       driverPromise = import("unstorage/drivers/upstash").then(({ default: createDriver }) => {
         // SAFETY: The unstorage Upstash driver exposes getInstance and this adapter installs listKeys before returning.
         return createDriver({ lib: () => import("@upstash/redis"), ...options, base, automaticDeserialization: false }) as BaseUpstashDriver
-      }, (error: unknown) => {
+      }).catch((error: unknown) => {
         driverPromise = undefined
         throw error
       })
@@ -49,6 +49,10 @@ export default function createUpstashKVDriver(options: ResolvedUpstashKVStoreCon
   return {
     name: "upstash",
     options: { ...options, base, automaticDeserialization: false },
+    async dispose() {
+      const driver = await driverPromise?.catch(() => undefined)
+      await driver?.dispose?.()
+    },
     hasItem: async (key, opts) => await (await getDriver()).hasItem(key, opts),
     getItem: async (key, opts) => await (await getDriver()).getItem(key, opts),
     getKeys: async (prefix, opts) => await (await getDriver()).getKeys(prefix, opts),
