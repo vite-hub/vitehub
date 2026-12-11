@@ -98,9 +98,14 @@ async function nextOccurrencesByName(name: string, options: NextOccurrencesOptio
   catch (cause) {
     return [startedScheduleErrors.SCHEDULE_RUNTIME_INSTALL_FAILED({ cause }), undefined]
   }
-  const [loadError, definition] = await loadRunnableDefinition(name)
-  if (loadError) return [loadError, undefined]
-  const timing = definition ?? getProcessScheduleDefinitions()?.get(name) ?? getHostScheduleInventory()?.timings[name]
+  const inventory = getHostScheduleInventory()
+  const hostTiming = inventory && Object.hasOwn(inventory.timings, name) ? inventory.timings[name] : undefined
+  let timing = getProcessScheduleDefinitions()?.get(name) ?? hostTiming
+  if (!timing) {
+    const [loadError, definition] = await loadRunnableDefinition(name, inventory?.registry)
+    if (loadError) return [loadError, undefined]
+    timing = definition
+  }
   if (!timing) return [runScheduleErrors.SCHEDULE_DEFINITION_NOT_FOUND({ name }), undefined]
   if (timing.cron === undefined) return [undefined, []]
   return [undefined, nextScheduleOccurrences({ cron: timing.cron, id: name, ...(timing.timeZone ? { timeZone: timing.timeZone } : {}) }, start, limit)]

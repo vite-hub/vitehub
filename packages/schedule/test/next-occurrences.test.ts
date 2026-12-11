@@ -1,14 +1,33 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { defineSchedule, useSchedule } from "../src/index.ts"
 import { isScheduleDue, nextScheduleOccurrences } from "../src/runtime/due.ts"
-import { resetScheduleRuntime, setScheduleRuntimeRegistry } from "../src/runtime/state.ts"
+import { registerProcessScheduleDefinitions, resetScheduleRuntime, setHostScheduleInventory, setScheduleRuntimeRegistry } from "../src/runtime/state.ts"
 
 afterEach(() => {
   resetScheduleRuntime()
 })
 
 describe("useSchedule(name).nextOccurrences()", () => {
+  it.each(["process", "host"])("uses effective %s timing without loading the declared timing", async (runtime) => {
+    const loadCleanup = vi.fn(async () => ({ default: defineSchedule({ cron: "0 4 * * *", timeZone: "Europe/Madrid", run: () => {} }) }))
+    setScheduleRuntimeRegistry({ cleanup: loadCleanup })
+    const cleanup = { cron: "0 0 * * *", timeZone: "UTC" }
+    if (runtime === "process") registerProcessScheduleDefinitions(new Map([["cleanup", cleanup]]))
+    else setHostScheduleInventory({ timings: { cleanup } })
+
+    expect(await useSchedule("cleanup").nextOccurrences({ from: "2026-07-15T00:00:00Z", limit: 1 }))
+      .toEqual([undefined, [new Date("2026-07-16T00:00:00Z")]])
+    expect(loadCleanup).not.toHaveBeenCalled()
+  })
+
+  it("advances UTC days without remapping years below 100", () => {
+    const expected = new Date("0099-01-02T00:00:00Z")
+    const record = { cron: "0 0 2 1 *", id: "early-year" }
+    expect(isScheduleDue(record, expected)).toBe(true)
+    expect(nextScheduleOccurrences(record, new Date("0099-01-01T00:00:00Z"), 1)).toEqual([expected])
+  })
+
   it("computes upcoming UTC occurrences strictly after from", async () => {
     setScheduleRuntimeRegistry({
       hourly: async () => ({ default: defineSchedule({ cron: "15 * * * *", run: () => {} }) }),

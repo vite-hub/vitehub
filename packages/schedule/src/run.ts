@@ -26,8 +26,10 @@ export async function loadScheduleRegistry(): Promise<ScheduleDefinitionRegistry
   }
 }
 
-export async function loadRunnableDefinition(name: string): Promise<Result<ScheduleDefinition | undefined, StartedScheduleErrorCode>> {
+export async function loadRunnableDefinition(name: string, hostRegistry?: ScheduleDefinitionRegistry): Promise<Result<ScheduleDefinition | undefined, StartedScheduleErrorCode>> {
   try {
+    const hostDefinition = hostRegistry ? await loadStaticScheduleDefinition(name, hostRegistry, false) : undefined
+    if (hostDefinition) return [undefined, hostDefinition]
     const registry = await loadScheduleRegistry().catch(() => ({}))
     const definition = await loadStaticScheduleDefinition(name, registry)
     if (definition) return [undefined, definition]

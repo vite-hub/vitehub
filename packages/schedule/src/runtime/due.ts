@@ -136,7 +136,7 @@ export function nextScheduleOccurrences(schedule: ScheduleCronRecord, from: Date
     while (results.length < limit && cursor < endMs) {
       const fields = scheduleDateFields(new Date(cursor), undefined)
       if (!matchesCronDate(cron, fields)) {
-        cursor = Date.UTC(fields.year, fields.month, fields.day + 1)
+        cursor = Math.floor(cursor / dayMs) * dayMs + dayMs
         continue
       }
       if (!cron.hours.includes(fields.hour)) {
