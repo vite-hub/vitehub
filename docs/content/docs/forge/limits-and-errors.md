@@ -8,9 +8,9 @@ icon: i-lucide-circle-alert
 
 ## Limits
 
-- A GitHub App installation token expires after one hour. `useForge()` caches it until one minute before that. Pass `refresh: true` to mint a new one.
-- A GitHub App user token expires after 8 hours, and its refresh token after 6 months, when the App has user token expiry on. `forge.user.refresh()` trades the refresh token for new ones.
-- `VITEHUB_GITHUB_TOKEN`, GitLab, Forgejo, and Gitea tokens have no expiry that `useForge()` knows, so `expiresAt` is `undefined`.
+- GitHub App installation tokens expire after 1 hour; `useForge()` caches them until 1 minute before expiry. Pass `refresh: true` to mint a fresh one.
+- GitHub App user tokens expire after 8 hours and refresh tokens after 6 months when user token expiry is enabled. Use `forge.user.refresh()` to exchange the refresh token for new tokens.
+- `useForge()` doesn't track expiry for `VITEHUB_GITHUB_TOKEN`, GitLab, Forgejo, or Gitea tokens, so `expiresAt` is `undefined`.
 
 ## Errors
 
@@ -54,15 +54,15 @@ The GitHub App installation lookup failed, or the App is not installed on the re
 
 ### FORGE_R0002
 
-`forgeArchive()` was called for a Forge other than GitHub.
+You called `forgeArchive()` for a Forge other than GitHub.
 
 ### FORGE_R0003
 
-`forgeGitCredentials()` received a base URL that is not HTTP or a repository that is not `owner/name`.
+`forgeGitCredentials()` received a non-HTTP base URL or a repository not formatted as `owner/name`.
 
 ### FORGE_R0004
 
-`forgeBlob()` was called for a Forge other than GitHub.
+You called `forgeBlob()` for a Forge other than GitHub.
 
 ### FORGE_R0005
 
