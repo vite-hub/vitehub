@@ -972,7 +972,7 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
   ): NitroGeneratedConfig => {
     let nitro: NitroGeneratedConfig = {}
     if (Object(value) === value && !Array.isArray(value)) {
-      // SAFETY: the runtime guard excludes primitives and arrays before treating the config as a Nitro config record.
+      // SAFETY: Excluding primitives and arrays allows spreading the configured NitroGeneratedConfig fields.
       nitro = { ...(value as NitroGeneratedConfig) }
     }
     const contributedHandlers = configuredNitroContribution?.handlers ?? []
@@ -1370,7 +1370,7 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
       return refresh(this.environment?.config as SourcePluginConfig | undefined)
     },
     buildEnd() {
-      // SAFETY: SourcePluginConfig only adds ViteHub's symbol-keyed metadata to the hook config.
+      // SAFETY: buildEnd passes the Vite environment config carrying ViteHub's symbol-keyed SourcePluginConfig metadata.
       return refresh(this.environment?.config as SourcePluginConfig | undefined)
     },
     closeBundle() {
