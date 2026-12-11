@@ -4,7 +4,7 @@ description: Run a built-in provider Driver inside a Sandbox with a private Home
 navigation.order: 75
 navigation.group: Advanced
 icon: i-lucide-package-open
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 ::agent-only

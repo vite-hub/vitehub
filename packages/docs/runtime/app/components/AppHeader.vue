@@ -49,8 +49,28 @@ const touchIconButton = "pointer-coarse:size-11 max-[22.5rem]:pointer-coarse:w-1
       })"
     >
       <template #left>
+        <div v-if="site.badge?.to" class="vh-brand-group">
+          <ULink v-bind="brandLink" class="vh-brand" :aria-label="site.name">
+            <DocsBrandMark class="vh-brand-mark" />
+            <span class="vh-brand-name">
+              <span>{{ site.name }}</span>
+            </span>
+          </ULink>
+          <UTooltip
+            :text="site.badge.tooltip ?? undefined"
+            :disabled="!site.badge.tooltip || menuOpen"
+            :content="{ side: 'bottom', sideOffset: 8 }"
+            ignore-non-keyboard-focus
+            :ui="{ content: 'h-auto max-w-64 whitespace-normal px-3 py-2 text-left leading-5' }"
+          >
+            <ULink :to="site.badge.to" class="vh-brand-alpha vh-brand-badge-link">
+              {{ site.badge.label }}
+            </ULink>
+          </UTooltip>
+        </div>
         <!-- The menu repeats this slot and focuses the brand first. Its tooltip would take the first Escape, so it is off there. -->
         <UTooltip
+          v-else
           :text="site.badge?.tooltip ?? undefined"
           :disabled="!site.badge?.tooltip || menuOpen"
           :content="{ side: 'bottom', sideOffset: 8 }"
@@ -225,6 +245,13 @@ const touchIconButton = "pointer-coarse:size-11 max-[22.5rem]:pointer-coarse:w-1
   border-right: 0;
 }
 
+.vh-brand-group {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.375rem;
+}
+
 .vh-brand {
   --vh-docs-mark-size: 1.5rem;
   display: inline-flex;
@@ -268,8 +295,15 @@ const touchIconButton = "pointer-coarse:size-11 max-[22.5rem]:pointer-coarse:w-1
   transition: color 150ms ease;
 }
 
-.vh-brand:hover .vh-brand-alpha {
+.vh-brand:hover .vh-brand-alpha,
+.vh-brand-badge-link:hover {
   color: var(--ui-text-highlighted);
+}
+
+.vh-brand-badge-link {
+  position: relative;
+  z-index: 1;
+  border-radius: var(--ui-radius);
 }
 
 /* The search button of the old comark-ui header: a soft field in the middle column, with its shortcut at the end. */

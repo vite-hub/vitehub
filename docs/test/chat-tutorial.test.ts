@@ -72,7 +72,7 @@ describe("chat project tutorial", () => {
   it("publishes a project tutorial with ordered steps and checkpoints", async () => {
     const source = await readFile(tutorial, "utf8");
     const frontmatter = parse(source.split("---")[1]!);
-    expect(frontmatter).toMatchObject({ layout: "tutorial", tutorial: "project", codePanel: true, "navigation.kind": "tutorial" });
+    expect(frontmatter).toMatchObject({ layout: "tutorial", tutorial: "project", codePanel: true, "navigation.kind": "Tutorial" });
     const steps = source.split(/::tutorial-step\{title="[^"]+"\}/).slice(1);
     expect(steps.length).toBeGreaterThanOrEqual(7);
     for (const step of steps) expect(step).toContain("Checkpoint:");
