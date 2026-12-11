@@ -206,7 +206,13 @@ function useInvocationResource<T>(options: InvocationResourceOptions<T>) {
   const stopPolling =
     options.pollInterval === undefined
       ? undefined
-      : watch(() => toValue(options.pollInterval), schedule);
+      : watch(
+          () => toValue(options.pollInterval),
+          (_interval, _previous, onCleanup) => {
+            onCleanup(clearTimer);
+            schedule();
+          },
+        );
 
   function stop() {
     if (stopped) return;

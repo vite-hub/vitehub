@@ -22367,51 +22367,6 @@
       "ruleId": "vue/template/prefer-use-template-ref",
       "file": "packages/vite-hub/src/console/runtime/components/console-session-inspector.vue",
       "fingerprint": "8cb13b72e2b7ae6ee257879e042daa43e6c58600ef0b1b91b850dcb142188bad"
-    },
-    {
-      "ruleId": "vue/watch/require-side-effect-cleanup",
-      "file": "packages/agent/src/invocations-vue.ts",
-      "fingerprint": "9eba59de8ea228b4564a58b507fd899e36c3be008a92dab8b5c200889c451004"
-    },
-    {
-      "ruleId": "vue/watch/require-side-effect-cleanup",
-      "file": "packages/choices/src/vue.ts",
-      "fingerprint": "84611c68410d1b807ef19ea7274e443117eb233b9f351b1ea61bbdb1533b7ecc"
-    },
-    {
-      "ruleId": "vue/watch/require-side-effect-cleanup",
-      "file": "packages/ui/src/components/comment-composer.ts",
-      "fingerprint": "4e0f30e49dd32ad846279bb54c1670ca0180bfcc16bf8492c042734e64a74d56"
-    },
-    {
-      "ruleId": "vue/watch/require-side-effect-cleanup",
-      "file": "packages/ui/src/workspace/workspace-boot-status.ts",
-      "fingerprint": "32981938acd45d29865d142f5f8625595b7686ec10377a96cfd26c44c41cedd7"
-    },
-    {
-      "ruleId": "vue/watch/require-side-effect-cleanup",
-      "file": "packages/vite-hub/src/console/runtime/components/console-document-editor.vue",
-      "fingerprint": "76d879915eb98671cd3e6a278924beadc8ea2c280ded20ad4b9bd28b062ca27b"
-    },
-    {
-      "ruleId": "vue/watch/require-side-effect-cleanup",
-      "file": "packages/vite-hub/src/console/runtime/components/console-logs.vue",
-      "fingerprint": "f1d6ca4c1f09a56ab9dcca1435ed6c5532e0effe14f0ec6567789e04f85a9c7b"
-    },
-    {
-      "ruleId": "vue/watch/require-side-effect-cleanup",
-      "file": "packages/vite-hub/src/console/runtime/components/console-relative-time.vue",
-      "fingerprint": "275c0e9c37de36197b0aab368781b026f0d78c2f203b23e94b91772f02866ee4"
-    },
-    {
-      "ruleId": "vue/watch/require-side-effect-cleanup",
-      "file": "packages/vite-hub/src/console/runtime/components/console-webhooks.vue",
-      "fingerprint": "16a2e9b696ae8b5dba5f72aba7511ccb717a958ead82ab9033d2a62b58c793ed"
-    },
-    {
-      "ruleId": "vue/watch/require-side-effect-cleanup",
-      "file": "packages/vite-hub/src/console/runtime/components/invocation/agent-invocation.ts",
-      "fingerprint": "8c1c14dbbcccf9eaadab7d4fa3a712b7addac2d52dfe187d26737d20c13bd666"
     }
   ]
 }

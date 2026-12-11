@@ -120,13 +120,13 @@ export function useChoices<TSelection>(options: UseChoicesOptions<TSelection>): 
 
   if (options.debounce !== undefined) {
     const delay = options.debounce
-    watch(text, (value) => {
+    watch(text, (value, _previous, onCleanup) => {
       cancel()
       if (status.value === "thinking") status.value = "idle"
-      if (value.trim().length < minLength) {
-        return
-      }
-      timer = setTimeout(() => void submit(), delay)
+      if (value.trim().length < minLength) return
+      const nextTimer = setTimeout(() => void submit(), delay)
+      timer = nextTimer
+      onCleanup(() => { clearTimeout(nextTimer); if (timer === nextTimer) timer = undefined })
     }, { flush: "sync" })
   }
 
