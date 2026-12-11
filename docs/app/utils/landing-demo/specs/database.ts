@@ -63,9 +63,11 @@ const spec: CodeResultSpec = {
       "body": "title: expected a string · nothing inserted"
     }
   ],
+  "primaryFiles": {
+    "bad": "server/api/notes.post.ts"
+  },
   "steps": [
     {
-      "at": 300,
       "line": [
         4
       ],
@@ -73,7 +75,6 @@ const spec: CodeResultSpec = {
       "hot": "add"
     },
     {
-      "at": 1300,
       "line": [
         5,
         6,
@@ -83,13 +84,11 @@ const spec: CodeResultSpec = {
       "hot": "add"
     },
     {
-      "at": 2600,
       "line": [],
       "show": "get",
       "hot": "get"
     },
     {
-      "at": 3900,
       "line": [
         4,
         2
