@@ -12,7 +12,7 @@ Nitro writes the host output. `vitehub({ blob })` adds a Nitro plugin that picks
 
 ## What each host can do
 
-Read `blob.capabilities` before a call that a host may not support. A call that needs a `No` returns `BLOB_OPERATION_UNSUPPORTED` with the reason in `error.data.reason`. It does not throw.
+Read `blob.capabilities` before a call that a host may not support. A call that needs a `No` returns `BLOB_OPERATION_UNSUPPORTED` with the reason in `error.data.reason`. It does not throw. `nativeRange` describes how the driver reads a range, not whether it can read one.
 
 | Capability | fs | Cloudflare | Vercel | Netlify | S3 | MinIO | GCS | Azure |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |

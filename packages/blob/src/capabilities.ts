@@ -12,6 +12,7 @@ import { filesSdkCapabilities, r2NeedsBinding, r2SignMaxSize, r2SignNeedsCredent
  * - `metadata`: `put()` and `createMultipartUpload()` with `metadata`.
  * - `multipart`: `createMultipartUpload()` and `resumeMultipartUpload()`.
  * - `nativeRange`: `stream()` with `range` reads only the requested bytes from the provider instead of slicing locally.
+ *   This flag does not restrict range reads.
  * - `signGet` and `signPut`: `sign()` with that method.
  * - `signContentLength`, `signCreateOnly`, and `signMaxSize`: that option of a signed `PUT`.
  */

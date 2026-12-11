@@ -62,7 +62,7 @@ describe("blobStoreCapabilities", () => {
     expect(blobStoreCapabilities({ binding: "BLOB_HTTP", driver: "cloudflare" } as ResolvedBlobStoreConfig).nativeRange).toBe(false)
   })
 
-  it("infers nativeRange for custom and memory drivers from getStream()", () => {
+  it("requires custom drivers to declare nativeRange even if they implement getStream()", () => {
     const baseDriver: BlobDriverAdapter<unknown> = {
       delete: async () => {},
       get: async () => null,
@@ -76,9 +76,13 @@ describe("blobStoreCapabilities", () => {
 
     const buffered = blobDriverCapabilities(baseDriver)
     expect(buffered.nativeRange).toBe(false)
-    expect(inspectCapabilities(buffered)?.reasons.nativeRange).toContain("getStream")
 
-    const streaming = blobDriverCapabilities({ ...baseDriver, getStream: async () => null })
-    expect(streaming.nativeRange).toBe(true)
+    const streamingDriver = { ...baseDriver, getStream: async () => null }
+    const streaming = blobDriverCapabilities(streamingDriver)
+    expect(streaming.nativeRange).toBe(false)
+    expect(inspectCapabilities(streaming)?.reasons.nativeRange).toContain("does not declare")
+
+    const declared = blobDriverCapabilities({ ...streamingDriver, capabilities: { ...streaming, nativeRange: true } })
+    expect(declared.nativeRange).toBe(true)
   })
 })
