@@ -130,6 +130,7 @@ The latest Nitro release is `v3.0.261103-rc` (2026-11-03). It is older than ever
 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
+| `patches/comark-ui@0.14.3.patch` | `comark-ui/vue/plugins` | Comark UI 0.14.3 exposes lazy Vue components but no matching parser-only preset. | Comark UI ships a parser-only preset for its lazy Vue components. |
 | `packages/docs/src/markdown.ts` | `docsBlocks` (the `diagrams: false` to `{ draw: false }` mapping) | [comark-ui#446](https://github.com/onmax/comark-ui/issues/446), fixed by [comark-ui#447](https://github.com/onmax/comark-ui/pull/447) (merged 2026-11-17, released in 0.14.3) | comark-ui keeps the authored `::diagram` SVG check when `diagrams: false` is set. In 0.14.3, `diagrams: false` drops the plugin, so the SVG renders unchecked. The default is fixed and the docs default no longer sets `diagrams`. |
 
 ### nuxt-modules/mcp-toolkit
