@@ -41,6 +41,7 @@ At the end, `init` prints the `Stack:` command, which creates the same app witho
 - `--framework vite|nuxt`: the default is `vite`. For `nuxt`, `init` runs the pinned `nuxi init` with a pinned starter, then adds the `vite-hub/nuxt` module. The new app gets Nuxt 4.7 (`nuxt@^4.7.0`) with `nitro@^3.0.261103-rc`. A new or existing Nuxt app must declare a Nuxt range from 4.7 to 5, such as `^4.7.0`, `^5.0.0`, or a Nuxt 5 nightly, before any installation or config edit. When the range allows Nuxt 4.7, `init` adds `nitro@^3.0.261103-rc` if Nitro is missing from both `dependencies` and `devDependencies`. It keeps compatible declarations and stops before adoption if a declaration does not guarantee a compatible version. A Nuxt tag other than the `5x` tag of `nuxt-nightly`, or an unsupported Nuxt version, also stops adoption and leaves existing files for manual setup.
 - `--nuxt-nightly`: a new Nuxt app gets the latest Nuxt 5 nightly instead of Nuxt 4.7, and no `nitro` package. nuxi writes it as `npm:nuxt-nightly@<version>`. It implies `--framework nuxt`. An existing app keeps its Nuxt version. `stack.command` includes the flag when the app allows only Nuxt 5.
 - `--template dashboard|agent|jobs`: start a new app from a [template](https://github.com/vite-hub/vitehub/tree/main/templates) instead of an empty app. Each template is a full Nuxt app that sets its own config and features, so `--template` does not go with `--framework`, `--host`, `--features`, `--option`, or `--nuxt-nightly`. `init` downloads the template of its own release with the pinned `giget`, names the package after the folder, and installs. The folder must be new or empty. Then follow the template's `README.md` for its setup, such as database migrations and the owner claim.
+- `--from <url|file.zip>`: start a new app from a browser demo, with the edits that you made in it. The folder must be new or empty, and `init` never overwrites a file. See [Start from a browser demo](#start-from-a-browser-demo). `--from` does not go with `--template`, `--framework`, `--host`, `--features`, `--option`, or `--nuxt-nightly`, because the project sets them. The command fails and writes no files when you combine them.
 - `--pm pnpm|npm|yarn|bun`: the package manager. The default is the one that the folder uses, else the one that runs the command, else pnpm.
 - `--no-install` skips the install. `nextSteps` gives the install command. `--dry-run` prints the plan and writes nothing.
 - `--yes` applies the plan without the confirm question. Without a terminal, a missing input fails and names the flag, for example `Pass --host (cloudflare, vercel, netlify, deno, node) when running without an interactive terminal.` The command exits with `2` and gives `missing` and `rerun`.
@@ -50,6 +51,38 @@ Run `vitehub status --json` for the current `stack.command`. Before replaying it
 `init` requires `vite-hub` 0.5.1 or newer from the 0.x line when it installs the module for Nuxt 4.7. With pnpm, `init` and `add` also write the [pnpm build policy](#pnpm-build-policy) before the install.
 
 `status` checks the declared Nuxt range, including pnpm catalog entries. If it cannot choose the Nuxt line for replay, it lists `nuxt (unresolved-nuxt-version)` in `stack.omits` instead of claiming an exact replay.
+
+### Start from a browser demo
+
+`init --from` creates the app of a browser demo on your machine. The [Workspace](/docs/ui/workspace) of a playground shows the command in its Run locally dialog, with your edits in it.
+
+```bash [Terminal]
+pnpm create vitehub@latest my-demo --from 'https://vitehub.dev/playground?example=hello'
+pnpm create vitehub@latest my-demo --from 'https://vitehub.dev/playground#code=...'
+pnpm create vitehub@latest my-demo --from ./my-demo.zip
+pnpm dlx vite-hub init my-demo --from ./my-demo.zip --no-install --yes --json
+```
+
+`--from` takes one of these:
+
+- A playground or template page URL that has no edits. `init` reads the static project of the page from `/_tutorials/projects/` on the same site. The `?example=` value picks the example. Without it, `init` uses the first example of the page. A URL that ends in `.json` names a project manifest directly.
+- A share link with `#code=...`. `init` takes the example from the link, then applies your edited, added, and deleted files on top of it. A `#code` that is damaged, too big, or has an unsafe path exits with `1` and writes nothing. ViteHub never drops your edits without a notice.
+- A local `.zip` that you downloaded from the Workspace. The zip must hold a `package.json`. Use the zip when your edits are too big for a share link of 16,000 characters.
+
+`init` checks the whole project before it writes a file:
+
+- A path that leaves the project, such as `../x` or an absolute path, is refused. So is any path inside `.git`.
+- A private file is refused: `.env` and `.env.*` (but not `.env.example`), `.dev.vars*`, `.npmrc`, `.netrc`, and `*.pem`, `*.key`, `*.p12`, and `*.pfx` files. ViteHub never writes a secret from a link.
+- A project has at most 500 files, 200 folders, a path depth of 16, and 20 MiB in total. Paths that collide on case-insensitive filesystems (such as `package.json` and `PACKAGE.JSON`) are refused. A manifest is at most 8 MiB. A zip is at most 20 MiB.
+- A URL uses `https:`, or `http:` on `localhost` or `127.0.0.1`. A fetch times out after 15 seconds. `init` follows at most 5 redirects, and only on the same origin.
+
+`init` writes the files in a staging folder, sets `name` in `package.json` to the name of the folder, and then copies them to the app folder. The name stays as you set it when your `#code` changes the `name`. Automatic installation runs only for unmodified projects from `https://vitehub.dev`. Any share link that edits, adds, or removes files, any third-party host, and any local `.zip` writes the files without running the package manager, because edited files or third-party scripts can run during install. `init` prints a warning, and `nextSteps` gives the install command to run after you review the files. `--no-install` skips the install in any case, and `--dry-run` prints the plan and writes nothing.
+
+With `--json`, the result gives `source` (`url` or `zip`), `example`, `files`, `edited`, `added`, `removed`, `install`, `installSkippedReason`, and `nextSteps`. Without a terminal, pass the folder and `--yes`. A missing input exits with `2` and gives `rerun`. A folder that has files exits with `3`.
+
+### `SETUP_INIT_FROM_INVALID`
+
+`--from` names a link, a manifest, or a zip that `init` cannot use. The reason names the cause: an invalid URL or scheme, a failed fetch, a redirect to another origin, a manifest that is not valid, a zip that is too big or damaged, a missing `package.json`, a damaged `#code`, or a path that is unsafe or private. Nothing was written. Check the link or the zip, then run the command again. The command exits with `1`.
 
 ### `SETUP_INIT_DIR_NOT_EMPTY`
 

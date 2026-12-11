@@ -116,7 +116,7 @@ describe("Workspace local", () => {
     await flushPromises();
     expect(noise.length).toBeGreaterThan(playgroundLinkLimit);
     await vi.waitFor(() => expect(command(wrapper)).not.toBe(""));
-    expect(command(wrapper)).toBe("pnpm create vitehub@latest my-demo --from ./vh-my demo.zip");
+    expect(command(wrapper)).toBe("pnpm create vitehub@latest my-demo --from './vh-my demo.zip'");
     expect(wrapper.get(".vh-workspace-local-note").text()).toContain("exceed the 16 KB link limit");
     expect(button(wrapper, "Download zip")).toBeDefined();
     wrapper.unmount();

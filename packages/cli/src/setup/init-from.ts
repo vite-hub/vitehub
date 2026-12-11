@@ -17,8 +17,11 @@ const maxFiles = 500
 const maxTotalBytes = 20 * 2 ** 20
 const maxManifestBytes = 8 * 2 ** 20
 const maxZipBytes = 20 * 2 ** 20
+const maxPathDepth = 16
+const maxDirectories = 200
 const maxRedirects = 5
 const fetchTimeoutMs = 15_000
+const trustedAutoInstallOrigins = new Set(["https://vitehub.dev", "https://www.vitehub.dev"])
 
 const manifestSchema = v.object({
   assets: v.optional(v.record(v.string(), v.string())),
@@ -46,8 +49,8 @@ export interface FromProject {
   added: string[]
   /** Paths of the example that the share link deletes. */
   removed: string[]
-  /** Whether the share link changed `package.json`. Then `init` does not install. */
-  packageJsonEdited: boolean
+  /** Why `init` does not run the package manager automatically for this source. */
+  installSkippedReason?: string
   /** Whether the share link changed the `name` of `package.json`. */
   nameEdited: boolean
 }
@@ -159,9 +162,14 @@ function isPrivateName(name: string): boolean {
   return name === ".env" || name.startsWith(".env.") || name.startsWith(".dev.vars") || name === ".npmrc" || name === ".netrc" || /\.(?:pem|key|p12|pfx)$/.test(name)
 }
 
+const shareEditsInstallReason = "This share link modifies files from the base example, so dependencies were not installed automatically. Inspect the files, then run the install command yourself."
+const thirdPartyOriginInstallReason = "Projects from third-party hosts are not installed automatically. Inspect the files, then run the install command yourself."
+const zipInstallReason = "Local zip archives are not installed automatically. Inspect the files, then run the install command yourself."
+
 function assertSafePath(path: string, from: string): void {
   const segments = path.split("/")
   if (!isProjectPath(path)) throw failed(from, `The path ${JSON.stringify(path)} is not inside the project.`)
+  if (segments.length > maxPathDepth) throw failed(from, `The path ${JSON.stringify(path)} is deeper than ${maxPathDepth} levels.`)
   if (segments.some(segment => segment.toLowerCase() === ".git")) throw failed(from, `The path ${JSON.stringify(path)} is inside .git.`)
   if (isPrivateName(segments.at(-1)!.toLowerCase()) || isPrivateName(segments.at(-1)!)) throw failed(from, `The path ${JSON.stringify(path)} is a private file. ViteHub never writes secrets from a link.`)
 }
@@ -171,7 +179,20 @@ const base64Pattern = /^[A-Za-z0-9+/]*={0,2}$/
 function checkProject(project: Pick<FromProject, "files" | "assets">, from: string): void {
   const paths = [...Object.keys(project.files), ...Object.keys(project.assets)]
   if (paths.length > maxFiles) throw failed(from, `The project has ${paths.length} files. The most is ${maxFiles}.`)
-  for (const path of paths) assertSafePath(path, from)
+  const seen = new Set<string>()
+  const dirs = new Set<string>()
+  for (const path of paths) {
+    assertSafePath(path, from)
+    const folded = path.toLowerCase()
+    if (seen.has(folded)) throw failed(from, `Two paths collide on case-insensitive filesystems: ${JSON.stringify(path)}.`)
+    seen.add(folded)
+    const segments = folded.split("/")
+    for (let depth = 1; depth < segments.length; depth++) dirs.add(segments.slice(0, depth).join("/"))
+  }
+  if (dirs.size > maxDirectories) throw failed(from, `The project creates ${dirs.size} folders. The most is ${maxDirectories}.`)
+  for (const path of seen) {
+    if (dirs.has(path)) throw failed(from, `The path ${JSON.stringify(path)} is both a file and a folder.`)
+  }
   let total = 0
   for (const text of Object.values(project.files)) total += Buffer.byteLength(text)
   for (const bytes of Object.values(project.assets)) total += bytes.length
@@ -242,13 +263,19 @@ async function fromUrl(from: string, context: Pick<ViteHubCliContext, "fetch">):
     delete assets[path]
   }
   const baseManifest = manifest.files["package.json"]
+  const hasEdits = edited.length > 0 || added.length > 0 || removed.length > 0
+  const installSkippedReason = hasEdits
+    ? shareEditsInstallReason
+    : !trustedAutoInstallOrigins.has(url.origin)
+        ? thirdPartyOriginInstallReason
+        : undefined
   const project: FromProject = {
     added,
     assets,
     edited,
     files,
+    ...(installSkippedReason === undefined ? {} : { installSkippedReason }),
     nameEdited: readName(files["package.json"]) !== readName(baseManifest),
-    packageJsonEdited: files["package.json"] !== baseManifest,
     removed,
     source: "url",
   }
@@ -271,7 +298,7 @@ async function fromZip(from: string, context: Pick<ViteHubCliContext, "rootDir">
   catch (error: unknown) {
     throw failed(from, error instanceof Error ? error.message : String(error))
   }
-  const project: FromProject = { added: [], assets: {}, edited: [], files, nameEdited: false, packageJsonEdited: false, removed: [], source: "zip" }
+  const project: FromProject = { added: [], assets: {}, edited: [], files, installSkippedReason: zipInstallReason, nameEdited: false, removed: [], source: "zip" }
   checkProject(project, from)
   return project
 }

@@ -835,18 +835,16 @@ export interface SetupInitFromPlan {
   added: readonly string[]
   removed: readonly string[]
   install: { command: string }
-  /** Why the command does not install, when the link changed `package.json`. */
+  /** Why the command does not install automatically for this source. */
   installSkippedReason?: string
   nextSteps: readonly string[]
 }
-
-const packageJsonEditedReason = "package.json was modified in the share link, so the dependencies were not installed automatically. Inspect package.json, then run the install command yourself."
 
 function planFrom(args: FromInputs, project: FromProject, root: string, context: Pick<ViteHubCliContext, "env" | "rootDir">): SetupInitFromPlan {
   const detected = detectPackageManager(root, undefined, context.env)
   const packageManager = args.pm ?? (detected.packageManagerSource === "default" ? "pnpm" : detected.packageManager)
   const install = `${packageManager} install`
-  const skipped = project.packageJsonEdited ? packageJsonEditedReason : undefined
+  const skipped = project.installSkippedReason
   const installs = args.install && skipped === undefined
   return {
     added: project.added,

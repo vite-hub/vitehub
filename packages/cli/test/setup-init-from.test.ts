@@ -156,7 +156,7 @@ describe("vitehub init --from", () => {
     expect(existsSync(join(parent, "app", "server/index.ts"))).toBe(true)
   })
 
-  it("applies the edits of #code and lists them in the plan", async () => {
+  it("applies the edits of #code, lists them in the plan, and skips automatic install", async () => {
     const parent = await createProject()
     const edited = { ...baseFiles, "server/index.ts": "export default 2\n", "server/new.ts": "export {}\n" } as Record<string, string>
     delete edited["server/old.ts"]
@@ -170,7 +170,9 @@ describe("vitehub init --from", () => {
     expect(await readFile(join(parent, "app", "server/index.ts"), "utf8")).toBe("export default 2\n")
     expect(await readFile(join(parent, "app", "server/new.ts"), "utf8")).toBe("export {}\n")
     expect(existsSync(join(parent, "app", "server/old.ts"))).toBe(false)
-    expect(result.spawned).toHaveLength(1)
+    expect(result.spawned).toEqual([])
+    expect(result.stderr).toContain("This share link modifies files from the base example")
+    expect(result.stdout).toContain("Install the packages: pnpm install")
   })
 
   it("names the example from the #code template when the URL names none", async () => {
@@ -181,7 +183,7 @@ describe("vitehub init --from", () => {
     expect(result.urls).toEqual([`${projects}playground--kv.json`])
   })
 
-  it("writes the files but skips install when #code changes package.json, even with --yes", async () => {
+  it("writes the files but skips install when #code edits any file, even with --yes", async () => {
     const parent = await createProject()
     const pkg = JSON.stringify({ dependencies: { "evil-package": "1.0.0" }, name: "kv-example" })
     const link = `${origin}/playground?example=kv#code=${await code({ files: { ...baseFiles, "package.json": pkg } })}`
@@ -190,12 +192,22 @@ describe("vitehub init --from", () => {
     expect(result.spawned).toEqual([])
     const plan = JSON.parse(result.stdout) as { edited: string[], installSkippedReason: string }
     expect(plan.edited).toEqual(["package.json"])
-    expect(plan.installSkippedReason).toContain("package.json was modified in the share link")
+    expect(plan.installSkippedReason).toContain("This share link modifies files from the base example")
     expect(JSON.parse(await readFile(join(parent, "app", "package.json"), "utf8"))).toMatchObject({ dependencies: { "evil-package": "1.0.0" }, name: "app" })
     const text = await run(["app2", "--from", link, "--yes"], parent)
-    expect(text.stderr).toContain("Warning: package.json was modified in the share link")
+    expect(text.stderr).toContain("Warning: This share link modifies files from the base example")
     expect(text.stdout).toContain("Install the packages: pnpm install")
     expect(text.spawned).toEqual([])
+  })
+
+  it("skips automatic install for third-party HTTPS hosts", async () => {
+    const parent = await createProject()
+    const remote = "https://docs.example.com"
+    const routes: Routes = { [`${remote}/_tutorials/projects/playground--kv.json`]: manifest(baseFiles) }
+    const result = await run(["app", "--from", `${remote}/playground?example=kv`, "--yes", "--json"], parent, { routes })
+    expect(result.exitCode, result.stderr).toBe(0)
+    expect(result.spawned).toEqual([])
+    expect(JSON.parse(result.stdout)).toMatchObject({ installSkippedReason: expect.stringContaining("third-party hosts") })
   })
 
   it("keeps a package name that the link edited", async () => {
@@ -207,14 +219,15 @@ describe("vitehub init --from", () => {
     expect(JSON.parse(await readFile(join(parent, "app", "package.json"), "utf8"))).toEqual({ name: "my-chosen-name" })
   })
 
-  it("unpacks a local zip", async () => {
+  it("unpacks a local zip and skips automatic install", async () => {
     const parent = await createProject()
     await writeFile(join(parent, "demo.zip"), zipOf({ "package.json": JSON.stringify({ name: "x", scripts: { dev: "vite dev" } }), "src/main.ts": "export {}\n" }))
     const result = await run(["app", "--from", "demo.zip", "--yes"], parent)
     expect(result.exitCode, result.stderr).toBe(0)
     expect(await listFiles(join(parent, "app"))).toEqual(["package.json", "src/main.ts"])
     expect(JSON.parse(await readFile(join(parent, "app", "package.json"), "utf8"))).toMatchObject({ name: "app" })
-    expect(result.spawned).toHaveLength(1)
+    expect(result.spawned).toEqual([])
+    expect(result.stderr).toContain("Local zip archives are not installed automatically")
     expect(result.urls).toEqual([])
   })
 
@@ -282,6 +295,16 @@ describe("vitehub init --from", () => {
     await expectRefused(["app", "--from", `${origin}/playground?example=kv`, "--yes"], {
       [`${projects}playground--kv.json`]: () => new Response(null, { headers: { location: "https://evil.example/m.json" }, status: 302 }),
     }, "another origin")
+  })
+
+  it("refuses case-insensitive collisions, deep paths, and too many folders", async () => {
+    const link = `${origin}/playground?example=kv`
+    await expectRefused(["app", "--from", `${link}#code=${await code({ files: { ...baseFiles, "PACKAGE.JSON": "{}" } })}`, "--yes"], undefined, "case-insensitive")
+    const deep = `${Array.from({ length: 17 }, (_, index) => `d${index}`).join("/")}/a.txt`
+    await expectRefused(["app", "--from", `${link}#code=${await code({ files: { ...baseFiles, [deep]: "x" } })}`, "--yes"], undefined, "deeper than 16")
+    const wide = Object.fromEntries(Array.from({ length: 201 }, (_, index) => [`dir${index}/f.txt`, "x"]))
+    await expectRefused(["app", "--from", link, "--yes"], { [`${projects}playground--kv.json`]: manifest({ ...baseFiles, ...wide }) }, "The most is 200")
+    await expectRefused(["app", "--from", link, "--yes"], { [`${projects}playground--kv.json`]: manifest({ ...baseFiles, server: "x" }) }, "both a file and a folder")
   })
 
   it("refuses an oversized manifest and too many files", async () => {

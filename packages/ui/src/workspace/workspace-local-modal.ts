@@ -78,7 +78,7 @@ export const WorkspaceLocalModal = defineComponent({
     const tooLarge = computed(() => props.edited.length > 0 && url.value !== undefined && url.value.length > playgroundLinkLimit);
     const dir = computed(() => localDirectory(props.example.id));
     const command = computed(() => {
-      if (tooLarge.value) return localCommand(manager.value, dir.value, `./${props.zip}.zip`);
+      if (tooLarge.value) return localCommand(manager.value, dir.value, quote(`./${props.zip}.zip`));
       return url.value === undefined ? undefined : localCommand(manager.value, dir.value, quote(url.value));
     });
 
