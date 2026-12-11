@@ -71,7 +71,7 @@ A failure in `onComment`, `onMention`, or the pull request sync never fails the 
 | `thread` | The thread id. |
 | `code` | The `code` of the error, else its class name. |
 
-`onComment` runs before the answer, so its failure goes on the wide event of the request. `onMention`, the sync, and the work that `onComment` gave to `waitUntil` run after the answer, so each failure is its own evlog event, `{ action: "comments", message, comments }`. The event has a fixed message and the `code`, never the error's message, the comment text, or a token. Without evlog, or with evlog's `enabled: false`, Comments prints the failure to the server console.
+`onComment` runs before the response, attaching failures to the request wide event. `onMention`, forge sync, and `waitUntil` work run after the response and emit standalone `{ action: "comments", message, comments }` events carrying only a fixed message and `code`, never error text, comment bodies, or tokens. Without evlog (or with `enabled: false`), Comments logs to the server console.
 
 ## Runtime errors
 
@@ -97,7 +97,7 @@ The API also returns it for a `POST` or `DELETE` from another origin. Behind a p
 
 ### COMMENTS_POLICY_MISSING
 
-`server/comments.ts` has no `authorize`, so a production build refused a person signed in with ViteHub Auth or `identify`. Without a policy, only GitHub users who can push to the repository, and, for comment operations, callers that the Console admits to its Comments section, get in. Pass `authorize` to `defineComments()`. The status is `403`, and the log shows `COMMENTS_R0006` once. See [Decide who can comment](/docs/comments/configure#decide-who-can-comment).
+`server/comments.ts` omits `authorize`, so production rejects users signed in with ViteHub Auth or `identify` (admitting only GitHub repository writers and Console Comments callers). Pass `authorize` to `defineComments()`. Returns `403` and logs `COMMENTS_R0006` once. See [Decide who can comment](/docs/comments/configure#decide-who-can-comment).
 
 ### COMMENTS_SIGN_IN_OFF
 
