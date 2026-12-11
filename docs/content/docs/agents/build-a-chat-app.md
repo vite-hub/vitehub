@@ -5,7 +5,7 @@ layout: tutorial
 tutorial: project
 codePanel: true
 navigation.title: Build a chat app
-navigation.kind: tutorial
+navigation.kind: Tutorial
 navigation.order: 4
 navigation.group: Start
 icon: i-lucide-messages-square

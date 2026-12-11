@@ -5,7 +5,7 @@ description: Connect a browser to an Agent Channel web chat with useChat(), auth
 navigation.order: 40.1
 navigation.group: Channels
 icon: i-lucide-messages-square
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 The `webChat()` Channel connects a browser chat to an Agent. For a complete app with sign-in and saved chats, follow [Build a chat app](/docs/agents/build-a-chat-app). To choose which prior messages reach the model, see [Chat History and sessions](/docs/agents/chat-history-sessions).
