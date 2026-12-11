@@ -212,3 +212,7 @@ pnpm vitehub daemon get stream-reader --url https://my-app.example.com --json
 ```
 
 With `--url`, the app needs the Console on. See [Run any operation](/docs/cli/inspect#run-any-operation). Look for `status` `running`, a recent `heartbeatAt`, and `restarts` that does not grow. A `status` of `stopped` with an old heartbeat means no server holds the Daemon. A `restarting` status with a `lastError` means `run()` fails and ViteHub waits before it tries again.
+
+## Example
+
+[Tidepool](https://github.com/vite-hub/tidepool) runs one firehose Daemon on Cloudflare, Vercel, and Docker from the same code.

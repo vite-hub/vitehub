@@ -177,4 +177,6 @@ Do not import generated files in app code.
 - For a Preview, declare queue producers in `previews.queues.producers` of your Wrangler config. ViteHub does not write that block, and Cloudflare accepts no consumers there ([Previews configuration](https://developers.cloudflare.com/workers/previews/configuration/)).
 - For a separate preview Worker, set `queue.namePrefix` in its build.
 
+See [Tidepool](https://github.com/vite-hub/tidepool) for four queues that run on Cloudflare, Vercel, and Docker.
+
 Read [Preview deployments share data](/docs/development/provisioning#preview-deployments-share-data).
