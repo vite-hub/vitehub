@@ -160,7 +160,7 @@ export type RealtimeNoticeTarget = string | null | undefined | readonly (string 
 export type LocalNotify = (definitionName: string, documentId: string, body: unknown, user: RealtimeNoticeTarget) => Promise<number>
 
 const localNotifyKey: unique symbol = Symbol.for("vitehub.realtime.local-notify")
-// SAFETY: This module owns the process slot shared by separately bundled handlers and callers.
+// SAFETY: localNotifyKey stores the process-wide LocalNotify weak reference set on globalThis.
 const notifyScope = globalThis as typeof globalThis & { [localNotifyKey]?: Set<WeakRef<LocalNotify>> }
 
 export function localNotifiers(): Set<WeakRef<LocalNotify>> {
