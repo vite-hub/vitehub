@@ -78,6 +78,27 @@ export const examples: readonly Example[] = [
     },
   },
   {
+    slug: "tidepool",
+    name: "Tidepool",
+    description:
+      "Detects Nuxt sites on the Bluesky firehose, captures Chromium screenshots, and serves a live dashboard. Runs the same codebase on Cloudflare Workers, Vercel, and Docker.",
+    builtWith: ["Daemon", "Queue", "Browser", "Schedule", "Channels", "Connections", "Database", "Blob", "Forms", "KV", "Rate Limit"],
+    website: "https://tidepool.onmax.me",
+    kind: "project",
+    status: "published",
+    preview: {
+      kind: "screenshot",
+      src: "/examples/tidepool.jpg",
+      alt: "Tidepool dashboard with totals for confirmed Nuxt sites, domains scanned, and notifications, plus a submit form and a versions chart.",
+      source: "https://github.com/vite-hub/tidepool/blob/main/.github/assets/dashboard.jpg",
+    },
+    action: {
+      kind: "source",
+      label: "View source",
+      to: "https://github.com/vite-hub/tidepool",
+    },
+  },
+  {
     slug: "calories",
     name: "Calories",
     description:
