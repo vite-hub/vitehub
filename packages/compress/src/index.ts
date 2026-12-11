@@ -1,11 +1,12 @@
 /**
  * Contract: Web and edge entry of `@vite-hub/compress`. Exports `createCompressor` backed by
- * Web `CompressionStream` codecs and re-exports the public types. Does not import `node:*`.
+ * Web `CompressionStream` codecs, `etagMatches`, and the public types. Does not import `node:*`.
  */
 import { createWebCodecs } from "./codecs.ts"
 import { createCompressorInternal } from "./compressor.ts"
 import type { Compressor, CompressorOptions } from "./types.ts"
 
+export { matches as etagMatches } from "./etag.ts"
 export type * from "./types.ts"
 
 /** Creates a response compressor and ETag validator backed by Web `CompressionStream`. */

@@ -119,7 +119,9 @@ export function createCompressorInternal(
     })
 
     if (untransformable(response)) return finish(response, "passthrough")
-    if (!compressible(response.headers.get("content-type"))) return finish(response, "identity:type")
+    const contentType = mediaType(response.headers.get("content-type"))
+    if (contentType === "text/event-stream") return finish(response, "identity:type")
+    const typeCompressible = compressible(contentType)
 
     const { status } = response
     const headers = new Headers(response.headers)
@@ -138,7 +140,7 @@ export function createCompressorInternal(
     let identityRefused = false
     let noTransform = false
 
-    if (!codingSkipped) {
+    if (!codingSkipped && typeCompressible) {
       vary(headers)
       noTransform = /(?:^|,)\s*no-transform\s*(?:,|$)/i.test(headers.get("cache-control") ?? "")
       const accept = clientAcceptEncoding(request)
@@ -162,29 +164,31 @@ export function createCompressorInternal(
       }
     }
 
-    const tagged = etag && !head && status === 200 && !headers.has("etag")
+    const noStore = /(?:^|,)\s*no-store\s*(?:,|$)/i.test(headers.get("cache-control") ?? "")
+    const tagged = etag && request.method === "GET" && status === 200 && !noStore && !headers.has("etag")
     const candidateCodec = encoding ? codecs[encoding] : undefined
     const selected = encoding && candidateCodec ? { encoding, codec: candidateCodec } : undefined
 
+    const identityDecision = (): CompressDecision =>
+      !typeCompressible
+        ? "identity:type"
+        : codingSkipped
+          ? skipDecision
+          : noTransform
+            ? "identity:no-transform"
+            : "identity:negotiated"
+
     if (!selected && !tagged) {
+      if (!typeCompressible) return finish(response, "identity:type")
       if (codingSkipped) return finish(response, skipDecision)
-      const decision: CompressDecision = head
-        ? "passthrough"
-        : noTransform
-          ? "identity:no-transform"
-          : "identity:negotiated"
+      const decision: CompressDecision = head ? "passthrough" : identityDecision()
       return finish(reply(response.body), decision)
     }
 
     const settled = await settle(response, maxBuffer)
     if (settled.kind !== "buffered") {
       if (!selected) {
-        const decision: CompressDecision = codingSkipped
-          ? skipDecision
-          : noTransform
-            ? "identity:no-transform"
-            : "identity:negotiated"
-        return finish(reply(settled.stream), decision)
+        return finish(reply(settled.stream), identityDecision())
       }
       if (settled.kind === "live" && !selected.codec.canFlush) {
         return finish(reply(settled.stream), "identity:live")
@@ -211,12 +215,7 @@ export function createCompressorInternal(
     headers.set("content-length", String(bytes.byteLength))
 
     if (!selected) {
-      const decision: CompressDecision = codingSkipped
-        ? skipDecision
-        : noTransform
-          ? "identity:no-transform"
-          : "identity:negotiated"
-      return finish(reply(bytes), decision)
+      return finish(reply(bytes), identityDecision())
     }
     if (!identityRefused && bytes.byteLength < threshold) {
       return finish(reply(bytes), "identity:threshold")
@@ -270,8 +269,11 @@ function untransformable(response: Response): boolean {
   )
 }
 
-function compressible(contentType: string | null): boolean {
-  const type = contentType?.split(";")[0]?.trim().toLowerCase() ?? ""
+function mediaType(contentType: string | null): string {
+  return contentType?.split(";")[0]?.trim().toLowerCase() ?? ""
+}
+
+function compressible(type: string): boolean {
   if (type.startsWith("text/")) return type !== "text/event-stream"
   return MEDIA.has(type) || /\+(?:json|xml)$/.test(type)
 }

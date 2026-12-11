@@ -8,7 +8,8 @@
  */
 import type { CodecRegistry } from "../codecs.ts"
 import { createCompressorInternal, type CompressDecision, type InternalCompressor } from "../compressor.ts"
-import type { CompressPolicy } from "../types.ts"
+import { DEFAULT_ENCODINGS, DEFAULT_THRESHOLD } from "../defaults.ts"
+import type { CompressPolicy, Encoding } from "../types.ts"
 
 /** Minimal Nitro application surface needed to wrap `fetch`. */
 export interface NitroAppLike {
@@ -18,6 +19,29 @@ export interface NitroAppLike {
 /** Resolved compression policy passed by the generated Nitro plugin to `installCompress`. */
 export interface CompressInstallOptions extends CompressPolicy {
   dev?: boolean
+}
+
+/** Partial options accepted by the public `@vite-hub/compress/nitro` installer. */
+export interface InstallCompressOptions {
+  compressor?: CompressPolicy["compressor"]
+  dev?: boolean
+  encodings?: readonly Encoding[]
+  etag?: boolean
+  exclude?: readonly string[]
+  threshold?: number
+}
+
+/** Resolves partial Nitro installer options using production or dev defaults. */
+export function resolveNitroInstallOptions(options: InstallCompressOptions = {}): CompressInstallOptions {
+  const dev = options.dev === true
+  return {
+    compressor: options.compressor ?? (dev ? "off" : "server"),
+    dev,
+    encodings: options.encodings ? [...options.encodings] : [...DEFAULT_ENCODINGS],
+    etag: options.etag ?? true,
+    exclude: options.exclude ? [...options.exclude] : [],
+    threshold: options.threshold ?? DEFAULT_THRESHOLD,
+  }
 }
 
 type FetchHandler = (this: unknown, request: Request, ...rest: unknown[]) => Response | Promise<Response>
