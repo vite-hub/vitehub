@@ -520,9 +520,9 @@ export function defineCollection<
         }
         return page
       }
-      // SAFETY: A cursor definition is paired with a cursor loader by the public overloads.
       const decodedCursor = await cursorCodec.decode(request.cursor)
       request.signal?.throwIfAborted()
+      // SAFETY: A cursor definition is paired with a cursor loader by the public overloads.
       const sourceItems = await (load as CollectionLoader<TSourceItem, TQuery, TCursorOutput>)({ cursor: decodedCursor, limit: limit + 1, query: request.query, signal: request.signal })
       request.signal?.throwIfAborted()
       if (!Array.isArray(sourceItems)) {
