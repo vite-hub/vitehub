@@ -371,7 +371,9 @@ function rememberAccountProject(teamId: string | undefined, projectId: string): 
   try {
     globalThis.localStorage?.setItem(key, projectId)
   }
-  catch {}
+  catch {
+    // Local storage may be disabled; session storage still tracks the active project.
+  }
   try {
     const tab = globalThis.sessionStorage
     if (!tab) return false
@@ -423,7 +425,9 @@ export function toggleFavoriteAccountProject(teamId: string | undefined, project
   try {
     globalThis.localStorage?.setItem(favoriteProjectsKey(teamId), JSON.stringify(next))
   }
-  catch {}
+  catch {
+    // Storage may be disabled or full; keep the updated favorites in memory.
+  }
   return next
 }
 
