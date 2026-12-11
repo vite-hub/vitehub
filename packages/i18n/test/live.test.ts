@@ -994,4 +994,32 @@ describe("missing translations for Agents", () => {
     const [broken] = await translations.save({ locale: "es", source: plural, translation: "{count, plural, one {Artículo}" })
     expect(broken).toMatchObject({ code: "I18N_INVALID_TRANSLATION", why: expect.stringContaining("not valid ICU") })
   })
+
+  it("bounds concurrent Workspace record reads across locales during refresh", async () => {
+    const locales = ["es", "fr", "de", "pt"]
+    const files: Record<string, string> = {}
+    for (const locale of locales) {
+      for (let index = 0; index < 25; index++) {
+        const source = `Message ${index}`
+        files[recordPath(locale, messageSegment(source).hash)] = JSON.stringify(record(source, `${locale}:${index}`))
+      }
+    }
+    let inFlight = 0
+    let maxInFlight = 0
+    const records = await readRevisionRecords({
+      list: async folder => [undefined, Object.keys(files).filter(path => path.startsWith(`${folder}/`)).map(path => ({ path, type: "file" }))],
+      readFile: async (path) => {
+        inFlight++
+        if (inFlight > maxInFlight) maxInFlight = inFlight
+        await new Promise(resolve => setTimeout(resolve, 1))
+        inFlight--
+        return [undefined, files[path]!]
+      },
+    }, locales)
+    expect(maxInFlight).toBeLessThanOrEqual(16)
+    expect(maxInFlight).toBeGreaterThan(1)
+    for (const locale of locales) {
+      expect(Object.keys(records[locale]!)).toHaveLength(25)
+    }
+  })
 })

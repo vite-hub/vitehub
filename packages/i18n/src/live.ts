@@ -65,20 +65,44 @@ export async function readRevisionRecord(workspace: TranslationsWorkspace, revis
   if (record && record.source === segment.skeleton && (record.salt || undefined) === segment.salt) return record
 }
 
+const readRecordConcurrency = 16
+
+async function runBounded<T>(items: readonly T[], limit: number, run: (item: T) => Promise<void>): Promise<void> {
+  if (!items.length) return
+  let cursor = 0
+  let failed = false
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (!failed && cursor < items.length) {
+      const item = items[cursor++]!
+      try {
+        await run(item)
+      }
+      catch (error) {
+        failed = true
+        throw error
+      }
+    }
+  })
+  await Promise.all(workers)
+}
+
 /** Read the records of every locale in one Workspace revision. A file that is not a record is skipped. */
 export async function readRevisionRecords(view: RevisionView, locales: readonly string[]): Promise<Record<string, TranslationRecords>> {
   const result: Record<string, TranslationRecords> = {}
-  await Promise.all(locales.map(async (locale) => {
-    const records: TranslationRecords = {}
+  const tasks: Array<{ hash: string, locale: string, path: string }> = []
+  await runBounded(locales, readRecordConcurrency, async (locale) => {
+    result[locale] = {}
     const entries = workspaceData(await view.list(`${locale}/segments`, { recursive: true }))
-    await Promise.all(entries.map(async (entry) => {
+    for (const entry of entries) {
       const path = entry.type === "file" ? parseRecordPath(entry.path) : undefined
-      if (!path || path.locale !== locale) return
-      const record = await readRecord(view, entry.path, path.hash)
-      if (record) records[generateMessageId(record.source, record.salt)] = record
-    }))
-    result[locale] = records
-  }))
+      if (!path || path.locale !== locale) continue
+      tasks.push({ hash: path.hash, locale, path: entry.path })
+    }
+  })
+  await runBounded(tasks, readRecordConcurrency, async (task) => {
+    const record = await readRecord(view, task.path, task.hash)
+    if (record) result[task.locale]![generateMessageId(record.source, record.salt)] = record
+  })
   return result
 }
 
