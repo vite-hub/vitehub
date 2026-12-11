@@ -23,10 +23,12 @@ icon: i-lucide-list-checks
 
 ## Hosts
 
-::support-matrix{rows="runtime-helpers"}
-::
+| Host | Choices coverage |
+| --- | --- |
+| Node.js | Tested in Nuxt dev and build |
+| Cloudflare | Tested in Nuxt dev and build |
 
-Choices runs in your own server route on any host, with no Vite plugin.
+No Vite plugin required. See [Nuxt test coverage](/docs/frameworks-hosts/support-matrix#nuxt).
 
 ## What you get
 
@@ -34,7 +36,7 @@ Choices runs in your own server route on any host, with no Vite plugin.
 - [Server routes you own](/docs/choices/server-api#resolve-text): call `resolve()` in your route so auth, rate limits, and keys stay server-side.
 - [Vue input binding](/docs/choices/client): `useChoices()` tracks typing, cancels stale requests, and writes selections to your state.
 - [Keyless dev mode](/docs/choices/server-api#run-with-no-api-key): `wordGateway()` and dev fallback match option words locally without an API key.
-- [Pre-flight inspection](/docs/choices/server-api#inspect): `inspect()` checks option limits and gateway setup before any model call.
+- [Pre-flight inspection](/docs/choices/server-api#inspect): `inspect()` checks option limits and previews questions without calling the gateway.
 
 ## Limits
 
