@@ -154,7 +154,9 @@ export const CommentPageIsland = defineComponent({
       if (status.value === "hint") {
         try {
           state.startDraft("page");
-        } catch {}
+        } catch {
+          // Ignore blocked page drafts when clicking the island hint.
+        }
         return;
       }
       expanded.value = true;
