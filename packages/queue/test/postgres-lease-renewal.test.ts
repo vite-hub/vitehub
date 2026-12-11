@@ -183,19 +183,21 @@ describe("postgres Queue lease renewal failure", () => {
       settlementQueries: [],
     }
     const pool = createFakePool(store)
+    const queries = vi.spyOn(pool, "query")
     const releaseW1 = deferred()
     const startedW1 = deferred<QueueJob>()
     const releaseW2 = deferred()
     const startedW2 = deferred<QueueJob>()
     const errors = vi.spyOn(console, "error").mockImplementation(() => {})
 
-    let claimedW1 = false
+    let startsW1 = 0
     const w1 = createPostgresQueueEngine({
       connection: { client: pool },
       drainTimeoutMs: 500,
       load: async () => ({
+        concurrency: 2,
         run: async (job) => {
-          claimedW1 = true
+          startsW1++
           startedW1.resolve(job)
           await releaseW1.promise
           if (outcome === "reject") throw new Error("stale worker failed")
@@ -204,7 +206,7 @@ describe("postgres Queue lease renewal failure", () => {
       lockSeconds: 0.15,
       missing: name => new Error(`Missing ${name}`),
       pollIntervalMs: 25,
-      queues: () => claimedW1 ? [] : ["jobs"],
+      queues: () => ["jobs"],
       table: "test_queue_jobs",
       workerId: "w1",
     })
@@ -217,6 +219,12 @@ describe("postgres Queue lease renewal failure", () => {
       expect(firstJob.signal.aborted).toBe(true)
     }, { timeout: 1_500 })
     expect(firstJob.signal.reason).toMatchObject({ code: "QUEUE_CLAIM_LOST" })
+    const callsAtAbort = queries.mock.calls.length
+    await vi.waitFor(() => {
+      expect(queries.mock.calls.slice(callsAtAbort).some(([text]) => text.trimStart().startsWith("with next_jobs"))).toBe(true)
+    })
+    expect(startsW1).toBe(1)
+    expect(store.jobs[0]?.attempts).toBe(1)
 
     store.onRenew = undefined
     const w2 = createPostgresQueueEngine({

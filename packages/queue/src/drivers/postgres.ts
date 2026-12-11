@@ -420,11 +420,14 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     renewals.add(stopTimers)
     armExpiry(deadline)
     let failure: { error: unknown } | undefined
+    let handler: Promise<unknown> | undefined
     let retryLater: QueueRetryLater | undefined
     try {
       const definition = await options.load(row.queue)
       if (!definition) throw options.missing(row.queue)
-      retryLater = await runQueueJob(definition, { attempts: row.attempts, enqueuedAt: instant(row.created_at), id: row.message_id, payload: row.no_payload ? undefined : row.payload }, row.queue, claim.signal)
+      retryLater = await runQueueJob(definition, { attempts: row.attempts, enqueuedAt: instant(row.created_at), id: row.message_id, payload: row.no_payload ? undefined : row.payload }, row.queue, claim.signal, (runningHandler) => {
+        handler = runningHandler
+      })
     }
     catch (error) {
       failure = { error }
@@ -438,6 +441,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
         const context = { attempts: row.attempts, development: options.development, id: row.message_id, provider: "postgres", queue: row.queue } as const
         reportQueueDeliveryError(failure.error, context)
       }
+      await handler?.catch(() => {})
       return
     }
     try {
