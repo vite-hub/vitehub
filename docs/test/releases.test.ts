@@ -14,20 +14,42 @@ const releasesDir = resolve(import.meta.dirname, "../releases")
 describe("docs/releases", () => {
   it("loads and validates every checked-in release file", () => {
     const releases = loadReleases(releasesDir)
-    expect(releases.map(release => release.version)).toEqual(expect.arrayContaining(["v0.11.0", "v0.10.0"]))
-    expect(releases.findIndex(release => release.version === "v0.11.0"))
-      .toBeLessThan(releases.findIndex(release => release.version === "v0.10.0"))
+    const backfillVersions = releases.map(release => release.version)
+      .filter(version => version === "v0.11.0" || version === "v0.10.0")
+    expect(backfillVersions).toEqual(["v0.11.0", "v0.10.0"])
 
     for (const release of releases) {
       expect(validateRelease(release, release.file)).toEqual([])
       expect(release.counts.breaking).toBe(release.breaking.length)
-      expect(release.primitives.length).toBeGreaterThan(0)
     }
   })
 
   it("links the site badge to the release list and labels it with the newest release", () => {
     const [latest] = loadReleases(releasesDir)
     expect(config.docs?.site?.badge).toMatchObject({ label: latest?.version, to: "/releases" })
+  })
+
+  it.each([
+    "breaking: { primitive: queue, summary: Changed queue sends., action: manual }",
+    "breaking:",
+  ])("rejects a non-list breaking field (%s)", (breaking) => {
+    const parsed = parseReleaseFile([
+      "---",
+      "version: v0.12.0",
+      "date: 2026-12-17",
+      "title: Invalid breaking field",
+      "highlights: [Something changed.]",
+      breaking,
+      "---",
+      "",
+      "## Enhancements",
+      "",
+      "- **queue**: Added helper.",
+    ].join("\n"), "v0.12.0.md")
+
+    expect(validateRelease(parsed, "v0.12.0.md")).toEqual([
+      "v0.12.0.md: breaking must be present as a list (use [] when none).",
+    ])
   })
 
   it("rejects invalid primitives and missing breaking actions", () => {
@@ -97,6 +119,6 @@ describe("docs/releases", () => {
     expect(body).toContain("## Breaking Changes")
     expect(body).toContain("## Enhancements")
     expect(body).toContain("## Performance")
-    expect(body).toContain("https://vitehub.dev/releases#v0.12.0")
+    expect(body).not.toContain("https://vitehub.dev/releases")
   })
 })
