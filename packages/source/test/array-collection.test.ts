@@ -102,6 +102,26 @@ describe("array()", () => {
     expect((await query(descending, {})).items.map(item => item.slug)).toEqual(["untagged", "gamma", "beta", "alpha"])
   })
 
+  it.each(["asc", "desc"] as const)("sorts mixed numbers and strings in a strict total order across all %s permutations", async (direction) => {
+    const permutations = [
+      [2, 10, "11"],
+      [2, "11", 10],
+      [10, 2, "11"],
+      [10, "11", 2],
+      ["11", 2, 10],
+      ["11", 10, 2],
+    ] as const
+    const expected = direction === "asc" ? [2, 10, "11"] : ["11", 10, 2]
+    for (const values of permutations) {
+      const collection = defineCollection({
+        route: false,
+        source: array(values.map(value => ({ value })), { sort: { direction, field: "value" } }),
+      })
+      const page = await collection.page({ query: {} })
+      expect(page.items.map(item => item.value)).toEqual(expected)
+    }
+  })
+
   it.each(["asc", "desc"] as const)("keeps nested sort ties stable across %s pages without reordering the loader array", async (direction) => {
     const items = [
       { id: "first", meta: { ranks: [{ value: 2 }] } },

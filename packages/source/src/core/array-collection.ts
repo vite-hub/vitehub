@@ -196,14 +196,23 @@ function matches(item: unknown, query: NormalizedQuery, searchFields: readonly s
   return true
 }
 
+function isSortableNumber(value: unknown): value is number {
+  return typeof value === "number" && !Number.isNaN(value)
+}
+
+function compareSortValues(left: unknown, right: unknown): number {
+  const leftNumber = isSortableNumber(left)
+  const rightNumber = isSortableNumber(right)
+  if (leftNumber !== rightNumber) return leftNumber ? -1 : 1
+  if (leftNumber && rightNumber) return left < right ? -1 : left > right ? 1 : 0
+  return compareText(String(left ?? ""), String(right ?? ""))
+}
+
 function sortItems<TItem>(items: TItem[], sort: ArrayCollectionSort | undefined): TItem[] {
   if (!sort) return items
   const direction = sort.direction === "desc" ? -1 : 1
-  return items.map(item => ({ item, value: firstScalar(collectionValueAt(item, sort.field)) }))
-    .sort(({ value: leftValue }, { value: rightValue }) => {
-      if (Number(leftValue) === leftValue && Number(rightValue) === rightValue) return (leftValue - rightValue) * direction
-      return compareText(String(leftValue ?? ""), String(rightValue ?? "")) * direction
-    })
+  return items.map((item, index) => ({ index, item, value: firstScalar(collectionValueAt(item, sort.field)) }))
+    .sort((left, right) => (compareSortValues(left.value, right.value) * direction) || (left.index - right.index))
     .map(({ item }) => item)
 }
 
