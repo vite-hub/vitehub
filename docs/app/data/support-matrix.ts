@@ -113,11 +113,12 @@ function catalogCell(feature: FeatureId, host: FeatureHost): SupportMatrixCell {
   const unsupported = requirements.some((entry) => entry.support.level === "unsupported");
   const details = requirements.map(({ id, support }) =>
     `Requires ${features[id].title}${support.level === "explicit" ? ` (${support.option})` : ""}: ${support.detail}`);
+  const displays = requirements.flatMap(({ id, support }) =>
+    support.level !== "explicit" ? [] : [feature === "webhooks" && id === "database" ? "libSQL / D1" : support.display]);
   return cell(
     unsupported ? "none" : "package",
     [support.detail, ...details].join(" "),
-    unsupported ? "—" : [display, ...requirements.flatMap((entry) =>
-      entry.support.level === "explicit" ? [entry.support.display] : [])].join(" + "),
+    unsupported ? "—" : [display, ...displays].join(" + "),
   );
 }
 
