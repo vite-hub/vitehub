@@ -70,7 +70,7 @@ The server bundle contains only the adapters that you import. Every Channel also
 
 Built-in adapters include `discord()`, `github()`, [`gitlab()` and `forgejo()`](/docs/agents/forge-channels), [`gmail()`](/docs/agents/gmail), `slack()`, `teams()`, `telegram()`, and `webChat()`. Use `channelAdapter(kind, options)` for platforms without a built-in adapter.
 
-- `webChat()` adds a generated AI SDK chat route by default. See [Web chat](/docs/agents/web-chat).
+- `webChat()` adds a generated AI SDK chat route by default. See [Web chat](/docs/ui/web-chat).
 - `teams()` tells the Agent to cite sources as descriptive Markdown links to verified URLs. A native web citation that the Chat SDK cannot resolve shows `[source link unavailable]`, also while streaming. Codex app-server gives no citation-ID-to-URL map, so those links cannot be recovered. Ordinary links stay as they are.
 
 ## Try Channels without credentials
@@ -300,7 +300,7 @@ To send an application message without an Agent, use the [Channels Server Primit
 ## Next steps
 
 ::card-group
-:::card{title="Web chat" icon="i-lucide-messages-square" to="/docs/agents/web-chat"}
+:::card{title="Web chat" icon="i-lucide-messages-square" to="/docs/ui/web-chat"}
 Connect and resume a browser chat.
 :::
 

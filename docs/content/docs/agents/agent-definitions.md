@@ -82,13 +82,13 @@ When a model calls a known tool with arguments that fail its input schema, an AI
 
 ## Extend an Agent
 
-`extends` reuses an Agent Definition, and the child gets a fresh runtime. Channels merge by key (the child entry wins), hooks by name (the child hook runs after the parent's), and static Capabilities by ID with an optional extension hook. Persistent stores stay shared when both select the same store. [Agent presets and inheritance](/docs/agents/agent-presets#extend-an-agent) has examples, merge rules, shared Skills, and Workspace discovery.
+`extends` reuses an Agent Definition, and the child gets a fresh runtime. Channels merge by key (the child entry wins), hooks by name (the child hook runs after the parent's), and static Capabilities by ID with an optional extension hook. Persistent stores stay shared when both select the same store. [Agent presets and inheritance](/docs/presets/inheritance#extend-an-agent) has examples, merge rules, shared Skills, and Workspace discovery.
 
 ### Named presets
 
 Pass the imported Agent Definition as `extends`. Set its typed options with `options` or its named configuration block.
 
-Choose a [ready-made preset](/docs/presets), or [publish your own](/docs/agents/agent-presets#presets-from-a-package) with typed options and a `configure` callback.
+Choose a [ready-made preset](/docs/presets), or [publish your own](/docs/presets/inheritance#presets-from-a-package) with typed options and a `configure` callback.
 
 ## Return structured output
 
@@ -201,7 +201,7 @@ Agent turns are durable with OpenWorkflow (the default on Node and Docker) or Cl
 
 | Option | Purpose |
 | --- | --- |
-| `extends` | Reuse one parent Definition. See [Agent presets and inheritance](/docs/agents/agent-presets). |
+| `extends` | Reuse one parent Definition. See [Agent presets and inheritance](/docs/presets/inheritance). |
 | `options`, `configure`, `configKey` | Expose typed settings on a reusable Agent preset. |
 | `driver` | Required unless inherited. Selects a built-in provider, model-backed, or custom-run path. |
 | `capabilities` | A static list or invocation-time Capability resolver. |

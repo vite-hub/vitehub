@@ -336,8 +336,8 @@ export const docsLegacyFragmentRedirects = {
     "select-the-preset": "/docs/cms/server-api#select-the-store",
   },
   "/docs/channels/agent-channels": {
-    "connect-a-web-chat": "/docs/agents/web-chat",
-    "resume-a-web-chat": "/docs/agents/web-chat",
+    "connect-a-web-chat": "/docs/ui/web-chat",
+    "resume-a-web-chat": "/docs/ui/web-chat",
     "answer-replies-in-subscribed-threads": "/docs/channels/messages",
     "ignore-other-bots": "/docs/channels/messages",
     "why-a-message-started-no-work": "/docs/channels/messages",
