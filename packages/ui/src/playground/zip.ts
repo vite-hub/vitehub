@@ -13,8 +13,8 @@ function crc32(data: Uint8Array): number {
   return (crc ^ 0xFFFFFFFF) >>> 0;
 }
 
-/** A stored `.zip` of text files under `folder/`, with the same bytes for the same files. */
-export function zipFiles(files: Record<string, string>, folder: string): Uint8Array<ArrayBuffer> {
+/** A stored `.zip` of files under `folder/`, with the same bytes for the same files. */
+export function zipFiles(files: Record<string, string | Uint8Array>, folder: string): Uint8Array<ArrayBuffer> {
   if (!isProjectPath(folder) || !Object.keys(files).every(isProjectPath)) throw uiErrorDiagnostics.UI_ZIP_PATH_UNSAFE();
   const encoder = new TextEncoder();
   const local: Uint8Array[] = [];
@@ -23,7 +23,7 @@ export function zipFiles(files: Record<string, string>, folder: string): Uint8Ar
   const entries = Object.entries(files).sort(([a], [b]) => a.localeCompare(b));
   for (const [path, contents] of entries) {
     const name = encoder.encode(`${folder}/${path}`);
-    const data = encoder.encode(contents);
+    const data = typeof contents === "string" ? encoder.encode(contents) : contents;
     const checksum = crc32(data);
     const header = new DataView(new ArrayBuffer(30));
     header.setUint32(0, 0x04034B50, true);
@@ -65,7 +65,7 @@ export function zipFiles(files: Record<string, string>, folder: string): Uint8Ar
 }
 
 /** Saves `files` as `<folder>.zip`. */
-export function downloadZip(files: Record<string, string>, folder: string) {
+export function downloadZip(files: Record<string, string | Uint8Array>, folder: string) {
   const url = URL.createObjectURL(new Blob([zipFiles(files, folder)], { type: "application/zip" }));
   const link = document.createElement("a");
   link.href = url;

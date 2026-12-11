@@ -95,12 +95,12 @@ export function defaultFromDir(from: string): string {
   }
 }
 
-async function readLimited(response: Response, limit: number): Promise<Uint8Array> {
+async function readLimited(response: Response, limit: number, from: string): Promise<Uint8Array> {
   const length = Number(response.headers.get("content-length"))
-  if (Number.isFinite(length) && length > limit) throw new Error("The response is too big.")
+  if (Number.isFinite(length) && length > limit) throw failed(from, "The response is too big.")
   if (!response.body) {
     const bytes = new Uint8Array(await response.arrayBuffer())
-    if (bytes.length > limit) throw new Error("The response is too big.")
+    if (bytes.length > limit) throw failed(from, "The response is too big.")
     return bytes
   }
   const reader = response.body.getReader()
@@ -110,14 +110,16 @@ async function readLimited(response: Response, limit: number): Promise<Uint8Arra
     size += chunk.value.byteLength
     if (size > limit) {
       await reader.cancel()
-      throw new Error("The response is too big.")
+      throw failed(from, "The response is too big.")
     }
     chunks.push(chunk.value)
   }
   return Buffer.concat(chunks)
 }
 
-async function fetchJson(start: URL, from: string, context: Pick<ViteHubCliContext, "fetch">): Promise<unknown> {
+const notFound = Symbol("manifest not found")
+
+async function fetchJson(start: URL, from: string, context: Pick<ViteHubCliContext, "fetch">, probe = false): Promise<unknown> {
   const doFetch = context.fetch ?? fetch
   let url = start
   for (let hop = 0; ; hop++) {
@@ -140,10 +142,11 @@ async function fetchJson(start: URL, from: string, context: Pick<ViteHubCliConte
     }
     if (!response.ok) {
       await response.body?.cancel()
+      if (probe && response.status === 404) return notFound
       throw failed(from, `${url.href} answered ${response.status}.`)
     }
     try {
-      return JSON.parse(new TextDecoder().decode(await readLimited(response, maxManifestBytes)))
+      return JSON.parse(new TextDecoder().decode(await readLimited(response, maxManifestBytes, from)))
     }
     catch (error: unknown) {
       throw failed(from, `${url.href} is not a usable manifest: ${error instanceof Error ? error.message : String(error)}`)
@@ -151,8 +154,8 @@ async function fetchJson(start: URL, from: string, context: Pick<ViteHubCliConte
   }
 }
 
-async function fetchManifest(url: URL, from: string, context: Pick<ViteHubCliContext, "fetch">): Promise<v.InferOutput<typeof manifestSchema>> {
-  const result = v.safeParse(manifestSchema, await fetchJson(url, from, context))
+function parseManifest(data: unknown, url: URL, from: string): v.InferOutput<typeof manifestSchema> {
+  const result = v.safeParse(manifestSchema, data)
   if (!result.success) throw failed(from, `${url.href} is not a project manifest: ${result.issues[0]?.message ?? "invalid"}.`)
   return result.output
 }
@@ -203,8 +206,9 @@ function checkProject(project: Pick<FromProject, "files" | "assets">, from: stri
 function readName(manifest: string | undefined): string | undefined {
   if (manifest === undefined) return undefined
   try {
-    const name: unknown = Reflect.get(JSON.parse(manifest) as object, "name")
-    return typeof name === "string" ? name : undefined
+    const parsed: unknown = JSON.parse(manifest)
+    const result = v.safeParse(v.object({ name: v.optional(v.string()) }), parsed)
+    return result.success ? result.output.name : undefined
   }
   catch {
     return undefined
@@ -219,26 +223,37 @@ async function readCode(url: URL, from: string): Promise<PlaygroundDiff | undefi
   return diff
 }
 
+function assertExampleId(id: string, from: string) {
+  if (!/^[\w.-]+$/.test(id)) throw failed(from, `The example id ${JSON.stringify(id)} is not valid.`)
+}
+
+async function locateManifest(url: URL, from: string, example: string | undefined, context: Pick<ViteHubCliContext, "fetch">) {
+  if (url.pathname.endsWith(".json")) return { manifestUrl: url, data: await fetchJson(url, from, context) }
+  if (example !== undefined) assertExampleId(example, from)
+  const parts = url.pathname.split("/").filter(Boolean)
+  for (let split = 0; split <= parts.length; split++) {
+    const base = parts.slice(0, split).join("/")
+    const projects = new URL(`${base ? `/${base}` : ""}/_tutorials/projects/`, url.origin)
+    const slug = workspacePageSlug(parts.slice(split).join("/"))
+    const candidate = new URL(`${slug}${example === undefined ? "" : `--${example}`}.json`, projects)
+    const data = await fetchJson(candidate, from, context, true)
+    if (data === notFound) continue
+    if (example !== undefined) return { manifestUrl: candidate, data }
+    const index = v.safeParse(indexSchema, data)
+    if (!index.success) throw failed(from, `The example list of ${slug} is not valid.`)
+    const id = index.output.defaultExample
+    assertExampleId(id, from)
+    const manifestUrl = new URL(`${slug}--${id}.json`, projects)
+    return { manifestUrl, data: await fetchJson(manifestUrl, from, context) }
+  }
+  throw failed(from, "The project manifest answered 404 at every possible app base.")
+}
+
 async function fromUrl(from: string, context: Pick<ViteHubCliContext, "fetch">): Promise<FromProject> {
   const url = parsePageUrl(from)
   const diff = await readCode(url, from)
-  const projects = `${url.origin}/_tutorials/projects/`
-  let manifestUrl: URL
-  if (url.pathname.endsWith(".json")) {
-    manifestUrl = url
-  }
-  else {
-    const slug = workspacePageSlug(url.pathname)
-    let example = url.searchParams.get("example") ?? url.searchParams.get("template") ?? diff?.template
-    if (example === undefined) {
-      const index = v.safeParse(indexSchema, await fetchJson(new URL(`${slug}.json`, projects), from, context))
-      if (!index.success) throw failed(from, `The example list of ${slug} is not valid.`)
-      example = index.output.defaultExample
-    }
-    if (!/^[\w.-]+$/.test(example)) throw failed(from, `The example id ${JSON.stringify(example)} is not valid.`)
-    manifestUrl = new URL(`${slug}--${example}.json`, projects)
-  }
-  const manifest = await fetchManifest(manifestUrl, from, context)
+  const { manifestUrl, data } = await locateManifest(url, from, url.searchParams.get("example") ?? url.searchParams.get("template") ?? diff?.template, context)
+  const manifest = parseManifest(data, manifestUrl, from)
   const files: Record<string, string> = { ...manifest.files }
   const assets: Record<string, Uint8Array> = {}
   for (const [path, data] of Object.entries(manifest.assets ?? {})) {
@@ -291,14 +306,29 @@ async function fromZip(from: string, context: Pick<ViteHubCliContext, "rootDir">
   const info = await stat(file)
   if (!info.isFile()) throw failed(from, `${file} is not a file.`)
   if (info.size > maxZipBytes) throw failed(from, `The zip is ${info.size} bytes. The most is ${maxZipBytes}.`)
-  let files: Record<string, string>
+  let entries: Record<string, Uint8Array>
   try {
-    files = await readZipFiles(await readFile(file), { fileBytes: maxTotalBytes, files: maxFiles, totalBytes: maxTotalBytes })
+    entries = await readZipFiles(await readFile(file), { fileBytes: maxTotalBytes, files: maxFiles, totalBytes: maxTotalBytes })
   }
   catch (error: unknown) {
     throw failed(from, error instanceof Error ? error.message : String(error))
   }
-  const project: FromProject = { added: [], assets: {}, edited: [], files, installSkippedReason: zipInstallReason, nameEdited: false, removed: [], source: "zip" }
+  const paths = Object.keys(entries)
+  const folder = paths[0]?.split("/")[0]
+  if (folder && Object.hasOwn(entries, `${folder}/package.json`) && paths.every(path => path.startsWith(`${folder}/`))) {
+    assertSafePath(folder, from)
+    entries = Object.fromEntries(Object.entries(entries).map(([path, bytes]) => [path.slice(folder.length + 1), bytes]))
+  }
+  const { "package.json": packageBytes, ...assets } = entries
+  if (!packageBytes) throw failed(from, "The project has no package.json.")
+  let packageJson: string
+  try {
+    packageJson = new TextDecoder("utf-8", { fatal: true }).decode(packageBytes)
+  }
+  catch {
+    throw failed(from, "package.json is not UTF-8.")
+  }
+  const project: FromProject = { added: [], assets, edited: [], files: { "package.json": packageJson }, installSkippedReason: zipInstallReason, nameEdited: false, removed: [], source: "zip" }
   checkProject(project, from)
   return project
 }
@@ -319,7 +349,7 @@ export async function writeFromProject(project: FromProject, root: string, packa
     await mkdir(stage)
     const inside = (base: string, path: string): string => {
       const target = resolve(base, path)
-      if (!target.startsWith(`${resolve(base)}${sep}`)) throw new Error(`The path ${path} leaves the project.`)
+      if (!target.startsWith(`${resolve(base)}${sep}`)) throw failed(root, `The path ${path} leaves the project.`)
       return target
     }
     const put = async (path: string, data: string | Uint8Array): Promise<void> => {
@@ -330,7 +360,7 @@ export async function writeFromProject(project: FromProject, root: string, packa
     for (const [path, text] of Object.entries(project.files)) {
       if (path === "package.json" && !project.nameEdited) {
         const manifest: unknown = JSON.parse(text)
-        if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) throw new Error("package.json is not an object.")
+        if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) throw failed(root, "package.json is not an object.")
         await put(path, `${JSON.stringify({ ...manifest, name: packageName }, null, 2)}\n`)
       }
       else {
