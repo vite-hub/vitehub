@@ -292,7 +292,7 @@ The Workspace holds the same Diglot records as `locales/`, at `<locale>/segments
 - **`draft`** gets every save. The site does not show it.
 - **`published`** is what the site shows. [`useTranslations().publish()`](/docs/i18n/server-api#usetranslations) copies the changed drafts to it in one revision.
 
-The server reads the head of `published` at most once every 5 seconds, and compiles each revision once. A request after a publish gets the new translations. The browser gets them from `/_vitehub/i18n/<locale>.json`, which sends only the messages of browser code. Its ETag is the revision, so the browser downloads a catalog again only after a publish.
+The server reads the head of `published` at most once every 5 seconds, and compiles each revision once. A request after a publish gets the new translations. The browser gets them from `/_vitehub/i18n/<locale>.json`, which sends only the messages of browser code. The ETag includes the Workspace revision and a fingerprint of the browser catalog and its message IDs. The browser downloads the catalog again after a publish or when a new build changes the browser catalog or its message IDs, even if the Workspace revision stays the same.
 
 The build still reads `locales/` and embeds those translations. Published records override them; messages without a published record keep their build translation. When a Workspace read fails, the server keeps its last working catalogs, or the build snapshot before the first successful read. `vitehub i18n status`, `export`, `import`, and `prune` work on `locales/`, not on the Workspace.
 
