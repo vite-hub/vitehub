@@ -1208,7 +1208,6 @@ async function openSchedule(): Promise<void> {
     await save();
     if (dirty.value || conflict.value || errorCount.value || saveError.value) return;
   }
-  // Default to tomorrow at the last chosen time, in the browser time zone.
   scheduleDate.value = today(timeZone).add({ days: 1 }).toString();
   scheduleOpen.value = true;
 }
