@@ -29,7 +29,7 @@ const hostBindingCodes = {
 }
 
 const hostBindingErrors: ErrorCatalog<typeof hostBindingCodes> = /*#__PURE__*/ defineErrors({
-  docs: "https://vitehub.dev/docs/runtime/diagnostics",
+  docs: "https://vitehub.dev/docs/development/diagnostics",
   codes: hostBindingCodes,
 })
 

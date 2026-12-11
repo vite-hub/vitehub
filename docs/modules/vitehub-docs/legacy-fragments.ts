@@ -406,4 +406,8 @@ export const docsLegacyFragmentRedirects = {
     submitform: "/docs/forms/client#submitform",
     useformsubmit: "/docs/forms/vue#formisch-useformsubmit",
   },
+  "/docs/reference/errors-diagnostics": {
+    "follow-the-contract": "/docs/reference/errors-diagnostics#the-error-contract",
+    vitehuberror: "/docs/reference/errors-diagnostics#operational-errors",
+  },
 } satisfies Record<string, Record<string, string>>;

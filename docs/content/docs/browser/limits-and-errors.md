@@ -37,7 +37,7 @@ export default defineBrowser({
 })
 ```
 
-The policy blocks a local name such as `localhost`, and a loopback, private, CGNAT, link-local, multicast, or other non-public address. It uses the same list as [`publicFetch()`](/docs/runtime/public-fetch). `page.goto()` throws `BROWSER_NETWORK_BLOCKED` when it blocks the page or a redirect. A blocked image, script, frame, or WebSocket fails in the page, as an ad blocker does.
+The policy blocks a local name such as `localhost`, and a loopback, private, CGNAT, link-local, multicast, or other non-public address. It uses the same list as [`publicFetch()`](/docs/reference/public-fetch). `page.goto()` throws `BROWSER_NETWORK_BLOCKED` when it blocks the page or a redirect. A blocked image, script, frame, or WebSocket fails in the page, as an ad blocker does.
 
 What the driver can check is different. `capabilities.publicNetwork` tells you: `connections` checks each connection that the browser opens, and `requests` checks the URL of each request.
 

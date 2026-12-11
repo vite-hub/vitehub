@@ -94,7 +94,7 @@ describe("docs product navigation", () => {
       "App and UI": ["ui", "docs-site", "comments", "forms", "i18n"],
       "Content and files": ["workspace", "source", "content", "cms", "markdown-template"],
       "Develop and deploy": ["frameworks", "frameworks-hosts", "development", "cli", "console", "logs", "guides", "bundle", "codemods", "web-container"],
-      Reference: ["reference", "runtime", "compare"],
+      Reference: ["reference", "compare"],
     });
   });
 
@@ -164,7 +164,7 @@ describe("docs product navigation", () => {
   });
 
   it("groups every navigable page of a large section", () => {
-    for (const sectionId of ["agents", "cli", "console", "development", "frameworks", "frameworks-hosts", "reference", "runtime", "ui"]) {
+    for (const sectionId of ["agents", "cli", "console", "development", "frameworks", "frameworks-hosts", "reference", "ui"]) {
       const groups = docsSidebarGroups(section(sectionId));
 
       expect(groups.length, sectionId).toBeGreaterThan(0);

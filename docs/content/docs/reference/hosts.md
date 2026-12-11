@@ -1,13 +1,13 @@
 ---
 title: Hosts for every primitive
-navigation.title: Hosts
+navigation.title: Primitive hosts
 description: Find the hosts page of each primitive, and read which drivers each one supports before you pick a host.
-navigation.order: 8
-navigation.group: Reference
+navigation.order: 67
+navigation.group: Runtime and output
 icon: i-lucide-cloud-cog
 ---
 
-Your code does not change from host to host. A driver does the work on each host, and a driver can lack a feature. Each primitive has a `hosts` page, and most of them have a table that a test checks against the drivers. Read the table before you rely on a feature, or read `capabilities` on the handle at run time. See [Capabilities](/docs/runtime/grammar#capabilities).
+Your code does not change from host to host. A driver does the work on each host, and a driver can lack a feature. Each primitive has a `hosts` page, and most of them have a table that a test checks against the drivers. Read the table before you rely on a feature, or read `capabilities` on the handle at run time. See [Capabilities](/docs/reference/grammar#capabilities).
 
 To see which host runs which driver, read the [support matrix](/docs/frameworks-hosts/support-matrix). To see the flags of every driver from the terminal, run `vitehub inspect capabilities`.
 
@@ -38,4 +38,4 @@ Auth, CMS, Comments, Daemon, Logs, and Webhooks have a `hosts` page for their ho
 
 ## Unsupported calls
 
-Methods that reject unsupported operations return `<PRIMITIVE>_OPERATION_UNSUPPORTED` with the reason. Not every `false` flag means a method returns that error. Realtime flags describe facts of the room. On a read-only Workspace mount, Shell can run commands, but commands that try to write can report a nonzero exit code. See [The unsupported error](/docs/runtime/grammar#the-unsupported-error).
+Methods that reject unsupported operations return `<PRIMITIVE>_OPERATION_UNSUPPORTED` with the reason. Not every `false` flag means a method returns that error. Realtime flags describe facts of the room. On a read-only Workspace mount, Shell can run commands, but commands that try to write can report a nonzero exit code. See [The unsupported error](/docs/reference/grammar#the-unsupported-error).

@@ -33,7 +33,7 @@ export const diagnosticSections: Record<string, string> = {
   "queue": "queue",
   "rate-limit": "rate-limit",
   "realtime": "realtime",
-  "runtime": "runtime",
+  "runtime": "development",
   "sandbox": "sandbox",
   "schedule": "schedule",
   "shell": "shell",

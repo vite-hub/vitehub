@@ -1,9 +1,9 @@
 ---
 title: ViteHub Runtime
 description: Shared contracts across ViteHub packages, including Runtime Context, Capabilities, policy, traces, errors, leases, and host bindings.
-navigation.title: Overview
-navigation.order: 1
-navigation.group: Start
+navigation.title: Runtime
+navigation.order: 60
+navigation.group: Runtime and output
 icon: i-lucide-cpu
 ---
 
@@ -66,27 +66,27 @@ Runtime does not discover framework globals, keep an ambient context, or isolate
 ## Read next
 
 ::card-group
-:::card{title="Runtime Helpers" icon="i-lucide-code-2" to="/docs/runtime/helpers"}
+:::card{title="Runtime Helpers" icon="i-lucide-code-2" to="/docs/reference/runtime-helpers"}
 Find the server import path for each feature and fix import errors.
 :::
 
-:::card{title="Runtime Context" icon="i-lucide-waypoints" to="/docs/runtime/context"}
+:::card{title="Runtime Context" icon="i-lucide-waypoints" to="/docs/reference/runtime-context"}
 Pass host resources from a route to an Agent or server operation.
 :::
 
-:::card{title="Runtime events" icon="i-lucide-activity" to="/docs/runtime/events"}
+:::card{title="Runtime events" icon="i-lucide-activity" to="/docs/reference/runtime-events"}
 Inspect Trace Event, policy, approval, stream, and usage records.
 :::
 
-:::card{title="Errors" icon="i-lucide-circle-alert" to="/docs/runtime/errors"}
+:::card{title="Errors" icon="i-lucide-circle-alert" to="/docs/reference/errors-diagnostics"}
 Return `[error, data]` tuples and define a catalog of error codes.
 :::
 
-:::card{title="Grammar" icon="i-lucide-spell-check" to="/docs/runtime/grammar"}
+:::card{title="Grammar" icon="i-lucide-spell-check" to="/docs/reference/grammar"}
 Write durations, delays, pages, retries, and capabilities the same way in every primitive.
 :::
 
-:::card{title="Server API" icon="i-lucide-square-function" to="/docs/runtime/server-api"}
+:::card{title="Server API" icon="i-lucide-square-function" to="/docs/reference/runtime-server-api"}
 Use host bindings, Capabilities, policy, traces, leases, and shutdown.
 :::
 ::

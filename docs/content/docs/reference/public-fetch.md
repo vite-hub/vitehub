@@ -2,8 +2,8 @@
 title: Fetch URLs that users supply
 navigation.title: Public fetch
 description: Use publicFetch() from vite-hub/runtime/fetch to check each URL before sending it. On Node.js, it also checks DNS answers.
-navigation.order: 3
-navigation.group: Start
+navigation.order: 66
+navigation.group: Runtime and output
 icon: i-lucide-shield-check
 ---
 
@@ -25,7 +25,7 @@ export default defineEventHandler(async (event) => {
 
 Replace `fetch(url, { redirect: 'follow' })` with `publicFetch(url)`. Keep `fetch()` for URLs that your code controls, such as your own API or a provider endpoint.
 
-Pass a URL string, a `URL`, or a `Request`. The supported options are `body`, `cache`, `headers`, `method`, `redirect`, and `signal`. Cache modes depend on the host. `only-if-cached` is not supported because it requires the `mode` option. Non-empty `integrity` metadata throws [`RUNTIME_FETCH_INTEGRITY_UNSUPPORTED`](/docs/runtime/diagnostics/runtime_fetch_integrity_unsupported) before the request is sent.
+Pass a URL string, a `URL`, or a `Request`. The supported options are `body`, `cache`, `headers`, `method`, `redirect`, and `signal`. Cache modes depend on the host. `only-if-cached` is not supported because it requires the `mode` option. Non-empty `integrity` metadata throws [`RUNTIME_FETCH_INTEGRITY_UNSUPPORTED`](/docs/development/diagnostics/runtime_fetch_integrity_unsupported) before the request is sent.
 
 ## What it refuses
 
@@ -40,9 +40,9 @@ Pass a URL string, a `URL`, or a `Request`. The supported options are `body`, `c
 
 The URL parser turns decimal, octal, and hexadecimal forms such as `http://2130706433/`, `http://0177.0.0.1/`, and `http://0x7f.1/` into `127.0.0.1` before the check, so these forms are refused too.
 
-`publicFetch()` follows at most 10 redirects. It follows them itself with the rules of `fetch()`: a `303`, or a `301` or `302` after a `POST`, becomes a `GET` without a body, and a redirect to another origin drops the `Authorization`, `Cookie`, and `Proxy-Authorization` headers. `response.url` is the final URL and `response.redirected` is `true` after a redirect. With `redirect: 'manual'` it returns the redirect response, with `redirect: 'error'` it throws [`RUNTIME_FETCH_REDIRECT_REFUSED`](/docs/runtime/diagnostics/runtime_fetch_redirect_refused) on a redirect, and a chain of more than 10 throws [`RUNTIME_FETCH_TOO_MANY_REDIRECTS`](/docs/runtime/diagnostics/runtime_fetch_too_many_redirects).
+`publicFetch()` follows at most 10 redirects. It follows them itself with the rules of `fetch()`: a `303`, or a `301` or `302` after a `POST`, becomes a `GET` without a body, and a redirect to another origin drops the `Authorization`, `Cookie`, and `Proxy-Authorization` headers. `response.url` is the final URL and `response.redirected` is `true` after a redirect. With `redirect: 'manual'` it returns the redirect response, with `redirect: 'error'` it throws [`RUNTIME_FETCH_REDIRECT_REFUSED`](/docs/development/diagnostics/runtime_fetch_redirect_refused) on a redirect, and a chain of more than 10 throws [`RUNTIME_FETCH_TOO_MANY_REDIRECTS`](/docs/development/diagnostics/runtime_fetch_too_many_redirects).
 
-A refused request throws [`RUNTIME_FETCH_BLOCKED`](/docs/runtime/diagnostics/runtime_fetch_blocked) before it connects. Catch it as you catch a network error:
+A refused request throws [`RUNTIME_FETCH_BLOCKED`](/docs/development/diagnostics/runtime_fetch_blocked) before it connects. Catch it as you catch a network error:
 
 ```ts [server/lib/scan.ts]
 import { publicFetch } from 'vite-hub/runtime/fetch'

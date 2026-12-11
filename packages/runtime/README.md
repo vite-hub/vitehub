@@ -8,7 +8,7 @@
 
 `@vite-hub/runtime` provides the shared Runtime Host Context, Runtime Capability,
 policy, approval, trace, error, lease, and execution-authority contracts used by
-ViteHub packages and custom host integrations. User docs: [Runtime](https://vitehub.dev/docs/runtime).
+ViteHub packages and custom host integrations. User docs: [Runtime](https://vitehub.dev/docs/reference/runtime).
 
 ## Choose an import
 
@@ -393,7 +393,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.vitehub_leases TO lease_app
 | `@vite-hub/runtime/defer` | `defer()`, which runs a task after the response through `waitUntil` and logs a failure |
 | `@vite-hub/runtime/execution` | Types of the file grammar (`readFile`, `writeFile`, `appendFile`, `stat`, `exists`, `list`, `mkdir`, `rm`, `rename`, `copyFile`) and of the command result `{ exitCode, stdout, stderr }` |
 | `@vite-hub/runtime/durability` | The `Durability` contract that each primitive reports, the boot table, and the instance check |
-| `@vite-hub/runtime/fetch` | `publicFetch()`, a `fetch()` for URLs that users supply. It refuses non-http schemes, local names, and private, loopback, link-local, CGNAT, multicast, and reserved addresses on every redirect, and on Node.js it checks and pins each DNS answer. See [Public fetch](https://vitehub.dev/docs/runtime/public-fetch) |
+| `@vite-hub/runtime/fetch` | `publicFetch()`, a `fetch()` for URLs that users supply. It refuses non-http schemes, local names, and private, loopback, link-local, CGNAT, multicast, and reserved addresses on every redirect, and on Node.js it checks and pins each DNS answer. See [Public fetch](https://vitehub.dev/docs/reference/public-fetch) |
 | `@vite-hub/runtime/event-loop` | `watchEventLoop()`, which logs when a Node process stops running its event loop |
 | `@vite-hub/runtime/internal/node` | Node process observations, reconciliation, and graceful-drain lifecycle primitives                  |
 | `@vite-hub/runtime/internal/shutdown` | Shared host shutdown: drain registration, stop signal handling, and shutdown state            |
@@ -402,10 +402,10 @@ Do not import from `src`, `dist`, or ViteHub's `_internal` paths.
 
 ## Go deeper
 
-- [Runtime Context](https://vitehub.dev/docs/runtime/context)
+- [Runtime Context](https://vitehub.dev/docs/reference/runtime-context)
 - [Runtime policy, approvals, and traces](https://vitehub.dev/docs/agents/runtime-policy)
-- [Runtime events](https://vitehub.dev/docs/runtime/events)
-- [Runtime error contract](https://vitehub.dev/docs/runtime/errors)
+- [Runtime events](https://vitehub.dev/docs/reference/runtime-events)
+- [Runtime error contract](https://vitehub.dev/docs/reference/errors-diagnostics)
 - [Stable import paths](https://vitehub.dev/docs/reference/import-paths)
 - [Node Runtime diagnostics](https://vitehub.dev/docs/agents/capabilities/diagnostics)
 - [Report a Runtime issue](https://github.com/vite-hub/vitehub/issues/new)

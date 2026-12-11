@@ -1,9 +1,9 @@
 ---
 title: One grammar for every primitive
-navigation.title: Grammar
+navigation.title: One grammar
 description: Durations, delays, pages, retries, capabilities, the unsupported error, and check and require names work the same in every ViteHub primitive.
-navigation.order: 7
-navigation.group: Reference
+navigation.order: 65
+navigation.group: Runtime and output
 icon: i-lucide-spell-check
 ---
 
@@ -11,14 +11,14 @@ Every primitive reads the same words. Learn them once and you can guess the opti
 
 ## Durations
 
-A duration is a string: a number, an optional space, and a unit. See [Write a time as a duration](/docs/runtime/helpers#write-a-time-as-a-duration) for the units.
+A duration is a string: a number, an optional space, and a unit. See [Write a time as a duration](/docs/reference/runtime-helpers#write-a-time-as-a-duration) for the units.
 
 ```ts [server/api/session.post.ts] fragment
 const [error] = await kv.set('session', session, { ttl: '1h' })
 if (error) throw error
 ```
 
-A bare number fails with [`RUNTIME_DURATION_INVALID`](/docs/runtime/diagnostics/runtime_duration_invalid), and the fix shows the string to write.
+A bare number fails with [`RUNTIME_DURATION_INVALID`](/docs/development/diagnostics/runtime_duration_invalid), and the fix shows the string to write.
 
 ## Delays
 
@@ -137,7 +137,7 @@ A handle is `use<Primitive>(name)`. The name is the name of the Definition file,
 
 ## Drivers
 
-A driver is the code that runs a primitive on one host. The word is `driver` in options, in `capabilities`, and in `error.data`. It was `provider` in earlier releases. The `hosts` page of each primitive lists its drivers. See [Hosts for every primitive](/docs/runtime/hosts).
+A driver is the code that runs a primitive on one host. The word is `driver` in options, in `capabilities`, and in `error.data`. It was `provider` in earlier releases. The `hosts` page of each primitive lists its drivers. See [Hosts for every primitive](/docs/reference/hosts).
 
 ## Disabled primitives
 

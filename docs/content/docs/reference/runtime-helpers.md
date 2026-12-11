@@ -2,8 +2,8 @@
 title: Runtime Helpers and stable imports
 navigation.title: Runtime Helpers
 description: Learn which ViteHub imports your server code calls at runtime, and how to fix import failures.
-navigation.order: 2
-navigation.group: Start
+navigation.order: 61
+navigation.group: Runtime and output
 icon: i-lucide-code-2
 ---
 
@@ -58,6 +58,6 @@ if (workflowError) throw workflowError
 | `w` | `week`, `weeks` |
 
 - A lifetime, such as Blob `sign({ expiresIn })`, Auth `stateless({ maxAge })`, and Queue `retention`, also takes a number. The number is seconds, so `{ ttl: 60 }` is one minute.
-- Workflow and Queue `delay`, Webhooks `debounce`, Auth `recheck`, `seal()` `ttl`, and `verifyWebhook()` `tolerance` do not take a bare number. A number fails with [`RUNTIME_DURATION_INVALID`](/docs/runtime/diagnostics/runtime_duration_invalid), and its fix shows the string to write. Workflow `delay` also takes a `Date`.
+- Workflow and Queue `delay`, Webhooks `debounce`, Auth `recheck`, `seal()` `ttl`, and `verifyWebhook()` `tolerance` do not take a bare number. A number fails with [`RUNTIME_DURATION_INVALID`](/docs/development/diagnostics/runtime_duration_invalid), and its fix shows the string to write. Workflow `delay` also takes a `Date`.
 - Rate Limit `window` requires a duration string. A non-string fails with `RATE_LIMIT_R0031` at runtime or `RATE_LIMIT_R0001` during discovery.
 - `parseDuration()` and the `Duration` type from `vite-hub/runtime` read the same strings, for your own options. `parseDuration('5m')` returns `300000` milliseconds.

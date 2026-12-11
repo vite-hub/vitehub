@@ -7,7 +7,7 @@ import type { Duration } from "./duration.ts"
 import type { Result } from "./result.ts"
 
 const leaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
-  docs: "https://vitehub.dev/docs/runtime/diagnostics",
+  docs: "https://vitehub.dev/docs/development/diagnostics",
   codes: {
     // Runtime errors.
     RUNTIME_LEASE_INVALID_TTL: {

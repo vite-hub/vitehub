@@ -57,7 +57,7 @@ export default withAuthorization(
 
 Without `management`, a production build mounts only `GET /_vitehub/connections/callback`, for the sign-ins that the [Console starts](/docs/console/sections#content-and-people). It completes no other flow.
 
-`createConnectionsHandler()` returns a Fetchable route, `{ fetch(request) }`. Nitro mounts it as a route, and you can call `fetch()` with a Web `Request`. In a ViteHub app, the `Request` carries the [Standard Context](/docs/runtime/context#standard-context) of the event, so `getStandardContext(request)` and the Auth helpers accept it.
+`createConnectionsHandler()` returns a Fetchable route, `{ fetch(request) }`. Nitro mounts it as a route, and you can call `fetch()` with a Web `Request`. In a ViteHub app, the `Request` carries the [Standard Context](/docs/reference/runtime-context#standard-context) of the event, so `getStandardContext(request)` and the Auth helpers accept it.
 
 With `createConnectionsHandler()`, pass `actor` as one of these:
 

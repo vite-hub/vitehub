@@ -1,12 +1,13 @@
 ---
 title: Runtime events
+navigation.title: Runtime events
 description: The event, policy, approval, stream, and usage records that ViteHub packages share.
-navigation.order: 4
-navigation.group: Reference
+navigation.order: 63
+navigation.group: Runtime and output
 icon: i-lucide-activity
 ---
 
-Runtime events record what happened across ViteHub packages. `@vite-hub/runtime` owns them, with capability handles and wait-until behavior. [Runtime Context](/docs/runtime/context) carries them.
+Runtime events record what happened across ViteHub packages. `@vite-hub/runtime` owns them, with capability handles and wait-until behavior. [Runtime Context](/docs/reference/runtime-context) carries them.
 
 ## Trace Event
 

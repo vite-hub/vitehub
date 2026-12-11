@@ -30,13 +30,69 @@ if (error) {
 }
 ```
 
-`Result<T, Code>` and `ResultError<Code>` from `vite-hub/runtime` type this tuple. Packages define their codes with [`defineErrors()`](/docs/runtime/errors) from `vite-hub/runtime`. Each code has a `why`, a `fix`, and a page in the diagnostics of its primitive, such as [KV diagnostics](/docs/kv/diagnostics). `error.docs` opens that page. [All diagnostics](/docs/reference/diagnostics) lists every primitive.
+`Result<T, Code>` and `ResultError<Code>` from `vite-hub/runtime` type this tuple. Packages define their codes with [`defineErrors()`](#define-a-catalog) from `vite-hub/runtime`. Each code has a `why`, a `fix`, and a page in the diagnostics of its primitive, such as [KV diagnostics](/docs/kv/diagnostics). `error.docs` opens that page. [All diagnostics](/docs/reference/diagnostics) lists every primitive.
 
 A catalog code can give static or computed `data`, which stays in memory. Each factory infers its data type. `ResultError<Code, Data>` names it; without it, `data` is `unknown`. The `toJSON()` type keeps the literal code and name and matches Nostics `Diagnostic`, so `formatDiagnostic()` accepts catalog errors. Nostics requires `data` in its serializer type, but runtime JSON still omits it. Read `data` from the error itself.
 
+## Define a catalog
+
+`defineErrors()` takes the codes and the base URL of their docs pages. It returns one function for each code. Each function creates a `ResultError` with that code.
+
+```ts [server/utils/list-orders.ts]
+import { defineErrors, type Result } from 'vite-hub/runtime'
+
+const errors = defineErrors({
+  docs: 'https://example.com/docs/errors',
+  codes: {
+    ORDERS_INVALID_LIMIT: { why: '`limit` must be a positive integer.', fix: 'Pass a positive integer.' },
+  },
+})
+
+export async function listOrders(limit: number): Promise<Result<string[], 'ORDERS_INVALID_LIMIT'>> {
+  if (!Number.isInteger(limit) || limit <= 0) return [errors.ORDERS_INVALID_LIMIT(), undefined]
+  return [undefined, []]
+}
+```
+
+- `docs` is the base URL. The `docs` link of an error is `<docs>/<code in lowercase>`, such as `https://example.com/docs/errors/orders_invalid_limit`.
+- `Result<Data, Code>` is the tuple type. When `error` is `undefined`, `data` has the value.
+- Give each code a real `why` and `fix`. Do not pass a free message as the `why`.
+
+Check `error` first, then use `data`:
+
+```ts [server/api/orders.get.ts]
+import { listOrders } from '../utils/list-orders'
+
+export default {
+  async fetch(request: Request) {
+    const limit = Number(new URL(request.url).searchParams.get('limit') ?? 20)
+    const [error, orders] = await listOrders(limit)
+    if (error) return Response.json(error, { status: 400 })
+    return Response.json(orders)
+  },
+}
+```
+
+`Response.json(error)` calls `error.toJSON()`, so the body has only the public fields.
+
+## `ResultError`
+
+A `ResultError` is a [Nostics](https://github.com/vercel-labs/nostics) diagnostic with a typed `code`.
+
+| Property | Value |
+| --- | --- |
+| `code` and `name` | The code, such as `ORDERS_INVALID_LIMIT`, with its literal type. |
+| `why` | What went wrong. `message` has the same text. |
+| `fix` | What to do next. |
+| `docs` | The link to the page of the code. |
+| `cause` | The lower-level error, such as the provider error. |
+| `data` | Catalog metadata, in memory only. |
+
+`toResultError(diagnostic)` gives a Nostics diagnostic of another catalog the same public serializer. It keeps the same object when it can replace `name` and `toJSON`. Otherwise it makes a copy with the same code, text, cause, data, sources, and stack. You choose which codes you allow and which text is public.
+
 ### Return an error from a route
 
-`toResponse(error)` from `vite-hub/runtime` turns a `ResultError` into a JSON `Response` with `code`, `why`, and `fix`. The status is the `status` of the catalog code, such as 409 for a conflict, or 500 when the code has none. The body never has the `stack`, `cause`, or `data` of the error. Any other Nostics diagnostic gets the same body. A `ViteHubError` answers its `status`, such as 409 for `WORKSPACE_CONFLICT`, or 500 when it has none, with its `code` and its message as `why`. Any other `Error` answers 500 with [`RUNTIME_HIDDEN_ERROR`](/docs/runtime/diagnostics/runtime_hidden_error), because its message can name server details.
+`toResponse(error)` from `vite-hub/runtime` turns a `ResultError` into a JSON `Response` with `code`, `why`, and `fix`. The status is the `status` of the catalog code, such as 409 for a conflict, or 500 when the code has none. The body never has the `stack`, `cause`, or `data` of the error. Any other Nostics diagnostic gets the same body. A `ViteHubError` answers its `status`, such as 409 for `WORKSPACE_CONFLICT`, or 500 when it has none, with its `code` and its message as `why`. Any other `Error` answers 500 with [`RUNTIME_HIDDEN_ERROR`](/docs/development/diagnostics/runtime_hidden_error), because its message can name server details.
 
 In the body of a handler that has already authorized the caller to edit translations:
 
@@ -126,9 +182,23 @@ Browser page evaluation, uploaded Sandbox scripts, standalone Deno deploy runner
 
 Packages that do not follow the error contract yet keep the `ViteHubError` contract from `vite-hub/runtime` for expected portable failures. HTTP boundaries, such as Agent public errors, also keep it. Examples include authentication requirements, provider operation failures, application failures in a Queue handler, and policy rejections. These semantic codes describe an application result instead of a developer defect.
 
-`ViteHubError` copies and freezes its public `name`, `code`, `message`, `details`, and `requestId` when created. `toJSON()` omits its `cause`. Public details must be bounded JSON data.
+- `new ViteHubError(code, message, { details, requestId, cause })` copies and freezes its public `name`, `code`, `message`, `details`, and `requestId` when created.
+- `toJSON()` never includes `cause`. Code and loggers that read the `Error` object can still read it. Public details must be bounded JSON data.
+- `isViteHubError(value)` recognizes an instance or its JSON shape by its `ViteHubError` name, also from another bundled copy.
 
-Use an operational code to choose what your app does. Use a Nostics code to find and fix ViteHub config, build, or runtime code.
+Never put secrets in `message` or `details`. Keep raw provider failures in `cause`. Use an operational code to choose what your app does. Use a Nostics code to find and fix ViteHub config, build, or runtime code.
+
+## Developer diagnostics
+
+Runtime defects of the API itself use Nostics codes `RUNTIME_R####`. These helpers from `vite-hub/runtime` read any thrown value:
+
+| Function | Use |
+| --- | --- |
+| `normalizeRuntimeDiagnosticError(error)` | Make a bounded record of an error. It keeps Nostics codes, fixes, docs links, and source locations, also from JSON records. Causes, details, and sources share a node budget, and all strings share a size budget. Add `{ includeStack: true }` for stacks. |
+| `formatRuntimeDiagnosticError(error)` | Format an error for a terminal or an Agent tool result: code, message, fix, sources, and docs link. It omits causes and stacks. A plain error gives its message. |
+| `isRuntimeDiagnostic(error)` | Recognize a live Nostics error, also from another bundled copy. It rejects serialized records. |
+
+These helpers are for developers. They do not make an error safe for a public response. At that boundary, allow only the codes that you handle, and use `toResultError()` or `ViteHubError`.
 
 <a id="durability"></a>
 
@@ -335,5 +405,5 @@ Keep secrets out of production diagnostics. Put runtime secrets in Server Env an
 ## Related
 
 - [Troubleshooting](/docs/development/troubleshooting)
-- [Runtime events](/docs/runtime/events)
+- [Runtime events](/docs/reference/runtime-events)
 - [Verification](/docs/development/verification)
