@@ -4,7 +4,7 @@ description: Carry trusted caller identity into one Agent Invocation, normalize 
 navigation.order: 33
 navigation.group: History and context
 icon: i-lucide-user-check
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 An Agent Invoker is the trusted identity of the caller for one Invocation.

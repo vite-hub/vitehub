@@ -3,7 +3,7 @@ title: Observability
 description: Send Agent events, request errors, and papercut reports to evlog and PostHog.
 navigation.group: Inspect and evaluate
 navigation.order: 50
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 Set observability once in `vitehub()`. Install `evlog` in the host. Add `posthog-node` to export to PostHog. `service` turns on Agent telemetry and installs `useObservability()`; without it, `observability` registers only Evlog. [Logs](/docs/logs) has its own `logs` key.
