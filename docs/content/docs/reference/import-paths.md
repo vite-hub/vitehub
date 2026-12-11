@@ -214,7 +214,7 @@ ViteHub adapters use `vite-hub/*` imports. You install their optional third-part
 
 ## Owner-package imports
 
-Each `vite-hub/<path>` above re-exports the owner path `@vite-hub/<path>`. Apps import the `vite-hub` path, and Doctor rule [`VHUB0036`](/docs/reference/doctor-rules#vhub0036) reports an owner path in an app. You can install each owner package on its own, for libraries and integrations that do not use `vite-hub`. The overview of [UI](/docs/ui/ai-components#use-without-vitehub), [Docs site](/docs/docs-site#use-without-vitehub), [Comments](/docs/comments#use-without-vitehub), and [WebContainer](/docs/web-container#use-without-vitehub) shows that setup.
+Each `vite-hub/<path>` above re-exports the owner path `@vite-hub/<path>`. Apps import the `vite-hub` path, and Doctor rule [`VHUB0036`](/docs/reference/doctor-rules#vhub0036) reports an owner path in an app. You can install each owner package on its own, for libraries and integrations that do not use `vite-hub`. The overview of [UI](/docs/ui/ai-components#use-without-vitehub), [Docs site](/docs/docs-site/nuxt-app#use-without-vitehub), [Comments](/docs/comments#use-without-vitehub), and [WebContainer](/docs/web-container#use-without-vitehub) shows that setup.
 
 These paths have no `vite-hub` path:
 

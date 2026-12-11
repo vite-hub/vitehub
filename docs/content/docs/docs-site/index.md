@@ -8,7 +8,7 @@ navigation.order: 1
 icon: i-lucide-library
 ---
 
-::product-hero{install="pnpm add @vite-hub/docs" headline="Turn Markdown folders into a Nuxt docs site." tagline="Add `vite-hub/docs/nuxt` in `nuxt.config.ts` for navigation, browser search, `/raw` copies, `llms.txt`, and `/mcp`."}
+::product-hero{install="pnpm add vite-hub @vite-hub/docs" headline="Turn Markdown folders into a Nuxt docs site." tagline="Add `vite-hub/docs/nuxt` in `nuxt.config.ts` for navigation, browser search, `/raw` copies, `llms.txt`, and `/mcp`."}
   :landing-demo{name="docs-site"}
 ::
 
