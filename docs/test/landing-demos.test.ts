@@ -57,6 +57,21 @@ describe("landing demos", () => {
     for (const { code } of landingDemos.sync.files) expect(raw).toContain(code);
   });
 
+  it("includes the copyable Realtime example in the demo tabs and plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("realtime")));
+    const { tabs } = demoTabs(landingDemos.realtime);
+    expect(tabs.map((tab) => tab.kind === "file" ? tab.path : tab.kind)).toEqual([
+      "server/realtime/docs.ts",
+      "src/App.vue",
+      "server/workspaces/docs.ts",
+    ]);
+    expect(tabs[1]).toMatchObject({ kind: "file", code: expect.stringContaining('v-for="person in people"') });
+    for (const { path, code } of landingDemos.realtime.files) {
+      expect(raw).toContain(`[${path}]`);
+      expect(raw).toContain(code);
+    }
+  });
+
   it("shows the delayed reminder as its own step, with the line that delays it", () => {
     const spec = landingDemos.queue;
     const { at, tabs } = demoTabs(spec);
@@ -134,6 +149,7 @@ describe("landing demo final state", () => {
   });
 
   it.each([
+    ["kv", "get2", "server/api/settings.get.ts", "await kv.get"],
     ["source", "intro", "server/api/intro.get.ts", "await useSource"],
     ["source", "articles", "server/collections/articles.ts", "access: 'public'"],
     ["database", "bad", "server/api/notes.post.ts", "readValidatedBody"],

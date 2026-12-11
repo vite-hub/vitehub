@@ -12,13 +12,13 @@ const spec: PinsSpec = {
     },
     {
       "path": "src/App.vue",
-      "code": "<script setup lang=\"ts\">\nimport { EditorContent, useEditor } from '@tiptap/vue-3'\nimport {\n  useRealtimeTiptap,\n} from 'vite-hub/realtime/vue'\nimport PeopleList from './components/PeopleList.vue'\n\n// Everyone on this page edits the same file\nconst realtime = useRealtimeTiptap('docs', 'welcome.md')\nconst { people, history } = realtime\nconst editor = useEditor({\n  extensions: realtime.extensions.value,\n})\n</script>\n\n<template>\n  <PeopleList :people=\"people\" />\n  <EditorContent :editor=\"editor\" />\n  <button @click=\"history.checkpoint()\">\n    Save version\n  </button>\n</template>"
+      "code": "<script setup lang=\"ts\">\nimport { EditorContent, useEditor } from '@tiptap/vue-3'\nimport { useRealtimeTiptap } from 'vite-hub/realtime/vue'\n\nconst realtime = useRealtimeTiptap('docs', 'welcome.md')\nconst { people, history } = realtime\nconst editor = useEditor({\n  extensions: realtime.extensions.value,\n})\n</script>\n\n<template>\n  <ul>\n    <li v-for=\"person in people\" :key=\"person.clientId\" :style=\"{ color: person.color }\">\n      {{ person.name }}\n    </li>\n  </ul>\n  <EditorContent :editor=\"editor\" />\n  <button @click=\"history.checkpoint()\">\n    Save version\n  </button>\n</template>"
+    },
+    {
+      "path": "server/workspaces/docs.ts",
+      "code": "import { defineWorkspace } from 'vite-hub/workspace'\n\n// Memory is for development only.\nexport default defineWorkspace({\n  store: { driver: 'memory' },\n  rules: {\n    '/**': { write: true, mediaType: 'text/markdown' },\n  },\n})"
     }
   ],
-  "config": {
-    "nuxt": "export default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n  vitehub: {\n    host: 'node',\n    // Share rooms through Redis (REDIS_URL) or a Postgres Default Database\n    realtime: true,\n    workspace: true,\n  },\n})",
-    "vite": "import vue from '@vitejs/plugin-vue'\nimport { vitehub } from 'vite-hub'\nimport { defineConfig } from 'vite'\n\nexport default defineConfig({\n  plugins: [\n    vue(),\n    vitehub({\n      host: 'node',\n      // Share rooms through Redis (REDIS_URL) or a Postgres Default Database\n      realtime: true,\n      workspace: true,\n    }),\n  ],\n})"
-  },
   "code": [
     {
       "path": "server/realtime/docs.ts",
