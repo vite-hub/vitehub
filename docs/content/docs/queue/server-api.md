@@ -104,7 +104,7 @@ export default defineQueue<{ url: string }>({
 })
 ```
 
-`delay` is a duration such as `'5m'`, or the `Date` to run at. A number fails with [`RUNTIME_DURATION_INVALID`](/docs/development/diagnostics/runtime_duration_invalid). ViteHub ignores the handler's result and runs the job again after the delay. The attempt counts against `retries.limit`, so the next attempt has a higher `job.attempts`. This is not an error: ViteHub logs no delivery error, and `onError` and `callbackOptions.retry` do not run.
+`delay` is a duration such as `'5m'`, or the `Date` to run at. A number fails with [`RUNTIME_DURATION_INVALID`](/docs/development/runtime-diagnostics/runtime_duration_invalid). ViteHub ignores the handler's result and runs the job again after the delay. The attempt counts against `retries.limit`, so the next attempt has a higher `job.attempts`. This is not an error: ViteHub logs no delivery error, and `onError` and `callbackOptions.retry` do not run.
 
 - In the last attempt, `job.retry()` fails the job with [`QUEUE_RETRY_EXHAUSTED`](/docs/queue/diagnostics/queue_retry_exhausted). On Cloudflare, ViteHub leaves the message to Cloudflare's retry limit so it can reach a configured dead-letter queue, unless `onError` overrides the action. Other providers handle it like other [Queue errors that a retry cannot fix](/docs/queue/limits-and-errors#errors-in-a-queue-handler).
 - The longest delay is 1 hour, because that is the longest wait on Vercel. A longer delay throws [`QUEUE_RETRY_DELAY_TOO_LONG`](/docs/queue/diagnostics/queue_retry_delay_too_long). To wait longer, call `job.retry()` again in the next attempt.
@@ -216,7 +216,7 @@ With the evlog Nitro module, added through `vitehub({ observability })` or by ha
 
 ## Queue enqueue options
 
-If the driver does not support an option, it returns `QUEUE_OPERATION_UNSUPPORTED` without sending the job. See [`capabilities`](#usequeuenamecapabilities). `delay` must be a valid [duration string](/docs/reference/runtime-helpers#write-a-time-as-a-duration) or a `Date`. Where the provider supports `retention`, it must be a valid duration string. A number or an invalid string returns [`RUNTIME_DURATION_INVALID`](/docs/development/diagnostics/runtime_duration_invalid), and an invalid `Date` returns [`RUNTIME_DELAY_INVALID`](/docs/development/diagnostics/runtime_delay_invalid), without sending the job.
+If the driver does not support an option, it returns `QUEUE_OPERATION_UNSUPPORTED` without sending the job. See [`capabilities`](#usequeuenamecapabilities). `delay` must be a valid [duration string](/docs/reference/helpers#write-a-time-as-a-duration) or a `Date`. Where the provider supports `retention`, it must be a valid duration string. A number or an invalid string returns [`RUNTIME_DURATION_INVALID`](/docs/development/runtime-diagnostics/runtime_duration_invalid), and an invalid `Date` returns [`RUNTIME_DELAY_INVALID`](/docs/development/runtime-diagnostics/runtime_delay_invalid), without sending the job.
 
 ### Shared options
 

@@ -7,7 +7,7 @@ navigation.group: Runtime and output
 icon: i-lucide-square-function
 ---
 
-This page lists the functions of `vite-hub/runtime` that server code calls. Apps import them from `vite-hub/runtime`. Libraries import the same names from `@vite-hub/runtime`. [Runtime Context](/docs/reference/runtime-context) covers `getRuntimeContext()` and `createRuntimeContext()`, and [Errors](/docs/reference/errors-diagnostics) covers `defineErrors()`.
+This page lists the functions of `vite-hub/runtime` that server code calls. Apps import them from `vite-hub/runtime`. Libraries import the same names from `@vite-hub/runtime`. [Runtime Context](/docs/reference/context) covers `getRuntimeContext()` and `createRuntimeContext()`, and [Errors](/docs/reference/errors-diagnostics) covers `defineErrors()`.
 
 ## Host bindings
 
@@ -51,7 +51,7 @@ A Runtime Capability is not an Agent Capability. An Agent Capability gives an Ag
 
 ## Traces
 
-`createTraceEventLog()` makes an in-memory log of [Trace Events](/docs/reference/runtime-events#trace-event). `entries()` returns the current entries. The log does not store or stream them.
+`createTraceEventLog()` makes an in-memory log of [Trace Events](/docs/reference/events#trace-event). `entries()` returns the current entries. The log does not store or stream them.
 
 - The default `metadata` policy omits attribute keys that usually hold content, such as `input`, `prompt`, `body`, and `output`, also in nested objects. This omits by key. It does not find secrets: names such as `token` or `authorization` are kept, and so is `error.message`.
 - `{ content: 'content' }` keeps every attribute.
@@ -168,7 +168,7 @@ const head = await readBody(await fetch('https://example.com/'), { maxBytes: 16 
 - `as` is `'text'` (UTF-8, the default) or `'bytes'` (a `Uint8Array`).
 - `maxBytes` must be a finite, non-negative number. An invalid limit throws `RUNTIME_BODY_LIMIT_INVALID`.
 - For a response with an unencoded body, it checks `Content-Length` first. It also counts the bytes from the stream and stops at the first chunk over the limit. For an encoded response, it uses only the stream size, because `Content-Length` can describe the encoded size instead.
-- A body over `maxBytes` throws [`RUNTIME_BODY_TOO_LARGE`](/docs/development/diagnostics/runtime_body_too_large).
+- A body over `maxBytes` throws [`RUNTIME_BODY_TOO_LARGE`](/docs/development/runtime-diagnostics/runtime_body_too_large).
 - `truncate: true` keeps up to `Math.floor(maxBytes)` bytes instead of throwing, then cancels the rest of the stream. It ignores `Content-Length`. In text mode, it drops any incomplete UTF-8 character at the cutoff (up to 3 bytes). In bytes mode, it returns the prefix unchanged.
 
 ## Node process lifecycle
