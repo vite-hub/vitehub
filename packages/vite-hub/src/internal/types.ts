@@ -1,5 +1,5 @@
-import { mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises"
-import { dirname, isAbsolute, join, relative, resolve } from "node:path"
+import { readdir, realpath, rm, stat } from "node:fs/promises"
+import { isAbsolute, join, relative, resolve } from "node:path"
 
 import {
   resolveViteHubProjectRoot,
@@ -7,6 +7,7 @@ import {
   VITEHUB_SERVER_DIRS,
   viteHubNestedGeneratedOwners,
 } from "@vite-hub/internal/build/vite"
+import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { prepareSourceGeneration } from "@vite-hub/source/vite"
 
 import type { ViteHubCliContributingPlugin } from "@vite-hub/internal/cli"
@@ -95,19 +96,6 @@ async function collectGeneratedTypeFiles(
     }
   }
   return files
-}
-
-async function writeFileIfChanged(path: string, contents: string): Promise<void> {
-  let current: string | undefined
-  try {
-    current = await readFile(path, "utf8")
-  }
-  catch (error) {
-    if (errorCode(error) !== "ENOENT") throw error
-  }
-  if (current === contents) return
-  await mkdir(dirname(path), { recursive: true })
-  await writeFile(path, contents, "utf8")
 }
 
 async function writeViteHubTypes(options: ViteHubTypesOptions): Promise<void> {

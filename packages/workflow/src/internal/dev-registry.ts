@@ -1,13 +1,13 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises"
-import { workflowRuntimeModule } from "./runtime-modules.ts"
 import { dirname, relative, resolve } from "node:path"
 
 import { createImportPath } from "@vite-hub/internal/build/paths"
 import { viteHubGeneratedCodeRoot } from "@vite-hub/internal/build/vite"
+import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 
 import { discoverWorkflowDefinitions } from "../discovery.ts"
 import { createWorkflowRegistryContents, installedAgentWorkflowModules, withAgentInvocationRecoveryDefinitions } from "./vite-build.ts"
 
+import { workflowRuntimeModule } from "./runtime-modules.ts"
 import { defaultOpenWorkflowSqlitePath } from "./openworkflow-defaults.ts"
 
 import type { CollectedWorkflowContribution } from "../contributions.ts"
@@ -113,13 +113,6 @@ function localDevWorkflowOptions(workflow: ResolvedWorkflowOptions): ResolvedWor
   return { ...workflow, sqlite: { ...workflow.sqlite, path: defaultOpenWorkflowSqlitePath } }
 }
 
-async function writeIfChanged(file: string, contents: string): Promise<boolean> {
-  const current = await readFile(file, "utf8").catch(() => undefined)
-  if (current === contents) return false
-  await writeFile(file, contents, "utf8")
-  return true
-}
-
 export interface WorkflowDevRegistryFilesOptions {
   /** The Agent files that Agent Workflow entries import. Without them, the Agent package that the app installs. */
   agentModules?: AgentWorkflowModules
@@ -168,7 +161,6 @@ function createWorkflowRequestMiddlewareModule(): string {
  */
 export async function writeWorkflowDevRegistryFiles(options: WorkflowDevRegistryFilesOptions): Promise<WorkflowDevRegistryFiles> {
   const directory = workflowDevGeneratedDirectory(options.projectRoot, options.owner)
-  await mkdir(directory, { recursive: true })
   const names = generatedFilesSeparatePerCommand[options.dev ? "dev" : "build"]
   const registry = resolve(directory, names.registry)
   const plugin = resolve(directory, names.plugin)
@@ -202,7 +194,7 @@ export async function writeWorkflowDevRegistryFiles(options: WorkflowDevRegistry
   }
   const changed: string[] = []
   for (const [file, contents] of files) {
-    if (await writeIfChanged(file, contents)) changed.push(file)
+    if (await writeFileIfChanged(file, contents)) changed.push(file)
   }
   return { changed, middleware, plugin: options.pluginPath ?? plugin }
 }

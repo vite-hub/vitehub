@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { dirname, relative, resolve } from "pathe"
 
 import type { DiscoveredWorkflowDefinition } from "../types.ts"
@@ -45,9 +45,5 @@ function isAgentWorkflow(definition: DiscoveredWorkflowDefinition): boolean {
 /** Writes `.vitehub/workflow.d.ts` when its contents change. */
 export async function writeWorkflowTypes(root: string, definitions: DiscoveredWorkflowDefinition[], importBase = "@vite-hub/workflow"): Promise<void> {
   const file = resolve(root, workflowTypesFile)
-  const contents = createWorkflowTypes(file, definitions, importBase)
-  const current = await readFile(file, "utf8").catch(() => undefined)
-  if (current === contents) return
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, contents, "utf8")
+  await writeFileIfChanged(file, createWorkflowTypes(file, definitions, importBase))
 }

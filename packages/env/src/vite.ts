@@ -649,7 +649,7 @@ function packageEnvModuleWrites(
   owner: ViteHubGeneratedOwner,
   developmentSecretEnvKey?: string,
   developmentSecretGenerated?: boolean,
-): Promise<void>[] {
+) {
   return [
     writeFileIfChanged(viteHubEnvPublicModulePath(root, owner), createPublicEnvModule(publicConfig)),
     writeFileIfChanged(viteHubEnvPublicModuleTypesPath(root), createPublicEnvModuleTypes(publicTypes)),

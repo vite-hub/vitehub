@@ -5,9 +5,10 @@
  * The image runs the server Function of the Vercel build with `VITEHUB_DAEMON=<name>`. It keeps the entries of
  * vercel.json that ViteHub did not write.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
+import { writeFileIfChangedSync } from "@vite-hub/internal/definition-catalog"
 import { isRecord } from "@vite-hub/internal/object"
 import { parseDuration } from "@vite-hub/runtime"
 
@@ -166,10 +167,7 @@ function vercelDaemonFiles(projectRoot: string, daemons: readonly VercelDaemonIn
 export function prepareVercelDaemons(projectRoot: string, daemons: readonly VercelDaemonInput[], buildArgs: readonly string[] = []): string[] {
   const changed: string[] = []
   for (const [path, contents] of Object.entries(vercelDaemonFiles(projectRoot, daemons, buildArgs))) {
-    const file = join(projectRoot, path)
-    if (existsSync(file) && readFileSync(file, "utf8") === contents) continue
-    writeFileSync(file, contents)
-    changed.push(path)
+    if (writeFileIfChangedSync(join(projectRoot, path), contents)) changed.push(path)
   }
   return changed
 }

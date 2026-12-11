@@ -1,8 +1,9 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { rm } from "node:fs/promises"
 import { dirname, resolve } from "node:path"
 
 import { resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { flattenPluginOptions } from "@vite-hub/internal/contributions"
+import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { relativeDefinitionFile } from "@vite-hub/internal/inspect"
 import { contentStoreDefaultWorkspace, contentStoreTypeOf } from "@vite-hub/content/store"
 import { findContentEntry } from "@vite-hub/source/vite"
@@ -100,13 +101,6 @@ const defaultImports = {
 const workspacePluginName = "@vite-hub/workspace/vite"
 const databasePluginName = "@vite-hub/database/vite"
 const blobPluginName = "@vite-hub/blob/vite"
-
-async function writeFileIfChanged(file: string, contents: string): Promise<void> {
-  const current = await readFile(file, "utf8").catch(() => undefined)
-  if (current === contents) return
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, contents, "utf8")
-}
 
 function absoluteDirs(root: string, directories: readonly string[] | undefined): string[] | undefined {
   return directories?.map(directory => resolve(root, directory))

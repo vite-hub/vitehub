@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
-import { join, resolve } from "node:path"
+import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
+
+import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 
 import type { ConsoleBuildCatalog } from "./build.ts"
 import type { ConsoleSectionId } from "./runtime/sections.ts"
@@ -251,8 +252,5 @@ export async function writeConsoleAppModule(options: ConsoleAppModuleOptions): P
   const { file, active = () => true } = options
   if (!active()) return false
   const contents = renderConsoleAppModule(options, options.development ? undefined : { ...await consoleBuildOf(options.projectRoot), ...options.target })
-  if (await readFile(file, "utf8").catch(() => undefined) === contents) return false
-  await mkdir(resolve(file, ".."), { recursive: true })
-  await writeFile(file, contents, "utf8")
-  return true
+  return writeFileIfChanged(file, contents)
 }

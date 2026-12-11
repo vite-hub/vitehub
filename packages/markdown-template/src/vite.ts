@@ -1,8 +1,9 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
-import { dirname, isAbsolute, resolve, win32 } from "node:path"
+import { readFile, rm } from "node:fs/promises"
+import { isAbsolute, resolve, win32 } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
+import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 
 import {
   markdownTemplateModuleQuery,
@@ -19,20 +20,6 @@ import type { Plugin } from "vite"
 
 export interface HubMarkdownTemplateOptions {
   runtimeImport?: string
-}
-
-async function writeFileIfChanged(path: string, contents: string): Promise<void> {
-  let current: string | undefined
-  try {
-    current = await readFile(path, "utf8")
-  }
-  catch (error) {
-    // SAFETY: Node filesystem failures expose their stable error code through ErrnoException.
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
-  }
-  if (current === contents) return
-  await mkdir(dirname(path), { recursive: true })
-  await writeFile(path, contents, "utf8")
 }
 
 const MARKDOWN_TEMPLATE_ID_PATTERN = /^[^#?]*(?:\.template\.md|\?markdown-template)$/
