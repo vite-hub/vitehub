@@ -22,8 +22,10 @@ export function createLogBuffer(
     throw viteHubErrorDiagnostics.VITE_HUB_LOGS_MAX_ENTRIES_INVALID();
   if (!Number.isSafeInteger(maxEntryBytes) || maxEntryBytes < 256 || maxEntryBytes > 262_144)
     throw viteHubErrorDiagnostics.VITE_HUB_LOGS_MAX_ENTRY_BYTES_INVALID();
-  const entries: LogEntry[] = [];
-  const retainedIds = new Set<string>();
+  const entries: Array<LogEntry | undefined> = [];
+  const retainedIndex = new Map<string, number>();
+  let nextSequence = 0;
+  let size = 0;
   let dropped = 0;
   const encoder = new TextEncoder();
   function append(entry: LogEntry): void {
@@ -34,13 +36,17 @@ export function createLogBuffer(
         return;
       }
       const snapshot = v.parse(logEntrySchema, JSON.parse(serialized));
-      if (retainedIds.has(snapshot.id)) return;
-      retainedIds.add(snapshot.id);
-      entries.push(snapshot);
-      if (entries.length > maxEntries) {
-        retainedIds.delete(entries.shift()!.id);
+      if (retainedIndex.has(snapshot.id)) return;
+      const slot = nextSequence % maxEntries;
+      if (size === maxEntries) {
+        retainedIndex.delete(entries[slot]!.id);
         dropped++;
+      } else {
+        size++;
       }
+      entries[slot] = snapshot;
+      retainedIndex.set(snapshot.id, nextSequence);
+      nextSequence++;
     } catch {
       dropped++;
     }
@@ -56,21 +62,20 @@ export function createLogBuffer(
     async query(input, queryOptions) {
       queryOptions?.signal?.throwIfAborted();
       const query = parseLogQuery(input);
-      const afterIndex = query.after
-        ? entries.findIndex((entry) => entry.id === query.after)
-        : -1;
-      if (query.after && afterIndex === -1) throw logCursorExpiredError();
-      const cursorIndex = query.after
-        ? entries.length
+      const afterSeq = query.after ? retainedIndex.get(query.after) : undefined;
+      if (query.after && afterSeq === undefined) throw logCursorExpiredError();
+      const cursorSeq = query.after
+        ? nextSequence
         : query.cursor
-          ? entries.findIndex((entry) => entry.id === query.cursor)
-          : entries.length;
-      if (cursorIndex === -1) throw logCursorExpiredError();
-      const stopIndex = query.after ? afterIndex + 1 : 0;
+          ? retainedIndex.get(query.cursor)
+          : nextSequence;
+      if (cursorSeq === undefined) throw logCursorExpiredError();
+      const oldestSeq = nextSequence - size;
+      const stopSeq = query.after ? afterSeq! + 1 : oldestSeq;
       const text = query.text?.toLowerCase();
       const page: LogEntry[] = [];
-      for (let index = cursorIndex - 1; index >= stopIndex; index--) {
-        const entry = entries[index]!;
+      for (let seq = cursorSeq - 1; seq >= stopSeq; seq--) {
+        const entry = entries[seq % maxEntries]!;
         if (query.level && entry.level !== query.level) continue;
         if (query.service && entry.service !== query.service) continue;
         if (text && !JSON.stringify(entry).toLowerCase().includes(text)) continue;
@@ -100,7 +105,9 @@ export function createLogBuffer(
     },
     clear() {
       entries.length = 0;
-      retainedIds.clear();
+      retainedIndex.clear();
+      nextSequence = 0;
+      size = 0;
       dropped = 0;
     },
   };
