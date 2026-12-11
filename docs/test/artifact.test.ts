@@ -55,6 +55,18 @@ describe("Cloudflare docs artifact", () => {
     expect(await response.text()).toContain(content);
   });
 
+  it("scopes the Workflow landing matrix without filtering the full support page", async () => {
+    async function matrixRows(path: string) {
+      const response = await server.fetch(path, { headers: { accept: "text/html" } });
+      expect(response.status).toBe(200);
+      const html = await response.text();
+      return [...html.matchAll(/<tr\b[^>]*\bdata-row="([^"]+)"/g)].map((match) => match[1]);
+    }
+
+    expect(await matrixRows("/docs/workflows")).toEqual(["workflow"]);
+    expect(await matrixRows("/docs/frameworks-hosts/support-matrix")).toEqual(expect.arrayContaining(["workflow", "schedule", "workspace"]));
+  });
+
   it("writes one _redirects rule for each path, as Cloudflare rejects a second one", () => {
     const sources = readFileSync(resolve(docsRoot, ".output/public/_redirects"), "utf8")
       .split("\n")
