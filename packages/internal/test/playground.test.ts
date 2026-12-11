@@ -91,7 +91,8 @@ describe("workspacePageSlug", () => {
 describe("readZipFiles", () => {
   it("reads stored and deflated files and skips folders", async () => {
     const files = await readZipFiles(zip([{ name: "p/", data: "" }, { name: "p/a.txt", data: "hello" }, { name: "p/b.txt", data: "x".repeat(500), method: 8 }]))
-    expect(files).toEqual({ "p/a.txt": "hello", "p/b.txt": "x".repeat(500) })
+    const encoder = new TextEncoder()
+    expect(files).toEqual({ "p/a.txt": encoder.encode("hello"), "p/b.txt": encoder.encode("x".repeat(500)) })
   })
 
   it.each([

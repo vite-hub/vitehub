@@ -81,12 +81,11 @@ export function readManifest(source: string | undefined): Manifest {
 }
 
 /**
- * The package that the `dev` script of a fixture runs, when it is in `devDependencies`. A snapshot installs
- * `dependencies` only, so the workspace could not start that dev server.
+ * The package that the `dev` script runs, when it is in `devDependencies` but not in the snapshot.
  */
-export function devServerInDevDependencies(manifest: Manifest): string | undefined {
+export function missingSnapshotDevServer(manifest: Manifest, dependencies: Record<string, string>): string | undefined {
   const command = manifest.scripts.dev?.trim().split(/\s+/)[0]
-  return command && command in manifest.devDependencies && !(command in manifest.dependencies) ? command : undefined
+  return command && Object.hasOwn(manifest.devDependencies, command) && !Object.hasOwn(dependencies, command) ? command : undefined
 }
 
 /**
@@ -96,7 +95,7 @@ export function devServerInDevDependencies(manifest: Manifest): string | undefin
 export function snapshotDependencies(manifest: Manifest, source: { fixture: string, include?: readonly string[] }): Record<string, string> {
   const dependencies = { ...manifest.dependencies }
   for (const name of source.include ?? []) {
-    const specifier = manifest.devDependencies[name]
+    const specifier = Object.hasOwn(manifest.devDependencies, name) ? manifest.devDependencies[name] : undefined
     if (specifier === undefined) throw docsErrorDiagnostics.DOCS_RUNNABLE_INCLUDE_MISSING({ fixture: source.fixture, name })
     dependencies[name] = specifier
   }
@@ -234,9 +233,9 @@ export async function buildTutorialSnapshots(input: {
 
   const allPlans = await Promise.all(input.tutorials.map(async (tutorial) => {
     const source = readManifest(await readFile(resolve(input.fixturesDir, tutorial.fixture, "package.json"), "utf8"))
-    const devServer = devServerInDevDependencies(source)
-    if (devServer) throw docsErrorDiagnostics.DOCS_RUNNABLE_DEV_SERVER_MISSING({ fixture: tutorial.fixture, name: devServer })
     const dependencies = snapshotDependencies(source, tutorial)
+    const devServer = missingSnapshotDevServer(source, dependencies)
+    if (devServer) throw docsErrorDiagnostics.DOCS_RUNNABLE_DEV_SERVER_MISSING({ fixture: tutorial.fixture, name: devServer })
     const local = localDependencies(dependencies, isPublicWorkspacePackage)
     return { tutorial, source, dependencies, local, packages: closure(local) }
   }))

@@ -6,6 +6,7 @@ import { crc32 } from "node:zlib"
 import { encodePlaygroundLink } from "@vite-hub/internal/playground"
 import { describe, expect, it } from "vitest"
 
+import { zipFiles } from "../../ui/src/playground/zip.ts"
 import { runInit } from "../src/setup/init.ts"
 import { createProject } from "./setup-helpers.ts"
 
@@ -156,6 +157,19 @@ describe("vitehub init --from", () => {
     expect(existsSync(join(parent, "app", "server/index.ts"))).toBe(true)
   })
 
+  it.each(["", "?example=kv"])("finds manifests below a non-root app base (%s)", async (query) => {
+    const parent = await createProject()
+    const nested = `${origin}/portal/_tutorials/projects/`
+    const routes = {
+      [`${nested}docs-try-playground.json`]: JSON.stringify({ defaultExample: "kv", schemaVersion: 1 }),
+      [`${nested}docs-try-playground--kv.json`]: manifest(baseFiles),
+    }
+    const result = await run(["app", "--from", `${origin}/portal/docs/try/playground${query}`, "--yes", "--no-install"], parent, { routes })
+    expect(result.exitCode, result.stderr).toBe(0)
+    expect(result.urls.at(-1)).toBe(`${nested}docs-try-playground--kv.json`)
+    expect(await readFile(join(parent, "app", "server/index.ts"), "utf8")).toBe(baseFiles["server/index.ts"])
+  })
+
   it("applies the edits of #code, lists them in the plan, and skips automatic install", async () => {
     const parent = await createProject()
     const edited = { ...baseFiles, "server/index.ts": "export default 2\n", "server/new.ts": "export {}\n" } as Record<string, string>
@@ -229,6 +243,19 @@ describe("vitehub init --from", () => {
     expect(result.spawned).toEqual([])
     expect(result.stderr).toContain("Local zip archives are not installed automatically")
     expect(result.urls).toEqual([])
+  })
+
+  it("imports the Workspace zip with edited text and unchanged binary bytes", async () => {
+    const parent = await createProject()
+    const edited = "export default 'edited'\n"
+    const asset = Buffer.from([0x00, 0xFF, 0xC0, 0x80])
+    const zip = zipFiles({ ...baseFiles, "public/asset.bin": asset, "server/index.ts": edited }, "vitehub-kv")
+    await writeFile(join(parent, "vitehub-kv.zip"), zip)
+    const result = await run(["app", "--from", "vitehub-kv.zip", "--yes"], parent)
+    expect(result.exitCode, result.stderr).toBe(0)
+    expect(result.spawned).toEqual([])
+    expect(await readFile(join(parent, "app", "server/index.ts"), "utf8")).toBe(edited)
+    expect(await readFile(join(parent, "app", "public/asset.bin"))).toEqual(asset)
   })
 
   it("refuses a zip that is missing, has a traversal path, or has a .git file", async () => {
