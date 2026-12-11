@@ -1,7 +1,10 @@
 /**
- * Contract: `installCompress` sets up response compression in the server runtime from a resolved policy.
- * This is a stub that does nothing; the runtime install replaces it.
+ * Contract: Web and edge runtime installer for `@vite-hub/compress`.
+ * Wraps `nitroApp.fetch` with response compression and ETag validation using Web codecs.
+ * Does not import `node:*`. Stub body until the runtime installer lands.
  */
-import type { CompressInstallOptions } from "../types.ts"
+import type { CompressInstallOptions, NitroAppLike } from "./shared.ts"
 
-export function installCompress(_options: CompressInstallOptions): void {}
+export type { CompressInstallOptions, NitroAppLike }
+
+export function installCompress(_nitroApp: NitroAppLike, _options: CompressInstallOptions): void {}

@@ -1,7 +1,9 @@
 /**
  * Contract: resolves validated compression options into a host- and environment-specific `ResolvedCompressPlan`
- * and static asset precompression config. Callers rely on exact host/mode/dev semantics across Node, Cloudflare,
- * Vercel, Netlify, and Deno. This module is pure and does not touch files or Nitro config.
+ * including static asset precompression config (`plan.staticPrecompress`).
+ * Callers rely on exact host/mode/dev semantics across Node, Cloudflare, Vercel, Netlify, and Deno,
+ * and on `COMPRESS_ENCODINGS_UNSUPPORTED` being thrown if `mode: "always"` leaves no supported encodings on a host.
+ * This module is pure and does not touch files or Nitro config.
  */
 
 import { compressErrors } from "./errors.ts"
@@ -26,14 +28,15 @@ export interface ResolvedCompressPlan extends CompressPolicy {
   staticPrecompress: StaticPrecompressOptions | false
 }
 
-/** Optional resolution context for `resolveCompressPolicy` and `resolveStaticPrecompress`. */
-export interface ResolveCompressPolicyOptions {
+/** Optional resolution context for `resolveCompressPlan`. */
+export interface ResolveCompressPlanOptions {
   dev?: boolean
 }
 
 const VALID_HOSTS: ReadonlySet<string> = new Set<CompressHost>(["node", "cloudflare", "vercel", "netlify", "deno"])
 
-function assertCompressHost(host: unknown): asserts host is CompressHost {
+/** Asserts that `host` is a supported `CompressHost`, throwing `COMPRESS_OPTION_INVALID` otherwise. */
+export function assertCompressHost(host: unknown): asserts host is CompressHost {
   if (typeof host !== "string" || !VALID_HOSTS.has(host)) {
     throw compressErrors.COMPRESS_OPTION_INVALID({
       expected: '"node", "cloudflare", "vercel", "netlify", or "deno"',
@@ -55,10 +58,10 @@ function resolveEncodingsForHost(encodings: readonly Encoding[], host: CompressH
  * Resolves `CompressOption` for a target `host` and environment (`dev` vs built output).
  * Returns `undefined` when compression is disabled (`false` or `undefined`).
  */
-export function resolveCompressPolicy(
+export function resolveCompressPlan(
   options: CompressOption | undefined,
   host: CompressHost,
-  opts: ResolveCompressPolicyOptions = {},
+  opts: ResolveCompressPlanOptions = {},
 ): ResolvedCompressPlan | undefined {
   assertCompressHost(host)
   const normalized = normalizeCompressOptions(options)
@@ -107,22 +110,18 @@ export function resolveCompressPolicy(
     }
   }
 
+  const encodings = resolveEncodingsForHost(normalized.encodings, host)
+  if (encodings.length === 0) {
+    throw compressErrors.COMPRESS_ENCODINGS_UNSUPPORTED({
+      encodings: normalized.encodings,
+      host,
+    })
+  }
+
   return {
     ...base,
     compressor: "server",
-    encodings: resolveEncodingsForHost(normalized.encodings, host),
+    encodings,
     staticPrecompress: !dev && host === "node" ? staticPrecompressFor(normalized.static) : false,
   }
-}
-
-/**
- * Resolves Nitro's `compressPublicAssets` setting for static files on `host`.
- * Returns `{ gzip: true, brotli: true, zstd: true }` only on Node built output when `static` is enabled and `mode` is not `"off"`.
- */
-export function resolveStaticPrecompress(
-  options: CompressOption | undefined,
-  host: CompressHost,
-  opts: ResolveCompressPolicyOptions = {},
-): StaticPrecompressOptions | false {
-  return resolveCompressPolicy(options, host, opts)?.staticPrecompress ?? false
 }

@@ -1,23 +1,27 @@
 /**
- * Contract: the Vite entry of `@vite-hub/compress`. It exports the runtime installer module specifier,
- * option normalization, host policy planning, error catalog, and the `hubCompress` Vite plugin.
- * `hubCompress` validates options eagerly on call so invalid configuration throws immediately.
+ * Contract: the Vite entry of `@vite-hub/compress`. It exports option normalization,
+ * host plan resolution, the error catalog, and the `hubCompress` Vite plugin.
+ * `hubCompress` validates options (and explicit host when provided) eagerly on call,
+ * resolves the runtime installer via `ownModule` (`runtime/install.node` on Node, `runtime/install` otherwise),
+ * and installs the Nitro middleware whenever `etag || encodings.length > 0`.
  */
 
 import { resolve } from "node:path"
 
-import { createNoExternalAddition, isServerEnvironment, resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
+import { ownModule } from "@vite-hub/internal/build/paths"
+import { createNoExternalAddition, getDeploymentHost, isServerEnvironment, resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
+import { detectHost } from "@vite-hub/internal/deployment"
 import { resolveHost } from "@vite-hub/internal/hosting"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 
 import { compressErrors, type CompressErrorCode } from "./errors.ts"
 import { normalizeCompressOptions, type NormalizedCompressOptions } from "./options.ts"
 import {
-  resolveCompressPolicy,
-  resolveStaticPrecompress,
+  assertCompressHost,
+  resolveCompressPlan,
   type CompressHost,
-  type ResolveCompressPolicyOptions,
+  type ResolveCompressPlanOptions,
   type ResolvedCompressPlan,
   type StaticPrecompressOptions,
 } from "./plan.ts"
@@ -25,15 +29,17 @@ import {
 import type { Plugin } from "vite"
 import type { CompressMode, CompressOption, CompressOptions, CompressPolicy, Encoding } from "./types.ts"
 
-/** Module specifier injected into Nitro builds to install response compression. */
-export const compressRuntimeModule = "@vite-hub/compress/runtime/install"
-
 const packageName = "@vite-hub/compress"
 const pluginName = "@vite-hub/compress/vite"
 const generatedNitroPlugin = ".vitehub/nitro/compress/plugin.mjs"
 const mergeNoExternal = createNoExternalAddition(packageName)
 
-export { compressErrors, normalizeCompressOptions, resolveCompressPolicy, resolveStaticPrecompress }
+/** Optional host context passed by `vitehub()` so `hubCompress` does not have to infer the target host. */
+export interface HubCompressContext {
+  host?: CompressHost
+}
+
+export { compressErrors, normalizeCompressOptions, resolveCompressPlan }
 export type {
   CompressErrorCode,
   CompressHost,
@@ -43,7 +49,7 @@ export type {
   CompressPolicy,
   Encoding,
   NormalizedCompressOptions,
-  ResolveCompressPolicyOptions,
+  ResolveCompressPlanOptions,
   ResolvedCompressPlan,
   StaticPrecompressOptions,
 }
@@ -58,15 +64,59 @@ function toRuntimePolicy(plan: ResolvedCompressPlan): CompressPolicy {
   }
 }
 
-function renderCompressNitroPlugin(builtPlan: ResolvedCompressPlan, devPlan: ResolvedCompressPlan): string {
+function shouldInstall(plan: ResolvedCompressPlan): boolean {
+  return plan.etag || plan.encodings.length > 0
+}
+
+function isCloudflarePlugin(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(isCloudflarePlugin)
+  if (!value || typeof value !== "object") return false
+  const name: unknown = Reflect.get(value, "name")
+  return typeof name === "string" && (name === "vite-plugin-cloudflare" || name.startsWith("vite-plugin-cloudflare:"))
+}
+
+function hasWorkerdCondition(config: object): boolean {
+  const environments: unknown = Reflect.get(config, "environments")
+  if (!environments || typeof environments !== "object") return false
+  for (const name of ["nitro", "ssr"]) {
+    const env: unknown = Reflect.get(environments, name)
+    if (!env || typeof env !== "object") continue
+    const resolveConfig: unknown = Reflect.get(env, "resolve")
+    if (!resolveConfig || typeof resolveConfig !== "object") continue
+    const conditions: unknown = Reflect.get(resolveConfig, "conditions")
+    if (Array.isArray(conditions) && conditions.some(condition => condition === "workerd" || condition === "worker")) {
+      return true
+    }
+  }
+  return false
+}
+
+function resolveCompressHost(config: object, explicitHost?: CompressHost): CompressHost {
+  if (explicitHost !== undefined) return explicitHost
+  const nitro = Reflect.get(config, "nitro")
+  const resolved = resolveHost({ hosting: getDeploymentHost(config), nitro }) ?? detectHost()
+  if (resolved) return resolved
+  if (isCloudflarePlugin(Reflect.get(config, "plugins")) || hasWorkerdCondition(config)) return "cloudflare"
+  return "node"
+}
+
+function renderCompressNitroPlugin(
+  host: CompressHost,
+  builtPlan: ResolvedCompressPlan,
+  devPlan: ResolvedCompressPlan,
+): string {
+  const runtimeModule = ownModule(import.meta.url, host === "node" ? "runtime/install.node" : "runtime/install")
   return [
-    `import { installCompress } from ${JSON.stringify(compressRuntimeModule)}`,
+    `import { installCompress } from ${JSON.stringify(runtimeModule)}`,
     "",
     `const builtPolicy = ${JSON.stringify(toRuntimePolicy(builtPlan))}`,
     `const devPolicy = ${JSON.stringify(toRuntimePolicy(devPlan))}`,
     "",
     "export default function viteHubCompressPlugin(nitroApp) {",
-    "  installCompress(nitroApp, { ...(import.meta.dev ? devPolicy : builtPolicy), dev: import.meta.dev })",
+    "  if (import.meta.prerender) return",
+    "  const policy = import.meta.dev ? devPolicy : builtPolicy",
+    "  if (!policy.etag && policy.encodings.length === 0) return",
+    "  installCompress(nitroApp, { ...policy, dev: import.meta.dev })",
     "}",
     "",
   ].join("\n")
@@ -76,9 +126,16 @@ function renderCompressNitroPlugin(builtPlan: ResolvedCompressPlan, devPlan: Res
  * Vite plugin that validates compression options eagerly and configures Nitro compression for the target host.
  * Returns an empty array when `options` is `false`.
  */
-export function hubCompress(options: CompressOption = true): Plugin[] {
+export function hubCompress(options: CompressOption = true, context?: HubCompressContext): Plugin[] {
+  const explicitHost = context?.host
+  if (explicitHost !== undefined) assertCompressHost(explicitHost)
   const normalized = normalizeCompressOptions(options)
   if (!normalized) return []
+  if (explicitHost !== undefined) resolveCompressPlan(options, explicitHost, { dev: false })
+
+  let writtenFile: string | undefined
+  let writtenHost: CompressHost | undefined
+  let setStaticPrecompress = false
 
   const plugin: Plugin = {
     name: pluginName,
@@ -86,23 +143,46 @@ export function hubCompress(options: CompressOption = true): Plugin[] {
     config: {
       order: "pre",
       async handler(config, env) {
+        writtenFile = undefined
+        writtenHost = undefined
+        setStaticPrecompress = false
+
         const configuredNitro = Reflect.get(config, "nitro")
-        const host: CompressHost = resolveHost({ nitro: configuredNitro }) ?? "node"
-        const builtPlan = resolveCompressPolicy(options, host, { dev: false })
-        const devPlan = resolveCompressPolicy(options, host, { dev: true })
+        const host = resolveCompressHost(config, explicitHost)
+        const builtPlan = resolveCompressPlan(options, host, { dev: false })
+        const devPlan = resolveCompressPlan(options, host, { dev: true })
         if (!builtPlan || !devPlan) return
+        if (!shouldInstall(builtPlan) && !shouldInstall(devPlan)) return
 
         const projectRoot = resolveViteHubProjectRoot(config.root || process.cwd())
         const file = resolve(projectRoot, generatedNitroPlugin)
-        await writeFileIfChanged(file, renderCompressNitroPlugin(builtPlan, devPlan))
+        await writeFileIfChanged(file, renderCompressNitroPlugin(host, builtPlan, devPlan))
+        writtenFile = file
+        writtenHost = host
 
         const kit = createNitroServerKit(configuredNitro)
         kit.addPlugin(file, "start")
         if (env?.command !== "serve" && builtPlan.staticPrecompress && kit.config.compressPublicAssets === undefined) {
           kit.config.compressPublicAssets = builtPlan.staticPrecompress
+          setStaticPrecompress = true
         }
         Reflect.set(config, "nitro", kit.config)
       },
+    },
+    async configResolved(config) {
+      if (explicitHost !== undefined || !writtenFile) return
+      const host = resolveCompressHost(config, undefined)
+      if (host === writtenHost) return
+      const builtPlan = resolveCompressPlan(options, host, { dev: false })
+      const devPlan = resolveCompressPlan(options, host, { dev: true })
+      if (!builtPlan || !devPlan) return
+      await writeFileIfChanged(writtenFile, renderCompressNitroPlugin(host, builtPlan, devPlan))
+      writtenHost = host
+      if (setStaticPrecompress && !builtPlan.staticPrecompress) {
+        const nitro: unknown = Reflect.get(config, "nitro")
+        if (nitro && typeof nitro === "object") Reflect.deleteProperty(nitro, "compressPublicAssets")
+        setStaticPrecompress = false
+      }
     },
     configEnvironment(name, config) {
       if (!isServerEnvironment(name, config)) return

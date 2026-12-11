@@ -19,7 +19,11 @@ function withNodeBuilds(exports: PackageExports): PackageExports {
 export default defineConfig({
   pack: {
     ...packDefaults,
-    exports: { ...packDefaults.exports, customExports: withNodeBuilds },
+    exports: {
+      ...packDefaults.exports,
+      exclude: ["runtime/install", "runtime/install.node"],
+      customExports: withNodeBuilds,
+    },
     deps: {
       neverBundle: ["vite"],
       alwaysBundle: [/^@vite-hub\/internal/],

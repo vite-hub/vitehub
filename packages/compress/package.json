@@ -37,15 +37,6 @@
       "node": "./dist/index.node.js",
       "default": "./dist/index.js"
     },
-    "./runtime/install": {
-      "types": "./dist/runtime/install.d.ts",
-      "workerd": "./dist/runtime/install.js",
-      "worker": "./dist/runtime/install.js",
-      "browser": "./dist/runtime/install.js",
-      "edge-light": "./dist/runtime/install.js",
-      "node": "./dist/runtime/install.node.js",
-      "default": "./dist/runtime/install.js"
-    },
     "./vite": {
       "types": "./dist/vite.d.ts",
       "import": "./dist/vite.js",

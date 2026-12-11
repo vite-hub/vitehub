@@ -1,12 +1,13 @@
 /**
  * Contract: validates and normalizes `CompressOption` values from `vitehub()` or `hubCompress()`.
- * Callers rely on receiving either `null` (compression disabled) or a complete `NormalizedCompressOptions`
+ * Callers rely on receiving either `undefined` (compression disabled) or a complete `NormalizedCompressOptions`
  * with deduplicated valid encodings, non-negative integer threshold, and `"/"`-prefixed excludes.
  * Invalid values throw `COMPRESS_OPTION_INVALID`. This module does not resolve host-specific policies.
  */
 
 import { isPlainRecord } from "@vite-hub/internal/object"
 
+import { DEFAULT_ENCODINGS, DEFAULT_THRESHOLD } from "./defaults.ts"
 import { compressErrors } from "./errors.ts"
 
 import type { CompressMode, CompressOption, Encoding } from "./types.ts"
@@ -14,12 +15,6 @@ import type { CompressMode, CompressOption, Encoding } from "./types.ts"
 const VALID_MODES: ReadonlySet<string> = new Set<CompressMode>(["auto", "always", "off"])
 const VALID_ENCODINGS: ReadonlySet<string> = new Set<Encoding>(["zstd", "br", "gzip"])
 const VALID_OPTION_KEYS: ReadonlySet<string> = new Set(["encodings", "etag", "exclude", "mode", "static", "threshold"])
-
-/** Default encoding preference order when `encodings` is omitted. */
-export const defaultCompressEncodings: readonly Encoding[] = ["zstd", "br", "gzip"]
-
-/** Default minimum response size in bytes before compression runs. */
-export const defaultCompressThreshold = 1024
 
 /** Validated and fully populated compression options. */
 export interface NormalizedCompressOptions {
@@ -64,7 +59,7 @@ function normalizeBoolean(option: "etag" | "static", value: unknown): boolean {
 }
 
 function normalizeEncodings(value: unknown): Encoding[] {
-  if (value === undefined) return [...defaultCompressEncodings]
+  if (value === undefined) return [...DEFAULT_ENCODINGS]
   if (!Array.isArray(value)) {
     throw compressErrors.COMPRESS_OPTION_INVALID({
       expected: 'a non-empty array of "zstd", "br", and "gzip"',
@@ -98,7 +93,7 @@ function normalizeEncodings(value: unknown): Encoding[] {
 }
 
 function normalizeThreshold(value: unknown): number {
-  if (value === undefined) return defaultCompressThreshold
+  if (value === undefined) return DEFAULT_THRESHOLD
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
     throw compressErrors.COMPRESS_OPTION_INVALID({
       expected: "a non-negative whole number",
@@ -138,18 +133,18 @@ function normalizeExclude(value: unknown): string[] {
 
 /**
  * Validates and normalizes `CompressOption`.
- * Returns `null` when compression is disabled (`false` or `undefined`), or a normalized options object.
+ * Returns `undefined` when compression is disabled (`false` or `undefined`), or a normalized options object.
  */
-export function normalizeCompressOptions(options: CompressOption | undefined): NormalizedCompressOptions | null {
-  if (options === undefined || options === false) return null
+export function normalizeCompressOptions(options: CompressOption | undefined): NormalizedCompressOptions | undefined {
+  if (options === undefined || options === false) return undefined
   if (options === true) {
     return {
-      encodings: [...defaultCompressEncodings],
+      encodings: [...DEFAULT_ENCODINGS],
       etag: true,
       exclude: [],
       mode: "auto",
       static: true,
-      threshold: defaultCompressThreshold,
+      threshold: DEFAULT_THRESHOLD,
     }
   }
   if (!isPlainRecord(options)) {

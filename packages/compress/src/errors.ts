@@ -7,6 +7,7 @@
 import { defineErrors } from "@vite-hub/runtime"
 
 import type { ErrorCatalog } from "@vite-hub/runtime"
+import type { Encoding } from "./types.ts"
 
 type CompressOptionInvalidData = {
   expected: string
@@ -14,10 +15,19 @@ type CompressOptionInvalidData = {
   value: unknown
 }
 
+type CompressEncodingsUnsupportedData = {
+  encodings: readonly Encoding[]
+  host: string
+}
+
 type CompressErrorCodes = {
   COMPRESS_OPTION_INVALID: {
     fix: (data: CompressOptionInvalidData) => string
     why: (data: CompressOptionInvalidData) => string
+  }
+  COMPRESS_ENCODINGS_UNSUPPORTED: {
+    fix: (data: CompressEncodingsUnsupportedData) => string
+    why: (data: CompressEncodingsUnsupportedData) => string
   }
 }
 
@@ -41,6 +51,12 @@ export const compressErrors: ErrorCatalog<CompressErrorCodes> = /*#__PURE__*/ de
         `\`${option}\` cannot be ${formatOptionValue(value)}. Expected ${expected}.`,
       fix: ({ expected, option }: CompressOptionInvalidData) =>
         `Set \`${option}\` to ${expected}, or remove it to use the default.`,
+    },
+    COMPRESS_ENCODINGS_UNSUPPORTED: {
+      why: ({ encodings, host }: CompressEncodingsUnsupportedData) =>
+        `None of the configured encodings (${encodings.map(encoding => JSON.stringify(encoding)).join(", ")}) can run on the ${JSON.stringify(host)} host when \`mode\` is "always". Only Node supports server-side zstd.`,
+      fix: ({ host }: CompressEncodingsUnsupportedData) =>
+        `Add "br" or "gzip" to \`encodings\`, remove \`encodings\` to use the default, or switch \`mode\` to "auto" so ${JSON.stringify(host)} handles compression.`,
     },
   },
 })

@@ -335,36 +335,70 @@ describe.each([
   })
 
   describe("rule 10: 304 Not Modified", () => {
-    const headers = {
-      ...html,
-      "cache-control": "max-age=60",
-      expires: "Thu, 01 Jan 2099 00:00:00 GMT",
-      date: "Thu, 01 Jan 2026 00:00:00 GMT",
-      "content-location": "/page",
-      "set-cookie": "a=1",
-      "x-custom": "1",
+    const buildHeaders = () => {
+      const headers = new Headers({
+        ...html,
+        "accept-ranges": "bytes",
+        "access-control-allow-credentials": "true",
+        "access-control-allow-origin": "https://app.example",
+        "cache-control": "max-age=60",
+        "content-digest": "sha-256=:x:",
+        "content-encoding": "identity",
+        "content-language": "en",
+        "content-length": String(new TextEncoder().encode(text).byteLength),
+        "content-location": "/page",
+        "content-md5": "abc",
+        date: "Thu, 01 Jan 2026 00:00:00 GMT",
+        digest: "SHA-256=x",
+        expires: "Thu, 01 Jan 2099 00:00:00 GMT",
+        "repr-digest": "sha-256=:y:",
+        "strict-transport-security": "max-age=31536000",
+        "transfer-encoding": "chunked",
+        "x-custom": "1",
+        "x-frame-options": "DENY",
+      })
+      headers.append("set-cookie", "a=1; Path=/")
+      headers.append("set-cookie", "b=2; Path=/")
+      return headers
     }
     const tagOf = async () =>
       (await respond(request(), new Response(text, { headers: html }))).headers.get("etag") ?? ""
 
-    it("answers a matching If-None-Match with a bodiless 304 that keeps only the allowed headers", async () => {
+    it("answers a matching If-None-Match with a bodiless 304 keeping Set-Cookie, CORS, and security headers while dropping representation headers", async () => {
       const tag = await tagOf()
       const out = await respond(
         request({ ...gzip, "if-none-match": tag }),
-        new Response(text, { headers }),
+        new Response(text, { headers: buildHeaders() }),
       )
       expect(out.status).toBe(304)
       expect(out.body).toBeNull()
-      expect([...out.headers.keys()].sort()).toEqual([
-        "cache-control",
-        "content-location",
-        "date",
-        "etag",
-        "expires",
-        "vary",
-      ])
+      for (const dropped of [
+        "accept-ranges",
+        "content-digest",
+        "content-encoding",
+        "content-language",
+        "content-length",
+        "content-md5",
+        "content-range",
+        "content-type",
+        "digest",
+        "repr-digest",
+        "transfer-encoding",
+      ]) {
+        expect(out.headers.has(dropped), dropped).toBe(false)
+      }
       expect(out.headers.get("etag")).toBe(tag)
       expect(out.headers.get("vary")).toBe("Accept-Encoding")
+      expect(out.headers.get("cache-control")).toBe("max-age=60")
+      expect(out.headers.get("content-location")).toBe("/page")
+      expect(out.headers.get("date")).toBe("Thu, 01 Jan 2026 00:00:00 GMT")
+      expect(out.headers.get("expires")).toBe("Thu, 01 Jan 2099 00:00:00 GMT")
+      expect(out.headers.getSetCookie()).toEqual(["a=1; Path=/", "b=2; Path=/"])
+      expect(out.headers.get("access-control-allow-origin")).toBe("https://app.example")
+      expect(out.headers.get("access-control-allow-credentials")).toBe("true")
+      expect(out.headers.get("strict-transport-security")).toBe("max-age=31536000")
+      expect(out.headers.get("x-frame-options")).toBe("DENY")
+      expect(out.headers.get("x-custom")).toBe("1")
     })
 
     it("matches *, tag lists and weak against strong", async () => {
@@ -687,6 +721,19 @@ describe("resilience, live flush gating, and observability", () => {
 
     const host = await hostInternal.respondWithDecision(request(all), new Response(text, { headers: html }))
     expect(host.decision).toBe("identity:host")
+
+    const devInternal = createCompressorInternal(createZlibCodecs(), { compressor: "off", dev: true, encodings: [] })
+    const devBuffered = await devInternal.respondWithDecision(request(all), new Response(text, { headers: html }))
+    expect(devBuffered.decision).toBe("identity:dev")
+    const devLive = await devInternal.respondWithDecision(request(all), new Response(live("a", "b"), { headers: html }))
+    expect(devLive.decision).toBe("identity:dev")
+    const devUntagged = await createCompressorInternal(createZlibCodecs(), { compressor: "off", dev: true, encodings: [], etag: false })
+      .respondWithDecision(request(all), new Response(text, { headers: html }))
+    expect(devUntagged.decision).toBe("identity:dev")
+
+    const offInternal = createCompressorInternal(createZlibCodecs(), { compressor: "off", dev: false, encodings: [] })
+    const offDecision = await offInternal.respondWithDecision(request(all), new Response(text, { headers: html }))
+    expect(offDecision.decision).toBe("identity:off")
 
     const tag = encoded.response.headers.get("etag") ?? ""
     const notMod = await nodeInternal.respondWithDecision(

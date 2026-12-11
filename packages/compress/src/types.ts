@@ -35,7 +35,3 @@ export interface CompressPolicy {
   exclude: string[]
   threshold: number
 }
-
-export interface CompressInstallOptions extends CompressPolicy {
-  dev?: boolean
-}

@@ -6,12 +6,11 @@
  */
 import * as zlib from "node:zlib"
 import type { Codec, CodecRegistry } from "./codecs.ts"
-import type { Encoding } from "./types.ts"
+import { DEFAULT_LEVELS } from "./defaults.ts"
 
 const { constants } = zlib
 
-/** Default compression levels used by `node:zlib` codecs. */
-export const DEFAULT_LEVELS: Readonly<Record<Encoding, number>> = { zstd: 3, br: 4, gzip: 6 }
+export { DEFAULT_LEVELS }
 
 type ZlibCompressor = zlib.Gzip | zlib.BrotliCompress | zlib.ZstdCompress
 type Callback = (error: Error | null, result: Uint8Array) => void

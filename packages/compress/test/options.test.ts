@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { compressErrors } from "../src/errors.ts"
 import { normalizeCompressOptions } from "../src/options.ts"
+import { isExcludedPath } from "../src/runtime/shared.ts"
 
 import type { CompressOption } from "../src/types.ts"
 
@@ -18,9 +19,9 @@ function expectInvalidOption(value: unknown): ReturnType<typeof compressErrors.C
 }
 
 describe("normalizeCompressOptions", () => {
-  it("returns null when disabled or omitted", () => {
-    expect(normalizeCompressOptions(undefined)).toBeNull()
-    expect(normalizeCompressOptions(false)).toBeNull()
+  it("returns undefined when disabled or omitted", () => {
+    expect(normalizeCompressOptions(undefined)).toBeUndefined()
+    expect(normalizeCompressOptions(false)).toBeUndefined()
   })
 
   it("populates defaults for true and an empty object", () => {
@@ -109,5 +110,24 @@ describe("normalizeCompressOptions", () => {
     for (const exclude of ["/api", null, 42, [""], ["api/stream"], ["/valid", "missing-slash"], [123]]) {
       expect(expectInvalidOption({ exclude }).why).toContain("`exclude`")
     }
+  })
+})
+
+describe("isExcludedPath", () => {
+  it("matches the exact path and subpaths below it without matching sibling prefixes", () => {
+    expect(isExcludedPath("/api/stream", ["/api/stream"])).toBe(true)
+    expect(isExcludedPath("/api/stream/", ["/api/stream"])).toBe(true)
+    expect(isExcludedPath("/api/stream/events", ["/api/stream"])).toBe(true)
+    expect(isExcludedPath("/api/streaming", ["/api/stream"])).toBe(false)
+    expect(isExcludedPath("/api", ["/api/stream"])).toBe(false)
+  })
+
+  it("handles trailing slashes, root prefix, and empty exclude lists", () => {
+    expect(isExcludedPath("/api/stream", ["/api/stream/"])).toBe(true)
+    expect(isExcludedPath("/api/stream/events", ["/api/stream/"])).toBe(true)
+    expect(isExcludedPath("/api/streaming", ["/api/stream/"])).toBe(false)
+    expect(isExcludedPath("/", ["/"])).toBe(true)
+    expect(isExcludedPath("/anything", ["/"])).toBe(true)
+    expect(isExcludedPath("/api/stream", [])).toBe(false)
   })
 })

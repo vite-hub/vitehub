@@ -2,8 +2,11 @@ import { describe, expectTypeOf, it } from "vitest"
 
 import type { Plugin } from "vite"
 
+import type * as RootEntry from "../src/index.ts"
+import { installCompress as installNodeCompress } from "../src/runtime/install.node.ts"
+import { installCompress as installWebCompress } from "../src/runtime/install.ts"
+import type { CompressInstallOptions, NitroAppLike } from "../src/runtime/shared.ts"
 import type {
-  CompressInstallOptions,
   CompressMode,
   CompressOption,
   CompressOptions,
@@ -14,22 +17,23 @@ import type {
 } from "../src/types.ts"
 import {
   compressErrors,
-  compressRuntimeModule,
   hubCompress,
   normalizeCompressOptions,
-  resolveCompressPolicy,
-  resolveStaticPrecompress,
+  resolveCompressPlan,
   type CompressErrorCode,
   type CompressHost,
+  type HubCompressContext,
   type NormalizedCompressOptions,
+  type ResolveCompressPlanOptions,
   type ResolvedCompressPlan,
   type StaticPrecompressOptions,
 } from "../src/vite.ts"
 
 describe("@vite-hub/compress types", () => {
   it("pins error codes and option/policy/compressor contracts", () => {
-    expectTypeOf<CompressErrorCode>().toEqualTypeOf<"COMPRESS_OPTION_INVALID">()
+    expectTypeOf<CompressErrorCode>().toEqualTypeOf<"COMPRESS_OPTION_INVALID" | "COMPRESS_ENCODINGS_UNSUPPORTED">()
     expectTypeOf(compressErrors.COMPRESS_OPTION_INVALID({ expected: "a boolean", option: "etag", value: 1 }).code).toEqualTypeOf<"COMPRESS_OPTION_INVALID">()
+    expectTypeOf(compressErrors.COMPRESS_ENCODINGS_UNSUPPORTED({ encodings: ["zstd"], host: "cloudflare" }).code).toEqualTypeOf<"COMPRESS_ENCODINGS_UNSUPPORTED">()
 
     expectTypeOf<Encoding>().toEqualTypeOf<"zstd" | "br" | "gzip">()
     expectTypeOf<CompressMode>().toEqualTypeOf<"auto" | "always" | "off">()
@@ -44,6 +48,7 @@ describe("@vite-hub/compress types", () => {
       threshold: number
     }>()
     expectTypeOf<CompressInstallOptions>().toMatchTypeOf<CompressPolicy & { dev?: boolean }>()
+    expectTypeOf<keyof typeof RootEntry>().toEqualTypeOf<"createCompressor">()
     expectTypeOf<Compressor>().toEqualTypeOf<{
       respond(request: Request, response: Response): Promise<Response>
     }>()
@@ -54,14 +59,16 @@ describe("@vite-hub/compress types", () => {
     }>()
   })
 
-  it("pins normalization, planning, and Vite plugin signatures", () => {
-    expectTypeOf<typeof compressRuntimeModule>().toEqualTypeOf<"@vite-hub/compress/runtime/install">()
-    expectTypeOf(normalizeCompressOptions(true)).toEqualTypeOf<NormalizedCompressOptions | null>()
-    expectTypeOf(resolveCompressPolicy(true, "node")).toEqualTypeOf<ResolvedCompressPlan | undefined>()
-    expectTypeOf(resolveStaticPrecompress(true, "node")).toEqualTypeOf<StaticPrecompressOptions | false>()
-    expectTypeOf(hubCompress()).toEqualTypeOf<Plugin[]>()
+  it("pins normalization, planning, runtime installer, and Vite plugin signatures", () => {
+    expectTypeOf(normalizeCompressOptions(true)).toEqualTypeOf<NormalizedCompressOptions | undefined>()
+    expectTypeOf(resolveCompressPlan(true, "node")).toEqualTypeOf<ResolvedCompressPlan | undefined>()
+    expectTypeOf<ResolveCompressPlanOptions>().toEqualTypeOf<{ dev?: boolean }>()
+    expectTypeOf<HubCompressContext>().toEqualTypeOf<{ host?: CompressHost }>()
+    expectTypeOf(hubCompress).toEqualTypeOf<(options?: CompressOption, context?: HubCompressContext) => Plugin[]>()
+    expectTypeOf(installWebCompress).toEqualTypeOf<(nitroApp: NitroAppLike, options: CompressInstallOptions) => void>()
+    expectTypeOf(installNodeCompress).toEqualTypeOf<(nitroApp: NitroAppLike, options: CompressInstallOptions) => void>()
 
-    const plan: ResolvedCompressPlan | undefined = resolveCompressPolicy({ mode: "auto" }, "node")
+    const plan: ResolvedCompressPlan | undefined = resolveCompressPlan({ mode: "auto" }, "node")
     if (plan) {
       expectTypeOf(plan).toMatchTypeOf<CompressPolicy>()
       expectTypeOf(plan.staticPrecompress).toEqualTypeOf<StaticPrecompressOptions | false>()

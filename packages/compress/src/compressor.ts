@@ -10,9 +10,10 @@
  * Does not import `node:*`.
  */
 import type { Codec, CodecRegistry } from "./codecs.ts"
+import { DEFAULT_ENCODINGS, DEFAULT_MAX_BUFFER, DEFAULT_THRESHOLD } from "./defaults.ts"
 import { bodyTag, matches, weaken } from "./etag.ts"
 import { negotiate } from "./negotiate.ts"
-import type { Compressor, CompressorOptions, Encoding } from "./types.ts"
+import type { CompressPolicy, Compressor, CompressorOptions, Encoding } from "./types.ts"
 
 /** Decision recorded by `respondWithDecision` for dev `Server-Timing` observability. */
 export type CompressDecision =
@@ -24,6 +25,8 @@ export type CompressDecision =
   | "identity:negotiated"
   | "identity:live"
   | "identity:host"
+  | "identity:dev"
+  | "identity:off"
   | "not-modified"
   | "not-acceptable"
   | "passthrough"
@@ -35,8 +38,10 @@ export interface CompressResult {
   durationMs: number
 }
 
-/** Internal options extending public `CompressorOptions` with buffer and codec-level tuning. */
+/** Internal options extending public `CompressorOptions` with buffer, level, and decision-label tuning. */
 export interface InternalCompressorOptions extends CompressorOptions {
+  compressor?: CompressPolicy["compressor"]
+  dev?: boolean
   level?: Partial<Record<Encoding, number>>
   maxBuffer?: number
 }
@@ -46,9 +51,6 @@ export interface InternalCompressor extends Compressor {
   respondWithDecision(request: Request, response: Response): Promise<CompressResult>
 }
 
-const DEFAULT_ENCODINGS: readonly Encoding[] = ["zstd", "br", "gzip"]
-const DEFAULT_THRESHOLD = 1024
-const DEFAULT_MAX_BUFFER = 1_048_576
 const DEFAULT_ETAG = true
 
 const MEDIA = new Set([
@@ -72,13 +74,18 @@ type SettledBody =
   | { kind: "live", stream: ReadableStream<Chunk> }
 
 const BYTE_HEADERS = ["accept-ranges", "content-digest", "repr-digest", "digest", "content-md5"]
-const NOT_MODIFIED_HEADERS = [
-  "cache-control",
-  "content-location",
-  "date",
-  "etag",
-  "expires",
-  "vary",
+const REPRESENTATION_HEADERS = [
+  "content-type",
+  "content-length",
+  "content-encoding",
+  "content-language",
+  "content-range",
+  "content-md5",
+  "content-digest",
+  "repr-digest",
+  "digest",
+  "transfer-encoding",
+  "accept-ranges",
 ]
 
 /** Creates an internal compressor backed by the given runtime `codecs`. */
@@ -87,13 +94,20 @@ export function createCompressorInternal(
   options: InternalCompressorOptions = {},
 ): InternalCompressor {
   const {
+    compressor,
+    dev = false,
     encodings = DEFAULT_ENCODINGS,
     level = {},
     threshold = DEFAULT_THRESHOLD,
     maxBuffer = DEFAULT_MAX_BUFFER,
     etag = DEFAULT_ETAG,
   } = options
-  const hostDelegated = encodings.length === 0
+  const codingSkipped = encodings.length === 0
+  const skipDecision: CompressDecision = dev
+    ? "identity:dev"
+    : compressor === "off"
+      ? "identity:off"
+      : "identity:host"
   const offered = encodings.filter(encoding => codecs[encoding] !== undefined)
 
   async function respondWithDecision(request: Request, response: Response): Promise<CompressResult> {
@@ -124,7 +138,7 @@ export function createCompressorInternal(
     let identityRefused = false
     let noTransform = false
 
-    if (!hostDelegated) {
+    if (!codingSkipped) {
       vary(headers)
       noTransform = /(?:^|,)\s*no-transform\s*(?:,|$)/i.test(headers.get("cache-control") ?? "")
       const accept = request.headers.get("accept-encoding")
@@ -147,7 +161,7 @@ export function createCompressorInternal(
     const selected = encoding && candidateCodec ? { encoding, codec: candidateCodec } : undefined
 
     if (!selected && !tagged) {
-      if (hostDelegated) return finish(response, "identity:host")
+      if (codingSkipped) return finish(response, skipDecision)
       const decision: CompressDecision = head
         ? "passthrough"
         : noTransform
@@ -159,8 +173,8 @@ export function createCompressorInternal(
     const settled = await settle(response, maxBuffer)
     if (settled.kind !== "buffered") {
       if (!selected) {
-        const decision: CompressDecision = hostDelegated
-          ? "identity:host"
+        const decision: CompressDecision = codingSkipped
+          ? skipDecision
           : noTransform
             ? "identity:no-transform"
             : "identity:negotiated"
@@ -190,8 +204,8 @@ export function createCompressorInternal(
     headers.set("content-length", String(bytes.byteLength))
 
     if (!selected) {
-      const decision: CompressDecision = hostDelegated
-        ? "identity:host"
+      const decision: CompressDecision = codingSkipped
+        ? skipDecision
         : noTransform
           ? "identity:no-transform"
           : "identity:negotiated"
@@ -276,11 +290,8 @@ function notModified(
   const condition = request.headers.get("if-none-match")
   const safe = request.method === "GET" || request.method === "HEAD"
   if (!safe || status !== 200 || !tag || !condition || !matches(condition, tag)) return
-  const kept = new Headers()
-  for (const name of NOT_MODIFIED_HEADERS) {
-    const value = headers.get(name)
-    if (value !== null) kept.set(name, value)
-  }
+  const kept = new Headers(headers)
+  for (const name of REPRESENTATION_HEADERS) kept.delete(name)
   if (encoding) kept.set("etag", weaken(tag))
   return new Response(null, { status: 304, headers: kept })
 }
