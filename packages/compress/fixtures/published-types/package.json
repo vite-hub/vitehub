@@ -1,0 +1,13 @@
+{
+  "name": "compress-published-types-consumer",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@vite-hub/compress": "file:./vite-hub-compress-0.0.1.tgz",
+    "vite": "^8.3.8",
+    "vue": "^3.5.46"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2"
+  }
+}

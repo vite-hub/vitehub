@@ -85,7 +85,7 @@ curl -sI -H "Accept-Encoding: br" -H 'If-None-Match: W/"<the ETag>"' http://loca
 ```
 
 > [!TIP]
-> To see the choice in dev, set `mode: "always"`. The reply then has a `Server-Timing: vitehub-compress` header.
+> To see a coding in dev, set `mode: "always"`. In dev, every reply has a `Server-Timing: vitehub-compress` header, and its `desc` value names the decision, such as `identity:dev` when the body stays as it is.
 
 ::
 

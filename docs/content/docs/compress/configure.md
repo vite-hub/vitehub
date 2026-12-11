@@ -54,7 +54,7 @@ export default defineConfig({
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `mode` | `"auto"` | `"auto"` lets the host compress where it can. `"always"` compresses in your server on every host. `"off"` turns Compress off. |
+| `mode` | `"auto"` | `"auto"` lets the host compress where it can. `"always"` compresses in your server on every host. `"off"` never compresses. |
 | `etag` | `true` | Add a weak ETag to settled bodies up to 1 MiB, and answer a matching request with 304. |
 | `encodings` | `["zstd", "br", "gzip"]` | The codings that ViteHub may pick, in order of preference. |
 | `threshold` | `1024` | The smallest body size in bytes to compress. Use `0` to compress every body. |
@@ -65,9 +65,11 @@ export default defineConfig({
 
 ## Modes
 
-- `auto`: Node compresses in the server. Cloudflare, Vercel, Netlify, and Deno leave compression to the host. In dev, ViteHub does nothing.
-- `always`: ViteHub compresses in the server on every host, also in dev. Only Node runs zstd.
-- `off`: ViteHub does nothing, even when other options are set.
+- `auto`: Node compresses in the server. Cloudflare, Vercel, Netlify, and Deno leave compression to the host. In dev, ViteHub does not compress.
+- `always`: ViteHub compresses in the server on every host, also in dev. Only Node runs zstd. Cloudflare runs only gzip. Vercel, Netlify, and Deno run brotli and gzip.
+- `off`: ViteHub does not compress, even when other options are set.
+
+In every mode, ViteHub still adds the weak ETag and 304 wrapper while `etag` is `true`. Set `etag: false` to remove it, or set `compress: false` to turn Compress off completely.
 
 Read [Compress hosts](/docs/compress/hosts) for the full table.
 

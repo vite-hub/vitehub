@@ -15,6 +15,9 @@ import * as agentSqliteState from "vite-hub/agent/state"
 import { useAgent, useChat } from "vite-hub/agent/vue"
 import * as authAgent from "vite-hub/auth/agent"
 import { createAuthClient, useUserSession } from "vite-hub/auth/vue"
+import { createCompressor, type Compressor, type Encoding } from "vite-hub/compress"
+import { decodeUrlState, encodeUrlState } from "vite-hub/compress/url"
+import { useUrlState } from "vite-hub/compress/vue"
 import { defineChannel, type ChannelEvent, type ChannelHandler } from "vite-hub/channels"
 import { discord, type ChatMention } from "vite-hub/channels/adapters"
 import type { SandboxDefinition } from "vite-hub/sandbox"
@@ -47,6 +50,13 @@ export const appFacingModules = [
   workspaceLoader,
   workspaceServer,
 ]
+
+export const responseCompressor: Compressor = createCompressor({ encodings: ["br", "gzip"] satisfies Encoding[] })
+export const compressedToken: string = encodeUrlState({ page: 1 })
+export const decodedToken: unknown = decodeUrlState(compressedToken)
+export const urlFilters = useUrlState("f", { page: 1 })
+export const compressDefaults = vitehub({ compress: true })
+export const compressAlways = vitehub({ compress: { mode: "always", encodings: ["gzip"] } })
 
 export const nuxtModule = viteHubNuxtModule
 export const customAuthClient = createAuthClient({ basePath: "/auth" })

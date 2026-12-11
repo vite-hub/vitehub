@@ -40,6 +40,7 @@ To install by hand, add the packages in this table before you enable the feature
 | `browser` | `@vite-hub/browser` |
 | `channels` | `@vite-hub/channels`, and `@vite-hub/agent` for built-in adapters from `vite-hub/channels/adapters` |
 | `server/comments.ts` | `@vite-hub/comments` |
+| `compress` | `@vite-hub/compress` |
 | `connections` | `@vite-hub/connections @vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | Console with Agents | `@libsql/client drizzle-orm@1.0.0-rc.6` |
 | `vite-hub/console/ui` | `@vite-hub/ui @json-render/core @json-render/vue @vueuse/core` |
