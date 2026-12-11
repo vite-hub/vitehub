@@ -9,8 +9,8 @@ icon: i-lucide-circle-alert
 ## Limits
 
 - GitHub App installation tokens expire after 1 hour; `useForge()` caches them until 1 minute before expiry. Pass `refresh: true` to mint a fresh one.
-- GitHub App user tokens expire after 8 hours and refresh tokens after 6 months when user token expiry is enabled. Call `forge.user.refresh()` to exchange them.
-- `VITEHUB_GITHUB_TOKEN`, GitLab, Forgejo, and Gitea tokens have no known expiry, so `expiresAt` is `undefined`.
+- GitHub App user tokens expire after 8 hours and refresh tokens after 6 months when user token expiry is enabled. Use `forge.user.refresh()` to exchange the refresh token for new tokens.
+- `useForge()` doesn't track expiry for `VITEHUB_GITHUB_TOKEN`, GitLab, Forgejo, or Gitea tokens, so `expiresAt` is `undefined`.
 
 ## Errors
 

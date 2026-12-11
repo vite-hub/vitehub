@@ -25,7 +25,7 @@ catch (error) {
 }
 ```
 
-Each code carries a fixed message and minimal details (`git:branch`, `package.json`, `env`, `provider`, or `custom`). Raw variable names, provider keys, package paths, and provider diagnostics stay in `cause`, except `ENV_REQUIRED_MISSING` and `ENV_DECLARATION_INVALID` (which name the non-secret declaration path and variable). If a collision involves a built-in Server Env key such as `env.server.typesafe.apiKey`, either remove your duplicate, move your custom source to that path, or rename your key. `error.toJSON()` exposes `code`, `message`, and `details`, never `cause`.
+Error codes have standard messages and minimal details. Source identifiers include `git:branch`, `package.json`, `env`, `provider`, and `custom`. Raw variable names, provider keys, package paths, and provider diagnostics usually stay in `cause`. `ENV_REQUIRED_MISSING` can name the non-secret declaration path and host variables, and `ENV_DECLARATION_INVALID` can name the paths and variable in a canonical-variable collision. If a collision involves a built-in Server Env key such as `env.server.typesafe.apiKey`, remove your duplicate, move your custom source to that path, or rename your key. `error.toJSON()` exposes `code`, `message`, and `details`, never `cause`.
 
 Wrong declaration helper calls and schema results use `ENV_R####` Nostics codes. Build integration bugs use `ENV_B####`.
 
@@ -64,4 +64,4 @@ Built client code can see Public Env and Vite define values. Put secrets only in
 > [!WARNING]
 > Secret Env adds type friction and hides values by default, but it does not stop every leak. Unseal late. Never return a secret in responses, logs, traces, or Agent output.
 
-A built server validates Server Env on startup, logging one [`ENV_SERVER_VALUES_MISSING`](/docs/env/diagnostics/env_server_values_missing) warning listing every missing required value and its variables while continuing to serve. On Cloudflare, the first request to each isolate runs this check because Workers receive bindings per request. Run `vitehub env check --stage production` before deploying to catch missing values early.
+A built server checks for missing required Server Env values that rely on host variables and have no default. It logs one [`ENV_SERVER_VALUES_MISSING`](/docs/env/diagnostics/env_server_values_missing) warning with the missing declarations and their variable names, then continues serving. This check does not validate values or query providers. On Cloudflare, it runs on the first request to each isolate because Workers receive bindings per request. Run `vitehub env check --stage production` before deploying to catch missing values early.

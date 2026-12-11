@@ -87,9 +87,9 @@ export async function deletePost(id: string): Promise<'deleted' | 'sign-in' | 'f
 }
 ```
 
-- HTML `GET` requests refused by `withAuth()` or an access route still redirect to `access.signIn`, while `403` refusals return plain text `Forbidden.`. `requireAuth()` and `requireAuthorization()` still attach `code` in `error.data`.
-- A `Response` returned from `authorize` goes straight to the client without adding a code.
-- When a Better Auth plugin rejects credentials during session lookup, guards forward the plugin's status, code, and headers instead of `SIGNED_OUT` (`withAuth()` returns the refusal; `requireAuth()`, `requireAuthorization()`, and `requireAbility()` throw an H3 `HTTPError`). For example, the API Key plugin returns `401` or `403` with `data.code: 'INVALID_API_KEY'`. `5xx` Better Auth errors stay `AUTH_PROVIDER_OPERATION_FAILED`.
+- For a signed-out HTML `GET`, `withAuth()` and access routes redirect to `access.signIn` when configured, unless the URL already has `auth_error`. Built-in `FORBIDDEN` refusals from `withAuthorization()` and access routes return plain text `Forbidden.` on HTML `GET`s and JSON `403` with `data.code: 'FORBIDDEN'` on other requests. `requireAuth()` and `requireAuthorization()` put built-in refusal codes in `error.data`.
+- `withAuthorization()` and access routes pass an `authorize` callback's `Response` through without adding a code. `requireAuthorization()` converts it to an H3 `HTTPError`.
+- When a Better Auth plugin rejects credentials during session lookup, guards forward the plugin's status, code, and headers instead of `SIGNED_OUT` (`withAuth()` returns the refusal; `requireAuth()`, `requireAuthorization()`, and `requireAbility()` throw an H3 `HTTPError`). For example, the API Key plugin returns `401` for an unknown key and `403` for a key that's too short, both with `data.code: 'INVALID_API_KEY'`. `5xx` Better Auth errors stay `AUTH_PROVIDER_OPERATION_FAILED`.
 
 ## SIGNED_OUT
 
@@ -101,9 +101,9 @@ The caller is signed in, but the `authorize` callback of the guard or the access
 
 ## AUTH_B0002
 
-A route rule caches or prerenders a route guarded by `access.routes`. Both the build and the dev server stop before bundling because cached or prerendered responses serve one visitor's output to other visitors.
+A route guarded by `access.routes` remains cached or prerendered. The build stops before Nitro bundles the server, and the dev server won't start. A cached or prerendered response could serve an anonymous page or another user's page to the wrong visitor.
 
-The check inspects Nitro route rules (`swr`, `cache`, `isr`, `prerender`, `static`) after all modules, Nuxt config, and `nitro:build:before` hooks run. Any rule covering at least one guarded `GET` or `HEAD` path triggers `AUTH_B0002`, whether wider (`'/**': { prerender: true }` covering `/dashboard/**`) or narrower (`'/dashboard/:id(\\d+)': { swr: 60 }`). Access routes treat only a trailing `/**` as a wildcard; `:`, `*`, and `(` match literally.
+The check inspects Nitro route rules (`swr`, `cache`, `isr`, `prerender`, `static`) after all modules, Nuxt config, and `nitro:build:before` hooks run. `AUTH_B0002` fires only if at least one guarded `GET` or `HEAD` path remains cached or prerendered after the rules are resolved. A wider rule (`'/**': { prerender: true }`) or a narrower rule (`'/dashboard/:id(\\d+)': { swr: 60 }`) can both affect a guarded `/dashboard/**`. The diagnostic names the matching route rule, the cache setting, the method, and the access route. Access routes treat only a trailing `/**` as a wildcard; `:`, `*`, and `(` match literally.
 
 Cache-disabling rules must cover every guarded path: `'/dashboard': { cache: false }` does not disable `'/dashboard/**': { swr: 60 }` for `/dashboard/report`. Disable caching on the guarded pattern itself (for example `'/dashboard/**'`).
 

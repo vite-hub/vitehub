@@ -90,7 +90,7 @@ To support `deriveSecret()`, `seal()`, and `unseal()` through a custom runtime f
 
 The build inlines Public Env values into the bundle, so changing host variables after building has no effect until you rebuild (unlike Nuxt `runtimeConfig.public`, which reads `NUXT_PUBLIC_*` at server start).
 
-To deploy one build across multiple environments or tenants:
+When deploying to multiple environments or tenants:
 
 - Build separately per target with its own values, or
 - Declare the value in `env.server`, read it with `useServerEnv()`, and send it from a server route or SSR payload.
