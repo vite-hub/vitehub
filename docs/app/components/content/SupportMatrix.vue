@@ -10,6 +10,9 @@ import {
 
 type MatrixRow = SupportMatrixRow & { cells: SupportMatrixCell[]; group: string };
 
+const props = defineProps<{ rows?: string }>();
+const only = computed(() => (props.rows ? new Set(props.rows.split(",").map((id) => id.trim())) : undefined));
+
 const hosts = supportMatrixHosts;
 const coverageGroup = "Server primitives";
 const NuxtLink = resolveComponent("NuxtLink");
@@ -22,7 +25,7 @@ const highlighted = computed(() => hosts.findIndex((host) => host.id === route.q
 const groups = computed(() =>
   supportMatrixGroups.map((group) => ({
     ...group,
-    rows: group.rows.map(
+    rows: group.rows.filter((row) => !only.value || only.value.has(row.id)).map(
       (row): MatrixRow => ({
         ...row,
         group: group.label,
@@ -110,7 +113,7 @@ function describe(cell: SupportMatrixCell) {
 
 <template>
   <div class="not-prose my-8">
-    <div class="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3">
+    <div v-if="!only" class="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3">
       <UInput
         v-model="filter"
         icon="i-lucide-search"
@@ -172,7 +175,7 @@ function describe(cell: SupportMatrixCell) {
       @focusout="leave"
     >
       <table
-        class="support-matrix interlaced-matrix w-full border-separate border-spacing-0 pr-12 lg:w-max lg:pr-16"
+        class="support-matrix interlaced-matrix w-full border-separate border-spacing-0 pr-14 lg:w-max lg:pr-16"
         :style="{ '--matrix-columns': hosts.length }"
       >
         <caption class="sr-only">
@@ -194,7 +197,7 @@ function describe(cell: SupportMatrixCell) {
               <component
                 :is="host.to ? NuxtLink : 'span'"
                 :to="host.to"
-                class="relative flex flex-col items-center justify-end gap-2 pb-2 font-mono text-[11px] text-muted transition-colors hover:text-highlighted lg:text-xs"
+                class="relative flex flex-col items-center justify-end gap-2 pb-2 font-mono text-xs text-muted transition-colors hover:text-highlighted"
                 :class="{
                   'text-highlighted': index === hoveredColumn || index === highlighted,
                 }"
@@ -212,7 +215,7 @@ function describe(cell: SupportMatrixCell) {
         </thead>
 
         <tbody v-for="group of visible" :key="group.label">
-          <tr>
+          <tr v-if="!only">
             <th
               :id="group.anchor"
               :colspan="hosts.length + 1"
@@ -252,7 +255,7 @@ function describe(cell: SupportMatrixCell) {
           </tr>
         </tbody>
 
-        <tfoot>
+        <tfoot v-if="!only">
           <tr>
             <th
               scope="row"

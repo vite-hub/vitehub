@@ -41,7 +41,7 @@ Your app controls who can use the chat and stores the conversation history. [His
 
 Use [Observability](/docs/agents/observability) to see what an Agent did, and [Evals](/docs/agents/evals) to test its answers. Add [invocation storage](/docs/agents/invocation-storage) when you need to keep run records after a request ends.
 
-Already have an app? Pick the task you need from the sidebar. [Agent presets](/docs/agents/agent-presets), [child invocations](/docs/agents/controlled-child-invocations), and [runtime policy](/docs/agents/runtime-policy) cover advanced setups.
+Already have an app? Pick the task you need from the sidebar. [Agent presets](/docs/presets/inheritance), [child invocations](/docs/agents/controlled-child-invocations), and [runtime policy](/docs/agents/runtime-policy) cover advanced setups.
 
 ## Next steps
 
