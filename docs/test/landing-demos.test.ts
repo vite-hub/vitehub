@@ -65,6 +65,13 @@ describe("landing demos", () => {
     expect(raw).toContain("```bash [.env]\nT3_WEBHOOK_URL=https://example.com/hooks/vitehub\nT3_WEBHOOK_SECRET=...\n```");
   });
 
+  it("includes the Workflow definition and start route in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("workflows")));
+    for (const { path, code } of landingDemos.workflows.files) {
+      expect(raw).toContain(`\`\`\`ts [${path}]\n${code}\n\`\`\``);
+    }
+  });
+
   it("shows the delayed reminder as its own step, with the line that delays it", () => {
     const spec = landingDemos.queue;
     const { at, tabs } = demoTabs(spec);
