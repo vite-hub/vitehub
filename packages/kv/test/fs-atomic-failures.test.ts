@@ -35,7 +35,7 @@ it("does not publish a hashed claim when writing its key record fails", async ()
   await promises.unlink(records)
   await expect(driver.getItem(key, {})).resolves.toBeNull()
   await expect(driver.setIfAbsentItem?.(key, "retry", 60)).resolves.toBe(true)
-  await expect(driver.getKeys("")).resolves.toEqual([key])
+  await expect(driver.getKeys("", {})).resolves.toEqual([key])
 })
 
 it.each(["getAndDeleteItem", "deleteIfEqualsItem"] as const)("%s rejects a failed unlink and keeps the expiry", async (operation) => {
