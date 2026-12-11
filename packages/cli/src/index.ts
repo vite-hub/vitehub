@@ -372,6 +372,15 @@ function readStageArg(args: readonly string[]): string | undefined {
   return stage
 }
 
+async function getFastStdout(stdout?: ViteHubCliStream): Promise<ViteHubCliStream> {
+  if (stdout) return stdout
+  const write = Reflect.get(globalThis, Symbol.for("vite-hub.internal.stdout-redirect-active")) === true
+    ? (await import("@vite-hub/internal/cli")).getStableStdoutWrite()
+    : process.stdout.write.bind(process.stdout)
+  // SAFETY: Both writers accept the narrower ViteHub stream write signature.
+  return { write: write as ViteHubCliStream["write"] }
+}
+
 export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise<number> {
   const routing = resolveViteHubCliArgs(options.args || process.argv.slice(2))
   const { args, commandArgs, team } = routing
@@ -381,12 +390,9 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
   }
   const baseEnv = options.env || process.env
   const env = team === undefined ? baseEnv : { ...baseEnv, VITEHUB_CONSOLE_TEAM: team }
-  const fastStdout: ViteHubCliStream = {
-    // SAFETY: process.stdout.write matches the narrower ViteHub stream write signature when no custom stdout is provided.
-    write: options.stdout ? options.stdout.write.bind(options.stdout) : process.stdout.write.bind(process.stdout) as ViteHubCliStream["write"],
-  }
   if (args[0] === "-v" || args[0] === "--version") {
-    fastStdout.write(`${await readPackageVersion()}\n`)
+    const stdout = await getFastStdout(options.stdout)
+    stdout.write(`${await readPackageVersion()}\n`)
     return 0
   }
 
@@ -397,7 +403,7 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
     rootHelpCache = await import("./help-cache.ts")
     const cachedRoot = rootHelpCache.readHelpCache(cwd, env)
     if (cachedRoot) {
-      writeRootHelp(cachedRoot.namespaces, cachedRoot.commands, fastStdout)
+      writeRootHelp(cachedRoot.namespaces, cachedRoot.commands, await getFastStdout(options.stdout))
       return 0
     }
   }
