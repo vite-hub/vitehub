@@ -2,8 +2,8 @@
 title: Agent UI
 description: "Let an Agent answer with UI, such as an approval card or a form: define the catalog, prompt the model, check each spec, and render it in Vue."
 seo.title: "Agent UI: cards and forms that an Agent sends"
-navigation.order: 23
-navigation.group: Instructions and tools
+navigation.order: 9
+navigation.group: AI components
 icon: i-lucide-layout-template
 navigation.kind: Guide
 ---

@@ -720,8 +720,15 @@ async function reconcileRemovedStartupSourcesInternal(
     })
   }
   const trackedSources = [...currentSources, ...activeOwners, ...previousSources.filter(isActive), ...pendingDirectoryCleanup]
-  const uniqueSources = trackedSources.filter((source, index) => trackedSources.findIndex(candidate => candidate.key === source.key && candidate.mountPath === source.mountPath) === index)
-  await control.checkpoint(() => writeStartupIndex(store, startupSourcesMetaKey(workspace), uniqueSources.map(({ key, mountPath }) => ({ key, mountPath }))))
+  const seenSources = new Set<string>()
+  const uniqueSources: MaterializedStartupSource[] = []
+  for (const source of trackedSources) {
+    const identity = `${source.key}\0${source.mountPath}`
+    if (seenSources.has(identity)) continue
+    seenSources.add(identity)
+    uniqueSources.push({ key: source.key, mountPath: source.mountPath })
+  }
+  await control.checkpoint(() => writeStartupIndex(store, startupSourcesMetaKey(workspace), uniqueSources))
   if (!uniqueSources.length) {
     workspaces.delete(workspace)
     await control.checkpoint(() => writeStartupIndex(store, startupWorkspacesMetaKey, [...workspaces]))
