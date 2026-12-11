@@ -42,6 +42,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | Realtime | memory | Durable Objects | Redis or Postgres | — | — | Host driver | Postgres or Redis |
 | Sandbox | Docker | CF Sandbox | Vercel Sandbox | Vercel Sandbox | — | Cloudflare / Vercel / Docker | Docker |
 | Schedule | Local / process | Cron triggers | Vercel Cron | Scheduled fn | Deno.cron | Provider Wake | process |
+| Source | Source | Source | Source | Source | Source | Source | Source |
 | Sync | SQLite / libSQL / D1 | SQLite / libSQL / D1 | SQLite / libSQL / D1 + libSQL / D1 / Postgres | SQLite / libSQL / D1 + libSQL / D1 / Postgres | SQLite / libSQL / D1 + libSQL / D1 / Postgres | SQLite / libSQL / D1 | SQLite / libSQL / D1 |
 | Webhooks | Queue + Database | Queue + Database | Queue + Database + libSQL / D1 / Postgres | Queue + Database + libSQL / D1 / Postgres | — | Queue + Database | Queue + Database |
 | Workflow | OpenWorkflow | CF Workflows | Vercel Workflow | OpenWorkflow | OpenWorkflow | Host provider | OpenWorkflow |
@@ -56,6 +57,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | Agent | Nitro | Nitro | Nitro | Nitro | Nitro | Agent routes | Nitro |
 | Auth | Better Auth | Better Auth | Better Auth | Better Auth | Better Auth | Auth route | Better Auth |
 | Channels | Nitro | Nitro | Nitro | Nitro | Nitro | Agent routes | Nitro |
+| CMS | SQLite + filesystem | D1 + R2 | libSQL / D1 + Vercel Blob | libSQL / D1 + Netlify Blobs | libSQL / D1 + S3 | SQLite-compatible Database + Blob | SQLite / libSQL + Blob |
 | Comments | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
 | Connections | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
 | Console | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro routes | Nitro |
