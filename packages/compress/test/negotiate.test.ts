@@ -78,6 +78,16 @@ describe("negotiate", () => {
     expect(encoding("gzip;level=1")).toBe("gzip")
   })
 
+  it("selects identity when identity has a strictly higher q than the best offered encoding", () => {
+    expect(negotiate("gzip;q=0.1, identity;q=1", all)).toEqual({ encoding: undefined, identityRefused: false })
+    expect(negotiate("gzip;q=0.5, identity;q=0.8", ["gzip"])).toEqual({ encoding: undefined, identityRefused: false })
+    expect(negotiate("gzip;q=0.5, identity", ["gzip"])).toEqual({ encoding: undefined, identityRefused: false })
+    expect(negotiate("gzip;q=0.5, *;q=0.8", ["gzip"])).toEqual({ encoding: undefined, identityRefused: false })
+    expect(negotiate("gzip;q=0.5, identity;q=0.5", ["gzip"])).toEqual({ encoding: "gzip", identityRefused: false })
+    expect(negotiate("gzip;q=0.8, identity;q=0.5", ["gzip"])).toEqual({ encoding: "gzip", identityRefused: false })
+    expect(negotiate("gzip;q=0.5", ["gzip"])).toEqual({ encoding: "gzip", identityRefused: false })
+  })
+
   it("detects a refused identity", () => {
     expect(refused("identity;q=0")).toBe(true)
     expect(refused("gzip, identity;q=0")).toBe(true)

@@ -1,7 +1,8 @@
 /**
  * Contract: parses `Accept-Encoding` headers per RFC 9110 section 12.5.3 and selects one offered encoding.
  * Ties go to the earlier entry in `encodings`. `x-gzip` maps to `gzip`, invalid q-values are ignored,
- * and an explicit `q=0` refuses that encoding even if listed again or matched by `*`.
+ * an explicit `q=0` refuses that encoding even if listed again or matched by `*`,
+ * and identity wins when its weight is strictly higher than the best offered encoding.
  * Does not inspect response headers, media types, or compression codecs.
  */
 import type { Encoding } from "./types.ts"
@@ -30,11 +31,15 @@ export function negotiate(header: string | null, encodings: readonly Encoding[])
     weights.set(key, seen === undefined ? weight : seen && weight && Math.max(seen, weight))
   }
   const any = weights.get("*")
+  const identityWeight = weights.get("identity") ?? any
   let encoding: Encoding | undefined
   let best = 0
   for (const candidate of encodings) {
     const weight = weights.get(candidate) ?? any ?? 0
     if (weight > best) [encoding, best] = [candidate, weight]
   }
-  return { encoding, identityRefused: (weights.get("identity") ?? any) === 0 }
+  if (identityWeight !== undefined && identityWeight > best) {
+    encoding = undefined
+  }
+  return { encoding, identityRefused: identityWeight === 0 }
 }

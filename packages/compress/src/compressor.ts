@@ -141,10 +141,11 @@ export function createCompressorInternal(
     if (!codingSkipped) {
       vary(headers)
       noTransform = /(?:^|,)\s*no-transform\s*(?:,|$)/i.test(headers.get("cache-control") ?? "")
-      const accept = request.headers.get("accept-encoding")
+      const accept = clientAcceptEncoding(request)
       const negotiation = negotiate(accept, noTransform ? [] : offered)
       identityRefused = negotiation.identityRefused
-      if (!head && identityRefused && !negotiation.encoding) {
+      if (!head && status >= 200 && status < 300 && identityRefused && !negotiation.encoding) {
+        void response.body?.cancel().catch(() => {})
         return finish(
           new Response(null, { status: 406, headers: { vary: headers.get("vary") ?? "" } }),
           "not-acceptable",
@@ -153,8 +154,13 @@ export function createCompressorInternal(
       encoding = head ? undefined : negotiation.encoding
     }
 
-    const existing = notModified(request, status, headers, encoding)
-    if (existing) return finish(existing, "not-modified")
+    if (etag) {
+      const existing = notModified(request, status, headers, encoding)
+      if (existing) {
+        void response.body?.cancel().catch(() => {})
+        return finish(existing, "not-modified")
+      }
+    }
 
     const tagged = etag && !head && status === 200 && !headers.has("etag")
     const candidateCodec = encoding ? codecs[encoding] : undefined
@@ -201,6 +207,7 @@ export function createCompressorInternal(
       const generated = notModified(request, status, headers, undefined)
       if (generated) return finish(generated, "not-modified")
     }
+    headers.delete("transfer-encoding")
     headers.set("content-length", String(bytes.byteLength))
 
     if (!selected) {
@@ -240,9 +247,17 @@ export function createCompressorInternal(
   }
 }
 
+function clientAcceptEncoding(request: Request): string | null {
+  const cf: unknown = "cf" in request ? Reflect.get(request, "cf") : undefined
+  if (cf && typeof cf === "object") {
+    const value: unknown = Reflect.get(cf, "clientAcceptEncoding")
+    if (typeof value === "string") return value
+  }
+  return request.headers.get("accept-encoding")
+}
+
 function untransformable(response: Response): boolean {
   const { status, headers } = response
-  const contentEncoding = headers.get("content-encoding")?.trim().toLowerCase()
   return (
     status < 200
     || status === 204
@@ -250,7 +265,7 @@ function untransformable(response: Response): boolean {
     || status === 206
     || status === 304
     || headers.has("content-range")
-    || (Boolean(contentEncoding) && contentEncoding !== "identity")
+    || headers.has("content-encoding")
     || response.bodyUsed
   )
 }
@@ -289,10 +304,12 @@ function notModified(
   const tag = headers.get("etag")
   const condition = request.headers.get("if-none-match")
   const safe = request.method === "GET" || request.method === "HEAD"
-  if (!safe || status !== 200 || !tag || !condition || !matches(condition, tag)) return
+  if (!safe || status !== 200 || !condition) return
+  const wildcard = condition.trim() === "*"
+  if (!wildcard && (!tag || !matches(condition, tag))) return
   const kept = new Headers(headers)
   for (const name of REPRESENTATION_HEADERS) kept.delete(name)
-  if (encoding) kept.set("etag", weaken(tag))
+  if (tag && encoding) kept.set("etag", weaken(tag))
   return new Response(null, { status: 304, headers: kept })
 }
 
@@ -306,15 +323,13 @@ async function settle(response: Response, maxBuffer: number): Promise<SettledBod
   const chunks: Chunk[] = []
   let size = 0
   let timer: ReturnType<typeof setTimeout> | undefined
-  const late = declared
-    ? undefined
-    : new Promise<undefined>((resolve) => {
-        timer = setTimeout(() => resolve(undefined), 0)
-      })
+  const late = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), 0)
+  })
   try {
     for (;;) {
       const read = reader.read()
-      const result = await (late ? Promise.race([read, late]) : read)
+      const result = await Promise.race([read, late])
       if (!result) return { kind: "live", stream: replay(chunks, reader, read) }
       if (result.done) return { kind: "buffered", bytes: concat(chunks, size) }
       chunks.push(result.value)

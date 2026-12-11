@@ -72,6 +72,7 @@ describe.each([
         new Response(null, { status: 304, headers: html }),
         new Response(text, { headers: { ...html, "content-range": "bytes */99" } }),
         new Response(text, { headers: { ...html, "content-encoding": "gzip" } }),
+        new Response(text, { headers: { ...html, "content-encoding": "identity" } }),
         used,
       ]
       for (const response of responses) {
@@ -149,7 +150,27 @@ describe.each([
       expect(await encoding("gzip, br")).toBe("br")
       expect(await encoding("zstd, br, gzip")).toBe(best)
       expect(await encoding("br, gzip", { encodings: ["gzip", "br"] })).toBe("gzip")
+      expect(await encoding("gzip;q=0.1, identity;q=1")).toBeNull()
       expect(await encoding("compress, deflate")).toBeNull()
+    })
+
+    it("prefers request.cf.clientAcceptEncoding over a rewritten Accept-Encoding header", async () => {
+      const cfRequest = Object.assign(
+        request({ "accept-encoding": "br, gzip" }),
+        { cf: { clientAcceptEncoding: "br;q=1, gzip;q=0, identity;q=0" } },
+      )
+      const rejected = await respond(cfRequest, new Response(text, { headers: html }), { encodings: ["gzip"] })
+      expect(rejected.status).toBe(406)
+      expect(rejected.headers.get("vary")).toBe("Accept-Encoding")
+
+      const cfIdentityRequest = Object.assign(
+        request({ "accept-encoding": "br, gzip" }),
+        { cf: { clientAcceptEncoding: "gzip;q=0.1, identity;q=1" } },
+      )
+      const identity = await respond(cfIdentityRequest, new Response(text, { headers: html }), { encodings: ["gzip"] })
+      expect(identity.status).toBe(200)
+      expect(identity.headers.get("content-encoding")).toBeNull()
+      expect(await identity.text()).toBe(text)
     })
 
     it("never offers an encoding the runtime cannot write", async () => {
@@ -180,6 +201,38 @@ describe.each([
       const out = await respond(request(accept), new Response("tiny", { headers: html }))
       expect(out.headers.get("content-encoding")).toBe("gzip")
       expect(await decode(out)).toBe("tiny")
+    })
+
+    it("never answers 406 on non-2xx responses and preserves their headers", async () => {
+      const forbidden = await respond(
+        request({ "accept-encoding": "identity;q=0" }),
+        new Response("forbidden", {
+          status: 403,
+          headers: { ...html, "cache-control": "no-store", "x-reason": "denied" },
+        }),
+      )
+      expect(forbidden.status).toBe(403)
+      expect(forbidden.headers.get("cache-control")).toBe("no-store")
+      expect(forbidden.headers.get("x-reason")).toBe("denied")
+      expect(forbidden.headers.get("vary")).toBe("Accept-Encoding")
+      expect(await forbidden.text()).toBe("forbidden")
+    })
+
+    it("cancels the upstream body stream when answering 406", async () => {
+      const cancel = vi.fn()
+      const stream = new ReadableStream<Uint8Array<ArrayBuffer>>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(text))
+        },
+        cancel,
+      })
+      const out = await respond(
+        request({ "accept-encoding": "identity;q=0" }),
+        new Response(stream, { headers: html }),
+      )
+      expect(out.status).toBe(406)
+      await Promise.resolve()
+      expect(cancel).toHaveBeenCalledTimes(1)
     })
   })
 
@@ -212,15 +265,52 @@ describe.each([
       }
     })
 
-    it("buffers a body with a Content-Length, however slow", async () => {
-      const length = String(new TextEncoder().encode(text).byteLength)
+    it("treats a known-length body with a delayed second chunk as live without stalling", async () => {
+      const encoder = new TextEncoder()
+      const part1 = "first-chunk ".repeat(100)
+      const part2 = "second-chunk ".repeat(100)
+      const totalLength = encoder.encode(part1).byteLength + encoder.encode(part2).byteLength
+      let releaseSecond!: () => void
+      const secondGate = new Promise<void>((resolve) => {
+        releaseSecond = resolve
+      })
+      const slowKnownLength = new ReadableStream<Uint8Array<ArrayBuffer>>({
+        async start(controller) {
+          controller.enqueue(encoder.encode(part1))
+          await secondGate
+          controller.enqueue(encoder.encode(part2))
+          controller.close()
+        },
+      })
       const out = await respond(
         request(gzip),
-        new Response(live(text), { headers: { ...html, "content-length": length } }),
+        new Response(slowKnownLength, { headers: { ...html, "content-length": String(totalLength) } }),
       )
-      expect(out.headers.get("etag")).toMatch(etagFormat)
-      expect(out.headers.get("content-encoding")).toBe("gzip")
-      expect(await decode(out)).toBe(text)
+      expect(out.headers.has("etag")).toBe(false)
+      expect(out.headers.get("content-encoding")).toBe(canFlush ? "gzip" : null)
+      if (canFlush) expect(out.headers.has("content-length")).toBe(false)
+      releaseSecond()
+      expect(await decode(out)).toBe(part1 + part2)
+    })
+
+    it("deletes Transfer-Encoding whenever setting Content-Length on a buffered response", async () => {
+      const encodedOut = await respond(
+        request(gzip),
+        new Response(text, { headers: { ...html, "transfer-encoding": "chunked" } }),
+      )
+      expect(encodedOut.headers.get("content-encoding")).toBe("gzip")
+      expect(encodedOut.headers.has("content-length")).toBe(true)
+      expect(encodedOut.headers.has("transfer-encoding")).toBe(false)
+      expect(await decode(encodedOut)).toBe(text)
+
+      const identityOut = await respond(
+        request(),
+        new Response("short", { headers: { ...html, "transfer-encoding": "chunked" } }),
+      )
+      expect(identityOut.headers.get("content-encoding")).toBeNull()
+      expect(identityOut.headers.get("content-length")).toBe("5")
+      expect(identityOut.headers.has("transfer-encoding")).toBe(false)
+      expect(await identityOut.text()).toBe("short")
     })
 
     it("serves identity below the threshold", async () => {
@@ -343,7 +433,6 @@ describe.each([
         "access-control-allow-origin": "https://app.example",
         "cache-control": "max-age=60",
         "content-digest": "sha-256=:x:",
-        "content-encoding": "identity",
         "content-language": "en",
         "content-length": String(new TextEncoder().encode(text).byteLength),
         "content-location": "/page",
@@ -443,6 +532,61 @@ describe.each([
       )
       expect(created.status).toBe(201)
     })
+
+    it("skips If-None-Match 304 evaluation when etag is false, even with an existing ETag or wildcard", async () => {
+      const withExisting = await respond(
+        request({ ...gzip, "if-none-match": '"abc"' }),
+        new Response(text, { headers: { ...html, etag: '"abc"' } }),
+        { etag: false },
+      )
+      expect(withExisting.status).toBe(200)
+      expect(withExisting.headers.get("content-encoding")).toBe("gzip")
+      expect(await decode(withExisting)).toBe(text)
+
+      const withWildcard = await respond(
+        request({ "if-none-match": "*" }),
+        new Response(text, { headers: html }),
+        { etag: false },
+      )
+      expect(withWildcard.status).toBe(200)
+      expect(await withWildcard.text()).toBe(text)
+    })
+
+    it("answers 304 for If-None-Match: * on untagged HEAD and live GET responses and cancels the upstream body", async () => {
+      const headOut = await respond(
+        request({ "if-none-match": "*" }, "HEAD"),
+        new Response(null, { headers: html }),
+      )
+      expect(headOut.status).toBe(304)
+
+      const liveCancel = vi.fn()
+      const stalledStream = new ReadableStream<Uint8Array<ArrayBuffer>>({
+        start() {},
+        cancel: liveCancel,
+      })
+      const liveOut = await respond(
+        request({ "if-none-match": "*" }),
+        new Response(stalledStream, { headers: html }),
+      )
+      expect(liveOut.status).toBe(304)
+      await Promise.resolve()
+      expect(liveCancel).toHaveBeenCalledTimes(1)
+
+      const taggedCancel = vi.fn()
+      const taggedStream = new ReadableStream<Uint8Array<ArrayBuffer>>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(text))
+        },
+        cancel: taggedCancel,
+      })
+      const taggedOut = await respond(
+        request({ "if-none-match": '"abc"' }),
+        new Response(taggedStream, { headers: { ...html, etag: '"abc"' } }),
+      )
+      expect(taggedOut.status).toBe(304)
+      await Promise.resolve()
+      expect(taggedCancel).toHaveBeenCalledTimes(1)
+    })
   })
 
   describe("rule 11: headers of an encoded response", () => {
@@ -454,7 +598,6 @@ describe.each([
         "repr-digest": "sha-256=:x:",
         digest: "SHA-256=x",
         "content-md5": "x",
-        "content-encoding": "identity",
       }
       const buffered = await respond(request(gzip), new Response(text, { headers }))
       expect(buffered.headers.get("content-encoding")).toBe("gzip")
@@ -470,7 +613,7 @@ describe.each([
       expect(await decode(buffered)).toBe(text)
 
       const streamed = await respond(request(gzip), new Response(live(text), { headers }))
-      expect(streamed.headers.get("content-encoding")).toBe(canFlush ? "gzip" : "identity")
+      expect(streamed.headers.get("content-encoding")).toBe(canFlush ? "gzip" : null)
       for (const name of [
         "accept-ranges",
         "content-digest",

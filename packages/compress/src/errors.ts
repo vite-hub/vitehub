@@ -42,6 +42,16 @@ function formatOptionValue(value: unknown): string {
   }
 }
 
+function supportedEncodingsForHost(host: string): { add: string, label: string } {
+  if (host === "cloudflare") {
+    return { add: 'Add "gzip" to `encodings`', label: '"gzip"' }
+  }
+  if (host === "node") {
+    return { add: 'Add "zstd", "br", or "gzip" to `encodings`', label: '"zstd", "br", and "gzip"' }
+  }
+  return { add: 'Add "br" or "gzip" to `encodings`', label: '"br" and "gzip"' }
+}
+
 /** Diagnostic catalog for `@vite-hub/compress` configuration errors. */
 export const compressErrors: ErrorCatalog<CompressErrorCodes> = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/compress/diagnostics",
@@ -54,9 +64,9 @@ export const compressErrors: ErrorCatalog<CompressErrorCodes> = /*#__PURE__*/ de
     },
     COMPRESS_ENCODINGS_UNSUPPORTED: {
       why: ({ encodings, host }: CompressEncodingsUnsupportedData) =>
-        `None of the configured encodings (${encodings.map(encoding => JSON.stringify(encoding)).join(", ")}) can run on the ${JSON.stringify(host)} host when \`mode\` is "always". Only Node supports server-side zstd.`,
+        `None of the configured encodings (${encodings.map(encoding => JSON.stringify(encoding)).join(", ")}) can run on the ${JSON.stringify(host)} host when \`mode\` is "always". The ${JSON.stringify(host)} host supports ${supportedEncodingsForHost(host).label} in \`mode: "always"\`.`,
       fix: ({ host }: CompressEncodingsUnsupportedData) =>
-        `Add "br" or "gzip" to \`encodings\`, remove \`encodings\` to use the default, or switch \`mode\` to "auto" so ${JSON.stringify(host)} handles compression.`,
+        `${supportedEncodingsForHost(host).add}, remove \`encodings\` to use the default, or switch \`mode\` to "auto" so ${JSON.stringify(host)} handles compression.`,
     },
   },
 })

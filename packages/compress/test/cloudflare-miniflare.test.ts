@@ -88,7 +88,7 @@ const nitroApp = {
 installCompress(nitroApp, {
   compressor: "server",
   dev: false,
-  encodings: ["br", "gzip"],
+  encodings: ["gzip"],
   etag: true,
   exclude: [],
   threshold: 1024,
@@ -113,9 +113,17 @@ nitroApp.fetch = async (request, ...rest) => {
 
 export default {
   async fetch(request, env, ctx) {
+    const override = request.headers.get("x-test-client-accept-encoding")
     const wrapped = Object.assign(new Request(request), {
       runtime: { name: "cloudflare", cloudflare: { env, ctx } },
     })
+    if (override !== null) {
+      Object.defineProperty(wrapped, "cf", {
+        configurable: true,
+        enumerable: true,
+        value: { ...(request.cf ?? {}), clientAcceptEncoding: override },
+      })
+    }
     return nitroApp.fetch(wrapped)
   },
 }
@@ -194,7 +202,7 @@ describe("cloudflare workerd / Miniflare", () => {
       const brGzipWire = await rawHttpGet(new URL("/json", baseUrl), { "accept-encoding": "br, gzip" })
       expect(brGzipWire.status).toBe(200)
       expect(brGzipWire.headers["x-content-type-options"]).toBe("nosniff")
-      expect(brGzipWire.headers["x-worker-encoding"]).toBe(supported.brotli ? "br" : "gzip")
+      expect(brGzipWire.headers["x-worker-encoding"]).toBe("gzip")
       const brGzipDecoded = brGzipWire.headers["content-encoding"] === "br"
         ? zlib.brotliDecompressSync(brGzipWire.body).toString("utf8")
         : brGzipWire.headers["content-encoding"] === "gzip"
@@ -202,14 +210,27 @@ describe("cloudflare workerd / Miniflare", () => {
           : brGzipWire.body.toString("utf8")
       expect(brGzipDecoded).toBe(payloadJson)
 
-      const brOnlyWire = await rawHttpGet(new URL("/json", baseUrl), { "accept-encoding": "br" })
-      expect(brOnlyWire.status).toBe(200)
-      expect(brOnlyWire.headers["x-content-type-options"]).toBe("nosniff")
-      expect(brOnlyWire.headers["x-worker-encoding"]).toBe(supported.brotli ? "br" : "gzip")
-      const brOnlyDecoded = brOnlyWire.headers["content-encoding"] === "br"
-        ? zlib.brotliDecompressSync(brOnlyWire.body).toString("utf8")
-        : brOnlyWire.body.toString("utf8")
-      expect(brOnlyDecoded).toBe(payloadJson)
+      const cfClientRejectWire = await rawHttpGet(new URL("/json", baseUrl), {
+        "accept-encoding": "br, gzip",
+        "x-test-client-accept-encoding": "br;q=1, gzip;q=0, identity;q=0",
+      })
+      expect(cfClientRejectWire.status).toBe(406)
+      expect(cfClientRejectWire.headers["vary"]).toBe("Accept-Encoding")
+      expect(cfClientRejectWire.headers["x-content-type-options"]).toBe("nosniff")
+
+      const cfClientIdentityWire = await rawHttpGet(new URL("/json", baseUrl), {
+        "accept-encoding": "br, gzip",
+        "x-test-client-accept-encoding": "gzip;q=0.1, identity;q=1",
+      })
+      expect(cfClientIdentityWire.status).toBe(200)
+      expect(cfClientIdentityWire.headers["x-worker-encoding"]).toBe("identity")
+      expect(cfClientIdentityWire.headers["x-content-type-options"]).toBe("nosniff")
+      const cfClientIdentityDecoded = cfClientIdentityWire.headers["content-encoding"] === "br"
+        ? zlib.brotliDecompressSync(cfClientIdentityWire.body).toString("utf8")
+        : cfClientIdentityWire.headers["content-encoding"] === "gzip"
+          ? zlib.gunzipSync(cfClientIdentityWire.body).toString("utf8")
+          : cfClientIdentityWire.body.toString("utf8")
+      expect(cfClientIdentityDecoded).toBe(payloadJson)
 
       const streamResult = await new Promise<{
         workerEncoding: string | string[] | undefined

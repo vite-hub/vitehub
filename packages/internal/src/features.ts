@@ -277,7 +277,7 @@ export default defineAgent({
     developmentOverrides: ["cloudflare", "deno", "netlify", "vercel"],
     docs: "/docs/compress",
     hosts: {
-      cloudflare: native("host", "Edge + ETag", "Cloudflare compresses responses at the edge while ViteHub handles ETag validation. Set `compress: { mode: \"always\" }` to compress in the Worker with Brotli or gzip."),
+      cloudflare: native("host", "Edge + ETag", "Cloudflare compresses responses at the edge while ViteHub handles ETag validation. Set `compress: { mode: \"always\" }` to compress in the Worker with gzip."),
       deno: native("host", "Edge + ETag", "Deno Deploy compresses responses at the edge while ViteHub handles ETag validation. Set `compress: { mode: \"always\" }` to compress in the server with Brotli or gzip."),
       dev: native("etag", "ETag only", "Development skips response compression by default and keeps ETag handling on. Set `compress: { mode: \"always\" }` to compress during development."),
       netlify: native("host", "Edge + ETag", "Netlify compresses responses at the edge while ViteHub handles ETag validation. Set `compress: { mode: \"always\" }` to compress in the function with Brotli or gzip."),

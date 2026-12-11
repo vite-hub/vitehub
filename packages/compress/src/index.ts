@@ -13,7 +13,6 @@ export function createCompressor(options: CompressorOptions = {}): Compressor {
   let internal: ReturnType<typeof createCompressorInternal> | undefined
   return {
     respond(request, response) {
-      // Probing CompressionStream in Worker global scope throws on workerd; initialize lazily on first request.
       internal ??= createCompressorInternal(createWebCodecs(), options)
       return internal.respond(request, response)
     },

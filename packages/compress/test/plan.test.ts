@@ -6,7 +6,7 @@ import { resolveCompressPlan, type CompressHost } from "../src/plan.ts"
 import type { CompressMode, Encoding } from "../src/types.ts"
 
 const ALL_HOSTS: readonly CompressHost[] = ["node", "cloudflare", "vercel", "netlify", "deno"]
-const MANAGED_HOSTS: readonly CompressHost[] = ["cloudflare", "vercel", "netlify", "deno"]
+const BR_GZIP_HOSTS: readonly CompressHost[] = ["vercel", "netlify", "deno"]
 const STATIC_ALL = { gzip: true, brotli: true, zstd: true } as const
 
 interface MatrixRow {
@@ -26,7 +26,7 @@ const MATRIX: readonly MatrixRow[] = [
   { host: "deno", mode: "auto", dev: false, compressor: "host", encodings: [], staticPrecompress: false },
 
   { host: "node", mode: "always", dev: false, compressor: "server", encodings: ["zstd", "br", "gzip"], staticPrecompress: STATIC_ALL },
-  { host: "cloudflare", mode: "always", dev: false, compressor: "server", encodings: ["br", "gzip"], staticPrecompress: false },
+  { host: "cloudflare", mode: "always", dev: false, compressor: "server", encodings: ["gzip"], staticPrecompress: false },
   { host: "vercel", mode: "always", dev: false, compressor: "server", encodings: ["br", "gzip"], staticPrecompress: false },
   { host: "netlify", mode: "always", dev: false, compressor: "server", encodings: ["br", "gzip"], staticPrecompress: false },
   { host: "deno", mode: "always", dev: false, compressor: "server", encodings: ["br", "gzip"], staticPrecompress: false },
@@ -44,7 +44,7 @@ const MATRIX: readonly MatrixRow[] = [
   { host: "deno", mode: "auto", dev: true, compressor: "off", encodings: [], staticPrecompress: false },
 
   { host: "node", mode: "always", dev: true, compressor: "server", encodings: ["zstd", "br", "gzip"], staticPrecompress: false },
-  { host: "cloudflare", mode: "always", dev: true, compressor: "server", encodings: ["br", "gzip"], staticPrecompress: false },
+  { host: "cloudflare", mode: "always", dev: true, compressor: "server", encodings: ["gzip"], staticPrecompress: false },
   { host: "vercel", mode: "always", dev: true, compressor: "server", encodings: ["br", "gzip"], staticPrecompress: false },
   { host: "netlify", mode: "always", dev: true, compressor: "server", encodings: ["br", "gzip"], staticPrecompress: false },
   { host: "deno", mode: "always", dev: true, compressor: "server", encodings: ["br", "gzip"], staticPrecompress: false },
@@ -88,7 +88,7 @@ describe("resolveCompressPlan", () => {
     }
   })
 
-  it("preserves custom encodings, etag, exclude, and threshold while capping zstd on managed hosts", () => {
+  it("preserves custom encodings, etag, exclude, and threshold while capping per-host encodings", () => {
     expect(resolveCompressPlan({
       encodings: ["gzip", "zstd", "br"],
       etag: false,
@@ -96,6 +96,23 @@ describe("resolveCompressPlan", () => {
       mode: "always",
       threshold: 2048,
     }, "cloudflare")).toEqual({
+      compressor: "server",
+      dev: false,
+      encodings: ["gzip"],
+      etag: false,
+      exclude: ["/api/stream"],
+      mode: "always",
+      staticPrecompress: false,
+      threshold: 2048,
+    })
+
+    expect(resolveCompressPlan({
+      encodings: ["gzip", "zstd", "br"],
+      etag: false,
+      exclude: ["/api/stream"],
+      mode: "always",
+      threshold: 2048,
+    }, "vercel")).toEqual({
       compressor: "server",
       dev: false,
       encodings: ["gzip", "br"],
@@ -110,7 +127,27 @@ describe("resolveCompressPlan", () => {
   })
 
   it("throws COMPRESS_ENCODINGS_UNSUPPORTED when mode: always leaves no supported encodings on a managed host", () => {
-    for (const host of MANAGED_HOSTS) {
+    for (const encodings of [["br"], ["zstd"], ["zstd", "br"]] as Encoding[][]) {
+      for (const dev of [false, true]) {
+        let caught: unknown
+        try {
+          resolveCompressPlan({ encodings, mode: "always" }, "cloudflare", { dev })
+        }
+        catch (error) {
+          caught = error
+        }
+        expect(compressErrors.COMPRESS_ENCODINGS_UNSUPPORTED.is(caught), `cloudflare ${encodings.join(",")} dev=${String(dev)}`).toBe(true)
+        if (compressErrors.COMPRESS_ENCODINGS_UNSUPPORTED.is(caught)) {
+          expect(caught.code).toBe("COMPRESS_ENCODINGS_UNSUPPORTED")
+          expect(caught.why).toContain("cloudflare")
+          expect(caught.why).toContain('"gzip"')
+          expect(caught.fix).toContain('"gzip"')
+          expect(caught.fix).not.toContain('"br"')
+        }
+      }
+    }
+
+    for (const host of BR_GZIP_HOSTS) {
       for (const dev of [false, true]) {
         let caught: unknown
         try {
@@ -123,6 +160,7 @@ describe("resolveCompressPlan", () => {
         if (compressErrors.COMPRESS_ENCODINGS_UNSUPPORTED.is(caught)) {
           expect(caught.code).toBe("COMPRESS_ENCODINGS_UNSUPPORTED")
           expect(caught.why).toContain(host)
+          expect(caught.why).toContain('"br" and "gzip"')
           expect(caught.fix).toContain('"br"')
         }
       }
