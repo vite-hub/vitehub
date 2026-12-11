@@ -12,7 +12,7 @@ const spec: CodeResultSpec = {
     },
     {
       "path": "server/api/page-html.post.ts",
-      "code": "import { defineEventHandler, readValidatedBody } from 'vite-hub/server'\nimport * as v from 'valibot'\nimport { useBrowser } from 'vite-hub/browser'\nimport { toResponse } from 'vite-hub/runtime'\n\n// Run the page-html file by its name\nexport default defineEventHandler(async (event) => {\n  const input = await readValidatedBody(event, body => v.parse(v.object({ url: v.string() }), body))\n  const [error, html] = await useBrowser('page-html').run(input)\n  if (error) return toResponse(error)\n  return html\n})"
+      "code": "import { defineEventHandler, readValidatedBody } from 'vite-hub/server'\nimport * as v from 'valibot'\nimport { useBrowser } from 'vite-hub/browser'\nimport { toResponse } from 'vite-hub/runtime'\n\n// Restrict this one-shot demo to its fixed target\nexport default defineEventHandler(async (event) => {\n  const input = await readValidatedBody(event, body => v.parse(v.object({ url: v.literal('https://example.com') }), body))\n  const [error, html] = await useBrowser('page-html').run(input)\n  if (error) return toResponse(error)\n  return html\n})"
     }
   ],
   "config": {

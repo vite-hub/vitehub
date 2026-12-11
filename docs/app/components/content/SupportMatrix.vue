@@ -10,6 +10,9 @@ import {
 
 type MatrixRow = SupportMatrixRow & { cells: SupportMatrixCell[]; group: string };
 
+const props = defineProps<{ rows?: string }>();
+const selectedIds = computed(() => new Set(props.rows?.split(/[,\s]+/).filter(Boolean)));
+const scoped = computed(() => selectedIds.value.size > 0);
 const hosts = supportMatrixHosts;
 const coverageGroup = "Server primitives";
 const NuxtLink = resolveComponent("NuxtLink");
@@ -22,21 +25,22 @@ const highlighted = computed(() => hosts.findIndex((host) => host.id === route.q
 const groups = computed(() =>
   supportMatrixGroups.map((group) => ({
     ...group,
-    rows: group.rows.map(
+    rows: group.rows.filter((row) => !scoped.value || selectedIds.value.has(row.id)).map(
       (row): MatrixRow => ({
         ...row,
         group: group.label,
         cells: hosts.map((host) => row.values[host.id]),
       }),
     ),
-  })),
+  })).filter((group) => group.rows.length),
 );
 const rows = computed(
   () => new Map(groups.value.flatMap((group) => group.rows.map((row) => [row.id, row]))),
 );
-const total = supportMatrixGroups.reduce((count, group) => count + group.rows.length, 0);
+const total = computed(() => rows.value.size);
 
 const visible = computed(() => {
+  if (scoped.value) return groups.value;
   const needle = filter.value.trim().toLowerCase();
   return groups.value
     .map((group) => ({
@@ -54,12 +58,13 @@ const visible = computed(() => {
 });
 const status = computed(
   () =>
-    `${visible.value.reduce((count, group) => count + group.rows.length, 0)} of ${total} rows shown`,
+    `${visible.value.reduce((count, group) => count + group.rows.length, 0)} of ${total.value} rows shown`,
 );
 
 const headerHeight = `calc(${Math.max(...hosts.map((host) => host.label.length))}ch * 0.71 + 3.5rem)`;
 
 const coverage = computed(() => {
+  if (scoped.value) return [];
   const group = groups.value.find((item) => item.label === coverageGroup)!;
   return hosts.map((_, index) => {
     const counts = { available: 0, package: 0, local: 0 };
@@ -110,7 +115,7 @@ function describe(cell: SupportMatrixCell) {
 
 <template>
   <div class="not-prose my-8">
-    <div class="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3">
+    <div v-if="!scoped" class="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3">
       <UInput
         v-model="filter"
         icon="i-lucide-search"
@@ -252,7 +257,7 @@ function describe(cell: SupportMatrixCell) {
           </tr>
         </tbody>
 
-        <tfoot>
+        <tfoot v-if="!scoped">
           <tr>
             <th
               scope="row"
