@@ -1,8 +1,7 @@
 ---
 title: Build and deploy
 description: Find the setup, development tools, and API reference for your application.
-navigation.order: 8
-navigation.group: Develop and deploy
+navigation.order: 7
 icon: i-lucide-wrench
 ---
 

@@ -3,7 +3,6 @@ title: Choices concepts
 description: "Learn the Choices words: choices, groups, options, and selection. See why the model cannot invent a value, and where each part runs."
 navigation.title: Concepts
 navigation.order: 8
-navigation.group: Concepts
 icon: i-lucide-lightbulb
 ---
 

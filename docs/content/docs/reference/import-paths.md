@@ -2,7 +2,7 @@
 title: Import paths
 description: Which ViteHub imports are stable, and which paths are generated or internal.
 navigation.order: 51
-navigation.group: Setup
+navigation.group: Build
 icon: i-lucide-route
 ---
 

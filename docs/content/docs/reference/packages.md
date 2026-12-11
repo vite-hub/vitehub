@@ -2,7 +2,7 @@
 title: Feature packages
 description: Find the package that each ViteHub feature needs, keep the versions in line, and add host and provider SDKs.
 navigation.order: 50.5
-navigation.group: Setup
+navigation.group: Learn
 icon: i-lucide-boxes
 ---
 

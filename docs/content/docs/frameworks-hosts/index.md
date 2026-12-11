@@ -3,7 +3,7 @@ title: Hosts
 description: Choose a deployment host, and see what ViteHub builds and deploys for each host.
 navigation.title: Overview
 navigation.order: 40
-navigation.group: Choose a target
+navigation.group: Learn
 icon: i-lucide-network
 ---
 

@@ -138,6 +138,27 @@ describe("docs product navigation", () => {
       .toEqual(["Chat App", "Code Review", "Collaborative Editor"]);
   });
 
+  it("enforces the standard sidebar group vocabulary across all sections", () => {
+    const standardGroups = new Set(["Learn", "Build", "Deploy and operate"]);
+    const sectionAllowlists: Record<string, ReadonlySet<string>> = {
+      agents: new Set(["Start", "Define", "Capabilities", "Channels and triggers", "Operate"]),
+      ui: new Set(["Start", "AI components", "Blocks", "Parts", "Chat", "Collaboration", "Agent work", "Utilities"]),
+      console: new Set(["Start", "Use the Console", "Secure it", "Agents and tools", "Reference"]),
+      guides: new Set(["Agents", "Chat bots", "Architecture"]),
+    };
+
+    const invalid: string[] = [];
+    for (const candidate of docsManifest.sections) {
+      const allowed = sectionAllowlists[candidate.id] ?? standardGroups;
+      for (const page of docsPanelPages(candidate, null)) {
+        if (page.group !== null && !allowed.has(page.group)) {
+          invalid.push(`${candidate.id}:${page.path} (${page.group})`);
+        }
+      }
+    }
+    expect(invalid).toEqual([]);
+  });
+
   it("groups every navigable page of a large section", () => {
     for (const sectionId of ["agents", "cli", "console", "development", "frameworks", "frameworks-hosts", "reference", "ui"]) {
       const groups = docsSidebarGroups(section(sectionId));

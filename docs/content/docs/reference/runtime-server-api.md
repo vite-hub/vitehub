@@ -3,7 +3,7 @@ title: Runtime Server API
 navigation.title: Runtime Server API
 description: Read host bindings, pass Runtime Capabilities, check policy, record traces, hold leases, and drain a server with vite-hub/runtime.
 navigation.order: 64
-navigation.group: Runtime and output
+navigation.group: Build
 icon: i-lucide-square-function
 ---
 

@@ -89,7 +89,10 @@ const movedLearningPages = new Map(Object.entries({
   "/docs/getting-started/concepts/definitions-and-discovery": "/docs/development/definition-discovery",
   "/docs/getting-started/concepts/vite-integrations-and-provider-output": "/docs/development/integrations-and-output",
   "/docs/getting-started/ai-resources/mcp-server": "/docs/console/mcp",
-  "/docs/getting-started/ai-resources/agent-instructions-skills": "/docs/getting-started/ai-resources",
+  "/docs/getting-started/ai-resources/agent-instructions-skills": "/docs/getting-started/coding-agents",
+  "/docs/getting-started/concepts": "/docs/getting-started/how-vitehub-works",
+  "/docs/getting-started/ai-resources": "/docs/getting-started/coding-agents",
+  "/docs/getting-started/ai-resources/markdown-pages": "/docs/getting-started/markdown-pages",
 }));
 
 const movedDiagnostics = {
@@ -214,8 +217,8 @@ export const docsPageRedirects = {
   "/docs/agents/evlog": "/docs/agents/observability",
   "/docs/guides/forge": "/docs/forge/server-api",
   ...movedPrimitiveGuideRedirects,
-  "/docs/ai-resources": "/docs/getting-started/ai-resources",
-  "/docs/concepts": "/docs/getting-started/concepts",
+  "/docs/ai-resources": "/docs/getting-started/coding-agents",
+  "/docs/concepts": "/docs/getting-started/how-vitehub-works",
   "/docs/capabilities": "/docs/agents/capabilities",
   "/docs/content/cms-preset": "/docs/cms",
   "/docs/concepts/agent-invocations": "/docs/agents/invocations",

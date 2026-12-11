@@ -121,6 +121,8 @@ export const docsLegacyFragmentRedirects = {
     "inspect-the-tools": "/docs/mcp/get-started#inspect-the-tools",
   },
   "/docs/cli": {
+    "install-and-open-help": "/docs/cli/commands#install-and-open-help",
+    commands: "/docs/cli/commands#commands",
     "sign-in-to-a-console": "/docs/cli/project",
     "pull-env-values-from-a-console": "/docs/cli/project",
     "cli_console_login_failed": "/docs/cli/project",
@@ -405,6 +407,27 @@ export const docsLegacyFragmentRedirects = {
   "/docs/forms/vue": {
     submitform: "/docs/forms/client#submitform",
     useformsubmit: "/docs/forms/vue#formisch-useformsubmit",
+  },
+  "/docs/reference": {
+    "framework-distribution": "/docs/reference/package-reference#framework-distribution",
+    "independent-owner-packages": "/docs/reference/package-reference#independent-owner-packages",
+    "internal-and-support-packages": "/docs/reference/package-reference#internal-and-support-packages",
+    "package-rules": "/docs/reference/package-reference#package-rules",
+    "package-tutorials": "/docs/reference/package-reference#package-tutorials",
+    related: "/docs/reference/package-reference#related",
+  },
+  "/docs/markdown-template": {
+    install: "/docs/markdown-template/server-api#install",
+    "import-a-template-file": "/docs/markdown-template/server-api#import-a-template-file",
+    "render-a-template-string": "/docs/markdown-template/server-api#render-a-template-string",
+    "bind-values-and-attributes": "/docs/markdown-template/syntax#bind-values-and-attributes",
+    "select-conditional-content": "/docs/markdown-template/syntax#select-conditional-content",
+    "repeat-content-for-each-item": "/docs/markdown-template/syntax#repeat-content-for-each-item",
+    "insert-trusted-markdown": "/docs/markdown-template/syntax#insert-trusted-markdown",
+    "rendering-behavior": "/docs/markdown-template/server-api#rendering-behavior",
+    "migrate-existing-templates": "/docs/markdown-template/migrate#syntax-changes",
+    "render-options": "/docs/markdown-template/server-api#render-options",
+    "related-pages": "/docs/markdown-template",
   },
   "/docs/reference/errors-diagnostics": {
     "follow-the-contract": "/docs/reference/errors-diagnostics#the-error-contract",

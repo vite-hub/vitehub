@@ -155,4 +155,12 @@ describe("docs legacy fragment middleware", () => {
     expect(await legacyFragmentMiddleware({ path: "/docs/console", hash: "#unknown-heading" })).toBeUndefined();
     expect(navigateToMock).not.toHaveBeenCalled();
   });
+
+  it("redirects the old Markdown Templates migration bookmark to the syntax changes heading", async () => {
+    await legacyFragmentMiddleware({ path: "/docs/markdown-template", hash: "#migrate-existing-templates" });
+    expect(navigateToMock).toHaveBeenLastCalledWith(
+      { path: "/docs/markdown-template/migrate", hash: "#syntax-changes" },
+      { replace: true },
+    );
+  });
 });

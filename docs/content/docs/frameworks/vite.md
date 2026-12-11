@@ -2,7 +2,7 @@
 title: Vite
 description: Register ViteHub in a Vite app with vitehub(), set its options, generate its types, and pick a host.
 navigation.order: 20
-navigation.group: Frameworks
+navigation.group: Build
 icon: i-simple-icons-vite
 ---
 

@@ -3,7 +3,6 @@ title: Server Primitives
 description: Choose storage, background work, or another server API for your Vite or Nuxt app.
 navigation.title: Server Primitives
 navigation.order: 5
-navigation.group: Next steps
 icon: i-lucide-server-cog
 ---
 

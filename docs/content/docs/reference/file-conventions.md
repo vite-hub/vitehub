@@ -2,7 +2,7 @@
 title: File conventions
 description: The file paths where ViteHub finds your Definitions, and the name each file gets.
 navigation.order: 52
-navigation.group: Setup
+navigation.group: Build
 icon: i-lucide-folder-tree
 ---
 

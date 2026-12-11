@@ -2,7 +2,7 @@
 title: Config options
 description: The main ViteHub config options, their defaults, and where provider choices go.
 navigation.order: 55
-navigation.group: Setup
+navigation.group: Build
 icon: i-lucide-sliders-horizontal
 ---
 

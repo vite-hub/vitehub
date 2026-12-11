@@ -3,7 +3,7 @@ title: Prepare a production deployment
 description: Choose durable providers, protect entry points, and verify recovery before serving application traffic.
 navigation.title: Production deployment
 navigation.order: 48
-navigation.group: Deployment hosts
+navigation.group: Deploy and operate
 icon: i-lucide-clipboard-check
 ---
 

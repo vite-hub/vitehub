@@ -3,7 +3,6 @@ title: ViteHub vs LangGraph JS
 description: Compare explicit LangGraph state graphs and checkpoints with ViteHub Agent Definitions, Capabilities, and provider-backed server services.
 navigation.title: LangGraph JS
 navigation.order: 5
-navigation.group: Agent frameworks
 icon: i-lucide-git-branch
 ---
 

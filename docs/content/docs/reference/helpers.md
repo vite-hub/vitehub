@@ -3,7 +3,7 @@ title: Runtime Helpers and stable imports
 navigation.title: Runtime Helpers
 description: Learn which ViteHub imports your server code calls at runtime, and how to fix import failures.
 navigation.order: 61
-navigation.group: Runtime and output
+navigation.group: Build
 icon: i-lucide-code-2
 ---
 

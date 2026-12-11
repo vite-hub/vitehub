@@ -3,7 +3,6 @@ title: ViteHub vs NuxtHub
 description: Compare ViteHub and NuxtHub by framework, host, Server Primitives, and Agents, or migrate a NuxtHub app with one codemod.
 seo.title: "NuxtHub alternative: ViteHub vs NuxtHub compared"
 navigation.order: 7
-navigation.group: Server frameworks
 icon: i-simple-icons-nuxt
 navigation.title: NuxtHub
 ---

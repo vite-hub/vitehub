@@ -3,7 +3,7 @@ title: Runtime events
 navigation.title: Runtime events
 description: The event, policy, approval, stream, and usage records that ViteHub packages share.
 navigation.order: 63
-navigation.group: Runtime and output
+navigation.group: Build
 icon: i-lucide-activity
 ---
 

@@ -2,7 +2,7 @@
 title: Config file
 description: Put ViteHub options in an optional vitehub.config.ts that Vite, Nuxt, and the ViteHub CLI all load, and see where each option comes from.
 navigation.order: 55.5
-navigation.group: Setup
+navigation.group: Build
 icon: i-lucide-file-cog
 ---
 

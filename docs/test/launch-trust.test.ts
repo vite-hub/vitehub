@@ -56,7 +56,7 @@ describe("launch documentation trust boundaries", () => {
 
   it("documents the canonical distribution and owner-package composition", () => {
     const rootReadme = readFileSync(resolve(repoRoot, "README.md"), "utf8");
-    const packageReference = readFileSync(resolve(docsRoot, "reference/index.md"), "utf8");
+    const packageReference = readFileSync(resolve(docsRoot, "reference/package-reference.md"), "utf8");
 
     expect(rootReadme).toMatch(/pnpm add vite-hub/);
     expect(rootReadme).toMatch(/import \{ vitehub \} from ["']vite-hub["']/);

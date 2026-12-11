@@ -3,7 +3,7 @@ title: Runtime and host support
 description: Check which ViteHub contracts exist for each host and whether CI tests them live, locally, or not at all.
 navigation.title: Support matrix
 navigation.order: 41
-navigation.group: Choose a target
+navigation.group: Learn
 icon: i-lucide-table-properties
 ---
 

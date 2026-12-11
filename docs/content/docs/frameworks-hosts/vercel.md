@@ -2,7 +2,7 @@
 title: Vercel
 description: Generate Vercel Provider Output while preserving ViteHub package boundaries.
 navigation.order: 44
-navigation.group: Deployment hosts
+navigation.group: Deploy and operate
 icon: i-simple-icons-vercel
 ---
 

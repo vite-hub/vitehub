@@ -3,7 +3,7 @@ title: ViteHub Runtime
 description: Shared contracts across ViteHub packages, including Runtime Context, Capabilities, policy, traces, errors, leases, and host bindings.
 navigation.title: Runtime
 navigation.order: 60
-navigation.group: Runtime and output
+navigation.group: Build
 icon: i-lucide-cpu
 ---
 
