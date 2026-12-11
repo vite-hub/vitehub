@@ -4,7 +4,7 @@ description: Run an Agent on each new Gmail message and let hooks label, archive
 navigation.order: 42
 navigation.group: Channels
 icon: i-lucide-mail
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 The `gmail()` Channel connects one Gmail mailbox to an Agent. For each new Inbox message, it starts one Invocation (one run of the Agent). Your hooks act on the message through `event.message`.

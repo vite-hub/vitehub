@@ -5,7 +5,7 @@ seo.title: "Agent Drivers: Codex, Claude Code, AI SDK"
 navigation.order: 11
 navigation.group: Define and run
 icon: i-lucide-cpu
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 A Driver decides how one Invocation (one call to an Agent) runs. Pick the Driver that fits the work:

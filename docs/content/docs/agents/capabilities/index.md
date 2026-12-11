@@ -5,7 +5,7 @@ navigation.title: Capabilities
 navigation.order: 21
 navigation.group: Instructions and tools
 icon: i-lucide-blocks
-navigation.kind: Concepts
+navigation.kind: Concept
 ---
 
 A Capability gives an Agent one named ability, such as web search, through `defineAgent({ capabilities })`. It can add tools, triggers, input processing, output metadata, and checks that run before an Invocation (one Agent run).

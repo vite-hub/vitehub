@@ -1,5 +1,5 @@
 title: Workflows
 icon: i-vitehub-workflow
-order: 21
+order: 510
 category: Compute
 related: [queue, schedule]
