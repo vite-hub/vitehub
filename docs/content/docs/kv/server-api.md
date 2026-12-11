@@ -168,7 +168,7 @@ console.log(result.value)
 ```
 
 - `ttl` is required (for example `'1m'`). The lock expires after `ttl` so a crashed runner never holds it forever. Pick a duration longer than the work.
-- `wait` is optional. Without it, `run()` returns `{ acquired: false }` immediately when another runner holds the lock. With it, `run()` polls with backoff until the lock frees or `wait` ends.
+- `wait` is an optional duration, such as `'5s'`. Without it, `run()` returns `{ acquired: false }` immediately when another runner holds the lock. With it, `run()` polls with backoff until the lock frees or `wait` ends.
 - Errors thrown by your function propagate after lock release. A failed release returns `KV_OPERATION_FAILED` after your function finishes, and the lock expires after `ttl`.
 
 Each lock writes a random owner token with `setIfAbsent()` and frees it with `deleteIfEquals()`, so an expired holder cannot release another runner's lock.

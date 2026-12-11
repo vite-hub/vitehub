@@ -65,7 +65,7 @@ export default defineConfig({
 
 `vite dev` keeps Blob local by default. When ViteHub infers S3 (from `S3_*`) or Vercel Blob (from `BLOB_STORE_ID`, `BLOB_READ_WRITE_TOKEN`, or the Vercel host) for a store without `driver`, `vite dev` uses local `fs` in `.vitehub/data/blob`.
 
-On Cloudflare, `vite dev` uses the dev runner's local R2 binding when present. Without a binding, the Node runner falls back to `fs` (`.vitehub/data/blob` for default, `.vitehub/data/blob-<name>` for named stores). With Miniflare, declare a local `r2_buckets` entry matching the store's `binding`, or Miniflare reports a missing binding instead of falling back to `fs`.
+In `vite dev` and `nuxt dev`, a store with `driver: 'cloudflare'` or a store that infers that driver from the Cloudflare host uses the dev runner's local R2 binding when available. Without a binding, the Node runner falls back to `fs` (`.vitehub/data/blob` for the default store, `.vitehub/data/blob-<name>` for named stores). With Miniflare, declare a local `r2_buckets` entry matching the store's `binding`, or Miniflare reports a missing binding instead of falling back to `fs`.
 
 Set `remote: true` to use the real store in `vite dev`:
 

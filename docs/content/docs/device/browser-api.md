@@ -110,7 +110,7 @@ A loader that does not throw on an error answer returns the error body as data, 
 
 Reads for the same key share state and one loader call across components. The first read always runs the loader, even when displaying a stored copy. State clears when the last component unmounts. Responses persist as JSON if the call started after the page set an account, so return plain JSON values.
 
-When the account changes, the user signs out, `clearDevice()` runs, or another tab writes to disk, every read resets to its default and reruns its loader; in-flight calls started before the change neither display nor persist. When a page sets its first account, reads displaying a different account's copy reset to their default, while all reads rerun their loader (except the `account` read itself).
+An account change, sign-out, or `clearDevice()` resets reads to their defaults and reruns their loaders. This also applies when another tab notifies this tab of a reset. In-flight calls started before a reset neither display nor persist their responses. Saving a fresh response does not reset reads or rerun loaders in other tabs. When a page sets its first account, reads displaying a different account's copy reset to their default, while all reads rerun their loader (except the `account` read itself).
 
 ## `useStoredFetch()`
 

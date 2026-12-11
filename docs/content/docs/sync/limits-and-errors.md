@@ -11,12 +11,12 @@ icon: i-lucide-circle-alert
 | Limit | Value |
 | --- | --- |
 | Writes in one push | 100 writes, max 1 MiB body. The client splits larger queues across pushes, halving the batch size if a server or proxy responds with 413. A single oversized write fails with `SYNC_BAD_REQUEST`. |
-| Push Database call budget | 40 calls (one batch counts as one call), excluding request setup and the first mutation. Remaining mutations go in the next push. Workers Free caps D1 at 50 calls per invocation. |
+| Push Database call budget | 40 calls (one batch counts as one call), excluding request setup. The first mutation runs without a budget check, but its calls count toward the budget for later mutations. Remaining mutations go in the next push. Workers Free caps D1 at 50 calls per invocation. |
 | Changes in one pull | 500. The client keeps pulling until caught up. |
 | Rows in one page of a full snapshot | 500, ordered by key. First pulls, new table versions, and expired cursors paginate so no response holds the full table. Reloads resume from the last stored page. |
 | Values in a `where` list | No fixed limit. Lists bind as one SQL parameter, including on D1. |
 | Live stream | Sends `: open` immediately, checks the change log every second, sends `: ping` every 15 seconds, and closes after 25 seconds. Same-process pushes wake the stream immediately, and the browser reconnects right away. |
-| Database calls of one live stream | 40 calls (one batch counts as one call, at most 3 per check). The server closes the stream before hitting 40, and the browser opens a fresh Worker invocation. Workers Free caps D1 at 50 calls per invocation. |
+| Database calls of one live stream | 40 calls (one batch counts as one call, at most 3 per check). The server closes the stream if the next check could exceed 40 calls, and the browser opens a fresh Worker invocation. Workers Free caps D1 at 50 calls per invocation. |
 | Live streams per browser | One per visible tab across all synced tables and subsets. When two tabs show the same table or subset, only one streams it. |
 | Pull while the page shows | Every 30 seconds (configure with `interval` in `useSync()`), or at most every 5 minutes while the live stream is open. |
 | Retry after a network or server error | Starts at 1 second, doubles up to 30 seconds with jitter. `Retry-After` overrides automatic retry delay up to one hour. Reconnecting or calling `refresh()` retries immediately. Proxy 429, 408, or uncoded 404 responses keep writes queued; a 404 with `SYNC_UNKNOWN_NAME` rejects the request. |
