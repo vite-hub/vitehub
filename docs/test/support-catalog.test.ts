@@ -46,6 +46,14 @@ describe("support matrix and feature catalog", () => {
     expect(supportMatrixGroupsForRows()).toBe(supportMatrixGroups);
   });
 
+  it.each(["gateways, kv,queue", "gateways kv queue"])(
+    "scopes the matrix to multiple rows: %s",
+    (rows) => {
+      const selected = supportMatrixGroupsForRows(rows).flatMap((group) => group.rows);
+      expect(selected.map((row) => row.id).sort()).toEqual(["gateways", "kv", "queue"]);
+    },
+  );
+
   it("has one row for every catalog feature", () => {
     const ids = catalogRows().map((row) => rowFeatures[row.id] ?? row.id);
     expect(ids.sort()).toEqual([...featureIds].sort());

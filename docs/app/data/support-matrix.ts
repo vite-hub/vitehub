@@ -405,7 +405,7 @@ export const supportMatrixGroups: SupportMatrixGroup[] = [
 
 export function supportMatrixGroupsForRows(rows?: string): SupportMatrixGroup[] {
   if (rows === undefined) return supportMatrixGroups;
-  const ids = new Set(rows.trim().split(/\s+/));
+  const ids = new Set(rows.split(/[,\s]+/));
   return supportMatrixGroups
     .map((group) => ({ ...group, rows: group.rows.filter((row) => ids.has(row.id)) }))
     .filter((group) => group.rows.length > 0);

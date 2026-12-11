@@ -59,7 +59,7 @@ Pick Agents for tools, files, or multi-turn chat. For one model call without too
   Mount a folder of files (Workspace) from your project or GitHub, read-only or writable. A durable Store keeps files.
   :::
 
-  :::product-feature-item{title="Reach it from chat" icon="i-lucide-radio" to="/docs/agents/channels"}
+  :::product-feature-item{title="Reach it from chat" icon="i-lucide-radio" to="/docs/channels/agent-channels"}
   Connect web chat, Slack, Discord, Telegram, Teams, or GitHub. Inspect stored runs when the hosted Console is on.
   :::
 ::
