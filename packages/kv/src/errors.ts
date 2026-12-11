@@ -24,16 +24,18 @@ export function kvClearOptionsError(options: unknown): ResultError<"KV_INVALID_C
 }
 
 /**
- * `KV_INVALID_KEY` for the first string key with a NUL character or whose normalized form is empty or has a `.` or `..` segment.
+ * Returns the first invalid-key or key-length error in the batch.
  * A value that is not a list of keys passes, so the store reports its own batch error.
  */
-export function kvInvalidKeyError(keys: unknown): ResultError<"KV_INVALID_KEY"> | undefined {
+export function kvKeyError(keys: unknown): ResultError<"KV_INVALID_KEY" | "KV_KEY_TOO_LONG"> | undefined {
   if (!Array.isArray(keys)) return
   for (const key of keys) {
     if (typeof key !== "string") continue
     if (key.includes("\u0000")) return kvErrorDiagnostics.KV_INVALID_KEY({ key })
     const normalized = normalizeKey(key)
     if (!normalized || /\p{Surrogate}/u.test(normalized) || normalized.split(":").some(segment => segment === "." || segment === "..")) return kvErrorDiagnostics.KV_INVALID_KEY({ key })
+    const bytes = kvBytesAbove(normalized, kvMaxKeyBytes)
+    if (bytes !== undefined) return kvErrorDiagnostics.KV_KEY_TOO_LONG({ bytes, limit: kvMaxKeyBytes })
   }
 }
 

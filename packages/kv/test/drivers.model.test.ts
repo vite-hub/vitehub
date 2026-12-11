@@ -11,7 +11,7 @@ import { normalizeKey } from "unstorage"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { hostileJson, hostileKey, hostilePath, propertyRuns } from "../../internal/test-utils/property.ts"
-import { kvInvalidKeyError, kvListPage, listKVKeys } from "../src/errors.ts"
+import { kvKeyError, kvListPage, listKVKeys } from "../src/errors.ts"
 import { createHostedKVStorage } from "../src/runtime/hosted-storage.ts"
 import { cloudflareCapabilities, fsLiteCapabilities } from "../src/capabilities.ts"
 import { createKVLock } from "../src/runtime/lock.ts"
@@ -425,7 +425,7 @@ async function hostileOutcome(storage: RuntimeStorage, name: string): Promise<Re
   }
 }
 
-const hostileName = fc.oneof(hostileKey, hostilePath).filter(name => kvInvalidKeyError([name]) === undefined)
+const hostileName = fc.oneof(hostileKey, hostilePath).filter(name => kvKeyError([name]) === undefined)
 
 const nul = "\u0000"
 const bom = "\uFEFF"
@@ -437,7 +437,7 @@ const hostileValue = fc.oneof(hostileJson, fc.string({ maxLength: 8, unit: "bina
 describe("KV keys and values with hostile text", () => {
   it("rejects a key with a NUL character before any store, because fs-lite and Postgres reject it and SQLite cuts the key", () => {
     fc.assert(fc.property(hostileKey, hostileKey, (before, after) => {
-      expect(kvInvalidKeyError([`a${before}${nul}${after}`])?.code).toBe("KV_INVALID_KEY")
+      expect(kvKeyError([`a${before}${nul}${after}`])?.code).toBe("KV_INVALID_KEY")
     }), runs(100))
   })
 
@@ -573,8 +573,8 @@ describe("KV keys with edge shapes", () => {
   })
 
   it("rejects malformed UTF-16 keys without rejecting valid surrogate pairs", () => {
-    expect(kvInvalidKeyError([`${"k".repeat(509)}\uD800`])).toMatchObject({ code: "KV_INVALID_KEY" })
-    expect(kvInvalidKeyError(["😀".repeat(128)])).toBeUndefined()
+    expect(kvKeyError([`${"k".repeat(509)}\uD800`])).toMatchObject({ code: "KV_INVALID_KEY" })
+    expect(kvKeyError(["😀".repeat(128)])).toBeUndefined()
   })
 
   it.each(eachTarget(() => true))("%s stores keys that end in dots, with the same file name for older keys", (_name, target) => roundTrip(target, ["a..", "...", "a:b..", "a.", "a%2E", "a%2E."]))

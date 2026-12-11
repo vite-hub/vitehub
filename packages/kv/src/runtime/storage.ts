@@ -11,7 +11,7 @@ import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { fsLiteCapabilities } from "../capabilities.ts"
 import { normalizeKVOptions } from "../store-options.ts"
 import { kvDriverCapabilities } from "../driver-capabilities.ts"
-import { kvClearOptionsError, kvExpiryOf, kvIncrementOptions, kvInvalidKeyError, kvKeyLimitCodes, kvListLimitInvalid, kvListPage, kvReadValue, kvReadValues, kvResult, kvSetCodes, kvWriteOptions } from "../errors.ts"
+import { kvClearOptionsError, kvExpiryOf, kvIncrementOptions, kvKeyError, kvKeyLimitCodes, kvListLimitInvalid, kvListPage, kvReadValue, kvReadValues, kvResult, kvSetCodes, kvWriteOptions } from "../errors.ts"
 import type { Result } from "@vite-hub/runtime"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import type { KVCapabilities } from "../capabilities.ts"
@@ -132,8 +132,8 @@ export function createKVHandle(name: string, source: KVHandleSource): KVStorage 
     keys: unknown,
     task: (storage: RuntimeStorage) => Promise<TResult>,
     codes: readonly TCode[] = [],
-  ): Promise<Result<TResult, TCode | "KV_INVALID_KEY" | "KV_OPERATION_FAILED">> {
-    const error = kvInvalidKeyError(keys)
+  ): Promise<Result<TResult, TCode | "KV_INVALID_KEY" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED">> {
+    const error = kvKeyError(keys)
     if (error) return [error, undefined]
     return run(operation, task, codes)
   }
@@ -143,8 +143,8 @@ export function createKVHandle(name: string, source: KVHandleSource): KVStorage 
     key: unknown,
     task: (storage: RuntimeStorage) => Promise<TResult>,
     codes: readonly TCode[] = [],
-  ): Promise<Result<TResult, TCode | "KV_INVALID_KEY" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">> {
-    const error = kvInvalidKeyError([key])
+  ): Promise<Result<TResult, TCode | "KV_INVALID_KEY" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">> {
+    const error = kvKeyError([key])
     if (error) return [error, undefined]
     const storage = await source.storage(name)
     const capabilities = source.capabilities(name)
@@ -207,17 +207,21 @@ export function createKVHandle(name: string, source: KVHandleSource): KVStorage 
       return run("list", storage => kvListPage(storage, options), ["KV_INVALID_CURSOR"])
     },
     async set(key, value, options) {
+      const error = kvKeyError([key])
+      if (error) return [error, undefined]
       const unsupported = metadataUnsupported(options)
       if (unsupported) return [unsupported, undefined]
-      return keyed("set", [key], async (storage) => {
+      return run("set", async (storage) => {
         const write = kvWriteOptions("set", options)
         return storage.setItem(key, value, Object.keys(write).length === 0 ? undefined : write)
       }, kvSetCodes)
     },
     async setMany(entries, options) {
+      const error = kvKeyError(Array.isArray(entries) ? entries.map(entry => Reflect.get(Object(entry), "key")) : entries)
+      if (error) return [error, undefined]
       const unsupported = metadataUnsupported(options)
       if (unsupported) return [unsupported, undefined]
-      return keyed("setMany", Array.isArray(entries) ? entries.map(entry => Reflect.get(Object(entry), "key")) : entries, async (storage) => {
+      return run("setMany", async (storage) => {
         const write = kvWriteOptions("setMany", options)
         return storage.setMany(entries, Object.keys(write).length === 0 ? undefined : write)
       }, kvSetCodes)
@@ -226,7 +230,7 @@ export function createKVHandle(name: string, source: KVHandleSource): KVStorage 
       return atomic("setIfAbsent", key, async storage => driverMethod(storage.setIfAbsentItem, "setIfAbsent")(key, value, kvWriteOptions("setIfAbsent", options).ttl), [...kvKeyLimitCodes, "KV_INVALID_OPTION", "KV_INVALID_TTL", "KV_INVALID_VALUE"])
     },
     async ttl(key) {
-      const error = kvInvalidKeyError([key])
+      const error = kvKeyError([key])
       if (error) return [error, undefined]
       const storage = await source.storage(name)
       const capabilities = source.capabilities(name)
