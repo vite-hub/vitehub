@@ -29,7 +29,7 @@ icon: i-lucide-message-square-text
 
 ## What you get
 
-- [Standalone or ViteHub](/docs/comments/get-started#turn-on-comments): use `comments()` with SQLite, Turso, or D1, or `server/comments.ts` in ViteHub.
+- [Plain Vite](/docs/comments/get-started#turn-on-comments): `comments()` with SQLite, Turso, or D1. [ViteHub](/docs/comments/with-vite-hub#turn-on-comments): `server/comments.ts`.
 - [Access and GitHub sign-in](/docs/comments/configure#decide-who-can-comment): sign in with GitHub, connect ViteHub Auth, or check access in `authorize`.
 - [Pull request sync](/docs/comments/configure#post-comments-to-the-pull-request): post preview threads to GitHub pull requests and sync resolve status.
 - [In-place Content edits](/docs/comments/with-vite-hub#edit-content-text-in-place): mark fields with `contentField()` to edit Content drafts on the page.
@@ -39,7 +39,7 @@ icon: i-lucide-message-square-text
 
 - Messages allow 10,000 characters, 20 `@` mentions, and 10 attachments up to 5 MB each. SVG and HTML uploads are rejected.
 - `list()` returns 200 threads by default, 500 at most. GitHub sessions last 7 days; push access rechecks every 5 minutes.
-- Edited Content fields allow 20,000 characters. Presence updates run every 80 ms; polling refreshes every 30 seconds.
+- Content edits allow 20,000 characters. Cursor movement sends updates at most every 80 ms. Without Realtime, an active, visible overlay refreshes threads every 30 seconds.
 
 See [Limits and errors](/docs/comments/limits-and-errors).
 
@@ -51,7 +51,7 @@ See [Limits and errors](/docs/comments/limits-and-errors).
 ::agent-only
 Use Comments for pinned review threads on pages, in-place Content field edits, and numbered comment operations on custom subjects.
 
-In a ViteHub app, enable Comments with `vitehub add comments` and export `defineComments()` from `server/comments.ts` using `vite-hub/comments`. Comments implies `database`; on Vercel and Netlify, configure a hosted Database (libSQL, D1, or Postgres). In a plain Vite app without `vite-hub`, install `@vite-hub/comments`, `drizzle-orm`, and `valibot`, and add `comments()` from `@vite-hub/comments/vite`. Never add `comments()` next to `vitehub()` (fails with `COMMENTS_B0003`).
+In a ViteHub app, enable Comments with `vitehub add comments` and export `defineComments()` from `server/comments.ts` using `vite-hub/comments`. Comments implies `database`; on Vercel and Netlify, configure a hosted Database (libSQL, D1, or Postgres). For Postgres, set `comments: { dialect: 'postgresql' }` in your [ViteHub config](/docs/comments/operations/configure#database). In a plain Vite app without `vite-hub`, install `@vite-hub/comments`, `drizzle-orm`, and `valibot`, and add `comments()` from `@vite-hub/comments/vite`. Never add `comments()` next to `vitehub()` (fails with `COMMENTS_B0003`).
 
 Production builds require an explicit `authorize` policy for ViteHub Auth or `identify` users; without one, requests fail with `COMMENTS_POLICY_MISSING` (403). GitHub sign-in requires `VITEHUB_GITHUB_CLIENT_ID`, `VITEHUB_GITHUB_CLIENT_SECRET`, and a 32+ character `VITEHUB_SECRET`.
 
