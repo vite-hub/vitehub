@@ -32,7 +32,7 @@ The matrix shows Agent routes. [Compare Channel adapters](/docs/channels/hosts).
 - [Verified inbound webhooks](/docs/channels/server-api#receive-webhooks): verify signatures, store delivery IDs in the Database, and drop repeats. Enable [Queue](/docs/queue) for standalone handler retries; otherwise handlers run inline and failures return HTTP 503.
 - [Handlers, Queues, or Agents](/docs/channels/server-api#start-a-trigger-from-code): route incoming events to handlers, Queues, Workflows, triggers, or Agents.
 - [Outbound sends with receipts](/docs/channels/server-api#send-a-message): `useChannel().send()` returns `[error, receipt]` with optional `idempotencyKey` and `interval` pacing.
-- [Platform capability checks](/docs/channels/hosts#capabilities): await `loadCapabilities()` and check the returned flags before calling `send`, `thread`, `update`, `delete`, or `react`.
+- [Platform capability checks](/docs/channels/hosts#check-a-flag-before-you-call): await `loadCapabilities()`, handle any error, then check the returned flags before calling `send`, `thread`, `update`, `delete`, or `react`.
 - [Agent Capability](/docs/channels/agent-capability): let Agents post and reply through the same Channel definitions.
 
 ## Limits
