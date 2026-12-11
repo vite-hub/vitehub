@@ -1,9 +1,10 @@
-import type { DemoConfig, DemoSpec, DemoStep, ResultRow, RowPatch, StepSpec } from "./types";
+import { featureIds, featureSupport } from "@vite-hub/internal/features";
+import type { FeatureHost, FeatureId } from "@vite-hub/internal/features";
+import type { DemoConfig, DemoSpec, DemoStep, Surface } from "./types";
 
 export type * from "./types";
 
 export const MAX_DEMO_TABS = 3;
-export const MAX_DEMO_MS = 6000;
 
 const landingDemoLoaders = {
   agents: () => import("./specs/agents"),
@@ -92,38 +93,79 @@ export function demoTabs(spec: DemoSpec): { tabs: DemoTab[]; at: [number, number
 
 const list = <T>(value: T | T[] | undefined): T[] => (value === undefined ? [] : Array.isArray(value) ? value : [value]);
 
-export interface DemoState<Patch> {
-  lines: number[];
+export interface DemoFinal<Patch> {
   shown: Set<string>;
-  hot: Set<string>;
   patches: Map<string, Patch>;
 }
 
-export function demoState<Patch extends object>(steps: DemoStep<Patch>[], time: number): DemoState<Patch> {
-  const state: DemoState<Patch> = { lines: [], shown: new Set(), hot: new Set(), patches: new Map() };
+export function demoFinal<Patch extends object>(steps: DemoStep<Patch>[]): DemoFinal<Patch> {
+  const final: DemoFinal<Patch> = { shown: new Set(), patches: new Map() };
   for (const step of steps) {
-    if (step.at > time) break;
-    if (step.line !== undefined) state.lines = list(step.line);
-    for (const id of list(step.show)) state.shown.add(id);
-    if (step.hot !== undefined) state.hot = new Set(list(step.hot));
-    for (const [id, patch] of Object.entries(step.set ?? {})) state.patches.set(id, { ...state.patches.get(id), ...patch });
+    for (const id of list(step.show)) final.shown.add(id);
+    for (const [id, patch] of Object.entries(step.set ?? {})) final.patches.set(id, { ...final.patches.get(id), ...patch });
   }
-  return state;
+  return final;
 }
 
-export function rowAt(row: ResultRow, state: DemoState<RowPatch> | undefined): ResultRow {
-  return { ...row, ...state?.patches.get(row.id) };
+export function demoItemIds(spec: DemoSpec): string[] {
+  if (spec.type === "chat") return spec.messages.map((message) => message.id);
+  if (spec.type === "pins") return spec.surfaces.flatMap((surface) => surface.lines.map((line) => line.id));
+  return spec.rows.map((row) => row.id);
 }
 
-export function rowStates(row: ResultRow, steps: DemoStep<RowPatch>[]): ResultRow[] {
-  const states = [row];
-  for (const step of steps) {
-    const patch = step.set?.[row.id];
-    if (patch) states.push({ ...states.at(-1)!, ...patch });
+export function demoItems(spec: DemoSpec, at = demoTabs(spec).at) {
+  const lines = new Map<string, Set<number>>();
+  let hot: string[] = [];
+  for (const step of spec.steps) {
+    if (step.hot !== undefined) hot = list(step.hot);
+    for (const id of hot) {
+      const own = lines.get(id) ?? new Set<number>();
+      for (const line of list(step.line)) own.add(line);
+      lines.set(id, own);
+    }
   }
-  return states;
+  return demoItemIds(spec).filter((id) => lines.has(id)).map((id) => {
+    const marked = [...lines.get(id)!].sort((a, b) => a - b);
+    const places = marked.flatMap((line) => {
+      const place = at[line];
+      return place && place[1] >= 0 ? [place] : [];
+    });
+    const primaryFile = spec.primaryFiles?.[id];
+    const primary = primaryFile === undefined
+      ? places.find(([tab]) => places.every(([other]) => tab === other))
+      : places.find(([tab]) => spec.files[tab]?.path === primaryFile);
+    return { id, lines: marked, primary };
+  });
 }
 
-export function lastStepAt(spec: StepSpec): number {
-  return Math.max(0, ...spec.steps.map((step) => step.at));
+export function demoSurfaceLabel({ title, meta }: Pick<Surface, "title" | "meta">): string {
+  return meta ? `${title} · ${meta}` : title;
+}
+
+export type HostStatus = "default" | "needs configuration" | "not supported";
+
+const demoFeatures: Partial<Record<LandingDemoName, FeatureId>> = { agents: "agent", "rate-limit": "rateLimit" };
+const hostStatus = { native: "default", explicit: "needs configuration", unsupported: "not supported" } as const;
+
+function featureOf(name: LandingDemoName): FeatureId | undefined {
+  return demoFeatures[name] ?? featureIds.find((id) => id === name);
+}
+
+const demoHostIds = ["cloudflare", "vercel", "netlify", "deno", "node"] as const satisfies readonly FeatureHost[];
+
+function featureHostOf(host: string) {
+  const first = host.toLowerCase().split(/,\s*/)[0];
+  return demoHostIds.find((id) => id === first);
+}
+
+export function demoHosts(name: LandingDemoName, spec: DemoSpec): { host: string; provider: string; status?: HostStatus }[] {
+  const feature = featureOf(name);
+  const statusOf = (host: string) => {
+    const target = featureHostOf(host);
+    return feature && target ? hostStatus[featureSupport(feature, target).level] : undefined;
+  };
+  return [
+    ...spec.hosts.map(([host, provider, setup]) => ({ host, provider: provider ?? "", status: setup ?? statusOf(host) })),
+    ...spec.off.map((host) => ({ host, provider: "", status: "not supported" as const })),
+  ];
 }

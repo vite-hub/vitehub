@@ -65,19 +65,16 @@ const spec: RuleSpec = {
   ],
   "steps": [
     {
-      "at": 300,
       "line": 2,
       "show": "out",
       "hot": "out"
     },
     {
-      "at": 1700,
       "line": 0,
       "show": "in",
       "hot": "in"
     },
     {
-      "at": 3100,
       "line": [
         2,
         3,

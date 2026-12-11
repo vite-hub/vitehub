@@ -69,19 +69,16 @@ const spec: CodeResultSpec = {
   ],
   "steps": [
     {
-      "at": 300,
       "line": 0,
       "show": "hidden",
       "hot": "hidden"
     },
     {
-      "at": 1400,
       "line": 1,
       "show": "unseal",
       "hot": "unseal"
     },
     {
-      "at": 2600,
       "line": [
         2,
         3
@@ -90,7 +87,6 @@ const spec: CodeResultSpec = {
       "hot": "bool"
     },
     {
-      "at": 3900,
       "line": 2,
       "show": "bad",
       "hot": "bad"

@@ -11,14 +11,14 @@ Every primitive reads the same words. Learn them once and you can guess the opti
 
 ## Durations
 
-A duration is a string: a number, an optional space, and a unit. See [Write a time as a duration](/docs/reference/runtime-helpers#write-a-time-as-a-duration) for the units.
+A duration is a string: a number, an optional space, and a unit. See [Write a time as a duration](/docs/reference/helpers#write-a-time-as-a-duration) for the units.
 
 ```ts [server/api/session.post.ts] fragment
 const [error] = await kv.set('session', session, { ttl: '1h' })
 if (error) throw error
 ```
 
-A bare number fails with [`RUNTIME_DURATION_INVALID`](/docs/development/diagnostics/runtime_duration_invalid), and the fix shows the string to write.
+A bare number fails with [`RUNTIME_DURATION_INVALID`](/docs/development/runtime-diagnostics/runtime_duration_invalid), and the fix shows the string to write.
 
 ## Delays
 

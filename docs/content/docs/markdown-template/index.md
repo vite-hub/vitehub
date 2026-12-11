@@ -12,7 +12,7 @@ Use Markdown Templates when an application needs predictable Markdown compositio
 Start with the [Markdown Template tutorial](/docs/markdown-template/get-started). Keep input data explicit, validate it before rendering, and prove interpolation, a false condition, a fragment, and an invalid value.
 ::
 
-`@vite-hub/markdown-template` fills Markdown templates with explicit data, conditions, loops, and trusted Markdown fragments. It never evaluates JavaScript or reads files at runtime. Use it for Agent Instructions, review prompts, email templates, and other generated documents that must keep your Markdown structure.
+`@vite-hub/markdown-template` fills Markdown templates with explicit data, conditions, loops, and trusted Markdown fragments. It never evaluates JavaScript or reads template files implicitly. Use `renderMarkdownFile()` to read and render an explicit local path or `file:` URL at runtime. Use Markdown templates for Agent Instructions, review prompts, email templates, and other generated documents that must keep your Markdown structure.
 
 ## Pages in this section
 

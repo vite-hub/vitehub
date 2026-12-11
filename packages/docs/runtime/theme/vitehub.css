@@ -90,6 +90,8 @@
   /* Marks over an image or a video, such as a focal point or a play button, stay white on a dark scrim in both modes. */
   /* Selected text: a neutral tint, because blue marks focus only. */
   --vh-selection: color-mix(in oklab, var(--ui-text-highlighted) 14%, transparent);
+  /* A code line that a demo or a diff marks: a lighter tint of the same neutral, with a 2px rule in the text color. */
+  --vh-line-mark: color-mix(in oklab, var(--foreground) 8%, transparent);
   --vh-on-media: oklch(1 0 0);
   --vh-media-scrim: rgb(0 0 0 / 50%);
 }
