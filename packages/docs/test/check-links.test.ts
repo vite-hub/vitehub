@@ -167,4 +167,25 @@ describe("built docs links", () => {
       },
     );
   });
+
+  it("reports an invalid base href per file without aborting checks on other files", () => {
+    output(
+      {
+        "bad-base.html": '<base href="http://["><a href="/other">Other</a>',
+        "other.html": '<a href="/missing">Missing</a>',
+      },
+      (dir) => {
+        let error: unknown;
+        try {
+          checkDocsLinks({ dir, siteUrl: "https://docs.test" });
+        } catch (caught) {
+          error = caught;
+        }
+        expect(error).toBeInstanceOf(Error);
+        const message = error instanceof Error ? error.message : "";
+        expect(message).toContain("/bad-base has an invalid base URL: http://[");
+        expect(message).toContain("/other links to /missing, which has no page or file");
+      },
+    );
+  });
 });
