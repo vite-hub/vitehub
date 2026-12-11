@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import { defineWorkflow } from "../src/definition.ts"
 import { discoverWorkflowDefinitions } from "../src/discovery.ts"
+import { checkWorkflowSource } from "../src/internal/workflow-rules.ts"
 
 const tempDirs: string[] = []
 
@@ -36,17 +37,27 @@ describe("workflow definitions", () => {
     expect(() => defineWorkflow({ run: () => undefined, schema: { parse: () => undefined } } as never)).toThrow(/must be a Standard Schema/)
   })
 
-  it.skip("loads the starter that `vitehub add workflow` writes (TODO(U7): the starter in packages/internal/src/features.ts still writes `handler`)", async () => {
+  it("loads the starter that `vitehub add workflow` writes", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-workflow-starter-"))
     tempDirs.push(root)
     const file = join(root, "welcome.ts")
-    const source = features.workflow.definition!.template("welcome")
+    const starterSource = features.workflow.definition!.template("welcome")
+    expect(checkWorkflowSource(starterSource, file).steps.map(step => step.name)).toEqual(["load"])
+    const source = starterSource
       .replace("\"vite-hub/workflow\"", JSON.stringify(fileURLToPath(new URL("../src/definition.ts", import.meta.url))))
     await writeFile(file, source)
 
     const { default: definition } = await import(pathToFileURL(file).href) as { default: ReturnType<typeof defineWorkflow<{ id: string }>> }
+    const ranSteps: string[] = []
+    const step = {
+      do: async (name: string, run: (context: { attempt: number, signal: AbortSignal }) => unknown) => {
+        ranSteps.push(name)
+        return await run({ attempt: 1, signal: new AbortController().signal })
+      },
+    }
 
-    await expect(definition.run({ id: "run-1", name: "welcome", payload: { id: "user-1" }, timestamp: new Date() }, {} as never)).resolves.toEqual({ id: "user-1" })
+    await expect(definition.run({ id: "run-1", name: "welcome", payload: { id: "user-1" }, timestamp: new Date() }, step as never)).resolves.toEqual({ id: "user-1" })
+    expect(ranSteps).toEqual(["load"])
   })
 
   it("discovers Vite suffix and server workflow definitions", async () => {
