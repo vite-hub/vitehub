@@ -174,6 +174,11 @@ const serverPrimitives: SupportMatrixGroup = {
       "Nuxt can wire one Cloudflare D1 host resource for Nuxt Content and Nitro.",
       "Nuxt D1",
     )),
+    featureRow("device", "Stored browser reads in IndexedDB", cell(
+      "available",
+      "Runs in the browser using IndexedDB with an in-memory fallback. No Nitro host limit.",
+      "IndexedDB",
+    )),
     featureRow("email", "Transactional email delivery", cell(
       "package",
       "Uses the explicit ViteHub Email driver selected for the deployment host.",
@@ -208,6 +213,11 @@ const serverPrimitives: SupportMatrixGroup = {
       "available",
       "Nitro Provider Wake, or the process runtime on a long-lived host. `useSchedule(name).start()` needs KV.",
       "Provider Wake",
+    )),
+    featureRow("sync", "Local-first synced SQLite tables", cell(
+      "package",
+      "Sync routes run through generated Nitro handlers backed by a SQLite, libSQL, or D1 Default Database.",
+      "SQLite / libSQL / D1",
     )),
     featureRow("webhooks", "Signed outgoing webhooks with retries", cell(
       "package",

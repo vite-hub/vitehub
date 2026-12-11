@@ -34,6 +34,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | Cache | fs-lite | Workers KV | Runtime Cache | KV | Deno KV | Host driver | fs-lite |
 | Daemon | process | Durable Object | Vercel Daemon | — | — | Nitro plugin | process |
 | Database | SQLite | D1 | libSQL / D1 / Postgres | libSQL / D1 / Postgres | libSQL / D1 / Postgres | Nuxt D1 | SQLite / libSQL / Postgres |
+| Device | IndexedDB | IndexedDB | IndexedDB | IndexedDB | IndexedDB | IndexedDB | IndexedDB |
 | Email | Log | Cloudflare Email | Resend | Resend | Resend | Host driver | Resend / SMTP / custom |
 | KV | fs-lite | Workers KV | Upstash | Upstash / Redis | Deno KV | Host driver | Redis / Postgres / fs-lite |
 | Queue | Local driver | Queues | Vercel Queues | Async Workloads | — | Cloudflare / Netlify / Vercel | Postgres / local driver |
@@ -41,6 +42,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | Realtime | memory | Durable Objects | Redis or Postgres | — | — | Host driver | Postgres or Redis |
 | Sandbox | Docker | CF Sandbox | Vercel Sandbox | Vercel Sandbox | — | Cloudflare / Vercel / Docker | Docker |
 | Schedule | Local / process | Cron triggers | Vercel Cron | Scheduled fn | Deno.cron | Provider Wake | process |
+| Sync | SQLite / libSQL / D1 | SQLite / libSQL / D1 | SQLite / libSQL / D1 + libSQL / D1 / Postgres | SQLite / libSQL / D1 + libSQL / D1 / Postgres | SQLite / libSQL / D1 + libSQL / D1 / Postgres | SQLite / libSQL / D1 | SQLite / libSQL / D1 |
 | Webhooks | Queue + Database | Queue + Database | Queue + Database + libSQL / D1 / Postgres | Queue + Database + libSQL / D1 / Postgres | — | Queue + Database | Queue + Database |
 | Workflow | OpenWorkflow | CF Workflows | Vercel Workflow | OpenWorkflow | OpenWorkflow | Host provider | OpenWorkflow |
 | Workspace | local / memory | Artifacts / GitHub | memory / Blob / GitHub | GitHub | GitHub | Host store | local / GitHub |
