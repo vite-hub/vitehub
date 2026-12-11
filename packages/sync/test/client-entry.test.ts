@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { clearSync, createSync, setSyncUser } from "../src/client.ts"
+import { clearSync, createSync, inspectSyncOutbox, setSyncUser } from "../src/client.ts"
 import * as indexeddb from "../src/client/indexeddb.ts"
 import { createMemoryStorage, type SyncMeta } from "../src/client/storage.ts"
 import { syncRoute } from "../src/protocol.ts"
@@ -335,5 +335,115 @@ describe("createSync in the browser", () => {
       indexedDBStorage.mockRestore()
       vi.unstubAllGlobals()
     }
+  })
+
+  it("retains per-baseURL replay senders so opening /b does not overwrite /a's detached outbox sender", async () => {
+    const serverA = createFakeSyncServer()
+    const serverB = createFakeSyncServer()
+    const callsA: string[] = []
+    const callsB: string[] = []
+    const fetchA: typeof globalThis.fetch = async (input, init) => {
+      const url = String(input)
+      callsA.push(url)
+      return serverA.fetch(url.slice("/a".length), init)
+    }
+    const fetchB: typeof globalThis.fetch = async (input, init) => {
+      const url = String(input)
+      callsB.push(url)
+      return serverB.fetch(url.slice("/b".length), init)
+    }
+
+    const storeA = createSync("todos", { baseURL: "/a", fetch: fetchA, interval: false })
+    await storeA.refresh()
+    serverA.offline = true
+    const writeA = storeA.insert({ title: "Only for A" })
+    writeA.then(undefined, () => undefined)
+    await until(() => storeA.getState().status === "offline")
+    storeA.destroy()
+
+    const storeB = open(fetchB, "/b")
+    await storeB.refresh()
+    callsA.length = 0
+    callsB.length = 0
+
+    serverA.offline = false
+    window.dispatchEvent(new Event("online"))
+    await until(() => serverA.rows.has(writeA.key))
+
+    expect(serverA.rows.get(writeA.key)).toMatchObject({ title: "Only for A" })
+    expect(callsA.some(url => url.startsWith("/a/_vitehub/sync/todos"))).toBe(true)
+    expect(callsB.some(url => url.startsWith("/a/"))).toBe(false)
+    expect(serverB.rows.has(writeA.key)).toBe(false)
+  })
+
+  it("inspects account-scoped outbox entries with baseURL filtering, cursor pagination, error metadata, and no payloads", async () => {
+    const serverA = createFakeSyncServer()
+    const serverB = createFakeSyncServer()
+    const fetchA: typeof globalThis.fetch = (input, init) => serverA.fetch(String(input).slice("/a".length), init)
+    const fetchB: typeof globalThis.fetch = (input, init) => serverB.fetch(String(input).slice("/b".length), init)
+
+    setSyncUser("ada")
+    const storeA = open(fetchA, "/a")
+    const storeB = open(fetchB, "/b")
+    await Promise.all([storeA.refresh(), storeB.refresh()])
+
+    serverA.refuse = () => ({ code: "SYNC_FORBIDDEN", message: "Forbidden write" })
+    const failedWrite = storeA.insert({ title: "TOP_SECRET_REJECTED_PAYLOAD" })
+    failedWrite.then(undefined, () => undefined)
+    await until(() => storeA.getState().failures.length === 1)
+
+    serverA.refuse = undefined
+    serverA.offline = true
+    const queuedWriteA = storeA.insert({ title: "TOP_SECRET_QUEUED_A" })
+    queuedWriteA.then(undefined, () => undefined)
+    await until(() => storeA.getState().status === "offline")
+
+    serverB.offline = true
+    const queuedWriteB = storeB.insert({ title: "TOP_SECRET_QUEUED_B" })
+    queuedWriteB.then(undefined, () => undefined)
+    await until(() => storeB.getState().status === "offline")
+
+    const now = Date.now() + 5_000
+    const page1 = await inspectSyncOutbox({ baseURL: "/a/", limit: 1, now })
+    expect(page1.entries).toHaveLength(1)
+    expect(page1.cursor).not.toBeNull()
+    expect(Object.keys(page1.entries[0]!).sort()).toEqual(["ageMs", "lastError", "route", "status", "writeId"])
+    expect(page1.entries[0]).toMatchObject({
+      route: "/a/_vitehub/sync/todos",
+      status: "failed",
+      lastError: { code: "SYNC_FORBIDDEN", message: "Forbidden write" },
+    })
+    expect(page1.entries[0]!.ageMs).toBeGreaterThanOrEqual(4_000)
+
+    const page2 = await inspectSyncOutbox({ baseURL: "/a", cursor: page1.cursor!, limit: 1, now })
+    expect(page2.entries).toHaveLength(1)
+    expect(page2.cursor).toBeNull()
+    expect(page2.entries[0]).toMatchObject({
+      route: "/a/_vitehub/sync/todos",
+      status: "queued",
+      lastError: { code: "SYNC_NETWORK" },
+    })
+    expect(page2.entries[0]!.writeId).not.toBe(page1.entries[0]!.writeId)
+
+    const onlyB = await inspectSyncOutbox({ baseURL: "/b", now })
+    expect(onlyB.entries).toHaveLength(1)
+    expect(onlyB.entries[0]).toMatchObject({ route: "/b/_vitehub/sync/todos", status: "queued" })
+    expect(onlyB.cursor).toBeNull()
+
+    const serialized = JSON.stringify([page1, page2, onlyB])
+    expect(serialized).not.toContain("TOP_SECRET_REJECTED_PAYLOAD")
+    expect(serialized).not.toContain("TOP_SECRET_QUEUED_A")
+    expect(serialized).not.toContain("TOP_SECRET_QUEUED_B")
+
+    await clearSync({ keepWrites: true })
+    setSyncUser(null)
+    expect(await inspectSyncOutbox({ now })).toEqual({ entries: [], cursor: null })
+
+    setSyncUser("bob")
+    expect(await inspectSyncOutbox({ now })).toEqual({ entries: [], cursor: null })
+
+    setSyncUser("ada")
+    const adaKept = await inspectSyncOutbox({ baseURL: "/a", now })
+    expect(adaKept.entries).toHaveLength(2)
   })
 })

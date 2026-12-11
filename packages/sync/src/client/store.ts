@@ -528,12 +528,13 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
   // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- Internal queue preserves the owning store method's row or action result type through track().
   function enqueue<TValue>(write: SyncNewWrite, replaces?: SyncQueuedWrite): SyncWrite<TValue> {
     assertOpen()
+    const stamped: SyncNewWrite = write.createdAt === undefined ? { ...write, createdAt: Date.now() } : write
     if (replaces) {
       drop(replaces)
-      moveHandles(replaces.id, write.id)
+      moveHandles(replaces.id, stamped.id)
     }
-    const handle = track<TValue>(write)
-    local.push(write)
+    const handle = track<TValue>(stamped)
+    local.push(stamped)
     version++
     publish()
     queueFlush()
@@ -1223,7 +1224,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       assertOpen()
       const failed = findFailure(failure)
       if (!failed) throw syncErrors.SYNC_UNKNOWN_FAILURE()
-      const { seq: _seq, error: _error, ...write } = failed
+      const { seq: _seq, error: _error, createdAt: _createdAt, ...write } = failed
       const id = randomUUID()
       return enqueue({ ...write, id, ...(write.op === "action" ? { key: id } : {}) }, failed)
     },

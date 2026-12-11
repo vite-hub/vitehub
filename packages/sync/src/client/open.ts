@@ -1,5 +1,5 @@
 import { syncLiveRoute, syncRoute } from "../protocol.ts"
-import { setKnownUser } from "./account.ts"
+import { knownAccount, setKnownUser } from "./account.ts"
 import { createBrowserEnvironment, postClear } from "./environment.ts"
 import { createIndexedDBStorage } from "./indexeddb.ts"
 import { createSyncLive } from "./live.ts"
@@ -10,9 +10,9 @@ import { syncErrors } from "../errors.ts"
 
 import type { SyncRow, SyncValues } from "../protocol.ts"
 import type { SyncLive } from "./live.ts"
-import type { SyncStorage } from "./storage.ts"
+import type { SyncQueuedWrite, SyncStorage } from "./storage.ts"
 import type { SyncOptimisticAction, SyncPage, SyncStoreWithReset } from "./store.ts"
-import type { SyncOptions, SyncState, SyncStore } from "./types.ts"
+import type { InspectSyncOutboxOptions, SyncOptions, SyncOutboxEntry, SyncOutboxInspection, SyncState, SyncStore } from "./types.ts"
 import type { SyncActionsOf, SyncName, SyncRowOf, SyncSubsetOf } from "../types.ts"
 
 declare const __VITEHUB_APP_BASE_URL__: string | undefined
@@ -28,7 +28,7 @@ const shared = new Map<string, SharedStore>()
 const draining = new Map<SyncStoreWithReset<SyncRow>, string>()
 let memoryStorage: SyncStorage | undefined
 let indexedDBStorage: SyncStorage | undefined
-const senders = new Map<SyncStorage, typeof fetch>()
+const senders = new Map<SyncStorage, Map<string, typeof fetch>>()
 const streams = new Map<typeof fetch, Map<string, SyncLive>>()
 const defaultFetch: typeof fetch = (input, init) => globalThis.fetch(input, init)
 const page: SyncPage = { stores: new Set(), version: 0 }
@@ -62,25 +62,39 @@ function liveOf(baseURL: string | undefined, fetch: typeof globalThis.fetch): Sy
   return live
 }
 
-async function sendStored(storage: SyncStorage): Promise<void> {
+function parseStoredId(id: string): { base: string, name: string, route: string, url: string, where: SyncValues } {
+  const split = id.indexOf("?")
+  const storedRoute = split < 0 ? id : id.slice(0, split)
+  const nameStart = storedRoute.lastIndexOf("/")
+  const name = storedRoute.slice(nameStart + 1)
+  const prefix = storedRoute.slice(0, nameStart)
+  const base = prefix.endsWith(storedRoutePrefix)
+    ? prefix.slice(0, -storedRoutePrefix.length)
+    : prefix.endsWith(syncLiveRoute)
+      ? prefix.slice(0, -syncLiveRoute.length)
+      : ""
+  const route = `${base}${syncLiveRoute}/${name}`
+  const url = prefix.endsWith(storedRoutePrefix) ? route : storedRoute
+  const where: unknown = split < 0 ? {} : JSON.parse(id.slice(split + 1))
+  // SAFETY: `whereKey()` wrote the subset as a JSON object of column values.
+  return { base, name, route, url, where: where as SyncValues }
+}
+
+async function sendStored(storage: SyncStorage, onlyBase?: string): Promise<void> {
+  const byBase = senders.get(storage)
+  if (!byBase) return
   const ids = await storage.queuedIds().catch(() => [])
   for (const id of ids) {
     if (shared.has(id) || [...draining.values()].includes(id)) continue
-    const split = id.indexOf("?")
-    const storedRoute = split < 0 ? id : id.slice(0, split)
-    const nameStart = storedRoute.lastIndexOf("/")
-    const name = storedRoute.slice(nameStart + 1)
-    const prefix = storedRoute.slice(0, nameStart)
-    const url = prefix.endsWith(storedRoutePrefix)
-      ? `${prefix.slice(0, -storedRoutePrefix.length)}${syncLiveRoute}/${name}`
-      : storedRoute
-    const where: unknown = split < 0 ? {} : JSON.parse(id.slice(split + 1))
+    const { base, name, url, where } = parseStoredId(id)
+    if (onlyBase !== undefined && base !== onlyBase) continue
+    const sender = byBase.get(base)
+    if (!sender) continue
     const store = createSyncStore<SyncRow>(name, {
       url,
       id,
-      // SAFETY: `whereKey()` wrote the subset as a JSON object of column values.
-      where: where as SyncValues,
-      fetch: senders.get(storage)!,
+      where,
+      fetch: sender,
       storage,
       environment: createBrowserEnvironment(),
       interval: false,
@@ -91,15 +105,17 @@ async function sendStored(storage: SyncStorage): Promise<void> {
   }
 }
 
-function startSending(storage: SyncStorage, fetch: typeof globalThis.fetch): void {
-  const first = !senders.has(storage)
+function startSending(storage: SyncStorage, base: string, fetch: typeof globalThis.fetch): void {
   if (!senders.size) {
     window.addEventListener("online", () => {
       for (const known of senders.keys()) void sendStored(known)
     })
   }
-  senders.set(storage, fetch)
-  if (first) void sendStored(storage)
+  let byBase = senders.get(storage)
+  if (!byBase) senders.set(storage, byBase = new Map())
+  const first = !byBase.has(base)
+  byBase.set(base, fetch)
+  if (first) void sendStored(storage, base)
 }
 
 // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- The owning openSync call supplies registry types; this SSR store returns no rows or action results.
@@ -158,7 +174,7 @@ function openSync<TName extends SyncName>(name: TName, options: SyncOptions<Sync
       users: 0,
     }
     shared.set(sharedKey, entry)
-    startSending(storage, fetch)
+    startSending(storage, base, fetch)
   }
   else if (actions) {
     entry.store.addActions(actions)
@@ -242,5 +258,107 @@ function setSyncUser(userId: string | null): void {
   }
 }
 
-export { clearSync, openSync, setSyncUser }
+interface OutboxCursor {
+  seq: number
+  id: string
+  writeId: string
+}
+
+function encodeOutboxCursor(item: OutboxCursor): string {
+  return JSON.stringify([item.seq, item.id, item.writeId])
+}
+
+function decodeOutboxCursor(cursor: string | undefined): OutboxCursor | undefined {
+  if (!cursor) return undefined
+  try {
+    const parsed: unknown = JSON.parse(cursor)
+    if (Array.isArray(parsed) && parsed.length === 3 && typeof parsed[0] === "number" && typeof parsed[1] === "string" && typeof parsed[2] === "string") {
+      return { seq: parsed[0], id: parsed[1], writeId: parsed[2] }
+    }
+    return undefined
+  }
+  catch {
+    return undefined
+  }
+}
+
+function compareOutboxKey(left: OutboxCursor, right: OutboxCursor): number {
+  if (left.seq !== right.seq) return left.seq - right.seq
+  if (left.id !== right.id) return left.id < right.id ? -1 : 1
+  return left.writeId === right.writeId ? 0 : left.writeId < right.writeId ? -1 : 1
+}
+
+function storagesForInspect(persist: boolean | undefined): SyncStorage[] {
+  if (persist === false) return memoryStorage ? [memoryStorage] : []
+  if (persist === true) return [storageFor(true)]
+  const list: SyncStorage[] = []
+  if (indexedDBStorage || typeof indexedDB !== "undefined") list.push(storageFor(true))
+  if (memoryStorage && !list.includes(memoryStorage)) list.push(memoryStorage)
+  return list
+}
+
+function isVisibleToCaller(write: SyncQueuedWrite, metaAccount: string | undefined, known: string | null): boolean {
+  const knownHash = known?.startsWith("user:") ? known.slice(5) : null
+  if (metaAccount !== undefined) {
+    return write.account === null || write.account === metaAccount || (known !== null && write.account === known)
+  }
+  if (known !== null) return write.account === known || write.account === knownHash
+  return write.account === null
+}
+
+/**
+ * Lists queued and failed Sync outbox entries visible to the current account without exposing row payloads or action
+ * arguments. Filter by `baseURL` and paginate with `cursor` and `limit`. On the server it returns an empty page.
+ * @experimental
+ */
+async function inspectSyncOutbox(options: InspectSyncOutboxOptions = {}): Promise<SyncOutboxInspection> {
+  if (!isBrowser()) return { entries: [], cursor: null }
+  const now = options.now ?? Date.now()
+  const limit = Math.min(Math.max(Math.trunc(options.limit ?? 100), 1), 500)
+  const targetBase = options.baseURL === undefined ? undefined : baseOf(options.baseURL)
+  const after = decodeOutboxCursor(options.cursor)
+  const known = knownAccount()
+  const items: { key: OutboxCursor, entry: SyncOutboxEntry }[] = []
+
+  for (const storage of storagesForInspect(options.persist)) {
+    const ids = await storage.queuedIds().catch(() => [])
+    for (const id of ids) {
+      const { base, route } = parseStoredId(id)
+      if (targetBase !== undefined && base !== targetBase) continue
+      const { meta, writes } = await storage.readQueue(id)
+      const openError = shared.get(id)?.store.getState().error ?? null
+      for (const write of writes) {
+        if (!isVisibleToCaller(write, meta?.account, known)) continue
+        const key: OutboxCursor = { seq: write.seq, id, writeId: write.id }
+        const lastError = write.error
+          ? { code: write.error.code, message: write.error.message }
+          : openError
+            ? { code: openError.code, message: openError.why }
+            : null
+        items.push({
+          key,
+          entry: {
+            route,
+            writeId: write.id,
+            ageMs: write.createdAt === undefined ? 0 : Math.max(0, now - write.createdAt),
+            status: write.error ? "failed" : "queued",
+            lastError,
+          },
+        })
+      }
+    }
+  }
+
+  items.sort((left, right) => compareOutboxKey(left.key, right.key))
+  const filtered = after ? items.filter(item => compareOutboxKey(item.key, after) > 0) : items
+  const pageItems = filtered.slice(0, limit)
+  const hasMore = filtered.length > limit
+  const last = pageItems.at(-1)
+  return {
+    entries: pageItems.map(item => item.entry),
+    cursor: hasMore && last ? encodeOutboxCursor(last.key) : null,
+  }
+}
+
+export { clearSync, inspectSyncOutbox, openSync, setSyncUser }
 export type { ClearSyncOptions }
