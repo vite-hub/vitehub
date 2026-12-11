@@ -48,15 +48,16 @@ const spec: CodeResultSpec = {
       "body": "attempt 1 of 4"
     }
   ],
+  "primaryFiles": {
+    "events": "server/comments.ts"
+  },
   "steps": [
     {
-      "at": 300,
       "line": 3,
       "show": "events",
       "hot": "events"
     },
     {
-      "at": 1400,
       "line": 2,
       "set": {
         "events": {
@@ -70,7 +71,6 @@ const spec: CodeResultSpec = {
       "hot": "events"
     },
     {
-      "at": 2700,
       "line": [
         0,
         1
@@ -79,7 +79,6 @@ const spec: CodeResultSpec = {
       "hot": "delivery"
     },
     {
-      "at": 4000,
       "line": 0,
       "set": {
         "delivery": {
@@ -96,15 +95,18 @@ const spec: CodeResultSpec = {
   "hosts": [
     [
       "Node, Docker",
-      "local Queue"
+      "local Queue",
+      "needs configuration"
     ],
     [
       "Cloudflare",
-      "Queues"
+      "Queues",
+      "needs configuration"
     ],
     [
       "Vercel",
-      "Vercel Queues"
+      "Vercel Queues",
+      "needs configuration"
     ]
   ],
   "off": [

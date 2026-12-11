@@ -1,5 +1,5 @@
 title: Daemon
 icon: i-vitehub-daemon
-order: 530
+order: 430
 category: Compute
 related: [schedule, queue]
