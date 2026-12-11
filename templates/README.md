@@ -33,10 +33,11 @@ Jobs supports dev, Node with Docker, Cloudflare, and Vercel. It keeps repositori
 ## Test a template
 
 ```sh
-pnpm test:templates                                        # all templates, nuxt dev
+pnpm test:templates                                        # all templates in dev mode
 pnpm test:templates -- --template dashboard --mode docker  # Node output in a Docker image
 pnpm test:templates -- --template jobs --mode cloudflare   # cloudflare_module output on wrangler dev
 pnpm test:templates -- --template agent --mode vercel      # Vercel output on the local function bridge
+pnpm test:templates -- --template starter --mode vercel    # Vercel output with local Upstash in Docker
 pnpm test:templates -- --template agent --url https://agent.example.com
 ```
 

@@ -291,10 +291,11 @@ export async function startTemplate(template: Template, mode: Mode): Promise<Tem
 
   if (mode === "vercel") {
     await buildTemplate(template, "vercel")
-    const services = isJobs ? await startVercelServices(template, port, origin) : undefined
+    const isStarter = template.name === "starter"
+    const services = isJobs || isStarter ? await startVercelServices(template, port, origin) : undefined
     const stopServices = () => services?.stop()
     const defaults = { ...productionEnv, ...services?.env }
-    const blob = isJobs || (isAgent && process.env.VERCEL_BLOB_API_URL) ? undefined : await startVercelBlobEmulator()
+    const blob = isJobs || isStarter || (isAgent && process.env.VERCEL_BLOB_API_URL) ? undefined : await startVercelBlobEmulator()
     const stop = async () => {
       await Promise.all([stopServices(), blob?.close()])
     }
