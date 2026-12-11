@@ -14,6 +14,6 @@ export default defineMcpTool({
     input: z.record(z.string(), z.unknown()).optional().describe("The input of the operation"),
     confirm: z.literal(true).describe("The caller asserts that the user agreed to the change"),
   }),
-  annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+  annotations: { title: "Run a destructive operation", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
   handler: async ({ confirm, id, input, operation, team }, { caller }) => projectOperation(caller, id, operation, input ?? {}, { confirmed: confirm, team }),
 })
