@@ -10,16 +10,16 @@ export function resolveRegistryModule<TContext extends AgentRuntimeContext>(
   module: AgentRegistryModule<TContext>,
 ): AgentInput<TContext> | undefined {
   return typeof module === "object" && module !== null && "default" in module
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+    // SAFETY: Registry module default exports carry the AgentInput contract for TContext.
     ? module.default as AgentInput<TContext> | undefined
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+    // SAFETY: Direct registry module values carry the AgentInput contract for TContext.
     : module as AgentInput<TContext>
 }
 
 export function createResolvedRuntimeContext<TRuntimeConfig extends AgentRuntimeConfig>(
   context: AgentRuntimeContext<TRuntimeConfig>,
 ): ResolvedAgentRuntimeContext<TRuntimeConfig> {
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+  // SAFETY: createExecutionContext preserves the TRuntimeConfig fields of AgentRuntimeContext.
   return createExecutionContext(context) as ResolvedAgentRuntimeContext<TRuntimeConfig>
 }
 
