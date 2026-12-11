@@ -5,7 +5,7 @@ navigation.title: Process hosts
 navigation.order: 77
 navigation.group: Advanced
 icon: i-lucide-server-cog
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 A process host runs background Agent work, such as a pull-request Agent, inside one long-lived Node process. It gives a process capacity limit, an Invocation journal (a record of each run), recovery for work a stopped process left behind, provider session storage, and a graceful drain that finishes running work before the process stops. For work that must continue on another host or across a durable wait, use a [Workflow](/docs/workflows).

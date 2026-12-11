@@ -4,7 +4,7 @@ description: Run an Agent on GitLab, Forgejo, and Codeberg pull requests, and se
 navigation.order: 41
 navigation.group: Channels
 icon: i-lucide-git-pull-request
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 `gitlab()` and `forgejo()` start an Agent from pull request events. A GitLab merge request counts as a pull request, and its `iid` is the number, also in nested groups.

@@ -5,7 +5,7 @@ description: Agent Channels connect an Agent to web chat, Slack, Discord, Teams,
 navigation.order: 40
 navigation.group: Channels
 icon: i-lucide-radio
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 A Channel connects your Agent to a place where people send messages, such as a web chat, Slack, or GitHub. When a message arrives, the Channel starts an Invocation, one run of the Agent, and sends the reply back to the same place.
