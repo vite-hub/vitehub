@@ -13,6 +13,7 @@ export const featureIds = [
   "browser",
   "cache",
   "channels",
+  "choices",
   "cms",
   "comments",
   "connections",
@@ -35,6 +36,7 @@ export const featureIds = [
   "realtime",
   "sandbox",
   "schedule",
+  "shell",
   "source",
   "sync",
   "webhooks",
@@ -43,7 +45,7 @@ export const featureIds = [
 ] as const
 export type FeatureId = (typeof featureIds)[number]
 /** A feature that is a key of `vitehub({...})`. */
-export type FeatureConfigKey = Exclude<FeatureId, "cms" | "content" | "device" | "forge" | "forms" | "gateways" | "source" | "sync" | "webhooks">
+export type FeatureConfigKey = Exclude<FeatureId, "choices" | "cms" | "content" | "device" | "forge" | "forms" | "gateways" | "shell" | "source" | "sync" | "webhooks">
 
 /** `dev` stores default Node development support. Use `featureSupport()` with the configured host for development lookups. */
 export const featureHosts = ["dev", "cloudflare", "vercel", "netlify", "deno", "node"] as const
@@ -272,6 +274,17 @@ export default defineAgent({
     packages: ["@vite-hub/channels"],
     summary: "Chat channels such as Slack, Discord, and GitHub that deliver messages to Agents.",
     title: "Channels",
+  }),
+  choices: feature({
+    configKey: false,
+    docs: "/docs/choices",
+    hosts: everywhere("gateways", "AI Gateways", "Runs on every host over fetch through an AI Gateway or AI SDK model."),
+    id: "choices",
+    implies: [{ feature: "gateways" }],
+    nextSteps: ["Call `defineChoices()` from `vite-hub/choices` with a gateway from `vite-hub/gateways` (or `wordGateway()` from `vite-hub/choices/testing` offline)."],
+    packages: ["@vite-hub/choices", "@vite-hub/gateways"],
+    summary: "Turn user text into validated selections over declared options for filters, facets, and command palettes.",
+    title: "Choices",
   }),
   cms: feature({
     configKey: false,
@@ -673,6 +686,16 @@ export default defineSchedule({
     packages: ["@vite-hub/schedule"],
     summary: "Cron Schedules in `server/schedules/` that run on the host's scheduler.",
     title: "Schedule",
+  }),
+  shell: feature({
+    configKey: false,
+    docs: "/docs/shell",
+    hosts: everywhere("just-bash", "Just Bash / Sandbox", "Just Bash runs in the server process on every host with no OS processes. Pass a Sandbox to `sandboxShell()` on hosts that support Sandbox."),
+    id: "shell",
+    nextSteps: ["Call `useShell({ workspace, commands })` from `vite-hub/shell` with an explicit command allowlist and limits."],
+    packages: ["@vite-hub/shell"],
+    summary: "Bounded server shell execution over Workspaces with explicit command, output, and timeout limits.",
+    title: "Shell",
   }),
   source: feature({
     configKey: false,

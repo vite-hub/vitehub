@@ -642,9 +642,11 @@ describe("vitehub add", () => {
   })
 
   it.each([
-    ["forge", "@vite-hub/forge", "https://vitehub.dev/docs/forge"],
-    ["gateways", "@vite-hub/gateways", "https://vitehub.dev/docs/gateways"],
-  ] as const)("adds %s by installing %s without editing vite.config.ts", async (id, pkg, docsUrl) => {
+    ["forge", ["@vite-hub/forge"], [], "https://vitehub.dev/docs/forge"],
+    ["gateways", ["@vite-hub/gateways"], [], "https://vitehub.dev/docs/gateways"],
+    ["choices", ["@vite-hub/choices", "@vite-hub/gateways"], ["gateways"], "https://vitehub.dev/docs/choices"],
+    ["shell", ["@vite-hub/shell"], [], "https://vitehub.dev/docs/shell"],
+  ] as const)("adds %s by installing its packages without editing vite.config.ts", async (id, packages, implied, docsUrl) => {
     const config = viteConfig('{ host: "node" }')
     const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": config })
     const pm = fakePackageManager(root)
@@ -653,7 +655,8 @@ describe("vitehub add", () => {
     expect(first.exitCode, first.stdout).toBe(0)
     expect(first.json.status).toBe("applied")
     expect(first.json.changes).toEqual([])
-    expect(first.json.install.packages).toEqual([pkg])
+    expect(first.json.implied).toEqual([...implied])
+    expect(first.json.install.packages).toEqual([...packages])
     expect(first.json.nextSteps).toEqual(expect.arrayContaining([expect.stringContaining(docsUrl)]))
     expect(await readFile(join(root, "vite.config.ts"), "utf8")).toBe(config)
 
