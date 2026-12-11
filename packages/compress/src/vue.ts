@@ -37,6 +37,12 @@ export interface UseUrlStateOptions<T> {
   hash?: boolean
   /** Update the URL by replacing the current history entry or pushing a new one. Defaults to `"replace"`. */
   history?: "push" | "replace"
+  /**
+   * Reads a parameter that `decodeUrlState` cannot, such as one an older version of the app wrote.
+   * Return the value, or `undefined` to fall back to `initial`; a throw counts as `undefined`.
+   * On load, a migrated value that passes `schema` is written back in the compressed format.
+   */
+  migrate?: (raw: string) => unknown
   /** Synchronous Standard Schema used to validate and narrow the decoded value. */
   schema?: StandardSchemaV1<unknown, T>
 }
@@ -134,8 +140,17 @@ function updateHashString(currentHash: string | undefined, key: string, encoded:
   return serialized ? `#${serialized}` : ""
 }
 
-function validateDecoded<T>(key: string, raw: string | undefined, cloneInitial: () => T, schema: StandardSchemaV1<unknown, T> | undefined): T {
-  const decoded = decodeUrlState(raw)
+function migrateRaw(raw: string | undefined, migrate: ((raw: string) => unknown) | undefined): unknown {
+  if (raw === undefined || !migrate) return undefined
+  try {
+    return migrate(raw)
+  }
+  catch {
+    return undefined
+  }
+}
+
+function validateDecoded<T>(key: string, decoded: unknown, cloneInitial: () => T, schema: StandardSchemaV1<unknown, T> | undefined): T {
   if (decoded === undefined) return cloneInitial()
   if (schema) {
     const result = schema["~standard"].validate(decoded)
@@ -161,6 +176,7 @@ export function useUrlState<T>(key: string, initial: T, options?: UseUrlStateOpt
   const historyMode = options?.history ?? "replace"
   const debounceMs = options?.debounce ?? DEFAULT_DEBOUNCE_MS
   const schema = options?.schema
+  const migrate = options?.migrate
 
   const initialSnapshot = structuredClone(toRaw(initial))
   const initialJson = JSON.stringify(initialSnapshot)
@@ -171,8 +187,10 @@ export function useUrlState<T>(key: string, initial: T, options?: UseUrlStateOpt
     ? readRawFromRoute(router.currentRoute.value, key, useHash)
     : readRawFromLocation(key, useHash)
 
+  const decodedInitial = decodeUrlState(initialRaw)
+  const migratedInitial = decodedInitial === undefined ? migrateRaw(initialRaw, migrate) : undefined
   // SAFETY: Ref<T> preserves the caller's T without Vue UnwrapRef narrowing on generic T.
-  const state = ref(validateDecoded(key, initialRaw, cloneInitial, schema)) as Ref<T>
+  const state = ref(validateDecoded(key, decodedInitial ?? migratedInitial, cloneInitial, schema)) as Ref<T>
 
   if (!isBrowser()) return state
 
@@ -212,7 +230,7 @@ export function useUrlState<T>(key: string, initial: T, options?: UseUrlStateOpt
     const raw = router
       ? readRawFromRoute(router.currentRoute.value, key, useHash)
       : readRawFromLocation(key, useHash)
-    const incoming = validateDecoded(key, raw, cloneInitial, schema)
+    const incoming = validateDecoded(key, decodeUrlState(raw) ?? migrateRaw(raw, migrate), cloneInitial, schema)
     const incomingJson = JSON.stringify(incoming)
     syncedJson = incomingJson
     if (incomingJson !== JSON.stringify(state.value)) {
@@ -353,6 +371,8 @@ export function useUrlState<T>(key: string, initial: T, options?: UseUrlStateOpt
     disposed = true
     clearPendingWrite()
   })
+
+  if (migratedInitial !== undefined && syncedJson !== initialJson) void writeToUrl()
 
   return state
 }

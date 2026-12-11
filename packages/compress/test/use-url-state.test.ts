@@ -86,6 +86,42 @@ describe("useUrlState", () => {
     corruptScope.stop()
   })
 
+  it("migrates a legacy parameter, rewrites it in the compressed format, and leaves unreadable or invalid values alone", async () => {
+    const legacy = btoa(JSON.stringify({ react: "#61dafb" }))
+    history.replaceState(null, "", `/items?colors=${legacy}&other=1`)
+    const migrate = (raw: string) => JSON.parse(atob(raw))
+
+    const scope = effectScope()
+    const colors = scope.run(() => useUrlState<Record<string, string>>("colors", {}, { migrate }))!
+    expect(colors.value).toEqual({ react: "#61dafb" })
+    await nextTick()
+    await Promise.resolve()
+    const rewritten = new URLSearchParams(location.search).get("colors")
+    expect(rewritten).not.toBe(legacy)
+    expect(decodeUrlState(rewritten)).toEqual({ react: "#61dafb" })
+    expect(new URLSearchParams(location.search).get("other")).toBe("1")
+    scope.stop()
+
+    history.replaceState(null, "", "/items?colors=%%%")
+    const brokenScope = effectScope()
+    const broken = brokenScope.run(() => useUrlState<Record<string, string>>("colors", {}, { migrate }))!
+    expect(broken.value).toEqual({})
+    vi.advanceTimersByTime(500)
+    await nextTick()
+    expect(location.search).toBe("?colors=%%%")
+    brokenScope.stop()
+
+    history.replaceState(null, "", `/items?colors=${btoa(JSON.stringify({ react: 5 }))}`)
+    const before = location.search
+    const invalidScope = effectScope()
+    const invalid = invalidScope.run(() => useUrlState("colors", {} as Record<string, string>, { migrate, schema: v.record(v.string(), v.string()) }))!
+    expect(invalid.value).toEqual({})
+    vi.advanceTimersByTime(500)
+    await nextTick()
+    expect(location.search).toBe(before)
+    invalidScope.stop()
+  })
+
   it("coalesces a burst of 10 mutations into 1 write and removes param when returning to initial", async () => {
     history.replaceState({ kept: 42 }, "", "/items?tab=all#section")
     const replaceSpy = vi.spyOn(history, "replaceState")
