@@ -112,7 +112,9 @@ function describeRealtimeDefinitionSource(parse: typeof parseSync, file: string,
     const exported = program.body.find(statement => statement.type === "ExportDefaultDeclaration")
     builder = exported?.type === "ExportDefaultDeclaration" ? calleeName(exported.declaration) : undefined
   }
-  catch {}
+  catch {
+    // Unparseable definition files fall back to the dynamic inspection summary.
+  }
   if (!object) {
     return [{ label: "Document", value: builder && builder !== "defineRealtime" ? `built by ${builder}() (not statically inspectable)` : "dynamic definition (not statically inspectable)" }]
   }
@@ -175,7 +177,9 @@ export async function summarizeRealtimeDefinitions(
     try {
       source = readFileSync(definition.handler, "utf8")
     }
-    catch {}
+    catch {
+      // Missing or unreadable handler files fall back to the dynamic inspection summary.
+    }
     return {
       fields: [
         ...describeRealtimeDefinitionSource(parseSync, definition.handler, source),
