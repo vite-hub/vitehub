@@ -150,7 +150,10 @@ describe("i18n in a built Nitro 3 app", () => {
       const spanish = { "accept-language": "es" }
       const catalog = (headers: Record<string, string> = {}) => server.fetch("/_vitehub/i18n/es.json", { headers })
       expect(await (await server.fetch("/greeting", { headers: spanish })).json()).toEqual({ message: "Payment received" })
-      expect(await (await catalog()).json()).toEqual({ revision: "build", messages: {} })
+      const buildCatalog = await catalog()
+      const buildEtag = buildCatalog.headers.get("etag") ?? ""
+      expect(buildEtag).toMatch(/^"build-/)
+      expect(await buildCatalog.json()).toEqual({ revision: "build", messages: {} })
 
       type Published = { draft: string, revision: string, published: number, missing: { total: number, items: Array<{ source: string, origins: string[] }> }, status: unknown[] }
       const published = await (await server.fetch("/translate", { method: "POST" })).json() as Published
@@ -163,12 +166,14 @@ describe("i18n in a built Nitro 3 app", () => {
       expect(published.status).toEqual([{ locale: "es", messages: 2, published: 0, drafted: 2, missing: 0 }])
       expect(await (await server.fetch("/greeting", { headers: spanish })).json()).toEqual({ message: "Pago hecho" })
 
-      const response = await catalog()
-      expect(response.headers.get("etag")).toBe(`"${published.revision}"`)
+      const response = await catalog({ "if-none-match": buildEtag })
+      expect(response.status).toBe(200)
+      const etag = response.headers.get("etag") ?? ""
+      expect(etag.startsWith(`"${published.revision}-`)).toBe(true)
       const body = await response.json() as { revision: string, messages: Record<string, unknown> }
       expect(body.revision).toBe(published.revision)
       expect(Object.values(body.messages)).toEqual([["Despliega tu agente"]])
-      expect((await catalog({ "if-none-match": `"${published.revision}"` })).status).toBe(304)
+      expect((await catalog({ "if-none-match": etag })).status).toBe(304)
     }
     finally {
       await server.close()
