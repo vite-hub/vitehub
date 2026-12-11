@@ -51,7 +51,6 @@ import {
   writeRealtimeStatus,
 } from "../document.ts"
 import { assertRealtimeAccess, assertRealtimeCheckpoint } from "../definition.ts"
-import { realtimeMarkdownEditor } from "../editor.ts"
 import {
   decodeRealtimeRequestFramePayload,
   decodeWorkspaceChangePayload,
@@ -330,6 +329,10 @@ function roomScope(definition: RealtimeDefinition, user: string | null): string 
   return user === null ? "anonymous" : `user:${user}`
 }
 
+async function loadRealtimeMarkdownEditor(): Promise<RealtimeEditor> {
+  return (await import("../editor.ts")).realtimeMarkdownEditor
+}
+
 export async function restoreRealtimeDocument(
   markdown: string,
   baselineDigest: string | undefined,
@@ -338,7 +341,7 @@ export async function restoreRealtimeDocument(
   const update = storedUpdate(stored?.update_blob)
   const storedDigest = typeof stored?.baseline_digest === "string" ? stored.baseline_digest : undefined
   if (!update || storedDigest !== baselineDigest) {
-    return await createRealtimeYDoc(realtimeMarkdownEditor, { body: markdown })
+    return await createRealtimeYDoc(await loadRealtimeMarkdownEditor(), { body: markdown })
   }
   const document = new Y.Doc()
   try {
@@ -427,8 +430,10 @@ export function resolveRealtimeDefinition(definition: RealtimeDocumentDefinition
   if (persistence && persistence.maxWait < persistence.debounce) {
     throw realtimeErrorDiagnostics.REALTIME_INVALID_PERSISTENCE({ name: "maxWait", reason: "below-debounce" })
   }
-  const configured = definition.editor ?? realtimeMarkdownEditor
-  const editor = configured instanceof Function ? configured : () => configured
+  const configured = definition.editor
+  const editor = configured === undefined
+    ? loadRealtimeMarkdownEditor
+    : configured instanceof Function ? configured : () => configured
   const resolved = { adapter, definition, editor, persistence }
   resolvedDefinitions.set(definition, resolved)
   return resolved
@@ -1582,7 +1587,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     }
     try {
       try {
-        checkRealtimeBody(editor, submitted)
+        await checkRealtimeBody(editor, submitted)
       }
       catch {
         throw new HTTPError({ status: 422, message: invalidDocumentMessage, data: { code: realtimeInvalidDocumentCode } })
