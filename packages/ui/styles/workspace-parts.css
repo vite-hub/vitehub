@@ -147,7 +147,7 @@
   @media (pointer: coarse) {
     .vh-ws-preview-bar [data-slot="button"] { height: 2.75rem; width: 2.75rem; }
     .vh-ws-preview-bar { min-height: 52px; }
-    .vh-ws-preview-path { height: 2.25rem; }
+    .vh-ws-preview-bar .vh-ws-preview-path { height: 2.25rem; }
     .vh-ws-preview-path input { font-size: 1rem; }
   }
   :is(.vh-ws-preview-path, .vh-ws-input) input { font-family: var(--vh-ws-font-mono); }

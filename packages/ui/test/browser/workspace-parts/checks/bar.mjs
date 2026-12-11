@@ -5,8 +5,8 @@ const section1 = {
   examples: { x: 40, y: 6.5, h: 30 },
   more: { x: 1242, y: 6.5, w: 30, h: 30 },
   menu: { x: 40, y: 42.5, w: 340 },
-  heading: { x: 54, y: 56.5, h: 16.67 },
-  item: { x: 46, y: 77.17, w: 328, h: 50.69 },
+  heading: { x: 54, y: 56.5, h: 17.4 },
+  item: { x: 46, y: 78.39, w: 328, h: 52.14 },
   sidebar: { x: 0, y: 44, w: 264, h: 716 },
 }
 

@@ -25,10 +25,10 @@ function cssColor(element: HTMLElement, name: string) {
 }
 
 function terminalTheme(element: HTMLElement) {
-  const error = cssColor(element, "--vh-text-error");
-  const success = cssColor(element, "--vh-text-success");
-  const warning = cssColor(element, "--vh-text-warning");
-  const info = cssColor(element, "--vh-text-info");
+  const error = cssColor(element, "--vh-text-error") ?? cssColor(element, "--vh-error");
+  const success = cssColor(element, "--vh-text-success") ?? cssColor(element, "--vh-success");
+  const warning = cssColor(element, "--vh-text-warning") ?? cssColor(element, "--vh-warning");
+  const info = cssColor(element, "--vh-text-info") ?? cssColor(element, "--vh-info");
   const muted = cssColor(element, "--vh-muted");
   const highlighted = cssColor(element, "--vh-highlighted");
   return {
