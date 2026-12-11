@@ -264,6 +264,7 @@ pnpm vitehub database export --remote --stage production --output backups/databa
 | `--stage <name>` | Load the Vite env files of this mode. Process variables win. |
 | `--database <name>` | Export only this database. |
 | `--output <file>` | Write this file. Defaults to `.vitehub/exports/database/<name>-<local\|remote>-<time>.sql`. |
+| `--timeout-ms <ms>` | Set the total time limit for each export through the Cloudflare D1 API, from lookup through download. Defaults to 600000 ms (10 minutes). For a large dump, use a larger value, such as `--timeout-ms 1800000` for 30 minutes. |
 
 See [Export a database](/docs/database/manage-data#export-a-database) for each driver and the dump format.
 

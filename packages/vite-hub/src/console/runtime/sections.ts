@@ -403,5 +403,7 @@ export function rememberConsoleSection(
     const target = storage ?? globalThis.localStorage
     target?.setItem(lastConsoleSectionStorageKey, section)
   }
-  catch {}
+  catch {
+    // Storage may be disabled or full; remembering the last section is best-effort.
+  }
 }

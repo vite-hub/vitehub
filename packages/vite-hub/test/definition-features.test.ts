@@ -152,9 +152,8 @@ describe("definitionFeaturesRootPlugin", () => {
     const workingDirectory = project({ "package.json": "{}\n" })
     const root = project({ "package.json": "{}\n", "server/auth.ts": "export default {}\n" })
     const plugin = definitionFeaturesRootPlugin({}, { projectRoot: workingDirectory })
-    const configResolved = plugin.configResolved as (config: ResolvedConfig) => void
-    expect(() => configResolved({ root } as ResolvedConfig)).toThrow(expect.objectContaining({ code: "VITE_HUB_DEFINITION_ROOT_MISMATCH" }))
+    expect(() => plugin.configResolved.handler({ root } as ResolvedConfig)).toThrow(expect.objectContaining({ code: "VITE_HUB_DEFINITION_ROOT_MISMATCH" }))
     const keyed = definitionFeaturesRootPlugin({ auth: false }, { projectRoot: workingDirectory })
-    expect(() => (keyed.configResolved as (config: ResolvedConfig) => void)({ root } as ResolvedConfig)).not.toThrow()
+    expect(() => keyed.configResolved.handler({ root } as ResolvedConfig)).not.toThrow()
   })
 })

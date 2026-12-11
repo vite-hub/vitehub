@@ -8,13 +8,17 @@ const spec: CodeResultSpec = {
   "files": [
     {
       "path": "server/api/onboard.post.ts",
-      "code": "import { defineEventHandler, readBody } from 'vite-hub/server'\nimport { useWorkflow } from 'vite-hub/workflow'\n\n// Start a run and return its id at once\nexport default defineEventHandler(async (event) => {\n  const body = await readBody<{ email: string }>(event)\n  if (!body) return new Response('Missing body', { status: 400 })\n  const [error, run] = await useWorkflow('onboard-user').start(body)\n  if (error) throw error\n  return run\n})"
+      "code": "import { defineEventHandler, readBody } from 'vite-hub/server'\nimport { useWorkflow } from 'vite-hub/workflow'\n\nexport default defineEventHandler(async (event) => {\n  const body = await readBody<{ email: string }>(event)\n  if (!body) return new Response('Missing body', { status: 400 })\n  const [error, run] = await useWorkflow('onboard-user').start(body)\n  if (error) throw error\n  return run\n})"
     },
     {
       "path": "server/workflows/onboard-user.ts",
-      "code": "import { defineWorkflow } from 'vite-hub/workflow'\n\n// Each step.do() stores its result. After a crash or a retry,\n// a finished step returns its stored result and does not run again.\nexport default defineWorkflow<{ email: string }>({\n  async run(event, step) {\n    // Step 1: create the user\n    const user = await step.do('create-user', async () => {\n      // Save the user in your database here\n      return { id: `user:${event.payload.email}`, email: event.payload.email }\n    })\n    // Step 2: send the welcome message\n    return await step.do('send-welcome', async () => {\n      return { userId: user.id, welcomeSent: true }\n    })\n  },\n})"
+      "code": "import { defineWorkflow } from 'vite-hub/workflow'\n\nexport default defineWorkflow<{ email: string }>({\n  async run(event, step) {\n    const user = await step.do('create-user', async () => {\n      return { id: `user:${event.payload.email}`, email: event.payload.email }\n    })\n    return await step.do('send-welcome', async () => {\n      return { userId: user.id, welcomeSent: true }\n    })\n  },\n})"
     }
   ],
+  "config": {
+    "nuxt": "export default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n  vitehub: { host: 'cloudflare', workflow: true },\n})",
+    "vite": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig({\n  plugins: [vitehub({ host: 'cloudflare', workflow: true })],\n})"
+  },
   "code": [
     {
       "path": "server/api/onboard.post.ts",

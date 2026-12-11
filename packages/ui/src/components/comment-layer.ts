@@ -72,7 +72,7 @@ export const CommentLayer = defineComponent({
     attachmentUrl: { type: Function as PropType<CommentAttachmentUrl> },
     // SAFETY: Vue's runtime constructor cannot express this string literal union.
     placement: { default: "pin", type: String as PropType<CommentPlacement> },
-    // SAFETY: Vue's runtime constructor cannot express this string literal union.
+    // SAFETY: Vue's String constructor cannot express the CommentComposerSize literal union.
     size: { default: "sm", type: String as PropType<CommentComposerSize> },
   },
   setup(props, { slots }) {
@@ -141,14 +141,18 @@ export const CommentLayer = defineComponent({
         event.preventDefault();
         try {
           state.startDraft(element, { area: box, point: { x: box.left, y: box.top } });
-        } catch {}
+        } catch {
+          // Unanchorable area target ignores the drag gesture.
+        }
         return;
       }
       if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > clickSlop) return;
       event.preventDefault();
       try {
         state.startDraft({ x: event.clientX, y: event.clientY });
-      } catch {}
+      } catch {
+        // Unanchorable point target ignores the click gesture.
+      }
     };
 
     let returnTo: string | null = null;
@@ -308,7 +312,9 @@ export const CommentLayer = defineComponent({
       if (current?.anchor.kind === "page") return current;
       try {
         state.startDraft("page", files?.length ? { files } : {});
-      } catch {}
+      } catch {
+        // Blocked page drafts leave state.draft unchanged and return null below.
+      }
       const next = state.draft.value;
       return next?.anchor.kind === "page" ? next : null;
     };
