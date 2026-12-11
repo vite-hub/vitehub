@@ -34,6 +34,19 @@ describe("examples catalog", () => {
         website: "https://drop.vitehub.dev",
       }),
       expect.objectContaining({
+        name: "Tidepool",
+        kind: "project",
+        status: "published",
+        action: {
+          kind: "source",
+          label: "View source",
+          to: "https://github.com/vite-hub/tidepool",
+        },
+        builtWith: ["Daemon", "Queue", "Browser", "Schedule", "Channels", "Connections", "Database", "Blob", "Forms", "KV", "Rate Limit"],
+        website: "https://tidepool.vitehub.dev",
+        preview: expect.objectContaining({ kind: "screenshot", src: "/examples/tidepool.jpg" }),
+      }),
+      expect.objectContaining({
         name: "Calories",
         kind: "template",
         status: "published",
