@@ -31,9 +31,9 @@ icon: i-lucide-database
 ## What you get
 
 - [Typed Drizzle queries](/docs/database/server-api#use-it-at-runtime): `useDatabase(name)` returns typed `{ db, schema }` on SQLite, libSQL, D1, or Postgres.
-- [Safe migrations](/docs/database/migrations#apply-migrations): `vitehub database migrate` blocks data-loss SQL unless you pass `--allow-data-loss`.
+- [Safe migrations](/docs/database/migrations#apply-migrations): `vitehub database migrate` blocks data-loss SQL unless you pass `--allow-data-loss`. Wrangler applies D1 binding migrations without this check.
 - [Named databases](/docs/database/configure#named-databases): isolate schemas in `server/databases/<name>.ts`, one dialect per file.
-- [Postgres and replicas](/docs/database/postgres): connect via postgres.js, `pg`, or dev PGlite, and read replicas through `db.$replica`.
+- [Postgres and replicas](/docs/database/postgres): read from configured replicas with `db.$replica`. Hyperdrive and PGlite ignore replica URLs.
 - [Agent Capability](/docs/database/agent-capability): let an Agent query declared tables through the same handle.
 
 ## Limits
@@ -55,7 +55,7 @@ Import `defineDatabase` and `useDatabase` from `vite-hub/database`. Enable with 
 
 Define tables in `server/databases/default.ts` or named files `server/databases/<name>.ts`. Do not import generated database definitions or provider bindings into application code. Keep migrations and transaction boundaries with the Database owner.
 
-For Postgres, set `dialect: 'postgresql'`. ViteHub connects with postgres.js, or with `pg` when the Definition sets `driver: 'node-postgres'`. Put read replica URLs in `connection.replicas` and read from them with `db.$replica`; writes and reads of your own writes use `db`. On D1, use `readReplication: true` instead. Split large `inArray()` or bulk inserts with `chunkParameters()` to stay under D1's 100-parameter limit.
+For Postgres, set `dialect: 'postgresql'`. ViteHub connects with postgres.js, or with `pg` when the Definition sets `driver: 'node-postgres'`. For direct Postgres connections, put read replica URLs in `connection.replicas` and read from them with `db.$replica`; writes and reads of your own writes use `db`. Hyperdrive and PGlite ignore these URLs, so `db.$replica` queries the same database as `db`. On a D1 binding, use `readReplication: true` instead. Split large `inArray()` or bulk inserts with `chunkParameters()` to stay under D1's 100-parameter limit.
 
 Key error codes: `DATABASE_D1_TOO_MANY_PARAMETERS`, `DATABASE_D1_STATEMENT_TOO_LONG`, `DATABASE_D1_VALUE_TOO_LARGE`, `DATABASE_MISSING_CONNECTION`, `DATABASE_MIGRATION_DATA_LOSS`, `DATABASE_PGLITE_IN_BUILD`.
 

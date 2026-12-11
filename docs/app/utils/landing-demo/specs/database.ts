@@ -4,7 +4,7 @@ const spec: CodeResultSpec = {
   "key": "database",
   "type": "code-result",
   "label": "Node · SQLite",
-  "summary": "A POST adds note 1, Buy milk, and returns the row. A GET reads it back by id. A POST with no title fails validation.",
+  "summary": "A POST adds note 1, Buy milk, and returns the row. A POST with no title fails validation.",
   "files": [
     {
       "path": "server/databases/default.ts",
@@ -49,13 +49,6 @@ const spec: CodeResultSpec = {
       "body": "{ \"id\": 1, \"title\": \"Buy milk\" }"
     },
     {
-      "id": "get",
-      "req": "GET /api/notes/1",
-      "status": "200",
-      "tone": "ok",
-      "body": "{ \"id\": 1, \"title\": \"Buy milk\" }"
-    },
-    {
       "id": "bad",
       "req": "POST /api/notes · { }",
       "status": "400",
@@ -82,11 +75,6 @@ const spec: CodeResultSpec = {
         8
       ],
       "hot": "add"
-    },
-    {
-      "line": [],
-      "show": "get",
-      "hot": "get"
     },
     {
       "line": [
