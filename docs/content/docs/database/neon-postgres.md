@@ -2,9 +2,9 @@
 title: Use Neon Postgres with ViteHub
 description: Configure a Postgres Database Definition for Neon, generate Drizzle migrations, and query rows through ViteHub.
 navigation.title: Neon Postgres
-navigation.order: 12
-navigation.group: Databases
+navigation.order: 13
 icon: i-lucide-database
+navigation.kind: Guide
 ---
 
 Use Neon through ViteHub's Postgres driver, which uses postgres.js and

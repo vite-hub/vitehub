@@ -36,8 +36,8 @@ The ViteHub column in each table comes from the
 | Cloudflare | [Cloudflare Queues](https://developers.cloudflare.com/queues/platform/pricing/) | Workers Free and Paid plans. Cloudflare bills each 64 KB that a queue writes, reads, or deletes. | Cloudflare Queues is the default Queue provider. |
 
 Read [Queue hosts](/docs/queue/hosts) for the generated consumer output, and
-the [Vercel Queues](/docs/guides/vercel-queues) and
-[Cloudflare Queues](/docs/guides/cloudflare-queues) guides for setup.
+the [Vercel Queues](/docs/queue/vercel-queues) and
+[Cloudflare Queues](/docs/queue/cloudflare-queues) guides for setup.
 
 ## Cron
 
@@ -49,7 +49,7 @@ the [Vercel Queues](/docs/guides/vercel-queues) and
 
 ViteHub Schedule needs a five-field UTC cron string and does not retry a
 failed run. Read [Schedule hosts](/docs/schedule/hosts) and the
-[Vercel Cron Jobs](/docs/guides/vercel-cron-jobs) guide.
+[Vercel Cron Jobs](/docs/schedule/vercel-cron-jobs) guide.
 
 ## Daemons
 
@@ -69,7 +69,7 @@ Read [Daemon hosts](/docs/daemon/hosts).
 | Netlify | [Netlify Blobs](https://docs.netlify.com/build/data-and-storage/netlify-blobs/) | Eventually consistent by default. Changes reach all edge locations within 60 seconds. Strong consistency is opt-in. 5 GB per object. | `netlify-blobs`. No provisioning step. |
 | Cloudflare | [R2](https://developers.cloudflare.com/r2/pricing/) | Bills storage and operations. Egress is free. | An R2 bucket named after the app, with the `BLOB` binding. ViteHub can provision it. |
 
-Read [Blob hosts](/docs/blob/hosts) and the [Vercel Blob](/docs/guides/vercel-blob)
+Read [Blob hosts](/docs/blob/hosts) and the [Vercel Blob](/docs/blob/vercel-blob)
 guide.
 
 ## KV
@@ -101,7 +101,7 @@ Read [Database hosts](/docs/database/hosts).
 | Cloudflare | [Sandbox SDK](https://developers.cloudflare.com/sandbox/) | Runs on Containers or Dynamic Workers. Needs the Workers Paid plan. Containers use a Durable Object scheduling policy that is in public beta. | Cloudflare Sandbox, with a generated Container and Durable Object binding. Local runs need `wrangler dev` and Docker. |
 
 Read [Sandbox hosts](/docs/sandbox/hosts) and
-[AI sandbox providers compared](/docs/guides/sandbox-providers).
+[AI sandbox providers compared](/docs/sandbox/providers).
 
 ## Long-running work and Agents
 

@@ -3,9 +3,10 @@ title: AI sandbox providers compared
 description: Compare Vercel Sandbox, Cloudflare Sandbox, and self-hosted runtimes as an AI agent sandbox. See isolation, limits, pricing, and the ViteHub setup for each.
 seo.title: Vercel Sandbox vs Cloudflare Sandbox for AI agents
 navigation.title: Sandbox providers
-navigation.order: 22
+navigation.order: 12
 icon: i-lucide-scale
 navigation.group: Server work
+navigation.kind: Concept
 ---
 
 An AI sandbox runs code that a model or a user wrote, away from your server and its secrets. ViteHub has five built-in Sandbox runtimes. Vercel Sandbox and Cloudflare Sandbox isolate the code in the cloud. The `container` runtime isolates it in a Docker container on a machine that you own. `trusted-host` and Crabbox run it on a machine that you own, without isolation.

@@ -476,7 +476,7 @@ export default defineDatabase({
 })
 ```
 
-Set both variables before you build. To let ViteHub create the database, set only `databaseName` and run `pnpm vitehub provision run --host cloudflare`. Then generate the migration, build, and apply it with Wrangler, as [Use Cloudflare D1](/docs/guides/cloudflare-d1#generate-and-apply-the-d1-migration) shows.
+Set both variables before you build. To let ViteHub create the database, set only `databaseName` and run `pnpm vitehub provision run --host cloudflare`. Then generate the migration, build, and apply it with Wrangler, as [Use Cloudflare D1](/docs/database/cloudflare-d1#generate-and-apply-the-d1-migration) shows.
 
 ### Add fields and plugin tables
 

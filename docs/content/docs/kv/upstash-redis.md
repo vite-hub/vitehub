@@ -2,9 +2,9 @@
 title: Use Upstash Redis for ViteHub KV
 description: Configure the Upstash REST driver, store a value through ViteHub KV, and verify that reads survive an app restart.
 navigation.title: Upstash Redis
-navigation.order: 10
-navigation.group: Storage
+navigation.order: 8
 icon: i-lucide-database
+navigation.kind: Guide
 ---
 
 Use Upstash for a hosted KV store instead of local files. ViteHub talks to

@@ -279,5 +279,5 @@ On Vercel, a preview uses the Blob store connected in the Preview environment ([
 
 ## Related guides
 
-Read [Cloudflare R2](/docs/guides/cloudflare-r2) or
-[private Vercel Blob storage](/docs/guides/vercel-blob) for setup and upload checks.
+Read [Cloudflare R2](/docs/blob/cloudflare-r2) or
+[private Vercel Blob storage](/docs/blob/vercel-blob) for setup and upload checks.

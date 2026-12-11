@@ -2,9 +2,9 @@
 title: Use Vercel Blob in a Vite app with ViteHub
 description: Use Vercel Blob from a Vite app with ViteHub. Upload, read, list, and serve files with blob.put() and blob.get(), and move the same code to R2 or disk.
 navigation.title: Vercel Blob
-navigation.order: 15
-navigation.group: Storage
+navigation.order: 12
 icon: i-simple-icons-vercel
+navigation.kind: Guide
 ---
 
 Set `host: 'vercel'` and `blob: true` in `vitehub()`, and connect a Blob store to the Vercel project. ViteHub picks the `vercel` driver, and server code reads and writes files with `blob` from `vite-hub/blob`. You do not install `@vercel/blob`; the driver bundles it.

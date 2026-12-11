@@ -2,9 +2,9 @@
 title: Use Turso with ViteHub and Drizzle
 description: Connect a ViteHub Database to hosted libSQL on Turso, apply Drizzle migrations, and query it from server routes.
 navigation.title: Turso
-navigation.order: 11
-navigation.group: Databases
+navigation.order: 12
 icon: i-lucide-database
+navigation.kind: Guide
 ---
 
 Use Turso for hosted libSQL with your SQLite Drizzle schema. ViteHub connects

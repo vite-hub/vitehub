@@ -2,9 +2,10 @@
 title: Run the Claude Agent SDK in production with ViteHub
 description: "Run the Claude Agent SDK as a ViteHub Agent. Define it with claudeCodeDriver(), call it from a route or a Channel, inspect each run, and deploy it to Node.js."
 navigation.title: Claude Agent SDK
-navigation.order: 4
-navigation.group: Agents
+navigation.order: 15
+navigation.group: Define and run
 icon: i-simple-icons-anthropic
+navigation.kind: Guide
 ---
 
 Install `@anthropic-ai/claude-agent-sdk`, set `driver: claudeCodeDriver()` in an Agent Definition file, and deploy to a Node.js host. Claude Code runs its own agent loop, tools, and sessions. ViteHub adds Channels (GitHub, Slack), a Workspace or Sandbox per run, Capability tools, approvals, and run records (Invocations).
@@ -221,7 +222,7 @@ On Cloudflare Workers, use a model-backed Driver with an Anthropic model instead
 
 - [Agent Drivers](/docs/agents/agent-drivers): all provider Driver options.
 - [AI gateways](/docs/gateways): presets, variables, and custom gateways.
-- [Run the Codex SDK with ViteHub](/docs/guides/codex-sdk): the same setup for OpenAI Codex.
-- [Sandboxes](/docs/agents/sandboxes) and [Compare AI sandbox providers](/docs/guides/sandbox-providers).
+- [Run the Codex SDK with ViteHub](/docs/agents/codex-sdk): the same setup for OpenAI Codex.
+- [Sandboxes](/docs/agents/sandboxes) and [Compare AI sandbox providers](/docs/sandbox/providers).
 - [Deploy an Agent on Cloudflare and Vercel](/docs/guides/deploy-agent-cloudflare-vercel): a model-backed Agent on serverless hosts.
 - [Choose a TypeScript Agent framework](/docs/guides/typescript-agent-frameworks).

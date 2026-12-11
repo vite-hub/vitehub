@@ -2,9 +2,9 @@
 title: Use Vercel Queues in a Vite app with ViteHub
 description: Use Vercel Queues from a Vite app with ViteHub. Define a queue in one file, send jobs with useQueue().send(), and let a private Vercel Function run each job.
 navigation.title: Vercel Queues
-navigation.order: 24
-navigation.group: Server work
+navigation.order: 9
 icon: i-simple-icons-vercel
+navigation.kind: Guide
 ---
 
 Install `@vercel/queue`, set `host: 'vercel'` in `vitehub()`, and add one file per queue in `server/queues/`. The files turn Queue on. A route calls `useQueue(name).send()` to send a job and replies at once. The build writes one private Vercel Function per queue with a `queue/v2beta` trigger, and Vercel calls it for each job.
@@ -17,7 +17,7 @@ ViteHub's nightly Vercel smoke currently misses both Queue completion markers. V
 
 [Vercel Queues](https://vercel.com/docs/queues) is Vercel's message queue, in beta on all plans. A producer sends a message to a topic. A consumer function gets it, and Vercel retries until the consumer acknowledges it or it expires. Delivery is at least once.
 
-You write the handler and the send call. ViteHub writes the topic name, consumer function, and trigger, and the same files run on [Cloudflare Queues](/docs/guides/cloudflare-queues) with another host.
+You write the handler and the send call. ViteHub writes the topic name, consumer function, and trigger, and the same files run on [Cloudflare Queues](/docs/queue/cloudflare-queues) with another host.
 
 ## Set up Vercel Queues
 
@@ -250,4 +250,4 @@ The queue file and route stay the same. To move to Cloudflare Queues:
 3. Replace `callbackOptions` with `onError`, which returns `'ack'`, `'retry'`, or `{ retry: { delay: '30s' } }`.
 4. Create the queues with `vitehub provision run --host cloudflare`.
 
-See [Cloudflare Queues](/docs/guides/cloudflare-queues) for all steps. Self-hosted Node uses the local driver. Deno has no Queue Provider. Check the [runtime and host support matrix](/docs/frameworks-hosts/support-matrix) before you choose a host.
+See [Cloudflare Queues](/docs/queue/cloudflare-queues) for all steps. Self-hosted Node uses the local driver. Deno has no Queue Provider. Check the [runtime and host support matrix](/docs/frameworks-hosts/support-matrix) before you choose a host.

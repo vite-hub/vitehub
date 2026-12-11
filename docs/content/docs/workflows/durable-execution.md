@@ -3,9 +3,9 @@ title: What is durable execution? Steps, retries, replay, and idempotency
 seo.title: "What is durable execution? Steps, retries, replay"
 description: "Durable execution saves the result of each step, so a failed job continues from that step. See an example and what ViteHub Workflows store on each host."
 navigation.title: Durable execution
-navigation.order: 41
-navigation.group: Concepts
+navigation.order: 9
 icon: i-lucide-history
+navigation.kind: Concept
 ---
 
 Durable execution means a job saves each step's result outside the process. When a step fails, the engine retries only that step. When the process stops, the engine replays the job: finished steps return their saved result, and the job continues from the unfinished step. A step can still run more than once, so it must be idempotent (safe to repeat). In ViteHub, a Workflow is durable only when its provider stores the steps: Cloudflare Workflows, OpenWorkflow with Postgres or SQLite, or Workflow DevKit on Vercel. Inline runs are not, such as `vite dev` with the Vercel host, Agent turns on Vercel, and a Vercel build that cannot compile a Workflow (`WORKFLOW_VERCEL_RUN_UNSUPPORTED`).

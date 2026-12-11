@@ -2,9 +2,9 @@
 title: Send email with Resend and ViteHub
 description: Configure Resend as the ViteHub Email provider, keep its API key in server secrets, and verify delivery after deployment.
 navigation.title: Resend
-navigation.order: 20
-navigation.group: Server work
+navigation.order: 8
 icon: i-lucide-mail
+navigation.kind: Guide
 ---
 
 Use the built-in Resend driver to send transactional email. Your server calls

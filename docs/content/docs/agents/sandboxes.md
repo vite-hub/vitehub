@@ -83,7 +83,7 @@ Git sends a token with Basic authentication, and the broker swaps placeholders t
   helper = "!f() { echo username=x-access-token; echo password=$GH_TOKEN; }; f"
 ```
 
-The ViteHub process needs rootful Docker Engine 28 or newer on native Linux, through a local or remote Docker context. Docker Desktop, OrbStack, WSL, and rootless Docker are not supported. The Sandbox cannot reach the ViteHub process, so the Agent cannot use Capability tools. Read [Caged containers](/docs/guides/sandbox-providers#caged-containers-with-the-container-runtime) for the full list of limits.
+The ViteHub process needs rootful Docker Engine 28 or newer on native Linux, through a local or remote Docker context. Docker Desktop, OrbStack, WSL, and rootless Docker are not supported. The Sandbox cannot reach the ViteHub process, so the Agent cannot use Capability tools. Read [Caged containers](/docs/sandbox/providers#caged-containers-with-the-container-runtime) for the full list of limits.
 
 ## Pin an exact checkout
 

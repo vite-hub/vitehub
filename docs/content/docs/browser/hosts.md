@@ -132,4 +132,4 @@ export default defineEventHandler(async () => {
 
 ## Related guides
 
-Read [Cloudflare Browser Run](/docs/guides/cloudflare-browser) for binding setup and a rendered HTML check.
+Read [Cloudflare Browser Run](/docs/browser/cloudflare-browser) for binding setup and a rendered HTML check.

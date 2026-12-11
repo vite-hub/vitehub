@@ -541,6 +541,6 @@ To open the Worker in the Console, set `console: true`, link the Worker URL in t
 ## Related guides
 
 For worked tasks, see [Deploy an Agent](/docs/guides/deploy-agent-cloudflare-vercel),
-[D1 with Drizzle](/docs/guides/cloudflare-d1),
-[R2 file storage](/docs/guides/cloudflare-r2), or
-[Browser Run](/docs/guides/cloudflare-browser).
+[D1 with Drizzle](/docs/database/cloudflare-d1),
+[R2 file storage](/docs/blob/cloudflare-r2), or
+[Browser Run](/docs/browser/cloudflare-browser).
