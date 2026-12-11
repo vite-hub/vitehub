@@ -200,6 +200,62 @@ export interface ListFormSubmissionsOptions {
   before?: { createdAt: number, id: string }
 }
 
+/** Lifecycle phase of a pending submission reservation. */
+export type FormReservationPhase = "reserved" | "publishing"
+
+/** A pending submission reservation left while `onSubmit` runs or after a crash before commit. */
+export interface FormReservation {
+  id: string
+  /** The form name, such as `contact`. */
+  form: string
+  /** Phase when the reservation was last updated. */
+  phase: FormReservationPhase
+  /** Milliseconds elapsed since the reservation was created. */
+  ageMs: number
+  /** Monotonic revision token required by `reservations.resolve()`. */
+  revision: string
+  /** Milliseconds since the epoch when the reservation was created. */
+  createdAt: number
+  /** Milliseconds since the epoch when the reservation was last updated. */
+  updatedAt: number
+}
+
+export interface ListFormReservationsOptions {
+  form?: string
+  /** Only return reservations at least this old in milliseconds. */
+  minAgeMs?: number
+  /** Default 100, at most 500. */
+  limit?: number
+  /** Current time in milliseconds since the epoch. Defaults to `Date.now()`. */
+  now?: number
+}
+
+/**
+ * Operator recovery action for a pending reservation:
+ * - `"release"` deletes the reservation so the idempotency key can be retried.
+ * - `"commit"` publishes the stored payload as an `"open"` submission without re-running `onSubmit`.
+ */
+export type FormReservationResolveAction = "release" | "commit"
+
+export interface ResolveFormReservationOptions {
+  /** Revision returned by `reservations.list()`. Resolution aborts if the reservation changed. */
+  expectedRevision: string
+  action: FormReservationResolveAction
+  /** Current time in milliseconds since the epoch. Defaults to `Date.now()`. */
+  now?: number
+}
+
+export type ResolveFormReservationResult =
+  | { resolved: true, action: "release", id: string }
+  | { resolved: true, action: "commit", id: string, submission: FormSubmission }
+  | { resolved: false, reason: "not_found" | "revision_mismatch" | "payload_missing" }
+
+/** Operator inspection and recovery for stuck pending submission reservations. */
+export interface FormsReservationsStore {
+  list(options?: ListFormReservationsOptions): Promise<FormReservation[]>
+  resolve(id: string, options: ResolveFormReservationOptions): Promise<ResolveFormReservationResult>
+}
+
 /** Where submissions live. */
 export interface FormsStore {
   /** Stores a new submission. Returns false if its id already exists or is reserved. */
@@ -218,4 +274,6 @@ export interface FormsStore {
   setStatus(id: string, status: FormStatus, now: number): Promise<FormSubmission | undefined>
   /** Deletes the submissions that this signed-in user sent. Auth calls it when the user deletes the account. */
   deleteUser(userId: string): Promise<void>
+  /** Lists and conditionally resolves stuck pending reservations. */
+  reservations: FormsReservationsStore
 }

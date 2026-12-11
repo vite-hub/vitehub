@@ -60,6 +60,10 @@ const emptyFormsStore: FormsStore = {
   get: async () => undefined,
   setStatus: async () => undefined,
   deleteUser: async () => undefined,
+  reservations: {
+    list: async () => [],
+    resolve: async () => ({ resolved: false, reason: "not_found" }),
+  },
 }
 
 function createHistoricalFormsStore(database: () => FormsDatabase): FormsStore {
@@ -79,6 +83,10 @@ function createHistoricalFormsStore(database: () => FormsDatabase): FormsStore {
     get: id => withStore(store => store.get(id), undefined),
     setStatus: (id, status, now) => withStore(store => store.setStatus(id, status, now), undefined),
     deleteUser: id => withStore(store => store.deleteUser(id), undefined),
+    reservations: {
+      list: options => withStore(store => store.reservations.list(options), []),
+      resolve: (id, options) => withStore(store => store.reservations.resolve(id, options), { resolved: false, reason: "not_found" }),
+    },
   }
 }
 

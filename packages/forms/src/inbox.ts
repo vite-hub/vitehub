@@ -1,8 +1,24 @@
 import { formsDiagnostics } from "./errors.ts"
 
-import type { FormsStore, FormStatus, FormSubmission, ListFormSubmissionsOptions } from "./types.ts"
+import type {
+  FormReservation,
+  FormReservationResolveAction,
+  FormsStore,
+  FormStatus,
+  FormSubmission,
+  ListFormReservationsOptions,
+  ListFormSubmissionsOptions,
+  ResolveFormReservationOptions,
+  ResolveFormReservationResult,
+} from "./types.ts"
 
 type Result<T> = Promise<[Error, undefined] | [undefined, T]>
+
+/** Operator inspection and recovery of stuck pending reservations, returning `[error, data]`. */
+export interface FormsReservationsInbox {
+  list(options?: Omit<ListFormReservationsOptions, "now">): Result<FormReservation[]>
+  resolve(id: string, options: Omit<ResolveFormReservationOptions, "now">): Result<ResolveFormReservationResult>
+}
 
 /** What server code, the Console, and MCP tools do with submissions. Each call returns `[error, data]`. */
 export interface FormsInbox {
@@ -11,9 +27,12 @@ export interface FormsInbox {
   get(id: string): Result<FormSubmission>
   /** Marks a submission `open`, `done`, or `spam`. */
   setStatus(id: string, status: FormStatus): Result<FormSubmission>
+  /** Lists and conditionally resolves stuck pending reservations. */
+  reservations: FormsReservationsInbox
 }
 
 const statuses: readonly FormStatus[] = ["open", "done", "spam"]
+const reservationActions: readonly FormReservationResolveAction[] = ["release", "commit"]
 
 async function attempt<T>(run: () => Promise<T>): Result<T> {
   try {
@@ -40,5 +59,14 @@ export function createFormsInbox(store: FormsStore, now: () => number = Date.now
       if (!submission) throw missing(id)
       return submission
     }),
+    reservations: {
+      list: options => attempt(() => store.reservations.list({ ...options, now: now() })),
+      resolve: (id, options) => attempt(async () => {
+        if (!reservationActions.includes(options.action)) {
+          throw formsDiagnostics.FORMS_RESERVATION_ACTION_INVALID({ action: JSON.stringify(options.action) })
+        }
+        return await store.reservations.resolve(id, { ...options, now: now() })
+      }),
+    },
   }
 }

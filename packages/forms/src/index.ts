@@ -9,7 +9,7 @@ export type { ChatModalOptions, ElicitationProperty, ElicitationResult, FormChat
 export { handleFormRequest } from "./handler.ts"
 export { createMemoryFormsStore } from "./memory.ts"
 export { createFormsInbox } from "./inbox.ts"
-export type { FormsInbox } from "./inbox.ts"
+export type { FormsInbox, FormsReservationsInbox } from "./inbox.ts"
 export type {
   DefineFormOptions,
   FormAnchor,
@@ -25,12 +25,19 @@ export type {
   FormNotify,
   FormRateLimit,
   FormRateLimitDecision,
+  FormReservation,
+  FormReservationPhase,
+  FormReservationResolveAction,
   FormSent,
   FormServices,
+  FormsReservationsStore,
   FormStatus,
   FormsStore,
   FormSubmission,
   FormSubmitContext,
   FormUser,
+  ListFormReservationsOptions,
   ListFormSubmissionsOptions,
+  ResolveFormReservationOptions,
+  ResolveFormReservationResult,
 } from "./types.ts"

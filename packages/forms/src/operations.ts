@@ -5,7 +5,7 @@ import * as v from "valibot"
 import { formsDiagnostics } from "./errors.ts"
 
 import type { AnyOperation, OperationDefinition } from "@vite-hub/internal/operations"
-import type { FormSubmission } from "./types.ts"
+import type { FormReservation, FormReservationResolveAction, FormSubmission, ResolveFormReservationResult } from "./types.ts"
 
 async function inbox() {
   const installed = (await import("./runtime.ts")).installedForms()
@@ -87,7 +87,50 @@ const mark = defineFormsOperation<{ id: string, status: "open" | "done" | "spam"
   run: async input => await unwrap((await inbox()).setStatus(input.id, input.status)),
 })
 
-/** The `forms.*` operations: list, get, and mark. The Console, `vitehub forms`, and MCP run them. */
-export const formsOperations: readonly AnyOperation[] = [list, get, mark]
+const reservationAction = v.picklist(["release", "commit"])
+
+function formatReservations(rows: FormReservation[]): string {
+  if (!rows.length) return "No pending form reservations.\n"
+  return `${table([
+    ["ID", "FORM", "PHASE", "AGE (MS)", "REVISION", "CREATED AT"],
+    ...rows.map(row => [row.id, row.form, row.phase, String(row.ageMs), row.revision, new Date(row.createdAt).toISOString()]),
+  ])}\n`
+}
+
+function formatResolve(result: ResolveFormReservationResult): string {
+  if (!result.resolved) return `Reservation not resolved: ${result.reason}.\n`
+  return result.action === "commit"
+    ? `Committed reservation ${result.id} as submission ${result.submission.id}.\n`
+    : `Released reservation ${result.id}.\n`
+}
+
+const reservationsList = defineFormsOperation<{ form?: string, minAgeMs?: number, limit?: number }, FormReservation[]>({
+  cli: { command: "reservations list", format: formatReservations },
+  description: "List pending form submission reservations, oldest first, with phase, age, and revision.",
+  input: v.object({
+    form: v.optional(v.pipe(v.string(), v.description("Only this form, such as contact."))),
+    minAgeMs: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0))),
+    limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(500))),
+  }),
+  kind: "read",
+  name: "forms.reservations-list",
+  run: async input => await unwrap((await inbox()).reservations.list(input)),
+})
+
+const reservationsResolve = defineFormsOperation<{ id: string, expectedRevision: string, action: FormReservationResolveAction }, ResolveFormReservationResult>({
+  cli: { command: "reservations resolve", format: formatResolve, positional: ["id", "action"] },
+  description: "Resolve one stuck pending reservation conditionally by expectedRevision: release to allow retry, or commit to publish without re-running onSubmit.",
+  input: v.object({
+    id: v.pipe(v.string(), v.minLength(1)),
+    expectedRevision: v.pipe(v.string(), v.minLength(1)),
+    action: reservationAction,
+  }),
+  kind: "write",
+  name: "forms.reservations-resolve",
+  run: async input => await unwrap((await inbox()).reservations.resolve(input.id, { expectedRevision: input.expectedRevision, action: input.action })),
+})
+
+/** The `forms.*` operations: list, get, mark, reservations-list, and reservations-resolve. The Console, `vitehub forms`, and MCP run them. */
+export const formsOperations: readonly AnyOperation[] = [list, get, mark, reservationsList, reservationsResolve]
 
 export { createStandaloneOperationHandler } from "@vite-hub/internal/operations-dev"
