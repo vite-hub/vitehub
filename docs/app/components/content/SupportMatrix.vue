@@ -8,6 +8,8 @@ import {
   type SupportMatrixRow,
 } from "../../data/support-matrix";
 
+defineProps<{ mode?: "static" }>();
+
 type MatrixRow = SupportMatrixRow & { cells: SupportMatrixCell[]; group: string };
 
 const hosts = supportMatrixHosts;
@@ -109,7 +111,8 @@ function describe(cell: SupportMatrixCell) {
 </script>
 
 <template>
-  <div class="not-prose my-8">
+  <slot v-if="mode === 'static'" />
+  <div v-else class="not-prose my-8">
     <div class="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3">
       <UInput
         v-model="filter"

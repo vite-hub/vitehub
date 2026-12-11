@@ -12,6 +12,8 @@ icon: i-lucide-hard-drive
   :landing-demo{name="device"}
 ::
 
+Nuxt with ViteHub Auth names the account automatically. Otherwise, [name the signed-in account](/docs/device/get-started#name-the-account) before expecting Device to save the list.
+
 ## Use it when
 
 | You need | Use |
@@ -22,10 +24,13 @@ icon: i-lucide-hard-drive
 
 ## Hosts
 
-::support-matrix{rows="runtime-helpers"}
-::
+::support-matrix{mode="static"}
 
-Device runs in the browser with IndexedDB and falls back to memory, on any host.
+| Primitive | Browser with IndexedDB | Browser without IndexedDB | Deployment |
+| --- | --- | --- | --- |
+| Device | IndexedDB | Memory only | Any host |
+
+::
 
 ## What you get
 
@@ -50,7 +55,7 @@ See [Limits and errors](/docs/device/limits-and-errors).
 ::agent-only
 Import `openDevice`, `setDeviceAccount`, `clearDevice`, and `inspectDevice` from `vite-hub/device`. Import `useStoredFetch` and `useStoredData` from `vite-hub/device/vue` (auto-imported in Nuxt). Install with `pnpm add @vite-hub/device`.
 
-In Nuxt, configure `vitehub: { device: { version: '1' } }`. In Vite, await `openDevice({ version: '1' })` before `app.mount()`. Name the active account with `setDeviceAccount(id)` or `useStoredFetch({ account })`, and clear it with `setDeviceAccount(null)` on sign-out (ViteHub Auth does both in Nuxt).
+In Nuxt, configure `vitehub: { device: { version: '1' } }`. In Vite, await `openDevice({ version: '1' })` before `app.mount()`. Name the active account with `setDeviceAccount(id)` or follow the [session fetch example](/docs/device/get-started#name-the-account). Clear the account with `setDeviceAccount(null)` on sign-out (ViteHub Auth handles account setup and sign-out in Nuxt).
 
 Never store secrets or tokens in IndexedDB. `setDeviceAccount()` and `clearDevice()` return `[error, undefined]`. Non-2xx responses set `error` with `DEVICE_FETCH_FAILED` and leave the stored copy intact.
 ::

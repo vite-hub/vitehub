@@ -57,6 +57,15 @@ describe("landing demos", () => {
     for (const { code } of landingDemos.sync.files) expect(raw).toContain(code);
   });
 
+  it("keeps Device setup, browser support, and demo files in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("device")));
+    expect(raw).toContain("/docs/device/get-started#name-the-account");
+    expect(raw).toContain("| Device | IndexedDB | Memory only | Any host |");
+    for (const { code } of landingDemos.device.files) expect(raw).toContain(code);
+    expect(raw).toContain(landingDemos.device.config!.nuxt);
+    expect(raw).toContain(landingDemos.device.config!.vite);
+  });
+
   it("shows the delayed reminder as its own step, with the line that delays it", () => {
     const spec = landingDemos.queue;
     const { at, tabs } = demoTabs(spec);
