@@ -2,8 +2,7 @@
 title: Replay Agent Channel history
 navigation.title: Replay history
 description: Replay Agent Channel history to run an Agent on past messages, from the CLI or server code, without duplicate runs.
-navigation.order: 40.7
-navigation.group: Channels
+navigation.order: 16
 icon: i-lucide-history
 navigation.kind: Guide
 ---
@@ -150,7 +149,7 @@ A `completed` item has the answer of the Agent in `output`, such as the result o
 
 ## How replay avoids duplicate runs
 
-Each item gets the run ID `channel:<channel>:<key>`, with percent signs and colons escaped. A live message [dispatched](/docs/agents/channel-hooks#start-several-invocations-from-one-webhook) with the same key gets the same ID. This needs an Invocation journal. Configure `invocations` or turn on the [Console](/docs/console).
+Each item gets the run ID `channel:<channel>:<key>`, with percent signs and colons escaped. A live message [dispatched](/docs/channels/hooks#start-several-invocations-from-one-webhook) with the same key gets the same ID. This needs an Invocation journal. Configure `invocations` or turn on the [Console](/docs/console).
 
 - Replay skips terminal and running Invocations, and confirmed Workflow dispatches.
 - An active claim stops one item from running twice at the same time.
@@ -159,7 +158,7 @@ Each item gets the run ID `channel:<channel>:<key>`, with percent signs and colo
 - A Workflow dispatch records its attempt before it calls the provider. If recovery cannot see the run, the run stays pending with a retryable failure, and a later replay checks the provider again. An `unknown` provider status does not prove a rejection.
 - A reservation without a recorded attempt is recoverable after its claim expires.
 
-`force: true` replays handled items under new IDs, as separate Invocations. `dryRun: true` [records Channel message writes](/docs/agents/channel-hooks#dry-run) and does not send them. Dry runs use `channel-dry-run:` IDs, which never block a later live replay.
+`force: true` replays handled items under new IDs, as separate Invocations. `dryRun: true` [records Channel message writes](/docs/channels/hooks#dry-run) and does not send them. Dry runs use `channel-dry-run:` IDs, which never block a later live replay.
 
 | Agent | Each item |
 | --- | --- |
@@ -180,15 +179,15 @@ For these providers, define a custom Channel with a history Collection.
 ## Next steps
 
 ::card-group
-:::card{title="Hooks and dispatch" icon="i-lucide-workflow" to="/docs/agents/channel-hooks"}
+:::card{title="Hooks and dispatch" icon="i-lucide-workflow" to="/docs/channels/hooks"}
 Act on messages and dispatch Invocations.
 :::
 
-:::card{title="Webhook routes" icon="i-lucide-webhook" to="/docs/agents/channel-webhooks"}
+:::card{title="Webhook routes" icon="i-lucide-webhook" to="/docs/channels/webhooks"}
 Serve, verify, and answer Channel webhooks.
 :::
 
-:::card{title="Conversations" icon="i-lucide-scroll-text" to="/docs/agents/channel-conversations"}
+:::card{title="Conversations" icon="i-lucide-scroll-text" to="/docs/channels/conversations"}
 See and export a conversation, and keep transcripts.
 :::
 ::

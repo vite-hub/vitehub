@@ -61,9 +61,16 @@ export interface I18nServerOptions {
   workspace?: I18nServerWorkspaceOptions
 }
 
+interface CachedCatalog {
+  revision: string
+  body: string
+  etag: string
+}
+
 interface ServerState {
   options: I18nServerOptions
   live?: LiveTranslations
+  catalogs: Map<string, CachedCatalog>
 }
 
 interface RequestI18nState {
@@ -166,7 +173,7 @@ export function installI18nServer(nitroApp: NitroAppLike, options: I18nServerOpt
         onError: error => console.error(`[vitehub] i18n could not read the Workspace ${JSON.stringify(workspace.name)}. The server keeps its translations.`, error),
       })
     : undefined
-  ;(globalThis as typeof globalThis & { [stateKey]?: ServerState })[stateKey] = { options, live }
+  ;(globalThis as typeof globalThis & { [stateKey]?: ServerState })[stateKey] = { options, live, catalogs: new Map() }
   const messagesOf = (locale: string): Messages => live ? live.messages(locale) : options.messages[locale] ?? {}
 
   const catalogs = Object.fromEntries(options.config.locales.map(locale => [locale, async () => ({ messages: messagesOf(locale) })]))
@@ -230,6 +237,31 @@ export function getRequestI18n(event: unknown): I18n | undefined {
 }
 
 const catalogHeaders = { "cache-control": "no-cache", "content-type": "application/json; charset=utf-8" }
+const utf8Encoder = new TextEncoder()
+
+function clientIdsKey(clientIds: readonly string[] | null | undefined): string {
+  return clientIds == null ? "all" : JSON.stringify([...new Set(clientIds)].sort())
+}
+
+function canonicalMessages(messages: Messages): Messages {
+  return Object.fromEntries(Object.entries(messages).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+}
+
+async function catalogEntry(state: ServerState, live: LiveTranslations, locale: string): Promise<CachedCatalog> {
+  const revision = live.revision
+  const cached = state.catalogs.get(locale)
+  if (cached && cached.revision === revision) return cached
+  const messages = canonicalMessages(live.clientMessages(locale))
+  const body = JSON.stringify({ revision, messages })
+  const digest = await globalThis.crypto.subtle.digest(
+    "SHA-256",
+    utf8Encoder.encode(`${clientIdsKey(state.options.workspace?.clientIds)}\n${body}`),
+  )
+  const hash = Array.from(new Uint8Array(digest).subarray(0, 16), byte => byte.toString(16).padStart(2, "0")).join("")
+  const entry: CachedCatalog = { revision, body, etag: `"${revision}-${hash}"` }
+  state.catalogs.set(locale, entry)
+  return entry
+}
 
 function ifNoneMatchNames(header: string | null, etag: string): boolean {
   if (!header) return false
@@ -238,8 +270,9 @@ function ifNoneMatchNames(header: string | null, etag: string): boolean {
 }
 
 /**
- * Response of `GET /_vitehub/i18n/<locale>.json`: the published translations of the browser messages. The ETag is the
- * Workspace revision, so a browser downloads a catalog again only after a publish.
+ * Response of `GET /_vitehub/i18n/<locale>.json`: the published translations of the browser messages. The ETag combines
+ * the Workspace revision with a fingerprint of the filtered browser catalog and `clientIds`, so a browser downloads a
+ * catalog again after a publish or a deploy that changes which messages ship to the browser.
  */
 export async function i18nCatalogResponse(request: Request): Promise<Response> {
   const state = serverState()
@@ -247,10 +280,9 @@ export async function i18nCatalogResponse(request: Request): Promise<Response> {
   const locale = state?.options.config.locales.find(entry => `${entry}.json` === file)
   if (!state?.live || !locale) return new Response("Not found", { status: 404 })
   await state.live.refresh()
-  const etag = `"${state.live.revision}"`
+  const { body, etag } = await catalogEntry(state, state.live, locale)
   if (ifNoneMatchNames(request.headers.get("if-none-match"), etag)) return new Response(null, { status: 304, headers: { ...catalogHeaders, etag } })
-  const body = { revision: state.live.revision, messages: state.live.clientMessages(locale) }
-  return new Response(JSON.stringify(body), { headers: { ...catalogHeaders, etag } })
+  return new Response(body, { headers: { ...catalogHeaders, etag } })
 }
 
 /** The review state accepted by `save()`. Machine translations use Diglot's `mt` origin and `none` review. */
