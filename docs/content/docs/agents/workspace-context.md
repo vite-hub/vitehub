@@ -156,4 +156,4 @@ Check the resolved Workspace, Sources, and access policy with the [CLI](/docs/cl
 
 ## Next steps
 
-Use [Chat History](/docs/agents/chat-history-sessions) for earlier messages. Connect [Channels](/docs/agents/channels) for messages from a web chat or another service.
+Use [Chat History](/docs/agents/chat-history-sessions) for earlier messages. Connect [Channels](/docs/channels/agent-channels) for messages from a web chat or another service.
