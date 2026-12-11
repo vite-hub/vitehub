@@ -13,7 +13,7 @@ Do not use it to decide which Channels, customers, or tenants get in. Use `acces
 
 ## Configure an OpenAPI Capability
 
-Add `openapi()` to the Agent when every Invocation (Agent run) needs the API, or to one [Channel's capabilities](/docs/agents/channels#scope-abilities-to-one-channel) when only it does.
+Add `openapi()` to the Agent when every Invocation (Agent run) needs the API, or to one [Channel's capabilities](/docs/channels/agent-channels#scope-abilities-to-one-channel) when only it does.
 
 ```ts [server/agents/support.ts]
 import { defineAgent } from 'vite-hub/agent'
