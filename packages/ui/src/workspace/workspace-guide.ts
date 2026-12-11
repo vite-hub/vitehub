@@ -10,6 +10,8 @@ import { ViteHubButton } from "../ui-sdk/components.ts";
 export const WorkspaceGuide = defineComponent({
   name: "WorkspaceGuide",
   props: {
+    /** Hide the step count when it is already shown in the bar. */
+    hideProgress: { default: false, type: Boolean },
     /** The steps of the lesson, in order. The guide shows the title of the current one. */
     steps: { default: () => [], type: Array as PropType<readonly WorkspaceStep[]> },
     /** The current step, from 0. Use `v-model:step`. */
@@ -74,6 +76,7 @@ export const WorkspaceGuide = defineComponent({
 
       return h("article", { class: "vh-ws-guide-pane", "data-step": total ? index : undefined }, [
         h("div", { class: "vh-ws-guide-body", ref: body }, [
+          total > 1 && !props.hideProgress ? h("p", { class: "vh-ws-guide-kicker" }, `Step ${index + 1} of ${total}`) : undefined,
           title ? h("h2", { class: "vh-ws-guide-title" }, title) : undefined,
           h("div", { class: "vh-ws-guide-content" }, slots.default?.(slotProps)),
         ]),

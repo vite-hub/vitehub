@@ -6199,6 +6199,12 @@
       "source": "src/workspace/workspace-guide.ts",
       "props": [
         {
+          "name": "hideProgress",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
           "name": "step",
           "type": "number | undefined",
           "required": false

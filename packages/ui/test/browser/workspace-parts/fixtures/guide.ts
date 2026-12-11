@@ -39,7 +39,7 @@ const component = defineComponent({
       "editor-head": () => h("span", { "data-file": "" }, file.value),
       editor: fill("editor"),
       status: () => h("span", "JSON"),
-      guide: () => h(WorkspaceGuide, { step: step.value, steps, "onUpdate:step": setStep }, () => [
+      guide: () => h(WorkspaceGuide, { hideProgress: true, step: step.value, steps, "onUpdate:step": setStep }, () => [
         h("p", "Each locale has one catalog. A key is a hash of the English text, so the key changes when the text changes."),
         h("p", [h(WorkspaceFileLink, { path: "locales/es.json" }), " is open below. Edit a value and the preview reloads in Spanish."]),
         h(WorkspaceTask, () => "The German catalog has no “Start translating”. Open the Messages tab on the right to see which ones are missing."),

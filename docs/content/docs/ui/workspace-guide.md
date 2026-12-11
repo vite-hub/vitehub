@@ -39,7 +39,7 @@ const step = ref(0);
       <WorkspaceSteps v-model:step="step" :steps label="Translate an app" />
     </template>
     <template #guide>
-      <WorkspaceGuide v-model:step="step" :steps>
+      <WorkspaceGuide v-model:step="step" :steps hide-progress>
         <ContentRenderer :value="pages[step]" />
       </WorkspaceGuide>
     </template>
@@ -90,6 +90,7 @@ The guide is an `article`, and its title is an `h2`. A new step starts at the to
 | `steps` | `WorkspaceStep[]` | `[]` | The steps of the lesson, each `{ title, description? }`. |
 | `step` | `number` | | The current step, from 0. Use `v-model:step`. Without it, the guide keeps its own step. |
 | `title` | `string` | | The title over the text. Without it, the guide shows the title of the current step. |
+| `hideProgress` | `boolean` | `false` | Hide the step count when it is already shown in the bar. |
 
 #### Events
 

@@ -115,6 +115,7 @@ export const WorkspaceTerminal = defineComponent({
         fontFamily: getComputedStyle(element).getPropertyValue("--vh-ws-font-mono").trim() || "ui-monospace, monospace",
         fontSize: 12,
         lineHeight: 1.4,
+        minimumContrastRatio: 4.5,
         scrollback: 5000,
         theme: terminalTheme(element),
       });
