@@ -1,7 +1,11 @@
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import { scheduleCapabilities } from "./internal/capabilities.ts"
-import { runScheduleByName } from "./run.ts"
+import { loadRunnableDefinition, runScheduleByName } from "./run.ts"
+import { runScheduleErrors } from "./run-errors.ts"
+import { parseScheduledAt } from "./runtime/date.ts"
+import { nextScheduleOccurrences } from "./runtime/due.ts"
+import { getHostScheduleInventory, getProcessScheduleDefinitions, waitForProcessScheduleRuntime } from "./runtime/state.ts"
 import { startedScheduleErrors } from "./started-errors.ts"
 import { cancelStartedSchedule, getStartedSchedule, listStartedSchedules, startStartedSchedule } from "./started.ts"
 
@@ -18,6 +22,14 @@ export type ScheduleResultErrorCode = RunScheduleErrorCode | StartedScheduleErro
 
 type ScheduleCallResult<T> = Promise<Result<T, ScheduleResultErrorCode>>
 
+/** Options for `useSchedule(name).nextOccurrences()`. */
+export interface NextOccurrencesOptions {
+  /** Instant to search after. Accepts a `Date` or ISO 8601 string with time zone. Defaults to now. */
+  from?: Date | string
+  /** Maximum number of upcoming UTC instants to return (1 to 100). Defaults to 10. */
+  limit?: number
+}
+
 /** The client of one Schedule Definition, from `useSchedule(name)`. Each method returns `[error, data]` and does not throw. */
 export interface ScheduleClient<TPayload = unknown> {
   /** What the host of the Schedules can do. */
@@ -29,6 +41,8 @@ export interface ScheduleClient<TPayload = unknown> {
   /** Reads the started Schedules of this Definition, oldest first, one page at a time. */
   list: (options?: PageOptions) => ScheduleCallResult<Page<StartedSchedule>>
   readonly name: string
+  /** Returns up to `limit` upcoming UTC instants after `from` using the same cron, time zone, and DST rules as dispatch. */
+  nextOccurrences: (options?: NextOccurrencesOptions) => ScheduleCallResult<Date[]>
   /** Runs the Definition now, as if its cron fired at `scheduledAt`. A failed handler is a run with `status: "failed"`. */
   run: (options?: RunScheduleOptions<TPayload>) => ScheduleCallResult<ScheduleRunRecord>
   /** Starts the Definition, which has no `cron`, once at `at` or on each occurrence of `cron` until `cancel()`. */
@@ -36,6 +50,7 @@ export interface ScheduleClient<TPayload = unknown> {
 }
 
 const defaultLimit = 20
+const defaultOccurrencesLimit = 10
 const maxLimit = 100
 
 function cursorOf(schedule: StartedSchedule): string {
@@ -65,6 +80,32 @@ function pageOf(schedules: StartedSchedule[], options: PageOptions): Result<Page
 }
 
 
+async function nextOccurrencesByName(name: string, options: NextOccurrencesOptions = {}): ScheduleCallResult<Date[]> {
+  const { from, limit = defaultOccurrencesLimit } = options
+  if (!Number.isInteger(limit) || limit < 1 || limit > maxLimit) {
+    return invalidList(`\`limit\` must be a whole number from 1 to ${maxLimit}.`)
+  }
+  let start: Date
+  try {
+    start = parseScheduledAt(from)
+  }
+  catch (cause) {
+    return [runScheduleErrors.SCHEDULE_INVALID_SCHEDULED_AT({ cause }), undefined]
+  }
+  try {
+    await waitForProcessScheduleRuntime()
+  }
+  catch (cause) {
+    return [startedScheduleErrors.SCHEDULE_RUNTIME_INSTALL_FAILED({ cause }), undefined]
+  }
+  const [loadError, definition] = await loadRunnableDefinition(name)
+  if (loadError) return [loadError, undefined]
+  const timing = definition ?? getProcessScheduleDefinitions()?.get(name) ?? getHostScheduleInventory()?.timings[name]
+  if (!timing) return [runScheduleErrors.SCHEDULE_DEFINITION_NOT_FOUND({ name }), undefined]
+  if (timing.cron === undefined) return [undefined, []]
+  return [undefined, nextScheduleOccurrences({ cron: timing.cron, id: name, ...(timing.timeZone ? { timeZone: timing.timeZone } : {}) }, start, limit)]
+}
+
 function createScheduleClient(name: string): ScheduleClient {
   const unsupported = (operation: keyof ScheduleCapabilities) => {
     const capabilities = scheduleCapabilities()
@@ -90,6 +131,7 @@ function createScheduleClient(name: string): ScheduleClient {
       return storeError ? [storeError, undefined] : pageOf(schedules, options)
     },
     name,
+    nextOccurrences: async options => await nextOccurrencesByName(name, options),
     run: async options => await runScheduleByName(name, options),
     async start(options) {
       const error = unsupported("start")
