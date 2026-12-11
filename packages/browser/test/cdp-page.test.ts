@@ -1160,4 +1160,40 @@ describe("CDP page", () => {
     expect(runInNewContext(expressions[4]!)).toBe(15)
     expect(runInNewContext(expressions[5]!)).toBe(16)
   })
+
+  it("keeps the shorthand method receiver for evaluation and init scripts", async () => {
+    const fake = fakeClient()
+    const { page } = await attachCDPPage(fake.client)
+    const scripts = {
+      factorial(value: number): number {
+        return value <= 1 ? 1 : value * this.factorial(value - 1)
+      },
+      "a b"(value: number): number {
+        return value <= 1 ? 1 : value * this["a b"](value - 1)
+      },
+    }
+
+    await page.evaluate(scripts.factorial, 5)
+    await page.addInitScript(scripts["a b"], 5)
+
+    const evaluation = fake.send.mock.calls.find(([method]) => method === "Runtime.evaluate")
+    const init = fake.send.mock.calls.find(([method]) => method === "Page.addScriptToEvaluateOnNewDocument")
+    expect(runInNewContext(evaluation?.[1]?.expression ?? "")).toBe(120)
+    expect(runInNewContext(init?.[1]?.source ?? "")).toBe(120)
+  })
+
+  it.each([
+    ['"a b" /* label */ (value) { return value + 1 }', '"a b"'],
+    ["async /* label */ 0 // parameters\n (value) { return value + 1 }", "0"],
+    ["plain /* label */ (value) { return value + 1 }", '"plain"'],
+  ])("serializes shorthand methods with comments: %s", async (source, key) => {
+    const fake = fakeClient()
+    const { page } = await attachCDPPage(fake.client)
+    const script = runInNewContext(`({${source}})[${key}]`) as (value: number) => number | Promise<number>
+
+    await page.evaluate(script, 10)
+
+    const evaluation = fake.send.mock.calls.find(([method]) => method === "Runtime.evaluate")
+    expect(await runInNewContext(evaluation?.[1]?.expression ?? "")).toBe(11)
+  })
 })
