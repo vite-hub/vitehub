@@ -4552,16 +4552,16 @@ const agentDiagnosticHandles = defineDiagnostics({
       fix: "Set `createPapercutIndex({ similarity })` to a number above 0 and at most 1, such as `0.4`.",
     },
     AGENT_PAPERCUT_INVALID: {
-      why: "[vitehub] A papercut requires an ID, timestamp and message of 1–1000 characters.",
-      fix: "Give the papercut an `id`, a `createdAt` timestamp, and a `message` of 1 to 1000 characters.",
+      why: "[vitehub] A papercut requires an ID, timestamp, and message of 1 to 1000 characters.",
+      fix: "Provide `id`, `createdAt`, and a `message` of 1 to 1000 characters.",
     },
     AGENT_PAPERCUT_MESSAGE_MISSING: {
       why: "[vitehub] report_papercut requires a non-empty message.",
-      fix: "Pass a short text that describes the papercut as `message` to the `report_papercut` tool. The model reads this error and can call the tool again.",
+      fix: "Pass a short `message` describing the papercut to `report_papercut`; the model can retry with it.",
     },
     AGENT_PAPERCUT_MESSAGE_TOO_LONG: {
       why: ({ max }: { max: number }) => `[vitehub] report_papercut message must be at most ${max} characters.`,
-      fix: "Shorten the `message` of the `report_papercut` tool to 1000 characters or less. The model reads this error and can call the tool again.",
+      fix: "Shorten `message` to 1000 characters or fewer and retry `report_papercut`.",
     },
     AGENT_PAPERCUT_NOT_PERSISTED: {
       why: ({ step }: { step: "acknowledgement" | "report" }) => step === "acknowledgement"

@@ -396,7 +396,7 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     DATABASE_SEED_FAILED: {
       why: ({ database, problem }: { database: string, problem: string }) => `ViteHub cannot seed the database "${database}". ${problem}`,
-      fix: "Read the problem in `why`. Without `--remote`, `vitehub seed` writes only the local database: the SQLite file or the PGlite folder. With `--remote`, it needs the same connection as `vitehub database export --remote`. A seed that throws keeps the rows that it wrote before the error. Write them in `db.transaction()` to keep all or none.",
+      fix: "Check `why`. Without `--remote`, `vitehub seed` targets only local SQLite or PGlite; `--remote` uses the same connection as `vitehub database export --remote`. Wrap seed writes in `db.transaction()` to avoid partial inserts on error.",
     },
 
     // Definition errors. `defineDatabase()` throws them.

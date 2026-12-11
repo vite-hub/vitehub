@@ -14,7 +14,7 @@ export const blobErrors = /*#__PURE__*/ defineErrors({
   codes: {
     BLOB_CONFLICT: {
       why: ({ detail, operation, store }: BlobErrorParams) => detail ?? `The Blob ${operation} operation conflicts with existing objects in the "${store}" store.`,
-      fix: "Use a free pathname or an empty folder. `blob.copy()` and `media.move()` replace an object with `{ overwrite: true }`, and `media.removeFolder()` removes the objects of a folder with `{ force: true }`. For a `put()` with `ifMatch` or `overwrite: false`, another writer changed the object: read it again, merge, and retry with its new `httpEtag`.",
+      fix: "Use a free pathname or empty folder. Pass `{ overwrite: true }` to `blob.copy()` or `media.move()`, or `{ force: true }` to `media.removeFolder()`. For `put()` with `ifMatch` or `overwrite: false`, re-read and retry with the new `httpEtag`.",
     },
     BLOB_DELETE_PREFIX_EMPTY: {
       status: 400,
@@ -93,7 +93,7 @@ export const blobErrors = /*#__PURE__*/ defineErrors({
     BLOB_STORE_ACCESS_MISMATCH: {
       status: 502,
       why: ({ access, detail }: { access: string, detail: string }) => `The Vercel Blob store refused a write with \`access: "${access}"\`: ${detail}.`,
-      fix: "Set `access` on the Vercel Blob store to the access of the store that its token belongs to, for example `blob: { driver: \"vercel\", access: \"private\", serve: { access: \"public\" } }`. `blob.serve.access: \"public\"` alone writes public objects, which a private store refuses. The serve route still sends the files of a private store to anyone.",
+      fix: "Match `access` to the Vercel Blob store of this token, for example `blob: { driver: \"vercel\", access: \"private\", serve: { access: \"public\" } }`. `blob.serve.access: \"public\"` alone writes public objects, which private stores reject.",
     },
     BLOB_STORE_READ_ONLY: {
       status: 400,
@@ -236,12 +236,12 @@ export const blobErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     BLOB_C0016: withFix("Set `blob.serve.anonymous` to `true` or `false`. It needs `blob.serve.authorize: true` and an `authorize` export in `server/blob.ts`."),
     BLOB_C0017: withFix("Set `remote` to `true` or `false`, or remove it."),
     BLOB_C0018: withFix("Set a hosted `driver` on the store, for example `\"cloudflare\"` or `\"vercel\"`, or remove `remote: true`."),
-    BLOB_C0019: withFix("Put the credential in an env variable, and set the option to `process.env.<NAME>`, for example `credentials: { secretAccessKey: process.env.S3_SECRET_ACCESS_KEY }` on an `s3` store. ViteHub writes only the variable name into the build output and reads the value at runtime, so set the variable for the build and for the server. A value that `loadEnv()` reads from a `.env` file is not in `process.env`: set the variable in the shell or CI, or copy the `loadEnv()` result into `process.env` before the config uses it. Or remove the option when the driver reads its own env variable, such as `AWS_SECRET_ACCESS_KEY` for `s3`."),
-    BLOB_C0020: withFix("Give the credential a value that no other env variable has in the build environment, for example remove the other variable from the build environment. Or remove the option when the driver reads its own env variable, such as `AWS_SECRET_ACCESS_KEY` for `s3`, or `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` for `minio`."),
-    BLOB_C0021: withFix("Set exactly one of `blob.serve.access: \"public\"` and `blob.serve.authorize: true`. Use `access: \"public\"` only when anyone may read every object of the served store. Use `authorize: true`, and export `authorize` from `server/blob.ts`, for private files. `authorize: false` does not make a route public."),
-    BLOB_C0022: withFix("Remove `access: \"public\"` from the Vercel Blob store so that it writes private objects, which only the authorized serve route sends. Or, when anyone may read every object, serve the store with `blob.serve.access: \"public\"`."),
-    BLOB_C0023: withFix("Move `accessKeyId`, `secretAccessKey`, and `sessionToken` of the `s3` store into `credentials`, for example `credentials: { accessKeyId: process.env.S3_ACCESS_KEY_ID, secretAccessKey: process.env.S3_SECRET_ACCESS_KEY }`. Or remove the store config: with `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, and `S3_BUCKET` set, ViteHub infers the store."),
-    BLOB_B0001: withFix("Set `blob.serve.authorize: true` so that the serve route calls the `authorize` export of `server/blob.ts`. Or remove the `authorize` export."),
+    BLOB_C0019: withFix("Move the credential to an env variable and reference `process.env.<NAME>` (for example `credentials: { secretAccessKey: process.env.S3_SECRET_ACCESS_KEY }`). ViteHub embeds only the variable name and reads it at runtime, so set it in both build and server environments (values loaded via `loadEnv()` must be copied into `process.env`), or omit the option if the driver reads its own env variable such as `AWS_SECRET_ACCESS_KEY`."),
+    BLOB_C0020: withFix("Give the credential a distinct value in the build environment, or omit the option when the driver reads its own env variable (`AWS_SECRET_ACCESS_KEY` for `s3`, `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` for `minio`)."),
+    BLOB_C0021: withFix("Set either `blob.serve.access: \"public\"` (anyone reads all objects) or `blob.serve.authorize: true` with an `authorize` export in `server/blob.ts` (private files). `authorize: false` does not make the route public."),
+    BLOB_C0022: withFix("Remove `access: \"public\"` from the Vercel Blob store so objects stay private behind the authorized serve route, or switch to `blob.serve.access: \"public\"` if all objects are public."),
+    BLOB_C0023: withFix("Move `accessKeyId`, `secretAccessKey`, and `sessionToken` into `credentials`, or omit the store config to infer S3 from `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, and `S3_BUCKET`."),
+    BLOB_B0001: withFix("Set `blob.serve.authorize: true` so the serve route invokes `authorize` in `server/blob.ts`, or remove the `authorize` export."),
     BLOB_B0002: withFix("Set `auth: true` in `vitehub()` and create `server/auth.ts`. With `@vite-hub/blob` alone, add `hubAuth()` from `@vite-hub/auth/vite` to the Vite plugins. Or remove `blob.serve.authorize`."),
     BLOB_B0003: withFix("Keep one `server/blob` file. Delete or merge the other files that the message lists."),
     BLOB_B0004: withFix("Install the packages that the message names with the command in the message. Or set another `driver` on the store."),
