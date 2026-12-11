@@ -44,7 +44,7 @@ export default defineConnection({
 | `apis` | `{}` | Typed API catalogs. Their root URLs get the token. Without them, `call` and `fetch` send the token nowhere. |
 | `identityScopes` | None | Scopes added to each authorization request, so the provider names the account. |
 
-Without `account`, a provider that requests `openid` reads the account from the ID token: `sub` is the id, and a string `email` labels it. ViteHub skips the signature check, because the token comes straight from the token endpoint over TLS, as OpenID Connect allows for this flow. A missing or bad ID token gives no account. A reconnect with no account or a different account sets the Connection to `reauth_required`.
+Without `account`, providers requesting `openid` read the account from the ID token (`sub` as id, `email` as label). ViteHub skips signature verification because the token arrives directly from the token endpoint over TLS, as OpenID Connect permits. A missing or invalid ID token yields no account; reconnecting with no account or a different account marks the Connection `reauth_required`.
 
 ## Register the client automatically
 

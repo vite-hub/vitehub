@@ -87,9 +87,9 @@ export async function deletePost(id: string): Promise<'deleted' | 'sign-in' | 'f
 }
 ```
 
-- An HTML `GET` that `withAuth()` or an access route refuses still gets the `access.signIn` redirect. When `withAuthorization()` or an access route refuses it with `403`, it gets the text `Forbidden.`. `requireAuth()` and `requireAuthorization()` still put the code in `data` of their error.
-- A `Response` that `authorize` returns goes to the client as it is, without a code.
-- When a Better Auth plugin refuses the credentials of the request while Auth reads the session, the guards answer with the plugin's status, code, and headers instead of `SIGNED_OUT`: `withAuth()` and the other wrappers return that refusal, and `requireAuth()`, `requireAuthorization()`, and `requireAbility()` throw it as an H3 `HTTPError`. For example, the API Key plugin refuses an unknown key with `401` and a key that is too short with `403`, both with `data.code` `INVALID_API_KEY`. A Better Auth error with a `5xx` status stays `AUTH_PROVIDER_OPERATION_FAILED`.
+- HTML `GET` requests refused by `withAuth()` or an access route still redirect to `access.signIn`, while `403` refusals return plain text `Forbidden.`. `requireAuth()` and `requireAuthorization()` still attach `code` in `error.data`.
+- A `Response` returned from `authorize` goes straight to the client without adding a code.
+- When a Better Auth plugin rejects credentials during session lookup, guards forward the plugin's status, code, and headers instead of `SIGNED_OUT` (`withAuth()` returns the refusal; `requireAuth()`, `requireAuthorization()`, and `requireAbility()` throw an H3 `HTTPError`). For example, the API Key plugin returns `401` or `403` with `data.code: 'INVALID_API_KEY'`. `5xx` Better Auth errors stay `AUTH_PROVIDER_OPERATION_FAILED`.
 
 ## SIGNED_OUT
 
@@ -101,13 +101,13 @@ The caller is signed in, but the `authorize` callback of the guard or the access
 
 ## AUTH_B0002
 
-A route rule caches or prerenders a route that `access.routes` guards. The build stops before Nitro bundles the server, and the development server does not start. A cached or prerendered response is made for one visitor and then served to other visitors. A visitor can get the response for an anonymous visitor, or the page of another user.
+A route rule caches or prerenders a route guarded by `access.routes`. Both the build and the dev server stop before bundling because cached or prerendered responses serve one visitor's output to other visitors.
 
-The check reads the route rules of Nitro after every module, the Nuxt config, and every `nitro:build:before` hook add them. `swr`, `cache`, `isr`, `prerender`, and `static` cache a response. The message names the route rule, the rule that caches, the request method, and the access route that guards it. The check compares route patterns, so a rule counts when it caches at least one guarded path for `GET` or `HEAD`. A wider rule also counts: `'/**': { prerender: true }` covers a guarded `/dashboard/**`. A narrower rule also counts: `'/dashboard/:id(\\d+)': { swr: 60 }` caches a part of a guarded `/dashboard/**`. The check reads an access route as the access middleware does: only a trailing `/**` is a wildcard, and all other characters, such as `:`, `*`, and `(`, are literal.
+The check inspects Nitro route rules (`swr`, `cache`, `isr`, `prerender`, `static`) after all modules, Nuxt config, and `nitro:build:before` hooks run. Any rule covering at least one guarded `GET` or `HEAD` path triggers `AUTH_B0002`, whether wider (`'/**': { prerender: true }` covering `/dashboard/**`) or narrower (`'/dashboard/:id(\\d+)': { swr: 60 }`). Access routes treat only a trailing `/**` as a wildcard; `:`, `*`, and `(` match literally.
 
-A rule that turns the cache off must match every guarded path. `'/dashboard': { cache: false }` does not turn off `'/dashboard/**': { swr: 60 }` for `/dashboard/report`. Set the rule on the guarded pattern, for example `'/dashboard/**'`.
+Cache-disabling rules must cover every guarded path: `'/dashboard': { cache: false }` does not disable `'/dashboard/**': { swr: 60 }` for `/dashboard/report`. Disable caching on the guarded pattern itself (for example `'/dashboard/**'`).
 
-In development, a route rule update that caches a guarded route logs `AUTH_B0002` as a warning. The development server keeps the new route rules and continues to serve them. The next build fails.
+In development, runtime route rule updates that cache a guarded path log `AUTH_B0002` as a warning and keep serving; the next build fails.
 
 To fix the build, do one of these:
 
