@@ -63,6 +63,13 @@ describe("landing demos", () => {
     for (const { code } of landingDemos.sync.files) expect(raw).toContain(code);
   });
 
+  it("includes the Workflow definition and start route in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("workflows")));
+    for (const { path, code } of landingDemos.workflows.files) {
+      expect(raw).toContain(`\`\`\`ts [${path}]\n${code}\n\`\`\``);
+    }
+  });
+
   it("shows the delayed reminder as its own step, with the line that delays it", () => {
     const spec = landingDemos.queue;
     const { at, tabs } = demoTabs(spec);
