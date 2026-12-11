@@ -388,12 +388,12 @@ export const CommentThread = defineComponent({
     /** Gives the URL of an attachment key. With it, image attachments show as thumbnails. */
     attachmentUrl: { type: Function as PropType<CommentAttachmentUrl> },
     /** `"back"` shows a Back button at the start of the header instead of Close, for a thread inside a list. Both emit `close`. */
-    // SAFETY: Vue's runtime constructor cannot express this string literal union.
+    // SAFETY: Vue's String constructor cannot express the navigation literal union ("close" | "back").
     navigation: { default: "close", type: String as PropType<"close" | "back"> },
     /** A click outside the thread closes it. Turn it off when the thread is part of a panel. */
     dismissible: { default: true, type: Boolean },
     /** `sm` is a compact thread for a small floating card: 14px text, tighter rows, and a compact reply box. */
-    // SAFETY: Vue's runtime constructor cannot express this string literal union.
+    // SAFETY: Vue's String constructor cannot express the CommentComposerSize literal union.
     size: { default: "md", type: String as PropType<CommentComposerSize> },
     reply: { type: String },
     defaultReply: { default: "", type: String },
@@ -411,7 +411,7 @@ export const CommentThread = defineComponent({
     onReopen: { type: Function as PropType<() => Done> },
   },
   emits: ["close", "update:reply", "update:mentions", "update:files"],
-  // SAFETY: Vue uses Object as its runtime slots marker.
+  // SAFETY: Vue uses Object as the runtime marker for typed CommentThreadSlots.
   slots: Object as SlotsType<CommentThreadSlots>,
   setup(props, { emit, expose, slots }) {
     const icons = useViteHubUIIcons();
