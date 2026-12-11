@@ -141,6 +141,10 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Choose a new or empty folder for the template. To add ViteHub to the app that is there, run `vitehub init` without --template.",
       why: ({ dir }: { dir?: unknown }) => `${String(dir)} is not empty. A template starts a new app, and ViteHub never overwrites a file.`,
     },
+    SETUP_INIT_FROM_INVALID: {
+      fix: "Check the link or the zip, then run the command again. Nothing was written. A link with a damaged #code is refused so that your edits are never dropped without notice.",
+      why: ({ from, reason }: { from?: unknown, reason?: unknown }) => `ViteHub cannot read the project in ${String(from)}. ${String(reason)}`,
+    },
     SETUP_INIT_TEMPLATE_DOWNLOAD_FAILED: {
       fix: "Check the network connection, then run the command again. Nothing was written.",
       why: ({ command, exitCode }: { command?: unknown, exitCode?: unknown }) => `The template download \`${String(command)}\` exited with code ${String(exitCode)}.`,
