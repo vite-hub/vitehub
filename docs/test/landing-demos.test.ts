@@ -52,9 +52,19 @@ describe("landing demos", () => {
     expect(toRawMarkdown(expandLandingDemos(pageOf(key)))).not.toContain(":landing-demo");
   });
 
-  it("includes both Sync files in plain Markdown", () => {
-    const raw = toRawMarkdown(expandLandingDemos(pageOf("sync")));
-    for (const { code } of landingDemos.sync.files) expect(raw).toContain(code);
+  it.each(["gateways", "sync"] as const)("includes the %s demo files in plain Markdown", (key) => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf(key)));
+    for (const { path, code } of landingDemos[key].files) {
+      expect(raw).toContain(`[${path}]`);
+      expect(raw).toContain(code);
+    }
+  });
+
+  it("includes the Workflow definition and start route in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("workflows")));
+    for (const { path, code } of landingDemos.workflows.files) {
+      expect(raw).toContain(`\`\`\`ts [${path}]\n${code}\n\`\`\``);
+    }
   });
 
   it("shows the delayed reminder as its own step, with the line that delays it", () => {

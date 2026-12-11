@@ -3344,86 +3344,6 @@
       "fingerprint": "628a72f7c6501962dd0d8dd1831fc695ec32f9ed7b6ad2d6580eab581af6c9cd"
     },
     {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "packages/console/server/mcp/tools/check_app.ts",
-      "fingerprint": "12b6b7ef22678749ee8e80aa65ae63bc0f20f0046d5c46062bf15bf73aa43285"
-    },
-    {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "packages/console/server/mcp/tools/get-page.ts",
-      "fingerprint": "51adf70988c80abc69128489b6bcd69eec008329b5c099f96b77a38f222c6faf"
-    },
-    {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "packages/console/server/mcp/tools/link_app.ts",
-      "fingerprint": "ebefe32cd59edbed2e854ed66a7eae6f9274563a1ab99df32843708d4472a62e"
-    },
-    {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "packages/console/server/mcp/tools/list_apps.ts",
-      "fingerprint": "03035962fd50c82f79ac5ea9fa320acec703f82aff41fe085a695d35d2c468d0"
-    },
-    {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "packages/console/server/mcp/tools/list_operations.ts",
-      "fingerprint": "93f5beb4294db14a517b31ac8012c0edfb1671dc6c8d34637c6b0328bb800463"
-    },
-    {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "packages/console/server/mcp/tools/list-pages.ts",
-      "fingerprint": "b133b22232b2cfee82c13d07fcf18dae364cce5dcfb3505d7283a740254bf60a"
-    },
-    {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "packages/console/server/mcp/tools/read_operation.ts",
-      "fingerprint": "577b5caf7904303978719d9482715eeaef0cb6bb08413a5cd8cb757b3964da0b"
-    },
-    {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "packages/console/server/mcp/tools/run_destructive_operation.ts",
-      "fingerprint": "9a1962c32caa906440d6c90f121d515030080c0c9c136452f8a71371cbc00fd1"
-    },
-    {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "packages/console/server/mcp/tools/run_operation.ts",
-      "fingerprint": "093a56bef57b70686e14ca6cd277aa3603f92fa90f485a6da5c8a3c27727e93c"
-    },
-    {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "packages/console/server/mcp/tools/unlink_app.ts",
-      "fingerprint": "23f2426665f723533a0562d8dd67475be7117e19af2b28c5033fdd4e6f419258"
-    },
-    {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "packages/console/server/mcp/tools/whoami.ts",
-      "fingerprint": "2766e3b219a20b2c0aaa8ab78fc75882c89171656d13d99b0b702f3b10157db7"
-    },
-    {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "templates/nuxt/dashboard/server/mcp/tools/customer_lookup.ts",
-      "fingerprint": "33abaa77bbefa490280026ab4229de488f1f18ff50e7bd749bb739f81cd2f0ec"
-    },
-    {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "templates/nuxt/dashboard/server/mcp/tools/feedback_search.ts",
-      "fingerprint": "908560644ff53825d84acbe02280d530019ff8f00f5646b50cd9cd51e16a88b9"
-    },
-    {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "templates/nuxt/dashboard/server/mcp/tools/feedback_stats.ts",
-      "fingerprint": "ae0207dee55751defe2e9abb35f0f72261bebee3fffa17f06de5a01edf5d0d64"
-    },
-    {
-      "ruleId": "mcp/tools/require-safety-hint",
-      "file": "packages/console/server/mcp/tools/link_app.ts",
-      "fingerprint": "54462502c9b89355fc4dffa6f43f05522c96862bb24d8abd2ce0c9bf9faeb098"
-    },
-    {
-      "ruleId": "mcp/tools/require-safety-hint",
-      "file": "packages/console/server/mcp/tools/run_operation.ts",
-      "fingerprint": "5e55c0ad31431f0a056c2c94c5aa6aa5cfa6ec125d2e2c38d995118269b35381"
-    },
-    {
       "ruleId": "nitro/h3/prefer-nitro-h3",
       "file": "packages/console/server/utils/mcp.ts",
       "fingerprint": "042f90aead98eb0baf5d2008769782ca98279932a99148080cc1ab89fb5286ba"
@@ -3452,26 +3372,6 @@
       "ruleId": "nitro/h3/prefer-nitro-h3",
       "file": "playground/content/server/routes/login.get.ts",
       "fingerprint": "57cfd64bd78e3c06f78db6ec817062efdf495d711785680a267882ac063de67b"
-    },
-    {
-      "ruleId": "nitro/runtime/no-process-env-in-server",
-      "file": "packages/console/server/routes/p/[id]/mcp-client.ts",
-      "fingerprint": "054c7580f3714c40b813193392860ae65363aaf2259ab3421379e9105fe83919"
-    },
-    {
-      "ruleId": "nitro/runtime/no-process-env-in-server",
-      "file": "packages/console/server/utils/console.ts",
-      "fingerprint": "1fec963639b8f50cd6f3e76f1549ea9c33ec0ddf5cc06e04de3294891cca7d2b"
-    },
-    {
-      "ruleId": "nitro/runtime/no-process-env-in-server",
-      "file": "packages/console/server/utils/console.ts",
-      "fingerprint": "215a7cf10fab1f560a070c19680a83ec4b985a40448c8588a43afe734fb158a4"
-    },
-    {
-      "ruleId": "nitro/runtime/no-process-env-in-server",
-      "file": "packages/console/server/utils/env-values.ts",
-      "fingerprint": "11be526dbdc69b42bdf6379c660352a767f5f4179558c29d027b4650a0e2222a"
     },
     {
       "ruleId": "typescript/boundaries/no-cross-realm-builtin-instanceof",
