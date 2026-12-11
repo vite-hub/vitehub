@@ -552,6 +552,10 @@ const agentDiagnosticHandles = defineDiagnostics({
       ...dynamicError,
       fix: "Shorten list({ search }) to the length that the message names.",
     },
+    AGENT_R0922: {
+      ...dynamicError,
+      fix: "Restore the affected Agent Invocation row from a valid backup or remove the invalid row if it is no longer needed.",
+    },
     AGENT_R0923: {
       why: ({ names }: { names: string[] }) => `[vitehub] A tool transform removed MCP tools and introduced ${names.map(name => JSON.stringify(name)).join(", ")} without MCP provenance.`,
       fix: "Preserve metadata.mcpServer and metadata.originalName when renaming MCP tools. Use context.tools.add() to contribute unrelated tools and a transform to remove MCP tools.",

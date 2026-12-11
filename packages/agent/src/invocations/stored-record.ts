@@ -1,5 +1,7 @@
-import { invariantError } from "@vite-hub/internal/invariant"
+import { normalizeRuntimeDiagnosticError } from "@vite-hub/runtime"
 import * as v from "valibot"
+
+import { agentDiagnostics } from "../agent-diagnostics.ts"
 
 import type { AgentInvocationRecord, AgentInvocationStoreCreateInput, AgentInvocationSummary } from "../invocations.ts"
 import type { RuntimeDiagnosticError, TraceEventLogEntry } from "@vite-hub/runtime"
@@ -14,6 +16,11 @@ const workflowBindingSchema = v.object({
 
 const annotationValueSchema = v.nullable(v.union([v.boolean(), v.number(), v.string()]))
 
+function dictionarySchema<Value>(schema: v.GenericSchema<Value>) {
+  return v.custom<Record<string, Value>>(input => typeof input === "object" && input !== null
+    && !Array.isArray(input) && Object.values(input).every(value => v.is(schema, value)))
+}
+
 const observationLimitsSchema = v.object({
   flushTimeoutMs: v.number(),
   maxBytes: v.number(),
@@ -24,11 +31,11 @@ const observationLimitsSchema = v.object({
 const runtimeDiagnosticErrorSchema: v.GenericSchema<RuntimeDiagnosticError> = v.lazy(() => v.object({
   cause: v.optional(runtimeDiagnosticErrorSchema),
   code: v.optional(v.union([v.number(), v.string()])),
-  details: v.optional(v.record(v.string(), v.unknown())),
+  details: v.optional(dictionarySchema(v.unknown())),
   docs: v.optional(v.string()),
   errors: v.optional(v.array(runtimeDiagnosticErrorSchema)),
   fix: v.optional(v.string()),
-  message: v.string(),
+  message: v.optional(v.string(), "Unknown error"),
   name: v.optional(v.string()),
   requestId: v.optional(v.string()),
   sources: v.optional(v.array(v.string())),
@@ -48,16 +55,18 @@ const traceActivityContextSchema = v.object({
   phase: v.picklist(["delivery", "execution", "setup", "teardown"]),
 })
 
-const traceEventPayloadSchema = v.variant("visibility", [
-  v.object({ value: v.unknown(), visibility: v.literal("public") }),
+const traceEventPayloadSchema = v.pipe(v.variant("visibility", [
+  v.object({ value: v.optional(v.unknown()), visibility: v.literal("public") }),
   v.object({ summary: v.string(), visibility: v.literal("summary") }),
   v.object({ visibility: v.literal("redacted") }),
   v.object({ visibility: v.literal("private") }),
-])
+]), v.transform(payload => payload.visibility === "public"
+  ? { value: payload.value, visibility: payload.visibility }
+  : payload))
 
 const traceEventLogEntrySchema: v.GenericSchema<TraceEventLogEntry> = v.object({
   activity: v.optional(traceActivityContextSchema),
-  attributes: v.optional(v.record(v.string(), v.unknown())),
+  attributes: v.optional(dictionarySchema(v.unknown())),
   name: v.string(),
   payload: v.optional(traceEventPayloadSchema),
   sequence: v.number(),
@@ -68,7 +77,7 @@ const traceEventLogEntrySchema: v.GenericSchema<TraceEventLogEntry> = v.object({
 
 const storedSummaryEntries = {
   agentName: v.optional(v.string()),
-  annotations: v.optional(v.record(v.string(), annotationValueSchema)),
+  annotations: v.optional(dictionarySchema(annotationValueSchema)),
   cancelNotEnforcedBy: v.optional(v.string()),
   cancelRequestedAt: v.optional(v.string()),
   cancelWarningOwnerId: v.optional(v.string()),
@@ -103,19 +112,35 @@ const storedRecordSchema = v.object({
   observations: v.array(traceEventLogEntrySchema),
 })
 
+function serializableDiagnostic(error: RuntimeDiagnosticError): RuntimeDiagnosticError {
+  if (Error.isError(error)) return { ...error, ...normalizeRuntimeDiagnosticError(error) }
+  const { cause, errors, message } = error
+  return {
+    ...error,
+    message,
+    ...(cause === undefined ? {} : { cause: serializableDiagnostic(cause) }),
+    ...(errors === undefined ? {} : { errors: errors.map(serializableDiagnostic) }),
+  }
+}
+
+export function serializeStoredAgentInvocation(input: Omit<AgentInvocationSummary, "cursor">): string {
+  const stored = input.error === undefined ? input : { ...input, error: serializableDiagnostic(input.error) }
+  return JSON.stringify(stored, (_key, item: unknown) => typeof item === "bigint" ? String(item) : item)
+}
+
 function parseStoredJson(raw: string, store: string, field: string): unknown {
   try {
     return JSON.parse(raw)
   }
   catch {
-    throw invariantError(`${store} Agent Invocation ${field} is not valid JSON.`)
+    throw agentDiagnostics.AGENT_R0922({ message: `[vitehub] ${store} Agent Invocation ${field} is not valid JSON.` })
   }
 }
 
 export function parseStoredAgentInvocationRecord(raw: string, sequence: unknown, store: string): AgentInvocationRecord {
   const parsed = v.safeParse(storedRecordSchema, parseStoredJson(raw, store, "record"))
   if (!parsed.success) {
-    throw invariantError(`${store} Agent Invocation record has an invalid shape.`)
+    throw agentDiagnostics.AGENT_R0922({ message: `[vitehub] ${store} Agent Invocation record has an invalid shape.` })
   }
   const stored: AgentInvocationStoreCreateInput = parsed.output
   return { ...stored, cursor: String(sequence) }
@@ -124,7 +149,7 @@ export function parseStoredAgentInvocationRecord(raw: string, sequence: unknown,
 export function parseStoredAgentInvocationSummary(raw: string, sequence: unknown, store: string): AgentInvocationSummary {
   const parsed = v.safeParse(storedSummarySchema, parseStoredJson(raw, store, "summary"))
   if (!parsed.success) {
-    throw invariantError(`${store} Agent Invocation summary has an invalid shape.`)
+    throw agentDiagnostics.AGENT_R0922({ message: `[vitehub] ${store} Agent Invocation summary has an invalid shape.` })
   }
   return { ...parsed.output, cursor: String(sequence) }
 }

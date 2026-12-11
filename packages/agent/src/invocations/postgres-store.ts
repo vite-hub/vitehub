@@ -9,7 +9,7 @@ import { postgresAgentInvocationTableNames } from "./postgres-table-names.ts"
 import { countRetentionDue } from "./retention.ts"
 import { searchableAgentInvocationText } from "./search.ts"
 import { sqlTrimWhitespace } from "./sql-whitespace.ts"
-import { parseStoredAgentInvocationRecord, parseStoredAgentInvocationSummary } from "./stored-record.ts"
+import { parseStoredAgentInvocationRecord, parseStoredAgentInvocationSummary, serializeStoredAgentInvocation } from "./stored-record.ts"
 
 import type { AgentInvocationRecord, AgentInvocationStore, AgentInvocationSummary } from "../invocations.ts"
 import type { AgentRetentionPolicy } from "../retention.ts"
@@ -73,7 +73,7 @@ function triggeredBy(record: Omit<AgentInvocationRecord, "cursor">): string | nu
 
 function summaryText(record: Omit<AgentInvocationRecord, "cursor">): string {
   const { observations: _observations, ...summary } = record
-  return serialize(summary)
+  return serializeStoredAgentInvocation(summary)
 }
 
 function storedRecord(record: AgentInvocationRecord): Omit<AgentInvocationRecord, "cursor"> {
@@ -91,7 +91,7 @@ function recordValues(record: Omit<AgentInvocationRecord, "cursor">, recordRow: 
     JSON.stringify(capabilityIds(record)),
     triggeredBy(record),
     record.updatedAt,
-    serialize(recordRow),
+    serializeStoredAgentInvocation(recordRow),
   ]
 }
 

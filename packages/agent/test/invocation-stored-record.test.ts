@@ -1,10 +1,49 @@
 import { describe, expect, it } from "vitest"
 
-import { parseStoredAgentInvocationRecord, parseStoredAgentInvocationSummary } from "../src/invocations/stored-record.ts"
+import { parseStoredAgentInvocationRecord, parseStoredAgentInvocationSummary, serializeStoredAgentInvocation } from "../src/invocations/stored-record.ts"
 
 const timestamp = "2026-01-01T00:00:00.000Z"
+const summary = { createdAt: timestamp, id: "legacy", status: "failed" as const, traceId: "trace", updatedAt: timestamp }
+const observation = { name: "agent.tool.call", sequence: 1, timestamp, type: "run" as const }
 
 describe("stored Agent Invocation record parser", () => {
+  it("reads legacy JSON with omitted error messages and public payload values", () => {
+    const legacy = { ...summary, error: { cause: {}, errors: [{}] } }
+    expect(parseStoredAgentInvocationSummary(JSON.stringify(legacy), 1, "Postgres").error).toEqual({
+      cause: { message: "Unknown error" },
+      errors: [{ message: "Unknown error" }],
+      message: "Unknown error",
+    })
+    const record = { ...legacy, observations: [{ ...observation, payload: { visibility: "public" } }] }
+    const parsed = parseStoredAgentInvocationRecord(JSON.stringify(record), 1, "D1")
+    expect(parsed.observations[0]?.payload).toStrictEqual({ value: undefined, visibility: "public" })
+  })
+
+  it("round-trips diagnostics, public payloads, and own dictionary keys through JSON", () => {
+    const fields = { ["__proto__"]: "data", constructor: "billing", prototype: "v2" }
+    const input = {
+      ...summary,
+      annotations: fields,
+      error: { cause: new Error("inner"), details: fields, message: "outer" },
+      observations: [{ ...observation, attributes: fields, payload: { value: undefined, visibility: "public" as const } }],
+    }
+    const parsed = parseStoredAgentInvocationRecord(serializeStoredAgentInvocation(input), 1, "Postgres")
+    expect(parsed.error?.cause?.message).toBe("inner")
+    expect(parsed.observations[0]?.payload).toStrictEqual({ value: undefined, visibility: "public" })
+    for (const dictionary of [parsed.annotations, parsed.error?.details, parsed.observations[0]?.attributes]) {
+      expect(Object.entries(dictionary ?? {})).toEqual(Object.entries(fields))
+    }
+  })
+
+  it.each([
+    { annotations: ["value"] },
+    { annotations: { constructor: { invalid: true } } },
+    { error: { details: ["value"], message: "failed" } },
+    { observations: [{ ...observation, attributes: ["value"] }] },
+  ])("rejects invalid dictionaries: %j", (fields) => {
+    expect(() => parseStoredAgentInvocationRecord(JSON.stringify({ ...summary, observations: [], ...fields }), 1, "D1")).toThrow(/invalid shape/)
+  })
+
   it("parses a valid stored record and summary with nested fields", () => {
     const baseSummary = {
       agentName: "reviewer",

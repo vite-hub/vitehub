@@ -6,7 +6,7 @@ import { d1AgentInvocationRetention } from "./d1-retention.ts"
 import { searchableAgentInvocationText } from "./search.ts"
 import { observationRecordProjection } from "./observation-projection.ts"
 import { sqlTrimWhitespace } from "./sql-whitespace.ts"
-import { parseStoredAgentInvocationRecord, parseStoredAgentInvocationSummary } from "./stored-record.ts"
+import { parseStoredAgentInvocationRecord, parseStoredAgentInvocationSummary, serializeStoredAgentInvocation } from "./stored-record.ts"
 
 import type { AgentRetentionPolicy } from "../retention.ts"
 import type { AgentInvocationRecord, AgentInvocationStore, AgentInvocationStoreCreateInput, AgentInvocationSummary } from "../invocations.ts"
@@ -98,10 +98,6 @@ export function d1AgentInvocationSchema(options: Pick<D1AgentInvocationStoreOpti
   ]
 }
 
-function serialize(value: unknown) {
-  return JSON.stringify(value, (_key, item) => typeof item === "bigint" ? String(item) : item)
-}
-
 interface RecordRow {
   sequence: number
   record: string
@@ -118,7 +114,7 @@ function summary(row: { sequence: number, summary: string }): AgentInvocationSum
 
 function columns(input: AgentInvocationStoreCreateInput) {
   const { observations: _observations, ...metadata } = input
-  return [input.status, input.agentName || "", searchableAgentInvocationText(input), serialize(metadata), input.updatedAt, serialize(input)]
+  return [input.status, input.agentName || "", searchableAgentInvocationText(input), serializeStoredAgentInvocation(metadata), input.updatedAt, serializeStoredAgentInvocation(input)]
 }
 
 function fitRecord(input: AgentInvocationStoreCreateInput, append = false) {

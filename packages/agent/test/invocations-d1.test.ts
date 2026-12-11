@@ -47,6 +47,35 @@ describe("D1 Agent Invocation store", () => {
   })
   afterAll(async () => { await miniflare?.dispose() })
 
+  it("preserves dictionary keys through create, read, and update", async () => {
+    const journal = store()
+    const fields = { constructor: "billing", prototype: "v2" }
+    await journal.create(invocation("dictionary", {
+      annotations: fields,
+      error: { details: fields, message: "failed" },
+      observations: [{ ...observation(1), attributes: fields }],
+    }))
+    await journal.update("dictionary", { status: "failed", timestamp })
+    expect(await journal.get("dictionary")).toMatchObject({
+      annotations: fields,
+      error: { details: fields },
+      observations: [{ attributes: fields }],
+    })
+    const row = await database.prepare(`SELECT record FROM ${tablePrefix}invocations WHERE id = ?`).bind("dictionary").all<{ record: string }>()
+    expect(JSON.parse(row.results[0]!.record)).toMatchObject({ annotations: fields })
+  })
+
+  it("round-trips an undefined public payload and a native diagnostic error", async () => {
+    const journal = store()
+    await journal.create(invocation("native-error", {
+      error: new Error("failed"),
+      observations: [{ ...observation(1), payload: { value: undefined, visibility: "public" } }],
+      status: "failed",
+    }))
+    expect((await journal.list()).invocations[0]?.error?.message).toBe("failed")
+    expect((await journal.get("native-error"))?.observations[0]?.payload).toStrictEqual({ value: undefined, visibility: "public" })
+  })
+
   it("preserves and clears pending dispatch verification", async () => {
     const journal = store()
     await journal.create(invocation("pending-dispatch", { cancelWarningOwnerId: "original-owner", cancelWarningPending: true }))

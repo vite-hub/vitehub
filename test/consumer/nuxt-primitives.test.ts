@@ -35,6 +35,7 @@ async function lockedNuxtPrimitiveOverrides() {
     snapshots: Record<string, { dependencies: Record<string, string> }>
   }
   const babelCore = lockfile.catalogs.i18n["@babel/core"].version
+  const babelDependencies = lockfile.snapshots[`@babel/core@${babelCore}`].dependencies
   const version = lockfile.catalogs.realtime["@tiptap/core"].version
   const suffix = `@${version}`
   const tiptap = Object.fromEntries(Object.keys(lockfile.packages)
@@ -43,7 +44,9 @@ async function lockedNuxtPrimitiveOverrides() {
   return {
     ...tiptap,
     "@babel/core@^8": babelCore,
-    "@babel/helpers@^8": lockfile.snapshots[`@babel/core@${babelCore}`].dependencies["@babel/helpers"],
+    "@babel/helpers@^8": babelDependencies["@babel/helpers"],
+    "@babel/parser@^8": babelDependencies["@babel/parser"],
+    "@babel/traverse@^8": babelDependencies["@babel/traverse"],
   }
 }
 
