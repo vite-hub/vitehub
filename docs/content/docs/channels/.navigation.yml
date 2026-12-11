@@ -2,4 +2,4 @@ title: Channels
 icon: i-vitehub-channels
 order: 610
 category: Messaging
-related: [email, realtime]
+related: [agents, email, realtime]
