@@ -265,7 +265,7 @@ export async function applyChannelDeliveryEffectIntents<
         channel: active.channel,
         context: context.context,
         effect: deliveredIntent,
-        // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+        // SAFETY: Delivery effect hooks erase the finish event runtime config and call options generics.
         ...(finish ? { finish: finish as never } : {}),
         input: context.input,
         request: context.runtimeContext.request,
