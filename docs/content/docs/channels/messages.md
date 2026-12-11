@@ -2,8 +2,7 @@
 title: Admission and delivery
 navigation.title: Admission and delivery
 description: Choose which messages start an Agent Channel, who can steer a running Invocation, how replies return, and how to inspect delivery custody.
-navigation.order: 40.2
-navigation.group: Channels
+navigation.order: 11
 icon: i-lucide-inbox
 navigation.kind: Guide
 ---
@@ -176,19 +175,19 @@ To read the records:
 ## Next steps
 
 ::card-group
-:::card{title="Agent Channels" icon="i-lucide-radio" to="/docs/agents/channels"}
+:::card{title="Agent Channels" icon="i-lucide-radio" to="/docs/channels/agent-channels"}
 Add a Channel and connect an adapter platform.
 :::
 
-:::card{title="Conversations" icon="i-lucide-scroll-text" to="/docs/agents/channel-conversations"}
+:::card{title="Conversations" icon="i-lucide-scroll-text" to="/docs/channels/conversations"}
 See, export, and keep Channel conversations.
 :::
 
-:::card{title="Hooks and dispatch" icon="i-lucide-workflow" to="/docs/agents/channel-hooks"}
+:::card{title="Hooks and dispatch" icon="i-lucide-workflow" to="/docs/channels/hooks"}
 Act on the Channel message in hooks.
 :::
 
-:::card{title="Attachments and forms" icon="i-lucide-paperclip" to="/docs/agents/channel-attachments-forms"}
+:::card{title="Attachments and forms" icon="i-lucide-paperclip" to="/docs/channels/attachments-and-forms"}
 Files, images, and forms.
 :::
 ::
