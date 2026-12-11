@@ -76,7 +76,7 @@ const filters = useUrlState(
 )
 ```
 
-An async schema throws a `TypeError` on setup because `useUrlState` resolves its initial value synchronously.
+An async schema throws a diagnostic error on setup because `useUrlState` resolves its initial value synchronously. See [Compress diagnostics](/docs/compress/diagnostics).
 
 ## Encode and decode outside Vue
 
@@ -89,7 +89,7 @@ const token = encodeUrlState({ page: 2, sort: 'desc' })
 const value = decodeUrlState(token, { maxBytes: 65_536 })
 ```
 
-`encodeUrlState(value)` serializes JSON, compresses it with raw deflate, encodes it as unpadded base64url, and prefixes `"1"`. It throws a `TypeError` when `value` is not JSON-serializable, such as `undefined`, a function, a symbol, or a circular object.
+`encodeUrlState(value)` serializes JSON, compresses it with raw deflate, encodes it as unpadded base64url, and prefixes `"1"`. It throws a diagnostic error when `value` is not JSON-serializable, such as `undefined`, a function, a symbol, or a circular object.
 
 `decodeUrlState(text, options)` returns `undefined` instead of throwing when the input is missing, uses another version tag, contains invalid base64url or UTF-8, fails decompression, is not valid JSON, or exceeds `maxBytes` (1 MiB by default).
 

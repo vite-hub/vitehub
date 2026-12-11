@@ -4,6 +4,8 @@
  */
 import { deflateSync, Inflate } from "fflate"
 
+import { compressErrors } from "./errors.ts"
+
 const VERSION_TAG = "1"
 const DEFAULT_MAX_BYTES = 1_048_576
 const INFLATE_SLICE_BYTES = 512
@@ -126,9 +128,16 @@ function inflateCapped(compressed: Uint8Array, maxBytes: number): Uint8Array | u
 
 /** Encodes a JSON value into a versioned base64url compressed string. */
 export function encodeUrlState(value: unknown): string {
-  const json = JSON.stringify(value)
+  let json: string | undefined
+  try {
+    json = JSON.stringify(value)
+  }
+  catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    throw compressErrors.COMPRESS_URL_STATE_UNSERIALIZABLE({ reason })
+  }
   if (json === undefined) {
-    throw new TypeError("Cannot encode URL state: value is not JSON-serializable.")
+    throw compressErrors.COMPRESS_URL_STATE_UNSERIALIZABLE({ reason: "value is not JSON-serializable" })
   }
   const compressed = deflateSync(textEncoder.encode(json))
   return `${VERSION_TAG}${encodeBase64Url(compressed)}`

@@ -65,14 +65,15 @@ describe("URL state codec", () => {
     expect(JSON.parse(json)).toEqual(sample)
   })
 
-  it("throws TypeError for non-JSON-serializable values and circular references", () => {
-    expect(() => encodeUrlState(undefined)).toThrow(TypeError)
-    expect(() => encodeUrlState(() => {})).toThrow(TypeError)
-    expect(() => encodeUrlState(Symbol("x"))).toThrow(TypeError)
+  it("throws COMPRESS_URL_STATE_UNSERIALIZABLE for non-JSON-serializable values and circular references", () => {
+    const expected = expect.objectContaining({ code: "COMPRESS_URL_STATE_UNSERIALIZABLE" })
+    expect(() => encodeUrlState(undefined)).toThrow(expected)
+    expect(() => encodeUrlState(() => {})).toThrow(expected)
+    expect(() => encodeUrlState(Symbol("x"))).toThrow(expected)
 
     const circular: Record<string, unknown> = {}
     circular.self = circular
-    expect(() => encodeUrlState(circular)).toThrow(TypeError)
+    expect(() => encodeUrlState(circular)).toThrow(expected)
   })
 
   it("returns undefined without throwing for every corrupt input class", () => {

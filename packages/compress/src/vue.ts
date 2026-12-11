@@ -8,6 +8,7 @@ import { getCurrentInstance, onScopeDispose, ref, toRaw, watch } from "vue"
 
 import type { Ref } from "vue"
 
+import { compressErrors } from "./errors.ts"
 import { decodeUrlState, encodeUrlState } from "./url.ts"
 
 export { decodeUrlState, encodeUrlState } from "./url.ts"
@@ -133,13 +134,13 @@ function updateHashString(currentHash: string | undefined, key: string, encoded:
   return serialized ? `#${serialized}` : ""
 }
 
-function validateDecoded<T>(raw: string | undefined, cloneInitial: () => T, schema: StandardSchemaV1<unknown, T> | undefined): T {
+function validateDecoded<T>(key: string, raw: string | undefined, cloneInitial: () => T, schema: StandardSchemaV1<unknown, T> | undefined): T {
   const decoded = decodeUrlState(raw)
   if (decoded === undefined) return cloneInitial()
   if (schema) {
     const result = schema["~standard"].validate(decoded)
     if (isThenable(result)) {
-      throw new TypeError("useUrlState requires a synchronous Standard Schema.")
+      throw compressErrors.COMPRESS_URL_SCHEMA_ASYNC({ key })
     }
     if (result.issues !== undefined) return cloneInitial()
     return result.value
@@ -171,7 +172,7 @@ export function useUrlState<T>(key: string, initial: T, options?: UseUrlStateOpt
     : readRawFromLocation(key, useHash)
 
   // SAFETY: Ref<T> preserves the caller's T without Vue UnwrapRef narrowing on generic T.
-  const state = ref(validateDecoded(initialRaw, cloneInitial, schema)) as Ref<T>
+  const state = ref(validateDecoded(key, initialRaw, cloneInitial, schema)) as Ref<T>
 
   if (!isBrowser()) return state
 
@@ -211,7 +212,7 @@ export function useUrlState<T>(key: string, initial: T, options?: UseUrlStateOpt
     const raw = router
       ? readRawFromRoute(router.currentRoute.value, key, useHash)
       : readRawFromLocation(key, useHash)
-    const incoming = validateDecoded(raw, cloneInitial, schema)
+    const incoming = validateDecoded(key, raw, cloneInitial, schema)
     const incomingJson = JSON.stringify(incoming)
     syncedJson = incomingJson
     if (incomingJson !== JSON.stringify(state.value)) {

@@ -178,6 +178,7 @@ The Nuxt module has its own check. CI packs the ViteHub packages, installs them 
 | `forge` | Tested | Tested | Tested | Tested |
 | `shell` | Tested | Tested | Tested | Tested |
 | `browser` | Tested | Tested | Tested | Tested |
+| `compress` | Tested | Tested | Tested | Tested |
 
 Not tested:
 

@@ -19,11 +19,6 @@ icon: i-lucide-circle-alert
 
 ## Errors
 
-Compress raises two errors, both during configuration. Each has a `code`, a `why`, and a `fix`.
+Compress raises structured diagnostic errors with a stable `code`, a `why`, and a `fix` for invalid configuration, unsupported host encodings, unserializable URL state, and async URL state schemas. See [Compress diagnostics](/docs/compress/diagnostics) for every code and fix.
 
-| Code | When it happens |
-| --- | --- |
-| [`COMPRESS_OPTION_INVALID`](/docs/compress/diagnostics/compress_option_invalid) | An option has the wrong type or an unknown key. |
-| [`COMPRESS_ENCODINGS_UNSUPPORTED`](/docs/compress/diagnostics/compress_encodings_unsupported) | `mode` is `"always"` and the host supports none of the `encodings`. |
-
-Compress adds no runtime error to a request. When a coding fails to apply, the client receives the response as it is.
+Compress adds no runtime error to an HTTP response. When a coding fails to apply, the client receives the response as it is.

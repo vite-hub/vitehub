@@ -31,9 +31,11 @@ import {
 
 describe("@vite-hub/compress types", () => {
   it("pins error codes and option/policy/compressor contracts", () => {
-    expectTypeOf<CompressErrorCode>().toEqualTypeOf<"COMPRESS_OPTION_INVALID" | "COMPRESS_ENCODINGS_UNSUPPORTED">()
+    expectTypeOf<CompressErrorCode>().toEqualTypeOf<"COMPRESS_ENCODINGS_UNSUPPORTED" | "COMPRESS_OPTION_INVALID" | "COMPRESS_URL_SCHEMA_ASYNC" | "COMPRESS_URL_STATE_UNSERIALIZABLE">()
     expectTypeOf(compressErrors.COMPRESS_OPTION_INVALID({ expected: "a boolean", option: "etag", value: 1 }).code).toEqualTypeOf<"COMPRESS_OPTION_INVALID">()
     expectTypeOf(compressErrors.COMPRESS_ENCODINGS_UNSUPPORTED({ encodings: ["zstd"], host: "cloudflare" }).code).toEqualTypeOf<"COMPRESS_ENCODINGS_UNSUPPORTED">()
+    expectTypeOf(compressErrors.COMPRESS_URL_SCHEMA_ASYNC({ key: "f" }).code).toEqualTypeOf<"COMPRESS_URL_SCHEMA_ASYNC">()
+    expectTypeOf(compressErrors.COMPRESS_URL_STATE_UNSERIALIZABLE({ reason: "circular" }).code).toEqualTypeOf<"COMPRESS_URL_STATE_UNSERIALIZABLE">()
 
     expectTypeOf<Encoding>().toEqualTypeOf<"zstd" | "br" | "gzip">()
     expectTypeOf<CompressMode>().toEqualTypeOf<"auto" | "always" | "off">()

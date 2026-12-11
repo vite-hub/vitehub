@@ -202,7 +202,7 @@ describe("useUrlState", () => {
     scope.stop()
   })
 
-  it("validates with synchronous Standard Schema and throws TypeError for async schema", () => {
+  it("validates with synchronous Standard Schema and throws COMPRESS_URL_SCHEMA_ASYNC for async schema", () => {
     const schema = v.object({
       page: v.pipe(v.number(), v.minValue(1)),
       sort: v.picklist(["asc", "desc"]),
@@ -230,7 +230,7 @@ describe("useUrlState", () => {
     }
     history.replaceState(null, "", `/items?s=${encodeUrlState({ page: 2 })}`)
     const asyncScope = effectScope()
-    expect(() => asyncScope.run(() => useUrlState("s", { page: 1 }, { schema: asyncSchema }))).toThrow(TypeError)
+    expect(() => asyncScope.run(() => useUrlState("s", { page: 1 }, { schema: asyncSchema }))).toThrow(expect.objectContaining({ code: "COMPRESS_URL_SCHEMA_ASYNC" }))
     asyncScope.stop()
   })
 
