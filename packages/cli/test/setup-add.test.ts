@@ -8,7 +8,7 @@ import { featureConfigKeys, featureIds, featureSupport } from "@vite-hub/interna
 import { describe, expect, it } from "vitest"
 import { parse } from "yaml"
 
-import { createProject, pnpmManifest, runSetup, viteConfig } from "./setup-helpers.ts"
+import { createProject, fakePackageManager, pnpmManifest, runSetup, viteConfig } from "./setup-helpers.ts"
 
 import type { ViteHubCliSpawn } from "@vite-hub/internal/cli"
 import type { ViteHubHost } from "@vite-hub/internal/deployment"
@@ -556,6 +556,51 @@ describe("vitehub add", () => {
     const alerts = await readFile(join(root, "server/webhooks/slack-alerts.ts"), "utf8")
     expect(alerts).toContain('url: "SLACK_ALERTS_WEBHOOK_URL"')
     expect(alerts).toContain('secret: "SLACK_ALERTS_WEBHOOK_SECRET"')
+  })
+
+  it("adds Sync with a default todos starter, custom --name, and Database implication", async () => {
+    const config = viteConfig('{ host: "node" }')
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": config })
+
+    const first = await add(["sync", "--no-install", "--yes"], root)
+    expect(first.exitCode, first.stdout).toBe(0)
+    expect(first.json.changes.map(change => [change.kind, change.path])).toEqual([["create", "server/sync/todos.ts"]])
+    const todos = await readFile(join(root, "server/sync/todos.ts"), "utf8")
+    expect(todos).toContain('import { defineSync } from "vite-hub/sync"')
+    expect(todos).toContain('export const todos = sqliteTable("todos"')
+    expect(await readFile(join(root, "vite.config.ts"), "utf8")).toBe(config)
+    expect(first.json.implied).toEqual(["database"])
+    expect(first.json.install.packages).toEqual(expect.arrayContaining(["@vite-hub/sync", "@vite-hub/database"]))
+
+    const status = (await runSetup<SetupStatus>(["status", "--json"], root)).json
+    expect(status.features.find(feature => feature.id === "sync")?.enabled).toBe("on")
+
+    const named = await add(["sync", "--name", "project-items", "--no-install", "--yes"], root)
+    expect(named.exitCode, named.stdout).toBe(0)
+    expect(await readFile(join(root, "server/sync/project-items.ts"), "utf8")).toContain('export const projectItems = sqliteTable("project_items"')
+  })
+
+  it("adds Device by installing its package without editing vite.config.ts", async () => {
+    const config = viteConfig('{ host: "node" }')
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": config })
+    const pm = fakePackageManager(root)
+
+    const before = (await runSetup<SetupStatus>(["status", "--json"], root)).json
+    expect(before.features.find(feature => feature.id === "device")?.enabled).toBe("off")
+
+    const first = await add(["device", "--yes"], root, pm.spawn)
+    expect(first.exitCode, first.stdout).toBe(0)
+    expect(first.json.status).toBe("applied")
+    expect(first.json.changes).toEqual([])
+    expect(first.json.install.packages).toEqual(["@vite-hub/device"])
+    expect(await readFile(join(root, "vite.config.ts"), "utf8")).toBe(config)
+
+    const after = (await runSetup<SetupStatus>(["status", "--json"], root)).json
+    expect(after.features.find(feature => feature.id === "device")?.enabled).toBe("on")
+
+    const again = await add(["device", "--yes"], root, pm.spawn)
+    expect(again.exitCode, again.stdout).toBe(0)
+    expect(again.json.status).toBe("unchanged")
   })
 
   it.each(fixtures)("adds each native feature to a copy of docs-hosts/%s once", async (fixture, host, configFile) => {

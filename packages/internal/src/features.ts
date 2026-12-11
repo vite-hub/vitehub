@@ -19,6 +19,7 @@ export const featureIds = [
   "content",
   "daemon",
   "database",
+  "device",
   "email",
   "env",
   "forms",
@@ -31,13 +32,14 @@ export const featureIds = [
   "realtime",
   "sandbox",
   "schedule",
+  "sync",
   "webhooks",
   "workflow",
   "workspace",
 ] as const
 export type FeatureId = (typeof featureIds)[number]
 /** A feature that is a key of `vitehub({...})`. */
-export type FeatureConfigKey = Exclude<FeatureId, "content" | "forms" | "webhooks">
+export type FeatureConfigKey = Exclude<FeatureId, "content" | "device" | "forms" | "sync" | "webhooks">
 
 /** `dev` stores default Node development support. Use `featureSupport()` with the configured host for development lookups. */
 export const featureHosts = ["dev", "cloudflare", "vercel", "netlify", "deno", "node"] as const
@@ -399,6 +401,16 @@ ${name === "default" ? "" : `  name: ${JSON.stringify(name)},\n`}  schema: {
     summary: "Drizzle Databases in `server/databases/` with migrations and a local SQLite in development.",
     title: "Database",
   }),
+  device: feature({
+    configKey: false,
+    docs: "/docs/device",
+    hosts: everywhere("browser", "IndexedDB", "Runs in the browser using IndexedDB with an in-memory fallback. No server host limit."),
+    id: "device",
+    nextSteps: ["In Nuxt, set `device: { version: \"1\" }` in `vitehub` options. In Vite, call `await openDevice({ version: \"1\" })` from `vite-hub/device` before mounting the app."],
+    packages: ["@vite-hub/device"],
+    summary: "Stored browser reads in IndexedDB that show the last server answer immediately on reload.",
+    title: "Device",
+  }),
   email: feature({
     docs: "/docs/email",
     hosts: {
@@ -598,6 +610,35 @@ export default defineSchedule({
     packages: ["@vite-hub/schedule"],
     summary: "Cron Schedules in `server/schedules/` that run on the host's scheduler.",
     title: "Schedule",
+  }),
+  sync: feature({
+    configKey: false,
+    definition: starter("server/sync", (name) => {
+      const varName = name.replace(/-([a-z0-9])/gu, (_, char: string) => char.toUpperCase())
+      const tableName = name.replaceAll("-", "_")
+      return `import { sqliteTable, text } from "drizzle-orm/sqlite-core"
+import { defineSync } from "vite-hub/sync"
+
+export const ${varName} = sqliteTable("${tableName}", {
+  id: text("id").primaryKey(),
+  title: text("title").notNull(),
+})
+
+export default defineSync({
+  table: ${varName},
+  where: ({ user }) => user ? {} : false,
+})
+`
+    }, { defaultName: "todos" }),
+    docs: "/docs/sync",
+    enabledByDiscovery: ["sync"],
+    hosts: everywhere("database", "SQLite / libSQL / D1", "Requires a SQLite, libSQL, or D1 Default Database. Postgres tables are not supported."),
+    id: "sync",
+    implies: [{ feature: "database" }],
+    nextSteps: ["Export the Sync table from `server/databases/default.ts` and run `vitehub database generate` to write its migration."],
+    packages: ["@vite-hub/sync"],
+    summary: "Local-first synced SQLite tables in `server/sync/` with offline writes and server-enforced row scope.",
+    title: "Sync",
   }),
   webhooks: feature({
     configKey: false,

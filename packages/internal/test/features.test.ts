@@ -134,14 +134,15 @@ describe("feature catalog", () => {
   })
 
   it("lists features without a vitehub() key", () => {
-    expect(featureIds.filter(id => !featureConfigKeys.includes(id))).toEqual(["content", "forms", "webhooks"])
-    expect(featureConfigKeys).toHaveLength(featureIds.length - 3)
+    expect(featureIds.filter(id => !featureConfigKeys.includes(id))).toEqual(["content", "device", "forms", "sync", "webhooks"])
+    expect(featureConfigKeys).toHaveLength(featureIds.length - 5)
     expect(features.content.enabledByDiscovery).toEqual(["content.ts", "content.mts", "content.js", "content.mjs", "content.cts", "content.cjs"])
     expect(features.forms.enabledByDiscovery).toEqual(["forms"])
+    expect(features.sync.enabledByDiscovery).toEqual(["sync"])
     expect(features.webhooks.enabledByDiscovery).toEqual(["webhooks"])
   })
 
-  it("declares packages, implications, and starters for Forms and Webhooks", () => {
+  it("declares packages, implications, and starters for Forms, Webhooks, Sync, and Device", () => {
     expect(featurePackages("forms", undefined, "node")).toEqual(["@vite-hub/forms", "valibot"])
     expect(impliedFeatures(["forms"])).toEqual(["database"])
     expect(features.forms.definition?.defaultName).toBe("contact")
@@ -152,6 +153,15 @@ describe("feature catalog", () => {
     expect(features.webhooks.definition?.defaultName).toBe("notify")
     expect(features.webhooks.definition?.template("slack-alerts")).toContain("SLACK_ALERTS_WEBHOOK_URL")
     expect(features.webhooks.definition?.template("slack-alerts")).toContain("SLACK_ALERTS_WEBHOOK_SECRET")
+
+    expect(featurePackages("sync", undefined, "node")).toEqual(["@vite-hub/sync"])
+    expect(impliedFeatures(["sync"])).toEqual(["database"])
+    expect(features.sync.definition?.defaultName).toBe("todos")
+    expect(features.sync.definition?.template("project-items")).toContain('export const projectItems = sqliteTable("project_items"')
+
+    expect(featurePackages("device", undefined, "node")).toEqual(["@vite-hub/device"])
+    expect(impliedFeatures(["device"])).toEqual([])
+    expect(features.device.definition).toBeUndefined()
   })
 
   it("installs the CMS packages and turns on Database, Workspace, and Blob for Content", () => {

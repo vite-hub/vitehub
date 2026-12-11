@@ -130,6 +130,9 @@ function readEnabled(project: SetupProject, id: FeatureId, withoutDefinitions: R
   if (features[id].enabledByDefault) return { enabled: "on", reason: "default" }
   if (withoutDefinitions?.has(id)) return { enabled: "off", reason: "default" }
   const discovery = features[id].enabledByDiscovery
+  if (!hasKey && !discovery && features[id].packages.length > 0) {
+    return { enabled: project.declared(features[id].packages[0]!, true) ? "on" : "off", reason: "default" }
+  }
   const viteRoot = id === "database" ? config.site.viteRoot : undefined
   const directories = viteRoot === false ? undefined : viteRoot !== undefined ? [resolve(project.root, viteRoot, "server")]
     : project.serverDirs ?? (project.framework === "nuxt" ? undefined : [join(project.root, "server")])
