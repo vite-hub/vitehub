@@ -87,13 +87,24 @@ interface EvaluateResponse {
   result?: { value?: unknown }
 }
 
+const asyncFunctionPrototype: unknown = Object.getPrototypeOf(async () => {})
+const identifierMethodPattern = /^(async\s+)?([$\p{ID_Start}][$\u200C\u200D\p{ID_Continue}]*)\s*\(/u
+const literalMethodPattern = /^(?:async\s+)?(?:"(?:\\[\s\S]|[^"\\\r\n])*"|'(?:\\[\s\S]|[^'\\\r\n])*'|(?:0[xX][\da-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d[\d_]*)?)n?)\s*\(/
+
+function isShorthandMethod(script: (arg: never) => unknown, source: string): boolean {
+  if (literalMethodPattern.test(source)) return true
+  const match = identifierMethodPattern.exec(source)
+  if (!match) return false
+  const [, asyncPrefix, name] = match
+  if (name === "function") return false
+  if (name === "async" && !asyncPrefix && Object.getPrototypeOf(script) === asyncFunctionPrototype) return false
+  return true
+}
+
 function pageScript(script: string | ((arg: never) => unknown), arg: unknown): string {
   if (typeof script === "string") return script
   const source = Function.prototype.toString.call(script)
-  const method = /^(?:async\s+)?([$\p{ID_Start}][$\u200C\u200D\p{ID_Continue}]*)\s*\(/u.exec(source)?.[1]
-  const isMethod = method && method !== "function"
-    && (method !== "async" || Object.getPrototypeOf(script) !== Object.getPrototypeOf(async () => {}))
-  const callable = isMethod ? `({${source}})[${JSON.stringify(method)}]` : `(${source})`
+  const callable = isShorthandMethod(script, source) ? `(0, Object.values({${source}})[0])` : `(${source})`
   return `${callable}(${JSON.stringify(arg) ?? ""})`
 }
 

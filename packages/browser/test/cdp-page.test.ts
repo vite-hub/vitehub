@@ -1129,4 +1129,35 @@ describe("CDP page", () => {
     await expect(runInNewContext(evaluations[0]?.[1]?.expression ?? "")).resolves.toBe(20)
     await expect(runInNewContext(evaluations[1]?.[1]?.expression ?? "")).resolves.toBe(30)
   })
+
+  it("serializes quoted and numeric shorthand methods alongside identifier methods and arrow functions", async () => {
+    const fake = fakeClient()
+    const { page } = await attachCDPPage(fake.client)
+    const scripts = {
+      "a b"(value: number) { return value + 1 },
+      async "c d"(value: number) { return value + 2 },
+      0(value: number) { return value + 3 },
+      async 1.5(value: number) { return value + 4 },
+      plain(value: number) { return value + 5 },
+    }
+    const arrow = (value: number) => value + 6
+
+    await page.evaluate(scripts["a b"], 10)
+    await page.evaluate(scripts["c d"], 10)
+    await page.evaluate(scripts[0], 10)
+    await page.evaluate(scripts[1.5], 10)
+    await page.evaluate(scripts.plain, 10)
+    await page.evaluate(arrow, 10)
+
+    const expressions = fake.send.mock.calls
+      .filter(([method]) => method === "Runtime.evaluate")
+      .map(([, params]) => params?.expression ?? "")
+
+    expect(runInNewContext(expressions[0]!)).toBe(11)
+    await expect(runInNewContext(expressions[1]!)).resolves.toBe(12)
+    expect(runInNewContext(expressions[2]!)).toBe(13)
+    await expect(runInNewContext(expressions[3]!)).resolves.toBe(14)
+    expect(runInNewContext(expressions[4]!)).toBe(15)
+    expect(runInNewContext(expressions[5]!)).toBe(16)
+  })
 })
