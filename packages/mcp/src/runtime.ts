@@ -241,7 +241,7 @@ function toMcpPrompt(listed: Omit<McpPrompt, "get">, definition: McpPromptDefini
           if (result.issues) throw mcpArgumentsInvalid(issuesText(name, result.issues))
           input = result.value
         }
-        // SAFETY: The schema of the definition accepted the input, so it has the type that the handler declares.
+        // SAFETY: Prompt schema validation guarantees input matches the prompt handler's declared argument type.
         return toMcpPromptResult(await (definition.handler as (value: unknown, context: McpToolContext) => unknown)(input, await scope.context()))
       }
       catch (error) {
