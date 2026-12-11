@@ -1,28 +1,40 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parseDocument } from "yaml";
 
 const docsRoot = resolve(import.meta.dirname, "../content/docs");
 
-const landings = readdirSync(docsRoot, { withFileTypes: true })
+const indexPages = readdirSync(docsRoot, { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
   .map((entry) => `${entry.name}/index.md`)
-  .filter((path) => existsSync(resolve(docsRoot, path)) && readFileSync(resolve(docsRoot, path), "utf8").includes("\n::product-hero"));
+  .filter((path) => existsSync(resolve(docsRoot, path)))
+  .map((path) => ({ path, source: readFileSync(resolve(docsRoot, path), "utf8") }));
+
+const landings = indexPages.filter(({ source }) => source.includes("\n::product-hero"));
+const frontmatter = /^---\r?\n([\s\S]*?)^---[ \t]*\r?$/m;
+
+function landingHeader(source: string) {
+  const header = source.match(frontmatter);
+  return header?.index === 0 ? header : undefined;
+}
+
+function usesV2Template(source: string): boolean {
+  const header = landingHeader(source);
+  return header !== undefined && parseDocument(header[1] ?? "").get("landingTemplate") === "v2";
+}
+
+const v2Landings = indexPages.filter(({ source }) => usesV2Template(source));
 
 function heroAttribute(source: string, name: string): string | undefined {
   const hero = source.match(/^::product-hero\{([^\n]*)\}\s*$/m)?.[1] ?? "";
   return hero.match(new RegExp(`(?:^|\\s)${name}="([^"]*)"`))?.[1];
 }
 
-const v2Landings = landings.filter((path) => heroAttribute(readFileSync(resolve(docsRoot, path), "utf8"), "install") !== undefined);
-
 const wordsOf = (text: string) => text.split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word));
 
 function proseWords(source: string): number {
   const body = source
-    .replace(/^---\n[\s\S]*?\n---\n/, "")
-    .replace(/^::agent-only\s*\n[\s\S]*?^::\s*$/gm, "")
-    .replace(/^\s*```[\s\S]*?^\s*```\s*$/gm, "")
     .split("\n")
     .filter((line) => !line.trim().startsWith(":") && !/^\s*\|(?:\s*:?-+:?\s*\|)+\s*$/.test(line))
     .join("\n")
@@ -33,21 +45,30 @@ function proseWords(source: string): number {
 }
 
 function landingContract(source: string): string[] {
+  const header = landingHeader(source);
+  const markdown = source
+    .slice(header?.[0].length ?? 0)
+    .replaceAll("\r\n", "\n")
+    .replace(/^ {0,3}((`|~)\2{2,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1\2*[ \t]*$|(?![\s\S]))/gm, "");
+  const readerBody = markdown.replace(/^::agent-only[ \t]*\n[\s\S]*?^::[ \t]*$/gm, "");
   const problems: string[] = [];
-  const headline = heroAttribute(source, "headline");
-  const tagline = heroAttribute(source, "tagline");
-  if (!headline || wordsOf(headline).length > 8) problems.push("the hero headline has 1 to 8 words");
-  if (!tagline || wordsOf(tagline).length > 20) problems.push("the hero tagline has 1 to 20 words");
-  if (!heroAttribute(source, "install")) problems.push("the hero sets install");
-  if (!/^::product-hero\{[^\n]*\}\s*\n\s+:landing-demo\{name="[\w-]+"\}\s*\n::\s*$/m.test(source)) problems.push("the hero holds a :landing-demo");
-  if (/^::code-tree\b/m.test(source)) problems.push("no ::code-tree repeats the demo code");
+  if (!/^::product-hero(?:[{ \t]|$)/m.test(readerBody)) {
+    problems.push("the page has ::product-hero");
+  } else {
+    const headline = heroAttribute(readerBody, "headline");
+    const tagline = heroAttribute(readerBody, "tagline");
+    if (!headline || wordsOf(headline).length > 8) problems.push("the hero headline has 1 to 8 words");
+    if (!tagline || wordsOf(tagline).length > 20) problems.push("the hero tagline has 1 to 20 words");
+    if (!heroAttribute(readerBody, "install")) problems.push("the hero sets install");
+    if (!/^::product-hero\{[^\n]*\}\s*\n\s+:landing-demo\{name="[\w-]+"\}\s*\n::\s*$/m.test(readerBody)) problems.push("the hero holds a :landing-demo");
+  }
+  if (/^::code-tree\b/m.test(readerBody)) problems.push("no ::code-tree repeats the demo code");
   for (const heading of ["## Use it when", "## Limits", "## Next"]) {
-    if (!new RegExp(`^${heading}\\s*$`, "m").test(source)) problems.push(`the page has ${heading}`);
+    if (!new RegExp(`^${heading}\\s*$`, "m").test(readerBody)) problems.push(`the page has ${heading}`);
   }
-  for (const block of ["::support-matrix", "::agent-only"]) {
-    if (!new RegExp(`^${block}\\b`, "m").test(source)) problems.push(`the page has ${block}`);
-  }
-  const words = proseWords(source);
+  if (!/^::support-matrix\b/m.test(readerBody)) problems.push("the page has ::support-matrix");
+  if (!/^::agent-only\b/m.test(markdown)) problems.push("the page has ::agent-only");
+  const words = proseWords(readerBody);
   if (words < 90 || words > 180) problems.push(`the prose has 90 to 180 words, not ${words}`);
   return problems;
 }
@@ -78,21 +99,21 @@ describe("product landings", () => {
     expect(landings.length).toBeGreaterThan(10);
   });
 
-  it.each(landings)("%s has one hero that holds only its code", (path) => {
-    const source = readFileSync(resolve(docsRoot, path), "utf8");
+  it.each(landings)("$path has one hero that holds only its code", ({ source }) => {
     expect(source.match(/^::product-hero/gm)).toHaveLength(1);
     const stray = block(source, "product-hero").filter((line) => line.trim() && !line.startsWith("  "));
     expect(stray).toEqual([]);
   });
 
-  it.each(landings)("%s closes each feature item", (path) => {
-    expect(nestedFeatureItems(readFileSync(resolve(docsRoot, path), "utf8"))).toEqual([]);
+  it.each(landings)("$path closes each feature item", ({ source }) => {
+    expect(nestedFeatureItems(source)).toEqual([]);
   });
 });
 
 const v2Fixture = `---
 title: Example
 layout: landing
+landingTemplate: v2
 ---
 
 ::product-hero{install="vitehub add kv" headline="Save a setting and read it anywhere." tagline="Call \`kv.set()\` and \`kv.get()\` in any route."}
@@ -125,6 +146,23 @@ ${"Words only an agent reads. ".repeat(80)}
 `;
 
 describe("landing template v2", () => {
+  it("selects opted-in pages even without a hero or install command", () => {
+    const noHero = v2Fixture.replace(/^::product-hero[^\n]*\n[^\n]*\n::\n/m, "");
+    const noInstall = v2Fixture.replace('install="vitehub add kv" ', "");
+    const legacy = v2Fixture.replace("landingTemplate: v2\n", "") + "\nlandingTemplate: v2\n";
+    expect([v2Fixture, noHero, noInstall, legacy].filter(usesV2Template)).toEqual([v2Fixture, noHero, noInstall]);
+    expect(landingContract(noHero)).toEqual(["the page has ::product-hero"]);
+    expect(landingContract(noInstall)).toEqual(["the hero sets install"]);
+  });
+
+  it("requires reader-facing sections outside examples and agent-only text", () => {
+    const hidden = v2Fixture
+      .replace("## Limits", "~~~md\n## Limits\n~~~")
+      .replace('::support-matrix{features="kv"}\n::\n', "")
+      .replace("::agent-only\n", '::agent-only\n::support-matrix{features="kv"}\n');
+    expect(landingContract(hidden)).toEqual(["the page has ## Limits", "the page has ::support-matrix"]);
+  });
+
   it("accepts a page that follows the template", () => {
     expect(landingContract(v2Fixture)).toEqual([]);
   });
@@ -154,7 +192,7 @@ describe("landing template v2", () => {
     expect(landingContract(code)).toEqual([]);
   });
 
-  it.each(v2Landings)("%s follows the landing template", (path) => {
-    expect(landingContract(readFileSync(resolve(docsRoot, path), "utf8"))).toEqual([]);
+  it.each(v2Landings)("$path follows the landing template", ({ source }) => {
+    expect(landingContract(source)).toEqual([]);
   });
 });

@@ -57,6 +57,9 @@ const spec: RuleSpec = {
       "body": "curl is not in commands"
     }
   ],
+  "primaryFiles": {
+    "rg": "server/api/search.get.ts"
+  },
   "steps": [
     { "line": [1, 3], "show": "rg", "hot": "rg" },
     { "line": 1, "show": "ls", "hot": "ls" },

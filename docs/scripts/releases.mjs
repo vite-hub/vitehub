@@ -1,0 +1,388 @@
+import { readdirSync, readFileSync } from "node:fs"
+import { basename, join } from "node:path"
+import { parse, stringify } from "yaml"
+
+export const VALID_PRIMITIVES = [
+  "agent",
+  "auth",
+  "blob",
+  "browser",
+  "bundle",
+  "channels",
+  "choices",
+  "cli",
+  "comments",
+  "connections",
+  "console",
+  "content",
+  "core",
+  "daemon",
+  "database",
+  "device",
+  "doctor",
+  "docs",
+  "email",
+  "env",
+  "forge",
+  "forms",
+  "gateways",
+  "i18n",
+  "kit",
+  "kv",
+  "logs",
+  "markdown-template",
+  "mcp",
+  "presets",
+  "queue",
+  "rate-limit",
+  "realtime",
+  "runtime",
+  "sandbox",
+  "schedule",
+  "shell",
+  "source",
+  "sync",
+  "ui",
+  "web-container",
+  "webhooks",
+  "workflow",
+  "workspace",
+]
+
+export const VALID_BREAKING_ACTIONS = ["codemod", "manual", "none"]
+
+export const CHANGELOG_SECTION_KEYS = {
+  Enhancements: "enhancements",
+  Fixes: "fixes",
+  Performance: "performance",
+  Refactors: "refactors",
+}
+
+const VALID_PRIMITIVE_SET = new Set(VALID_PRIMITIVES)
+const VALID_ACTION_SET = new Set(VALID_BREAKING_ACTIONS)
+
+const SCOPE_ALIASES = {
+  agents: "agent",
+  cms: "content",
+  codemods: "cli",
+  "docs-site": "docs",
+  internal: "core",
+  node: "core",
+  operations: "core",
+  "vite-hub": "core",
+  workflows: "workflow",
+}
+
+export function normalizePrimitive(scope) {
+  if (typeof scope !== "string") return null
+  const trimmed = scope.trim().toLowerCase()
+  if (!trimmed) return null
+  const primary = trimmed.split(",")[0]?.trim() ?? ""
+  const mapped = SCOPE_ALIASES[primary] ?? primary
+  return VALID_PRIMITIVE_SET.has(mapped) ? mapped : null
+}
+
+function compareSemverDesc(a, b) {
+  const parseParts = (version) => {
+    const match = /^v(\d+)\.(\d+)\.(\d+)(?:-(.+))?$/.exec(version)
+    if (!match) return [0, 0, 0, ""]
+    return [Number(match[1]), Number(match[2]), Number(match[3]), match[4] ?? ""]
+  }
+  const pa = parseParts(a)
+  const pb = parseParts(b)
+  for (let index = 0; index < 3; index++) {
+    if (pa[index] !== pb[index]) return pb[index] - pa[index]
+  }
+  if (pa[3] === pb[3]) return 0
+  if (!pa[3]) return -1
+  if (!pb[3]) return 1
+  return String(pb[3]).localeCompare(String(pa[3]))
+}
+
+function parseBullet(line) {
+  const raw = line.replace(/^-\s+/, "").trim()
+  const scoped = /^\*\*([a-z0-9-]+)\*\*:\s+(.+)$/i.exec(raw)
+  const scope = scoped ? scoped[1].toLowerCase() : null
+  const rest = scoped ? scoped[2].trim() : raw
+  const prMatch = /\(#(\d+)\)$/.exec(rest)
+  const pr = prMatch ? Number(prMatch[1]) : null
+  const text = prMatch ? rest.slice(0, prMatch.index).trim() : rest
+  return { scope, text, pr, raw }
+}
+
+export function parseReleaseFile(source, filename = "") {
+  const normalized = source.replace(/\r\n/g, "\n")
+  const match = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(normalized)
+  if (!match) {
+    throw new Error(`Missing YAML frontmatter${filename ? ` in ${filename}` : ""}.`)
+  }
+  const frontmatter = parse(match[1])
+  if (!frontmatter || typeof frontmatter !== "object") {
+    throw new Error(`Invalid YAML frontmatter${filename ? ` in ${filename}` : ""}.`)
+  }
+  const body = match[2].trim()
+
+  const sections = {
+    enhancements: [],
+    fixes: [],
+    performance: [],
+    refactors: [],
+  }
+  const unknownSections = []
+  let activeKey = null
+
+  for (const line of body.split("\n")) {
+    const heading = /^##\s+(.+)$/.exec(line.trim())
+    if (heading) {
+      const name = heading[1].trim()
+      activeKey = CHANGELOG_SECTION_KEYS[name] ?? null
+      if (!activeKey) unknownSections.push(name)
+      continue
+    }
+    if (activeKey && /^-\s+/.test(line.trim())) {
+      sections[activeKey].push(parseBullet(line.trim()))
+    }
+  }
+
+  const breaking = Array.isArray(frontmatter.breaking)
+    ? frontmatter.breaking.map((entry) => ({
+        primitive: typeof entry?.primitive === "string" ? entry.primitive.trim() : "",
+        summary: typeof entry?.summary === "string" ? entry.summary.trim() : "",
+        action: typeof entry?.action === "string" ? entry.action.trim() : "",
+        codemod: typeof entry?.codemod === "string" && entry.codemod.trim() ? entry.codemod.trim() : undefined,
+        docs: typeof entry?.docs === "string" && entry.docs.trim() ? entry.docs.trim() : undefined,
+      }))
+    : []
+
+  const highlights = Array.isArray(frontmatter.highlights)
+    ? frontmatter.highlights.map((item) => (typeof item === "string" ? item.trim() : "")).filter(Boolean)
+    : []
+
+  const primitiveSet = new Set()
+  for (const entry of breaking) {
+    if (VALID_PRIMITIVE_SET.has(entry.primitive)) primitiveSet.add(entry.primitive)
+  }
+  for (const items of Object.values(sections)) {
+    for (const item of items) {
+      if (item.scope && VALID_PRIMITIVE_SET.has(item.scope)) primitiveSet.add(item.scope)
+    }
+  }
+
+  const counts = {
+    enhancements: sections.enhancements.length,
+    fixes: sections.fixes.length,
+    performance: sections.performance.length,
+    refactors: sections.refactors.length,
+    breaking: breaking.length,
+  }
+
+  return {
+    version: typeof frontmatter.version === "string" ? frontmatter.version.trim() : "",
+    date: typeof frontmatter.date === "string" ? frontmatter.date.trim() : "",
+    title: typeof frontmatter.title === "string" ? frontmatter.title.trim() : "",
+    highlights,
+    breaking,
+    sections,
+    counts,
+    primitives: [...primitiveSet].sort(),
+    unknownSections,
+    hasBreakingList: Array.isArray(frontmatter.breaking),
+    hasRawHighlights: frontmatter.highlights !== undefined,
+  }
+}
+
+export function validateRelease(release, filename = "") {
+  const errors = []
+  const prefix = filename ? `${filename}: ` : ""
+
+  if (!/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(release.version)) {
+    errors.push(`${prefix}version must match vX.Y.Z (got "${release.version}").`)
+  } else if (filename) {
+    const expected = basename(filename, ".md")
+    if (expected !== release.version) {
+      errors.push(`${prefix}filename "${expected}" does not match frontmatter version "${release.version}".`)
+    }
+  }
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(release.date)) {
+    errors.push(`${prefix}date must use YYYY-MM-DD format (got "${release.date}").`)
+  } else {
+    const parsed = new Date(`${release.date}T00:00:00Z`)
+    if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== release.date) {
+      errors.push(`${prefix}date "${release.date}" is not a valid calendar date.`)
+    }
+  }
+
+  if (!release.title) {
+    errors.push(`${prefix}title must be a non-empty string.`)
+  }
+
+  if (!release.hasRawHighlights || !release.highlights.length) {
+    errors.push(`${prefix}highlights must contain at least one item.`)
+  }
+
+  if (!release.hasBreakingList) {
+    errors.push(`${prefix}breaking must be present as a list (use [] when none).`)
+  }
+
+  for (const [index, item] of release.breaking.entries()) {
+    if (!VALID_PRIMITIVE_SET.has(item.primitive)) {
+      errors.push(`${prefix}breaking[${index}].primitive "${item.primitive}" is not a valid primitive.`)
+    }
+    if (!item.summary) {
+      errors.push(`${prefix}breaking[${index}].summary must be non-empty.`)
+    }
+    if (!VALID_ACTION_SET.has(item.action)) {
+      errors.push(`${prefix}breaking[${index}].action must be one of ${VALID_BREAKING_ACTIONS.join(", ")} (got "${item.action}").`)
+    }
+    if (item.action === "codemod" && !item.codemod) {
+      errors.push(`${prefix}breaking[${index}].codemod is required when action is "codemod".`)
+    }
+  }
+
+  for (const section of release.unknownSections) {
+    errors.push(`${prefix}unknown section heading "## ${section}". Allowed: ${Object.keys(CHANGELOG_SECTION_KEYS).join(", ")}.`)
+  }
+
+  for (const [sectionKey, items] of Object.entries(release.sections)) {
+    for (const [index, item] of items.entries()) {
+      if (item.scope && !VALID_PRIMITIVE_SET.has(item.scope)) {
+        errors.push(`${prefix}${sectionKey}[${index}] has unknown primitive scope "${item.scope}".`)
+      }
+      if (!item.text) {
+        errors.push(`${prefix}${sectionKey}[${index}] must have non-empty text.`)
+      }
+    }
+  }
+
+  const totalItems = release.counts.enhancements + release.counts.fixes + release.counts.performance + release.counts.refactors + release.counts.breaking
+  if (totalItems === 0) {
+    errors.push(`${prefix}release must include at least one breaking or changelog entry.`)
+  }
+
+  return errors
+}
+
+export function loadReleases(releasesDir) {
+  const files = readdirSync(releasesDir)
+    .filter((file) => /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\.md$/.test(file))
+    .sort((a, b) => compareSemverDesc(basename(a, ".md"), basename(b, ".md")))
+  return files.map((file) => {
+    const source = readFileSync(join(releasesDir, file), "utf8")
+    return { file, ...parseReleaseFile(source, file) }
+  })
+}
+
+export function parseConventionalCommit(subject) {
+  const match = /^([a-z]+)(?:\(([^)]+)\))?(!)?:\s+(.+)$/.exec(subject.trim())
+  if (!match) return null
+  const type = match[1]
+  const rawScope = match[2] ?? ""
+  const breaking = Boolean(match[3])
+  const rest = match[4].trim()
+  const prMatch = /\(#(\d+)\)$/.exec(rest)
+  const pr = prMatch ? Number(prMatch[1]) : null
+  const description = prMatch ? rest.slice(0, prMatch.index).trim() : rest
+  const scope = normalizePrimitive(rawScope) ?? "core"
+  return { type, scope, breaking, description, pr }
+}
+
+function sentenceCase(text) {
+  if (!text) return ""
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+export function generateReleaseNotes({ version, date, title, commits }) {
+  const sections = {
+    Enhancements: [],
+    Fixes: [],
+    Performance: [],
+    Refactors: [],
+  }
+  const breaking = []
+  const seen = new Set()
+
+  for (const subject of commits) {
+    const parsed = parseConventionalCommit(subject)
+    if (!parsed) continue
+    if (/^repair main after\b/i.test(parsed.description)) continue
+    const key = `${parsed.type}:${parsed.scope}:${parsed.description}`
+    if (seen.has(key)) continue
+    seen.add(key)
+
+    const prSuffix = parsed.pr ? ` (#${parsed.pr})` : ""
+    const bullet = `- **${parsed.scope}**: ${sentenceCase(parsed.description)}${prSuffix}`
+
+    if (parsed.breaking) {
+      breaking.push({
+        primitive: parsed.scope,
+        summary: `${sentenceCase(parsed.description)}${prSuffix}`,
+        action: "manual",
+      })
+    }
+
+    if (parsed.type === "feat") sections.Enhancements.push(bullet)
+    else if (parsed.type === "fix") sections.Fixes.push(bullet)
+    else if (parsed.type === "perf") sections.Performance.push(bullet)
+    else if (parsed.type === "refactor") sections.Refactors.push(bullet)
+  }
+
+  const highlights = [...new Set([
+    ...breaking.slice(0, 2).map((item) => item.summary),
+    ...sections.Enhancements.slice(0, 4).map((line) => line.replace(/^-\s+\*\*[^*]+\*\*:\s+/, "")),
+  ])].slice(0, 4)
+
+  const frontmatter = {
+    version,
+    date,
+    title: title || `ViteHub ${version}`,
+    highlights: highlights.length ? highlights : [`ViteHub ${version} release.`],
+    breaking,
+  }
+
+  const bodyParts = []
+  for (const [heading, items] of Object.entries(sections)) {
+    if (!items.length) continue
+    bodyParts.push(`## ${heading}\n\n${items.join("\n")}`)
+  }
+
+  return `---\n${stringify(frontmatter).trimEnd()}\n---\n\n${bodyParts.join("\n\n")}\n`
+}
+
+export function formatGitHubReleaseBody(release) {
+  const lines = []
+  if (release.title) {
+    lines.push(`### ${release.title}`, "")
+  }
+  if (release.highlights.length) {
+    for (const item of release.highlights) {
+      lines.push(`- ${item}`)
+    }
+    lines.push("")
+  }
+
+  if (release.breaking.length) {
+    lines.push("## Breaking Changes", "")
+    for (const item of release.breaking) {
+      const actionText = item.action === "codemod" && item.codemod
+        ? `codemod: \`${item.codemod}\``
+        : `action: ${item.action}`
+      lines.push(`- **${item.primitive}**: ${item.summary} (${actionText})`)
+    }
+    lines.push("")
+  }
+
+  for (const [heading, key] of Object.entries(CHANGELOG_SECTION_KEYS)) {
+    const items = release.sections[key]
+    if (!items.length) continue
+    lines.push(`## ${heading}`, "")
+    for (const item of items) {
+      const scopePrefix = item.scope ? `**${item.scope}**: ` : ""
+      const prSuffix = item.pr ? ` (#${item.pr})` : ""
+      lines.push(`- ${scopePrefix}${item.text}${prSuffix}`)
+    }
+    lines.push("")
+  }
+
+  return `${lines.join("\n").trimEnd()}\n`
+}

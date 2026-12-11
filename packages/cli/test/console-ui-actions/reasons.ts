@@ -1,3 +1,3 @@
 export const browser = "It runs in the browser only and changes no Console data."
 export const signIn = "It is a sign-in step of the browser. The CLI signs in with `vitehub login`, and the MCP with OAuth."
-export const appSide = "It runs in the app through the operation RPC of the Console page, not as an account operation."
+export const consoleMcpClient = "The Console server runs the MCP client for the signed-in Console session at `/p/<project>/mcp-client`, not as an account operation."

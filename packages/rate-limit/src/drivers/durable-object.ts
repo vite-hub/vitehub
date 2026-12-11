@@ -6,21 +6,21 @@ import { rateLimitDurableObjectName } from "../internal/durable-object-counter.t
 import { rateLimitErrorDiagnostics } from "../error-diagnostics.ts"
 
 import type { Result } from "@vite-hub/runtime"
-import type { RateLimitCounterWindow } from "../internal/durable-object-counter.ts"
+import type { RateLimitCounterAlgorithm, RateLimitCounterWindow } from "../internal/durable-object-counter.ts"
 import type { RateLimitDriver, RateLimitDriverInput, RateLimitDriverPeekResult, RateLimitDriverResult } from "../types.ts"
 
 export { rateLimitDurableObjectBinding } from "../internal/durable-object-counter.ts"
-export type { RateLimitCounterWindow } from "../internal/durable-object-counter.ts"
+export type { RateLimitCounterAlgorithm, RateLimitCounterWindow } from "../internal/durable-object-counter.ts"
 
 type MaybePromise<T> = Promise<T> | T
 
 /** The RPC methods of the `ViteHubRateLimit` Durable Object. */
 export interface RateLimitDurableObjectStub {
-  consume: (limit: number, windowMs: number, cost?: number) => MaybePromise<RateLimitDriverResult>
-  peek: (windowMs: number) => MaybePromise<RateLimitDriverPeekResult & { admitted: number }>
-  refund: (windowMs: number, token: string, cost?: number) => MaybePromise<void>
+  consume: (limit: number, windowMs: number, cost?: number, algorithm?: RateLimitCounterAlgorithm) => MaybePromise<RateLimitDriverResult>
+  peek: (windowMs: number, algorithm?: RateLimitCounterAlgorithm) => MaybePromise<RateLimitDriverPeekResult & { admitted: number }>
+  refund: (windowMs: number, token: string, cost?: number, algorithm?: RateLimitCounterAlgorithm) => MaybePromise<void>
   /** Deletes the window of `windowMs`, or every window of the key without it. */
-  reset: (windowMs?: number) => MaybePromise<void>
+  reset: (windowMs?: number, algorithm?: RateLimitCounterAlgorithm) => MaybePromise<void>
   windows: () => MaybePromise<RateLimitCounterWindow[]>
 }
 
@@ -63,10 +63,14 @@ async function call<T>(run: () => MaybePromise<T>): Promise<Result<T>> {
   }
 }
 
+function counterAlgorithm(input: RateLimitDriverInput): RateLimitCounterAlgorithm {
+  return input.algorithm === "sliding-window" ? "sliding-window" : "fixed-window"
+}
+
 /**
- * Counts fixed windows in one Durable Object for each Rate Limit name and key. Each check is one Durable Object request.
- * The object handles one request at a time, so every Worker isolate and location shares one exact counter. Rejected
- * requests count in `used` but do not hold a slot, as with the `kv` driver.
+ * Counts fixed and sliding windows in one Durable Object for each Rate Limit name and key. Each check is one Durable
+ * Object request. The object handles one request at a time, so every Worker isolate and location shares one exact
+ * counter. Rejected requests count in `used` but do not hold a slot, as with the `kv` driver.
  */
 export function durableObjectRateLimitDriver(options: DurableObjectRateLimitDriverOptions): DurableObjectRateLimitDriver {
   if (!isRateLimitDurableObjectNamespace(options?.binding)) {
@@ -81,13 +85,13 @@ export function durableObjectRateLimitDriver(options: DurableObjectRateLimitDriv
       rejectedAttempts: "counted",
       scope: "global",
     },
-    consume: async input => await call(() => counter(input).consume(input.limit, input.windowMs, input.cost)),
+    consume: async input => await call(() => counter(input).consume(input.limit, input.windowMs, input.cost, counterAlgorithm(input))),
     name: "durable-object",
     peek: async input => await call(async () => {
-      const { admitted, ...state } = await counter(input).peek(input.windowMs)
+      const { admitted, ...state } = await counter(input).peek(input.windowMs, counterAlgorithm(input))
       return { ...state, remaining: Math.max(0, input.limit - admitted) }
     }),
-    refund: async input => await call(() => counter(input).refund(input.windowMs, input.token, input.cost)),
-    reset: async input => await call(() => counter(input).reset(input.windowMs)),
+    refund: async input => await call(() => counter(input).refund(input.windowMs, input.token, input.cost, counterAlgorithm(input))),
+    reset: async input => await call(() => counter(input).reset(input.windowMs, counterAlgorithm(input))),
   }
 }

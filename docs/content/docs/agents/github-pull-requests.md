@@ -5,7 +5,7 @@ description: Reconcile GitHub pull requests in an Agent Channel. Start runs on p
 navigation.order: 40.8
 navigation.group: Channels
 icon: i-lucide-git-branch
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 ## Reconcile GitHub pull requests

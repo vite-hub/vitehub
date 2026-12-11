@@ -63,6 +63,9 @@ const spec: CodeResultSpec = {
       "body": "SANDBOX_TASK_TIMEOUT"
     }
   ],
+  "primaryFiles": {
+    "slow": "server/api/pixels.post.ts"
+  },
   "steps": [
     {
       "line": 6

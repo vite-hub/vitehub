@@ -71,6 +71,9 @@ const spec: CodeResultSpec = {
       "body": "no file at content/docs/guide/missing.md"
     }
   ],
+  "primaryFiles": {
+    "page": "content/docs/guide/install.md"
+  },
   "steps": [
     {
       "line": [

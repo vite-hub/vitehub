@@ -55,6 +55,9 @@ const spec: CodeResultSpec = {
       "body": "attempt 1"
     }
   ],
+  "primaryFiles": {
+    "run": "server/api/onboard.post.ts"
+  },
   "steps": [
     {
       "line": [

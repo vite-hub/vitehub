@@ -61,6 +61,9 @@ const spec: RuleSpec = {
       "note": "access lets server read only. No token is sent."
     }
   ],
+  "primaryFiles": {
+    "read": "server/api/labels.get.ts"
+  },
   "steps": [
     {
       "line": 0,

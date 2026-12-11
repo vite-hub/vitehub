@@ -1,9 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { execFileSync } from "node:child_process"
 
 import { describe, expect, it } from "vitest"
+import { isMap, isSeq, parseDocument } from "yaml"
 
 import viteConfig from "../vite.config.ts"
 
@@ -85,7 +86,8 @@ describe("release workflow authority", () => {
     )
     expect(publishNpm).not.toContain("voidzero-dev/setup-vp@v1")
 
-    expect(githubRelease).toMatch(/permissions:\n      contents: write\n/)
+    expect(githubRelease).toMatch(/permissions:\n      contents: write\n      pull-requests: read\n/)
+    expect(githubRelease).not.toContain("pull-requests: write")
     expect(githubRelease).not.toContain("id-token:")
   })
 
@@ -191,6 +193,162 @@ describe("release workflow artifact handoff", () => {
     expect(githubRelease).toContain("(( ${#notes} > 120000 ))")
     expect(githubRelease).toContain("--notes-file -")
     expect(githubRelease).not.toContain("releases/latest")
+  })
+
+  it("publishes the merged release PR changelog as the GitHub release body, falling back and bounding length", () => {
+    const steps = parseDocument(workflow).getIn(["jobs", "github-release", "steps"], true)
+    if (!isSeq(steps)) throw new Error("Missing github-release steps")
+    const step = steps.items.find(item => isMap(item) && item.get("name") === "Create GitHub release")
+    const script = isMap(step) ? step.get("run") : undefined
+    if (typeof script !== "string") throw new TypeError("Missing Create GitHub release script")
+
+    const commitSha = "a".repeat(40)
+    const digest = "b".repeat(64)
+
+    function runReleaseNotes(options: {
+      generateNotesBody?: string
+      pullsFail?: boolean
+      pullsJson: unknown
+    }) {
+      const directory = mkdtempSync(join(tmpdir(), "vitehub-release-notes-"))
+      const pullsFile = join(directory, "pulls.json")
+      const generatedFile = join(directory, "generated.txt")
+      const createdFile = join(directory, "created.txt")
+      const callsFile = join(directory, "calls.log")
+      writeFileSync(join(directory, "release-metadata.json"), JSON.stringify({
+        artifactName: "release-packages-test",
+        commit: commitSha,
+        prerelease: false,
+        publish: true,
+        refName: "v0.11.0",
+        runId: "42",
+      }))
+      writeFileSync(pullsFile, JSON.stringify(options.pullsJson))
+      writeFileSync(generatedFile, options.generateNotesBody ?? "## What's Changed\n- fallback\n\n**Full Changelog**: https://github.com/vite-hub/vitehub/compare/v0.10.0...v0.11.0")
+      writeFileSync(callsFile, "")
+      try {
+        execFileSync("bash", ["--noprofile", "--norc", "-c", `
+          gh() {
+            printf '%s\\n' "$*" >> "$CALLS_FILE"
+            case "$1:$2" in
+              api:repos/vite-hub/vitehub/commits/v0.11.0) echo "$ARTIFACT_SHA" ;;
+              release:view) return 1 ;;
+              api:repos/vite-hub/vitehub/pulls*)
+                if [[ "$PULLS_FAIL" == "1" ]]; then return 1; fi
+                cat "$PULLS_FILE"
+                ;;
+              api:repos/vite-hub/vitehub/releases/generate-notes) cat "$GENERATED_FILE" ;;
+              release:create) cat > "$CREATED_FILE" ;;
+              *) return 1 ;;
+            esac
+          }
+          ${script}
+        `], {
+          cwd: directory,
+          env: {
+            ...process.env,
+            ARTIFACT_SHA: commitSha,
+            CALLS_FILE: callsFile,
+            CREATED_FILE: createdFile,
+            EXPECTED_ARTIFACT_DIGEST: digest,
+            EXPECTED_ARTIFACT_NAME: "release-packages-test",
+            GENERATED_FILE: generatedFile,
+            GH_REPO: "vite-hub/vitehub",
+            GH_TOKEN: "test-token",
+            GITHUB_REF_NAME: "v0.11.0",
+            GITHUB_RUN_ID: "42",
+            GITHUB_SHA: commitSha,
+            PULLS_FAIL: options.pullsFail ? "1" : "0",
+            PULLS_FILE: pullsFile,
+          },
+        })
+        return {
+          body: readFileSync(createdFile, "utf8").trimEnd(),
+          calls: readFileSync(callsFile, "utf8").trim().split("\n"),
+        }
+      }
+      finally {
+        rmSync(directory, { force: true, recursive: true })
+      }
+    }
+
+    const exactMatch = runReleaseNotes({
+      pullsJson: [
+        {
+          body: "> v0.11.0 is the next major release.\n\n## 👉 Changelog\n\n### 🚀 Enhancements\n\n- from fork\n",
+          head: { ref: "release/v0.11.0", repo: { full_name: "attacker/vitehub" } },
+          merge_commit_sha: commitSha,
+          merged_at: "2026-12-10T14:00:00Z",
+        },
+        {
+          body: "> v0.11.0 is the next major release.\n\n## 👉 Changelog\n\n### 🩹 Fixes\n\n- rolled back attempt\n",
+          head: { ref: "release/v0.11.0", repo: { full_name: "vite-hub/vitehub" } },
+          merge_commit_sha: "c".repeat(40),
+          merged_at: "2026-12-10T15:00:00Z",
+        },
+        {
+          body: "> v0.11.0 is the next major release.\r\n>\r\n> **Timetable**: to be announced.\r\n\r\n## 👉 Changelog\r\n\r\n[compare changes](https://github.com/vite-hub/vitehub/compare/v0.10.0...v0.11.0)\r\n\r\n### 🚀 Enhancements\r\n\r\n- **blob:** cap empty page scans (#6572)\r\n\r\n### 🩹 Fixes\r\n\r\n- **database:** fail on missing table (#6638)\r\n",
+          head: { ref: "release/v0.11.0", repo: { full_name: "vite-hub/vitehub" } },
+          merge_commit_sha: commitSha,
+          merged_at: "2026-12-10T13:49:20Z",
+        },
+      ],
+    })
+    expect(exactMatch.body).toBe([
+      "[compare changes](https://github.com/vite-hub/vitehub/compare/v0.10.0...v0.11.0)",
+      "",
+      "### 🚀 Enhancements",
+      "",
+      "- **blob:** cap empty page scans (#6572)",
+      "",
+      "### 🩹 Fixes",
+      "",
+      "- **database:** fail on missing table (#6638)",
+    ].join("\n"))
+    expect(exactMatch.calls.some(call => call.includes("releases/generate-notes"))).toBe(false)
+
+    const recoveryMatch = runReleaseNotes({
+      pullsJson: [
+        {
+          body: "## 👉 Changelog\n\n### 🩹 Fixes\n\n- older attempt\n",
+          head: { ref: "release/v0.11.0", repo: { full_name: "vite-hub/vitehub" } },
+          merge_commit_sha: "d".repeat(40),
+          merged_at: "2026-12-10T05:59:29Z",
+        },
+        {
+          body: "## 👉 Changelog\n\n### 🚀 Enhancements\n\n- latest merged release PR\n",
+          head: { ref: "release/v0.11.0", repo: { full_name: "vite-hub/vitehub" } },
+          merge_commit_sha: "e".repeat(40),
+          merged_at: "2026-12-10T13:49:20Z",
+        },
+      ],
+    })
+    expect(recoveryMatch.body).toBe("### 🚀 Enhancements\n\n- latest merged release PR")
+
+    const fallbackOnMissing = runReleaseNotes({ pullsJson: [] })
+    expect(fallbackOnMissing.body).toContain("## What's Changed")
+    expect(fallbackOnMissing.calls.some(call => call.includes("releases/generate-notes"))).toBe(true)
+
+    const fallbackOnApiError = runReleaseNotes({ pullsFail: true, pullsJson: [] })
+    expect(fallbackOnApiError.body).toContain("## What's Changed")
+
+    const oversizedPrNotes = runReleaseNotes({
+      pullsJson: [
+        {
+          body: `## 👉 Changelog\n\n[compare changes](https://github.com/vite-hub/vitehub/compare/v0.10.0...v0.11.0)\n\n### 🚀 Enhancements\n\n- ${"x".repeat(120_500)}\n`,
+          head: { ref: "release/v0.11.0", repo: { full_name: "vite-hub/vitehub" } },
+          merge_commit_sha: commitSha,
+          merged_at: "2026-12-10T13:49:20Z",
+        },
+      ],
+    })
+    expect(oversizedPrNotes.body).toBe("[compare changes](https://github.com/vite-hub/vitehub/compare/v0.10.0...v0.11.0)")
+
+    const oversizedFallback = runReleaseNotes({
+      generateNotesBody: `## What's Changed\n- ${"y".repeat(120_500)}\n\n**Full Changelog**: https://github.com/vite-hub/vitehub/compare/v0.10.0...v0.11.0`,
+      pullsJson: [],
+    })
+    expect(oversizedFallback.body).toBe("**Full Changelog**: https://github.com/vite-hub/vitehub/compare/v0.10.0...v0.11.0")
   })
 
   it("validates and dry-runs the exact packed files before upload", () => {

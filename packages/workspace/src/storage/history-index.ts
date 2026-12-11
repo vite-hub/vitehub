@@ -23,6 +23,9 @@ export interface HistoryRevisionRow {
   committed: boolean
 }
 
+/** One stored revision without its file manifest. */
+export type HistoryRevisionSummary = Pick<HistoryRevisionRow, "id" | "ref" | "parentId" | "sequence" | "createdAt" | "message" | "metadata" | "files" | "bytes">
+
 /** One file object to register before its upload. `key` is the digest with a generation suffix. */
 export interface HistoryObjectRegistration {
   digest: string
@@ -52,10 +55,12 @@ export interface HistoryIndex {
   /** `undefined` when the identity does not exist. */
   deleted(workspace: string): Promise<boolean | undefined>
   ref(workspace: string, ref: string): Promise<HistoryRefRow | undefined>
-  heads(workspace: string): Promise<Array<{ ref: string, revision: HistoryRevisionRow }>>
+  head(workspace: string, ref: string): Promise<{ head: string | null, revision: HistoryRevisionSummary | null } | undefined>
+  heads(workspace: string): Promise<Array<{ ref: string, revision: HistoryRevisionSummary }>>
   revision(workspace: string, id: string): Promise<HistoryRevisionRow | undefined>
+  revisionSummary(workspace: string, id: string): Promise<HistoryRevisionSummary | undefined>
   /** Committed revisions of `ref`, newest first. */
-  list(workspace: string, query: { ref: string, before?: number, path?: string, limit: number }): Promise<HistoryRevisionRow[]>
+  list(workspace: string, query: { ref: string, before?: number, path?: string, limit: number }): Promise<HistoryRevisionSummary[]>
   usage(workspace: string): Promise<{ bytes: number, objects: number }>
   /** The generation key of an active object with this digest. */
   objectKey(workspace: string, digest: string): Promise<string | undefined>

@@ -117,10 +117,14 @@ const spec: CodeResultSpec = {
     [
       "Vercel",
       "Vercel Queues"
+    ],
+    [
+      "Netlify",
+      "Async Workloads",
+      "needs configuration"
     ]
   ],
   "off": [
-    "Netlify",
     "Deno"
   ]
 };

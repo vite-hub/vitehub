@@ -5,6 +5,7 @@ import { ensureBlob } from "../ensure.ts"
 import { blobError, isBlobResultError } from "../errors.ts"
 import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
 import { readDerivedHeader } from "../internal/derived-header.ts"
+import { isReservedPath } from "../internal/pathname.ts"
 import { averageImageColor } from "./color.ts"
 import { probeImage } from "./probe.ts"
 import { selectImageTransformer } from "./transformers.ts"
@@ -38,6 +39,7 @@ export const mediaHashesPrefix = "_vitehub/media/hashes/"
 /** Empty object that keeps an otherwise empty folder visible. */
 export const mediaFolderMarker = ".keep"
 
+const maxMediaListPages = 10
 const transformableTypes = new Set(["image/avif", "image/jpeg", "image/png", "image/webp"])
 const formatExtensions = new Map([["avif", ".avif"], ["gif", ".gif"], ["jpeg", ".jpg"], ["png", ".png"], ["svg", ".svg"], ["webp", ".webp"]])
 
@@ -100,11 +102,6 @@ function reducedAspect(width: number, height: number): string {
 
 function baseName(pathname: string): string {
   return pathname.slice(pathname.lastIndexOf("/") + 1)
-}
-
-function isReservedPathname(pathname: string): boolean {
-  const [first, second] = pathname.split("/")
-  return first?.toLowerCase() === "_vitehub" && (second === undefined || ["derived", "media"].includes(second.toLowerCase()))
 }
 
 function sanitizeFocal(value: unknown): MediaFocalPoint | undefined {
@@ -465,14 +462,14 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     }
     const normalized = context.normalizePathname(pathname)
     if (!normalized || normalized.endsWith("/")) throw invalid("Media pathname must name a file, not a folder.")
-    if (isReservedPathname(normalized)) throw blobErrors.BLOB_RESERVED_PATH({ operation: "media", pathname: normalized })
+    if (isReservedPath(normalized)) throw blobErrors.BLOB_RESERVED_PATH({ operation: "media", pathname: normalized })
     return normalized
   }
 
   function normalizeFolder(path: string): string {
     const folder = context.normalizePathname(path).replace(/\/+$/, "")
     if (!folder) throw invalid("Media folder must not be the store root.")
-    if (isReservedPathname(folder)) throw blobErrors.BLOB_RESERVED_PATH({ operation: "media", pathname: folder })
+    if (isReservedPath(folder)) throw blobErrors.BLOB_RESERVED_PATH({ operation: "media", pathname: folder })
     return folder
   }
 
@@ -608,15 +605,28 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       const limit = options.limit ?? 100
       if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw invalid("Media list `limit` must be an integer from 1 to 1000.")
       const prefix = options.prefix ? context.normalizePathname(options.prefix) : ""
-      const page = unwrap(await context.storage.list({ folded: options.folded ?? true, limit, prefix, ...(options.cursor ? { cursor: options.cursor } : {}) }))
-      const objects = page.items.filter(object => !isReservedPathname(object.pathname) && baseName(object.pathname) !== mediaFolderMarker)
+      const folded = options.folded ?? true
+      let cursor = options.cursor
+      let objects: BlobObject[] = []
+      let folders: string[] = []
+      let nextCursor: string | null = null
+
+      for (let pageCount = 0; pageCount < maxMediaListPages; pageCount++) {
+        const page = unwrap(await context.storage.list({ folded, limit, prefix, ...(cursor ? { cursor } : {}) }))
+        objects = page.items.filter(object => !isReservedPath(object.pathname) && baseName(object.pathname) !== mediaFolderMarker)
+        folders = page.folders.filter(folder => !isReservedPath(folder))
+        nextCursor = page.cursor
+        if (objects.length > 0 || folders.length > 0 || !nextCursor || nextCursor === cursor || pageCount + 1 >= maxMediaListPages) break
+        cursor = nextCursor
+      }
+
       const items = await Promise.all(objects.map(async (object) => {
         const stored = await readRecord(object.pathname)
         return withUrl(stored && isFresh(stored, object) ? stored : objectRecord(object, stored))
       }))
       const result: BlobMediaListResult = {
-        cursor: page.cursor,
-        folders: page.folders.filter(folder => !isReservedPathname(folder.replace(/\/$/, ""))),
+        cursor: nextCursor === cursor ? null : nextCursor,
+        folders,
         items,
       }
       return result
@@ -726,4 +736,4 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
   return media
 }
 
-export { isReservedPathname as isReservedMediaPathname }
+export { isReservedPath as isReservedMediaPathname }

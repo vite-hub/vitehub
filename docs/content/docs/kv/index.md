@@ -1,6 +1,7 @@
 ---
 title: KV
 layout: landing
+landingTemplate: v2
 navigation.title: Overview
 description: Save small values such as settings under a key, and read them from any server route.
 navigation.order: 1

@@ -94,3 +94,24 @@ export function decodePathname(pathname: string): string {
   }
   return decoded.replace(/^\/+/, "")
 }
+
+const reservedNamespaces = ["derived", "media"]
+
+export function resolvedParts(pathname: string): string[] {
+  const parts: string[] = []
+  for (const part of pathname.replaceAll("\\", "/").split("/")) {
+    if (part === "..") parts.pop()
+    else if (part && part !== ".") parts.push(part)
+  }
+  return parts
+}
+
+export function isReservedPath(pathname: string): boolean {
+  const [first, second] = resolvedParts(pathname).map(part => part.toLowerCase())
+  if (first === ".vitehub") return true
+  return first === "_vitehub" && (second === undefined || reservedNamespaces.includes(second))
+}
+
+export function isInternalPath(pathname: string): boolean {
+  return resolvedParts(pathname)[0]?.toLowerCase() === ".vitehub"
+}

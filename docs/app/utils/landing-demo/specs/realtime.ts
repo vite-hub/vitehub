@@ -131,11 +131,13 @@ const spec: PinsSpec = {
     ],
     [
       "Node, Docker",
-      "Postgres or Redis"
+      "Postgres or Redis",
+      "needs configuration"
     ],
     [
       "Vercel",
-      "Redis or Postgres"
+      "Redis or Postgres",
+      "needs configuration"
     ]
   ],
   "off": [

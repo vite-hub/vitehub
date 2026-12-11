@@ -3,7 +3,7 @@ title: Babysitter
 description: Run an Agent that fixes your pull requests, waits for checks, and merges the ready ones.
 navigation.order: 2
 icon: i-lucide-git-pull-request
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 The Babysitter preset (an Agent Definition that your Agent extends) fixes review feedback and failing checks on your pull requests, waits for new results without another model run, and can merge ready ones. One model run on a pull request is a *pass*.

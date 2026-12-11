@@ -5,7 +5,7 @@ navigation.title: Custom capabilities
 navigation.order: 73
 navigation.group: Advanced
 icon: i-lucide-wrench
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 Write your own Capability when the [official catalog](/docs/agents/capabilities/official) lacks the ability your product needs. Start from the ability, such as "search support tickets", not a raw tool or primitive call. Inspection shows the tools, triggers, context values, metadata, and policy decisions it adds.

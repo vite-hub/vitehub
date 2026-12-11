@@ -5,7 +5,7 @@ description: Choose which messages start an Agent Channel, who can steer a runni
 navigation.order: 40.2
 navigation.group: Channels
 icon: i-lucide-inbox
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 Admission decides which messages start the Agent. Delivery decides how replies return. Set `messages` options on the Agent, or on one Channel as an override.

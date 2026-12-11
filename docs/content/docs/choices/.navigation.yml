@@ -1,5 +1,5 @@
 title: Choices
 icon: i-vitehub-choices
-order: 26
-category: Compute
+order: 230
+category: Agents
 related: [agents, gateways, ui]

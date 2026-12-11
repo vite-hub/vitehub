@@ -13,6 +13,10 @@ import { compileScript, parse } from "vue/compiler-sfc"
 import * as primitiveRail from "../src/primitive-rail.ts"
 
 const { TooltipProvider, TooltipRoot, TooltipTrigger } = createRequire(import.meta.resolve("@nuxt/ui"))("reka-ui") as Record<"TooltipProvider" | "TooltipRoot" | "TooltipTrigger", vue.Component>
+const NuxtLink = vue.defineComponent({
+  props: { to: String },
+  setup: (props, { slots }) => () => vue.h("a", { href: props.to }, slots.default?.()),
+})
 const Tooltip = vue.defineComponent({
   props: { open: { type: Boolean, default: undefined }, disabled: Boolean, delayDuration: Number },
   emits: ["update:open"],
@@ -31,7 +35,7 @@ function loadComponent(name: string, globals: Record<string, unknown> = {}) {
   const exports: { default?: vue.Component } = {}
   const imports: Record<string, unknown> = {
     vue,
-    "#components": { NuxtLink: "a" },
+    "#components": { NuxtLink },
     "#docs/primitive-rail": primitiveRail,
     "#docs/navigation": { docsRailEntries: () => [], docsStartPage: () => null },
     "../utils/docs-search": { prefetchDocsSearch: () => {} },
@@ -42,7 +46,7 @@ function loadComponent(name: string, globals: Record<string, unknown> = {}) {
 
 const DocsRailTooltip = loadComponent("DocsRailTooltip")
 
-function mountRail(badge?: { label: string, tooltip: string }) {
+function mountRail(badge?: { label: string, tooltip: string, to?: string }, labeled = false) {
   const context = {
     HTMLElement,
     ResizeObserver,
@@ -53,12 +57,12 @@ function mountRail(badge?: { label: string, tooltip: string }) {
     useDocsManifest: () => ({}),
     useDocsIcons: () => ({}),
     useRoute: () => ({ path: "/docs" }),
-    useDocsBrandLink: () => ({ href: "/docs" }),
+    useDocsBrandLink: () => ({ to: "/docs" }),
   }
   const DocsRail = loadComponent("DocsRail", context)
   return mount(TooltipProvider, {
     attachTo: document.body,
-    slots: { default: () => vue.h(DocsRail, { brand: true, toggle: "show" }) },
+    slots: { default: () => vue.h(DocsRail, { brand: true, labeled, toggle: "show" }) },
     global: {
       components: { DocsRailTooltip, UTooltip: Tooltip },
       mocks: { docsSidebarToggleIds: { show: "show-navigation" } },
@@ -111,7 +115,32 @@ it("keeps the custom badge tooltip enabled when the rail expands", async () => {
     await brand.trigger("pointermove", { pointerType: "mouse" })
     await vi.advanceTimersByTimeAsync(150)
     expect(rail.attributes("data-expanded")).toBe("")
+    expect(brand.attributes("href")).toBe("/docs")
+    expect(brand.get("span.vh-docs-rail-brand-badge").text()).toBe("beta")
     expect(brand.attributes("data-tooltip-open")).toBe("true")
+  } finally {
+    view.unmount()
+  }
+})
+
+it.each([false, true])("links the badge separately from the brand in a rail with labeled=%s", async (labeled) => {
+  const view = mountRail({ label: "beta", tooltip: "About the beta", to: "/releases" }, labeled)
+  try {
+    const rail = view.get(".vh-primitive-rail")
+    if (!labeled) {
+      expect(rail.find('a[href="/releases"]').exists()).toBe(false)
+      await rail.trigger("pointerenter", { pointerType: "mouse" })
+      await vi.advanceTimersByTimeAsync(200)
+      expect(rail.attributes("data-expanded")).toBe("")
+    }
+    const brand = rail.get('a[href="/docs"]')
+    const badge = rail.get('a[href="/releases"]')
+    expect(brand.attributes("aria-label")).toBe("Docs")
+    expect(badge.text()).toBe("beta")
+    expect(badge.element.parentElement).toBe(brand.element.parentElement)
+    await badge.trigger("pointermove", { pointerType: "mouse" })
+    await vi.advanceTimersByTimeAsync(150)
+    expect(badge.attributes("data-tooltip-open")).toBe("true")
   } finally {
     view.unmount()
   }

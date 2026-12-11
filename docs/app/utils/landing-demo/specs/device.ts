@@ -54,6 +54,9 @@ const spec: CodeResultSpec = {
       "note": "An error is never stored."
     }
   ],
+  "primaryFiles": {
+    "list": "components/ProjectList.vue"
+  },
   "steps": [
     {
       "line": [

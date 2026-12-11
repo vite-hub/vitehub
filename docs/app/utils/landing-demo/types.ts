@@ -29,7 +29,8 @@ interface DemoBase {
   files: DemoFile[];
   config?: DemoConfig;
   code: DemoExcerpt[];
-  hosts: [string, string?][];
+  primaryFiles?: Record<string, string>;
+  hosts: [host: string, provider?: string, setup?: "needs configuration"][];
   off: string[];
 }
 

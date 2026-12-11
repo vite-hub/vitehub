@@ -180,9 +180,9 @@ Write for a developer who has never used ViteHub. Explain a term the first time 
 
 ### Primitive landing pages
 
-A primitive landing (`index.md` with `layout: landing`) shows what the primitive does, how to add it, and where to go next, in one screen of prose. `docs/test/product-landings.test.ts` checks every landing whose `::product-hero` sets `install`, such as `install="vitehub add kv"`:
+A primitive landing (`index.md` with `layout: landing`) shows what the primitive does, how to add it, and where to go next, in one screen of prose. Set `landingTemplate: v2` in the frontmatter to opt in to the checks in `docs/test/product-landings.test.ts`:
 
-1. `::product-hero` sets a `headline` of 8 words or fewer, and a `tagline` of 20 words or fewer.
+1. `::product-hero` sets `install` (for example, `install="vitehub add kv"`), a `headline` of 8 words or fewer, and a `tagline` of 20 words or fewer.
 2. The hero holds only `:landing-demo{name="<primitive>"}`. The demo shows the code, so the page has no `::code-tree`.
 3. `## Use it when` compares the primitive with its neighbors, such as KV with Database and Rate Limit.
 4. `::support-matrix` shows the hosts.
