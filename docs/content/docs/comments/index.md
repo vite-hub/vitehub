@@ -1,116 +1,59 @@
 ---
 title: Comments
 layout: landing
+landingTemplate: v2
 navigation.title: Overview
 description: Let your team pin comments on the pages of your live site, reply, resolve, and edit Content text in place.
 navigation.order: 1
 icon: i-lucide-message-square-text
 ---
 
-::product-hero{headline="Pin review comments directly on live web pages." tagline="Place pins on live pages, sign in with GitHub, and post preview threads to pull requests." hosts="Node, Docker, Cloudflare, Vercel, Netlify"}
+::product-hero{install="vitehub add comments" headline="Pin review comments on live web pages." tagline="Define access with `defineComments()` from `vite-hub/comments`. Pin threads, sign in with GitHub, and sync to pull requests."}
   :landing-demo{name="comments"}
 ::
 
-::code-tree
-```bash [.env]
-# Sign in with GitHub: people who can push to the repository may comment
-VITEHUB_GITHUB_CLIENT_ID=Iv23li...
-VITEHUB_GITHUB_CLIENT_SECRET=...
-VITEHUB_SECRET=...
-```
+## Use it when
 
-```ts [server/comments.ts]
-import { defineComments } from 'vite-hub/comments'
+| You need | Use |
+| --- | --- |
+| Pinned review threads on live pages | Comments |
+| Private visitor forms with spam checks | [Forms](/docs/forms) |
+| Custom shared rooms and live state | [Realtime](/docs/realtime) |
 
-// This file turns Comments on. Threads go to the app's Database.
-// Change who may comment, and post threads to pull requests.
-export const comments = defineComments({
-  authorize: ({ user, action }) => action === 'read' || user?.github?.write === true,
-  forge: { provider: 'github' },
-})
-```
+## Hosts
 
-```ts [server/api/open-threads.get.ts]
-import { defineEventHandler } from 'vite-hub/server'
-import { comments } from '../comments'
-
-// The same threads, from server code
-export default defineEventHandler(async () => {
-  const [error, threads] = await comments.list({ subjectKind: 'page', status: 'open' })
-  if (error) throw error
-  // A page thread's subject id is the app path
-  return threads.map(thread => ({ n: thread.n, page: thread.subject.id }))
-})
-```
+::support-matrix{rows="comments"}
 ::
 
-## Pick it when
+[Compare Comments hosts](/docs/comments/hosts).
 
-Pick Comments for page reviews. Pick Forms for visitor messages, or Realtime for custom live rooms.
+## What you get
 
-## Pick a setup
+- [Standalone or ViteHub](/docs/comments/get-started#turn-on-comments): use `comments()` with SQLite, Turso, or D1, or `server/comments.ts` in ViteHub.
+- [Access and GitHub sign-in](/docs/comments/configure#decide-who-can-comment): sign in with GitHub, connect ViteHub Auth, or check access in `authorize`.
+- [Pull request sync](/docs/comments/configure#post-comments-to-the-pull-request): post preview threads to GitHub pull requests and sync resolve status.
+- [In-place Content edits](/docs/comments/with-vite-hub#edit-content-text-in-place): mark fields with `contentField()` to edit Content drafts on the page.
+- [Comment operations](/docs/comments/operations/get-started): manage numbered threads on custom subjects from the Console, CLI, and MCP.
 
-Start with one plugin and add more later.
+## Limits
 
-| Setup | You add | You get |
-| --- | --- | --- |
-| [Comments alone](/docs/comments/get-started) | `comments()` in `vite.config.ts` | Pins, threads, replies, and resolve on every page. Threads in your database, Turso, Cloudflare D1, or a SQLite file, in tables Comments creates. Guests on the dev server. |
-| [With GitHub sign-in](/docs/comments/configure#sign-in-with-github) | A GitHub App and three server variables | People who can push to the repository sign in and comment. Pull request comments show their GitHub account. |
-| [In a ViteHub app](/docs/comments/with-vite-hub) | `vitehub()` with a Database, and `server/comments.ts` | Any ViteHub Database on every host. Live cursors, Content edits in place, the Console section, MCP tools for Agents, and your own sign-in. |
-| [On a docs site](/docs/docs-site/configure#comments) | `vite-hub/nuxt` beside `vite-hub/docs/nuxt` | On by default on every docs page, with threads in the Console. Set `docs: { comments: false }` to turn it off. |
+- Messages allow 10,000 characters, 20 `@` mentions, and 10 attachments up to 5 MB each. SVG and HTML uploads are rejected.
+- `list()` returns 200 threads by default, 500 at most. GitHub sessions last 7 days; push access rechecks every 5 minutes.
+- Edited Content fields allow 20,000 characters. Presence updates run every 80 ms; polling refreshes every 30 seconds.
 
-::product-features
-  :::product-feature-item{title="Standalone or in ViteHub" icon="i-lucide-package" to="/docs/comments/get-started#turn-on-comments"}
-  Use `comments()` in `vite.config.ts` with SQLite, Turso, or D1, or `server/comments.ts` in ViteHub. Never both.
-  :::
-
-  :::product-feature-item{title="Hidden from public visitors" icon="i-lucide-lock" to="/docs/comments/configure#turn-comment-mode-on-and-off"}
-  GitHub sign-in uses cookies. Visitors see nothing unless they open `?vitehub` and may read or sign in.
-  :::
-
-  :::product-feature-item{title="Anchor pins and edit text" icon="i-lucide-map-pin" to="/docs/comments/with-vite-hub#edit-content-text-in-place"}
-  Pins track moved elements. In ViteHub apps, `contentField()` saves Content drafts when document collections exist.
-  :::
-
-  :::product-feature-item{title="Host storage and live cursors" icon="i-lucide-server" to="/docs/comments/hosts#host-support"}
-  Vercel and Netlify need hosted Databases. Vercel cursors need Redis or Postgres; Netlify has none.
-  :::
-::
+See [Limits and errors](/docs/comments/limits-and-errors).
 
 ## Next
 
 - [Pin your first comment](/docs/comments/get-started)
-- [Read the configuration](/docs/comments/configure)
-- [Compare hosts](/docs/comments/hosts)
+- [Read the server API](/docs/comments/server-api)
 
-## Comments through Operations
+::agent-only
+Use Comments for pinned review threads on pages, in-place Content field edits, and numbered comment operations on custom subjects.
 
-The same `server/comments.ts` file also runs the [comment operations](/docs/comments/operations/get-started): numbered threads on your own subjects, for the CLI, MCP, the Console, and your UI. Export the definition as `comments` or as the default export. Both use the same tables.
+In a ViteHub app, enable Comments with `vitehub add comments` and export `defineComments()` from `server/comments.ts` using `vite-hub/comments`. Comments implies `database`; on Vercel and Netlify, configure a hosted Database (libSQL, D1, or Postgres). In a plain Vite app without `vite-hub`, install `@vite-hub/comments`, `drizzle-orm`, and `valibot`, and add `comments()` from `@vite-hub/comments/vite`. Never add `comments()` next to `vitehub()` (fails with `COMMENTS_B0003`).
 
-## Use without ViteHub
+Production builds require an explicit `authorize` policy for ViteHub Auth or `identify` users; without one, requests fail with `COMMENTS_POLICY_MISSING` (403). GitHub sign-in requires `VITEHUB_GITHUB_CLIENT_ID`, `VITEHUB_GITHUB_CLIENT_SECRET`, and a 32+ character `VITEHUB_SECRET`.
 
-`@vite-hub/comments` also works in a Vite app without `vite-hub`. Install it, add the `comments()` plugin, and import from `@vite-hub/comments`:
-
-```bash pm [commands/install-alone]
-pnpm add @vite-hub/comments drizzle-orm@1.0.0-rc.6 valibot
-```
-
-```ts [vite.config.ts]
-import vue from '@vitejs/plugin-vue'
-import comments from '@vite-hub/comments/vite'
-import { defineConfig } from 'vite'
-
-export default defineConfig({
-  plugins: [vue(), comments()],
-})
-```
-
-```ts [alone/server/comments.ts]
-import { defineComments } from '@vite-hub/comments'
-
-export const comments = defineComments({
-  authorize: ({ user, action }) => action === 'read' || user?.github?.write === true,
-})
-```
-
-Do not add `comments()` next to `vitehub()`. [Get started](/docs/comments/get-started) walks through this setup.
+Server runtime methods (`comments.create()`, `list()`, `get()`, `reply()`, `resolve()`) return `[error, data]` and do not call `authorize`. Prove Comments by creating a thread, listing open page threads, verifying unauthorized writes return `COMMENTS_FORBIDDEN`, and checking pull request sync or Database persistence.
+::
