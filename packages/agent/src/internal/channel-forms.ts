@@ -49,8 +49,9 @@ function decodeRequest(value: string | undefined): ChannelFormRequest | undefine
   try {
     return readRequest(JSON.parse(value))
   }
-  catch {}
-  return undefined
+  catch {
+    return undefined
+  }
 }
 
 /** The card that the tool posts: why the Agent asks, and one button that opens the form. */
