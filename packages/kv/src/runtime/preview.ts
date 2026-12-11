@@ -78,7 +78,6 @@ function boundedJSONStringify(value: unknown): { editable: boolean; truncated: b
       return false
     }
 
-    // SAFETY: Primitive JSON categories returned above, so the remaining input is an object.
     const object = Object(input)
     const prototype: unknown = Object.getPrototypeOf(object)
     if (Array.isArray(object) ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null) editable = false

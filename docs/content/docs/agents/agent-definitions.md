@@ -82,13 +82,13 @@ When a model calls a known tool with arguments that fail its input schema, an AI
 
 ## Extend an Agent
 
-`extends` reuses an Agent Definition, and the child gets a fresh runtime. Channels merge by key (the child entry wins), hooks by name (the child hook runs after the parent's), and static Capabilities by ID with an optional extension hook. Persistent stores stay shared when both select the same store. [Agent presets and inheritance](/docs/agents/agent-presets#extend-an-agent) has examples, merge rules, shared Skills, and Workspace discovery.
+`extends` reuses an Agent Definition, and the child gets a fresh runtime. Channels merge by key (the child entry wins), hooks by name (the child hook runs after the parent's), and static Capabilities by ID with an optional extension hook. Persistent stores stay shared when both select the same store. [Agent presets and inheritance](/docs/presets/inheritance#extend-an-agent) has examples, merge rules, shared Skills, and Workspace discovery.
 
 ### Named presets
 
 Pass the imported Agent Definition as `extends`. Set its typed options with `options` or its named configuration block.
 
-Choose a [ready-made preset](/docs/presets), or [publish your own](/docs/agents/agent-presets#presets-from-a-package) with typed options and a `configure` callback.
+Choose a [ready-made preset](/docs/presets), or [publish your own](/docs/presets/inheritance#presets-from-a-package) with typed options and a `configure` callback.
 
 ## Return structured output
 
@@ -201,7 +201,7 @@ Agent turns are durable with OpenWorkflow (the default on Node and Docker) or Cl
 
 | Option | Purpose |
 | --- | --- |
-| `extends` | Reuse one parent Definition. See [Agent presets and inheritance](/docs/agents/agent-presets). |
+| `extends` | Reuse one parent Definition. See [Agent presets and inheritance](/docs/presets/inheritance). |
 | `options`, `configure`, `configKey` | Expose typed settings on a reusable Agent preset. |
 | `driver` | Required unless inherited. Selects a built-in provider, model-backed, or custom-run path. |
 | `capabilities` | A static list or invocation-time Capability resolver. |
@@ -216,9 +216,9 @@ Agent turns are durable with OpenWorkflow (the default on Node and Docker) or Cl
 | `invoker` | Configures Agent Invoker profiles and resolution. |
 | `runtime` | Selects inline or Workflow-backed hosted execution. |
 | `invocations` | Selects the [Invocation journal](/docs/agents/invocation-storage) and its storage policy. |
-| `hooks` | Observes input, completion, failure, Capability lifecycle, or hook execution. Finish and error hooks act on the Channel message through [`event.message`](/docs/agents/channel-hooks#act-on-the-channel-message-in-hooks). |
+| `hooks` | Observes input, completion, failure, Capability lifecycle, or hook execution. Finish and error hooks act on the Channel message through [`event.message`](/docs/channels/hooks#act-on-the-channel-message-in-hooks). |
 | `runEvents` | Publishes application-owned progress for an invocation with a stable run id. |
 | `name`, `description`, `version` | Explicit discovery and inspection metadata. |
 | `cli.capabilities` | Turns Capability-contributed CLI commands on or off. |
 
-Use the dedicated pages for option details rather than growing the Definition itself: [Drivers](/docs/agents/agent-drivers), [Channels](/docs/agents/channels), [Trusted Invokers](/docs/agents/trusted-invokers), and [Invocations](/docs/agents/invocations).
+Use the dedicated pages for option details rather than growing the Definition itself: [Drivers](/docs/agents/agent-drivers), [Channels](/docs/channels/agent-channels), [Trusted Invokers](/docs/agents/trusted-invokers), and [Invocations](/docs/agents/invocations).
