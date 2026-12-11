@@ -13,6 +13,7 @@ import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from ".
 import { declinedBuilds, installPackages, planPnpmBuilds, writePnpmBuilds } from "./install.ts"
 import { editSetupConfig, readSetupProject } from "./project.ts"
 import { installCommand, missingProviderOption, rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupFeaturePackages, setupImpliedFeatures, setupStatus, shellQuote } from "./status.ts"
+import { webhookDatabaseProblem } from "./webhook-database.ts"
 
 import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
 import type { ConfigEdit, JsonValue } from "@vite-hub/internal/config-edit"
@@ -57,7 +58,7 @@ export interface SetupAddPlan {
   features: readonly FeatureId[]
   changes: readonly SetupChange[]
   install: { packages: readonly string[], devPackages: readonly string[], command?: string }
-  /** Features that the added features turn on. Only supplied provider options need an explicit config key. */
+  /** Features that the added features turn on. */
   implied: readonly FeatureId[]
   nextSteps: readonly string[]
 }
@@ -306,6 +307,8 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
   const inputFixes: string[] = []
   const defaults: Partial<Record<FeatureId, Record<string, JsonValue>>> = {}
   const requires: FeatureId[] = []
+  const webhookRequirements = args.features.includes("webhooks") ? ["database", "queue"] as const : []
+  const site = project.config?.ok ? project.config.site : undefined
   let rerunnable = true
   const keep = status.features.filter(item => item.enabled === "off" && item.reason === "config" && !args.features.includes(item.id)).map(item => item.id)
   const valueFor = (id: FeatureId): JsonValue | undefined => {
@@ -331,6 +334,18 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
   }
   const inputFeatures = [...args.features, ...setupImpliedFeatures(args.features, keep.filter(id => id !== "database"), contentStore)]
   if (inputFeatures.includes("database") && keep.includes("database")) requires.push("database")
+  for (const id of webhookRequirements) {
+    const current = site?.keys[id]
+    const selected = args.features.includes(id) || args.options[id]
+    const detail = current?.kind === "expression" || (site?.spread && !current)
+      ? `Confirm ${features[id].title} is enabled and set it with a static config value before adding Webhooks.`
+      : current?.kind === "literal" && current.value === false && !selected
+        ? `Webhooks requires ${features[id].title}. Remove \`${id}: false\` or add \`${id}\` to the same command.`
+        : id === "database" ? webhookDatabaseProblem(project, valueFor(id), host) : undefined
+    if (detail) throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_UNSUPPORTED({ detail, feature: "webhooks", host }), setupExitCodes.conflict)
+    if (!inputFeatures.includes(id)) inputFeatures.push(id)
+    if (!current && !args.features.includes(id) && !requires.includes(id)) requires.push(id)
+  }
   const requireFeature = (required: FeatureId) => {
     for (const id of [required, ...impliedFeatures([required], keep.filter(id => id !== "database"))]) {
       if (!inputFeatures.includes(id)) inputFeatures.push(id)
@@ -417,7 +432,6 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
   for (const id of Object.keys(args.options) as FeatureId[]) {
     if (!inputFeatures.includes(id)) throw invalid(`${id} is not requested or required by ${args.features.join(", ")}.`)
   }
-  const site = project.config?.ok ? project.config.site : undefined
   if (inputFeatures.includes("i18n") && site?.keys.i18n?.kind !== "expression") {
     const i18n = valueFor("i18n")
     const locales = isRecord(i18n) ? i18n.locales : undefined
@@ -485,9 +499,12 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
   const addedFeatures = [...args.features, ...requires]
   for (const id of new Set([...addedFeatures, ...inputFeatures.filter(id => args.options[id])])) {
     if (features[id].configKey === false) continue
-    const next = nextValue(id, status, project, args.options[id])
+    const requiredByWebhooks = webhookRequirements.some(required => required === id)
+    const next = requiredByWebhooks && !site?.keys[id] && !args.options[id]
+      ? { value: true }
+      : nextValue(id, status, project, args.options[id])
     expression ||= next === "expression"
-    if (next !== "expression" && next?.value === true && site && !site.spread && !site.keys[id] && args.name !== undefined && args.features.includes(id) && features[id].definition && features[id].enabledByDiscovery) continue
+    if (!requiredByWebhooks && next !== "expression" && next?.value === true && site && !site.spread && !site.keys[id] && args.name !== undefined && args.features.includes(id) && features[id].definition && features[id].enabledByDiscovery) continue
     if (next !== undefined) edits.push({ key: id, op: "set", value: next === "expression" ? mergeValue(true, args.options[id])! : next.value })
   }
 
@@ -608,7 +625,7 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
     changes,
     features: addedFeatures,
     host: status.host,
-    implied,
+    implied: [...new Set([...webhookRequirements.filter(id => requires.includes(id)), ...implied])],
     install: { devPackages: install.dev, packages: install.prod, ...(command ? { command } : {}) },
     nextSteps,
     root: project.root,

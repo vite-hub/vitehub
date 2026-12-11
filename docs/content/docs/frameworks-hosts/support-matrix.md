@@ -41,7 +41,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | Realtime | memory | Durable Objects | Redis or Postgres | — | — | Host driver | Postgres or Redis |
 | Sandbox | Docker | CF Sandbox | Vercel Sandbox | Vercel Sandbox | — | Cloudflare / Vercel / Docker | Docker |
 | Schedule | Local / process | Cron triggers | Vercel Cron | Scheduled fn | Deno.cron | Provider Wake | process |
-| Webhooks | Queue + Database | Queue + Database | Queue + Database + libSQL / D1 / Postgres | Queue + Database + libSQL / D1 / Postgres | — | Queue + Database | Queue + Database |
+| Webhooks | Queue + Database | Queue + Database | Queue + Database + libSQL / D1 | Queue + Database + libSQL / D1 | — | Queue + Database | Queue + Database |
 | Workflow | OpenWorkflow | CF Workflows | Vercel Workflow | OpenWorkflow | OpenWorkflow | Host provider | OpenWorkflow |
 | Workspace | local / memory | Artifacts / GitHub | memory / Blob / GitHub | GitHub | GitHub | Host store | local / GitHub |
 <!-- support-matrix:server-primitives:end -->
