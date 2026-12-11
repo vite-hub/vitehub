@@ -128,6 +128,33 @@ describe("handleFormRequest", () => {
     expect(await store.list()).toHaveLength(1)
   })
 
+  it("treats idempotent JSON retries with reordered keys as the same payload, while rejecting changed values", async () => {
+    const { store, all } = services()
+    const onSubmit = vi.fn()
+    const form = defineForm({
+      schema: v.looseObject({
+        email: v.string(),
+        meta: v.record(v.string(), v.number()),
+      }),
+      onSubmit,
+    })
+    const key = "1c6d3b9f-2e5a-4f8b-8d4c-3a7e9f2b8c01"
+    const headers = { "idempotency-key": key }
+
+    const first = await handleFormRequest("contact", form, post({ email: "ada@example.com", meta: { a: 1, b: 2 } }, { headers }), all)
+    expect(first.status).toBe(201)
+    expect(await first.json()).toEqual({ id: key })
+
+    const reordered = await handleFormRequest("contact", form, post({ meta: { b: 2, a: 1 }, email: "ada@example.com" }, { headers }), all)
+    expect(reordered.status).toBe(201)
+    expect(await reordered.json()).toEqual({ id: key })
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+
+    const changed = await handleFormRequest("contact", form, post({ meta: { b: 3, a: 1 }, email: "ada@example.com" }, { headers }), all)
+    expect(changed.status).toBe(422)
+    expect(await store.list()).toHaveLength(1)
+  })
+
   it("answers 409 to a retry while the first send of its key still runs, and runs onSubmit once", async () => {
     const { store, email, all } = services()
     let release = () => {}
