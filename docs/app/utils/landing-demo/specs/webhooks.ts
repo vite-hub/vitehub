@@ -110,7 +110,8 @@ const spec: CodeResultSpec = {
     ]
   ],
   "off": [
-    "Netlify"
+    "Netlify",
+    "Deno"
   ]
 };
 
