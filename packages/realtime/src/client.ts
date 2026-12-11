@@ -138,7 +138,7 @@ export function connectRealtimeRoom(definition: string, documentId: string, opti
       emit()
     }
     current.messageHandlers[messageRealtimeRequest] = (_encoder, decoder) => {
-      // SAFETY: y-websocket passes the lib0 decoder positioned after the message type.
+      // SAFETY: y-websocket passes the lib0 decoder positioned after the realtime request message type.
       const frame = decodeRealtimeRequestFramePayload(decoder as decoding.Decoder)
       if (frame?.kind === "request") void answer(current, frame.id, frame.body)
       if (frame?.kind === "notice") {
@@ -181,7 +181,7 @@ export function connectRealtimeRoom(definition: string, documentId: string, opti
     changes.awareness.setLocalState(null)
     keepRealtimeSocketAlive(changes)
     changes.messageHandlers[messageWorkspaceChange] = (_encoder, decoder) => {
-      // SAFETY: y-websocket passes the lib0 decoder positioned after the message type.
+      // SAFETY: y-websocket passes the lib0 decoder positioned after the workspace change message type.
       const change = decodeWorkspaceChangePayload(decoder as decoding.Decoder)
       if (!change) return
       for (const listener of changeListeners) listener(change)
