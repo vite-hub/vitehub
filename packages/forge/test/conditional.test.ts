@@ -1,5 +1,6 @@
 import { generateKeyPairSync } from "node:crypto"
 
+import { ForgeNetworkError, ForgeTimeoutError } from "forges"
 import { describe, expect, it, vi } from "vitest"
 
 import { conditionalFetch, forgeMemoryCache, forgeProvider, useForge } from "../src/index.ts"
@@ -51,6 +52,42 @@ async function readAll(provider: Awaited<ReturnType<typeof forgeProvider>>, path
 }
 
 describe("conditional Forge requests", () => {
+  it.each([undefined, "1024"])("maps provider body timeouts with content-length %s", async (length) => {
+    const fetcher: typeof fetch = async (_input, init) => new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"data":'))
+        const signal = init?.signal
+        if (signal?.aborted) controller.error(signal.reason)
+        else signal?.addEventListener("abort", () => controller.error(signal.reason), { once: true })
+      },
+    }), { headers: { etag: '"stall"', "content-type": "application/json", ...(length && { "content-length": length }) } })
+    const provider = await forgeProvider({
+      forge: "github", token: "test", timeout: 100, fetch: fetcher,
+      conditionalRequests: { cache: forgeMemoryCache({ maxEntrySize: 16 }) },
+    })
+    await expect(provider.request("GET", "/stall")).rejects.toBeInstanceOf(ForgeTimeoutError)
+  })
+
+  it.each(["network", "abort"])("classifies a provider body %s after headers", async (failure) => {
+    const abort = new AbortController()
+    const reason = new Error("Stopped reading")
+    let failBody = () => {}
+    const fetcher: typeof fetch = async () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"data":'))
+        failBody = () => controller.error(new TypeError("Connection lost"))
+      },
+      pull() {
+        if (failure === "abort") abort.abort(reason)
+        failBody()
+      },
+    }), { headers: { etag: '"broken"', "content-type": "application/json" } })
+    const provider = await forgeProvider({ forge: "github", token: "test", fetch: fetcher })
+    const request = provider.request("GET", "/broken", { signal: abort.signal })
+    if (failure === "abort") await expect(request).rejects.toBe(reason)
+    else await expect(request).rejects.toBeInstanceOf(ForgeNetworkError)
+  })
+
   it("uses the replacement headers when called with a Request and an init", async () => {
     const echo: typeof fetch = async (input, init) => Response.json(Object.fromEntries(new Request(input, init).headers))
     const request = new Request("https://api.github.com/user", { headers: { "accept-language": "es" } })
@@ -223,14 +260,14 @@ describe("conditional Forge requests", () => {
     const smallResponse = await smallFetch("https://api.github.com/small", { headers: { authorization: "Bearer token" } })
     expect(smallResponse.status).toBe(200)
     expect(smallResponse.headers.get("etag")).toBe("\"small-1\"")
-    const smallReader = smallResponse.body!.getReader()
-    const firstSmall = await smallReader.read()
+    const smallReader = smallResponse.body!.getReader({ mode: "byob" })
+    const firstSmall = await smallReader.read(new Uint8Array(16))
     expect(firstSmall.done).toBe(false)
     expect(decoder.decode(firstSmall.value)).toBe("{\"ok\":")
     small.releaseFinal()
-    const secondSmall = await smallReader.read()
+    const secondSmall = await smallReader.read(new Uint8Array(16))
     expect(decoder.decode(secondSmall.value)).toBe("true}")
-    expect((await smallReader.read()).done).toBe(true)
+    expect((await smallReader.read(new Uint8Array(16))).done).toBe(true)
 
     const replayed = await smallFetch("https://api.github.com/small", { headers: { authorization: "Bearer token" } })
     expect(replayed.status).toBe(200)

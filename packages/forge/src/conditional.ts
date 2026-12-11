@@ -77,6 +77,14 @@ const sharedCache = forgeMemoryCache()
  * Every read still reaches the Forge, so a cached body is only returned when the Forge says it is current.
  */
 export function conditionalFetch(fetcher: typeof fetch, options: ForgeConditionalRequests = {}): typeof fetch {
+  return createConditionalFetch(fetcher, options)
+}
+
+export function createConditionalFetch(
+  fetcher: typeof fetch,
+  options: ForgeConditionalRequests,
+  mapBodyError?: (cause: unknown, url: string, signal?: AbortSignal | null) => unknown,
+): typeof fetch {
   const cache = options.cache ?? sharedCache
   return async (input, init) => {
     const request = input instanceof Request ? input : undefined
@@ -117,16 +125,21 @@ export function conditionalFetch(fetcher: typeof fetch, options: ForgeConditiona
       && contentLength !== null
       && /^\d+$/.test(contentLength)
       && Number(contentLength) > maxEntrySize * 4
-    if (knownOversized) return response
+    if (knownOversized && !mapBodyError) return response
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
     const chunks: string[] = []
     let bufferedChars = 0
-    let caching = maxEntrySize >= 0
-    const stream = new ReadableStream<Uint8Array>({
+    let caching = !knownOversized && maxEntrySize >= 0
+    const stream = new ReadableStream({
+      type: "bytes",
       async pull(controller) {
         try {
-          const { done, value } = await reader.read()
+          const read = () => reader.read().catch((cause: unknown) => {
+            throw mapBodyError ? mapBodyError(cause, url, init?.signal ?? request?.signal) : cause
+          })
+          let { done, value } = await read()
+          while (!done && value?.byteLength === 0) ({ done, value } = await read())
           if (done) {
             if (caching) {
               const tail = decoder.decode()
@@ -139,6 +152,7 @@ export function conditionalFetch(fetcher: typeof fetch, options: ForgeConditiona
               caching = false
             }
             controller.close()
+            controller.byobRequest?.respond(0)
             return
           }
           if (caching) {
@@ -152,7 +166,7 @@ export function conditionalFetch(fetcher: typeof fetch, options: ForgeConditiona
               chunks.push(text)
             }
           }
-          controller.enqueue(value)
+          if (value) controller.enqueue(new Uint8Array(value))
         }
         catch (error) {
           chunks.length = 0
@@ -167,7 +181,7 @@ export function conditionalFetch(fetcher: typeof fetch, options: ForgeConditiona
       },
     })
     const copy = new Headers(response.headers)
-    for (const name of bodyHeaders) copy.delete(name)
+    if (!knownOversized) for (const name of bodyHeaders) copy.delete(name)
     return new Response(stream, { status: response.status, statusText: response.statusText, headers: copy })
   }
 }
