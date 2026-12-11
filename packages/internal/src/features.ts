@@ -650,7 +650,10 @@ export default glob({ include: ${JSON.stringify(`${name}/**/*.md`)} })
   sync: feature({
     configKey: false,
     definition: starter("server/sync", (name) => {
-      const varName = name.replace(/-([a-z0-9])/gu, (_, char: string) => char.toUpperCase())
+      const camelName = name.replace(/-+([a-z0-9])?/gu, (_, char?: string) => char?.toUpperCase() ?? "")
+      const varName = /^(?:\d|(?:arguments|await|break|case|catch|class|const|continue|debugger|default|defineSync|delete|do|else|enum|eval|export|extends|false|finally|for|function|if|implements|import|in|instanceof|interface|let|new|null|package|private|protected|public|return|sqliteTable|static|super|switch|text|this|throw|true|try|typeof|var|void|while|with|yield)$)/u.test(camelName)
+        ? `_${camelName}`
+        : camelName
       const tableName = name.replaceAll("-", "_")
       return `import { sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { defineSync } from "vite-hub/sync"
@@ -671,7 +674,7 @@ export default defineSync({
     hosts: everywhere("database", "SQLite / libSQL / D1", "Requires a SQLite, libSQL, or D1 Default Database. Postgres tables are not supported."),
     id: "sync",
     implies: [{ feature: "database" }],
-    nextSteps: ["Export the Sync table from `server/databases/default.ts` and run `vitehub database generate` to write its migration."],
+    nextSteps: ["Run `vitehub database generate` to write the migration, then `vitehub database migrate` to apply it."],
     packages: ["@vite-hub/sync"],
     summary: "Local-first synced SQLite tables in `server/sync/` with offline writes and server-enforced row scope.",
     title: "Sync",

@@ -123,6 +123,11 @@ function readEnabled(project: SetupProject, id: FeatureId, withoutDefinitions: R
   if (!config || (!config.ok && config.reason === "no-vitehub")) return { enabled: "off", reason: "default" }
   if (!config.ok) return { enabled: "unknown", reason: "config" }
   const hasKey = features[id].configKey !== false
+  if (id === "device" && project.framework === "nuxt" && project.declared("@vite-hub/device", true)) {
+    const device = config.site.keys.device
+    if (device?.kind === "literal" && device.value === false) return { enabled: "off", reason: "config" }
+    if (device?.kind === "expression" || (!device && config.site.spread)) return { enabled: "unknown", reason: "config" }
+  }
   const value = hasKey ? config.site.keys[id] : undefined
   if (value?.kind === "expression") return { enabled: "unknown", reason: "config" }
   if (value) return { enabled: value.value === false || (id === "sandbox" && isRecord(value.value) && !value.value.tasks) ? "off" : "on", reason: "config" }
