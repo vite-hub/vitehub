@@ -302,6 +302,9 @@ describe("docs product navigation", () => {
       expect(routeRules[`${from}/`]).toBeUndefined();
       expect(routeRules[`/raw${from}.md`]).toBeUndefined();
       expect(workerRawMarkdownRedirects.get(`/raw${from}.md`)).toBe(`/raw${to}.md`);
+      if (to === "/docs/workflow" || to.startsWith("/docs/workflow/")) {
+        expect(routeRules[`${from}.md`]).toEqual({ redirect: { status: 301, to: `/raw${to}.md` } });
+      }
     }
   });
 
