@@ -27,5 +27,7 @@ export function writeLayout(key: string | undefined, layout: StoredLayout): void
   try {
     localStorage.setItem(key, JSON.stringify(layout));
   }
-  catch {}
+  catch {
+    // Storage may be disabled or full; keep the layout for this session.
+  }
 }
