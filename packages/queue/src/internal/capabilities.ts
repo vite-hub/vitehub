@@ -21,6 +21,8 @@ export type QueueCapabilities = {
   readonly delay: { readonly max: Duration | false }
   /** `send({ idempotencyKey })` sends one job for each key. */
   readonly idempotency: boolean
+  /** `jobs` reports active claim metadata (`claim: { claimedAt, expiresAt, holder }`) on running jobs. */
+  readonly jobClaims: boolean
   /** `jobs` lists, reads, retries and clears the stored jobs of the Queue. */
   readonly jobs: boolean
   /** `send({ region })` picks the Vercel region of the job. */
@@ -44,13 +46,14 @@ const cloudflareReasons = {
 }
 
 /** Cloudflare Queues. */
-export const cloudflareQueueCapabilities: QueueCapabilities = defineDriverCapabilities("cloudflare", { ...cloudflareFlags, jobs: false }, {
+export const cloudflareQueueCapabilities: QueueCapabilities = defineDriverCapabilities("cloudflare", { ...cloudflareFlags, jobClaims: false, jobs: false }, {
   ...cloudflareReasons,
+  jobClaims: "Cloudflare Queues does not expose active worker claim metadata for running jobs.",
   jobs: "Cloudflare Queues has no call that lists or reads the jobs of a queue. Read them in the Cloudflare dashboard.",
 })
 
 /** The local driver: jobs in files under `base`, run in this process. */
-export const localQueueCapabilities: QueueCapabilities = defineDriverCapabilities("local", { batch: false, contentType: false, deadLetter: false, delay: { max: false }, idempotency: true, jobs: true, region: false, retention: false, stats: true, transaction: false }, {
+export const localQueueCapabilities: QueueCapabilities = defineDriverCapabilities("local", { batch: false, contentType: false, deadLetter: false, delay: { max: false }, idempotency: true, jobClaims: true, jobs: true, region: false, retention: false, stats: true, transaction: false }, {
   batch: "The local driver runs one job at a time. `maxBatchSize` and `maxBatchTimeout` are Cloudflare options.",
   contentType: "The local driver keeps payloads as JSON. `contentType` is a Cloudflare option.",
   deadLetter: "The local driver keeps dead jobs. Read them with `jobs.list()`. `deadLetter` is a Cloudflare option.",
@@ -68,7 +71,7 @@ const postgresReasons = {
 }
 
 /** The postgres driver: jobs in a table of the Database. */
-export const postgresQueueCapabilities: QueueCapabilities = defineDriverCapabilities("postgres", { batch: false, contentType: false, deadLetter: false, delay: { max: false }, idempotency: true, jobs: true, region: false, retention: false, stats: true, transaction: true }, postgresReasons)
+export const postgresQueueCapabilities: QueueCapabilities = defineDriverCapabilities("postgres", { batch: false, contentType: false, deadLetter: false, delay: { max: false }, idempotency: true, jobClaims: true, jobs: true, region: false, retention: false, stats: true, transaction: true }, postgresReasons)
 
 const netlifyFlags = { batch: false, contentType: false, deadLetter: false, delay: { max: "365d" }, idempotency: false, region: false, retention: false, stats: false, transaction: false } as const
 const netlifyReasons = {
@@ -83,8 +86,9 @@ const netlifyReasons = {
 }
 
 /** Netlify Async Workloads. */
-export const netlifyQueueCapabilities: QueueCapabilities = defineDriverCapabilities("netlify", { ...netlifyFlags, jobs: false }, {
+export const netlifyQueueCapabilities: QueueCapabilities = defineDriverCapabilities("netlify", { ...netlifyFlags, jobClaims: false, jobs: false }, {
   ...netlifyReasons,
+  jobClaims: "Netlify Async Workloads does not expose active worker claim metadata for running events.",
   jobs: "Netlify Async Workloads has no call that lists or reads the events of a workload. Read them in the Netlify UI.",
 })
 
@@ -98,19 +102,20 @@ const vercelReasons = {
 }
 
 /** Vercel Queues. */
-export const vercelQueueCapabilities: QueueCapabilities = defineDriverCapabilities("vercel", { ...vercelFlags, jobs: false }, {
+export const vercelQueueCapabilities: QueueCapabilities = defineDriverCapabilities("vercel", { ...vercelFlags, jobClaims: false, jobs: false }, {
   ...vercelReasons,
+  jobClaims: "Vercel Queues does not expose active worker claim metadata for running jobs.",
   jobs: "Vercel Queues has no call that lists or reads the jobs of a topic. Read them in the Vercel dashboard.",
 })
 
-const localPostgres = defineDriverCapabilities("local", { batch: false, contentType: false, deadLetter: false, delay: { max: false }, idempotency: true, jobs: true, region: false, retention: false, stats: true, transaction: false }, {
+const localPostgres = defineDriverCapabilities("local", { batch: false, contentType: false, deadLetter: false, delay: { max: false }, idempotency: true, jobClaims: true, jobs: true, region: false, retention: false, stats: true, transaction: false }, {
   ...postgresReasons,
   transaction: `The local driver of \`vite dev\` and tests ${transactionReason}`,
 })
 
-const localNetlify = defineDriverCapabilities("netlify", { ...netlifyFlags, jobs: true, stats: true }, netlifyReasons)
-const localCloudflare = defineDriverCapabilities("cloudflare", { ...cloudflareFlags, deadLetter: false, jobs: true, stats: true }, { ...cloudflareReasons, deadLetter: "The local driver keeps dead jobs. Read them with `jobs.list()`." })
-const localVercel = defineDriverCapabilities("vercel", { ...vercelFlags, jobs: true, stats: true }, vercelReasons)
+const localNetlify = defineDriverCapabilities("netlify", { ...netlifyFlags, jobClaims: true, jobs: true, stats: true }, netlifyReasons)
+const localCloudflare = defineDriverCapabilities("cloudflare", { ...cloudflareFlags, deadLetter: false, jobClaims: true, jobs: true, stats: true }, { ...cloudflareReasons, deadLetter: "The local driver keeps dead jobs. Read them with `jobs.list()`." })
+const localVercel = defineDriverCapabilities("vercel", { ...vercelFlags, jobClaims: true, jobs: true, stats: true }, vercelReasons)
 
 const capabilities: Readonly<Record<QueueDriver, QueueCapabilities>> = { cloudflare: cloudflareQueueCapabilities, local: localQueueCapabilities, netlify: netlifyQueueCapabilities, postgres: postgresQueueCapabilities, vercel: vercelQueueCapabilities }
 const localCapabilities: Readonly<Record<QueueDriver, QueueCapabilities>> = { cloudflare: localCloudflare, local: localQueueCapabilities, netlify: localNetlify, postgres: localPostgres, vercel: localVercel }
