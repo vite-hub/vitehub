@@ -116,7 +116,7 @@ function describe(cell: SupportMatrixCell) {
 
 <template>
   <div class="not-prose my-8">
-    <div class="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3">
+    <div v-if="!selectedRows" class="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3">
       <UInput
         v-model="filter"
         icon="i-lucide-search"
@@ -125,8 +125,8 @@ function describe(cell: SupportMatrixCell) {
         class="w-full sm:w-72"
       />
       <USwitch v-model="differing" label="Only rows that differ" size="sm" />
-      <p class="sr-only" role="status">{{ status }}</p>
     </div>
+    <p class="sr-only" role="status">{{ status }}</p>
 
     <div class="space-y-2 text-xs text-muted">
       <div class="flex gap-3">
@@ -178,7 +178,7 @@ function describe(cell: SupportMatrixCell) {
       @focusout="leave"
     >
       <table
-        class="support-matrix interlaced-matrix w-full border-separate border-spacing-0 pr-12 lg:w-max lg:pr-16"
+        class="support-matrix interlaced-matrix w-full border-separate border-spacing-0 pr-14 lg:w-max lg:pr-16"
         :style="{ '--matrix-columns': hosts.length }"
       >
         <caption class="sr-only">
@@ -200,7 +200,7 @@ function describe(cell: SupportMatrixCell) {
               <component
                 :is="host.to ? NuxtLink : 'span'"
                 :to="host.to"
-                class="relative flex flex-col items-center justify-end gap-2 pb-2 font-mono text-[11px] text-muted transition-colors hover:text-highlighted lg:text-xs"
+                class="relative flex flex-col items-center justify-end gap-2 pb-2 font-mono text-xs text-muted transition-colors hover:text-highlighted"
                 :class="{
                   'text-highlighted': index === hoveredColumn || index === highlighted,
                 }"
@@ -218,7 +218,7 @@ function describe(cell: SupportMatrixCell) {
         </thead>
 
         <tbody v-for="group of visible" :key="group.label">
-          <tr>
+          <tr v-if="!selectedRows">
             <th
               :id="group.anchor"
               :colspan="hosts.length + 1"
