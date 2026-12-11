@@ -232,8 +232,8 @@ function buildFacets(items: readonly unknown[], fields: readonly string[], maxVa
 /**
  * A Collection source that filters, searches, sorts, counts, and pages an array in memory.
  *
- * `load` runs on every request, so keep the array bounded. Cursors are bound to the data digest and the query:
- * a cursor from changed data or another query is rejected as stale (`409` on the generated route).
+ * `load` runs on every request, so keep the array bounded. Cursors are bound to the data digest, query, and sort order.
+ * A cursor from changed data, another query, or an older sort order is stale (`409` on the generated route).
  *
  * Pass `schema` to validate every item on load and type the items from its output.
  *
@@ -269,7 +269,7 @@ export function array<TItem, const TFilter extends string = never>(
   const searchFields = options.search ?? []
   const facetFields = options.facets ?? []
   const maxValues = options.maxLimit ?? defaultMaxLimit
-  const signatureFields = JSON.stringify({ search: [...searchFields].sort(), sort: options.sort ? { direction: options.sort.direction ?? "asc", field: options.sort.field, text: "latin-fold-v1" } : null })
+  const signatureFields = JSON.stringify({ search: [...searchFields].sort(), sort: options.sort ? { direction: options.sort.direction ?? "asc", field: options.sort.field, order: "numeric-first-latin-fold-v1" } : null })
 
   async function snapshot(signal: AbortSignal | undefined, includeDigest: boolean): Promise<{ digest: string, items: readonly TItem[] }> {
     const result = typeof load === "function" ? await load({ signal }) : load

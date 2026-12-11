@@ -289,6 +289,20 @@ describe("array()", () => {
       await expect(collection.page({ cursor: legacyCursor, limit: 1, query: {} })).rejects.toMatchObject({ code: "SOURCE_R0027", reason: "stale" })
     })
 
+    it("rejects a cursor from before numbers and strings were sorted separately", async () => {
+      const items = [{ value: "1" }, { value: 2 }, { value: 3 }]
+      const collection = defineCollection({ route: false, source: array(items, { sort: { field: "value" } }) })
+      const legacyCursor = "eyJkaWdlc3QiOiJmYzNiOGI3OTdhZjBmNDE4MDZlM2E5NDkzYWViNmZlMjZkZDQzNzRmNmJiYzBiOTcwOWQwYzM4ZWE3ZjI5ZWY1Iiwib2Zmc2V0IjoxLCJxdWVyeSI6ImVmZTZmMjhkMGE2MDZkZTQ4NjJmOGU5YTcyMGJhYTBjYTM2MTY2NjNhZWU1NzYwZTFlMDU5MDBjNTM2OTZkOGYifQ"
+      await expect(collection.page({ cursor: legacyCursor, limit: 1, query: {} })).rejects.toMatchObject({ code: "SOURCE_R0027", reason: "stale" })
+    })
+
+    it("keeps existing unsorted cursors valid", async () => {
+      const items = [{ value: "1" }, { value: 2 }, { value: 3 }]
+      const collection = defineCollection({ route: false, source: array(items) })
+      const legacyCursor = "eyJkaWdlc3QiOiJmYzNiOGI3OTdhZjBmNDE4MDZlM2E5NDkzYWViNmZlMjZkZDQzNzRmNmJiYzBiOTcwOWQwYzM4ZWE3ZjI5ZWY1Iiwib2Zmc2V0IjoxLCJxdWVyeSI6IjA5MTVlZTQ5YjJlODAzYmU3OTg1MzJjNjE3MmViNGJlYWQ3NjU2MjgzZTU0YzgzZDMyZjU3N2IwNjgxMzZlZjkifQ"
+      await expect(collection.page({ cursor: legacyCursor, limit: 1, query: {} })).resolves.toMatchObject({ items: [{ value: 2 }] })
+    })
+
     it("rejects malformed and non-canonical cursors", async () => {
       const collection = articles(Array.from({ length: 12 }, (_, id) => ({ id })))
       const first = await query(collection, {}, undefined, 1)
