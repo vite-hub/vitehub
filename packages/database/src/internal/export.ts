@@ -5,6 +5,8 @@ import { pipeline } from "node:stream/promises"
 import { setTimeout as sleep } from "node:timers/promises"
 
 import { createClient } from "@libsql/client"
+import { abortable } from "@vite-hub/internal/abort"
+import { isRecord } from "@vite-hub/internal/object"
 import { basename, dirname, join, resolve } from "pathe"
 
 import { resolveConfigValue } from "../config-value.ts"
@@ -33,7 +35,9 @@ interface ExportOptions {
   output: string
   projectRoot: string
   remote: boolean
+  signal?: AbortSignal
   spawn: (command: string, args: string[], options?: { cwd?: string, env?: NodeJS.ProcessEnv, stderr?: "inherit" | "pipe", stdout?: "inherit" | "pipe" }) => Promise<{ exitCode: number | null }>
+  timeoutMs?: number
 }
 
 /** Resolves the target of `vitehub database export`, `seed`, `sql`, and `drop` with the same connection rules as `vitehub database migrate`. */
@@ -255,17 +259,50 @@ interface D1ExportPoll {
   status?: "active" | "complete" | "error"
 }
 
-type CloudflareApi = (path: string, init?: { body?: unknown, method?: string }) => Promise<unknown>
+const defaultD1ExportTimeoutMs = 10 * 60 * 1000
+
+type CloudflareApi = (path: string, init?: { body?: unknown, method?: string, signal?: AbortSignal }) => Promise<unknown>
+
+function readCloudflareEnvelope(value: unknown): CloudflareEnvelope | undefined {
+  if (!isRecord(value)) return undefined
+  const errors = Array.isArray(value.errors)
+    ? value.errors.filter(isRecord).map(entry => ({ message: typeof entry.message === "string" ? entry.message : undefined }))
+    : undefined
+  return {
+    errors,
+    result: value.result,
+    success: typeof value.success === "boolean" ? value.success : undefined,
+  }
+}
 
 /** Calls the Cloudflare API of the target account. Throws with the HTTP status and the API messages, without the token. */
-export function cloudflareApi(target: Pick<Extract<ExportTarget, { kind: "d1" }>, "accountId" | "token">, request: typeof fetch = fetch, fail: ExportFailure = problem => new Error(problem)): CloudflareApi {
+export function cloudflareApi(
+  target: Pick<Extract<ExportTarget, { kind: "d1" }>, "accountId" | "token">,
+  request: typeof fetch = fetch,
+  fail: ExportFailure = problem => new Error(problem),
+  defaultSignal?: AbortSignal,
+): CloudflareApi {
   return async (path, init = {}) => {
+    const signal = init.signal && defaultSignal
+      ? AbortSignal.any([defaultSignal, init.signal])
+      : (init.signal ?? defaultSignal)
     const response = await request(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(target.accountId!)}${path}`, {
       ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
       headers: { "Authorization": `Bearer ${target.token}`, "Content-Type": "application/json" },
       method: init.method ?? "GET",
+      ...(signal ? { signal } : {}),
     })
-    const payload = await response.json().catch(() => undefined) as CloudflareEnvelope | undefined
+    let payload: CloudflareEnvelope | undefined
+    try {
+      payload = readCloudflareEnvelope(await abortable(signal, "The Cloudflare API request was aborted.", () => response.json()))
+    }
+    catch (error) {
+      if (signal?.aborted) {
+        await response.body?.cancel().catch(() => undefined)
+        throw error
+      }
+      payload = undefined
+    }
     if (!response.ok || payload?.success !== true) {
       const messages = (payload?.errors ?? []).map(error => error.message).filter(Boolean)
       throw fail(`The Cloudflare API returned HTTP ${response.status}${messages.length ? `: ${messages.join("; ")}` : ""}.`)
@@ -295,31 +332,65 @@ export function missingD1Credentials(target: Extract<ExportTarget, { kind: "d1" 
 async function exportD1(target: Extract<ExportTarget, { kind: "d1" }>, file: string, options: ExportOptions, fail: ExportFailure) {
   const missing = missingD1Credentials(target)
   if (missing.length) throw fail(`ViteHub exports D1 with the Cloudflare API, which needs ${missing.join(" and ")}.`)
-  const request = options.fetch ?? fetch
-  const api = cloudflareApi(target, request, fail)
-  const databaseId = await resolveD1DatabaseId(target, api, fail)
-  let bookmark: string | undefined
-  let signedUrl: string | undefined
-  const maxPolls = 600
-  for (let attempt = 0; attempt < maxPolls; attempt++) {
-    const poll = await api(`/d1/database/${encodeURIComponent(databaseId)}/export`, {
-      body: { current_bookmark: bookmark, dump_options: { no_data: false, no_schema: false }, output_format: "polling" },
-      method: "POST",
-    }) as D1ExportPoll | undefined
-    if (poll?.status === "error") throw fail(`Cloudflare D1 export failed: ${poll.error ?? "unknown error"}.`)
-    if (poll?.status === "complete") {
-      signedUrl = poll.result?.signed_url
-      if (!signedUrl) throw fail("Cloudflare D1 export completed without a download URL.")
-      break
-    }
-    if (typeof poll?.at_bookmark !== "string" || !poll.at_bookmark.trim()) throw fail("Cloudflare D1 export returned a continuation without a bookmark.")
-    bookmark = poll.at_bookmark
-    if (attempt < maxPolls - 1) await sleep(1000)
+  const timeoutMs = options.timeoutMs ?? defaultD1ExportTimeoutMs
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw fail(`D1 export timeout must be a positive number of milliseconds, got ${timeoutMs}.`)
   }
-  if (!signedUrl) throw fail(`Cloudflare D1 export did not complete after ${maxPolls} polls.`)
-  const download = await request(signedUrl)
-  if (!download.ok || !download.body) throw fail(`The D1 export download returned HTTP ${download.status}.`)
-  await pipeline(Readable.fromWeb(download.body), createWriteStream(file, { flags: "wx" }))
+  const controller = new AbortController()
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort(new DOMException(`Cloudflare D1 export timed out after ${timeoutMs}ms.`, "TimeoutError"))
+  }, timeoutMs)
+  timer.unref?.()
+  const onCallerAbort = () => controller.abort(options.signal!.reason)
+  if (options.signal?.aborted) onCallerAbort()
+  else options.signal?.addEventListener("abort", onCallerAbort, { once: true })
+
+  const signal = controller.signal
+  let phase: "database lookup" | "status polling" | "export download" = "database lookup"
+  try {
+    const request = options.fetch ?? fetch
+    const api = cloudflareApi(target, request, fail, signal)
+    const databaseId = await resolveD1DatabaseId(target, api, fail)
+    phase = "status polling"
+    let bookmark: string | undefined
+    let signedUrl: string | undefined
+    const maxPolls = 600
+    for (let attempt = 0; attempt < maxPolls; attempt++) {
+      const poll = await api(`/d1/database/${encodeURIComponent(databaseId)}/export`, {
+        body: { current_bookmark: bookmark, dump_options: { no_data: false, no_schema: false }, output_format: "polling" },
+        method: "POST",
+        signal,
+      }) as D1ExportPoll | undefined
+      if (poll?.status === "error") throw fail(`Cloudflare D1 export failed: ${poll.error ?? "unknown error"}.`)
+      if (poll?.status === "complete") {
+        signedUrl = poll.result?.signed_url
+        if (!signedUrl) throw fail("Cloudflare D1 export completed without a download URL.")
+        break
+      }
+      if (typeof poll?.at_bookmark !== "string" || !poll.at_bookmark.trim()) throw fail("Cloudflare D1 export returned a continuation without a bookmark.")
+      bookmark = poll.at_bookmark
+      if (attempt < maxPolls - 1) await sleep(1000, undefined, { signal })
+    }
+    if (!signedUrl) throw fail(`Cloudflare D1 export did not complete after ${maxPolls} polls.`)
+    phase = "export download"
+    const download = await request(signedUrl, { signal })
+    if (!download.ok || !download.body) {
+      await download.body?.cancel().catch(() => undefined)
+      throw fail(`The D1 export download returned HTTP ${download.status}.`)
+    }
+    await pipeline(Readable.fromWeb(download.body), createWriteStream(file, { flags: "wx" }), { signal })
+  }
+  catch (error) {
+    if (timedOut) throw fail(`Cloudflare D1 export timed out during ${phase} after ${timeoutMs}ms.`)
+    if (options.signal?.aborted) throw fail(`Cloudflare D1 export was aborted during ${phase}.`)
+    throw error
+  }
+  finally {
+    clearTimeout(timer)
+    options.signal?.removeEventListener("abort", onCallerAbort)
+  }
 }
 
 async function exportPostgres(target: Extract<ExportTarget, { kind: "postgres" }>, file: string, options: ExportOptions, fail: ExportFailure) {
