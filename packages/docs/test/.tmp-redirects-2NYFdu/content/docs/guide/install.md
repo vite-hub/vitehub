@@ -1,6 +1,0 @@
----
-title: Install
----
-## Install
-
-Install
