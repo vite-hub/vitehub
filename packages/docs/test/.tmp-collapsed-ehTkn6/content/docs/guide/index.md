@@ -1,4 +1,0 @@
----
-title: Guide
----
-Start here.
