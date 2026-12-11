@@ -30,6 +30,8 @@ export function registerAgentInvocationRecovery(context: AgentRuntimeContext, pr
     try {
       context.waitUntil(task)
     }
-    catch {}
+    catch {
+      console.warn("[vitehub] Could not register the Agent Invocation recovery task with waitUntil.")
+    }
   }
 }
