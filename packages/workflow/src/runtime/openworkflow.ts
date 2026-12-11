@@ -273,7 +273,7 @@ async function createOpenWorkflowRuntime(
       })
     }
     else {
-      // SAFETY: The discriminated storage options select the matching dynamically imported backend module.
+      // SAFETY: The postgres storage branch selects the dynamically imported OpenWorkflowPostgresModule.
       const { BackendPostgres } = backendModule as OpenWorkflowPostgresModule
       const connect = () => BackendPostgres.connect(options.url, {
         namespaceId: options.namespaceId,
