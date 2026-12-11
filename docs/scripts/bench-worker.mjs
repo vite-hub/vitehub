@@ -14,7 +14,7 @@ const pages = [
   "/docs/kv",
   "/docs/database",
   "/docs/agents",
-  "/docs/agents/channels",
+  "/docs/channels/agent-channels",
   "/docs/cli",
   "/docs/console",
   "/docs/reference/doctor-rules",
