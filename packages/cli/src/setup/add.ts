@@ -314,8 +314,17 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
   }
   const addsEditableContent = args.features.includes("content") || args.features.includes("cms")
   const editableFeature: FeatureId = args.features.includes("cms") && !args.features.includes("content") ? "cms" : "content"
-  const scaffoldContent = addsEditableContent && project.config?.ok && status.features.some(item => item.id === editableFeature && item.enabled === "off")
-  const contentStore = scaffoldContent ? "blob-database" : setupContentStore(project)
+  const serverDirs = project.serverDirs ?? [join(project.root, "server")]
+  const existingContent = addsEditableContent && project.config?.ok
+    ? serverDirs.flatMap(directory => features.content.definition!.conflicts("").map(file => join(directory, relative("server", file)))).find(existsSync)
+    : undefined
+  const existingStore = setupContentStore(project)
+  if (existingContent && !existingStore && args.features.includes("cms")) {
+    const file = relative(project.root, existingContent)
+    throw setupFailure(cliErrorDiagnostics.SETUP_CMS_STORE_MANUAL({ file }), setupExitCodes.conflict)
+  }
+  const scaffoldContent = addsEditableContent && project.config?.ok && !existingContent
+  const contentStore = scaffoldContent ? "blob-database" : existingStore
   const contentRequirements = addsEditableContent ? setupContentRequirements(contentStore) : []
   if (scaffoldContent) {
     for (const id of contentRequirements) {
@@ -506,7 +515,7 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
     throw invalid(`${args.features.join(", ")} has no Definition files that take a name, so --name has no effect. Features with named Definitions: ${featureIds.filter(hasName).join(", ")}.`)
   }
   const usesDefaultStarter = (id: FeatureId) => args.name === undefined && features[id].definition?.defaultName !== undefined && status.features.find(item => item.id === id)?.enabled !== "on"
-  const withStarter = args.features.filter(id => features[id].definition && (args.name !== undefined || !hasName(id) || usesDefaultStarter(id)))
+  const withStarter = args.features.filter(id => features[id].definition && (id !== "cms" || editableFeature === id) && (args.name !== undefined || !hasName(id) || usesDefaultStarter(id)))
   const configName = project.configFile ?? (project.framework === "nuxt" ? "nuxt.config.ts" : "vite.config.ts")
   if (withStarter.length) {
     if (project.framework === "nuxt" && !project.serverDirs?.length) {
@@ -539,7 +548,7 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
       changes.push({ after: content, diff: setupDiff(path, "", content), kind: "create", path })
       const previous = status.features.find(item => item.id === id)
       const keyed = features[id].configKey !== false
-      if (features[id].enabledByDiscovery && (!keyed || (site && !site.spread && !site.keys[id])) && (previous?.enabled !== "on" || previous.reason === "implied")) addsDiscovery = true
+      if ((features[id].enabledByDiscovery || id === "cms") && (!keyed || (site && !site.spread && !site.keys[id])) && (previous?.enabled !== "on" || previous.reason === "implied")) addsDiscovery = true
     }
   }
 

@@ -169,6 +169,29 @@ function sourceFiles(base: string): string[] {
   return sourceExtensions.map(extension => `${base}.${extension}`)
 }
 
+const editableContentStarter: FeatureStarter = {
+  conflicts: () => sourceFiles("server/content"),
+  dir: "server",
+  file: () => "server/content.ts",
+  named: false,
+  template: () => `import { defineContent } from "vite-hub/content"
+import { documents } from "vite-hub/content/collections"
+import { z } from "zod"
+
+export default defineContent({
+  collections: {
+    posts: documents({
+      path: "posts/**/*.md",
+      fields: {
+        title: z.string(),
+        date: z.coerce.date(),
+      },
+    }),
+  },
+})
+`,
+}
+
 function starter(dir: string, template: (name: string) => string, options: { defaultName?: string, suffix?: string, folder?: string } = {}): FeatureStarter {
   return {
     conflicts: name => [
@@ -273,28 +296,7 @@ export default defineAgent({
   }),
   cms: feature({
     configKey: false,
-    definition: {
-      conflicts: () => sourceFiles("server/content"),
-      dir: "server",
-      file: () => "server/content.ts",
-      named: false,
-      template: () => `import { defineContent } from "vite-hub/content"
-import { documents } from "vite-hub/content/collections"
-import { z } from "zod"
-
-export default defineContent({
-  collections: {
-    posts: documents({
-      path: "posts/**/*.md",
-      fields: {
-        title: z.string(),
-        date: z.coerce.date(),
-      },
-    }),
-  },
-})
-`,
-    },
+    definition: editableContentStarter,
     docs: "/docs/cms",
     hosts: {
       cloudflare: native("cloudflare", "D1 + R2", "The editable starter keeps files in R2 and refs in D1."),
@@ -365,28 +367,7 @@ export default defineDaemon({
   }),
   content: feature({
     configKey: false,
-    definition: {
-      conflicts: () => sourceFiles("server/content"),
-      dir: "server",
-      file: () => "server/content.ts",
-      named: false,
-      template: () => `import { defineContent } from "vite-hub/content"
-import { documents } from "vite-hub/content/collections"
-import { z } from "zod"
-
-export default defineContent({
-  collections: {
-    posts: documents({
-      path: "posts/**/*.md",
-      fields: {
-        title: z.string(),
-        date: z.coerce.date(),
-      },
-    }),
-  },
-})
-`,
-    },
+    definition: editableContentStarter,
     docs: "/docs/content/get-started",
     enabledByDiscovery: sourceFiles("content"),
     hosts: {
@@ -656,7 +637,7 @@ export default defineSchedule({
     configKey: false,
     definition: starter("server/sources", name => `import { glob } from "vite-hub/source"
 
-export default glob({ cwd: ${JSON.stringify(name)}, include: "**/*.md" })
+export default glob({ include: ${JSON.stringify(`${name}/**/*.md`)} })
 `, { defaultName: "docs" }),
     docs: "/docs/source",
     enabledByDiscovery: ["sources"],

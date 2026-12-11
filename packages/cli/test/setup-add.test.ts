@@ -13,6 +13,7 @@ import { createProject, fakePackageManager, pnpmManifest, runSetup, viteConfig }
 import type { ViteHubCliSpawn } from "@vite-hub/internal/cli"
 import type { ViteHubHost } from "@vite-hub/internal/deployment"
 import type { SetupAddPlan, SetupError, SetupMissing, SetupStatus } from "../src/setup/index.ts"
+import type { SetupStack } from "../src/setup/stack.ts"
 
 const docsHosts = fileURLToPath(new URL("../../../fixtures/docs-hosts/", import.meta.url))
 
@@ -464,11 +465,11 @@ describe("vitehub add", () => {
   })
 
   it.each([
-    ["Sources", 'import { defineContent } from "vite-hub/content"\nexport default defineContent({ sources: {} })\n', []],
-    ["GitHub CMS", contentStarter.replace("  collections: {", '  store: { type: "github" },\n  collections: {'), ["database", "workspace"]],
-  ] as const)("keeps an existing %s definition and uses its own storage", async (_label, definition, storage) => {
+    ["Sources", 'import { defineContent } from "vite-hub/content"\nexport default defineContent({ sources: {} })\n', [], "content"],
+    ["GitHub CMS", contentStarter.replace("  collections: {", '  store: { type: "github" },\n  collections: {'), ["database", "workspace"], "cms"],
+  ] as const)("keeps an existing %s definition and uses its own storage", async (_label, definition, storage, id) => {
     const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig('{ host: "node" }'), "server/content.mts": definition })
-    const result = await add(["content", "--no-install", "--yes"], root)
+    const result = await add([id, "--no-install", "--yes"], root)
     expect(result.exitCode, result.stdout).toBe(0)
     expect(result.json.changes).toEqual([])
     expect(existsSync(join(root, "server/content.ts"))).toBe(false)
@@ -610,7 +611,7 @@ describe("vitehub add", () => {
     const first = await add(["source", "--no-install", "--yes"], root)
     expect(first.exitCode, first.stdout).toBe(0)
     expect(first.json.changes.map(change => [change.kind, change.path])).toEqual([["create", "server/sources/docs.ts"]])
-    expect(await readFile(join(root, "server/sources/docs.ts"), "utf8")).toContain('export default glob({ cwd: "docs", include: "**/*.md" })')
+    expect(await readFile(join(root, "server/sources/docs.ts"), "utf8")).toContain('export default glob({ include: "docs/**/*.md" })')
     expect(first.json.install.packages).toEqual([])
     expect(await readFile(join(root, "vite.config.ts"), "utf8")).toBe(config)
 
@@ -619,7 +620,7 @@ describe("vitehub add", () => {
 
     const named = await add(["source", "--name", "handbook", "--no-install", "--yes"], root)
     expect(named.exitCode, named.stdout).toBe(0)
-    expect(await readFile(join(root, "server/sources/handbook.ts"), "utf8")).toContain('cwd: "handbook"')
+    expect(await readFile(join(root, "server/sources/handbook.ts"), "utf8")).toContain('include: "handbook/**/*.md"')
   })
 
   it("adds CMS with the editable server/content.ts starter and storage implications", async () => {
@@ -639,6 +640,33 @@ describe("vitehub add", () => {
     const again = await add(["cms", "--no-install", "--yes"], root)
     expect(again.exitCode, again.stdout).toBe(0)
     expect(again.json).toMatchObject({ changes: [], status: "unchanged" })
+  })
+
+  it.each([["cms", "content"], ["content", "cms"]])("scaffolds one Definition for add %s %s and a replayable stack", async (...ids) => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "node" }`) })
+    const result = await add([...ids, "--yes", "--no-install"], root)
+    expect(result.exitCode, result.stdout).toBe(0)
+    expect(result.json.changes.map(change => change.path)).toEqual(["server/content.ts"])
+
+    const { json } = await runSetup<SetupStatus & { stack: SetupStack }>(["status", "--json"], root)
+    expect(json.features.filter(item => ids.includes(item.id)).map(item => item.enabled)).toEqual(["on", "on"])
+    const replayFeatures = json.stack.command?.match(/--features ([\w,]+)/u)?.[1]?.split(",")
+    expect(replayFeatures?.filter(id => ids.includes(id))).toEqual(["content"])
+    const replay = await runSetup(["init", "replay", "--host", "node", "--features", replayFeatures!.join(","), "--framework", "vite", "--pm", "pnpm", "--yes", "--no-install", "--json"], await createProject())
+    expect(replay.exitCode, replay.stdout).toBe(0)
+  })
+
+  it.each(["server/content.ts", "server/content.mjs"])("does not plan CMS over read-only %s", async (path) => {
+    const definition = `import { defineContent } from "vite-hub/content"\nexport default defineContent({ sources: {} })\n`
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "node" }`), [path]: definition })
+    const pm = fakePackageManager(root)
+    for (const flags of [[], ["--no-install"], ["--dry-run"]]) {
+      const { exitCode, json } = await add(["cms", "--yes", ...flags], root, pm.spawn)
+      expect(exitCode).toBe(3)
+      expect(json.error).toMatchObject({ code: "SETUP_CMS_STORE_MANUAL", fix: expect.stringContaining(path) })
+    }
+    expect(pm.calls).toEqual([])
+    expect(await readFile(join(root, path), "utf8")).toBe(definition)
   })
 
   it.each(fixtures)("adds each native feature to a copy of docs-hosts/%s once", async (fixture, host, configFile) => {

@@ -166,7 +166,7 @@ describe("feature catalog", () => {
 
     expect(featurePackages("source", undefined, "node")).toEqual([])
     expect(features.source.definition?.defaultName).toBe("docs")
-    expect(features.source.definition?.template("handbook")).toContain('export default glob({ cwd: "handbook", include: "**/*.md" })')
+    expect(features.source.definition?.template("handbook")).toContain('export default glob({ include: "handbook/**/*.md" })')
 
     expect(featurePackages("cms", undefined, "node")).toEqual(["@vite-hub/cms", "@vite-hub/content", "zod"])
     expect(features.cms.definition?.named).toBe(false)
