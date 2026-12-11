@@ -1,5 +1,5 @@
 title: Agents
 icon: i-vitehub-agent
-order: 60
+order: 200
 category: Agents
 related: [ui, workspace]

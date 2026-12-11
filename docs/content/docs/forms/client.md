@@ -3,7 +3,7 @@ title: Send a form from any client
 description: Post a plain HTML form, call submitForm() from any JavaScript client, send requests with curl, and attach page anchors.
 navigation.title: Client
 navigation.order: 11
-navigation.kind: Guides
+navigation.kind: Guide
 icon: i-lucide-send
 ---
 

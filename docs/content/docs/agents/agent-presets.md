@@ -4,7 +4,7 @@ description: Extend an Agent, publish a preset, and keep its settings readable f
 navigation.title: Agent presets and inheritance
 navigation.order: 70
 navigation.group: Advanced
-navigation.kind: Guides
+navigation.kind: Guide
 icon: i-lucide-copy
 ---
 

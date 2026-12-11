@@ -5,7 +5,7 @@ description: Send Agent Channel file attachments to model and provider Drivers, 
 navigation.order: 40.3
 navigation.group: Channels
 icon: i-lucide-paperclip
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 ## Handle attachments
