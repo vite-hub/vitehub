@@ -1,5 +1,6 @@
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
+import config from "../nuxt.config"
 import {
   formatGitHubReleaseBody,
   generateReleaseNotes,
@@ -21,6 +22,11 @@ describe("docs/releases", () => {
       expect(validateRelease(release, release.file)).toEqual([])
       expect(release.counts.breaking).toBe(release.breaking.length)
     }
+  })
+
+  it("links the site badge to the release list and labels it with the newest release", () => {
+    const [latest] = loadReleases(releasesDir)
+    expect(config.docs?.site?.badge).toMatchObject({ label: latest?.version, to: "/releases" })
   })
 
   it.each([
