@@ -25,6 +25,15 @@ export interface WorkspaceShellFileSystem extends IFileSystem {
   readonly writeFs: boolean
 }
 
+export interface WritableWorkspaceFsOptions {
+  /**
+   * Skip recursive listings after writes, appends, and directory creation once the index is warm.
+   * Enable only when listing changes occur through this mount and these operations can only add
+   * the requested path and its ancestors, all of which appear in the recursive listing.
+   */
+  incrementalPathIndex?: boolean
+}
+
 export const workspaceMountPoint = "/workspace"
 export const devNullPath = "/dev/null"
 
@@ -143,6 +152,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
   constructor(
     private readonly workspace: ReadonlyShellWorkspace | WritableShellWorkspace,
     writeFs: boolean,
+    private readonly incrementalPathIndex = false,
   ) {
     this.writeFs = writeFs
   }
@@ -363,7 +373,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
   }
 
   async #recordAddedPath(relativePath: string) {
-    if (!this.#indexed || this.#refreshPromise) {
+    if (!this.incrementalPathIndex || !this.#indexed || this.#refreshPromise) {
       await this.#refreshPaths()
       return
     }
@@ -384,6 +394,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
   }
 
   async #refreshPaths() {
+    this.#indexed = false
     this.#refreshAgain = true
     this.#refreshPromise ||= Promise.resolve().then(async () => {
       try {
@@ -396,8 +407,8 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
           }
           this.#pathSet = nextSet
           this.#paths = undefined
-          this.#indexed = true
         } while (this.#refreshAgain)
+        this.#indexed = true
       }
       finally {
         this.#refreshPromise = undefined
@@ -411,6 +422,6 @@ export function createReadonlyWorkspaceFs(workspace: ReadonlyShellWorkspace): Wo
   return new WorkspaceFileSystem(workspace, false)
 }
 
-export function createWritableWorkspaceFs(workspace: WritableShellWorkspace): WorkspaceShellFileSystem {
-  return new WorkspaceFileSystem(workspace, true)
+export function createWritableWorkspaceFs(workspace: WritableShellWorkspace, options?: WritableWorkspaceFsOptions): WorkspaceShellFileSystem {
+  return new WorkspaceFileSystem(workspace, true, options?.incrementalPathIndex)
 }

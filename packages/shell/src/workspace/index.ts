@@ -4,7 +4,7 @@ import { runWorkspaceInspectionCommand } from "./inspection.ts"
 import { cleanWorkspaceMutationPath, cleanWorkspaceShellPath } from "./path.ts"
 
 export type * from "./types.ts"
-export type { WorkspaceShellFileSystem } from "./filesystem.ts"
+export type { WorkspaceShellFileSystem, WritableWorkspaceFsOptions } from "./filesystem.ts"
 
 export {
   createReadonlyWorkspaceFs,

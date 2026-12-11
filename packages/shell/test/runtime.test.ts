@@ -951,15 +951,26 @@ describe("@vite-hub/shell just-bash runtime", () => {
     expect(fs.getAllPaths()).toEqual(["/workspace", "/workspace/first.md", "/workspace/second.md"])
   })
 
+  it("rebuilds the incremental index after a failed refresh", async () => {
+    const workspace = new MemoryWorkspace({ "old.md": "old" })
+    const fs = createWritableWorkspaceFs(workspace, { incrementalPathIndex: true })
+    await fs.writeFile("/workspace/first.md", "first")
+    vi.spyOn(workspace, "list").mockRejectedValueOnce(new Error("listing failed"))
+    await expect(fs.rm("/workspace/old.md")).rejects.toThrow("listing failed")
+    await fs.writeFile("/workspace/second.md", "second")
+    expect(fs.getAllPaths()).toEqual(["/workspace", "/workspace/first.md", "/workspace/second.md"])
+  })
+
   it("updates the path index incrementally across serial writes and appends without re-listing", async () => {
     const workspace = new MemoryWorkspace({ "seed/existing.txt": "hello" })
     const listSpy = vi.spyOn(workspace, "list")
-    const fs = createWritableWorkspaceFs(workspace)
+    const fs = createWritableWorkspaceFs(workspace, { incrementalPathIndex: true })
     for (let index = 0; index < 100; index++) {
       await fs.writeFile(`/workspace/logs/dir-${index % 10}/file-${index}.txt`, `line ${index}\n`)
     }
     await fs.appendFile("/workspace/logs/dir-0/file-0.txt", "extra\n")
     await fs.appendFile("/workspace/notes/new.txt", "created\n")
+    await fs.mkdir("/workspace/drafts/empty", { recursive: true })
     expect(listSpy).toHaveBeenCalledTimes(1)
     const expectedEntries = await workspace.list("", { recursive: true })
     const expectedPaths = [
