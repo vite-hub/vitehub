@@ -86,12 +86,12 @@ describe("docs catalog host filter", () => {
     expect(nodeEmail.experimental).toBe(false);
 
     expect(catalogSectionSupport("browser", "cloudflare").experimental).toBe(true);
-    expect(catalogSectionSupport("email", "vercel").experimental).toBe(true);
+    expect(catalogSectionSupport("email", "vercel")).toMatchObject({ experimental: true, needsConfig: true });
   });
 
   it("filters out unsupported primitives on Netlify and Deno and flags supported ones experimental", () => {
     const netlifyIds = sectionIdsOf(filterCatalogGroups(groups, "netlify"));
-    for (const unsupported of ["browser", "daemon", "rate-limit", "realtime"]) {
+    for (const unsupported of ["daemon", "rate-limit", "realtime"]) {
       expect(netlifyIds).not.toContain(unsupported);
     }
     expect(netlifyIds).toContain("kv");
@@ -104,7 +104,7 @@ describe("docs catalog host filter", () => {
     });
 
     const denoIds = sectionIdsOf(filterCatalogGroups(groups, "deno"));
-    for (const unsupported of ["browser", "daemon", "queue", "rate-limit", "realtime", "sandbox"]) {
+    for (const unsupported of ["daemon", "queue", "rate-limit", "realtime", "sandbox"]) {
       expect(denoIds).not.toContain(unsupported);
     }
     expect(denoIds).toContain("kv");
@@ -123,8 +123,33 @@ describe("docs catalog host filter", () => {
     });
   });
 
+  it.each(["netlify", "deno"] as const)("shows the documented Remote CDP setup on %s", (host) => {
+    const browser = filterCatalogGroups(groups, host)
+      .flatMap(group => group.sections)
+      .find(entry => entry.section.id === "browser");
+    expect(browser?.support).toEqual({
+      supported: true,
+      experimental: true,
+      needsConfig: true,
+      provider: "Remote CDP",
+    });
+  });
+
+  it("only lists Webhooks on hosts that support queued delivery", () => {
+    for (const host of catalogHosts) {
+      const ids = sectionIdsOf(filterCatalogGroups(groups, host.id));
+      expect(ids.includes("webhooks")).toBe(host.id !== "deno" && host.id !== "netlify");
+    }
+  });
+
+  it("keeps general docs browsable without claiming host support", () => {
+    const sections = filterCatalogGroups(groups, "deno").flatMap(group => group.sections);
+    expect(sections.find(entry => entry.section.id === "reference")?.support.supported).toBeNull();
+    expect(sections.find(entry => entry.section.id === "kv")?.support.supported).toBe(true);
+  });
+
   it("drops categories that have no visible sections after filtering", () => {
-    const onlyUnsupported = [{ category: "Only unsupported", sections: [{ id: "daemon" }, { id: "browser" }] }];
+    const onlyUnsupported = [{ category: "Only unsupported", sections: [{ id: "daemon" }, { id: "queue" }] }];
     expect(filterCatalogGroups(onlyUnsupported, "deno")).toEqual([]);
     expect(filterCatalogGroups(onlyUnsupported, "cloudflare")).toHaveLength(1);
   });
@@ -134,6 +159,8 @@ describe("docs catalog host filter", () => {
     expect(source).toContain("<UTabs");
     expect(source).toContain(':content="false"');
     expect(source).toContain("<UBadge");
+    expect(source).toContain('<UBadge v-if="tile.support.experimental" label="Experimental"');
+    expect(source).toContain('<UBadge v-if="tile.support.needsConfig" label="Needs config"');
     expect(source).not.toContain(":ui=");
     expect(source).not.toMatch(/<button\b/);
     expect(source).not.toMatch(/text-\[(?:[0-9]|1[01])px\]/);

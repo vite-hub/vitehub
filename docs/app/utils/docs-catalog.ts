@@ -15,7 +15,7 @@ export type CatalogHost = CatalogHostOption["id"];
 export type CatalogDeploymentHost = Exclude<CatalogHost, "all">;
 
 export interface CatalogSectionSupport {
-  supported: boolean;
+  supported: boolean | null;
   experimental: boolean;
   needsConfig: boolean;
   provider: string | null;
@@ -53,6 +53,7 @@ const experimentalFeatureHosts: Partial<Record<FeatureId, readonly CatalogDeploy
 };
 
 const experimentalAcrossCloudHosts = new Set<FeatureId>(["browser", "email", "realtime"]);
+const webhooksHosts = new Set<CatalogDeploymentHost>(["cloudflare", "vercel", "node"]);
 
 export function isCatalogHost(value: unknown): value is CatalogHost {
   return typeof value === "string" && catalogHosts.some(host => host.id === value);
@@ -69,16 +70,22 @@ export function sectionFeatureId(sectionId: string): FeatureId | undefined {
 
 export function catalogSectionSupport(sectionId: string, host: CatalogHost): CatalogSectionSupport {
   const featureId = sectionFeatureId(sectionId);
-  if (!featureId) {
-    return { supported: true, experimental: false, needsConfig: false, provider: null };
-  }
   if (host === "all") {
     return {
-      supported: true,
-      experimental: experimentalAcrossCloudHosts.has(featureId),
+      supported: null,
+      experimental: featureId !== undefined && experimentalAcrossCloudHosts.has(featureId),
       needsConfig: false,
       provider: null,
     };
+  }
+  if (sectionId === "webhooks") {
+    return { supported: webhooksHosts.has(host), experimental: false, needsConfig: host === "vercel", provider: null };
+  }
+  if (!featureId) {
+    return { supported: null, experimental: false, needsConfig: false, provider: null };
+  }
+  if (featureId === "browser" && (host === "netlify" || host === "deno")) {
+    return { supported: true, experimental: true, needsConfig: true, provider: "Remote CDP" };
   }
   const support = features[featureId].hosts[host];
   if (support.level === "unsupported") {
@@ -112,7 +119,7 @@ export function filterCatalogGroups<TSection extends { id: string }>(
           section,
           support: catalogSectionSupport(section.id, host),
         }))
-        .filter(item => item.support.supported),
+        .filter(item => item.support.supported !== false),
     }))
     .filter(group => group.sections.length > 0);
 }

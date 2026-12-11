@@ -3,21 +3,6 @@ import { docsCatalog } from "@vite-hub/docs/navigation";
 import { catalogHostOption, catalogHosts, filterCatalogGroups } from "~/utils/docs-catalog";
 import type { CatalogHost } from "~/utils/docs-catalog";
 
-type CatalogTile = {
-  badge: string | null;
-  description: string | null;
-  icon: string;
-  key: string;
-  provider: string | null;
-  title: string;
-  to: string;
-};
-
-type CatalogRow = {
-  category: string;
-  tiles: CatalogTile[];
-};
-
 const icons = useDocsIcons();
 const groups = docsCatalog(useDocsManifest(), useDocsConfig().categories);
 const selectedHost = ref<CatalogHost>("all");
@@ -30,22 +15,25 @@ const hostTabItems = catalogHosts.map(host => ({
 
 const activeHost = computed(() => catalogHostOption(selectedHost.value));
 
-const rows = computed<CatalogRow[]>(() =>
+const rows = computed(() =>
   filterCatalogGroups(groups, selectedHost.value).map(group => ({
     category: group.category,
     tiles: group.sections.map(({ section, support }) => ({
-      badge: support.experimental ? "Experimental" : support.needsConfig ? "Needs config" : null,
       description: section.description,
       icon: icons.section(section),
       key: section.id,
-      provider: support.provider,
+      support,
       title: section.title,
       to: section.path,
     })),
   })),
 );
 
-const visibleCount = computed(() => rows.value.reduce((count, row) => count + row.tiles.length, 0));
+const sectionCount = computed(() => rows.value.reduce((count, row) => count + row.tiles.length, 0));
+const supportedCount = computed(() => rows.value.reduce(
+  (count, row) => count + row.tiles.filter(tile => tile.support.supported === true).length,
+  0,
+));
 </script>
 
 <template>
@@ -62,7 +50,7 @@ const visibleCount = computed(() => rows.value.reduce((count, row) => count + ro
       <div class="flex items-center gap-2 text-xs text-muted" role="status">
         <UBadge v-if="activeHost.experimental" label="Experimental" />
         <span class="tabular-nums">
-          {{ selectedHost === "all" ? `${visibleCount} sections` : `${visibleCount} supported on ${activeHost.label}` }}
+          {{ selectedHost === "all" ? `${sectionCount} sections` : `${supportedCount} supported on ${activeHost.label}` }}
         </span>
       </div>
     </div>
@@ -85,13 +73,14 @@ const visibleCount = computed(() => rows.value.reduce((count, row) => count + ro
           :title="tile.title"
         >
           <template #header>
-            <div class="flex h-10 items-center justify-between gap-2 text-muted">
+            <div class="flex min-h-10 items-center justify-between gap-2 text-muted">
               <UIcon :name="tile.icon" class="size-5 shrink-0" />
-              <div v-if="tile.provider || tile.badge" class="flex min-w-0 items-center gap-1.5">
-                <span v-if="tile.provider" class="truncate font-mono text-xs text-muted">
-                  {{ tile.provider }}
+              <div v-if="tile.support.provider || tile.support.experimental || tile.support.needsConfig" class="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+                <span v-if="tile.support.provider" class="truncate font-mono text-xs text-muted">
+                  {{ tile.support.provider }}
                 </span>
-                <UBadge v-if="tile.badge" :label="tile.badge" class="shrink-0" />
+                <UBadge v-if="tile.support.experimental" label="Experimental" />
+                <UBadge v-if="tile.support.needsConfig" label="Needs config" />
               </div>
             </div>
           </template>
