@@ -8,7 +8,7 @@ navigation.order: 1
 icon: i-lucide-refresh-cw
 ---
 
-::product-hero{install="pnpm add @vite-hub/sync @vite-hub/database" headline="Sync SQLite rows to browsers for offline edits." tagline="Define scoped tables with `defineSync()` from `vite-hub/sync` and edit offline with `useSync()`."}
+::product-hero{install="pnpm add @vite-hub/sync @vite-hub/database drizzle-orm@1.0.0-rc.6 && pnpm add -D drizzle-kit@1.0.0-rc.6" headline="Sync SQLite rows to browsers for offline edits." tagline="Define scoped tables with `defineSync()` from `vite-hub/sync` and edit offline with `useSync()`."}
   :landing-demo{name="sync"}
 ::
 
@@ -22,7 +22,7 @@ icon: i-lucide-refresh-cw
 
 ## Hosts
 
-::support-matrix{rows="database"}
+::support-matrix{feature="sync"}
 ::
 
 Sync uses SQLite, libSQL, or D1 via [Database](/docs/database/hosts). No Postgres or Deno.
@@ -50,11 +50,11 @@ See [Limits and errors](/docs/sync/limits-and-errors).
 - [Use Sync in Vue](/docs/sync/vue)
 
 ::agent-only
-Import `defineSync` from `vite-hub/sync` and `useSync` or `clearSync` from `vite-hub/sync/vue` (Nuxt auto-imports `useSync`). Install with `pnpm add @vite-hub/sync @vite-hub/database drizzle-orm@1.0.0-rc.6`.
+Import `defineSync` from `vite-hub/sync` and `useSync` from `vite-hub/sync/vue` (Nuxt auto-imports `useSync`). Install with `pnpm add @vite-hub/sync @vite-hub/database drizzle-orm@1.0.0-rc.6` and `pnpm add -D drizzle-kit@1.0.0-rc.6`.
 
 Place Sync Definitions in `server/sync/<name>.ts`. Each synced table must be a SQLite table (local SQLite, libSQL, or Cloudflare D1; no Postgres, no Deno) with one text primary key. Adding `server/sync/` enables Sync and adds Sync metadata tables to the default Database; run `vitehub database generate` and `vitehub database migrate`.
 
-Default `where` denies anonymous writes unless `write` allows them. Call `clearSync()` on sign-out so the next user on the browser cannot see cached rows.
+Every Sync Definition needs a `where` function. By default, `write` allows only signed-in users to mutate rows in scope. ViteHub Auth in Nuxt clears cached rows on sign-out and keeps queued account writes. For Vue or custom Auth, see [Accounts and sign-out](/docs/sync/vue#accounts-and-sign-out) and import `clearSync` from `vite-hub/sync/client`. Use `keepWrites: true` to retain queued account writes; omit it only to discard all queued writes, including those from other accounts.
 
 Key error codes: `SYNC_OUT_OF_SCOPE`, `SYNC_BAD_REQUEST`, `SYNC_UNKNOWN_NAME`, `SYNC_CLEARED`. Inspect state with `vitehub sync list` and `vitehub sync changes <name>`.
 ::

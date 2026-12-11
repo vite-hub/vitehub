@@ -10,6 +10,7 @@ import {
   supportLevel,
   supportMatrixCatalogHosts,
   supportMatrixGroups,
+  supportMatrixGroupsFor,
 } from "../app/data/support-matrix";
 
 const catalogGroups = ["server-primitives", "application-features"] as const;
@@ -31,6 +32,20 @@ function generatedTable(page: string, anchor: string): string | undefined {
 }
 
 describe("support matrix and feature catalog", () => {
+  it("shows only Sync's supported host and driver combinations on its landing", () => {
+    expect(supportMatrixGroupsFor()).toBe(supportMatrixGroups);
+    const rows = supportMatrixGroupsFor("sync").flatMap((group) => group.rows);
+    expect(rows.map((row) => row.id)).toEqual(["sync"]);
+    const values = rows[0]!.values;
+    expect(values.deno.status).toBe("none");
+    expect(values.cloudflare.display).toBe("D1");
+    expect(values.node.display).toBe("SQLite / libSQL");
+    for (const host of ["vercel", "netlify"] as const) {
+      expect(values[host].status).toBe("package");
+      expect(values[host].display).toBe("libSQL / D1 HTTP");
+    }
+  });
+
   it("has one row for every catalog feature", () => {
     const ids = catalogRows().map((row) => rowFeatures[row.id] ?? row.id);
     expect(ids.sort()).toEqual([...featureIds].sort());
