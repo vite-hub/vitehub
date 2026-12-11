@@ -4,9 +4,10 @@
  */
 import { existsSync } from "node:fs"
 
-import { argumentExpression, defaultExportExpression, findCalls, findProperty, scanSourceFile, staticString } from "@vite-hub/internal/build/scan-module"
 import { listSourceFiles, normalizeSuffixDefinitionName, serverDatabaseDefinitionName } from "@vite-hub/internal/definition-catalog"
 import { join, resolve } from "pathe"
+
+import { databaseProperties, databaseString, readDatabaseOptions } from "./database-options.ts"
 
 import type { SetupProject } from "./project.ts"
 
@@ -40,10 +41,6 @@ export function syncDefaultDatabase(project: SetupProject) {
 }
 
 export function syncDatabaseIsPostgres(file: string): boolean {
-  const module = scanSourceFile(file)
-  const exported = defaultExportExpression(module)
-  const calls = findCalls(module, ["defineDatabase"])
-  const call = exported?.type === "CallExpression" ? calls.find(call => call.start === exported.start) : calls.length === 1 ? calls[0] : undefined
-  const options = argumentExpression(call?.arguments[0])
-  return options?.type === "ObjectExpression" && staticString(findProperty(options, "dialect")?.value) === "postgresql"
+  const options = readDatabaseOptions(file, true)
+  return options !== undefined && databaseString(databaseProperties(options).findLast(property => property.key === "dialect")?.value) === "postgresql"
 }

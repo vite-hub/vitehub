@@ -646,7 +646,7 @@ export default defineSync({
   webhooks: feature({
     configKey: false,
     definition: starter("server/webhooks", (name) => {
-      const envPrefix = name.replaceAll("-", "_").toUpperCase()
+      const envPrefix = `${/^\d/u.test(name) ? "_" : ""}${name.replaceAll("-", "_").toUpperCase()}`
       return `import { defineWebhook } from "vite-hub/webhooks"
 
 export default defineWebhook({
@@ -657,7 +657,10 @@ export default defineWebhook({
     }, { defaultName: "notify" }),
     docs: "/docs/webhooks",
     enabledByDiscovery: ["webhooks"],
-    hosts: everywhere("queue", "Queue + Database", "Stores deliveries in a SQLite Default Database and sends them through Queue."),
+    hosts: {
+      ...everywhere("queue", "Queue + Database", "Stores deliveries in a SQLite Default Database and sends them through Queue."),
+      deno: unsupported("Webhooks requires Queue. No Deno Queue driver is provided."),
+    },
     id: "webhooks",
     implies: [{ feature: "database" }, { feature: "queue" }],
     nextSteps: ["Run `vitehub database generate` to write the migration for the Webhooks tables. The dev server applies it on start."],
