@@ -167,7 +167,7 @@ export default defineAgent({
 })
 ```
 
-Install the Channels package, and Forge for `github()`, with `pnpm add @vite-hub/channels @vite-hub/forge`. Each Channel needs its own credentials and webhook. See [Agent Channels](/docs/agents/channels).
+Install the Channels package, and Forge for `github()`, with `pnpm add @vite-hub/channels @vite-hub/forge`. Each Channel needs its own credentials and webhook. See [Agent Channels](/docs/channels/agent-channels).
 
 ## Deploy the Claude Agent SDK
 
