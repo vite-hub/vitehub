@@ -616,7 +616,9 @@ function redactInspectionUrlPart(value: string): string {
       const entry = new URLSearchParams(pair).entries().next().value as [string, string] | undefined
       if (entry && redactInspectionValue(entry[1], entry[0]) !== entry[1]) return `${rawKey}=[redacted]`
     }
-    catch {}
+    catch {
+      // Malformed query pairs stay unchanged for the text redactor below.
+    }
     return pair
   }).join("&")
   return `${separator}${redactInspectionText(redacted)}`

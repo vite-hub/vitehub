@@ -466,7 +466,9 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
       if (collapsed === initiallyCollapsed) localStorage.removeItem(options.storage.collapsed)
       else localStorage.setItem(options.storage.collapsed, collapsed ? "1" : "0")
     }
-    catch {}
+    catch {
+      // Storage may be disabled or full; keep the in-memory toggle state.
+    }
   })
   const exit = options.exit
   let button: HTMLButtonElement | undefined
@@ -549,7 +551,9 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
     drop: () => {
       void fold.move(() => place(dock)).then(refit)
       try { localStorage.setItem(options.storage.dock, JSON.stringify({ edge: dock.edge, at: dock.at })) }
-      catch {}
+      catch {
+        // Storage may be disabled or full; keep the in-memory dock position.
+      }
     },
     signal,
   })
