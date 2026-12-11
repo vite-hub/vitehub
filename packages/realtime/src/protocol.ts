@@ -62,7 +62,9 @@ export function decodeRealtimeControlPayload(decoder: decoding.Decoder): Realtim
       return { type: "reset", epoch: value.epoch, reason: value.reason }
     }
   }
-  catch {}
+  catch {
+    // Malformed control frames return undefined and are ignored by the caller.
+  }
 }
 
 function validPath(value: unknown): value is string {
@@ -88,7 +90,9 @@ export function decodeWorkspaceChangePayload(decoder: decoding.Decoder): Realtim
       return { operation: value.operation, from: value.from, to: value.to }
     }
   }
-  catch {}
+  catch {
+    // Malformed workspace change frames return undefined and are ignored.
+  }
 }
 
 export function decodeWorkspaceChange(message: Uint8Array): RealtimeWorkspaceChange | undefined {
@@ -129,5 +133,7 @@ export function decodeRealtimeRequestFramePayload(decoder: decoding.Decoder): Re
     if (value.ok === true) return { kind: "answer", id: value.id, ok: true, body: "body" in value ? value.body : undefined }
     if (value.ok === false && "why" in value && typeof value.why === "string") return { kind: "answer", id: value.id, ok: false, why: value.why }
   }
-  catch {}
+  catch {
+    // Malformed request frames return undefined and are ignored.
+  }
 }
