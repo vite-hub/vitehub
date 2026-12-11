@@ -604,6 +604,7 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
 
   async function searchWorkspace(query: WorkspaceSearchQuery): Promise<WorkspaceSearchHit[]> {
     const limit = query.limit ?? 100
+    const seenHits = new Set<string>()
     const storePaths: string[] = []
     const sourcePaths = new Map<string, string[]>()
     const requestedPaths = query.paths?.length ? query.paths : [query.cwd || ""]
@@ -633,7 +634,7 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
           ...query,
           paths: storeSearchPaths,
           limit,
-        })
+        }, seenHits)
       : []
 
     for (const source of descriptorSources) {
@@ -641,8 +642,8 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
       if (query.paths?.length && !includesRoot && !normalizedRequestedPaths.some(path => sourceMountContainsPath({ mountPath: path }, entryPath))) {
         continue
       }
-      results.push(...searchText(entryPath, descriptorContent(source), { ...query, limit: limit - results.length }))
-      if (results.length >= limit) return dedupeHits(results).slice(0, limit)
+      results.push(...searchText(entryPath, descriptorContent(source), { ...query, limit: limit - results.length }, seenHits))
+      if (results.length >= limit) return results.slice(0, limit)
     }
 
     for (const source of sources) {
@@ -659,7 +660,7 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
           const item = await source.source.getItem(sourcePath, getSourceContext(source))
           const content = await sourceItemContent(item)
           const text = typeof content === "string" ? content : new TextDecoder().decode(content)
-          results.push(...searchText(entry.path, text, { ...query, limit: limit - results.length }))
+          results.push(...searchText(entry.path, text, { ...query, limit: limit - results.length }, seenHits))
           if (results.length >= limit) break
         }
         if (results.length >= limit) break
@@ -670,11 +671,11 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
         ...query,
         paths: includesRoot || paths?.includes("") ? undefined : paths,
         limit: limit - results.length,
-      }))
+      }, seenHits))
       if (results.length >= limit) break
     }
 
-    return dedupeHits(results).slice(0, limit)
+    return results.slice(0, limit)
   }
 
   async function previousStat(path: string) {
@@ -1213,14 +1214,4 @@ async function currentSourceTreePaths(source: ReturnType<typeof normalizeWorkspa
     }
   }
   return allowed
-}
-
-function dedupeHits(hits: WorkspaceSearchHit[]) {
-  const seen = new Set<string>()
-  return hits.filter((hit) => {
-    const key = `${hit.path}:${hit.line}:${hit.column}:${hit.text}`
-    if (seen.has(key)) return false
-    seen.add(key)
-    return true
-  })
 }

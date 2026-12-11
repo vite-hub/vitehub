@@ -1459,7 +1459,7 @@ export async function statVirtualSourcePath(
   }
 }
 
-export async function searchMaterializedStore(store: WorkspaceStore, query: WorkspaceSearchQuery): Promise<WorkspaceSearchHit[]> {
+export async function searchMaterializedStore(store: WorkspaceStore, query: WorkspaceSearchQuery, seenHits: Set<string>): Promise<WorkspaceSearchHit[]> {
   const limit = query.limit ?? 100
   const result: WorkspaceSearchHit[] = []
   const normalizedPaths = query.paths?.map(path => normalizeWorkspacePath(path))
@@ -1483,7 +1483,7 @@ export async function searchMaterializedStore(store: WorkspaceStore, query: Work
     const file = await store.readFile(entry.path)
     if (!file) continue
     const text = isWorkspaceBytes(file.content) ? new TextDecoder().decode(file.content) : file.content
-    result.push(...searchText(entry.path, text, { ...query, limit: limit - result.length }))
+    result.push(...searchText(entry.path, text, { ...query, limit: limit - result.length }, seenHits))
     if (result.length >= limit) break
   }
 
