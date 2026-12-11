@@ -66,7 +66,10 @@ function landingContract(source: string): string[] {
   for (const heading of ["## Use it when", "## Limits", "## Next"]) {
     if (!new RegExp(`^${heading}\\s*$`, "m").test(readerBody)) problems.push(`the page has ${heading}`);
   }
-  if (!/^::support-matrix\b/m.test(readerBody)) problems.push("the page has ::support-matrix");
+  const hostTable = /^## Hosts[ \t]*\n\n\| Host \| [^|\n]+ \|\n\| --- \| --- \|\n\| [^|\n]+ \| [^|\n]+ \|$/m;
+  if (!/^::support-matrix\b/m.test(readerBody) && !hostTable.test(readerBody)) {
+    problems.push("the page has a host support matrix");
+  }
   if (!/^::agent-only\b/m.test(markdown)) problems.push("the page has ::agent-only");
   const words = proseWords(readerBody);
   if (words < 90 || words > 180) problems.push(`the prose has 90 to 180 words, not ${words}`);
@@ -160,11 +163,20 @@ describe("landing template v2", () => {
       .replace("## Limits", "~~~md\n## Limits\n~~~")
       .replace('::support-matrix{features="kv"}\n::\n', "")
       .replace("::agent-only\n", '::agent-only\n::support-matrix{features="kv"}\n');
-    expect(landingContract(hidden)).toEqual(["the page has ## Limits", "the page has ::support-matrix"]);
+    expect(landingContract(hidden)).toEqual(["the page has ## Limits", "the page has a host support matrix"]);
   });
 
   it("accepts a page that follows the template", () => {
     expect(landingContract(v2Fixture)).toEqual([]);
+  });
+
+  it("accepts a Markdown host table for a product with its own host support", () => {
+    const table = v2Fixture.replace(
+      '::support-matrix{features="kv"}\n::',
+      "## Hosts\n\n| Host | Support |\n| --- | --- |\n| Node | Nuxt |",
+    );
+    expect(landingContract(table)).toEqual([]);
+    expect(landingContract(table.replace("## Hosts", "## Not a host matrix"))).toContain("the page has a host support matrix");
   });
 
   it("names each part that a page leaves out", () => {
@@ -178,7 +190,7 @@ describe("landing template v2", () => {
       "the hero sets install",
       "no ::code-tree repeats the demo code",
       "the page has ## Limits",
-      "the page has ::support-matrix",
+      "the page has a host support matrix",
       "the page has ::agent-only",
     ]);
   });

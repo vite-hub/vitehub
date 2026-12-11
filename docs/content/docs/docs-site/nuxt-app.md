@@ -143,7 +143,7 @@ The module also works in a Nuxt app without `vite-hub`. Install `@vite-hub/docs`
 pnpm add @vite-hub/docs
 ```
 
-```ts [nuxt.config.ts]
+```ts [standalone/nuxt.config.ts]
 export default defineNuxtConfig({
   modules: ['@vite-hub/docs/nuxt'],
   docs: { site: { name: 'Lumen' } },

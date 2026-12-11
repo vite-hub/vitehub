@@ -22,10 +22,10 @@ icon: i-lucide-library
 
 ## Hosts
 
-::support-matrix{rows="runtime-helpers"}
-::
-
-Runs on Nuxt apps deployed to Node or Cloudflare, with or without `vite-hub`.
+| Host | Docs site support |
+| --- | --- |
+| [Node](/docs/frameworks-hosts/node-self-hosted) | Nuxt, with or without `vite-hub` |
+| [Cloudflare](/docs/frameworks-hosts/cloudflare) | Nuxt, with or without `vite-hub` |
 
 ## What you get
 
@@ -46,12 +46,13 @@ See [Limits and errors](/docs/docs-site/limits-and-errors).
 ## Next
 
 - [Build your first docs site](/docs/docs-site/get-started)
+- [Use without ViteHub](/docs/docs-site/nuxt-app#use-without-vitehub)
 - [Read the server API](/docs/docs-site/server-api)
 
 ::agent-only
 `@vite-hub/docs` is a Nuxt module for documentation sites (used by vitehub.dev). Add `vite-hub/docs/nuxt` in `nuxt.config.ts` inside a ViteHub app, or `@vite-hub/docs/nuxt` standalone without `vite-hub` (import helpers like `createDocsManifest()` from `@vite-hub/docs/server`). Without `vite-hub/nuxt`, Comments and the docs assistant are unavailable.
 
-Install `@vite-hub/docs`, `@nuxt/ui`, `tailwindcss`, `comark`, `@comark/vue`, `@comark/html`, and `comark-ui` (plus `nitro` on Nuxt 4.7). Each folder in `content/docs/` is a section configured by `.navigation.yml`. Put agent-only instructions inside `::agent-only` blocks; they are omitted from HTML and included in `/raw/<page>.md`, `llms.txt`, and `/mcp`.
+Install `@vite-hub/docs`, `@nuxt/ui`, `tailwindcss`, `comark`, `@comark/vue`, `@comark/html`, and `comark-ui` (plus `nitro` on Nuxt 4.7). Each folder in `content/docs/` is a section configured by `.navigation.yml`. Put agent-only instructions inside `::agent-only` blocks; they are omitted from HTML and included in `/raw/<page>.md`, `/llms-full.txt`, and page responses from `/mcp`. `/llms.txt` lists the pages.
 
 Prove the site by loading a docs route in HTML, fetching `/raw/docs/<section>/<page>.md`, and checking `/llms.txt` and `DOCS_*` build diagnostics.
 ::
