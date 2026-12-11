@@ -5,23 +5,32 @@ import { timeZoneOffsetMinutes } from "../runtime/due.ts"
 const dayMs = 24 * 60 * 60_000
 const dayMinutes = 24 * 60
 const sampledDays = 2 * 366
-const utcCronCache = new Map<string, string | undefined>()
-const timeZoneOffsetsCache = new Map<string, readonly number[]>()
+interface TimeZoneSamples {
+  minute: string
+  offsets: readonly number[]
+  crons: Map<string, string | undefined>
+}
 
-function cachedTimeZoneOffsets(timeZone: string, dateKey: string, from: Date): readonly number[] {
-  const key = `${timeZone}\n${dateKey}`
-  const cached = timeZoneOffsetsCache.get(key)
-  if (cached) return cached
+const timeZoneSamples = new Map<string, TimeZoneSamples>()
+
+function samplesFor(timeZone: string, from: Date): TimeZoneSamples {
+  const minute = from.toISOString().slice(0, -8)
+  const cached = timeZoneSamples.get(timeZone)
+  if (cached?.minute === minute) return cached
   const offsets = new Set<number>()
   for (let day = 0; day <= sampledDays; day++) offsets.add(timeZoneOffsetMinutes(new Date(from.getTime() + day * dayMs), timeZone))
-  const sorted = [...offsets].sort((left, right) => left - right)
-  timeZoneOffsetsCache.set(key, sorted)
-  return sorted
+  const samples: TimeZoneSamples = {
+    minute,
+    offsets: [...offsets].sort((left, right) => left - right),
+    crons: new Map(),
+  }
+  timeZoneSamples.set(timeZone, samples)
+  return samples
 }
 
 /** Offsets, in minutes east of UTC, that `timeZone` uses in the two years from `from`. */
 export function timeZoneOffsets(timeZone: string, from: Date): number[] {
-  return [...cachedTimeZoneOffsets(timeZone, from.toISOString().slice(0, 10), from)]
+  return [...samplesFor(timeZone, from).offsets]
 }
 
 function sameValues(left: ReadonlySet<number>, right: readonly number[]): boolean {
@@ -41,12 +50,10 @@ function renderField(values: ReadonlySet<number>, size: number, declared: { fiel
  * skipped hour of a spring-forward day and both copies of a repeated hour wake the Schedule.
  */
 export function utcCronForTimeZone(cron: string, timeZone: string, from: Date = new Date()): string | undefined {
-  const dateKey = from.toISOString().slice(0, 10)
-  const key = `${cron}\n${timeZone}\n${dateKey}`
-  if (utcCronCache.has(key)) return utcCronCache.get(key)
-  const offsets = cachedTimeZoneOffsets(timeZone, dateKey, from)
+  const { crons, offsets } = samplesFor(timeZone, from)
+  if (crons.has(cron)) return crons.get(cron)
   const utcCron = offsets.length === 1 && offsets[0] === 0 ? undefined : expandCron(cron, offsets, timeZone)
-  utcCronCache.set(key, utcCron)
+  crons.set(cron, utcCron)
   return utcCron
 }
 
