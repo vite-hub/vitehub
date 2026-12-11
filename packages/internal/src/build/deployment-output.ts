@@ -192,7 +192,6 @@ interface ProviderDeploymentOutputReset {
   promise: Promise<void>
 }
 
-// SAFETY: ViteHub owns these symbol-like global registry keys and validates every stored value at the typed access sites below.
 const providerDeploymentOutputRegistry: typeof globalThis & {
   __vitehubProviderDeploymentOutputCompletedResets?: WeakMap<ProviderOutputCatalogType, ProviderDeploymentOutputReset>
   __vitehubProviderDeploymentOutputEnvironmentGenerations?: WeakMap<ProviderOutputCatalogType, WeakMap<object, ProviderDeploymentOutputGeneration>>
@@ -420,8 +419,7 @@ async function writeCloudflareDeploymentOutput(options: CloudflareDeploymentOutp
         hadPreviousStaticOutput = true
       }
       catch (error) {
-        // SAFETY: Node filesystem failures expose their stable error code through ErrnoException.
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+        if (!(typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT")) throw error
       }
     }
 
@@ -670,8 +668,7 @@ async function writeNetlifyDeploymentOutput(options: NetlifyDeploymentOutputOpti
     await cp(outputRoot, stagedOutputRoot, { recursive: true })
   }
   catch (error) {
-    // SAFETY: Node filesystem failures expose their stable error code through ErrnoException.
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+    if (!(typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT")) throw error
   }
   const functionWrites = (options.functions ?? []).map(async (func) => {
     const outfile = resolveNetlifyFunctionFile(functionsRoot, func.functionName)
