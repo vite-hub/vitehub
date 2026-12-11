@@ -159,7 +159,8 @@
     "get-tsconfig": "^4.14.3",
     "jiti": "catalog:unjs",
     "nostics": "catalog:runtime",
-    "pathe": "catalog:unjs"
+    "pathe": "catalog:unjs",
+    "valibot": "catalog:runtime"
   },
   "devDependencies": {
     "@electric-sql/pglite": "catalog:database",

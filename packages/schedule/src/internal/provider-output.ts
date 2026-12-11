@@ -25,6 +25,7 @@ import type { DiscoveredScheduleDefinition } from "../types.ts"
 import { scheduleErrorDiagnostics } from "../error-diagnostics.ts"
 import { isIanaTimeZone } from "@vite-hub/internal/runtime/time-zone"
 import { isRecord } from "@vite-hub/internal/object"
+import * as v from "valibot"
 
 export const schedulePackageName = "@vite-hub/schedule"
 const scheduleStaticRuntimeImport = "@vite-hub/schedule/internal/runtime/static"
@@ -924,6 +925,13 @@ interface CloudflareOutputState {
   main: string
 }
 
+const cloudflareOutputStateSchema = v.object({
+  crons: v.array(v.string()),
+  main: v.pipe(v.string(), v.nonEmpty()),
+})
+
+const wranglerConfigRecordSchema = v.record(v.string(), v.unknown())
+
 async function readCloudflareOutputState(file: string): Promise<CloudflareOutputState | undefined> {
   let source: string
   try {
@@ -934,9 +942,9 @@ async function readCloudflareOutputState(file: string): Promise<CloudflareOutput
     throw error
   }
   try {
-    const state = JSON.parse(source) as Partial<CloudflareOutputState>
-    if (!Array.isArray(state.crons) || state.crons.some(cron => typeof cron !== "string") || typeof state.main !== "string" || !state.main) return
-    return { crons: state.crons, main: state.main }
+    const raw: unknown = JSON.parse(source)
+    const parsed = v.safeParse(cloudflareOutputStateSchema, raw)
+    return parsed.success ? parsed.output : undefined
   }
   catch {
     return
@@ -966,7 +974,8 @@ async function cleanCloudflareScheduleOutput(rootDir: string, stateFile: string,
   }
 
   if (configSource !== undefined) {
-    const config = JSON.parse(configSource) as Record<string, unknown>
+    const rawConfig: unknown = JSON.parse(configSource)
+    const config = v.parse(wranglerConfigRecordSchema, rawConfig)
     const triggers = typeof config.triggers === "object" && config.triggers !== null
       ? config.triggers as Record<string, unknown>
       : undefined

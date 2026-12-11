@@ -1,6 +1,7 @@
 import { and, desc, eq, is, lt, ne, or, sql } from "drizzle-orm"
 import { bigint, index as pgIndex, pgTable, PgDatabase, text as pgText } from "drizzle-orm/pg-core"
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
+import * as v from "valibot"
 
 import { formsDiagnostics, isFormsDiagnostic } from "./errors.ts"
 
@@ -76,19 +77,35 @@ export type FormsDatabase = FormsSqliteDatabase | FormsPostgresDatabase
 
 type Row = typeof formSubmissions.$inferSelect
 
-function parse<T>(value: string | null): T | null {
-  return value === null ? null : JSON.parse(value) as T
+const formAnchorSchema = v.object({
+  exact: v.string(),
+  prefix: v.string(),
+  selector: v.string(),
+  suffix: v.string(),
+})
+
+const formUserSchema = v.object({
+  email: v.optional(v.string()),
+  id: v.string(),
+  name: v.optional(v.string()),
+})
+
+function parse<T>(value: string | null, schema: v.GenericSchema<unknown, T>): T | null {
+  if (value === null) return null
+  const raw: unknown = JSON.parse(value)
+  return v.parse(schema, raw)
 }
 
 function toSubmission(row: Row): FormSubmission | undefined {
   if (row.status === "pending") return undefined
+  const data: unknown = JSON.parse(row.data)
   return {
     id: row.id,
     form: row.form,
-    data: JSON.parse(row.data),
+    data,
     page: row.page,
-    anchor: parse<FormAnchor>(row.anchor),
-    user: parse<FormUser>(row.user),
+    anchor: parse<FormAnchor>(row.anchor, formAnchorSchema),
+    user: parse<FormUser>(row.user, formUserSchema),
     status: row.status,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,

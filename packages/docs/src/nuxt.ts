@@ -28,6 +28,7 @@ import { sizeOf } from "comark-zoom/size"
 import { defu } from "defu"
 import { formatDiagnostic } from "nostics"
 import { addRoute, createRouter, findAllRoutes, routeToRegExp } from "rou3"
+import * as v from "valibot"
 
 import { setupDocsAssistant } from "./assistant-nuxt.ts"
 import { docsCommentsDependencies, type DocsCommentsOptions } from "./comments-nuxt.ts"
@@ -1181,13 +1182,32 @@ function mockedExportsProxy(): string {
   return createRequire(dependency("nuxt-og-image")).resolve("mocked-exports/proxy-mjs")
 }
 
+const packageNameSchema = v.object({
+  name: v.optional(v.string()),
+})
+
+const packageStyleExportsSchema = v.object({
+  exports: v.object({
+    ".": v.object({
+      style: v.string(),
+    }),
+  }),
+})
+
+function readPackageName(file: string): string | undefined {
+  const raw: unknown = JSON.parse(readFileSync(file, "utf8"))
+  const parsed = v.safeParse(packageNameSchema, raw)
+  return parsed.success ? parsed.output.name : undefined
+}
+
 function stylesheet(name: string): string {
   let root = dirname(fileURLToPath(import.meta.resolve(name)))
-  while (!existsSync(join(root, "package.json")) || JSON.parse(readFileSync(join(root, "package.json"), "utf8")).name !== name) {
+  while (!existsSync(join(root, "package.json")) || readPackageName(join(root, "package.json")) !== name) {
     if (dirname(root) === root) throw invariantError(`a resolved package has a package.json above its entry, but ${name} has none`)
     root = dirname(root)
   }
-  const { exports } = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { exports: { ".": { style: string } } }
+  const raw: unknown = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
+  const { exports } = v.parse(packageStyleExportsSchema, raw)
   return join(root, exports["."].style)
 }
 

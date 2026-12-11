@@ -71,7 +71,8 @@
   "dependencies": {
     "@msgpack/msgpack": "catalog:browser",
     "@webcontainer/api": "catalog:browser",
-    "nostics": "catalog:runtime"
+    "nostics": "catalog:runtime",
+    "valibot": "catalog:runtime"
   },
   "devDependencies": {
     "@types/node": "catalog:tooling",

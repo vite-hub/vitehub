@@ -100,6 +100,7 @@
     "rou3": "^1.0.0",
     "shiki": "^4.6.0",
     "ultrahtml": "^1.7.0",
+    "valibot": "catalog:runtime",
     "yaml": "catalog:tooling",
     "zod": "catalog:runtime"
   },

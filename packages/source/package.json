@@ -81,7 +81,8 @@
     "@vite-hub/runtime": "workspace:*",
     "mrmime": "catalog:workspace",
     "nostics": "catalog:runtime",
-    "ocache": "catalog:unjs"
+    "ocache": "catalog:unjs",
+    "valibot": "catalog:runtime"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "catalog:ai",
@@ -97,7 +98,6 @@
     "tinyglobby": "catalog:workspace",
     "typescript": "catalog:tooling",
     "vite": "catalog:vite",
-    "valibot": "catalog:runtime",
     "vite-plus": "catalog:tooling",
     "vitest": "catalog:tooling",
     "vue": "catalog:ui"

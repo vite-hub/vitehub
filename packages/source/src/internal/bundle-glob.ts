@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises"
 import { gzipSync } from "node:zlib"
+import * as v from "valibot"
 
 import { collectGlobFiles, globFilePath, resolveGlobInput } from "../sources/glob.ts"
 
@@ -163,9 +164,25 @@ export function renderBundledGlob(filesModule: string, entries: Record<string, U
   ].join("\n")
 }
 
+const globSourceOptionsSchema = v.object({
+  cwd: v.optional(v.string()),
+  dot: v.optional(v.boolean()),
+  followSymlinks: v.optional(v.boolean()),
+  ignore: v.optional(v.union([v.string(), v.array(v.string())])),
+  include: v.union([v.string(), v.array(v.string())]),
+  keyCache: v.optional(v.boolean()),
+  prefix: v.optional(v.string()),
+})
+
+const bundledGlobPayloadSchema = v.object({
+  filesModule: v.string(),
+  input: v.union([v.string(), globSourceOptionsSchema]),
+})
+
 /** Loads a generated module by its id. */
 export async function loadBundledGlob(id: string, rootDir: string): Promise<{ code: string, watched: string[] }> {
-  const { filesModule, input } = JSON.parse(decodeURIComponent(id.slice(BUNDLED_GLOB_ID.length))) as { filesModule: string, input: GlobInput }
+  const raw: unknown = JSON.parse(decodeURIComponent(id.slice(BUNDLED_GLOB_ID.length)))
+  const { filesModule, input } = v.parse(bundledGlobPayloadSchema, raw)
   const { entries, prefix, watched } = await collectBundledGlob(input, rootDir)
   return { code: renderBundledGlob(filesModule, entries, prefix), watched }
 }

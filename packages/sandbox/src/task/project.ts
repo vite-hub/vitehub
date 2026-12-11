@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { glob, readFile, realpath, stat } from 'node:fs/promises'
 import { dirname, relative, resolve } from 'node:path'
 import picomatch from 'picomatch'
+import * as v from 'valibot'
 import type { Duration } from '@vite-hub/runtime/duration'
 import { readSandboxTaskTimeout } from './timeout.ts'
 import type { SandboxTaskProjectOptions } from './module-types'
@@ -111,9 +112,21 @@ function installArgs(manager: SandboxTaskPackageManager, hasLockfile: boolean, d
   return hasLockfile ? ['install', '--frozen-lockfile'] : ['install']
 }
 
+const packageManifestSchema = v.object({
+  dependencies: v.optional(v.record(v.string(), v.string())),
+  devDependencies: v.optional(v.record(v.string(), v.string())),
+  name: v.optional(v.string()),
+  optionalDependencies: v.optional(v.record(v.string(), v.string())),
+  packageManager: v.optional(v.unknown()),
+  peerDependencies: v.optional(v.record(v.string(), v.string())),
+  pnpm: v.optional(v.unknown()),
+  vitehub: v.optional(v.unknown()),
+})
+
 function parseManifest(source: string, path: string): PackageManifest {
   try {
-    return JSON.parse(source) as PackageManifest
+    const raw: unknown = JSON.parse(source)
+    return v.parse(packageManifestSchema, raw)
   }
   catch (error) {
     throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0056({ message: `[vitehub] Sandbox package manifest is invalid JSON: ${path}`, cause: error })

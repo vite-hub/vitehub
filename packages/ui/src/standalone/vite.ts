@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { invariant } from "@vite-hub/internal/invariant";
+import * as v from "valibot";
 import { normalizePath, type Plugin } from "vite";
 
 import { iconShapes } from "../internal/icon-shapes.ts";
@@ -15,6 +16,11 @@ const uiSdkPrefix = `${normalizePath(resolve(source, "ui-sdk"))}/`;
 const virtualIcons = "virtual:vitehub-ui-icons";
 const standInSet = "\0vitehub-ui-standalone-components";
 const unusedStyles = /@import\s+["'](?:katex\/dist\/katex\.min\.css|comark-chat\/style\.css|@xterm\/xterm\/css\/xterm\.css)["']/;
+
+const lucideIconSetSchema = v.object({
+  aliases: v.optional(v.record(v.string(), v.object({ parent: v.string() }))),
+  icons: v.record(v.string(), v.object({ body: v.string() })),
+});
 
 const standIns = ["ViteHubButton", "ViteHubIcon", "ViteHubModal", "ViteHubTooltip"];
 const empty = ["ViteHubDropdownMenu", "ViteHubInput", "ViteHubTabs"];
@@ -76,7 +82,8 @@ export function standaloneUI(): Plugin {
         }
         if (id !== `\0${virtualIcons}`) return undefined;
         const require = createRequire(import.meta.url);
-        const set = JSON.parse(readFileSync(require.resolve("@iconify-json/lucide/icons.json"), "utf8")) as { aliases?: Record<string, { parent: string }>, icons: Record<string, { body: string }> };
+        const rawSet: unknown = JSON.parse(readFileSync(require.resolve("@iconify-json/lucide/icons.json"), "utf8"));
+        const set = v.parse(lucideIconSetSchema, rawSet);
         const bodies = Object.fromEntries(Object.entries(icons).map(([className, name]) => {
           const icon = set.icons[name] ?? set.icons[set.aliases?.[name]?.parent ?? ""];
           invariant(icon, `the pinned Lucide set has the icon "${name}" of the fixed icon list`);

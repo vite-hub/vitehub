@@ -1,4 +1,14 @@
 import { isObject } from "@vite-hub/internal/object"
+import * as v from "valibot"
+
+const lockfilePackageEntrySchema = v.looseObject({
+  integrity: v.optional(v.string()),
+  resolved: v.optional(v.string()),
+})
+
+const lockfileSchema = v.looseObject({
+  packages: v.optional(v.record(v.string(), lockfilePackageEntrySchema)),
+})
 /** Dependencies named like this install a wasm build. They are aliases, so the lockfile pins them with the rest. */
 export const aliasPrefix = "vitehub-wasm-"
 
@@ -28,7 +38,8 @@ export function sameRecord(a: Record<string, string>, b: Record<string, string>)
  * the lockfile would fail `npm ci` after a rebuild, so leave it out; registry packages keep theirs.
  */
 export function withoutTarballIntegrity(lockfile: string): string {
-  const lock: { packages?: Record<string, { resolved?: string, integrity?: string }> } = JSON.parse(lockfile)
+  const raw: unknown = JSON.parse(lockfile)
+  const lock = v.parse(lockfileSchema, raw)
   for (const entry of Object.values(lock.packages ?? {})) {
     if (entry.resolved?.startsWith("file:")) delete entry.integrity
   }
@@ -48,7 +59,8 @@ export function lockedFiles(lockfile: string): string[] {
  * reads each tarball again and keeps the registry versions.
  */
 export function withoutFilePackages(lockfile: string): string {
-  const lock: { packages?: Record<string, { resolved?: string }> } = JSON.parse(lockfile)
+  const raw: unknown = JSON.parse(lockfile)
+  const lock = v.parse(lockfileSchema, raw)
   const packages = lock.packages ?? {}
   for (const [path, entry] of Object.entries(packages)) {
     if (entry.resolved?.startsWith("file:")) delete packages[path]

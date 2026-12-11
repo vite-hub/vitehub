@@ -7115,101 +7115,6 @@
     },
     {
       "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/blob/src/drivers/fs.ts",
-      "fingerprint": "41537cc339b3789a1f5a17ea7ac98b4cd56b2f16ceefc291fff42cf28a70f070"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/cli/src/setup/session.ts",
-      "fingerprint": "2d4bf74fdc52a337056a5869fcc156820bbf1e2ac0fbb175165df923fd863992"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/comments/src/operations-core/store.ts",
-      "fingerprint": "ea921f6cd392395ad60451fc3f952647b78a039d5ed070ff1bea3b22f96506ab"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/content/src/snapshots.ts",
-      "fingerprint": "b4673eab041833ded76eb9e8745a3af7ef86f1afa5a5de3cae493a08e6a73671"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/database/src/cli.ts",
-      "fingerprint": "2ed8e722850a294e72953a6ea7cf2b107fc685b0c686b4ef3bc1c3c66e408040"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/database/src/cli.ts",
-      "fingerprint": "8b5c54ec4ad1e55091179cb00f1b5dee62d8ebd18df8ccb16bb7ff101bd32b31"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/database/src/cli.ts",
-      "fingerprint": "c997d8c098a9f18e5c10b7f6629139b36ebfa5e714e986724261972e98b787e7"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/database/src/cli.ts",
-      "fingerprint": "db2dbaa1fa49296895c7c05b936cd8dcd126148efca3cc96e6e2e393afa4e87f"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/docs/src/nuxt.ts",
-      "fingerprint": "d5ea147e88a69e3f2b353b33bb6290709ec79e288f02f7f67b1f723eda224682"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/docs/src/nuxt.ts",
-      "fingerprint": "ec77a6fb90855f6f0a0fcd808520d143b6ebaf0bb09130de14da045b0b89c369"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/forms/src/database.ts",
-      "fingerprint": "cba4054a3480b1af1daa3fb109560bc4d8b0d088c76022ff4242eddc1858bc21"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/internal/src/workspace-inventory.ts",
-      "fingerprint": "ac70faef5464abbbf062bbcd5bb761da75234ddf3102e8411af2f922f5506701"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/sandbox/src/cloudflare.ts",
-      "fingerprint": "3c7b59a99a0c20d582f3d5d8bb3223b755e3aaf5d93c0aac39fba1ae0c044501"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/sandbox/src/task/internal/package-entry.ts",
-      "fingerprint": "bf8b3e03cabfd7f10975a0995fb673ff2cbd29b59d1581765897d3015a3bd0cf"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/sandbox/src/task/internal/runtime-preparation.ts",
-      "fingerprint": "658b3edc706d6626d305838f55d4f4a2f32dbfd9a087581b5d65bfa10ee6b02b"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/sandbox/src/task/project.ts",
-      "fingerprint": "b5ca16103bc10a61687e87b8f8017e81a7375af0b344eeede02c9b32c6e7f89c"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/schedule/src/internal/provider-output.ts",
-      "fingerprint": "36d15e6be870dfbfbec095cd505acfa5507bc31f5fc5f14243536879dc1d691d"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/source/src/internal/bundle-glob.ts",
-      "fingerprint": "3b050002524f02e4d7ecc82e72458a809cdaae8a4d6d7552f1e155e0576d2d99"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/ui/src/standalone/vite.ts",
-      "fingerprint": "e2dbe8ac60c7c373ffe6bbbca49bd358bf65617b80b44ee4ff5094df4f2228ba"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
       "file": "packages/vite-hub/src/console/runtime/client/project-session.ts",
       "fingerprint": "4a0c85377c3a95eed594889c5e9aab5b59eef202dea3f23f9c510e0b13e29c2c"
     },
@@ -7232,26 +7137,6 @@
       "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
       "file": "packages/vite-hub/src/version.ts",
       "fingerprint": "85ebc77fe733c4f595cee9ec9c0b75c98f4fea28a2c164195f54d9b91339b28d"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/web-container/src/lockfile.ts",
-      "fingerprint": "d79ee93c8ef84c61237d9a2df4085ffee7608fc7f03fe6ba962203194d55842e"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/web-container/src/lockfile.ts",
-      "fingerprint": "f31842d45e55693bf1a9811fcc7927b0327bf551bbcc6e1bec8bfedba0f2561b"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/web-container/src/snapshot.ts",
-      "fingerprint": "813586e6b3cd57b1c6d6ebccb4df231f89f18dac800071070b576b8d0887ab2f"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/workspace/src/cli.ts",
-      "fingerprint": "5beec50d939d760ef41c4ac62fe0fc8b784b3efaf69ae2516bdc71e0afd0eb0e"
     },
     {
       "ruleId": "typescript/evidence/no-caller-chosen-result-type",

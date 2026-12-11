@@ -5,6 +5,7 @@ import { promisify } from "node:util"
 import { gzipSync } from "node:zlib"
 import { encode } from "@msgpack/msgpack"
 import { invariant } from "@vite-hub/internal/invariant"
+import * as v from "valibot"
 
 import { webContainerErrorDiagnostics } from "./error-diagnostics.ts"
 import { snapshotLinksFile, type SnapshotLinks } from "./links.ts"
@@ -22,6 +23,11 @@ const wasmBuilds: Record<string, string> = {
 const wasmBindings: Record<string, string> = {
   rolldown: "@rolldown/binding-wasm32-wasi",
 }
+
+const manifestSchema = v.looseObject({
+  dependencies: v.optional(v.record(v.string(), v.string())),
+  optionalDependencies: v.optional(v.record(v.string(), v.string())),
+})
 
 export interface CreateNodeModulesSnapshotOptions {
   /** A folder with the `package.json` (and `.npmrc`) of the app. The install writes `node_modules` here and preserves `package.json`. */
@@ -65,7 +71,8 @@ export async function createNodeModulesSnapshot(options: CreateNodeModulesSnapsh
   const manifestPath = join(dir, "package.json")
   const lockPath = join(dir, "package-lock.json")
   const originalManifest = await readFile(manifestPath)
-  const manifest: Manifest = JSON.parse(originalManifest.toString("utf8"))
+  const rawManifest: unknown = JSON.parse(originalManifest.toString("utf8"))
+  const manifest: Manifest = v.parse(manifestSchema, rawManifest)
   const frozen = options.lockfile !== undefined && options.frozenLockfile !== false
   let aliases = options.lockfile === undefined ? {} : lockedAliases(options.lockfile)
   if (frozen && options.lockfile !== undefined) {

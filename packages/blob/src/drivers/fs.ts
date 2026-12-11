@@ -64,6 +64,11 @@ const fsBlobGenerationSchema = object({
 
 const fsBlobHashSchema = object({ contentHash: string(), fileVersion: string() })
 
+const fsMultipartStateSchema = object({
+  ...fsBlobMetadataSchema.entries,
+  pathname: string(),
+})
+
 interface FsBlobEntry {
   contentHash: string
   meta: FsBlobMetadata
@@ -854,8 +859,12 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
       await assertNoSymlinkPath(root, statePath)
       let state: FsMultipartState
       try {
-        // doctor-disable-next-line typescript/boundaries/no-unvalidated-deserialization -- The state file is written by this driver and its pathname and upload ID are checked below.
-        state = JSON.parse(await readFile(statePath, "utf8")) as FsMultipartState
+        const raw: unknown = JSON.parse(await readFile(statePath, "utf8"))
+        const parsed = safeParse(fsMultipartStateSchema, raw)
+        if (!parsed.success) {
+          throw blobErrorDiagnostics.BLOB_MULTIPART_UPLOAD_UNKNOWN({ message: `Multipart upload ${uploadId} has invalid state.` })
+        }
+        state = parsed.output
       }
       catch (error) {
         if (isNotFound(error)) throw blobErrorDiagnostics.BLOB_MULTIPART_UPLOAD_UNKNOWN({ message: `Unknown multipart upload: ${uploadId}` })

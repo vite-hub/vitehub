@@ -7,7 +7,6 @@ import type { DatabaseOptions } from "./types.ts"
 import type { ResolvedDBViteConfig, ResolvedDrizzleDatabaseConfig } from "./types.ts"
 import type { ViteHubCliContributor as SharedViteHubCliContributor, ViteHubCliSeed, ViteHubCliSeedOptions } from "@vite-hub/internal/cli"
 import type { AdoptedMigration, MigrationPlan, MigrationPlanResult } from "./internal/migration-plan.ts"
-import type { SqliteSnapshot } from "./internal/snapshot-uniques.ts"
 import type { SnapshotEntity } from "./internal/owned-tables.ts"
 
 import { dirname, isAbsolute, join, relative, resolve } from "pathe"
@@ -24,6 +23,7 @@ import { runsOnPglite } from "./runtime/postgres-env.ts"
 import { readOldMigrationsLayout } from "./internal/migrations-layout.ts"
 import { addStatementBreakpoints, isNoTransactionMigration, migrationParts, publicPostgresTablesCreatedBySql, splitSqlStatements } from "./internal/migration-sql.ts"
 import { postgresSnapshotDeltas, selectKeptTables } from "./internal/owned-tables.ts"
+import { parseDrizzleExplainOutput, parseDrizzleKitPackage, parseHintsJson, parsePartialSqliteSnapshot, parseSnapshotRecord, parseSqliteSnapshot, tryParseSqliteSnapshot } from "./internal/cli-schemas.ts"
 
 import type { OldMigrationsLayout } from "./internal/migrations-layout.ts"
 
@@ -588,7 +588,7 @@ function resolveDrizzleKitFromRoot(projectRoot: string): DrizzleKitInstall | und
     return
   }
   if (!packageJsonFile) return
-  const { bin, version } = JSON.parse(readFileSync(packageJsonFile, "utf8")) as { bin?: string | Record<string, string>, version?: string }
+  const { bin, version } = parseDrizzleKitPackage(readFileSync(packageJsonFile, "utf8"))
   const file = typeof bin === "string" ? bin : bin?.["drizzle-kit"]
   return file ? { bin: resolve(dirname(packageJsonFile), file), ...(version ? { version } : {}) } : undefined
 }
@@ -1126,7 +1126,7 @@ async function readSchemaSnapshot(
     const generated = (await listMigrationFolders(join(dir, "out")))[0]
     if (result.exitCode !== 0) return undefined
     if (!generated) return null
-    return JSON.parse(await readFile(join(dir, "out", generated, "snapshot.json"), "utf8")) as Record<string, unknown>
+    return parseSnapshotRecord(await readFile(join(dir, "out", generated, "snapshot.json"), "utf8"))
   }
   finally {
     await rm(dir, { force: true, recursive: true })
@@ -1315,7 +1315,7 @@ async function markConvertedCasedUniques(context: ViteHubCliContext, database: s
 async function hasUnrecordedUniques(migrationsDir: string): Promise<boolean> {
   const file = (await listMigrationFolders(migrationsDir)).sort().reverse().map(folder => join(migrationsDir, folder, "snapshot.json")).find(existsSync)
   if (!file) return false
-  const snapshot = JSON.parse(await readFile(file, "utf8")) as Partial<SqliteSnapshot>
+  const snapshot = parsePartialSqliteSnapshot(await readFile(file, "utf8"))
   if (!Array.isArray(snapshot.ddl)) return false
   const { hasKit0UniqueIndexes } = await import("./internal/snapshot-uniques.ts")
   return hasKit0UniqueIndexes({ ddl: snapshot.ddl })
@@ -1325,8 +1325,8 @@ async function recordConvertedUniques(
   context: ViteHubCliContext,
   { bin, configFile, database, migrationsDir, projectRoot }: { bin: string, configFile: string, database: string, migrationsDir: string, projectRoot: string },
 ): Promise<void> {
-  const schema = await readSchemaSnapshot(context, { bin, configFile, projectRoot })
-  if (!Array.isArray(schema?.ddl)) {
+  const schema = tryParseSqliteSnapshot(await readSchemaSnapshot(context, { bin, configFile, projectRoot }))
+  if (!schema) {
     context.stderr.write(`[vitehub] Database "${database}": drizzle-kit could not read the current Database Definitions, so the converted snapshots keep each \`.unique()\` column of Drizzle Kit 0.x as a unique index. If the next \`vitehub database generate\` rebuilds tables only to add UNIQUE constraints, declare these columns with \`uniqueIndex()\` and the index names of the old migrations.\n`)
     return
   }
@@ -1335,8 +1335,8 @@ async function recordConvertedUniques(
   for (const folder of await listMigrationFolders(migrationsDir)) {
     const file = join(migrationsDir, folder, "snapshot.json")
     if (!existsSync(file)) continue
-    const snapshot = JSON.parse(await readFile(file, "utf8")) as { ddl: Parameters<typeof recordUniqueIndexesAsConstraints>[0]["ddl"] }
-    const count = recordUniqueIndexesAsConstraints(snapshot, schema as typeof snapshot)
+    const snapshot = parseSqliteSnapshot(await readFile(file, "utf8"))
+    const count = recordUniqueIndexesAsConstraints(snapshot, schema)
     if (!count) continue
     replaced = Math.max(replaced, count)
     await writeFile(file, JSON.stringify(snapshot, null, 2))
@@ -1513,7 +1513,7 @@ function generateRetry(args: string[]): { command: string, hints: unknown[], hin
     }
     const value = inline ?? args[++index] ?? ""
     if (option === "--hints-file") hintsFile = value
-    else hints = JSON.parse(value) as unknown[]
+    else hints = parseHintsJson(value)
   }
   return { command: command.join(" "), hints, ...(hintsFile ? { hintsFile } : {}) }
 }
@@ -1534,7 +1534,7 @@ async function readAmbiguousChanges(
   })
   const line = result.stdout?.split("\n").findLast(line => line.startsWith("{"))
   if (!line) return []
-  const output = JSON.parse(line) as { status?: string, unresolved?: Array<{ entity?: string[], kind?: string, type?: string }> }
+  const output = parseDrizzleExplainOutput(line)
   return (output.unresolved ?? []).flatMap(item => item.type === "rename_or_create" && item.kind && item.entity ? [{ entity: item.entity, kind: item.kind }] : [])
 }
 

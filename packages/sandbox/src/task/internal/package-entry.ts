@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { dirname, join, normalize } from 'node:path/posix'
+import * as v from 'valibot'
 import {
   findCommonJSImportEqualsSpecifiers,
   findExecutableCommonJSModuleSpecifiers,
@@ -44,13 +45,24 @@ function projectFileSource(project: SandboxTaskProject, path: string) {
   return Buffer.from(file.contents, file.encoding).toString()
 }
 
-function parseRuntimeManifest(project: SandboxTaskProject, path: string) {
+const packageRuntimeManifestSchema = v.object({
+  dependencies: v.optional(v.record(v.string(), v.string())),
+  devDependencies: v.optional(v.record(v.string(), v.string())),
+  exports: v.optional(v.unknown()),
+  imports: v.optional(v.unknown()),
+  main: v.optional(v.unknown()),
+  name: v.optional(v.unknown()),
+  optionalDependencies: v.optional(v.record(v.string(), v.string())),
+  peerDependencies: v.optional(v.record(v.string(), v.string())),
+  type: v.optional(v.unknown()),
+})
+
+function parseRuntimeManifest(project: SandboxTaskProject, path: string): PackageRuntimeManifest {
   try {
-    return JSON.parse(projectFileSource(project, path)) as PackageRuntimeManifest
+    const raw: unknown = JSON.parse(projectFileSource(project, path))
+    return v.parse(packageRuntimeManifestSchema, raw)
   } catch (error) {
-    throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0016({ message: `[vitehub] Sandbox package manifest is invalid JSON: ${path}`, ...{
-      cause: error,
-    } })
+    throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0016({ message: `[vitehub] Sandbox package manifest is invalid JSON: ${path}`, cause: error })
   }
 }
 

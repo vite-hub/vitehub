@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, gt, inArray, is, isNotNull, lt, lte, or, sql } from "drizzle-orm"
 import { PgTable } from "drizzle-orm/pg-core"
+import * as v from "valibot"
 import type { SQL, SQLWrapper } from "drizzle-orm"
 import type { LibSQLDatabase } from "drizzle-orm/libsql"
 
@@ -49,11 +50,105 @@ function chunks<T>(items: readonly T[]): T[][] {
   return result
 }
 
-function parseJson<T>(value: string | null, fallback: T): T {
+const stringArraySchema = v.array(v.string())
+
+const commentActorSchema = v.object({
+  id: v.string(),
+  image: v.optional(v.string()),
+  name: v.optional(v.string()),
+  url: v.optional(v.string()),
+  via: v.optional(v.string()),
+})
+
+const commentUserSchema = v.object({
+  guest: v.optional(v.boolean()),
+  id: v.string(),
+  image: v.optional(v.string()),
+  name: v.optional(v.string()),
+})
+
+const commentResolvedBySchema = v.object({
+  ...commentUserSchema.entries,
+  actor: v.optional(commentActorSchema),
+})
+
+const commentAnchorSchema = v.variant("kind", [
+  v.object({ kind: v.literal("page") }),
+  v.object({
+    field: v.optional(v.string()),
+    kind: v.literal("element"),
+    label: v.optional(v.string()),
+    page: v.optional(v.object({ x: v.number(), y: v.number() })),
+    selector: v.string(),
+    viewport: v.optional(v.object({ width: v.number() })),
+    x: v.number(),
+    y: v.number(),
+  }),
+  v.object({
+    exact: v.string(),
+    kind: v.literal("text"),
+    prefix: v.string(),
+    selector: v.string(),
+    suffix: v.string(),
+  }),
+  v.object({
+    height: v.number(),
+    kind: v.literal("area"),
+    selector: v.string(),
+    width: v.number(),
+    x: v.number(),
+    y: v.number(),
+  }),
+  v.object({
+    height: v.optional(v.number()),
+    kind: v.literal("image"),
+    selector: v.string(),
+    width: v.optional(v.number()),
+    x: v.number(),
+    y: v.number(),
+  }),
+])
+
+const commentMetadataSchema = v.record(v.string(), v.nullable(v.union([v.string(), v.number(), v.boolean()])))
+
+const commentContextSchema = v.object({
+  build: v.optional(v.object({
+    branch: v.optional(v.string()),
+    commit: v.optional(v.string()),
+    pullRequest: v.optional(v.number()),
+    repository: v.optional(v.string()),
+  })),
+  components: v.optional(v.array(v.object({
+    files: v.optional(v.array(v.string())),
+    name: v.string(),
+  }))),
+  element: v.optional(v.object({
+    classes: v.optional(v.array(v.string())),
+    id: v.optional(v.string()),
+    name: v.optional(v.string()),
+    role: v.optional(v.string()),
+    tag: v.string(),
+    testId: v.optional(v.string()),
+  })),
+  environment: v.optional(v.object({
+    colorScheme: v.optional(v.picklist(["light", "dark"])),
+    devicePixelRatio: v.number(),
+    language: v.optional(v.string()),
+    timeZone: v.optional(v.string()),
+    userAgent: v.string(),
+    viewport: v.object({ height: v.number(), width: v.number() }),
+  })),
+  route: v.optional(v.string()),
+  title: v.optional(v.string()),
+  url: v.string(),
+})
+
+function parseJson<T>(value: string | null, schema: v.GenericSchema<unknown, T>, fallback: T): T {
   if (!value) return fallback
   try {
-    // SAFETY: The store wrote this JSON itself, from the typed values of the same field.
-    return JSON.parse(value) as T
+    const raw: unknown = JSON.parse(value)
+    const parsed = v.safeParse(schema, raw)
+    return parsed.success ? parsed.output : fallback
   }
   catch {
     return fallback
@@ -66,14 +161,14 @@ function user(id: string, name: string | null, image: string | null): CommentUse
 }
 
 function messageOf(row: MessageRow): CommentMessage {
-  const actor = parseJson<CommentActor | undefined>(row.actor, undefined)
+  const actor = parseJson<CommentActor | undefined>(row.actor, commentActorSchema, undefined)
   return {
-    attachments: parseJson<string[]>(row.attachments, []),
+    attachments: parseJson<string[]>(row.attachments, stringArraySchema, []),
     author: user(row.authorId, row.authorName, row.authorImage),
     body: row.body,
     createdAt: row.createdAt,
     id: row.id,
-    mentions: parseJson<string[]>(row.mentions, []),
+    mentions: parseJson<string[]>(row.mentions, stringArraySchema, []),
     threadId: row.threadId,
     ...(actor ? { actor } : {}),
     ...(row.editedAt === null ? {} : { editedAt: row.editedAt }),
@@ -90,18 +185,18 @@ function groupMessages(byThread: Map<string, CommentMessage[]>, rows: MessageRow
 }
 
 function resolver(json: string | null): Pick<CommentThread, "resolvedBy" | "resolvedActor"> {
-  const found = parseJson<(CommentUser & { actor?: CommentActor }) | undefined>(json, undefined)
+  const found = parseJson<(CommentUser & { actor?: CommentActor }) | undefined>(json, commentResolvedBySchema, undefined)
   if (!found) return {}
   const { actor, ...by } = found
   return { resolvedBy: by, ...(actor ? { resolvedActor: actor } : {}) }
 }
 
 function threadOf(row: ThreadRow, messages: CommentMessage[]): CommentThread {
-  const actor = parseJson<CommentActor | undefined>(row.actor, undefined)
-  const metadata = parseJson<CommentMetadata | undefined>(row.metadata, undefined)
-  const context = parseJson<CommentContext | undefined>(row.context, undefined)
+  const actor = parseJson<CommentActor | undefined>(row.actor, commentActorSchema, undefined)
+  const metadata = parseJson<CommentMetadata | undefined>(row.metadata, commentMetadataSchema, undefined)
+  const context = parseJson<CommentContext | undefined>(row.context, commentContextSchema, undefined)
   return {
-    anchor: parseJson<CommentAnchor>(row.anchor, { kind: "page" }),
+    anchor: parseJson<CommentAnchor>(row.anchor, commentAnchorSchema, { kind: "page" }),
     author: user(row.authorId, row.authorName, row.authorImage),
     createdAt: row.createdAt,
     id: row.id,
@@ -425,7 +520,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       const rows = await db.select({ id: messages.id, threadId: messages.threadId, attachments: messages.attachments }).from(messages)
         .where(and(containsQuotedString(messages.attachments, key), cursor === undefined ? undefined : gt(messages.id, cursor)))
         .orderBy(asc(messages.id)).limit(candidateLimit)
-      const ids = [...new Set(rows.filter(row => parseJson<string[]>(row.attachments, []).includes(key)).map(row => row.threadId))]
+      const ids = [...new Set(rows.filter(row => parseJson<string[]>(row.attachments, stringArraySchema, []).includes(key)).map(row => row.threadId))]
       const found = await Promise.all(ids.map(id => find(id)))
       return {
         threads: found.filter(thread => thread !== null),
@@ -559,7 +654,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
         .where(and(eq(threads.authorId, userId), or(isNotNull(threads.authorName), isNotNull(threads.authorImage))))
       const candidates = await db.select({ id: threads.id, resolvedBy: threads.resolvedBy }).from(threads)
         .where(containsQuotedString(threads.resolvedBy, userId))
-      const resolved = candidates.flatMap(({ id, resolvedBy }) => resolvedBy !== null && parseJson<CommentUser | undefined>(resolvedBy, undefined)?.id === userId
+      const resolved = candidates.flatMap(({ id, resolvedBy }) => resolvedBy !== null && parseJson<CommentUser | undefined>(resolvedBy, commentUserSchema, undefined)?.id === userId
         ? [{ id, resolvedBy }]
         : [])
       const touched = [...new Set([...written, ...started, ...resolved].map(row => row.id))].sort()

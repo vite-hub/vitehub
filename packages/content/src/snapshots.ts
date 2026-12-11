@@ -1,3 +1,5 @@
+import * as v from "valibot"
+
 import type { ComarkContent, ContentFile, Manifest, ParsedSource, Source as ComarkContentSource } from "comark-content"
 
 import type { StoredCommit } from "./commit-cache.ts"
@@ -89,15 +91,82 @@ export function setContentSnapshotTargets(runtime: object, list: ContentSnapshot
   targets.set(runtime, list)
 }
 
+const contentFileMetaSchema = v.looseObject({
+  extension: v.string(),
+  hash: v.optional(v.string()),
+  key: v.string(),
+  kind: v.picklist(["document", "media"]),
+  partial: v.boolean(),
+  source: v.string(),
+  stem: v.string(),
+  type: v.string(),
+})
+
+const contentListFileSchema = v.object({
+  data: v.record(v.string(), v.unknown()),
+  meta: contentFileMetaSchema,
+  path: v.string(),
+})
+
+const contentFileSchema: v.GenericSchema<unknown, ContentFile> = v.object({
+  data: v.record(v.string(), v.unknown()),
+  meta: contentFileMetaSchema,
+  nodes: v.array(v.custom<ContentFile["nodes"][number]>(() => true)),
+  path: v.string(),
+})
+
+const manifestSchema: v.GenericSchema<unknown, Manifest> = v.object({
+  items: v.record(v.string(), contentListFileSchema),
+  ref: v.optional(v.string()),
+  schemas: v.optional(v.record(v.string(), v.record(v.string(), v.unknown()))),
+  sources: v.array(v.string()),
+  time: v.number(),
+})
+
+const contentSnapshotIndexSchema: v.GenericSchema<unknown, ContentSnapshotIndex> = v.object({
+  keys: v.array(v.string()),
+  manifest: manifestSchema,
+  shards: v.record(v.string(), v.number()),
+})
+
+const contentFileArraySchema = v.array(contentFileSchema)
+
+const contentCommitSnapshotIndexSchema = v.object({
+  commit: v.optional(v.object({
+    origin: v.string(),
+    ref: v.nullable(v.string()),
+    sha: v.string(),
+  })),
+})
+
+const storedFileSchema = v.looseObject({
+  bytes: v.optional(v.picklist(["utf8", "base64"])),
+  key: v.string(),
+  meta: v.optional(v.record(v.string(), v.unknown())),
+  text: v.optional(v.string()),
+})
+
+const storedCommitSchema: v.GenericSchema<unknown, StoredCommit> = v.object({
+  files: v.array(storedFileSchema),
+  items: contentFileArraySchema,
+  manifest: manifestSchema,
+})
+
 /** JSON text gzipped in base64, as the build writes it into the bundle. */
-export async function readSnapshotJson<T>(base64: string): Promise<T> {
+export async function readSnapshotJson<T>(base64: string, schema: v.GenericSchema<unknown, T>): Promise<T> {
   const zlib = globalThis.process?.getBuiltinModule?.("node:zlib")
   const buffer = globalThis.process?.getBuiltinModule?.("node:buffer")
-  if (zlib && buffer) return JSON.parse(zlib.gunzipSync(buffer.Buffer.from(base64, "base64")).toString()) as T
-  const binary = atob(base64)
-  const bytes = new Uint8Array(binary.length)
-  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
-  return await new Response(new Response(bytes).body!.pipeThrough(new DecompressionStream("gzip"))).json() as T
+  let raw: unknown
+  if (zlib && buffer) {
+    raw = JSON.parse(zlib.gunzipSync(buffer.Buffer.from(base64, "base64")).toString())
+  }
+  else {
+    const binary = atob(base64)
+    const bytes = new Uint8Array(binary.length)
+    for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
+    raw = await new Response(new Response(bytes).body!.pipeThrough(new DecompressionStream("gzip"))).json()
+  }
+  return v.parse(schema, raw)
 }
 
 function sameKeys(left: string[], right: string[]): boolean {
@@ -115,13 +184,13 @@ export function withContentSnapshot(origin: ComarkContentSource, load: ContentSn
   let opened: Promise<{ index: ContentSnapshotIndex, shard: (index: number) => Promise<ContentFile[]> } | null> | undefined
   const open = () => opened ??= (async () => {
     const snapshot = await load()
-    const [index, sourceKeys] = await Promise.all([readSnapshotJson<ContentSnapshotIndex>(snapshot.index), keys()])
+    const [index, sourceKeys] = await Promise.all([readSnapshotJson(snapshot.index, contentSnapshotIndexSchema), keys()])
     if (!sameKeys(index.keys, sourceKeys)) return null
     const shards = new Map<number, Promise<ContentFile[]>>()
     const shard = (number: number) => {
       let items = shards.get(number)
       if (!items) {
-        items = snapshot.shards[number]!().then(text => readSnapshotJson<ContentFile[]>(text)).catch((error: unknown) => {
+        items = snapshot.shards[number]!().then(text => readSnapshotJson(text, contentFileArraySchema)).catch((error: unknown) => {
           shards.delete(number)
           throw error
         })
@@ -164,10 +233,10 @@ export function openCommitSnapshot(load: ContentSnapshotLoader): () => Promise<C
   let opened: Promise<ContentCommitSnapshot | undefined> | undefined
   return () => opened ??= (async () => {
     const snapshot = await load()
-    const { commit } = await readSnapshotJson<Partial<ContentCommitSnapshotIndex>>(snapshot.index)
+    const { commit } = await readSnapshotJson(snapshot.index, contentCommitSnapshotIndexSchema)
     const shard = snapshot.shards[0]
     if (!commit || !shard) return
-    return { ...commit, read: async () => await readSnapshotJson<StoredCommit>(await shard()) }
+    return { ...commit, read: async () => await readSnapshotJson(await shard(), storedCommitSchema) }
   })()
 }
 
