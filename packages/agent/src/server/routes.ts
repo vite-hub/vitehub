@@ -3872,7 +3872,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
                               : ownershipAbort.signal,
                           }
                         : {}),
-                    } as never,
+                    },
                   )
                   if (!isWorkflowRun(result) || result.status === "completed") {
                     ran = true
