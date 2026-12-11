@@ -26,6 +26,9 @@ import {
   type StaticPrecompressOptions,
 } from "./plan.ts"
 
+import { createCompressOperations } from "./operations.ts"
+
+import type { OperationContributionEntry } from "@vite-hub/internal/operations"
 import type { Plugin } from "vite"
 import type { CompressMode, CompressOption, CompressOptions, CompressPolicy, Encoding } from "./types.ts"
 
@@ -33,6 +36,7 @@ const packageName = "@vite-hub/compress"
 const pluginName = "@vite-hub/compress/vite"
 const generatedNitroPlugin = ".vitehub/nitro/compress/plugin.mjs"
 const mergeNoExternal = createNoExternalAddition(packageName)
+const operationsModule = ownModule(import.meta.url, "operations")
 
 /** Optional host context passed by `vitehub()` so `hubCompress` does not have to infer the target host. */
 export interface HubCompressContext {
@@ -137,9 +141,16 @@ export function hubCompress(options: CompressOption = true, context?: HubCompres
   let writtenHost: CompressHost | undefined
   let setStaticPrecompress = false
 
-  const plugin: Plugin = {
+  const plugin: Plugin & { vitehub: { operations: readonly OperationContributionEntry[] } } = {
     name: pluginName,
     enforce: "pre",
+    vitehub: {
+      operations: [{
+        export: "compressOperations",
+        load: async () => createCompressOperations(options, explicitHost),
+        module: operationsModule,
+      }],
+    },
     config: {
       order: "pre",
       async handler(config, env) {
