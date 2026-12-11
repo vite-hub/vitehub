@@ -8,6 +8,7 @@ import { defineConnection } from "../../connections/src/definition.ts"
 import { createDatabaseConnectionStore } from "../../connections/src/store.ts"
 import { getConnectionsRuntime, setConnectionsRuntimeConfig } from "../../connections/src/runtime/state.ts"
 import { bluesky } from "../src/adapters.ts"
+import { detectFacets } from "../src/bluesky-facets.ts"
 import { createChannel, defineChannel } from "../src/index.ts"
 
 import { CREATED_AT, DID, HANDLE, OWNER, PASSWORD, STRANGER, fakePds, postCid } from "./conformance/fake-pds.ts"
@@ -460,5 +461,16 @@ describe("pull()", () => {
   it("returns CHANNEL_OPERATION_UNSUPPORTED for an adapter without pull()", async () => {
     const [error] = await createChannel("plain", defineChannel({ adapter: { kind: "plain" } })).pull()
     expect(error).toMatchObject({ code: "CHANNEL_OPERATION_UNSUPPORTED", data: { operation: "pull" } })
+  })
+})
+
+describe("detectFacets()", () => {
+  it("resolves repeated mentions of the same handle once per post", async () => {
+    const resolveHandle = vi.fn(async (handle: string) => (handle.toLowerCase() === "bob.test" ? "did:plc:bob" : undefined))
+    const text = "@bob.test @bob.test @Bob.Test @bob.test (@bob.test) @bob.test"
+    const facets = await detectFacets(text, resolveHandle)
+    expect(resolveHandle).toHaveBeenCalledTimes(1)
+    expect(facets).toHaveLength(6)
+    expect(facets?.every(facet => facet.features[0]?.$type === "app.bsky.richtext.facet#mention" && facet.features[0].did === "did:plc:bob")).toBe(true)
   })
 })
