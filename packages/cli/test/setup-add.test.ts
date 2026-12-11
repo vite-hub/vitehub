@@ -513,6 +513,51 @@ describe("vitehub add", () => {
     expect(existsSync(join(root, "server/content.ts"))).toBe(false)
   })
 
+  it("adds Forms with a default contact starter, custom --name, and Database implication", async () => {
+    const config = viteConfig('{ host: "node" }')
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": config })
+
+    const first = await add(["forms", "--no-install", "--yes"], root)
+    expect(first.exitCode, first.stdout).toBe(0)
+    expect(first.json.changes.map(change => [change.kind, change.path])).toEqual([["create", "server/forms/contact.ts"]])
+    expect(await readFile(join(root, "server/forms/contact.ts"), "utf8")).toContain('import { defineForm } from "vite-hub/forms"')
+    expect(await readFile(join(root, "vite.config.ts"), "utf8")).toBe(config)
+    expect(first.json.implied).toEqual(["database"])
+    expect(first.json.install.packages).toEqual(expect.arrayContaining(["@vite-hub/forms", "valibot", "@vite-hub/database"]))
+
+    const status = (await runSetup<SetupStatus>(["status", "--json"], root)).json
+    expect(status.features.find(feature => feature.id === "forms")?.enabled).toBe("on")
+
+    const again = await add(["forms", "--no-install", "--yes"], root)
+    expect(again.exitCode, again.stdout).toBe(0)
+    expect(again.json).toMatchObject({ changes: [], status: "unchanged" })
+
+    const named = await add(["forms", "--name", "feedback", "--no-install", "--yes"], root)
+    expect(named.exitCode, named.stdout).toBe(0)
+    expect(named.json.changes.map(change => [change.kind, change.path])).toEqual([["create", "server/forms/feedback.ts"]])
+  })
+
+  it("adds Webhooks with a default notify starter, custom --name env prefix, and Database + Queue implications", async () => {
+    const config = viteConfig('{ host: "node" }')
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": config })
+
+    const first = await add(["webhooks", "--no-install", "--yes"], root)
+    expect(first.exitCode, first.stdout).toBe(0)
+    expect(first.json.changes.map(change => [change.kind, change.path])).toEqual([["create", "server/webhooks/notify.ts"]])
+    const notify = await readFile(join(root, "server/webhooks/notify.ts"), "utf8")
+    expect(notify).toContain('url: "NOTIFY_WEBHOOK_URL"')
+    expect(notify).toContain('secret: "NOTIFY_WEBHOOK_SECRET"')
+    expect(await readFile(join(root, "vite.config.ts"), "utf8")).toBe(config)
+    expect(first.json.implied).toEqual(["database", "queue"])
+    expect(first.json.install.packages).toEqual(expect.arrayContaining(["@vite-hub/webhooks", "@vite-hub/database", "@vite-hub/queue"]))
+
+    const named = await add(["webhooks", "--name", "slack-alerts", "--no-install", "--yes"], root)
+    expect(named.exitCode, named.stdout).toBe(0)
+    const alerts = await readFile(join(root, "server/webhooks/slack-alerts.ts"), "utf8")
+    expect(alerts).toContain('url: "SLACK_ALERTS_WEBHOOK_URL"')
+    expect(alerts).toContain('secret: "SLACK_ALERTS_WEBHOOK_SECRET"')
+  })
+
   it.each(fixtures)("adds each native feature to a copy of docs-hosts/%s once", async (fixture, host, configFile) => {
     const native = featureConfigKeys.filter(id => featureSupport(id, host).level === "native")
     expect(native.length).toBeGreaterThan(5)

@@ -503,7 +503,8 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
   if (args.name !== undefined && !args.features.some(hasName)) {
     throw invalid(`${args.features.join(", ")} has no Definition files that take a name, so --name has no effect. Features with named Definitions: ${featureIds.filter(hasName).join(", ")}.`)
   }
-  const withStarter = args.features.filter(id => features[id].definition && (args.name !== undefined || !hasName(id)))
+  const usesDefaultStarter = (id: FeatureId) => args.name === undefined && features[id].definition?.defaultName !== undefined && status.features.find(item => item.id === id)?.enabled !== "on"
+  const withStarter = args.features.filter(id => features[id].definition && (args.name !== undefined || !hasName(id) || usesDefaultStarter(id)))
   const configName = project.configFile ?? (project.framework === "nuxt" ? "nuxt.config.ts" : "vite.config.ts")
   if (withStarter.length) {
     if (project.framework === "nuxt" && !project.serverDirs?.length) {
@@ -516,7 +517,7 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
     for (const id of withStarter) {
       const starter = features[id].definition!
       const fixed = starter.named === false
-      const name = args.name ?? ""
+      const name = args.name ?? starter.defaultName ?? ""
       const path = join(serverDir, relative("server", starter.file(name)))
       const content = starter.template(name)
       const file = join(project.root, path)
