@@ -10,6 +10,7 @@ import {
 
 type MatrixRow = SupportMatrixRow & { cells: SupportMatrixCell[]; group: string };
 
+const props = defineProps<{ rows?: string }>();
 const hosts = supportMatrixHosts;
 const coverageGroup = "Server primitives";
 const NuxtLink = resolveComponent("NuxtLink");
@@ -19,22 +20,23 @@ const filter = ref("");
 const differing = ref(false);
 const hoveredColumn = ref<number>();
 const highlighted = computed(() => hosts.findIndex((host) => host.id === route.query.host));
-const groups = computed(() =>
-  supportMatrixGroups.map((group) => ({
+const groups = computed(() => {
+  const selected = props.rows === undefined ? undefined : new Set(props.rows.split(/[\s,]+/));
+  return supportMatrixGroups.map((group) => ({
     ...group,
-    rows: group.rows.map(
-      (row): MatrixRow => ({
+    rows: group.rows
+      .filter((row) => !selected || selected.has(row.id))
+      .map((row): MatrixRow => ({
         ...row,
         group: group.label,
         cells: hosts.map((host) => row.values[host.id]),
-      }),
-    ),
-  })),
-);
+      })),
+  }));
+});
 const rows = computed(
   () => new Map(groups.value.flatMap((group) => group.rows.map((row) => [row.id, row]))),
 );
-const total = supportMatrixGroups.reduce((count, group) => count + group.rows.length, 0);
+const total = computed(() => groups.value.reduce((count, group) => count + group.rows.length, 0));
 
 const visible = computed(() => {
   const needle = filter.value.trim().toLowerCase();
@@ -54,7 +56,7 @@ const visible = computed(() => {
 });
 const status = computed(
   () =>
-    `${visible.value.reduce((count, group) => count + group.rows.length, 0)} of ${total} rows shown`,
+    `${visible.value.reduce((count, group) => count + group.rows.length, 0)} of ${total.value} rows shown`,
 );
 
 const headerHeight = `calc(${Math.max(...hosts.map((host) => host.label.length))}ch * 0.71 + 3.5rem)`;
@@ -252,7 +254,7 @@ function describe(cell: SupportMatrixCell) {
           </tr>
         </tbody>
 
-        <tfoot>
+        <tfoot v-if="props.rows === undefined">
           <tr>
             <th
               scope="row"

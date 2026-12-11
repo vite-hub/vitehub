@@ -30,7 +30,7 @@ icon: i-lucide-folder-git-2
 
 ## What you get
 
-- [Read-only Sources](/docs/workspace/configure#source-binding-options): mount project folders or GitHub repos. Source paths stay read-only unless synced.
+- [Read-only Sources](/docs/workspace/configure#source-binding-options): mount project folders or GitHub repos. Sync refreshes files without granting write access.
 - [Path write rules](/docs/workspace/configure#workspace-definition-options): `useWorkspace()` returns `[error, data]` for `readFile()`, `glob()`, and write-mode `writeFile()`.
 - [Diffs and retained history](/docs/workspace/server-api#retained-folder-history): read `diff()`, save snapshots, and commit refs on Blob plus Database or GitHub stores.
 - [Durable stores](/docs/workspace/stores#store-drivers): pick local disk, Cloudflare Artifacts, Vercel Blob, Blob plus Database, or GitHub.
@@ -38,9 +38,9 @@ icon: i-lucide-folder-git-2
 
 ## Limits
 
-- Cloudflare and Vercel without `BLOB_READ_WRITE_TOKEN` default to memory, which resets when the isolate stops.
+- Cloudflare defaults to Memory. Production Vercel defaults to Memory only if neither `BLOB_STORE_ID` nor `BLOB_READ_WRITE_TOKEN` is set at build time.
 - Retained history `list()` accepts limits from 1 to 100. GitHub Store caches `history.head()` for 5 seconds.
-- Local Stores reject symlinks and hold crash lock markers until cleared with `recoverLocalWorkspaceLocks()`.
+- Local Stores reject symlinks. Use `recoverLocalWorkspaceLocks()` for crash lock markers the Store cannot reclaim automatically.
 
 See [Limits and errors](/docs/workspace/limits-and-errors).
 
@@ -54,7 +54,7 @@ Use Workspace for writable file-tree state, mounted Sources, path rules, snapsho
 
 Enable Workspace with `vitehub add workspace`. Define named Workspaces in `server/workspaces/<name>.ts` using `defineWorkspace()` from `vite-hub/workspace`, and open them with `useWorkspace(name)` or `useWorkspace(name, { mode: 'write' })`. Mounted Sources stay read-only (`WORKSPACE_SOURCE_READ_ONLY`); path rules restrict writes and media types, not reads.
 
-Pick a durable Store explicitly for production. Cloudflare defaults to memory (`WORKSPACE_STORE_IN_WORKER_MEMORY`) and Vercel defaults to memory without `BLOB_READ_WRITE_TOKEN`. Retained history (`history.commit()`, refs, revisions) requires the Blob + Database Store or the GitHub Store; neither prunes committed revisions.
+Pick a durable Store explicitly for production. Cloudflare defaults to Memory (`WORKSPACE_STORE_IN_WORKER_MEMORY`). Production Vercel defaults to Memory only if neither `BLOB_STORE_ID` nor `BLOB_READ_WRITE_TOKEN` is set at build time. Retained history (`history.commit()`, refs, revisions) requires the Blob + Database Store or the GitHub Store; neither prunes committed revisions.
 
 Prove read, scoped write, denied write on a Source path, `diff()`, and restart or provider persistence.
 ::
