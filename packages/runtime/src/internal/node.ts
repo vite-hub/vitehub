@@ -164,7 +164,6 @@ export function nodeRuntimeResources(options: NodeRuntimeResourceInspectorOption
       const linux = process.platform === "linux"
       const [cgroup, linuxMeminfo] = linux
         ? await Promise.all([cgroupObservations(readText, inspectOptions?.signal), readResult(readText, "/proc/meminfo", inspectOptions?.signal)])
-        // SAFETY: Runtime host normalization establishes the asserted provider contract.
         : [{ observations: [], support: { reason: "unsupported-runtime", scope: "service", source: "linux-cgroup-v2", supported: false } as const }, {}] as const
       const host = meminfo(linuxMeminfo.value)
       return {
@@ -186,7 +185,6 @@ export function nodeRuntimeResources(options: NodeRuntimeResourceInspectorOption
         support: [
           { scope: "process", source: "node", supported: true },
           {
-            // SAFETY: Runtime host normalization establishes the asserted provider contract.
             ...(linuxMeminfo.value === undefined
               ? { reason: linux ? readFailureReason([linuxMeminfo], "unsupported-runtime") : "unsupported-runtime" as const }
               : {}),
