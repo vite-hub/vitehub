@@ -10,6 +10,7 @@ import {
 
 type MatrixRow = SupportMatrixRow & { cells: SupportMatrixCell[]; group: string };
 
+const props = defineProps<{ rows?: string }>();
 const hosts = supportMatrixHosts;
 const coverageGroup = "Server primitives";
 const NuxtLink = resolveComponent("NuxtLink");
@@ -19,6 +20,8 @@ const filter = ref("");
 const differing = ref(false);
 const hoveredColumn = ref<number>();
 const highlighted = computed(() => hosts.findIndex((host) => host.id === route.query.host));
+const rowIds = computed(() => new Set(props.rows?.split(/[\s,]+/).filter(Boolean)));
+const scoped = computed(() => rowIds.value.size > 0);
 const groups = computed(() =>
   supportMatrixGroups.map((group) => ({
     ...group,
@@ -43,6 +46,7 @@ const visible = computed(() => {
       ...group,
       rows: group.rows.filter(
         (row) =>
+          (!scoped.value || rowIds.value.has(row.id)) &&
           (!needle ||
             [row.label, row.description, ...row.cells.map((cell) => cell.display ?? "")].some(
               (text) => text.toLowerCase().includes(needle),
@@ -110,7 +114,7 @@ function describe(cell: SupportMatrixCell) {
 
 <template>
   <div class="not-prose my-8">
-    <div class="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3">
+    <div v-if="!scoped" class="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3">
       <UInput
         v-model="filter"
         icon="i-lucide-search"
@@ -212,7 +216,7 @@ function describe(cell: SupportMatrixCell) {
         </thead>
 
         <tbody v-for="group of visible" :key="group.label">
-          <tr>
+          <tr v-if="!scoped">
             <th
               :id="group.anchor"
               :colspan="hosts.length + 1"
@@ -252,7 +256,7 @@ function describe(cell: SupportMatrixCell) {
           </tr>
         </tbody>
 
-        <tfoot>
+        <tfoot v-if="!scoped">
           <tr>
             <th
               scope="row"

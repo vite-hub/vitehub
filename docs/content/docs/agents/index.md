@@ -9,7 +9,7 @@ navigation.group: Start
 icon: i-lucide-bot
 ---
 
-::product-hero{install="vitehub add agent" headline="Define an AI Agent in one server file." tagline="Call `defineAgent()` and `runAgent()` from `vite-hub/agent`, add tools, and connect chat or GitHub."}
+::product-hero{install="vitehub add agent --name greeting" headline="Define an AI Agent in one server file." tagline="Call `defineAgent()` and `runAgent()` from `vite-hub/agent`, add tools, and connect chat or GitHub."}
   :landing-demo{name="agents"}
 ::
 
@@ -30,28 +30,32 @@ See [Process hosts](/docs/agents/process-hosts) and [Provider status](/docs/agen
 
 ## What you get
 
-- [Drivers](/docs/agents/agent-drivers): run a model, Codex, Claude Code, or a function behind one contract.
-- [Capabilities](/docs/agents/capabilities): opt in to tools such as web search, memory, and MCP servers.
-- [Workspaces](/docs/agents/workspace-context): mount project or GitHub files read-only or writable.
-- [Channels](/docs/agents/channels): connect web chat, Slack, Discord, Telegram, Teams, GitHub, or Gmail.
-- [Invocation storage](/docs/agents/invocation-storage): store runs, traces, and usage in SQLite, libSQL, D1, or Postgres.
+- [Drivers](/docs/agents/agent-drivers): choose a model, Codex, Claude Code, or a function.
+- [Capabilities](/docs/agents/capabilities): add tools for search, memory, or MCP.
+- [Workspaces](/docs/agents/workspace-context): mount project or GitHub files.
+- [Channels](/docs/agents/channels): connect chat, GitHub, or Gmail.
+- [Invocation storage](/docs/agents/invocation-storage): store runs, traces, and usage.
 
 ## Limits
 
 - Codex and Claude Code Drivers spawn local processes on Node.js. Worker builds reject them with `AGENT_B0019`.
-- Default D1 and Postgres journals keep 10,000 terminal records for 30 days. SQLite, libSQL, and D1 cap observations at 1,000,000 bytes.
+- Default D1 and Postgres journals keep 10,000 terminal records for 30 days. D1 and the named Database adapter on SQLite or libSQL cap observations at 1,000,000 bytes. Standalone SQLite and libSQL journals default to 16 MiB.
 - Provider status probes cache for 30 seconds and abort after 15 seconds.
 
 See [Invocation storage](/docs/agents/invocation-storage) and [Invocations](/docs/agents/invocations).
 
 ## Next
 
+::copy-prompt
+Add a greeting Agent, call it from a route, and verify its Invocation in Console. Follow https://vitehub.dev/docs/agents#next
+::
+
 - [Run your first Agent](/docs/getting-started/first-agent)
 - [Follow the learning path](/docs/agents/get-started)
 - [Build a chat app](/docs/agents/build-a-chat-app)
 
 ::agent-only
-Import `defineAgent`, `runAgent`, and provider drivers (such as `codexDriver`, `claudeCodeDriver`) from `vite-hub/agent`. Add a starter with `vitehub add agent`.
+Import `defineAgent`, `runAgent`, and provider drivers (such as `codexDriver`, `claudeCodeDriver`) from `vite-hub/agent`. Add a starter with `vitehub add agent --name greeting`.
 
 Place Agent Definitions in `server/agents/<name>.ts`. `runAgent()` returns `[error, result]`. Runtime error codes include `AGENT_RUN_FAILED`, `AGENT_RUN_CANCELLED`, `AGENT_MODEL_GATEWAY_UNAUTHENTICATED`, and `AGENT_INVOCATION_DRIVER_INTERRUPTED`. Build error `AGENT_B0019` rejects process-based Drivers on Workers.
 
