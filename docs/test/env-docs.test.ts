@@ -17,6 +17,7 @@ import {
 import { describe, expect, it } from "vitest";
 
 import { frameworkView } from "../../packages/docs/src/runnable/build";
+import envLandingDemo from "../app/utils/landing-demo/specs/env";
 
 const docsRoot = resolve(import.meta.dirname, "..");
 const canonicalPages = [
@@ -101,6 +102,12 @@ async function canonicalDeclarations() {
         ...directEnvDeclarations(source).map((call) => ({ call, section: declarationSection(call) })),
       );
     }
+  }
+  const demoViteConfig = envLandingDemo.config?.vite;
+  if (demoViteConfig) {
+    declarations.push(
+      ...directEnvDeclarations(demoViteConfig).map((call) => ({ call, section: declarationSection(call) })),
+    );
   }
   return declarations;
 }
