@@ -32,6 +32,48 @@ async function enabled(root: string, id: string): Promise<string | undefined> {
 const buildPolicy = "allowBuilds:\n  esbuild: false\n  workerd: false\n"
 
 describe("vitehub remove", () => {
+  it.each([
+    ["forge", "@vite-hub/forge"],
+    ["gateways", "@vite-hub/gateways"],
+  ])("uninstalls %s without editing the config", async (id, name) => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig('{ host: "node" }') })
+    const original = await snapshot(root)
+    const pm = fakePackageManager(root)
+
+    const added = await add([id], root, pm.spawn)
+    expect(added.exitCode, added.stdout).toBe(0)
+    expect(await enabled(root, id)).toBe("on")
+
+    const removed = await remove([id, "--yes"], root, pm.spawn)
+    expect(removed.exitCode, removed.stdout).toBe(0)
+    expect(removed.json).toMatchObject({ changes: [], status: "applied", turnedOff: [id], uninstall: { packages: [name] } })
+    expect(pm.calls.at(-1)).toEqual(["pnpm", "remove", name])
+    expect(await snapshot(root)).toEqual(original)
+    expect(await enabled(root, id)).toBe("off")
+  })
+
+  it.each([
+    ["forge", "server/api/repo.ts", 'export { useForge } from "vite-hub/forge"'],
+    ["forge", "server/sources/repo.ts", 'import { github as repo } from "vite-hub/source"\nexport default repo({ repo: "example/docs" })'],
+    ["forge", "server/workspaces/repo.ts", 'import { defineWorkspace } from "vite-hub/workspace"\nexport default defineWorkspace({ store: { driver: "github", repo: "example/docs" } })'],
+    ["gateways", "server/api/chat.ts", 'export { openrouter } from "vite-hub/gateways"'],
+  ])("does not uninstall %s while %s uses it", async (id, file, source) => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig('{ host: "node" }'), [file]: source })
+    const pm = fakePackageManager(root)
+    expect((await add([id], root, pm.spawn)).exitCode).toBe(0)
+
+    const removed = await remove([id, "--yes"], root, pm.spawn)
+    expect(removed.exitCode).toBe(3)
+    expect(removed.json.references).toEqual([expect.objectContaining({ feature: id, file })])
+    expect(await enabled(root, id)).toBe("on")
+
+    const forced = await remove([id, "--yes", "--force"], root, pm.spawn)
+    expect(forced.exitCode).toBe(0)
+    expect(forced.json.turnedOff).not.toContain(id)
+    expect(forced.json.uninstall.packages).not.toContain(`@vite-hub/${id}`)
+    expect(await enabled(root, id)).toBe("on")
+  })
+
   it("gives back the original bytes after add with a starter and an install", async () => {
     const root = await createProject({ "package.json": pnpmManifest, "pnpm-workspace.yaml": buildPolicy, "vite.config.ts": viteConfig(`{ host: "cloudflare" }`) })
     const original = await snapshot(root)
