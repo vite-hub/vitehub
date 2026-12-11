@@ -3,8 +3,9 @@ import { isLandingDemoName, landingDemos } from "../../app/utils/landing-demo";
 export function expandLandingDemos(markdown: string): string {
   return markdown.replace(/^(::product-hero\{[^\n]*\}\r?\n)[ \t]+:landing-demo\{name="([\w-]+)"\}\r?\n(::[ \t]*$)/m, (hero, open: string, name: string, close: string) => {
     if (!isLandingDemoName(name)) return hero;
-    if (name !== "sync" && name !== "device") return `${open}${close}`;
-    const { files, config } = landingDemos[name];
+    if (name !== "sync" && name !== "device" && name !== "workflows") return `${open}${close}`;
+    const { files } = landingDemos[name];
+    const config = name === "device" ? landingDemos.device.config : undefined;
     const examples = config ? [
       ...files,
       { path: "nuxt.config.ts", code: config.nuxt },
