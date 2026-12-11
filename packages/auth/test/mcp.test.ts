@@ -27,7 +27,7 @@ afterEach(() => {
   for (const database of databases.splice(0)) database.close()
 })
 
-async function setup(options: Partial<McpOAuthOptions> = {}, rateLimit = false, policy?: AuthAccessPolicy, trustedProxyHeaders = false, plugins: BetterAuthPlugin[] = mcpOAuth({ loginPage: "/oauth", resource, ...options }), routes?: AuthAccessConfiguration["routes"]) {
+async function setup(options: Partial<McpOAuthOptions> = {}, rateLimit = false, policy?: AuthAccessPolicy, trustedProxyHeaders = false, plugins: BetterAuthPlugin[] = mcpOAuth({ loginPage: "/oauth", resource, ...options, provider: { resourceSeedScope: "adapter", ...options.provider } }), routes?: AuthAccessConfiguration["routes"]) {
   const database = new DatabaseSync(":memory:")
   databases.push(database)
   const definition = defineAuth(() => ({
@@ -56,7 +56,7 @@ type Setup = Awaited<ReturnType<typeof setup>>
 
 const Url = v.object({ url: v.string() })
 
-async function signInAgent({ call, post }: Setup, email = "ada@example.com", tokenHeaders: Record<string, string> = {}, scope = "openid profile email offline_access", audience = resource, sharedClientId?: string) {
+async function signInAgent({ call, post }: Pick<Setup, "call" | "post">, email = "ada@example.com", tokenHeaders: Record<string, string> = {}, scope = "openid profile email offline_access", audience = resource, sharedClientId?: string) {
   const signedUp = await post("/sign-up/email", { email, name: "Ada", password: "test-password-123" })
   if (!sharedClientId) expect(signedUp.status).toBe(200)
   const registration = sharedClientId ? undefined : await post("/oauth2/register", { client_name: "Claude Code", redirect_uris: [redirect], token_endpoint_auth_method: "none" })
@@ -226,6 +226,83 @@ describe("mcpOAuth", () => {
     const statuses: number[] = []
     for (let attempt = 0; attempt < 6; attempt++) statuses.push((await post("/oauth2/register", { redirect_uris: [redirect] }, { "x-forwarded-for": "203.0.113.7" })).status)
     expect(statuses).toEqual([201, 201, 201, 201, 201, 429])
+  })
+
+  it("defaults resourceSeedScope to process and cachedResources to all configured resources", () => {
+    const [, singleProvider] = mcpOAuth({ loginPage: "/oauth", resource })
+    expect(singleProvider.options.resourceSeedScope).toBe("process")
+    expect(singleProvider.options.cachedResources).toEqual(new Set([resource]))
+
+    const resources = [resource, `${app}/api/notes`]
+    const [, multiProvider] = mcpOAuth({ loginPage: "/oauth", resource: resources })
+    expect(multiProvider.options.resourceSeedScope).toBe("process")
+    expect(multiProvider.options.cachedResources).toEqual(new Set(resources))
+  })
+
+  it("lets provider options override resourceSeedScope and cachedResources", () => {
+    const customCache = new Set([`${app}/custom`])
+    const [, overridden] = mcpOAuth({
+      loginPage: "/oauth",
+      provider: { cachedResources: customCache, resourceSeedScope: "adapter" },
+      resource,
+    })
+    expect(overridden.options.resourceSeedScope).toBe("adapter")
+    expect(overridden.options.cachedResources).toBe(customCache)
+
+    const [, disabled] = mcpOAuth({
+      loginPage: "/oauth",
+      provider: { cachedResources: undefined },
+      resource,
+    })
+    expect(disabled.options.resourceSeedScope).toBe("process")
+    expect(disabled.options.cachedResources).toBeUndefined()
+  })
+
+  it("avoids oauthResource database reads on repeated token checks and per-request auth builds", async () => {
+    const countReads = async (origin: string, provider?: McpOAuthOptions["provider"]) => {
+      const database = new DatabaseSync(":memory:")
+      databases.push(database)
+      const resourcePath = `${origin}/mcp`
+      const extraResource = `${origin}/api/notes`
+      const definition = defineAuth(({ requestOrigin }) => ({
+        baseURL: requestOrigin,
+        database,
+        emailAndPassword: { enabled: true },
+        plugins: mcpOAuth({ loginPage: "/oauth", provider, resource: [`${requestOrigin}/mcp`, `${requestOrigin}/api/notes`] }),
+        secret: "test-secret-at-least-32-bytes-long",
+      }))
+      const bootstrap = createAuthForRequest(definition, new Request(resourcePath))
+      await (await bootstrap.$context).runMigrations()
+      const call = (path: string, init: RequestInit = {}) => createAuthForRequest(definition, new Request(resourcePath)).handler(new Request(`${origin}/api/auth${path}`, init))
+      const post = (path: string, body: unknown, headers: Record<string, string> = {}) => call(path, { body: JSON.stringify(body), headers: { "content-type": "application/json", origin, ...headers }, method: "POST" })
+      const { accessToken, clientId, refreshToken } = await signInAgent({ call, post }, "ada@example.com", {}, "openid profile email offline_access", resourcePath)
+
+      let resourceReads = 0
+      const prepareSpy = vi.spyOn(database, "prepare").mockImplementation(((...args: Parameters<DatabaseSync["prepare"]>) => {
+        if (/from\s+"?oauthResource"?/i.test(args[0])) resourceReads++
+        return DatabaseSync.prototype.prepare.apply(database, args)
+      }) as DatabaseSync["prepare"])
+
+      try {
+        const firstCheck = await checkCaller(new Request(resourcePath, { headers: { authorization: `Bearer ${accessToken}` }, method: "POST" }), definition)
+        expect(firstCheck[0]).toBeUndefined()
+        const secondCheck = await checkCaller(new Request(extraResource, { headers: { authorization: `Bearer ${accessToken}` }, method: "POST" }), definition)
+        expect(secondCheck[0]?.code).toBe("AUTH_MCP_TOKEN_INVALID")
+        const refreshed = await call("/oauth2/token", {
+          body: new URLSearchParams({ client_id: clientId, grant_type: "refresh_token", refresh_token: refreshToken ?? "", resource: resourcePath }),
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          method: "POST",
+        })
+        expect(refreshed.status, await refreshed.clone().text()).toBe(200)
+        return resourceReads
+      }
+      finally {
+        prepareSpy.mockRestore()
+      }
+    }
+
+    expect(await countReads("https://cached-resources.example.com")).toBe(0)
+    expect(await countReads("https://uncached-resources.example.com", { cachedResources: undefined, resourceSeedScope: "adapter" })).toBeGreaterThan(0)
   })
 })
 
@@ -460,7 +537,7 @@ describe("checkCaller", () => {
   })
 
   it.each([false, true])("keeps role-checked session attribution with an Agent token (Agent first: %s)", async (agentFirst) => {
-    const auth = await setup({}, false, undefined, false, [admin(), ...mcpOAuth({ loginPage: "/oauth", resource })], [{ route: "/api/notes", role: "admin" }])
+    const auth = await setup({}, false, undefined, false, [admin(), ...mcpOAuth({ loginPage: "/oauth", provider: { resourceSeedScope: "adapter" }, resource })], [{ route: "/api/notes", role: "admin" }])
     const { accessToken } = await signInAgent(auth)
     const browser = await auth.post("/sign-up/email", { email: "browser@example.com", name: "Browser", password: "test-password-123" })
     expect(browser.status).toBe(200)

@@ -67,6 +67,7 @@ const query = computed(() => filter.value.trim().toLowerCase());
 const matches = (item: Item) => !query.value || `${text(item.name)} ${text(item.title)} ${text(item.uri)} ${text(item.uriTemplate)} ${text(item.description)}`.toLowerCase().includes(query.value);
 const visibleItems = computed(() => items.value.filter(matches));
 const visibleTemplates = computed(() => templates.value.filter(matches));
+const hasEntries = computed(() => items.value.length > 0 || templates.value.length > 0);
 const current = computed(() => [...items.value, ...templates.value].find(item => keyOf(item) === selected.value));
 const isTemplate = computed(() => Boolean(current.value && text(current.value.uriTemplate)));
 const schema = computed<Record<string, unknown> | undefined>(() => {
@@ -171,11 +172,11 @@ onBeforeUnmount(() => request?.abort());
 </script>
 
 <template>
-  <div class="grid min-h-0 flex-1 lg:grid-cols-[minmax(15rem,18rem)_minmax(0,1fr)]">
+  <div class="grid min-h-0 flex-1" :class="hasEntries && 'lg:grid-cols-[minmax(15rem,18rem)_minmax(0,1fr)]'">
     <!-- The list. On a narrow screen it gives way to the selected item. -->
     <section
-      class="flex min-h-0 flex-col border-default lg:border-e"
-      :class="selected ? 'hidden lg:flex' : 'flex'"
+      class="flex min-h-0 flex-col border-default"
+      :class="[selected ? 'hidden lg:flex' : 'flex', hasEntries && 'lg:border-e']"
       :aria-label="`${connection.label} ${nouns[kind]}`"
     >
       <div class="flex items-center gap-2 border-b border-default px-3 py-2">
@@ -301,9 +302,9 @@ onBeforeUnmount(() => request?.abort());
         </div>
       </div>
     </section>
-    <div v-else class="hidden min-h-0 place-items-center p-6 text-center lg:grid">
+    <div v-else-if="hasEntries" class="hidden min-h-0 place-items-center p-6 text-center lg:grid">
       <p class="max-w-xs text-pretty text-[13px] text-muted">
-        <template v-if="items.length || templates.length">Choose {{ kind === "resources" ? "a resource" : kind === "tools" ? "a tool" : "a prompt" }} to {{ kind === "resources" ? "read it" : kind === "tools" ? "call it" : "fill it in" }}.</template>
+        Choose {{ kind === "resources" ? "a resource" : kind === "tools" ? "a tool" : "a prompt" }} to {{ kind === "resources" ? "read it" : kind === "tools" ? "call it" : "fill it in" }}.
       </p>
     </div>
   </div>

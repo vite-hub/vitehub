@@ -5,7 +5,7 @@ description: Choose when an Agent tool can run, who approves it, and how to see 
 navigation.order: 72
 navigation.group: Advanced
 icon: i-lucide-shield-alert
-navigation.kind: Concepts
+navigation.kind: Concept
 ---
 
 A Capability gives an Agent an operation it can call. Check its scope and

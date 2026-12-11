@@ -27,9 +27,9 @@ function resolveBodyLimit(value: number | undefined): number {
   return value
 }
 
-async function cancelRequestBody(request: Request, reason: unknown): Promise<void> {
+function cancelRequestBody(request: Request, reason: unknown): void {
   if (!request.body || request.body.locked) return
-  await request.body.cancel(reason).catch(() => undefined)
+  void request.body.cancel(reason).catch(() => undefined)
 }
 
 function requestWithBody(request: Request, bytes: Uint8Array): Request {
@@ -56,12 +56,12 @@ export async function captureAgentInboundBody(request: Request, configuredLimit?
   const declared = request.headers.get("content-length")?.trim()
   if (declared && /^\d+$/.test(declared) && BigInt(declared) > BigInt(limit)) {
     const error = bodyTooLarge()
-    await cancelRequestBody(request, error)
+    cancelRequestBody(request, error)
     throw error
   }
 
   if (request.signal.aborted) {
-    await cancelRequestBody(request, request.signal.reason)
+    cancelRequestBody(request, request.signal.reason)
     throw clientClosedRequest()
   }
   if (!request.body) {
@@ -91,7 +91,7 @@ export async function captureAgentInboundBody(request: Request, configuredLimit?
       size += chunk.value.byteLength
       if (size > limit) {
         const error = bodyTooLarge()
-        await reader.cancel(error).catch(() => undefined)
+        void reader.cancel(error).catch(() => undefined)
         throw error
       }
       chunks.push(chunk.value)

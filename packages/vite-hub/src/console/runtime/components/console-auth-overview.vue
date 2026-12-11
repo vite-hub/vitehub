@@ -27,7 +27,9 @@ const methods = computed(() =>
 const methodLabel = (method: string) =>
   method === "email-password"
     ? "Email and password"
-    : method.startsWith("oauth:")
+    : method === "unknown"
+      ? "Other methods"
+      : method.startsWith("oauth:")
       ? method.slice(6)
       : method.replaceAll("-", " ");
 </script>

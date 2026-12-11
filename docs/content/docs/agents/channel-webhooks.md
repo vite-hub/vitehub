@@ -5,7 +5,7 @@ description: Choose the webhook URL of an Agent Channel, serve an Agent Channel 
 navigation.order: 40.5
 navigation.group: Channels
 icon: i-lucide-webhook
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 Serve, verify, and acknowledge the webhooks that start Agent Channel Invocations. For every registration option, see [Receive webhooks](/docs/channels/server-api#receive-webhooks).

@@ -5,7 +5,7 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch 
 import type { ConsoleContributedSection, ConsoleOperationAction, ConsoleOperationView } from "../definitions";
 import { Status } from "@vite-hub/ui";
 
-import { loadOperationItems, operationActionCall, operationActionQuestion, operationActions, operationActionUrl, operationCell, operationLink, operationStatus, operationSwitchCall, operationTime, operationValue } from "../client/operation-view";
+import { loadOperationItems, operationActionCall, operationActionQuestion, operationActions, operationActionUrl, operationCell, operationCellTitle, operationLink, operationStatus, operationSwitchCall, operationTime, operationValue } from "../client/operation-view";
 import { isConsoleSectionReadOnly } from "../client/read-only";
 import { requestConsoleOperation } from "../client/request";
 import { useConsoleToast } from "../client/toast";
@@ -199,7 +199,7 @@ onBeforeUnmount(() => controller?.abort());
         </ConsolePageToolbar>
       </template>
       <template #body>
-        <div class="flex flex-1 flex-col p-4">
+        <div class="vitehub-console-page flex flex-1 flex-col">
           <ConsoleState v-if="error" :error="error" title="Couldn't load the list" :retry="load" />
           <div v-else-if="loading && !items.length">
             <div v-for="index in 5" :key="index" data-slot="skeleton" aria-hidden="true" class="my-1 h-9 rounded-md" />
@@ -234,7 +234,8 @@ onBeforeUnmount(() => controller?.abort());
                   <td
                     v-for="column in view.columns"
                     :key="column.key"
-                    class="px-2 py-2 align-top"
+                    class="px-2 py-2 align-top break-words"
+                    :title="operationCellTitle(item, column)"
                     :class="{ 'whitespace-nowrap text-muted tabular-nums': column.format === 'datetime', 'whitespace-nowrap': column.format === 'status' }"
                   >
                     <!-- The button overlay makes the whole row open the item. The theme rings the button itself. -->

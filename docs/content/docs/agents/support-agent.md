@@ -4,7 +4,7 @@ description: Build a support Agent that answers in Teams from files it is allowe
 navigation.order: 80
 navigation.group: Start
 icon: i-lucide-life-buoy
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 A support Agent needs files to read, a read tool, a caller check, and a

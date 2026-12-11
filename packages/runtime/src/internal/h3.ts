@@ -1,7 +1,6 @@
 import { getCloudflareEnv, getCloudflareExecutionContext, resolveWaitUntil } from "@vite-hub/internal/runtime/cloudflare-env"
 import { runtimeErrorDiagnostics } from "../error-diagnostics.ts"
 import { createStandardRuntimeContext, firstAddress, getStandardContext as getRequestStandardContext, installRequestStandardContext, isHostRequest, requestAddressPaths } from "../request-context.ts"
-import type { EventHandlerRequest } from "h3"
 import type { StandardContext } from "standard-context"
 import type { RequestRuntimeContext, RuntimeContextOptions } from "../request-context.ts"
 import type { ViteHubContext, ViteHubRuntime, ViteHubStandardProps } from "../standard-context.ts"
@@ -9,7 +8,7 @@ import type { ViteHubContext, ViteHubRuntime, ViteHubStandardProps } from "../st
 export type { ViteHubContext, ViteHubRuntime, ViteHubStandardProps } from "../standard-context.ts"
 
 declare module "h3" {
-  interface H3Event<_RequestT extends EventHandlerRequest = EventHandlerRequest> {
+  interface H3Event {
     readonly "~standard": ViteHubStandardProps
   }
 }

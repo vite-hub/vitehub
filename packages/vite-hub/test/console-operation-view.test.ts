@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { parseConsoleContributedSection, parseConsoleSectionContent } from "../src/console/runtime/definitions.ts"
-import { loadOperationItems, operationActionCall, operationActionQuestion, operationActions, operationActionUrl, operationCell, operationItems, operationLink, operationStatus, operationTime, operationValue } from "../src/console/runtime/client/operation-view.ts"
+import { loadOperationItems, operationActionCall, operationActionQuestion, operationActions, operationActionUrl, operationCell, operationCellTitle, operationItems, operationLink, operationStatus, operationTime, operationValue } from "../src/console/runtime/client/operation-view.ts"
 import { consoleCommentsTransport, consoleCommentSubjectLabel, isConsoleCommentThread, readConsoleCommentSession } from "../src/console/runtime/client/comment-thread.ts"
 import { consoleProject, setConsoleProject } from "../src/console/runtime/client/project.ts"
 import { ConsoleRequestError, requestConsoleOperation } from "../src/console/runtime/client/request.ts"
@@ -213,5 +213,15 @@ describe("the Forms section", () => {
     expect(operationLink({ page: "/docs/caf%C3%A9" }, view)).toBe("/docs/caf%C3%A9")
     expect(operationLink({ page: "//evil.test/x" }, view)).toBeUndefined()
     expect(operationCell({ data: { feedback: "Dark mode, please." } }, view.columns[2]!)).toBe("Dark mode, please.")
+  })
+})
+
+describe("operationCellTitle", () => {
+  const column = { format: "excerpt" as const, key: "text", label: "Text" }
+  it("gives the whole text of a cut excerpt and nothing for a short one", () => {
+    const long = "word ".repeat(40).trim()
+    expect(operationCell({ text: long }, column).endsWith("…")).toBe(true)
+    expect(operationCellTitle({ text: long }, column)).toBe(long)
+    expect(operationCellTitle({ text: "short" }, column)).toBeUndefined()
   })
 })

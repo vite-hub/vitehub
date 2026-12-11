@@ -24,8 +24,25 @@ onMounted(focusMounted)
 </script>
 
 <template>
+  <div v-if="brand && site.badge?.to" class="vh-docs-panel-brand">
+    <NuxtLink v-bind="brandLink" class="vh-docs-panel-brand-link" data-focus-inset :aria-label="site.name">
+      <DocsBrandMark />
+      <span>{{ site.name }}</span>
+    </NuxtLink>
+    <UTooltip
+      :text="site.badge.tooltip ?? undefined"
+      :disabled="!site.badge.tooltip"
+      :content="{ side: 'right', sideOffset: 8 }"
+      ignore-non-keyboard-focus
+      :ui="{ content: 'h-auto max-w-64 whitespace-normal px-3 py-2 text-left leading-5' }"
+    >
+      <NuxtLink :to="site.badge.to" class="vh-docs-panel-brand-badge vh-docs-panel-brand-badge-link" data-focus-inset>
+        {{ site.badge.label }}
+      </NuxtLink>
+    </UTooltip>
+  </div>
   <UTooltip
-    v-if="brand"
+    v-else-if="brand"
     :text="site.badge?.tooltip ?? undefined"
     :disabled="!site.badge?.tooltip"
     :content="{ side: 'right', sideOffset: 8 }"
@@ -77,12 +94,30 @@ onMounted(focusMounted)
 }
 
 
+.vh-docs-panel-brand-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: inherit;
+}
+
 .vh-docs-panel-brand-badge {
   border-bottom: 1px dotted currentcolor;
   color: var(--ui-text-muted);
   font-family: var(--font-mono);
   font-size: 0.625rem;
   font-weight: 500;
+}
+
+.vh-docs-panel-brand-badge-link {
+  border-radius: var(--ui-radius);
+  transition: color 150ms ease;
+}
+
+@media (hover: hover) {
+  .vh-docs-panel-brand-badge-link:hover {
+    color: var(--ui-text-highlighted);
+  }
 }
 
 .vh-docs-panel-search-row {
