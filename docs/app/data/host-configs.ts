@@ -54,12 +54,6 @@ export const hostConfigs: Partial<Record<FeatureId, HostConfigs>> = {
     node: resend,
     vercel: resend,
   },
-  queue: {
-    cloudflare: { options: { queue: { comment: "On Cloudflare, jobs go to Cloudflare Queues", value: "true" } } },
-    netlify: { options: { queue: { comment: "On Netlify, jobs go to Async Workloads", value: "true" } } },
-    node: { options: { queue: { comment: "On Node, jobs run in the server process", value: "true" } } },
-    vercel: { options: { queue: { comment: "On Vercel, jobs go to Vercel Queues", value: "true" } } },
-  },
   realtime: {
     cloudflare: { options: { realtime: { comment: "Keep rooms in Durable Objects", value: "true" } } },
     node: { options: { realtime: { comment: "Share rooms through Redis (REDIS_URL) or a Postgres Default Database", value: "true" } } },
