@@ -18,6 +18,7 @@ import { isRecord } from "@vite-hub/internal/object"
 
 import { resolveConfigValue } from "./config-value.ts"
 import { databaseErrorDiagnostics } from "./error-diagnostics.ts"
+import { exportUsage, parseExportArgs, writeExportUsage } from "./internal/export-args.ts"
 import { localPgliteDir, resolveLocalSqlitePath } from "./runtime/local-path.ts"
 import { runsOnPglite } from "./runtime/postgres-env.ts"
 import { readOldMigrationsLayout } from "./internal/migrations-layout.ts"
@@ -95,27 +96,6 @@ function writeMigrateUsage(context: ViteHubCliContext): void {
   ].join("\n"))
 }
 
-function writeExportUsage(context: ViteHubCliContext): void {
-  context.stdout.write([
-    `Usage: ${exportUsage}`,
-    "",
-    "Writes a SQL dump of each database, or of the one that `--database` names.",
-    "Without `--remote`, it reads the local SQLite file that `vitehub database migrate` uses.",
-    "SQLite, libSQL, and D1 dumps use the format of `wrangler d1 export`.",
-    "",
-    "Options:",
-    "  --remote           Read the remote database: Cloudflare D1 with CLOUDFLARE_ACCOUNT_ID",
-    "                     and CLOUDFLARE_API_TOKEN, D1 HTTP, remote libSQL, or Postgres with pg_dump.",
-    "  --stage <name>     Load Vite env files for this mode. Variables from the current",
-    "                     process take precedence.",
-    "  --database <name>  Export only this database.",
-    "  --output <file>    SQL file to write. Defaults to",
-    "                     .vitehub/exports/database/<name>-<local|remote>-<time>.sql.",
-    "  -h, --help         Show this help.",
-    "",
-  ].join("\n"))
-}
-
 function writeUpUsage(context: ViteHubCliContext): void {
   context.stdout.write([
     `Usage: ${upUsage}`,
@@ -137,32 +117,6 @@ function writeUpUsage(context: ViteHubCliContext): void {
 const upUsage = "vitehub database up"
 
 const generateUsage = "vitehub database generate [--name <name>] [--custom [--schema-snapshot]] [--hints <json> | --hints-file <file>]"
-
-const exportUsage = "vitehub database export [--remote] [--stage <name>] [--database <name>] [--output <file>]"
-
-interface ExportArgs {
-  database?: string
-  output?: string
-  remote: boolean
-  stage?: string
-}
-
-function parseExportArgs(args: string[]): ExportArgs | string {
-  const parsed: ExportArgs = { remote: false }
-  for (let index = 0; index < args.length; index++) {
-    const arg = args[index]!
-    if (arg === "--remote") {
-      parsed.remote = true
-      continue
-    }
-    const option = (["--database", "--output", "--stage"] as const).find(name => arg === name || arg.startsWith(`${name}=`))
-    if (!option) return `Unknown option: ${arg}`
-    const value = arg === option ? args[++index] : arg.slice(option.length + 1)
-    if (!value || value.startsWith("-")) return `${option} requires a value.`
-    parsed[option.slice(2) as "database" | "output" | "stage"] = value
-  }
-  return parsed
-}
 
 async function runExport(args: string[], context: ViteHubCliContext, getConfig?: ResolvedDBViteConfigProvider): Promise<number> {
   const parsed = parseExportArgs(args)
@@ -199,7 +153,7 @@ async function runExport(args: string[], context: ViteHubCliContext, getConfig?:
       ? resolve(cwd, parsed.output)
       : resolve(projectRoot, ".vitehub/exports/database", `${name}-${parsed.remote ? "remote" : "local"}-${time}.sql`)
     try {
-      const target = await exportDatabase(config.databases[name]!, { env, fetch: context.fetch, output, projectRoot, remote: parsed.remote, spawn: context.spawn })
+      const target = await exportDatabase(config.databases[name]!, { env, fetch: context.fetch, output, projectRoot, remote: parsed.remote, spawn: context.spawn, timeoutMs: parsed.timeoutMs })
       context.stdout.write(`[vitehub] Database "${name}" (${describeExportTarget(target, projectRoot)}): exported to ${relative(cwd, output) || output}.\n`)
     }
     catch (error) {
