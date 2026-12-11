@@ -31,7 +31,7 @@ icon: i-lucide-workflow
 
 - [Saved steps](/docs/workflows/steps): `step.do()` stores each JSON result and retries failed steps with per-step limits and timeouts.
 - [Sleeps and events](/docs/workflows/sleep-and-events): sleep for days or wait for `sendEvent()`. Timed-out waits return `null`.
-- [Errors as values](/docs/workflows/server-api): `useWorkflow(name)` validates inputs and returns `[error, data]` on every method.
+- [Errors as values](/docs/workflows/server-api): methods such as `start()` return `[error, data]`; `defer()` returns nothing and logs failures. Payload validation requires a Workflow schema.
 - [Host capabilities](/docs/workflows/hosts#capabilities): Cloudflare Workflows, Vercel Workflow DevKit, and OpenWorkflow share one API and expose `capabilities`.
 
 ## Limits
@@ -54,7 +54,7 @@ Import `defineWorkflow`, `useWorkflow`, and `NonRetryableError` from `vite-hub/w
 
 Place Workflow Definitions in `server/workflows/<name>.ts` using `defineWorkflow({ async run(event, step) { ... } })`. Do not use the removed `handler` option or numbered step files. Put every side effect inside `step.do()` and keep code outside `step.do()` deterministic on replay.
 
-`useWorkflow(name)` methods return `[error, data]`. Key codes: `WORKFLOW_PAYLOAD_INVALID`, `WORKFLOW_RUN_ID_INVALID`, `WORKFLOW_OPERATION_UNSUPPORTED`, `WORKFLOW_RUN_NOT_FOUND`, `WORKFLOW_PROVIDER_OPERATION_FAILED`. Check `useWorkflow(name).capabilities` before calling `pause`, `resume`, `restart`, or `list`.
+`useWorkflow(name)` methods return `[error, data]`, except `defer()`, which returns nothing and logs failures. Without a Workflow `schema`, `start()` accepts the payload as-is. Key codes: `WORKFLOW_PAYLOAD_INVALID`, `WORKFLOW_RUN_ID_INVALID`, `WORKFLOW_OPERATION_UNSUPPORTED`, `WORKFLOW_RUN_NOT_FOUND`, `WORKFLOW_PROVIDER_OPERATION_FAILED`. Check `useWorkflow(name).capabilities` before calling `pause`, `resume`, `restart`, or `list`.
 
 Prove start, a retry, a sleep or event, and the final result with `vitehub workflow runs get <id>`.
 ::
