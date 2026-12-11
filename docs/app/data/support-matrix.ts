@@ -174,6 +174,11 @@ const serverPrimitives: SupportMatrixGroup = {
       "Nuxt can wire one Cloudflare D1 host resource for Nuxt Content and Nitro.",
       "Nuxt D1",
     )),
+    featureRow("device", "Stored browser reads in IndexedDB", cell(
+      "available",
+      "Runs in the browser using IndexedDB with an in-memory fallback. No Nitro host limit.",
+      "IndexedDB",
+    )),
     featureRow("email", "Transactional email delivery", cell(
       "package",
       "Uses the explicit ViteHub Email driver selected for the deployment host.",
@@ -208,6 +213,16 @@ const serverPrimitives: SupportMatrixGroup = {
       "available",
       "Nitro Provider Wake, or the process runtime on a long-lived host. `useSchedule(name).start()` needs KV.",
       "Provider Wake",
+    )),
+    featureRow("sync", "Local-first synced SQLite tables", cell(
+      "package",
+      "Sync routes run through generated Nitro handlers backed by a SQLite, libSQL, or D1 Default Database.",
+      "SQLite / libSQL / D1",
+    )),
+    featureRow("webhooks", "Signed outgoing webhooks with retries", cell(
+      "package",
+      "Stores deliveries in a SQLite Default Database and sends them through the host Queue.",
+      "Queue + Database",
     )),
     featureRow("workflow", "Durable execution", cell(
       "package",
@@ -265,6 +280,11 @@ const applicationFeatures: SupportMatrixGroup = {
       "package",
       "Variables are validated at build and in the Nitro output of the selected host.",
       "Nitro runtime",
+    )),
+    featureRow("forms", "Validated forms with inbox storage", cell(
+      "package",
+      "Form routes and inbox storage run through the generated Nitro handlers and Database.",
+      "Host database",
     )),
     featureRow("i18n", "Source-text messages in the request locale", cell(
       "available",
