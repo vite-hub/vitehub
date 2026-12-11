@@ -202,12 +202,13 @@ onBeforeUnmount(() => request?.abort());
           </Button>
         </template>
       </ConsolePageHeader>
-      <ConsolePageToolbar v-if="entries.length" width="page">
+      <ConsolePageToolbar v-if="entries.length || loading" width="page">
         <ConsoleInput
           v-model="search"
           class="w-full sm:w-64"
           icon="i-lucide-search"
           placeholder="Filter variables…"
+          :disabled="!entries.length"
           aria-label="Filter variables"
         />
         <ConsoleSelect
@@ -232,7 +233,7 @@ onBeforeUnmount(() => request?.abort());
           </Button>
           <Status v-else-if="statuses" label="All values resolve" tone="success" />
           <span v-if="checkedTime && !checking && !statusFailed" class="text-dimmed max-sm:hidden">Checked at {{ checkedTime }}</span>
-          <span class="max-sm:hidden">{{ summary }}</span>
+          <span v-if="entries.length" class="max-sm:hidden">{{ summary }}</span>
         </div>
       </ConsolePageToolbar>
 

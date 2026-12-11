@@ -271,7 +271,7 @@ onBeforeUnmount(() => {
     <template #body>
       <div class="flex flex-1 flex-col">
         <ConsoleState v-if="error" :error="error" title="Couldn't load the webhooks" :retry="load" />
-        <div v-else-if="loading" class="mx-auto grid w-full max-w-5xl gap-3 p-6" aria-busy="true">
+        <div v-else-if="loading" class="vitehub-console-page grid gap-3" aria-busy="true">
           <div data-slot="skeleton" aria-hidden="true" class="h-5 w-40" />
           <div v-for="index in 3" :key="index" data-slot="skeleton" aria-hidden="true" class="h-14 w-full" />
         </div>
@@ -284,7 +284,7 @@ onBeforeUnmount(() => {
           fix="Add `server/webhooks/<name>.ts` that default-exports `defineWebhook({ url, secret })`."
           :docs="consoleEmptyDocs('webhooks')"
         />
-        <div v-else class="mx-auto grid w-full max-w-5xl gap-8 p-6">
+        <div v-else class="vitehub-console-page grid gap-8">
           <ConsoleSection
             v-if="memberEndpoints !== undefined || memberEndpointsError"
             title="Member endpoints"

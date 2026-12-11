@@ -110,7 +110,9 @@ function registrationLimits(options: McpOAuthOptions): BetterAuthPlugin {
  * the tokens. Clients register themselves with no `application_type`, and a loopback or private-use redirect makes them
  * native clients. Registration is open, so its body and its fields are bounded. Better Auth's limiter allows 5
  * registrations per minute for each client IP. `defineAuth()` turns it on outside a development server, on every host.
- * DPoP-bound client registration is refused; these helpers support bearer tokens.
+ * DPoP-bound client registration is refused; these helpers support bearer tokens. Resources are seeded once per process
+ * (`resourceSeedScope: "process"`) and cached in memory (`cachedResources`); override either in `provider` when
+ * multiple databases share one process or resource rows are edited outside Better Auth.
  *
  * ```ts [server/auth.ts]
  * import { defineAuth } from "vite-hub/auth"
@@ -129,10 +131,12 @@ export function mcpOAuth(options: McpOAuthOptions): McpOAuthPlugins {
     oauthProvider({
       allowDynamicClientRegistration: true,
       allowUnauthenticatedClientRegistration: true,
+      cachedResources: new Set(resources),
       clientRegistrationDefaultApplicationType: "infer",
       clientRegistrationDefaultResources: resources,
       consentPage: options.consentPage ?? options.loginPage,
       loginPage: options.loginPage,
+      resourceSeedScope: "process",
       resources,
       scopes: [...new Set([...baseScopes, ...options.scopes ?? []])],
       ...options.provider,

@@ -130,7 +130,7 @@ describe("authDatabase()", () => {
       const definition = defineAuth({
         database: authDatabase("admin"),
         emailAndPassword: { enabled: true },
-        plugins: [admin(), ...mcpOAuth({ resource, loginPage: "/oauth" })],
+        plugins: [admin(), ...mcpOAuth({ resource, loginPage: "/oauth", provider: { resourceSeedScope: "adapter" } })],
       })
       const auth = createAuthForRequest(definition, new Request(app))
       const post = (path: string, body: unknown) => auth.handler(new Request(`${app}/api/auth${path}`, {
@@ -252,7 +252,7 @@ describe("authDatabase()", () => {
 
       const sharedOptions = () => ({
         emailAndPassword: { enabled: true },
-        plugins: [...mcpOAuth({ resource, loginPage: "/oauth" })],
+        plugins: [...mcpOAuth({ resource, loginPage: "/oauth", provider: { resourceSeedScope: "adapter" } })],
         session: { cookieCache: { enabled: false } },
         user: {
           additionalFields: {
