@@ -283,7 +283,7 @@ export async function applyChannelDeliveryEffectIntents<
           await delivery?.event({ type: "outbound.started", runId: context.run?.runId })
         }
         catch {
-          // Delivery telemetry is best-effort and must not block outbound sends.
+          console.warn("[vitehub] Could not record Channel delivery start telemetry.")
         }
         await runObservedAgentHook(context.hooks, {
           ids: { channelId: active.channelId, runId: context.run?.runId },
@@ -331,13 +331,13 @@ export async function applyChannelDeliveryEffectIntents<
           }))
         }
         catch {
-          // Logging failure must not hide the outbound delivery error.
+          console.warn("[vitehub] Channel delivery failed, and its detailed error could not be logged.")
         }
         try {
           await delivery?.event({ error: agentErrorMessage(error), type: "outbound.failed", runId: context.run?.runId })
         }
         catch {
-          // Delivery failure telemetry is best-effort.
+          console.warn("[vitehub] Could not record Channel delivery failure telemetry.")
         }
         const deliveredContent = messageChannelDeliveredReplyBody(deliveryEffectContext)
           ?? (intent.kind === "reply" ? streamedReplyContent || messageChannelReplyBody({ effect: deliveredIntent }) : undefined)
@@ -355,7 +355,7 @@ export async function applyChannelDeliveryEffectIntents<
           await delivery?.event({ type: "outbound.completed", runId: context.run?.runId })
         }
         catch {
-          // Delivery completion telemetry is best-effort.
+          console.warn("[vitehub] Could not record Channel delivery completion telemetry.")
         }
       }
     }

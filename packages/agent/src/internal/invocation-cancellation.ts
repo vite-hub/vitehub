@@ -123,12 +123,7 @@ export function isAgentInvocationAbortError(error: unknown, names: readonly stri
     let branded = isNativeError(error)
     if (!branded && typeof globalThis.DOMException === "function") {
       const nameGetter = Object.getOwnPropertyDescriptor(globalThis.DOMException.prototype, "name")?.get
-      try {
-        branded = Boolean(nameGetter && typeof nameGetter.call(error) === "string")
-      }
-      catch {
-        // Foreign error objects may reject the DOMException name getter.
-      }
+      branded = Boolean(nameGetter && typeof nameGetter.call(error) === "string")
     }
     const name: unknown = Reflect.get(error, "name")
     return branded && typeof name === "string" && names.includes(name)

@@ -2897,7 +2897,7 @@ const agentDiagnosticHandles = defineDiagnostics({
             }
           }
         } catch {
-          // Non-JSON provider messages fall back to the raw reason string.
+          return reason;
         }
         return reason;
       },

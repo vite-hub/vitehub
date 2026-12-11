@@ -76,7 +76,7 @@ function providerErrorText(error: unknown): string {
       parts.push(typeof value === "string" ? value : JSON.stringify(value))
     }
     catch {
-      // Skip unserializable log arguments.
+      continue
     }
   }
   return parts.join(" ")

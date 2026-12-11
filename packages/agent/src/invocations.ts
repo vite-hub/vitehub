@@ -1980,7 +1980,7 @@ function captureMetadataContentValues(event: TraceEvent, keys: ReadonlySet<strin
       }
     }
     catch {
-      // Skip non-cloneable or throwing trace attribute values.
+      continue
     }
   }
   return values
@@ -2040,7 +2040,7 @@ function journalTraceLog(
         observations.append(safeEntry)
       }
       catch {
-        // Observation buffering is best-effort and must not fail trace append.
+        console.warn("[vitehub] Could not buffer an Agent Invocation observation. The trace append is not affected.")
       }
       return entry
     },
@@ -2467,7 +2467,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         writes = writes.then(async () => {
           try { await operation() }
           catch {
-            // Keep the serialized journal write queue alive when one write fails.
+            warnUnconfirmed("journal write")
           }
         })
         await writes

@@ -12,7 +12,7 @@ import { agentStreamErrorSymbol } from "./agent-output.ts"
 import { hostObservability, isHostObservabilityCapability } from "./internal/observability-host.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { isSourceSkillsOf } from "./internal/source-skills.ts"
-import { ViteHubError } from "@vite-hub/runtime"
+import { getViteHubErrorShape, ViteHubError } from "@vite-hub/runtime"
 import { resolveRuntimeValue } from "@vite-hub/runtime/internal/context"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 
@@ -640,7 +640,7 @@ async function sourceConflictPaths(source: { key: string, mountPath: string, pro
       if (keys.length) return keys.map(key => joinSourcePath(source.mountPath, key))
     }
     catch {
-      // Fall back to the mount path when the source cannot list keys.
+      console.warn("[vitehub] Could not list Workspace Source keys. Checking its mount path instead.")
     }
   }
   return [source.mountPath]
@@ -658,8 +658,10 @@ async function workspaceSourcePathExists(
         const stat = await workspace.fs.stat(parent as never)
         if (stat?.type !== "directory") return true
       }
-      catch {
-        // Missing parent paths do not conflict with the source mount.
+      catch (error) {
+        if (getViteHubErrorShape(error)?.code !== "WORKSPACE_NOT_FOUND") {
+          console.warn("[vitehub] Could not check a parent path of a Workspace Source mount.")
+        }
       }
     }
     if (await workspacePathExists(workspace, path)) {

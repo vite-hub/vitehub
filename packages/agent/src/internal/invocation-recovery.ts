@@ -31,7 +31,7 @@ export function registerAgentInvocationRecovery(context: AgentRuntimeContext, pr
       context.waitUntil(task)
     }
     catch {
-      // Runtime may reject waitUntil after the request lifecycle ends.
+      console.warn("[vitehub] Could not register the Agent Invocation recovery task with waitUntil.")
     }
   }
 }

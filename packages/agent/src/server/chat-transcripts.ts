@@ -47,7 +47,7 @@ export function createTranscriptRecorder(state: StateAdapter, keyPrefix: string)
           }
         }
         catch {
-          // Transcript recording is best-effort and must not block inbound messages.
+          console.warn("[vitehub] Could not record an inbound Channel transcript or its participant.")
         }
       }
     },
@@ -62,7 +62,7 @@ export function createTranscriptRecorder(state: StateAdapter, keyPrefix: string)
         if (!participants.includes(userKey)) await state.appendToList(index, userKey)
       }
       catch {
-        // Transcript recording is best-effort and must not block outbound replies.
+        console.warn("[vitehub] Could not record an outbound Channel transcript or its participant.")
       }
     },
   }

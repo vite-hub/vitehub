@@ -34,7 +34,7 @@ export function registerAgentBackgroundTask(runtime: Pick<ResolvedAgentRuntimeCo
     runtime.waitUntil(task)
   }
   catch {
-    // Runtime may reject waitUntil after the request lifecycle ends.
+    console.warn("[vitehub] Could not register an Agent background task with waitUntil.")
   }
 }
 

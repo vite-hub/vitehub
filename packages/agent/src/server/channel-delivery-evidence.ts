@@ -30,7 +30,7 @@ export async function recordChannelDeliveryEvidence(delivery: AgentChannelDelive
   try {
     await delivery.event(input)
   } catch {
-    // Delivery evidence recording is best-effort.
+    console.warn("[vitehub] Could not record Channel delivery evidence.")
   }
 }
 

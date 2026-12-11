@@ -454,7 +454,7 @@ async function resolveModelAttachments(messages: Message[], options: AiSdkAttach
           remainingBytes -= resolved.byteLength
           resolvedParts.set(part, resolved.part)
         } catch {
-          // Historical attachments are best-effort; skip unreadable entries.
+          continue
         }
       }
     }

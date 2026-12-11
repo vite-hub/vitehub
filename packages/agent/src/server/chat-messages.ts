@@ -630,7 +630,7 @@ async function selectChatTriggerMessages(
       if (fetchedNewestFirst.length >= limit) break
     }
   } catch {
-    // Fall back to the retained messages when thread history iteration fails.
+    console.warn("[vitehub] Could not read the full Channel thread history. Using the available messages.")
   }
   if (!reachedCurrent && !historyThroughCurrent) fetchedNewestFirst.push(...unindexedNewestFirst)
 

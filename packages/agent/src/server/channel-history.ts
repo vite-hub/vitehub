@@ -202,7 +202,7 @@ async function channelHistoryAttachment(
     try {
       data = await boundedChannelHistoryOperation(() => resolved.fetchData!(), signal)
     } catch {
-      // Skip historical attachment data when lazy fetch fails or times out.
+      data = undefined
     }
   }
   if (isAttachmentBlob(data)) {
@@ -224,7 +224,7 @@ async function channelHistoryAttachment(
       bytes = byteLength !== undefined && byteLength <= maxBytes ? attachmentStringBytes(data, mediaType) : undefined
     } else bytes = channelHistoryAttachmentBytes(data)
   } catch {
-    // Skip unreadable attachment payloads when building channel history.
+    bytes = undefined
   }
   const boundedBytes = bytes && bytes.byteLength <= maxBytes ? bytes : undefined
   if (boundedBytes) budget.remaining -= boundedBytes.byteLength
@@ -451,7 +451,7 @@ export async function createCollectionChannelHistoryResponse(
       if (typeof value === "string") key = value
     }
     catch {
-      // Ignore user history key extractor errors and skip the key.
+      console.warn("[vitehub] Could not extract a key from a Channel history item.")
     }
     if (history.thread) {
       try {
@@ -459,7 +459,7 @@ export async function createCollectionChannelHistoryResponse(
         if (typeof value === "string") thread = value
       }
       catch {
-        // Ignore user history thread extractor errors and skip the thread filter.
+        console.warn("[vitehub] Could not extract a thread from a Channel history item.")
       }
     }
     if (threadId && thread !== threadId) continue

@@ -3107,7 +3107,7 @@ async function readChannelConversation(
         if (typeof key === "string" && key) keys.add(key)
       }
       catch {
-        // Skip author identity lookup failures when collecting transcript keys.
+        console.warn("[vitehub] Could not resolve a Channel transcript participant.")
       }
     }
   }

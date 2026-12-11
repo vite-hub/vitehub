@@ -36,7 +36,7 @@ function libsqlAddon(): string | undefined {
     try {
       return createRequire(from()).resolve("libsql")
     } catch {
-      // Try the next resolution base when libsql is not resolvable here.
+      continue
     }
   }
 }

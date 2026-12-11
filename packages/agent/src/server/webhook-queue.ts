@@ -426,7 +426,7 @@ export async function steerQueuedWebhookDelivery(
           accepted = result.outcome === "accepted"
           invalidState = result.outcome === "invalid-state"
         } catch {
-          // Failed steer leaves accepted false so the webhook falls back to queuing.
+          console.warn("[vitehub] Could not steer a queued Channel webhook delivery. The delivery remains queued.")
         }
         if (invalidState) {
           try {

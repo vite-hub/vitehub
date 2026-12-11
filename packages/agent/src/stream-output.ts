@@ -119,7 +119,7 @@ function createAgentUIMessageStream(options: {
             controller.enqueue({ errorText: uiMessageStreamErrorText(error), type: "error" })
           }
           catch {
-            // Stream controller may already be closed when reporting an error.
+            return
           }
         })
         .finally(() => {

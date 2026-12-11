@@ -403,6 +403,11 @@ function runFailureCause(error: unknown): unknown {
 }
 
 export function toAgentPublicError(failure: unknown, context: AgentPublicErrorContext): AgentPublicError {
+  const fallback = context === "http"
+    ? "Agent request failed."
+    : context === "invocation"
+      ? "Agent Invocation Stream failed."
+      : "Agent Invocation Stream event could not be serialized."
   try {
     const error = runFailureCause(failure)
     const emulationError = emulationPublicError(error)
@@ -489,12 +494,7 @@ export function toAgentPublicError(failure: unknown, context: AgentPublicErrorCo
     }
   }
   catch {
-    // Unreadable or throwing error getters fall back to the generic public error.
+    return { code: "INTERNAL", error: fallback }
   }
-  const fallback = context === "http"
-    ? "Agent request failed."
-    : context === "invocation"
-      ? "Agent Invocation Stream failed."
-      : "Agent Invocation Stream event could not be serialized."
   return { code: "INTERNAL", error: fallback }
 }
