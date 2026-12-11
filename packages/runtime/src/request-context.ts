@@ -84,7 +84,7 @@ class RequestStandardProps implements ViteHubStandardProps {
             cloudflare: {
               // SAFETY: Nitro and srvx store the Worker bindings and ExecutionContext under `runtime.cloudflare`.
               ...(isObjectLike(env) ? { env: env as Record<string, unknown> } : {}),
-              // SAFETY: Nitro and srvx store the Worker bindings and ExecutionContext under `runtime.cloudflare`.
+              // SAFETY: Nitro and srvx expose the Worker ExecutionContext under `runtime.cloudflare.context`.
               ...(isObjectLike(context) ? { context: context as NonNullable<ViteHubRuntime["cloudflare"]>["context"] } : {}),
             },
           }
