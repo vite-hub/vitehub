@@ -6,7 +6,7 @@ navigation.title: Agent harness
 navigation.order: 3
 navigation.group: Start
 icon: i-lucide-layers
-navigation.kind: Concepts
+navigation.kind: Concept
 ---
 
 An agent harness is the software that runs an AI model as an agent. The model chooses the next step. The harness sends the context, runs the tools that the model asks for, asks a person for approval when needed, and keeps the session between turns.
