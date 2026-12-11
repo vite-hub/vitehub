@@ -322,6 +322,10 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_IN_USE({ features: used, references: list }), setupExitCodes.conflict, { data: { references: blocking } })
   }
   const emptied = new Set(args.keepFiles ? [] : [...discovered].filter(id => withoutTasks(id) === false && !blocking.some(item => item.feature === id)))
+  if (contentStore && (emptied.has("cms") || emptied.has("content"))) {
+    emptied.add("cms")
+    emptied.add("content")
+  }
   const withoutPackages = [...unkeyed].filter(id => !features[id].definition && !features[id].enabledByDiscovery && !blocking.some(item => item.feature === id))
   const withoutDefaults = new Set([...emptied, ...withoutPackages])
   const withoutKeys = (omit: ReadonlySet<FeatureId>) => [...edits].flatMap(([id, edit]) => !omit.has(id) ? [edit] : keys[id] ? [{ key: id, op: "delete" as const }] : [])
