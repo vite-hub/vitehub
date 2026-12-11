@@ -20,34 +20,31 @@ const filter = ref("");
 const differing = ref(false);
 const hoveredColumn = ref<number>();
 const highlighted = computed(() => hosts.findIndex((host) => host.id === route.query.host));
+const selectedRows = computed(() =>
+  props.rows === undefined ? undefined : new Set(props.rows.split(",").map((id) => id.trim())),
+);
 const groups = computed(() =>
   supportMatrixGroups.map((group) => ({
     ...group,
-    rows: group.rows.map(
-      (row): MatrixRow => ({
-        ...row,
-        group: group.label,
-        cells: hosts.map((host) => row.values[host.id]),
-      }),
-    ),
+    rows: group.rows
+      .filter((row) => !selectedRows.value || selectedRows.value.has(row.id))
+      .map(
+        (row): MatrixRow => ({
+          ...row,
+          group: group.label,
+          cells: hosts.map((host) => row.values[host.id]),
+        }),
+      ),
   })),
 );
 const rows = computed(
   () => new Map(groups.value.flatMap((group) => group.rows.map((row) => [row.id, row]))),
 );
-const selected = computed(() =>
-  props.rows
-    ? groups.value.map((group) => ({
-        ...group,
-        rows: group.rows.filter((row) => row.id === props.rows),
-      }))
-    : groups.value,
-);
-const total = computed(() => selected.value.reduce((count, group) => count + group.rows.length, 0));
+const total = computed(() => groups.value.reduce((count, group) => count + group.rows.length, 0));
 
 const visible = computed(() => {
   const needle = filter.value.trim().toLowerCase();
-  return selected.value
+  return groups.value
     .map((group) => ({
       ...group,
       rows: group.rows.filter(
@@ -69,11 +66,11 @@ const status = computed(
 const headerHeight = `calc(${Math.max(...hosts.map((host) => host.label.length))}ch * 0.71 + 3.5rem)`;
 
 const coverage = computed(() => {
-  const group = groups.value.find((item) => item.label === coverageGroup)!;
-  return hosts.map((_, index) => {
+  const group = supportMatrixGroups.find((item) => item.label === coverageGroup)!;
+  return hosts.map((host) => {
     const counts = { available: 0, package: 0, local: 0 };
     for (const row of group.rows) {
-      const cellStatus = row.cells[index]!.status;
+      const cellStatus = row.values[host.id].status;
       if (cellStatus in counts) counts[cellStatus as keyof typeof counts]++;
     }
     return { counts, total: group.rows.length };
@@ -119,7 +116,7 @@ function describe(cell: SupportMatrixCell) {
 
 <template>
   <div class="not-prose my-8">
-    <div class="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3">
+    <div v-if="!selectedRows" class="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3">
       <UInput
         v-model="filter"
         icon="i-lucide-search"
@@ -128,8 +125,8 @@ function describe(cell: SupportMatrixCell) {
         class="w-full sm:w-72"
       />
       <USwitch v-model="differing" label="Only rows that differ" size="sm" />
-      <p class="sr-only" role="status">{{ status }}</p>
     </div>
+    <p class="sr-only" role="status">{{ status }}</p>
 
     <div class="space-y-2 text-xs text-muted">
       <div class="flex gap-3">
@@ -181,7 +178,7 @@ function describe(cell: SupportMatrixCell) {
       @focusout="leave"
     >
       <table
-        class="support-matrix interlaced-matrix w-full border-separate border-spacing-0 pr-12 lg:w-max lg:pr-16"
+        class="support-matrix interlaced-matrix w-full border-separate border-spacing-0 pr-14 lg:w-max lg:pr-16"
         :style="{ '--matrix-columns': hosts.length }"
       >
         <caption class="sr-only">
@@ -203,7 +200,7 @@ function describe(cell: SupportMatrixCell) {
               <component
                 :is="host.to ? NuxtLink : 'span'"
                 :to="host.to"
-                class="relative flex flex-col items-center justify-end gap-2 pb-2 font-mono text-[11px] text-muted transition-colors hover:text-highlighted lg:text-xs"
+                class="relative flex flex-col items-center justify-end gap-2 pb-2 font-mono text-xs text-muted transition-colors hover:text-highlighted"
                 :class="{
                   'text-highlighted': index === hoveredColumn || index === highlighted,
                 }"
@@ -221,7 +218,7 @@ function describe(cell: SupportMatrixCell) {
         </thead>
 
         <tbody v-for="group of visible" :key="group.label">
-          <tr>
+          <tr v-if="!selectedRows">
             <th
               :id="group.anchor"
               :colspan="hosts.length + 1"
@@ -261,7 +258,7 @@ function describe(cell: SupportMatrixCell) {
           </tr>
         </tbody>
 
-        <tfoot v-if="!props.rows">
+        <tfoot v-if="!selectedRows">
           <tr>
             <th
               scope="row"
