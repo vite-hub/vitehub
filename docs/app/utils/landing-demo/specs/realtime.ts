@@ -93,8 +93,6 @@ const spec: PinsSpec = {
       "line": 2
     },
     {
-    },
-    {
       "line": 2,
       "show": [
         "b-2",
