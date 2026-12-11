@@ -25,6 +25,20 @@ beforeEach(() => {
 });
 
 describe("docs redirects registration", () => {
+  it.each([
+    ["channels", "agent-channels"],
+    ["channel-attachments-forms", "attachments-and-forms"],
+    ["channel-conversations", "conversations"],
+    ["channel-hooks", "hooks"],
+    ["channel-messages", "messages"],
+    ["channel-replay", "replay"],
+    ["channel-webhooks", "webhooks"],
+  ])("keeps the Markdown twin for %s in Markdown", (from, to) => {
+    expect(createDocsRedirectRouteRules()[`/docs/agents/${from}.md`]).toEqual({
+      redirect: { status: 301, to: `/raw/docs/channels/${to}.md` },
+    });
+  });
+
   it("stores HTTP 301 redirects in nitro.routeRules while omitting them from client routes and route-rules template", () => {
     const hooks = new Map<string, Array<(...args: unknown[]) => unknown>>();
     const existingRule = { headers: { "X-Custom": "1" } };

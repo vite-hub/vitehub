@@ -120,6 +120,16 @@ const movedDiagnostics = {
   presets: { from: "agents", codes: "presets_auto_merge_head_unconfirmed presets_auto_merge_ref_changed presets_auto_merge_unconfirmed presets_babysitter_admission_check_invalid presets_babysitter_agent_invalid presets_babysitter_base_commit_unreadable presets_babysitter_direct_merge_claim_lost presets_babysitter_driver_unsupported presets_babysitter_env_missing presets_babysitter_external_state_missing presets_babysitter_github_cursor_invalid presets_babysitter_github_head_missing presets_babysitter_github_list_missing presets_babysitter_github_query_failed presets_babysitter_host_executable_unavailable presets_babysitter_ignore_authors_invalid presets_babysitter_inbox_storage_missing presets_babysitter_install_command_failed presets_babysitter_lifecycle_labels_conflict presets_babysitter_main_repair_needs_prefix presets_babysitter_merge_queue_query_failed presets_babysitter_minor_rounds_need_budget presets_babysitter_no_findings_prefix_empty presets_babysitter_option_invalid presets_babysitter_placement_capacity presets_babysitter_prompt_too_large presets_babysitter_repositories_invalid presets_babysitter_stack_repair_needs_direct_merge presets_babysitter_status_invalid presets_babysitter_tool_field_invalid presets_babysitter_tool_field_missing presets_babysitter_tool_paths_missing presets_babysitter_tool_run_id_missing presets_babysitter_tool_update_empty presets_babysitter_wake_repository_unknown presets_check_log_selection_invalid presets_check_log_start_past_end presets_checkout_cleanup_failed presets_checks_read_incomplete presets_comment_mention_forbidden presets_corepack_missing presets_daily_push_budget_spent presets_dependencies_not_current presets_dependency_checks_incomplete presets_dependency_git_host_local presets_dependency_git_unsupported presets_dependency_host_untrusted presets_dependency_input_symlink presets_dependency_inputs_changed presets_dependency_patch_missing presets_dependency_patch_not_file presets_dependency_patch_path_invalid presets_dependency_patches_invalid presets_dependency_path_host_local presets_dependency_path_outside presets_dependency_protocol_unsupported presets_dependency_refresh_limit presets_dependency_symlink_outside presets_dependency_url_invalid presets_feedback_changed presets_feedback_not_found presets_feedback_offset_invalid presets_feedback_version_missing presets_github_app_credentials_incomplete presets_github_app_number_invalid presets_github_app_owner_missing presets_github_app_request_failed presets_github_app_response_invalid presets_github_app_token_failed presets_github_app_token_missing presets_github_auth_missing presets_github_dependency_conflict presets_github_graphql_failed presets_github_host_app_owner_missing presets_github_install_failed presets_github_pagination_invalid presets_github_query_failed presets_github_repository_invalid presets_github_response_invalid presets_install_output_changed presets_labeller_action_flag_invalid presets_labeller_action_invalid presets_labeller_action_label_undeclared presets_labeller_actions_invalid presets_labeller_body_limit_invalid presets_labeller_cleanup_agent_invalid presets_labeller_cleanup_invalid presets_labeller_cleanup_label_name_invalid presets_labeller_cleanup_label_undeclared presets_labeller_cleanup_older_than_invalid presets_labeller_label_count_invalid presets_labeller_label_name_invalid presets_labeller_label_settings_invalid presets_labeller_labels_invalid presets_labeller_min_confidence_invalid presets_labeller_option_not_boolean presets_labeller_pattern_invalid presets_labeller_regex_escape_invalid presets_labeller_regex_flags_invalid presets_labeller_regex_invalid presets_labeller_regex_syntax_unsupported presets_labeller_rule_header_invalid presets_labeller_rule_invalid presets_labeller_rule_label_missing presets_labeller_rule_label_undeclared presets_labeller_rule_nesting_too_deep presets_labeller_rules_invalid presets_linked_bin_changed presets_linked_bin_git_metadata presets_linked_bin_invalid presets_linked_bin_not_file presets_linked_bin_outside presets_local_dependency_contents_invalid presets_lockfile_missing presets_mention_body_mention presets_mention_login_not_allowed presets_merge_bypass_checks_invalid presets_merge_draft_authors_invalid presets_npm_config_unsupported presets_npm_version_unsupported presets_npm_workspace_link_invalid presets_operation_base_changed presets_operation_base_missing presets_operation_filter_mismatch presets_operation_head_changed presets_operation_pull_request_closed presets_operation_unavailable presets_package_manager_unsupported presets_pnpm_config_unsupported presets_pull_request_body_changed presets_pull_request_body_mention presets_pull_request_head_changed presets_pull_request_head_ref_invalid presets_pull_request_head_ref_missing presets_pull_request_head_sha_invalid presets_pull_request_input_empty presets_pull_request_push_target_missing presets_pull_request_update_empty presets_push_target_head_invalid presets_push_target_invalid presets_repair_base_reverted presets_repair_conflicts_unresolved presets_repair_index_changed presets_repair_input_missing presets_repair_merge_changed presets_repair_path_directory presets_repair_path_invalid presets_repair_staged_changes presets_review_comment_missing presets_review_cursor_invalid presets_review_mention_forbidden presets_review_outcome_invalid presets_review_reason_required presets_review_severe_declined presets_review_thread_not_found presets_sandbox_bundle_missing presets_sandbox_commit_export_failed presets_sandbox_commit_missing presets_sandbox_head_changed presets_sandbox_repair_destination_changed presets_sandbox_repair_destination_outside presets_sandbox_repair_file_missing presets_sandbox_repair_parent_invalid presets_sandbox_repair_path_directory presets_sandbox_repair_path_invalid presets_sandbox_sync_failed presets_workflow_run_base_mismatch presets_workflow_run_head_mismatch presets_workflow_run_id_invalid presets_workspace_git_invalid presets_workspace_overlaps_checkout presets_yarn_lockfile_invalid presets_yarn_output_invalid presets_yarn_patch_selector_invalid".split(" ") },
 } satisfies Record<string, { from: string, codes: string[] }>;
 
+const movedAgentChannelPages = {
+  "/docs/agents/channels": "/docs/channels/agent-channels",
+  "/docs/agents/channel-attachments-forms": "/docs/channels/attachments-and-forms",
+  "/docs/agents/channel-conversations": "/docs/channels/conversations",
+  "/docs/agents/channel-hooks": "/docs/channels/hooks",
+  "/docs/agents/channel-messages": "/docs/channels/messages",
+  "/docs/agents/channel-replay": "/docs/channels/replay",
+  "/docs/agents/channel-webhooks": "/docs/channels/webhooks",
+};
+
 export const docsPageRedirects = {
   "/blog/agents": "/docs/getting-started/first-agent",
   "/blog/build-ai-chatbot": "/docs/agents/build-a-chat-app",
@@ -129,13 +139,7 @@ export const docsPageRedirects = {
   "/docs/agents/capabilities/code-host": "/docs/agents/capabilities/forge",
   "/docs/agents/capabilities/llm-gate": "/docs/agents/capabilities/official",
   "/docs/agents/capabilities/llm-route": "/docs/agents/capabilities/official",
-  "/docs/agents/channels": "/docs/channels/agent-channels",
-  "/docs/agents/channel-attachments-forms": "/docs/channels/attachments-and-forms",
-  "/docs/agents/channel-conversations": "/docs/channels/conversations",
-  "/docs/agents/channel-hooks": "/docs/channels/hooks",
-  "/docs/agents/channel-messages": "/docs/channels/messages",
-  "/docs/agents/channel-replay": "/docs/channels/replay",
-  "/docs/agents/channel-webhooks": "/docs/channels/webhooks",
+  ...movedAgentChannelPages,
   "/docs/agents/code-host-channels": "/docs/agents/forge-channels",
   "/docs/agents/actors": "/docs/agents/trusted-invokers",
   "/docs/agents/ai-gateways": "/docs/gateways",
@@ -234,6 +238,9 @@ export function createDocsRedirectRouteRules(redirects: Record<string, string> =
 
   for (const [from, to] of Object.entries(redirects)) {
     routeRules[from] = { redirect: { status: 301, to } };
+    if (Object.hasOwn(movedAgentChannelPages, from)) {
+      routeRules[`${from}.md`] = { redirect: { status: 301, to: rawMarkdownPath(to) } };
+    }
   }
 
   for (const [from, to] of Object.entries({
