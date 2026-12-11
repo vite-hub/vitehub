@@ -31,7 +31,7 @@ import shell from "./specs/shell";
 import source from "./specs/source";
 import sync from "./specs/sync";
 import webhooks from "./specs/webhooks";
-import workflows from "./specs/workflows";
+import workflow from "./specs/workflow";
 import workspace from "./specs/workspace";
 
 export * from "./runtime";
@@ -68,6 +68,6 @@ export const landingDemos = {
   source,
   sync,
   webhooks,
-  workflows,
+  workflow,
   workspace,
 } satisfies Record<LandingDemoName, DemoSpec>;

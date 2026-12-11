@@ -2,4 +2,4 @@ title: Queue
 icon: i-vitehub-queue
 order: 400
 category: Compute
-related: [workflows, schedule]
+related: [workflow, schedule]

@@ -44,7 +44,7 @@ const serverPrimitiveSections = [
   "source",
   "sync",
   "webhooks",
-  "workflows",
+  "workflow",
   "workspace",
 ];
 
@@ -88,7 +88,7 @@ describe("docs product navigation", () => {
       Start: ["getting-started"],
       Agents: ["agents", "presets", "gateways", "choices", "mcp"],
       Data: ["kv", "database", "blob", "sync", "device"],
-      Compute: ["queue", "schedule", "workflows", "daemon", "sandbox", "shell", "browser"],
+      Compute: ["queue", "schedule", "workflow", "daemon", "sandbox", "shell", "browser"],
       Access: ["auth", "env", "connections", "forge", "rate-limit"],
       Messaging: ["email", "channels", "webhooks", "realtime"],
       "App and UI": ["ui", "docs-site", "comments", "forms", "i18n"],

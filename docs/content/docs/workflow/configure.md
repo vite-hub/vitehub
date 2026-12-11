@@ -20,7 +20,7 @@ The file default-exports `defineWorkflow()` with one object:
 
 | Option | Type | Description |
 | --- | --- | --- |
-| `run` | `(event, step) => result` | The body of the run. Required. See [Steps](/docs/workflows/steps). |
+| `run` | `(event, step) => result` | The body of the run. Required. See [Steps](/docs/workflow/steps). |
 | `schema` | Standard Schema | Checks the payload when a run starts. See [Check the payload](#check-the-payload). |
 | `concurrency` | `number` | The most runs of this Workflow at the same time, on all servers. See [Limit runs at once](#limit-runs-at-once). |
 
@@ -146,4 +146,4 @@ Without `driver`, ViteHub picks the driver of the host:
 | `worker` | OpenWorkflow | `{ concurrency: 10 }` | The worker that each server starts. `false` starts none, for a separate worker process. |
 | `remote` | OpenWorkflow | `false` | Lets `vite dev` use the configured Postgres instead of the local SQLite file. |
 
-[Hosts](/docs/workflows/hosts) tells how each driver works, and how OpenWorkflow picks its storage.
+[Hosts](/docs/workflow/hosts) tells how each driver works, and how OpenWorkflow picks its storage.

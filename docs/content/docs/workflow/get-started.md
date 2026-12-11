@@ -10,13 +10,13 @@ icon: i-lucide-rocket
 In this tutorial, you build an onboarding Workflow with two steps. The first step creates a user. The second step sends a welcome message. Then you start a run from a route and read it with the CLI.
 
 > [!NOTE] Before you start
-> Start with the app from [Installation](/docs/getting-started/installation) and run commands from the app root. You need no account. On the `node` host, the dev server runs Workflows with [OpenWorkflow](/docs/workflows/hosts) and keeps each run in `.vitehub/data/openworkflow.sqlite.db`, so runs survive a restart.
+> Start with the app from [Installation](/docs/getting-started/installation) and run commands from the app root. You need no account. On the `node` host, the dev server runs Workflows with [OpenWorkflow](/docs/workflow/hosts) and keeps each run in `.vitehub/data/openworkflow.sqlite.db`, so runs survive a restart.
 
 ::tutorial-step{title="Install"}
 ## Install
 
 :::copy-prompt
-Add a ViteHub Workflow to this app and a route that starts it. Follow https://vitehub.dev/docs/workflows/get-started#install
+Add a ViteHub Workflow to this app and a route that starts it. Follow https://vitehub.dev/docs/workflow/get-started#install
 :::
 
 ```bash pm [commands/install]
@@ -52,7 +52,7 @@ export default defineWorkflow<{ email: string }>({
 - `step.do(name, fn)` runs `fn` and saves its result. When the second step fails, the host retries only that step. The first step returns its saved result.
 - A step result is JSON. `sentAt` comes back as an ISO string, and its type says so.
 
-A step can run more than once, so make it safe to repeat. For example, create the user by email and do not add a new user on each attempt. [Steps](/docs/workflows/steps) has the rules.
+A step can run more than once, so make it safe to repeat. For example, create the user by email and do not add a new user on each attempt. [Steps](/docs/workflow/steps) has the rules.
 
 ::
 
@@ -122,22 +122,22 @@ You can also start a run without a route:
 pnpm vitehub workflow start onboard-user '{"email":"grace@example.com"}'
 ```
 
-`pnpm vitehub workflow list onboard-user` lists the runs of the Workflow, newest first. The [server API](/docs/workflows/server-api#cli) lists every command.
+`pnpm vitehub workflow list onboard-user` lists the runs of the Workflow, newest first. The [server API](/docs/workflow/server-api#cli) lists every command.
 
 ::
 
 ## Next steps
 
 ::card-group
-:::card{title="Steps" icon="i-lucide-list-checks" to="/docs/workflows/steps"}
+:::card{title="Steps" icon="i-lucide-list-checks" to="/docs/workflow/steps"}
 Set retries and timeouts, and learn the rules for code in `run`.
 :::
 
-:::card{title="Sleep and events" icon="i-lucide-hourglass" to="/docs/workflows/sleep-and-events"}
+:::card{title="Sleep and events" icon="i-lucide-hourglass" to="/docs/workflow/sleep-and-events"}
 Wait for a day, or for a reply from outside.
 :::
 
-:::card{title="Hosts" icon="i-lucide-cloud-cog" to="/docs/workflows/hosts"}
+:::card{title="Hosts" icon="i-lucide-cloud-cog" to="/docs/workflow/hosts"}
 Pick a durable host for production.
 :::
 ::

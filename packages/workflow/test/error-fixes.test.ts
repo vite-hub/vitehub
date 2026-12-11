@@ -39,7 +39,7 @@ it("gives each Workflow definition and config code a fix and its own docs page",
   for (const code of fixedCodes) {
     const error = workflowErrorDiagnostics[code]({ message: "m" })
     expect(error.fix, code).toMatch(/\S/)
-    expect(error.docs, code).toBe(`https://vitehub.dev/docs/workflows/diagnostics/${code.toLowerCase()}`)
+    expect(error.docs, code).toBe(`https://vitehub.dev/docs/workflow/diagnostics/${code.toLowerCase()}`)
   }
 })
 

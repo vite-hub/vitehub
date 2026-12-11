@@ -112,7 +112,7 @@ Read [Sandbox hosts](/docs/sandbox/hosts) and
 
 On Vercel and Netlify, Chat History that must survive a restart needs
 `VITEHUB_AGENT_STATE_URL` or explicit Agent State options.
-[Workflows hosts](/docs/workflows/hosts) lists which Vercel entries survive a
+[Workflows hosts](/docs/workflow/hosts) lists which Vercel entries survive a
 function restart.
 
 ## Pricing model

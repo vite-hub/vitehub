@@ -1,7 +1,7 @@
 import type { CodeResultSpec } from "../types";
 
 const spec: CodeResultSpec = {
-  "key": "workflows",
+  "key": "workflow",
   "type": "code-result",
   "label": "Cloudflare · Workflows",
   "summary": "POST /api/onboard returns the run id at once. Step create-user saves user:ada@example.com. Step send-welcome fails once and the host retries it. The run reads completed with welcomeSent: true.",

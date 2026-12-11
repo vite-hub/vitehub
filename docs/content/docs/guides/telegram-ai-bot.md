@@ -64,7 +64,7 @@ export default defineConfig({
 :::
 ::
 
-The Agent runs each reply inline in the server process. If a reply must survive a restart, see [Workflow](/docs/workflows).
+The Agent runs each reply inline in the server process. If a reply must survive a restart, see [Workflow](/docs/workflow).
 
 ### Define the Agent
 

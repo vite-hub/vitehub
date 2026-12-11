@@ -60,7 +60,7 @@ pnpm add @vercel/functions workflow @workflow/builders
 
 ViteHub needs `workflow` 5.7.1 or a later 5.x and `@workflow/builders` 5.1.4 or a later 5.x. Without them, the build fails with `WORKFLOW_R0006`.
 
-- `run` replays in the DevKit sandbox. Code outside `step.do()` must follow the [rules for code in `run`](/docs/workflows/steps#rules-for-code-in-run) and must not use Node APIs. Step callbacks run in a normal function and can use Node APIs.
+- `run` replays in the DevKit sandbox. Code outside `step.do()` must follow the [rules for code in `run`](/docs/workflow/steps#rules-for-code-in-run) and must not use Node APIs. Step callbacks run in a normal function and can use Node APIs.
 - `pause()`, `resume()`, and `restart()` are not supported.
 - A custom run id (`start({ id })`) reserves the run for 30 days after it starts, the longest that the Workflow DevKit hook allows, or until the run ends when it runs longer. After that, the same id starts a new run.
 - `list({ status })` filters after it reads a page, so a page can be shorter than `limit` while `cursor` is set. Keep paging until `cursor` is null.

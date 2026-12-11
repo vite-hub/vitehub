@@ -133,7 +133,7 @@ The primitive pages have the details:
 [KV](/docs/kv/configure#node-picks-a-shared-store),
 [Rate Limit](/docs/rate-limit/hosts#share-counts-on-node),
 [Schedule](/docs/schedule/configure#run-on-more-than-one-server),
-[Workflow](/docs/workflows/hosts#set-up-each-host), and
+[Workflow](/docs/workflow/hosts#set-up-each-host), and
 [Realtime](/docs/realtime/configure#share-rooms-across-node-instances).
 
 ## Agents

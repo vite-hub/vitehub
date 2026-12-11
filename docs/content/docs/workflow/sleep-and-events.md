@@ -83,7 +83,7 @@ An event for a run that already ended returns `WORKFLOW_EVENT_NOT_WAITING`.
 
 ## Use the run id as the address
 
-`sendEvent()` needs the run id. Pass it to the service that replies, or set your own id with `start(payload, { id })`, such as `trial-${userId}`. Then the webhook can build the id from data it already has. See [custom ids](/docs/workflows/server-api#set-the-run-id).
+`sendEvent()` needs the run id. Pass it to the service that replies, or set your own id with `start(payload, { id })`, such as `trial-${userId}`. Then the webhook can build the id from data it already has. See [custom ids](/docs/workflow/server-api#set-the-run-id).
 
 ## Host differences
 

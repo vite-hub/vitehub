@@ -285,7 +285,7 @@ export const landingPrimitives = [
     name: "Workflow",
     description: "Durable orchestration",
     text: "Run durable tasks in steps",
-    to: "/docs/workflows",
+    to: "/docs/workflow",
     icon: "i-vitehub-workflow",
   },
   {

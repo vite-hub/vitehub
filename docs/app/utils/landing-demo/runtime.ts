@@ -37,7 +37,7 @@ const landingDemoLoaders = {
   source: () => import("./specs/source"),
   sync: () => import("./specs/sync"),
   webhooks: () => import("./specs/webhooks"),
-  workflows: () => import("./specs/workflows"),
+  workflow: () => import("./specs/workflow"),
   workspace: () => import("./specs/workspace"),
 } satisfies Record<string, () => Promise<{ default: DemoSpec }>>;
 

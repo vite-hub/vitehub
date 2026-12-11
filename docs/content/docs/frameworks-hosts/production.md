@@ -21,7 +21,7 @@ Primitives give different guarantees. Start with the smallest one that fits.
 | Edit a file tree with snapshots and Sources | [Workspace](/docs/workspace) | Store durability, file permissions, and concurrent writers. |
 | Read external content | [Source](/docs/source) | Upstream access and refresh policy. A Source does not grant write access. |
 | Deliver a job after a request returns | [Queue](/docs/queue) | Retry behavior, duplicate delivery, and failed-job handling. |
-| Resume and inspect long-running work | [Workflow](/docs/workflows) | Durable provider setup and retry-safe steps. Vercel inline handlers do not survive a function restart. |
+| Resume and inspect long-running work | [Workflow](/docs/workflow) | Durable provider setup and retry-safe steps. Vercel inline handlers do not survive a function restart. |
 | Start work at a time or on a recurring schedule | [Schedule](/docs/schedule) | Who wakes the target, where records persist, and whether two runners can run the same occurrence. |
 | Execute commands | [Shell](/docs/shell) | Commands, file access, network access, and timeouts the Shell driver allows. |
 | Isolate a process from the application host | [Sandbox](/docs/sandbox) | The provider's isolation and resource limits. Command parsing and Workspace rules do not isolate a host process. |

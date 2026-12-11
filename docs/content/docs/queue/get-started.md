@@ -218,7 +218,7 @@ curl -X POST "$QUEUE_URL/api/welcome" \
 
 The route returns `{ "status": "queued", "messageId": "..." }`. This means that Cloudflare accepted the job, not that the handler ran. The `Processing welcome job` line in `wrangler tail` shows that your handler ran. Its ID differs from the `messageId`, because Cloudflare gives each delivery its own ID.
 
-The HTTP caller does not get the handler's return value. To track a background job until it finishes, use a [Workflow](/docs/workflows/get-started). Before real users can call this route, add an access check to it. See [Cloudflare](/docs/frameworks-hosts/cloudflare) for the full host setup.
+The HTTP caller does not get the handler's return value. To track a background job until it finishes, use a [Workflow](/docs/workflow/get-started). Before real users can call this route, add an access check to it. See [Cloudflare](/docs/frameworks-hosts/cloudflare) for the full host setup.
 
 ## List Queues and send a test job
 

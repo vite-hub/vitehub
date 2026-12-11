@@ -165,7 +165,7 @@ When the check passes, replace the function Driver with a
 host's server environment. Model requests cost extra.
 
 Keep this inline form for work that fits in one request. Use
-[Workflow](/docs/workflows) for work that must outlive the request. Choose
+[Workflow](/docs/workflow) for work that must outlive the request. Choose
 persistent stores before you add history or memory.
 
 The Codex and Claude Code Drivers need a local Node.js process and their

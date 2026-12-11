@@ -38,7 +38,7 @@ Use each primitive alone, or use them together in one app.
   </tr>
   <tr>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/queue"><img src=".github/assets/primitives/queue.svg" alt="" height="24"><br><b>Queue</b></a><br>Background jobs</td>
-    <td width="25%" valign="top"><a href="https://vitehub.dev/docs/workflows"><img src=".github/assets/primitives/workflow.svg" alt="" height="24"><br><b>Workflow</b></a><br>Durable orchestration</td>
+    <td width="25%" valign="top"><a href="https://vitehub.dev/docs/workflow"><img src=".github/assets/primitives/workflow.svg" alt="" height="24"><br><b>Workflow</b></a><br>Durable orchestration</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/auth"><img src=".github/assets/primitives/auth.svg" alt="" height="24"><br><b>Auth</b></a><br>Users and sessions</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/schedule"><img src=".github/assets/primitives/schedule.svg" alt="" height="24"><br><b>Schedule</b></a><br>Recurring work</td>
   </tr>

@@ -274,7 +274,7 @@ pnpm vitehub workflow cancel <runId>
 
 ## Documentation
 
-- [Workflow guide](https://vitehub.dev/docs/workflows)
+- [Workflow guide](https://vitehub.dev/docs/workflow)
 - [Runtime and host support](https://vitehub.dev/docs/frameworks-hosts/support-matrix)
 - [OpenWorkflow](https://openworkflow.dev/docs/overview)
 - [Cloudflare Workflows](https://developers.cloudflare.com/workflows/)
