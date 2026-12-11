@@ -56,6 +56,7 @@ describe("vitehub remove", () => {
     ["forge", "server/api/repo.ts", 'export { useForge } from "vite-hub/forge"'],
     ["forge", "server/sources/repo.ts", 'import { github as repo } from "vite-hub/source"\nexport default repo({ repo: "example/docs" })'],
     ["forge", "server/workspaces/repo.ts", 'import { defineWorkspace } from "vite-hub/workspace"\nexport default defineWorkspace({ store: { driver: "github", repo: "example/docs" } })'],
+    ["forge", "server/workspaces/typed.ts", 'import { defineWorkspace } from "vite-hub/workspace"\nexport default defineWorkspace({ store: { [`driver`]: `github` as const, repo: "example/docs" } } as const)'],
     ["gateways", "server/api/chat.ts", 'export { openrouter } from "vite-hub/gateways"'],
   ])("does not uninstall %s while %s uses it", async (id, file, source) => {
     const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig('{ host: "node" }'), [file]: source })

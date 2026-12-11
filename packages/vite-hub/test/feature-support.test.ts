@@ -22,7 +22,7 @@ const checks: Partial<Record<FeatureId, { code: string, at: "vitehub" | "config"
   sandbox: { at: "config", code: "INTERNAL_R0002" },
 }
 
-const ownerChecked: FeatureId[] = ["daemon", "realtime"]
+const ownerChecked: FeatureId[] = ["daemon", "realtime", "webhooks"]
 
 const warned: Partial<Record<FeatureId, string>> = {
   browser: "VITE_HUB_BROWSER_PROVIDER_FROM_ENV",
@@ -106,6 +106,20 @@ describe("feature catalog host checks", () => {
         expect(check, `${id} on ${host} has no vitehub() check`).toBeDefined()
         expect(() => build(host, enable(id)), `${id} on ${host}`).toThrow(expect.objectContaining({ code: check?.code }))
       }
+    }
+  })
+
+  it("rejects outbound Webhooks on Deno in the Webhooks plugin", async () => {
+    const root = await mkdtemp(join(tmpdir(), "webhooks-host-"))
+    try {
+      await mkdir(join(root, "server/webhooks"), { recursive: true })
+      await writeFile(join(root, "server/webhooks/notify.ts"), 'export default defineWebhook({ url: "NOTIFY_WEBHOOK_URL", secret: "NOTIFY_WEBHOOK_SECRET" })\n')
+      expect(featureSupport("webhooks", "deno").level).toBe("unsupported")
+      const webhooks = findPlugin(vitehub({ host: "deno", queue: true, database: true }), "@vite-hub/webhooks/vite")
+      await expect(runConfigHook(webhooks, { root })).rejects.toMatchObject({ code: "WEBHOOKS_QUEUE_OFF" })
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
     }
   })
 

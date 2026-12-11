@@ -2,7 +2,7 @@ import { existsSync } from "node:fs"
 import { readdir, readFile, rm, rmdir } from "node:fs/promises"
 import process from "node:process"
 
-import { argumentExpression, defaultExportExpression, findProperty, scanModuleText, staticValue } from "@vite-hub/internal/build/scan-module"
+import { keyName, parseProgram } from "@vite-hub/internal/ast"
 import { hasDefinitionFiles, isDefinitionSourceFile, listMatchingFiles } from "@vite-hub/internal/definition-catalog"
 import { featureIds, features, featureSupport } from "@vite-hub/internal/features"
 import { dirname, join, relative } from "pathe"
@@ -14,6 +14,7 @@ import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from ".
 import { editSetupConfig, readSetupProject } from "./project.ts"
 import { rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupFeaturePackages, setupImpliedFeatures, setupStatus, uninstallArgs } from "./status.ts"
 
+import type { Node } from "@vite-hub/internal/ast"
 import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
 import type { ConfigEdit, JsonValue } from "@vite-hub/internal/config-edit"
 import type { FeatureId, FeatureStarter } from "@vite-hub/internal/features"
@@ -119,11 +120,35 @@ const sourceFile = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|mdx?|html?)$/iu
 
 const forgePeerModule = /^(?:vite-hub\/|@vite-hub\/)(source|workspace|channels\/adapters|agent\/capabilities)$/u
 
+function unwrap(node: Node | undefined): Node | undefined {
+  while (node?.type === "TSAsExpression" || node?.type === "TSSatisfiesExpression"
+    || node?.type === "TSNonNullExpression" || node?.type === "TSTypeAssertion") node = node.expression
+  return node
+}
+
+function staticString(node: Node | undefined): string | undefined {
+  node = unwrap(node)
+  if (node?.type === "StringLiteral") return node.value
+  if (node?.type === "TemplateLiteral" && !node.expressions.length) return node.quasis[0]?.value.cooked ?? undefined
+}
+
+function lastProperty(node: Node | undefined, name: string) {
+  if (node?.type !== "ObjectExpression") return
+  const property = node.properties.findLast(property => property.type !== "SpreadElement"
+    && (keyName(property.key, property.computed) ?? staticString(property.key)) === name)
+  if (property?.type === "ObjectProperty") return unwrap(property.value)
+}
+
 function usesForgePeer(file: string, content: string, workspaceDefinition: boolean): boolean {
   if (!workspaceDefinition && !/(?:vite-hub\/|@vite-hub\/)(?:source|workspace|channels\/adapters|agent\/capabilities)/u.test(content)) return false
-  const module = scanModuleText(content, file)
-  if (module.errors.length) return false
-  for (const statement of module.program.body) {
+  let program: ReturnType<typeof parseProgram>["program"]
+  try {
+    program = parseProgram(content, { typescript: !/\.(?:c|m)?jsx?$/iu.test(file), jsx: /\.(?:c|m)?[jt]sx$/iu.test(file) }).program
+  }
+  catch {
+    return false
+  }
+  for (const statement of program.body) {
     if (statement.type !== "ImportDeclaration" || statement.importKind === "type") continue
     const entry = forgePeerModule.exec(statement.source.value)?.[1]
     if (!entry) continue
@@ -131,11 +156,9 @@ function usesForgePeer(file: string, content: string, workspaceDefinition: boole
     if (statement.specifiers.some(specifier => specifier.type === "ImportSpecifier" && specifier.importKind !== "type" && names.includes(specifier.imported.type === "Identifier" ? specifier.imported.name : specifier.imported.value))) return true
   }
   if (!workspaceDefinition) return false
-  const definition = defaultExportExpression(module)
-  const options = definition?.type === "CallExpression" ? argumentExpression(definition.arguments[0]) : definition
-  const store = options?.type === "ObjectExpression" ? findProperty(options, "store")?.value : undefined
-  const driver = store?.type === "ObjectExpression" ? findProperty(store, "driver")?.value : undefined
-  return driver !== undefined && staticValue(driver) === "github"
+  const definition = unwrap(program.body.find(statement => statement.type === "ExportDefaultDeclaration")?.declaration)
+  const options = definition?.type === "CallExpression" ? unwrap(definition.arguments[0]) : definition
+  return staticString(lastProperty(lastProperty(options, "store"), "driver")) === "github"
 }
 
 function lineAt(content: string, index: number): number {
