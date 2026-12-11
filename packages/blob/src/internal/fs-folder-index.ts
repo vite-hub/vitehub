@@ -70,7 +70,7 @@ async function isValidWitness(
   parentKey: string,
   folderKey: string,
   witness: string,
-  hasFolderObject: (key: string) => Promise<boolean>,
+  ops: FolderPresenceOps,
 ): Promise<boolean> {
   if (!witness.startsWith(folderKey) || witness.length <= folderKey.length) return false
   const relativeWitness = witness.slice(parentKey.length)
@@ -88,7 +88,7 @@ async function isValidWitness(
       stats = await lstat(current, { bigint: true })
     }
     catch (error) {
-      if (isErrno(error, "ENOENT") || isErrno(error, "ENOTDIR")) return false
+      if (isErrno(error, "ENOENT") || isErrno(error, "ENOTDIR") || ops.isReadOnly(error)) return false
       throw error
     }
     if (stats.isSymbolicLink()) {
@@ -104,7 +104,7 @@ async function isValidWitness(
       }
       return true
     }
-    if (stats.isDirectory()) return await hasFolderObject(witness)
+    if (stats.isDirectory()) return await ops.hasFolderObject(witness)
     return false
   }
   return false
@@ -161,7 +161,7 @@ export function createFolderPresenceCheck(root: string, ops: FolderPresenceOps) 
     const cache = cacheFor(root)
     const cached = cache.get(folderKey)
     if (cached !== undefined) {
-      if (await isValidWitness(parentDir, parentKey, folderKey, cached, ops.hasFolderObject)) return true
+      if (await isValidWitness(parentDir, parentKey, folderKey, cached, ops)) return true
       cache.delete(folderKey)
     }
 
@@ -176,7 +176,7 @@ export function createFolderPresenceCheck(root: string, ops: FolderPresenceOps) 
       if (!ops.isReadOnly(error)) throw error
     }
     if (stored !== undefined && stored !== cached) {
-      if (await isValidWitness(parentDir, parentKey, folderKey, stored, ops.hasFolderObject)) {
+      if (await isValidWitness(parentDir, parentKey, folderKey, stored, ops)) {
         cache.set(folderKey, stored)
         return true
       }

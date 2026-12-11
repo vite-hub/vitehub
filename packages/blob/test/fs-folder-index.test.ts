@@ -173,6 +173,20 @@ describe("fs blob driver folded list folder index", () => {
     await expect(driver.list({ folded: true })).resolves.toMatchObject({ folders: ["docs/"], items: [] })
   })
 
+  it.skipIf(!canTestReadOnly).each([false, true])("falls back when a witness descendant cannot be reached (cold: %s)", async (cold) => {
+    const { base, driver } = await createStore()
+    await driver.put("docs/private/witness.txt", "data")
+    await driver.put("docs/readable.txt", "data")
+    if (cold) clearFolderWitnessCache(base)
+
+    const unreadable = join(base, "docs", "private")
+    readOnlyDirs.push(unreadable)
+    await chmod(unreadable, 0o000)
+
+    await expect(driver.list({ folded: true })).resolves.toMatchObject({ folders: ["docs/"], items: [] })
+    await expect(driver.list({ folded: true, prefix: "docs/" })).rejects.toMatchObject({ code: "EACCES" })
+  })
+
   it.skipIf(!canTestReadOnly)("lists unindexed pre-existing folders in a read-only store", async () => {
     const { base, driver } = await createStore()
     const folder = join(base, "readonly")
