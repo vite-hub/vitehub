@@ -104,7 +104,7 @@ function inspectExecutionAuthority(value: unknown): InspectedExecutionAuthority 
     const authority = value as Record<string, unknown>
     const filesystem = authority.filesystem
     if (!filesystem || typeof filesystem !== "object" || Array.isArray(filesystem)) return undefined
-    // SAFETY: Runtime Capability normalization establishes the asserted host contract.
+    // SAFETY: Guarding non-null non-array filesystem narrows it to a string-keyed record for capability inspection.
     const files = filesystem as Record<string, unknown>
     const credentials = authority.credentials
     const environment = authority.environment
@@ -1086,7 +1086,6 @@ export function traceEventsToOpenTelemetrySpans(events: Iterable<TraceEventLogEn
         parentSpanId: spanId,
         spanId: openTelemetryId(`${spanId}:${step.id}`, 16),
         startTime: step.startTime,
-        // SAFETY: Runtime Capability normalization establishes the asserted host contract.
         status: {
           code: step.status === "failed" || (!step.endTime && run.status === "failed")
             ? "ERROR"
@@ -1131,7 +1130,7 @@ export function createExecutionContext<TContext extends RuntimeHostContext<any>>
 ): CreatedExecutionContext<TContext> {
   // SAFETY: The nullish fallbacks match the conditional field types in CreatedExecutionContext.
   const capabilities = (context.capabilities ?? {}) as RuntimeCapabilitiesOf<TContext>
-  // SAFETY: The nullish fallbacks match the conditional field types in CreatedExecutionContext.
+  // SAFETY: The nullish runtimeConfig fallback matches RuntimeConfigOf<TContext>.
   const runtimeConfig = (context.runtimeConfig ?? {}) as RuntimeConfigOf<TContext>
 
   // SAFETY: Each union variant is reconstructed with the normalized fields described by CreatedExecutionContext.
@@ -1252,8 +1251,7 @@ export function isResolvable<T, TContext extends RuntimeHostContext<any>>(
   return typeof value === "object"
     && value !== null
     && "resolve" in value
-    // SAFETY: Runtime Capability normalization establishes the asserted host contract.
-    && typeof (value as { resolve?: unknown }).resolve === "function"
+    && typeof value.resolve === "function"
 }
 
 export async function resolveRuntimeValue<T, TContext extends RuntimeHostContext<any>>(
@@ -1265,7 +1263,7 @@ export async function resolveRuntimeValue<T, TContext extends RuntimeHostContext
   }
 
   if (typeof value === "function") {
-    // SAFETY: Runtime Capability normalization establishes the asserted host contract.
+    // SAFETY: Narrowing value to a function yields the MaybeResolvable factory for TContext.
     return await (value as (context: TContext) => MaybePromise<T>)(context)
   }
 
