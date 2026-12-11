@@ -57,6 +57,18 @@ describe("landing demos", () => {
     for (const { code } of landingDemos.sync.files) expect(raw).toContain(code);
   });
 
+  it("includes the Schedule definition and both framework configs in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("schedule")));
+    const { files, config } = landingDemos.schedule;
+    for (const { path, code } of [
+      ...files,
+      { path: "nuxt.config.ts", code: config!.nuxt },
+      { path: "vite.config.ts", code: config!.vite },
+    ]) {
+      expect(raw).toContain(`\`\`\`ts [${path}]\n${code}\n\`\`\``);
+    }
+  });
+
   it("shows the delayed reminder as its own step, with the line that delays it", () => {
     const spec = landingDemos.queue;
     const { at, tabs } = demoTabs(spec);

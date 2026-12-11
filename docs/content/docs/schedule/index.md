@@ -12,6 +12,8 @@ icon: i-lucide-calendar-clock
   :landing-demo{name="schedule"}
 ::
 
+Run recurring server jobs with cron.
+
 ## Use it when
 
 | You need | Use |
@@ -25,19 +27,17 @@ icon: i-lucide-calendar-clock
 ::support-matrix{rows="schedule"}
 ::
 
-[Compare Schedule hosts](/docs/schedule/hosts).
-
 ## What you get
 
 - [One file per schedule](/docs/schedule/configure#define-a-static-schedule): add files in `server/schedules`. Cron uses UTC unless you set an IANA `timeZone` literal.
 - [Start from code](/docs/schedule/server-api#start-a-schedule-from-code): omit `cron` and call `useSchedule(name).start()` for user timers backed by Workflow.
 - [Retries and timeouts](/docs/schedule/configure#schedule-definition-options): set `retries` and `timeout` per file across all hosts.
 - [Manual runs](/docs/schedule/hosts#run-and-inspect-schedules-during-development): run any static schedule on demand with `vitehub schedule run <name>` unless `manual: false`.
-- [Shared leases](/docs/schedule/configure#run-on-more-than-one-server): Node servers coordinate through the Default Database so one occurrence runs once.
+- [Shared leases](/docs/schedule/configure#run-on-more-than-one-server): Node replicas coordinate through the Default Database while a lease is held. Make external effects idempotent.
 
 ## Limits
 
-- Process Runtime polls every minute and retains KV run history for 30 days. `list()` returns 1 to 100 items per page.
+- Process Runtime defaults to one-minute polling and 30-day KV retention, keeping the latest repeating run per schedule and source. `list()` returns 1–100 items per page.
 - Started schedules require `@vite-hub/workflow`, run cron schedules in 6-hour windows, and are unsupported on Netlify and Deno.
 - Vercel requires `CRON_SECRET`; Hobby runs crons at most once a day. Retries wait inside one host invocation.
 
