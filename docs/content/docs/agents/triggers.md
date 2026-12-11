@@ -2,7 +2,7 @@
 title: Triggers
 description: Turn product events into Agent Invocations. The Driver still runs the Agent.
 navigation.order: 43
-navigation.group: Channels
+navigation.group: Channels and triggers
 icon: i-lucide-route
 navigation.kind: Guide
 ---

@@ -174,5 +174,5 @@ Agent Definitions run through generated output when the Agent integration owns t
 ## Related guides
 
 For provider setup and checks, see [Deploy an Agent](/docs/guides/deploy-agent-cloudflare-vercel),
-[private Blob storage](/docs/guides/vercel-blob),
-[Upstash KV](/docs/guides/upstash-redis), or [Turso](/docs/guides/turso).
+[private Blob storage](/docs/blob/vercel-blob),
+[Upstash KV](/docs/kv/upstash-redis), or [Turso](/docs/database/turso).

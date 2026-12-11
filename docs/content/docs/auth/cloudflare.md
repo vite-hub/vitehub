@@ -2,9 +2,9 @@
 title: Better Auth on Cloudflare Workers and D1 with ViteHub
 description: Run Better Auth on Cloudflare Workers from a Vite app with ViteHub. Keep users and sessions in Cloudflare D1, or use cookie sessions with no database.
 navigation.title: Better Auth on Cloudflare
-navigation.order: 30
-navigation.group: Auth
+navigation.order: 11
 icon: i-simple-icons-betterauth
+navigation.kind: Guide
 ---
 
 Set `host: 'cloudflare'` in `vitehub()`, and add `server/auth.ts` with `defineAuth()`. The file turns Auth on. ViteHub mounts Better Auth at `/api/auth/**`. To keep users and sessions in D1, add `database: true` and `database: authDatabase()`, and ViteHub adds the tables and their migration. For social sign-in with no database, use the `stateless()` preset.

@@ -4,7 +4,7 @@ description: Install the Sandbox package, open a session on your own host, run o
 layout: tutorial
 navigation.title: Sandbox tutorial
 navigation.order: 76
-navigation.group: Advanced
+navigation.group: Operate
 icon: i-lucide-rocket
 navigation.kind: Tutorial
 ---

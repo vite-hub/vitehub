@@ -2,9 +2,9 @@
 title: Store files in Cloudflare R2 with ViteHub
 description: Connect ViteHub Blob to an R2 bucket, generate a Worker binding, and verify file upload and retrieval.
 navigation.title: Cloudflare R2
-navigation.order: 14
-navigation.group: Storage
+navigation.order: 11
 icon: i-simple-icons-cloudflare
+navigation.kind: Guide
 ---
 
 Use Cloudflare R2 to store files on a Worker. Your code uses the Blob API, and

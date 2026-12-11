@@ -3,9 +3,9 @@ title: Rate limiting vs throttling, and the four rate limiting algorithms
 seo.title: "Rate limiting vs throttling, and four algorithms"
 description: "Rate limiting rejects extra requests and throttling delays them. Compare fixed window, sliding window, token bucket, and leaky bucket, and add one with ViteHub."
 navigation.title: Rate limiting algorithms
-navigation.order: 40
-navigation.group: Concepts
+navigation.order: 8
 icon: i-lucide-gauge
+navigation.kind: Concept
 ---
 
 Rate limiting caps a client's requests per period and rejects the extra ones, usually with HTTP `429 Too Many Requests`. Throttling queues or delays them, so work goes out at a steady rate. Four algorithms do most of this: fixed window, sliding window (as a log or a counter), token bucket, and leaky bucket. They differ in what happens at the edge of a window. ViteHub Rate Limit rejects and does not delay. It counts fixed windows by default, and `algorithm` picks a sliding window or a token bucket on drivers that support them.

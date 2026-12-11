@@ -116,5 +116,5 @@ Email owns the driver contract, the built-in Resend, SMTP, and Cloudflare Email 
 
 ## Related guides
 
-Read [Send email with Resend](/docs/guides/resend) for deploy credentials and
+Read [Send email with Resend](/docs/email/resend) for deploy credentials and
 delivery checks.

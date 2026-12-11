@@ -111,7 +111,7 @@ The driver of the store cannot run the method. `error.data` has the `driver`, th
 
 Cloudflare KV is eventually consistent. `vitehub inspect capabilities kv` prints the flags and reasons of every driver. For request budgets, use the [Rate Limit primitive](/docs/rate-limit).
 
-On Cloudflare Workers, follow the [D1 binding guide](/docs/guides/cloudflare-d1) to install Database, enable it with `database: true`, and configure a binding for `server/databases/default.ts`. In your [KV store configuration](/docs/kv/configure#configuration-options), keep `stores.default` on `cloudflare` and add `stores.claims` with `{ driver: 'database' }`. Use that store for single-use tokens and locks:
+On Cloudflare Workers, follow the [D1 binding guide](/docs/database/cloudflare-d1) to install Database, enable it with `database: true`, and configure a binding for `server/databases/default.ts`. In your [KV store configuration](/docs/kv/configure#configuration-options), keep `stores.default` on `cloudflare` and add `stores.claims` with `{ driver: 'database' }`. Use that store for single-use tokens and locks:
 
 ```ts [server/api/digest.post.ts] fragment
 import { kv } from 'vite-hub/kv'

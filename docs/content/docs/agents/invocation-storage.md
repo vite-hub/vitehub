@@ -2,7 +2,7 @@
 title: Invocation storage
 description: Retain Invocation records, select a store, redact content, and recover or inspect recorded work.
 navigation.order: 71
-navigation.group: Advanced
+navigation.group: Operate
 navigation.kind: Reference
 icon: i-lucide-database
 ---

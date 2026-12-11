@@ -2,9 +2,9 @@
 title: Use Cloudflare D1 with ViteHub and Drizzle
 description: Add D1 resource metadata to a ViteHub Database Definition, generate a Worker binding, and apply migrations with Wrangler.
 navigation.title: Cloudflare D1
-navigation.order: 13
-navigation.group: Databases
+navigation.order: 14
 icon: i-simple-icons-cloudflare
+navigation.kind: Guide
 ---
 
 Use a native D1 binding when your app runs on Cloudflare Workers. ViteHub
@@ -100,7 +100,7 @@ that remote D1 has the same schema or data.
 
 Use [D1 over HTTP](/docs/database/hosts) only on purpose. It shares
 Cloudflare's admin API limits. For steady traffic from outside Workers, use an
-authenticated proxy or a hosted database such as [Turso](/docs/guides/turso).
+authenticated proxy or a hosted database such as [Turso](/docs/database/turso).
 
 See [Database configuration](/docs/database/configure) for resource inheritance
 and the [Cloudflare D1 docs](https://developers.cloudflare.com/d1/) for quotas

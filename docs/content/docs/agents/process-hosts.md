@@ -3,7 +3,7 @@ title: Process hosts
 description: Run one long-lived Node process that admits, recovers, and drains background Agent work.
 navigation.title: Process hosts
 navigation.order: 77
-navigation.group: Advanced
+navigation.group: Operate
 icon: i-lucide-server-cog
 navigation.kind: Guide
 ---

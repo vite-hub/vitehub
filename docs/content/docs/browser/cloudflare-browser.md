@@ -2,9 +2,9 @@
 title: Run browser operations on Cloudflare with ViteHub
 description: Select Cloudflare Browser Run, define a browser operation, and verify rendered HTML through a ViteHub server route.
 navigation.title: Cloudflare Browser Run
-navigation.order: 21
-navigation.group: Server work
+navigation.order: 8
 icon: i-lucide-globe
+navigation.kind: Guide
 ---
 
 Use Cloudflare Browser Run when a Worker needs a remote browser. You call each

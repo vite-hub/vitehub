@@ -2,9 +2,9 @@
 title: Use Cloudflare Queues in a Vite app with ViteHub
 description: Use Cloudflare Queues from a Vite app with ViteHub. Define a queue in one file, and the build writes the Worker producer and consumer config for you.
 navigation.title: Cloudflare Queues
-navigation.order: 25
-navigation.group: Server work
+navigation.order: 10
 icon: i-simple-icons-cloudflare
+navigation.kind: Guide
 ---
 
 Set `host: 'cloudflare'` in `vitehub()`, and add one file per queue in `server/queues/`. The files turn Queue on. A route calls `useQueue(name).send()` to send a job. The build writes each queue's producer binding and consumer into `.output/server/wrangler.json`. `vitehub provision run` creates the queues, and the same Worker runs the handler when Cloudflare delivers a batch.
@@ -13,7 +13,7 @@ Set `host: 'cloudflare'` in `vitehub()`, and add one file per queue in `server/q
 
 [Cloudflare Queues](https://developers.cloudflare.com/queues/) is the message queue of Cloudflare Workers, on the Free and Paid plans. A Worker sends messages through a producer binding. A consumer Worker gets them in batches, and Cloudflare retries failed messages.
 
-You write the handler and the send call. ViteHub makes the bindings, queue names, and consumer entry, and the same files run on [Vercel Queues](/docs/guides/vercel-queues) with another host.
+You write the handler and the send call. ViteHub makes the bindings, queue names, and consumer entry, and the same files run on [Vercel Queues](/docs/queue/vercel-queues) with another host.
 
 ## Set up Cloudflare Queues
 
@@ -222,4 +222,4 @@ The queue file and route stay the same. To move to Vercel Queues:
 3. Remove `contentType` from `useQueue(name).send()` calls. Vercel returns `QUEUE_OPERATION_UNSUPPORTED` for it.
 4. Replace `onError` with `callbackOptions.retry`, which returns `{ acknowledge: true }`, `{ afterSeconds }`, or `undefined`. `concurrency` stays the same: on Vercel it sets `maxConcurrency` on the trigger.
 
-See [Vercel Queues](/docs/guides/vercel-queues) for all steps. Self-hosted Node uses the local driver. Deno has no Queue Provider. See [Queue hosts](/docs/queue/hosts) and the [runtime and host support matrix](/docs/frameworks-hosts/support-matrix).
+See [Vercel Queues](/docs/queue/vercel-queues) for all steps. Self-hosted Node uses the local driver. Deno has no Queue Provider. See [Queue hosts](/docs/queue/hosts) and the [runtime and host support matrix](/docs/frameworks-hosts/support-matrix).

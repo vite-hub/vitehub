@@ -3,8 +3,8 @@ title: Cache server results with tags
 seo.title: "Nitro cache tags and invalidateTag()"
 description: Cache an API call or a route in Nitro's cache, clear related entries with tags, and serve the stored value when the API fails.
 navigation.title: Cache server results
-navigation.order: 16
-navigation.group: Storage
+navigation.order: 12
+navigation.group: Architecture
 icon: i-lucide-timer-reset
 ---
 

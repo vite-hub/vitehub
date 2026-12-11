@@ -2,9 +2,9 @@
 title: Use Vercel Cron Jobs in a Vite app with ViteHub
 description: Run Vercel Cron Jobs from a Vite app with ViteHub. Write the cron and `run` in one file, and the build adds the Vercel cron entry and its route.
 navigation.title: Vercel Cron Jobs
-navigation.order: 26
-navigation.group: Server work
+navigation.order: 8
 icon: i-simple-icons-vercel
+navigation.kind: Guide
 ---
 
 Set `host: 'vercel'` in `vitehub()`, then add a file in `server/schedules/`, which turns Schedule on, that exports `defineSchedule({ cron, run })`. The build writes one `crons` entry per file and a route for it in the app's server function. Vercel calls that route at the cron time, and it runs your `run` function. You do not edit `vercel.json`.

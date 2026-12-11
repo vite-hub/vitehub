@@ -101,9 +101,18 @@ describe("docs product navigation", () => {
 
     expect(capabilities.map(page => page.path)).toContain("/docs/agents/capabilities");
     expect(capabilities.map(page => page.path)).toContain("/docs/agents/capabilities/mcp");
-    expect(capabilities.find(page => page.id === "capabilities")?.group).toBe("Instructions and tools");
-    expect(capabilities.find(page => page.id === "capabilities/custom")?.group).toBe("Advanced");
-    expect(capabilities.filter(page => !["capabilities", "capabilities/official", "capabilities/custom"].includes(page.id)).every(page => page.group === "Capabilities")).toBe(true);
+    expect(capabilities.every(page => page.group === "Capabilities")).toBe(true);
+  });
+
+  it("uses the standard Agents sidebar groups", () => {
+    const agentsSidebarGroups = [
+      "Start",
+      "Define",
+      "Capabilities",
+      "Channels and triggers",
+      "Operate",
+    ];
+    expect(docsSidebarGroups(section("agents")).map(group => group.label)).toEqual(agentsSidebarGroups);
   });
 
   it("resolves the sidebar section from the route", () => {

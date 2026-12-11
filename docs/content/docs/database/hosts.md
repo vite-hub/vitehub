@@ -341,5 +341,5 @@ For a separate preview Worker, read `cloudflare.databaseName` from an env declar
 
 ## Related guides
 
-Read the [Turso](/docs/guides/turso), [Neon Postgres](/docs/guides/neon-postgres),
-and [Cloudflare D1](/docs/guides/cloudflare-d1) guides for setup and checks.
+Read the [Turso](/docs/database/turso), [Neon Postgres](/docs/database/neon-postgres),
+and [Cloudflare D1](/docs/database/cloudflare-d1) guides for setup and checks.

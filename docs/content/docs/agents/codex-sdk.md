@@ -2,9 +2,10 @@
 title: Run the Codex SDK in production with ViteHub
 description: "Run OpenAI Codex as a ViteHub Agent. Define it with codexDriver(), call it from a route or a Channel, inspect each run, and deploy it to a Node.js host."
 navigation.title: Codex SDK
-navigation.order: 5
-navigation.group: Agents
+navigation.order: 16
+navigation.group: Define
 icon: i-simple-icons-openai
+navigation.kind: Guide
 ---
 
 Install `@openai/codex`, set `driver: codexDriver()` in an Agent Definition file, and deploy to a Node.js host. Codex runs its own agent loop, shell tools, approvals, and threads. ViteHub adds Channels (GitHub, Slack), a Workspace or Sandbox per run, Capability tools, a size-limited Codex Home, and run records (Invocations).
@@ -232,7 +233,7 @@ On Cloudflare Workers, use a model-backed Driver instead, also with the ChatGPT 
 - [Agent Drivers](/docs/agents/agent-drivers): all provider Driver options.
 - [AI gateways](/docs/gateways): presets, variables, and custom gateways.
 - [ChatGPT Connection](/docs/connections/chatgpt): run Codex on a ChatGPT plan.
-- [Run the Claude Agent SDK with ViteHub](/docs/guides/claude-agent-sdk): the same setup for Claude Code.
-- [Sandboxes](/docs/agents/sandboxes) and [Compare AI sandbox providers](/docs/guides/sandbox-providers).
+- [Run the Claude Agent SDK with ViteHub](/docs/agents/claude-agent-sdk): the same setup for Claude Code.
+- [Sandboxes](/docs/agents/sandboxes) and [Compare AI sandbox providers](/docs/sandbox/providers).
 - [Deploy an Agent on Cloudflare and Vercel](/docs/guides/deploy-agent-cloudflare-vercel): a model-backed Agent on serverless hosts.
 - [Choose a TypeScript Agent framework](/docs/guides/typescript-agent-frameworks).
