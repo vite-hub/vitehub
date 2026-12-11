@@ -625,6 +625,21 @@ describe("vitehub add", () => {
     expect(await readFile(join(root, "server/databases/default.ts"), "utf8")).toBe(sqlite)
   })
 
+  it("rejects an ambiguous Default Database before installing or writing Sync", async () => {
+    const root = await createProject({
+      "package.json": pnpmManifest,
+      "vite.config.ts": viteConfig('{ host: "node" }'),
+      "server/databases/accounts.ts": 'export default defineDatabase({ name: "accounts" })',
+      "server/databases/reporting.ts": 'export default defineDatabase({ name: "reporting" })',
+    })
+    const before = await snapshot(root)
+    const result = await add(["sync", "--yes"], root, async () => { throw new Error("must not install") })
+
+    expect(result.exitCode, result.stdout).toBe(3)
+    expect(result.stdout).toContain("Create a SQLite-compatible Database named default")
+    expect(await snapshot(root)).toEqual(before)
+  })
+
   it("adds Device by installing its package without editing vite.config.ts", async () => {
     const config = viteConfig('{ host: "node" }')
     const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": config })

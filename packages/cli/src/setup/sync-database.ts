@@ -34,8 +34,9 @@ export function syncDefaultDatabase(project: SetupProject) {
     const name = normalizeSuffixDefinitionName(root, file, databaseSuffix, { stripPrefix: "src/" })
     if (name !== "database") add(name, file)
   }
-  if (!files.size) return { files: [], implicit: true }
-  return { files: files.get("default") ?? (files.size === 1 ? [...files.values()][0]! : []), implicit: false }
+  if (!files.size) return { status: "implicit" as const }
+  const target = files.get("default") ?? (files.size === 1 ? files.values().next().value : undefined)
+  return target ? { status: "resolved" as const, files: target } : { status: "ambiguous" as const }
 }
 
 export function syncDatabaseIsPostgres(file: string): boolean {

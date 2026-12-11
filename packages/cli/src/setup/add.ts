@@ -508,7 +508,11 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
   const withStarter = args.features.filter(id => features[id].definition && (args.name !== undefined || !hasName(id) || usesDefaultStarter(id)))
   const syncDatabase = withStarter.includes("sync") ? syncDefaultDatabase(project) : undefined
   const database = valueFor("database")
-  if (syncDatabase?.files.some(syncDatabaseIsPostgres) || (syncDatabase?.implicit && isRecord(database) && database.dialect === "postgresql")) {
+  if (syncDatabase?.status === "ambiguous") {
+    const detail = "The Sync starter cannot choose between multiple Databases. Create a SQLite-compatible Database named default, then run this command again."
+    throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_UNSUPPORTED({ detail, feature: "sync", host }), setupExitCodes.conflict)
+  }
+  if (syncDatabase?.files?.some(syncDatabaseIsPostgres) || (syncDatabase?.status === "implicit" && isRecord(database) && database.dialect === "postgresql")) {
     const detail = "The Sync starter requires a SQLite, libSQL, or D1 Default Database. Select a SQLite-compatible Database instead of Postgres."
     throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_UNSUPPORTED({ detail, feature: "sync", host }), setupExitCodes.conflict)
   }
