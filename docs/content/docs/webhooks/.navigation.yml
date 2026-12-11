@@ -1,5 +1,5 @@
 title: Webhooks
 icon: i-vitehub-webhooks
-order: 770
-category: Delivery
+order: 620
+category: Messaging
 related: [comments, forms, queue]

@@ -1,5 +1,5 @@
 title: Auth
 icon: i-vitehub-auth
-order: 600
+order: 500
 category: Access
 related: [env, connections]
