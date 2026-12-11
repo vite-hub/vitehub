@@ -73,15 +73,11 @@ watch(
       class="line"
     ><span>{{ line || "\u200b" }}</span></span></code></pre>
     <div v-else class="session-code-preview__html">
-      <pre class="shiki" :style="highlighted.rootStyle"><code><span
-        v-for="(line, lineIndex) in highlighted.tokens"
-        :key="lineIndex"
-        class="line"
-      ><span
-        v-for="(token, tokenIndex) in line"
-        :key="tokenIndex"
-        :style="token.htmlStyle"
-      >{{ token.content }}</span><span v-if="!line.length">{{ "\u200b" }}</span></span></code></pre>
+      <!-- doctor-disable-next-line design-system/no-inline-styles -- Shiki supplies the light and dark theme variables for this preview. -->
+      <pre class="shiki" :style="highlighted.rootStyle" tabindex="0"><code><template
+        v-for="(line, lineIndex) in highlighted.tokens" :key="lineIndex"
+      >{{ lineIndex > 0 ? "\n" : "" }}<span class="line"><!-- doctor-disable-next-line design-system/no-inline-styles -- Shiki selects each token's syntax style at runtime.
+      --><span v-for="(token, tokenIndex) in line" :key="tokenIndex" :style="token.htmlStyle">{{ token.content }}</span></span></template></code></pre>
     </div>
   </div>
 </template>
