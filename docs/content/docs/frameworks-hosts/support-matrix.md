@@ -45,7 +45,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | Shell | Just Bash / Sandbox | Just Bash / Sandbox | Just Bash / Sandbox | Just Bash / Sandbox | Just Bash / Sandbox | Just Bash / Sandbox | Just Bash / Sandbox |
 | Source | Source | Source | Source | Source | Source | Source | Source |
 | Sync | SQLite / libSQL / D1 | SQLite / libSQL / D1 | SQLite / libSQL / D1 + libSQL / D1 / Postgres | SQLite / libSQL / D1 + libSQL / D1 / Postgres | SQLite / libSQL / D1 + libSQL / D1 / Postgres | SQLite / libSQL / D1 | SQLite / libSQL / D1 |
-| Webhooks | Queue + Database | Queue + Database | Queue + Database + libSQL / D1 / Postgres | Queue + Database + libSQL / D1 / Postgres | — | Queue + Database | Queue + Database |
+| Webhooks | Queue + Database | Queue + Database | Queue + Database + libSQL / D1 | Queue + Database + libSQL / D1 | — | Queue + Database | Queue + Database |
 | Workflow | OpenWorkflow | CF Workflows | Vercel Workflow | OpenWorkflow | OpenWorkflow | Host provider | OpenWorkflow |
 | Workspace | local / memory | Artifacts / GitHub | memory / Blob / GitHub | GitHub | GitHub | Host store | local / GitHub |
 <!-- support-matrix:server-primitives:end -->
