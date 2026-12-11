@@ -466,8 +466,8 @@ describe("pull()", () => {
 
 describe("detectFacets()", () => {
   it("resolves repeated mentions of the same handle once per post", async () => {
-    const resolveHandle = vi.fn(async (handle: string) => (handle.toLowerCase() === "bob.test" ? "did:plc:bob" : undefined))
-    const text = "@bob.test @bob.test @Bob.Test @bob.test (@bob.test) @bob.test"
+    const resolveHandle = vi.fn(async (handle: string) => (handle === "bob.test" ? "did:plc:bob" : undefined))
+    const text = "@Bob.Test @bob.test @bob.test @bob.test (@bob.test) @bob.test"
     const facets = await detectFacets(text, resolveHandle)
     expect(resolveHandle).toHaveBeenCalledTimes(1)
     expect(facets).toHaveLength(6)

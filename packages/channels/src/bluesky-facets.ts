@@ -47,7 +47,7 @@ export async function detectFacets(text: string, resolveHandle: (handle: string)
     const key = handle.toLowerCase()
     let pending = resolved.get(key)
     if (!pending) {
-      pending = resolveHandle(handle)
+      pending = resolveHandle(key)
       resolved.set(key, pending)
     }
     return pending
