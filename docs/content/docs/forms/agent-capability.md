@@ -63,6 +63,6 @@ Every `ask_<name>` tool accepts `{ message: string }` (a one-sentence explanatio
 
 ## Related pages
 
-- [Channel attachments and forms](/docs/agents/channel-attachments-forms#ask-a-person-to-fill-in-a-form)
+- [Channel attachments and forms](/docs/channels/attachments-and-forms#ask-a-person-to-fill-in-a-form)
 - [One schema in MCP and chat](/docs/forms/mcp-and-chat)
 - [Forms server API](/docs/forms/server-api)
