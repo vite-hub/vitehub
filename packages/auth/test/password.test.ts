@@ -25,8 +25,7 @@ describe("Auth password hasher", () => {
     const options = resolveAuthOptions(defineAuth({ emailAndPassword: { enabled: true } })).providerOptions
     expect(options.emailAndPassword).toEqual({ enabled: true, password: { hash: hashPasswordWithNoble, verify: verifyPasswordWithNoble } })
     expect(resolveAuthOptions(defineAuth({})).providerOptions.emailAndPassword).toEqual({ enabled: false, password: { hash: hashPasswordWithNoble, verify: verifyPasswordWithNoble } })
-    expect(info).toHaveBeenCalledOnce()
-    expect(info.mock.calls[0]?.[0]).toContain("@noble/hashes")
+    expect(info.mock.calls.filter(([message]) => String(message).includes("@noble/hashes"))).toHaveLength(1)
   })
 
   it("keeps a hash or verify function from the Auth Definition", () => {

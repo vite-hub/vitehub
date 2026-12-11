@@ -14,6 +14,7 @@ import { createAdminsPlugin, readAdmins } from "./admins.ts"
 import { assertAuthDatabaseIdStrategy, authDatabaseName, authMemoryDatabaseError } from "./database-options.ts"
 import { assertAuthDatabaseNames } from "./database-schema-options.ts"
 import { withPasswordHasher } from "./password.ts"
+import { ensureWebContainerRequestState } from "./web-container-request-state.ts"
 import { applyAuthPreset } from "./preset-options.ts"
 import { resolveAuthSecrets } from "./secret.ts"
 import { validateAuthEvents } from "./events-config.ts"
@@ -292,6 +293,7 @@ export function resolveAuthOptions(
     get providerOptions() {
       const options = resolveSnapshot()
       const environment = resolveEnvironment()
+      ensureWebContainerRequestState()
       return withResolvedSecrets(withPasswordHasher(stripViteHubOptions(definition, options, environment)), environment)
     },
     get providerKey() {
