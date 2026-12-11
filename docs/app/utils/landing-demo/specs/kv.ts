@@ -4,7 +4,7 @@ const spec: CodeResultSpec = {
   "key": "kv",
   "type": "code-result",
   "label": "Node · fs-lite",
-  "summary": "A GET before any save returns null. A PUT saves { theme: 'dark' } under settings. The next GET reads it back.",
+  "summary": "A GET before any save returns null. A PUT saves { theme: 'dark' } under settings. After a restart, a GET reads it back.",
   "files": [
     {
       "path": "server/api/settings.get.ts",
@@ -54,10 +54,12 @@ const spec: CodeResultSpec = {
     },
     {
       "id": "get2",
+      "who": "after a restart",
       "req": "GET /api/settings",
       "status": "200",
       "tone": "ok",
-      "body": "{ \"theme\": \"dark\" }"
+      "body": "{ \"theme\": \"dark\" }",
+      "note": "fs-lite keeps the value in .vitehub/data/kv."
     }
   ],
   "steps": [

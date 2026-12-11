@@ -10,7 +10,7 @@ icon: i-lucide-messages-square
 
 `chat()` lets people chat with an Agent: each message starts an Invocation (one Agent run). It registers the `chat.message` Agent Trigger, asks for optional Chat History state, adds a chat finish extension (data read after the run), and sends the final reply. It adds no model tools unless you set `allowSilentReply`.
 
-For message platforms, [Channels](/docs/agents/channels) accept messages and deliver replies.
+For message platforms, [Channels](/docs/channels/agent-channels) accept messages and deliver replies.
 
 ## Configure chat
 
@@ -76,7 +76,7 @@ With Channels, ViteHub adds the Chat Capability itself and reads these settings 
 
 ## Options
 
-Delivery options match the Agent-level `messages` settings in [Channels](/docs/agents/channels).
+Delivery options match the Agent-level `messages` settings in [Channels](/docs/channels/agent-channels).
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -98,7 +98,7 @@ Delivery options match the Agent-level `messages` settings in [Channels](/docs/a
 | `commentary` | `"hidden" \| "message"` | `"hidden"` | Post Driver commentary phases as progress messages. Not with `loading` or manual delivery. |
 | `concurrency` | `"drop" \| "parallel" \| "queue" \| "reject" \| "serial" \| "steer" \| string` | inherited | Overlapping messages. `serial` runs each kept message as its own run, in order. `queue` merges kept messages into one run. `steer` sends new input to the active run if its Driver supports live steering. Queue retention and failure guarantees come from the Chat State runtime. |
 | `debounceMs` | `number` | none | Only with `concurrency: "steer"`. Wait this long after the first message, then start one run with all messages from that window. Without it, each message is handled at once. With durable Workflow delivery, later messages go to the active Workflow. An inline run holds the Chat SDK lock until it ends, so messages during it start the next run instead of steering. |
-| `steerFromParticipants` | `boolean` | `false` | Only with inline `concurrency: "steer"`. Another human's message in the thread steers the active run, which keeps the first invoker. See [Steer with other participants](/docs/agents/channel-messages#steer-with-other-participants). |
+| `steerFromParticipants` | `boolean` | `false` | Only with inline `concurrency: "steer"`. Another human's message in the thread steers the active run, which keeps the first invoker. See [Steer with other participants](/docs/channels/messages#steer-with-other-participants). |
 | `lockScope` | `"agent" \| "channel" \| "thread" \| string` | inherited | Scope for message locks. |
 | `dedupeTtlMs` | `number` | inherited | TTL for duplicate-message keys. |
 | `userName` | `string` | `"vitehub"` | Agent username for adapter delivery. |
@@ -115,7 +115,7 @@ Delivery options match the Agent-level `messages` settings in [Channels](/docs/a
 
 ## Related pages
 
-- [Channels](/docs/agents/channels)
+- [Channels](/docs/channels/agent-channels)
 - [Agent triggers](/docs/agents/triggers)
 - [Chat History and sessions](/docs/agents/chat-history-sessions)
 - [access()](/docs/agents/capabilities/access)
