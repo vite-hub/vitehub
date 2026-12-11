@@ -42,6 +42,7 @@ describe("Cloudflare docs artifact", () => {
   it.each([
     { name: "HTML docs", path: "/docs", status: 200, type: "text/html", content: "<title", accept: "text/html" },
     { name: "raw Markdown", path: "/raw/docs/getting-started.md", status: 200, type: "text/markdown", content: "# Introduction", accept: "text/markdown" },
+    { name: "raw Daemon example", path: "/raw/docs/daemon.md", status: 200, type: "text/markdown", content: "```ts [server/daemons/stream-reader.ts]", accept: "text/markdown" },
     { name: "sitemap", path: "/sitemap.xml", status: 200, type: "application/xml", content: "<urlset", accept: "*/*" },
     { name: "HTML 404", path: "/missing-docs-artifact-smoke", status: 404, type: "text/html", content: "Page not found", accept: "text/html" },
     { name: "static logo", path: "/vitehub-logo.svg", status: 200, type: "image/svg+xml", content: "<svg", accept: "*/*" },
@@ -55,7 +56,7 @@ describe("Cloudflare docs artifact", () => {
     expect(await response.text()).toContain(content);
   });
 
-  it("scopes the Workflow landing matrix without filtering the full support page", async () => {
+  it("scopes the Daemon and Workflow landing matrices without filtering the full support page", async () => {
     async function matrixRows(path: string) {
       const response = await server.fetch(path, { headers: { accept: "text/html" } });
       expect(response.status).toBe(200);
@@ -63,6 +64,7 @@ describe("Cloudflare docs artifact", () => {
       return [...html.matchAll(/<tr\b[^>]*\bdata-row="([^"]+)"/g)].map((match) => match[1]);
     }
 
+    expect(await matrixRows("/docs/daemon")).toEqual(["daemon"]);
     expect(await matrixRows("/docs/workflows")).toEqual(["workflow"]);
     expect(await matrixRows("/docs/frameworks-hosts/support-matrix")).toEqual(expect.arrayContaining(["workflow", "schedule", "workspace"]));
   });
