@@ -5,7 +5,7 @@ description: See, export, and keep Agent Channel conversations, control who read
 navigation.order: 40.4
 navigation.group: Channels
 icon: i-lucide-scroll-text
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 ## See and export a conversation
