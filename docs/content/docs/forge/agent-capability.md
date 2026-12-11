@@ -11,6 +11,12 @@ icon: i-lucide-git-pull-request
 
 ## Add the Capability
 
+Install Forge in your Agent app:
+
+```sh
+pnpm add @vite-hub/forge
+```
+
 Import `forge` from `vite-hub/agent/capabilities`. Start in read mode (`mode: 'read'`, the default) and switch to `mode: 'write'` only when the Agent must modify threads, labels, reviews, or checks:
 
 ```ts [server/agents/reviewer.ts]
@@ -46,7 +52,7 @@ export default defineAgent({
 })
 ```
 
-Credentials always come from [Server Env](/docs/forge/configure), never from Capability options.
+Capability options do not accept credentials. For GitHub, `forge()` first uses [forge access from the Agent's `github()` Channel](/docs/agents/github-pull-requests#forge-access-for-git-and-drivers) if it supplies a token for the target repository and host. If it does not, or if you use another provider, `forge()` reads credentials from [Server Env](/docs/forge/configure).
 
 ## Tools and operations
 

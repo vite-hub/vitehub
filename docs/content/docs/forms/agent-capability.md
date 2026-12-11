@@ -10,7 +10,15 @@ icon: i-lucide-clipboard-list
 
 ## Add the Capability
 
-Pass one or more forms to `forms()` from `vite-hub/agent/capabilities`. Each entry accepts a `defineForm()` result, a flat Standard Schema object (such as Valibot or Zod), or `{ form, title }`:
+Install Forms and Valibot in your Agent app:
+
+```sh
+pnpm add @vite-hub/forms valibot
+```
+
+The example uses a [Slack Channel](/docs/channels) defined in `server/channels/slack.ts`. Follow the [Slack setup guide](/docs/guides/slack-ai-bot) to configure the adapter and credentials.
+
+Pass one or more forms to `forms()` from `vite-hub/agent/capabilities`. Each entry accepts a `defineForm()` result or a flat Standard Schema object, with an optional title in `{ form, title }`. Use a Valibot schema or one that exposes drawable fields through Standard JSON Schema:
 
 ```ts [server/agents/expenses.ts]
 import * as v from 'valibot'
@@ -45,7 +53,7 @@ Every `ask_<name>` tool accepts `{ message: string }` (a one-sentence explanatio
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `<name>` | `AgentForm \| { form: AgentForm, title?: string }` | required | Registers `ask_<name>`. Accepts a `defineForm()` result or a flat Standard Schema object with text, number, integer, boolean, or choice fields. |
+| `<name>` | `AgentForm \| { form: AgentForm, title?: string }` | required | Registers `ask_<name>`. The schema must be a flat Valibot object or expose a flat object through Standard JSON Schema, even when wrapped in `defineForm()`. Supported fields are text, number, integer, boolean, and choice. |
 
 ## Limits
 

@@ -6,7 +6,7 @@ navigation.order: 5
 icon: i-lucide-plug
 ---
 
-`mcp()` attaches tools from external or app-owned MCP (Model Context Protocol) servers to an Agent. Tool names are prefixed as `mcp_<server>_<tool>` so multiple servers never collide, and per-invocation clients close automatically when the run ends.
+`mcp()` attaches tools from external or app-owned MCP (Model Context Protocol) servers to an Agent. The Capability names tools `mcp_<server>_<tool>` and replaces characters other than ASCII letters, digits, and underscores with underscores. The resulting names must be distinct: for example, `search` on both `team-docs` and `team_docs` becomes `mcp_team_docs_search`. Discovery fails with `AGENT_R0563` when names collide. Per-Invocation clients close automatically when the run ends.
 
 ## Add the Capability
 
