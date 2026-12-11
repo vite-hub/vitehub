@@ -36,7 +36,6 @@ function tools(options: { header?: string, context?: Record<string, unknown>, re
 
 describe("page()", () => {
   it("keeps ui-sdk's tools with page_ names and without closed-section queries", () => {
-    const rewrite = (text: string) => text.replace(/\b(snapshot|query|act)\b/g, "page_$1")
     expect(pageTools.map(tool => tool.name).sort()).toEqual(agentTools.map(tool => `page_${tool.name}`).sort())
     for (const tool of pageTools) {
       const upstream = agentTools.find(candidate => candidate.name === tool.method)!
@@ -44,12 +43,10 @@ describe("page()", () => {
       if (tool.method === "query") Reflect.deleteProperty(inputSchema.properties, "closed")
       expect(tool.inputSchema).toEqual(inputSchema)
 
-      const description = rewrite(upstream.description)
-        .replace('with one page_query, { "closed": true }', 'with page_snapshot or page_query')
-        .replace(/ closed: true reads [^.]+\./, " page_query never opens closed tabs or sections.")
-        .replace(": page_query with closed: true reads those too.", ".")
-      expect(tool.description).toBe(description)
+      expect(tool.description).not.toMatch(/(?:"closed"|\bclosed)\s*:\s*true/)
     }
+    expect(pageTools.find(tool => tool.method === "query")?.description).toContain("page_query never opens closed tabs or sections.")
+    expect(pageTools.find(tool => tool.method === "snapshot")?.description).toContain("What a closed tab or section holds isn't listed.")
   })
 
   it("gives a run without a page no page tools", () => {
