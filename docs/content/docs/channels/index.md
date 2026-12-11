@@ -25,14 +25,14 @@ icon: i-lucide-send
 ::support-matrix{rows="channels"}
 ::
 
-[Compare Channel adapters](/docs/channels/hosts).
+The matrix shows Agent routes. [Compare Channel adapters](/docs/channels/hosts).
 
 ## What you get
 
-- [Verified inbound webhooks](/docs/channels/server-api#receive-webhooks): verify signatures, store delivery IDs in the Database, drop repeats, and retry failures on Queue.
+- [Verified inbound webhooks](/docs/channels/server-api#receive-webhooks): verify signatures, store delivery IDs in the Database, and drop repeats. Enable [Queue](/docs/queue) for standalone handler retries; otherwise handlers run inline and failures return HTTP 503.
 - [Handlers, Queues, or Agents](/docs/channels/server-api#start-a-trigger-from-code): route incoming events to handlers, Queues, Workflows, triggers, or Agents.
 - [Outbound sends with receipts](/docs/channels/server-api#send-a-message): `useChannel().send()` returns `[error, receipt]` with optional `idempotencyKey` and `interval` pacing.
-- [Platform capability checks](/docs/channels/hosts#capabilities): read `capabilities` before calling `send`, `thread`, `update`, `delete`, or `react`.
+- [Platform capability checks](/docs/channels/hosts#capabilities): await `loadCapabilities()` and check the returned flags before calling `send`, `thread`, `update`, `delete`, or `react`.
 - [Agent Capability](/docs/channels/agent-capability): let Agents post and reply through the same Channel definitions.
 
 ## Limits
@@ -50,7 +50,7 @@ See [Channel errors](/docs/channels/server-api#errors).
 - [Compare platform adapters](/docs/channels/hosts)
 
 ::agent-only
-A Channel is one connection to a platform, defined once in `server/channels/<name>.ts` with `defineChannel({ adapter, on })` from `vite-hub/channels`. Turn Channels on with `vitehub add channels`. Use it for both directions: inbound webhooks go to the `on` targets (a handler, a Queue or Workflow through a handler, or a `defineChannelTrigger()`), or to the Agent that lists the Channel in `defineAgent({ channels: ['name'] })`. Outbound messages go through `useChannel(name).send()` from `vite-hub/channels/server`. `sendChannelTrigger(name, trigger, input)` starts a trigger from code, such as a Schedule, with the same delivery rules as a webhook.
+A Channel is one connection to a platform, defined once in `server/channels/<name>.ts` with `defineChannel({ adapter, on })` from `vite-hub/channels`. Turn Channels on with `vitehub add channels`. Use it for both directions: inbound webhooks go to the `on` targets (a handler, a Queue or Workflow through a handler, or a `defineChannelTrigger()`), or to the Agent that lists the Channel in `defineAgent({ channels: ['name'] })`. Outbound messages go through `useChannel(name).send()` from `vite-hub/channels/server`. `sendChannelTrigger(name, trigger, input)` starts a trigger from code, such as a Schedule, with the same delivery rules as a webhook. Call it from the persistent server that hosts the Channel and runs the Agent webhook queue with SQLite or libSQL Agent State.
 
 Import `defineChannel()` and `defineChannelTrigger()` from `vite-hub/channels`, and every adapter from `vite-hub/channels/adapters`: `stripe()` or `webhook({ signature, secret })` for HTTP senders, `bluesky({ connection })` for a Bluesky account, and `slack()`, `teams()`, `discord()`, `telegram()`, `github()`, or `gmail()` for chat, forge, and mail. An app with only outbound Channels, such as a custom `{ kind, send }` adapter, needs no `@vite-hub/agent`. Keep secrets in Server Env: a string `secret` is the name of the server variable, and signature names follow Webhooks. Never parse or verify a webhook by hand. To only check the signature in a plain route without Agents, use `verifyWebhook()` from `vite-hub/env`.
 

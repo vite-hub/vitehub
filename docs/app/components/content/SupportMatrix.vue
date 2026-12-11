@@ -10,6 +10,7 @@ import {
 
 type MatrixRow = SupportMatrixRow & { cells: SupportMatrixCell[]; group: string };
 
+const props = defineProps<{ rows?: string }>();
 const hosts = supportMatrixHosts;
 const coverageGroup = "Server primitives";
 const NuxtLink = resolveComponent("NuxtLink");
@@ -34,11 +35,21 @@ const groups = computed(() =>
 const rows = computed(
   () => new Map(groups.value.flatMap((group) => group.rows.map((row) => [row.id, row]))),
 );
-const total = supportMatrixGroups.reduce((count, group) => count + group.rows.length, 0);
+const scopedGroups = computed(() => {
+  if (!props.rows) return groups.value;
+  const ids = new Set(props.rows.split(",").map((id) => id.trim()));
+  return groups.value.map((group) => ({
+    ...group,
+    rows: group.rows.filter((row) => ids.has(row.id)),
+  }));
+});
+const total = computed(() =>
+  scopedGroups.value.reduce((count, group) => count + group.rows.length, 0),
+);
 
 const visible = computed(() => {
   const needle = filter.value.trim().toLowerCase();
-  return groups.value
+  return scopedGroups.value
     .map((group) => ({
       ...group,
       rows: group.rows.filter(
@@ -54,7 +65,7 @@ const visible = computed(() => {
 });
 const status = computed(
   () =>
-    `${visible.value.reduce((count, group) => count + group.rows.length, 0)} of ${total} rows shown`,
+    `${visible.value.reduce((count, group) => count + group.rows.length, 0)} of ${total.value} rows shown`,
 );
 
 const headerHeight = `calc(${Math.max(...hosts.map((host) => host.label.length))}ch * 0.71 + 3.5rem)`;
@@ -252,7 +263,7 @@ function describe(cell: SupportMatrixCell) {
           </tr>
         </tbody>
 
-        <tfoot>
+        <tfoot v-if="!props.rows">
           <tr>
             <th
               scope="row"
