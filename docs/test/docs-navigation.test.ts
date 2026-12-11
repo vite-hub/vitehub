@@ -1,51 +1,18 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { docsCatalog, docsRailGroups, docsSectionForPath, docsSidebarGroups, findDocsPage } from "@vite-hub/docs";
-import { docsPanelPages, docsSectionPanels } from "@vite-hub/docs/navigation";
+import { docsManifestPages, docsPanelPages, docsSectionPanels } from "@vite-hub/docs/navigation";
 import { createDocsManifest } from "@vite-hub/docs/server";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 import config from "../nuxt.config";
 import { createDocsRedirectRouteRules, docsLegacyFragmentRedirects, docsPageRedirects, workerRawMarkdownRedirects } from "../modules/vitehub-docs/redirects";
+import { serverPrimitiveSections } from "./product-sections";
 
 const docsRoot = resolve(import.meta.dirname, "..");
 const docsManifest = await createDocsManifest({ dir: resolve(docsRoot, "content"), base: "/docs" });
 const categories = config.docs?.categories ?? [];
 const railExclude = config.docs?.railExclude ?? [];
-
-const serverPrimitiveSections = [
-  "auth",
-  "blob",
-  "browser",
-  "channels",
-  "choices",
-  "cms",
-  "comments",
-  "connections",
-  "content",
-  "daemon",
-  "database",
-  "device",
-  "email",
-  "env",
-  "forge",
-  "forms",
-  "gateways",
-  "i18n",
-  "kv",
-  "logs",
-  "mcp",
-  "queue",
-  "rate-limit",
-  "realtime",
-  "sandbox",
-  "schedule",
-  "shell",
-  "source",
-  "sync",
-  "webhooks",
-  "workflows",
-  "workspace",
-];
 
 function section(id: string) {
   const found = docsManifest.sections.find(candidate => candidate.id === id);
@@ -71,8 +38,8 @@ describe("docs product navigation", () => {
       expect(railSectionIds).not.toContain(sectionId);
     }
     expect(rail.map(group => group[0]?.category)).toEqual(categories.filter(category => !railExclude.includes(category)));
-    expect(rail.find(group => group[0]?.category === "Agents")?.map(candidate => candidate.id)).toEqual(["agents", "presets"]);
-    expect(rail.find(group => group[0]?.category === "UI")?.map(candidate => candidate.id)).toEqual(["ui", "docs-site"]);
+    expect(rail.find(group => group[0]?.category === "Agents")?.map(candidate => candidate.id)).toEqual(["agents", "presets", "gateways", "choices", "mcp"]);
+    expect(rail.find(group => group[0]?.category === "App and UI")?.map(candidate => candidate.id)).toEqual(["ui", "docs-site", "comments", "forms", "i18n"]);
   });
 
   it("files every section under one catalog category", () => {
@@ -82,13 +49,19 @@ describe("docs product navigation", () => {
     expect(catalog.map(group => group.category)).toEqual(categories);
     expect(catalog.find(group => group.category === "Start")?.sections.map(candidate => candidate.id)).toEqual([config.docs?.start?.section]);
 
-    const productIds = catalog
-      .filter(group => ["Data", "Compute", "Access", "Delivery", "Files"].includes(group.category))
-      .flatMap(group => group.sections.map(candidate => candidate.id))
-      .sort();
-    expect(productIds).toEqual(serverPrimitiveSections);
-    expect(catalog.find(group => group.category === "Agents")?.sections.map(candidate => candidate.id)).toEqual(["agents", "presets"]);
-    expect(catalog.find(group => group.category === "UI")?.sections.map(candidate => candidate.id)).toEqual(["ui", "docs-site"]);
+    const byCategory = Object.fromEntries(catalog.map(group => [group.category, group.sections.map(candidate => candidate.id)]));
+    expect(byCategory).toEqual({
+      Start: ["getting-started"],
+      Agents: ["agents", "presets", "gateways", "choices", "mcp"],
+      Data: ["kv", "database", "blob", "sync", "device"],
+      Compute: ["queue", "schedule", "workflows", "daemon", "sandbox", "shell", "browser"],
+      Access: ["auth", "env", "connections", "forge", "rate-limit"],
+      Messaging: ["email", "channels", "webhooks", "realtime"],
+      "App and UI": ["ui", "docs-site", "comments", "forms", "i18n"],
+      "Content and files": ["workspace", "source", "content", "cms", "markdown-template"],
+      "Develop and deploy": ["frameworks", "frameworks-hosts", "development", "cli", "console", "logs", "guides", "bundle", "codemods", "web-container"],
+      Reference: ["reference", "runtime", "compare"],
+    });
   });
 
   it("orders every Server Primitive section by the product page template", () => {
@@ -282,5 +255,60 @@ describe("docs product navigation", () => {
       expect(routeRules[`${from}.md`], from).toEqual({ redirect: { status: 301, to: markdownTarget } });
       expect(routeRules[markdownTarget], from).toBeUndefined();
     }
+  });
+
+  it("enforces unique section order, valid category, canonical kind spelling, and ViteHub section icons", () => {
+    const validKinds = new Set(["Tutorial", "Guide", "Reference", "Concept"]);
+    const vitehubIcons = new Set(
+      readdirSync(resolve(docsRoot, "../packages/icons/svg"))
+        .filter(name => name.endsWith(".svg"))
+        .map(name => `i-vitehub-${name.slice(0, -4)}`),
+    );
+
+    const navFiles: string[] = [];
+    const walkNav = (dir: string, rel = "") => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const nextRel = rel ? `${rel}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) walkNav(resolve(dir, entry.name), nextRel);
+        else if (entry.name === ".navigation.yml") navFiles.push(nextRel);
+      }
+    };
+    walkNav(resolve(docsRoot, "content/docs"));
+
+    const nestedNavFiles = navFiles.filter(file => file.split("/").length !== 2);
+    expect(nestedNavFiles).toEqual([]);
+
+    const orders = new Map<number, string[]>();
+    for (const file of navFiles) {
+      const sectionId = file.split("/")[0]!;
+      const raw = parse(readFileSync(resolve(docsRoot, "content/docs", file), "utf8")) as {
+        order?: unknown;
+        category?: unknown;
+        icon?: unknown;
+      };
+      expect(typeof raw.order, sectionId).toBe("number");
+      expect(Number.isFinite(raw.order), sectionId).toBe(true);
+      const order = raw.order as number;
+      orders.set(order, [...(orders.get(order) ?? []), sectionId]);
+
+      expect(typeof raw.category, sectionId).toBe("string");
+      expect(categories, sectionId).toContain(raw.category);
+
+      expect(typeof raw.icon, sectionId).toBe("string");
+      const icon = raw.icon as string;
+      if (icon.startsWith("i-vitehub-")) {
+        expect(vitehubIcons.has(icon), `${sectionId}: ${icon}`).toBe(true);
+      } else {
+        expect(vitehubIcons.has(`i-vitehub-${sectionId}`), `${sectionId} should use i-vitehub-${sectionId}`).toBe(false);
+      }
+    }
+
+    const collisions = [...orders.entries()].filter(([, ids]) => ids.length > 1);
+    expect(collisions).toEqual([]);
+
+    const invalidKinds = docsManifestPages(docsManifest)
+      .filter(page => page.kind !== null && !validKinds.has(page.kind))
+      .map(page => `${page.path}: ${page.kind}`);
+    expect(invalidKinds).toEqual([]);
   });
 });

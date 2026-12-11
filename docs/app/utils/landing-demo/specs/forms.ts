@@ -64,9 +64,11 @@ const spec: RuleSpec = {
       "body": "72838d15-…  contact  open  I want to build a shop."
     }
   ],
+  "primaryFiles": {
+    "ok": "server/forms/contact.ts"
+  },
   "steps": [
     {
-      "at": 300,
       "line": [
         0,
         1,
@@ -77,19 +79,16 @@ const spec: RuleSpec = {
       "hot": "ok"
     },
     {
-      "at": 1500,
       "line": 0,
       "show": "bad",
       "hot": "bad"
     },
     {
-      "at": 2700,
       "line": 2,
       "show": "bot",
       "hot": "bot"
     },
     {
-      "at": 3900,
       "show": "list",
       "hot": "list"
     }

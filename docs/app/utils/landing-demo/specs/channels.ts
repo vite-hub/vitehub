@@ -69,13 +69,11 @@ const spec: ChatSpec = {
   ],
   "steps": [
     {
-      "at": 300,
       "line": 1,
       "show": "ask",
       "hot": "ask"
     },
     {
-      "at": 1500,
       "line": [
         0,
         1,
@@ -85,13 +83,11 @@ const spec: ChatSpec = {
       "hot": "in"
     },
     {
-      "at": 2900,
       "line": 1,
       "show": "dup",
       "hot": "dup"
     },
     {
-      "at": 4300,
       "line": [
         3,
         4
@@ -103,15 +99,18 @@ const spec: ChatSpec = {
   "hosts": [
     [
       "Node, Docker",
-      "Nitro"
+      "Nitro",
+      "needs configuration"
     ],
     [
       "Cloudflare",
-      "Nitro"
+      "Nitro",
+      "needs configuration"
     ],
     [
       "Vercel",
-      "Nitro"
+      "Nitro",
+      "needs configuration"
     ]
   ],
   "off": []

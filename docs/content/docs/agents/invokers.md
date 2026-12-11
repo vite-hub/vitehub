@@ -5,7 +5,7 @@ description: Learn how a signed-in user becomes the trusted caller of an Agent r
 navigation.order: 32
 navigation.group: History and context
 icon: i-lucide-user-check
-navigation.kind: Concepts
+navigation.kind: Concept
 ---
 
 An Auth User is the person signed in to your app. An Agent Invoker is the trusted caller who started one Agent Invocation (one run of an Agent). Agent and Capability code read it from `context.invoker`.

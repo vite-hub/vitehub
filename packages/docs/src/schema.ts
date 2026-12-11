@@ -78,6 +78,7 @@ export interface DocsPageFrontmatter {
   keywords?: string | string[]
   icon?: string
   layout?: DocsLayout
+  landingTemplate?: "v2"
   /** Tutorials only. Complete applications sort before shorter quickstarts. */
   tutorial?: "project" | "quickstart"
   /** Tutorials only. Shows the file tree and code of the current step beside the prose. */
@@ -194,6 +195,7 @@ const pageFields: Fields<DocsPageFrontmatter> = {
   keywords: z.union([z.string(), z.array(z.string())]).optional(),
   icon: z.string().optional(),
   layout: z.enum(docsLayouts).optional(),
+  landingTemplate: z.literal("v2").optional(),
   tutorial: z.enum(["project", "quickstart"]).optional(),
   codePanel: z.boolean().optional(),
   sidebar: z.union([z.boolean(), z.literal("collapsed")]).optional(),
@@ -300,4 +302,3 @@ export function docsFrontmatter(input: Record<string, unknown>): Record<string, 
   if (input.navigation === false) expanded.navigation = false
   return expanded
 }
-

@@ -4,7 +4,7 @@ description: Turn product events into Agent Invocations. The Driver still runs t
 navigation.order: 43
 navigation.group: Channels
 icon: i-lucide-route
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 A Trigger turns a product event, such as a new chat message or an opened ticket, into input for an Invocation (one run of the Agent). Use one when a Capability (tools and behavior that you add to an Agent) decides the event's shape or rules. The Driver, which runs the model, still runs the Invocation.

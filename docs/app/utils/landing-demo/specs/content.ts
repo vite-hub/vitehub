@@ -56,24 +56,20 @@ const spec: CodeResultSpec = {
   ],
   "steps": [
     {
-      "at": 300,
       "line": 0,
       "show": "get",
       "hot": "get"
     },
     {
-      "at": 1400,
       "line": 1,
       "hot": "get"
     },
     {
-      "at": 2500,
       "line": 2,
       "show": "search",
       "hot": "search"
     },
     {
-      "at": 3900,
       "line": [],
       "show": "lease",
       "hot": "lease"
