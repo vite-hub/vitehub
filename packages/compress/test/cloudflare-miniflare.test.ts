@@ -7,6 +7,7 @@ import { Miniflare } from "miniflare"
 import { describe, expect, it } from "vitest"
 
 const installEntry = fileURLToPath(new URL("../src/runtime/install.ts", import.meta.url))
+const urlEntry = fileURLToPath(new URL("../src/url.ts", import.meta.url))
 const payload = {
   service: "vitehub-compress-miniflare",
   content: "cloudflare workers manual body encoding verification ".repeat(60),
@@ -41,6 +42,7 @@ function rawHttpGet(url: URL, headers: Record<string, string>): Promise<RawHttpR
 async function bundleWorkerScript(): Promise<string> {
   const source = `
 import { installCompress } from ${JSON.stringify(installEntry)}
+import { decodeUrlState, encodeUrlState } from ${JSON.stringify(urlEntry)}
 
 const payloadJson = ${JSON.stringify(payloadJson)}
 const encoder = new TextEncoder()
@@ -48,6 +50,15 @@ const encoder = new TextEncoder()
 const nitroApp = {
   async fetch(request) {
     const url = new URL(request.url)
+    if (url.pathname === "/url-state") {
+      const sample = { tab: "filters", tags: ["workerd", "deflate-raw", "zero-deps"], page: 3 }
+      const encoded = encodeUrlState(sample)
+      const decoded = decodeUrlState(encoded)
+      const capped = decodeUrlState(encoded, { maxBytes: 8 })
+      return new Response(JSON.stringify({ encoded, decoded, capped: capped === undefined }), {
+        headers: { "content-type": "application/json" },
+      })
+    }
     if (url.pathname === "/probe-codecs") {
       const supported = {}
       for (const format of ["zstd", "brotli", "gzip"]) {
@@ -167,6 +178,28 @@ describe("cloudflare workerd / Miniflare", () => {
     expect(code).not.toMatch(/["']node:/)
   })
 
+  it("bundles url.ts with zero Node.js builtin imports", async () => {
+    const result = await build({
+      entryPoints: [urlEntry],
+      bundle: true,
+      write: false,
+      metafile: true,
+      format: "esm",
+      platform: "neutral",
+      conditions: ["workerd", "worker", "browser"],
+      external: ["node:*", ...builtinModules],
+    })
+
+    const code = result.outputFiles[0]!.text
+    const builtinSet = new Set(builtinModules)
+    const externalImports = Object.values(result.metafile.outputs).flatMap(output =>
+      output.imports.filter(imp => imp.external).map(imp => imp.path),
+    )
+
+    expect(externalImports.filter(spec => spec.startsWith("node:") || builtinSet.has(spec))).toEqual([])
+    expect(code).not.toMatch(/(?:from|import|require)\s*\(?["']node:/)
+  })
+
   it("preserves encodeBody: manual across in-place security headers, probes brotli, and streams live bodies as identity", { timeout: 30_000 }, async () => {
     const script = await bundleWorkerScript()
     const worker = new Miniflare({
@@ -182,6 +215,16 @@ describe("cloudflare workerd / Miniflare", () => {
       const probeRes = await fetch(new URL("/probe-codecs", baseUrl))
       const supported = await probeRes.json() as { zstd: boolean, brotli: boolean, gzip: boolean }
       expect(supported.gzip).toBe(true)
+
+      const urlStateRes = await fetch(new URL("/url-state", baseUrl))
+      const urlStateBody = await urlStateRes.json() as {
+        encoded: string
+        decoded: { tab: string, tags: string[], page: number }
+        capped: boolean
+      }
+      expect(urlStateBody.encoded).toMatch(/^1[A-Za-z0-9_-]+$/)
+      expect(urlStateBody.decoded).toEqual({ tab: "filters", tags: ["workerd", "deflate-raw", "zero-deps"], page: 3 })
+      expect(urlStateBody.capped).toBe(true)
 
       const gzipWire = await rawHttpGet(new URL("/json", baseUrl), { "accept-encoding": "gzip" })
       expect(gzipWire.status).toBe(200)

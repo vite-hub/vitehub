@@ -484,9 +484,6 @@ catalogs:
     diff:
       specifier: ^9.0.0
       version: 9.0.0
-    fflate:
-      specifier: ^0.8.3
-      version: 0.8.3
     is-mcp-ok:
       specifier: 0.2.0
       version: 0.2.0
@@ -2125,9 +2122,6 @@ importers:
       '@vite-hub/runtime':
         specifier: workspace:*
         version: link:../runtime
-      fflate:
-        specifier: catalog:runtime
-        version: 0.8.3
       nostics:
         specifier: catalog:runtime
         version: 1.4.0

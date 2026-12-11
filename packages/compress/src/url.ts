@@ -1,14 +1,12 @@
 /**
- * Contract: synchronous URL-safe deflate-raw state encoder and decoder with a streaming
+ * Contract: synchronous URL-safe deflate-raw state encoder and decoder with a bounded
  * decompression byte cap. Uses no Node builtins, no Buffer, and no Vue runtime.
  */
-import { deflateSync, Inflate } from "fflate"
-
+import { deflateRaw, inflateRaw } from "./deflate-raw.ts"
 import { compressErrors } from "./errors.ts"
 
 const VERSION_TAG = "1"
 const DEFAULT_MAX_BYTES = 1_048_576
-const INFLATE_SLICE_BYTES = 512
 const BASE64URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 const BASE64URL_DECODE = new Int8Array(128).fill(-1)
 
@@ -90,42 +88,6 @@ function decodeBase64Url(text: string): Uint8Array | undefined {
   return output
 }
 
-function inflateCapped(compressed: Uint8Array, maxBytes: number): Uint8Array | undefined {
-  if (Number.isNaN(maxBytes) || maxBytes < 0) return undefined
-  const chunks: Uint8Array[] = []
-  let totalBytes = 0
-  let exceeded = false
-  let finished = false
-  const inflate = new Inflate((chunk, final) => {
-    totalBytes += chunk.byteLength
-    if (totalBytes > maxBytes) {
-      exceeded = true
-      return
-    }
-    if (chunk.byteLength > 0) chunks.push(chunk)
-    if (final) finished = true
-  })
-  try {
-    for (let offset = 0; offset < compressed.byteLength; offset += INFLATE_SLICE_BYTES) {
-      const end = Math.min(offset + INFLATE_SLICE_BYTES, compressed.byteLength)
-      inflate.push(compressed.subarray(offset, end), end === compressed.byteLength)
-      if (exceeded) return undefined
-    }
-  }
-  catch {
-    return undefined
-  }
-  if (!finished || exceeded) return undefined
-  if (chunks.length === 1) return chunks[0]
-  const output = new Uint8Array(totalBytes)
-  let position = 0
-  for (const chunk of chunks) {
-    output.set(chunk, position)
-    position += chunk.byteLength
-  }
-  return output
-}
-
 /** Encodes a JSON value into a versioned base64url compressed string. */
 export function encodeUrlState(value: unknown): string {
   let json: string | undefined
@@ -139,16 +101,18 @@ export function encodeUrlState(value: unknown): string {
   if (json === undefined) {
     throw compressErrors.COMPRESS_URL_STATE_UNSERIALIZABLE({ reason: "value is not JSON-serializable" })
   }
-  const compressed = deflateSync(textEncoder.encode(json))
+  const compressed = deflateRaw(textEncoder.encode(json))
   return `${VERSION_TAG}${encodeBase64Url(compressed)}`
 }
 
 /** Decodes a versioned base64url compressed string back to a JSON value, or `undefined`. */
 export function decodeUrlState(text: string | null | undefined, options?: { maxBytes?: number }): unknown {
   if (typeof text !== "string" || !text.startsWith(VERSION_TAG)) return undefined
+  const maxBytes = options?.maxBytes ?? DEFAULT_MAX_BYTES
+  if (!Number.isFinite(maxBytes) || maxBytes < 0) return undefined
   const compressed = decodeBase64Url(text.slice(VERSION_TAG.length))
   if (!compressed) return undefined
-  const inflated = inflateCapped(compressed, options?.maxBytes ?? DEFAULT_MAX_BYTES)
+  const inflated = inflateRaw(compressed, maxBytes)
   if (!inflated) return undefined
   try {
     return JSON.parse(textDecoder.decode(inflated))

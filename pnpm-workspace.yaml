@@ -162,7 +162,6 @@ catalogs:
     "@valibot/to-json-schema": ^1.8.0
     birpc: ^4.2.0
     diff: ^9.0.0
-    fflate: ^0.8.3
     nostics: 1.4.0
     ocache: ^0.3.2
     is-mcp-ok: 0.2.0

@@ -1,5 +1,5 @@
+import { deflateRawSync } from "node:zlib"
 import * as fc from "fast-check"
-import { deflateSync } from "fflate"
 import { describe, expect, it } from "vitest"
 
 import { decodeUrlState, encodeUrlState } from "../src/url.ts"
@@ -78,8 +78,8 @@ describe("URL state codec", () => {
 
   it("returns undefined without throwing for every corrupt input class", () => {
     const valid = encodeUrlState({ ok: true, items: [1, 2, 3] })
-    const invalidUtf8 = `1${bytesToBase64Url(deflateSync(new Uint8Array([0xff, 0xfe, 0xfd])))}`
-    const nonJson = `1${bytesToBase64Url(deflateSync(new TextEncoder().encode("{not valid json")))}`
+    const invalidUtf8 = `1${bytesToBase64Url(deflateRawSync(new Uint8Array([0xff, 0xfe, 0xfd])))}`
+    const nonJson = `1${bytesToBase64Url(deflateRawSync(new TextEncoder().encode("{not valid json")))}`
     const garbageCompressed = `1${bytesToBase64Url(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]))}`
     const truncated = valid.slice(0, Math.max(3, valid.length - 4))
     const nonCanonicalPadding = "1AB"
@@ -113,7 +113,7 @@ describe("URL state codec", () => {
 
   it("stops a 50 MiB decompression bomb fast and returns undefined", () => {
     const fiftyMiB = new Uint8Array(50 * 1024 * 1024)
-    const bomb = `1${bytesToBase64Url(deflateSync(fiftyMiB))}`
+    const bomb = `1${bytesToBase64Url(deflateRawSync(fiftyMiB))}`
     const started = performance.now()
     const result = decodeUrlState(bomb)
     const elapsedMs = performance.now() - started
@@ -135,5 +135,8 @@ describe("URL state codec", () => {
 
     expect(decodeUrlState(exactEncoded, { maxBytes })).toBe(exactValue)
     expect(decodeUrlState(overEncoded, { maxBytes })).toBeUndefined()
+    expect(decodeUrlState(exactEncoded, { maxBytes: -1 })).toBeUndefined()
+    expect(decodeUrlState(exactEncoded, { maxBytes: Number.NaN })).toBeUndefined()
+    expect(decodeUrlState(exactEncoded, { maxBytes: Number.POSITIVE_INFINITY })).toBeUndefined()
   })
 })
