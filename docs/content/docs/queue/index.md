@@ -3,12 +3,12 @@ title: Queue
 layout: landing
 landingTemplate: v2
 navigation.title: Overview
-description: Send slow work to a queue so your route replies at once, and run jobs in the background on Node, Cloudflare, Vercel, or Netlify.
+description: Run jobs in the background on Node, Cloudflare, Vercel, or Netlify without making your route wait for them to finish.
 navigation.order: 1
 icon: i-lucide-list-ordered
 ---
 
-::product-hero{install="vitehub add queue" headline="Reply at once and run slow jobs later." tagline="Define a queue in `server/queues` and call `useQueue(name).send()` from `vite-hub/queue`."}
+::product-hero{install="vitehub add queue" headline="Run slow jobs in the background." tagline="Define a queue in `server/queues` and call `useQueue(name).send()` from `vite-hub/queue`."}
   :landing-demo{name="queue"}
 ::
 
@@ -16,9 +16,11 @@ icon: i-lucide-list-ordered
 
 | You need | Use |
 | --- | --- |
-| Background jobs that run after a route replies | Queue |
+| Background jobs that the route does not wait to finish | Queue |
 | Work that starts on a cron schedule | [Schedule](/docs/schedule) |
 | Durable multi-step runs with status checks | [Workflows](/docs/workflows) |
+
+`send()` waits for the queue to accept a job, not for the job to finish. The job can start before the route replies.
 
 ## Hosts
 

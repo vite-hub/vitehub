@@ -4,7 +4,7 @@ const spec: CodeResultSpec = {
   "key": "queue",
   "type": "code-result",
   "label": "Node · local driver",
-  "summary": "Each route returns when the queue accepts the job. The consumer runs later. In this example Ben's first attempt fails and the queue retries it, and the reminder runs 10 minutes after its request. The sample consumer logs the payload instead of sending email.",
+  "summary": "Each route waits for the queue to accept the job, not for the consumer to finish. In this example Ben's first attempt fails and the queue retries it, and the reminder runs 10 minutes after its request. The sample consumer logs the payload instead of sending email.",
   "files": [
     {
       "path": "server/api/signup.post.ts",
