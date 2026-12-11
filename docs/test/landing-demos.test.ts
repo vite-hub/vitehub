@@ -52,9 +52,12 @@ describe("landing demos", () => {
     expect(toRawMarkdown(expandLandingDemos(pageOf(key)))).not.toContain(":landing-demo");
   });
 
-  it("includes both Sync files in plain Markdown", () => {
-    const raw = toRawMarkdown(expandLandingDemos(pageOf("sync")));
-    for (const { code } of landingDemos.sync.files) expect(raw).toContain(code);
+  it.each(["sync", "sandbox"] as const)("includes the %s demo files in plain Markdown", (key) => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf(key)));
+    for (const { path, code } of landingDemos[key].files) {
+      expect(raw).toContain(path);
+      expect(raw).toContain(code);
+    }
   });
 
   it("shows the delayed reminder as its own step, with the line that delays it", () => {
@@ -134,6 +137,7 @@ describe("landing demo final state", () => {
   });
 
   it.each([
+    ["kv", "get2", "server/api/settings.get.ts", "await kv.get"],
     ["source", "intro", "server/api/intro.get.ts", "await useSource"],
     ["source", "articles", "server/collections/articles.ts", "access: 'public'"],
     ["database", "bad", "server/api/notes.post.ts", "readValidatedBody"],

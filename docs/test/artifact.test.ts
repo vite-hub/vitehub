@@ -110,6 +110,18 @@ describe("Cloudflare docs artifact", () => {
   });
 
   it.each([
+    { path: "/docs/sandbox", filtered: true },
+    { path: "/docs/frameworks-hosts/support-matrix", filtered: false },
+  ])("renders the expected Sandbox matrix scope on $path", async ({ path, filtered }) => {
+    const response = await server.fetch(path, { headers: { accept: "text/html" } });
+    expect(response.status).toBe(200);
+    const rows = [...(await response.text()).matchAll(/<tr\b[^>]*\bdata-row="([^"]+)"/g)]
+      .map((match) => match[1]);
+    if (filtered) expect(rows).toEqual(["sandbox"]);
+    else expect(rows).toEqual(expect.arrayContaining(["sandbox", "kv", "blob"]));
+  });
+
+  it.each([
     ["text/markdown", "text/markdown"],
     ["text/html, text/markdown;q=0.5", "text/html"],
   ])("negotiates prerendered pages for %s", async (accept, contentType) => {

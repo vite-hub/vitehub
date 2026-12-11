@@ -8,9 +8,11 @@ navigation.order: 1
 icon: i-lucide-terminal-square
 ---
 
-::product-hero{install="vitehub add sandbox" headline="Run isolated commands and code packages." tagline="Call `useSandbox()` from `vite-hub/sandbox` or `useSandboxTask()` from `vite-hub/sandbox/task` on Vercel, Cloudflare, or Docker."}
+::product-hero{install="vitehub add sandbox" headline="Run isolated commands and code packages." tagline="Open a session with `useSandbox()` or run packages with `useSandboxTask()`. `vitehub add sandbox` enables Tasks."}
   :landing-demo{name="sandbox"}
 ::
+
+For `useSandbox()`, follow [session setup](/docs/sandbox/get-started#install-and-choose-a-driver) to choose a driver.
 
 ## Use it when
 
@@ -33,13 +35,14 @@ icon: i-lucide-terminal-square
 - [Typed Sandbox Tasks](/docs/sandbox/tasks): place packages in `server/sandbox-tasks/` and run them with `useSandboxTask(name).run()`.
 - [Files and snapshots](/docs/sandbox/files): read, write, stream, list, and copy files; save snapshots to start warm.
 - [Ports and HTTP](/docs/sandbox/ports): call `fetch(port, request)` or `expose()` to reach a server inside the Sandbox.
-- [Agent Capability](/docs/sandbox/agent-capability): let an Agent run commands in an isolated Sandbox with explicit approval.
+- [Agent Capability](/docs/sandbox/agent-capability): let an Agent run allowlisted commands in an isolated Sandbox.
 
 ## Limits
 
-- Default timeout is 5 minutes (Vercel Hobby: 45 minutes max, Pro: 24 hours max; Cloudflare `sleepAfter`: 6 hours max).
-- Unread `spawn()` logs cap at 1 MiB per stream; stream file reads use 384 KiB chunks.
-- Cloudflare allowlists up to 64 hostnames. Task installs time out after 5 minutes. `trusted-host` and Crabbox have no isolation.
+- Vercel sessions default to 5 minutes (Hobby: 45 minutes max, Pro: 24 hours max).
+- Cloudflare `sleepAfter` limits idle time, not command time (5 minutes by default, 6 hours max).
+- Tasks on Vercel and Cloudflare default to 5 minutes. On Vercel, leave 30 seconds for session setup (Hobby Task maximum: 44 minutes 30 seconds).
+- Vercel and Cloudflare cap unread `spawn()` logs at 1 MiB per stream.
 
 See [Limits and errors](/docs/sandbox/limits-and-errors).
 
@@ -49,9 +52,9 @@ See [Limits and errors](/docs/sandbox/limits-and-errors).
 - [Run a Sandbox Task](/docs/sandbox/tasks)
 
 ::agent-only
-Use `useSandbox()` from `vite-hub/sandbox` to run commands and file operations away from the server, or `useSandboxTask(name).run()` from `vite-hub/sandbox/task` for fixed packages in `server/sandbox-tasks/`. Install with `vitehub add sandbox` (or `pnpm add @vite-hub/sandbox`).
+Use `useSandbox()` from `vite-hub/sandbox` for sessions. Install `@vite-hub/sandbox` and [choose a driver](/docs/sandbox/get-started#install-and-choose-a-driver). On plain Node with Docker, set `sandbox: { driver: 'container' }`. Use `vitehub add sandbox` to enable Tasks and `useSandboxTask(name).run()` from `vite-hub/sandbox/task` to run packages in `server/sandbox-tasks/`.
 
-Only the Vercel, Cloudflare, and `container` drivers isolate code. `trusted-host` and Crabbox run trusted code only. Every method returns `[error, data]` and does not throw (except `SANDBOX_DRIVER_MISSING` on `useSandbox()`). Close the Sandbox in a `finally` block.
+Only the Vercel, Cloudflare, and `container` drivers isolate code. `trusted-host` and Crabbox run trusted code only. Operations such as `exec()` and `destroy()` return `[error, data]`. `useSandbox()` throws `SANDBOX_DRIVER_MISSING` if no driver is available. Call `close()` in `finally`: it returns `Promise<void>` and can reject if provider cleanup fails.
 
 Read `sandbox.capabilities` before using `fetch`, `extend`, `setNetworkPolicy`, `snapshot`, `cpu`, `memory`, `networkPolicy`, or `credentials`. Unsupported calls return `SANDBOX_OPERATION_UNSUPPORTED` with `error.data.reason`.
 

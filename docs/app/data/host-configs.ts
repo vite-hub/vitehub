@@ -54,13 +54,6 @@ export const hostConfigs: Partial<Record<FeatureId, HostConfigs>> = {
     node: resend,
     vercel: resend,
   },
-  kv: {
-    cloudflare: { options: { kv: { comment: "On Cloudflare, use Workers KV", value: "true" } } },
-    deno: { options: { kv: { comment: "On Deno, use Deno KV", value: "true" } } },
-    netlify: { options: { kv: { comment: "On Netlify, use Upstash Redis", value: "{ driver: 'upstash' }" } } },
-    node: { options: { kv: { comment: "Node supports shared stores and local files", value: "true" } } },
-    vercel: { options: { kv: { comment: "On Vercel, use Upstash Redis", value: "true" } } },
-  },
   queue: {
     cloudflare: { options: { queue: { comment: "On Cloudflare, jobs go to Cloudflare Queues", value: "true" } } },
     netlify: { options: { queue: { comment: "On Netlify, jobs go to Async Workloads", value: "true" } } },
