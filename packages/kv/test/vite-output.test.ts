@@ -393,8 +393,8 @@ describe("KV Vite output", () => {
       import("../src/vite.ts"),
     ])
     await appendFile(entry, [
-      `export async function atomic() {`,
-      `  return [await kv.getAndDelete("a"), await kv.increment("a"), await kv.setIfAbsent("a", 1), await kv.lock("a").run(async () => 1)]`,
+      `export async function atomic(key = "a") {`,
+      `  return [await kv.getAndDelete(key), await kv.increment(key), await kv.setIfAbsent(key, 1), await kv.lock(key).run(async () => 1), await kv.deleteIfEquals(key, 1)]`,
       `}`,
       ``,
     ].join("\n"))
@@ -430,9 +430,10 @@ describe("KV Vite output", () => {
     expect(output).toContain("KV_OPERATION_UNSUPPORTED")
     expect(output).toContain("KV_INVALID_LIMIT")
     expect(output).toContain("KV_CUSTOM")
-    const worker = await import(pathToFileURL(join(rootDir, "dist", "worker.js")).href) as { atomic: () => Promise<unknown[]> }
+    const worker = await import(pathToFileURL(join(rootDir, "dist", "worker.js")).href) as { atomic: (key?: string) => Promise<unknown[]> }
     const unsupported = (operation: string) => [expect.objectContaining({ code: "KV_OPERATION_UNSUPPORTED", why: expect.stringContaining(`The cloudflare driver cannot run \`${operation}\``) }), undefined]
-    expect(await worker.atomic()).toEqual([unsupported("getAndDelete"), unsupported("increment"), unsupported("setIfAbsent"), unsupported("lock")])
+    expect(await worker.atomic()).toEqual([unsupported("getAndDelete"), unsupported("increment"), unsupported("setIfAbsent"), unsupported("lock"), unsupported("deleteIfEquals")])
+    expect(await worker.atomic("é".repeat(257))).toEqual(Array.from({ length: 5 }, () => [expect.objectContaining({ code: "KV_KEY_TOO_LONG" }), undefined]))
   })
 
   it("exports driver lookup from the generated Cloudflare runtime without opening a binding", async () => {
