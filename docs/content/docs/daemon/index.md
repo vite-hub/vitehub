@@ -16,9 +16,9 @@ icon: i-lucide-activity
 
 | You need | Use |
 | --- | --- |
-| Work that stays on, such as a stream reader or socket client | Daemon |
-| Code that runs on a cron clock | [Schedule](/docs/schedule) |
-| Background jobs that start and finish | [Queue](/docs/queue) |
+| Long-lived work, such as a stream reader | Daemon |
+| Cron triggers | [Schedule](/docs/schedule) |
+| Jobs that finish | [Queue](/docs/queue) |
 
 ## Hosts
 
@@ -31,17 +31,15 @@ icon: i-lucide-activity
 
 - [One file per Daemon](/docs/daemon/server-api#define-a-daemon): add a file in `server/daemons/`. The path is the name.
 - [Automatic restarts](/docs/daemon/server-api#run-and-restart): failed runs retry after 1 second, doubling to 60 seconds. Five healthy minutes reset it.
-- [Durable state](/docs/daemon/server-api#keep-state): `state.get()` and `state.set()` store one JSON value across restarts and Database transactions.
+- [Durable state](/docs/daemon/server-api#keep-state): `state.get()` and `state.set()` keep one JSON value across restarts.
 - [Ordered stops](/docs/daemon/server-api#stop-a-daemon): a stop aborts `signal` and runs `onStop()` callbacks in reverse order.
-- [Failover leases](/docs/daemon/hosts#run-several-servers): a Default Database shares one lease so another server takes over after a crash.
+- [Failover Leases](/docs/daemon/hosts#run-several-servers): the demo config defaults to local SQLite. For failover, set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` on both servers for the same remote libSQL Database.
 
 ## Limits
 
 - State holds up to 64 KB (65536 bytes). Default `shutdownTimeout` is 25 seconds; set Docker `stop_grace_period` to 30 seconds.
-- Heartbeats write every 10 seconds; 30 seconds without one stops the holder.
+- Heartbeats write every 10 seconds. After 30 seconds without one, status reports `stopped`; this does not stop the Daemon or release its Lease.
 - Cloudflare stops Daemons on deploy without `onStop()`. Vercel runs production only (8 GB max; Hobby: 5 CPU hours, 420 GB-hours monthly). Netlify and Deno fail builds.
-
-See [Server API](/docs/daemon/server-api) and [Hosts](/docs/daemon/hosts).
 
 ## Next
 

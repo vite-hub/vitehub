@@ -57,6 +57,11 @@ describe("landing demos", () => {
     for (const { code } of landingDemos.sync.files) expect(raw).toContain(code);
   });
 
+  it("includes the runnable Daemon example in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("daemon")));
+    expect(raw).toContain(`\`\`\`ts [server/daemons/stream-reader.ts]\n${landingDemos.daemon.files[0]!.code}\n\`\`\``);
+  });
+
   it("shows the delayed reminder as its own step, with the line that delays it", () => {
     const spec = landingDemos.queue;
     const { at, tabs } = demoTabs(spec);

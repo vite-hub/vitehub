@@ -4,7 +4,7 @@ const spec: CodeResultSpec = {
   "key": "daemon",
   "type": "code-result",
   "label": "Node · Database lease",
-  "summary": "Server web-1 starts stream-reader from cursor 0 and saves cursor 5. On deploy, signal aborts and onStop runs. After web-1 misses heartbeats, web-2 takes the lease and resumes from cursor 5.",
+  "summary": "With a shared Database, web-1 saves cursor 5. On deploy, it runs onStop before releasing the Lease. If it crashes instead, web-2 waits for the Lease to expire, then resumes from cursor 5.",
   "files": [
     {
       "path": "server/daemons/stream-reader.ts",
@@ -34,33 +34,33 @@ const spec: CodeResultSpec = {
       "status": "running",
       "tone": "ok",
       "body": "{ \"cursor\": 5 }",
-      "note": "web-1 holds the lease and saves the cursor."
+      "note": "web-1 holds the Lease and saves the cursor in the shared Database."
     },
     {
       "id": "stop",
-      "who": "web-1 · deploy",
+      "who": "web-1 · path A: deploy",
       "req": "signal aborted",
       "status": "stopped",
       "tone": "ok",
       "body": "stream-reader stopped at 5",
-      "note": "onStop() runs within the 25s shutdownTimeout."
+      "note": "During a graceful stop, onStop() finishes before web-1 releases the Lease."
     },
     {
       "id": "crash",
-      "who": "web-1 · crashed",
-      "req": "heartbeat missed",
-      "status": "stopped",
+      "who": "web-1 · path B: crash",
+      "req": "Lease not renewed",
+      "status": "crashed",
       "tone": "err",
-      "note": "No heartbeat for 30 seconds releases the lease."
+      "note": "If web-1 crashes instead, its Lease expires 25 seconds after the last renewal."
     },
     {
       "id": "takeover",
-      "who": "web-2 · new holder",
+      "who": "web-2 · path B: takeover",
       "req": "stream-reader",
       "status": "running",
       "tone": "ok",
       "body": "{ \"cursor\": 6 }",
-      "note": "web-2 reads cursor 5 from state and continues."
+      "note": "Standby web-2 checks every 5 seconds. After expiry, it takes the Lease and reads cursor 5."
     }
   ],
   "steps": [
