@@ -3,7 +3,7 @@ title: Forms in Vue
 description: Render forms from a Valibot schema with AutoForm, connect custom markup with useFormAction() or Formisch, and add FormHoneypot.
 navigation.title: Vue
 navigation.order: 10
-navigation.kind: Guides
+navigation.kind: Guide
 icon: i-lucide-panels-top-left
 ---
 

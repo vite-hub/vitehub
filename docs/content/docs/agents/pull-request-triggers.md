@@ -5,7 +5,7 @@ description: Run code on GitHub pull request comments and reviews, start pull re
 navigation.order: 40.9
 navigation.group: Channels
 icon: i-lucide-clipboard-check
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 ## Run code on pull request comments and reviews

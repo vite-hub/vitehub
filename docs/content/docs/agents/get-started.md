@@ -4,7 +4,7 @@ description: Run your first Agent, add a model and tools, then build a chat appl
 navigation.title: Learning path
 navigation.order: 2
 navigation.group: Start
-navigation.kind: guide
+navigation.kind: Guide
 icon: i-lucide-rocket
 ---
 
