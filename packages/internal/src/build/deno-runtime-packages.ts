@@ -959,15 +959,13 @@ export async function acquireDenoDeploymentLock(outputDir: string): Promise<() =
         await rename(lockPath, claimedLockPath)
       }
       catch (claimError) {
-        // SAFETY: Node filesystem errors expose their stable code through ErrnoException.
-        if ((claimError as NodeJS.ErrnoException).code === "ENOENT") continue
+        if (typeof claimError === "object" && claimError !== null && "code" in claimError && claimError.code === "ENOENT") continue
         throw claimError
       }
       const claimedOwner = await readFile(join(claimedLockPath, "owner"), "utf8").catch(() => "")
       if (claimedOwner !== inspectedOwner) {
         await rename(claimedLockPath, lockPath).catch(async (restoreError) => {
-          // SAFETY: Node filesystem errors expose their stable code through ErrnoException.
-          if ((restoreError as NodeJS.ErrnoException).code !== "EEXIST") throw restoreError
+          if (!(typeof restoreError === "object" && restoreError !== null && "code" in restoreError && restoreError.code === "EEXIST")) throw restoreError
           await rm(claimedLockPath, { force: true, recursive: true })
         })
         continue
@@ -984,8 +982,7 @@ async function recoverInterruptedDenoDeploymentOutput(outputDir: string): Promis
     await access(outputDir)
   }
   catch (error) {
-    // SAFETY: Node filesystem errors expose their stable code through ErrnoException.
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+    if (!(typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT")) throw error
     outputExists = false
   }
 
@@ -998,8 +995,7 @@ async function recoverInterruptedDenoDeploymentOutput(outputDir: string): Promis
       if (activeDenoDeploymentStages.has(stageRoot)) return
       const previousOutputDir = join(stageRoot, "previous")
       const previous = await stat(previousOutputDir).catch((error) => {
-        // SAFETY: Node filesystem errors expose their stable code through ErrnoException.
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return
+        if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return
         throw error
       })
       const stage = await stat(stageRoot)
