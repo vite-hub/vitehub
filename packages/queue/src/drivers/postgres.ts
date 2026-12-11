@@ -382,6 +382,10 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       stopTimers()
       claim.abort(queueErrorDiagnostics.QUEUE_CLAIM_LOST({ queue: row.queue }))
     }
+    const checkExpiry = () => {
+      if (performance.now() >= deadline) loseClaim()
+      return claim.signal.aborted
+    }
     const armExpiry = (nextDeadline: number) => {
       deadline = nextDeadline
       if (expiry) {
@@ -394,16 +398,16 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
         loseClaim()
         return
       }
-      expiry = setTimeout(loseClaim, remaining)
+      expiry = setTimeout(() => armExpiry(deadline), Math.ceil(remaining))
       expiry.unref?.()
     }
     const renew = setInterval(() => {
-      if (!handling || claim.signal.aborted || renewing) return
+      if (!handling || checkExpiry() || renewing) return
       renewing = true
       const nextDeadline = performance.now() + lockMs
       void run(sql`update ${t} set locked_until = now() + make_interval(secs => ${lockSeconds}), updated_at = now()
         where id = ${row.id} and locked_by = ${workerId} and attempts = ${row.attempts}`).then((result) => {
-        if (!handling || claim.signal.aborted) return
+        if (!handling || checkExpiry()) return
         if (!result.count) {
           loseClaim()
           return
@@ -411,7 +415,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
         armExpiry(nextDeadline)
       }).catch((error: unknown) => {
         console.error(`[vitehub:queue] The postgres provider cannot renew the claim of a "${row.queue}" job.`, error)
-        if (handling && performance.now() >= deadline) loseClaim()
+        checkExpiry()
       }).finally(() => {
         renewing = false
       })
@@ -424,6 +428,8 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     let retryLater: QueueRetryLater | undefined
     try {
       const definition = await options.load(row.queue)
+      checkExpiry()
+      claim.signal.throwIfAborted()
       if (!definition) throw options.missing(row.queue)
       retryLater = await runQueueJob(definition, { attempts: row.attempts, enqueuedAt: instant(row.created_at), id: row.message_id, payload: row.no_payload ? undefined : row.payload }, row.queue, claim.signal, (runningHandler) => {
         handler = runningHandler
@@ -433,14 +439,13 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       failure = { error }
     }
     finally {
+      checkExpiry()
       handling = false
       stopTimers()
     }
     if (claim.signal.aborted) {
-      if (failure) {
-        const context = { attempts: row.attempts, development: options.development, id: row.message_id, provider: "postgres", queue: row.queue } as const
-        reportQueueDeliveryError(failure.error, context)
-      }
+      const context = { attempts: row.attempts, development: options.development, id: row.message_id, provider: "postgres", queue: row.queue } as const
+      reportQueueDeliveryError(claim.signal.reason, context)
       await handler?.catch(() => {})
       return
     }

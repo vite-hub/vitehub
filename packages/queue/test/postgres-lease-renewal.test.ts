@@ -263,6 +263,39 @@ describe("postgres Queue lease renewal failure", () => {
     expect(errors).toHaveBeenCalled()
   })
 
+  it("does not settle when the handler returns after expiry but before the timer runs", async () => {
+    const store: FakeStore = { jobs: [makeJob()], settlementQueries: [] }
+    const finished = deferred<QueueJob>()
+    const now = performance.now.bind(performance)
+    let elapsed = 0
+    vi.spyOn(performance, "now").mockImplementation(() => now() + elapsed)
+    vi.spyOn(console, "error").mockImplementation(() => {})
+
+    const worker = createPostgresQueueEngine({
+      connection: { client: createFakePool(store) },
+      drainTimeoutMs: 500,
+      load: async () => ({
+        run: (job) => {
+          elapsed = 6_000
+          finished.resolve(job)
+        },
+      }),
+      lockSeconds: 5,
+      missing: name => new Error(`Missing ${name}`),
+      queues: () => ["jobs"],
+      table: "test_queue_jobs",
+      workerId: "w1",
+    })
+    engines.push(worker)
+
+    await worker.start()
+    const job = await finished.promise
+    await worker.close()
+
+    expect(job.signal).toMatchObject({ aborted: true, reason: { code: "QUEUE_CLAIM_LOST" } })
+    expect(store.settlementQueries).toEqual([])
+  })
+
   it("aborts the handler signal when a renewal query hangs past lease expiry", async () => {
     const store: FakeStore = {
       jobs: [makeJob()],
