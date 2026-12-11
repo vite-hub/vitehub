@@ -759,7 +759,7 @@ function publishedRedirect<TResult>(result: TResult, event: ContentPreviewEvent)
   catch {
     const copy = new Response(result.body, result)
     copy.headers.set("location", marked)
-    // SAFETY: The copy is a Response, the same type as the result it replaces.
+    // SAFETY: The rewritten redirect Response preserves the caller's TResult type.
     return copy as TResult
   }
 }
