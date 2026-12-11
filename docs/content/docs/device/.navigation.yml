@@ -1,5 +1,5 @@
 title: Device
 icon: i-vitehub-device
-order: 440
+order: 340
 category: Data
 related: [auth, database, kv]

@@ -2,16 +2,16 @@
 title: Queue
 layout: landing
 navigation.title: Overview
-description: Send slow work to a queue so your route replies at once, and run jobs in the background on Node, Cloudflare, or Vercel.
+description: Send slow work to a queue so your route replies at once, and run jobs in the background on Node, Cloudflare, Vercel, or Netlify.
 navigation.order: 1
 icon: i-lucide-list-ordered
 ---
 
-::product-hero{headline="Reply at once and run slow jobs later." tagline="Define a queue in `server/queues` and call `useQueue(name).send()` with typed payloads from any route." hosts="Node, Docker, Cloudflare, Vercel"}
+::product-hero{headline="Reply at once and run slow jobs later." tagline="Define a queue in `server/queues` and call `useQueue(name).send()` with typed payloads from any route." hosts="Node, Docker, Cloudflare, Vercel, Netlify"}
   :landing-demo{name="queue"}
 ::
 
-Playback shortens the 10-minute reminder delay and simulates a failure on Ben's first attempt. The sample consumer logs the payload instead of sending email.
+The result list shows Cy's reminder 10 minutes after it is queued. Ben's first attempt simulates a failure. The sample consumer logs the payload instead of sending email.
 
 ::code-tree{feature="queue"}
 ```ts [server/api/signup.post.ts]
@@ -102,8 +102,8 @@ Pick Queue for independent background jobs. Pick Schedule for clock triggers, or
   Queues can retry failed jobs. Write handlers that stay safe when run twice.
   :::
 
-  :::product-feature-item{title="Node, Cloudflare, or Vercel" icon="i-lucide-cloud-cog" to="/docs/queue/configure#drivers"}
-  Node uses one process without a Postgres Database or `QUEUE_POSTGRES_URL`. Cloudflare is live-tested. Verify Vercel delivery. No Netlify or Deno, also with `queue.driver`.
+  :::product-feature-item{title="Node, Cloudflare, Vercel, or Netlify" icon="i-lucide-cloud-cog" to="/docs/queue/configure#drivers"}
+  Node uses one process without a Postgres Database or `QUEUE_POSTGRES_URL`. Cloudflare is live-tested. Verify Vercel delivery. Netlify needs the Async Workloads extension. Deno is not supported.
   :::
 ::
 
