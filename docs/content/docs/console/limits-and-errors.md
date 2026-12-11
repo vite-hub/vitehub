@@ -55,9 +55,9 @@ A failed request returns JSON with a stable `code`, a `message`, a `fix` and a `
 
 ## Repair quarantined image uploads
 
-Before each image upload, the Console retries up to 100 pending rollback records in the Blob store and moves malformed batch records, unchanged, to `_vitehub/console/quarantine/batch/<id>`. Uploads continue and no image bytes are deleted, but stored attachment references stay unavailable while any quarantine record exists, because the Console cannot tell which upload owns them.
+Before each image upload, the Console retries up to 100 pending rollback records in Blob and quarantines malformed batch records unchanged at `_vitehub/console/quarantine/batch/<id>`. Uploads continue and image bytes stay intact, though stored attachment references remain unavailable while quarantine records exist.
 
-To repair a record, write its original attachment UUIDs, from trusted storage history, as a JSON array of 1 to 10 to `_vitehub/console/cleanup/batch/<id>`. Once a later upload drains it, delete the quarantine object through the Blob provider.
+To repair a record, write its original attachment UUIDs (from trusted storage history) as a JSON array of 1 to 10 items to `_vitehub/console/cleanup/batch/<id>`. After a subsequent upload drains it, delete the quarantine object from Blob.
 
 ::warning
 If you cannot get the original UUIDs, keep the quarantine record. A guess can delete images that you meant to keep.
