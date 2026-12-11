@@ -140,7 +140,7 @@ export function normalizeAiGateway(value: unknown): AiGatewayDefinition {
   const normalized: AiGatewayDefinition = {
     name,
     baseURL: Object.freeze(baseURL),
-    // SAFETY: isSecretInput validated the secret input shape above.
+    // SAFETY: isSecretInput validated the apiKey shape before freezing the route definition.
     ...(apiKey === undefined ? {} : { apiKey: apiKey as AiGatewayApiKey }),
     ...(apiKeyEnv === undefined ? {} : { apiKeyEnv: Object.freeze(apiKeyEnv) }),
     ...(value.auth === undefined ? {} : { auth: value.auth }),
