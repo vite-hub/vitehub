@@ -134,6 +134,7 @@ describe("landing demo final state", () => {
   });
 
   it.each([
+    ["kv", "get2", "server/api/settings.get.ts", "await kv.get"],
     ["source", "intro", "server/api/intro.get.ts", "await useSource"],
     ["source", "articles", "server/collections/articles.ts", "access: 'public'"],
     ["database", "bad", "server/api/notes.post.ts", "readValidatedBody"],

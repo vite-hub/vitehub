@@ -25,7 +25,6 @@ type NodeFsModule = typeof import("node:fs")
 type NodePathModule = typeof import("node:path")
 type OpenWorkflowPostgresModule = typeof import("openworkflow/postgres")
 type OpenWorkflowSqliteModule = typeof import("openworkflow/sqlite")
-type PostgresModule = { default: typeof import("postgres") }
 type OpenWorkflowClient = InstanceType<OpenWorkflowModule["OpenWorkflow"]>
 type OpenWorkflowBackend = Awaited<ReturnType<OpenWorkflowPostgresModule["BackendPostgres"]["connect"]>> | ReturnType<OpenWorkflowSqliteModule["BackendSqlite"]["connect"]>
 type OpenWorkflowRunnable = ReturnType<OpenWorkflowClient["defineWorkflow"]>
@@ -186,55 +185,6 @@ function getOpenWorkflowConfig(config: ResolvedWorkflowOptions): OpenWorkflowSto
   }
 }
 
-const postgresSetupWaitMs = 120_000
-const postgresSecondConnectionTimeoutMs = 10_000
-
-function sleep(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms).unref?.())
-}
-
-function settlesWithin(task: Promise<unknown>, ms: number): Promise<boolean> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  return Promise.race([
-    task.then(() => true),
-    new Promise<boolean>((resolve) => {
-      timer = setTimeout(() => resolve(false), ms)
-      timer.unref?.()
-    }),
-  ]).finally(() => clearTimeout(timer))
-}
-
-async function withPostgresSetupLock<T>(postgres: PostgresModule, url: string, schema: string, setup: () => Promise<T>): Promise<T> {
-  const sql = postgres.default(url, { idle_timeout: 1, max: 1, onnotice: () => {} })
-  const key = `vitehub:openworkflow:${schema}`
-  const deadline = Date.now() + postgresSetupWaitMs
-  try {
-    for (let attempt = 1; ; attempt++) {
-      let result: { value: T } | undefined
-      await sql.begin(async (transaction) => {
-        const [lock] = await transaction<{ locked: boolean }[]>`select pg_try_advisory_xact_lock(hashtextextended(${key}, 0)) as locked`
-        if (!lock?.locked) return
-        const probe = postgres.default(url, { max: 1, onnotice: () => {} })
-        const answered = Promise.resolve(probe`select 1`).then(() => {}, () => {})
-        if (!await settlesWithin(answered, postgresSecondConnectionTimeoutMs)) {
-          void answered.then(() => probe.end())
-          throw workflowErrorDiagnostics.WORKFLOW_OPENWORKFLOW_SETUP_CONNECTION_UNAVAILABLE()
-        }
-        await probe.end()
-        result = { value: await setup() }
-      })
-      if (result) return result.value
-      if (Date.now() >= deadline) {
-        throw workflowErrorDiagnostics.WORKFLOW_OPENWORKFLOW_SETUP_LOCK_TIMEOUT({ seconds: postgresSetupWaitMs / 1000 })
-      }
-      await sleep(Math.min(250 * attempt, 2_000))
-    }
-  }
-  finally {
-    await sql.end({ timeout: 5 })
-  }
-}
-
 function reportFailedRuns<TBackend extends OpenWorkflowBackend>(backend: TBackend, definitions: ReadonlyMap<string, WorkflowDefinition>): TBackend {
   const failWorkflowRun: TBackend["failWorkflowRun"] = async (params) => {
     const run = await backend.failWorkflowRun(params)
@@ -273,16 +223,13 @@ async function createOpenWorkflowRuntime(
       })
     }
     else {
-      // SAFETY: The discriminated storage options select the matching dynamically imported backend module.
+      // SAFETY: The postgres storage branch selects the dynamically imported OpenWorkflowPostgresModule.
       const { BackendPostgres } = backendModule as OpenWorkflowPostgresModule
-      const connect = () => BackendPostgres.connect(options.url, {
+      backend = await BackendPostgres.connect(options.url, {
         namespaceId: options.namespaceId,
         ...(typeof options.runMigrations === "boolean" ? { runMigrations: options.runMigrations } : {}),
         schema: options.schema,
       })
-      backend = options.runMigrations === false
-        ? await connect()
-        : await withPostgresSetupLock(await importOpenWorkflowModule<PostgresModule>("postgres", importer), options.url, options.schema, connect)
     }
     return { backend, client: new OpenWorkflow({ backend: reportFailedRuns(backend, definitions) }) }
   })

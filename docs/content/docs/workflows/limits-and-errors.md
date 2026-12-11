@@ -80,8 +80,6 @@ These throw at build time or when the server starts. They do not return in a tup
 - `WORKFLOW_DISABLED`: The config sets `workflow: false`.
 - `WORKFLOW_OPENWORKFLOW_DATABASE_URL_IGNORED`: `DATABASE_URL` holds a Postgres URL that OpenWorkflow does not read.
 - `WORKFLOW_OPENWORKFLOW_DATABASE_URL_MISSING`: The Postgres Default Database has no connection URL outside a request.
-- `WORKFLOW_OPENWORKFLOW_SETUP_CONNECTION_UNAVAILABLE`: The database gave no second connection to set up the tables. The server tries again.
-- `WORKFLOW_OPENWORKFLOW_SETUP_LOCK_TIMEOUT`: Another server held the setup lock too long. The server tries again.
 - `WORKFLOW_AGENT_NOT_DISCOVERED`: An Agent turn needs an Agent in `server/agents/`.
 
 The [diagnostics](/docs/workflows/diagnostics) have the cause and the fix of each code.

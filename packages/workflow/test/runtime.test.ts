@@ -132,51 +132,10 @@ const openWorkflowMock = vi.hoisted(() => {
     }
   }
 
-  const lockQueries: string[] = []
-  const lockResults: boolean[] = []
-  const transaction = Object.assign(
-    async (strings: TemplateStringsArray) => {
-      lockQueries.push(strings.join("?"))
-      return [{ locked: lockResults.shift() ?? true }]
-    },
-    {
-      unsafe: async (query: string) => {
-        lockQueries.push(query)
-        return []
-      },
-    },
-  )
-  const probe = { hangs: false }
-  const postgres = vi.fn((_url: string, _options?: unknown) => Object.assign(
-    (strings: TemplateStringsArray) => {
-      lockQueries.push(strings.join("?"))
-      return probe.hangs ? new Promise(() => {}) : Promise.resolve([{ "?column?": 1 }])
-    },
-    {
-      begin: vi.fn(async (run: (sql: typeof transaction) => Promise<unknown>) => {
-        lockQueries.push("begin")
-        try {
-          const result = await run(transaction)
-          lockQueries.push("commit")
-          return result
-        }
-        catch (error) {
-          lockQueries.push("rollback")
-          throw error
-        }
-      }),
-      end: vi.fn(async () => {}),
-    },
-  ))
-
   return {
     cancelWorkflowRun,
     connect,
     definitions,
-    lockQueries,
-    lockResults,
-    postgres,
-    probe,
     newWorker,
     OpenWorkflow,
     runOptions,
@@ -221,8 +180,6 @@ vi.mock("openworkflow/postgres", () => ({
   },
 }))
 
-vi.mock("postgres", () => ({ default: openWorkflowMock.postgres }))
-
 vi.mock("openworkflow/sqlite", () => ({
   BackendSqlite: {
     connect: openWorkflowMock.sqliteConnect,
@@ -239,9 +196,6 @@ function setOpenWorkflowMockImporter(): void {
     }
     if (specifier === "openworkflow/sqlite") {
       return { BackendSqlite: { connect: openWorkflowMock.sqliteConnect } } as never
-    }
-    if (specifier === "postgres") {
-      return { default: openWorkflowMock.postgres } as never
     }
     return await import(specifier) as never
   })
@@ -272,10 +226,6 @@ beforeEach(async () => {
   openWorkflowMock.connect.mockClear()
   openWorkflowMock.sqliteConnect.mockClear()
   openWorkflowMock.definitions.clear()
-  openWorkflowMock.lockQueries.length = 0
-  openWorkflowMock.lockResults.length = 0
-  openWorkflowMock.probe.hangs = false
-  openWorkflowMock.postgres.mockClear()
   openWorkflowMock.newWorker.mockClear()
   openWorkflowMock.runOptions.length = 0
   openWorkflowMock.runs.clear()
@@ -1189,91 +1139,6 @@ describe("workflow runtime", () => {
     }
   })
 
-  it("holds an advisory lock while OpenWorkflow sets up its Postgres schema", async () => {
-    const order: string[] = []
-    openWorkflowMock.connect.mockImplementationOnce(async () => {
-      order.push(`connect after ${openWorkflowMock.lockQueries.length} lock queries`)
-      return { getWorkflowRun: vi.fn(async () => null), stop: vi.fn() }
-    })
-    await getOpenWorkflowRuntime(normalizeWorkflowOptions({ postgres: { schema: "jobs", url: "postgres://localhost/lock" }, driver: "openworkflow" })!)
-
-    expect(openWorkflowMock.postgres).toHaveBeenCalledWith("postgres://localhost/lock", expect.objectContaining({ max: 1 }))
-    expect(openWorkflowMock.lockQueries).toEqual([
-      "begin",
-      "select pg_try_advisory_xact_lock(hashtextextended(?, 0)) as locked",
-      "select 1",
-      "commit",
-    ])
-    expect(order).toEqual(["connect after 3 lock queries"])
-    expect(openWorkflowMock.postgres.mock.results[0]!.value.end).toHaveBeenCalledOnce()
-  })
-
-  it("waits for the setup lock without holding a connection, then sets up the schema", async () => {
-    vi.useFakeTimers()
-    openWorkflowMock.lockResults.push(false, false)
-    const acquired = getOpenWorkflowRuntime(normalizeWorkflowOptions({ postgres: { url: "postgres://localhost/wait" }, driver: "openworkflow" })!)
-    await vi.advanceTimersByTimeAsync(1_000)
-    await acquired
-    vi.useRealTimers()
-
-    expect(openWorkflowMock.lockQueries.filter(query => query === "begin")).toHaveLength(3)
-    expect(openWorkflowMock.lockQueries.filter(query => query === "commit")).toHaveLength(3)
-    expect(openWorkflowMock.connect).toHaveBeenCalledOnce()
-    expect(openWorkflowMock.postgres).toHaveBeenCalledWith("postgres://localhost/wait", expect.objectContaining({ idle_timeout: 1, max: 1 }))
-  })
-
-  it("reports WORKFLOW_OPENWORKFLOW_SETUP_LOCK_TIMEOUT and releases the connection when another server keeps the setup lock", async () => {
-    vi.useFakeTimers()
-    try {
-      openWorkflowMock.lockResults.push(...Array<boolean>(100).fill(false))
-      const acquired = getOpenWorkflowRuntime(normalizeWorkflowOptions({ postgres: { url: "postgres://localhost/locked" }, driver: "openworkflow" })!)
-      const failure = acquired.catch((error: unknown) => error)
-      await vi.advanceTimersByTimeAsync(122_000)
-
-      await expect(failure).resolves.toMatchObject({
-        code: "WORKFLOW_PROVIDER_OPERATION_FAILED",
-        cause: { code: "WORKFLOW_OPENWORKFLOW_SETUP_LOCK_TIMEOUT" },
-      })
-      expect(openWorkflowMock.connect).not.toHaveBeenCalled()
-      expect(openWorkflowMock.lockQueries.at(-1)).toBe("commit")
-      expect(openWorkflowMock.postgres.mock.results[0]!.value.end).toHaveBeenCalledOnce()
-    }
-    finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it("holds the setup lock until the setup ends, however long it takes", async () => {
-    vi.useFakeTimers()
-    let finishSetup!: () => void
-    openWorkflowMock.connect.mockImplementationOnce(() => new Promise((resolve) => {
-      finishSetup = () => resolve({ getWorkflowRun: vi.fn(async () => null), stop: vi.fn() })
-    }))
-    const acquired = getOpenWorkflowRuntime(normalizeWorkflowOptions({ postgres: { url: "postgres://localhost/slow" }, driver: "openworkflow" })!)
-    await vi.advanceTimersByTimeAsync(10 * 60_000)
-    vi.useRealTimers()
-
-    expect(openWorkflowMock.lockQueries.at(-1)).toBe("select 1")
-    finishSetup()
-    await expect(acquired).resolves.toMatchObject({ backend: expect.anything() })
-    expect(openWorkflowMock.lockQueries.at(-1)).toBe("commit")
-  })
-
-  it("stops with WORKFLOW_OPENWORKFLOW_SETUP_CONNECTION_UNAVAILABLE before the setup when the pool has no second connection", async () => {
-    vi.useFakeTimers()
-    openWorkflowMock.probe.hangs = true
-    const acquired = getOpenWorkflowRuntime(normalizeWorkflowOptions({ postgres: { url: "postgres://localhost/one" }, driver: "openworkflow" })!)
-    const failure = acquired.catch((error: unknown) => error)
-    await vi.advanceTimersByTimeAsync(10_000)
-    vi.useRealTimers()
-
-    const codes: unknown[] = []
-    for (let error: unknown = await failure; error instanceof Error; error = error.cause) codes.push(Reflect.get(error, "code"))
-    expect(codes).toContain("WORKFLOW_OPENWORKFLOW_SETUP_CONNECTION_UNAVAILABLE")
-    expect(openWorkflowMock.lockQueries.at(-1)).toBe("rollback")
-    expect(openWorkflowMock.connect).not.toHaveBeenCalled()
-  })
-
   it("uses the Postgres Default Database before DATABASE_URL, and the OpenWorkflow URL before both", async () => {
     process.env.DATABASE_URL = "postgres://localhost/ambient"
     try {
@@ -1295,11 +1160,11 @@ describe("workflow runtime", () => {
     }
   })
 
-  it("does not lock when OpenWorkflow Postgres migrations are off", async () => {
-    await getOpenWorkflowRuntime(normalizeWorkflowOptions({ postgres: { runMigrations: false, url: "postgres://localhost/nolock" }, driver: "openworkflow" })!)
+  it.each([true, false])("passes runMigrations: %s to OpenWorkflow's Postgres backend", async (runMigrations) => {
+    const url = "postgres://localhost/workflows"
+    await getOpenWorkflowRuntime(normalizeWorkflowOptions({ postgres: { runMigrations, schema: "jobs", url }, driver: "openworkflow" })!)
 
-    expect(openWorkflowMock.connect).toHaveBeenCalledOnce()
-    expect(openWorkflowMock.postgres).not.toHaveBeenCalled()
+    expect(openWorkflowMock.connect).toHaveBeenCalledExactlyOnceWith(url, expect.objectContaining({ runMigrations, schema: "jobs" }))
   })
 
   it("reports the OPENWORKFLOW_POSTGRES_URL backend used by the runtime and permits three instances", async () => {

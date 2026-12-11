@@ -148,7 +148,7 @@ does not store local Workspace files.
 | Invocation journal | The [default journal](/docs/agents/invocation-storage#use-the-default-journal) uses the shared Postgres tables `vitehub_default_agent_invocations` and `vitehub_default_agent_invocations_observations` unless overridden. | Keep the Postgres default, or set `agent.invocations.databaseUrl` to a remote libSQL URL. `VITEHUB_AGENT_INVOCATIONS_DATABASE_URL` takes precedence over both. A `file:` URL stays on one host. `dataDir` supplies a default file URL but does not replace an explicit URL. |
 | Recovery | One server at a time [sweeps the journal](/docs/agents/invocation-storage#recover-interrupted-invocations) on a 15-second timer, under the Lease `agent-recovery:<agent>`. | Keep the journal shared so that the sweep can see records from other servers. |
 | Process hosts | Shared. One server at a time [runs the host](/docs/agents/process-hosts#run-one-host-across-servers) of each Agent, under the Lease `agent-process-host:<agent>`. Another server takes over in about 30 seconds. | Nothing to set. The files that a host writes below `dataDir`, such as provider sessions, stay on the server that ran it. |
-| Resumable web chat streams | With `resumable.scope: 'process'`, streams stay in the memory of one process. | Set [`resumable.scope: 'shared'`](/docs/agents/web-chat#resume-a-web-chat) on the route and use a shared SQL journal. Streams use the database of the selected journal: Postgres with the Postgres default, or remote libSQL if the journal uses that override. |
+| Resumable web chat streams | With `resumable.scope: 'process'`, streams stay in the memory of one process. | Set [`resumable.scope: 'shared'`](/docs/ui/web-chat#resume-a-web-chat) on the route and use a shared SQL journal. Streams use the database of the selected journal: Postgres with the Postgres default, or remote libSQL if the journal uses that override. |
 | Agent State | Shared in the `vitehub_agent_state_*` tables by default. An explicit State URL, a non-`auto` State driver, or `dataDir` can override the Postgres default. A `file:` URL keeps State on one host. | Keep the Postgres default, or set `VITEHUB_AGENT_STATE_URL` to the same remote libSQL server on every instance. If the server requires authentication, also set `VITEHUB_AGENT_STATE_AUTH_TOKEN`. See [History and sessions](/docs/agents/chat-history-sessions). |
 | Workspaces | Local is the fallback, with files under `.vitehub/workspaces/<name>` by default. A Workspace Definition without a `store` or `root` can infer Vercel Blob from credentials. | Use the [Blob + Database Store](/docs/workspace/stores#share-one-workspace-across-instances) with a shared Blob store such as S3 and the Postgres history schema. GitHub and Vercel Blob are also available as direct [Workspace Store drivers](/docs/workspace/stores#store-drivers). |
 
@@ -254,21 +254,19 @@ Each instance opens its own connections:
 | One `LISTEN` connection on the Database client | 1 | Queue wake-ups and Realtime messages share it. With `driver: 'node-postgres'`, Queue wake-ups use a connection of their own |
 | The Realtime room lock pool, when using Postgres | Up to 3 | Locks held while rooms open and save |
 | The OpenWorkflow pool | Up to 10 | Workflow runs |
-| At start | Up to 2 more, for a short time | The OpenWorkflow schema setup |
 
 Budget for up to 24 connections per instance with all stores on the Default
-Database, plus the temporary setup connections. `REALTIME_POSTGRES_URL` adds a
+Database. `REALTIME_POSTGRES_URL` adds a
 pool of 6 and a dedicated `LISTEN` connection, and `QUEUE_POSTGRES_URL` adds a
 pool of 10 and a dedicated `LISTEN` connection. Leave room for other clients
 and for Postgres's reserved connections. Do not add `max` to the URL to size
 the postgres.js pool: postgres.js reads it as text and opens only one connection.
 
 A pooler in transaction mode, such as PgBouncer, does not keep a `LISTEN`
-connection. Use Redis for Realtime behind it. The OpenWorkflow schema setup
-needs two connections at once. If the second connection is unavailable, the
-server reports the setup failure and retries before starting the worker. Raise
-the pool size, or set up the schema once through a direct connection and then
-set `workflow: { postgres: { runMigrations: false } }`.
+connection. Use Redis for Realtime behind it. OpenWorkflow schema setup needs
+a direct or session-pooled connection. If the app uses a transaction pooler,
+[set up or upgrade the schema separately](/docs/workflows/configure#upgrade-openworkflow-storage)
+and set `workflow: { postgres: { runMigrations: false } }` on the app.
 
 ## Redis is optional
 

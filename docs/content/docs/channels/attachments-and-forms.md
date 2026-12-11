@@ -2,8 +2,7 @@
 title: Agent Channel attachments and forms
 navigation.title: Attachments and forms
 description: Send Agent Channel file attachments to model and provider Drivers, export them with history, and ask people to fill in interactive forms.
-navigation.order: 40.3
-navigation.group: Channels
+navigation.order: 12
 icon: i-lucide-paperclip
 navigation.kind: Guide
 ---
@@ -41,7 +40,7 @@ The history export archives inline data, sized adapter-owned `fetchData`, and Bl
 - An attachment that is over budget, malformed, unsized for a lazy read, fails rehydration, or is otherwise unreadable stays in `history.json` as an unavailable reference.
 - The export fails rather than exceed its total limit.
 
-See [the export commands](/docs/agents/channel-conversations#operations-and-commands).
+See [the export commands](/docs/channels/conversations#operations-and-commands).
 
 ## Ask a person to fill in a form
 
@@ -90,11 +89,11 @@ Rules for answers:
 ## Next steps
 
 ::card-group
-:::card{title="Admission and delivery" icon="i-lucide-inbox" to="/docs/agents/channel-messages"}
+:::card{title="Admission and delivery" icon="i-lucide-inbox" to="/docs/channels/messages"}
 Choose which messages start the Agent and how replies return.
 :::
 
-:::card{title="Conversations" icon="i-lucide-scroll-text" to="/docs/agents/channel-conversations"}
+:::card{title="Conversations" icon="i-lucide-scroll-text" to="/docs/channels/conversations"}
 See, export, and keep Channel conversations.
 :::
 
