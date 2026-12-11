@@ -249,6 +249,7 @@ export const docsPageRedirects = {
 
   "/docs/server-primitives/env-bridge": "/docs/env/bridge",
   "/docs/server-primitives/workflows": "/docs/workflow",
+  "/docs/workflows/concepts": "/docs/workflow",
   "/docs/ui/chat-prompt": "/docs/ui/prompt-input",
   "/docs/ui/session": "/docs/ui/chat-session",
   ...Object.fromEntries(["capability-inspector", "invocation", "invocation-inspector", "invocation-list", "timeline", "blocks/invocation-dashboard"].map(page => [`/docs/ui/${page}`, "/docs/console/agents"])),
@@ -306,6 +307,9 @@ export function createDocsRedirectRouteRules(redirects: Record<string, string> =
 
   for (const [from, to] of Object.entries(redirects)) {
     routeRules[from] = { redirect: { status: 301, to } };
+    if (to === "/docs/workflow" || to.startsWith("/docs/workflow/")) {
+      routeRules[`${from}.md`] = { redirect: { status: 301, to: rawMarkdownPath(to) } };
+    }
   }
 
   for (const [from, to] of Object.entries({
@@ -322,7 +326,6 @@ export function createDocsRedirectRouteRules(redirects: Record<string, string> =
     "/blog": "/learn",
     "/guides": "/learn",
     "/learn/decisions": "/learn/choices",
-    "/docs/workflows/concepts": "/docs/workflow",
   })) {
     routeRules[from] = { redirect: { status: 301, to } };
   }
