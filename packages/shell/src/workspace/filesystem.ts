@@ -134,7 +134,9 @@ async function copyWorkspacePath(workspace: WritableShellWorkspace, from: string
 
 class WorkspaceFileSystem implements WorkspaceShellFileSystem {
   readonly writeFs: boolean
-  #paths = [workspaceMountPoint]
+  #pathSet = new Set<string>([workspaceMountPoint])
+  #paths: string[] | undefined = [workspaceMountPoint]
+  #indexed = false
   #refreshPromise: Promise<void> | undefined
   #refreshAgain = false
 
@@ -159,9 +161,10 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
   async writeFile(path: string, content: FileContent, options?: WriteFileOptions | BufferEncoding): Promise<void> {
     if (this.#isDevNull(path)) return
     const workspace = this.#requireWritable()
+    const relativePath = this.#toRelativePath(path)
     const encoding = typeof options === "string" ? options : options?.encoding
-    await workspace.writeFile(this.#toRelativePath(path), encoding ? toShellContent(content, encoding) : content)
-    await this.#refreshPaths()
+    await workspace.writeFile(relativePath, encoding ? toShellContent(content, encoding) : content)
+    await this.#recordAddedPath(relativePath)
   }
 
   async appendFile(path: string, content: FileContent, options?: WriteFileOptions | BufferEncoding): Promise<void> {
@@ -178,7 +181,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
     merged.set(current, 0)
     merged.set(next, current.byteLength)
     await workspace.writeFile(relativePath, merged)
-    await this.#refreshPaths()
+    await this.#recordAddedPath(relativePath)
   }
 
   async exists(path: string): Promise<boolean> {
@@ -215,7 +218,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
       throw shellErrorDiagnostics.SHELL_R0023({ message: `[vitehub] Workspace directory already exists: "${path}".` })
     }
     await workspace.mkdir(relativePath, { recursive: options?.recursive })
-    await this.#refreshPaths()
+    await this.#recordAddedPath(relativePath)
   }
 
   async readdir(path: string): Promise<string[]> {
@@ -287,6 +290,14 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
   }
 
   getAllPaths(): string[] {
+    if (!this.#paths) {
+      const children: string[] = []
+      for (const path of this.#pathSet) {
+        if (path !== workspaceMountPoint) children.push(path)
+      }
+      children.sort((left, right) => left.localeCompare(right))
+      this.#paths = [workspaceMountPoint, ...children]
+    }
     return [...this.#paths]
   }
 
@@ -351,6 +362,27 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
     return absolutePath.slice(`${workspaceMountPoint}/`.length).replace(/\/$/, "")
   }
 
+  async #recordAddedPath(relativePath: string) {
+    if (!this.#indexed || this.#refreshPromise) {
+      await this.#refreshPaths()
+      return
+    }
+    if (!relativePath) return
+    let changed = false
+    const parts = relativePath.split("/")
+    let current = workspaceMountPoint
+    for (let index = 0; index < parts.length; index++) {
+      const part = parts[index]!
+      if (!part) continue
+      current = `${current}/${part}`
+      if (!this.#pathSet.has(current)) {
+        this.#pathSet.add(current)
+        changed = true
+      }
+    }
+    if (changed) this.#paths = undefined
+  }
+
   async #refreshPaths() {
     this.#refreshAgain = true
     this.#refreshPromise ||= Promise.resolve().then(async () => {
@@ -358,12 +390,13 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
         do {
           this.#refreshAgain = false
           const entries = await this.workspace.list("", { recursive: true })
-          this.#paths = [
-            workspaceMountPoint,
-            ...entries
-              .map(entry => entry.path ? `${workspaceMountPoint}/${entry.path}` : workspaceMountPoint)
-              .sort((left, right) => left.localeCompare(right)),
-          ]
+          const nextSet = new Set<string>([workspaceMountPoint])
+          for (const entry of entries) {
+            if (entry.path) nextSet.add(`${workspaceMountPoint}/${entry.path}`)
+          }
+          this.#pathSet = nextSet
+          this.#paths = undefined
+          this.#indexed = true
         } while (this.#refreshAgain)
       }
       finally {
