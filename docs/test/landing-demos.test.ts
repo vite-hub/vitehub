@@ -60,6 +60,15 @@ describe("landing demos", () => {
     }
   });
 
+  it("includes the Email route, template, and Resend configs in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("email")));
+    expect(raw).toContain("```ts [server/api/welcome.post.ts]");
+    expect(raw).toContain("```md [server/emails/welcome.md]");
+    for (const { code } of landingDemos.email.files) expect(raw).toContain(code);
+    expect(raw).toContain(`\`\`\`ts [vite.config.ts]\n${landingDemos.email.config?.vite}`);
+    expect(raw).toContain(`\`\`\`ts [nuxt.config.ts]\n${landingDemos.email.config?.nuxt}`);
+  });
+
   it("includes the runnable Daemon example in plain Markdown", () => {
     const raw = toRawMarkdown(expandLandingDemos(pageOf("daemon")));
     expect(raw).toContain(`\`\`\`ts [server/daemons/stream-reader.ts]\n${landingDemos.daemon.files[0]!.code}\n\`\`\``);
