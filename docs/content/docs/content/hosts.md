@@ -10,7 +10,9 @@ Your `server/content.ts` Definition and `useContent()` calls stay the same acros
 
 ## Host storage matrix
 
-Editable Content keeps document refs and metadata in a SQLite-compatible [Database](/docs/database) and stores file payloads in [Blob](/docs/blob) (or in a GitHub store, which replaces Blob while still using the Database).
+With the Blob store, editable Content uses a SQLite-compatible or Postgres [Database](/docs/database) for document refs and history metadata, and [Blob](/docs/blob) for file payloads. With the GitHub store, documents and their history live in the repository. The Database stores only editor sessions, including presence and edit leases.
+
+The table gives common pairings for the Blob store. Where you configure a remote Database, Postgres is also supported.
 
 | Host | Support | Storage pairing |
 | --- | --- | --- |

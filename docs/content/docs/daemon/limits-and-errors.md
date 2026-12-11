@@ -1,6 +1,6 @@
 ---
 title: Daemon limits and errors
-description: Fixed limits for Daemon state size, shutdown timeouts, leases, and host support, plus every DAEMON error code and fix.
+description: Daemon state size, shutdown timeouts, leases, host support, and where to find error codes and fixes.
 navigation.title: Limits and errors
 navigation.order: 7
 icon: i-lucide-circle-alert
@@ -31,18 +31,5 @@ Check Daemon limits, shutdown timing, host restrictions, and `DAEMON_*` error co
 ## Errors
 
 Runtime operations return `[error, data]` or record structured diagnostics with `code`, `why`, `fix`, and `docs`. Build and Definition validation errors throw.
-
-| Code | When |
-| --- | --- |
-| `DAEMON_DEFINITION_INVALID` | Invalid `defineDaemon()` export or option shape (`run`, `shutdownTimeout`, `memory`, `instances`, `disabled`). |
-| `DAEMON_HOST_UNSUPPORTED` | Building Daemons for Netlify or Deno. |
-| `DAEMON_NOT_FOUND` | Requesting or restarting a Daemon name that is not registered. |
-| `DAEMON_RUN_ENDED` | `run()` returned before `signal` aborted. |
-| `DAEMON_STATE_CLOSED` | `state.set()` ran after stop or Lease loss. |
-| `DAEMON_STATE_INVALID` | Non-JSON value passed to `state.set()`. |
-| `DAEMON_STATE_TOO_LARGE` | Serialized state exceeds 65,536 bytes. |
-| `DAEMON_STATE_TRANSACTION_UNSUPPORTED` | `state.set()` passed `transaction` without a Database-backed Daemon store. |
-| `DAEMON_STORE_FAILED`, `DAEMON_DATABASE_RESULT_INVALID` | Failed reading or writing Daemon state in the Database or `.vitehub/data/daemons/`. |
-| `DAEMON_VERCEL_CONFIG_STALE`, `DAEMON_VERCEL_DATABASE_REQUIRED`, `DAEMON_VERCEL_RUNTIME_UNSUPPORTED` | Missing or stale Vercel Daemon build files, missing shared Database, or unsupported Node/Bun runtime on Vercel. |
 
 See [Daemon diagnostics](/docs/daemon/diagnostics) for every code and fix, and [Daemon hosts](/docs/daemon/hosts) for per-host setup.

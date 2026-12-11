@@ -15,7 +15,7 @@ Env runs on every Nitro host (`cloudflare`, `vercel`, `netlify`, `deno`, `node`)
 
 | Host | Server Env source | Startup validation timing |
 | --- | --- | --- |
-| `vite dev` | Process env and Vite `.env` files for the current mode | On dev server startup and reload. |
+| `vite dev` | Process env and Vite `.env` files for the current mode | No startup check. `useServerEnv()` validates values when called, or run `vitehub env check` to check without starting the app. |
 | Node and Docker | Process environment variables | On server startup; logs one `ENV_SERVER_VALUES_MISSING` warning if required values are absent and keeps serving. |
 | Cloudflare Workers | Request Worker bindings (`env` bindings and secrets) | On the first request of each isolate, because bindings arrive per request. |
 | Vercel, Netlify, Deno | Host runtime environment variables | On server startup (`ENV_SERVER_VALUES_MISSING` warning on missing required values). |

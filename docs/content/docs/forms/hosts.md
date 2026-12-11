@@ -15,7 +15,7 @@ Forms composes your app's host-backed primitives rather than introducing its own
 | Feature | Backing primitive | Host requirement |
 | --- | --- | --- |
 | Submission storage (`store: true`, default) | [Database](/docs/database/hosts) | Apply the Forms migration to your deployed database (D1, hosted libSQL, or Postgres) or submissions fail with [`FORMS_TABLES_MISSING`](/docs/forms/diagnostics/forms_tables_missing). |
-| Per-address rate limiting (`rateLimit`) | [Rate Limit](/docs/rate-limit/hosts) | Uses Durable Objects on Cloudflare, KV/Upstash on Vercel, and KV (Redis/Postgres) across multiple Node instances. |
+| Per-address rate limiting (`rateLimit`) | [Rate Limit with the KV driver, or Database](/docs/forms/protect#share-the-count-across-instances) | Forms uses Rate Limit when its driver is `kv`. Use a shared KV store to share counts across instances. Otherwise Forms uses the app's Database, or counts in each process or isolate's memory if no Database is configured. The Durable Object Rate Limit driver does not back Forms. |
 | Email notifications (`notify.email`) | [Email](/docs/email/hosts) | Configure an HTTP-capable driver (such as Resend or Cloudflare Email) on Workers; SMTP runs on Node only. |
 | Access checks (`authorize`) | [Auth](/docs/auth/hosts) | Requires an Auth Definition when `authorize: true` or when checking signed-in users. |
 

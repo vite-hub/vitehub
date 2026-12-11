@@ -10,12 +10,13 @@ A ViteHub MCP server mounts as a generated Nitro Streamable HTTP route (`POST /m
 
 ## Host support
 
-| Host | Tools, prompts, and resources | Form elicitation (`elicit()`) |
+| Host or Nitro preset | Tools, prompts, and resources | Form elicitation (`elicit()`) |
 | --- | --- | --- |
 | `vite dev` | Supported | Supported (single dev process). |
-| Node and Docker (single process) | Supported | Supported (pending elicitations live in process memory). |
-| Node (multi-instance) | Supported | Unsupported unless sticky routing sends follow-up requests to the same process. |
-| Cloudflare Workers, Vercel, Netlify, Deno | Supported (stateless JSON responses) | Unsupported: elicitation waits in one process's memory and cannot cross serverless instances. |
+| `node-server`, `node`, `node-middleware`, `bun`, `deno-server` | Supported | Supported when follow-up requests reach the same server process. `host: 'deno'` uses `deno-server` by default. |
+| Cloudflare Workers, Vercel, Netlify, Deno Deploy, `node-cluster` | Supported | Unsupported. Sticky routing does not make these presets support elicitation. |
+
+A pending elicitation stays in the memory of the process that requested it. If you run multiple instances with a supported preset, route the client's follow-up to that same process.
 
 ## Authentication and origins per host
 
