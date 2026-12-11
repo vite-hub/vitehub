@@ -13,6 +13,8 @@ export function resolveConsoleProjectName(projectRoot: string, name?: string): s
     const manifest = v.safeParse(projectManifestSchema, source)
     if (manifest.success && manifest.output.name?.trim()) return manifest.output.name.trim()
   }
-  catch {}
+  catch {
+    // Missing or unreadable package.json falls back to the directory name.
+  }
   return basename(projectRoot)
 }
