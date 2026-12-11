@@ -407,7 +407,6 @@ export class PullRequestInbox {
   }
   private async getIn(tx: PullRequestInboxExecutor, repository: string, number: number): Promise<Snapshot | undefined> {
     const [row] = await tx.execute(`SELECT value FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number=?`, [this.scope, repository, number])
-    // SAFETY: the value column stores snapshot JSON; parseSnapshot validates the decoded boundary.
     return row ? this.cleanSnapshot(parseSnapshot(JSON.parse(stringValue(row.value)))) : undefined
   }
   /** A snapshot for a queue-wide scan. An invalid row is reported and skipped. */

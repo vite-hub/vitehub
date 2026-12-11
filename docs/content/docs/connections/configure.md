@@ -298,7 +298,7 @@ The schedule and the pause live in memory, per server process or isolate. Replic
 
 `access` has rules for `server`, `routes` (by route id, such as `POST /api/sync`), and `agents` (by Agent id). A route without its own rule uses `server`. Each rule has `read`, `write`, and `approve`. With an `access` map, an actor with no rule is denied. Without a map, reads and normal server writes pass, but high-risk writes and fetches are denied.
 
-An Agent in `server/agents/` with no rule uses the rule of the nearest Agent it [extends](/docs/agents/agent-presets#extend-an-agent). With `agent:bot` in the map, `bot-dev` from `defineAgent({ extends: bot })` uses the `agent:bot` rule, and a grandchild uses the first rule up its chain. A rule that names the child wins, even when it grants less. An inline Agent, such as `defineAgent({ extends })` run by `runAgent()`, gets only rules that name it. Server, route, and schedule actors never inherit. An approval replays with the rules from when the Agent asked.
+An Agent in `server/agents/` with no rule uses the rule of the nearest Agent it [extends](/docs/presets/inheritance#extend-an-agent). With `agent:bot` in the map, `bot-dev` from `defineAgent({ extends: bot })` uses the `agent:bot` rule, and a grandchild uses the first rule up its chain. A rule that names the child wins, even when it grants less. An inline Agent, such as `defineAgent({ extends })` run by `runAgent()`, gets only rules that name it. Server, route, and schedule actors never inherit. An approval replays with the rules from when the Agent asked.
 
 ViteHub checks the rule before the operation. A write list holds exact Operation ids or `*` patterns. High-risk writes need an explicit matching pattern.
 
