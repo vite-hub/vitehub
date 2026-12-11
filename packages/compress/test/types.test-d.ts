@@ -50,7 +50,7 @@ describe("@vite-hub/compress types", () => {
       threshold: number
     }>()
     expectTypeOf<CompressInstallOptions>().toMatchTypeOf<CompressPolicy & { dev?: boolean }>()
-    expectTypeOf<keyof typeof RootEntry>().toEqualTypeOf<"createCompressor">()
+    expectTypeOf<keyof typeof RootEntry>().toEqualTypeOf<"createCompressor" | "notModified">()
     expectTypeOf<Compressor>().toEqualTypeOf<{
       respond(request: Request, response: Response): Promise<Response>
     }>()
