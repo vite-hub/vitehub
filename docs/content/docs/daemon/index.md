@@ -29,22 +29,23 @@ icon: i-lucide-activity
 
 ## What you get
 
-- [One file per Daemon](/docs/daemon/server-api#define-a-daemon): add a file in `server/daemons/`. The path is the name.
-- [Automatic restarts](/docs/daemon/server-api#run-and-restart): failed runs retry after 1 second, doubling to 60 seconds. Five healthy minutes reset it.
-- [Durable state](/docs/daemon/server-api#keep-state): `state.get()` and `state.set()` keep one JSON value across restarts.
-- [Ordered stops](/docs/daemon/server-api#stop-a-daemon): a stop aborts `signal` and runs `onStop()` callbacks in reverse order.
-- [Failover Leases](/docs/daemon/hosts#run-several-servers): the demo config defaults to local SQLite. For failover, set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` on both servers for the same remote libSQL Database.
+- [One file per Daemon](/docs/daemon/server-api#define-a-daemon): the file path names the Daemon.
+- [Automatic restarts](/docs/daemon/server-api#run-and-restart): retry delays double from 1 to 60 seconds. Five healthy minutes reset them.
+- [Durable state](/docs/daemon/server-api#keep-state): keep JSON across restarts.
+- [Ordered stops](/docs/daemon/server-api#stop-a-daemon): abort `signal`, then run `onStop()` callbacks in reverse order.
+- [Failover Leases](/docs/daemon/hosts#run-several-servers): the demo config defaults to local SQLite for one server. Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` on both servers for the same remote libSQL Database.
 
 ## Limits
 
 - State holds up to 64 KB (65536 bytes). Default `shutdownTimeout` is 25 seconds; set Docker `stop_grace_period` to 30 seconds.
 - Heartbeats write every 10 seconds. After 30 seconds without one, status reports `stopped`; this does not stop the Daemon or release its Lease.
-- Cloudflare stops Daemons on deploy without `onStop()`. Vercel runs production only (8 GB max; Hobby: 5 CPU hours, 420 GB-hours monthly). Netlify and Deno fail builds.
+- Cloudflare Durable Objects stop on deploy without `onStop()`. Vercel uses one container per Daemon, production only (8 GB max; Hobby: 5 CPU hours, 420 GB-hours monthly). Netlify and Deno fail builds.
 
 ## Next
 
 - [Run a stream reader](/docs/daemon/get-started)
 - [Read the server API](/docs/daemon/server-api)
+- [Tidepool](https://github.com/vite-hub/tidepool) reads Bluesky’s firehose on Cloudflare, Vercel, and Docker.
 
 ::agent-only
 Use Daemon for work that must stay on and has no end, such as a stream reader or a socket client. Use Schedule for clock triggers and Queue for jobs that finish.

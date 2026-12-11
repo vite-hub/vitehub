@@ -313,8 +313,8 @@ function asReplayResolvedConfig(config: UserConfig): ResolvedConfig {
   if (config.resolve?.alias && !Array.isArray(config.resolve.alias)) {
     config.resolve = { ...config.resolve, alias: Object.entries(config.resolve.alias).map(([find, replacement]) => ({ find, replacement })) }
   }
-  // SAFETY: Nitro replay has applied every Vite config hook and normalized the fields used by ViteHub runtime owners.
   if (!("logger" in config)) Object.assign(config, { logger: createLogger("silent") })
+  // SAFETY: Nitro replay has applied every Vite config hook and normalized the fields used by ViteHub runtime owners.
   return config as unknown as ResolvedConfig
 }
 
@@ -428,11 +428,15 @@ export default defineNuxtPlugin({
   if (!plugins.some(plugin => (typeof plugin === "string" ? plugin : plugin.src) === src)) plugins.push({ src, mode: "client" })
 }
 
-function restartOnSyncDefinitions(nuxt: NuxtLike, projectRoot: string): void {
-  const folders = (resolveNuxtServerDirs(nuxt.options) ?? ["server"]).map(directory => resolve(projectRoot, directory, "sync"))
+function onNuxtBuilderWatch(nuxt: NuxtLike, callback: (event: string, path: string) => Promise<void>): void {
   // SAFETY: Nuxt's hook overload includes builder:watch with this callback contract.
   const hookBuilderWatch = nuxt.hook as unknown as ((name: "builder:watch", callback: (event: string, path: string) => Promise<void>) => void) | undefined
-  hookBuilderWatch?.("builder:watch", async (event, path) => {
+  hookBuilderWatch?.("builder:watch", callback)
+}
+
+function restartOnSyncDefinitions(nuxt: NuxtLike, projectRoot: string): void {
+  const folders = (resolveNuxtServerDirs(nuxt.options) ?? ["server"]).map(directory => resolve(projectRoot, directory, "sync"))
+  onNuxtBuilderWatch(nuxt, async (event, path) => {
     if (event !== "add" && event !== "unlink" && event !== "addDir" && event !== "unlinkDir") return
     const file = resolve(projectRoot, path)
     const definition = event.endsWith("Dir") ? folders.includes(file) : folders.includes(dirname(file)) && /\.m?[jt]s$/.test(file) && !file.endsWith(".d.ts")
@@ -524,9 +528,7 @@ async function installConsole({
   })
   if (writeGeneratedApp) await refreshAgentDefinitions()
   if (nuxt.options.dev && writeGeneratedApp) {
-    // SAFETY: Nuxt's hook overload includes builder:watch with this callback contract.
-    const hookBuilderWatch = nuxt.hook as unknown as ((name: "builder:watch", callback: (event: string, path: string) => Promise<void>) => void) | undefined
-    hookBuilderWatch?.("builder:watch", async (_event, _path) => {
+    onNuxtBuilderWatch(nuxt, async (_event, _path) => {
       await refreshAgentDefinitions()
     })
   }
