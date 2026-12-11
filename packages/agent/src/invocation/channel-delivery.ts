@@ -282,7 +282,9 @@ export async function applyChannelDeliveryEffectIntents<
         try {
           await delivery?.event({ type: "outbound.started", runId: context.run?.runId })
         }
-        catch {}
+        catch {
+          console.warn("[vitehub] Could not record Channel delivery start telemetry.")
+        }
         await runObservedAgentHook(context.hooks, {
           ids: { channelId: active.channelId, runId: context.run?.runId },
           metadata,
@@ -328,11 +330,15 @@ export async function applyChannelDeliveryEffectIntents<
             error: agentErrorMessage(error).slice(0, 2_000),
           }))
         }
-        catch {}
+        catch {
+          console.warn("[vitehub] Channel delivery failed, and its detailed error could not be logged.")
+        }
         try {
           await delivery?.event({ error: agentErrorMessage(error), type: "outbound.failed", runId: context.run?.runId })
         }
-        catch {}
+        catch {
+          console.warn("[vitehub] Could not record Channel delivery failure telemetry.")
+        }
         const deliveredContent = messageChannelDeliveredReplyBody(deliveryEffectContext)
           ?? (intent.kind === "reply" ? streamedReplyContent || messageChannelReplyBody({ effect: deliveredIntent }) : undefined)
         await traceAgentChannelDeliveryEffect(toTraceContext(context), deliveredIntent, {
@@ -348,7 +354,9 @@ export async function applyChannelDeliveryEffectIntents<
         try {
           await delivery?.event({ type: "outbound.completed", runId: context.run?.runId })
         }
-        catch {}
+        catch {
+          console.warn("[vitehub] Could not record Channel delivery completion telemetry.")
+        }
       }
     }
     if (titleDelivery) {
