@@ -37,6 +37,24 @@ export function stackRetargetBase(pr: GitHubPullRequestRecord, baseBranchPulls: 
   return hasRuntimeType(landed, "string") ? landed : undefined;
 }
 
+export async function resolveStackRetargetBase(pr: GitHubPullRequestRecord, parents: readonly unknown[], readParents: (branch: string) => Promise<readonly unknown[]>): Promise<string | undefined> {
+  let to = stackRetargetBase(pr, parents);
+  for (let hop = 0; to && to !== pr.base?.repo?.default_branch; hop++) {
+    if (hop === 10) return undefined;
+    const owners = await readParents(to);
+    if (owners.some(value => String(field(value, "state")).toLowerCase() === "open" && field(value, "head", "ref") === to)) break;
+    to = stackRetargetBase({ ...pr, base: { ...pr.base, ref: to } }, owners);
+  }
+  return to;
+}
+
+export function openStackParent(base: string, parents: readonly unknown[]): { parent: number; ownsBase: boolean } | undefined {
+  const open = parents.filter(value => String(field(value, "state")).toLowerCase() === "open"
+    && field(value, "head", "ref") === base && Number.isSafeInteger(field(value, "number")));
+  const parent = field(open[0], "number");
+  return hasRuntimeType(parent, "number") ? { parent, ownsBase: open.length === 1 } : undefined;
+}
+
 /**
  * The open pull request whose head branch is this PR's base, when both head branches are in the base
  * repository. The host can fold this PR into that branch, so it lands with its parent. Returns undefined
@@ -60,18 +78,40 @@ export function foldParent(pr: unknown, parents: readonly unknown[]): { number: 
 
 /**
  * Whether a REST pull request belongs to a GitHub stack (`gh stack`). GitHub refuses a base change on a
- * stacked PR, rebases the PRs above a merged one onto the stack's base itself, and merges every PR below
- * one it merges. The inbox snapshot comes from GraphQL without this field, so pass a REST read.
+ * stacked PR. The inbox snapshot comes from GraphQL without this field, so pass a REST read.
  */
 export function inGitHubStack(pr: unknown): boolean {
   return isRuntimeRecord(field(pr, "stack"));
 }
 
+function isGitHubStackSuccessor(parent: unknown, child: unknown): boolean {
+  const number = field(parent, "stack", "number");
+  const position = field(parent, "stack", "position");
+  return hasRuntimeType(number, "number") && number === field(child, "stack", "number")
+    && hasRuntimeType(position, "number") && position + 1 === field(child, "stack", "position");
+}
+
+export function nativeStackTrunkBlocker(pr: unknown, from: string, to: string): string | undefined {
+  if (field(pr, "stack", "base", "ref") === from) {
+    return `The external GitHub stack trunk ${from} was merged but this PR still targets it; rebase this stack onto ${to}.`;
+  }
+}
+
+export function nativeStackCleanupBlocker(pr: unknown, children: readonly unknown[], target: string): string | undefined {
+  const branch = field(pr, "head", "ref");
+  const child = children.find(child => String(field(child, "state")).toLowerCase() === "open" && field(child, "base", "ref") === branch
+    && inGitHubStack(child) && !isGitHubStackSuccessor(pr, child));
+  if (!child) return undefined;
+  const number = field(child, "number");
+  const subject = hasRuntimeType(number, "number") && Number.isSafeInteger(number) ? ` for PR #${number}` : "";
+  return `Branch cleanup would delete the trunk of a separate GitHub stack; rebase the stack${subject} onto ${target} before merging this PR.`;
+}
+
 export const stackChildBaseDeletion = "repository cleanup would delete an open child pull request's base branch";
 
 /**
- * GitHub's repository setting may delete a parent branch as part of merging it. A child in a GitHub
- * stack is safe: GitHub moves it onto the stack's base when its parent merges.
+ * GitHub's repository setting may delete a parent branch as part of merging it. GitHub only moves
+ * and rebases a child automatically when the merge is within the child's stack.
  */
 export function directMergeBranchSafety(repository: unknown, pr: unknown, openChildren: readonly unknown[]): true | string {
   if (!isRuntimeRecord(repository) || !hasRuntimeType(repository.delete_branch_on_merge, "boolean")) {
@@ -87,7 +127,7 @@ export function directMergeBranchSafety(repository: unknown, pr: unknown, openCh
   const branch = field(pr, "head", "ref");
   if (!hasRuntimeType(branch, "string")) return "pull request source branch unavailable";
   return openChildren.some(child => String(field(child, "state")).toLowerCase() === "open"
-    && field(child, "base", "ref") === branch && !inGitHubStack(child)) ? stackChildBaseDeletion : true;
+    && field(child, "base", "ref") === branch && !isGitHubStackSuccessor(pr, child)) ? stackChildBaseDeletion : true;
 }
 
 /**

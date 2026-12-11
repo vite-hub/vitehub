@@ -1368,8 +1368,9 @@ describe("Babysitter preset runtime", () => {
     } finally { await f.runtime.inbox.close(); }
   });
 
-  it("merges a parent without moving a child that GitHub keeps in a stack", async () => {
-    const f = await fixture(false, false, { merge: "direct" });
+  it.each(["same-stack", "external-trunk", "different-stack"])("handles branch cleanup for a native stack child: %s", async topology => {
+    const stack = { number: 3, size: 2, position: 1, base: { ref: "main", sha: "c".repeat(40) } };
+    const f = await fixture(false, false, { merge: "direct", stack: topology === "external-trunk" ? undefined : stack });
     const command = f.command.getMockImplementation()!;
     const headRef = f.pr().head.ref;
     f.command.mockImplementation(async (args, request) => {
@@ -1380,7 +1381,7 @@ describe("Babysitter preset runtime", () => {
       const path = args.find(arg => arg.startsWith("repos/")) ?? "";
       if (path.includes("pulls?") && path.includes("state=open") && path.includes(`base=${encodeURIComponent(headRef)}`)) {
         return { stdout: JSON.stringify({ number: 13, state: "open", base: { ref: headRef }, head: { ref: "child", repo: { full_name: "acme/app" } },
-          stack: { number: 3, size: 2, position: 2, base: { ref: "main", sha: "c".repeat(40) } } }), stderr: "" };
+          stack: topology === "same-stack" ? { ...stack, position: 2 } : { ...stack, number: 4, base: { ...stack.base, ref: headRef } } }), stderr: "" };
       }
       return command(args, request);
     });
@@ -1388,7 +1389,12 @@ describe("Babysitter preset runtime", () => {
       await f.reconcile();
       expect(f.command.mock.calls.some(([args]) => args.includes("-X") && args.includes("PATCH"))).toBe(false);
       expect(f.events).not.toHaveBeenCalledWith("babysitter.stack.children_retargeted", expect.anything());
-      expect(f.command.mock.calls.some(([args]) => args.includes("repos/acme/app/pulls/12/merge-async"))).toBe(true);
+      expect(f.command.mock.calls.some(([args]) => args.includes("repos/acme/app/pulls/12/merge-async"))).toBe(topology === "same-stack");
+      if (topology !== "same-stack") {
+        const snapshot = await f.runtime.inbox.get("acme/app", 12);
+        expect(snapshot?.wait).toMatchObject({ kind: "external", reason: "native-stack-trunk" });
+        expect(snapshot?.lastResult).toContain("rebase the stack for PR #13");
+      }
     } finally { await f.runtime.inbox.close(); }
   });
 
@@ -3627,6 +3633,19 @@ describe("Babysitter preset runtime", () => {
       await f.reconcile();
       expect(f.command.mock.calls.some(([args]) => args.includes("PATCH"))).toBe(false);
       expect(createProviderRuntime).not.toHaveBeenCalled();
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("parks a native stack whose external trunk was merged but retained", async () => {
+    const parents = [{ state: "closed", merged_at: "2026-10-01T00:00:00Z", head: { ref: "feat/parent", repo: { owner: { login: "acme" } } }, base: { ref: "main" } }];
+    const f = await fixture(false, false, { base: "feat/parent", parents, stack: { number: 3, size: 2, position: 1, base: { ref: "feat/parent", sha: "c".repeat(40) } } });
+    try {
+      await f.reconcile();
+      expect(f.command.mock.calls.some(([args]) => args.includes("PATCH"))).toBe(false);
+      expect(createProviderRuntime).not.toHaveBeenCalled();
+      const snapshot = await f.runtime.inbox.get("acme/app", 12);
+      expect(snapshot?.wait).toMatchObject({ kind: "external", reason: "native-stack-trunk" });
+      expect(snapshot?.lastResult).toContain("rebase this stack onto main");
     } finally { await f.runtime.inbox.close(); }
   });
 
