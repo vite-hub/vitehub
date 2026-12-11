@@ -47,7 +47,9 @@ export function rekaLayoutStorage(
       }
       try {
         backing()?.setItem(key, JSON.stringify(state));
-      } catch {}
+      } catch {
+        // Storage may be disabled or full; keep the panel layout for this session.
+      }
     },
   };
 }
