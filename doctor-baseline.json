@@ -19729,11 +19729,6 @@
       "fingerprint": "658151f0e5a8fac370a6ce59c4d9312bd3416e229f8eb76f2211cfbe3d72f0e7"
     },
     {
-      "ruleId": "vue/security/restrict-v-html",
-      "file": "packages/vite-hub/src/console/runtime/components/console-session-code-preview.vue",
-      "fingerprint": "2f04ebdb1f21b384af4c70addb220c6654ec9622609096fa006581d44f555444"
-    },
-    {
       "ruleId": "vue/ssr/no-random-or-local-time-render",
       "file": "packages/ui/registry/example-relative-time/RelativeTimeExample.vue",
       "fingerprint": "b97dea72d91c02a17d32b9bc27b0c6924af1fe100be4b42a6a634f6e9cd79977"
@@ -19897,41 +19892,6 @@
       "ruleId": "vue/style/prefer-type-props",
       "file": "packages/vite-hub/src/console/runtime/components/console-comark-component.vue",
       "fingerprint": "3d27b25c7960d7e8aad495362e634baa1357d5beb845ff9b3cd31afe62e40440"
-    },
-    {
-      "ruleId": "vue/template/html-button-has-type",
-      "file": "packages/vite-hub/src/console/runtime/components/console-auth.vue",
-      "fingerprint": "3359ae8d3446e56f8d2039e6a02d247f4a31f92b277f2d667018abf681018efa"
-    },
-    {
-      "ruleId": "vue/template/html-button-has-type",
-      "file": "packages/vite-hub/src/console/runtime/components/console-auth.vue",
-      "fingerprint": "5cc4fc588a7d04c8a289f4c027fabc3ec22b5c21334820b6de18dc60c6e6aec9"
-    },
-    {
-      "ruleId": "vue/template/html-button-has-type",
-      "file": "packages/vite-hub/src/console/runtime/components/console-auth.vue",
-      "fingerprint": "764b8caeeb3b1aaf6762db7ee1f8edbaaa3fdf39f153679f7eab58d1dc5ecdba"
-    },
-    {
-      "ruleId": "vue/template/html-button-has-type",
-      "file": "packages/vite-hub/src/console/runtime/components/console-auth.vue",
-      "fingerprint": "b6c7e4cb1244dc5ce08f9ddf9b6deee0917293b8dbc02911518d149be7e15171"
-    },
-    {
-      "ruleId": "vue/template/html-button-has-type",
-      "file": "packages/vite-hub/src/console/runtime/components/console-auth.vue",
-      "fingerprint": "d9f0cb1364b22e80220a7d6d1e4afbc848084c853b3a98040e4bd24cb9d3c2c5"
-    },
-    {
-      "ruleId": "vue/template/html-button-has-type",
-      "file": "packages/vite-hub/src/console/runtime/components/console-logs.vue",
-      "fingerprint": "1a9f87645e600a4878bc76910e8a306933c7e166cbe43a3bb953bb53c18b9fc6"
-    },
-    {
-      "ruleId": "vue/template/html-button-has-type",
-      "file": "packages/vite-hub/src/console/runtime/components/console-logs.vue",
-      "fingerprint": "bacc6eafc3d17adb634f1d4e2a89ea9119385015df8a4e62cb4ae2b3381e62fe"
     },
     {
       "ruleId": "vue/template/no-useless-template-attributes",
