@@ -1,9 +1,8 @@
 ---
 title: Give your coding agent ViteHub context
-navigation.group: Coding agents
 description: Choose the MCP server, page action, or index that gives a coding agent current ViteHub documentation.
-navigation.title: Overview
-navigation.order: 201
+navigation.title: Coding agents
+navigation.order: 9
 icon: i-lucide-file-text
 ---
 
@@ -14,7 +13,7 @@ Use these resources when a coding agent writes or changes your app. You do not n
 | Task | Resource | Setup |
 | --- | --- | --- |
 | Let the agent search and read the docs, or work on your apps | ViteHub MCP | [Connect the ViteHub MCP](/docs/console/mcp) |
-| Ask a chat tool about one page | Page actions and raw Markdown | [Copy a page for an LLM](/docs/getting-started/ai-resources/markdown-pages) |
+| Ask a chat tool about one page | Page actions and raw Markdown | [Copy a page for an LLM](/docs/getting-started/markdown-pages) |
 | Give a tool without MCP a documentation map | `llms.txt` indexes | [Load a documentation index](#load-a-documentation-index) |
 
 ## Start in Claude Code

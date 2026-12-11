@@ -5,7 +5,6 @@ description: Add an offline greeting Agent to your app, call it from a server ro
 layout: tutorial
 codePanel: true
 navigation.order: 4
-navigation.group: Get started
 icon: i-lucide-bot
 ---
 

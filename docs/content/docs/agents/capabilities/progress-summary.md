@@ -127,5 +127,5 @@ An independent provider `driver` uses its own configuration, credentials, and pe
 - [Agent Drivers](/docs/agents/agent-drivers)
 - [Channels](/docs/channels/agent-channels)
 - [Markdown templates](/docs/markdown-template)
-- [Markdown pages](/docs/getting-started/ai-resources/markdown-pages)
+- [Markdown pages](/docs/getting-started/markdown-pages)
 - [Official Capabilities](/docs/agents/capabilities/official)

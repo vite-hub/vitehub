@@ -1,9 +1,8 @@
 ---
 title: Copy a page for an LLM
-navigation.group: Coding agents
 description: Copy, view, or open any ViteHub docs page as Markdown in ChatGPT, Claude, or another tool.
 navigation.title: Markdown pages
-navigation.order: 263
+navigation.order: 10
 icon: i-vscode-icons-file-type-markdown
 ---
 
@@ -41,7 +40,7 @@ Add `/raw` before the path and `.md` after it.
 | `/docs/<section>` | `/raw/docs/<section>.md` |
 | `/docs/<section>/<page>` | `/raw/docs/<section>/<page>.md` |
 
-For example, `/docs/getting-started/ai-resources/markdown-pages` becomes `/raw/docs/getting-started/ai-resources/markdown-pages.md`.
+For example, `/docs/getting-started/markdown-pages` becomes `/raw/docs/getting-started/markdown-pages.md`.
 
 Raw pages turn site components into plain Markdown. A callout starts with a quoted label, such as `> **Tip**`. A tab label becomes a heading, and an interactive preview becomes a short note that links to the rendered page.
 
