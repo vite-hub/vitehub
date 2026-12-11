@@ -73,17 +73,37 @@ jobs:
           RELEASE_PUBLISH: ${{ steps.release.outputs.publish }}
           RELEASE_VERSION: ${{ steps.verified.outputs.version }}
         run: |
-          node <<'NODE'
-          const { writeFileSync } = require("node:fs")
+          node --input-type=module <<'NODE'
+          import { existsSync, readFileSync, writeFileSync } from "node:fs"
+          import { formatGitHubReleaseBody, parseReleaseFile, validateRelease } from "./docs/scripts/releases.mjs"
+
+          const publish = process.env.RELEASE_PUBLISH === "true"
+          const refName = process.env.GITHUB_REF_NAME
+          const filename = `${refName}.md`
+          const notesPath = `docs/releases/${filename}`
+          let notes = ""
+          if (publish && existsSync(notesPath)) {
+            try {
+              const release = parseReleaseFile(readFileSync(notesPath, "utf8"), filename)
+              if (!validateRelease(release, filename).length) {
+                const body = formatGitHubReleaseBody(release).trimEnd()
+                notes = `${body}\n\nFull release notes and primitive filters: https://vitehub.dev/releases#${release.version}\n`
+              }
+            }
+            catch {
+              console.warn("::warning::Could not read curated release notes; GitHub release will use fallback notes.")
+            }
+          }
 
           writeFileSync(".release/release-metadata.json", `${JSON.stringify({
             artifactName: process.env.RELEASE_ARTIFACT_NAME,
             commit: process.env.GITHUB_SHA,
+            notes,
             npmTag: process.env.RELEASE_NPM_TAG,
             prerelease: process.env.RELEASE_PRERELEASE === "true",
-            publish: process.env.RELEASE_PUBLISH === "true",
+            publish,
             ref: process.env.GITHUB_REF,
-            refName: process.env.GITHUB_REF_NAME,
+            refName,
             runId: process.env.GITHUB_RUN_ID,
             version: process.env.RELEASE_VERSION,
           }, null, 2)}\n`)
@@ -267,9 +287,10 @@ jobs:
           else
             repo_owner="${GH_REPO%%/*}"
             release_prs_file="$(mktemp)"
-            trap 'rm -f "$release_prs_file"' EXIT
-            notes=""
-            if gh api "repos/${GH_REPO}/pulls?state=closed&base=main&head=${repo_owner}:release/${release_tag}&sort=updated&direction=desc&per_page=100" > "$release_prs_file" 2>/dev/null; then
+            tags_file="$(mktemp)"
+            trap 'rm -f "$release_prs_file" "$tags_file"' EXIT
+            notes="$(node -p "require('./${metadata}').notes ?? ''")"
+            if [[ -z "$notes" ]] && gh api "repos/${GH_REPO}/pulls?state=closed&base=main&head=${repo_owner}:release/${release_tag}&sort=updated&direction=desc&per_page=100" > "$release_prs_file" 2>/dev/null; then
               notes="$(
                 RELEASE_PRS_FILE="$release_prs_file" RELEASE_REPO="$GH_REPO" RELEASE_TAG="$release_tag" ARTIFACT_COMMIT="$artifact_commit" node <<'NODE'
           const { readFileSync } = require("node:fs")
@@ -308,6 +329,38 @@ jobs:
             if [[ -z "$notes" ]]; then
               notes="$(gh api "repos/${GH_REPO}/releases/generate-notes" -f "tag_name=${release_tag}" --jq .body)"
             fi
+            if gh api "repos/${GH_REPO}/tags?per_page=100" > "$tags_file" 2>/dev/null; then
+              prev_tag="$(
+                TAGS_FILE="$tags_file" RELEASE_TAG="$release_tag" node <<'NODE'
+          const { readFileSync } = require("node:fs")
+          let tags = []
+          try {
+            const parsed = JSON.parse(readFileSync(process.env.TAGS_FILE, "utf8"))
+            if (Array.isArray(parsed)) tags = parsed
+          }
+          catch {
+            tags = []
+          }
+          const parseSemver = (name) => {
+            const m = /^v(\d+)\.(\d+)\.(\d+)$/.exec(name)
+            return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null
+          }
+          const compare = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]
+          const current = parseSemver(process.env.RELEASE_TAG)
+          if (!current) process.exit(0)
+          const previous = tags
+            .map(tag => typeof tag?.name === "string" ? tag.name : "")
+            .map(name => ({ name, parts: parseSemver(name) }))
+            .filter(entry => entry.parts && compare(entry.parts, current) < 0)
+            .sort((a, b) => compare(b.parts, a.parts))[0]
+          if (previous) process.stdout.write(previous.name)
+          NODE
+              )"
+              if [[ -n "$prev_tag" ]] && ! gh api "repos/${GH_REPO}/contents/docs/releases/${prev_tag}.md?ref=${artifact_commit}" >/dev/null 2>&1; then
+                echo "::warning::Previous release tag ${prev_tag} is missing docs/releases/${prev_tag}.md."
+              fi
+            fi
+            rm -f "$tags_file"
             # GitHub rejects release bodies over 125000 characters. Keep only the compare line, which picks the previous tag, prereleases included.
             if (( ${#notes} > 120000 )); then
               notes="$(grep -Em1 '^(\*\*Full Changelog\*\*: |\[compare changes\]\(https://[^)]+\)$)' <<< "$notes" || echo "**Full Changelog**: https://github.com/${GH_REPO}/commits/${release_tag}")"
