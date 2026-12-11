@@ -1,9 +1,0 @@
-{
-  "packages/ui/registry/agent-session/layout.ts": 1,
-  "packages/ui/registry/copy-button/use-copy.ts": 1,
-  "packages/ui/registry/device-frame/DeviceFrame.vue": 1,
-  "packages/ui/src/components/comment-layer.ts": 3,
-  "packages/ui/src/headless/comments.ts": 2,
-  "packages/ui/src/internal/comment-page-island.ts": 1,
-  "packages/ui/src/internal/payload-text.ts": 2
-}
