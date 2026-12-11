@@ -1,5 +1,5 @@
 title: AI Gateways
 icon: i-vitehub-gateways
-order: 580
-category: Compute
+order: 220
+category: Agents
 related: [agents, choices, connections]

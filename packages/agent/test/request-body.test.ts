@@ -102,6 +102,58 @@ describe("Agent inbound request bodies", () => {
     expect(cancel).toHaveBeenCalledOnce()
   })
 
+  it("answers 413 promptly on a cloned streaming request while the sibling branch stays unread", async () => {
+    const cancel = vi.fn()
+    const chunks = ["12", "34"]
+    let index = 0
+    const body = new ReadableStream<Uint8Array>({
+      cancel,
+      pull(controller) {
+        const value = chunks[index++]
+        if (value !== undefined) controller.enqueue(encoder.encode(value))
+      },
+    })
+    const init: RequestInit & { duplex: "half" } = { body, duplex: "half", method: "POST" }
+    const request = new Request("https://example.com/_vitehub/agents/support/chat", init)
+    const sibling = request.clone()
+    const handler = createChannelChatRouteHandler(
+      defineAgent({ driver: { run: () => "unused" } }) as never,
+    )
+    const outcome = await Promise.race([
+      handler(request, { agentName: "support", maxBodyBytes: 3 } as never),
+      new Promise<"timed-out">(resolve => setTimeout(() => resolve("timed-out"), 250)),
+    ])
+
+    expect(outcome).not.toBe("timed-out")
+    expect((outcome as Response).status).toBe(413)
+    expect(cancel).not.toHaveBeenCalled()
+
+    await sibling.body?.cancel()
+    expect(cancel).toHaveBeenCalledOnce()
+  })
+
+  it("answers 413 promptly for a cloned request with an oversized Content-Length while the sibling stays unread", async () => {
+    const cancel = vi.fn()
+    const body = new ReadableStream<Uint8Array>({
+      cancel,
+      pull() {},
+    })
+    const init: RequestInit & { duplex: "half" } = { body, duplex: "half", headers: { "content-length": "4" }, method: "POST" }
+    const request = new Request("https://example.com/webhook", init)
+    const sibling = request.clone()
+    const outcome = await Promise.race([
+      captureAgentInboundBody(request, 3).then(() => "resolved", error => error),
+      new Promise<"timed-out">(resolve => setTimeout(() => resolve("timed-out"), 250)),
+    ])
+
+    expect(outcome).not.toBe("timed-out")
+    expect(outcome).toMatchObject({ statusCode: 413 })
+    expect(cancel).not.toHaveBeenCalled()
+
+    await sibling.body?.cancel()
+    expect(cancel).toHaveBeenCalledOnce()
+  })
+
   it("cancels a slow stream when the client aborts", async () => {
     const controller = new AbortController()
     const cancel = vi.fn()

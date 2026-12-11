@@ -13,6 +13,8 @@ export interface ForgeResponseCache {
   get(key: string): ForgeCachedResponse | undefined
   set(key: string, value: ForgeCachedResponse): void
   delete(key: string): void
+  /** Bodies larger than this (in characters) are skipped while streaming. */
+  readonly maxEntrySize?: number
 }
 
 export interface ForgeConditionalRequests {
@@ -63,6 +65,7 @@ export function forgeMemoryCache(options: ForgeMemoryCacheOptions = {}): ForgeRe
       while (size > maxSize) remove(entries.keys().next().value!)
     },
     delete: remove,
+    maxEntrySize: Math.min(maxEntrySize, maxSize),
   }
 }
 
@@ -74,6 +77,14 @@ const sharedCache = forgeMemoryCache()
  * Every read still reaches the Forge, so a cached body is only returned when the Forge says it is current.
  */
 export function conditionalFetch(fetcher: typeof fetch, options: ForgeConditionalRequests = {}): typeof fetch {
+  return createConditionalFetch(fetcher, options)
+}
+
+export function createConditionalFetch(
+  fetcher: typeof fetch,
+  options: ForgeConditionalRequests,
+  mapBodyError?: (cause: unknown, url: string, signal?: AbortSignal | null) => unknown,
+): typeof fetch {
   const cache = options.cache ?? sharedCache
   return async (input, init) => {
     const request = input instanceof Request ? input : undefined
@@ -99,13 +110,78 @@ export function conditionalFetch(fetcher: typeof fetch, options: ForgeConditiona
       if (cached) cache.delete(key)
       return response
     }
-    const body = await response.text()
-    cache.set(key, { etag, body, headers: storedHeaders.flatMap(name => {
+    if (cached) cache.delete(key)
+    const maxEntrySize = cache.maxEntrySize ?? Number.POSITIVE_INFINITY
+    const savedHeaders = storedHeaders.flatMap((name) => {
       const value = response.headers.get(name)
       return value === null ? [] : [[name, value] as [string, string]]
-    }) })
+    })
+    if (!response.body) {
+      if (maxEntrySize >= 0) cache.set(key, { etag, body: "", headers: savedHeaders })
+      return response
+    }
+    const contentLength = response.headers.get("content-length")
+    const knownOversized = !response.headers.has("content-encoding")
+      && contentLength !== null
+      && /^\d+$/.test(contentLength)
+      && Number(contentLength) > maxEntrySize * 4
+    if (knownOversized && !mapBodyError) return response
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    const chunks: string[] = []
+    let bufferedChars = 0
+    let caching = !knownOversized && maxEntrySize >= 0
+    const stream = new ReadableStream({
+      type: "bytes",
+      async pull(controller) {
+        try {
+          const read = () => reader.read().catch((cause: unknown) => {
+            throw mapBodyError ? mapBodyError(cause, url, init?.signal ?? request?.signal) : cause
+          })
+          let { done, value } = await read()
+          while (!done && value?.byteLength === 0) ({ done, value } = await read())
+          if (done) {
+            if (caching) {
+              const tail = decoder.decode()
+              bufferedChars += tail.length
+              if (bufferedChars <= maxEntrySize) {
+                if (tail) chunks.push(tail)
+                cache.set(key, { etag, body: chunks.join(""), headers: savedHeaders })
+              }
+              chunks.length = 0
+              caching = false
+            }
+            controller.close()
+            controller.byobRequest?.respond(0)
+            return
+          }
+          if (caching) {
+            const text = decoder.decode(value, { stream: true })
+            bufferedChars += text.length
+            if (bufferedChars > maxEntrySize) {
+              chunks.length = 0
+              caching = false
+            }
+            else if (text) {
+              chunks.push(text)
+            }
+          }
+          if (value) controller.enqueue(new Uint8Array(value))
+        }
+        catch (error) {
+          chunks.length = 0
+          caching = false
+          controller.error(error)
+        }
+      },
+      async cancel(reason) {
+        chunks.length = 0
+        caching = false
+        await reader.cancel(reason)
+      },
+    })
     const copy = new Headers(response.headers)
-    for (const name of bodyHeaders) copy.delete(name)
-    return new Response(body, { status: response.status, statusText: response.statusText, headers: copy })
+    if (!knownOversized) for (const name of bodyHeaders) copy.delete(name)
+    return new Response(stream, { status: response.status, statusText: response.statusText, headers: copy })
   }
 }

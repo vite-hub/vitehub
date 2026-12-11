@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { agentPromptMaxLength } from "@vite-hub/ui";
+import { H3 } from "h3";
+import { array, parse, record, string } from "valibot";
 import { describe, expect, it } from "vitest";
 import {
   agentStory,
@@ -9,11 +11,14 @@ import {
   heroJobs,
   homeHero,
   installOptions,
+  landingCode,
   landingPrimitiveGroups,
   landingPrimitives,
 } from "../app/components/landing/content";
+import landingCodeHandler from "../server/api/_docs/landing-code.json.get";
 
 const homeMarkdown = readFileSync(resolve(import.meta.dirname, "../content/index.md"), "utf8");
+const landingComponent = (name: string) => readFileSync(resolve(import.meta.dirname, "../app/components/landing", name), "utf8");
 
 describe("landing page", () => {
   it("offers the agent prompt first, then the package commands", () => {
@@ -61,6 +66,32 @@ describe("landing page", () => {
     expect(blob?.providers.Deno).toEqual({ configure: "S3" });
     expect(homeMarkdown).toContain("configure hosted libSQL, D1, or Postgres");
     expect(homeMarkdown).toContain("To use S3 on Node or Deno, configure an S3 store");
+  });
+
+  it("highlights the homepage code on the server, one entry per file", async () => {
+    const paths = landingCode.map((file) => file.path);
+    expect(new Set(paths).size).toBe(paths.length);
+    expect(paths).toEqual([...heroJobs.map((job) => job.path), ...agentStory.files.map((file) => file.path)]);
+
+    const app = new H3().get("/api/_docs/landing-code.json", landingCodeHandler);
+    const response = await app.fetch(new Request("https://vitehub.dev/api/_docs/landing-code.json"));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("application/json");
+    const payload = parse(record(string(), array(string())), await response.json());
+    expect(Object.keys(payload)).toEqual(paths);
+    for (const file of landingCode) {
+      expect(payload[file.path]).toHaveLength(file.code.split("\n").length);
+      expect(payload[file.path]!.join("")).toContain("<span style=");
+    }
+  });
+
+  it("builds the Portability pane from theme defaults", () => {
+    const portability = landingComponent("Portability.vue");
+    expect(portability).not.toMatch(/:ui=|tokenize|\w-\[|\[[\w-]+:[^\]]+\]/);
+    expect(portability).toContain("useLandingCode");
+    expect(portability).toContain("<UBadge");
+    expect(portability).toContain("var(--vh-line-mark)");
+    expect(landingComponent("AgentStory.vue")).not.toMatch(/tokenize|:ui=/);
   });
 
   it("lights the Agent lines that each note explains", () => {
