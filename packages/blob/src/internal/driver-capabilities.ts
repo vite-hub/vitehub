@@ -27,6 +27,7 @@ export function blobDriverCapabilities(driver: BlobDriverAdapter<unknown>): Blob
   if (driver.capabilities) return driver.capabilities
   const conditional = Boolean(driver.putIf)
   const multipart = Boolean(driver.createMultipartUpload && driver.resumeMultipartUpload)
+  const nativeRange = Boolean(driver.getStream)
   const sign = Boolean(driver.sign)
   return defineDriverCapabilities(driver.name, {
     cacheControl: true,
@@ -34,6 +35,7 @@ export function blobDriverCapabilities(driver: BlobDriverAdapter<unknown>): Blob
     ifMatch: conditional,
     metadata: true,
     multipart,
+    nativeRange,
     signContentLength: sign,
     signCreateOnly: sign,
     signGet: sign,
@@ -43,6 +45,7 @@ export function blobDriverCapabilities(driver: BlobDriverAdapter<unknown>): Blob
     createOnly: missingMethod("putIf"),
     ifMatch: missingMethod("putIf"),
     multipart: missingMethod("createMultipartUpload"),
+    nativeRange: missingMethod("getStream"),
     signContentLength: missingMethod("sign"),
     signCreateOnly: missingMethod("sign"),
     signGet: missingMethod("sign"),

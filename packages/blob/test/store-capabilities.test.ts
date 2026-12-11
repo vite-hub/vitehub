@@ -1,9 +1,12 @@
+import { inspectCapabilities } from "@vite-hub/runtime/capabilities"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { fsCapabilities } from "../src/capabilities.ts"
+import { azureCapabilities, cloudflareCapabilities, fsCapabilities, gcsCapabilities, minioCapabilities, netlifyBlobsCapabilities, s3Capabilities, vercelCapabilities } from "../src/capabilities.ts"
+import { cloudflareHttpCapabilities } from "../src/internal/capability-variants.ts"
+import { blobDriverCapabilities } from "../src/internal/driver-capabilities.ts"
 import { blobStoreCapabilities } from "../src/internal/store-capabilities.ts"
 
-import type { ResolvedBlobStoreConfig } from "../src/types.ts"
+import type { BlobDriverAdapter, ResolvedBlobStoreConfig } from "../src/types.ts"
 
 const fsStore = { base: "/tmp/blob", driver: "fs" } as ResolvedBlobStoreConfig
 
@@ -34,6 +37,48 @@ describe("blobStoreCapabilities", () => {
     const unsigned = blobStoreCapabilities({ binding: "BLOB_BOUND", driver: "cloudflare" } as unknown as ResolvedBlobStoreConfig)
     expect(unsigned.signGet).toBe(false)
     expect(unsigned.createOnly).toBe(true)
+    expect(unsigned.nativeRange).toBe(true)
     vi.unstubAllGlobals()
+  })
+
+  it("reports nativeRange accurately across all built-in drivers and variants", () => {
+    expect(fsCapabilities.nativeRange).toBe(false)
+    expect(cloudflareCapabilities.nativeRange).toBe(true)
+    expect(cloudflareHttpCapabilities.nativeRange).toBe(false)
+    expect(s3Capabilities.nativeRange).toBe(true)
+    expect(minioCapabilities.nativeRange).toBe(true)
+    expect(gcsCapabilities.nativeRange).toBe(true)
+    expect(azureCapabilities.nativeRange).toBe(true)
+    expect(vercelCapabilities.nativeRange).toBe(false)
+    expect(netlifyBlobsCapabilities.nativeRange).toBe(false)
+
+    for (const capabilities of [fsCapabilities, cloudflareHttpCapabilities, vercelCapabilities, netlifyBlobsCapabilities]) {
+      expect(inspectCapabilities(capabilities)?.reasons.nativeRange).toBeTruthy()
+    }
+
+    expect(blobStoreCapabilities({ driver: "netlify-blobs" } as ResolvedBlobStoreConfig).nativeRange).toBe(false)
+    expect(blobStoreCapabilities({ bucket: "assets", driver: "s3" } as ResolvedBlobStoreConfig).nativeRange).toBe(true)
+    expect(blobStoreCapabilities({ access: "public", driver: "vercel" } as ResolvedBlobStoreConfig).nativeRange).toBe(false)
+    expect(blobStoreCapabilities({ binding: "BLOB_HTTP", driver: "cloudflare" } as ResolvedBlobStoreConfig).nativeRange).toBe(false)
+  })
+
+  it("infers nativeRange for custom and memory drivers from getStream()", () => {
+    const baseDriver: BlobDriverAdapter<unknown> = {
+      delete: async () => {},
+      get: async () => null,
+      getArrayBuffer: async () => null,
+      head: async () => null,
+      list: async () => ({ cursor: null, folders: [], items: [] }),
+      name: "memory",
+      options: {},
+      put: async pathname => ({ contentType: "application/octet-stream", etag: "", metadata: {}, pathname, size: 0, uploadedAt: new Date() }),
+    }
+
+    const buffered = blobDriverCapabilities(baseDriver)
+    expect(buffered.nativeRange).toBe(false)
+    expect(inspectCapabilities(buffered)?.reasons.nativeRange).toContain("getStream")
+
+    const streaming = blobDriverCapabilities({ ...baseDriver, getStream: async () => null })
+    expect(streaming.nativeRange).toBe(true)
   })
 })
