@@ -141,6 +141,8 @@ export interface ScheduleRunStore {
   createRun: (run: ScheduleRunRecord, options?: { oneShot?: boolean }) => Promise<ScheduleRunRecord> | ScheduleRunRecord
   getAttempt: (id: string) => Promise<ScheduleRunAttemptRecord | undefined> | ScheduleRunAttemptRecord | undefined
   getRun: (id: string) => Promise<ScheduleRunRecord | undefined> | ScheduleRunRecord | undefined
+  /** Reads exact IDs in input order, with undefined for missing runs. */
+  getRuns?: (ids: readonly string[]) => Promise<readonly (ScheduleRunRecord | undefined)[]> | readonly (ScheduleRunRecord | undefined)[]
   listAttempts: (runId: string) => Promise<ScheduleRunAttemptRecord[]> | ScheduleRunAttemptRecord[]
   /** Reads several histories using one request-scoped key snapshot when supported. */
   listRunsBatch?: (options: ScheduleRunListOptions[]) => Promise<ScheduleRunRecord[][]> | ScheduleRunRecord[][]

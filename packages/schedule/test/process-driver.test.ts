@@ -314,40 +314,47 @@ describe("Process Schedule Runtime", () => {
     })).rejects.toThrow("five-field cron expression")
   })
 
-  it("batches unfinished occurrence recovery instead of reading every minute with getRun", async () => {
+  it("recovers unfinished occurrences in bounded exact-ID batches without listing history", async () => {
     const kv = new Map<string, unknown>()
+    const getMany = vi.fn(async (keys: readonly string[]) => keys.map(key => kv.get(key)))
+    const keys = vi.fn(async (prefix?: string) => [...kv.keys()].filter(key => !prefix || key.startsWith(prefix)))
     const baseStore = createKVScheduleRunStore({ kvStore: {
       delete: async key => { kv.delete(key) },
       get: async key => kv.get(key),
+      getMany,
       has: async key => kv.has(key),
-      keys: async prefix => [...kv.keys()].filter(key => !prefix || key.startsWith(prefix)),
+      keys,
       set: async (key, value) => { kv.set(key, value) },
     } })
     const oldTime = new Date("2026-11-08T09:00:00.000Z")
     const unfinishedTime = new Date("2026-11-09T09:50:00.000Z")
     await baseStore.createRun({ attemptCount: 1, createdAt: oldTime, id: "srun_static_alpha_2026-11-08T09:00:00.000Z", scheduleId: "alpha", scheduledAt: oldTime, status: "completed", target: "alpha", updatedAt: oldTime })
     await baseStore.createRun({ attemptCount: 1, createdAt: unfinishedTime, id: "srun_static_alpha_2026-11-09T09:50:00.000Z", scheduleId: "alpha", scheduledAt: unfinishedTime, status: "running", target: "alpha", updatedAt: unfinishedTime })
-    const getRun = vi.fn(baseStore.getRun.bind(baseStore))
-    const listRunsBatch = vi.fn(baseStore.listRunsBatch!.bind(baseStore))
-    const scheduleRunStore = { ...baseStore, getRun, listRunsBatch }
+    const run = vi.fn()
 
     const controller = await installProcessScheduleRuntime({
       catchUp: "1h",
       now: () => new Date("2026-11-09T10:00:20.000Z"),
       registry: {
-        alpha: async () => ({ cron: "* * * * *", run: vi.fn() }),
+        alpha: async () => ({ cron: "* * * * *", run }),
         beta: async () => ({ cron: "* * * * *", run: vi.fn() }),
       },
-      scheduleRunStore,
+      scheduleRunStore: baseStore,
       timings: {
         alpha: { cron: "* * * * *" },
         beta: { cron: "* * * * *" },
       },
     })
-    await controller.close()
+    try {
+      await vi.waitFor(() => expect(run).toHaveBeenCalledWith(expect.objectContaining({ scheduledAt: unfinishedTime })))
+    }
+    finally {
+      await controller.close()
+    }
 
-    expect(listRunsBatch).toHaveBeenCalledOnce()
-    expect(getRun.mock.calls.length).toBeLessThan(10)
+    expect(getMany.mock.calls.map(([ids]) => ids.length)).toEqual([16, 16, 16, 12, 16, 16, 16, 12])
+    expect(new Set(getMany.mock.calls.flatMap(([ids]) => ids)).size).toBe(120)
+    expect(keys).not.toHaveBeenCalled()
   })
 })
 

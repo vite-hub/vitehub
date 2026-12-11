@@ -451,6 +451,10 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
       const run = await get<StoredScheduleRunRecord>(runKey(id))
       return run ? cloneScheduleRun(run) : undefined
     },
+    ...(store.getMany && { async getRuns(ids: readonly string[]) {
+      const runs = await store.getMany!(ids.map(runKey)) as readonly (StoredScheduleRunRecord | null | undefined)[]
+      return runs.map(run => run ? cloneScheduleRun(run) : undefined)
+    } }),
     async listAttempts(runId) {
       const attempts = await mapInBatches(await listAttemptIds(runId), async (id) => {
         const attempt = await get<StoredScheduleRunAttemptRecord>(attemptKey(id))
@@ -462,7 +466,7 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
       if (options.scheduleId !== undefined && options.idPrefix === "srun_static_" && options.limit === 1) {
         const newest = await get<NewestRun>(newestRunKey(options.scheduleId, "static"))
         const run = newest && await get<StoredScheduleRunRecord>(runKey(newest.id))
-        return run && run.scheduleId === options.scheduleId ? [cloneScheduleRun(run)] : []
+        return run ? selectRuns([cloneScheduleRun(run)], options) : []
       }
       return listRuns(options, await readHistory(options.scheduleId), { ids: new Map(), runs: new Map() })
     },
