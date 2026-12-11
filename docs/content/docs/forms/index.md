@@ -1,114 +1,59 @@
 ---
 title: Forms
 layout: landing
+landingTemplate: v2
 navigation.title: Overview
 description: Define a form with a schema. ViteHub validates submissions, blocks spam, stores messages in an inbox, and sends email alerts.
 navigation.order: 1
 icon: i-lucide-inbox
 ---
 
-::product-hero{headline="Validate visitor forms, block spam, and store messages." tagline="Define a form with a Standard Schema in `server/forms`. ViteHub validates each submission, blocks spam, stores it in an inbox, and sends email." hosts="Node, Docker, Cloudflare, Vercel, Netlify"}
+::product-hero{install="pnpm add @vite-hub/forms valibot" headline="Validate visitor forms, block spam, store messages." tagline="Define forms with `defineForm()` from `vite-hub/forms` and a Standard Schema. Store messages in Database and send email alerts."}
   :landing-demo{name="forms"}
 ::
 
-::code-tree
-```ts [shared/schemas.ts] fragment
-import * as v from 'valibot'
+## Use it when
 
-export const ContactSchema = v.object({
-  email: v.pipe(v.string(), v.email()),
-  message: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(5000)),
-})
-```
+| You need | Use |
+| --- | --- |
+| Private visitor forms with validation and spam checks | Forms |
+| Public or team threads pinned to live pages | [Comments](/docs/comments) |
+| Transactional mail without form storage | [Email](/docs/email) |
 
-```ts [server/forms/contact.ts] fragment
-import { defineForm } from 'vite-hub/forms'
-import { ContactSchema } from '../../shared/schemas'
+## Hosts
 
-// Registers POST /_vitehub/forms/contact
-export default defineForm({
-  schema: ContactSchema,
-  notify: { email: { to: 'you@example.com', replyTo: 'email' } },
-})
-```
-
-```vue [app/components/ContactForm.vue] fragment
-<script setup lang="ts">
-import { AutoForm } from 'vite-hub/forms/vue'
-import { ContactSchema } from '../../shared/schemas'
-</script>
-
-<!-- Labels, controls, errors, and honeypot from one schema -->
-<template>
-  <AutoForm name="contact" :schema="ContactSchema" />
-</template>
-```
-
-```bash [terminal]
-# Read and close messages from the CLI
-vitehub forms list --status open
-vitehub forms mark 3f2c... done
-```
+::support-matrix{rows="database,email"}
 ::
 
-## Pick it when
-
-### Forms or Comments
-
-Use [Comments](/docs/comments) for public or team threads pinned to a page. Use Forms for private submissions sent to you or handled by your server.
+Inbox storage uses your Database; alerts use Email. Set `store: false` to run without a Database.
 
 ## What you get
 
-::product-features
-  :::product-feature-item{title="Spam guard by default" icon="i-lucide-shield" to="/docs/forms/protect#the-checks-in-order"}
-  The default guard checks method, content type, origin, body size, and the honeypot field. It limits each address to five messages per minute. Counts live in the Database, or in memory without one.
-  :::
+- [Spam guard by default](/docs/forms/protect#the-checks-in-order): checks method, content type, origin, body size, honeypot, and per-address rate limits.
+- [Standard Schema validation](/docs/forms/configure#write-the-schema): validates submissions with Valibot, Zod, or ArkType and returns field errors.
+- [Inbox and email alerts](/docs/forms/inbox): stores messages in `vitehub_form_submissions`, lists them in Console and CLI, and sends email.
+- [One schema, every surface](/docs/forms/mcp-and-chat): renders Vue `AutoForm` views, MCP elicitations, and Slack or Teams modals from one schema.
+- [Custom submit hooks](/docs/forms/configure#run-code-on-each-submit): runs `onSubmit` after validation and deduplicates retries with `Idempotency-Key`.
 
-  :::product-feature-item{title="Standard Schema validation" icon="i-lucide-check-circle" to="/docs/forms/configure#write-the-schema"}
-  Validate submissions with Valibot, Zod, or ArkType, and return field errors on bad input.
-  :::
+## Limits
 
-  :::product-feature-item{title="Access control" icon="i-lucide-lock" to="/docs/forms/protect#require-sign-in"}
-  Accept public messages, require Auth sign-in with `authorize: true`, or check roles with a callback.
-  :::
+- Default `maxBytes` is 64 KB with a 1,024-byte floor. Default `rateLimit` is 5 messages per minute per address.
+- Fixed caps: 2,000 characters for `_page`, 500 for `_anchor.selector`, 1,000 for `_anchor.exact`, and 64 for context.
+- `forms.list()` returns 100 messages by default, 500 at most. `Idempotency-Key` requires a UUID; non-UUIDs return 400.
 
-  :::product-feature-item{title="Inbox and email alerts" icon="i-lucide-inbox" to="/docs/forms/inbox"}
-  Store submissions in `vitehub_form_submissions`, browse them in the Console, mark them from the CLI, and send email alerts. Forms needs Database unless you set `store: false`.
-  :::
-
-  :::product-feature-item{title="One schema, every surface" icon="i-lucide-panels-top-left" to="/docs/forms/mcp-and-chat"}
-  Draw web forms in Vue, MCP elicitations, and Slack or Teams modals from the same schema.
-  :::
-
-  :::product-feature-item{title="Custom server hooks" icon="i-lucide-code" to="/docs/forms/configure#run-code-on-each-submit"}
-  Run `onSubmit` after validation to reject requests or call another service. With storage on, helpers send an `Idempotency-Key` to prevent duplicate submissions on retry.
-  :::
-::
+See [Limits and errors](/docs/forms/limits-and-errors).
 
 ## Next
 
-::card-group
-:::card{title="Get started" icon="i-lucide-rocket" to="/docs/forms/get-started"}
-Add a contact form, send a test message, and read it in the CLI.
-:::
+- [Add a contact form](/docs/forms/get-started)
+- [Read the server API](/docs/forms/server-api)
 
-:::card{title="Protect" icon="i-lucide-shield-check" to="/docs/forms/protect"}
-Require sign-in, check roles, tune rate limits, and set allowed origins.
-:::
+::agent-only
+Use Forms for validated visitor or user submissions with spam protection, Database inbox storage, email alerts, and `onSubmit` hooks.
 
-:::card{title="Inbox" icon="i-lucide-mail-open" to="/docs/forms/inbox"}
-Browse messages in the Console. Change their status from the CLI, MCP, or server code.
-:::
+Put one `defineForm()` default export from `vite-hub/forms` per file in `server/forms/<name>.ts`; ViteHub mounts `POST /_vitehub/forms/<name>`. Share the Standard Schema (Valibot, Zod, or ArkType) with `AutoForm` from `vite-hub/forms/vue` or `submitForm()` from `vite-hub/forms/client`. Forms requires a Database for `vitehub_form_submissions` unless you set `store: false`. Apply the Database migration before production deployment (`FORMS_TABLES_MISSING`).
 
-:::card{title="Vue" icon="i-lucide-panels-top-left" to="/docs/forms/vue"}
-Draw forms with `AutoForm`, wire custom markup, or connect Formisch.
-:::
+Definition and schema drawing checks throw diagnostics. Runtime and client methods (`submitForm()`, `checkForm()`, `forms.list()`, `forms.get()`, `forms.setStatus()`) return `[error, data]`. Honeypot submissions answer `202 { ok: true }` without storing anything.
 
-:::card{title="Client" icon="i-lucide-send" to="/docs/forms/client"}
-Post plain HTML forms or send values from any JavaScript client with `submitForm()`.
-:::
-
-:::card{title="Server API" icon="i-lucide-code-2" to="/docs/forms/server-api"}
-Check the contract for `defineForm()`, routes, retries, inbox, and `guardRequest()`.
-:::
+Prove a form by posting valid JSON (201), invalid input (400 with field issues), a filled honeypot (202 not stored), and reading the inbox with `vitehub forms list --status open`.
 ::
