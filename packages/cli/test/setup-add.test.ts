@@ -3,6 +3,7 @@ import { cp, readdir, readFile, writeFile } from "node:fs/promises"
 import { join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { parse as parseModule } from "@babel/parser"
 import { locateViteHubConfig } from "@vite-hub/internal/config-edit"
 import { featureConfigKeys, featureIds, featureSupport } from "@vite-hub/internal/features"
 import { describe, expect, it } from "vitest"
@@ -571,6 +572,10 @@ describe("vitehub add", () => {
     expect(await readFile(join(root, "vite.config.ts"), "utf8")).toBe(config)
     expect(first.json.implied).toEqual(["database"])
     expect(first.json.install.packages).toEqual(expect.arrayContaining(["@vite-hub/sync", "@vite-hub/database"]))
+    expect(first.json.nextSteps).toEqual(expect.arrayContaining([
+      expect.stringMatching(/create `server\/databases\/default\.ts`.*import.*`server\/sync\/todos\.ts`.*`schema`/u),
+      expect.stringMatching(/vitehub database generate.*vitehub database migrate/u),
+    ]))
 
     const status = (await runSetup<SetupStatus>(["status", "--json"], root)).json
     expect(status.features.find(feature => feature.id === "sync")?.enabled).toBe("on")
@@ -578,6 +583,46 @@ describe("vitehub add", () => {
     const named = await add(["sync", "--name", "project-items", "--no-install", "--yes"], root)
     expect(named.exitCode, named.stdout).toBe(0)
     expect(await readFile(join(root, "server/sync/project-items.ts"), "utf8")).toContain('export const projectItems = sqliteTable("project_items"')
+  })
+
+  it.each(["2026-todos", "team--todos", "default", "text", "sqlite-table", "todo-"])("generates valid Sync source for %s", async (name) => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig('{ host: "node" }') })
+    const result = await add(["sync", "--name", name, "--no-install", "--yes"], root)
+    expect(result.exitCode, result.stdout).toBe(0)
+    const path = `server/sync/${name}.ts`
+    const source = await readFile(join(root, path), "utf8")
+    expect(source).toContain(`sqliteTable("${name.replaceAll("-", "_")}"`)
+    expect(() => parseModule(source, { sourceType: "module", plugins: ["typescript"] })).not.toThrow()
+    expect(result.json.nextSteps).toContainEqual(expect.stringContaining(`import the table from \`${path}\``))
+  })
+
+  it.each([
+    ["implicit", '{ host: "node", database: { dialect: "postgresql" } }', {}],
+    ["server", '{ host: "node" }', { "server/databases/default/index.ts": 'export default defineDatabase({ dialect: "postgresql" })' }],
+    ["only", '{ host: "node" }', { "server/databases/reporting.ts": 'const db = defineDatabase({ name: "reporting", dialect: "postgresql" }); export default db' }],
+    ["Vite", '{ host: "node" }', { "src/database.ts": 'export default defineDatabase({ dialect: "postgresql" })' }],
+  ] as const)("rejects a Postgres %s Default Database before installing or writing", async (_kind, options, definitions) => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(options), ...definitions })
+    const before = await snapshot(root)
+    const result = await add(["sync", "--yes"], root, async () => { throw new Error("must not install") })
+
+    expect(result.exitCode, result.stdout).toBe(3)
+    expect(result.stdout).toContain("requires a SQLite, libSQL, or D1 Default Database")
+    expect(await snapshot(root)).toEqual(before)
+  })
+
+  it("keeps an existing SQLite Default Database and explains how to register the Sync table", async () => {
+    const sqlite = "export default defineDatabase({ schema: { existing } })"
+    const root = await createProject({
+      "package.json": pnpmManifest,
+      "vite.config.ts": viteConfig('{ host: "node" }'),
+      "server/databases/default.ts": sqlite,
+      "server/databases/reporting.ts": 'export default defineDatabase({ name: "reporting", dialect: "postgresql" })',
+    })
+    const result = await add(["sync", "--no-install", "--yes"], root)
+    expect(result.exitCode, result.stdout).toBe(0)
+    expect(result.json.nextSteps.join("\n")).toContain("add it to the `schema` object")
+    expect(await readFile(join(root, "server/databases/default.ts"), "utf8")).toBe(sqlite)
   })
 
   it("adds Device by installing its package without editing vite.config.ts", async () => {
@@ -601,6 +646,16 @@ describe("vitehub add", () => {
     const again = await add(["device", "--yes"], root, pm.spawn)
     expect(again.exitCode, again.stdout).toBe(0)
     expect(again.json.status).toBe("unchanged")
+  })
+
+  it.each([[", device: false", "off"], ["", "on"]])("reports Nuxt Device %s as %s and uses that state for stack replay", async (option, enabled) => {
+    const root = await createProject({
+      "package.json": JSON.stringify({ name: "app", dependencies: { "@vite-hub/device": "*", nuxt: "~4.7.0" } }),
+      "nuxt.config.ts": `export default defineNuxtConfig({ modules: ["vite-hub/nuxt"], vitehub: { host: "node"${option} } })`,
+    })
+    const { json } = await runSetup<SetupStatus & { stack: { command: string } }>(["status", "--json"], root)
+    expect(json.features.find(feature => feature.id === "device")?.enabled).toBe(enabled)
+    expect(json.stack.command.includes("device")).toBe(enabled === "on")
   })
 
   it.each(fixtures)("adds each native feature to a copy of docs-hosts/%s once", async (fixture, host, configFile) => {
