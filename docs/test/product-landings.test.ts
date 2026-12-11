@@ -66,7 +66,11 @@ function landingContract(source: string): string[] {
   for (const heading of ["## Use it when", "## Limits", "## Next"]) {
     if (!new RegExp(`^${heading}\\s*$`, "m").test(readerBody)) problems.push(`the page has ${heading}`);
   }
-  if (!/^::support-matrix\b/m.test(readerBody)) problems.push("the page has ::support-matrix");
+  const hosts = readerBody.match(/^## Hosts[ \t]*\n([\s\S]*?)(?=^#{1,2} |(?![\s\S]))/m)?.[1] ?? "";
+  const hostTable = /^\|[^\n]+\|[ \t]*\n\|(?:[ \t]*:?-+:?[ \t]*\|)+[ \t]*\n\|[^\n]+\|/m;
+  if (!/^::support-matrix[ \t]*$/m.test(readerBody) && !hostTable.test(hosts)) {
+    problems.push("the page has ::support-matrix or a table under ## Hosts");
+  }
   if (!/^::agent-only\b/m.test(markdown)) problems.push("the page has ::agent-only");
   const words = proseWords(readerBody);
   if (words < 90 || words > 180) problems.push(`the prose has 90 to 180 words, not ${words}`);
@@ -129,7 +133,9 @@ landingTemplate: v2
 
 ${"Plain words for the reader. ".repeat(20)}
 
-::support-matrix{features="kv"}
+## Hosts
+
+::support-matrix
 ::
 
 ## Limits
@@ -158,13 +164,20 @@ describe("landing template v2", () => {
   it("requires reader-facing sections outside examples and agent-only text", () => {
     const hidden = v2Fixture
       .replace("## Limits", "~~~md\n## Limits\n~~~")
-      .replace('::support-matrix{features="kv"}\n::\n', "")
-      .replace("::agent-only\n", '::agent-only\n::support-matrix{features="kv"}\n');
-    expect(landingContract(hidden)).toEqual(["the page has ## Limits", "the page has ::support-matrix"]);
+      .replace("::support-matrix\n::\n", "")
+      .replace("::agent-only\n", "::agent-only\n::support-matrix\n");
+    expect(landingContract(hidden)).toEqual(["the page has ## Limits", "the page has ::support-matrix or a table under ## Hosts"]);
   });
 
   it("accepts a page that follows the template", () => {
     expect(landingContract(v2Fixture)).toEqual([]);
+  });
+
+  it("accepts a host table and rejects unsupported support matrix options", () => {
+    const table = "| Feature | Host requirement |\n| --- | --- |\n| Local files | Runtime disk access |";
+    expect(landingContract(v2Fixture.replace("::support-matrix\n::", table))).toEqual([]);
+    const unsupported = v2Fixture.replace("::support-matrix", '::support-matrix{rows="runtime-helpers"}');
+    expect(landingContract(unsupported)).toEqual(["the page has ::support-matrix or a table under ## Hosts"]);
   });
 
   it("names each part that a page leaves out", () => {
@@ -178,7 +191,7 @@ describe("landing template v2", () => {
       "the hero sets install",
       "no ::code-tree repeats the demo code",
       "the page has ## Limits",
-      "the page has ::support-matrix",
+      "the page has ::support-matrix or a table under ## Hosts",
       "the page has ::agent-only",
     ]);
   });
