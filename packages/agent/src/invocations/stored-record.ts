@@ -1,0 +1,130 @@
+import { invariantError } from "@vite-hub/internal/invariant"
+import * as v from "valibot"
+
+import type { AgentInvocationRecord, AgentInvocationStoreCreateInput, AgentInvocationSummary } from "../invocations.ts"
+import type { RuntimeDiagnosticError, TraceEventLogEntry } from "@vite-hub/runtime"
+
+const invocationStatusSchema = v.picklist(["pending", "running", "completed", "failed", "cancelled"])
+
+const workflowBindingSchema = v.object({
+  id: v.optional(v.string()),
+  name: v.string(),
+  provider: v.string(),
+})
+
+const annotationValueSchema = v.nullable(v.union([v.boolean(), v.number(), v.string()]))
+
+const observationLimitsSchema = v.object({
+  flushTimeoutMs: v.number(),
+  maxBytes: v.number(),
+  maxCount: v.number(),
+  maxStringLength: v.number(),
+})
+
+const runtimeDiagnosticErrorSchema: v.GenericSchema<RuntimeDiagnosticError> = v.lazy(() => v.object({
+  cause: v.optional(runtimeDiagnosticErrorSchema),
+  code: v.optional(v.union([v.number(), v.string()])),
+  details: v.optional(v.record(v.string(), v.unknown())),
+  docs: v.optional(v.string()),
+  errors: v.optional(v.array(runtimeDiagnosticErrorSchema)),
+  fix: v.optional(v.string()),
+  message: v.string(),
+  name: v.optional(v.string()),
+  requestId: v.optional(v.string()),
+  sources: v.optional(v.array(v.string())),
+  stack: v.optional(v.string()),
+  status: v.optional(v.union([v.number(), v.string()])),
+  statusCode: v.optional(v.union([v.number(), v.string()])),
+}))
+
+const traceContextSchema = v.object({
+  id: v.string(),
+  parentId: v.optional(v.string()),
+  sampled: v.optional(v.boolean()),
+})
+
+const traceActivityContextSchema = v.object({
+  owner: v.picklist(["agent", "vitehub"]),
+  phase: v.picklist(["delivery", "execution", "setup", "teardown"]),
+})
+
+const traceEventPayloadSchema = v.variant("visibility", [
+  v.object({ value: v.unknown(), visibility: v.literal("public") }),
+  v.object({ summary: v.string(), visibility: v.literal("summary") }),
+  v.object({ visibility: v.literal("redacted") }),
+  v.object({ visibility: v.literal("private") }),
+])
+
+const traceEventLogEntrySchema: v.GenericSchema<TraceEventLogEntry> = v.object({
+  activity: v.optional(traceActivityContextSchema),
+  attributes: v.optional(v.record(v.string(), v.unknown())),
+  name: v.string(),
+  payload: v.optional(traceEventPayloadSchema),
+  sequence: v.number(),
+  timestamp: v.string(),
+  trace: v.optional(traceContextSchema),
+  type: v.picklist(["approval", "capability", "error", "lifecycle", "policy", "run"]),
+})
+
+const storedSummaryEntries = {
+  agentName: v.optional(v.string()),
+  annotations: v.optional(v.record(v.string(), annotationValueSchema)),
+  cancelNotEnforcedBy: v.optional(v.string()),
+  cancelRequestedAt: v.optional(v.string()),
+  cancelWarningOwnerId: v.optional(v.string()),
+  cancelWarningPending: v.optional(v.boolean()),
+  cancelledAt: v.optional(v.string()),
+  capabilityIds: v.optional(v.array(v.string())),
+  channelId: v.optional(v.string()),
+  completedAt: v.optional(v.string()),
+  createdAt: v.string(),
+  error: v.optional(runtimeDiagnosticErrorSchema),
+  executionMode: v.optional(v.picklist(["inline", "workflow"])),
+  failedAt: v.optional(v.string()),
+  id: v.string(),
+  observationLimits: v.optional(observationLimitsSchema),
+  observationsTruncated: v.optional(v.boolean()),
+  origin: v.optional(v.string()),
+  retryPending: v.optional(v.boolean()),
+  startedAt: v.optional(v.string()),
+  status: invocationStatusSchema,
+  threadId: v.optional(v.string()),
+  title: v.optional(v.string()),
+  titleSequence: v.optional(v.number()),
+  traceId: v.string(),
+  updatedAt: v.string(),
+  workflow: v.optional(workflowBindingSchema),
+}
+
+const storedSummarySchema = v.object(storedSummaryEntries)
+
+const storedRecordSchema = v.object({
+  ...storedSummaryEntries,
+  observations: v.array(traceEventLogEntrySchema),
+})
+
+function parseStoredJson(raw: string, store: string, field: string): unknown {
+  try {
+    return JSON.parse(raw)
+  }
+  catch {
+    throw invariantError(`${store} Agent Invocation ${field} is not valid JSON.`)
+  }
+}
+
+export function parseStoredAgentInvocationRecord(raw: string, sequence: unknown, store: string): AgentInvocationRecord {
+  const parsed = v.safeParse(storedRecordSchema, parseStoredJson(raw, store, "record"))
+  if (!parsed.success) {
+    throw invariantError(`${store} Agent Invocation record has an invalid shape.`)
+  }
+  const stored: AgentInvocationStoreCreateInput = parsed.output
+  return { ...stored, cursor: String(sequence) }
+}
+
+export function parseStoredAgentInvocationSummary(raw: string, sequence: unknown, store: string): AgentInvocationSummary {
+  const parsed = v.safeParse(storedSummarySchema, parseStoredJson(raw, store, "summary"))
+  if (!parsed.success) {
+    throw invariantError(`${store} Agent Invocation summary has an invalid shape.`)
+  }
+  return { ...parsed.output, cursor: String(sequence) }
+}

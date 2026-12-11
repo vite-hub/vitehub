@@ -7095,26 +7095,6 @@
     },
     {
       "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/agent/src/invocations/d1.ts",
-      "fingerprint": "2b4a505d21a2738cdc2f8e2bb1ec18dc7781091f6c4c1d503ea0cef4e3108d1a"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/agent/src/invocations/d1.ts",
-      "fingerprint": "88070d05070f4633fd921c352fa633428e20bc747adf94be57d15faad610156e"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/agent/src/invocations/postgres-store.ts",
-      "fingerprint": "0dc366de38490fca388b44cca10c2f53ac68c5e59c1301f0f40c0eb00faa3e48"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/agent/src/invocations/postgres-store.ts",
-      "fingerprint": "475ec700b0419f7356a331a87f4d81c6f72609e20d772263a779cc401d370556"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
       "file": "packages/blob/src/drivers/fs.ts",
       "fingerprint": "41537cc339b3789a1f5a17ea7ac98b4cd56b2f16ceefc291fff42cf28a70f070"
     },
