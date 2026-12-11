@@ -83,7 +83,7 @@ export const examples: readonly Example[] = [
     description:
       "Detects Nuxt sites on the Bluesky firehose, captures Chromium screenshots, and serves a live dashboard. Runs the same codebase on Cloudflare Workers, Vercel, and Docker.",
     builtWith: ["Daemon", "Queue", "Browser", "Schedule", "Channels", "Connections", "Database", "Blob", "Forms", "KV", "Rate Limit"],
-    website: "https://tidepool.onmax.me",
+    website: "https://tidepool.vitehub.dev",
     kind: "project",
     status: "published",
     preview: {
