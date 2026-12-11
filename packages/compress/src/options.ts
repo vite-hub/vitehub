@@ -47,7 +47,7 @@ function normalizeMode(value: unknown): CompressMode {
 }
 
 function normalizeBoolean(option: "etag" | "static", value: unknown): boolean {
-  if (value === undefined) return true
+  if (value === undefined) return option === "etag"
   if (typeof value !== "boolean") {
     throw compressErrors.COMPRESS_OPTION_INVALID({
       expected: "a boolean",
@@ -143,7 +143,7 @@ export function normalizeCompressOptions(options: CompressOption | undefined): N
       etag: true,
       exclude: [],
       mode: "auto",
-      static: true,
+      static: false,
       threshold: DEFAULT_THRESHOLD,
     }
   }

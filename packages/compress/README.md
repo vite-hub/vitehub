@@ -81,7 +81,7 @@ vitehub({
 | `encodings` | `["zstd", "br", "gzip"]` | The codings that ViteHub may pick, in order of preference. |
 | `threshold` | `1024` | The smallest body size in bytes to compress. |
 | `exclude` | `[]` | Path prefixes that start with `/`. A request under one of them is not compressed. |
-| `static` | `true` | On Node, precompress static files at build time. |
+| `static` | `false` | On Node, opt in to precompress static files at build time. |
 
 An unknown key or a value of the wrong type fails the build with `COMPRESS_OPTION_INVALID`.
 
@@ -93,7 +93,7 @@ An unknown key or a value of the wrong type fails the build with `COMPRESS_OPTIO
 | `cloudflare` | Host | Server: gzip | None |
 | `vercel` | Host | Server: brotli, gzip | None |
 | `netlify` | Host | Server: brotli, gzip | None |
-| `deno` | Host | Server: brotli, gzip | None |
+| `deno` | Host | Server: gzip | None |
 
 In `auto` mode on a host other than Node, the platform compresses at its edge. ViteHub still adds the weak ETag and `304` wrapper while `etag` is `true`. In `always` mode, ViteHub removes the codings that the host cannot run. If none is left, the build fails with `COMPRESS_ENCODINGS_UNSUPPORTED`. In dev, `auto` does not compress, and `Server-Timing: vitehub-compress` marks each response. See [Compress hosts](https://vitehub.dev/docs/compress/hosts).
 

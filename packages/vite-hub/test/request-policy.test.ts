@@ -316,7 +316,7 @@ describe("request policy Vite plugin", () => {
   it("sets nitro.compressPublicAssets on Node build unless already configured", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-request-policy-compress-"))
     try {
-      const builtPlan = resolveCompressPlan(true, "node", { dev: false })!
+      const builtPlan = resolveCompressPlan({ static: true }, "node", { dev: false })!
       const devPlan = resolveCompressPlan(true, "node", { dev: true })!
       const compress = { builtPlan, devPlan, runtimeModule: "/virtual/compress/install.node.js" }
       const plugin = requestPolicyVitePlugin("node", {}, undefined, compress)

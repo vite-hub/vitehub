@@ -30,7 +30,7 @@ describe("normalizeCompressOptions", () => {
       etag: true,
       exclude: [],
       mode: "auto",
-      static: true,
+      static: false,
       threshold: 1024,
     }
     const fromTrue = normalizeCompressOptions(true)
@@ -63,7 +63,7 @@ describe("normalizeCompressOptions", () => {
       etag: true,
       exclude: [],
       mode: "off",
-      static: true,
+      static: false,
       threshold: 0,
     })
   })

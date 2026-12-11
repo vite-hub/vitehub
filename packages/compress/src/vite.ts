@@ -28,7 +28,7 @@ import {
 
 import { createCompressOperations } from "./operations.ts"
 
-import type { OperationContributionEntry } from "@vite-hub/internal/operations"
+import type { OperationContributingPlugin } from "@vite-hub/internal/operations"
 import type { Plugin } from "vite"
 import type { CompressMode, CompressOption, CompressOptions, CompressPolicy, Encoding } from "./types.ts"
 
@@ -104,6 +104,36 @@ function resolveCompressHost(config: object, explicitHost?: CompressHost): Compr
   return "node"
 }
 
+/** Registers the app's Compress plan without installing a second response wrapper. */
+export function compressOperationsPlugin(options: CompressOption, explicitHost?: CompressHost): Plugin & OperationContributingPlugin {
+  let host = explicitHost
+  let file: string | undefined
+  async function configure(config: { root?: string }) {
+    host = resolveCompressHost(config, explicitHost)
+    file = resolve(resolveViteHubProjectRoot(config.root || process.cwd()), ".vitehub/nitro/compress/operations.mjs")
+    await writeFileIfChanged(file, [
+      `import { createCompressOperations } from ${JSON.stringify(operationsModule)}`,
+      `export { createStandaloneOperationHandler } from ${JSON.stringify(operationsModule)}`,
+      `export const compressOperations = createCompressOperations(${JSON.stringify(options)}, ${JSON.stringify(host)})`,
+      "",
+    ].join("\n"))
+  }
+  return {
+    name: "vite-hub/compress-operations",
+    vitehub: {
+      operations: () => file ? [{
+        export: "compressOperations",
+        load: async () => createCompressOperations(options, host),
+        module: file,
+      }] : [],
+    },
+    config: { order: "pre", handler: configure },
+    async configResolved(config) {
+      if (resolveCompressHost(config, explicitHost) !== host) await configure(config)
+    },
+  }
+}
+
 function renderCompressNitroPlugin(
   host: CompressHost,
   builtPlan: ResolvedCompressPlan,
@@ -141,16 +171,9 @@ export function hubCompress(options: CompressOption = true, context?: HubCompres
   let writtenHost: CompressHost | undefined
   let setStaticPrecompress = false
 
-  const plugin: Plugin & { vitehub: { operations: readonly OperationContributionEntry[] } } = {
+  const plugin: Plugin = {
     name: pluginName,
     enforce: "pre",
-    vitehub: {
-      operations: [{
-        export: "compressOperations",
-        load: async () => createCompressOperations(options, explicitHost),
-        module: operationsModule,
-      }],
-    },
     config: {
       order: "pre",
       async handler(config, env) {
@@ -201,5 +224,5 @@ export function hubCompress(options: CompressOption = true, context?: HubCompres
     },
   }
 
-  return [plugin]
+  return [plugin, compressOperationsPlugin(normalized, explicitHost)]
 }

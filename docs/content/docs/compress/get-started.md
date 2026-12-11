@@ -75,13 +75,13 @@ export default defineEventHandler(() => {
 In dev, `mode: "auto"` leaves compression off. Build the app and start the output on Node, then send a request that accepts brotli.
 
 ```bash
-curl -sI -H "Accept-Encoding: br" http://localhost:3000/api/report
+curl -sD - -o /dev/null -H "Accept-Encoding: br" http://localhost:3000/api/report
 ```
 
 The reply has `Content-Encoding: br`, `Vary: Accept-Encoding`, and a weak `ETag`. Send that ETag back to get a 304 reply with no body.
 
 ```bash
-curl -sI -H "Accept-Encoding: br" -H 'If-None-Match: W/"<the ETag>"' http://localhost:3000/api/report
+curl -sD - -o /dev/null -H "Accept-Encoding: br" -H 'If-None-Match: W/"<the ETag>"' http://localhost:3000/api/report
 ```
 
 > [!TIP]

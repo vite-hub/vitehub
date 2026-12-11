@@ -3,6 +3,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { VITEHUB_DEPLOYMENT_HOST } from "@vite-hub/internal/build/vite"
+import { collectOperationContributions, createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { loadOperationContributions } from "@vite-hub/internal/operations-vite"
 import { describe, expect, it, vi } from "vitest"
 
 import {
@@ -29,6 +31,30 @@ async function runConfigResolvedHook(plugin: Plugin, config: UserConfig & { nitr
 }
 
 describe("@vite-hub/compress/vite", () => {
+  it("contributes the configured plan and uses the resolved host in the generated module", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-compress-operations-"))
+    try {
+      const plugins = hubCompress({ mode: "off", etag: false })
+      const config = { root, [VITEHUB_DEPLOYMENT_HOST]: "vercel" }
+      for (const plugin of plugins) await runConfigHook(plugin, config, { command: "build", mode: "production" })
+      const contributions = await collectOperationContributions(plugins)
+      expect(contributions).toHaveLength(1)
+      const [entry] = contributions
+      expect(await readFile(entry!.module, "utf8")).toContain('"vercel")')
+      const [loaded] = await loadOperationContributions(contributions)
+      const [runtime] = await loadOperationContributions([{ ...entry!, load: undefined }])
+      for (const result of [loaded, runtime]) {
+        if (result?.status !== "fulfilled") throw result?.reason ?? new Error("Missing Compress operations")
+        const registry = createOperationRegistry([{ operations: result.value }])
+        expect(await runOperation(registry, "compress.plan", {}, { access: { mode: "app", sections: "all" }, surface: "console", user: null }))
+          .toMatchObject({ ok: true, value: { mode: "off", etag: false } })
+      }
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
   it("exports helper entry points", () => {
     expect(typeof normalizeCompressOptions).toBe("function")
     expect(typeof resolveCompressPlan).toBe("function")
@@ -38,8 +64,8 @@ describe("@vite-hub/compress/vite", () => {
 
   it("validates options and explicit host eagerly on hubCompress()", () => {
     expect(hubCompress(false)).toEqual([])
-    expect(hubCompress()).toHaveLength(1)
-    expect(hubCompress(true, { host: "node" })).toHaveLength(1)
+    expect(hubCompress()).toHaveLength(2)
+    expect(hubCompress(true, { host: "node" })).toHaveLength(2)
     expect(hubCompress({ mode: "always" }, { host: "cloudflare" })[0]).toMatchObject({
       enforce: "pre",
       name: "@vite-hub/compress/vite",
@@ -67,7 +93,7 @@ describe("@vite-hub/compress/vite", () => {
   it("writes the Nitro plugin using ownModule (install.node on node, install on managed hosts) and skips prerender", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-compress-vite-"))
     try {
-      const [nodePlugin] = hubCompress({ exclude: ["/sse"], threshold: 512 }, { host: "node" })
+      const [nodePlugin] = hubCompress({ exclude: ["/sse"], static: true, threshold: 512 }, { host: "node" })
       expect(nodePlugin).toBeDefined()
 
       const nodeBuildConfig: UserConfig & { nitro?: Record<string, unknown> } = { root }

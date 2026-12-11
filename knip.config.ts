@@ -126,6 +126,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
     ],
   },
   comments: { ignoreDependencies: ["@vite-hub/ui"] },
+  compress: { ignoreDependencies: ["nitro"] },
   console: {
     entry: viteHubAppEntries,
     vite: false,

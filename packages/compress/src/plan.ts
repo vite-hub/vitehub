@@ -52,7 +52,7 @@ function staticPrecompressFor(enabled: boolean): StaticPrecompressOptions | fals
 
 function resolveEncodingsForHost(encodings: readonly Encoding[], host: CompressHost): Encoding[] {
   if (host === "node") return [...encodings]
-  if (host === "cloudflare") return encodings.filter(encoding => encoding === "gzip")
+  if (host === "cloudflare" || host === "deno") return encodings.filter(encoding => encoding === "gzip")
   return encodings.filter(encoding => encoding !== "zstd")
 }
 

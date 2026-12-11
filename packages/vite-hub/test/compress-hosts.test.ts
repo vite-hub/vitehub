@@ -2,7 +2,7 @@ import { existsSync } from "node:fs"
 import { readdir, readFile } from "node:fs/promises"
 import { request as httpRequest } from "node:http"
 import { join } from "node:path"
-import { brotliDecompressSync, gunzipSync, zstdDecompressSync } from "node:zlib"
+import { brotliDecompressSync, gunzipSync } from "node:zlib"
 
 import { Miniflare } from "miniflare"
 import { nitro } from "nitro/vite"
@@ -24,9 +24,11 @@ const payload = {
 }
 const payloadJson = JSON.stringify(payload)
 const publicScript = `export const asset = ${JSON.stringify("vitehub-static-asset-".repeat(160))}\n`
+const publicPdf = `%PDF-1.7\n${"static document\n".repeat(160)}`
 
 const fixtureFiles = {
   "public/app.js": publicScript,
+  "public/report.pdf": publicPdf,
   "server/routes/__vitehub_fixture_ready.ts": "export default () => 'ok'\n",
   "server/routes/api/data.ts": [
     `const body = ${JSON.stringify(payloadJson)}`,
@@ -125,7 +127,7 @@ async function startCloudflareWorker(root: string): Promise<{ worker: Miniflare,
 }
 
 describe("compress across hosts and runtimes", () => {
-  it("precompresses static assets and compresses, revalidates, and preserves internal sub-requests on built node-server", async () => {
+  it("leaves static precompression off by default and wraps dynamic responses on built node-server", async () => {
     const root = await buildApp("compress-node-build", { compress: true })
 
     const generatedPlugin = await readFile(join(root, ".vitehub/nitro/request-policy.mjs"), "utf8")
@@ -133,15 +135,19 @@ describe("compress across hosts and runtimes", () => {
 
     const publicDir = join(root, ".output/public")
     expect(existsSync(join(publicDir, "app.js"))).toBe(true)
-    expect(existsSync(join(publicDir, "app.js.br"))).toBe(true)
-    expect(existsSync(join(publicDir, "app.js.gz"))).toBe(true)
-    expect(existsSync(join(publicDir, "app.js.zst"))).toBe(true)
-    expect(brotliDecompressSync(await readFile(join(publicDir, "app.js.br"))).toString("utf8")).toBe(publicScript)
-    expect(gunzipSync(await readFile(join(publicDir, "app.js.gz"))).toString("utf8")).toBe(publicScript)
-    expect(zstdDecompressSync(await readFile(join(publicDir, "app.js.zst"))).toString("utf8")).toBe(publicScript)
+    for (const extension of ["br", "gz", "zst"]) {
+      expect(existsSync(join(publicDir, `app.js.${extension}`))).toBe(false)
+      expect(existsSync(join(publicDir, `report.pdf.${extension}`))).toBe(false)
+    }
 
     const server = await startBuiltServer(root, {})
     try {
+      for (const encoding of ["identity", "br, gzip"]) {
+        const asset = await sendRaw({ port: server.port, path: "/report.pdf", headers: { "accept-encoding": encoding } })
+        expect(asset.status).toBe(200)
+        expect(asset.headers["content-encoding"]).toBeUndefined()
+        expect(asset.body.toString("utf8")).toBe(publicPdf)
+      }
       const first = await sendRaw({
         port: server.port,
         path: "/api/data",

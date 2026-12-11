@@ -689,8 +689,8 @@ export interface ViteHubOptions {
    */
   i18n?: I18nOptions
   /**
-   * Response compression (zstd, Brotli, gzip) and ETag handling. On Node, `true` compresses dynamic responses and
-   * precompresses static assets on build. On Cloudflare, Vercel, Netlify, and Deno, `mode: "auto"` leaves compression
+   * Response compression (zstd, Brotli, gzip) and ETag handling. On Node, `true` compresses dynamic responses.
+   * On Cloudflare, Vercel, Netlify, and Deno, `mode: "auto"` leaves compression
    * to the host edge and keeps ETag validation on. Default: off. Needs `@vite-hub/compress`.
    */
   compress?: CompressOption
@@ -1735,6 +1735,10 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   const security = resolveSecurityPolicy(options.security)
   const compress = resolveCompressRequestPolicy(options.compress, plan.host)
   plugins.push(requestPolicyVitePlugin(host, options, security, compress))
+  if (options.compress) {
+    const compressOwner = requireOptionalOwner(ownerModules.compressVite, "compress")
+    plugins.push(compressOwner.compressOperationsPlugin(options.compress, plan.host))
+  }
   if (options.health) {
     const resolvedKV = options.kv && kvVite ? kvVite.resolveKVViteConfig(configuredKV, { hosting: kvHosting }).kv : false
     plugins.push(healthVitePlugin(options.health === true ? {} : options.health, {
