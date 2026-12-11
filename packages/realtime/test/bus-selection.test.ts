@@ -1,3 +1,5 @@
+import { Redis } from "ioredis"
+import postgres from "postgres"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { closeRealtimeBuses, createRealtimeNodeBus, inspectRealtimeBus, logRealtimeNodeDriver, resolveRealtimeNodeDriver, useRealtimeBus } from "../src/bus.ts"
@@ -66,6 +68,62 @@ describe("sanitized runtime bus inspection", () => {
   it("exposes the same inspectRealtimeBus helper from bus, server, and inspect modules", () => {
     expect(inspectFromServer).toBe(inspectRealtimeBus)
     expect(inspectFromInspect).toBe(inspectRealtimeBus)
+  })
+
+  it("does not infer an active bus from unrelated Redis configuration", () => {
+    vi.stubEnv("REDIS_URL", "redis://cache")
+    expect(inspectRealtimeBus()).toMatchObject({ driver: null, scope: "in-process", source: null, status: "idle" })
+    expect(inspectRealtimeBus("auto")).toMatchObject({ driver: "redis", scope: "shared", status: "idle" })
+    expect(inspectRealtimeBus().driver).toBeNull()
+  })
+
+  it.each(["postgres", "redis"] as const)("reports the result of the first %s subscription", async (driver) => {
+    const subscription = Promise.withResolvers<void>()
+    const subscribe = vi.fn(() => subscription.promise)
+    if (driver === "redis") {
+      vi.spyOn(Redis.prototype, "connect").mockResolvedValue(undefined)
+      vi.spyOn(Redis.prototype, "subscribe").mockImplementation(async () => {
+        await subscribe()
+        return 1
+      })
+      vi.spyOn(Redis.prototype, "quit").mockResolvedValue("OK")
+    }
+    const transaction = async () => []
+    const sql = Object.assign(transaction, {
+      options: postgres().options,
+      begin: async (run: (transaction: () => Promise<never[]>) => Promise<void>) => await run(transaction),
+      listen: async () => {
+        await subscribe()
+        return { unlisten: async () => {} }
+      },
+      end: async () => {},
+    })
+    const options = { databases: async () => ({ default: { db: { $client: sql } } }), env: { REDIS_URL: "redis://cache" } }
+    const bus = await useRealtimeBus(driver, options)
+    expect(bus).toBeDefined()
+    expect(inspectRealtimeBus()).toMatchObject({ driver, status: "idle" })
+    const subscribing = bus!.subscribe(() => {})
+    expect(subscribe).toHaveBeenCalledOnce()
+    expect(inspectRealtimeBus()).toMatchObject({ driver, status: "connecting" })
+
+    const failure = new Error("subscription rejected by service: private details")
+    subscription.reject(failure)
+    await expect(subscribing).rejects.toBe(failure)
+    expect(inspectRealtimeBus()).toMatchObject({ driver, status: "error", errorCode: "REALTIME_BUS_CONNECT_FAILED" })
+    expect(JSON.stringify(inspectRealtimeBus())).not.toContain("private details")
+    await closeRealtimeBuses()
+
+    const nextSubscription = Promise.withResolvers<void>()
+    subscribe.mockImplementation(() => nextSubscription.promise)
+    const nextBus = await useRealtimeBus(driver, options)
+    const next = nextBus!.subscribe(() => {})
+    expect(inspectRealtimeBus()).toMatchObject({ driver, status: "connecting" })
+    expect(inspectRealtimeBus()).not.toHaveProperty("errorCode")
+    nextSubscription.resolve()
+    await next
+    expect(inspectRealtimeBus()).toMatchObject({ driver, status: "connected" })
+    await nextBus!.close()
+    expect(inspectRealtimeBus()).toMatchObject({ driver, status: "closed" })
   })
 
   it("returns resolved driver, scope, namespace, config source label, and status without leaking URLs or secrets", () => {
@@ -218,5 +276,12 @@ describe("sanitized runtime bus inspection", () => {
       status: "closed",
       errorCode: "REALTIME_BUS_CONNECT_FAILED",
     })
+
+    const retryDb = Promise.withResolvers<{ default: { db: object } }>()
+    const retry = useRealtimeBus("auto", { databases: () => retryDb.promise, namespace: "wiki" })
+    expect(inspectRealtimeBus()).toMatchObject({ driver: "postgres", status: "connecting" })
+    expect(inspectRealtimeBus()).not.toHaveProperty("errorCode")
+    retryDb.reject(new Error("still unavailable"))
+    await expect(retry).rejects.toThrow("still unavailable")
   })
 })

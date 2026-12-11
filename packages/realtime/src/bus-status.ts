@@ -55,22 +55,6 @@ export interface RealtimeBusStatus {
   errorCode?: string
 }
 
-interface RecordedBusConfig {
-  driver: RealtimeNodeDriver
-  database?: boolean
-  namespace?: string
-  shared?: boolean
-}
-
-interface TrackedBusState {
-  driver: RealtimeBusDriver | null
-  scope: RealtimeBusScope
-  namespace: string
-  source: RealtimeBusSource | null
-  status: RealtimeBusConnectionStatus
-  errorCode?: string
-}
-
 const postgresUrl = /^postgres(?:ql)?:\/\//i
 
 function readVariable(env: Record<string, string | undefined>, name: string): string | undefined {
@@ -115,8 +99,9 @@ export function resolveRealtimeNodeDriver(
 
 const busStatusKey: unique symbol = Symbol.for("vitehub.realtime.busStatus")
 interface BusStatusStore {
-  defaultConfig?: RecordedBusConfig
-  states: Map<RealtimeNodeDriver, TrackedBusState>
+  startup?: { driver: RealtimeNodeDriver, state: RealtimeBusStatus }
+  activeDriver?: RealtimeNodeDriver
+  states: Map<RealtimeNodeDriver, RealtimeBusStatus>
 }
 
 // SAFETY: This module owns the process slot shared by the separately bundled handler, server helper, and Nitro plugin.
@@ -127,16 +112,18 @@ function busStatusStore(): BusStatusStore {
   return statusScope[busStatusKey]
 }
 
-export function recordRealtimeBusConfig(driver: RealtimeNodeDriver, options: { database?: boolean, namespace?: string, shared?: boolean }): void {
-  busStatusStore().defaultConfig = {
-    driver,
-    ...(options.database !== undefined ? { database: options.database } : {}),
-    ...(options.namespace !== undefined ? { namespace: options.namespace } : {}),
-    ...(options.shared !== undefined ? { shared: options.shared } : {}),
-  }
+export function recordRealtimeBusConfig(driver: RealtimeNodeDriver, options: InspectRealtimeBusOptions): void {
+  busStatusStore().startup = { driver, state: resolveSanitizedStatus(driver, options) }
 }
 
-export function setTrackedRealtimeBusState(requestedDriver: RealtimeNodeDriver, state: TrackedBusState): void {
+export function beginTrackedRealtimeBus(driver: RealtimeNodeDriver, options: InspectRealtimeBusOptions): RealtimeBusStatus {
+  const initial = resolveSanitizedStatus(driver, options)
+  busStatusStore().activeDriver = driver
+  setTrackedRealtimeBusState(driver, initial.status === "idle" ? { ...initial, status: "connecting" } : initial)
+  return initial
+}
+
+export function setTrackedRealtimeBusState(requestedDriver: RealtimeNodeDriver, state: RealtimeBusStatus): void {
   busStatusStore().states.set(requestedDriver, state)
 }
 
@@ -150,7 +137,8 @@ export function markTrackedRealtimeBusesClosed(): void {
 
 export function resetTrackedRealtimeBusStatus(): void {
   const store = busStatusStore()
-  store.defaultConfig = undefined
+  store.startup = undefined
+  store.activeDriver = undefined
   store.states.clear()
 }
 
@@ -159,7 +147,7 @@ export function sanitizedRealtimeBusErrorCode(error: unknown): string {
   return "REALTIME_BUS_CONNECT_FAILED"
 }
 
-function resolveSanitizedStatus(driver: RealtimeNodeDriver, options: InspectRealtimeBusOptions): TrackedBusState {
+function resolveSanitizedStatus(driver: RealtimeNodeDriver, options: InspectRealtimeBusOptions): RealtimeBusStatus {
   const namespace = resolveRealtimeNamespace(options.namespace, options.env)
   try {
     const choice = resolveRealtimeNodeDriver(driver, options)
@@ -187,28 +175,15 @@ function resolveSanitizedStatus(driver: RealtimeNodeDriver, options: InspectReal
 }
 
 /**
- * Returns a sanitized snapshot of the Realtime Node bus configuration and connection status for inspection.
- * Never returns raw connection URLs, credentials, or unsanitized driver errors.
+ * Returns the recorded Realtime Node bus status. Without a recorded bus, `driver` is null.
+ * Pass a driver or options to preview configuration instead of reading live state. The snapshot omits secrets.
  */
 export function inspectRealtimeBus(driver?: RealtimeNodeDriver, options?: InspectRealtimeBusOptions): RealtimeBusStatus {
-  const store = busStatusStore()
-  const effectiveDriver = driver ?? store.defaultConfig?.driver ?? "auto"
-  const effectiveOptions: InspectRealtimeBusOptions = options ?? (driver === undefined && store.defaultConfig
-    ? {
-        ...(store.defaultConfig.database !== undefined ? { database: store.defaultConfig.database } : {}),
-        ...(store.defaultConfig.namespace !== undefined ? { namespace: store.defaultConfig.namespace } : {}),
-        ...(store.defaultConfig.shared !== undefined ? { shared: store.defaultConfig.shared } : {}),
-      }
-    : {})
-  const resolved = resolveSanitizedStatus(effectiveDriver, effectiveOptions)
-  if (effectiveOptions.env !== undefined) return { ...resolved }
-  const tracked = store.states.get(effectiveDriver)
-  if (!tracked) return { ...resolved }
-  if (tracked.driver === resolved.driver && tracked.namespace === resolved.namespace && tracked.source === resolved.source) {
-    return { ...tracked }
-  }
-  if (tracked.status === "error" && resolved.status === "idle") {
-    return { ...tracked }
-  }
-  return { ...resolved }
+  if (driver !== undefined || options !== undefined) return resolveSanitizedStatus(driver ?? "auto", options ?? {})
+  const { activeDriver, startup, states } = busStatusStore()
+  const selectedDriver = startup?.driver ?? activeDriver
+  const tracked = selectedDriver && states.get(selectedDriver)
+  if (tracked) return { ...tracked }
+  if (startup) return { ...startup.state }
+  return { driver: null, scope: "in-process", namespace: "default", source: null, status: "idle" }
 }

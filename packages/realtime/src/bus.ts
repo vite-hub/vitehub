@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 
 import { decodeRealtimeBusMessage, encodeRealtimeBusMessage } from "./bus-protocol.ts"
 import {
+  beginTrackedRealtimeBus,
   inspectRealtimeBus,
   markTrackedRealtimeBusesClosed,
   realtimeNamespaceVariable,
@@ -108,51 +109,44 @@ function buses(): Map<RealtimeNodeDriver, Promise<RealtimeBus | undefined>> {
 export function useRealtimeBus(driver: RealtimeNodeDriver = "auto", options: RealtimeNodeBusOptions = {}): Promise<RealtimeBus | undefined> {
   const existing = buses().get(driver)
   if (existing) return existing
-  const track = options.env === undefined
-  const namespace = resolveRealtimeNamespace(options.namespace, options.env)
-  const initial = track
-    ? inspectRealtimeBus(driver, { database: !!options.databases, namespace: options.namespace, shared: options.shared })
-    : undefined
-  if (track && initial) {
-    recordRealtimeBusConfig(driver, { database: !!options.databases, namespace: options.namespace, shared: options.shared })
-    setTrackedRealtimeBusState(driver, initial.status === "idle" ? { ...initial, status: "connecting" } : initial)
+  const initial = beginTrackedRealtimeBus(driver, { database: !!options.databases, env: options.env, namespace: options.namespace, shared: options.shared })
+  let closed = false
+  const update = (status: RealtimeBusConnectionStatus, error?: unknown) => {
+    if (closed || buses().get(driver) !== pending) return
+    setTrackedRealtimeBusState(driver, status === "error"
+      ? { ...initial, status, errorCode: sanitizedRealtimeBusErrorCode(error) }
+      : { ...initial, status })
   }
-  const pending = createRealtimeNodeBus(driver, options)
-  buses().set(driver, pending)
-  pending.then((bus) => {
-    if (!track || !initial || buses().get(driver) !== pending) return
-    if (!bus) {
-      setTrackedRealtimeBusState(driver, { driver: "memory", scope: "in-process", namespace, source: "memory", status: "in-process" })
-      return
-    }
-    setTrackedRealtimeBusState(driver, {
-      driver: bus.authority,
-      scope: "shared",
-      namespace,
-      source: initial.source,
-      status: "connected",
-    })
+  const pending = createRealtimeNodeBus(driver, options).then((bus) => {
+    if (!bus) return undefined
+    update("idle")
     bus.onClose(async () => {
-      setTrackedRealtimeBusState(driver, {
-        driver: bus.authority,
-        scope: "shared",
-        namespace,
-        source: initial.source,
-        status: "closed",
-      })
+      update("closed")
+      closed = true
     })
+    let started = false
+    return {
+      ...bus,
+      async subscribe(listener, resubscribed) {
+        if (started) return await bus.subscribe(listener, resubscribed)
+        started = true
+        update("connecting")
+        try {
+          await bus.subscribe(listener, resubscribed)
+          update("connected")
+        }
+        catch (error) {
+          update("error", error)
+          throw error
+        }
+      },
+    } satisfies RealtimeBus
   }, (error: unknown) => {
+    update("error", error)
     if (buses().get(driver) === pending) buses().delete(driver)
-    if (!track || !initial) return
-    setTrackedRealtimeBusState(driver, {
-      driver: initial.driver,
-      scope: initial.scope,
-      namespace: initial.namespace,
-      source: initial.source,
-      status: "error",
-      errorCode: sanitizedRealtimeBusErrorCode(error),
-    })
+    throw error
   })
+  buses().set(driver, pending)
   return pending
 }
 
