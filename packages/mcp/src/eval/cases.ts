@@ -123,16 +123,14 @@ export async function loadCases(source: string | URL | McpEvalCase[]): Promise<{
 
 function compilePattern(pattern: string): RegExp | undefined {
   try {
-    return new RegExp(pattern)
+    return new RegExp(pattern, "u")
   }
   catch {
     return undefined
   }
 }
 
-function resolveKeySchemas(schema: unknown, key: string): unknown[] {
-  if (schema === false) return [false]
-  if (!isRecord(schema)) return []
+function resolveKeySchemas(schema: Record<string, unknown>, key: string): unknown[] {
   const matched: unknown[] = []
   if (isRecord(schema.properties) && Object.hasOwn(schema.properties, key)) {
     matched.push(schema.properties[key])
@@ -146,6 +144,14 @@ function resolveKeySchemas(schema: unknown, key: string): unknown[] {
     matched.push(schema.additionalProperties)
   }
   return matched
+}
+
+function resolveArrayKeySchemas(schema: Record<string, unknown>, key: string): unknown[] {
+  if (key === "length") return [{ type: "integer" }]
+  if (!/^(0|[1-9][0-9]*)$/.test(key) || Number(key) >= 2 ** 32 - 1) return [false]
+  const index = Number(key)
+  if (Array.isArray(schema.prefixItems) && index < schema.prefixItems.length) return [schema.prefixItems[index]]
+  return schema.items === undefined ? [] : [schema.items]
 }
 
 function isValueMatcher(value: unknown): boolean {
@@ -169,7 +175,7 @@ function matchesSchemaType(type: unknown, value: unknown): boolean {
 
 function schemaAcceptsValue(schema: unknown, value: unknown): boolean {
   if (schema === false) return false
-  if (!isRecord(schema) || isValueMatcher(value)) return true
+  if (!isRecord(schema)) return true
   if (schema.type !== undefined && !matchesSchemaType(schema.type, value)) return false
   if (isRecord(value)) {
     for (const [childKey, childValue] of Object.entries(value)) {
@@ -181,17 +187,30 @@ function schemaAcceptsValue(schema: unknown, value: unknown): boolean {
 }
 
 function validateSchemaArg(schema: unknown, path: string, value: unknown): "ok" | "missing" | "invalid" {
-  let currentSchemas: unknown[] = [schema]
-  for (const key of path.split(".")) {
-    const nextSchemas: unknown[] = []
-    for (const current of currentSchemas) {
-      if (current === false) return "missing"
-      nextSchemas.push(...resolveKeySchemas(current, key))
+  const keys = path.split(".")
+  const matcher = isValueMatcher(value)
+  function visit(schemas: unknown[], depth: number): "ok" | "missing" | "invalid" {
+    if (schemas.includes(false)) return "missing"
+    const records = schemas.filter(isRecord)
+    if (!records.length) return "ok"
+    const key = keys[depth]
+    if (key === undefined) {
+      return matcher || records.every(leaf => schemaAcceptsValue(leaf, value)) ? "ok" : "invalid"
     }
-    if (nextSchemas.some(entry => entry === false)) return "missing"
-    currentSchemas = nextSchemas
+    let status: "missing" | "invalid" = "missing"
+    for (const kind of depth === 0 ? ["object"] : ["object", "array"]) {
+      const container = kind === "array" ? [] : {}
+      if (!records.every(current => matchesSchemaType(current.type, container))) continue
+      const children = records.flatMap(current => kind === "array"
+        ? resolveArrayKeySchemas(current, key)
+        : resolveKeySchemas(current, key))
+      const result = visit(children, depth + 1)
+      if (result === "ok") return result
+      if (result === "invalid") status = result
+    }
+    return status
   }
-  return currentSchemas.every(leaf => schemaAcceptsValue(leaf, value)) ? "ok" : "invalid"
+  return visit([schema], 0)
 }
 
 export function validateCasesAgainstTools(cases: McpEvalCase[], tools: McpEvalTool[]): string[] {
