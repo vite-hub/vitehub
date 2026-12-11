@@ -1,89 +1,56 @@
 ---
 title: Device
 layout: landing
+landingTemplate: v2
 navigation.title: Overview
 description: Use a saved server answer on reload while the browser asks the server for a fresh one.
 navigation.order: 1
 icon: i-lucide-hard-drive
 ---
 
-::product-hero{headline="Show stored server answers before the network replies." tagline="Use `openDevice()` and `useStoredFetch()` to show an account's last JSON answer, then refresh it."}
+::product-hero{install="pnpm add @vite-hub/device" headline="Show stored answers before the network replies." tagline="Call `openDevice()` from `vite-hub/device` and `useStoredFetch()` from `vite-hub/device/vue` for instant JSON reloads."}
   :landing-demo{name="device"}
 ::
 
-::code-tree
-```vue [components/ProjectList.vue] fragment
-<script setup lang="ts">
-import { useStoredFetch } from 'vite-hub/device/vue'
+## Use it when
 
-interface Project { id: string, name: string }
+| You need | Use |
+| --- | --- |
+| Read-only browser caching of JSON answers per account | Device |
+| Offline edits that sync back to SQLite | [Sync](/docs/sync) |
+| Server-side values read by key | [KV](/docs/kv) |
 
-const { data: projects, status, storedAt } = useStoredFetch<Project[]>(
-  '/api/projects',
-  { default: () => [] },
-)
-</script>
+## Hosts
 
-<template>
-  <p v-if="storedAt">Saved {{ storedAt.toLocaleString() }}.</p>
-  <p v-if="status === 'pending'">Checking for changes…</p>
-  <p v-else-if="status === 'error'">Could not load the latest projects.</p>
-  <ul>
-    <li v-for="project in projects" :key="project.id">
-      {{ project.name }}
-    </li>
-  </ul>
-</template>
-```
-
-:::framework{name="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { device: { version: '1' } },
-})
-```
-:::
-
-
-:::framework{name="Vite"}
-```ts [src/main.ts]
-import { createApp } from 'vue'
-import { openDevice } from 'vite-hub/device'
-import App from './App.vue'
-
-await openDevice({ version: '1' })
-createApp(App).mount('#app')
-```
-:::
+::support-matrix{rows="runtime-helpers"}
 ::
 
-[Install `@vite-hub/device`](/docs/device/get-started#install-device) before you use this example. In Nuxt, ViteHub Auth can name the account for you. Otherwise, [name the account in your app](/docs/device/get-started#name-the-account) so Device can save the list.
+Device runs in the browser with IndexedDB and falls back to memory, on any host.
 
-## Pick it when
+## What you get
 
-Pick Device for read-only browser caching per account. Pick Sync for offline edits, or Cache for server caching.
+- [Stored Vue reads](/docs/device/browser-api#usestoredfetch): `useStoredFetch()` caches JSON GETs without storing errors; `useStoredData()` wraps custom loaders.
+- [Account isolation](/docs/device/browser-api#setdeviceaccount): stores nothing before an account is named, and clears every tab on sign-out.
+- [Build versions](/docs/device/browser-api#opendevice): bump `version` to wipe stale shapes on deploy.
+- [Runtime inspection](/docs/device/browser-api#inspectdevice): call `inspectDevice()` for the account, storage mode, keys, and sizes.
 
-::product-features
-  :::product-feature-item{title="Stored reads for Vue" icon="i-lucide-hard-drive" to="/docs/device/browser-api#usestoredfetch"}
-  `useStoredFetch()` runs JSON GETs and never stores errors. `useStoredData()` wraps loaders. SSR shows copies after hydration.
-  :::
+## Limits
 
-  :::product-feature-item{title="One account, cleared on sign-out" icon="i-lucide-user-check" to="/docs/device/browser-api#setdeviceaccount"}
-  Stores nothing before you name an account. Switching accounts or `setDeviceAccount(null)` on sign-out clears every tab.
-  :::
+- 5 MB JSON budget across tabs; answers over 5 MB are skipped, oldest entries evict first.
+- Default `maxAge` is 7 days; `openDevice()` waits 1 second for IndexedDB before memory fallback.
+- One account at a time, JSON only, read-only, and unencrypted in IndexedDB.
 
-  :::product-feature-item{title="Size caps and build versions" icon="i-lucide-gauge" to="/docs/device/limits-and-errors#limits"}
-  Caps 5 MB across tabs; `maxAge` defaults to 7 days. `version` clears old builds; `inspectDevice()` lists stored keys.
-  :::
-
-  :::product-feature-item{title="Unencrypted, read-only cache" icon="i-lucide-shield-alert" to="/docs/device/limits-and-errors#what-a-stored-copy-is-not"}
-  IndexedDB is unencrypted; store no secrets. No offline writes; uses memory without IndexedDB.
-  :::
-::
+See [Limits and errors](/docs/device/limits-and-errors).
 
 ## Next
 
 - [Reload a stored list](/docs/device/get-started)
 - [Read the browser API](/docs/device/browser-api)
-- [Check Device limits](/docs/device/limits-and-errors)
+
+::agent-only
+Import `openDevice`, `setDeviceAccount`, `clearDevice`, and `inspectDevice` from `vite-hub/device`. Import `useStoredFetch` and `useStoredData` from `vite-hub/device/vue` (auto-imported in Nuxt). Install with `pnpm add @vite-hub/device`.
+
+In Nuxt, configure `vitehub: { device: { version: '1' } }`. In Vite, await `openDevice({ version: '1' })` before `app.mount()`. Name the active account with `setDeviceAccount(id)` or `useStoredFetch({ account })`, and clear it with `setDeviceAccount(null)` on sign-out (ViteHub Auth does both in Nuxt).
+
+Never store secrets or tokens in IndexedDB. `setDeviceAccount()` and `clearDevice()` return `[error, undefined]`. Non-2xx responses set `error` with `DEVICE_FETCH_FAILED` and leave the stored copy intact.
+::
