@@ -221,7 +221,7 @@ export function operationSection(operation: Pick<AnyOperation, "scope" | "sectio
   if (section === false) return section
   if (!isSectionId(section)) return undefined
   if (!operation.scope) return section
-  // SAFETY: Callers pass input that the operation schema accepted.
+  // SAFETY: operation.scope receives input already validated by the operation schema.
   const scope = (operation.scope as (value: unknown) => string | undefined)(input)
   return isSectionScope(scope) ? `${section}:${scope}` : section
 }
@@ -294,7 +294,7 @@ export function operationAccessDenial(operationName: string, section: string | f
 
 /** The kind of one call of an operation: a `readOnlyWhen` match makes a write operation a read. */
 export function operationCall(operation: Pick<AnyOperation, "kind" | "readOnlyWhen">, input: unknown): OperationCallKind {
-  // SAFETY: Callers pass input that the operation schema accepted.
+  // SAFETY: operation.readOnlyWhen receives input already validated by the operation schema.
   return { kind: operation.kind, readOnly: operation.readOnlyWhen?.(input as never) === true }
 }
 
