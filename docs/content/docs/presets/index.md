@@ -59,13 +59,13 @@ When you extend a preset:
 - A hook with the same name runs after the inherited hook.
 - Other arrays and option callbacks replace inherited ones.
 
-See [Agent presets and inheritance](/docs/agents/agent-presets#extend-an-agent) for the full rules.
+See [Agent presets and inheritance](/docs/presets/inheritance#extend-an-agent) for the full rules.
 
 ## Share your own preset
 
 Export a `defineAgent()` definition. If users need workflow settings, add typed `options` and a synchronous `configure` callback. Keep credentials and network calls out of `configure`.
 
-Declare `@vite-hub/agent` as a peer dependency and include instruction content and required assets explicitly. Selecting a preset does not discover files inside its package. See [Presets from a package](/docs/agents/agent-presets#presets-from-a-package) for the authoring API.
+Declare `@vite-hub/agent` as a peer dependency and include instruction content and required assets explicitly. Selecting a preset does not discover files inside its package. See [Presets from a package](/docs/presets/inheritance#presets-from-a-package) for the authoring API.
 
 If a preset needs a long-running Node host, attach one with `withAgentProcessHost()` from `vite-hub/agent/process`. List the preset subpath in the `vitehub.agent.processHost` field of your `package.json`, so ViteHub starts the host and rejects hosts that cannot run it:
 

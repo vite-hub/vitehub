@@ -13,7 +13,7 @@ Create a bot with BotFather, add `telegram()` from `vite-hub/channels/adapters` 
 
 A [Telegram bot](https://core.telegram.org/bots) is a Telegram account that a program controls through the [Bot API](https://core.telegram.org/bots/api). Telegram sends each new message to your webhook URL as an HTTPS `POST`.
 
-In ViteHub, the bot is a [Channel](/docs/agents/channels) of an Agent: a way for messages to reach it. `telegram()` builds a [Chat SDK](https://chat-sdk.dev) Telegram adapter, checks the webhook secret, and starts one Agent run (Invocation) per accepted message. ViteHub sends the answer to the same chat as a reply. You write the Agent; ViteHub owns the webhook route, the secret check, and the reply.
+In ViteHub, the bot is a [Channel](/docs/channels/agent-channels) of an Agent: a way for messages to reach it. `telegram()` builds a [Chat SDK](https://chat-sdk.dev) Telegram adapter, checks the webhook secret, and starts one Agent run (Invocation) per accepted message. ViteHub sends the answer to the same chat as a reply. You write the Agent; ViteHub owns the webhook route, the secret check, and the reply.
 
 ## Create the bot with BotFather
 
@@ -109,7 +109,7 @@ TELEGRAM_WEBHOOK_SECRET_TOKEN=your-random-secret
 AI_GATEWAY_API_KEY=your-ai-gateway-key
 ```
 
-Do not commit `.env`. Options passed to `telegram()`, such as `botToken`, win over Server Env. See [Channel Env](/docs/agents/channels#channel-env).
+Do not commit `.env`. Options passed to `telegram()`, such as `botToken`, win over Server Env. See [Channel Env](/docs/channels/agent-channels#channel-env).
 
 ## Test the bot locally
 
@@ -219,16 +219,16 @@ See [Deploy the same Agent on Cloudflare and Vercel](/docs/guides/deploy-agent-c
 
 ## Limits
 
-- **Mentions.** In a direct chat, the bot answers every message. In a group, it answers only messages that mention it. To also answer replies in a thread that the bot already joined, set `messages: { replyToSubscribedThreads: true }`. Read [Answer replies in subscribed threads](/docs/agents/channel-messages#answer-replies-in-subscribed-threads).
+- **Mentions.** In a direct chat, the bot answers every message. In a group, it answers only messages that mention it. To also answer replies in a thread that the bot already joined, set `messages: { replyToSubscribedThreads: true }`. Read [Answer replies in subscribed threads](/docs/channels/messages#answer-replies-in-subscribed-threads).
 - **Other bots.** ViteHub ignores messages from other bots, so two bots do not answer each other without end. Set `messages: { allowBots: true }` to change this.
 - **Allowed users.** `allowedUserIds` is a filter, not sign-in. A Telegram user ID is not a trusted identity for your app. When the Agent reads private data, resolve a trusted [Invoker](/docs/agents/trusted-invokers) first.
-- **History.** Telegram keeps only 100 messages for seven days for a bot. With durable Agent State, ViteHub also keeps a transcript of each chat. Read [Keep transcripts](/docs/agents/channel-conversations#keep-transcripts).
+- **History.** Telegram keeps only 100 messages for seven days for a bot. With durable Agent State, ViteHub also keeps a transcript of each chat. Read [Keep transcripts](/docs/channels/conversations#keep-transcripts).
 - **Polling.** The generated routes serve webhook mode. With `mode: 'polling'`, `channels sync` plans to remove the webhook, and your app must start the listener itself with `createTelegramPollingRouteHandler()` from `vite-hub/agent/server`.
 - **Proof.** ViteHub has contract tests for the Telegram Channel and its webhook route. It does not run a deployed Telegram bot in CI.
 
 ## Next steps
 
-- [Agent Channels](/docs/agents/channels): admission, delivery, attachments, and Channel instructions.
+- [Agent Channels](/docs/channels/agent-channels): admission, delivery, attachments, and Channel instructions.
 - [Trusted Invokers](/docs/agents/trusted-invokers): pass a trusted identity to the Agent.
 - [Learn to build with Agents](/docs/agents/get-started): add tools and Workspaces to the same Agent.
 - [Build an AI Slack bot](/docs/guides/slack-ai-bot) and [Build an AI Discord bot](/docs/guides/discord-ai-bot) with the same Agent file.
