@@ -18,6 +18,7 @@ import { resolveSecurityPolicy } from "../src/security-vite.ts"
 import { hubEnv } from "@vite-hub/env/vite"
 import { resolveCompressPlan } from "@vite-hub/compress/vite"
 import { installCompress } from "../../compress/src/runtime/install.node.ts"
+import type { ViteHubOptions } from "../src/index.ts"
 import { viteHubPlugins } from "../src/plugins.ts"
 import { markCmsStoreFeaturesResolved } from "../src/internal/cms-store-features.ts"
 import { isNitroOrderPlugin } from "../src/nitro-order.ts"
@@ -344,7 +345,8 @@ describe("request policy Vite plugin", () => {
       if (entry && typeof entry === "object" && "name" in entry) return [entry as Plugin]
       return []
     })
-    const plugins = flatten(viteHubPlugins(markCmsStoreFeaturesResolved({ host: "node", env: false, compress: true })))
+    const options: ViteHubOptions = { host: "node", env: false, compress: true }
+    const plugins = flatten(viteHubPlugins(markCmsStoreFeaturesResolved(options)))
     const names = plugins.map(plugin => plugin.name)
     expect(names).toContain("vite-hub/request-policy")
     expect(names).not.toContain("@vite-hub/compress/vite")
