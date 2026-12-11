@@ -93,7 +93,7 @@
     "@types/node": "catalog:tooling",
     "@vite-hub/internal": "workspace:*",
     "esbuild": "catalog:tooling",
-    "evlog": "2.37.1",
+    "evlog": "2.40.1",
     "fast-check": "catalog:tooling",
     "miniflare": "4.20260730.0",
     "nitro": "catalog:unjs",

@@ -43,7 +43,7 @@
     "@vite-hub/workspace": "workspace:*",
     "@workflow/builders": "catalog:workflow",
     "drizzle-orm": "catalog:database",
-    "emulate": "0.14.0",
+    "emulate": "0.15.0",
     "h3": "catalog:unjs",
     "knip": "catalog:tooling",
     "nitro": "catalog:unjs",

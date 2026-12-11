@@ -84,7 +84,7 @@
     "@vite-hub/internal": "workspace:*",
     "advocaat": "catalog:ai",
     "ai": "catalog:ai",
-    "emulate": "0.14.0",
+    "emulate": "0.15.0",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",
     "vite-plus": "catalog:tooling",
