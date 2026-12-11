@@ -38,7 +38,7 @@ Definitions need Queue and a SQLite-compatible Default Database, not Postgres. [
 ## Limits
 
 - `debounce` is at most 24 hours on every host.
-- Each delivery makes up to 4 attempts with a 10-second receiver timeout, and a stuck `sending` run frees after 70 seconds.
+- Queued deliveries make up to 4 attempts. The receiver timeout is 10 seconds, and a stuck `sending` run frees after 70 seconds.
 - Retention keeps `sent` and `cancelled` deliveries for 7 days and `dead` ones for 30 days.
 
 See [Limits and errors](/docs/webhooks/limits-and-errors).
@@ -50,7 +50,7 @@ See [Limits and errors](/docs/webhooks/limits-and-errors).
 - [Read the server API](/docs/webhooks/server-api)
 
 ::agent-only
-Use Webhooks to send signed outbound events from `server/webhooks/<name>.ts` via `defineWebhook()` and `sendWebhook()` from `vite-hub/webhooks`. Install `@vite-hub/webhooks` along with Queue and a SQLite, libSQL, or D1 Default Database.
+Use Webhooks to send signed outbound events from `server/webhooks/<name>.ts` via `defineWebhook()` and `sendWebhook()` from `vite-hub/webhooks`. Install `@vite-hub/webhooks`. Definitions also need Queue and a SQLite, libSQL, or D1 Default Database.
 
 Pass server env variable names for `url` and `secret` in `defineWebhook()`, never literal secrets. Handle `[error, delivery]` tuples from `sendWebhook()`; treat `WEBHOOKS_URL_UNSET` or `WEBHOOKS_SECRET_UNSET` explicitly when optional in previews. To verify incoming webhooks in a plain route without Channels, use `verifyWebhook()` from `vite-hub/env`.
 

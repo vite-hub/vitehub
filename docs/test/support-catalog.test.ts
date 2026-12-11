@@ -10,7 +10,8 @@ import {
   supportLevel,
   supportMatrixCatalogHosts,
   supportMatrixGroups,
-  supportMatrixGroupsFor,
+  supportMatrixGroupsForRows,
+  supportMatrixHosts,
 } from "../app/data/support-matrix";
 
 const catalogGroups = ["server-primitives", "application-features"] as const;
@@ -36,7 +37,7 @@ describe("support matrix and feature catalog", () => {
     const page = readFileSync(resolve(import.meta.dirname, "../content/docs/webhooks/index.md"), "utf8");
     const scope = /^::support-matrix\{scope="(webhooks)"\}$/m.exec(page)?.[1];
     expect(scope).toBe("webhooks");
-    const rows = supportMatrixGroupsFor(scope === "webhooks" ? scope : undefined).flatMap((group) => group.rows);
+    const rows = supportMatrixGroupsForRows(undefined, scope === "webhooks" ? scope : undefined).flatMap((group) => group.rows);
     expect(rows.map((row) => row.id)).toEqual(["webhooks"]);
     expect(rows[0]?.values).toMatchObject({
       local: { status: "local", display: "Dev Queue + SQLite" },
@@ -47,8 +48,28 @@ describe("support matrix and feature catalog", () => {
       deno: { status: "none" },
     });
     expect(rows[0]?.description).toContain("Postgres is not supported");
-    expect(supportMatrixGroupsFor()).toBe(supportMatrixGroups);
   });
+
+  it("scopes the Gateways landing to Gateway support on every host", () => {
+    const landing = readFileSync(resolve(import.meta.dirname, "../content/docs/gateways/index.md"), "utf8");
+    const rows = /^::support-matrix\{rows="([^"]+)"\}$/m.exec(landing)?.[1];
+    expect(rows).toBe("gateways");
+    const selected = supportMatrixGroupsForRows(rows).flatMap((group) => group.rows);
+    expect(selected.map((row) => row.id)).toEqual(["gateways"]);
+    for (const { id } of supportMatrixHosts) {
+      expect(selected[0]?.values[id]).toMatchObject({ status: "package", display: "HTTP API" });
+    }
+    expect(selected[0]?.values.cloudflare.detail).toContain("Worker binding credentials");
+    expect(supportMatrixGroupsForRows()).toBe(supportMatrixGroups);
+  });
+
+  it.each(["gateways, kv,queue", "gateways kv queue"])(
+    "scopes the matrix to multiple rows: %s",
+    (rows) => {
+      const selected = supportMatrixGroupsForRows(rows).flatMap((group) => group.rows);
+      expect(selected.map((row) => row.id).sort()).toEqual(["gateways", "kv", "queue"]);
+    },
+  );
 
   it("has one row for every catalog feature", () => {
     const ids = catalogRows().map((row) => rowFeatures[row.id] ?? row.id);

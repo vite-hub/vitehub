@@ -2,7 +2,7 @@
 import {
   supportLevels,
   supportMatrixGroups,
-  supportMatrixGroupsFor,
+  supportMatrixGroupsForRows,
   supportMatrixHosts,
   supportMatrixStatuses,
   type SupportMatrixCell,
@@ -12,6 +12,7 @@ import {
 type MatrixRow = SupportMatrixRow & { cells: SupportMatrixCell[]; group: string };
 
 const props = defineProps<{ rows?: string; scope?: "webhooks" }>();
+const scoped = computed(() => props.rows !== undefined || props.scope !== undefined);
 const hosts = supportMatrixHosts;
 const coverageGroup = "Server primitives";
 const NuxtLink = resolveComponent("NuxtLink");
@@ -21,22 +22,16 @@ const filter = ref("");
 const differing = ref(false);
 const hoveredColumn = ref<number>();
 const highlighted = computed(() => hosts.findIndex((host) => host.id === route.query.host));
-const selectedRows = computed(() =>
-  props.rows === undefined ? undefined : new Set(props.rows.split(",").map((id) => id.trim())),
-);
-const scoped = computed(() => props.scope !== undefined || selectedRows.value !== undefined);
 const groups = computed(() =>
-  supportMatrixGroupsFor(props.scope).map((group) => ({
+  supportMatrixGroupsForRows(props.rows, props.scope).map((group) => ({
     ...group,
-    rows: group.rows
-      .filter((row) => !selectedRows.value || selectedRows.value.has(row.id))
-      .map(
-        (row): MatrixRow => ({
-          ...row,
-          group: group.label,
-          cells: hosts.map((host) => row.values[host.id]),
-        }),
-      ),
+    rows: group.rows.map(
+      (row): MatrixRow => ({
+        ...row,
+        group: group.label,
+        cells: hosts.map((host) => row.values[host.id]),
+      }),
+    ),
   })),
 );
 const rows = computed(
@@ -45,6 +40,7 @@ const rows = computed(
 const total = computed(() => groups.value.reduce((count, group) => count + group.rows.length, 0));
 
 const visible = computed(() => {
+  if (scoped.value) return groups.value;
   const needle = filter.value.trim().toLowerCase();
   return groups.value
     .map((group) => ({
@@ -220,7 +216,7 @@ function describe(cell: SupportMatrixCell) {
         </thead>
 
         <tbody v-for="group of visible" :key="group.label">
-          <tr v-if="!selectedRows">
+          <tr v-if="!scoped">
             <th
               :id="group.anchor"
               :colspan="hosts.length + 1"
