@@ -8,6 +8,7 @@ import { invariantError } from "@vite-hub/internal/invariant"
 import { buildRunnableTutorial, noWorkspaceVersions, readWorkspaceVersions } from "./build.ts"
 import { tutorialPageFacts } from "./learn.ts"
 import { buildPlaygroundTemplates, snapshotSources } from "./playground.ts"
+import { writeProjectManifests } from "./projects.ts"
 import { buildTutorialSnapshots, readTutorialSnapshots, tutorialSnapshotInputs } from "./snapshots.ts"
 import { checkRunnableIds, checkWorkspacePage, checkWorkspacePageIds, learnLessonSource, pageExamples, playgroundExampleSources, renderExamples, workspacePageModule, workspacePages, workspacePageSlug, workspaceTabComponent } from "./workspaces.ts"
 
@@ -106,7 +107,8 @@ export async function setupDocsRunnable(options: DocsRunnableOptions, input: { n
   }
   const buildSnapshots = sources.length > 0 && !Reflect.get(nuxt.options, "_prepare") && (process.env.TUTORIAL_SNAPSHOTS ?? (nuxt.options.dev ? "0" : "1")) === "1"
   let built: Promise<void> | undefined
-  nuxt.hook("app:templates", () => {
+  nuxt.hook("app:templates", async () => {
+    if (nuxt.options.dev) await writeProjects()
     if (!buildSnapshots) return
     built ??= buildTutorialSnapshots({
       tutorials: sources,
@@ -116,7 +118,7 @@ export async function setupDocsRunnable(options: DocsRunnableOptions, input: { n
       outDir: assetsDir,
       workDir: resolve(rootDir, "node_modules/.cache/runnable-tutorials-work"),
     }).then((result) => { snapshots = result })
-    return built
+    await built
   })
 
   const partsBase = `${nuxt.options.app.baseURL.replace(/\/+$/, "")}${baseURL}/snapshots/`
@@ -135,11 +137,16 @@ export async function setupDocsRunnable(options: DocsRunnableOptions, input: { n
       return workspacePageModule({ layout: "learn", tutorial, guide: page.workspace.guide ?? "side", port, preview: page.workspace.preview })
     }
     const tabs = (page.workspace.tabs ?? []).map(tab => ({ ...tab, file: workspaceTabComponent(nuxt.options.srcDir, tab.value) }))
+    const pageData = await playgroundExamples(page)
     if (page.workspace.render) {
-      return workspacePageModule({ layout: "playground", examples: await renderExamples(page, rootDir), port }, { render: resolve(rootDir, page.workspace.render), tabs })
+      return workspacePageModule({ layout: "playground", examples: pageData, port }, { render: resolve(rootDir, page.workspace.render), tabs })
     }
-    return workspacePageModule({ layout: "playground", examples: pageExamples(page, await currentTemplates()), port, connect: page.workspace.connect }, { tabs })
+    return workspacePageModule({ layout: "playground", examples: pageData, port, connect: page.workspace.connect, start: page.workspace.start }, { tabs })
   }
+  const playgroundExamples = async (page: WorkspacePage) => page.workspace.render ? renderExamples(page, rootDir) : pageExamples(page, await currentTemplates())
+  const projectsDir = resolve(assetsDir, "projects")
+  const writeProjects = async () => writeProjectManifests(projectsDir, await Promise.all([...containerPages, ...renderPages].map(async page => ({ page: page.path, examples: await playgroundExamples(page) }))), `${baseURL}/projects`)
+  await writeProjects()
   const pageFile = (page: WorkspacePage) => `docs/workspaces/${workspacePageSlug(page.path)}.mjs`
   for (const page of [...learnPages, ...containerPages, ...renderPages]) {
     addTemplate({ filename: pageFile(page), write: true, getContents: () => pageModule(page) })

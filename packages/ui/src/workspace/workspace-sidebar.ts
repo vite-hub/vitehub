@@ -3,7 +3,7 @@ import { ring } from "../motion/helpers/ring.ts";
 import { ViteHubButton } from "../ui-sdk/components.ts";
 
 /** An action at the bottom of the sidebar. */
-export type WorkspaceSidebarAction = "reset" | "download" | "copy-link";
+export type WorkspaceSidebarAction = "reset" | "download" | "copy-link" | "run-locally";
 
 const tabbable = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 
@@ -27,6 +27,7 @@ export const WorkspaceSidebar = defineComponent({
     reset: () => true,
     download: () => true,
     "copy-link": () => true,
+    "run-locally": () => true,
   },
   slots: Object as SlotsType<{ default?: () => VNode[], footer?: () => VNode[] }>,
   setup(props, { emit, slots }) {
@@ -77,6 +78,7 @@ export const WorkspaceSidebar = defineComponent({
     const button = (action: WorkspaceSidebarAction) => {
       const shared = { class: "vh-ws-sidebar-action", color: "neutral", key: action, variant: "ghost" } as const;
       if (action === "reset") return h(ViteHubButton, { ...shared, icon: "i-lucide-rotate-ccw", label: "Reset", onClick: () => emit("reset") });
+      if (action === "run-locally") return h(ViteHubButton, { ...shared, icon: "i-lucide-terminal", label: "Run locally", onClick: () => emit("run-locally") });
       if (action === "download") return h(ViteHubButton, { ...shared, icon: "i-lucide-download", label: "Download", onClick: () => emit("download") });
       return h(ViteHubButton, {
         ...shared,

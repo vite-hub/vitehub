@@ -56,8 +56,9 @@ function exampleHref(id: string) {
       :example="example"
       :runner="runner"
       :tabs="tabItems"
-      :start="examples.length > 1 && !example"
+      :start="(props.data.start ?? examples.length > 1) && !example"
       label="playground"
+      local
       :name="zipPrefix"
       @update:example="keep"
     >

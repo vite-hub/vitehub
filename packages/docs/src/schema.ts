@@ -105,6 +105,11 @@ export interface DocsPageFrontmatter {
    * `[github, vercel]`. A credential stays in the browser tab and reaches the app as an environment variable.
    */
   connect?: DocsConnectProvider[]
+  /**
+   * `layout: playground` without `render`. `true` shows the start screen before the app boots, `false` boots the open
+   * example at once. Defaults to `true` for a page with more than one example.
+   */
+  start?: boolean
   /** `playground` and `learn` without `render`. The port of the dev server of the app. Defaults to `3000`. */
   port?: number
   /** `layout: learn` only. The folder of the app after the last step, in the `docs.runnable.fixtures` folder. */
@@ -206,6 +211,7 @@ const pageFields: Fields<DocsPageFrontmatter> = {
   tabs: z.array(z.strictObject({ value: z.string().regex(/^[a-z][\w-]*$/i, "Use letters, digits, `-`, or `_`, starting with a letter"), label: z.string() })).optional(),
   render: z.string().optional(),
   connect: z.array(z.enum(connectProviders)).min(1).optional(),
+  start: z.boolean().optional(),
   port: z.number().int().min(1).max(65535).optional(),
   fixture: z.string().optional(),
   guide: z.enum(["top", "side"]).optional(),
@@ -218,6 +224,7 @@ const layoutFields = {
   tabs: ["playground"],
   render: ["playground"],
   connect: ["playground"],
+  start: ["playground"],
   port: ["playground", "learn"],
   fixture: ["learn"],
   guide: ["learn"],
@@ -239,6 +246,7 @@ function checkLayoutFields(page: DocsPageFrontmatter, context: z.RefinementCtx) 
       ids.add(example.id)
     }
     if (page.render !== undefined && page.port !== undefined) context.addIssue({ code: "custom", path: ["port"], message: "A `render` page runs in the browser page and has no dev server port" })
+    if (page.render !== undefined && page.start !== undefined) context.addIssue({ code: "custom", path: ["start"], message: "A `render` page boots no app, so it has no start screen" })
     if (page.render !== undefined && page.connect !== undefined) context.addIssue({ code: "custom", path: ["connect"], message: "A `render` page runs no app, so it has no accounts to connect" })
   }
   if (layout === "learn" && page.fixture === undefined) context.addIssue({ code: "custom", path: ["fixture"], message: "A learn page needs the `fixture` folder of its app" })

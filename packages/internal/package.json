@@ -519,6 +519,11 @@
       "types": "./src/package-exports.ts",
       "default": "./src/package-exports.ts"
     },
+    "./playground": {
+      "types": "./dist/playground.d.ts",
+      "import": "./dist/playground.js",
+      "default": "./dist/playground.js"
+    },
     "./presets": {
       "types": "./dist/presets.d.ts",
       "import": "./dist/presets.js",

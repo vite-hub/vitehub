@@ -83,6 +83,8 @@ describe("docs.runnable", () => {
     const example = await templates.get(`docs/workspaces/${workspacePageSlug("/docs/try/playground")}.mjs`)!()
     expect(example).toContain(`"snapshotOf":"${lessonSlug}"`)
     expect(example).toContain(JSON.stringify(served))
+    const projects = JSON.parse(readFileSync(resolve(dir, "node_modules/.cache/runnable-tutorials/projects", `${workspacePageSlug("/docs/try/playground")}.json`), "utf8"))
+    expect(projects).toMatchObject({ schemaVersion: 1, page: "/docs/try/playground", defaultExample: "kv" })
     expect(await templates.get("learn-facts.mjs")!()).toBe(`export const learnFacts = {"${lessonPath}":{"steps":1,"minutes":5}}\n`)
     const types = templates.get("types/runnable-tutorials.d.ts")!()
     expect(types).toMatch(/import\("\/[^"]+\/packages\/docs\/(src\/runnable\.ts|dist\/runnable\.js)"\)\.LearnPageFacts>/)

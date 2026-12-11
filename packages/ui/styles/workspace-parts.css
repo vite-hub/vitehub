@@ -223,6 +223,10 @@
   /* The checklist sits in the middle of the preview, with room on every side. */
   .vh-workspace-boot { align-items: center; display: flex; flex: 1; justify-content: center; overflow: auto; padding: 2rem 1.5rem; }
   .vh-workspace-modal-actions { display: flex; gap: 0.5rem; justify-content: flex-end; width: 100%; }
+  .vh-workspace-local { display: grid; gap: 0.75rem; }
+  .vh-workspace-local-managers { display: flex; gap: 0.25rem; }
+  .vh-workspace-local-command { background: var(--vh-bg-muted, transparent); border: 1px solid var(--vh-border); border-radius: var(--vh-radius); font-size: 0.8125rem; margin: 0; overflow-x: auto; padding: 0.75rem; white-space: pre-wrap; word-break: break-all; }
+  .vh-workspace-local-note { font-size: 0.875rem; margin: 0; }
   /* The frame of render() paints the light canvas, so its page must not take the dark scheme of this page and draw white text. */
   .vh-workspace-frame { background: Canvas; border: 0; color-scheme: light; height: 100%; width: 100%; }
 

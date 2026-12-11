@@ -2,6 +2,8 @@ import { Buffer } from "node:buffer"
 import { existsSync, lstatSync, readFileSync } from "node:fs"
 import { isAbsolute, resolve } from "node:path"
 
+import { workspacePageSlug } from "@vite-hub/internal/playground"
+
 import { docsErrorDiagnostics } from "../error-diagnostics.ts"
 import { decodeText, isIgnoredEntry, isPrivateFile, readTree } from "./build.ts"
 
@@ -33,13 +35,7 @@ export function webContainerRoutes(pages: readonly WorkspaceContentPage[]): stri
   return workspacePages(pages).filter(page => page.layout === "learn" || !page.workspace.render).map(page => page.path)
 }
 
-/**
- * The id of a page in file names, snapshot names, and zip names: `/learn/first-kv` is `learn-first-kv`. It has no
- * `--`, so the ids of a page's examples, `<page id>--<example id>`, never start with the id of another page.
- */
-export function workspacePageSlug(path: string): string {
-  return path.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "index"
-}
+export { workspacePageSlug }
 
 /** Fails the build when two pages get one id, such as `/docs/a/b` and `/docs/a-b`. */
 export function checkWorkspacePageIds(pages: readonly WorkspacePage[]): void {

@@ -65,6 +65,8 @@ export interface DocsPlaygroundData {
   port: number
   /** Without `render`: the accounts that the reader can connect. */
   connect?: DocsConnectProvider[]
+  /** Without `render`: `false` boots the open example at once, `true` shows the start screen. */
+  start?: boolean
 }
 
 /** What the page module of a `learn` page holds. */
