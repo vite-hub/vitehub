@@ -91,7 +91,9 @@ interface Attempt {
   stops: (() => unknown)[]
   acceptsState: boolean
   done: Promise<void>
+  draining?: Promise<void>
   stopping?: Promise<void>
+  stopRegistrationClosed?: boolean
 }
 
 function messageOf(error: unknown): string {
@@ -177,11 +179,11 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
     }
   }
 
-  function stopAttempt(current: Attempt): Promise<void> {
-    current.stopping ??= (async () => {
-      current.controller.abort()
-      const callbacks = (async () => {
-        for (const callback of current.stops.toReversed()) {
+  function drainStops(current: Attempt): Promise<void> {
+    current.draining ??= Promise.resolve().then(async () => {
+      try {
+        while (current.stops.length > 0) {
+          const callback = current.stops.pop()!
           try {
             await callback()
           }
@@ -189,14 +191,34 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
             report(error)
           }
         }
+      }
+      finally {
+        current.draining = undefined
+      }
+    })
+    return current.draining
+  }
+
+  function stopAttempt(current: Attempt): Promise<void> {
+    current.stopping ??= (async () => {
+      current.controller.abort()
+      const finish = (async () => {
+        await Promise.all([drainStops(current), current.done])
+        while (current.stops.length > 0 || current.draining) {
+          await drainStops(current)
+        }
+        current.stopRegistrationClosed = true
       })()
       const timeout = new AbortController()
       const finished = await Promise.race([
-        Promise.all([callbacks, current.done]).then(() => true),
+        finish.then(() => true),
         delay(shutdownMs, timeout.signal).then(() => false),
       ])
       timeout.abort()
-      if (!finished) report(new Error(`[vitehub:daemon] ${name} did not stop within its shutdownTimeout of ${shutdownMs} ms.`))
+      current.stopRegistrationClosed = true
+      if (!finished) {
+        report(new Error(`[vitehub:daemon] ${name} did not stop within its shutdownTimeout of ${shutdownMs} ms.`))
+      }
       current.acceptsState = false
     })()
     return current.stopping
@@ -215,7 +237,16 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
     }
     let ended: { failure: unknown } | undefined
     current.done = Promise.resolve()
-      .then(() => definition.run({ name, signal: controller.signal, state: stateOf(current), onStop: callback => void current.stops.push(callback) }))
+      .then(() => definition.run({
+        name,
+        signal: controller.signal,
+        state: stateOf(current),
+        onStop: (callback) => {
+          if (current.stopRegistrationClosed) return
+          current.stops.push(callback)
+          if (current.stopping) void drainStops(current)
+        },
+      }))
       .then(
         () => { if (!controller.signal.aborted) ended = { failure: daemonErrors.DAEMON_RUN_ENDED({ name }) } },
         (error: unknown) => { if (!controller.signal.aborted) ended = { failure: error } },

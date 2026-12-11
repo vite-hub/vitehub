@@ -588,11 +588,11 @@ Give the Agent the Connection through its Connection Capability. Read [Connectio
 
 **Do not nest Blob reference schemas in Valibot objects.** Rule `vitehub/no-nested-blob-reference-schema`.
 
-`image()` and `file()` from `vite-hub/blob` are Standard Schemas, not Valibot schemas. A Valibot object accepts them, then fails when it parses a value.
+`image()` and `file()` from `vite-hub/blob` are Standard Schemas, not Valibot schemas. If you bypass the type check and put one in a Valibot object, parsing fails.
 
 The rule reports them as entries of `object()`, `looseObject()`, `strictObject()`, and `objectWithRest()` from `valibot`. It skips Zod, because `z.object()` already throws.
 
-```ts [server/schemas.ts] fails=TS2322
+```ts [server/schemas.ts] fails=TS2740
 import * as v from 'valibot'
 import { image } from 'vite-hub/blob'
 

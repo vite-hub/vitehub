@@ -1276,7 +1276,7 @@
     "@json-render/vue": "^0.23.2",
     "@libsql/client": "catalog:database",
     "@modelcontextprotocol/sdk": "catalog:ai",
-    "@vercel/functions": "catalog:vercel",
+    "@vercel/functions": "^3.11.3 || ^4.0.0",
     "@vite-hub/agent": "workspace:*",
     "@vite-hub/auth": "workspace:*",
     "@vite-hub/blob": "workspace:*",

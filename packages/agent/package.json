@@ -335,7 +335,7 @@
     "@chat-adapter/teams": "^4.45.0",
     "@emulators/ai": "^0.14.0",
     "@emulators/core": "^0.14.0",
-    "@vercel/functions": "catalog:vercel",
+    "@vercel/functions": "^3.11.3 || ^4.0.0",
     "@vite-hub/blob": "workspace:*",
     "@vite-hub/database": "workspace:*",
     "@vite-hub/email": "workspace:*",

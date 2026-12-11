@@ -72,7 +72,7 @@ export const CommentLayer = defineComponent({
     attachmentUrl: { type: Function as PropType<CommentAttachmentUrl> },
     // SAFETY: Vue's runtime constructor cannot express this string literal union.
     placement: { default: "pin", type: String as PropType<CommentPlacement> },
-    // SAFETY: Vue's runtime constructor cannot express this string literal union.
+    // SAFETY: Vue's String constructor cannot express the CommentComposerSize literal union.
     size: { default: "sm", type: String as PropType<CommentComposerSize> },
   },
   setup(props, { slots }) {

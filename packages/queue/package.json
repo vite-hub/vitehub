@@ -119,8 +119,8 @@
     "vitest": "catalog:tooling"
   },
   "peerDependencies": {
-    "@vercel/functions": "catalog:vercel",
-    "@vercel/queue": "catalog:vercel",
+    "@vercel/functions": "^3.11.3 || ^4.0.0",
+    "@vercel/queue": "^0.11.0 || ^0.12.0",
     "postgres": "catalog:database",
     "vite": "catalog:vite-compat"
   },
