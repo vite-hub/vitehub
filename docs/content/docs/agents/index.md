@@ -33,7 +33,7 @@ See [Process hosts](/docs/agents/process-hosts) and [Provider status](/docs/agen
 - [Drivers](/docs/agents/agent-drivers): choose a model, Codex, Claude Code, or a function.
 - [Capabilities](/docs/agents/capabilities): add tools for search, memory, or MCP.
 - [Workspaces](/docs/agents/workspace-context): mount project or GitHub files.
-- [Channels](/docs/agents/channels): connect chat, GitHub, or Gmail.
+- [Channels](/docs/channels/agent-channels): connect chat, GitHub, or Gmail.
 - [Invocation storage](/docs/agents/invocation-storage): store runs, traces, and usage.
 
 ## Limits

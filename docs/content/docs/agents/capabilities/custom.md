@@ -79,7 +79,7 @@ export default defineAgent({
 
 ## Extend an inherited Capability
 
-With [`extends`](/docs/agents/agent-presets#extend-an-agent), a child Capability with the same `id` replaces the parent's. To combine them, add `extend(inherited)`: it gets the parent's Capability and returns the child's, with the same `id`. [`mcp()`](/docs/agents/capabilities/mcp#extend-the-parents-servers) uses it to merge servers by name.
+With [`extends`](/docs/presets/inheritance#extend-an-agent), a child Capability with the same `id` replaces the parent's. To combine them, add `extend(inherited)`: it gets the parent's Capability and returns the child's, with the same `id`. [`mcp()`](/docs/agents/capabilities/mcp#extend-the-parents-servers) uses it to merge servers by name.
 
 ## Add requirements
 
