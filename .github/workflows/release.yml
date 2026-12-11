@@ -325,6 +325,7 @@ jobs:
           NODE
               )"
             fi
+            rm -f "$release_prs_file"
             if [[ -z "$notes" ]]; then
               notes="$(gh api "repos/${GH_REPO}/releases/generate-notes" -f "tag_name=${release_tag}" --jq .body)"
             fi
@@ -359,7 +360,7 @@ jobs:
                 echo "::warning::Previous release tag ${prev_tag} is missing docs/releases/${prev_tag}.md."
               fi
             fi
-            rm -f "$release_prs_file" "$tags_file"
+            rm -f "$tags_file"
             # GitHub rejects release bodies over 125000 characters. Keep only the compare line, which picks the previous tag, prereleases included.
             if (( ${#notes} > 120000 )); then
               notes="$(grep -Em1 '^(\*\*Full Changelog\*\*: |\[compare changes\]\(https://[^)]+\)$)' <<< "$notes" || echo "**Full Changelog**: https://github.com/${GH_REPO}/commits/${release_tag}")"

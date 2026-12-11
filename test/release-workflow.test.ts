@@ -440,6 +440,19 @@ describe("release workflow artifact handoff", () => {
       expect(fromCheckedIn.stdout).toContain("::warning::Previous release tag v0.10.0 is missing docs/releases/v0.10.0.md.")
     })
 
+    it("falls back when curated notes fail validation", () => {
+      const docsNotes = generateReleaseNotes({
+        version: "v0.11.0",
+        date: "2026-12-10",
+        title: "Invalid breaking field",
+        commits: ["feat(database): Add a database helper"],
+      }).replace("breaking: []", "breaking: {}")
+      expect(docsNotes).toContain("breaking: {}")
+      const release = runReleaseNotes({ docsNotes, pullsJson: [] })
+      expect(release.body).toContain("## What's Changed")
+      expect(release.calls.some(call => call.includes("releases/generate-notes"))).toBe(true)
+    })
+
     it("decodes wrapped quoted YAML scalars from the notes generator", () => {
       const title = "ViteHub: Portable database handles, read replicas, and database connection settings across all hosts"
       const summary = "Database migration: Move connection options and replica settings into the portable database configuration before upgrading"

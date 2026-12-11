@@ -3,7 +3,7 @@ title: Gmail Labeller preset
 description: Label Gmail messages with ordered rules and a constrained Jev fallback.
 navigation.order: 4
 icon: i-lucide-tags
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 `labeller` labels your Gmail messages. It runs your rules in order, lets Jev pick a label when no rule matches, and runs only the message actions you allow. You give the labels and rules. ViteHub handles Gmail OAuth, Pub/Sub, history, and message methods.

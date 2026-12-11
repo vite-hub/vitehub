@@ -107,7 +107,7 @@ With `failure: 'allow'`, an unavailable driver returns a decision with `cause` s
 const [error] = await checkRateLimit(event, 'export', { cost: pages, limit: 100, window: '1h' })
 ```
 
-`algorithm` sets how the Rate Limit counts. The default is `fixed-window`. With `sliding-window`, a burst at the end of one window does not pass again at the start of the next. With `token-bucket`, a client can burst up to `limit`, then continues at `limit` requests for each `window`. `memory` counts all three. `kv` counts `fixed-window` and `sliding-window`, where its sliding window is an estimate from two counters. The Durable Object and the Cloudflare binding count `fixed-window`. See [Compare the drivers](/docs/rate-limit/hosts#compare-the-drivers).
+`algorithm` sets how the Rate Limit counts. The default is `fixed-window`. With `sliding-window`, a burst at the end of one window does not pass again at the start of the next. With `token-bucket`, a client can burst up to `limit`, then continues at `limit` requests for each `window`. `memory` counts all three. `durable-object` counts `fixed-window` and exact `sliding-window`. `kv` counts `fixed-window` and `sliding-window`, where its sliding window is an estimate from two counters. The Cloudflare binding counts `fixed-window`. See [Compare the drivers](/docs/rate-limit/hosts#compare-the-drivers).
 
 ```ts fragment
 const [error] = await checkRateLimit(event, 'search', { algorithm: 'sliding-window', limit: 30, window: '1m' })
@@ -191,7 +191,7 @@ export default defineHandler(async (event) => {
 | `createRateLimiter` from `vite-hub/rate-limit` | Build a direct limiter around a custom driver. |
 | `memoryRateLimitDriver` from `vite-hub/rate-limit/drivers/memory` | Fixed windows in one process. |
 | `kvRateLimitDriver` from `vite-hub/rate-limit/drivers/kv` | Fixed windows in a KV store that every process shares, with `kv` from `vite-hub/kv`. |
-| `durableObjectRateLimitDriver` from `@vite-hub/rate-limit/drivers/durable-object` | Fixed windows in the `ViteHubRateLimit` Durable Object, one exact counter that every Worker isolate shares. |
+| `durableObjectRateLimitDriver` from `@vite-hub/rate-limit/drivers/durable-object` | Fixed and sliding windows in the `ViteHubRateLimit` Durable Object, one exact counter that every Worker isolate shares. |
 | `cloudflareRateLimitDriver` from `vite-hub/rate-limit/drivers/cloudflare` | Use a Cloudflare Rate Limiting binding directly. |
 | `hubRateLimit` from `@vite-hub/rate-limit/vite` | The plugin that `vitehub({ rateLimit })` adds, for `vitehub()` and library authors. It adds call discovery, runtime setup, and Provider Output. |
 

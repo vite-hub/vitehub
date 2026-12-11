@@ -186,7 +186,7 @@ export function parseReleaseFile(source, filename = "") {
     counts,
     primitives: [...primitiveSet].sort(),
     unknownSections,
-    hasRawBreaking: frontmatter.breaking !== undefined,
+    hasBreakingList: Array.isArray(frontmatter.breaking),
     hasRawHighlights: frontmatter.highlights !== undefined,
   }
 }
@@ -221,7 +221,7 @@ export function validateRelease(release, filename = "") {
     errors.push(`${prefix}highlights must contain at least one item.`)
   }
 
-  if (!release.hasRawBreaking) {
+  if (!release.hasBreakingList) {
     errors.push(`${prefix}breaking must be present as a list (use [] when none).`)
   }
 

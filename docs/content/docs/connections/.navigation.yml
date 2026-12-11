@@ -1,5 +1,5 @@
 title: Connections
 icon: i-vitehub-connections
-order: 32
+order: 620
 category: Access
 related: [auth, env]

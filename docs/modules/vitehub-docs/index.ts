@@ -4,7 +4,7 @@ import type { Nuxt } from "nuxt/schema";
 import { addTemplate, defineNuxtModule } from "nuxt/kit";
 import { capabilityReferences } from "./capability-references.ts";
 import { createDocsRedirectRouteRules } from "./redirects.ts";
-import { loadReleases, validateRelease } from "../../scripts/releases.mjs";
+import { releases } from "./release-data.ts";
 
 type RedirectRouteRules = ReturnType<typeof createDocsRedirectRouteRules>;
 
@@ -109,11 +109,6 @@ export default defineNuxtModule({
       write: true,
       getContents: () => `export default ${JSON.stringify(references)};\n`,
     }).dst;
-    const releases = loadReleases(resolve(nuxt.options.rootDir, "releases"));
-    const releaseErrors = releases.flatMap(release => validateRelease(release, release.file));
-    if (releaseErrors.length) {
-      throw new Error(`Invalid release notes:\n${releaseErrors.join("\n")}`);
-    }
     nuxt.options.alias["#vitehub-releases"] = addTemplate({
       filename: "vitehub/releases.mjs",
       write: true,

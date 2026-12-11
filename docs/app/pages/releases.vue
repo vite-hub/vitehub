@@ -45,13 +45,6 @@ watch(
   },
 );
 
-watch([selectedPrimitives, breakingOnly], ([primitives, breaking]) => {
-  const nextQuery = buildReleasesQuery({ primitives, breakingOnly: breaking });
-  const currentQuery = buildReleasesQuery(parseReleasesQuery(route.query, availablePrimitives.value));
-  if (nextQuery.for === currentQuery.for && nextQuery.breaking === currentQuery.breaking) return;
-  void router.replace({ query: nextQuery });
-});
-
 const hasActiveFilters = computed(() => selectedPrimitives.value.length > 0 || breakingOnly.value);
 
 const filteredReleases = computed(() =>
@@ -59,6 +52,14 @@ const filteredReleases = computed(() =>
     .map(release => filterRelease(release, { primitives: selectedPrimitives.value, breakingOnly: breakingOnly.value }))
     .filter(item => item.totalVisible > 0),
 );
+
+watch([selectedPrimitives, breakingOnly], ([primitives, breaking]) => {
+  const nextQuery = buildReleasesQuery({ primitives, breakingOnly: breaking });
+  const currentQuery = buildReleasesQuery(parseReleasesQuery(route.query, availablePrimitives.value));
+  if (nextQuery.for === currentQuery.for && nextQuery.breaking === currentQuery.breaking) return;
+  const hash = filteredReleases.value.some(({ release }) => `#${release.version}` === route.hash) ? route.hash : "";
+  void router.replace({ query: nextQuery, hash });
+});
 
 function clearFilters() {
   selectedPrimitives.value = [];

@@ -20,7 +20,7 @@ export class ViteHubRateLimit extends Counter {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url)
-    const input = { key: url.searchParams.get("key"), limit: Number(url.searchParams.get("limit")), name: "api", token: url.searchParams.get("token") ?? undefined, windowMs: Number(url.searchParams.get("window") ?? 60_000) }
+    const input = { algorithm: url.searchParams.get("algorithm") ?? "fixed-window", cost: Number(url.searchParams.get("cost") ?? 1), key: url.searchParams.get("key"), limit: Number(url.searchParams.get("limit")), name: "api", token: url.searchParams.get("token") ?? undefined, windowMs: Number(url.searchParams.get("window") ?? 60_000) }
     const driver = durableObjectRateLimitDriver({ binding: env.VITEHUB_RATE_LIMIT })
     if (url.pathname === "/windows") return Response.json(await rateLimitDurableObject(env.VITEHUB_RATE_LIMIT, undefined, "api", input.key).windows())
     if (url.pathname === "/storage") return Response.json(await rateLimitDurableObject(env.VITEHUB_RATE_LIMIT, undefined, "api", input.key).storage())
@@ -56,8 +56,8 @@ afterAll(async () => {
   await miniflare?.dispose()
 })
 
-async function call(path: string, key: string, limit = 5, token = "", window = 60_000): Promise<unknown> {
-  const response = await miniflare.dispatchFetch(`http://localhost/${path}?key=${encodeURIComponent(key)}&limit=${limit}&window=${window}${token && `&token=${token}`}`)
+async function call(path: string, key: string, limit = 5, token = "", window = 60_000, algorithm = "fixed-window"): Promise<unknown> {
+  const response = await miniflare.dispatchFetch(`http://localhost/${path}?key=${encodeURIComponent(key)}&limit=${limit}&window=${window}&algorithm=${algorithm}${token && `&token=${encodeURIComponent(token)}`}`)
   return await response.json()
 }
 
@@ -96,5 +96,30 @@ describe("the ViteHubRateLimit Durable Object in workerd", { timeout: 60_000 }, 
       expect(await call("storage", "idle", 2, "", window)).toEqual({ alarm: null, tables: [] })
     }, { interval: 100, timeout: 15_000 })
     await expect(call("consume", "idle", 2, "", window)).resolves.toMatchObject({ allowed: true, used: 1 })
+  })
+
+  it("enforces exact sliding-window counts, refund, reset, and alarm cleanup in workerd SQLite", async () => {
+    const results = await Promise.all(Array.from({ length: 40 }, async () => await call("consume", "sliding-parallel", 5, "", 60_000, "sliding-window")))
+    const allowed = results.filter(result => (result as { allowed: boolean }).allowed) as { refundToken: string }[]
+    expect(allowed).toHaveLength(5)
+    expect(await call("peek", "sliding-parallel", 5, "", 60_000, "sliding-window")).toEqual({ remaining: 0, resetAt: expect.any(Number), used: 40 })
+    expect(await call("windows", "sliding-parallel", 5, "", 60_000, "sliding-window")).toEqual([
+      expect.objectContaining({ admitted: 5, limit: 5, rejected: 35, windowMs: 60_000 }),
+    ])
+
+    await call("refund", "sliding-parallel", 5, allowed[0]!.refundToken, 60_000, "sliding-window")
+    await expect(call("consume", "sliding-parallel", 5, "", 60_000, "sliding-window")).resolves.toMatchObject({ allowed: true, remaining: 0 })
+
+    await call("reset", "sliding-parallel", 5, "", 60_000, "sliding-window")
+    expect(await call("windows", "sliding-parallel", 5, "", 60_000, "sliding-window")).toEqual([])
+
+    const window = 3_000
+    await expect(call("consume", "sliding-idle", 2, "", window, "sliding-window")).resolves.toMatchObject({ allowed: true, used: 1 })
+    expect(await call("storage", "sliding-idle", 2, "", window, "sliding-window")).toEqual({ alarm: expect.any(Number), tables: ["sliding_windows"] })
+
+    await vi.waitFor(async () => {
+      expect(await call("storage", "sliding-idle", 2, "", window, "sliding-window")).toEqual({ alarm: null, tables: [] })
+    }, { interval: 100, timeout: 15_000 })
+    await expect(call("consume", "sliding-idle", 2, "", window, "sliding-window")).resolves.toMatchObject({ allowed: true, used: 1 })
   })
 })

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { docsIcons } from "./app/utils/docs-sidebar-icons.ts";
 import { capabilityReferences, expandCapabilityTools } from "./modules/vitehub-docs/capability-references.ts";
 import { expandLandingDemos } from "./modules/vitehub-docs/landing-demo-markdown.ts";
+import { releases } from "./modules/vitehub-docs/release-data.ts";
 
 import type { ModuleOptions as IconOptions } from "@nuxt/icon";
 
@@ -97,7 +98,7 @@ export default defineNuxtConfig({
       url: "https://vitehub.dev",
       description: "Portable Agents for Vite, built on Server Primitives.",
       logo: "/vitehub-mark.svg",
-      badge: { label: "v0.11.0", to: "/releases", tooltip: "View ViteHub releases and breaking changes." },
+      badge: { label: releases[0]?.version ?? "Releases", to: "/releases", tooltip: "View ViteHub releases and breaking changes." },
     },
     categories: ["Start", "Agents", "UI", "Data", "Compute", "Access", "Delivery", "Files", "Develop and deploy", "Reference"],
     railExclude: ["Develop and deploy", "Reference"],

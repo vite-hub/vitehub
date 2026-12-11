@@ -1,5 +1,6 @@
 import { generateKeyPairSync } from "node:crypto"
 
+import { ForgeNetworkError, ForgeTimeoutError } from "forges"
 import { describe, expect, it, vi } from "vitest"
 
 import { conditionalFetch, forgeMemoryCache, forgeProvider, useForge } from "../src/index.ts"
@@ -51,6 +52,42 @@ async function readAll(provider: Awaited<ReturnType<typeof forgeProvider>>, path
 }
 
 describe("conditional Forge requests", () => {
+  it.each([undefined, "1024"])("maps provider body timeouts with content-length %s", async (length) => {
+    const fetcher: typeof fetch = async (_input, init) => new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"data":'))
+        const signal = init?.signal
+        if (signal?.aborted) controller.error(signal.reason)
+        else signal?.addEventListener("abort", () => controller.error(signal.reason), { once: true })
+      },
+    }), { headers: { etag: '"stall"', "content-type": "application/json", ...(length && { "content-length": length }) } })
+    const provider = await forgeProvider({
+      forge: "github", token: "test", timeout: 100, fetch: fetcher,
+      conditionalRequests: { cache: forgeMemoryCache({ maxEntrySize: 16 }) },
+    })
+    await expect(provider.request("GET", "/stall")).rejects.toBeInstanceOf(ForgeTimeoutError)
+  })
+
+  it.each(["network", "abort"])("classifies a provider body %s after headers", async (failure) => {
+    const abort = new AbortController()
+    const reason = new Error("Stopped reading")
+    let failBody = () => {}
+    const fetcher: typeof fetch = async () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"data":'))
+        failBody = () => controller.error(new TypeError("Connection lost"))
+      },
+      pull() {
+        if (failure === "abort") abort.abort(reason)
+        failBody()
+      },
+    }), { headers: { etag: '"broken"', "content-type": "application/json" } })
+    const provider = await forgeProvider({ forge: "github", token: "test", fetch: fetcher })
+    const request = provider.request("GET", "/broken", { signal: abort.signal })
+    if (failure === "abort") await expect(request).rejects.toBe(reason)
+    else await expect(request).rejects.toBeInstanceOf(ForgeNetworkError)
+  })
+
   it("uses the replacement headers when called with a Request and an init", async () => {
     const echo: typeof fetch = async (input, init) => Response.json(Object.fromEntries(new Request(input, init).headers))
     const request = new Request("https://api.github.com/user", { headers: { "accept-language": "es" } })
@@ -165,5 +202,76 @@ describe("conditional Forge requests", () => {
       ["Bearer installation-token-2", 304],
       ["Bearer installation-token-3", 200],
     ])
+  })
+
+  it("streams headers and chunks before EOF, skips caching oversized responses, and replays small cached bodies on 304", async () => {
+    const encoder = new TextEncoder()
+    const decoder = new TextDecoder()
+
+    const createGatedFetch = (chunks: [string, string], etag: string) => {
+      let releaseFinal!: () => void
+      const gate = new Promise<void>((resolve) => { releaseFinal = resolve })
+      const ifNoneMatches: Array<string | null> = []
+      const fetcher: typeof fetch = async (_input, init) => {
+        const headers = new Headers(init?.headers)
+        const inm = headers.get("if-none-match")
+        ifNoneMatches.push(inm)
+        if (inm === etag) return new Response(null, { status: 304, headers: { etag } })
+        const stream = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            controller.enqueue(encoder.encode(chunks[0]))
+            await gate
+            controller.enqueue(encoder.encode(chunks[1]))
+            controller.close()
+          },
+        })
+        return new Response(stream, {
+          status: 200,
+          headers: { "content-type": "application/json; charset=utf-8", etag },
+        })
+      }
+      return { fetcher, ifNoneMatches, releaseFinal }
+    }
+
+    const oversizedCache = forgeMemoryCache({ maxEntrySize: 16 })
+    const large = createGatedFetch(["{\"data\":\"12345678901234567890", "\"}"], "\"large-1\"")
+    const largeFetch = conditionalFetch(large.fetcher, { cache: oversizedCache })
+
+    const largeResponse = await largeFetch("https://api.github.com/large", { headers: { authorization: "Bearer token" } })
+    expect(largeResponse.status).toBe(200)
+    expect(largeResponse.headers.get("etag")).toBe("\"large-1\"")
+    const largeReader = largeResponse.body!.getReader()
+    const firstLarge = await largeReader.read()
+    expect(firstLarge.done).toBe(false)
+    expect(decoder.decode(firstLarge.value)).toBe("{\"data\":\"12345678901234567890")
+    large.releaseFinal()
+    const secondLarge = await largeReader.read()
+    expect(decoder.decode(secondLarge.value)).toBe("\"}")
+    expect((await largeReader.read()).done).toBe(true)
+
+    const largeAgain = await largeFetch("https://api.github.com/large", { headers: { authorization: "Bearer token" } })
+    expect(await largeAgain.text()).toBe("{\"data\":\"12345678901234567890\"}")
+    expect(large.ifNoneMatches).toEqual([null, null])
+
+    const smallCache = forgeMemoryCache({ maxEntrySize: 128 })
+    const small = createGatedFetch(["{\"ok\":", "true}"], "\"small-1\"")
+    const smallFetch = conditionalFetch(small.fetcher, { cache: smallCache })
+
+    const smallResponse = await smallFetch("https://api.github.com/small", { headers: { authorization: "Bearer token" } })
+    expect(smallResponse.status).toBe(200)
+    expect(smallResponse.headers.get("etag")).toBe("\"small-1\"")
+    const smallReader = smallResponse.body!.getReader({ mode: "byob" })
+    const firstSmall = await smallReader.read(new Uint8Array(16))
+    expect(firstSmall.done).toBe(false)
+    expect(decoder.decode(firstSmall.value)).toBe("{\"ok\":")
+    small.releaseFinal()
+    const secondSmall = await smallReader.read(new Uint8Array(16))
+    expect(decoder.decode(secondSmall.value)).toBe("true}")
+    expect((await smallReader.read(new Uint8Array(16))).done).toBe(true)
+
+    const replayed = await smallFetch("https://api.github.com/small", { headers: { authorization: "Bearer token" } })
+    expect(replayed.status).toBe(200)
+    expect(await replayed.json()).toEqual({ ok: true })
+    expect(small.ifNoneMatches).toEqual([null, "\"small-1\""])
   })
 })
