@@ -8,7 +8,7 @@ navigation.order: 1
 icon: i-lucide-waypoints
 ---
 
-::product-hero{install="pnpm add @vite-hub/gateways" headline="Route AI model calls from one place." tagline="Import presets from `vite-hub/gateways` and `languageModel()` from `vite-hub/gateways/ai-sdk` for AI SDK, Agents, and `ask()`."}
+::product-hero{install="pnpm add @vite-hub/gateways ai @ai-sdk/openai-compatible" headline="Route AI model calls from one place." tagline="Use one gateway to send model requests from your server or Agents, or to ask typed TypeSafe questions."}
   :landing-demo{name="gateways"}
 ::
 
@@ -18,14 +18,14 @@ icon: i-lucide-waypoints
 | --- | --- |
 | Model routing or single-call typed `ask()` answers | AI Gateways |
 | Multi-turn work with tools, memory, or channels | [Agents](/docs/agents) |
-| Persisted feature decisions across models or flags | [Choices](/docs/choices) |
+| Selections from app-defined options based on user text | [Choices](/docs/choices) |
 
 ## Hosts
 
-::support-matrix{rows="runtime-helpers"}
+::support-matrix{rows="gateways"}
 ::
 
-Runs on any server host over `fetch()`. [Configure credentials](/docs/gateways/configure#credentials).
+Runs on server hosts with outbound `fetch()`. On Workers, pass binding credentials explicitly for direct calls. [Configure credentials](/docs/gateways/configure#credentials).
 
 ## What you get
 
@@ -37,9 +37,9 @@ Runs on any server host over `fetch()`. [Configure credentials](/docs/gateways/c
 
 ## Limits
 
-- `gateway.ask()` caps state plus each question at 30,000 bytes and retries up to 2 times (3 attempts total) on network errors or HTTP 408, 429, and 5xx.
+- `gateway.ask()` caps state plus each question at 30,000 bytes. It retries up to twice on network errors or HTTP 408, 429, 500, 502, 503, and 504.
 - `ask()` needs `ai`, `gateway.ask()` needs `advocaat`, and `languageModel()` needs its AI SDK provider package.
-- Server-only; on Workers, pass binding keys explicitly.
+- Server-only; keep gateway credentials out of browser code.
 
 See [Limits and errors](/docs/gateways/limits-and-errors).
 
