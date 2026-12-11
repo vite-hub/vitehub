@@ -143,16 +143,16 @@ export const CommentComposer = defineComponent({
      * `box` is a bordered field. `row` is one line with attach, the text and send, for a box that already sits inside a
      * card, as the reply box of a thread and the box at the bottom of a panel do.
      */
-    // SAFETY: Vue's runtime constructor cannot express this string literal union.
+    // SAFETY: Vue's String constructor cannot express the layout literal union ("box" | "row").
     layout: { default: "box", type: String as PropType<"box" | "row"> },
     /** `sm` is a compact box for a small card: a shorter field, smaller buttons, and a focus edge without a halo. */
-    // SAFETY: Vue's runtime constructor cannot express this string literal union.
+    // SAFETY: Vue's String constructor cannot express the CommentComposerSize literal union.
     size: { default: "md", type: String as PropType<CommentComposerSize> },
     /**
      * `none` is for a parent that is itself the frame, such as a bubble around a one-line box: the field draws no edge
      * while it has the focus, so the parent shows the focus instead.
      */
-    // SAFETY: Vue's runtime constructor cannot express this string literal union.
+    // SAFETY: Vue's String constructor cannot express the CommentComposerFrame literal union.
     frame: { default: "field", type: String as PropType<CommentComposerFrame> },
   },
   emits: ["update:modelValue", "update:mentions", "update:files", "submit", "cancel"],
