@@ -8,9 +8,11 @@ navigation.order: 1
 icon: i-lucide-mail
 ---
 
-::product-hero{install="vitehub add email" headline="Send transactional email with typed templates." tagline="Call `email.send()` from `vite-hub/email` with Markdown or Vue templates across Resend, SMTP, and Cloudflare Email."}
+::product-hero{install="vitehub add email --option email.driver=resend" headline="Send transactional email with typed templates." tagline="Call `email.send()` from `vite-hub/email` with Markdown or Vue templates across Resend, SMTP, and Cloudflare Email."}
   :landing-demo{name="email"}
 ::
+
+The install command selects Resend. For Cloudflare Email, run `vitehub add email` on Cloudflare instead.
 
 ## Use it when
 
@@ -50,7 +52,7 @@ See [Limits and errors](/docs/email/limits-and-errors).
 - [Read the server API](/docs/email/server-api)
 
 ::agent-only
-Use Email for outbound transactional messages. Turn Email on with `vitehub add email`, and pass `--option email.driver=resend` where the host requires an explicit driver. Email keeps delivery behind a provider-neutral driver and supports Markdown and Vue templates with a text fallback.
+Use Email for outbound transactional messages. Run `vitehub add email --option email.driver=resend` for Resend or `vitehub add email` for Cloudflare Email on Cloudflare. Email keeps delivery behind a provider-neutral driver and supports Markdown and Vue templates with a text fallback.
 
 Keep recipients, sender identity, and delivery authorization in application policy. Use `createTestEmail()` from `vite-hub/email/test` or the local development outbox before sending to real recipients.
 
