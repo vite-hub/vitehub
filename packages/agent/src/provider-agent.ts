@@ -657,6 +657,7 @@ function finish() {
 }
 
 async function materializeProviderLauncher(
+  provider: ProviderHarness,
   root: string,
   launch: AgentProviderLaunchCommand,
   secretEnvironmentKeys: readonly string[],
@@ -670,7 +671,7 @@ async function materializeProviderLauncher(
     throw agentDiagnostics.AGENT_R0676({ message: "[vitehub] driver.launch is not supported on Windows because provider launchers require a POSIX executable." })
   }
   const sourcePath = join(root, "provider-launcher.mjs")
-  const path = join(root, "provider-launcher")
+  const path = join(root, provider === "antigravity" ? "agy" : "provider-launcher")
   const diagnosticPath = join(root, "provider-launch-failure.json")
   const shellArgument = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
   await writeFile(sourcePath, providerLauncherSource(launch, diagnosticPath, secretEnvironmentKeys, launchSecrets, cwd, requirementCapture, clientInfo, environmentKeys), { mode: 0o600 })
@@ -1384,7 +1385,7 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
       const providerLaunch = requirementCapture
         ? { ...launch, args: [...launch.args || [], "-c", providerRequirementPrelude, "sh", String(requirements.length), requirementCapture.prefix, ...requirements, command] }
         : launch
-      const launcher = await materializeProviderLauncher(root, providerLaunch, launchSecretEnvironmentKeys, launchDiagnosticSecrets, root, requirementCapture)
+      const launcher = await materializeProviderLauncher(options.provider, root, providerLaunch, launchSecretEnvironmentKeys, launchDiagnosticSecrets, root, requirementCapture)
       binaryPath = launcher.path
       launchDiagnosticPath = launcher.diagnosticPath
     }
@@ -3235,7 +3236,7 @@ async function startProviderDriver<
     delete state.providerRuntimeEnvironment.PATHEXT
     if (process.env.PATHEXT !== undefined) state.providerRuntimeEnvironment.PATHEXT = process.env.PATHEXT
     state.providerLaunchSecretEnvironmentKeys = providerSecretEnvironmentKeys(providerEnvironmentOverrides, [chatgptTokenEnvironment, "VITEHUB_MCP_BEARER_TOKEN"])
-    const launcher = await materializeProviderLauncher(launchRoot, { command: process.execPath, args: [providerCommand] }, state.providerLaunchSecretEnvironmentKeys, [], state.providerCwd, undefined, gateway.chatgpt.clientInfo, [...Object.keys(state.providerRuntimeEnvironment), "VITEHUB_MCP_BEARER_TOKEN"])
+    const launcher = await materializeProviderLauncher(options.provider, launchRoot, { command: process.execPath, args: [providerCommand] }, state.providerLaunchSecretEnvironmentKeys, [], state.providerCwd, undefined, gateway.chatgpt.clientInfo, [...Object.keys(state.providerRuntimeEnvironment), "VITEHUB_MCP_BEARER_TOKEN"])
     providerLauncher = launcher.path
     state.providerLaunchDiagnosticPath = launcher.diagnosticPath
   }
@@ -3269,7 +3270,7 @@ async function startProviderDriver<
     state.onProviderExit = launch.onExit
     invariant(launchRoot, "the Provider Agent Driver creates launchRoot whenever driver.launch is set")
     const materializedLauncher = await waitForProviderOperation(
-      materializeProviderLauncher(launchRoot, launch, state.providerLaunchSecretEnvironmentKeys, state.providerLaunchDiagnosticSecrets, state.providerCwd),
+      materializeProviderLauncher(options.provider, launchRoot, launch, state.providerLaunchSecretEnvironmentKeys, state.providerLaunchDiagnosticSecrets, state.providerCwd),
       effectiveSignal,
     )
     providerLauncher = materializedLauncher.path

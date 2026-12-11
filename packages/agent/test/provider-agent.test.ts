@@ -4299,6 +4299,7 @@ cli_auth_credentials_store = "keyring"
   })
 
   it.each([
+    { provider: "antigravity", homeEnv: process.platform === "win32" ? "USERPROFILE" : "HOME", skillRoot: ".gemini/config/skills", model: "gemini-4-neon" },
     { provider: "gemini", homeEnv: "GEMINI_CLI_HOME", skillRoot: ".gemini/skills", model: "gemini-3.8-flash-high" },
     { provider: "kimi", homeEnv: "KIMI_CODE_HOME", skillRoot: "skills", model: "kimi-k3" },
   ] as const)("gives $provider the Agent's Skills in its private gateway Home", async ({ provider, homeEnv, skillRoot, model }) => {
@@ -4345,7 +4346,7 @@ cli_auth_credentials_store = "keyring"
     await expect(access(home)).rejects.toMatchObject({ code: "ENOENT" })
   })
 
-  it.each(["pi", "gemini", "kimi"] as const)("replays a %s gateway thread after disposing its gateway home", async (provider) => {
+  it.each(["pi", "gemini", "kimi", "antigravity"] as const)("replays a %s gateway thread after disposing its gateway home", async (provider) => {
     const threadId = `thread-${provider}-gateway`
     runtime(threadId, [
       event("content.delta", threadId, { delta: "one", streamKind: "assistant_text" }, { turnId: "turn-1" }),

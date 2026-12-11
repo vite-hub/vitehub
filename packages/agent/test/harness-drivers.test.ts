@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { cliproxy, cloudflare, defineAiGateway, emulate, google } from "@vite-hub/gateways"
 import { acpDriver, agentWithSkills, antigravityDriver, claudeCodeDriver, codexDriver, cursorDriver, defineAgent, fxDriver, geminiDriver, kimiDriver, kiroDriver, museDriver, opencodeDriver, piDriver } from "../src/index.ts"
@@ -89,7 +89,6 @@ describe("harness drivers", () => {
   })
 
   it.each([
-    ["antigravity", () => antigravityDriver({ gateway: gateway() } as never)],
     ["cursor", () => cursorDriver({ gateway: gateway() } as never)],
     ["kiro", () => kiroDriver({ gateway: gateway() } as never)],
     ["fx", () => fxDriver({ gateway: gateway() } as never)],
@@ -163,6 +162,26 @@ describe("harness gateway environments", () => {
     finally {
       await rm(root, { recursive: true, force: true })
     }
+  })
+
+  it("configures Antigravity with Gemini API key auth through google() and custom gemini gateways", async () => {
+    const direct = await resolveAgentDriverGateway(google({ apiKey: secret }), "antigravity", context, { model: "gemini-4-neon" })
+    expect(direct.environment).toEqual({ GEMINI_API_KEY: secret })
+    expect(direct.providerSettings).toEqual({ authMethod: "gemini-api-key", apiKey: secret })
+    expect(withAgentDriverGatewayModel("antigravity", direct, "gemini-4-neon", { binaryPath: "/usr/local/bin/agy" })).toEqual({
+      binaryPath: "/usr/local/bin/agy",
+      authMethod: "gemini-api-key",
+      apiKey: secret,
+    })
+
+    const proxied = await resolveAgentDriverGateway(cliproxy({ url: "http://proxy", apiKey: secret }), "antigravity", context, { model: "gemini-4-neon" })
+    expect(proxied.environment).toEqual({ GEMINI_API_KEY: secret, GOOGLE_GEMINI_BASE_URL: "http://proxy" })
+    expect(proxied.providerSettings).toEqual({ authMethod: "gemini-api-key", apiKey: secret })
+
+    const withHeaders = cliproxy({ url: "http://proxy", apiKey: secret, headers: { "CF-Access-Client-Id": "id" } })
+    await expect(resolveAgentDriverGateway(withHeaders, "antigravity", context)).rejects.toThrow("Antigravity cannot send custom gateway headers")
+    expect(() => defineAgent({ driver: antigravityDriver({ gateway: google({ apiKey: secret }), permissions: "allow-all", providerSettings: { authMethod: "oauth-personal" } }) })).toThrow("driver.gateway sets authMethod and apiKey for Antigravity")
+    expect(() => defineAgent({ driver: antigravityDriver({ gateway: google({ apiKey: secret }), env: { GEMINI_API_KEY: secret }, permissions: "allow-all" }) })).toThrow("GEMINI_API_KEY")
   })
 
   it("passes extra gateway headers to Gemini CLI and Kimi Code through the environment", async () => {
@@ -278,6 +297,13 @@ describe("harness Skills in a private gateway Home", () => {
       else process.env[homeEnv] = previous
       await rm(root, { recursive: true, force: true })
     }
+  })
+
+  it("keeps native Antigravity workspace Skills available without a gateway and rejects bundled Skills", () => {
+    const profile = providerHarnessProfile("antigravity")
+    expect(profile.skills?.workspace).toEqual([".gemini/skills", ".agents/skills", ".agent/skills"])
+    const agent = agentWithSkills(defineAgent({ driver: antigravityDriver({ permissions: "allow-all" }) }), { review: skill })
+    expect(() => assertProviderSkillDelivery("antigravity", Reflect.get(agent, colocatedAgentSkillsSymbol), { privateHome: false })).toThrow("cannot load Agent-owned Skills")
   })
 
   it("rejects a Skill folder without SKILL.md or with a path that leaves it", () => {

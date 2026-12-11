@@ -28,9 +28,9 @@ export interface ProviderHarnessGateway {
   chatgpt: boolean
   /**
    * How the provider process receives the route: Codex `-c` launch arguments, the `ANTHROPIC_*` variables,
-   * an OpenCode config in `OPENCODE_CONFIG_CONTENT`, a Pi `models.json`, a Gemini CLI `settings.json`, or a Kimi Code `config.toml`.
+   * Antigravity auth settings, an OpenCode config in `OPENCODE_CONFIG_CONTENT`, a Pi `models.json`, a Gemini CLI `settings.json`, or a Kimi Code `config.toml`.
    */
-  delivery: "anthropic-env" | "codex-config" | "gemini-settings" | "kimi-config" | "opencode-config" | "pi-models"
+  delivery: "anthropic-env" | "antigravity-settings" | "codex-config" | "gemini-settings" | "kimi-config" | "opencode-config" | "pi-models"
   /** The `driver.env` names that a gateway sets. */
   ownedEnv: readonly string[]
 }
@@ -94,6 +94,8 @@ export type ProviderHarnessProfile = {
   | { signInOnly: true, gateway?: undefined }
   | { signInOnly: false, gateway: ProviderHarnessGateway }
 )
+
+export const antigravityHomeEnv: "USERPROFILE" | "HOME" = globalThis.process?.platform === "win32" ? "USERPROFILE" : "HOME"
 
 const per = { usage: "per-turn", modelEmulation: false, codexOptions: false } as const
 
@@ -206,11 +208,13 @@ export const providerHarnessProfiles: Readonly<Record<AiGatewayHarness, Provider
     t3DriverKind: "antigravity",
     runtimeKind: "antigravity",
     command: "agy",
-    install: "Install the Antigravity CLI (agy) and sign in with Google, or set providerSettings.authMethod and apiKey.",
-    authEnv: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
-    home: { env: "GEMINI_HOME", inheritHost: true },
+    install: "Install the Antigravity CLI (agy) and sign in with Google, or pass gateway: google().",
+    authEnv: [],
+    home: { env: antigravityHomeEnv, inheritHost: true },
+    skills: { workspace: [".gemini/skills", ".agents/skills", ".agent/skills"], home: ".gemini/config/skills", extra: { kind: "private-home", root: ".gemini/config/skills" } },
     instructionFile: "AGENTS.md",
-    signInOnly: true,
+    signInOnly: false,
+    gateway: { chatgpt: false, delivery: "antigravity-settings", ownedEnv: [antigravityHomeEnv, "GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"] },
     pricing: { providers: ["google"], requiresCacheReadTokens: false },
     ...per,
   },

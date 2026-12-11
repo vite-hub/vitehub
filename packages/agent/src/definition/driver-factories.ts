@@ -59,7 +59,7 @@ export function geminiDriver<TOutput = unknown>(options: GeminiDriverOptions<TOu
   return { ...options, kind: "gemini", [providerAgentRuntime]: loadProviderAgentRuntime }
 }
 
-/** Run the Agent with Antigravity, which signs in to its own service. Needs a Node.js host. */
+/** Run the Agent with Antigravity (`agy`). Signs in with Google on the host, or uses a gateway with a `gemini` route such as `google()`. Needs a Node.js host. */
 export function antigravityDriver<TOutput = unknown>(options: AntigravityDriverOptions<TOutput> = {}): AntigravityDriver<unknown, TOutput> {
   return { ...options, kind: "antigravity", [providerAgentRuntime]: loadProviderAgentRuntime }
 }

@@ -25,7 +25,7 @@ export default defineAgent({
 
 ### Routes for each harness
 
-Each harness Driver uses one route. Codex uses `codex` (OpenAI Responses), Claude Code uses `claude-code` (Anthropic Messages), Gemini CLI uses `gemini` (Gemini API), and OpenCode, Pi, and Kimi Code use `openai-compatible` (Chat Completions). A preset without that route fails at definition time with `AGENT_R0976`.
+Each harness Driver uses one route. Codex uses `codex` (OpenAI Responses), Claude Code uses `claude-code` (Anthropic Messages), Gemini CLI and Antigravity use `gemini` (Gemini API), and OpenCode, Pi, and Kimi Code use `openai-compatible` (Chat Completions). A preset without that route fails at definition time with `AGENT_R0976`.
 
 | Preset | `codexDriver()` | `claudeCodeDriver()` | `opencodeDriver()`, `piDriver()`, `kimiDriver()` |
 | --- | --- | --- | --- |
@@ -44,7 +44,7 @@ Each harness Driver uses one route. Codex uses `codex` (OpenAI Responses), Claud
 
 `cloudflare()`, `emulate()`, and `typesafe()` serve no harness. The China regions of `moonshot()`, `zai()`, and `minimax()` use the same paths on their own domains. [Configure](/docs/gateways/configure#model-providers) lists them.
 
-`geminiDriver()` uses the [`gemini` route](/docs/gateways/configure#gemini-cli), which `google()`, `cliproxy()`, and `litellm()` serve. Antigravity, Cursor, Kiro, fx, Muse, and ACP agents take no gateway. They sign in to their own service, and `driver.gateway` fails with `AGENT_R0976`.
+`geminiDriver()` and [`antigravityDriver()`](/docs/agents/agent-drivers#antigravity) use the [`gemini` route](/docs/gateways/configure#gemini-cli), which `google()`, `cliproxy()`, and `litellm()` serve. Cursor, Kiro, fx, Muse, and ACP agents take no gateway. They sign in to their own service, and `driver.gateway` fails with `AGENT_R0976`.
 
 `aiGatewayHarnessRoute(gateway, harness)` returns the route key that a preset gives a harness, or `undefined`.
 

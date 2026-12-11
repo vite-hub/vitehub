@@ -81,7 +81,10 @@ export interface OpenAICompatibleAgentDriverOptions<TOutput = unknown> extends O
 export type OpenCodeDriverOptions<TOutput = unknown> = OpenAICompatibleAgentDriverOptions<TOutput>
 export type PiDriverOptions<TOutput = unknown> = OpenAICompatibleAgentDriverOptions<TOutput>
 export type KimiDriverOptions<TOutput = unknown> = OpenAICompatibleAgentDriverOptions<TOutput>
-export type AntigravityDriverOptions<TOutput = unknown> = SignInAgentDriverOptions<TOutput>
+export interface AntigravityDriverOptions<TOutput = unknown> extends Omit<AgentProviderDriverOptions<AgentRuntimeConfig, TOutput>, "gateway"> {
+  /** A gateway with a `gemini` URL, such as `google()` or `cliproxy()`. Antigravity then authenticates with the gateway's Gemini API key. */
+  gateway?: AiGateway<{ routes: "gemini" }>
+}
 export type CursorDriverOptions<TOutput = unknown> = SignInAgentDriverOptions<TOutput>
 export type KiroDriverOptions<TOutput = unknown> = SignInAgentDriverOptions<TOutput>
 export type FxDriverOptions<TOutput = unknown> = SignInAgentDriverOptions<TOutput>

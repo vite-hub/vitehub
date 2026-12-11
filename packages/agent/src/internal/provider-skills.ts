@@ -125,7 +125,7 @@ export async function selectProviderSkills(input: {
  * Writes the selected Skills to one private folder outside the checkout.
  * Codex loads `directory` as an extra skill root. Claude Code reads
  * `<directory>/.claude/skills` when `directory` is an `--add-dir` directory.
- * Gemini CLI and Kimi Code read the Skills folder of their private Home, so for them `directory` is that Home.
+ * Gemini CLI, Antigravity and Kimi Code read the Skills folder of their private Home, so for them `directory` is that Home.
  * Returns the folder that the provider receives, or `undefined` when there are no Skills.
  */
 export async function materializeProviderSkills(skills: Map<string, ProviderSkill>, provider: ProviderHarness, directory: string): Promise<string | undefined> {

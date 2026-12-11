@@ -4,8 +4,9 @@ import { EventEmitter } from "node:events"
 import { PassThrough } from "node:stream"
 import { access, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { promisify } from "node:util"
+import { cliproxy, google } from "@vite-hub/gateways"
 import { serveSsh, sshLaunch } from "@vite-hub/sandbox/ssh"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -40,6 +41,34 @@ afterEach(() => {
 })
 
 describe("provider inspection", () => {
+  it.each([
+    [google({ apiKey: "probe-key" }), undefined],
+    [cliproxy({ url: "https://proxy.example", apiKey: "probe-key" }), "https://proxy.example"],
+  ] as const)("forwards and redacts Antigravity gateway values when inspecting $name", async (gateway, baseURL) => {
+    vi.stubEnv("GEMINI_API_KEY", undefined)
+    vi.stubEnv("GOOGLE_GEMINI_BASE_URL", undefined)
+    const launch = sshLaunch({ host: "127.0.0.1", user: "agent", identityFile: "/dev/null", forwardEnvironment: [] })
+    const forwarded: string[] = []
+    inspectProvider.mockImplementation(async options => {
+      expect(basename(options.settings.binaryPath)).toBe("agy")
+      expect(options.settings).toMatchObject({ authMethod: "gemini-api-key", apiKey: "probe-key" })
+      expect(options.environment.GEMINI_API_KEY).toBe("probe-key")
+      expect(options.environment.GOOGLE_GEMINI_BASE_URL).toBe(baseURL)
+      return { ...ready(), status: "error", message: ["Rejected", "probe-key", baseURL].filter(Boolean).join(" ") }
+    })
+    const result = await inspectAgentProvider({
+      provider: "antigravity", gateway,
+      launch(context) {
+        const { command, args } = launch(context)
+        forwarded.push(...JSON.parse(args.at(-1)!).forwardEnvironment)
+        return { command, args }
+      },
+    }, context())
+    expect(forwarded).toContain("GEMINI_API_KEY")
+    expect(forwarded.includes("GOOGLE_GEMINI_BASE_URL")).toBe(Boolean(baseURL))
+    expect(result.reason).toBe(`Provider status check failed: Rejected [REDACTED]${baseURL ? " [REDACTED]" : ""}`)
+  })
+
   it.each(["codex", "claude-code"] as const)("prepares SSH before the %s probe deadline starts", async provider => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-provider-ssh-"))
     const hostKeyFile = join(root, "host")
