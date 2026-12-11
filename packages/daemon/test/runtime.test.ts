@@ -267,6 +267,32 @@ describe("stop", () => {
     expect(String(errors.at(-1))).toContain("did not stop within its shutdownTimeout")
     await expect(set!(1)).rejects.toMatchObject({ code: "DAEMON_STATE_CLOSED" })
   })
+
+  it("continues draining registered callbacks after stop times out", async () => {
+    const running = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const cleanup = vi.fn()
+    const tooLate = vi.fn()
+    const started = host("a", defineDaemon({
+      shutdownTimeout: "100ms",
+      async run({ signal, onStop }) {
+        onStop(cleanup)
+        onStop(async () => {
+          await release.promise
+          onStop(tooLate)
+        })
+        running.resolve()
+        await untilAborted(signal)
+      },
+    }))
+
+    await running.promise
+    await started.stop()
+    expect(cleanup).not.toHaveBeenCalled()
+    release.resolve()
+    await vi.waitFor(() => expect(cleanup).toHaveBeenCalledOnce())
+    expect(tooLate).not.toHaveBeenCalled()
+  })
 })
 
 describe("restart", () => {

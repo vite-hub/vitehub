@@ -93,7 +93,7 @@ interface Attempt {
   done: Promise<void>
   draining?: Promise<void>
   stopping?: Promise<void>
-  timedOut?: boolean
+  stopRegistrationClosed?: boolean
 }
 
 function messageOf(error: unknown): string {
@@ -180,10 +180,9 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
   }
 
   function drainStops(current: Attempt): Promise<void> {
-    if (current.timedOut) return Promise.resolve()
     current.draining ??= Promise.resolve().then(async () => {
       try {
-        while (!current.timedOut && current.stops.length > 0) {
+        while (current.stops.length > 0) {
           const callback = current.stops.pop()!
           try {
             await callback()
@@ -205,9 +204,10 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
       current.controller.abort()
       const finish = (async () => {
         await Promise.all([drainStops(current), current.done])
-        while (!current.timedOut && (current.stops.length > 0 || current.draining)) {
+        while (current.stops.length > 0 || current.draining) {
           await drainStops(current)
         }
+        current.stopRegistrationClosed = true
       })()
       const timeout = new AbortController()
       const finished = await Promise.race([
@@ -215,8 +215,8 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
         delay(shutdownMs, timeout.signal).then(() => false),
       ])
       timeout.abort()
+      current.stopRegistrationClosed = true
       if (!finished) {
-        current.timedOut = true
         report(new Error(`[vitehub:daemon] ${name} did not stop within its shutdownTimeout of ${shutdownMs} ms.`))
       }
       current.acceptsState = false
@@ -242,8 +242,9 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
         signal: controller.signal,
         state: stateOf(current),
         onStop: (callback) => {
+          if (current.stopRegistrationClosed) return
           current.stops.push(callback)
-          if (current.stopping && !current.timedOut) void drainStops(current)
+          if (current.stopping) void drainStops(current)
         },
       }))
       .then(
