@@ -240,6 +240,43 @@ describe("vitehub database up", () => {
     expect(converted.stdout).toContain("[vitehub] Database \"default\": the snapshots record 1 unique index of `.unique()` columns as UNIQUE constraints")
   }, 120_000)
 
+  it("keeps an unnamed composite primary key when upgrading a SQLite v5 snapshot", async () => {
+    const project = await createProject()
+    const migrationsDir = project.database.migrationsDir
+    await cp(join(import.meta.dirname, "fixtures/drizzle-kit-0x-unique"), migrationsDir, { recursive: true })
+    const column = (name: string) => ({ name, type: "text", notNull: true, primaryKey: false })
+    await writeFile(join(migrationsDir, "meta/0000_snapshot.json"), JSON.stringify({
+      version: "5",
+      dialect: "sqlite",
+      id: "3c1f7a52-5d0e-4c55-9d1e-7d1c0e4f2a10",
+      prevId: "00000000-0000-0000-0000-000000000000",
+      tables: { members: {
+        name: "members",
+        columns: { team: column("team"), user: column("user"), email: column("email") },
+        compositePrimaryKeys: { members_team_user_pk: { columns: ["team", "user"] } },
+        foreignKeys: {},
+        indexes: { members_email_unique: { name: "members_email_unique", columns: ["email"], isUnique: true } },
+      } },
+      enums: {},
+      _meta: { tables: {}, columns: {} },
+    }))
+    await writeFile(join(migrationsDir, "0000_init.sql"), 'CREATE TABLE members (team text NOT NULL, user text NOT NULL, email text NOT NULL, PRIMARY KEY (team, user));\nCREATE UNIQUE INDEX members_email_unique ON members (email);\n')
+    await writeFile(join(project.rootDir, "schema.ts"), [
+      "import { primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'",
+      "export const members = sqliteTable('members', { team: text().notNull(), user: text().notNull(), email: text().notNull().unique() }, table => [primaryKey({ columns: [table.team, table.user] })])",
+      "",
+    ].join("\n"))
+
+    await expect(project.run("up")).resolves.toMatchObject({ exitCode: 0, stdout: expect.stringContaining("as UNIQUE constraints") })
+    const [tag] = await migrationTags(migrationsDir)
+    const snapshot: unknown = JSON.parse(await readFile(join(migrationsDir, tag!, "snapshot.json"), "utf8"))
+    expect(snapshot).toMatchObject({ ddl: expect.arrayContaining([
+      expect.objectContaining({ entityType: "pks", table: "members", name: null }),
+      expect.objectContaining({ entityType: "uniques", name: "members_email_unique" }),
+    ]) })
+    await expect(project.run("up")).resolves.toMatchObject({ exitCode: 0 })
+  }, 120_000)
+
   it.each(["sqlite", "postgresql"] as const)("keeps the %s columns of a NuxtHub app with hub.db.casing, once the codemod moves the casing to each table", async (dialect) => {
     const project = await createProject()
     if (dialect === "postgresql") {

@@ -8,6 +8,7 @@ import { getResolvedFeatureOptions, VITEHUB_PREPARE, VITEHUB_PROJECT_ROOT } from
 import { writeFileIfChanged } from '@vite-hub/internal/definition-catalog'
 import { normalizeHosting, resolveHostPreset } from '@vite-hub/internal/hosting'
 import { isPlainObject } from '@vite-hub/internal/object'
+import { jsonRecord } from '@vite-hub/internal/valibot'
 import { basename, dirname, resolve } from 'pathe'
 import * as v from 'valibot'
 
@@ -84,8 +85,8 @@ function createSandboxTaskRuntimeConfig(config: SandboxTaskConfig | false, hosti
 }
 
 const workspaceDepsManifestSchema = v.object({
-  dependencies: v.optional(v.record(v.string(), v.string())),
-  devDependencies: v.optional(v.record(v.string(), v.string())),
+  dependencies: v.optional(jsonRecord(v.string())),
+  devDependencies: v.optional(jsonRecord(v.string())),
 })
 
 async function readSandboxTaskWorkspaceDeps(rootDir: string) {

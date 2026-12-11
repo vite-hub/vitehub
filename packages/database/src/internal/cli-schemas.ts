@@ -1,3 +1,4 @@
+import { jsonRecord, openJsonObject } from "@vite-hub/internal/valibot"
 import * as v from "valibot"
 
 const drizzleKitPackageSchema = v.object({
@@ -5,24 +6,29 @@ const drizzleKitPackageSchema = v.object({
   version: v.optional(v.string()),
 })
 
-const sqliteDdlEntitySchema = v.looseObject({
+const sqliteIndexOrUniqueSchema = openJsonObject({
   columns: v.optional(v.array(v.unknown())),
-  entityType: v.string(),
+  entityType: v.picklist(["indexes", "uniques"]),
   isUnique: v.optional(v.boolean()),
   name: v.optional(v.string()),
   table: v.optional(v.string()),
   where: v.optional(v.unknown()),
 })
 
-const partialSqliteSnapshotSchema = v.looseObject({
+const sqliteDdlEntitySchema = v.union([
+  sqliteIndexOrUniqueSchema,
+  v.pipe(openJsonObject({ entityType: v.string() }), v.check(({ entityType }) => entityType !== "indexes" && entityType !== "uniques")),
+])
+
+const partialSqliteSnapshotSchema = openJsonObject({
   ddl: v.optional(v.array(sqliteDdlEntitySchema)),
 })
 
-const sqliteSnapshotSchema = v.looseObject({
+const sqliteSnapshotSchema = openJsonObject({
   ddl: v.array(sqliteDdlEntitySchema),
 })
 
-const snapshotRecordSchema = v.record(v.string(), v.unknown())
+const snapshotRecordSchema = jsonRecord(v.unknown())
 
 const hintsSchema = v.array(v.unknown())
 

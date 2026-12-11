@@ -1,3 +1,4 @@
+import { jsonRecord, openJsonObject } from "@vite-hub/internal/valibot"
 import * as v from "valibot"
 
 import type { ComarkContent, ContentFile, Manifest, ParsedSource, Source as ComarkContentSource } from "comark-content"
@@ -91,7 +92,7 @@ export function setContentSnapshotTargets(runtime: object, list: ContentSnapshot
   targets.set(runtime, list)
 }
 
-const contentFileMetaSchema = v.looseObject({
+const contentFileMetaSchema = openJsonObject({
   extension: v.string(),
   hash: v.optional(v.string()),
   key: v.string(),
@@ -103,22 +104,22 @@ const contentFileMetaSchema = v.looseObject({
 })
 
 const contentListFileSchema = v.object({
-  data: v.record(v.string(), v.unknown()),
+  data: jsonRecord(v.unknown()),
   meta: contentFileMetaSchema,
   path: v.string(),
 })
 
 const contentFileSchema: v.GenericSchema<unknown, ContentFile> = v.object({
-  data: v.record(v.string(), v.unknown()),
+  data: jsonRecord(v.unknown()),
   meta: contentFileMetaSchema,
   nodes: v.array(v.custom<ContentFile["nodes"][number]>(() => true)),
   path: v.string(),
 })
 
 const manifestSchema: v.GenericSchema<unknown, Manifest> = v.object({
-  items: v.record(v.string(), contentListFileSchema),
+  items: jsonRecord(contentListFileSchema),
   ref: v.optional(v.string()),
-  schemas: v.optional(v.record(v.string(), v.record(v.string(), v.unknown()))),
+  schemas: v.optional(jsonRecord(jsonRecord(v.unknown()))),
   sources: v.array(v.string()),
   time: v.number(),
 })
@@ -126,7 +127,7 @@ const manifestSchema: v.GenericSchema<unknown, Manifest> = v.object({
 const contentSnapshotIndexSchema: v.GenericSchema<unknown, ContentSnapshotIndex> = v.object({
   keys: v.array(v.string()),
   manifest: manifestSchema,
-  shards: v.record(v.string(), v.number()),
+  shards: jsonRecord(v.number()),
 })
 
 const contentFileArraySchema = v.array(contentFileSchema)
@@ -139,10 +140,10 @@ const contentCommitSnapshotIndexSchema = v.object({
   })),
 })
 
-const storedFileSchema = v.looseObject({
+const storedFileSchema = openJsonObject({
   bytes: v.optional(v.picklist(["utf8", "base64"])),
   key: v.string(),
-  meta: v.optional(v.record(v.string(), v.unknown())),
+  meta: v.optional(jsonRecord(v.unknown())),
   text: v.optional(v.string()),
 })
 

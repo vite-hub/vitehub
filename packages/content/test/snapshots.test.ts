@@ -51,6 +51,17 @@ afterEach(() => {
 })
 
 describe("Content snapshots", () => {
+  it("keeps frontmatter keys in the manifest and document shards", async () => {
+    const entries = { "guide.md": "---\nprototype: V2\nconstructor: guide\n---\n# Guide\n" }
+    const snapshot = await snapshotOf(entries)
+    registerContentSnapshots({ docs: served(snapshot) })
+    const content = defineContent({ sources: { docs: files(entries) } })
+    const expected = { prototype: "V2", constructor: "guide" }
+
+    expect((await content.list("docs"))[0]?.data).toMatchObject(expected)
+    expect((await content.get("/guide"))?.data).toMatchObject(expected)
+  })
+
   it("serves a files() Source from its build-time snapshot without parsing Markdown", async () => {
     const live = defineContent({ sources: { docs: files(docs) } })
     const snapshot = await snapshotOf(docs)

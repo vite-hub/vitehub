@@ -1,8 +1,36 @@
 import { toJsonSchema } from "@valibot/to-json-schema"
+import * as v from "valibot"
 
 import { internalErrorDiagnostics } from "./error-diagnostics.ts"
+import { isPlainRecord } from "./object.ts"
 
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "@standard-schema/spec"
+
+const jsonObject = v.custom<Record<string, unknown>>(isPlainRecord)
+
+function jsonEntries(input: Record<string, unknown>) {
+  return Object.entries(input).filter(([key]) => key !== "__proto__")
+}
+
+/** Validate values in a JSON dictionary without dropping keys such as `constructor` or `prototype`. */
+export function jsonRecord<TSchema extends v.GenericSchema>(value: TSchema): v.GenericSchema<unknown, Record<string, v.InferOutput<TSchema>>> {
+  return v.pipe(
+    jsonObject,
+    v.transform(jsonEntries),
+    v.array(v.tuple([v.string(), value])),
+    v.transform(entries => Object.fromEntries(entries)),
+  )
+}
+
+/** Validate known JSON object fields and retain the other own fields. */
+export function openJsonObject<const TEntries extends v.ObjectEntries>(entries: TEntries): v.GenericSchema<unknown, v.InferOutput<v.ObjectSchema<TEntries, undefined>> & Record<string, unknown>> {
+  return v.pipe(
+    jsonObject,
+    v.transform(input => ({ input, fields: input })),
+    v.object({ input: jsonObject, fields: v.object(entries) }),
+    v.transform(({ input, fields }) => ({ ...Object.fromEntries(jsonEntries(input)), ...fields })),
+  )
+}
 
 /** The JSON Schema dialects that Valibot converts to. */
 export type ValibotJsonSchemaTarget = "draft-07" | "draft-2020-12" | "openapi-3.0"

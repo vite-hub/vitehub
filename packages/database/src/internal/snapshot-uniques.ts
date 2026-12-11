@@ -47,8 +47,10 @@ export function recordUniqueIndexesAsConstraints(snapshot: SqliteSnapshot, schem
   const constraints = new Map<string, SqliteDdlEntity>()
   const schemaIndexes = new Set<string>()
   for (const entity of schema.ddl) {
-    const columns = columnNames(entity)
-    if (entity.entityType === "uniques" && columns) constraints.set(key(entity.table, columns), entity)
+    if (entity.entityType === "uniques") {
+      const columns = columnNames(entity)
+      if (columns) constraints.set(key(entity.table, columns), entity)
+    }
     if (entity.entityType === "indexes") schemaIndexes.add(JSON.stringify([entity.table, entity.name]))
   }
   const existing = new Set(snapshot.ddl.filter(entity => entity.entityType === "uniques").map(entity => JSON.stringify([entity.table, entity.name])))

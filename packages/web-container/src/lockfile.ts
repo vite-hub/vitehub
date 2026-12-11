@@ -1,13 +1,14 @@
 import { isObject } from "@vite-hub/internal/object"
+import { jsonRecord, openJsonObject } from "@vite-hub/internal/valibot"
 import * as v from "valibot"
 
-const lockfilePackageEntrySchema = v.looseObject({
+const lockfilePackageEntrySchema = openJsonObject({
   integrity: v.optional(v.string()),
   resolved: v.optional(v.string()),
 })
 
-const lockfileSchema = v.looseObject({
-  packages: v.optional(v.record(v.string(), lockfilePackageEntrySchema)),
+const lockfileSchema = openJsonObject({
+  packages: v.optional(jsonRecord(lockfilePackageEntrySchema)),
 })
 /** Dependencies named like this install a wasm build. They are aliases, so the lockfile pins them with the rest. */
 export const aliasPrefix = "vitehub-wasm-"

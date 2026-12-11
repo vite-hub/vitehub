@@ -1,6 +1,26 @@
 import { describe, expect, it } from "vitest"
 
-import { markKit0CasedUniqueNames } from "../src/internal/snapshot-uniques.ts"
+import { parsePartialSqliteSnapshot, parseSqliteSnapshot, tryParseSqliteSnapshot } from "../src/internal/cli-schemas.ts"
+import { hasKit0UniqueIndexes, markKit0CasedUniqueNames, recordUniqueIndexesAsConstraints } from "../src/internal/snapshot-uniques.ts"
+
+describe("converted SQLite snapshots", () => {
+  it("preserves an unnamed composite primary key while recording a unique constraint", () => {
+    const primaryKey = { entityType: "pks", table: "members", name: null, columns: ["team", "user"] }
+    const index = { entityType: "indexes", table: "members", name: "members_email_unique", columns: ["email"], isUnique: true }
+    const unique = { entityType: "uniques", table: "members", name: "members_email_unique", columns: ["email"] }
+    const source = JSON.stringify({ ddl: [primaryKey, index] })
+    const partial = parsePartialSqliteSnapshot(source)
+    expect(hasKit0UniqueIndexes({ ddl: partial.ddl ?? [] })).toBe(true)
+    const snapshot = parseSqliteSnapshot(source)
+    const schema = tryParseSqliteSnapshot({ ddl: [unique] })
+    expect(recordUniqueIndexesAsConstraints(snapshot, schema!)).toBe(1)
+    expect(snapshot.ddl).toEqual([primaryKey, unique])
+  })
+
+  it.each(["indexes", "uniques"])("still validates the name of a %s row", (entityType) => {
+    expect(() => parseSqliteSnapshot(JSON.stringify({ ddl: [{ entityType, name: null }] }))).toThrow()
+  })
+})
 
 describe("markKit0CasedUniqueNames", () => {
   it("ignores snapshots without a DDL or delta array", () => {

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { dirname, join, normalize } from 'node:path/posix'
+import { jsonRecord } from '@vite-hub/internal/valibot'
 import * as v from 'valibot'
 import {
   findCommonJSImportEqualsSpecifiers,
@@ -46,14 +47,14 @@ function projectFileSource(project: SandboxTaskProject, path: string) {
 }
 
 const packageRuntimeManifestSchema = v.object({
-  dependencies: v.optional(v.record(v.string(), v.string())),
-  devDependencies: v.optional(v.record(v.string(), v.string())),
+  dependencies: v.optional(jsonRecord(v.string())),
+  devDependencies: v.optional(jsonRecord(v.string())),
   exports: v.optional(v.unknown()),
   imports: v.optional(v.unknown()),
   main: v.optional(v.unknown()),
   name: v.optional(v.unknown()),
-  optionalDependencies: v.optional(v.record(v.string(), v.string())),
-  peerDependencies: v.optional(v.record(v.string(), v.string())),
+  optionalDependencies: v.optional(jsonRecord(v.string())),
+  peerDependencies: v.optional(jsonRecord(v.string())),
   type: v.optional(v.unknown()),
 })
 

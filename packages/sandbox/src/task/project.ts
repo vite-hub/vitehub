@@ -8,6 +8,7 @@ import { readSandboxTaskTimeout } from './timeout.ts'
 import type { SandboxTaskProjectOptions } from './module-types'
 import { sandboxTaskErrorDiagnostics } from "./error-diagnostics.ts"
 import { isRecord as isPlainObject } from "@vite-hub/internal/object"
+import { jsonRecord } from "@vite-hub/internal/valibot"
 import { assertSandboxTaskTransferOptions } from './transfer-options'
 
 type SandboxTaskPackageManager = 'bun' | 'npm' | 'pnpm' | 'yarn'
@@ -113,12 +114,12 @@ function installArgs(manager: SandboxTaskPackageManager, hasLockfile: boolean, d
 }
 
 const packageManifestSchema = v.object({
-  dependencies: v.optional(v.record(v.string(), v.string())),
-  devDependencies: v.optional(v.record(v.string(), v.string())),
+  dependencies: v.optional(jsonRecord(v.string())),
+  devDependencies: v.optional(jsonRecord(v.string())),
   name: v.optional(v.string()),
-  optionalDependencies: v.optional(v.record(v.string(), v.string())),
+  optionalDependencies: v.optional(jsonRecord(v.string())),
   packageManager: v.optional(v.unknown()),
-  peerDependencies: v.optional(v.record(v.string(), v.string())),
+  peerDependencies: v.optional(jsonRecord(v.string())),
   pnpm: v.optional(v.unknown()),
   vitehub: v.optional(v.unknown()),
 })

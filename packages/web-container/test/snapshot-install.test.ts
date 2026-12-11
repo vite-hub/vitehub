@@ -32,6 +32,19 @@ beforeEach(async () => {
 afterEach(() => rm(dir, { recursive: true, force: true }))
 
 describe.skipIf(process.platform === "win32")("snapshot installs", () => {
+  it.each(["prototype", "constructor"])("installs the local dependency named %s from the temporary manifest", async (name) => {
+    const dependencies = { [name]: `file:./${name}-1.0.0.tgz` }
+    const source = JSON.stringify({ private: true, dependencies })
+    await writeFile(join(dir, "package.json"), source)
+
+    const { lockfile, snapshot } = await createNodeModulesSnapshot({ dir })
+    const lock: unknown = JSON.parse(lockfile)
+    expect(lock).toMatchObject({ packages: { "": { dependencies } } })
+    expect(snapshot.byteLength).toBeGreaterThan(0)
+    await expect(readFile(join(dir, "node_modules", name, "package.json"), "utf8")).resolves.toContain(JSON.stringify(name))
+    await expect(readFile(join(dir, "package.json"), "utf8")).resolves.toBe(source)
+  })
+
   it("installs a wasm alias and restores the caller's exact manifest", async () => {
     const result = await createNodeModulesSnapshot({ dir })
     const root = JSON.parse(result.lockfile).packages[""]
