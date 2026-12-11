@@ -215,6 +215,11 @@ const serverPrimitives: SupportMatrixGroup = {
       "Nitro Provider Wake, or the process runtime on a long-lived host. `useSchedule(name).start()` needs KV.",
       "Provider Wake",
     )),
+    featureRow("source", "Read-only file, GitHub, and MCP Sources", cell(
+      "available",
+      "Local file and glob loaders bundle literal matches at build time; GitHub and MCP loaders read over the network.",
+      "Source",
+    )),
     featureRow("sync", "Local-first synced SQLite tables", cell(
       "package",
       "Sync routes run through generated Nitro handlers backed by a SQLite, libSQL, or D1 Default Database.",
@@ -256,6 +261,11 @@ const applicationFeatures: SupportMatrixGroup = {
       "package",
       "Channel webhooks run through the generated Agent routes.",
       "Agent routes",
+    )),
+    featureRow("cms", "Editable Content collections", cell(
+      "package",
+      "The editable starter uses a SQLite-compatible Database and the host's Blob store, or a GitHub repository.",
+      "SQLite-compatible Database + Blob",
     )),
     featureRow("comments", "Comments on app pages", cell(
       "package",

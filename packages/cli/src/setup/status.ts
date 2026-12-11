@@ -134,6 +134,7 @@ function readEnabled(project: SetupProject, id: FeatureId, withoutDefinitions: R
   if (hasKey && config.site.spread) return { enabled: "unknown", reason: "config" }
   if (features[id].enabledByDefault) return { enabled: "on", reason: "default" }
   if (withoutDefinitions?.has(id)) return { enabled: "off", reason: "default" }
+  if (id === "cms") return { enabled: setupContentStore(project) !== undefined ? "on" : "off", reason: "default" }
   const discovery = features[id].enabledByDiscovery
   if (!hasKey && !discovery && features[id].packages.length > 0) {
     return { enabled: project.declared(features[id].packages[0]!, true) ? "on" : "off", reason: "default" }
@@ -166,7 +167,7 @@ export function setupContentRequirements(store: ReturnType<typeof setupContentSt
 }
 
 export function setupImpliedFeatures(on: readonly FeatureId[], keep: readonly FeatureId[], store: ReturnType<typeof setupContentStore>): FeatureId[] {
-  const content = on.includes("content") ? setupContentRequirements(store).filter(id => !keep.includes(id)) : []
+  const content = on.includes("content") || on.includes("cms") ? setupContentRequirements(store).filter(id => !keep.includes(id)) : []
   return [...new Set([...content, ...impliedFeatures([...on, ...content], keep)])].filter(id => !on.includes(id))
 }
 
@@ -229,7 +230,7 @@ export function setupStatus(project: SetupProject, env: NodeJS.ProcessEnv, witho
   const keep = featureIds.filter(id => enabled.get(id)!.enabled !== "on" && enabled.get(id)!.reason === "config")
   const maybeOn = featureIds.filter(id => enabled.get(id)!.enabled !== "off")
   const disabled = keep.filter(id => enabled.get(id)!.enabled === "off")
-  const contentStore = maybeOn.includes("content") ? setupContentStore(project) : undefined
+  const contentStore = maybeOn.includes("content") || maybeOn.includes("cms") ? setupContentStore(project) : undefined
   const definite = setupImpliedFeatures(on, keep, contentStore)
   for (const id of setupImpliedFeatures(maybeOn, disabled, contentStore)) {
     const state = enabled.get(id)!
@@ -255,7 +256,7 @@ export function setupStatus(project: SetupProject, env: NodeJS.ProcessEnv, witho
       const state = enabled.get(id)!
       const support: SetupFeatureStatus["support"] = host.name === "unknown"
         ? { level: "unknown", detail: "The config does not statically identify the deployment host." }
-        : id === "content" && state.enabled === "on" && contentStore !== "blob-database"
+        : (id === "content" || id === "cms") && state.enabled === "on" && contentStore !== "blob-database"
           ? { level: "unknown", detail: "The editable Blob and Database starter is not selected." }
           : id === "workspace" && state.reason === "implied" && contentStore
             ? { level: "native", driver: contentStore, display: "CMS Workspace", detail: "The Content store selects its own Workspace store.", guarantee: "native" }
