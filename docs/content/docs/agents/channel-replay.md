@@ -5,7 +5,7 @@ description: Replay Agent Channel history to run an Agent on past messages, from
 navigation.order: 40.7
 navigation.group: Channels
 icon: i-lucide-history
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 Replay runs an Agent on Channel messages from before it existed, or again after a change.

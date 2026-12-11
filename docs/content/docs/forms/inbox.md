@@ -3,7 +3,7 @@ title: Read the Forms inbox
 description: Browse stored form submissions in the Console and change their status from the CLI, Agents, MCP, or server code.
 navigation.title: Inbox
 navigation.order: 9
-navigation.kind: Guides
+navigation.kind: Guide
 icon: i-lucide-mail-open
 ---
 

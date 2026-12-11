@@ -5,7 +5,7 @@ description: Use Channel hooks to act on messages, dry-run writes, dispatch and 
 navigation.order: 40.6
 navigation.group: Channels
 icon: i-lucide-workflow
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 Act on the triggering message, and start, queue, or order runs from one Agent Channel webhook.
