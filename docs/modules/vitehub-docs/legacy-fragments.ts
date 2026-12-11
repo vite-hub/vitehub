@@ -121,6 +121,8 @@ export const docsLegacyFragmentRedirects = {
     "inspect-the-tools": "/docs/mcp/get-started#inspect-the-tools",
   },
   "/docs/cli": {
+    "install-and-open-help": "/docs/cli/commands#install-and-open-help",
+    commands: "/docs/cli/commands#commands",
     "sign-in-to-a-console": "/docs/cli/project",
     "pull-env-values-from-a-console": "/docs/cli/project",
     "cli_console_login_failed": "/docs/cli/project",
