@@ -209,6 +209,11 @@ const serverPrimitives: SupportMatrixGroup = {
       "Nitro Provider Wake, or the process runtime on a long-lived host. `useSchedule(name).start()` needs KV.",
       "Provider Wake",
     )),
+    featureRow("webhooks", "Signed outgoing webhooks with retries", cell(
+      "package",
+      "Stores deliveries in a SQLite Default Database and sends them through the host Queue.",
+      "Queue + Database",
+    )),
     featureRow("workflow", "Durable execution", cell(
       "package",
       "Uses the Workflow provider selected for the deployment host.",
@@ -265,6 +270,11 @@ const applicationFeatures: SupportMatrixGroup = {
       "package",
       "Variables are validated at build and in the Nitro output of the selected host.",
       "Nitro runtime",
+    )),
+    featureRow("forms", "Validated forms with inbox storage", cell(
+      "package",
+      "Form routes and inbox storage run through the generated Nitro handlers and Database.",
+      "Host database",
     )),
     featureRow("i18n", "Source-text messages in the request locale", cell(
       "available",
