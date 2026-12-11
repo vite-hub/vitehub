@@ -1,80 +1,52 @@
 ---
 title: Forge
 layout: landing
+landingTemplate: v2
 navigation.title: Overview
 description: Act as your GitHub App, or with a GitLab, Forgejo, or Gitea token, from server code. One set of env names for routes, Channels, and Agents.
 navigation.order: 1
 icon: i-lucide-git-pull-request
 ---
 
-::product-hero{headline="Call GitHub, GitLab, Forgejo, or Gitea as your app." tagline="Mint GitHub App tokens or use GitLab, Forgejo, and Gitea tokens with typed `forges` clients."}
+::product-hero{install="pnpm add @vite-hub/forge" headline="Call GitHub, GitLab, Forgejo, or Gitea." tagline="Mint GitHub App tokens or use GitLab, Forgejo, and Gitea tokens with `useForge()` from `vite-hub/forge`."}
   :landing-demo{name="forge"}
 ::
 
-::code-tree
-```sh [.env]
-# Local development: the private PEM file must exist at runtime
-VITEHUB_GITHUB_APP_ID=123456
-VITEHUB_GITHUB_PRIVATE_KEY_PATH=./github-app.pem
-```
+## Use it when
 
-```ts [server/api/issues.post.ts]
-import { defineEventHandler, HTTPError } from 'vite-hub/server'
-import { useForge } from 'vite-hub/forge'
+| You need | Use |
+| --- | --- |
+| App-level calls to GitHub, GitLab, Forgejo, or Gitea | Forge |
+| User OAuth grants and stored API keys | [Connections](/docs/connections) |
+| Incoming forge webhooks and Agent replies | [Channels](/docs/channels) |
 
-// Sends the installation token of acme/web
-export default defineEventHandler(async () => {
-  const [error, github] = await useForge().provider({ repository: 'acme/web' })
-  if (error) throw new HTTPError({ status: 502, message: error.why })
+## Hosts
 
-  const { data } = await github.request<{ html_url: string }>('POST', '/repos/acme/web/issues', {
-    body: { title: 'Nightly build failed' },
-  })
-  return { url: data.html_url }
-})
-```
-
-```ts [server/utils/github-env.ts]
-import { useForge } from 'vite-hub/forge'
-
-// Give the token to git or gh
-export async function githubEnv(repository: string) {
-  const [error, token] = await useForge().token({ repository })
-  if (error) return error
-  return { GH_TOKEN: token.token }
-}
-```
+::support-matrix{rows="runtime-helpers"}
 ::
 
-For production, [provide credentials for your host](/docs/forge/get-started#in-production).
+[Provide credentials for your host](/docs/forge/get-started#in-production).
 
-## Pick it when
+## What you get
 
-Pick Forge to call code hosts as your app. Pick Connections for user OAuth accounts, or Channels for webhooks.
+- [GitHub App token minting](/docs/forge/get-started): sign App JWTs, find repository installations, and cache installation tokens.
+- [Four code hosts](/docs/forge/server-api#use-gitlab-forgejo-or-gitea): call GitHub, GitLab, Forgejo, or Gitea with typed `forges` clients. GitHub includes `graphql()`.
+- [Shared env names](/docs/forge/configure#who-reads-the-same-names): routes, Channels, and Agent tools read the same `VITEHUB_*` credentials. Gitea works in server code.
+- [Explicit error split](/docs/forge/limits-and-errors): `token()`, `provider()`, and `app()` return `[error, data]`. Missing or invalid credentials throw at first call.
 
-::product-features
-  :::product-feature-item{title="Mint GitHub App tokens" icon="i-lucide-badge-check" to="/docs/forge/get-started"}
-  Signs JWTs, finds installations, and caches 1-hour tokens. Cloudflare requires `VITEHUB_GITHUB_PRIVATE_KEY`, not a key path.
-  :::
+## Limits
 
-  :::product-feature-item{title="Call four code hosts" icon="i-lucide-git-branch" to="/docs/forge/server-api#use-gitlab-forgejo-or-gitea"}
-  Pass `forge` to `useForge()` for typed GitHub, GitLab, Forgejo, or Gitea clients. GitHub includes `graphql()`.
-  :::
+- GitHub App installation tokens expire after 1 hour and cache until 1 minute before expiry.
+- GitHub App user tokens expire after 8 hours, and refresh tokens after 6 months, when expiry is on.
+- Cloudflare requires `VITEHUB_GITHUB_PRIVATE_KEY`, not a PEM file path. Token-based forges set no `expiresAt`.
 
-  :::product-feature-item{title="Share one env setup" icon="i-lucide-key-round" to="/docs/forge/configure#who-reads-the-same-names"}
-  Routes, Channels, and Agent tools share `VITEHUB_*` vars. Gitea works in server code for now.
-  :::
-
-  :::product-feature-item{title="Split runtime and config errors" icon="i-lucide-circle-alert" to="/docs/forge/limits-and-errors"}
-  `token()`, `provider()`, and `app()` return `[error, data]`. Missing or invalid credentials throw at first call.
-  :::
-::
+See [Limits and errors](/docs/forge/limits-and-errors).
 
 ## Next
 
-- [Get started with Forge](/docs/forge/get-started)
+- [Open an issue as your App](/docs/forge/get-started)
 - [Configure Forge env](/docs/forge/configure)
-- [Read the Forge server API](/docs/forge/server-api)
+- [Read the server API](/docs/forge/server-api)
 
 ::agent-only
 Use Forge when server code calls GitHub, GitLab, Forgejo, or Gitea as the app. Install `@vite-hub/forge` and import `useForge()` from `vite-hub/forge`. Do not write JWT or installation token code, and do not read `GH_TOKEN` or `GITHUB_TOKEN`.
