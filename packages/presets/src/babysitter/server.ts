@@ -54,7 +54,7 @@ import { dailyPassResumeAt, nextReviewPushBudget, repairPushAllowance, type Prog
 import { createForgeQuota, createProviderQuota, isProviderFailure, isProviderRateLimit } from "./provider-quota.ts";
 import { baseFixedSinceFailure, staleBaseOverlap, type BaseFreshnessReader } from "./base-freshness.ts";
 import { currentActionRuns, failedOwnActions, inheritedBypassSafety, inheritedCheckEvaluation, jobFailureFacts, parseFailedActionOutput, sameActionFailure, unrelatedFailureWait, type FailedActionOutput, type FailureCause, type InheritedCheckEvaluation, type JobFailureFacts } from "./ci-attribution.ts";
-import { nonDefaultBase, stackRetargetBase, directMergeBranchSafety, sameRepositoryBranches, stackChildBaseDeletion, foldParent, foldMethod, headInBaseRepository, isForkHead, runsOnPush } from "./stack.ts";
+import { nonDefaultBase, stackRetargetBase, directMergeBranchSafety, sameRepositoryBranches, stackChildBaseDeletion, foldParent, foldMethod, headInBaseRepository, inGitHubStack, isForkHead, runsOnPush } from "./stack.ts";
 import { babysitterModelAdmission, type BabysitterAdmissionResult } from "./admission.ts";
 import { boundedMergeReady } from "./merge-ready.ts";
 import { createBabysitterInstaller } from "./install.ts";
@@ -1217,7 +1217,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         try {
           for (const child of children) {
             if (!isRuntimeRecord(child) || String(child.state).toLowerCase() !== "open" || !isRuntimeRecord(child.base) || child.base.ref !== snapshot.pr?.head?.ref
-              || !Number.isSafeInteger(child.number)) continue;
+              || !Number.isSafeInteger(child.number) || inGitHubStack(child)) continue;
             await pullRequestInbox.setMeta(`stack-dependency:${repository}#${child.number}`, number);
             await provider.request("PATCH", `/repos/${repository}/pulls/${child.number}`, { body: { base: parentBase }, signal });
             retargeted.push(child.number as number);
@@ -1774,15 +1774,17 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       const open = parents.filter(value => isRuntimeRecord(value) && String(value.state).toLowerCase() === "open" && Number.isSafeInteger(value.number)
         && isRuntimeRecord(value.head) && value.head.ref === base);
       const parent = open[0];
-      return isRuntimeRecord(parent) && hasRuntimeType(parent.number, "number") ? { parent: parent.number, ownsBase: open.length === 1 } : undefined;
+      if (!isRuntimeRecord(parent) || !hasRuntimeType(parent.number, "number")) return undefined;
+      const mergeAsyncAlsoMergesParent = inGitHubStack(await readPull(snapshot.repository, snapshot.number, signal));
+      return { parent: parent.number, ownsBase: open.length === 1 && !mergeAsyncAlsoMergesParent };
     }
     const live = await readPull(snapshot.repository, snapshot.number, signal);
-    if (!isRuntimeRecord(live) || String(live.state).toLowerCase() !== "open"
+    if (!isRuntimeRecord(live) || String(live.state).toLowerCase() !== "open" || inGitHubStack(live)
       || !isRuntimeRecord(live.base) || live.base.ref !== base
       || !isRuntimeRecord(live.head) || live.head.sha !== pr.head?.sha
       || !await pullRequestInbox.isClaimCurrent(claim)) {
       await pullRequestInbox.hydrate(claim, { refresh: true });
-      throw new DOMException("Stack child changed before retargeting.", "AbortError");
+      throw new DOMException(inGitHubStack(live) ? "GitHub moves a stacked PR onto the stack's base after its parent merges." : "Stack child changed before retargeting.", "AbortError");
     }
     signal.throwIfAborted();
     try {

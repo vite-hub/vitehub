@@ -58,9 +58,21 @@ export function foldParent(pr: unknown, parents: readonly unknown[]): { number: 
   return open.length === 1 ? { number: open[0]!, branch: base } : undefined;
 }
 
+/**
+ * Whether a REST pull request belongs to a GitHub stack (`gh stack`). GitHub refuses a base change on a
+ * stacked PR, rebases the PRs above a merged one onto the stack's base itself, and merges every PR below
+ * one it merges. The inbox snapshot comes from GraphQL without this field, so pass a REST read.
+ */
+export function inGitHubStack(pr: unknown): boolean {
+  return isRuntimeRecord(field(pr, "stack"));
+}
+
 export const stackChildBaseDeletion = "repository cleanup would delete an open child pull request's base branch";
 
-/** GitHub's repository setting may delete a parent branch as part of merging it. */
+/**
+ * GitHub's repository setting may delete a parent branch as part of merging it. A child in a GitHub
+ * stack is safe: GitHub moves it onto the stack's base when its parent merges.
+ */
 export function directMergeBranchSafety(repository: unknown, pr: unknown, openChildren: readonly unknown[]): true | string {
   if (!isRuntimeRecord(repository) || !hasRuntimeType(repository.delete_branch_on_merge, "boolean")) {
     return "repository branch cleanup policy unavailable";
@@ -75,7 +87,7 @@ export function directMergeBranchSafety(repository: unknown, pr: unknown, openCh
   const branch = field(pr, "head", "ref");
   if (!hasRuntimeType(branch, "string")) return "pull request source branch unavailable";
   return openChildren.some(child => String(field(child, "state")).toLowerCase() === "open"
-    && field(child, "base", "ref") === branch) ? stackChildBaseDeletion : true;
+    && field(child, "base", "ref") === branch && !inGitHubStack(child)) ? stackChildBaseDeletion : true;
 }
 
 /**

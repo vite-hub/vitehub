@@ -93,7 +93,7 @@ afterEach(async () => {
 
 const testHostLogin = "repair-bot";
 
-async function fixture(autoMerge = false, discovered = false, preset: { number?: number; resolveAfterPush?: string; operationInputs?: Record<string, unknown>[]; expectedOperationErrorAt?: number; operationCount?: number; inboxPath?: string; activityBarrier?: Promise<void>; verifyHostIdentity?: boolean; allowOperationAfterAdmission?: boolean; remoteSandbox?: boolean; sandboxCheckout?: boolean; sandbox?: boolean; actionsDenied?: boolean; admission?: () => Promise<Pick<BabysitterAdmissionResult, "accepting" | "hostOnly" | "reason" | "retryAt" | "detail">>; agentName?: string; result?: Record<string, unknown>; merge?: unknown; driver?: string; mergeableState?: string; title?: string; draft?: boolean; authorAssociation?: string; baseBranchHead?: string; base?: string; parents?: unknown[]; postPushGraceMs?: number; providerRetryDelayMs?: number; mentionAllowlist?: string[]; options?: Record<string, unknown>; driverEnv?: Record<string, string>; gitWorkspace?: boolean; placement?: BabysitterPlacement; workspaces?: PullRequestWorkspaces; repositories?: BabysitterRepositories; hostCapacity?: Parameters<typeof createBabysitterRuntime>[0]["hostCapacity"]; concurrency?: number; workerCapacity?: AgentDriverCapacityOptions } = {}) {
+async function fixture(autoMerge = false, discovered = false, preset: { number?: number; resolveAfterPush?: string; operationInputs?: Record<string, unknown>[]; expectedOperationErrorAt?: number; operationCount?: number; inboxPath?: string; activityBarrier?: Promise<void>; verifyHostIdentity?: boolean; allowOperationAfterAdmission?: boolean; remoteSandbox?: boolean; sandboxCheckout?: boolean; sandbox?: boolean; actionsDenied?: boolean; admission?: () => Promise<Pick<BabysitterAdmissionResult, "accepting" | "hostOnly" | "reason" | "retryAt" | "detail">>; agentName?: string; result?: Record<string, unknown>; merge?: unknown; driver?: string; mergeableState?: string; title?: string; draft?: boolean; authorAssociation?: string; baseBranchHead?: string; base?: string; parents?: unknown[]; stack?: unknown; postPushGraceMs?: number; providerRetryDelayMs?: number; mentionAllowlist?: string[]; options?: Record<string, unknown>; driverEnv?: Record<string, string>; gitWorkspace?: boolean; placement?: BabysitterPlacement; workspaces?: PullRequestWorkspaces; repositories?: BabysitterRepositories; hostCapacity?: Parameters<typeof createBabysitterRuntime>[0]["hostCapacity"]; concurrency?: number; workerCapacity?: AgentDriverCapacityOptions } = {}) {
   const number = preset.number ?? 12;
   const others = new Map<number, string>();
   const root = await mkdtemp(join(tmpdir(), "vitehub-babysitter-preset-"));
@@ -148,6 +148,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
     base: { sha: baseHead, ref: preset.base ?? "main", repo: { full_name: "acme/app", default_branch: "main", owner: { login: "acme" } } },
     html_url: `https://github.com/acme/app/pull/${n}`,
     mergeable_state: others.get(n) ?? preset.mergeableState ?? "clean",
+    ...preset.stack ? { stack: preset.stack } : {},
   });
   const pageInfo = { hasNextPage: false, endCursor: null };
   const graphSnapshot = (n = number) => ({
@@ -1363,6 +1364,30 @@ describe("Babysitter preset runtime", () => {
       await f.reconcile();
       expect(childBase).toBe("main");
       expect(f.events).toHaveBeenCalledWith("babysitter.stack.children_retargeted", expect.objectContaining({ children: [13], base: "main" }));
+      expect(f.command.mock.calls.some(([args]) => args.includes("repos/acme/app/pulls/12/merge-async"))).toBe(true);
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("merges a parent without moving a child that GitHub keeps in a stack", async () => {
+    const f = await fixture(false, false, { merge: "direct" });
+    const command = f.command.getMockImplementation()!;
+    const headRef = f.pr().head.ref;
+    f.command.mockImplementation(async (args, request) => {
+      if (args.includes("repos/acme/app")) {
+        const repository = JSON.parse((await command(args, request)).stdout);
+        return { stdout: JSON.stringify({ ...repository, delete_branch_on_merge: true }), stderr: "" };
+      }
+      const path = args.find(arg => arg.startsWith("repos/")) ?? "";
+      if (path.includes("pulls?") && path.includes("state=open") && path.includes(`base=${encodeURIComponent(headRef)}`)) {
+        return { stdout: JSON.stringify({ number: 13, state: "open", base: { ref: headRef }, head: { ref: "child", repo: { full_name: "acme/app" } },
+          stack: { number: 3, size: 2, position: 2, base: { ref: "main", sha: "c".repeat(40) } } }), stderr: "" };
+      }
+      return command(args, request);
+    });
+    try {
+      await f.reconcile();
+      expect(f.command.mock.calls.some(([args]) => args.includes("-X") && args.includes("PATCH"))).toBe(false);
+      expect(f.events).not.toHaveBeenCalledWith("babysitter.stack.children_retargeted", expect.anything());
       expect(f.command.mock.calls.some(([args]) => args.includes("repos/acme/app/pulls/12/merge-async"))).toBe(true);
     } finally { await f.runtime.inbox.close(); }
   });
@@ -3161,9 +3186,9 @@ describe("Babysitter preset runtime", () => {
 
   describe("merge.foldStacks", () => {
     const parent = { number: 7, state: "open", head: { ref: "feat/parent", sha: "d".repeat(40), repo: { full_name: "acme/app", owner: { login: "acme" } } }, base: { ref: "main" } };
-    const stackChild = async (options: { merge?: unknown; deleteBranchOnMerge?: boolean; parents?: unknown[] } = {}) => {
+    const stackChild = async (options: { merge?: unknown; deleteBranchOnMerge?: boolean; parents?: unknown[]; stack?: unknown } = {}) => {
       const parents = options.parents ?? [parent];
-      const f = await fixture(false, false, { merge: options.merge ?? "direct", base: "feat/parent", parents });
+      const f = await fixture(false, false, { merge: options.merge ?? "direct", base: "feat/parent", parents, stack: options.stack });
       const command = f.command.getMockImplementation()!;
       let grandchildBase = "fix";
       f.command.mockImplementation(async (args, request) => {
@@ -3211,6 +3236,15 @@ describe("Babysitter preset runtime", () => {
 
     it("does not fold into a branch that two open pull requests own", async () => {
       const f = await stackChild({ parents: [parent, { ...parent, number: 8, base: { ref: "release" } }] });
+      try {
+        await f.reconcile();
+        expect(mergeRequest(f)).toBeUndefined();
+        expect((await f.runtime.inbox.get("acme/app", 12))?.wait?.reason).toBe("stack-parent");
+      } finally { await f.runtime.inbox.close(); }
+    });
+
+    it("waits for the parent instead of folding a child that GitHub keeps in a stack", async () => {
+      const f = await stackChild({ stack: { number: 3, size: 2, position: 2, base: { ref: "main", sha: "c".repeat(40) } } });
       try {
         await f.reconcile();
         expect(mergeRequest(f)).toBeUndefined();
@@ -3582,6 +3616,16 @@ describe("Babysitter preset runtime", () => {
       await f.reconcile();
       const patch = f.command.mock.calls.find(([args]) => args.includes("PATCH"));
       expect(patch?.[0]).toEqual(expect.arrayContaining(["repos/acme/app/pulls/12", "base=main"]));
+      expect(createProviderRuntime).not.toHaveBeenCalled();
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("leaves the base of a PR that GitHub keeps in a stack for GitHub to move after its parent merged", async () => {
+    const parents = [{ state: "closed", merged_at: "2026-10-01T00:00:00Z", head: { ref: "feat/parent", repo: { owner: { login: "acme" } } }, base: { ref: "main" } }];
+    const f = await fixture(false, false, { base: "feat/parent", parents, stack: { number: 3, size: 2, position: 2, base: { ref: "main", sha: "c".repeat(40) } } });
+    try {
+      await f.reconcile();
+      expect(f.command.mock.calls.some(([args]) => args.includes("PATCH"))).toBe(false);
       expect(createProviderRuntime).not.toHaveBeenCalled();
     } finally { await f.runtime.inbox.close(); }
   });
