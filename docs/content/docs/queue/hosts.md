@@ -62,7 +62,7 @@ The build writes one consumer per queue in `wrangler.json`.
 
 ## Develop locally
 
-`pnpm dev` runs Queue jobs in the dev server for every host. `useQueue(name).send()` stores the job in `.vitehub/data/queue`, and the dev server runs your queue file. Cloudflare, Netlify, and Vercel apps need no binding or credentials. Dev follows the delay and size rules of the build's provider and the `retries` of each Queue Definition, so a handler fails and retries as on the host. See [Dev delivery](/docs/queue/limits-and-errors#dev-delivery) for the rules and gaps.
+`pnpm dev` runs Queue jobs inside the dev server on every host, storing jobs in `.vitehub/data/queue` without needing cloud bindings or credentials. Dev mirrors your target provider's delay, size, and `retries` rules. See [Dev delivery](/docs/queue/limits-and-errors#dev-delivery).
 
 ```bash [Terminal]
 pnpm vitehub queue list
@@ -84,9 +84,9 @@ With `host: 'node'` and no Postgres Database, the built server also uses the loc
 
 ## Run on several Node instances
 
-With `host: 'node'` and a Postgres Default Database, the build uses the postgres provider. Each server process uses the Default Database's connection and takes due jobs from the `vitehub_queue_jobs` table. `QUEUE_POSTGRES_URL` on the server overrides the connection. All instances share the jobs, so a job that instance A accepts can run on instance B. `pnpm dev` keeps jobs in `.vitehub/data/queue` with the same retry rules, so dev needs no Postgres. See [Postgres delivery](/docs/queue/limits-and-errors#postgres-delivery) for the rules.
+With `host: 'node'` and a Postgres Default Database, builds use the `postgres` provider and poll `vitehub_queue_jobs` across all server instances (`QUEUE_POSTGRES_URL` overrides the connection). `pnpm dev` still uses `.vitehub/data/queue` with the same retry rules so local development needs no Postgres. See [Postgres delivery](/docs/queue/limits-and-errors#postgres-delivery).
 
-To keep jobs off your web servers, set `QUEUE_WORKERS=false` on them. They still send jobs, and only the servers without it run them, so web requests and jobs scale apart with the same build.
+Set `QUEUE_WORKERS=false` on web servers to stop them from running jobs while still letting them enqueue, scaling web and worker instances independently from one build.
 
 `vitehub queue list` shows `driver: "postgres"`, the table and its database without the password, `durability: "shared"`, and `workers`, which is `false` on a server with `QUEUE_WORKERS=false`. The `queue jobs` commands and the Console read and change the jobs in Postgres, so any instance shows the jobs of all instances.
 

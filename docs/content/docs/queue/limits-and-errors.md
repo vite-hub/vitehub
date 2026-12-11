@@ -8,7 +8,7 @@ icon: i-lucide-circle-alert
 
 ## Handle Queue errors
 
-`send()` and `sendBatch()` of `useQueue(name)` return `[error, result]`. `sendBatch()` fails one job at a time: its `result` is `{ sent, errors }`, and each entry of `errors` has the `code`, `index` and `message` of a job that failed. `error` is set only when the whole call fails. An `error` has:
+`send()` and `sendBatch()` on `useQueue(name)` return `[error, result]`. `sendBatch()` reports per-job failures in `result` (`{ sent, errors }`, where each error carries `code`, `index`, and `message`) and sets `error` only when the whole call fails. Each `error` contains:
 
 - `code`: the failure name
 - `why`: what went wrong
@@ -46,11 +46,11 @@ export default defineEventHandler(async (event) => {
 
 A number, an invalid `delay`, or an invalid value for supported `retention` returns `RUNTIME_DURATION_INVALID`. An invalid `Date` returns `RUNTIME_DELAY_INVALID`. If the driver does not support `retention`, it returns `QUEUE_OPERATION_UNSUPPORTED` instead. See [Queue enqueue options](/docs/queue/server-api#queue-enqueue-options) for accepted values.
 
-`stage()` and transactional sends that use the outbox return `QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED` for payloads that cannot round-trip as JSON or for the Cloudflare `bytes` and `v8` content types. `stage()` rejects `dedupeFor` with `QUEUE_OPERATION_UNSUPPORTED`, because a `db.batch()` statement cannot free an old key. A send with `transaction` takes `dedupeFor` and returns the same errors as a send without one.
+`stage()` and transactional outbox sends return `QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED` for payloads that do not round-trip as JSON, or for Cloudflare `bytes` and `v8` content types. `stage()` rejects `dedupeFor` with `QUEUE_OPERATION_UNSUPPORTED` because a `db.batch()` statement cannot release an old key. A send with `transaction` supports `dedupeFor` and returns the same errors as a plain send.
 
-`JSON.stringify(error)` keeps only `name`, `code`, `why`, `fix`, and `docs`. It drops `cause` and `stack`, because provider errors can hold credentials or private data. Log `cause` only on the server.
+`JSON.stringify(error)` keeps only `name`, `code`, `why`, `fix`, and `docs`, dropping `cause` and `stack` so provider credentials never leak. Log `cause` on the server only.
 
-Config errors throw instead, such as an unknown queue name or a missing Cloudflare binding. The code or the deployment must change, so a retry cannot help. A handle from `useQueue()` throws them from its first `send()` or `sendBatch()`. `useQueue(name).defer()` returns nothing: it logs a failure and passes it to `onDispatchError`.
+Configuration errors (such as an unknown queue name or missing Cloudflare binding) throw on the first `send()` or `sendBatch()` because retries cannot fix them. `useQueue(name).defer()` returns nothing; it logs failures and forwards them to `onDispatchError`.
 
 | Code | Returned by | Thrown |
 | --- | --- | --- |
@@ -62,7 +62,7 @@ Config errors throw instead, such as an unknown queue name or a missing Cloudfla
 
 ### Errors in a Queue handler
 
-When a handler throws, ViteHub logs the error and the provider retries, except for Queue errors that a retry cannot fix. Cloudflare acknowledges those errors except `QUEUE_RETRY_EXHAUSTED`, which it can route to a configured dead-letter queue. Vercel acknowledges them when `callbackOptions.retry` returns `undefined`. The local provider keeps them as dead jobs. `QUEUE_CLAIM_LOST`, `QUEUE_JOB_TIMEOUT`, `QUEUE_PROVIDER_FAILED`, and `QUEUE_PROVIDER_INVALID_RESPONSE` are retryable Queue errors. On Cloudflare or Vercel, `onError` or `callbackOptions.retry` can pick another action. The local provider does not call them. See [Local delivery](#local-delivery).
+When a handler throws, ViteHub logs the error and the provider retries, except for non-retryable Queue errors. Cloudflare acknowledges those errors (except `QUEUE_RETRY_EXHAUSTED`, which routes to a dead-letter queue), Vercel acknowledges them when `callbackOptions.retry` returns `undefined`, and the local provider marks them dead. Retryable Queue errors are `QUEUE_CLAIM_LOST`, `QUEUE_JOB_TIMEOUT`, `QUEUE_PROVIDER_FAILED`, and `QUEUE_PROVIDER_INVALID_RESPONSE`. On Cloudflare or Vercel, `onError` or `callbackOptions.retry` can override the action; the local provider ignores both. See [Local delivery](#local-delivery).
 
 Throw `ViteHubError` from `vite-hub/runtime` to give a failure a stable code. The code does not change the retry policy.
 
@@ -147,7 +147,7 @@ The generated runtime got another driver. Set `queue.driver` to match the deploy
 
 ### QUEUE_RUNTIME_NOT_INSTALLED
 
-The Queue runtime is not installed yet. The generated server plugin installs it when the server starts. A client from `useQueue()` can exist before that, but its `provider`, `send()` and `sendBatch()` throw this error until then. Use them inside a request handler or a hook, not at the top level of a module or a Nitro plugin. If the error stays, set `queue` in `vitehub()`. Then build and run the built server.
+The Queue runtime is not installed yet. The generated server plugin installs it at server startup. Calling `provider`, `send()`, or `sendBatch()` before startup (for example at module top level or inside a Nitro plugin) throws this error; call them inside a request handler or runtime hook. If the error persists, enable `queue` in `vitehub()`, rebuild, and run the built server.
 
 ### QUEUE_VERCEL_SDK_INVALID
 
