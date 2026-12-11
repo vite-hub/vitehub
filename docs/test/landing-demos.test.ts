@@ -178,7 +178,8 @@ describe("landing demo final state", () => {
     for (const key of ["agents", "channels", "webhooks"] as const) {
       expect(demoHosts(key, landingDemos[key]).find((host) => host.host === "Node, Docker")?.status).toBe("needs configuration");
     }
-    expect(demoHosts("shell", landingDemos.shell).every((host) => host.status === undefined)).toBe(true);
+    expect(demoHosts("shell", landingDemos.shell).every((host) => host.status === "default")).toBe(true);
+    expect(demoHosts("docs-site", landingDemos["docs-site"]).every((host) => host.status === undefined)).toBe(true);
   });
 });
 

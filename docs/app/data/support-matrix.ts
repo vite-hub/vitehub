@@ -214,6 +214,11 @@ const serverPrimitives: SupportMatrixGroup = {
       "Nitro Provider Wake, or the process runtime on a long-lived host. `useSchedule(name).start()` needs KV.",
       "Provider Wake",
     )),
+    featureRow("shell", "Bounded server shell execution", cell(
+      "available",
+      "Just Bash runs in the server process on every Nitro host with no OS processes.",
+      "Just Bash / Sandbox",
+    )),
     featureRow("source", "Read-only file, GitHub, and MCP Sources", cell(
       "available",
       "Local file and glob loaders bundle literal matches at build time; GitHub and MCP loaders read over the network.",
@@ -260,6 +265,11 @@ const applicationFeatures: SupportMatrixGroup = {
       "package",
       "Channel webhooks run through the generated Agent routes.",
       "Agent routes",
+    )),
+    featureRow("choices", "Validated selections from user text", cell(
+      "available",
+      "Runs on every Nitro host over fetch through an AI Gateway or AI SDK model.",
+      "AI Gateways",
     )),
     featureRow("cms", "Editable Content collections", cell(
       "package",
