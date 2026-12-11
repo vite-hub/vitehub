@@ -125,8 +125,9 @@ it("preserves a 30d request timeout across chained timers without firing early",
 it("clears the rearmed request timeout when the request completes", async () => {
   const scheduler = createRequestScheduler()
   const policy = scheduler.resolve("items", { timeout: "30d" })
-  const { promise, resolve } = Promise.withResolvers<Response>()
-  const sent = scheduler.send(policy, {}, () => promise)
+  let resolve!: (response: Response) => void
+  const pendingResponse = new Promise<Response>(done => { resolve = done })
+  const sent = scheduler.send(policy, {}, () => pendingResponse)
 
   await vi.advanceTimersByTimeAsync(delayMs)
   expect(vi.getTimerCount()).toBe(1)
