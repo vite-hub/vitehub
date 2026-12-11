@@ -52,6 +52,41 @@ describe("vitehub remove", () => {
     expect(existsSync(join(root, "server"))).toBe(false)
   })
 
+  it.each(["choices", "shell"] as const)("removes the package-only %s starter without editing config", async (id) => {
+    const config = viteConfig('{ host: "node" }')
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": config })
+    const pm = fakePackageManager(root)
+
+    const added = await add([id], root, pm.spawn)
+    expect(added.exitCode, added.stdout).toBe(0)
+    expect(await enabled(root, id)).toBe("on")
+
+    const removed = await remove([id, "--yes"], root, pm.spawn)
+    expect(removed.exitCode, removed.stdout).toBe(0)
+    expect(removed.json).toMatchObject({ changes: [], status: "applied", turnedOff: [id], uninstall: { packages: [`@vite-hub/${id}`] } })
+    expect(pm.calls.at(-1)).toEqual(["pnpm", "remove", `@vite-hub/${id}`])
+    expect(await readFile(join(root, "vite.config.ts"), "utf8")).toBe(config)
+    expect(await enabled(root, id)).toBe("off")
+    if (id === "choices") expect(await enabled(root, "gateways")).toBe("on")
+  })
+
+  it("keeps Gateways when a source import prevents removal of Choices", async () => {
+    const root = await createProject({
+      "package.json": pnpmManifest,
+      "server/api/choices.ts": 'export { defineChoices } from "vite-hub/choices"\n',
+      "vite.config.ts": viteConfig('{ host: "node" }'),
+    })
+    const pm = fakePackageManager(root)
+    const added = await add(["choices"], root, pm.spawn)
+    expect(added.exitCode, added.stdout).toBe(0)
+
+    const removed = await remove(["choices", "gateways", "--yes", "--force"], root, pm.spawn)
+    expect(removed.exitCode, removed.stdout).toBe(0)
+    expect(removed.json).toMatchObject({ status: "unchanged", turnedOff: [], uninstall: { packages: [] } })
+    expect(await enabled(root, "choices")).toBe("on")
+    expect(await enabled(root, "gateways")).toBe("on")
+  })
+
   it("removes only sandbox.tasks and keeps the package that Sandbox imports need", async () => {
     const root = await createProject({
       "package.json": JSON.stringify({ name: "app", private: true, type: "module", dependencies: { "@vite-hub/sandbox": "^0.0.1", "vite-hub": "^0.0.1" } }),

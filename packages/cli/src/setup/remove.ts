@@ -300,13 +300,14 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     }
     written = simulate(withoutKeys(redundant), emptied)
   }
-  const turnedOff = unkeyed.size ? offIn(written.status) : candidates
-  if (enabled(written.status, "content").enabled === "on" || enabled(written.status, "cms").enabled === "on") {
-    for (const id of setupContentRequirements(contentStore)) {
-      if (turnedOff.includes(id)) throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_REQUIRED({ by: "content", feature: id }), setupExitCodes.conflict, { data: { impliedBy: ["content"] } })
-    }
-  }
-  const retained = unkeyed.size ? featureIds.filter(id => enabled(written.status, id).enabled !== "off") : remaining
+  const packageOnly = [...unkeyed].filter((id) => {
+    const feature = features[id]
+    const owner = feature.packages[0]
+    return !feature.definition && !feature.enabledByDiscovery && owner && !imported.has(owner)
+  })
+  const writtenProject = { ...project, config: written.config }
+  const projected = packageOnly.length ? setupStatus(writtenProject, env, new Set([...emptied, ...packageOnly])) : written.status
+  const retained = unkeyed.size ? featureIds.filter(id => enabled(projected, id).enabled !== "off") : remaining
   const stillNeeded = new Set(retained.flatMap(id => packagesOf(id, written.config, retained)))
 
   const prod: string[] = []
@@ -319,6 +320,16 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     for (const name of features[id].devPackages) if (removable(name) && project.declared(name, true)) dev.push(name)
   }
   const uninstall = [...prod, ...dev]
+  const finalStatus = packageOnly.length && uninstall.length ? setupStatus({
+    ...writtenProject,
+    declared: (name, dev) => !uninstall.includes(name) && project.declared(name, dev),
+  }, env, emptied) : written.status
+  const turnedOff = unkeyed.size ? offIn(finalStatus) : candidates
+  if (enabled(finalStatus, "content").enabled === "on" || enabled(finalStatus, "cms").enabled === "on") {
+    for (const id of setupContentRequirements(contentStore)) {
+      if (turnedOff.includes(id)) throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_REQUIRED({ by: "content", feature: id }), setupExitCodes.conflict, { data: { impliedBy: ["content"] } })
+    }
+  }
   const command = uninstall.length ? [project.packageManager, ...uninstallArgs(project.packageManager, uninstall)].join(" ") : undefined
 
   const changes: SetupChange[] = []
