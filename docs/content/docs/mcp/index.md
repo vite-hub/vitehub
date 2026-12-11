@@ -8,7 +8,7 @@ navigation.order: 1
 icon: i-lucide-plug-zap
 ---
 
-::product-hero{install="vitehub add mcp" headline="Let external Agents call your app tools." tagline="Put `defineMcpTool()` files from `vite-hub/mcp` in `server/mcp/tools/` to serve stateless Streamable HTTP at `/mcp`."}
+::product-hero{install="pnpm add @vite-hub/mcp" headline="Let external Agents call your app tools." tagline="Put `defineMcpTool()` files from `vite-hub/mcp` in `server/mcp/tools/` to serve stateless Streamable HTTP at `/mcp`."}
   :landing-demo{name="mcp"}
 ::
 
@@ -30,14 +30,14 @@ Runs in generated Nitro output on every host. [Configure MCP auth](/docs/mcp/con
 ## What you get
 
 - [One file per tool](/docs/mcp/server-api#define-a-tool): add tools, prompts, and resources under `server/mcp/`. Standard Schema validates `input` before handlers run.
-- [MCP OAuth by default](/docs/mcp/configure#sign-in-with-mcp-oauth): requires `auth` and `mcpOAuth()` unless you explicitly set `auth: false` or `auth: 'optional'`.
+- [MCP OAuth by default](/docs/mcp/configure#sign-in-with-mcp-oauth): set up app `auth` and `mcpOAuth()` unless `mcp.auth` is `false`. Optional sign-in lets anyone call public tools only.
 - [In-call elicitation](/docs/mcp/server-api#ask-the-person-for-values): call `elicit()` during a tool run to ask the user for missing values.
 - [Hooks and API keys](/docs/mcp/server-api#resolve-the-caller-and-log-tool-calls): map callers and log tool calls in `server/mcp.ts`.
 - [Tool evals](/docs/mcp/evals): run scripted cases and track tool list size in CI.
 
 ## Limits
 
-- Speaks Streamable HTTP (`2025-11-25` and `2025-06-18`) over `POST` only; other methods return `405`.
+- Speaks Streamable HTTP (`2025-11-25` and `2025-06-18`) over `POST` only. After auth checks, other methods return `405`.
 - Stateless with no MCP SDK, resource subscriptions, list notifications, or pagination; unsupported methods return JSON-RPC `-32601`.
 - `elicit()` waits in one server process and does not work on Cloudflare Workers, Vercel, Netlify, or Deno Deploy.
 
@@ -49,7 +49,7 @@ See [Limits and errors](/docs/mcp/limits-and-errors).
 - [Read the server API](/docs/mcp/server-api)
 
 ::agent-only
-Use the MCP server when the app must give its own tools to Agents. Install with `vitehub add mcp` (or `pnpm add @vite-hub/mcp`), set `auth` and `mcp: true` in the ViteHub options, add `mcpOAuth()` from `vite-hub/auth/mcp` to `server/auth.ts`, and add one `defineMcpTool()` default export for each file in `server/mcp/tools/`. Import it from `vite-hub/mcp`. Add prompts with `defineMcpPrompt()` in `server/mcp/prompts/` and resources with `defineMcpResource()` in `server/mcp/resources/`. Set `mcp.instructions` and `mcp.serverInfo` to name the server.
+Use the MCP server when the app must give its own tools to Agents. Install with `pnpm add @vite-hub/mcp`, set `auth` and `mcp: true` in the ViteHub options, add `mcpOAuth()` from `vite-hub/auth/mcp` to `server/auth.ts`, and add one `defineMcpTool()` default export for each file in `server/mcp/tools/`. Import it from `vite-hub/mcp`. Add prompts with `defineMcpPrompt()` in `server/mcp/prompts/` and resources with `defineMcpResource()` in `server/mcp/resources/`. Set `mcp.instructions` and `mcp.serverInfo` to name the server.
 
 `mcp: true` without `auth` fails the build with `VITE_HUB_MCP_AUTH_MISSING`. Set `mcp: { auth: false }` only when anyone may call every tool. Use `defineMcpHooks()` in `server/mcp.ts` to map the caller to the app's own user and to log tool calls.
 
