@@ -177,7 +177,7 @@ const setupErrorSchema = v.object({
   docs: v.optional(v.string()),
   fix: v.optional(v.string()),
   message: v.string(),
-  why: v.string(),
+  why: v.optional(v.string(), ""),
 })
 
 const setupMissingSchema = v.object({
@@ -191,7 +191,7 @@ const setupPackagesSchema = v.object({
   packages: v.array(v.string()),
 })
 
-const setupPlanDocumentSchema = v.object({
+const setupPlanDocumentSchema = v.pipe(v.object({
   changes: v.optional(v.array(setupChangeSchema)),
   command: v.optional(v.string()),
   error: v.optional(setupErrorSchema),
@@ -207,7 +207,7 @@ const setupPlanDocumentSchema = v.object({
   status: v.optional(v.picklist(["planned", "applied", "unchanged"])),
   turnedOff: v.optional(v.array(v.string())),
   uninstall: v.optional(setupPackagesSchema),
-})
+}), v.check(document => document.status !== undefined || document.error !== undefined))
 
 /** The id of the running dev server. It changes when the server restarts. */
 export async function readSetupSession(route: string): Promise<{ serverId: string, token: string }> {

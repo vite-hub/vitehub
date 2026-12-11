@@ -3,6 +3,7 @@ import { validateHeaderValue } from "node:http"
 import { join } from "node:path"
 
 import { hostFromNitroPreset } from "@vite-hub/internal/deployment"
+import { isRecord } from "@vite-hub/internal/object"
 import * as v from "valibot"
 
 import { viteHubErrorDiagnostics } from "./error-diagnostics.ts"
@@ -143,7 +144,7 @@ export function addSecurityHeadersToVercelConfig(config: { routes?: VercelRoute[
 
 const vercelRouteSchema = v.looseObject({
   handle: v.optional(v.string()),
-  headers: v.optional(v.record(v.string(), v.string())),
+  headers: v.optional(v.custom<Record<string, string>>(value => isRecord(value) && Object.values(value).every(header => typeof header === "string"))),
 })
 
 const vercelConfigSchema = v.looseObject({
