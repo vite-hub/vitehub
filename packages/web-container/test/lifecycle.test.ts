@@ -439,6 +439,56 @@ describe("WebContainer lifecycle", () => {
     await second.exit
   })
 
+  it("captures the matching preview event before spawn resolves", async () => {
+    const { container, events, process, exited } = fixture()
+    const spawn = deferred<typeof process>()
+    container.spawn.mockReturnValueOnce(spawn.promise)
+    const app = await bootWebContainer()
+
+    const starting = app.run("dev", { env: { PORT: "4100" } })
+    events.emit("server-ready", 3000, "https://worker.example")
+    events.emit("server-ready", 4100, "https://preview.example")
+    spawn.resolve(process)
+    const run = await starting
+    exited.resolve(0)
+    await run.exit
+    await expect(run.previewReady).resolves.toEqual({ port: 4100, url: "https://preview.example" })
+  })
+
+  it.each(["error", "teardown"])("keeps a container %s before spawn resolves", async (event) => {
+    const { container, events, process, exited } = fixture()
+    const spawn = deferred<typeof process>()
+    container.spawn.mockReturnValueOnce(spawn.promise)
+    const app = await bootWebContainer()
+
+    const starting = app.run("dev")
+    if (event === "error") events.emit("error", { message: "container failed" })
+    else app.teardown()
+    spawn.resolve(process)
+    const run = await starting
+    exited.resolve(1)
+    await run.exit
+    await expect(run.previewReady).rejects.toThrow(event === "error" ? "container failed" : /torn down/)
+  })
+
+  it("starts with fresh readiness after a failed spawn", async () => {
+    const { container, events, process, exited } = fixture()
+    const spawn = deferred<typeof process>()
+    container.spawn.mockReturnValueOnce(spawn.promise)
+    const app = await bootWebContainer()
+
+    const starting = app.run("dev")
+    events.emit("error", { message: "container failed" })
+    spawn.reject(new Error("spawn failed"))
+    await expect(starting).rejects.toThrow("spawn failed")
+
+    const retry = await app.run("dev")
+    events.emit("server-ready", 3000, "https://retry.example")
+    await expect(retry.previewReady).resolves.toEqual({ port: 3000, url: "https://retry.example" })
+    exited.resolve(0)
+    await retry.exit
+  })
+
   it("rejects per-run previewReady cleanly on early exit, container error, and teardown", async () => {
     const { container, events, process, exited } = fixture()
     const app = await bootWebContainer()
