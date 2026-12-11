@@ -218,6 +218,29 @@ describe("stop", () => {
     expect(events).toEqual(["early", "late-second", "late-first"])
   })
 
+  it("wakes an idle cleanup drain before run() finishes", async () => {
+    const running = Promise.withResolvers<void>()
+    const closed = Promise.withResolvers<void>()
+    const cleanup = vi.fn(() => closed.resolve())
+    const finished = vi.fn()
+    const started = host("a", defineDaemon({
+      shutdownTimeout: "100ms",
+      async run({ signal, onStop }) {
+        running.resolve()
+        await untilAborted(signal)
+        await Promise.resolve()
+        onStop(cleanup)
+        await closed.promise
+        finished()
+      },
+    }))
+
+    await running.promise
+    await started.stop()
+    expect(cleanup).toHaveBeenCalledTimes(1)
+    expect(finished).toHaveBeenCalledTimes(1)
+  })
+
   it("stops waiting after shutdownTimeout, and closes the state", async () => {
     let set: ((value: number) => Promise<void>) | undefined
     const errors: unknown[] = []

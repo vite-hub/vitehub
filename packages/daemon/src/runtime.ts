@@ -182,17 +182,20 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
   function drainStops(current: Attempt): Promise<void> {
     if (current.timedOut) return Promise.resolve()
     current.draining ??= Promise.resolve().then(async () => {
-      while (!current.timedOut && current.stops.length > 0) {
-        const callback = current.stops.pop()!
-        try {
-          await callback()
-        }
-        catch (error) {
-          report(error)
+      try {
+        while (!current.timedOut && current.stops.length > 0) {
+          const callback = current.stops.pop()!
+          try {
+            await callback()
+          }
+          catch (error) {
+            report(error)
+          }
         }
       }
-    }).finally(() => {
-      current.draining = undefined
+      finally {
+        current.draining = undefined
+      }
     })
     return current.draining
   }
