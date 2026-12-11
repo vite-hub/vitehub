@@ -6,6 +6,9 @@
  */
 @layer components {
   :where(:root, [class^="vh-ws-"], [class*=" vh-ws-"]) {
+    --vh-ws-r-control: calc(var(--radius, 0.25rem) * 1.5);
+    --vh-ws-r-card: calc(var(--radius, 0.25rem) * 2);
+    --vh-ws-r-floating: calc(var(--radius, 0.25rem) * 3);
     --vh-ws-font-mono: var(--font-mono, "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
     --vh-ws-code-bg: var(--vh-bg);
     --vh-ws-code-fg: var(--vh-highlighted);
@@ -58,7 +61,7 @@
   /* Shell */
   /* The shell is its own stacking context, so its separators stay under menus that open in a portal. */
   .vh-ws-shell {
-    background: var(--vh-bg); border: 1px solid var(--vh-border); border-radius: var(--vh-radius); color: var(--vh-text);
+    background: var(--vh-bg); border: var(--vh-ws-frame-width, 1px) solid var(--vh-border); border-radius: var(--vh-ws-frame-radius, var(--vh-ws-r-card)); color: var(--vh-text);
     display: flex; flex-direction: column; height: 100%; isolation: isolate; min-height: 0; overflow: hidden; position: relative;
   }
   /*
@@ -149,27 +152,34 @@
 
   /* Preview */
   .vh-ws-preview { display: flex; flex: 1; flex-direction: column; height: 100%; min-height: 0; }
-  .vh-ws-preview-bar { align-items: center; border-bottom: 1px solid var(--vh-border); display: flex; flex: none; gap: 0.25rem; padding: 0 0.25rem; }
+  .vh-ws-preview-bar { align-items: center; border-bottom: 1px solid var(--vh-border); box-sizing: border-box; display: flex; flex: none; gap: 4px; min-height: 40px; padding: 4px 6px; }
   /* UInput draws the path field and its focus. */
   .vh-ws-preview-path { flex: 1; min-width: 0; }
   .vh-ws-preview-devices { align-items: center; display: flex; flex: none; }
   .vh-ws-preview-devices .vh-ws-icon-button[aria-pressed="true"] { background: var(--vh-bg-elevated); color: var(--vh-highlighted); }
+  .vh-ws-preview-bar .vh-ws-icon-button { border-radius: var(--vh-ws-r-control); }
   /* A pointer needs no 44px target, so the browser frame stays one dense row. */
   @media (pointer: fine) {
-    .vh-ws-preview-bar .vh-ws-icon-button { height: 1.75rem; width: 1.75rem; }
+    .vh-ws-preview-bar .vh-ws-icon-button { height: 28px; width: 28px; }
+    .vh-ws-preview-path input { font-size: 0.8125rem; }
+  }
+  @media (pointer: coarse) {
+    .vh-ws-preview-bar { min-height: 52px; }
+    .vh-ws-preview-path { height: 2.25rem; }
+    .vh-ws-preview-path input { font-size: 1rem; }
   }
   :is(.vh-ws-preview-path, .vh-ws-input) input { font-family: var(--vh-ws-font-mono); }
   /* The frame paints the light canvas, so its page must not take the dark scheme of this page and draw white text. */
   .vh-ws-preview-frame { background: Canvas; border: 0; color-scheme: light; flex: 1; width: 100%; }
   .vh-ws-empty { align-content: center; display: grid; flex: 1; gap: 0.25rem; justify-items: center; padding: 2rem; text-align: center; }
   .vh-ws-empty p { font-size: 0.875rem; margin: 0; }
-  .vh-ws-empty-title { color: var(--vh-highlighted); font-weight: 600; }
+  .vh-ws-empty-title { color: var(--vh-highlighted); }
 
   /* Boot checklist */
-  .vh-ws-boot { display: grid; gap: 1rem; max-width: 26rem; width: 100%; }
+  .vh-ws-boot { display: grid; gap: 1rem; margin: auto; max-width: 26rem; width: 100%; }
   .vh-ws-boot-title { color: var(--vh-highlighted); font-size: 0.9375rem; font-weight: 600; margin: 0; }
   .vh-ws-steps { display: grid; gap: 0.125rem; list-style: none; margin: 0; padding: 0; }
-  .vh-ws-step { align-items: center; color: var(--vh-muted); display: grid; font-size: 0.875rem; gap: 0.75rem; grid-template-columns: 1rem 1fr auto; min-height: 2rem; }
+  .vh-ws-step { align-items: center; color: var(--vh-muted); display: grid; font-size: 0.8125rem; gap: 0.75rem; grid-template-columns: 1rem 1fr auto; min-height: 1.75rem; }
   .vh-ws-step[data-state="running"], .vh-ws-step[data-state="failed"] { color: var(--vh-highlighted); font-weight: 600; }
   .vh-ws-step[data-state="done"] { color: var(--vh-text); }
   .vh-ws-step[data-state="skipped"] .vh-ws-step-label { text-decoration: line-through; }
@@ -221,11 +231,12 @@
 
   .vh-workspace-scroll { height: 100%; overflow: auto; }
   /* The checklist sits in the middle of the preview, with room on every side. */
-  .vh-workspace-boot { align-items: center; display: flex; flex: 1; justify-content: center; overflow: auto; padding: 2rem 1.5rem; }
+  .vh-workspace-boot { display: flex; flex: 1; overflow: auto; padding: 1rem 1.5rem; }
   .vh-workspace-modal-actions { display: flex; gap: 0.5rem; justify-content: flex-end; width: 100%; }
   .vh-workspace-local { display: grid; gap: 0.75rem; }
   .vh-workspace-local-managers { display: flex; gap: 0.25rem; }
-  .vh-workspace-local-command { background: var(--vh-bg-muted, transparent); border: 1px solid var(--vh-border); border-radius: var(--vh-radius); font-size: 0.8125rem; margin: 0; overflow-x: auto; padding: 0.75rem; white-space: pre-wrap; word-break: break-all; }
+  .vh-workspace-local-command { background: var(--vh-bg-muted, transparent); border: 1px solid var(--vh-border); border-radius: var(--vh-ws-r-card); font-family: var(--vh-ws-font-mono); font-size: 0.8125rem; margin: 0; overflow-wrap: anywhere; overflow-x: auto; padding: 0.75rem; white-space: pre-wrap; }
+  .vh-workspace-local-command code { background: none; border: 0; font: inherit; padding: 0; }
   .vh-workspace-local-note { font-size: 0.875rem; margin: 0; }
   /* The frame of render() paints the light canvas, so its page must not take the dark scheme of this page and draw white text. */
   .vh-workspace-frame { background: Canvas; border: 0; color-scheme: light; height: 100%; width: 100%; }
@@ -272,7 +283,7 @@
   .vh-ws-topbar :is([data-slot="button"], :is(button, a)[data-slot="base"], .vh-ws-bar-button) { border-radius: 6px; gap: 6px; height: 30px; min-height: 30px; padding-inline: 10px; }
   .vh-ws-topbar :is(.vh-ws-bar-icon, :is([data-slot="button"], :is(button, a)[data-slot="base"])[aria-label]:has(> :is(svg, [data-slot="leadingIcon"]):only-child)) { justify-content: center; padding: 0; width: 30px; }
   .vh-ws-topbar :is([data-slot="button"], :is(button, a)[data-slot="base"])[aria-expanded="true"] { background: var(--vh-bg-elevated); color: var(--vh-highlighted); }
-  .vh-ws-step { color: var(--vh-muted); font-size: 0.8125rem; margin-inline: 6px; white-space: nowrap; }
+  .vh-ws-bar-step { color: var(--vh-muted); font-size: 0.8125rem; margin-inline: 6px; white-space: nowrap; }
   .vh-ws-examples-current { color: var(--vh-highlighted); font-weight: 500; }
 
   /* The examples menu: group headings, then the examples with their description. The open one has a frame. The slot

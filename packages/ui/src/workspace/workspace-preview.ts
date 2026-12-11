@@ -221,6 +221,7 @@ export const WorkspacePreview = defineComponent({
             disabled: !src.value,
             id: inputId,
             modelValue: draft.value,
+            size: "sm",
             spellcheck: false,
             "onUpdate:modelValue": (value: string | number) => { draft.value = String(value); },
           }),

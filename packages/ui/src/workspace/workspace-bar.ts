@@ -34,7 +34,7 @@ export const WorkspaceBar = defineComponent({
           }),
       slots.lead?.(),
       slots.examples?.(),
-      props.step ? h("span", { class: "vh-ws-step" }, props.step) : undefined,
+      props.step ? h("span", { class: "vh-ws-bar-step" }, props.step) : undefined,
       slots.default?.(),
       h("span", { class: "vh-ws-spacer" }),
       slots.actions?.(),

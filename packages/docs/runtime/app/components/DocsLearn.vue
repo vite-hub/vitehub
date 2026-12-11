@@ -187,6 +187,8 @@ const guideComponents = { pre: DocsLearnCodePre, DocsLearnFile }
 
 <style scoped>
 .vh-docs-workspace {
+  --vh-ws-frame-radius: 0px;
+  --vh-ws-frame-width: 0px;
   display: flex;
   height: 100%;
   min-height: 0;
