@@ -2,8 +2,7 @@
 title: Agent Channel hooks and dispatch
 navigation.title: Hooks and dispatch
 description: Use Channel hooks to act on messages, dry-run writes, dispatch and queue Invocations from one webhook, pull change logs, and write Channel State.
-navigation.order: 40.6
-navigation.group: Channels
+navigation.order: 15
 icon: i-lucide-workflow
 navigation.kind: Guide
 ---
@@ -94,7 +93,7 @@ The Console shows the call, such as `label(["Receipts"])`. This text is Invocati
 
 One webhook can carry several messages. A trigger can answer it and call `context.dispatch(items, { trigger })`. This starts one Invocation for each item through a different trigger of the Channel.
 
-Each item has an `input` and a `key`. It gets the [replay run ID](/docs/agents/channel-replay#how-replay-avoids-duplicate-runs), so ViteHub skips items that already ran.
+Each item has an `input` and a `key`. It gets the [replay run ID](/docs/channels/replay#how-replay-avoids-duplicate-runs), so ViteHub skips items that already ran.
 
 ```ts fragment
 triggers: {
@@ -233,15 +232,15 @@ A throw, a `Response` of 400 or above, or a failed admission writes nothing and 
 ## Next steps
 
 ::card-group
-:::card{title="Webhook routes" icon="i-lucide-webhook" to="/docs/agents/channel-webhooks"}
+:::card{title="Webhook routes" icon="i-lucide-webhook" to="/docs/channels/webhooks"}
 Paths, signatures, and early answers.
 :::
 
-:::card{title="Replay history" icon="i-lucide-history" to="/docs/agents/channel-replay"}
+:::card{title="Replay history" icon="i-lucide-history" to="/docs/channels/replay"}
 Run an Agent on past messages.
 :::
 
-:::card{title="Admission and delivery" icon="i-lucide-inbox" to="/docs/agents/channel-messages#control-admission-and-delivery"}
+:::card{title="Admission and delivery" icon="i-lucide-inbox" to="/docs/channels/messages#control-admission-and-delivery"}
 Control admission and replies.
 :::
 ::
