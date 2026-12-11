@@ -417,4 +417,48 @@ export const ops: PrimitiveRow[] = [
       await retry(3, async () => expectJson(await fetch(`/api/primitives/browser?url=${encodeURIComponent(`${origin}/`)}`), { rendered: true }))
     },
   },
+  {
+    id: "compress",
+    packages: ["@vite-hub/compress"],
+    vitehub: () => ({ compress: true }),
+    files: {
+      "server/api/primitives/compress.get.ts": `
+        import { defineEventHandler } from "nitro/h3"
+        import { decodeUrlState, encodeUrlState } from "vite-hub/compress/url"
+
+        export default defineEventHandler(() => {
+          const sample = { filters: ["active", "recent"], page: 2 }
+          const decoded = decodeUrlState<typeof sample>(encodeUrlState(sample))
+          return {
+            items: Array.from({ length: 120 }, (_, id) => ({ id, label: "compress-row" })),
+            ok: true,
+            urlRoundTrip: JSON.stringify(decoded) === JSON.stringify(sample),
+          }
+        })
+      `,
+    },
+    async probe({ fetch, mode }) {
+      const response = await fetch("/api/primitives/compress", {
+        headers: { "accept-encoding": "br, gzip" },
+      })
+      const body = await response.json() as { items?: unknown[], ok?: boolean, urlRoundTrip?: boolean }
+      expectEqual("compress status", response.status, 200)
+      expectEqual("compress ok", body.ok, true)
+      expectEqual("compress urlRoundTrip", body.urlRoundTrip, true)
+      const etag = response.headers.get("etag")
+      if (!etag || !etag.startsWith('W/"')) throw new Error(`compress etag missing or strong: ${etag}`)
+      if (mode === "node-build") {
+        expectEqual("compress content-encoding", response.headers.get("content-encoding"), "br")
+      }
+      if (mode.endsWith("-dev")) {
+        const timing = response.headers.get("server-timing") ?? ""
+        if (!timing.includes("vitehub-compress")) throw new Error(`compress server-timing missing: ${timing}`)
+      }
+      const notModified = await fetch("/api/primitives/compress", {
+        headers: { "accept-encoding": "br, gzip", "if-none-match": etag },
+      })
+      expectEqual("compress 304 status", notModified.status, 304)
+      expectEqual("compress 304 body", await notModified.text(), "")
+    },
+  },
 ]
