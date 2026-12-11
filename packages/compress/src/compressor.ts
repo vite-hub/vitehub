@@ -1,0 +1,349 @@
+/**
+ * Contract: core HTTP response compression and ETag validation engine for `@vite-hub/compress`.
+ * Negotiates `Accept-Encoding`, maintains `Vary`, generates weak ETags, answers `If-None-Match` with 304,
+ * and compresses settled or streamable responses.
+ * When `encodings` is empty (`[]`), negotiation, `Vary: Accept-Encoding`, 406, and compression are skipped
+ * while weak ETag generation and 304 validation still run (for edge hosts that own compression).
+ * Live bodies are stream-compressed only when the selected codec sets `canFlush: true`; codecs with
+ * `canFlush: false` (such as Web `CompressionStream`) serve live bodies as identity rather than withholding chunks.
+ * Codec failures fall back to identity bytes so `respond()` never throws on compression errors.
+ * Does not import `node:*`.
+ */
+import type { Codec, CodecRegistry } from "./codecs.ts"
+import { bodyTag, matches, weaken } from "./etag.ts"
+import { negotiate } from "./negotiate.ts"
+import type { Compressor, CompressorOptions, Encoding } from "./types.ts"
+
+/** Decision recorded by `respondWithDecision` for dev `Server-Timing` observability. */
+export type CompressDecision =
+  | Encoding
+  | "identity:threshold"
+  | "identity:type"
+  | "identity:no-transform"
+  | "identity:incompressible"
+  | "identity:negotiated"
+  | "identity:live"
+  | "identity:host"
+  | "not-modified"
+  | "not-acceptable"
+  | "passthrough"
+
+/** Result of `respondWithDecision`, pairing the final response with its decision and elapsed time. */
+export interface CompressResult {
+  response: Response
+  decision: CompressDecision
+  durationMs: number
+}
+
+/** Internal options extending public `CompressorOptions` with buffer and codec-level tuning. */
+export interface InternalCompressorOptions extends CompressorOptions {
+  level?: Partial<Record<Encoding, number>>
+  maxBuffer?: number
+}
+
+/** Internal compressor interface exposing `respondWithDecision` for runtime instrumentation. */
+export interface InternalCompressor extends Compressor {
+  respondWithDecision(request: Request, response: Response): Promise<CompressResult>
+}
+
+const DEFAULT_ENCODINGS: readonly Encoding[] = ["zstd", "br", "gzip"]
+const DEFAULT_THRESHOLD = 1024
+const DEFAULT_MAX_BUFFER = 1_048_576
+const DEFAULT_ETAG = true
+
+const MEDIA = new Set([
+  "application/json",
+  "application/javascript",
+  "application/ecmascript",
+  "application/x-javascript",
+  "application/xml",
+  "application/ndjson",
+  "application/x-ndjson",
+  "application/wasm",
+  "image/svg+xml",
+])
+
+type Chunk = Uint8Array<ArrayBuffer>
+type ResponseBody = ConstructorParameters<typeof Response>[0]
+
+type SettledBody =
+  | { kind: "buffered", bytes: Chunk }
+  | { kind: "oversized", stream: ReadableStream<Chunk> }
+  | { kind: "live", stream: ReadableStream<Chunk> }
+
+const BYTE_HEADERS = ["accept-ranges", "content-digest", "repr-digest", "digest", "content-md5"]
+const NOT_MODIFIED_HEADERS = [
+  "cache-control",
+  "content-location",
+  "date",
+  "etag",
+  "expires",
+  "vary",
+]
+
+/** Creates an internal compressor backed by the given runtime `codecs`. */
+export function createCompressorInternal(
+  codecs: CodecRegistry,
+  options: InternalCompressorOptions = {},
+): InternalCompressor {
+  const {
+    encodings = DEFAULT_ENCODINGS,
+    level = {},
+    threshold = DEFAULT_THRESHOLD,
+    maxBuffer = DEFAULT_MAX_BUFFER,
+    etag = DEFAULT_ETAG,
+  } = options
+  const hostDelegated = encodings.length === 0
+  const offered = encodings.filter(encoding => codecs[encoding] !== undefined)
+
+  async function respondWithDecision(request: Request, response: Response): Promise<CompressResult> {
+    const start = performance.now()
+    const finish = (res: Response, decision: CompressDecision): CompressResult => ({
+      response: res,
+      decision,
+      durationMs: performance.now() - start,
+    })
+
+    if (untransformable(response)) return finish(response, "passthrough")
+    if (!compressible(response.headers.get("content-type"))) return finish(response, "identity:type")
+
+    const { status } = response
+    const headers = new Headers(response.headers)
+    const head = request.method === "HEAD"
+
+    const reply = (body: ResponseBody): Response =>
+      new Response(body, { status, statusText: response.statusText, headers })
+
+    const replyEncoded = (body: ResponseBody): Response => {
+      // SAFETY: workerd reads encodeBody: "manual" on ResponseInit so it does not double-encode bodies that already carry Content-Encoding.
+      const init = { status, statusText: response.statusText, headers, encodeBody: "manual" } as ResponseInit
+      return new Response(body, init)
+    }
+
+    let encoding: Encoding | undefined
+    let identityRefused = false
+    let noTransform = false
+
+    if (!hostDelegated) {
+      vary(headers)
+      noTransform = /(?:^|,)\s*no-transform\s*(?:,|$)/i.test(headers.get("cache-control") ?? "")
+      const accept = request.headers.get("accept-encoding")
+      const negotiation = negotiate(accept, noTransform ? [] : offered)
+      identityRefused = negotiation.identityRefused
+      if (!head && identityRefused && !negotiation.encoding) {
+        return finish(
+          new Response(null, { status: 406, headers: { vary: headers.get("vary") ?? "" } }),
+          "not-acceptable",
+        )
+      }
+      encoding = head ? undefined : negotiation.encoding
+    }
+
+    const existing = notModified(request, status, headers, encoding)
+    if (existing) return finish(existing, "not-modified")
+
+    const tagged = etag && !head && status === 200 && !headers.has("etag")
+    const candidateCodec = encoding ? codecs[encoding] : undefined
+    const selected = encoding && candidateCodec ? { encoding, codec: candidateCodec } : undefined
+
+    if (!selected && !tagged) {
+      if (hostDelegated) return finish(response, "identity:host")
+      const decision: CompressDecision = head
+        ? "passthrough"
+        : noTransform
+          ? "identity:no-transform"
+          : "identity:negotiated"
+      return finish(reply(response.body), decision)
+    }
+
+    const settled = await settle(response, maxBuffer)
+    if (settled.kind !== "buffered") {
+      if (!selected) {
+        const decision: CompressDecision = hostDelegated
+          ? "identity:host"
+          : noTransform
+            ? "identity:no-transform"
+            : "identity:negotiated"
+        return finish(reply(settled.stream), decision)
+      }
+      if (settled.kind === "live" && !selected.codec.canFlush) {
+        return finish(reply(settled.stream), "identity:live")
+      }
+      let transform: ReturnType<Codec["stream"]>
+      try {
+        transform = selected.codec.stream(level[selected.encoding])
+      }
+      catch {
+        return finish(reply(settled.stream), "passthrough")
+      }
+      encoded(headers, selected.encoding)
+      headers.delete("content-length")
+      return finish(replyEncoded(settled.stream.pipeThrough(transform)), selected.encoding)
+    }
+
+    const { bytes } = settled
+    if (tagged) {
+      headers.set("etag", await bodyTag(bytes))
+      const generated = notModified(request, status, headers, undefined)
+      if (generated) return finish(generated, "not-modified")
+    }
+    headers.set("content-length", String(bytes.byteLength))
+
+    if (!selected) {
+      const decision: CompressDecision = hostDelegated
+        ? "identity:host"
+        : noTransform
+          ? "identity:no-transform"
+          : "identity:negotiated"
+      return finish(reply(bytes), decision)
+    }
+    if (!identityRefused && bytes.byteLength < threshold) {
+      return finish(reply(bytes), "identity:threshold")
+    }
+
+    let compressed: Chunk
+    try {
+      compressed = await selected.codec.encode(bytes, level[selected.encoding])
+    }
+    catch {
+      return finish(reply(bytes), "passthrough")
+    }
+
+    if (!identityRefused && compressed.byteLength >= bytes.byteLength) {
+      return finish(reply(bytes), "identity:incompressible")
+    }
+    encoded(headers, selected.encoding)
+    headers.set("content-length", String(compressed.byteLength))
+    return finish(replyEncoded(compressed), selected.encoding)
+  }
+
+  return {
+    respondWithDecision,
+    async respond(request, response) {
+      const { response: result } = await respondWithDecision(request, response)
+      return result
+    },
+  }
+}
+
+function untransformable(response: Response): boolean {
+  const { status, headers } = response
+  const contentEncoding = headers.get("content-encoding")?.trim().toLowerCase()
+  return (
+    status < 200
+    || status === 204
+    || status === 205
+    || status === 206
+    || status === 304
+    || headers.has("content-range")
+    || (Boolean(contentEncoding) && contentEncoding !== "identity")
+    || response.bodyUsed
+  )
+}
+
+function compressible(contentType: string | null): boolean {
+  const type = contentType?.split(";")[0]?.trim().toLowerCase() ?? ""
+  if (type.startsWith("text/")) return type !== "text/event-stream"
+  return MEDIA.has(type) || /\+(?:json|xml)$/.test(type)
+}
+
+function vary(headers: Headers): void {
+  const value = headers.get("vary")
+  if (!value) {
+    headers.set("vary", "Accept-Encoding")
+    return
+  }
+  const names = value.split(",").map(name => name.trim().toLowerCase())
+  if (!names.includes("*") && !names.includes("accept-encoding")) {
+    headers.set("vary", `${value}, Accept-Encoding`)
+  }
+}
+
+function encoded(headers: Headers, encoding: Encoding): void {
+  headers.set("content-encoding", encoding)
+  const tag = headers.get("etag")
+  if (tag) headers.set("etag", weaken(tag))
+  for (const name of BYTE_HEADERS) headers.delete(name)
+}
+
+function notModified(
+  request: Request,
+  status: number,
+  headers: Headers,
+  encoding: Encoding | undefined,
+): Response | undefined {
+  const tag = headers.get("etag")
+  const condition = request.headers.get("if-none-match")
+  const safe = request.method === "GET" || request.method === "HEAD"
+  if (!safe || status !== 200 || !tag || !condition || !matches(condition, tag)) return
+  const kept = new Headers()
+  for (const name of NOT_MODIFIED_HEADERS) {
+    const value = headers.get(name)
+    if (value !== null) kept.set(name, value)
+  }
+  if (encoding) kept.set("etag", weaken(tag))
+  return new Response(null, { status: 304, headers: kept })
+}
+
+async function settle(response: Response, maxBuffer: number): Promise<SettledBody> {
+  const body: ReadableStream<Chunk> | null = response.body
+  if (!body) return { kind: "buffered", bytes: new Uint8Array(0) }
+  const header = response.headers.get("content-length") ?? ""
+  const declared = /^\d+$/.test(header)
+  if (declared && Number(header) > maxBuffer) return { kind: "oversized", stream: body }
+  const reader = body.getReader()
+  const chunks: Chunk[] = []
+  let size = 0
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = declared
+    ? undefined
+    : new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), 0)
+      })
+  try {
+    for (;;) {
+      const read = reader.read()
+      const result = await (late ? Promise.race([read, late]) : read)
+      if (!result) return { kind: "live", stream: replay(chunks, reader, read) }
+      if (result.done) return { kind: "buffered", bytes: concat(chunks, size) }
+      chunks.push(result.value)
+      size += result.value.byteLength
+      if (size > maxBuffer) return { kind: "oversized", stream: replay(chunks, reader) }
+    }
+  }
+  finally {
+    clearTimeout(timer)
+  }
+}
+
+function replay(
+  chunks: Chunk[],
+  reader: ReadableStreamDefaultReader<Chunk>,
+  pending?: ReturnType<typeof reader.read>,
+): ReadableStream<Chunk> {
+  return new ReadableStream({
+    async pull(controller) {
+      const chunk = chunks.shift()
+      if (chunk) {
+        controller.enqueue(chunk)
+        return
+      }
+      const next = pending ?? reader.read()
+      pending = undefined
+      const result = await next
+      if (result.done) controller.close()
+      else controller.enqueue(result.value)
+    },
+    cancel: reason => reader.cancel(reason),
+  })
+}
+
+function concat(chunks: Chunk[], size: number): Chunk {
+  const bytes = new Uint8Array(size)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return bytes
+}

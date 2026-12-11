@@ -1,11 +1,15 @@
 /**
- * Contract: the entry of `@vite-hub/compress`. `createCompressor` returns a `Compressor` that picks an encoding
- * from the request and compresses the response. This is a stub that returns the response unchanged; the core replaces it.
+ * Contract: Web and edge entry of `@vite-hub/compress`. Exports `createCompressor` backed by
+ * Web `CompressionStream` codecs and re-exports the public types. Does not import `node:*`.
  */
+import { createWebCodecs } from "./codecs.ts"
+import { createCompressorInternal } from "./compressor.ts"
 import type { Compressor, CompressorOptions } from "./types.ts"
 
 export type * from "./types.ts"
 
-export function createCompressor(_options: CompressorOptions = {}): Compressor {
-  return { respond: async (_request, response) => response }
+/** Creates a response compressor and ETag validator backed by Web `CompressionStream`. */
+export function createCompressor(options: CompressorOptions = {}): Compressor {
+  const internal = createCompressorInternal(createWebCodecs(), options)
+  return { respond: (request, response) => internal.respond(request, response) }
 }
