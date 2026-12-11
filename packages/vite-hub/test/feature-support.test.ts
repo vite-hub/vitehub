@@ -22,7 +22,7 @@ const checks: Partial<Record<FeatureId, { code: string, at: "vitehub" | "config"
   sandbox: { at: "config", code: "INTERNAL_R0002" },
 }
 
-const ownerChecked: FeatureId[] = ["daemon", "realtime"]
+const ownerChecked: FeatureId[] = ["daemon", "realtime", "webhooks"]
 
 const warned: Partial<Record<FeatureId, string>> = {
   browser: "VITE_HUB_BROWSER_PROVIDER_FROM_ENV",
@@ -71,6 +71,19 @@ describe("feature catalog host checks", () => {
     }
     finally {
       cwd.mockRestore()
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
+  it("rejects outgoing Webhooks on Deno in the Webhooks config hook", async () => {
+    const root = await mkdtemp(join(tmpdir(), "webhooks-host-"))
+    try {
+      await mkdir(join(root, "server/webhooks"), { recursive: true })
+      await writeFile(join(root, "server/webhooks/notify.ts"), 'import { defineWebhook } from "vite-hub/webhooks"\nexport default defineWebhook({ url: "NOTIFY_WEBHOOK_URL", secret: "NOTIFY_WEBHOOK_SECRET" })\n')
+      const webhooks = findPlugin(vitehub({ host: "deno", queue: true }), "@vite-hub/webhooks/vite")
+      await expect(runConfigHook(webhooks, { root })).rejects.toMatchObject({ code: "WEBHOOKS_QUEUE_OFF" })
+    }
+    finally {
       await rm(root, { force: true, recursive: true })
     }
   })
