@@ -21,7 +21,7 @@ document.title = appName`,
 export function expandLandingDemos(markdown: string): string {
   return markdown.replace(/^(::product-hero\{[^\n]*\}\r?\n)[ \t]+:landing-demo\{name="([\w-]+)"\}\r?\n(::[ \t]*$)/m, (hero, open: string, name: string, close: string) => {
     if (!isLandingDemoName(name)) return hero;
-    const files = name === "env" ? envExamples() : name === "sync" ? landingDemos.sync.files : [];
+    const files = name === "env" ? envExamples() : name === "sync" || name === "workflows" ? landingDemos[name].files : [];
     if (!files.length) return `${open}${close}`;
     const blocks = files.map(({ path, code }) => `\`\`\`${path.endsWith(".vue") ? "vue" : "ts"} [${path}]\n${code}\n\`\`\``);
     return `${open}${close}\n\n${blocks.join("\n\n")}`;
