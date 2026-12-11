@@ -27,6 +27,8 @@ describe("ViteHub UI section", () => {
       ["AI components", "/docs/ui/ai-components"],
       ["Installation", "/docs/ui/installation"],
       ["Chat tutorial", "/docs/ui/chat-tutorial"],
+      ["Agent UI", "/docs/ui/agent-ui"],
+      ["Web chat", "/docs/ui/web-chat"],
     ]);
   });
 

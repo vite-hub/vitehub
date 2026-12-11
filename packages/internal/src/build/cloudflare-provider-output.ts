@@ -4,7 +4,6 @@ import type { CloudflareProviderOutputValue, ProviderOutputCatalog } from "./pro
 import { internalErrorDiagnostics } from "../error-diagnostics.ts"
 import { cloneRecord } from "../object.ts"
 
-// SAFETY: ViteHub owns this namespaced global registry, and every bundled copy uses the same value type.
 function isDeepStrictEqual(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true
   if (!left || !right || typeof left !== "object" || typeof right !== "object") return false
