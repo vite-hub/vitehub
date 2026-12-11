@@ -70,40 +70,42 @@ const readRecordConcurrency = 16
 async function runBounded<T>(items: readonly T[], limit: number, run: (item: T) => Promise<void>): Promise<void> {
   if (!items.length) return
   let cursor = 0
-  let failed = false
+  let firstError: { value: unknown } | undefined
   const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (!failed && cursor < items.length) {
+    while (!firstError && cursor < items.length) {
       const item = items[cursor++]!
       try {
         await run(item)
       }
       catch (error) {
-        failed = true
-        throw error
+        firstError ??= { value: error }
+        return
       }
     }
   })
   await Promise.all(workers)
+  if (firstError) throw firstError.value
 }
 
 /** Read the records of every locale in one Workspace revision. A file that is not a record is skipped. */
 export async function readRevisionRecords(view: RevisionView, locales: readonly string[]): Promise<Record<string, TranslationRecords>> {
-  const result: Record<string, TranslationRecords> = {}
-  const tasks: Array<{ hash: string, locale: string, path: string }> = []
+  const buckets = new Map<string, TranslationRecords>()
+  const tasks: Array<{ bucket: TranslationRecords, hash: string, path: string }> = []
   await runBounded(locales, readRecordConcurrency, async (locale) => {
-    result[locale] = {}
+    const bucket: TranslationRecords = {}
+    buckets.set(locale, bucket)
     const entries = workspaceData(await view.list(`${locale}/segments`, { recursive: true }))
     for (const entry of entries) {
       const path = entry.type === "file" ? parseRecordPath(entry.path) : undefined
       if (!path || path.locale !== locale) continue
-      tasks.push({ hash: path.hash, locale, path: entry.path })
+      tasks.push({ bucket, hash: path.hash, path: entry.path })
     }
   })
   await runBounded(tasks, readRecordConcurrency, async (task) => {
     const record = await readRecord(view, task.path, task.hash)
-    if (record) result[task.locale]![generateMessageId(record.source, record.salt)] = record
+    if (record) task.bucket[generateMessageId(record.source, record.salt)] = record
   })
-  return result
+  return Object.fromEntries(buckets)
 }
 
 function compile(records: TranslationRecords, only?: ReadonlySet<string>): Messages {

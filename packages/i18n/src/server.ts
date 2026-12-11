@@ -78,6 +78,20 @@ const eventKey = "vitehubI18n"
 const stateKey = Symbol.for("vite-hub.i18n.server")
 const requestStates = new WeakMap<object, RequestI18nState>()
 
+function isI18nInstance(value: unknown): value is I18n {
+  return typeof value === "object"
+    && value !== null
+    && typeof Reflect.get(value, "_") === "function"
+    && typeof Reflect.get(value, "locale") === "string"
+}
+
+function readContextI18n(target: object): I18n | undefined {
+  const context: unknown = Reflect.get(target, "context")
+  if (typeof context !== "object" || context === null) return undefined
+  const value: unknown = Reflect.get(context, eventKey)
+  return isI18nInstance(value) ? value : undefined
+}
+
 function resolveRequestI18n(state: RequestI18nState): I18n {
   if (!state.instance) {
     state.instance = state.create(state.locale)
@@ -203,7 +217,7 @@ export function installI18nServer(nitroApp: NitroAppLike, options: I18nServerOpt
       state.used = true
       return resolveRequestI18n(state)
     }
-    return (current as RequestEvent).context?.[eventKey] as I18n | undefined
+    return readContextI18n(current)
   })
 }
 
@@ -212,7 +226,7 @@ export function getRequestI18n(event: unknown): I18n | undefined {
   if (!event || typeof event !== "object") return undefined
   const state = requestStates.get(event)
   if (state) return resolveRequestI18n(state)
-  return (event as RequestEvent).context?.[eventKey] as I18n | undefined
+  return readContextI18n(event)
 }
 
 const catalogHeaders = { "cache-control": "no-cache", "content-type": "application/json; charset=utf-8" }
