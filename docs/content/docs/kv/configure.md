@@ -88,9 +88,9 @@ ViteHub selects the driver at build time. To use Redis, set `kv: { driver: 'redi
 
 The Nitro cache follows KV with `cache: { driver: 'kv' }`, sharing cached responses too. See [Nitro cache in KV](#nitro-cache-in-kv).
 
-`fs-lite` writes each key as one file in `base`, prefixed with `key-`. It URL-escapes `%` and `:`, and escapes a trailing `.` as `%2E` when the key ends in `..` (`signups:reset-at` becomes `key-signups%3Areset-at`). Most file systems cap file names at 255 bytes, so escaped keys over 251 bytes fail with `KV_OPERATION_FAILED`.
+`fs-lite` writes each key as one file in `base`, prefixed with `key-`. It URL-escapes `%` and `:`, and escapes a trailing `.` as `%2E` when the key ends in `..` (`signups:reset-at` becomes `key-signups%3Areset-at`). If the file name exceeds 255 UTF-8 bytes, `fs-lite` uses `hash-` followed by the key's SHA-256 hex digest and records the original key in a hidden layout folder. This lets `fs-lite` support the 512-byte KV key limit.
 
-A hidden folder inside `base` stores expiry times and the file lock for atomic operations and `lock()`. Expired keys read as missing and get deleted on read, `has()`, or `list()`. That lock covers one host only. Backups must include hidden files.
+The hidden folder inside `base` also holds expiry times for keys written with `ttl`. Reads, `has()`, and `list()` treat expired keys as missing and delete their files. The file lock for atomic operations and `lock()` stays in the same folder and covers one host only. Only `base` needs write access. Copies and backups must include hidden files.
 
 ## Development stays local
 

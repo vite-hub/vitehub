@@ -44,7 +44,7 @@ Configuration errors throw instead, such as an unknown store name or a missing `
 | `KV_INVALID_LIMIT` | `list()` | |
 | `KV_INVALID_TTL` | `increment()`, `lock()`, `set()`, `setMany()`, `setIfAbsent()` | |
 | `KV_INVALID_WAIT` | `lock()` | |
-| `KV_KEY_TOO_LONG` | `delete()`, `get()`, `getMany()`, `has()`, `set()`, `setMany()` | |
+| `KV_KEY_TOO_LONG` | `delete()`, `deleteIfEquals()`, `get()`, `getAndDelete()`, `getMany()`, `has()`, `increment()`, `lock()`, `set()`, `setIfAbsent()`, `setMany()`, `ttl()` | |
 | `KV_VALUE_TOO_LARGE` | `set()`, `setMany()` | |
 | `KV_OPERATION_FAILED` | Every method | |
 | `KV_OPERATION_UNSUPPORTED` | `deleteIfEquals()`, `getAndDelete()`, `increment()`, `lock()`, `setIfAbsent()` | |
@@ -56,18 +56,21 @@ See [KV diagnostics](/docs/kv/diagnostics) for the complete list of codes, inclu
 
 ## Limits
 
-A `cloudflare` store checks [Workers KV limits](https://developers.cloudflare.com/kv/platform/limits/) before calling the binding and returns a named code instead of `KV_OPERATION_FAILED`. The same check runs in `vite dev` on the Cloudflare host (including its local `fs-lite` fallback), so oversized keys or values fail in development too.
+Every driver limits a normalized key to 512 UTF-8 bytes and returns `KV_KEY_TOO_LONG` above it, so the same keys work on every host.
+Existing entries above that limit in a database store still appear in `kv.list()`, including when `values: true` is set.
 
-| Limit | Cloudflare KV | Code |
-| --- | --- | --- |
-| Key size, in UTF-8 bytes | 512 bytes | `KV_KEY_TOO_LONG` |
-| Value size, after ViteHub serializes the value | 25 MiB | `KV_VALUE_TOO_LARGE` |
+A `cloudflare` store checks the other [Workers KV limits](https://developers.cloudflare.com/kv/platform/limits/) before calling the binding and returns a named code instead of `KV_OPERATION_FAILED`. The same checks run in production and in `vite dev` on the Cloudflare host, including its local `fs-lite` fallback, so oversized values fail with the same code in development.
+
+| Limit | Scope | Maximum | Code |
+| --- | --- | --- | --- |
+| Key size, in UTF-8 bytes | Every driver | 512 bytes | `KV_KEY_TOO_LONG` |
+| Value size, after ViteHub serializes the value | Cloudflare KV | 25 MiB | `KV_VALUE_TOO_LARGE` |
 
 Cloudflare KV needs an expiration of at least 60 seconds. ViteHub raises a `ttl` below 60 seconds to 60, also in the local store of `vite dev`, so a short `ttl` does not fail.
 
 Each Cloudflare KV binding `list()` request returns at most 1,000 keys. With `limit`, `kv.list()` caps the binding request at 1,000 keys and returns a `cursor` only when more keys remain. Without `limit`, ViteHub reads the remaining pages and returns every matching key with no cursor.
 
-`fs-lite`, `deno-kv`, and `upstash` do not check these limits. Upstash [limits requests](https://upstash.com/docs/redis/troubleshooting/max_request_size_exceeded) to 10 MB on its Free and Pay as you go plans, and other plans differ. ViteHub does not know your plan, so a larger request fails with `KV_OPERATION_FAILED`.
+`fs-lite`, `deno-kv`, and `upstash` do not check the Cloudflare value size or minimum TTL limits. Upstash [limits requests](https://upstash.com/docs/redis/troubleshooting/max_request_size_exceeded) to 10 MB on its Free and Pay as you go plans, and other plans differ. ViteHub does not know your plan, so a larger request fails with `KV_OPERATION_FAILED`.
 
 ## See expiry failures in logs
 
@@ -99,7 +102,7 @@ The `ttl` of `kv.increment(key, { ttl })`, `kv.set()`, `kv.setMany()`, `kv.setIf
 
 ### KV_KEY_TOO_LONG
 
-The key is longer than 512 UTF-8 bytes, the Cloudflare KV limit. ViteHub measures the normalized key, so `a/b` counts as `a:b`. A non-ASCII character takes two to four bytes. Use a shorter key, or a hash of a long identifier.
+The key is longer than 512 UTF-8 bytes, the limit on every KV driver. ViteHub measures the normalized key, so `a/b` counts as `a:b`. A non-ASCII character takes two to four bytes. Use a shorter key, or a hash of a long identifier.
 
 ### KV_OPERATION_FAILED
 
