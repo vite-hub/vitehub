@@ -181,6 +181,11 @@ export const realtimeErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Use a Workspace Store that returns file digests, or return `digest` from the document adapter `save()`.",
     },
 
+    REALTIME_BUS_OPTIONS_CONFLICT: {
+      why: ({ driver, field }: { driver: "auto" | "postgres" | "redis", field: "connection" | "namespace" | "shared" }) =>
+        `\`useRealtimeBus("${driver}")\` was already initialized with a different ${field}.`,
+      fix: "Pass the same `namespace`, connection environment, and `shared` option to every `useRealtimeBus()` call for the same driver, or call `closeRealtimeBuses()` first.",
+    },
     REALTIME_INVALID_POSTGRES_URL: {
       why: "REALTIME_POSTGRES_URL is set, and it is not a `postgres://` or `postgresql://` URL.",
       fix: "Set REALTIME_POSTGRES_URL to a Postgres URL, or remove it so that Realtime uses the connection of the Default Database.",

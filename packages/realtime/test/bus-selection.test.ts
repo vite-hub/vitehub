@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
 
-import { createRealtimeNodeBus, resolveRealtimeNodeDriver } from "../src/bus.ts"
+import { closeRealtimeBuses, createRealtimeNodeBus, resolveRealtimeNodeDriver, useRealtimeBus } from "../src/bus.ts"
 
 describe("the Realtime driver of a Node server", () => {
   it("does not read DATABASE_URL", () => {
@@ -49,5 +49,29 @@ describe("the Realtime driver of a Node server", () => {
 
   it("keeps rooms in this process without a connection", async () => {
     await expect(createRealtimeNodeBus("auto", { env: { DATABASE_URL: "postgres://other/unrelated" } })).resolves.toBeUndefined()
+  })
+})
+
+describe("useRealtimeBus() singleton options", () => {
+  afterEach(async () => {
+    await closeRealtimeBuses()
+  })
+
+  it("reuses the cached bus when normalized options match and rejects conflicting options", async () => {
+    const first = useRealtimeBus("auto", { env: {}, namespace: "app-a" })
+    const second = useRealtimeBus("auto", { env: {}, namespace: " app-a " })
+    const third = useRealtimeBus("auto", { env: { REALTIME_NAMESPACE: "app-a" }, namespace: "ignored" })
+
+    expect(second).toBe(first)
+    expect(third).toBe(first)
+    await expect(first).resolves.toBeUndefined()
+
+    await expect(useRealtimeBus("auto", { env: {}, namespace: "app-b" }))
+      .rejects.toMatchObject({ code: "REALTIME_BUS_OPTIONS_CONFLICT" })
+    await expect(useRealtimeBus("auto", { env: { REDIS_URL: "redis://cache" }, namespace: "app-a" }))
+      .rejects.toMatchObject({ code: "REALTIME_BUS_OPTIONS_CONFLICT" })
+
+    await closeRealtimeBuses()
+    await expect(useRealtimeBus("auto", { env: {}, namespace: "app-b" })).resolves.toBeUndefined()
   })
 })

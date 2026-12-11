@@ -114,11 +114,39 @@ export async function createRealtimeNodeBus(driver: RealtimeNodeDriver, options:
   return await createPostgresRealtimeBus({ client, namespace })
 }
 
+interface RealtimeBusConfig {
+  choice: RealtimeNodeDriverChoice
+  namespace: string
+  shared: boolean
+}
+
+interface CachedRealtimeBus {
+  config: RealtimeBusConfig
+  pending: Promise<RealtimeBus | undefined>
+}
+
+function resolveBusConfig(driver: RealtimeNodeDriver, options: RealtimeNodeBusOptions): RealtimeBusConfig {
+  return {
+    choice: resolveRealtimeNodeDriver(driver, { database: !!options.databases, env: options.env, shared: options.shared }),
+    namespace: resolveRealtimeNamespace(options.namespace, options.env),
+    shared: Boolean(options.shared),
+  }
+}
+
+function busConfigConflict(existing: RealtimeBusConfig, next: RealtimeBusConfig): "connection" | "namespace" | "shared" | undefined {
+  if (existing.namespace !== next.namespace) return "namespace"
+  if (existing.choice.driver !== next.choice.driver || existing.choice.source !== next.choice.source || existing.choice.url !== next.choice.url) {
+    return "connection"
+  }
+  if (existing.shared !== next.shared) return "shared"
+  return undefined
+}
+
 const busesKey: unique symbol = Symbol.for("vitehub.realtime.buses")
 // SAFETY: This module owns the process slot shared by the separately bundled handler and Nitro plugin.
-const busScope = globalThis as typeof globalThis & { [busesKey]?: Map<RealtimeNodeDriver, Promise<RealtimeBus | undefined>> }
+const busScope = globalThis as typeof globalThis & { [busesKey]?: Map<RealtimeNodeDriver, CachedRealtimeBus> }
 
-function buses(): Map<RealtimeNodeDriver, Promise<RealtimeBus | undefined>> {
+function buses(): Map<RealtimeNodeDriver, CachedRealtimeBus> {
   busScope[busesKey] ??= new Map()
   return busScope[busesKey]
 }
@@ -128,12 +156,23 @@ function buses(): Map<RealtimeNodeDriver, Promise<RealtimeBus | undefined>> {
  * The generated Realtime handler of a Node build calls it.
  */
 export function useRealtimeBus(driver: RealtimeNodeDriver = "auto", options: RealtimeNodeBusOptions = {}): Promise<RealtimeBus | undefined> {
+  let config: RealtimeBusConfig
+  try {
+    config = resolveBusConfig(driver, options)
+  }
+  catch (error) {
+    return Promise.reject(error)
+  }
   const existing = buses().get(driver)
-  if (existing) return existing
+  if (existing) {
+    const conflict = busConfigConflict(existing.config, config)
+    if (conflict) return Promise.reject(realtimeErrorDiagnostics.REALTIME_BUS_OPTIONS_CONFLICT({ driver, field: conflict }))
+    return existing.pending
+  }
   const pending = createRealtimeNodeBus(driver, options)
-  buses().set(driver, pending)
+  buses().set(driver, { config, pending })
   pending.catch(() => {
-    if (buses().get(driver) === pending) buses().delete(driver)
+    if (buses().get(driver)?.pending === pending) buses().delete(driver)
   })
   return pending
 }
@@ -154,7 +193,7 @@ export function logRealtimeNodeDriver(driver: RealtimeNodeDriver = "auto", optio
 
 /** Removes this instance's presence from the other instances and closes every bus. Nitro calls it when the server closes. */
 export async function closeRealtimeBuses(): Promise<void> {
-  const pending = [...buses().values()]
+  const pending = [...buses().values()].map(entry => entry.pending)
   buses().clear()
   await Promise.allSettled(pending.map(async (bus) => {
     await (await bus.catch(() => undefined))?.close()
