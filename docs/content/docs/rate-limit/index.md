@@ -32,8 +32,8 @@ icon: i-lucide-gauge
 
 - [Route guards or decisions](/docs/rate-limit/server-api#require-a-managed-rate-limit): `requireRateLimit()` stops extra calls with 429. Call `checkRateLimit()` for `[error, decision]` without throwing.
 - [Host-backed counters](/docs/rate-limit/hosts#deploy-to-cloudflare): Cloudflare uses a Durable Object, Vercel uses Upstash KV, and Node uses memory or shared KV.
-- [Build-time manifest](/docs/rate-limit/hosts#inspect-generated-guarantees): builds write `.vitehub/rate-limit/manifest.json` with each limit, provider, window, and guarantee.
-- [Slot refunds](/docs/rate-limit/limits-and-errors#limitations): call `decision.refund()` to give back a slot inside the active window.
+- [Build-time manifest](/docs/rate-limit/hosts#inspect-generated-guarantees): `.vitehub/rate-limit/manifest.json` lists names, drivers, and guarantees. It lists supported window durations only when the driver restricts them, not the configured window.
+- [Slot refunds](/docs/rate-limit/server-api#give-back-a-request): on drivers that support refunds, call `decision.refund()` to give back a counted request within its active window.
 - [Agent Capability](/docs/rate-limit/agent-capability): attach the same atomic rate limiters to Agent tool calls.
 
 ## Limits
@@ -54,5 +54,5 @@ Use Rate Limit to guard an action with an atomic counter and a defined window. T
 
 Choose a driver whose guarantees match the action. Memory is local to one process. On Node, the `kv` driver shares counts when KV uses Redis or Postgres; read the boot line that names the driver. Inspect `.vitehub/rate-limit/manifest.json` before a production deploy. Do not replace a Rate Limit with a KV read followed by a write.
 
-Prove allowed, rejected, reset, and provider failure behavior. Check the resolved window and enforcement mode in generated inspection state.
+Test allowed and rejected requests, window expiry, and provider failures. Check the enforcement mode in the manifest.
 ::
