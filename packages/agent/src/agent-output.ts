@@ -106,11 +106,6 @@ function ownValue(record: Record<string, unknown>, key: string): unknown {
   return descriptor && "value" in descriptor ? descriptor.value : undefined
 }
 
-function asObjectRecord(value: object): Record<string, unknown> {
-  // SAFETY: Non-null runtime objects are inspected as string-keyed property bags for output normalization.
-  return value as Record<string, unknown>
-}
-
 function textFromResult(result: Record<string, unknown>): string | undefined {
   const text = ownValue(result, "text")
   if (typeof text === "string" && text) return text
@@ -124,11 +119,10 @@ function textFromResult(result: Record<string, unknown>): string | undefined {
   const steps = ownValue(result, "steps")
   if (Array.isArray(steps)) {
     for (const step of steps.slice().reverse()) {
-      if (step && typeof step === "object") {
-        const record = asObjectRecord(step)
-        const stepText = ownValue(record, "text")
+      if (isRuntimeRecord(step)) {
+        const stepText = ownValue(step, "text")
         if (typeof stepText === "string" && stepText) return stepText
-        const stepContentText = textFromContent(ownValue(record, "content"))
+        const stepContentText = textFromContent(ownValue(step, "content"))
         if (stepContentText) return stepContentText
       }
     }
@@ -139,8 +133,8 @@ function finalTextFromContent(content: unknown): string | undefined {
   if (!Array.isArray(content)) return
 
   const boundary = content.findLastIndex((part) => {
-    if (!part || typeof part !== "object") return false
-    const type = ownValue(asObjectRecord(part), "type")
+    if (!isRuntimeRecord(part)) return false
+    const type = ownValue(part, "type")
     return typeof type === "string" && type.startsWith("tool-")
   })
   return boundary >= 0 ? textFromContent(content.slice(boundary + 1)) ?? "" : undefined
@@ -198,11 +192,11 @@ export function finalTextFromAgentOutput(value: unknown): string | undefined {
 }
 
 export function toAgentRunResult(value: unknown): AgentRunResult {
-  if (typeof value !== "object" || value === null) {
+  if (!isRuntimeRecord(value)) {
     return { raw: value, text: typeof value === "string" ? value : undefined }
   }
 
-  const result = asObjectRecord(value)
+  const result = value
   const explicitText = ownValue(result, "text")
   const selectedChannelOutput = Object.getOwnPropertyDescriptor(result, finalChannelOutputSelectedSymbol)?.value === true
   const raw = selectedChannelOutput ? ownValue(result, "raw") : value
@@ -670,10 +664,9 @@ function toolTitle(value: Record<string, unknown>, defaults: Pick<AgentToolDefin
 }
 
 function agentActivity(value: unknown): AgentActivity | undefined {
-  if (!value || typeof value !== "object") return
-  const activity = asObjectRecord(value)
-  if (activity.kind === "tool") return { kind: "tool" }
-  if (activity.kind === "action" && typeof activity.name === "string" && activity.name) return { kind: "action", name: activity.name }
+  if (!isRuntimeRecord(value)) return
+  if (value.kind === "tool") return { kind: "tool" }
+  if (value.kind === "action" && typeof value.name === "string" && value.name) return { kind: "action", name: value.name }
 }
 
 function optionalAgentActivity(value: unknown): { activity?: AgentActivity } {
@@ -692,11 +685,11 @@ export function toAgentStreamEvent(
   if (typeof chunk === "string") {
     return { text: chunk, type: "text-delta" }
   }
-  if (!chunk || typeof chunk !== "object") {
+  if (!isRuntimeRecord(chunk)) {
     return undefined
   }
 
-  const value = asObjectRecord(chunk)
+  const value = chunk
   const type = String(value.type || "")
   const explicitMessageId = typeof value.messageId === "string" ? value.messageId : undefined
   if (type === "start") {
@@ -781,7 +774,7 @@ export function toAgentStreamEvent(
     return { id, ...optionalMessageId(messageId), name: String(value.toolName ?? toolNames?.get(toolCallId) ?? "tool"), toolCallId, type: "approval-request" }
   }
   if (type === "approval-decision") {
-    const decidedAt = value.decidedAt instanceof Date || typeof value.decidedAt === "string" ? value.decidedAt : undefined
+    const decidedAt = typeof value.decidedAt === "string" || isDateValue(value.decidedAt) ? value.decidedAt : undefined
     return { approved: value.approved === true, decidedAt, id: String(value.id), ...optionalMessageId(messageId), reason: typeof value.reason === "string" ? value.reason : undefined, type: "approval-decision" }
   }
   if (type === "error") {
@@ -973,8 +966,8 @@ export async function* streamAgentOutputToEvents(value: unknown): AsyncIterable<
     yield { type: "finish" }
     return
   }
-  const result = value && typeof value === "object"
-    ? asObjectRecord(value)
+  const result = isRuntimeRecord(value)
+    ? value
     : undefined
   const textStreamIsLazy = !!result && hasPropertyGetter(result, "textStream")
   let textStreamRead = !textStreamIsLazy
