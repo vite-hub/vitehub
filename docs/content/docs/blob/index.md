@@ -30,15 +30,15 @@ icon: i-lucide-files
 ## What you get
 
 - [Validated uploads](/docs/blob/server-api#upload-files): check sizes and MIME types with `blob.handleUpload()` after authorizing the request.
-- [Direct uploads](/docs/blob/server-api#direct-uploads): pass `direct: true` so large files upload straight to R2, S3, or Vercel Blob.
+- [Direct uploads](/docs/blob/server-api#direct-uploads): send large files straight to the provider. Set `direct: true` on the route and client, and use a store that can sign uploads.
 - [Signed links](/docs/blob/signed-requests): issue expiring URLs with `blob.sign()` on `fs`, R2, and S3-compatible stores.
-- [Errors as values](/docs/blob/limits-and-errors#handle-blob-errors): every call returns `[error, value]` with typed codes.
+- [Errors as values](/docs/blob/limits-and-errors#handle-blob-errors): `Result` methods return `[error, value]` with typed error codes. `blob.serve()` returns a `Response`. Request validation can still throw.
 - [Agent Capability](/docs/blob/agent-capability): let an Agent read and write objects in the same store.
 
 ## Limits
 
 - Cloudflare R2: object keys cap at 1,024 UTF-8 bytes (`BLOB_PATHNAME_TOO_LONG`).
-- Vercel Functions: request bodies cap at 4.5 MB (`413`). Use `direct: true` for larger uploads.
+- Vercel Functions: request bodies cap at 4.5 MB (`413`). Direct uploads bypass this limit and require `BLOB_READ_WRITE_TOKEN` on Vercel Blob. OIDC alone cannot sign uploads.
 - Local `fs` storage is single-host. `gcs` and `netlify-blobs` reject multipart uploads with `BLOB_OPERATION_UNSUPPORTED`.
 
 See [Limits and errors](/docs/blob/limits-and-errors).
@@ -53,9 +53,9 @@ Import `blob` from `vite-hub/blob` and `useUpload` from `vite-hub/blob/vue`. Ena
 
 Keep object keys and authorization in application code. `serve` needs `access: "public"`, which sends every object of the served store to anyone, or `authorize: true`, which requires an authenticated session. `put()` has no per-object `access`. Treat filesystem Blob storage as one-host storage.
 
-Accept uploads with `blob.handleUpload(event, { ensure })` and authorize the request first. For files above the host body cap (4.5 MB on Vercel), pass `direct: true` to `handleUpload()` and `useUpload()`. Direct uploads need `VITEHUB_SECRET`, and a bucket CORS rule allowing `PUT` on R2, S3, GCS, or Azure; Netlify Blobs posts through the app.
+Accept uploads with `blob.handleUpload(event, { ensure })` and authorize the request first. To bypass the host body cap, enable `direct: true` in `handleUpload()` and `useUpload()` and configure a store that signs uploads to the provider. Set `VITEHUB_SECRET` and follow the [provider signing and CORS setup](/docs/blob/server-api#direct-uploads). Vercel Blob needs `BLOB_READ_WRITE_TOKEN`; OIDC alone cannot sign. Filesystem and Netlify Blobs uploads still go through the app.
 
-All Blob methods return `[error, value]`. Key codes: `BLOB_CONFLICT`, `BLOB_NOT_FOUND`, `BLOB_PATHNAME_TOO_LONG`, `BLOB_OPERATION_UNSUPPORTED`, `BLOB_OPERATION_FAILED`. Check `blob.capabilities` before calling optional features.
+Destructure `[error, value]` only from methods that return `Result`. Return the `Response` from `blob.serve()` directly. `handleUpload()` can throw on invalid requests, such as a form with no files. Key codes: `BLOB_CONFLICT`, `BLOB_NOT_FOUND`, `BLOB_PATHNAME_TOO_LONG`, `BLOB_OPERATION_UNSUPPORTED`, `BLOB_OPERATION_FAILED`. Check `blob.capabilities` before calling optional features.
 
 Prove upload, read, list, and delete with the selected driver.
 ::
