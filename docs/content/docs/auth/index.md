@@ -37,8 +37,8 @@ icon: i-lucide-shield-check
 
 ## Limits
 
-- Production builds require `database: authDatabase()`, `preset: stateless()`, or `database: 'memory'`.
-- `access.routes` match literal paths with an optional trailing `/**`. Caching a guarded route stops the build.
+- In production, set a database adapter, opt into `database: 'memory'` for one process, or use `preset: stateless()`.
+- `access.routes` match literal paths with an optional trailing `/**`. The build rejects route rules that cache or prerender requests guarded by `access.routes`. Do not cache handlers that use `withAuth()` either.
 - Stateless sessions skip `session.onRefresh`, so a banned user keeps access until expiry. Console page sizes run from 1 to 100.
 
 See [Limits and errors](/docs/auth/limits-and-errors).
