@@ -22,14 +22,16 @@ icon: i-lucide-terminal
 
 ## Hosts
 
-::support-matrix{rows="runtime-helpers"}
-::
+| Driver | Hosts |
+| --- | --- |
+| Just Bash | Every host; runs in-process, with no plugin. |
+| Sandbox | Depends on the [Sandbox provider](/docs/sandbox/hosts). |
 
-Just Bash runs in-process on every host with no plugin. [Compare Shell drivers](/docs/shell/hosts).
+[Compare Shell drivers](/docs/shell/hosts).
 
 ## What you get
 
-- [Command allowlists](/docs/shell/configure#drivers): set `commands` to allow only listed programs. Network stays off without `networkGrants`.
+- [Command allowlists](/docs/shell/configure#drivers): Just Bash uses `commands` to select programs. Only an explicit Just Bash driver can take `networkGrants` to enable network access.
 - [Workspace mounts](/docs/shell/server-api#workspace-filesystem): mount a Workspace at `/workspace`, read-only by default or writable with `mode: 'write'`.
 - [Shared budgets](/docs/shell/server-api#share-limits-across-commands): cap `maxShellCalls`, `timeout`, and `maxOutputLength`, and pass an `AbortSignal` to cancel.
 - [Static analysis](/docs/shell/server-api#analyze-commands): `analyzeShellCommand()` lists programs, pipelines, and redirects before execution.
@@ -37,7 +39,7 @@ Just Bash runs in-process on every host with no plugin. [Compare Shell drivers](
 
 ## Limits
 
-- Blocked commands and interpreter limits exit 126; interpreter deadlines exit 124.
+- In Just Bash, an ordinary command missing from the allowlist exits `127` (command not found). Policy denials and interpreter limits exit `126`; interpreter deadlines exit `124`.
 - `just-bash` runs in-process (not an OS isolate) and buffers full output before `maxOutputLength` truncation.
 - Neither `just-bash` nor `sandboxShell()` supports background `processes` or `streaming`. Exhausting `maxShellCalls` returns `policy_denied`.
 
@@ -49,9 +51,9 @@ See [Limits and errors](/docs/shell/limits-and-errors).
 - [Read the server API](/docs/shell/server-api)
 
 ::agent-only
-Install `@vite-hub/shell` (and `@vite-hub/workspace` when mounting a Workspace) and import `useShell`, `createJustBashDriver`, `sandboxShell`, and `analyzeShellCommand` from `vite-hub/shell`. Shell has no Vite plugin or host config.
+Install `@vite-hub/shell` (and `@vite-hub/workspace` when mounting a Workspace). Import `useShell`, `sandboxShell`, and `analyzeShellCommand` from `vite-hub/shell`. Import `createJustBashDriver` from `vite-hub/shell/providers/just-bash`. Shell has no Vite plugin or host config.
 
-Pass either `workspace` (mounted read-only at `/workspace` by default) or `driver`. Set `commands` to an explicit allowlist, and set `policy: { timeout, maxOutputLength, maxShellCalls }` for untrusted input. `exec()` returns `[error, observation]`; non-zero exit codes and `policy_denied` are observations, not `error`.
+Pass either `workspace` (mounted read-only at `/workspace` by default) or `driver`. With `workspace`, set `commands` on `useShell()`. With an explicit Just Bash driver, set `commands` and any `networkGrants` on `createJustBashDriver()`. Neither option configures `sandboxShell()`. Set `policy: { timeout, maxOutputLength, maxShellCalls }` to bound the Shell. `exec()` returns `[error, observation]`; non-zero exit codes and `policy_denied` are observations, not `error`.
 
-Use `executionLimitProfile: 'hardened'` and `executionLimits` on `createJustBashDriver()` to cap loops and command counts. Remember `just-bash` buffers full command and Source responses before truncating to `maxOutputLength`. Prove a permitted command, a denied command (exit 126), a timeout, cancellation via `AbortSignal`, and `close()`.
+Use `executionLimitProfile: 'hardened'` and `executionLimits` on `createJustBashDriver()` to cap loops and command counts. Just Bash buffers full command and Source responses before truncating to `maxOutputLength`. Check an allowed command, an ordinary omitted command (exit `127`), an explicit policy denial (exit `126`), a timeout, cancellation via `AbortSignal`, and `close()`.
 ::

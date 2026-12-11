@@ -185,7 +185,7 @@ A primitive landing (`index.md` with `layout: landing`) shows what the primitive
 1. `::product-hero` sets `install` (for example, `install="vitehub add kv"`), a `headline` of 8 words or fewer, and a `tagline` of 20 words or fewer.
 2. The hero holds only `:landing-demo{name="<primitive>"}`. The demo shows the code, so the page has no `::code-tree`.
 3. `## Use it when` compares the primitive with its neighbors, such as KV with Database and Rate Limit.
-4. `::support-matrix` shows the hosts.
+4. `::support-matrix` shows the hosts. For a primitive not in the site-wide matrix, use a `Driver | Hosts` table under `## Hosts`.
 5. `## Limits` gives the hard numbers and links to `limits-and-errors`.
 6. `## Next` links to the next pages.
 7. `::agent-only` holds what only a coding agent needs.

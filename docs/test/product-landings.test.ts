@@ -66,7 +66,9 @@ function landingContract(source: string): string[] {
   for (const heading of ["## Use it when", "## Limits", "## Next"]) {
     if (!new RegExp(`^${heading}\\s*$`, "m").test(readerBody)) problems.push(`the page has ${heading}`);
   }
-  if (!/^::support-matrix\b/m.test(readerBody)) problems.push("the page has ::support-matrix");
+  if (!/^::support-matrix\b/m.test(readerBody) && !/^## Hosts[ \t]*\n\n\| Driver \| Hosts \|\n\| --- \| --- \|\n\| [^|\n]+ \| [^|\n]+ \|$/m.test(readerBody)) {
+    problems.push("the page has ::support-matrix or a driver host table");
+  }
   if (!/^::agent-only\b/m.test(markdown)) problems.push("the page has ::agent-only");
   const words = proseWords(readerBody);
   if (words < 90 || words > 180) problems.push(`the prose has 90 to 180 words, not ${words}`);
@@ -160,7 +162,7 @@ describe("landing template v2", () => {
       .replace("## Limits", "~~~md\n## Limits\n~~~")
       .replace('::support-matrix{features="kv"}\n::\n', "")
       .replace("::agent-only\n", '::agent-only\n::support-matrix{features="kv"}\n');
-    expect(landingContract(hidden)).toEqual(["the page has ## Limits", "the page has ::support-matrix"]);
+    expect(landingContract(hidden)).toEqual(["the page has ## Limits", "the page has ::support-matrix or a driver host table"]);
   });
 
   it("accepts a page that follows the template", () => {
@@ -178,7 +180,7 @@ describe("landing template v2", () => {
       "the hero sets install",
       "no ::code-tree repeats the demo code",
       "the page has ## Limits",
-      "the page has ::support-matrix",
+      "the page has ::support-matrix or a driver host table",
       "the page has ::agent-only",
     ]);
   });
