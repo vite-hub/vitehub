@@ -134,7 +134,9 @@ function forgetReload(storage: ConsoleChunkRecoveryHost["storage"]): void {
   try {
     storage?.removeItem(consoleChunkReloadKey)
   }
-  catch {}
+  catch {
+    // Storage may be unavailable; clearing the reload marker is best-effort.
+  }
 }
 
 function read(storage: ConsoleChunkRecoveryHost["storage"]): string | null {

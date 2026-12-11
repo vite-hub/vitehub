@@ -362,4 +362,48 @@ describe("array()", () => {
     items = [...records, { category: "guide", slug: "zeta" }]
     expect((await app.request(`/articles?category=guide&cursor=${encodeURIComponent(body.nextCursor!)}`)).status).toBe(409)
   })
+
+  it("selects bounded top-k facets in exact count and Latin-folded tie-break order", async () => {
+    const items = [
+      { tag: "zeta" },
+      { tag: "Beta" },
+      { tag: "beta" },
+      { tag: "Éclair" },
+      { tag: "eclair" },
+      { tag: "alpha" },
+      { tag: "alpha" },
+      { tag: "Gamma" },
+      { tag: "Gamma" },
+      { tag: "Delta" },
+      { tag: "Åland" },
+      { tag: "A\u030Aland" },
+    ]
+    const collection = defineCollection({
+      route: false,
+      source: array(items, { defaultLimit: 5, facets: ["tag"], maxLimit: 5 }),
+    })
+    const page = await collection.page({ query: {} })
+    expect(page.facets?.tag).toEqual([
+      { count: 2, value: "alpha" },
+      { count: 2, value: "Gamma" },
+      { count: 1, value: "A\u030Aland" },
+      { count: 1, value: "Åland" },
+      { count: 1, value: "Beta" },
+    ])
+  })
+
+  it("keeps mixed numeric and string sort values ordered consistently", async () => {
+    const items = [
+      { key: 10 },
+      { key: "beta" },
+      { key: 2 },
+      { key: "É" },
+      { key: "e" },
+      { key: undefined },
+    ]
+    const asc = defineCollection({ route: false, source: array(items, { sort: { direction: "asc", field: "key" } }) })
+    const desc = defineCollection({ route: false, source: array(items, { sort: { direction: "desc", field: "key" } }) })
+    expect((await asc.page({ query: {} })).items.map(item => item.key)).toEqual([undefined, 2, 10, "beta", "e", "É"])
+    expect((await desc.page({ query: {} })).items.map(item => item.key)).toEqual(["É", "e", "beta", 10, 2, undefined])
+  })
 })

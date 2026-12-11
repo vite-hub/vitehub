@@ -78,12 +78,12 @@ catalogs:
     "@webcontainer/api": 1.6.4
     playwright-core: ^1.65.1
   chat:
-    "@chat-adapter/discord": 4.45.0
-    "@chat-adapter/slack": 4.45.0
-    "@chat-adapter/teams": 4.45.0
-    "@chat-adapter/telegram": 4.45.0
-    "@chat-adapter/web": 4.45.0
-    chat: 4.45.0
+    "@chat-adapter/discord": 4.47.0
+    "@chat-adapter/slack": 4.47.0
+    "@chat-adapter/teams": 4.47.0
+    "@chat-adapter/telegram": 4.47.0
+    "@chat-adapter/web": 4.47.0
+    chat: 4.47.0
   database:
     "@electric-sql/pglite": ^0.5.17
     "@libsql/client": ^0.18.0
@@ -217,7 +217,7 @@ catalogs:
     "@iconify-json/vscode-icons": ^1.2.105
     "@iconify/vue": ^5.0.6
     "@vueuse/core": ^15.1.0
-    reka-ui: ^2.12.0
+    reka-ui: ^2.11.0
     uqr: ^0.1.3
     vue: 3.5.47
   unjs:
@@ -275,8 +275,8 @@ patchedDependencies:
   # Remove when @netlify/blobs releases a fix (https://github.com/netlify/primitives/issues/858).
   "@netlify/blobs@11.1.9": patches/@netlify__blobs@11.1.9.patch
   # What 0.1.0-beta.25 still lacks. web.css: --ui-ring-width, --ui-ring-offset, --ui-radius-popup and the tree chevron
-  # rotation (the kit build inlines the patched web.css). Core: padded short era years and ISO dates that the locale's
-  # own order can't read in date parsing, Tab out of a popover through shadow roots (vercel-labs/ui#731), the iframe
+  # rotation (the kit build inlines the patched web.css). Core: localized short and written date parsing, padded era
+  # years, ISO fallback, Tab out of a popover through shadow roots (vercel-labs/ui#731), the iframe
   # focus guards in shadow roots, and Escape in a trigger menu on a ProseMirror editor.
   # Remove each hunk when the kit moves to a release with its fix.
   "@ui-sdk/core@0.1.0-beta.25": patches/@ui-sdk__core@0.1.0-beta.25.patch

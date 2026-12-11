@@ -21,10 +21,39 @@ index 1262255202..6946e9a7c1 100644
        let keysFrom;
        let stopKeys = () => {
 diff --git a/dist/foundation/date/parse.js b/dist/foundation/date/parse.js
-index 61ede8693c..113e13eb72 100644
+index 61ede86..3facd9d 100644
 --- a/dist/foundation/date/parse.js
 +++ b/dist/foundation/date/parse.js
-@@ -137,19 +137,23 @@ function parseDate(text, locale, options = {}) {
+@@ -1,5 +1,5 @@
+ // src/foundation/date/parse.ts
+-import { dateFormatter, monthNames, weekdayNames } from "./format.js";
++import { dateFormatter, formatDate, monthNames, weekdayNames } from "./format.js";
+ import { dateParts, isoDate } from "./plain-date.js";
+ var directionMarks = /[‎‏؜]/g;
+ var fieldLetters = { year: "Y", month: "M", day: "D" };
+@@ -66,6 +66,10 @@ function parseDate(text, locale, options = {}) {
+     return normalized;
+   }
+   const referenceYear = Number((options.referenceDate ?? "").slice(0, 4)) || (/* @__PURE__ */ new Date()).getFullYear();
++  const written = parseWrittenDate(normalized, locale, referenceYear);
++  if (written) {
++    return written;
++  }
+   let namedMonth;
+   let words = normalized.toLocaleLowerCase(locale);
+   const { named, first } = eras(locale);
+@@ -131,25 +135,30 @@ function parseDate(text, locale, options = {}) {
+   } else if (numbers.length === 2 || numbers.length === 3) {
+     const short = shortPattern(locale);
+     const typed = normalized.match(/\d(\D+)\d/)?.[1]?.trim();
+-    const all = typed === short.separator && short.separator !== separator.trim() ? short.fields : fields;
++    const yearIndex = numbers.findIndex((number) => number.length > 2);
++    const shortYear = numbers.length === 3 && yearIndex === -1;
++    const yearInShortOrder = numbers.length === 3 && fields[yearIndex] !== "year" && short.fields[yearIndex] === "year";
++    const useShortOrder = typed === short.separator && short.separator !== separator.trim() || shortYear || yearInShortOrder;
++    const all = useShortOrder ? short.fields : fields;
+     const order = numbers.length === 3 ? all : all.filter((field) => field !== "year");
+     order.forEach((field, index) => values[field] = numbers[index]);
    } else {
      return void 0;
    }
@@ -42,10 +71,7 @@ index 61ede8693c..113e13eb72 100644
 -      Number(values.day)
 -    );
 -    return date && eraNamesOf(date, locale).includes(era[0]) ? date : void 0;
-+    const literal = Number(values.year) + era[1];
-+    const expanded = fullYear(values.year, referenceYear - era[1]) + era[1];
-+    const years = /^0\d$/.test(values.year) ? [expanded, literal] : [literal, expanded];
-+    for (const year2 of years) {
++    for (const year2 of eraYears(values.year, era[1], referenceYear)) {
 +      const date = isoDate(year2, Number(values.month), Number(values.day));
 +      if (date && eraNamesOf(date, locale).includes(era[0])) {
 +        return date;
@@ -55,7 +81,7 @@ index 61ede8693c..113e13eb72 100644
    }
    const offset = yearOffset(locale);
    const year = values.year === void 0 ? referenceYear : fullYear(values.year, referenceYear + offset) - offset;
-@@ -177,6 +181,10 @@ function readEras(locale) {
+@@ -177,6 +186,10 @@ function readEras(locale) {
    const counting = /* @__PURE__ */ new Set();
    const first = /* @__PURE__ */ new Set();
    for (let year = 1868; year <= 2100; year++) {
@@ -66,7 +92,7 @@ index 61ede8693c..113e13eb72 100644
      for (const style of eraStyles) {
        const parts = dateFormatter(locale, style).formatToParts(
          Date.UTC(year, 6, 1)
-@@ -187,7 +195,7 @@ function readEras(locale) {
+@@ -187,7 +200,7 @@ function readEras(locale) {
          continue;
        }
        const era = name.value.replace(directionMarks, "").toLocaleLowerCase(locale);
@@ -75,6 +101,110 @@ index 61ede8693c..113e13eb72 100644
        if (Number.isNaN(offset)) {
          first.add(written.value.toLocaleLowerCase(locale));
          continue;
+@@ -209,6 +222,103 @@ function eraNamesOf(date, locale) {
+     )
+   );
+ }
++var writtenStyles = ["full", "long", "medium"];
++var writtenDates = /* @__PURE__ */ new Map();
++function compact(text, locale) {
++  return toLatinDigits(text.replace(directionMarks, ""), locale).replace(/[\s\u200c\u200d]/gu, "").replace(/[’ʼ׳]/gu, "'").toLocaleLowerCase(locale);
++}
++function parseWrittenDate(text, locale, referenceYear) {
++  const typed = compact(text, locale);
++  for (const { dateStyle, pattern, fields, months: months2 } of writtenDatesOf(locale)) {
++    const match = pattern.exec(typed);
++    if (!match) {
++      continue;
++    }
++    const values = {};
++    fields.forEach((field, index) => values[field] = match[index + 1]);
++    const { named, first } = eras(locale);
++    const era = values.era === void 0 ? void 0 : named.find(([name]) => compact(name, locale) === values.era)?.[1];
++    const written = first.some((year) => compact(year, locale) === values.year) ? "1" : values.year ?? "";
++    const offset = yearOffset(locale);
++    const years = era === void 0 ? [fullYear(written, referenceYear + offset) - offset] : eraYears(written, era, referenceYear);
++    for (const year of years) {
++      const date = isoDate(
++        year,
++        months2.get(values.month ?? "") ?? 0,
++        Number(values.day)
++      );
++      if (date && compact(formatDate(date, locale, { dateStyle }), locale) === typed) {
++        return date;
++      }
++    }
++  }
++  return void 0;
++}
++function writtenDatesOf(locale) {
++  const key = locale ?? "";
++  let dates = writtenDates.get(key);
++  if (!dates) {
++    writtenDates.set(
++      key,
++      dates = writtenStyles.map(
++        (dateStyle) => readWrittenDate(locale, dateStyle)
++      )
++    );
++  }
++  return dates;
++}
++function readWrittenDate(locale, dateStyle) {
++  const formatter = dateFormatter(locale, { dateStyle });
++  const partOf = (type, month, day) => formatter.formatToParts(Date.UTC(2026, month, day)).find((part) => part.type === type)?.value;
++  const months2 = /* @__PURE__ */ new Map();
++  for (let month = 0; month < 12; month++) {
++    const name = partOf("month", month, 16);
++    if (name) {
++      months2.set(compact(name, locale), month + 1);
++    }
++  }
++  const weekdays = /* @__PURE__ */ new Set();
++  for (let day = 11; day < 18; day++) {
++    const name = partOf("weekday", 9, day);
++    if (name) {
++      weekdays.add(compact(name, locale));
++    }
++  }
++  const { named, first } = eras(locale);
++  const eraNames = named.map(([name]) => compact(name, locale));
++  const firstYears = first.map((year) => compact(year, locale));
++  const fields = [];
++  const source = formatter.formatToParts(Date.UTC(2026, 9, 16)).map((part) => {
++    if (part.type === "day") {
++      fields.push("day");
++      return "(\\d+)";
++    }
++    if (part.type === "year") {
++      fields.push("year");
++      return `(\\d+${firstYears.length ? `|${anyOf(firstYears)}` : ""})`;
++    }
++    if (part.type === "era" && eraNames.length) {
++      fields.push("era");
++      return `(${anyOf(eraNames)})`;
++    }
++    if (part.type === "month") {
++      fields.push("month");
++      return `(${anyOf(months2.keys())})`;
++    }
++    if (part.type === "weekday") {
++      return `(?:${anyOf(weekdays)})`;
++    }
++    return escapeRegExp(compact(part.value, locale));
++  }).join("");
++  return { dateStyle, pattern: new RegExp(`^${source}$`, "u"), fields, months: months2 };
++}
++var anyOf = (names) => [...names].map(escapeRegExp).join("|");
++var escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
++function eraYears(text, offset, referenceYear) {
++  const literal = Number(text) + offset;
++  const expanded = fullYear(text, referenceYear - offset) + offset;
++  return /^0\d$/.test(text) ? [expanded, literal] : [literal, expanded];
++}
+ var yearOffsets = /* @__PURE__ */ new Map();
+ function yearOffset(locale) {
+   const key = locale ?? "";
 diff --git a/dist/foundation/focus/tabbable.js b/dist/foundation/focus/tabbable.js
 index 8fa315752e..5b5bddf4e9 100644
 --- a/dist/foundation/focus/tabbable.js

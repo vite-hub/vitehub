@@ -549,7 +549,7 @@ export function useUserSession<Client extends AuthClientLike = typeof authClient
 }
 
 function createUserSession<Client extends AuthClientLike>(client: Client, store: SessionStore): UserSession<Client> {
-  // SAFETY: the store holds the state of Better Auth's `useSession()` for this client.
+  // SAFETY: createUserSession wraps Better Auth's `useSession()` ref state for this client.
   const state = store.state as unknown as AuthSessionRef<Client>
   // SAFETY: `read()` returns the session of this client, or `null`.
   const refresh = store.read as () => Promise<ClientSession<Client> | null>

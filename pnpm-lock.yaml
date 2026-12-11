@@ -252,23 +252,23 @@ catalogs:
       version: 1.65.1
   chat:
     '@chat-adapter/discord':
-      specifier: 4.45.0
-      version: 4.45.0
+      specifier: 4.47.0
+      version: 4.47.0
     '@chat-adapter/slack':
-      specifier: 4.45.0
-      version: 4.45.0
+      specifier: 4.47.0
+      version: 4.47.0
     '@chat-adapter/teams':
-      specifier: 4.45.0
-      version: 4.45.0
+      specifier: 4.47.0
+      version: 4.47.0
     '@chat-adapter/telegram':
-      specifier: 4.45.0
-      version: 4.45.0
+      specifier: 4.47.0
+      version: 4.47.0
     '@chat-adapter/web':
-      specifier: 4.45.0
-      version: 4.45.0
+      specifier: 4.47.0
+      version: 4.47.0
     chat:
-      specifier: 4.45.0
-      version: 4.45.0
+      specifier: 4.47.0
+      version: 4.47.0
   database:
     '@electric-sql/pglite':
       specifier: ^0.5.17
@@ -634,8 +634,8 @@ catalogs:
       specifier: ^15.1.0
       version: 15.1.0
     reka-ui:
-      specifier: ^2.12.0
-      version: 2.12.0
+      specifier: ^2.11.0
+      version: 2.11.0
     uqr:
       specifier: ^0.1.3
       version: 0.1.3
@@ -724,7 +724,7 @@ overrides:
 
 patchedDependencies:
   '@netlify/blobs@11.1.9': e68b68d12280a77f02150a25bb8e8334464a16b0427da4485beec88a63c971cd
-  '@ui-sdk/core@0.1.0-beta.25': 24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18
+  '@ui-sdk/core@0.1.0-beta.25': 14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9
   '@vercel/blob@2.9.0': 00ab85652158f2da130632664fea9807e71fff9322464e69772fbc838c7ef0d2
   env-runner@0.3.11: 06b180d33dd162c165b05cc5639e84db6ab00379d54d6ec999d0cdbb88778199
   nitro@3.0.261103-rc: d4b68e995415b9e1f6cd2417efc51521b82bc47e4e28b9ec1387c18c11cbf11a
@@ -899,10 +899,10 @@ importers:
         version: 4.13.2(40a84263c094ca3ca82a3266cafce217)
       '@ui-sdk/core':
         specifier: 0.1.0-beta.25
-        version: 0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18)
+        version: 0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9)
       '@ui-sdk/vue':
         specifier: 0.1.0-beta.25
-        version: 0.1.0-beta.25(@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.139.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.7.0)(@ui-sdk/core@0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18))(nuxt-nightly@5.0.0-2611222336-0ed8910(8069bb96e4559c5f568d5b87e1bdb0d7))(vue@3.5.47(typescript@6.0.3))
+        version: 0.1.0-beta.25(@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.139.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.7.0)(@ui-sdk/core@0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9))(nuxt-nightly@5.0.0-2611222336-0ed8910(8069bb96e4559c5f568d5b87e1bdb0d7))(vue@3.5.47(typescript@6.0.3))
       '@vite-hub/agent':
         specifier: workspace:*
         version: link:../packages/agent
@@ -978,7 +978,7 @@ importers:
         version: 1.7.29(0abc9247b49f8139ade20d28aadad6bd)
       '@chat-adapter/slack':
         specifier: catalog:chat
-        version: 4.45.0(b14e6abd444b25da777ef7ebae98ac4b)
+        version: 4.47.0(b14e6abd444b25da777ef7ebae98ac4b)
       '@iconify-json/lucide':
         specifier: catalog:ui
         version: 1.2.165
@@ -1081,7 +1081,7 @@ importers:
         version: 4.1.6
       '@chat-adapter/web':
         specifier: catalog:chat
-        version: 4.45.0(b6ae0b538fabcd22c030a5e0b101eca9)
+        version: 4.47.0(42ce71378d0ad41139869e99d190bd07)
       '@libsql/client':
         specifier: catalog:database
         version: 0.18.0
@@ -1147,7 +1147,7 @@ importers:
         version: 4.2.0
       chat:
         specifier: catalog:chat
-        version: 4.45.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
+        version: 4.47.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
       comark:
         specifier: catalog:markdown
         version: 0.9.2(katex@0.19.1)(shiki@4.6.0)
@@ -1175,16 +1175,16 @@ importers:
         version: 0.7.5(@cfworker/json-schema@4.1.6)(ai@7.0.179(zod@4.6.7))(supports-color@10.2.2)(zod@4.6.7)
       '@chat-adapter/discord':
         specifier: catalog:chat
-        version: 4.45.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
+        version: 4.47.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
       '@chat-adapter/slack':
         specifier: catalog:chat
-        version: 4.45.0(9070ae48643b9c4457a38cd3f4063dd8)
+        version: 4.47.0(9070ae48643b9c4457a38cd3f4063dd8)
       '@chat-adapter/teams':
         specifier: catalog:chat
-        version: 4.45.0(9070ae48643b9c4457a38cd3f4063dd8)
+        version: 4.47.0(9070ae48643b9c4457a38cd3f4063dd8)
       '@chat-adapter/telegram':
         specifier: catalog:chat
-        version: 4.45.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
+        version: 4.47.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
       '@emulators/ai':
         specifier: 0.14.0
         version: 0.14.0
@@ -1214,10 +1214,10 @@ importers:
         version: 4.1.4
       '@ui-sdk/core':
         specifier: 0.1.0-beta.25
-        version: 0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18)
+        version: 0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9)
       '@ui-sdk/vue':
         specifier: 0.1.0-beta.25
-        version: 0.1.0-beta.25(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.6.4)(@ui-sdk/core@0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18))(nuxt@4.7.0(dc3abf0e13787699c75fc63084e502ae))(vue@3.5.47(typescript@6.0.3))
+        version: 0.1.0-beta.25(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.6.4)(@ui-sdk/core@0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9))(nuxt@4.7.0(dc3abf0e13787699c75fc63084e502ae))(vue@3.5.47(typescript@6.0.3))
       '@vercel/functions':
         specifier: catalog:vercel
         version: 3.11.3(@aws-sdk/credential-provider-web-identity@3.972.91)(ws@8.23.0)
@@ -1655,7 +1655,7 @@ importers:
     dependencies:
       '@chat-adapter/telegram':
         specifier: catalog:chat
-        version: 4.45.0(76825dcfd53180f653c60b51e912f54d)
+        version: 4.47.0(76825dcfd53180f653c60b51e912f54d)
       '@vite-hub/runtime':
         specifier: workspace:*
         version: link:../runtime
@@ -1664,7 +1664,7 @@ importers:
         version: link:../webhooks
       chat:
         specifier: catalog:chat
-        version: 4.45.0(76825dcfd53180f653c60b51e912f54d)
+        version: 4.47.0(76825dcfd53180f653c60b51e912f54d)
       nostics:
         specifier: catalog:runtime
         version: 1.4.0
@@ -1680,10 +1680,10 @@ importers:
         version: 0.33.1
       '@chat-adapter/discord':
         specifier: catalog:chat
-        version: 4.45.0(76825dcfd53180f653c60b51e912f54d)
+        version: 4.47.0(76825dcfd53180f653c60b51e912f54d)
       '@chat-adapter/teams':
         specifier: catalog:chat
-        version: 4.45.0(d94167849e2815c443ebff9cc9b8f50d)
+        version: 4.47.0(d94167849e2815c443ebff9cc9b8f50d)
       '@libsql/client':
         specifier: catalog:database
         version: 0.18.0
@@ -2560,10 +2560,10 @@ importers:
         version: 2.22.1(csstype@3.2.4)(react@19.2.6)
       '@ui-sdk/core':
         specifier: 0.1.0-beta.25
-        version: 0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18)
+        version: 0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9)
       '@ui-sdk/vue':
         specifier: 0.1.0-beta.25
-        version: 0.1.0-beta.25(@nuxt/kit@4.6.4(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.153.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.7.0)(@ui-sdk/core@0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18))(nuxt-nightly@5.0.0-2611222336-0ed8910(7981e01ec409c1aac4eae64f8138cd02))(vue@3.5.47(typescript@6.0.3))
+        version: 0.1.0-beta.25(@nuxt/kit@4.6.4(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.153.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.7.0)(@ui-sdk/core@0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9))(nuxt-nightly@5.0.0-2611222336-0ed8910(7981e01ec409c1aac4eae64f8138cd02))(vue@3.5.47(typescript@6.0.3))
       '@vite-hub/content':
         specifier: workspace:*
         version: link:../content
@@ -3005,10 +3005,10 @@ importers:
     devDependencies:
       '@chat-adapter/slack':
         specifier: catalog:chat
-        version: 4.45.0(db64c974ba4e46970cd12a088195729d)
+        version: 4.47.0(db64c974ba4e46970cd12a088195729d)
       '@chat-adapter/teams':
         specifier: catalog:chat
-        version: 4.45.0(db64c974ba4e46970cd12a088195729d)
+        version: 4.47.0(db64c974ba4e46970cd12a088195729d)
       '@electric-sql/pglite':
         specifier: catalog:database
         version: 0.5.17
@@ -3023,10 +3023,10 @@ importers:
         version: 24.19.2
       '@ui-sdk/core':
         specifier: 0.1.0-beta.25
-        version: 0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18)
+        version: 0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9)
       '@ui-sdk/vue':
         specifier: 0.1.0-beta.25
-        version: 0.1.0-beta.25(@nuxt/kit@4.7.0(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.6.4)(@ui-sdk/core@0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18))(nuxt@4.7.0(dc3abf0e13787699c75fc63084e502ae))(vue@3.5.47(typescript@6.0.3))
+        version: 0.1.0-beta.25(@nuxt/kit@4.7.0(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.6.4)(@ui-sdk/core@0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9))(nuxt@4.7.0(dc3abf0e13787699c75fc63084e502ae))(vue@3.5.47(typescript@6.0.3))
       '@vite-hub/database':
         specifier: workspace:*
         version: link:../database
@@ -3035,7 +3035,7 @@ importers:
         version: link:../internal
       chat:
         specifier: catalog:chat
-        version: 4.45.0(59c4195bc32880817667a9332efa0727)
+        version: 4.47.0(59c4195bc32880817667a9332efa0727)
       drizzle-orm:
         specifier: catalog:database
         version: 1.0.0-rc.6(@cloudflare/workers-types@5.20261123.1)(@electric-sql/pglite@0.5.17)(@libsql/client@0.18.0)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(better-sqlite3@12.9.0)(bun-types@1.4.5)(effect@4.1.5)(pg@8.23.1)(postgres@3.4.9)(sql.js@1.14.2)(valibot@1.5.0(typescript@6.0.3))(zod@4.6.7)
@@ -3305,10 +3305,10 @@ importers:
     dependencies:
       '@ui-sdk/core':
         specifier: 0.1.0-beta.25
-        version: 0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18)
+        version: 0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9)
       '@ui-sdk/vue':
         specifier: 0.1.0-beta.25
-        version: 0.1.0-beta.25(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.6.4)(@ui-sdk/core@0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18))(nuxt-nightly@5.0.0-2611222336-0ed8910(09fdf849bcfb5f3b61f3d26f67a48356))(vue@3.5.47(typescript@6.0.3))
+        version: 0.1.0-beta.25(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.6.4)(@ui-sdk/core@0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9))(nuxt-nightly@5.0.0-2611222336-0ed8910(09fdf849bcfb5f3b61f3d26f67a48356))(vue@3.5.47(typescript@6.0.3))
     devDependencies:
       '@fontsource-variable/geist':
         specifier: catalog:ui
@@ -4324,10 +4324,10 @@ importers:
         version: 24.19.2
       '@ui-sdk/core':
         specifier: 0.1.0-beta.25
-        version: 0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18)
+        version: 0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9)
       '@ui-sdk/vue':
         specifier: 0.1.0-beta.25
-        version: 0.1.0-beta.25(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.6.4)(@ui-sdk/core@0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18))(nuxt-nightly@5.0.0-2611222336-0ed8910(09fdf849bcfb5f3b61f3d26f67a48356))(vue@3.5.47(typescript@6.0.3))
+        version: 0.1.0-beta.25(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.6.4)(@ui-sdk/core@0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9))(nuxt-nightly@5.0.0-2611222336-0ed8910(09fdf849bcfb5f3b61f3d26f67a48356))(vue@3.5.47(typescript@6.0.3))
       '@vite-hub/comments':
         specifier: workspace:*
         version: link:../comments
@@ -4354,7 +4354,7 @@ importers:
         version: 1.4.0
       reka-ui:
         specifier: catalog:ui
-        version: 2.12.0(vue@3.5.47(typescript@6.0.3))
+        version: 2.11.0(vue@3.5.47(typescript@6.0.3))
       shiki:
         specifier: ^4.6.0
         version: 4.6.0
@@ -4698,10 +4698,10 @@ importers:
         version: 3.3.1(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.43.0)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
       '@ui-sdk/core':
         specifier: 0.1.0-beta.25
-        version: 0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18)
+        version: 0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9)
       '@ui-sdk/vue':
         specifier: 0.1.0-beta.25
-        version: 0.1.0-beta.25(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.6.4)(@ui-sdk/core@0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18))(nuxt-nightly@5.0.0-2611222336-0ed8910(81d58c980c9771de6a92e9a2d96d565f))(vue@3.5.47(typescript@6.0.3))
+        version: 0.1.0-beta.25(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.6.4)(@ui-sdk/core@0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9))(nuxt-nightly@5.0.0-2611222336-0ed8910(81d58c980c9771de6a92e9a2d96d565f))(vue@3.5.47(typescript@6.0.3))
       '@vercel/sandbox':
         specifier: catalog:sandbox
         version: 4.0.0
@@ -5456,10 +5456,10 @@ importers:
         version: 4.3.5(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))
       '@ui-sdk/core':
         specifier: 0.1.0-beta.25
-        version: 0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18)
+        version: 0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9)
       '@ui-sdk/vue':
         specifier: 0.1.0-beta.25
-        version: 0.1.0-beta.25(@nuxt/kit@4.7.0(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.7.0)(@ui-sdk/core@0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18))(nuxt@4.7.0(c9f71c6858d7eb8a205eb80883611c4c))(vue@3.5.47(typescript@6.0.3))
+        version: 0.1.0-beta.25(@nuxt/kit@4.7.0(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.7.0)(@ui-sdk/core@0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9))(nuxt@4.7.0(c9f71c6858d7eb8a205eb80883611c4c))(vue@3.5.47(typescript@6.0.3))
       '@vite-hub/agent':
         specifier: '*'
         version: link:../../../packages/agent
@@ -5571,10 +5571,10 @@ importers:
         version: 4.3.5(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))
       '@ui-sdk/core':
         specifier: 0.1.0-beta.25
-        version: 0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18)
+        version: 0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9)
       '@ui-sdk/vue':
         specifier: 0.1.0-beta.25
-        version: 0.1.0-beta.25(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.6.4)(@ui-sdk/core@0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18))(nuxt@4.7.0(681a4f0b38a2a7b1fc3be9e09c650d5b))(vue@3.5.47(typescript@6.0.3))
+        version: 0.1.0-beta.25(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.6.4)(@ui-sdk/core@0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9))(nuxt@4.7.0(681a4f0b38a2a7b1fc3be9e09c650d5b))(vue@3.5.47(typescript@6.0.3))
       '@vite-hub/agent':
         specifier: '*'
         version: link:../../../packages/agent
@@ -5710,10 +5710,10 @@ importers:
         version: 4.3.5(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))
       '@ui-sdk/core':
         specifier: 0.1.0-beta.25
-        version: 0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18)
+        version: 0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9)
       '@ui-sdk/vue':
         specifier: 0.1.0-beta.25
-        version: 0.1.0-beta.25(@nuxt/kit@4.7.0(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.7.0)(@ui-sdk/core@0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18))(nuxt@4.7.0(403d15be626b3da2f99ff0745a445272))(vue@3.5.47(typescript@6.0.3))
+        version: 0.1.0-beta.25(@nuxt/kit@4.7.0(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.7.0)(@ui-sdk/core@0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9))(nuxt@4.7.0(403d15be626b3da2f99ff0745a445272))(vue@3.5.47(typescript@6.0.3))
       '@vercel/functions':
         specifier: ^3.11.3
         version: 3.11.3(@aws-sdk/credential-provider-web-identity@3.972.91)(ws@8.23.0)
@@ -6548,28 +6548,44 @@ packages:
     resolution: {integrity: sha512-oP8ySvXTYRVRIusTehLTvpwynMLkEcaFZBASZRDDfNFZzSO02xQX1kVgMAz4VbtiMTMU6k01tjZE4KEDbrmonA==}
     engines: {node: '>=20'}
 
+  '@chat-adapter/catalog@4.47.0':
+    resolution: {integrity: sha512-9Pm8JQX2IYJZWkDNpLla0l32KZEFPRFHlQJbLKqNvIDn4PyhOuvyNAymBHf37WHAx7BSgApAlxZ0C1k8Uo54RQ==}
+    engines: {node: '>=20'}
+
   '@chat-adapter/discord@4.45.0':
     resolution: {integrity: sha512-NRHSYnYHxNAyMFcyxb8PwUV+S11SOxZV9JGRtGCYvdgjKtu4HV15dRIvSoEbAOHQXBL/AlFcvJ2610kCIyxm9Q==}
+    engines: {node: '>=20'}
+
+  '@chat-adapter/discord@4.47.0':
+    resolution: {integrity: sha512-kBQs4ZQRlviLuPoPbj+sK4BAazlAdenoi+nz+CL26+YPSS9laAJ20KYAgfTN7hS699qgG8pX0w9dbgsoWuo78w==}
     engines: {node: '>=20'}
 
   '@chat-adapter/shared@4.45.0':
     resolution: {integrity: sha512-q2V7uNMqIcT1OE6E0ckz9QLtHj2rCyn/XA9apNz0u0XP5Iex7KQBqnXytUyCLEncHD4R9tNTES6AWfjpRESrKQ==}
     engines: {node: '>=20'}
 
+  '@chat-adapter/shared@4.47.0':
+    resolution: {integrity: sha512-5KXLVnkLODw0VM4rOD4cfHqYMXGiNPvshBHLNtmNxQnUOuptznOxyOI+NabuZqjfLa5dg8GtjPay7J2ZkuJpHg==}
+    engines: {node: '>=20'}
+
   '@chat-adapter/slack@4.45.0':
     resolution: {integrity: sha512-SJZ/XOclZjXFd4iUXL9uvkLZdb8IfQ4E4WmR52j5B2hdFrBV8j3DzkdorvupKgNTYUhD73vBIFVaSZKwqkuexA==}
     engines: {node: '>=20'}
 
-  '@chat-adapter/teams@4.45.0':
-    resolution: {integrity: sha512-wFaTzTuPcRfF68a2xGakYghyDxdpSm3NZtvqemtMFEpvZAdkfpiwHonV9A8EBxbdtTI60MuNuc7VPRMLIeWlrQ==}
+  '@chat-adapter/slack@4.47.0':
+    resolution: {integrity: sha512-Cw8PbMpVGLdrFKtKqNQs3SVM69ns5OoefXv3nleY9lW3aZr482ULznb3bzA6tMn6gnCteEEeQFcPsn55XFVc2Q==}
     engines: {node: '>=20'}
 
-  '@chat-adapter/telegram@4.45.0':
-    resolution: {integrity: sha512-4tRBVxwG6xdoDtC+rdDfU5e+ZXs0MHVk/URu2lP49JLk3rtGgSMFfhWQH9HcTNwIdCmuDy2R64kHzoigDa1MDA==}
+  '@chat-adapter/teams@4.47.0':
+    resolution: {integrity: sha512-Np15WmfMwETAaqQHzklxWQC06AsZT4fBGh0KygSz7/ZR2HV3mhN2w0cSaP+6bmZs+Qn0lCiUtY6FNrIBnvXJvw==}
     engines: {node: '>=20'}
 
-  '@chat-adapter/web@4.45.0':
-    resolution: {integrity: sha512-5CXAyCiVadt3vBGL1notBQJyEPLxis56vyx0L3rXnuo09YuM4Y4r2p+9zj5C/GLjX9tyCofzIDVx5LmKsFCLBA==}
+  '@chat-adapter/telegram@4.47.0':
+    resolution: {integrity: sha512-FHDuc/mKdQ3DBfm22BCs9Hwtx8KeOhqADTGOrr5gKsHgxuIP4wA0qle1rYnzwF2iQu5OiM/1Y0xhZtQl0NoQEQ==}
+    engines: {node: '>=20'}
+
+  '@chat-adapter/web@4.47.0':
+    resolution: {integrity: sha512-6Of+jDEi6KxCxDyGol36bsTgUViMh6IWAI4gr1gJYVifan3kL3j0m5M6W1tFgM1t7O1ETmJZs4aA1W8bWHm/Kg==}
     engines: {node: '>=20'}
     peerDependencies:
       '@ai-sdk/react': ^3 || ^4
@@ -13186,6 +13202,21 @@ packages:
       zod:
         optional: true
 
+  chat@4.47.0:
+    resolution: {integrity: sha512-cjLPQh+T4Eck6T8lJxxpXM4ZiGYS1N2/DbNguNhb8SN++JI5EAHzZOuBDA21MeUJ3g9Q6Yw4+ulD4K/2Ewe+OA==}
+    engines: {node: '>=20'}
+    peerDependencies:
+      ai: 7.0.179
+      workflow: ^5.7.1
+      zod: ^3.0.0 || ^4.0.0
+    peerDependenciesMeta:
+      ai:
+        optional: true
+      workflow:
+        optional: true
+      zod:
+        optional: true
+
   chokidar@5.0.0:
     resolution: {integrity: sha512-TQMmc3w+5AxjpL8iIiwebF73dRDF4fBIieAqGn9RGCWaEVwQ6Fb2cGe31Yns0RRIzii5goJ1Y7xbMwo1TxMplw==}
     engines: {node: '>= 20.19.0'}
@@ -18279,11 +18310,6 @@ packages:
     peerDependencies:
       vue: 3.5.47
 
-  reka-ui@2.12.0:
-    resolution: {integrity: sha512-MRH1Pn913Ddh/3z9AklI5AykWAkeCCkNcBBDRomCF6jW4liVlXUWwXLFYi8IgXWt7OAPO1wmOBMEvuO2Rgp9cw==}
-    peerDependencies:
-      vue: 3.5.47
-
   remark-directive@4.0.0:
     resolution: {integrity: sha512-7sxn4RfF1o3izevPV1DheyGDD6X4c9hrGpfdUpm7uC++dqrnJxIZVkk7CoKqcLm0VUMAuOol7Mno3m6g8cfMuA==}
 
@@ -21399,6 +21425,8 @@ snapshots:
 
   '@chat-adapter/catalog@4.45.0': {}
 
+  '@chat-adapter/catalog@4.47.0': {}
+
   '@chat-adapter/discord@4.45.0(76825dcfd53180f653c60b51e912f54d)':
     dependencies:
       '@chat-adapter/shared': 4.45.0(76825dcfd53180f653c60b51e912f54d)
@@ -21414,10 +21442,10 @@ snapshots:
       - workflow
       - zod
 
-  '@chat-adapter/discord@4.45.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)':
+  '@chat-adapter/discord@4.47.0(76825dcfd53180f653c60b51e912f54d)':
     dependencies:
-      '@chat-adapter/shared': 4.45.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
-      chat: 4.45.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
+      '@chat-adapter/shared': 4.47.0(76825dcfd53180f653c60b51e912f54d)
+      chat: 4.47.0(76825dcfd53180f653c60b51e912f54d)
       discord-api-types: 0.38.56
       discord-interactions: 4.4.0
       discord.js: 14.27.0
@@ -21429,12 +21457,18 @@ snapshots:
       - workflow
       - zod
 
-  '@chat-adapter/shared@4.45.0(59c4195bc32880817667a9332efa0727)':
+  '@chat-adapter/discord@4.47.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)':
     dependencies:
-      chat: 4.45.0(59c4195bc32880817667a9332efa0727)
+      '@chat-adapter/shared': 4.47.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
+      chat: 4.47.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
+      discord-api-types: 0.38.56
+      discord-interactions: 4.4.0
+      discord.js: 14.27.0
     transitivePeerDependencies:
       - ai
+      - bufferutil
       - supports-color
+      - utf-8-validate
       - workflow
       - zod
 
@@ -21447,51 +21481,39 @@ snapshots:
       - workflow
       - zod
 
-  '@chat-adapter/shared@4.45.0(8cda147a1c7160f4ab9f41341564105b)':
+  '@chat-adapter/shared@4.47.0(59c4195bc32880817667a9332efa0727)':
     dependencies:
-      chat: 4.45.0(8cda147a1c7160f4ab9f41341564105b)
+      chat: 4.47.0(59c4195bc32880817667a9332efa0727)
     transitivePeerDependencies:
       - ai
       - supports-color
       - workflow
       - zod
 
-  '@chat-adapter/shared@4.45.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)':
+  '@chat-adapter/shared@4.47.0(76825dcfd53180f653c60b51e912f54d)':
     dependencies:
-      chat: 4.45.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
+      chat: 4.47.0(76825dcfd53180f653c60b51e912f54d)
     transitivePeerDependencies:
       - ai
       - supports-color
       - workflow
       - zod
 
-  '@chat-adapter/slack@4.45.0(9070ae48643b9c4457a38cd3f4063dd8)':
+  '@chat-adapter/shared@4.47.0(8cda147a1c7160f4ab9f41341564105b)':
     dependencies:
-      '@chat-adapter/shared': 4.45.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
-      '@slack/socket-mode': 2.0.7(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
-      '@slack/web-api': 7.19.0(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
-      chat: 4.45.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
+      chat: 4.47.0(8cda147a1c7160f4ab9f41341564105b)
     transitivePeerDependencies:
       - ai
-      - bufferutil
-      - debug
       - supports-color
-      - utf-8-validate
       - workflow
       - zod
 
-  '@chat-adapter/slack@4.45.0(b14e6abd444b25da777ef7ebae98ac4b)':
+  '@chat-adapter/shared@4.47.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)':
     dependencies:
-      '@chat-adapter/shared': 4.45.0(8cda147a1c7160f4ab9f41341564105b)
-      '@slack/socket-mode': 2.0.7(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
-      '@slack/web-api': 7.19.0(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
-      chat: 4.45.0(8cda147a1c7160f4ab9f41341564105b)
+      chat: 4.47.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
     transitivePeerDependencies:
       - ai
-      - bufferutil
-      - debug
       - supports-color
-      - utf-8-validate
       - workflow
       - zod
 
@@ -21510,12 +21532,12 @@ snapshots:
       - workflow
       - zod
 
-  '@chat-adapter/slack@4.45.0(db64c974ba4e46970cd12a088195729d)':
+  '@chat-adapter/slack@4.47.0(9070ae48643b9c4457a38cd3f4063dd8)':
     dependencies:
-      '@chat-adapter/shared': 4.45.0(59c4195bc32880817667a9332efa0727)
+      '@chat-adapter/shared': 4.47.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
       '@slack/socket-mode': 2.0.7(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
       '@slack/web-api': 7.19.0(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
-      chat: 4.45.0(59c4195bc32880817667a9332efa0727)
+      chat: 4.47.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
     transitivePeerDependencies:
       - ai
       - bufferutil
@@ -21525,15 +21547,45 @@ snapshots:
       - workflow
       - zod
 
-  '@chat-adapter/teams@4.45.0(9070ae48643b9c4457a38cd3f4063dd8)':
+  '@chat-adapter/slack@4.47.0(b14e6abd444b25da777ef7ebae98ac4b)':
     dependencies:
-      '@chat-adapter/shared': 4.45.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
+      '@chat-adapter/shared': 4.47.0(8cda147a1c7160f4ab9f41341564105b)
+      '@slack/socket-mode': 2.0.7(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
+      '@slack/web-api': 7.19.0(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
+      chat: 4.47.0(8cda147a1c7160f4ab9f41341564105b)
+    transitivePeerDependencies:
+      - ai
+      - bufferutil
+      - debug
+      - supports-color
+      - utf-8-validate
+      - workflow
+      - zod
+
+  '@chat-adapter/slack@4.47.0(db64c974ba4e46970cd12a088195729d)':
+    dependencies:
+      '@chat-adapter/shared': 4.47.0(59c4195bc32880817667a9332efa0727)
+      '@slack/socket-mode': 2.0.7(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
+      '@slack/web-api': 7.19.0(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
+      chat: 4.47.0(59c4195bc32880817667a9332efa0727)
+    transitivePeerDependencies:
+      - ai
+      - bufferutil
+      - debug
+      - supports-color
+      - utf-8-validate
+      - workflow
+      - zod
+
+  '@chat-adapter/teams@4.47.0(9070ae48643b9c4457a38cd3f4063dd8)':
+    dependencies:
+      '@chat-adapter/shared': 4.47.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
       '@microsoft/teams.api': 2.1.1(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
       '@microsoft/teams.apps': 2.1.1(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
       '@microsoft/teams.cards': 2.1.1
       '@microsoft/teams.graph': 2.1.1(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
       '@microsoft/teams.graph-endpoints': 2.1.1
-      chat: 4.45.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
+      chat: 4.47.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
     transitivePeerDependencies:
       - ai
       - debug
@@ -21541,15 +21593,15 @@ snapshots:
       - workflow
       - zod
 
-  '@chat-adapter/teams@4.45.0(d94167849e2815c443ebff9cc9b8f50d)':
+  '@chat-adapter/teams@4.47.0(d94167849e2815c443ebff9cc9b8f50d)':
     dependencies:
-      '@chat-adapter/shared': 4.45.0(76825dcfd53180f653c60b51e912f54d)
+      '@chat-adapter/shared': 4.47.0(76825dcfd53180f653c60b51e912f54d)
       '@microsoft/teams.api': 2.1.1(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
       '@microsoft/teams.apps': 2.1.1(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
       '@microsoft/teams.cards': 2.1.1
       '@microsoft/teams.graph': 2.1.1(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
       '@microsoft/teams.graph-endpoints': 2.1.1
-      chat: 4.45.0(76825dcfd53180f653c60b51e912f54d)
+      chat: 4.47.0(76825dcfd53180f653c60b51e912f54d)
     transitivePeerDependencies:
       - ai
       - debug
@@ -21557,15 +21609,15 @@ snapshots:
       - workflow
       - zod
 
-  '@chat-adapter/teams@4.45.0(db64c974ba4e46970cd12a088195729d)':
+  '@chat-adapter/teams@4.47.0(db64c974ba4e46970cd12a088195729d)':
     dependencies:
-      '@chat-adapter/shared': 4.45.0(59c4195bc32880817667a9332efa0727)
+      '@chat-adapter/shared': 4.47.0(59c4195bc32880817667a9332efa0727)
       '@microsoft/teams.api': 2.1.1(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
       '@microsoft/teams.apps': 2.1.1(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
       '@microsoft/teams.cards': 2.1.1
       '@microsoft/teams.graph': 2.1.1(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
       '@microsoft/teams.graph-endpoints': 2.1.1
-      chat: 4.45.0(59c4195bc32880817667a9332efa0727)
+      chat: 4.47.0(59c4195bc32880817667a9332efa0727)
     transitivePeerDependencies:
       - ai
       - debug
@@ -21573,30 +21625,30 @@ snapshots:
       - workflow
       - zod
 
-  '@chat-adapter/telegram@4.45.0(76825dcfd53180f653c60b51e912f54d)':
+  '@chat-adapter/telegram@4.47.0(76825dcfd53180f653c60b51e912f54d)':
     dependencies:
-      '@chat-adapter/shared': 4.45.0(76825dcfd53180f653c60b51e912f54d)
-      chat: 4.45.0(76825dcfd53180f653c60b51e912f54d)
+      '@chat-adapter/shared': 4.47.0(76825dcfd53180f653c60b51e912f54d)
+      chat: 4.47.0(76825dcfd53180f653c60b51e912f54d)
     transitivePeerDependencies:
       - ai
       - supports-color
       - workflow
       - zod
 
-  '@chat-adapter/telegram@4.45.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)':
+  '@chat-adapter/telegram@4.47.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)':
     dependencies:
-      '@chat-adapter/shared': 4.45.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
-      chat: 4.45.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
+      '@chat-adapter/shared': 4.47.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
+      chat: 4.47.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
     transitivePeerDependencies:
       - ai
       - supports-color
       - workflow
       - zod
 
-  '@chat-adapter/web@4.45.0(b6ae0b538fabcd22c030a5e0b101eca9)':
+  '@chat-adapter/web@4.47.0(42ce71378d0ad41139869e99d190bd07)':
     dependencies:
-      '@chat-adapter/shared': 4.45.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
-      chat: 4.45.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
+      '@chat-adapter/shared': 4.47.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
+      chat: 4.47.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb)
     optionalDependencies:
       '@ai-sdk/vue': 4.0.179(@vue/test-utils@2.6.0(@vue/compiler-dom@3.5.47)(@vue/server-renderer@3.5.47)(vue@3.5.47(typescript@6.0.3)))(vue@3.5.47(typescript@6.0.3))(zod@4.6.7)
       ai: 7.0.179(zod@4.6.7)
@@ -31025,83 +31077,83 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@ui-sdk/core@0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18)': {}
+  '@ui-sdk/core@0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9)': {}
 
-  '@ui-sdk/vue@0.1.0-beta.25(@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.139.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.7.0)(@ui-sdk/core@0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18))(nuxt-nightly@5.0.0-2611222336-0ed8910(8069bb96e4559c5f568d5b87e1bdb0d7))(vue@3.5.47(typescript@6.0.3))':
+  '@ui-sdk/vue@0.1.0-beta.25(@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.139.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.7.0)(@ui-sdk/core@0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9))(nuxt-nightly@5.0.0-2611222336-0ed8910(8069bb96e4559c5f568d5b87e1bdb0d7))(vue@3.5.47(typescript@6.0.3))':
     dependencies:
-      '@ui-sdk/core': 0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18)
+      '@ui-sdk/core': 0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9)
       vue: 3.5.47(typescript@6.0.3)
     optionalDependencies:
       '@nuxt/kit': '@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.139.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8))'
       '@nuxt/schema': 4.7.0
       nuxt: nuxt-nightly@5.0.0-2611222336-0ed8910(8069bb96e4559c5f568d5b87e1bdb0d7)
 
-  '@ui-sdk/vue@0.1.0-beta.25(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.6.4)(@ui-sdk/core@0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18))(nuxt-nightly@5.0.0-2611222336-0ed8910(09fdf849bcfb5f3b61f3d26f67a48356))(vue@3.5.47(typescript@6.0.3))':
+  '@ui-sdk/vue@0.1.0-beta.25(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.6.4)(@ui-sdk/core@0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9))(nuxt-nightly@5.0.0-2611222336-0ed8910(09fdf849bcfb5f3b61f3d26f67a48356))(vue@3.5.47(typescript@6.0.3))':
     dependencies:
-      '@ui-sdk/core': 0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18)
+      '@ui-sdk/core': 0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9)
       vue: 3.5.47(typescript@6.0.3)
     optionalDependencies:
       '@nuxt/kit': 4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8))
       '@nuxt/schema': 4.6.4
       nuxt: nuxt-nightly@5.0.0-2611222336-0ed8910(09fdf849bcfb5f3b61f3d26f67a48356)
 
-  '@ui-sdk/vue@0.1.0-beta.25(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.6.4)(@ui-sdk/core@0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18))(nuxt-nightly@5.0.0-2611222336-0ed8910(81d58c980c9771de6a92e9a2d96d565f))(vue@3.5.47(typescript@6.0.3))':
+  '@ui-sdk/vue@0.1.0-beta.25(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.6.4)(@ui-sdk/core@0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9))(nuxt-nightly@5.0.0-2611222336-0ed8910(81d58c980c9771de6a92e9a2d96d565f))(vue@3.5.47(typescript@6.0.3))':
     dependencies:
-      '@ui-sdk/core': 0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18)
+      '@ui-sdk/core': 0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9)
       vue: 3.5.47(typescript@6.0.3)
     optionalDependencies:
       '@nuxt/kit': 4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8))
       '@nuxt/schema': 4.6.4
       nuxt: nuxt-nightly@5.0.0-2611222336-0ed8910(81d58c980c9771de6a92e9a2d96d565f)
 
-  '@ui-sdk/vue@0.1.0-beta.25(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.6.4)(@ui-sdk/core@0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18))(nuxt@4.7.0(681a4f0b38a2a7b1fc3be9e09c650d5b))(vue@3.5.47(typescript@6.0.3))':
+  '@ui-sdk/vue@0.1.0-beta.25(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.6.4)(@ui-sdk/core@0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9))(nuxt@4.7.0(681a4f0b38a2a7b1fc3be9e09c650d5b))(vue@3.5.47(typescript@6.0.3))':
     dependencies:
-      '@ui-sdk/core': 0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18)
+      '@ui-sdk/core': 0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9)
       vue: 3.5.47(typescript@6.0.3)
     optionalDependencies:
       '@nuxt/kit': 4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8))
       '@nuxt/schema': 4.6.4
       nuxt: 4.7.0(681a4f0b38a2a7b1fc3be9e09c650d5b)
 
-  '@ui-sdk/vue@0.1.0-beta.25(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.6.4)(@ui-sdk/core@0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18))(nuxt@4.7.0(dc3abf0e13787699c75fc63084e502ae))(vue@3.5.47(typescript@6.0.3))':
+  '@ui-sdk/vue@0.1.0-beta.25(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.6.4)(@ui-sdk/core@0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9))(nuxt@4.7.0(dc3abf0e13787699c75fc63084e502ae))(vue@3.5.47(typescript@6.0.3))':
     dependencies:
-      '@ui-sdk/core': 0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18)
+      '@ui-sdk/core': 0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9)
       vue: 3.5.47(typescript@6.0.3)
     optionalDependencies:
       '@nuxt/kit': 4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8))
       '@nuxt/schema': 4.6.4
       nuxt: 4.7.0(dc3abf0e13787699c75fc63084e502ae)
 
-  '@ui-sdk/vue@0.1.0-beta.25(@nuxt/kit@4.6.4(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.153.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.7.0)(@ui-sdk/core@0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18))(nuxt-nightly@5.0.0-2611222336-0ed8910(7981e01ec409c1aac4eae64f8138cd02))(vue@3.5.47(typescript@6.0.3))':
+  '@ui-sdk/vue@0.1.0-beta.25(@nuxt/kit@4.6.4(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.153.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.7.0)(@ui-sdk/core@0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9))(nuxt-nightly@5.0.0-2611222336-0ed8910(7981e01ec409c1aac4eae64f8138cd02))(vue@3.5.47(typescript@6.0.3))':
     dependencies:
-      '@ui-sdk/core': 0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18)
+      '@ui-sdk/core': 0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9)
       vue: 3.5.47(typescript@6.0.3)
     optionalDependencies:
       '@nuxt/kit': 4.6.4(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.153.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8))
       '@nuxt/schema': 4.7.0
       nuxt: nuxt-nightly@5.0.0-2611222336-0ed8910(7981e01ec409c1aac4eae64f8138cd02)
 
-  '@ui-sdk/vue@0.1.0-beta.25(@nuxt/kit@4.7.0(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.6.4)(@ui-sdk/core@0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18))(nuxt@4.7.0(dc3abf0e13787699c75fc63084e502ae))(vue@3.5.47(typescript@6.0.3))':
+  '@ui-sdk/vue@0.1.0-beta.25(@nuxt/kit@4.7.0(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.6.4)(@ui-sdk/core@0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9))(nuxt@4.7.0(dc3abf0e13787699c75fc63084e502ae))(vue@3.5.47(typescript@6.0.3))':
     dependencies:
-      '@ui-sdk/core': 0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18)
+      '@ui-sdk/core': 0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9)
       vue: 3.5.47(typescript@6.0.3)
     optionalDependencies:
       '@nuxt/kit': 4.7.0(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8))
       '@nuxt/schema': 4.6.4
       nuxt: 4.7.0(dc3abf0e13787699c75fc63084e502ae)
 
-  '@ui-sdk/vue@0.1.0-beta.25(@nuxt/kit@4.7.0(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.7.0)(@ui-sdk/core@0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18))(nuxt@4.7.0(403d15be626b3da2f99ff0745a445272))(vue@3.5.47(typescript@6.0.3))':
+  '@ui-sdk/vue@0.1.0-beta.25(@nuxt/kit@4.7.0(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.7.0)(@ui-sdk/core@0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9))(nuxt@4.7.0(403d15be626b3da2f99ff0745a445272))(vue@3.5.47(typescript@6.0.3))':
     dependencies:
-      '@ui-sdk/core': 0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18)
+      '@ui-sdk/core': 0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9)
       vue: 3.5.47(typescript@6.0.3)
     optionalDependencies:
       '@nuxt/kit': 4.7.0(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8))
       '@nuxt/schema': 4.7.0
       nuxt: 4.7.0(403d15be626b3da2f99ff0745a445272)
 
-  '@ui-sdk/vue@0.1.0-beta.25(@nuxt/kit@4.7.0(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.7.0)(@ui-sdk/core@0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18))(nuxt@4.7.0(c9f71c6858d7eb8a205eb80883611c4c))(vue@3.5.47(typescript@6.0.3))':
+  '@ui-sdk/vue@0.1.0-beta.25(@nuxt/kit@4.7.0(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.7.0)(@ui-sdk/core@0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9))(nuxt@4.7.0(c9f71c6858d7eb8a205eb80883611c4c))(vue@3.5.47(typescript@6.0.3))':
     dependencies:
-      '@ui-sdk/core': 0.1.0-beta.25(patch_hash=24a853e87955dec0de723e322122a432900477b099b0e4716b7db964d0b02c18)
+      '@ui-sdk/core': 0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9)
       vue: 3.5.47(typescript@6.0.3)
     optionalDependencies:
       '@nuxt/kit': 4.7.0(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8))
@@ -33331,23 +33383,6 @@ snapshots:
       - supports-color
     optional: true
 
-  chat@4.45.0(59c4195bc32880817667a9332efa0727):
-    dependencies:
-      '@chat-adapter/catalog': 4.45.0
-      '@workflow/serde': 4.1.0-beta.2
-      mdast-util-to-string: 4.0.0
-      remark-gfm: 4.0.1(supports-color@10.2.2)
-      remark-parse: 11.0.0(supports-color@10.2.2)
-      remark-stringify: 11.0.0
-      remend: 1.4.0
-      unified: 11.0.5
-    optionalDependencies:
-      ai: 7.0.179(zod@4.6.7)
-      workflow: 5.7.1(@aws-sdk/credential-provider-web-identity@3.972.91)(@nestjs/common@11.1.19(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@10.2.2))(@nestjs/core@11.1.19(@nestjs/common@11.1.19(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@10.2.2))(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nuxt/schema@4.6.4)(@opentelemetry/api@1.9.1)(@swc/cli@0.8.1(@swc/core@1.15.3(@swc/helpers@0.5.23))(chokidar@5.0.0)(supports-color@10.2.2))(@swc/helpers@0.5.23)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(typescript@6.0.3)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8))(ws@8.23.0)
-      zod: 4.6.7
-    transitivePeerDependencies:
-      - supports-color
-
   chat@4.45.0(76825dcfd53180f653c60b51e912f54d):
     dependencies:
       '@chat-adapter/catalog': 4.45.0
@@ -33381,10 +33416,62 @@ snapshots:
       zod: 4.6.7
     transitivePeerDependencies:
       - supports-color
+    optional: true
 
-  chat@4.45.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb):
+  chat@4.47.0(59c4195bc32880817667a9332efa0727):
     dependencies:
-      '@chat-adapter/catalog': 4.45.0
+      '@chat-adapter/catalog': 4.47.0
+      '@workflow/serde': 4.1.0-beta.2
+      mdast-util-to-string: 4.0.0
+      remark-gfm: 4.0.1(supports-color@10.2.2)
+      remark-parse: 11.0.0(supports-color@10.2.2)
+      remark-stringify: 11.0.0
+      remend: 1.4.0
+      unified: 11.0.5
+    optionalDependencies:
+      ai: 7.0.179(zod@4.6.7)
+      workflow: 5.7.1(@aws-sdk/credential-provider-web-identity@3.972.91)(@nestjs/common@11.1.19(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@10.2.2))(@nestjs/core@11.1.19(@nestjs/common@11.1.19(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@10.2.2))(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nuxt/schema@4.6.4)(@opentelemetry/api@1.9.1)(@swc/cli@0.8.1(@swc/core@1.15.3(@swc/helpers@0.5.23))(chokidar@5.0.0)(supports-color@10.2.2))(@swc/helpers@0.5.23)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(typescript@6.0.3)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8))(ws@8.23.0)
+      zod: 4.6.7
+    transitivePeerDependencies:
+      - supports-color
+
+  chat@4.47.0(76825dcfd53180f653c60b51e912f54d):
+    dependencies:
+      '@chat-adapter/catalog': 4.47.0
+      '@workflow/serde': 4.1.0-beta.2
+      mdast-util-to-string: 4.0.0
+      remark-gfm: 4.0.1(supports-color@10.2.2)
+      remark-parse: 11.0.0(supports-color@10.2.2)
+      remark-stringify: 11.0.0
+      remend: 1.4.0
+      unified: 11.0.5
+    optionalDependencies:
+      ai: 7.0.179(zod@4.6.7)
+      workflow: 5.7.1(@aws-sdk/credential-provider-web-identity@3.972.91)(@nestjs/common@11.1.19(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@10.2.2))(@nestjs/core@11.1.19(@nestjs/common@11.1.19(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@10.2.2))(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nuxt/schema@4.7.0)(@opentelemetry/api@1.9.1)(@swc/cli@0.8.1(@swc/core@1.15.3(@swc/helpers@0.5.23))(chokidar@5.0.0)(supports-color@10.2.2))(@swc/helpers@0.5.23)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(typescript@6.0.3)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8))(ws@8.23.0)
+      zod: 4.6.7
+    transitivePeerDependencies:
+      - supports-color
+
+  chat@4.47.0(8cda147a1c7160f4ab9f41341564105b):
+    dependencies:
+      '@chat-adapter/catalog': 4.47.0
+      '@workflow/serde': 4.1.0-beta.2
+      mdast-util-to-string: 4.0.0
+      remark-gfm: 4.0.1(supports-color@8.1.1)
+      remark-parse: 11.0.0(supports-color@8.1.1)
+      remark-stringify: 11.0.0
+      remend: 1.4.0
+      unified: 11.0.5
+    optionalDependencies:
+      ai: 7.0.179(zod@4.6.7)
+      workflow: 5.7.1(@aws-sdk/credential-provider-web-identity@3.972.91)(@nestjs/common@11.1.19(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@8.1.1))(@nestjs/core@11.1.19(@nestjs/common@11.1.19(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@8.1.1))(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nuxt/schema@4.7.0)(@opentelemetry/api@1.9.1)(@swc/cli@0.8.1(@swc/core@1.15.3(@swc/helpers@0.5.23))(chokidar@5.0.0)(supports-color@8.1.1))(@swc/helpers@0.5.23)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.139.0)(rolldown@1.2.19)(typescript@6.0.3)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8))(ws@8.23.0)
+      zod: 4.6.7
+    transitivePeerDependencies:
+      - supports-color
+
+  chat@4.47.0(a9b12ec5c7bb62cbfde0ea0c3b3632bb):
+    dependencies:
+      '@chat-adapter/catalog': 4.47.0
       '@workflow/serde': 4.1.0-beta.2
       mdast-util-to-string: 4.0.0
       remark-gfm: 4.0.1(supports-color@10.2.2)
@@ -41940,19 +42027,6 @@ snapshots:
     optional: true
 
   reka-ui@2.11.0(vue@3.5.47(typescript@6.0.3)):
-    dependencies:
-      '@floating-ui/vue': 2.0.1(vue@3.5.47(typescript@6.0.3))
-      '@internationalized/date': 3.12.4
-      '@internationalized/number': 3.6.9
-      '@tanstack/vue-virtual': 3.13.52(vue@3.5.47(typescript@6.0.3))
-      '@vueuse/core': 14.4.0(vue@3.5.47(typescript@6.0.3))
-      '@vueuse/shared': 14.4.0(vue@3.5.47(typescript@6.0.3))
-      aria-hidden: 1.2.6
-      defu: 6.1.7
-      ohash: 2.0.12
-      vue: 3.5.47(typescript@6.0.3)
-
-  reka-ui@2.12.0(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       '@floating-ui/vue': 2.0.1(vue@3.5.47(typescript@6.0.3))
       '@internationalized/date': 3.12.4
