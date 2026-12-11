@@ -11,7 +11,7 @@ import { normalizeKey } from "unstorage"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { hostileJson, hostileKey, hostilePath, propertyRuns } from "../../internal/test-utils/property.ts"
-import { kvInvalidKeyError, listKVKeys } from "../src/errors.ts"
+import { kvKeyError, kvListPage, listKVKeys } from "../src/errors.ts"
 import { createHostedKVStorage } from "../src/runtime/hosted-storage.ts"
 import { cloudflareCapabilities, fsLiteCapabilities } from "../src/capabilities.ts"
 import { createKVLock } from "../src/runtime/lock.ts"
@@ -425,7 +425,7 @@ async function hostileOutcome(storage: RuntimeStorage, name: string): Promise<Re
   }
 }
 
-const hostileName = fc.oneof(hostileKey, hostilePath).filter(name => kvInvalidKeyError([name]) === undefined)
+const hostileName = fc.oneof(hostileKey, hostilePath).filter(name => kvKeyError([name]) === undefined)
 
 const nul = "\u0000"
 const bom = "\uFEFF"
@@ -435,7 +435,7 @@ const hostileValue = fc.oneof(hostileJson, fc.string({ maxLength: 8, unit: "bina
 describe("KV keys and values with hostile text", () => {
   it("rejects a key with a NUL character before any store, because fs-lite and Postgres reject it and SQLite cuts the key", () => {
     fc.assert(fc.property(hostileKey, hostileKey, (before, after) => {
-      expect(kvInvalidKeyError([`a${before}${nul}${after}`])?.code).toBe("KV_INVALID_KEY")
+      expect(kvKeyError([`a${before}${nul}${after}`])?.code).toBe("KV_INVALID_KEY")
     }), runs(100))
   })
 
@@ -549,6 +549,32 @@ async function roundTrip(target: Target, names: string[]) {
 const eachTarget = (pick: (target: Target) => boolean) => targets.filter(pick).map(target => [target.name, target] as const)
 
 describe("KV keys with edge shapes", () => {
+  it("includes values for legacy oversized database keys without allowing direct reads", async () => {
+    const place = randomUUID()
+    const storage = databaseStorage(place, { $client: libsql })
+    const key = longKey(513)
+    try {
+      await storage.setItem("short", { current: true })
+      await libsql.execute({
+        sql: 'insert into vitehub_kv (namespace, "key", value) values (?, ?, ?)',
+        args: [`model-${place}`, key, '{"legacy":true}'],
+      })
+      await expect(kvListPage(storage, { values: true })).resolves.toEqual({
+        cursor: null,
+        items: [{ key, value: { legacy: true } }, { key: "short", value: { current: true } }],
+      })
+      await expect(storage.getMany(["short", key])).rejects.toMatchObject({ code: "KV_KEY_TOO_LONG" })
+    }
+    finally {
+      await storage.dispose()
+    }
+  })
+
+  it("rejects malformed UTF-16 keys without rejecting valid surrogate pairs", () => {
+    expect(kvKeyError([`${"k".repeat(509)}\uD800`])).toMatchObject({ code: "KV_INVALID_KEY" })
+    expect(kvKeyError(["😀".repeat(128)])).toBeUndefined()
+  })
+
   it.each(eachTarget(() => true))("%s stores keys that end in dots, with the same file name for older keys", (_name, target) => roundTrip(target, ["a..", "...", "a:b..", "a.", "a%2E", "a%2E."]))
   it.each(eachTarget(() => true))("%s stores a key of 251 bytes", (_name, target) => roundTrip(target, [longKey(251)]))
   it.each(eachTarget(() => true))("%s stores keys of 252 to 512 bytes", (_name, target) => roundTrip(target, [longKey(252), longKey(300), longKey(512), "é".repeat(256), `a:${"b:".repeat(90)}c`]))

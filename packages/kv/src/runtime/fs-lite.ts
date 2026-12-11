@@ -29,10 +29,6 @@ function plainFileName(key: string): string {
   return name.endsWith("..") ? `${name.slice(0, -1)}%2E` : name
 }
 
-function isHashedKey(key: string): boolean {
-  return Buffer.byteLength(plainFileName(key), "utf8") > maxFileNameBytes
-}
-
 function fileName(key: string): string {
   const plain = plainFileName(key)
   return Buffer.byteLength(plain, "utf8") <= maxFileNameBytes ? plain : `${hashPrefix}${digestKey(key)}`
@@ -41,7 +37,7 @@ function fileName(key: string): string {
 function keyOfPlain(name: string): string | undefined {
   if (!name.startsWith(keyPrefix)) return
   const key = name.slice(keyPrefix.length).replace(/%(?:25|3A|2E)/g, decodeURIComponent)
-  return fileName(key) === name ? key : undefined
+  return plainFileName(key) === name ? key : undefined
 }
 
 function hasCode(error: unknown, ...codes: string[]): boolean {
@@ -158,12 +154,30 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
   const metadataPath = (key: string) => join(metadataFolder, digestKey(key))
   const keyRecordPath = (hash: string) => join(keysFolder, hash)
 
-  async function writeKeyRecord(key: string): Promise<void> {
-    if (!isHashedKey(key)) return
+  async function itemFileName(key: string): Promise<string> {
+    const name = fileName(key)
+    if (!name.startsWith(hashPrefix)) return name
+    const plain = plainFileName(key)
+    try {
+      if ((await lstat(join(root, plain))).isFile()) return plain
+    }
+    catch (error) {
+      if (!hasCode(error, "ENOENT", "ENAMETOOLONG")) throw error
+    }
+    return name
+  }
+
+  async function writeKeyRecord(key: string, name: string): Promise<void> {
+    if (!name.startsWith(hashPrefix)) return
     await mkdir(keysFolder, { recursive: true })
     const temporary = join(keysFolder, `.tmp-${randomUUID()}`)
-    await writeFile(temporary, key, "utf8")
-    await rename(temporary, keyRecordPath(digestKey(key)))
+    try {
+      await writeFile(temporary, key, "utf8")
+      await rename(temporary, keyRecordPath(digestKey(key)))
+    }
+    finally {
+      await rm(temporary, { force: true })
+    }
   }
 
   async function readKeyRecord(name: string): Promise<string | undefined> {
@@ -177,7 +191,9 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
   }
 
   async function keyOfEntry(name: string): Promise<string | undefined> {
-    return name.startsWith(hashPrefix) ? await readKeyRecord(name) : keyOfPlain(name)
+    if (!name.startsWith(hashPrefix)) return keyOfPlain(name)
+    const key = await readKeyRecord(name)
+    return key !== undefined && await itemFileName(key) === name ? key : undefined
   }
 
   async function readMetadata(key: string): Promise<KVMetadata | undefined> {
@@ -201,10 +217,14 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     await rename(temporary, metadataPath(key))
   }
 
-  async function forget(key: string): Promise<void> {
+  async function forget(key: string, name: string): Promise<void> {
     await rm(expiryPath(key), { force: true })
     await rm(metadataPath(key), { force: true })
-    if (isHashedKey(key)) await rm(keyRecordPath(digestKey(key)), { force: true })
+    const canonical = fileName(key)
+    if (canonical.startsWith(hashPrefix)) {
+      if (name !== canonical) await rm(join(root, canonical), { force: true })
+      await rm(keyRecordPath(digestKey(key)), { force: true })
+    }
   }
 
   async function readExpiry(key: string): Promise<number | undefined> {
@@ -229,11 +249,11 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     await rename(temporary, expiryPath(key))
   }
 
-  async function live(key: string): Promise<boolean> {
+  async function live(key: string, name: string): Promise<boolean> {
     const expiresAt = await readExpiry(key)
     if (expiresAt === undefined || expiresAt > Date.now()) return true
-    await rm(join(root, fileName(key)), { force: true })
-    await forget(key)
+    await rm(join(root, name), { force: true })
+    await forget(key, name)
     return false
   }
 
@@ -241,10 +261,11 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
   const locked = <Args extends unknown[], Result>(operation: (...args: Args) => Promise<Result>) => (...args: Args): Promise<Result> => synchronized(() => operation(...args))
 
   const hasLiveItem = async (key: string, operationOptions: TransactionOptions): Promise<boolean> => {
-    if (!await base.hasItem(fileName(key), operationOptions)) return false
-    if (!await live(key)) return false
+    const name = await itemFileName(key)
+    if (!await base.hasItem(name, operationOptions)) return false
+    if (!await live(key, name)) return false
     try {
-      return (await stat(join(root, fileName(key)))).isFile()
+      return (await stat(join(root, name))).isFile()
     }
     catch (error) {
       if (hasCode(error, "ENOENT")) return false
@@ -252,15 +273,15 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     }
   }
 
-  async function readLiveText(key: string): Promise<string | null> {
-    if (!await live(key)) return null
-    const value: unknown = await base.getItem(fileName(key), {})
+  async function readLiveText(key: string, name: string): Promise<string | null> {
+    if (!await live(key, name)) return null
+    const value: unknown = await base.getItem(name, {})
     if (value instanceof Error) throw value
     return typeof value === "string" ? value : null
   }
-  async function deleteKey(key: string): Promise<void> {
-    await unlink(join(root, fileName(key)))
-    await forget(key)
+  async function deleteKey(key: string, name: string): Promise<void> {
+    await unlink(join(root, name))
+    await forget(key, name)
   }
 
   async function* walk(): AsyncGenerator<string | undefined> {
@@ -283,7 +304,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     for (let start = 0; start < candidates.length; start += maxTasksPerLock) {
       await queueUnderFolderLock(layout, async () => {
         for (const key of candidates.slice(start, start + maxTasksPerLock)) {
-          if (key !== undefined && await live(key)) keys.push(key)
+          if (key !== undefined && await live(key, await itemFileName(key))) keys.push(key)
         }
       }, "single")
     }
@@ -299,33 +320,41 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
   const driver: KVRuntimeDriver = {
     ...base,
     getItem: locked(async (key, operationOptions) => {
-      if (!await live(key)) return null
-      const value = await base.getItem(fileName(key), operationOptions)
+      const name = await itemFileName(key)
+      if (!await live(key, name)) return null
+      const value = await base.getItem(name, operationOptions)
       if (value instanceof Error) throw value
       return value
     }),
     getItemRaw: locked(async (key, operationOptions) => {
-      if (!await live(key)) return null
-      const value = await base.getItemRaw?.(fileName(key), operationOptions)
+      const name = await itemFileName(key)
+      if (!await live(key, name)) return null
+      const value = await base.getItemRaw?.(name, operationOptions)
       if (value instanceof Error) throw value
       return value
     }),
-    getMeta: locked(async (key, operationOptions) => await live(key) ? base.getMeta?.(fileName(key), operationOptions) ?? null : null),
+    getMeta: locked(async (key, operationOptions) => {
+      const name = await itemFileName(key)
+      return await live(key, name) ? base.getMeta?.(name, operationOptions) ?? null : null
+    }),
     setItem: locked(async (key, value, operationOptions) => {
-      await writeKeyRecord(key)
+      const name = await itemFileName(key)
+      await writeKeyRecord(key, name)
       await writeExpiry(key, setExpiry(operationOptions))
       await writeMetadata(key, Reflect.get(Object(operationOptions), "metadata"))
-      return base.setItem?.(fileName(key), value, operationOptions)
+      return base.setItem?.(name, value, operationOptions)
     }),
     setItemRaw: locked(async (key, value, operationOptions) => {
-      await writeKeyRecord(key)
+      const name = await itemFileName(key)
+      await writeKeyRecord(key, name)
       await writeExpiry(key, setExpiry(operationOptions))
       await writeMetadata(key, Reflect.get(Object(operationOptions), "metadata"))
-      return base.setItemRaw?.(fileName(key), value, operationOptions)
+      return base.setItemRaw?.(name, value, operationOptions)
     }),
     removeItem: locked(async (key, operationOptions) => {
-      await base.removeItem?.(fileName(key), operationOptions)
-      await forget(key)
+      const name = await itemFileName(key)
+      await base.removeItem?.(name, operationOptions)
+      await forget(key, name)
     }),
     expiryItem: locked(async (key) => {
       if (!await hasLiveItem(key, {})) return undefined
@@ -340,7 +369,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
         const key = await keyOfEntry(entry)
         if (key !== undefined && key.startsWith(prefix)) {
           await rm(join(root, entry), { force: true, recursive: true })
-          await forget(key)
+          await forget(key, entry)
         }
       }
     }, "single"),
@@ -348,33 +377,39 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     setIfAbsentItem: locked(async (key, value, ttl) => {
       const expiresAt = ttl === undefined ? undefined : Date.now() + ttlMilliseconds(ttl)
       if (await hasLiveItem(key, {})) return false
-      const path = join(root, fileName(key))
+      const name = fileName(key)
+      const path = join(root, name)
       await mkdir(root, { recursive: true })
       const temporary = join(root, `.unstorage-tmp-${randomUUID()}`)
-      await writeFile(temporary, value, "utf8")
       try {
-        await link(temporary, path)
-        await writeKeyRecord(key)
+        await writeFile(temporary, value, "utf8")
+        await writeKeyRecord(key, name)
         await writeExpiry(key, expiresAt)
-        return true
-      }
-      catch (error) {
-        if (hasCode(error, "EEXIST") && (await stat(path)).isFile()) return false
-        throw error
+        try {
+          await link(temporary, path)
+          return true
+        }
+        catch (error) {
+          if (hasCode(error, "EEXIST") && (await stat(path)).isFile()) return false
+          throw error
+        }
       }
       finally {
         await rm(temporary, { force: true })
       }
     }),
     getAndDeleteItem: locked(async (key) => {
-      const text = await readLiveText(key)
+      const name = await itemFileName(key)
+      const text = await readLiveText(key, name)
       if (text === null) return null
-      await deleteKey(key)
+      await deleteKey(key, name)
       return text
     }),
     incrementItem: locked(async (key, ttl, by = 1) => {
       const expiresAt = ttl === undefined ? undefined : Date.now() + ttlMilliseconds(ttl)
-      const text = await readLiveText(key)
+      const name = await itemFileName(key)
+      const text = await readLiveText(key, name)
+      const destination = text === null ? fileName(key) : name
       const counter = text === null ? 0 : canonicalInteger.test(text) ? Number(text) : Number.NaN
       const next = counter + by
       if (!Number.isSafeInteger(next)) throw kvErrorDiagnostics.KV_INVALID_COUNTER()
@@ -382,10 +417,10 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
       try {
         await writeFile(temporary, String(next))
         if (text === null) {
-          await writeKeyRecord(key)
+          await writeKeyRecord(key, destination)
           await writeExpiry(key, expiresAt)
         }
-        await rename(temporary, join(root, fileName(key)))
+        await rename(temporary, join(root, destination))
       }
       finally {
         await rm(temporary, { force: true })
@@ -393,8 +428,9 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
       return next
     }),
     deleteIfEqualsItem: locked(async (key, expected) => {
-      if (await readLiveText(key) !== expected) return false
-      await deleteKey(key)
+      const name = await itemFileName(key)
+      if (await readLiveText(key, name) !== expected) return false
+      await deleteKey(key, name)
       return true
     }),
     getKeys: async () => {

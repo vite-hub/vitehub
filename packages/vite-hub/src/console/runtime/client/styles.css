@@ -213,8 +213,8 @@ body {
 
 /*
  * The content area of a page: 24px of padding and one maximum width, so the pages of the Console start on one edge and
- * a wide screen does not stretch a table. Pages that need every pixel, such as Database and the Content editor, do
- * not use it.
+ * a wide screen does not stretch a table. Pages that need every pixel do not use it: Database, the Content editor,
+ * Logs, KV, Blob, Cache, Channels, the Workspace browser and the session views.
  */
 .vitehub-console-page {
   max-width: 78rem;

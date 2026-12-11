@@ -7,7 +7,7 @@ import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import type { KVCapabilities } from "../capabilities.ts"
 
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
-import { kvInvalidKeyError, kvKeyLimitCodes, kvResult } from "../errors.ts"
+import { kvKeyError, kvKeyLimitCodes, kvResult } from "../errors.ts"
 import type { KVLock, KVLockAcquisition, KVLockErrorCode, KVLockOptions } from "../types.ts"
 import type { RuntimeStorage } from "./hosted-storage.ts"
 import { ttlSeconds } from "./ttl.ts"
@@ -33,7 +33,7 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
  */
 export function createKVLock(store: string, readCapabilities: () => KVCapabilities, resolveStorage: () => Promise<RuntimeStorage>, key: string, options: KVLockOptions): KVLock {
   async function acquire(): Promise<Result<KVLockAcquisition, KVLockErrorCode>> {
-    const keyError = kvInvalidKeyError([key])
+    const keyError = kvKeyError([key])
     if (keyError) return [keyError, undefined]
     const ttl = ttlSeconds(options.ttl)
     const wait = waitSeconds(options.wait)

@@ -162,7 +162,13 @@ const router = createRouter({
       name: "vitehub-console-app-settings",
       path: "/app-settings/:section(primitives|connection|danger)?",
       meta: { title: "Settings · ViteHub Console" },
-      props: { sectionsBase },
+      props: {
+        agentsBase: "/_vitehub/api/agents",
+        definitionsBase: "/_vitehub/api/definitions",
+        kvBase: "/_vitehub/api/kv",
+        searchBase: "/_vitehub/api/search",
+        sectionsBase,
+      },
     },
     {
       component: ConsoleApp,
