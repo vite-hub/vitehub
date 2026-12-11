@@ -1,5 +1,7 @@
 import { defineDiagnostics } from "nostics"
 
+import { sourceClientErrorDiagnosticCodes } from "./client-error-diagnostics.ts"
+
 const dynamicError = {
   why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
 }
@@ -7,6 +9,7 @@ const dynamicError = {
 export const sourceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/source/diagnostics",
   codes: {
+    ...sourceClientErrorDiagnosticCodes,
     SOURCE_COLLECTION_ACCESS_CONFLICT: {
       why: "[vitehub] A Collection cannot set both `access: \"public\"` and `authorize`.",
       fix: "Keep `access: \"public\"` to let anyone read the route, or keep `authorize` to check each request. Remove the other.",
@@ -26,18 +29,6 @@ export const sourceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SOURCE_R0023: {
       ...dynamicError,
       fix: "Pass the `cursor` of the last page of this Collection without changes, or omit `cursor` to read the first page.",
-    },
-    SOURCE_R0001: {
-      ...dynamicError,
-      fix: "Check that only the Collection route of `defineCollectionHandler()` answers at `/api/<name>`, with no other route or proxy there, and that the client and the server use the same `@vite-hub/source` version.",
-    },
-    SOURCE_R0002: {
-      ...dynamicError,
-      fix: "Check that only the Collection route of `defineCollectionHandler()` answers at `/api/<name>`, with no other route or proxy there, and that the client and the server use the same `@vite-hub/source` version.",
-    },
-    SOURCE_R0003: {
-      ...dynamicError,
-      fix: "Make the Collection return a different `nextCursor` on each page, such as a `cursor()` that returns the id of the last item.",
     },
     SOURCE_R0004: {
       ...dynamicError,
@@ -107,10 +98,6 @@ export const sourceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       ...dynamicError,
       fix: "Enable Auth with a `server/auth.ts` Auth Definition, or remove `authorize` from the Collection to make it public.",
     },
-    SOURCE_R0026: {
-      ...dynamicError,
-      fix: "Sign in before you read this Collection, or change its `authorize` callback so that it allows this user.",
-    },
     SOURCE_R0027: {
       ...dynamicError,
       fix: "Read the Collection again from the first page without `cursor`, because its data or query changed after that cursor.",
@@ -138,10 +125,6 @@ export const sourceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SOURCE_R0033: {
       ...dynamicError,
       fix: "Use a primary key or a `.unique()` column as `orderBy.tieBreaker` of `table()`, such as the `id` column.",
-    },
-    SOURCE_R0034: {
-      why: ({ endpoint, status }: { endpoint: string; status: number }) => `[vitehub] Collection request to ${endpoint} failed with status ${status}.`,
-      fix: "Check the Collection route and server logs for this HTTP status, correct the request or server error, then refresh the Collection.",
     },
     SOURCE_B0001: {
       ...dynamicError,
