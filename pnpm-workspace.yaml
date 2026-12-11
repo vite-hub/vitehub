@@ -243,10 +243,10 @@ catalogs:
   vue-compat:
     vue: ^3.5.0
   workflow:
-    "@workflow/builders": ^5.1.4
+    "@workflow/builders": ^5.2.2
     cron-schedule: ^8.0.1
-    openworkflow: 0.9.2
-    workflow: ^5.7.1
+    openworkflow: 0.12.0
+    workflow: ^5.10.1
   workspace:
     isomorphic-git: ^1.44.18
     minimatch: ^11.0.9
@@ -314,3 +314,21 @@ minimumReleaseAgeExclude:
   - nuxt-nightly@5.0.0-2611222336-0ed8910
   - posthog-node@6.0.6
   - readerly@0.1.2
+  - "@workflow/astro@5.0.23"
+  - "@workflow/builders@5.2.2"
+  - "@workflow/cli@5.4.4"
+  - "@workflow/core@5.10.1"
+  - "@workflow/errors@5.2.5"
+  - "@workflow/nest@5.2.5"
+  - "@workflow/next@5.1.14"
+  - "@workflow/nitro@5.0.23"
+  - "@workflow/nuxt@5.0.23"
+  - "@workflow/rollup@5.0.23"
+  - "@workflow/sveltekit@5.0.23"
+  - "@workflow/swc-plugin@5.1.1"
+  - "@workflow/vite@5.0.23"
+  - "@workflow/web@5.6.5"
+  - "@workflow/world-local@5.6.6"
+  - "@workflow/world-vercel@5.10.1"
+  - "@workflow/world@5.4.5"
+  - workflow@5.10.1

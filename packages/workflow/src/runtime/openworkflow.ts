@@ -440,7 +440,7 @@ function openWorkflowRetry({ retries }: ResolvedWorkflowStepOptions) {
   return { limit: retries.limit, policy, delayAfter }
 }
 
-const openWorkflowControlErrorNames: ReadonlySet<string> = new Set(["SleepSignal", "StaleExecutionBranchError", "StepError", "StepLimitExceededError"])
+const openWorkflowControlErrorNames: ReadonlySet<string> = new Set(["SleepSignal", "SleepSignalError", "StaleExecutionBranchError", "StepError", "StepLimitExceededError"])
 
 function isOpenWorkflowControlError(error: unknown): error is Error {
   return error instanceof Error && openWorkflowControlErrorNames.has(error.name)
