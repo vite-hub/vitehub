@@ -38,6 +38,22 @@ function emailMessage<TSchema extends StandardSchemaV1>(name: string, definition
 
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i
 
+function canonicalizeJson(value: unknown): unknown {
+  if (value === null || typeof value !== "object") return value
+  if (Array.isArray(value)) return value.map(canonicalizeJson)
+  const sorted: Record<string, unknown> = Object.create(null)
+  for (const key of Object.keys(value).sort()) {
+    sorted[key] = canonicalizeJson(Reflect.get(value, key))
+  }
+  return sorted
+}
+
+function canonicalJson(value: unknown): string {
+  const serialized = JSON.stringify(value)
+  if (serialized === undefined) return ""
+  return JSON.stringify(canonicalizeJson(JSON.parse(serialized)))
+}
+
 function checkJson(value: unknown, seen: Set<object>): void {
   if (value === null || typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) return
   if (typeof value !== "object" || seen.has(value)) throw formsDiagnostics.FORMS_SUBMIT_ANSWER_INVALID()
@@ -100,7 +116,7 @@ export async function handleFormRequest<TSchema extends StandardSchemaV1>(name: 
     return html ? back(request, page, "error", name) : json(500, { code: error.code, message: error.why, fix: error.fix })
   }
   const repeated = (earlier: FormSubmission): Response => {
-    if (earlier.form !== name || JSON.stringify(earlier.data) !== JSON.stringify(output)) return stop(422, "This Idempotency-Key belongs to another message.")
+    if (earlier.form !== name || canonicalJson(earlier.data) !== canonicalJson(output)) return stop(422, "This Idempotency-Key belongs to another message.")
     return html ? back(request, page, "sent", name) : json(201, { id: earlier.id })
   }
   if (key && store) {

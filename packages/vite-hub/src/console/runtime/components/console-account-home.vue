@@ -155,7 +155,9 @@ watch(connected, (value) => {
   try {
     globalThis.localStorage?.setItem(doneKey.value, "1");
   }
-  catch {}
+  catch {
+    // Storage may be disabled or full; keep the finished flag in memory.
+  }
 }, { immediate: true });
 
 function openApp(event: MouseEvent, id: string): void {
