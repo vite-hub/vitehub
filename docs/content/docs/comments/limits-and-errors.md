@@ -69,9 +69,9 @@ A failure in `onComment`, `onMention`, or the pull request sync never fails the 
 | `hook` | `onComment`, `onMention`, or `forgeSync`. |
 | `step` | The sync step that failed: `sync`, `summary`, `delete-comment`, `hide-comment`, `show-comment`, or `author-token`. |
 | `thread` | The thread id. |
-| `code` | The `code` of the error, else its class name. |
+| `code` | The error code, or a specific error class name if available. |
 
-`onComment` runs before the response, attaching failures to the request wide event. `onMention`, forge sync, and `waitUntil` work run after the response and emit standalone `{ action: "comments", message, comments }` events carrying only a fixed message and `code`, never error text, comment bodies, or tokens. Without evlog (or with `enabled: false`), Comments logs to the server console.
+`onComment` runs before the response and adds failures to the request wide event. Failures from `onMention`, forge sync, and work passed to `waitUntil` get separate `{ action: "comments", message, comments }` events. These events include a fixed message and the relevant `comments` fields above, not the original error text, comment bodies, or tokens. Without evlog (or with `enabled: false`), Comments logs to the server console.
 
 ## Runtime errors
 
@@ -97,7 +97,9 @@ The API also returns it for a `POST` or `DELETE` from another origin. Behind a p
 
 ### COMMENTS_POLICY_MISSING
 
-`server/comments.ts` omits `authorize`, so production rejects users signed in with ViteHub Auth or `identify` (admitting only GitHub repository writers and Console Comments callers). Pass `authorize` to `defineComments()`. Returns `403` and logs `COMMENTS_R0006` once. See [Decide who can comment](/docs/comments/configure#decide-who-can-comment).
+In production without `authorize`, a signed-in, non-guest user gets `403 COMMENTS_POLICY_MISSING` if they have no GitHub identity, no `comments-` role, and no default Console grant. Comments logs `COMMENTS_R0006` once. Pass `authorize` to `defineComments()` to grant access to such users.
+
+Without a policy, GitHub users who can push to the build's repository and users whose Site access roles allow the action can still use Comments. For example, `comments-read` lets an invitee read the overlay. Admission to the Console's Comments section grants default access to comment operations only if the app has no `identify`; it never grants overlay access. See [Decide who can comment](/docs/comments/configure#decide-who-can-comment).
 
 ### COMMENTS_SIGN_IN_OFF
 

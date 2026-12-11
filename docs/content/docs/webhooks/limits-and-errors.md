@@ -23,9 +23,9 @@ icon: i-lucide-circle-alert
 
 Delivery is at-least-once. Receivers can see duplicates (for example after a 10-second timeout or a mid-post server crash). Every retry reuses the same `x-vitehub-delivery` header, so deduplicate by that id.
 
-A delivery fails on any non-2xx status, redirect, 10-second timeout, or connection failure. It returns to `pending` with `lastStatus` and `lastError` set, and Queue retries up to 4 total attempts before marking it `dead`. Fix the receiver and call `redeliverWebhookDelivery()`.
+A delivery fails on any non-2xx status, redirect, 10-second timeout, or connection failure. `lastError` describes the failure; `lastStatus` contains the HTTP status if the receiver answered, or `null` otherwise. A retryable failure returns to `pending` when Queue can retry. A delivery goes `dead` after 4 failed attempts, or after the first failed member POST without Queue. Fix the receiver and call `redeliverWebhookDelivery()`.
 
-A `sending` delivery abandoned by a crashed server unlocks after 70 seconds for the next Queue wake (every delivery, including member sends, queues a wake before posting). Another member send with the same `key` also takes it over, so apps without Queue still recover.
+A `sending` delivery abandoned by a crashed server unlocks after 70 seconds for the next Queue wake. Member sends schedule a wake only when they have a target URL and the app has Queue. After the same 70 seconds, another member send with the same `key` can take over, even without Queue.
 
 ## Errors
 

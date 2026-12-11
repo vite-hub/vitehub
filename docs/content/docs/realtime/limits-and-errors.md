@@ -80,7 +80,7 @@ Post-upgrade WebSocket failures have no HTTP request, so Realtime emits standalo
 | `failed: "bus-publish"`, `"bus-receive"`, `"bus-repair"`, `"bus-reset"`, `"bus-lock"` | Node instances could not share a room through Redis or Postgres. Level `error`, except `bus-lock` (`warn`). |
 | `failed: "save"`, `"hold"`, `"release"`, `"refresh"` | The document adapter failed in a save, `hold()`, or `release()` that runs on its own, or a refresh failed. Refresh diagnostics hash the room id since the caller may not know the room kind. Level `warn`. |
 
-Realtime sends these events to evlog when its Nitro module is active, including `evlog:drain` hooks. Without evlog (or with `enabled: false`), Realtime logs instance and adapter failures to the console (with redacted room fields for presence rooms) and skips close or connection error logs.
+Realtime sends these events to evlog when its Nitro module is active, including `evlog:drain` hooks. Without evlog (or with `enabled: false`), Realtime logs instance and adapter failures to the console and skips close or connection error logs. For presence room sends and refresh failures, the console gets redacted room fields instead of the original error. A failed refresh uses a hashed room ID even for a document room.
 
 ## Request errors
 
