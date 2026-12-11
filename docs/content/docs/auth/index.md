@@ -1,117 +1,60 @@
 ---
 title: Auth
 layout: landing
+landingTemplate: v2
 navigation.title: Overview
 description: Add sign-up, sign-in, and protected routes to your app with Better Auth, from one server file.
 navigation.order: 1
 icon: i-lucide-shield-check
 ---
 
-::product-hero{headline="Add user sign-in and sessions from one file." tagline="Create `server/auth.ts` with Better Auth for `/api/auth` routes and `withAuth()` handlers." hosts="Node, Docker, Cloudflare, Vercel, Netlify, Deno"}
+::product-hero{install="vitehub add auth" headline="Add sign-in and sessions from one file." tagline="Define `server/auth.ts` with `vite-hub/auth` and guard routes with `withAuth()` from `vite-hub/auth/server`."}
   :landing-demo{name="auth"}
 ::
 
-::code-tree
-```ts [server/auth.ts]
-import { defineAuth } from 'vite-hub/auth'
+## Use it when
 
-// Sign-up, sign-in, and session routes
-// appear under /api/auth.
-export default defineAuth({
-  appName: 'Acme',
-  emailAndPassword: { enabled: true },
-  access: {
-    // Requests to these APIs need a session
-    routes: ['/api/admin/**'],
-  },
-})
-```
+| You need | Use |
+| --- | --- |
+| User sign-in, sessions, and protected routes | Auth |
+| Stored OAuth tokens to call third-party APIs | [Connections](/docs/connections) |
+| Deploy settings and static server secrets | [Env](/docs/env) |
 
-```ts [server/api/profile.get.ts]
-import { defineEventHandler } from 'vite-hub/server'
-import { withAuth } from 'vite-hub/auth/server'
+## Hosts
 
-// Runs only when the user is signed in
-export default defineEventHandler(
-  withAuth((_event, { user }) => ({
-    id: user.id,
-    email: user.email,
-  })),
-)
-```
-
-```vue [src/components/SignOutButton.vue]
-<script setup lang="ts">
-import { useUserSession } from 'vite-hub/auth/vue'
-
-// Session state in the browser
-const { loggedIn, user, signOut } = useUserSession()
-</script>
-
-<template>
-  <button v-if="loggedIn" @click="signOut()">
-    Sign out {{ user?.name }}
-  </button>
-</template>
-```
-
-:::framework{name="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { auth: true },
-})
-```
-:::
-:::framework{name="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({ auth: true }),
-  ],
-})
-```
-:::
+::support-matrix{rows="auth"}
 ::
 
-## Pick it when
+[Compare Auth hosts](/docs/auth/hosts).
 
-Pick Auth for user sign-in and sessions. Pick Connections to store OAuth tokens and call third-party APIs.
+## What you get
 
-::product-features
-  :::product-feature-item{title="Guard routes and pages" icon="i-lucide-lock" to="/docs/auth/protect-pages"}
-  Wrap handlers in `withAuth()`, or set `definePageMeta({ auth: 'user' })` on Nuxt pages.
-  :::
+- [Route and page guards](/docs/auth/protect-pages): wrap handlers in `withAuth()` or set `definePageMeta({ auth: 'user' })` on Nuxt pages.
+- [Role and access checks](/docs/auth/server-api#authorize-access-routes): check Better Auth roles or custom `authorize` callbacks. Refused requests get `401` or `403`.
+- [Vue session state](/docs/auth/server-api#use-it-at-runtime): call `useUserSession()` for `user`, `loggedIn`, and sign-in or sign-out helpers.
+- [Database or stateless storage](/docs/auth/configure#keep-users-in-the-app-database): store users in your Database with `authDatabase()`, or use `stateless()` for social sign-in.
+- [Shared abilities](/docs/auth/abilities): write synchronous rules in `shared/abilities.ts` and check them on server and client.
 
-  :::product-feature-item{title="Check roles per route" icon="i-lucide-shield-check" to="/docs/auth/server-api#authorize-access-routes"}
-  Set `role` for Better Auth `admin()` roles, or `authorize` for other rules. Refused requests get `403`.
-  :::
+## Limits
 
-  :::product-feature-item{title="Read sessions in Vue" icon="i-lucide-user-check" to="/docs/auth/server-api#use-it-at-runtime"}
-  Call `useUserSession()` for `user`, `loggedIn`, and sign-in or sign-out helpers.
-  :::
+- Production builds require `database: authDatabase()`, `preset: stateless()`, or `database: 'memory'`.
+- `access.routes` match literal paths with an optional trailing `/**`. Caching a guarded route stops the build.
+- Stateless sessions skip `session.onRefresh`, so a banned user keeps access until expiry. Console page sizes run from 1 to 100.
 
-  :::product-feature-item{title="Store users for production" icon="i-lucide-database" to="/docs/auth/configure#keep-users-in-the-app-database"}
-  Install Database and Drizzle Kit, run migrations, and pass `authDatabase()`. Use `stateless()` for social-only apps without a database.
-  :::
-::
+See [Limits and errors](/docs/auth/limits-and-errors).
 
 ## Next
 
-- [Create your first session](/docs/auth/get-started)
-- [Configure where users live](/docs/auth/configure)
+- [Create a session](/docs/auth/get-started)
+- [Configure user storage](/docs/auth/configure)
 - [Read the server API](/docs/auth/server-api)
 
 ::agent-only
-Use Auth when the application needs sign-in, sessions, route protection, or Better Auth server plugins. Auth owns identity and session state. It does not automatically protect Agent, Console, or primitive routes.
+Use Auth when the application needs sign-in, sessions, route protection, or Better Auth server plugins. Turn Auth on with `vitehub add auth`. Auth owns identity and session state. It does not automatically protect Agent, Console, or primitive routes.
 
-Keep route access explicit. Configure the Auth Definition and its `access` policy, then mount the route through the Vite or Nuxt integration. Keep application authorization in the route or Capability that uses the session.
+Keep route access explicit. Configure `server/auth.ts` with `defineAuth()` from `vite-hub/auth` and its `access` policy, then wrap protected handlers with `withAuth()` or `withAuthorization()` from `vite-hub/auth/server`. For durable users in production, pass `database: authDatabase()` inline in `defineAuth()` and run `vitehub database generate` and `vitehub database migrate`.
 
-Treat local session storage as development state unless the selected provider
-gives it durable storage. A signed-in user is not automatically an Agent Invoker.
+Treat local session storage as development state unless the selected provider gives it durable storage. A signed-in user is not automatically an Agent Invoker.
 
 Prove the flow with a real sign-in or session lookup, then request a protected route and inspect the generated route or provider output for the selected host.
 ::
