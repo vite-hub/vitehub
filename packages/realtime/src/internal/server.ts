@@ -528,7 +528,9 @@ function parseRoomPath(url: string): { definitionName: string, documentId: strin
   try {
     safePath = normalizeSafeWorkspacePath(documentId)
   }
-  catch {}
+  catch {
+    // Unsafe paths leave safePath undefined so the validation below throws 400.
+  }
   if (safePath !== documentId) {
     throw new HTTPError({ status: 400, message: "Realtime document paths must be safe Workspace paths." })
   }
@@ -1786,7 +1788,9 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
         target.send(frame)
         delivered++
       }
-      catch {}
+      catch {
+        // Skip closed or disconnected peers and continue delivering to others.
+      }
     }
     if (durable) return delivered
     for (const key of keys) {
