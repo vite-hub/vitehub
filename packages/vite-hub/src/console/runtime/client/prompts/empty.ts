@@ -13,7 +13,7 @@ export const consoleEmptyAsks = {
   logs: ask("Turn on ViteHub Logs in this app: set `logs: true` to capture events in development, or set `logs.source` to a server module that reads its log backend.", "logs/configure#turn-on-logs"),
   webhooks: ask("Add a webhook to this app: create `server/webhooks/<name>.ts` that default-exports `defineWebhook({ url, secret })`.", "webhooks/get-started#define-the-webhook"),
   skills: ask("Bundle a Skill with an Agent of this app: make the Agent a folder with an `agent.ts` entry, and put `skills/<name>/SKILL.md` next to it.", "agents/capabilities/skills#bundle-skills-with-one-agent"),
-  channels: ask("Add a Channel, such as Slack or Telegram, to an Agent of this app.", "agents/channels#add-a-channel"),
+  channels: ask("Add a Channel, such as Slack or Telegram, to an Agent of this app.", "channels/agent-channels#add-a-channel"),
   singletons: ask("Add a singleton to the Content of this app, such as `settings: singleton({ path: 'settings.json', fields })` in `server/content.ts`.", "content/configure#singletons-and-data-files"),
   env: ask("Declare a Server Env value in this app under `env.server` in its ViteHub config.", "env/get-started#declare-the-value"),
 } satisfies Record<string, ConsoleAsk>

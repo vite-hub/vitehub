@@ -1,6 +1,6 @@
 # Release Notes Format
 
-Store curated ViteHub release notes at `docs/releases/vX.Y.Z.md`. The docs build reads these files for the `/releases` page. Adding a file here does not publish a GitHub release. The GitHub release workflow uses the release PR changelog or falls back to GitHub-generated notes.
+Store curated ViteHub release notes at `docs/releases/vX.Y.Z.md`. The docs build reads these files for the `/releases` page. Adding a file here does not publish a GitHub release. The GitHub release workflow uses curated notes from the verified release commit when available. It falls back to the release PR changelog, then to GitHub-generated notes.
 
 ## Frontmatter
 
