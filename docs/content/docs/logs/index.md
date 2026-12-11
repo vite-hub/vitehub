@@ -1,68 +1,59 @@
 ---
 title: Logs
 layout: landing
+landingTemplate: v2
 navigation.title: Overview
 navigation.order: 1
 description: "Structured request logs for Vite apps with Evlog. Capture events locally, read an existing backend, and inspect them in the Console and the CLI."
 icon: i-lucide-logs
 ---
 
-::product-hero{headline="Inspect dev request logs and read your production backend." tagline="Capture Evlog events locally, or read your production log backend in Console and CLI." hosts="Local development, existing backends"}
+::product-hero{install="pnpm add evlog" headline="Inspect dev logs and query production backends." tagline="Add fields with `useLogger()` from `evlog/nitro/v3`, report client errors via `vite-hub/logs/client`, and query in Console or CLI."}
   :landing-demo{name="logs"}
 ::
 
-::code-tree
-:::framework{name="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { logs: { source: './server/logs.ts' } },
-  $development: {
-    vitehub: { logs: true },
-  },
-})
-```
-:::
-:::framework{name="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
+## Use it when
 
-export default defineConfig(({ command }) => ({
-  plugins: [
-    vitehub({
-      logs: command === 'serve' ? true : { source: './server/logs.ts' },
-    }),
-  ],
-}))
-```
-:::
+| You need | Use |
+| --- | --- |
+| Structured request logs locally or from your backend | Logs |
+| Durable application rows and queries | [Database](/docs/database) |
+| Live inspection of deployments, routes, and runs | [Console](/docs/console) |
+
+## Hosts
+
+::support-matrix{rows="observability"}
 ::
 
-## Pick it when
+[Compare Logs hosts](/docs/logs/hosts).
 
-Pick Logs for request events locally or from your backend. Pick Database for durable app records.
+## What you get
 
-::product-features
-  :::product-feature-item{title="Capture dev events locally" icon="i-lucide-terminal" to="/docs/logs/get-started"}
-  On Nitro 3, `logs: true` buffers 256 events of up to 16 KiB each in memory. Restarts clear it.
-  :::
+- [Local dev capture](/docs/logs/get-started): set `logs: true` on Nitro 3 to buffer request events in memory without a backend.
+- [Production log sources](/docs/logs/configure#read-an-existing-backend): point `logs.source` to a `LogSource` module that queries your existing log backend.
+- [Native Evlog options](/docs/logs/configure#evlog-options): configure `redact`, `exclude`, and drains under `observability.evlog`.
+- [Browser error reports](/docs/logs/configure#log-browser-errors): enable `observability.browserErrors` or call `reportBrowserError()` to log client failures.
+- [Console and CLI queries](/docs/logs/server-api#inspection): inspect events in the Console or run `vitehub logs list` and `vitehub logs follow`.
 
-  :::product-feature-item{title="Read your production backend" icon="i-lucide-plug" to="/docs/logs/configure#read-an-existing-backend"}
-  Builds reject `logs: true`. Point `logs.source` to a `LogSource` module that queries your log backend.
-  :::
+## Limits
 
-  :::product-feature-item{title="Keep Evlog, log client errors" icon="i-lucide-logs" to="/docs/logs/configure#log-browser-errors"}
-  Keep Evlog drains. Set `observability.browserErrors: true` for client errors, capped at 20/min per address per process.
-  :::
+- Local capture keeps 256 entries up to 16 KiB each in one process and clears on restart. Production builds reject `logs: true`.
+- Queries return 200 entries by default, 500 at most, with 512-character search and 4 MiB responses. Console holds 1,000 events; follow polls every 2 seconds.
+- Browser error reports cap at 16 KiB bodies and 20 reports per minute per address per process.
 
-  :::product-feature-item{title="Search Console and CLI" icon="i-lucide-search" to="/docs/logs/limits-and-errors"}
-  Query via `vitehub logs` or Console, up to 500 events. Follow polls every 2s and can miss events.
-  :::
-::
+See [Limits and errors](/docs/logs/limits-and-errors).
 
 ## Next
 
-- [Capture dev logs](/docs/logs/get-started)
-- [Configure a log source](/docs/logs/configure)
-- [Check Logs hosts](/docs/logs/hosts)
+- [Capture your first log event](/docs/logs/get-started)
+- [Read the server API](/docs/logs/server-api)
+
+::agent-only
+Use Logs for structured Evlog request events in development and for querying an existing production log backend through the Console and CLI.
+
+Install `evlog` and enable `logs: true` only in development (`command === 'serve'` in Vite, `$development` in Nuxt). Production builds reject `logs: true`; configure `logs: { source: './server/logs.ts' }` exporting a `LogSource` module for production queries. Pass Evlog options under `observability.evlog`.
+
+Add fields inside a Nitro 3 handler with `useLogger(event).set(...)` from `evlog/nitro/v3`. Attach Nostics diagnostics via `logger.set({ diagnostic: diagnostic.toJSON() })` so `name`, `why`, `fix`, and `docs` stay intact. For client-side reporting, set `observability.browserErrors: true` and call `reportBrowserError()` from `vite-hub/logs/client` for caught errors.
+
+API error statuses: 400 invalid query, 409 expired cursor, 502 source failure. Browser error endpoint returns 204 accepted, 403 bad origin, 413 over 16 KiB, and 429 rate limited. Prove local capture by hitting a route that calls `useLogger(event).set(...)` and running `vitehub logs list --json`.
+::
