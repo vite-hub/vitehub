@@ -56,6 +56,14 @@ describe("workspace frontmatter", () => {
     expect(issues({ title: "Learn", layout: "learn", fixture: "kv", connect: ["github"] })).toEqual(["connect: Only a page with `layout: playground` reads `connect`"])
   })
 
+  it("accepts static env on a playground that runs a dev server", () => {
+    expect(issues({ title: "Try", layout: "playground", examples: [hello], env: { VITEHUB_ADMIN_CLAIM: "sha256:abc" } })).toEqual([])
+    expect(issues({ title: "Try", layout: "playground", examples: [hello], env: { "lower-case": "x" } })).toHaveLength(1)
+    expect(issues({ title: "Try", layout: "playground", examples: [hello], env: { PORT: 3000 } })).toHaveLength(1)
+    expect(issues({ title: "Try", layout: "playground", render: "app/render.ts", examples: [hello], env: { A: "1" } })).toEqual(["env: A `render` page runs no dev server, so it has no environment variables"])
+    expect(issues({ title: "Learn", layout: "learn", fixture: "kv", env: { A: "1" } })).toEqual(["env: Only a page with `layout: playground` reads `env`"])
+  })
+
   it("rejects a tab value that cannot name a component", () => {
     expect(issues({ title: "Try", layout: "playground", examples: [hello], tabs: [{ value: "1st", label: "First" }] })).toHaveLength(1)
   })

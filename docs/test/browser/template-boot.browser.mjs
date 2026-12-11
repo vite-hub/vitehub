@@ -7,6 +7,7 @@ import { stripVTControlCharacters } from "node:util"
 import { workspacePageSlug } from "@vite-hub/internal/playground"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
+import { parse } from "yaml"
 import { webContainerVitePlugin } from "@vite-hub/web-container/vite"
 
 const root = fileURLToPath(new URL("../../../", import.meta.url))
@@ -15,8 +16,14 @@ const out = resolve(process.env.TEMPLATE_BOOT_OUT ?? resolve(root, "docs/node_mo
 const reports = resolve(process.env.TEMPLATE_BOOT_DIR ?? resolve(root, ".cache/template-boot"))
 const port = Number(process.env.TEMPLATE_BOOT_PORT ?? 4794)
 const devTimeout = Number(process.env.TEMPLATE_BOOT_TIMEOUT ?? 600_000)
+const claimCode = process.env.TEMPLATE_BOOT_CLAIM_CODE ?? "DEMO-OWNER"
 
 const readJson = async path => JSON.parse(await readFile(path, "utf8"))
+
+async function frontmatterEnv(page) {
+  const source = await readFile(resolve(root, "docs/content", `${page.replace(/^\//, "")}.md`), "utf8")
+  return parse(/^---\n([\s\S]*?)\n---/.exec(source)?.[1] ?? "")?.env ?? {}
+}
 
 async function builtExample(page) {
   const slug = workspacePageSlug(page)
@@ -28,6 +35,8 @@ async function builtExample(page) {
   const snapshot = tutorials[key]
   if (!snapshot) throw new Error(`${out}/snapshots.json has no snapshot ${key}. Build the docs with TUTORIAL_SNAPSHOTS=1 first.`)
   const files = { ...manifest.files }
+  const env = await frontmatterEnv(page)
+  if (env.VITEHUB_ADMIN_CLAIM) files[".oracle/flow.mjs"] = await readFile(new URL("template-flow.oracle.mjs", import.meta.url), "utf8")
   files[".oracle/fetch.mjs"] = [
     "const started = Date.now()",
     "const statuses = []",
@@ -44,7 +53,7 @@ async function builtExample(page) {
     "console.log(JSON.stringify({ status: response?.status, ms: Date.now() - started, polls: statuses.length, firstStatuses: [...new Set(statuses)], bytes: body.length, title: body.match(/<title[^>]*>([^<]*)<\\/title>/)?.[1], body: response?.status === 200 ? body.slice(-300) : body.slice(0, 3000) }))",
   ].join("\n")
   const sizes = await Promise.all(snapshot.parts.map(part => readFile(resolve(out, "snapshots", part)).then(bytes => bytes.byteLength)))
-  return { app: slug, files, parts: snapshot.parts, sha256: snapshot.sha256, gzipBytes: sizes.reduce((total, size) => total + size, 0) }
+  return { app: slug, files, env, parts: snapshot.parts, sha256: snapshot.sha256, gzipBytes: sizes.reduce((total, size) => total + size, 0) }
 }
 
 function chromiumRss(profile) {
@@ -60,7 +69,7 @@ function chromiumRss(profile) {
   return rows.filter(row => tree.has(row.pid)).reduce((total, row) => total + row.rss, 0)
 }
 
-async function boot({ app, files, ...meta }) {
+async function boot({ app, files, env, ...meta }) {
   const server = await createServer({
     configFile: false,
     logLevel: "warn",
@@ -81,7 +90,7 @@ async function boot({ app, files, ...meta }) {
     page.on("console", message => { if (message.type() === "error") errors.push(message.text().slice(0, 500)) })
     await page.goto(`http://127.0.0.1:${port}/`)
     await page.waitForFunction(() => window.webContainer)
-    const report = await page.evaluate(async ({ files, meta, app, devTimeout }) => {
+    const report = await page.evaluate(async ({ files, env, meta, app, devTimeout, claimCode }) => {
       const { bootWebContainer, fetchSnapshot } = window.webContainer
       const result = { app }
       const started = performance.now()
@@ -96,7 +105,7 @@ async function boot({ app, files, ...meta }) {
         await version.exit
         result.node = (await version.text()).trim()
         const devStarted = performance.now()
-        const dev = await container.run("dev")
+        const dev = await container.run("dev", Object.keys(env).length ? { env } : undefined)
         const log = []
         dev.output.pipeTo(new WritableStream({ write: chunk => { log.push(chunk) } }))
         const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error(`no server after ${devTimeout} ms`)), devTimeout))
@@ -108,6 +117,13 @@ async function boot({ app, files, ...meta }) {
           result.fetchExit = fetchExit
           result.root = (await fetchRun.text()).trim().split("\n").at(-1)
           result.firstResponseMs = Math.round(performance.now() - devStarted)
+          if (files[".oracle/flow.mjs"]) {
+            const flowRun = await container.run(["node", ".oracle/flow.mjs", String(devTimeout), claimCode])
+            result.flowExit = await Promise.race([flowRun.exit, new Promise(done => setTimeout(done, devTimeout + 30_000, "timeout"))])
+            const flowText = (await flowRun.text()).trim()
+            try { result.flow = JSON.parse(flowText.split("\n").at(-1)) }
+            catch { result.flow = flowText.slice(-4000) }
+          }
         }
         catch (error) {
           result.error = error instanceof Error ? error.message : String(error)
@@ -121,7 +137,7 @@ async function boot({ app, files, ...meta }) {
       }
       result.pageHeapBytes = performance.memory?.usedJSHeapSize
       return result
-    }, { files, meta: { parts: meta.parts, sha256: meta.sha256 }, app, devTimeout })
+    }, { files, env, meta: { parts: meta.parts, sha256: meta.sha256 }, app, devTimeout, claimCode })
     return { ...report, devLog: stripVTControlCharacters(report.devLog ?? "").slice(-4000), snapshotGzipBytes: meta.gzipBytes, parts: meta.parts.length, peakChromiumRssBytes: peakRss, pageErrors: errors.slice(-20) }
   }
   finally {

@@ -67,6 +67,8 @@ export interface DocsPlaygroundData {
   port: number
   /** Without `render`: the accounts that the reader can connect. */
   connect?: DocsConnectProvider[]
+  /** Without `render`: static environment variables for the dev server. They ship with the page, so they hold no secret. */
+  env?: Record<string, string>
   /** Without `render`: `false` boots the open example at once, `true` shows the start screen. */
   start?: boolean
 }

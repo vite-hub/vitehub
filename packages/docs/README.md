@@ -142,7 +142,7 @@ The `components` module exports a default map of Comark tags to Vue components. 
 | `codePanel` | `false` | Tutorials only. Shows the files of the current step beside the prose. |
 | `tutorial` | None | Tutorials only. `project` or `quickstart`, for your own tutorial catalog. |
 | `navigation` | Listed | `false` keeps the page out of the sidebar. Or `{ title, order, group, kind, panel }`. See [Panels](#panels). |
-| `examples`, `tabs`, `render`, `connect`, `port` | None | `layout: playground` only. See [Workspace pages](#workspace-pages). |
+| `examples`, `tabs`, `render`, `connect`, `env`, `port` | None | `layout: playground` only. See [Workspace pages](#workspace-pages). |
 | `fixture`, `guide`, `lesson`, `preview`, `port` | None | `layout: learn` only. See [Workspace pages](#workspace-pages). |
 | `seo` | None | `{ title, description, image, index }` for search results and shares when they must differ from the page. `image` is a path in `public/` or a URL, or `false` for no share image. `index: false` asks search engines not to index the page. See [Pages that search engines skip](#pages-that-search-engines-skip). |
 
@@ -234,6 +234,7 @@ The text of the page shows when the workspace cannot run.
 | `start` | `true` with more than one example | `true` shows the start screen before the app boots. `false` boots the open example at once, so the page is a live demo with the code on the left and the app on the right. Not with `render`. |
 | `render` | None | A module relative to the app root, such as `app/playground/render.ts`. The page runs its default export on the files 200 ms after each edit, and shows the HTML in an Output tab. No WebContainer starts, so the page works on every device. |
 | `connect` | None | Accounts that the reader can connect in a Connect tab: `anthropic`, `github`, `netlify`, `openai`, or `vercel`. Each one takes a token in the tab. Any other name, such as `cloudflare`, which needs a relay, fails the build with `DOCS_CONTENT_INVALID`. A token stays in the browser tab, and the app gets it as an environment variable of the dev server, such as `GITHUB_TOKEN`. Not with `render`. |
+| `env` | None | Static environment variables of the dev server, such as `{ VITEHUB_ADMIN_CLAIM: "sha256:..." }` for a demo setup code. Names use `A-Z`, digits, and `_`. Every reader gets these values with the page, so never put a secret here. A Connect token with the same name overrides a value. Projects in `/_tutorials/projects` do not get them. Not with `render`. |
 | `port` | `3000` | The port of the dev server. Not with `render`. |
 
 ```ts [app/playground/render.ts]

@@ -13,6 +13,7 @@ icon: i-lucide-triangle-alert
 - `node:sqlite` loads but has no `exec()` or `prepare()`. Use `@libsql/client` with a `file:` URL.
 - workerd and Miniflare cannot run, so the Cloudflare preset cannot run locally in a container.
 - Outbound `fetch()` from the app is subject to CORS from a StackBlitz origin. A blocked request fails with `SocketError: other side closed`.
+- `AsyncLocalStorage` loses its store at the first `await`. `@vite-hub/auth` gives Better Auth a request-state store that works there.
 - Spawned arguments lose backslashes. Mount a script file and run it instead of `node -e`.
 - Only one container runs per page, and only one `run("dev")` may be active in it.
 - The preview origin does not answer a `fetch()` from the page. Show it in an `<iframe>`.
