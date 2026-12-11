@@ -42,7 +42,7 @@ export async function validatePayload<T>(payload: unknown, schema: PayloadValida
   }
 
   if (hasSchemaMethod(schema, "parse") && typeof (schema as { parse?: unknown }).parse === "function") {
-    // SAFETY: The guard verifies an allowed callable method; PayloadValidator<T> owns its result contract.
+    // SAFETY: Checking schema.parse is callable establishes the ParsePayloadSchema<T> boundary.
     return (schema as ParsePayloadSchema<T>).parse(payload)
   }
 
