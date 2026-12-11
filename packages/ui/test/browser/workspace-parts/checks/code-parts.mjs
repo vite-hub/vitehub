@@ -61,6 +61,7 @@ async function treeRects(page, paths) {
           name: text ? rect(text) : null,
           dot: rect(row?.querySelector('[data-item-git-status="modified"] > [data-item-section="git"] > span')),
           background: row ? getComputedStyle(row).backgroundColor : "",
+          shadow: row ? getComputedStyle(row).boxShadow : "",
         }]
       })),
     }
@@ -116,6 +117,7 @@ export default function ({ test, open, rects, near }) {
         near(row.h, both.row.h, `${row.path} height`)
       }
       near(got.open.row.y, expected.openRowY, "open file row y")
+      if (!got.open.shadow.includes("inset")) throw new Error(`The open file row has no selection marker: "${got.open.shadow}".`)
       if (got.open.background === got.nested.background) throw new Error(`The open file row shares its background with unselected rows: "${got.open.background}".`)
       near(got.nested.icon.x, both.nestedIcon.x, "nested icon x")
       near(got.nested.icon.w, both.nestedIcon.w, "nested icon width")

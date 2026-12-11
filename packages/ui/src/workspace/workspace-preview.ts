@@ -241,6 +241,7 @@ export const WorkspacePreview = defineComponent({
             "aria-disabled": src.value ? undefined : "true",
             "aria-label": "Open preview in a new tab",
             color: "neutral",
+            disabled: !src.value,
             rel: "noopener",
             size: "sm",
             square: true,

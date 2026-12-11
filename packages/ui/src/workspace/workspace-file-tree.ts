@@ -3,6 +3,7 @@ import { FileTree, useFileTree } from "../components/file-tree.ts";
 import { fileTreeIcons } from "./file-icons.ts";
 
 const treeCSS = `
+[data-type="item"][data-item-selected="true"] { box-shadow: inset 2px 0 0 var(--vh-highlighted); }
 [data-type="item"][data-item-type="folder"] > [data-item-section="content"] { color: var(--vh-highlighted); }
 [data-type="item"][data-item-type="folder"] > [data-item-section="icon"] { color: var(--trees-fg-muted); }
 [data-type="item"][data-item-type="folder"] > [data-item-section="icon"] svg { height: 14px; width: 14px; }
