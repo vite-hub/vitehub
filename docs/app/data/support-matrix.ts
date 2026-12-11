@@ -315,6 +315,8 @@ const applicationFeatures: SupportMatrixGroup = {
   ],
 };
 
+const gatewayFetch = cell("package", "Calls the configured AI provider over fetch with server credentials.", "HTTP API");
+
 export const supportMatrixGroups: SupportMatrixGroup[] = [
   {
     label: "Runtime",
@@ -386,6 +388,20 @@ export const supportMatrixGroups: SupportMatrixGroup[] = [
           ),
         },
       },
+      {
+        id: "gateways",
+        label: "AI Gateways",
+        description: "Server-side model requests and typed questions",
+        values: {
+          local: gatewayFetch,
+          cloudflare: cell("package", "Calls the configured AI provider over fetch. Pass Worker binding credentials explicitly for direct calls.", "HTTP API"),
+          vercel: gatewayFetch,
+          netlify: gatewayFetch,
+          deno: gatewayFetch,
+          nitro: gatewayFetch,
+          node: gatewayFetch,
+        },
+      },
     ],
   },
   serverPrimitives,
@@ -417,6 +433,14 @@ export const supportMatrixGroups: SupportMatrixGroup[] = [
     ],
   },
 ];
+
+export function supportMatrixGroupsForRows(rows?: string): SupportMatrixGroup[] {
+  if (rows === undefined) return supportMatrixGroups;
+  const ids = new Set(rows.split(/[,\s]+/));
+  return supportMatrixGroups
+    .map((group) => ({ ...group, rows: group.rows.filter((row) => ids.has(row.id)) }))
+    .filter((group) => group.rows.length > 0);
+}
 
 const markdownHostLabels: Record<SupportHost, string> = {
   local: "Local Vite",
