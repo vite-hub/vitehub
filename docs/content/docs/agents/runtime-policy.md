@@ -3,7 +3,7 @@ title: Runtime policy, approvals, and traces
 navigation.title: Runtime policy, approvals, and traces
 description: Choose when an Agent tool can run, who approves it, and how to see what happened.
 navigation.order: 72
-navigation.group: Advanced
+navigation.group: Operate
 icon: i-lucide-shield-alert
 navigation.kind: Concept
 ---

@@ -3,7 +3,7 @@ title: Run Agents with no AI key
 description: Run Agents in dev and tests on the AI emulator, which answers from rules that you write and never calls a real provider.
 navigation.title: Run with no AI key
 navigation.order: 51.5
-navigation.group: Inspect and evaluate
+navigation.group: Operate
 icon: i-lucide-key-round
 navigation.kind: Guide
 ---
