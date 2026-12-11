@@ -31,7 +31,7 @@ const landings = readdirSync(docsRoot, { withFileTypes: true })
 describe("host configs of the primitive heroes", () => {
   it("finds the heroes that opt in", () => {
     expect([...new Set(landings.map((landing) => landing.slug))].sort()).toEqual(
-      ["blob", "email", "kv", "queue", "rate-limit", "realtime", "sandbox", "schedule"],
+      ["blob", "email", "rate-limit", "realtime", "sandbox", "schedule"],
     );
     expect(Object.keys(hostConfigs).sort()).toEqual([...new Set(landings.map((landing) => landing.feature))].sort());
   });
