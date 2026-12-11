@@ -91,7 +91,10 @@ const spec: CodeResultSpec = {
       "remote Chromium"
     ]
   ],
-  "off": []
+  "off": [
+    "Netlify",
+    "Deno"
+  ]
 };
 
 export default spec;
