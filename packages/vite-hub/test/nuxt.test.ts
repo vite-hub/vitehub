@@ -1323,7 +1323,7 @@ describe("ViteHub Nuxt integration", () => {
     expect(result).toEqual({ code: "native-with-workflow-id" })
     expect(transform).toHaveBeenCalledWith('"use workflow"', "/server/workflows/native.ts", { moduleType: "ts", ssr: true })
     await Reflect.apply(hook.handler, {}, ['"use workflow"', "/server/workflows/native.ts"])
-    expect(transform).toHaveBeenLastCalledWith('"use workflow"', "/server/workflows/native.ts", { moduleType: "js", ssr: true })
+    expect(transform).toHaveBeenLastCalledWith('"use workflow"', "/server/workflows/native.ts", { ssr: true })
   })
 
   it("leaves configResolved to the Vite config that the CLI resolves next", async () => {
@@ -1349,7 +1349,7 @@ describe("ViteHub Nuxt integration", () => {
     if (!hook || typeof hook === "function") throw new TypeError("Expected a filtered i18n transform.")
     expect(hook.filter).toEqual(filter)
     expect(await Reflect.apply(hook.handler, {}, ["t`Payment received`", "/server/api/pay.ts"])).toEqual({ code: "compiled-message" })
-    expect(transform).toHaveBeenCalledWith("t`Payment received`", "/server/api/pay.ts", { moduleType: "js", ssr: true })
+    expect(transform).toHaveBeenCalledWith("t`Payment received`", "/server/api/pay.ts", { ssr: true })
   })
 
   it("bundles the Schedule registry for useSchedule() in Nitro-only replay", async () => {

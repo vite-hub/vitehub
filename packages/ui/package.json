@@ -202,7 +202,7 @@
     "vite-plus": "catalog:tooling",
     "vitest": "catalog:tooling",
     "vue": "catalog:ui",
-    "vue-component-meta": "3.3.14",
+    "vue-component-meta": "3.4.1",
     "vue-tsc": "catalog:tooling",
     "@types/markdown-it": "^14.2.0",
     "comark-ui": "catalog:markdown-ui",

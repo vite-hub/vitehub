@@ -193,20 +193,20 @@ catalogs:
     unstorage: 2.0.0-beta.0
   tooling:
     "@yarnpkg/parsers": 3.1.0
-    "@types/node": ^24.19.2
+    "@types/node": ^24.19.5
     "@types/picomatch": ^4.0.3
     esbuild: ^0.28.2
     fast-check: ^4.11.0
-    knip: 6.48.0
+    knip: 6.55.0
     local-pkg: ^2.0.0
-    oxlint: ^1.94.0
+    oxlint: ^1.97.0
     publint: ^0.3.25
-    rollup: ^4.68.8
+    rollup: ^4.70.2
     typescript: ^6.0.3
-    vite-plus: ^1.7.0
+    vite-plus: ^1.10.0
     # Exact: the vitest version that vite-plus depends on, so `vp test` and test files import one copy.
-    vitest: 5.1.0
-    vue-tsc: ^3.3.14
+    vitest: 5.1.2
+    vue-tsc: ^3.4.1
     yaml: ^2.9.1
   ui:
     "@fontsource-variable/geist": ^5.3.0
@@ -237,7 +237,7 @@ catalogs:
     "@vercel/nft": ^1.11.12
     "@vercel/queue": ^0.11.0
   vite:
-    vite: ^8.3.8
+    vite: ^8.4.2
   vite-compat:
     vite: ">=8.0.0"
   vue-compat:
@@ -259,15 +259,17 @@ overrides:
   # Remove when micromark releases a fix (https://github.com/micromark/micromark/issues/246).
   "mdast-util-from-markdown>micromark": 4.0.2
   "@vercel/blob>undici": ^6.29.1
-  "@voidzero-dev/vite-plus-core": 8.3.8000
+  "@voidzero-dev/vite-plus-core": 8.4.2000
   "ai@>=7.0.0 <8.0.0": 7.0.179
   "glob": ^14.0.6
   # git-up 8.1.1 still uses parse-url 9, which depends on the deprecated @types/parse-path stub.
   # Remove when git-up releases its parse-url update (https://github.com/IonicaBizau/git-up/pull/48).
   "parse-url>@types/parse-path": "-"
   "uuid": ^14.0.3
-  vite: npm:@voidzero-dev/vite-plus-core@8.3.8000
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.2000
   vue: catalog:ui
+  vue-component-meta: ^3.4.1
+  vue-tsc: catalog:tooling
   workflow: catalog:workflow
 
 patchedDependencies:
@@ -314,3 +316,4 @@ minimumReleaseAgeExclude:
   - nuxt-nightly@5.0.0-2611222336-0ed8910
   - posthog-node@6.0.6
   - readerly@0.1.2
+  - "@types/node@24.19.5"

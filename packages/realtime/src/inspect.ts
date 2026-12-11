@@ -17,7 +17,7 @@ const driverLabels: Record<RealtimeInspectionDriver, string> = {
   unsupported: "none: this host has no Realtime driver",
 }
 
-function propertyName(property: ESTree.ObjectProperty): string | undefined {
+function propertyName(property: ESTree.ObjectProperty | ESTree.ObjectMethodProperty): string | undefined {
   const key = property.key
   if (!property.computed && key.type === "Identifier") return key.name
   if (key.type === "Literal") return String(key.value)
