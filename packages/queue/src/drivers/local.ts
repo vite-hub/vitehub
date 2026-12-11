@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { hostname } from "node:os"
 
 import { join, resolve } from "pathe"
 
@@ -16,7 +17,7 @@ import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import type { Duration } from "@vite-hub/runtime"
 import type { QueueRetryPolicy } from "../internal/retries.ts"
 import type { QueueRetryLater } from "../internal/retry-later.ts"
-import type { LocalQueueClient, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueRules, LocalQueueStatus, QueueDefinition, QueueDeliveryErrorDetails, QueueEnqueueOptions, QueueJobStore, QueueRetryDeadResult } from "../types.ts"
+import type { LocalQueueClient, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueRules, LocalQueueStatus, QueueDefinition, QueueDeliveryErrorDetails, QueueEnqueueOptions, QueueJobClaim, QueueJobStore, QueueRetryDeadResult } from "../types.ts"
 
 export type { LocalQueueClearFilter, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, QueueJobsFilter, QueueJobStore } from "../types.ts"
 
@@ -234,10 +235,11 @@ class JobMap extends Map<string, StoredJob> {
 
 const instant = (time: number) => new Date(time)
 
-function toJobSummary(job: StoredJob, running: boolean): LocalQueueJob {
+function toJobSummary(job: StoredJob, running: boolean, claim?: QueueJobClaim): LocalQueueJob {
   return {
     attempts: job.attempts,
     availableAt: instant(job.availableAt),
+    ...(running && claim ? { claim: { ...claim } } : {}),
     enqueuedAt: instant(job.enqueuedAt),
     ...(job.error ? { error: job.error } : {}),
     ...(job.expiresAt === undefined ? {} : { expiresAt: instant(job.expiresAt) }),
@@ -251,9 +253,11 @@ function toJobSummary(job: StoredJob, running: boolean): LocalQueueJob {
 export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQueueEngine {
   const base = resolve(options.base)
   const rules = options.rules ?? localQueueDeliveryRules.local
+  const holder = `${hostname()}:${process.pid}`
   const jobs = new JobMap()
   const running = new Map<string, number>()
   const runningKeys = new Set<string>()
+  const runningClaims = new Map<string, QueueJobClaim>()
   const writingKeys = new Set<string>()
   const expiringKeys = new Set<string>()
   const concurrency = new Map<string, number>()
@@ -393,6 +397,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
 
   async function deliver(job: StoredJob) {
     runningKeys.add(job.key)
+    runningClaims.set(job.key, { claimedAt: new Date(), holder })
     running.set(job.queue, (running.get(job.queue) ?? 0) + 1)
     let retries = retryPolicy(undefined)
     try {
@@ -445,6 +450,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
     }
     finally {
       runningKeys.delete(job.key)
+      runningClaims.delete(job.key)
       running.set(job.queue, (running.get(job.queue) ?? 1) - 1)
       schedule()
     }
@@ -603,7 +609,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       const job = findJob(id)
       if (!job) return undefined
       return {
-        ...toJobSummary(job, attemptInFlight(job)),
+        ...toJobSummary(job, attemptInFlight(job), runningClaims.get(job.key)),
         file: file(job),
         ...(job.idempotencyKey === undefined ? {} : { idempotencyKey: job.idempotencyKey }),
         ...await readPayload(job),
@@ -622,7 +628,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       const matches = [...jobs.values()]
         .filter(job => job.state !== "done" && !writingKeys.has(job.key) && isAfterCursor(job) && (filter.queue === undefined || job.queue === filter.queue))
         .sort((a, b) => b.enqueuedAt - a.enqueuedAt || (a.key < b.key ? 1 : -1))
-        .map(job => ({ job, summary: toJobSummary(job, attemptInFlight(job)) }))
+        .map(job => ({ job, summary: toJobSummary(job, attemptInFlight(job), runningClaims.get(job.key)) }))
         .filter(({ summary }) => filter.state === undefined || summary.state === filter.state)
       const page = matches.slice(0, limit)
       const last = page.at(-1)
