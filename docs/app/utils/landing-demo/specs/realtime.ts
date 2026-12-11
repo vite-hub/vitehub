@@ -90,14 +90,11 @@ const spec: PinsSpec = {
   ],
   "steps": [
     {
-      "at": 300,
       "line": 2
     },
     {
-      "at": 1000
     },
     {
-      "at": 1700,
       "line": 2,
       "show": [
         "b-2",
@@ -109,7 +106,6 @@ const spec: PinsSpec = {
       ]
     },
     {
-      "at": 3200,
       "line": 1,
       "show": [
         "a-save"
@@ -119,7 +115,6 @@ const spec: PinsSpec = {
       ]
     },
     {
-      "at": 4500,
       "line": 0,
       "show": [
         "a-guest"
@@ -136,11 +131,13 @@ const spec: PinsSpec = {
     ],
     [
       "Node, Docker",
-      "Postgres or Redis"
+      "Postgres or Redis",
+      "needs configuration"
     ],
     [
       "Vercel",
-      "Redis or Postgres"
+      "Redis or Postgres",
+      "needs configuration"
     ]
   ],
   "off": [

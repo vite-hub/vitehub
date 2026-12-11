@@ -68,13 +68,11 @@ const spec: RuleSpec = {
   ],
   "steps": [
     {
-      "at": 300,
       "line": 0,
       "show": "glob",
       "hot": "glob"
     },
     {
-      "at": 1500,
       "line": [
         2,
         3
@@ -83,13 +81,11 @@ const spec: RuleSpec = {
       "hot": "draft"
     },
     {
-      "at": 2800,
       "line": 1,
       "show": "deny",
       "hot": "deny"
     },
     {
-      "at": 4100,
       "line": 4,
       "show": "diff",
       "hot": "diff"

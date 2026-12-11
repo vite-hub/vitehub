@@ -100,7 +100,7 @@ export default defineNuxtConfig({
       logo: "/vitehub-mark.svg",
       badge: { label: releases[0]?.version ?? "Releases", to: "/releases", tooltip: "View ViteHub releases and breaking changes." },
     },
-    categories: ["Start", "Agents", "UI", "Data", "Compute", "Access", "Delivery", "Files", "Develop and deploy", "Reference"],
+    categories: ["Start", "Agents", "Data", "Compute", "Access", "Messaging", "App and UI", "Content and files", "Develop and deploy", "Reference"],
     railExclude: ["Develop and deploy", "Reference"],
     start: {
       section: "getting-started",

@@ -1,10 +1,8 @@
 <script setup lang="ts">
-import QueueStage from "~/components/landing-demo/QueueStage.vue";
+import { CopyButton } from "@vite-hub/ui";
 import { highlightedPreClass, plainLines } from "~/utils/highlight-plain";
-import { demoPanes, demoState, demoTabs, isLandingDemoName, lastStepAt, loadLandingDemo, rowAt, rowStates } from "~/utils/landing-demo/runtime";
+import { demoFinal, demoHosts, demoItems, demoPanes, demoSurfaceLabel, demoTabs, isLandingDemoName, loadLandingDemo } from "~/utils/landing-demo/runtime";
 import type { ChatMessage, DemoPane, DemoTab, ResultRow, SurfaceLine } from "~/utils/landing-demo/runtime";
-import { useDemoPlayer } from "~/utils/landing-demo/player";
-import { queueFrame, queuePlan } from "~/utils/landing-demo/queue";
 
 const props = defineProps<{
   name: string;
@@ -27,104 +25,106 @@ const { tabs, at } = demoTabs(spec);
 const panes = demoPanes(tabs);
 const linesOf = (id: string, code: string) => highlighted.value?.[id] ?? plainLines(code);
 
-const root = useTemplateRef<HTMLElement>("root");
-const plan = spec.type === "queue" ? queuePlan(spec) : undefined;
-const player = useDemoPlayer(root, spec.type === "queue"
-  ? { times: [], end: queuePlan(spec).end, continuous: true }
-  : { times: spec.steps.map((step) => step.at), end: lastStepAt(spec) + 300 });
-const queue = computed(() => (spec.type === "queue" && plan ? queueFrame(spec, plan, player.time.value) : undefined));
-const steps = computed(() => {
-  if (spec.type === "queue") return undefined;
-  if (spec.type === "pins") return demoState(spec.steps, player.time.value);
-  if (spec.type === "chat") return demoState(spec.steps, player.time.value);
-  return demoState(spec.steps, player.time.value);
-});
-const final = spec.type === "pins" ? demoState(spec.steps, Number.POSITIVE_INFINITY) : undefined;
-const litLines = computed(() => queue.value?.lines ?? steps.value?.lines ?? []);
-const lit = computed(() => new Set(litLines.value.map((index) => at[index]).filter((place) => place && place[1] >= 0).map((place) => `${place![0]}:${place![1]}`)));
+const final = demoFinal<object>(spec.steps);
+const patched = <T extends { id: string }>(item: T): T => ({ ...item, ...final.patches.get(item.id) });
+const items = demoItems(spec, at);
+const itemsById = new Map(items.map((item) => [item.id, item]));
+const selected = ref(items[0]?.id);
+const optionId = (id: string) => `vh-demo-${name}-${id}`;
 
-const picked = ref<number>();
-const litTab = computed(() => litLines.value.map((index) => at[index]?.[0]).find((tab) => tab !== undefined && tab >= 0));
-const openTab = computed(() => picked.value ?? litTab.value ?? 0);
+const lit = computed(() => {
+  const places = (itemsById.get(selected.value ?? "")?.lines ?? []).map((index) => at[index]).filter((place) => place && place[1] >= 0);
+  return new Set(places.map((place) => `${place![0]}:${place![1]}`));
+});
+const openTab = ref(items[0]?.primary?.[0] ?? 0);
 const tabLabel = (tab: DemoTab) => (tab.kind === "config" ? configPath.value : tab.path.split("/").at(-1) ?? tab.path);
 const tabItems = computed(() => tabs.map((tab, index) => ({ label: tabLabel(tab), value: String(index) })));
 const selectedTab = computed({
   get: () => String(openTab.value),
   set: (value: string) => {
-    picked.value = Number(value);
+    openTab.value = Number(value);
   },
 });
-const openPath = computed(() => {
-  const tab = tabs[openTab.value];
-  return !tab ? "" : tab.kind === "config" ? configPath.value : tab.path;
-});
+const openPane = computed(() => panes.find((pane) => paneOn(pane)));
+const openPath = computed(() => openPane.value?.path ?? "");
 const paneOn = (pane: DemoPane) => pane.tab === openTab.value && (!pane.framework || pane.framework === frameworkKey.value);
 
-function replay() {
-  picked.value = undefined;
-  player.replay();
+const rowTone = (row: ResultRow) => (row.verdict === "allow" ? "ok" : row.verdict === "deny" ? "err" : row.tone);
+const rows = spec.type === "code-result" || spec.type === "rule" ? spec.rows.map(patched) : [];
+const messages = spec.type === "chat" ? spec.messages : [];
+const surfaces = spec.type === "pins"
+  ? spec.surfaces.map((surface) => ({ ...surface, lines: surface.lines.filter((line) => !line.hidden || final.shown.has(line.id)).map(patched) }))
+  : [];
+
+function describe(id: string): string {
+  const row = rows.find((item) => item.id === id);
+  if (row) return [row.who, row.req, row.status].filter(Boolean).join(" · ");
+  const message: ChatMessage | undefined = messages.find((item) => item.id === id);
+  if (message) return message.role === "tool" ? [message.name, message.status].filter(Boolean).join(" · ") : `${message.who ?? message.role}: ${message.text}`;
+  const line: SurfaceLine | undefined = surfaces.flatMap((surface) => surface.lines).find((item) => item.id === id);
+  return line ? [line.text, line.tag].filter(Boolean).join(" · ") : id;
 }
 
+const status = computed(() => {
+  const index = items.findIndex((item) => item.id === selected.value);
+  if (index < 0) return spec.label;
+  const primary = items[index]?.primary;
+  const tab = primary && tabs[primary[0]];
+  const where = primary && tab?.kind === "file" ? ` · ${tabLabel(tab)} line ${primary[1] + 1}` : "";
+  return `Step ${index + 1} of ${items.length}: ${describe(selected.value!)}${where}`;
+});
+
 const code = useTemplateRef<HTMLElement>("code");
-const activeLine = computed(() => litLines.value.map((index) => at[index]).find((place) => place?.[0] === openTab.value && place[1] >= 0)?.[1]);
-watch([code, openTab, activeLine], ([container, , index]) => {
-  if (index === undefined) return;
-  const pane = container?.querySelector<HTMLElement>(".vh-demo-pane.is-on");
-  const line = pane?.querySelector<HTMLElement>(`[data-line="${index}"]`);
+async function select(id: string) {
+  const item = itemsById.get(id);
+  if (!item) return;
+  selected.value = id;
+  if (item.primary) openTab.value = item.primary[0];
+  await nextTick();
+  const pane = code.value?.querySelector<HTMLElement>(".vh-demo-pane.is-on");
+  const line = pane?.querySelector<HTMLElement>(".vh-demo-ln.is-hot");
   if (!pane || !line || pane.scrollHeight <= pane.clientHeight + 1) return;
   const bounds = pane.getBoundingClientRect();
-  const highlight = line.getBoundingClientRect();
-  if (highlight.top >= bounds.top && highlight.bottom <= bounds.bottom) return;
-  pane.scrollTo({ top: pane.scrollTop + highlight.top - bounds.top - pane.clientHeight / 3, behavior: player.still.value || player.time.value === Number.POSITIVE_INFINITY ? "instant" : "smooth" });
-}, { flush: "post" });
+  const mark = line.getBoundingClientRect();
+  if (mark.top < bounds.top || mark.bottom > bounds.bottom) pane.scrollTo({ top: pane.scrollTop + mark.top - bounds.top - pane.clientHeight / 3, behavior: "instant" });
+}
 
-const isShown = (id: string) => steps.value?.shown.has(id) ?? true;
-const isHot = (id: string) => steps.value?.hot.has(id) ?? false;
-const rowTone = (row: ResultRow) => (row.verdict === "allow" ? "ok" : row.verdict === "deny" ? "err" : row.tone);
-const surfaceLine = (line: SurfaceLine, state = steps.value) => ({ ...line, ...state?.patches.get(line.id) });
+const out = useTemplateRef<HTMLElement>("out");
+function onKeydown(event: KeyboardEvent) {
+  const index = items.findIndex((item) => item.id === selected.value);
+  const next = event.key === "ArrowDown" ? index + 1
+    : event.key === "ArrowUp" ? index - 1
+      : event.key === "Home" ? 0
+        : event.key === "End" ? items.length - 1
+          : event.key === "Enter" || event.key === " " ? index
+            : undefined;
+  if (next === undefined) return;
+  event.preventDefault();
+  const item = items[Math.min(Math.max(next, 0), items.length - 1)];
+  if (!item) return;
+  void select(item.id);
+  out.value?.querySelector<HTMLElement>(`#${CSS.escape(optionId(item.id))}`)?.focus();
+}
 
-const rowSizes = spec.type === "code-result" || spec.type === "rule" ? spec.rows.map((row) => rowStates(row, spec.steps)) : [];
-const rows = computed(() => {
-  if (spec.type !== "code-result" && spec.type !== "rule") return [];
-  const state = demoState(spec.steps, player.time.value);
-  return spec.rows.map((row, index) => {
-    const sizes = rowSizes[index]!;
-    return { id: row.id, layers: [rowAt(row, state), ...(sizes.length > 1 ? sizes : [])] };
-  });
+const option = (id: string) => ({
+  id: optionId(id),
+  role: "option",
+  "aria-selected": itemsById.has(id) ? selected.value === id : undefined,
+  "aria-disabled": itemsById.has(id) ? undefined : true,
+  tabindex: !itemsById.has(id) ? undefined : selected.value === id ? 0 : -1,
+  "data-focus-inset": "",
+  onClick: () => select(id),
 });
-const messageKey = (message: ChatMessage) => message.id;
 
-const hostRows = computed(() => {
-  const providers = spec.hosts.map(([, provider]) => provider ?? "");
-  const rows: { label: string; value: string; off?: boolean }[] = [];
-  if (spec.hosts.length && providers.every((provider) => provider === providers[0])) {
-    rows.push({ label: "Runs on", value: spec.hosts.map(([host]) => host).join(", ") });
-    if (providers[0]) rows.push({ label: "Provider", value: providers[0] });
-  }
-  else for (const [host, provider] of spec.hosts) rows.push({ label: host, value: provider ?? "" });
-  if (spec.off.length) rows.push({ label: "Not on", value: spec.off.join(", "), off: true });
-  return rows;
-});
+const hosts = demoHosts(name, spec);
 </script>
 
 <template>
-  <figure ref="root" class="vh-demo not-prose" :data-state="player.state.value" :aria-label="spec.summary">
+  <figure class="vh-demo not-prose" :aria-label="spec.summary">
     <div class="vh-demo-frame">
       <div class="vh-demo-head">
-        <UTabs v-model="selectedTab" :items="tabItems" :content="false" class="vh-demo-tabs items-start font-mono" aria-label="Example files" />
-        <UButton
-          v-if="!player.still.value"
-          class="vh-demo-replay"
-          variant="ghost"
-          size="xs"
-          color="neutral"
-          icon="i-lucide-rotate-ccw"
-          aria-label="Replay"
-          :disabled="player.state.value === 'idle'"
-          @click="replay"
-        >
-          <span class="vh-demo-replay-label">Replay</span>
-        </UButton>
+        <UTabs v-model="selectedTab" :items="tabItems" :content="false" class="vh-demo-tabs font-mono" aria-label="Example files" />
+        <CopyButton v-if="openPane" :key="openPane.id" :value="openPane.code" size="xs" :aria-label="`Copy ${openPath}`" />
       </div>
       <div class="vh-demo-sub">
         <span class="vh-demo-path">{{ openPath }}</span>
@@ -132,7 +132,7 @@ const hostRows = computed(() => {
         <span class="vh-demo-label">{{ spec.label }}</span>
       </div>
       <div class="vh-demo-body">
-        <div ref="code" class="vh-demo-code" data-motion="none">
+        <div ref="code" class="vh-demo-code">
           <pre
             v-for="pane in panes"
             :key="pane.id"
@@ -152,25 +152,23 @@ const hostRows = computed(() => {
           /></code></pre>
         </div>
 
-        <div class="vh-demo-out" data-motion="none">
-          <QueueStage v-if="spec.type === 'queue' && queue" :spec="spec" :frame="queue" />
+        <div ref="out" class="vh-demo-out">
+          <p class="vh-demo-status" aria-live="polite">{{ status }}</p>
 
-          <ol v-else-if="spec.type === 'code-result' || spec.type === 'rule'" class="vh-demo-rows">
-            <li v-for="row in rows" :key="row.id" class="vh-demo-row vh-demo-it" :class="{ 'is-in': isShown(row.id), 'is-hot': isHot(row.id) }">
-              <div v-for="(item, layer) in row.layers" :key="layer" class="vh-demo-row-state" :class="{ 'is-size': layer > 0 }" :aria-hidden="layer > 0 || undefined">
-                <div class="vh-demo-row-top">
-                  <span v-if="item.who" class="vh-demo-row-who">{{ item.who }}</span>
-                  <span class="vh-demo-row-req">{{ item.req }}</span>
-                  <span v-if="item.status" class="vh-demo-row-status" :class="[rowTone(item) && `is-${rowTone(item)}`, { 'is-verdict': item.verdict }]">{{ item.status }}</span>
-                </div>
-                <div v-if="item.body" class="vh-demo-row-body">{{ item.body }}</div>
-                <div v-if="item.note" class="vh-demo-row-note">{{ item.note }}</div>
+          <ol v-if="rows.length" class="vh-demo-rows" role="listbox" aria-label="Result" @keydown="onKeydown">
+            <li v-for="row in rows" :key="row.id" class="vh-demo-row vh-demo-option" v-bind="option(row.id)">
+              <div class="vh-demo-row-top">
+                <span v-if="row.who" class="vh-demo-row-who">{{ row.who }}</span>
+                <span class="vh-demo-row-req">{{ row.req }}</span>
+                <span v-if="row.status" class="vh-demo-row-status" :class="rowTone(row) && `is-${rowTone(row)}`">{{ row.status }}</span>
               </div>
+              <div v-if="row.body" class="vh-demo-row-body">{{ row.body }}</div>
+              <div v-if="row.note" class="vh-demo-row-note">{{ row.note }}</div>
             </li>
           </ol>
 
-          <ol v-else-if="spec.type === 'chat'" class="vh-demo-chat">
-            <li v-for="message in spec.messages" :key="messageKey(message)" class="vh-demo-msg vh-demo-it" :class="[`is-${message.role}`, { 'is-in': isShown(message.id), 'is-hot': isHot(message.id) }]">
+          <ol v-else-if="messages.length" class="vh-demo-chat" role="listbox" aria-label="Conversation" @keydown="onKeydown">
+            <li v-for="message in messages" :key="message.id" class="vh-demo-msg vh-demo-option" :class="`is-${message.role}`" v-bind="option(message.id)">
               <div v-if="message.role === 'tool'" class="vh-demo-tool">
                 <div class="vh-demo-tool-head">
                   <span class="vh-demo-tool-name">{{ message.name }}</span>
@@ -185,36 +183,31 @@ const hostRows = computed(() => {
             </li>
           </ol>
 
-          <div v-else-if="spec.type === 'pins'" class="vh-demo-pins">
-            <!-- The final frame is drawn once more, hidden, in the same cell: a step that adds a tag cannot make it taller. -->
-            <div v-for="layer in ['live', 'size']" :key="layer" class="vh-demo-surfaces" :class="{ 'is-size': layer === 'size', 'is-two': spec.surfaces.length > 1 }" :aria-hidden="layer === 'size' || undefined">
-              <div v-for="surface in spec.surfaces" :key="surface.id" class="vh-demo-surface">
-                <div class="vh-demo-surface-title"><span>{{ surface.title }}</span><span v-if="surface.meta">{{ surface.meta }}</span></div>
-                <div class="vh-demo-surface-lines">
-                  <div
-                    v-for="line in surface.lines.map((item) => surfaceLine(item, layer === 'size' ? final : steps))"
-                    :key="line.id"
-                    class="vh-demo-sl"
-                    :class="{ 'vh-demo-it': line.hidden, 'is-in': layer === 'size' || !line.hidden || isShown(line.id), 'is-hot': layer === 'live' && isHot(line.id), 'is-dim': line.cls === 'dim' }"
-                  >
-                    <span v-if="line.box !== undefined" class="vh-demo-box" :class="{ 'is-on': line.box }" aria-hidden="true" />
-                    <span class="vh-demo-sl-text">{{ line.text }}</span>
-                    <span v-if="line.tag" class="vh-demo-tag">{{ line.tag }}</span>
-                  </div>
+          <div v-else class="vh-demo-surfaces" :class="{ 'is-two': surfaces.length > 1 }" role="listbox" aria-label="Result" @keydown="onKeydown">
+            <div v-for="surface in surfaces" :key="surface.id" class="vh-demo-surface" role="group" :aria-label="demoSurfaceLabel(surface)">
+              <div class="vh-demo-surface-title" aria-hidden="true">
+                <span>{{ surface.title }}</span><span v-if="surface.meta">{{ surface.meta }}</span>
+              </div>
+              <div class="vh-demo-surface-lines">
+                <div v-for="line in surface.lines" :key="line.id" class="vh-demo-sl vh-demo-option" :class="{ 'is-dim': line.cls === 'dim' }" v-bind="option(line.id)">
+                  <span v-if="line.box !== undefined" class="vh-demo-box" :class="{ 'is-on': line.box }" aria-hidden="true" />
+                  <span class="vh-demo-sl-text">{{ line.text }}</span>
+                  <UBadge v-if="line.tag" :label="line.tag" class="vh-demo-tag" />
                 </div>
               </div>
             </div>
           </div>
         </div>
       </div>
-    </div>
 
-    <dl v-if="hostRows.length" class="vh-demo-hosts">
-      <div v-for="row in hostRows" :key="row.label" :class="{ 'is-off': row.off }">
-        <dt>{{ row.label }}</dt>
-        <dd>{{ row.value }}</dd>
-      </div>
-    </dl>
+      <ul v-if="hosts.length" class="vh-demo-hosts" aria-label="Hosts">
+        <li v-for="row in hosts" :key="row.host" :class="{ 'is-off': row.status === 'not supported' }">
+          <span class="vh-demo-host">{{ row.host }}</span>
+          <span class="vh-demo-provider">{{ row.provider }}</span>
+          <UBadge v-if="row.status" :label="row.status" class="vh-demo-host-status" />
+        </li>
+      </ul>
+    </div>
   </figure>
 </template>
 
@@ -247,24 +240,6 @@ const hostRows = computed(() => {
   scrollbar-width: none;
 }
 
-.vh-demo-tabs :deep([data-slot="list"]) {
-  width: max-content;
-  min-width: 100%;
-}
-
-.vh-demo-tabs :deep([data-slot="trigger"]) {
-  flex: none;
-}
-
-.vh-demo-replay {
-  flex: none;
-  transition: opacity 200ms ease;
-}
-
-.vh-demo[data-state="idle"] .vh-demo-replay {
-  opacity: 0;
-}
-
 .vh-demo-sub {
   display: flex;
   min-height: 2.25rem;
@@ -287,32 +262,12 @@ const hostRows = computed(() => {
 
 .vh-demo-label {
   margin-left: auto;
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 @container (max-width: 30rem) {
-  .vh-demo-label,
-  .vh-demo-replay-label {
+  .vh-demo-label {
     display: none;
-  }
-
-  .vh-demo-tabs :deep([data-slot="list"]) {
-    width: 100%;
-    flex-wrap: wrap;
-  }
-
-  .vh-demo-tabs :deep([data-slot="indicator"]) {
-    display: none;
-  }
-
-  .vh-demo-tabs :deep([data-slot="trigger"]) {
-    padding-inline: 0.5rem;
-    font-size: 0.75rem;
-  }
-
-  .vh-demo-tabs :deep([data-slot="trigger"][aria-selected="true"]) {
-    box-shadow: inset 0 -2px var(--ui-text-highlighted);
   }
 }
 
@@ -373,34 +328,31 @@ const hostRows = computed(() => {
   text-indent: -4ch;
   white-space: pre-wrap;
   box-shadow: inset 2px 0 0 transparent;
-  transition: background-color 200ms ease-out, box-shadow 200ms ease-out;
 }
 
 .vh-demo-ln.is-hot {
-  --vh-mark: color-mix(in srgb, var(--ui-text-highlighted) 8%, transparent);
-  background-image: linear-gradient(var(--vh-mark), var(--vh-mark));
+  background-image: linear-gradient(var(--vh-line-mark), var(--vh-line-mark));
   box-shadow: inset 2px 0 0 var(--ui-text-highlighted);
 }
 
-/* The result and its hidden size copy share one grid cell, so the area has its final size from the first frame. */
 .vh-demo-out {
   display: grid;
   min-width: 0;
   align-content: start;
   grid-template-columns: minmax(0, 1fr);
+  gap: 0.625rem;
   padding: 0.875rem;
 }
 
-.vh-demo-out:has(.vq) {
-  padding: 1rem 0 0.625rem;
-}
-
-.vh-demo-it {
-  transition: opacity 220ms ease-out, background-color 200ms ease-out, border-color 200ms ease-out;
-}
-
-.vh-demo-it:not(.is-in) {
-  opacity: 0;
+/* One line, always: a long step label is cut, so picking a step never moves the rows below. */
+.vh-demo-status {
+  margin: 0;
+  overflow: hidden;
+  color: var(--ui-text-muted);
+  font-size: 0.75rem;
+  line-height: 1.25rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .vh-demo-rows,
@@ -413,9 +365,15 @@ const hostRows = computed(() => {
   list-style: none;
 }
 
+.vh-demo-option[aria-selected] {
+  cursor: pointer;
+}
+
+.vh-demo-option[aria-selected="false"]:hover {
+  background: var(--ui-bg-elevated);
+}
+
 .vh-demo-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
   border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius);
   padding: 0.5rem 0.625rem;
@@ -424,18 +382,10 @@ const hostRows = computed(() => {
   line-height: 1.55;
 }
 
-.vh-demo-row-state {
-  grid-area: 1 / 1;
-  min-width: 0;
-}
-
-.vh-demo-row-state.is-size {
-  visibility: hidden;
-  pointer-events: none;
-}
-
-.vh-demo-row.is-hot,
-.vh-demo-msg.is-hot .vh-demo-tool {
+.vh-demo-row[aria-selected="true"],
+.vh-demo-msg[aria-selected="true"] .vh-demo-tool,
+.vh-demo-msg.is-agent[aria-selected="true"],
+.vh-demo-sl[aria-selected="true"] {
   border-color: var(--ui-border-inverted);
   background: var(--ui-bg-elevated);
 }
@@ -466,20 +416,6 @@ const hostRows = computed(() => {
   white-space: nowrap;
 }
 
-.vh-demo-row-status.is-verdict {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-}
-
-.vh-demo-row-status.is-verdict::before {
-  width: 6px;
-  height: 6px;
-  border-radius: 99px;
-  background: currentColor;
-  content: "";
-}
-
 .vh-demo .is-ok {
   color: var(--vh-text-success);
 }
@@ -504,6 +440,7 @@ const hostRows = computed(() => {
   display: grid;
   max-width: 92%;
   gap: 3px;
+  border-radius: var(--ui-radius);
 }
 
 .vh-demo-msg.is-user {
@@ -513,6 +450,10 @@ const hostRows = computed(() => {
 
 .vh-demo-msg.is-tool {
   max-width: 100%;
+}
+
+.vh-demo-msg.is-agent {
+  padding: 0.25rem 0.375rem;
 }
 
 .vh-demo-msg-who {
@@ -534,13 +475,16 @@ const hostRows = computed(() => {
   text-align: left;
 }
 
+.vh-demo-msg.is-user[aria-selected="true"] .vh-demo-msg-text {
+  box-shadow: inset 0 0 0 1px var(--ui-border-inverted);
+}
+
 .vh-demo-tool {
   border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius);
   font-family: var(--font-mono);
   font-size: 0.8125rem;
   line-height: 1.55;
-  transition: background-color 200ms ease-out, border-color 200ms ease-out;
 }
 
 .vh-demo-tool-head {
@@ -560,32 +504,19 @@ const hostRows = computed(() => {
   color: var(--ui-text-dimmed);
 }
 
-.vh-demo-pins {
-  display: grid;
-}
-
 .vh-demo-surfaces {
   display: grid;
-  grid-area: 1 / 1;
   grid-template-columns: minmax(0, 1fr);
   gap: 0.625rem;
 }
 
-.vh-demo-surfaces.is-two {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.vh-demo-surfaces.is-size {
-  visibility: hidden;
-  pointer-events: none;
-}
-
-.vh-demo-surfaces.is-size * {
-  transition: none;
+@container (min-width: 30rem) {
+  .vh-demo-surfaces.is-two {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .vh-demo-surface {
-  min-height: 8rem;
   overflow: hidden;
   border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius);
@@ -610,7 +541,7 @@ const hostRows = computed(() => {
 .vh-demo-surface-lines {
   display: grid;
   gap: 2px;
-  padding: 0.5rem 0.625rem 0;
+  padding: 0.5rem 0.375rem 0;
   font-size: 0.8125rem;
   line-height: 1.55;
 }
@@ -619,18 +550,15 @@ const hostRows = computed(() => {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  border-radius: 3px;
-}
-
-.vh-demo-sl.is-hot {
-  background: var(--ui-bg-elevated);
-  box-shadow: -4px 0 0 var(--ui-bg-elevated), 4px 0 0 var(--ui-bg-elevated);
+  border-radius: calc(var(--ui-radius) * 0.75);
+  padding: 0.125rem 0.25rem;
 }
 
 .vh-demo-sl.is-dim {
   color: var(--ui-text-dimmed);
 }
 
+/* A picture of a checked item in the sample app, not a control. */
 .vh-demo-box {
   position: relative;
   width: 12px;
@@ -638,7 +566,6 @@ const hostRows = computed(() => {
   flex: none;
   border-radius: 3px;
   box-shadow: inset 0 0 0 1.5px var(--ui-text-dimmed);
-  transition: background-color 150ms ease, box-shadow 150ms ease;
 }
 
 .vh-demo-box.is-on {
@@ -669,56 +596,64 @@ const hostRows = computed(() => {
 
 .vh-demo-tag {
   margin-left: auto;
-  border-radius: 4px;
-  box-shadow: inset 0 0 0 1px var(--ui-border-accented);
-  padding: 1px 6px;
-  color: var(--ui-text-muted);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-  line-height: 1.4;
-  white-space: nowrap;
+  flex: none;
 }
 
-/* Hosts and their provider, as rows in one tone: no row looks like a link. */
+/* Hosts, their provider, and what the host needs, as rows in one tone: no row looks like a link. */
 .vh-demo-hosts {
   display: grid;
-  max-width: 28rem;
-  grid-template-columns: max-content minmax(0, 1fr);
-  margin: 1rem 0 0;
-  border-top: 1px solid var(--ui-border);
-  font-size: 0.8125rem;
-}
-
-.vh-demo-hosts > div {
-  display: contents;
-}
-
-.vh-demo-hosts dt,
-.vh-demo-hosts dd {
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  column-gap: 1.5rem;
   margin: 0;
-  border-bottom: 1px solid var(--ui-border);
+  border-top: 1px solid var(--ui-border);
+  padding: 0.25rem 0.875rem;
+  font-size: 0.8125rem;
+  list-style: none;
+}
+
+.vh-demo-hosts > li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  border-bottom: 1px solid var(--ui-border-muted);
   padding: 0.375rem 0;
 }
 
-.vh-demo-hosts dt {
-  padding-right: 1.5rem;
+.vh-demo-hosts > li:last-child {
+  border-bottom: 0;
+}
+
+.vh-demo-host {
   color: var(--ui-text-highlighted);
 }
 
-.vh-demo-hosts dd {
+.vh-demo-provider {
   color: var(--ui-text-muted);
 }
 
-.vh-demo-hosts .is-off dt,
-.vh-demo-hosts .is-off dd {
+.vh-demo-hosts .is-off .vh-demo-host {
   color: var(--ui-text-dimmed);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .vh-demo-frame *,
-  .vh-demo-frame *::before,
-  .vh-demo-frame *::after {
-    transition: none !important;
+.vh-demo-host-status {
+  grid-column: 3;
+  justify-self: end;
+}
+
+@container (max-width: 30rem) {
+  .vh-demo-hosts {
+    grid-template-columns: minmax(0, 1fr) max-content;
+  }
+
+  .vh-demo-provider {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .vh-demo-host-status {
+    grid-column: 2;
+    grid-row: 1 / span 2;
   }
 }
 </style>

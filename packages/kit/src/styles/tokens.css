@@ -76,6 +76,8 @@
   --vh-text-warning: oklch(0.473 0.137 46.201);
   --vh-text-success: oklch(0.508 0.118 165.612);
   --vh-text-info: oklch(0.5 0.134 242.749);
+  /* A code line that a demo or a diff marks. It reads --foreground, so it switches with the mode. */
+  --vh-line-mark: color-mix(in oklab, var(--foreground) 8%, transparent);
 
   /* The app loads the fonts. Without Geist, the system font takes over. */
   --font-sans: "Geist Variable", "Geist", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;

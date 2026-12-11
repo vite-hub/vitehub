@@ -1,10 +1,10 @@
-import type { QueueSpec } from "../types";
+import type { CodeResultSpec } from "../types";
 
-const spec: QueueSpec = {
+const spec: CodeResultSpec = {
   "key": "queue",
-  "type": "queue",
+  "type": "code-result",
   "label": "Node · local driver",
-  "summary": "Each route returns when the queue accepts the job. Playback compresses the reminder's 10-minute delay and simulates a failure on Ben's first attempt. The sample consumer logs the payload instead of sending email.",
+  "summary": "Each route returns when the queue accepts the job. The consumer runs later. In this example Ben's first attempt fails and the queue retries it, and the reminder runs 10 minutes after its request. The sample consumer logs the payload instead of sending email.",
   "files": [
     {
       "path": "server/api/signup.post.ts",
@@ -46,41 +46,64 @@ const spec: QueueSpec = {
       ]
     }
   ],
-  "scale": 0.5,
-  "runLines": [
-    4,
-    5
-  ],
-  "retryLines": [
-    4
-  ],
-  "finalLines": [
-    5
-  ],
-  "finalNote": [
-    "ben · attempts 2",
-    "ben retried"
-  ],
-  "heads": {
-    "routes": [
-      "useQueue('welcome-email').send(…)",
-      "useQueue().send()"
-    ],
-    "queue": "welcome-email",
-    "consumer": "queues/welcome-email.ts"
-  },
-  "routes": [
+  "rows": [
     {
-      "path": "POST /api/signup",
-      "y": -40,
-      "callLines": [0, 2]
+      "id": "signup",
+      "who": "ada, ben",
+      "req": "POST /api/signup",
+      "status": "accepted",
+      "tone": "ok",
+      "note": "Each request returns when the queue accepts its job."
     },
     {
-      "path": "POST /api/reminder",
-      "y": 40,
-      "callLines": [8, 9],
-      "waitMs": 2800
+      "id": "reminder",
+      "who": "cy",
+      "req": "POST /api/reminder",
+      "status": "accepted",
+      "tone": "ok",
+      "note": "The job waits 10 minutes before it runs."
+    },
+    {
+      "id": "ada",
+      "who": "ada",
+      "req": "welcome-email",
+      "status": "done",
+      "tone": "ok",
+      "body": "attempts 1"
+    },
+    {
+      "id": "ben-1",
+      "who": "ben",
+      "req": "welcome-email",
+      "status": "failed",
+      "tone": "err",
+      "body": "attempts 1",
+      "note": "The queue retries the job."
+    },
+    {
+      "id": "ben-2",
+      "who": "ben",
+      "req": "welcome-email",
+      "status": "done",
+      "tone": "ok",
+      "body": "attempts 2"
+    },
+    {
+      "id": "cy",
+      "who": "10 minutes later",
+      "req": "welcome-email · cy",
+      "status": "done",
+      "tone": "ok",
+      "body": "attempts 1"
     }
+  ],
+  "steps": [
+    { "line": [0, 2], "show": "signup", "hot": "signup" },
+    { "line": [8, 9], "show": "reminder", "hot": "reminder" },
+    { "line": [4, 5], "show": "ada", "hot": "ada" },
+    { "line": 4, "show": "ben-1", "hot": "ben-1" },
+    { "line": 5, "show": "ben-2", "hot": "ben-2" },
+    { "line": [4, 5], "show": "cy", "hot": "cy" }
   ],
   "hosts": [
     [
@@ -94,10 +117,14 @@ const spec: QueueSpec = {
     [
       "Vercel",
       "Vercel Queues"
+    ],
+    [
+      "Netlify",
+      "Async Workloads",
+      "needs configuration"
     ]
   ],
   "off": [
-    "Netlify",
     "Deno"
   ]
 };

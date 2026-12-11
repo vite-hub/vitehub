@@ -63,7 +63,6 @@ const spec: RuleSpec = {
   ],
   "steps": [
     {
-      "at": 300,
       "line": [
         0,
         4
@@ -72,7 +71,6 @@ const spec: RuleSpec = {
       "hot": "a1"
     },
     {
-      "at": 1300,
       "line": [
         0,
         4
@@ -81,7 +79,6 @@ const spec: RuleSpec = {
       "hot": "a2"
     },
     {
-      "at": 2400,
       "line": [
         1,
         2
@@ -90,7 +87,6 @@ const spec: RuleSpec = {
       "hot": "a3"
     },
     {
-      "at": 3700,
       "line": [
         0,
         4
