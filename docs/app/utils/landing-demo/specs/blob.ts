@@ -51,7 +51,6 @@ const spec: CodeResultSpec = {
   ],
   "steps": [
     {
-      "at": 300,
       "line": [
         0,
         3
@@ -60,7 +59,6 @@ const spec: CodeResultSpec = {
       "hot": "png"
     },
     {
-      "at": 1500,
       "line": [
         4,
         5
@@ -68,12 +66,10 @@ const spec: CodeResultSpec = {
       "hot": "png"
     },
     {
-      "at": 2700,
       "line": 9,
       "hot": "png"
     },
     {
-      "at": 3900,
       "line": [
         4,
         8
