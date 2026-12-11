@@ -165,10 +165,16 @@ export function createFolderPresenceCheck(root: string, ops: FolderPresenceOps) 
       cache.delete(folderKey)
     }
 
-    await checkFoldersRoot()
     const target = folderWitnessPath(root, folderKey)
-    await ops.assertNoSymlinkPath(root, dirname(target))
-    const stored = await ops.readSidecarFile(root, target)
+    let stored: string | undefined
+    try {
+      await checkFoldersRoot()
+      await ops.assertNoSymlinkPath(root, dirname(target))
+      stored = await ops.readSidecarFile(root, target)
+    }
+    catch (error) {
+      if (!ops.isReadOnly(error)) throw error
+    }
     if (stored !== undefined && stored !== cached) {
       if (await isValidWitness(parentDir, parentKey, folderKey, stored, ops.hasFolderObject)) {
         cache.set(folderKey, stored)

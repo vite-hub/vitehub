@@ -576,6 +576,7 @@ async function readDirectory(root: string, dir: string): Promise<Dirent[]> {
 
 interface ListScope {
   after: string
+  atPageLimit: () => boolean
   folded: boolean
   folderHasBlob: (parentDir: string, parentKey: string, folderPath: string, folderKey: string) => Promise<boolean>
   hasFolderObject: (key: string) => Promise<boolean>
@@ -636,6 +637,10 @@ async function* walkKeys(root: string, scope: ListScope, dir = root, dirKey = ""
     if (child.key < scope.after && !scope.after.startsWith(child.key)) continue
     const path = resolve(dir, child.name)
     if (scope.folded && belowPrefix) {
+      if (scope.atPageLimit()) {
+        if (await scope.folderHasBlob(dir, dirKey, path, child.key)) yield { folder: true, key: child.key }
+        continue
+      }
       const { batch, nextIndex } = await collectFoldedFolderBatch(dir, children, index, scope.prefix, scope.after, scope.hasFolderObject)
       index = nextIndex
       const present = await Promise.all(batch.map(entry => scope.folderHasBlob(dir, dirKey, entry.path, entry.key)))
@@ -672,17 +677,18 @@ async function listKeys(root: string, options: BlobListOptions, after: string): 
   const folded = Boolean(options.folded)
   const folders: string[] = []
   const selected: string[] = []
+  const atPageLimit = () => selected.length >= limit && (limit > 0 || !folded)
   const hasFolderObject = folderObjectIndex(root)
   const folderHasBlob = createFolderPresenceCheck(root, {
     ...folderIndexOps,
     findFirstBlob: (dir, dirKey) => findFirstBlob(root, dir, dirKey, hasFolderObject),
     hasFolderObject,
   })
-  const keys = walkKeys(root, { after, folded, folderHasBlob, hasFolderObject, prefix: options.prefix || "" })
+  const keys = walkKeys(root, { after, atPageLimit, folded, folderHasBlob, hasFolderObject, prefix: options.prefix || "" })
   let hasMore = false
 
   for await (const item of keys) {
-    if (selected.length >= limit && (limit > 0 || !folded)) {
+    if (atPageLimit()) {
       hasMore = true
       break
     }

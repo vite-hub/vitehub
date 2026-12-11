@@ -1,11 +1,11 @@
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 import { afterEach, describe, expect, it } from "vitest"
 
 import { createDriver } from "../src/drivers/fs.ts"
-import { clearFolderWitnessCache } from "../src/internal/fs-folder-index.ts"
+import { clearFolderWitnessCache, folderWitnessPath } from "../src/internal/fs-folder-index.ts"
 
 const tempDirs: string[] = []
 const readOnlyDirs: string[] = []
@@ -142,6 +142,35 @@ describe("fs blob driver folded list folder index", () => {
       ...Array.from({ length: 5 }, (_, index) => driver.delete(`race/extra-${index}.txt`)),
     ])
     await expect(driver.list({ folded: true })).resolves.toMatchObject({ folders: [] })
+  })
+
+  it.skipIf(!canTestReadOnly)("stops folded lookahead before an unreadable folder beyond the page boundary", async () => {
+    const { base, driver } = await createStore()
+    const unreadable = join(base, "c")
+    await mkdir(join(base, "b"))
+    await mkdir(unreadable)
+    await writeFile(join(base, "a.txt"), "data")
+    await writeFile(join(base, "b", "file.txt"), "data")
+    readOnlyDirs.push(unreadable)
+    await chmod(unreadable, 0o000)
+
+    const page = await driver.list({ folded: true, limit: 1 })
+    expect(page.items.map(item => item.pathname)).toEqual(["a.txt"])
+    expect(page.folders).toEqual([])
+    expect(page.cursor).toEqual(expect.any(String))
+    await expect(driver.list({ folded: true, limit: 1, cursor: page.cursor })).rejects.toMatchObject({ code: "EACCES" })
+  })
+
+  it.skipIf(!canTestReadOnly).each(["witness", "shard"])("falls back when the index %s is unreadable", async (target) => {
+    const { base, driver } = await createStore()
+    await driver.put("docs/file.txt", "data")
+    clearFolderWitnessCache(base)
+    const witness = folderWitnessPath(base, "docs/")
+    const unreadable = target === "witness" ? witness : dirname(witness)
+    readOnlyDirs.push(unreadable)
+    await chmod(unreadable, 0o000)
+
+    await expect(driver.list({ folded: true })).resolves.toMatchObject({ folders: ["docs/"], items: [] })
   })
 
   it.skipIf(!canTestReadOnly)("lists unindexed pre-existing folders in a read-only store", async () => {
