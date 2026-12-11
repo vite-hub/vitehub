@@ -37,7 +37,9 @@ function store(key: string, value: string): void {
   try {
     sessionStorage.setItem(key, value)
   }
-  catch {}
+  catch {
+    // Storage may be disabled or full; scroll restoration is best-effort.
+  }
 }
 
 function keepScroll(): void {
@@ -50,7 +52,9 @@ function restoreScroll(): void {
   try {
     sessionStorage.removeItem(scrollKey)
   }
-  catch {}
+  catch {
+    // Storage may be unavailable; still restore the parsed scroll position below.
+  }
   let scroll: unknown
   try {
     scroll = JSON.parse(value)

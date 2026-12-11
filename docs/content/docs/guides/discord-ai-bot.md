@@ -13,7 +13,7 @@ Create a Discord application, turn on the Message Content intent, and add `disco
 
 A [Discord bot](https://discord.com/developers/docs/intro) is the bot user of a Discord application. Discord does not send chat messages to a webhook. A bot gets them through the [Gateway](https://discord.com/developers/docs/events/gateway), a WebSocket that stays open. The HTTP interactions endpoint gets only slash commands, buttons, and other interactions.
 
-In ViteHub, the bot is a [Channel](/docs/agents/channels) of an Agent: a way for messages to reach it. `discord()` builds a [Chat SDK](https://chat-sdk.dev) Discord adapter. On the `node` host, a Nitro plugin opens the Gateway at server start, reopens it every 9 minutes, and closes it at stop. Each accepted message starts one Agent run (Invocation). In a server channel, the answer goes in a thread.
+In ViteHub, the bot is a [Channel](/docs/channels/agent-channels) of an Agent: a way for messages to reach it. `discord()` builds a [Chat SDK](https://chat-sdk.dev) Discord adapter. On the `node` host, a Nitro plugin opens the Gateway at server start, reopens it every 9 minutes, and closes it at stop. Each accepted message starts one Agent run (Invocation). In a server channel, the answer goes in a thread.
 
 ## Create the Discord application
 
@@ -119,7 +119,7 @@ DISCORD_APPLICATION_ID=your-application-id
 AI_GATEWAY_API_KEY=your-ai-gateway-key
 ```
 
-Do not commit `.env`. See [Channel Env](/docs/agents/channels#channel-env).
+Do not commit `.env`. See [Channel Env](/docs/channels/agent-channels#channel-env).
 
 ## Test the bot locally
 
@@ -135,7 +135,7 @@ Check what ViteHub found:
 pnpm vitehub agent get assistant --dev --url http://localhost:3000
 ```
 
-If the bot does not answer, look for `[vitehub:agent] Discord Gateway listener failed and will retry.` in the server log. ViteHub retries 5 seconds after a failure. Listener start, stop, and failure events also show in the JSON logs under the `vitehub.channel.listener` scope. See [Inspect delivery custody](/docs/agents/channel-messages#inspect-delivery-custody).
+If the bot does not answer, look for `[vitehub:agent] Discord Gateway listener failed and will retry.` in the server log. ViteHub retries 5 seconds after a failure. Listener start, stop, and failure events also show in the JSON logs under the `vitehub.channel.listener` scope. See [Inspect delivery custody](/docs/channels/messages#inspect-delivery-custody).
 
 ## Deploy the bot
 
@@ -195,7 +195,7 @@ ViteHub does not call this route. Call it on a timer that overlaps the listener 
 
 ## Limits
 
-- **Mentions.** In a direct message, the bot answers every message. In a server channel, it answers only messages that mention it, and it answers in a new thread. To also answer replies in that thread without a mention, set `messages: { replyToSubscribedThreads: true }`. Read [Answer replies in subscribed threads](/docs/agents/channel-messages#answer-replies-in-subscribed-threads).
+- **Mentions.** In a direct message, the bot answers every message. In a server channel, it answers only messages that mention it, and it answers in a new thread. To also answer replies in that thread without a mention, set `messages: { replyToSubscribedThreads: true }`. Read [Answer replies in subscribed threads](/docs/channels/messages#answer-replies-in-subscribed-threads).
 - **Other bots.** ViteHub ignores messages from other bots. Set `messages: { allowBots: true }` to change this.
 - **Allowed users.** The `access()` allow-list checks provider-derived invoker IDs. It does not authenticate a user with your app. A Discord user ID alone is not a trusted application identity. Before the Agent reads private data, authenticate the user with your app and resolve a trusted [Invoker](/docs/agents/trusted-invokers).
 - **Slash commands.** The Agent answers chat messages. ViteHub does not register slash commands for you.
@@ -204,7 +204,7 @@ ViteHub does not call this route. Call it on a timer that overlaps the listener 
 
 ## Next steps
 
-- [Agent Channels](/docs/agents/channels): admission, delivery, attachments, and Channel instructions.
+- [Agent Channels](/docs/channels/agent-channels): admission, delivery, attachments, and Channel instructions.
 - [Trusted Invokers](/docs/agents/trusted-invokers): pass a trusted identity to the Agent.
 - [Learn to build with Agents](/docs/agents/get-started): add tools and Workspaces to the same Agent.
 - [Build an AI Slack bot](/docs/guides/slack-ai-bot) and [Build an AI Telegram bot](/docs/guides/telegram-ai-bot) with the same Agent file.
