@@ -151,10 +151,9 @@ function isOutboxMessage(value: unknown): value is CommentsOutboxMessage {
 }
 
 function copyEntry(entry: CommentsOutboxEntry): CommentsOutboxEntry {
-  // SAFETY: `JSON.parse` returns what `JSON.stringify` wrote, which has the shape of `input`.
   const input: CommentsOutboxEntry["input"] = JSON.parse(JSON.stringify(entry.input))
-  // SAFETY: the copy of `input` keeps the kind of the entry.
   const subject = entry.kind === "reply" && entry.subject ? { kind: entry.subject.kind, id: entry.subject.id } : undefined
+  // SAFETY: Cloned input and optional reply subject preserve the original CommentsOutboxEntry variant.
   return { ...entry, input, files: [...entry.files], ...(subject ? { subject } : {}), ...(entry.uploaded ? { uploaded: [...entry.uploaded] } : {}), ...(entry.error ? { error: { ...entry.error } } : {}) } as CommentsOutboxEntry
 }
 
