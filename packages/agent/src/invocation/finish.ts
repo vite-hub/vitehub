@@ -386,10 +386,11 @@ export async function finishAgentInvocation<
             )
           : await runFinishActivity(
               teardownActivity,
-              // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+              // SAFETY: Finish extension providers erase TRuntimeConfig and CALL_OPTIONS on the finish event base.
               () => createAgentInvocationExtensions(eventBase as never, finishExtensionProviders),
             )
-        const finishEvent = { ...eventBase, extensions }
+        // SAFETY: Combining eventBase with resolved extensions satisfies AgentFinishEvent for this invocation.
+        const finishEvent = { ...eventBase, extensions } as AgentFinishEvent<TRuntimeConfig, CALL_OPTIONS>
         const chatFinish = extensions.get("chat")
         if (chatFinish && isRuntimeObject(chatFinish)) {
           setChatFinishDirectReplyTrace(chatFinish, message => async (capture) => {
@@ -422,8 +423,7 @@ export async function finishAgentInvocation<
         const activeDeliveryProviders = await runFinishActivity(
           deliveryActivity,
           () => {
-            // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-            return activeFinishDeliveryEffectProviders(context, finishEvent as never)
+            return activeFinishDeliveryEffectProviders(context, finishEvent)
               .filter(provider => !hasDurableFailureDelivery || !isDurableChatErrorFallbackEffect(provider))
           },
         )
@@ -432,18 +432,15 @@ export async function finishAgentInvocation<
           await runFinishActivity(
             deliveryActivity,
             async () => {
-              // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-              await applyDurableFailureDeliveryEffects(activeDeliveryProviders, finishEvent as never, context, durableFailureDeadline)
+              await applyDurableFailureDeliveryEffects(activeDeliveryProviders, finishEvent, context, durableFailureDeadline)
             },
           )
         }
         else {
           await runFinishActivity(deliveryActivity, async () => {
-            // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-            const finishIntents = await resolveFinishDeliveryEffectIntents(activeDeliveryProviders, finishEvent as never, context)
+            const finishIntents = await resolveFinishDeliveryEffectIntents(activeDeliveryProviders, finishEvent, context)
             for (const intent of finishIntents) {
-              // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-              await applyChannelDeliveryEffectIntents(context, [intent], finishEvent as never)
+              await applyChannelDeliveryEffectIntents(context, [intent], finishEvent)
             }
           })
         }
@@ -457,9 +454,9 @@ export async function finishAgentInvocation<
             phase: failed ? "error" : "finish",
           }, async () => {
             outcomeHookResult = await runInAgentInvocationScope(agentInvocationScope(context), async () => failed
-              // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+              // SAFETY: outcomeHook accepts the error hook event when failed is true.
               ? await outcomeHook?.(await createAgentErrorHookEvent(hookFinishEvent, hookContext) as never)
-              // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+              // SAFETY: outcomeHook accepts the finish hook event when failed is false.
               : await outcomeHook?.(await createAgentFinishHookEvent(hookFinishEvent, hookContext) as never))
           })
           if (outcomeHookResult && !hookContext.input.abortSignal?.aborted) {
@@ -616,8 +613,7 @@ export async function finalizeAgentInvocationResult<
             abortSignal: context.input.abortSignal,
             cancelOnAbort: source.cancel,
           })
-          // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-          return typeof (result as ReadableStream<unknown>).getReader === "function"
+          return "getReader" in result && typeof result.getReader === "function"
             ? toReadableAsyncIterableStream(value)
             : value
         }
@@ -631,8 +627,7 @@ export async function finalizeAgentInvocationResult<
           abortSignal: context.input.abortSignal,
           cancelOnAbort: source.cancel,
         })
-        // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-        return typeof (result as ReadableStream<unknown>).getReader === "function"
+        return "getReader" in result && typeof result.getReader === "function"
           ? toReadableAsyncIterableStream(value)
           : value
       }
@@ -662,7 +657,6 @@ export async function materializeAgentStructuredOutput(
     const descriptors: PropertyDescriptorMap = {}
     let hasStream = false
     try {
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
       for (const property of ["stream", "fullStream", "textStream"] as const) {
         let descriptor: PropertyDescriptor | undefined
         for (let owner: object | null = streamResult; owner && !descriptor; owner = Object.getPrototypeOf(owner))
@@ -697,7 +691,7 @@ export async function materializeAgentStructuredOutput(
   let text = ""
   let usageRecord: Extract<StreamEvent, { type: "usage" }>["usageRecord"] | undefined
   const source = cancellableAsyncIterableSource(streamAgentOutputToEvents(streamResult))
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+  // SAFETY: source.stream yields StreamEvent items and withCapabilityCleanup preserves element types.
   const events = withCapabilityCleanup(source.stream, async (outcome) => {
     const cancellations = await Promise.allSettled([...streamSources.values()].map(({ cancel }) => cancel(outcome.failed ? outcome.error : undefined)))
     const rejected = cancellations.find((result): result is PromiseRejectedResult => result.status === "rejected")
@@ -709,7 +703,7 @@ export async function materializeAgentStructuredOutput(
   for await (const event of events) {
     onEvent?.(event)
     if (event.type === "error") {
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+      // SAFETY: streamAgentOutputToEvents attaches the original Error under agentStreamErrorSymbol on error events.
       const streamError = (event as typeof event & { [agentStreamErrorSymbol]?: Error & { text?: unknown } })[agentStreamErrorSymbol]
       const rejectedText = typeof streamError?.text === "string" ? streamError.text : text
       if (output && rejectedText !== undefined && streamError?.name === "AI_NoObjectGeneratedError") await validateAgentOutput(output, rejectedText)

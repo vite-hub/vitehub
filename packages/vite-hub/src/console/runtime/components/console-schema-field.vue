@@ -20,7 +20,6 @@ import type { ConsoleSchemaField, ConsoleSchemaFieldKind } from "../client/schem
 
 defineOptions({ name: "ConsoleSchemaField" });
 
-// Date fields carry the date, time and calendar parts. They load when a form has one.
 const ConsoleSchemaDateInput = defineAsyncComponent(() => import("./console-schema-date-input.vue"));
 const ConsoleMarkdownEditor = defineAsyncComponent(() => import("./console-markdown-editor.vue"));
 

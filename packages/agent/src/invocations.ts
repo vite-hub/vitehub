@@ -1979,7 +1979,9 @@ function captureMetadataContentValues(event: TraceEvent, keys: ReadonlySet<strin
         if (snapshot !== undefined) values.set(key, snapshot)
       }
     }
-    catch {}
+    catch {
+      continue
+    }
   }
   return values
 }
@@ -2037,7 +2039,9 @@ function journalTraceLog(
         if (content === "metadata" && !auxiliaryTitle) restoreMetadataContentValues(safeEntry, metadataContentValues)
         observations.append(safeEntry)
       }
-      catch {}
+      catch {
+        console.warn("[vitehub] Could not buffer an Agent Invocation observation. The trace append is not affected.")
+      }
       return entry
     },
     entries() {
@@ -2462,7 +2466,9 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       const write = async (operation: () => MaybePromise<unknown>): Promise<void> => {
         writes = writes.then(async () => {
           try { await operation() }
-          catch {}
+          catch {
+            warnUnconfirmed("journal write")
+          }
         })
         await writes
       }
