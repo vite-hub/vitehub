@@ -272,11 +272,10 @@ async function loadVercelWorkflowBuilders(): Promise<VercelWorkflowBuilders | un
     require.resolve("@workflow/builders")
   }
   catch (error) {
-    // SAFETY: Generated Workflow module validation establishes the asserted build record contract.
-    if ((error as NodeJS.ErrnoException).code === "MODULE_NOT_FOUND") return undefined
+    if (isErrnoCode(error, "MODULE_NOT_FOUND")) return undefined
     throw error
   }
-  // SAFETY: Generated Workflow module validation establishes the asserted build record contract.
+  // SAFETY: @workflow/builders exposes the VercelWorkflowBuilders surface validated by resolveVercelWorkflowBuilders.
   return await import("@workflow/builders") as VercelWorkflowBuilders
 }
 
@@ -336,8 +335,7 @@ async function withVercelWorkflowPackageLink<T>(rootDir: string, run: () => Prom
     ownsLink = true
   }
   catch (error) {
-    // SAFETY: Generated Workflow module validation establishes the asserted build record contract.
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
+    if (!isErrnoCode(error, "EEXIST")) throw error
   }
 
   try {
@@ -456,8 +454,7 @@ export async function cleanVercelNativeWorkflowOutput(rootDir: string): Promise<
       contents = await readFile(outputFile)
     }
     catch (error) {
-      // SAFETY: Generated Workflow module validation establishes the asserted build record contract.
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      if (isErrnoCode(error, "ENOENT")) {
         if (!ownership.cleanup) hasReplacement = true
         continue
       }
@@ -481,8 +478,7 @@ export async function cleanVercelNativeWorkflowOutput(rootDir: string): Promise<
     config = JSON.parse(await readFile(configFile, "utf8"))
   }
   catch (error) {
-    // SAFETY: Generated Workflow module validation establishes the asserted build record contract.
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+    if (!isErrnoCode(error, "ENOENT")) throw error
   }
   if (Array.isArray(config?.routes)) {
     const ownedRoutes = new Set(ownership.routes)
@@ -501,8 +497,7 @@ async function removeEmptyDirectories(directory: string): Promise<boolean> {
     entries = await readdir(directory, { withFileTypes: true })
   }
   catch (error) {
-    // SAFETY: Generated Workflow module validation establishes the asserted build record contract.
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return true
+    if (isErrnoCode(error, "ENOENT")) return true
     throw error
   }
   for (const entry of entries) {
@@ -552,8 +547,7 @@ async function snapshotVercelNativeWorkflowOutput(rootDir: string): Promise<Verc
     config = await readFile(resolve(outputRoot, "config.json"))
   }
   catch (error) {
-    // SAFETY: Generated Workflow module validation establishes the asserted build record contract.
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+    if (!isErrnoCode(error, "ENOENT")) throw error
   }
   return { config, files }
 }
@@ -738,8 +732,7 @@ export async function buildVercelNativeWorkflowOutput(rootDir: string, aliases: 
     const routeTargetsOwnedFunction = (route: unknown) => {
       if (!route || typeof route !== "object") return false
       return ["dest", "src"]
-        // SAFETY: Generated Workflow module validation establishes the asserted build record contract.
-        .map(key => (route as Record<string, unknown>)[key])
+        .map(key => record(route)[key])
         .filter((value): value is string => typeof value === "string")
         .some((target) => {
           const functionPath = target.match(/\/\.well-known\/workflow\/(v1\/[^?]+)/)?.[1]
@@ -932,8 +925,12 @@ interface CloudflareWorkflowNitroOptions {
   transformRegistry?: (code: string, id: string) => string | Promise<string>
 }
 
+function isErrnoCode(error: unknown, code: string): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === code
+}
+
 function record(value: unknown): Record<string, unknown> {
-  // SAFETY: Generated Workflow module validation establishes the asserted build record contract.
+  // SAFETY: Non-null runtime objects are inspected as string-keyed build records.
   return value && typeof value === "object" ? value as Record<string, unknown> : {}
 }
 
@@ -1155,7 +1152,6 @@ export function withAgentInvocationRecoveryDefinitions(definitions: DiscoveredWo
         ...definition,
         agentIdentity: definition.agentIdentity || definition.name,
         name: getAgentInvocationRecoveryWorkflowName(definition.name),
-        // SAFETY: Generated Workflow module validation establishes the asserted build record contract.
         source: "agent-workflow-recovery" as const,
       }]
     : [definition])
@@ -1568,8 +1564,7 @@ async function createCloudflareWorkflowCleanup(rootDir: string, cloudflareInNitr
     ownsWrapper = (await readFile(resolve(outputRoot, "index.js"), "utf8")).includes(cloudflareWorkflowWrapperImport)
   }
   catch (error) {
-    // SAFETY: Generated Workflow module validation establishes the asserted build record contract.
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+    if (!isErrnoCode(error, "ENOENT")) throw error
   }
   return {
     fileNames: ownsWrapper ? ["index.js", "worker.mjs", deployedWorkflowSourcesPath] : ["worker.mjs", deployedWorkflowSourcesPath],
@@ -1607,7 +1602,6 @@ function createVercelOutput(
         ...(workflowTransformPlugin ? [workflowTransformPlugin] : []),
       ],
     },
-    // SAFETY: Generated Workflow module validation establishes the asserted build record contract.
     ...(serverFunctionName ? { function: { kind: "isolated" as const, name: serverFunctionName } } : {}),
   }
 }
@@ -1674,8 +1668,7 @@ async function cleanVercelWorkflowRootConfig(rootDir: string, ownedRoutes: strin
     config = value
   }
   catch (error) {
-    // SAFETY: Generated Workflow module validation establishes the asserted build record contract.
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return
+    if (isErrnoCode(error, "ENOENT")) return
     throw error
   }
   if (!Array.isArray(config.routes)) return
@@ -1709,8 +1702,7 @@ async function updateVercelWorkflowFunctionOwnership(rootDir: string, activeServ
     }
   }
   catch (error) {
-    // SAFETY: Generated Workflow module validation establishes the asserted build record contract.
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+    if (!isErrnoCode(error, "ENOENT")) throw error
   }
   const removedRootConfigRoutes: string[] = []
   const removedFunctionRoots: string[] = []
