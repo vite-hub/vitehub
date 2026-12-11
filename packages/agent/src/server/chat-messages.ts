@@ -629,7 +629,9 @@ async function selectChatTriggerMessages(
       fetchedNewestFirst.push(item.id && message.id && item.id === message.id ? current : await chatSdkMessageToUiMessage(item, undefined, history))
       if (fetchedNewestFirst.length >= limit) break
     }
-  } catch {}
+  } catch {
+    console.warn("[vitehub] Could not read the full Channel thread history. Using the available messages.")
+  }
   if (!reachedCurrent && !historyThroughCurrent) fetchedNewestFirst.push(...unindexedNewestFirst)
 
   let durable = await durableChatThreadMessages(thread, limit)
