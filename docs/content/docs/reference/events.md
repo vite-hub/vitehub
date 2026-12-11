@@ -7,7 +7,7 @@ navigation.group: Build
 icon: i-lucide-activity
 ---
 
-Runtime events record what happened across ViteHub packages. `@vite-hub/runtime` owns them, with capability handles and wait-until behavior. [Runtime Context](/docs/reference/runtime-context) carries them.
+Runtime events record what happened across ViteHub packages. `@vite-hub/runtime` owns them, with capability handles and wait-until behavior. [Runtime Context](/docs/reference/context) carries them.
 
 ## Trace Event
 

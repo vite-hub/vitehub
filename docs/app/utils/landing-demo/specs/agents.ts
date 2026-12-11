@@ -46,7 +46,6 @@ const spec: ChatSpec = {
   ],
   "steps": [
     {
-      "at": 300,
       "line": [
         2,
         3,
@@ -56,7 +55,6 @@ const spec: ChatSpec = {
       "hot": "pr"
     },
     {
-      "at": 1500,
       "line": [
         5,
         6
@@ -68,7 +66,8 @@ const spec: ChatSpec = {
   "hosts": [
     [
       "Node, Docker",
-      "Codex Driver example"
+      "Codex Driver example",
+      "needs configuration"
     ]
   ],
   "off": []

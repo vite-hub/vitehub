@@ -84,11 +84,25 @@ function rejectDeclaredLength(request: Request, limit: number | undefined): void
 async function readBody(request: Request): Promise<Request> {
   const limit = getBlobRequestBodyLimit()
   if (limit === undefined) return request
-  const declared = Number(request.headers.get("content-length"))
-  if (declared > limit) throw payloadTooLarge(declared, limit)
-  const body = await request.arrayBuffer()
-  if (body.byteLength > limit) throw payloadTooLarge(body.byteLength, limit)
-  return new Request(request.url, { body, headers: request.headers, method: request.method })
+  const declared = declaredLength(request)
+  if (declared !== undefined && declared > limit) throw payloadTooLarge(declared, limit)
+  if (!request.body) return request
+  const reader = request.body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > limit) throw payloadTooLarge(size, limit)
+      chunks.push(value)
+    }
+  }
+  finally {
+    reader.releaseLock()
+  }
+  return new Request(request.url, { body: concatBytes(chunks, size), headers: request.headers, method: request.method })
 }
 
 const maxPartHeaderBytes = 16 * 1024
@@ -103,7 +117,7 @@ function isFilePart(headers: string, formKey: string): boolean {
 
 async function readFilesUpTo(request: Request, formKey: string, maxFiles: number): Promise<Request> {
   const match = multipartBoundary.exec(request.headers.get("content-type") ?? "")
-  if (!match || !request.body) return request
+  if (!match || !request.body) return await readBody(request)
   const limit = getBlobRequestBodyLimit()
   const declared = declaredLength(request)
   if (limit !== undefined && declared !== undefined && declared > limit) throw payloadTooLarge(declared, limit)
@@ -116,47 +130,43 @@ async function readFilesUpTo(request: Request, formKey: string, maxFiles: number
   let files = 0
   let state: "body" | "done" | "headers" = "body"
   let pending = "\r\n"
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    chunks.push(value)
-    size += value.byteLength
-    if (limit !== undefined && size > limit) {
-      reader.releaseLock()
-      throw payloadTooLarge(size, limit)
-    }
-    if (state === "done") continue
-    pending += decoder.decode(value, { stream: true })
+  try {
     for (;;) {
-      if (state === "body") {
-        const at = pending.indexOf(delimiter)
-        if (at === -1) {
-          pending = pending.slice(Math.max(0, pending.length - delimiter.length + 1))
+      const { done, value } = await reader.read()
+      if (done) break
+      chunks.push(value)
+      size += value.byteLength
+      if (limit !== undefined && size > limit) throw payloadTooLarge(size, limit)
+      if (state === "done") continue
+      pending += decoder.decode(value, { stream: true })
+      for (;;) {
+        if (state === "body") {
+          const at = pending.indexOf(delimiter)
+          if (at === -1) {
+            pending = pending.slice(Math.max(0, pending.length - delimiter.length + 1))
+            break
+          }
+          pending = pending.slice(at + delimiter.length)
+          state = "headers"
+        }
+        if (pending.length < 2) break
+        if (pending.startsWith("--")) {
+          state = "done"
           break
         }
-        pending = pending.slice(at + delimiter.length)
-        state = "headers"
-      }
-      if (pending.length < 2) break
-      if (pending.startsWith("--")) {
-        state = "done"
-        break
-      }
-      const end = pending.indexOf("\r\n\r\n")
-      if (end === -1) {
-        if (pending.length > maxPartHeaderBytes) {
-          reader.releaseLock()
-          throw badRequest("Expected a multipart/form-data request body.")
+        const end = pending.indexOf("\r\n\r\n")
+        if (end === -1) {
+          if (pending.length > maxPartHeaderBytes) throw badRequest("Expected a multipart/form-data request body.")
+          break
         }
-        break
+        if (isFilePart(pending.slice(0, end), fieldName) && ++files > maxFiles) throw tooManyFiles(formKey, maxFiles)
+        pending = pending.slice(end + 4)
+        state = "body"
       }
-      if (isFilePart(pending.slice(0, end), fieldName) && ++files > maxFiles) {
-        reader.releaseLock()
-        throw tooManyFiles(formKey, maxFiles)
-      }
-      pending = pending.slice(end + 4)
-      state = "body"
     }
+  }
+  finally {
+    reader.releaseLock()
   }
   return new Request(request.url, { body: concatBytes(chunks, size), headers: request.headers, method: request.method })
 }

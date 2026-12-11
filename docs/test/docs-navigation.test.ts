@@ -7,46 +7,12 @@ import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import config from "../nuxt.config";
 import { createDocsRedirectRouteRules, docsLegacyFragmentRedirects, docsPageRedirects, workerRawMarkdownRedirects } from "../modules/vitehub-docs/redirects";
+import { serverPrimitiveSections } from "./product-sections";
 
 const docsRoot = resolve(import.meta.dirname, "..");
 const docsManifest = await createDocsManifest({ dir: resolve(docsRoot, "content"), base: "/docs" });
 const categories = config.docs?.categories ?? [];
 const railExclude = config.docs?.railExclude ?? [];
-
-const serverPrimitiveSections = [
-  "auth",
-  "blob",
-  "browser",
-  "channels",
-  "choices",
-  "cms",
-  "comments",
-  "connections",
-  "content",
-  "daemon",
-  "database",
-  "device",
-  "email",
-  "env",
-  "forge",
-  "forms",
-  "gateways",
-  "i18n",
-  "kv",
-  "logs",
-  "mcp",
-  "queue",
-  "rate-limit",
-  "realtime",
-  "sandbox",
-  "schedule",
-  "shell",
-  "source",
-  "sync",
-  "webhooks",
-  "workflows",
-  "workspace",
-];
 
 function section(id: string) {
   const found = docsManifest.sections.find(candidate => candidate.id === id);

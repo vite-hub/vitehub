@@ -4,9 +4,7 @@ import { toRawMarkdown } from "@vite-hub/docs/server";
 import { H3 } from "h3";
 import { array, parse, record, string } from "valibot";
 import { describe, expect, it } from "vitest";
-import { MAX_DEMO_MS, MAX_DEMO_TABS, demoPanes, demoState, demoTabs, isLandingDemoName, landingDemos, lastStepAt, loadLandingDemo, rowAt, rowStates } from "../app/utils/landing-demo";
-import type { DemoStep, ResultRow, RowPatch } from "../app/utils/landing-demo";
-import { queueFrame, queuePlan } from "../app/utils/landing-demo/queue";
+import { MAX_DEMO_TABS, demoFinal, demoHosts, demoItemIds, demoItems, demoPanes, demoSurfaceLabel, demoTabs, isLandingDemoName, landingDemos, loadLandingDemo } from "../app/utils/landing-demo";
 import { expandLandingDemos } from "../modules/vitehub-docs/landing-demo-markdown";
 import landingDemoHighlightHandler from "../server/api/_docs/landing-demo/[name].get";
 
@@ -59,17 +57,16 @@ describe("landing demos", () => {
     for (const { code } of landingDemos.sync.files) expect(raw).toContain(code);
   });
 
-  it("highlights the delayed send when the reminder route replies", () => {
+  it("shows the delayed reminder as its own step, with the line that delays it", () => {
     const spec = landingDemos.queue;
-    const plan = queuePlan(spec);
-    const reminder = plan.jobs.find((job) => spec.routes[job.route]?.path === "POST /api/reminder")!;
     const { at, tabs } = demoTabs(spec);
-    const [tab, line] = at[queueFrame(spec, plan, reminder.req).lines[0]!]!;
+    const reminder = demoItems(spec).find((item) => item.id === "cy")!;
+    expect(spec.rows.find((row) => row.id === "cy")?.who).toBe("10 minutes later");
+    const send = demoItems(spec).find((item) => item.id === "reminder")!;
+    const [tab, line] = at[send.lines[0]!]!;
     expect(tabs[tab]).toMatchObject({ kind: "file", path: "server/api/reminder.post.ts" });
     expect(spec.files[tab]?.code.split("\n")[line]).toContain("{ delay: '10m' }");
-    const visit = plan.visits.find(({ job }) => job === reminder)!;
-    expect(visit.ready).toBeGreaterThan(visit.entry);
-    expect(queueFrame(spec, plan, visit.ready - 1).jobs[plan.jobs.indexOf(reminder)]?.state).toBe("waiting");
+    expect(reminder.lines.length).toBeGreaterThan(0);
   });
 
   it.each(keys)("%s: lights only lines of the page's code", (key) => {
@@ -88,43 +85,101 @@ describe("landing demos", () => {
     }
   });
 
-  it.each(keys)("%s: plays in 6 seconds or less and writes plain captions", (key) => {
+  it.each(keys)("%s: writes plain captions", (key) => {
+    expect(JSON.stringify(landingDemos[key])).not.toMatch(/\u2014/);
+  });
+
+  it.each(keys)("%s: opens a marked line for each result linked to code", (key) => {
     const spec = landingDemos[key];
-    expect(spec.type === "queue" ? queuePlan(spec).end : lastStepAt(spec)).toBeLessThanOrEqual(MAX_DEMO_MS);
-    expect(JSON.stringify(spec)).not.toMatch(/\u2014/);
+    const { at, tabs } = demoTabs(spec);
+    const items = demoItems(spec, at);
+    expect(items[0]?.primary).toBeDefined();
+    for (const item of items) {
+      const places = item.lines.map((line) => at[line]);
+      for (const place of places) expect(place?.[1] ?? -1, item.id).toBeGreaterThanOrEqual(0);
+      if (places.length > 0) expect(places, item.id).toContainEqual(item.primary);
+      if (new Set(places.map((place) => place?.[0])).size > 1) {
+        expect(tabs[item.primary![0]]).toMatchObject({ kind: "file", path: spec.primaryFiles?.[item.id] });
+      }
+    }
+  });
+
+  it.each(keys)("%s: lists every host once and marks unsupported hosts", (key) => {
+    const hosts = demoHosts(key, landingDemos[key]);
+    expect(hosts).toHaveLength(landingDemos[key].hosts.length + landingDemos[key].off.length);
+    expect(new Set(hosts.map((host) => host.host)).size).toBe(hosts.length);
+    for (const host of landingDemos[key].off) expect(hosts.find((row) => row.host === host)?.status).toBe("not supported");
   });
 
   it.each(keys)("%s: patches only items of its result", (key) => {
     const spec = landingDemos[key];
-    if (spec.type === "queue") return;
-    const ids = new Set(spec.type === "chat" ? spec.messages.map((item) => item.id) : spec.type === "pins" ? spec.surfaces.flatMap((surface) => surface.lines.map((line) => line.id)) : spec.rows.map((row) => row.id));
-    for (const step of spec.steps) for (const id of Object.keys(step.set ?? {})) expect(ids.has(id), `${key}: step at ${step.at} patches ${id}`).toBe(true);
+    const ids = new Set(demoItemIds(spec));
+    for (const [index, step] of spec.steps.entries()) for (const id of Object.keys(step.set ?? {})) expect(ids.has(id), `${key}: step ${index + 1} patches ${id}`).toBe(true);
   });
 });
 
-describe("landing demo row patches", () => {
-  const row: ResultRow = { id: "s2", req: "02.send-welcome", status: "wait" };
-  const steps: DemoStep<RowPatch>[] = [
-    { at: 1000, show: "s2", set: { s2: { status: "failed", tone: "err", body: "attempt 1" } } },
-    { at: 2000, set: { s2: { status: "ok", tone: "ok", body: "attempt 2 · { welcomeSent: true }", note: "The host ran the step again." } } },
-  ];
-
-  it("plays a row from an error to ok", () => {
-    expect(rowAt(row, demoState(steps, 0))).toEqual(row);
-    expect(rowAt(row, demoState(steps, 1500))).toMatchObject({ status: "failed", tone: "err", body: "attempt 1" });
-    expect(rowAt(row, demoState(steps, 1500)).note).toBeUndefined();
-    expect(rowAt(row, demoState(steps, 2000))).toMatchObject({ status: "ok", tone: "ok", note: "The host ran the step again." });
+describe("landing demo final state", () => {
+  it("shows the last state of every item at once", () => {
+    const final = demoFinal([
+      { show: "s2", set: { s2: { status: "failed", body: "attempt 1" } } },
+      { set: { s2: { status: "ok", note: "The host ran the step again." } } },
+    ]);
+    expect(final.shown).toEqual(new Set(["s2"]));
+    expect(final.patches.get("s2")).toEqual({ status: "ok", body: "attempt 1", note: "The host ran the step again." });
   });
 
-  it("shows the last state on the final frame", () => {
-    expect(rowAt(row, demoState(steps, Number.POSITIVE_INFINITY))).toEqual({ ...row, status: "ok", tone: "ok", body: "attempt 2 · { welcomeSent: true }", note: "The host ran the step again." });
+  it("gives a step without hot the items of the step before", () => {
+    const spec = { ...landingDemos.kv, steps: [{ line: 0, hot: "get1" }, { line: 2 }, { line: [3, 4], hot: "put" }] };
+    expect(demoItems(spec).map(({ id, lines }) => ({ id, lines }))).toEqual([{ id: "get1", lines: [0, 2] }, { id: "put", lines: [3, 4] }]);
   });
 
-  it("lists every state of the row, so the frame can keep the size of the largest", () => {
-    const states = rowStates(row, steps);
-    expect(states.map((state) => state.status)).toEqual(["wait", "failed", "ok"]);
-    expect(states.at(-1)).toEqual(rowAt(row, demoState(steps, Number.POSITIVE_INFINITY)));
-    expect(rowStates({ id: "other", req: "x" }, steps)).toHaveLength(1);
+  it.each([
+    ["kv", "get2", "server/api/settings.get.ts", "await kv.get"],
+    ["source", "intro", "server/api/intro.get.ts", "await useSource"],
+    ["source", "articles", "server/collections/articles.ts", "access: 'public'"],
+    ["database", "bad", "server/api/notes.post.ts", "readValidatedBody"],
+  ] as const)("opens the code for %s/%s in %s", (key, id, path, source) => {
+    const spec = landingDemos[key];
+    const { tabs, at } = demoTabs(spec);
+    const item = demoItems(spec, at).find((candidate) => candidate.id === id);
+    expect(item?.primary).toBeDefined();
+    const [tab, line] = item!.primary!;
+    expect(tabs[tab]).toMatchObject({ kind: "file", path });
+    expect(spec.files[tab]?.code.split("\n")[line]).toContain(source);
+    if (id === "articles") expect(item?.lines.every((index) => at[index]?.[0] === tab)).toBe(true);
+  });
+
+  it("names groups with both their title and their reader or device", () => {
+    expect(landingDemos.realtime.surfaces.map(demoSurfaceLabel)).toEqual(["welcome.md · Ada", "welcome.md · Ben"]);
+    expect(landingDemos.sync.surfaces.map(demoSurfaceLabel)).toEqual(["/todos · Phone · offline", "/todos · Laptop"]);
+    expect(demoSurfaceLabel({ title: "Result" })).toBe("Result");
+  });
+
+  it("uses catalog defaults unless the example needs extra setup", () => {
+    expect(demoHosts("kv", landingDemos.kv).map((host) => [host.host, host.status])).toEqual([
+      ["Node, Docker", "default"],
+      ["Cloudflare", "default"],
+      ["Vercel", "default"],
+      ["Netlify", "needs configuration"],
+      ["Deno", "default"],
+    ]);
+    expect(demoHosts("database", landingDemos.database).find((host) => host.host === "Vercel")?.status).toBe("needs configuration");
+    expect(demoHosts("queue", landingDemos.queue)).toContainEqual({ host: "Netlify", provider: "Async Workloads", status: "needs configuration" });
+    expect(demoHosts("queue", landingDemos.queue).filter((host) => host.status === "not supported").map((host) => host.host)).toEqual(["Deno"]);
+    expect(demoHosts("realtime", landingDemos.realtime).map(({ host, status }) => [host, status])).toEqual([
+      ["Cloudflare", "default"],
+      ["Node, Docker", "needs configuration"],
+      ["Vercel", "needs configuration"],
+      ["Netlify", "not supported"],
+      ["Deno", "not supported"],
+    ]);
+    expect(demoHosts("rate-limit", landingDemos["rate-limit"]).find((host) => host.host === "Cloudflare")?.status).toBe("default");
+    expect(demoHosts("schedule", landingDemos.schedule).find((host) => host.host === "Cloudflare")?.status).toBe("default");
+    expect(demoHosts("workflows", landingDemos.workflows).find((host) => host.host === "Node, Docker")?.status).toBe("default");
+    for (const key of ["agents", "channels", "webhooks"] as const) {
+      expect(demoHosts(key, landingDemos[key]).find((host) => host.host === "Node, Docker")?.status).toBe("needs configuration");
+    }
+    expect(demoHosts("shell", landingDemos.shell).every((host) => host.status === undefined)).toBe(true);
   });
 });
 
@@ -166,5 +221,11 @@ describe("landing demo lazy loader and highlight endpoint", () => {
     expect(component).not.toMatch(/from\s+["']~\/utils\/landing-demo["']/);
     expect(component).not.toContain("shiki");
     expect(runtime).not.toMatch(/^import\s+\w+\s+from\s+["']\.\/specs\//m);
+  });
+
+  it("keeps LandingDemo still until the reader picks a step", () => {
+    const component = readFileSync(resolve(import.meta.dirname, "../app/components/content/LandingDemo.vue"), "utf8");
+    expect(component).not.toMatch(/setTimeout|setInterval|requestAnimationFrame|IntersectionObserver|@keyframes|animation:/);
+    expect(component).toContain('aria-live="polite"');
   });
 });

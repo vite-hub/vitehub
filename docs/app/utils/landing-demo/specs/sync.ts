@@ -73,13 +73,11 @@ const spec: PinsSpec = {
   ],
   "steps": [
     {
-      "at": 300,
       "line": 2,
       "show": "p-2",
       "hot": "p-2"
     },
     {
-      "at": 1500,
       "line": 3,
       "set": {
         "p-1": {
@@ -90,13 +88,11 @@ const spec: PinsSpec = {
       "hot": "p-1"
     },
     {
-      "at": 2700,
       "line": 4,
       "show": "p-q",
       "hot": "p-q"
     },
     {
-      "at": 3900,
       "line": [
         0,
         1
@@ -106,7 +102,6 @@ const spec: PinsSpec = {
       ]
     },
     {
-      "at": 4900,
       "line": 4,
       "hot": [
         "p-2",

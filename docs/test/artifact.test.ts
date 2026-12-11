@@ -84,17 +84,20 @@ describe("Cloudflare docs artifact", () => {
     expect(new URL(response.headers.get("location") ?? "", "http://localhost").pathname).toBe(to);
   });
 
-  it("redirects a removed primitive landing's Markdown URL to Markdown in one hop", async () => {
+  it.each([
+    ["/forms.md", "/raw/docs/forms.md", "# Forms"],
+    ["/docs/guides/codex-sdk.md", "/raw/docs/agents/codex-sdk.md", "# Run the Codex SDK in production with ViteHub"],
+  ])("redirects %s to Markdown in one hop", async (path, expectedTarget, heading) => {
     const options = { headers: { accept: "*/*" }, redirect: "manual" } as const;
-    const redirect = await server.fetch("/forms.md", options);
+    const redirect = await server.fetch(path, options);
     expect(redirect.status).toBe(301);
     const target = new URL(redirect.headers.get("location") ?? "", "http://localhost").pathname;
-    expect(target).toBe("/raw/docs/forms.md");
+    expect(target).toBe(expectedTarget);
 
     const markdown = await server.fetch(target, options);
     expect(markdown.status).toBe(200);
     expect(markdown.headers.get("content-type")).toContain("text/markdown");
-    expect(await markdown.text()).toContain("# Forms");
+    expect(await markdown.text()).toContain(heading);
   });
 
   it("serves the OpenAPI document", async () => {
