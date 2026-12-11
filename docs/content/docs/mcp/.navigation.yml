@@ -1,5 +1,5 @@
 title: MCP server
 icon: i-vitehub-mcp
-order: 760
-category: Delivery
+order: 240
+category: Agents
 related: [auth, agents]
