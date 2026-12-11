@@ -62,7 +62,7 @@ Configuration errors (such as an unknown queue name or missing Cloudflare bindin
 
 ### Errors in a Queue handler
 
-When a handler throws, ViteHub logs the error and the provider retries, except for non-retryable Queue errors. Cloudflare acknowledges those errors (except `QUEUE_RETRY_EXHAUSTED`, which routes to a dead-letter queue), Vercel acknowledges them when `callbackOptions.retry` returns `undefined`, and the local provider marks them dead. Retryable Queue errors are `QUEUE_CLAIM_LOST`, `QUEUE_JOB_TIMEOUT`, `QUEUE_PROVIDER_FAILED`, and `QUEUE_PROVIDER_INVALID_RESPONSE`. On Cloudflare or Vercel, `onError` or `callbackOptions.retry` can override the action; the local provider ignores both. See [Local delivery](#local-delivery).
+When a handler throws, ViteHub logs the error and the provider retries, except for non-retryable Queue errors. Cloudflare acknowledges those errors, with one exception: for `QUEUE_RETRY_EXHAUSTED`, ViteHub lets Cloudflare apply its own retry limit. Cloudflare can then route the job to a dead-letter queue only if you configured one. Vercel acknowledges non-retryable errors when `callbackOptions.retry` returns `undefined`, and the local provider marks those jobs dead. Retryable Queue errors are `QUEUE_CLAIM_LOST`, `QUEUE_JOB_TIMEOUT`, `QUEUE_PROVIDER_FAILED`, and `QUEUE_PROVIDER_INVALID_RESPONSE`. On Cloudflare or Vercel, `onError` or `callbackOptions.retry` can override the action; the local provider ignores both. See [Local delivery](#local-delivery).
 
 Throw `ViteHubError` from `vite-hub/runtime` to give a failure a stable code. The code does not change the retry policy.
 

@@ -16,7 +16,7 @@ This table lists what each driver supports. `shell.capabilities` reports the dri
 | `streaming` | No | No |
 | `write` | Yes, with `mode: "write"` | Yes |
 
-When `processes` is `false`, `shell.startProcess()` returns `SHELL_OPERATION_UNSUPPORTED`. A read-only Workspace mount still lets `shell.exec()` run commands; if a command fails on write, check `exitCode` in the observation as well as the error tuple.
+When `processes` is `false`, `shell.startProcess()` returns `[error, undefined]` with `error.code` set to `SHELL_OPERATION_UNSUPPORTED`. A read-only Workspace mount still lets `shell.exec()` run commands. If a command fails to write, check `exitCode` in the observation as well as the error tuple.
 
 ## Where each driver runs
 

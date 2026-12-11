@@ -62,7 +62,7 @@ The build writes one consumer per queue in `wrangler.json`.
 
 ## Develop locally
 
-`pnpm dev` runs Queue jobs inside the dev server on every host, storing jobs in `.vitehub/data/queue` without needing cloud bindings or credentials. Dev mirrors your target provider's delay, size, and `retries` rules. See [Dev delivery](/docs/queue/limits-and-errors#dev-delivery).
+`pnpm dev` runs Queue jobs inside the dev server on every host. It stores jobs in `.vitehub/data/queue` and needs no cloud bindings or credentials. Dev applies the build provider's delay and size limits and each Queue Definition's `retries` settings. It does not call `onError` or `callbackOptions`. See [Dev delivery](/docs/queue/limits-and-errors#dev-delivery).
 
 ```bash [Terminal]
 pnpm vitehub queue list
