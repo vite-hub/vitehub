@@ -48,7 +48,6 @@ interface Store {
 }
 
 function copy<T>(value: T): T {
-  // SAFETY: `JSON.parse` returns what `JSON.stringify` wrote, which has the shape of `value`.
   const clone: T = JSON.parse(JSON.stringify(value))
   return clone
 }
