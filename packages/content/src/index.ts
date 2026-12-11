@@ -697,7 +697,6 @@ export function defineContent<
   const documentsRuntime: ContentCollectionsRuntime | undefined = createCollections
     ? createCollections({
         workspace: workspace!,
-        // SAFETY: Each definition was checked with isContentCollectionDefinition() above.
         collections: Object.fromEntries(collectionEntries),
         defaultRef: () => preview.active() ? "draft" : "published",
         previewFrame: () => preview.frame(),

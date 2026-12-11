@@ -10,6 +10,9 @@
  * until the run ends when it runs longer. After that, the ID is free again. The run of a DevKit ID gets its events through
  * `vercelEventToken(runId)`, so `sendEvent()` with a custom ID reads the run first. A run with a custom ID also has the
  * DevKit attribute `vitehub.id`, so `list()` reports the custom ID.
+ *
+ * Event delivery: `sendEvent()` waits up to `eventHookWaitMs` (10s) for the run's event hook because DevKit creates the
+ * hook at the run's first suspension (step, sleep, or wait), which can occur after `start()` returns.
  */
 import { isRecord } from "@vite-hub/internal/object"
 
@@ -387,10 +390,6 @@ async function describeRun(runtime: VercelWorkflowRuntime, run: VercelRun, targe
   }
 }
 
-/**
- * How long `sendEvent()` waits for the event hook of a run. DevKit makes the hook at the first suspension of the run
- * (its first step, sleep or wait), so an event sent just after `start()` can come before the hook.
- */
 const eventHookWaitMs = 10_000
 const eventHookPollMs = 100
 
