@@ -18,28 +18,28 @@ icon: i-lucide-file-text
 | --- | --- |
 | Editable Markdown collections with drafts and search | Content |
 | Ready-made CMS stores and editor roles | [CMS](/docs/cms) |
-| Raw read-only file loaders and paged routes | [Source](/docs/source) |
+| Read-only files and paged routes | [Source](/docs/source) |
 
 ## Hosts
 
 ::support-matrix{rows="content"}
 ::
 
-The built-in store uses Database plus Blob. The [GitHub store](/docs/cms/configure#github-store) replaces Blob, but still needs Database for editor sessions and leases.
+The default store uses Database and Blob. The [GitHub store](/docs/cms/configure#github-store) replaces Blob but keeps editor sessions and leases in Database.
 
 ## What you get
 
-- [Draft and publish](/docs/content/configure#document-collections): save drafts in the default store or a Workspace. `publish()` rejects invalid fields.
-- [Read, list, and search](/docs/content/server-api#runtime-api): call `content.get()`, `content.list()`, and `content.navigation()`, or use `/api/content` on Nitro 3. For full-text search with `content.search()`, [configure the `sqlite-full-text-search` plugin](/docs/content/configure#providers).
-- [Preview and edit leases](/docs/content/editing-together): sign draft preview tokens and guard edits on SQLite, libSQL, D1, and Postgres.
-- [Scheduling](/docs/content/scheduling): schedule publishes on Blob plus Database. [SEO](/docs/content/seo): generate sitemaps and head tags.
-- [CLI and Agent Capability](/docs/content/agent-capability): edit and publish via `vitehub content` or grant Agents scoped tools.
+- [Draft and publish](/docs/content/configure#document-collections): save drafts and validate fields at publish time.
+- [Read and list](/docs/content/server-api#runtime-api): query from server code or Nitro 3 routes. Full-text `content.search()` requires the [`sqlite-full-text-search` plugin](/docs/content/configure#providers).
+- [Preview and edit leases](/docs/content/editing-together): preview drafts and prevent conflicting edits.
+- [Scheduling](/docs/content/scheduling): queue publishes with Database and Blob. [SEO](/docs/content/seo): generate sitemaps and head tags.
+- [CLI](/docs/content/cli) and [Agent Capability](/docs/content/agent-capability): script edits and publishes, or grant Agents scoped tools.
 
 ## Limits
 
-- Content caches 32 MB of file text per runtime. `updatedAt` stops after 5,000 revisions.
-- Preview tokens live 60 seconds to 24 hours, default 1 hour, needing a 32-byte `VITEHUB_CONTENT_KEY` in production.
-- Presence lasts 45 seconds; edit leases last 5 minutes and clear after 15 minutes idle. Generated routes need Nitro 3.
+- Content caches up to 32 MB of file text per runtime. `updatedAt` returns `null` past 5,000 revisions.
+- Preview tokens last 60 seconds to 24 hours (default: 1 hour). Production needs a 32-byte `VITEHUB_CONTENT_KEY`.
+- Presence lasts 45 seconds. Edit leases last 5 minutes per renewal and stop blocking after 15 minutes idle.
 
 See [Limits and errors](/docs/content/limits-and-errors).
 
