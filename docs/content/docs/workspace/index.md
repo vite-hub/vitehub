@@ -1,6 +1,7 @@
 ---
 title: Workspace
 layout: landing
+landingTemplate: v2
 navigation.title: Overview
 description: One folder of files for your server and AI Agents, with rules for each path and a record of every change.
 seo.title: AI agent workspace with path rules and diffs
@@ -8,111 +9,52 @@ navigation.order: 1
 icon: i-lucide-folder-git-2
 ---
 
-::product-hero{headline="Give routes and Agents files with write rules." tagline="Define a folder (Workspace) in `server/workspaces`. Mount Sources, restrict writes by path, and read `diff()`." hosts="Node, Docker, Cloudflare, Vercel"}
+::product-hero{install="vitehub add workspace" headline="Give routes and Agents files with write rules." tagline="Define file trees in `server/workspaces` with `defineWorkspace()` and read or edit via `useWorkspace()` from `vite-hub/workspace`."}
   :landing-demo{name="workspace"}
 ::
 
-::code-tree
-```ts [server/workspaces/docs.ts]
-import { defineWorkspace, glob } from 'vite-hub/workspace'
+## Use it when
 
-// This file defines the docs Workspace.
-export default defineWorkspace({
-  sources: {
-    // Markdown from your docs folder
-    docs: glob({ cwd: 'docs', include: '**/*.md' }),
-  },
-  rules: {
-    // Your files stay read-only
-    'docs/**': { write: false },
-  },
-})
-```
+| You need | Use |
+| --- | --- |
+| Writable file trees with path rules, diffs, and history | Workspace |
+| Read-only files or paged GET routes | [Source](/docs/source) |
+| Binary uploads and large objects by key | [Blob](/docs/blob) |
 
-```ts [server/workspaces/handbook.ts]
-import { defineWorkspace, github } from 'vite-hub/workspace'
+## Hosts
 
-// Files from a GitHub repository.
-// Private repositories read GITHUB_TOKEN.
-export default defineWorkspace({
-  sources: {
-    handbook: github({
-      repo: 'acme/handbook',
-      ref: 'main',
-    }),
-  },
-})
-```
-
-```ts [server/api/docs.get.ts]
-import { defineEventHandler } from 'vite-hub/server'
-import { useWorkspace } from 'vite-hub/workspace'
-
-// List every Markdown file
-export default defineEventHandler(async () => {
-  const docs = useWorkspace('docs')
-  const [error, files] = await docs.fs.glob('**/*.md')
-  if (error) throw error
-  return files
-})
-```
-
-```ts [server/api/drafts.post.ts]
-import { defineEventHandler } from 'vite-hub/server'
-import { useWorkspace } from 'vite-hub/workspace'
-
-// Write a draft, return the change
-export default defineEventHandler(async () => {
-  const docs = useWorkspace('docs', { mode: 'write' })
-
-  const [writeError] = await docs.fs.writeFile('drafts/hello.md', '# Hello')
-  if (writeError) throw writeError
-  const [diffError, changes] = await docs.diff()
-  if (diffError) throw diffError
-  return changes
-})
-```
-
-```md [docs/intro.md]
-# Welcome
-
-This file is in your project.
-The Workspace shows it under docs/intro.md.
-```
+::support-matrix{rows="workspace"}
 ::
 
-## Pick it when
+[Compare Workspace hosts](/docs/workspace/hosts).
 
-Pick Workspace for writable file trees with rules and diffs. Pick Source for read-only files, or Blob for large uploads.
+## What you get
 
-::product-features
-  :::product-feature-item{title="Mount read-only Sources" icon="i-lucide-folder-input" to="/docs/workspace/configure#source-binding-options"}
-  Mount project folders or GitHub repos. Original files and Source paths stay read-only.
-  :::
+- [Read-only Sources](/docs/workspace/configure#source-binding-options): mount project folders or GitHub repos. Source paths stay read-only unless synced.
+- [Path write rules](/docs/workspace/configure#workspace-definition-options): `useWorkspace()` returns `[error, data]` for `readFile()`, `glob()`, and write-mode `writeFile()`.
+- [Diffs and retained history](/docs/workspace/server-api#retained-folder-history): read `diff()`, save snapshots, and commit refs on Blob plus Database or GitHub stores.
+- [Durable stores](/docs/workspace/stores#store-drivers): pick local disk, Cloudflare Artifacts, Vercel Blob, Blob plus Database, or GitHub.
+- [Agent shell capability](/docs/workspace/agent-capability): give Agents scoped shell and file tools bound to the Workspace rules.
 
-  :::product-feature-item{title="Enforce write rules" icon="i-lucide-lock" to="/docs/workspace/configure#workspace-definition-options"}
-  `useWorkspace()` exposes `readFile()`, `glob()`, and write-mode `writeFile()`. Each returns `[error, data]`. Path rules restrict writes and media types, not reads.
-  :::
+## Limits
 
-  :::product-feature-item{title="Inspect diffs and history" icon="i-lucide-history" to="/docs/workspace/server-api#retained-folder-history"}
-  `diff()` lists changes and `snapshot()` saves versions. Retained history needs Blob + Database or GitHub.
-  :::
+- Cloudflare and Vercel without `BLOB_READ_WRITE_TOKEN` default to memory, which resets when the isolate stops.
+- Retained history `list()` accepts limits from 1 to 100. GitHub Store caches `history.head()` for 5 seconds.
+- Local Stores reject symlinks and hold crash lock markers until cleared with `recoverLocalWorkspaceLocks()`.
 
-  :::product-feature-item{title="Pick a durable Store" icon="i-lucide-server" to="/docs/workspace/stores#store-drivers"}
-  Dev uses disk. Cloudflare defaults to memory. Vercel uses memory without build-time Blob env vars. Pick a durable Store.
-  :::
-::
+See [Limits and errors](/docs/workspace/limits-and-errors).
 
 ## Next
 
-- [Create your first Workspace](/docs/workspace/get-started)
-- [Read the Workspace server API](/docs/workspace/server-api)
-- [Compare Workspace hosts](/docs/workspace/hosts)
+- [Build your first Workspace](/docs/workspace/get-started)
+- [Read the server API](/docs/workspace/server-api)
 
 ::agent-only
-Use Workspace for persistent file-tree state, Sources, access rules, snapshots, diffs, and sessions. A Workspace is the boundary for file authority and write-back.
+Use Workspace for writable file-tree state, mounted Sources, path rules, snapshots, diffs, retained history, and Agent shell sessions.
 
-Set the root, store driver, mode, and write rules explicitly. Mount only the Sources an invocation needs. A mounted Source is context and does not imply write access.
+Enable Workspace with `vitehub add workspace`. Define named Workspaces in `server/workspaces/<name>.ts` using `defineWorkspace()` from `vite-hub/workspace`, and open them with `useWorkspace(name)` or `useWorkspace(name, { mode: 'write' })`. Mounted Sources stay read-only (`WORKSPACE_SOURCE_READ_ONLY`); path rules restrict writes and media types, not reads.
 
-Prove read, scoped write, diff, and restart or provider recovery. Inspect snapshots and generated Workspace state before relying on persistence.
+Pick a durable Store explicitly for production. Cloudflare defaults to memory (`WORKSPACE_STORE_IN_WORKER_MEMORY`) and Vercel defaults to memory without `BLOB_READ_WRITE_TOKEN`. Retained history (`history.commit()`, refs, revisions) requires the Blob + Database Store or the GitHub Store; neither prunes committed revisions.
+
+Prove read, scoped write, denied write on a Source path, `diff()`, and restart or provider persistence.
 ::
