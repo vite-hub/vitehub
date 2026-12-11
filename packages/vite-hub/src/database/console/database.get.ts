@@ -350,10 +350,10 @@ export async function browseConsoleDatabase(query: ConsoleDatabaseQuery): Promis
     const primaryColumns = [...new Set([...config.columns.filter(column => column.primary), ...config.primaryKeys.flatMap(key => key.columns)])]
     const sortColumn = entry.columns.find(([key]) => key === sort)?.[1]
     const order = direction === "desc" ? desc : asc
-    // SAFETY: A Definition has one dialect, so a Postgres table comes with a Postgres database. The Postgres and SQLite
-    // query builders take the same select, where, orderBy, limit, and offset calls, so the SQLite types describe both.
     const databaseDriver = database.db
+    // SAFETY: Postgres and SQLite query builders share the select/where/orderBy/limit/offset API used here.
     const db = databaseDriver as SQLiteDatabase
+    // SAFETY: A Definition has one dialect, so entry.table matches the SQLiteTable query builder surface of db.
     const table = entry.table as SQLiteTable
     const dateText = new Map(entry.columns
       .filter(([, column]) => postgres && (is(column, PgTimestamp) || is(column, PgDate)))
