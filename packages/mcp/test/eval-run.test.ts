@@ -276,6 +276,58 @@ describe("runMcpEval", () => {
     expect(report.exitCode).toBe(1)
   })
 
+  it("enforces patternProperties with additionalProperties false during dry-run preflight", async () => {
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      const request = new Request(input, init)
+      if (request.method === "POST") {
+        const rpc = await request.clone().json()
+        if (rpc && typeof rpc === "object" && "method" in rpc && "id" in rpc && rpc.method === "tools/list") {
+          return Response.json({
+            jsonrpc: "2.0",
+            id: rpc.id,
+            result: {
+              tools: [{
+                name: "tag",
+                description: "Tag an item.",
+                inputSchema: {
+                  type: "object",
+                  patternProperties: { "^x-": { type: "string" } },
+                  additionalProperties: false,
+                },
+              }],
+            },
+          })
+        }
+      }
+      return serve(request)
+    })
+
+    const base = { kind: "bad" as const, origin: { type: "synthetic" }, prompt: "Tag it." }
+    const ok = await runMcpEval({
+      server: { url: "https://docs.example.com/mcp" },
+      cases: [{ ...base, id: "ok", expect: { calls: [{ tool: "tag", args: { "x-name": "ok" } }] } }],
+      models: {},
+      argv: ["--dry-run"],
+    })
+    expect(ok.exitCode).toBe(0)
+    expect(ok.problems).toEqual([])
+
+    const rejected = await runMcpEval({
+      server: { url: "https://docs.example.com/mcp" },
+      cases: [
+        { ...base, id: "extra", expect: { calls: [{ tool: "tag", args: { unrelated: "no" } }] } },
+        { ...base, id: "bad-type", expect: { calls: [{ tool: "tag", args: { "x-name": 123 } }] } },
+      ],
+      models: {},
+      argv: ["--dry-run"],
+    })
+    expect(rejected.exitCode).toBe(1)
+    expect(rejected.problems).toEqual([
+      "extra: \"unrelated\" is not in the input schema of \"tag\".",
+      "bad-type: \"x-name\" does not match the input schema of \"tag\".",
+    ])
+  })
+
   it("passes a dry run with no cases and fails a model run with no cases", async () => {
     const dry = join(out, "no-cases")
     const model = docsModel()

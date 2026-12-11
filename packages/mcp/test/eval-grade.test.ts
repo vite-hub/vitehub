@@ -134,4 +134,24 @@ describe("cases", () => {
       { ...base, id: "closed", expect: { calls: [{ tool: "search", args: { "groups.docs.slug": "q" } }] } },
     ], tools)).toEqual(["closed: \"groups.docs.slug\" is not in the input schema of \"search\"."])
   })
+
+  it("enforces patternProperties with additionalProperties false and validates matched pattern schemas", () => {
+    const tools = [{
+      name: "tag",
+      inputSchema: {
+        type: "object",
+        patternProperties: { "^x-": { type: "string" } },
+        additionalProperties: false,
+      },
+    }]
+    const base = { kind: "bad" as const, origin: {}, prompt: "Tag" }
+    expect(validateCasesAgainstTools([
+      { ...base, id: "ok", expect: { calls: [{ tool: "tag", args: { "x-name": "ok" } }] } },
+      { ...base, id: "extra", expect: { calls: [{ tool: "tag", args: { unrelated: "no" } }] } },
+      { ...base, id: "bad-type", expect: { calls: [{ tool: "tag", args: { "x-name": 123 } }] } },
+    ], tools)).toEqual([
+      "extra: \"unrelated\" is not in the input schema of \"tag\".",
+      "bad-type: \"x-name\" does not match the input schema of \"tag\".",
+    ])
+  })
 })

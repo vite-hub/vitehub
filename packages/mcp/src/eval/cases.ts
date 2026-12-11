@@ -121,20 +121,77 @@ export async function loadCases(source: string | URL | McpEvalCase[]): Promise<{
   return { cases, problems }
 }
 
-function schemaHasPath(schema: unknown, path: string): boolean {
-  let current = schema
-  for (const key of path.split(".")) {
-    if (current === false) return false
-    if (!isRecord(current)) return true
-    if (isRecord(current.properties) && Object.hasOwn(current.properties, key)) {
-      current = current.properties[key]
-    }
-    else {
-      if (isRecord(current.patternProperties) && Object.keys(current.patternProperties).length) return true
-      current = current.additionalProperties
+function compilePattern(pattern: string): RegExp | undefined {
+  try {
+    return new RegExp(pattern)
+  }
+  catch {
+    return undefined
+  }
+}
+
+function resolveKeySchemas(schema: unknown, key: string): unknown[] {
+  if (schema === false) return [false]
+  if (!isRecord(schema)) return []
+  const matched: unknown[] = []
+  if (isRecord(schema.properties) && Object.hasOwn(schema.properties, key)) {
+    matched.push(schema.properties[key])
+  }
+  if (isRecord(schema.patternProperties)) {
+    for (const [pattern, subschema] of Object.entries(schema.patternProperties)) {
+      if (compilePattern(pattern)?.test(key)) matched.push(subschema)
     }
   }
-  return current !== false
+  if (!matched.length && Object.hasOwn(schema, "additionalProperties")) {
+    matched.push(schema.additionalProperties)
+  }
+  return matched
+}
+
+function isValueMatcher(value: unknown): boolean {
+  return typeof value === "string" && (value.startsWith("~") || value.startsWith("re:"))
+}
+
+function matchesSchemaType(type: unknown, value: unknown): boolean {
+  if (typeof type === "string") {
+    if (type === "string") return typeof value === "string"
+    if (type === "number") return typeof value === "number" && Number.isFinite(value)
+    if (type === "integer") return typeof value === "number" && Number.isInteger(value)
+    if (type === "boolean") return typeof value === "boolean"
+    if (type === "null") return value === null
+    if (type === "array") return Array.isArray(value)
+    if (type === "object") return isRecord(value)
+    return true
+  }
+  if (Array.isArray(type)) return type.some(entry => matchesSchemaType(entry, value))
+  return true
+}
+
+function schemaAcceptsValue(schema: unknown, value: unknown): boolean {
+  if (schema === false) return false
+  if (!isRecord(schema) || isValueMatcher(value)) return true
+  if (schema.type !== undefined && !matchesSchemaType(schema.type, value)) return false
+  if (isRecord(value)) {
+    for (const [childKey, childValue] of Object.entries(value)) {
+      const childSchemas = resolveKeySchemas(schema, childKey)
+      if (!childSchemas.every(childSchema => schemaAcceptsValue(childSchema, childValue))) return false
+    }
+  }
+  return true
+}
+
+function validateSchemaArg(schema: unknown, path: string, value: unknown): "ok" | "missing" | "invalid" {
+  let currentSchemas: unknown[] = [schema]
+  for (const key of path.split(".")) {
+    const nextSchemas: unknown[] = []
+    for (const current of currentSchemas) {
+      if (current === false) return "missing"
+      nextSchemas.push(...resolveKeySchemas(current, key))
+    }
+    if (nextSchemas.some(entry => entry === false)) return "missing"
+    currentSchemas = nextSchemas
+  }
+  return currentSchemas.every(leaf => schemaAcceptsValue(leaf, value)) ? "ok" : "invalid"
 }
 
 export function validateCasesAgainstTools(cases: McpEvalCase[], tools: McpEvalTool[]): string[] {
@@ -147,8 +204,10 @@ export function validateCasesAgainstTools(cases: McpEvalCase[], tools: McpEvalTo
         problems.push(`${testCase.id}: expect.calls names "${call.tool}", which is not in tools/list.`)
         continue
       }
-      for (const key of Object.keys(call.args ?? {})) {
-        if (!schemaHasPath(tool.inputSchema, key)) problems.push(`${testCase.id}: "${key}" is not in the input schema of "${call.tool}".`)
+      for (const [key, value] of Object.entries(call.args ?? {})) {
+        const status = validateSchemaArg(tool.inputSchema, key, value)
+        if (status === "missing") problems.push(`${testCase.id}: "${key}" is not in the input schema of "${call.tool}".`)
+        else if (status === "invalid") problems.push(`${testCase.id}: "${key}" does not match the input schema of "${call.tool}".`)
       }
     }
     for (const name of testCase.expect.notCalls ?? []) {
