@@ -159,6 +159,11 @@ const serverPrimitives: SupportMatrixGroup = {
       "Uses the Blob driver selected for the deployment host.",
       "Host driver",
     )),
+    featureRow("compress", "Response compression and weak body ETags", cell(
+      "package",
+      "Compresses with node:zlib on Node presets and delegates coding to the edge while running weak ETag and 304 validation on Cloudflare, Vercel, Netlify and Deno.",
+      "Node zlib / Host edge",
+    )),
     featureRow("cache", "Nitro cache storage", cell(
       "package",
       "Uses the cache driver selected for the deployment host.",

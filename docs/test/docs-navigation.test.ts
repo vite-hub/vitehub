@@ -59,7 +59,7 @@ describe("docs product navigation", () => {
       Messaging: ["email", "channels", "webhooks", "realtime"],
       "App and UI": ["ui", "docs-site", "comments", "forms", "i18n"],
       "Content and files": ["workspace", "source", "content", "cms", "markdown-template"],
-      "Develop and deploy": ["frameworks", "frameworks-hosts", "development", "cli", "console", "logs", "guides", "bundle", "codemods", "web-container"],
+      "Develop and deploy": ["frameworks", "frameworks-hosts", "development", "cli", "console", "logs", "guides", "bundle", "compress", "codemods", "web-container"],
       Reference: ["reference", "runtime", "compare"],
     });
   });

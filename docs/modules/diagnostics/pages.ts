@@ -12,6 +12,7 @@ export const diagnosticSections: Record<string, string> = {
   "cms": "cms",
   "codemods": "codemods",
   "comments": "comments",
+  "compress": "compress",
   "connections": "connections",
   "console": "development",
   "content": "content",

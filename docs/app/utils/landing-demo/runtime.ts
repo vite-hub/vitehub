@@ -15,6 +15,7 @@ const landingDemoLoaders = {
   choices: () => import("./specs/choices"),
   cms: () => import("./specs/cms"),
   comments: () => import("./specs/comments"),
+  compress: () => import("./specs/compress"),
   connections: () => import("./specs/connections"),
   content: () => import("./specs/content"),
   database: () => import("./specs/database"),

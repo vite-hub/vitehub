@@ -31,6 +31,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Browser | Local Chromium | Browser Run | Remote CDP | — | — | Local Chromium | Local Chromium |
 | Blob | fs | R2 | Vercel Blob | Netlify Blobs | S3 | Host driver | fs / S3 |
+| Compress | ETag only | Edge + ETag | Edge + ETag | Edge + ETag | Edge + ETag | Node zlib / Host edge | zstd / br / gzip |
 | Cache | fs-lite | Workers KV | Runtime Cache | KV | Deno KV | Host driver | fs-lite |
 | Daemon | process | Durable Object | Vercel Daemon | — | — | Nitro plugin | process |
 | Database | SQLite | D1 | libSQL / D1 / Postgres | libSQL / D1 / Postgres | libSQL / D1 / Postgres | Nuxt D1 | SQLite / libSQL / Postgres |

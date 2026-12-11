@@ -8,6 +8,7 @@ import channels from "./specs/channels";
 import choices from "./specs/choices";
 import cms from "./specs/cms";
 import comments from "./specs/comments";
+import compress from "./specs/compress";
 import connections from "./specs/connections";
 import content from "./specs/content";
 import database from "./specs/database";
@@ -45,6 +46,7 @@ export const landingDemos = {
   choices,
   cms,
   comments,
+  compress,
   connections,
   content,
   database,
