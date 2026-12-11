@@ -3,7 +3,6 @@ title: ViteHub vs Cloudflare Agents SDK
 description: Compare the Cloudflare Agents SDK, which runs each agent in a Durable Object, with ViteHub Agents, which deploy to Cloudflare and four other hosts.
 seo.title: "Cloudflare Agents SDK alternative: ViteHub compared"
 navigation.order: 6
-navigation.group: Agent frameworks
 icon: i-simple-icons-cloudflare
 navigation.title: Cloudflare Agents
 ---

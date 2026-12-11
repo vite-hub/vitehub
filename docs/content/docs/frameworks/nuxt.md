@@ -2,7 +2,7 @@
 title: Nuxt
 description: Register ViteHub in a Nuxt application and see what the Nuxt module does differently from the Vite integration.
 navigation.order: 10
-navigation.group: Frameworks
+navigation.group: Build
 icon: i-simple-icons-nuxt
 ---
 

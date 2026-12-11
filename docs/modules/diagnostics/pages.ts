@@ -174,7 +174,7 @@ function allPage(sections: { section: string, title: string, count: number }[]):
     "title: All diagnostics",
     `description: ${yamlString("Find every ViteHub error code, grouped by primitive, with links to its cause, fix, and source in the package that raises it.")}`,
     "navigation.title: All diagnostics",
-    "navigation.group: Runtime and output",
+    "navigation.group: Deploy and operate",
     "navigation.order: 59",
     "icon: i-ph-warning-circle-light",
     "---",

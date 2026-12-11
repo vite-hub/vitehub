@@ -4,7 +4,6 @@ description: Compare Vercel, Netlify, and Cloudflare for Vite apps and Agents by
 seo.title: Vercel vs Netlify vs Cloudflare for Vite apps
 navigation.title: Vercel, Netlify, Cloudflare
 navigation.order: 9
-navigation.group: Hosts
 icon: i-lucide-columns-3
 ---
 

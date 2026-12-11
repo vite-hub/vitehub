@@ -5,7 +5,6 @@ seo.title: Vercel Sandbox vs Cloudflare Sandbox for AI agents
 navigation.title: Sandbox providers
 navigation.order: 12
 icon: i-lucide-scale
-navigation.group: Server work
 navigation.kind: Concept
 ---
 

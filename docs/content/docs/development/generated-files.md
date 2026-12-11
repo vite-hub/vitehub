@@ -2,7 +2,7 @@
 title: Generated files
 description: Find and inspect the files ViteHub generates, without importing them in your app.
 navigation.order: 36
-navigation.group: Build state
+navigation.group: Build
 icon: i-lucide-file-cog
 ---
 

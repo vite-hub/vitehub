@@ -3,7 +3,7 @@ title: Reference
 description: Look up ViteHub packages, import paths, config options, runtime contracts, and diagnostics.
 navigation.title: Overview
 navigation.order: 1
-navigation.group: Setup
+navigation.group: Learn
 icon: i-lucide-package
 ---
 

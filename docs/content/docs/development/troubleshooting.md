@@ -2,7 +2,7 @@
 title: Troubleshooting
 description: Find and fix common ViteHub failures, from the symptom to the check that proves the fix.
 navigation.order: 37
-navigation.group: Proof and recovery
+navigation.group: Deploy and operate
 icon: i-lucide-stethoscope
 ---
 

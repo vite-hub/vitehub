@@ -2,7 +2,7 @@
 title: Several Node instances
 description: Run one ViteHub app on several Node instances behind a load balancer, with Postgres as the shared store and Redis as an option.
 navigation.order: 47.5
-navigation.group: Deployment hosts
+navigation.group: Deploy and operate
 icon: i-lucide-server
 ---
 

@@ -2,7 +2,7 @@
 title: Provisioning
 description: Create the cloud resources your app needs and save their ids in a local file.
 navigation.order: 33
-navigation.group: Build state
+navigation.group: Build
 icon: i-lucide-cloud-cog
 ---
 

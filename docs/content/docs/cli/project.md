@@ -2,7 +2,7 @@
 title: Project commands
 description: Create a ViteHub app, turn features on and off, link the app to its host, and deploy it from your machine with the vitehub CLI.
 navigation.order: 2
-navigation.group: Start
+navigation.group: Learn
 icon: i-lucide-folder-cog
 ---
 
