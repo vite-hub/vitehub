@@ -1,29 +1,49 @@
 import { createHash } from "node:crypto"
 
 import { decodeRealtimeBusMessage, encodeRealtimeBusMessage } from "./bus-protocol.ts"
+import {
+  inspectRealtimeBus,
+  markTrackedRealtimeBusesClosed,
+  realtimeNamespaceVariable,
+  realtimePostgresUrlVariable,
+  recordRealtimeBusConfig,
+  resolveRealtimeNamespace,
+  resolveRealtimeNodeDriver,
+  sanitizedRealtimeBusErrorCode,
+  setTrackedRealtimeBusState,
+} from "./bus-status.ts"
 import { realtimeErrorDiagnostics } from "./error-diagnostics.ts"
 import { logRealtime, realtimeRoomFields } from "./log.ts"
-import { readRealtimeRedisUrl } from "./redis-env.ts"
 
 import type { RealtimeBus, RealtimeBusMessage, RealtimeRoomRecord } from "./bus-protocol.ts"
+import type {
+  InspectRealtimeBusOptions,
+  RealtimeBusConnectionStatus,
+  RealtimeBusDriver,
+  RealtimeBusScope,
+  RealtimeBusSource,
+  RealtimeBusStatus,
+  RealtimeNodeDriver,
+  RealtimeNodeDriverChoice,
+} from "./bus-status.ts"
 
 export type { RealtimeBus, RealtimeBusMessage, RealtimeRoomRecord } from "./bus-protocol.ts"
-
-/** The driver that a Node build asks for: `auto` reads the environment when the server starts. */
-export type RealtimeNodeDriver = "auto" | "postgres" | "redis"
-
-/** The variable that points the Postgres bus at its own database, instead of the connection of the Default Database. */
-export const realtimePostgresUrlVariable = "REALTIME_POSTGRES_URL"
-
-/** The variable that replaces the namespace of the build, such as to keep staging and production apart on one Redis. */
-export const realtimeNamespaceVariable = "REALTIME_NAMESPACE"
-
-/**
- * The namespace of the rooms of one app on a shared Redis or Postgres. Rooms with the same key in two namespaces never
- * meet. `REALTIME_NAMESPACE` wins over the namespace of the build.
- */
-export function resolveRealtimeNamespace(namespace: string | undefined, env: Record<string, string | undefined> = globalThis.process?.env ?? {}): string {
-  return env[realtimeNamespaceVariable]?.trim() || namespace?.trim() || "default"
+export {
+  inspectRealtimeBus,
+  realtimeNamespaceVariable,
+  realtimePostgresUrlVariable,
+  resolveRealtimeNamespace,
+  resolveRealtimeNodeDriver,
+}
+export type {
+  InspectRealtimeBusOptions,
+  RealtimeBusConnectionStatus,
+  RealtimeBusDriver,
+  RealtimeBusScope,
+  RealtimeBusSource,
+  RealtimeBusStatus,
+  RealtimeNodeDriver,
+  RealtimeNodeDriverChoice,
 }
 
 /** The Databases of the app, as `@vite-hub/database/runtime/registry` exports them. */
@@ -43,48 +63,6 @@ export interface RealtimeNodeBusOptions {
    * server without Redis or Postgres fails instead of keeping its rooms in memory.
    */
   shared?: boolean
-}
-
-/** Where the rooms of this process live: alone in memory, or shared with other instances over a bus. */
-export interface RealtimeNodeDriverChoice {
-  driver: "memory" | "postgres" | "redis"
-  /** What the bus connects with: a variable, or the connection of the Default Database. */
-  source?: "REDIS_URL" | "KV_URL" | typeof realtimePostgresUrlVariable | "Default Database"
-  url?: string
-}
-
-const postgresUrl = /^postgres(?:ql)?:\/\//i
-
-function readVariable(env: Record<string, string | undefined>, name: string): string | undefined {
-  const value = env[name]?.trim()
-  return value || undefined
-}
-
-/**
- * Picks the room driver of a Node server: `REDIS_URL`, or a Redis `KV_URL`, selects Redis. Else
- * `REALTIME_POSTGRES_URL`, or the Default Database when it is on Postgres, selects Postgres. Else the rooms stay in
- * this process, or the call fails when `shared` is true. An explicit `postgres` or `redis` requires its connection.
- * `database` is true when the build found the Default Database on Postgres.
- */
-export function resolveRealtimeNodeDriver(
-  driver: RealtimeNodeDriver,
-  options: { database?: boolean, env?: Record<string, string | undefined>, shared?: boolean } = {},
-): RealtimeNodeDriverChoice {
-  const env = options.env ?? globalThis.process?.env ?? {}
-  const redis = readRealtimeRedisUrl(env)
-  const override = readVariable(env, realtimePostgresUrlVariable)
-  if (driver === "redis" || (driver === "auto" && redis)) {
-    if (!redis) throw realtimeErrorDiagnostics.REALTIME_MISSING_BUS_CONNECTION({ driver: "redis" })
-    return { driver: "redis", ...redis }
-  }
-  if (override) {
-    if (!postgresUrl.test(override)) throw realtimeErrorDiagnostics.REALTIME_INVALID_POSTGRES_URL()
-    return { driver: "postgres", source: realtimePostgresUrlVariable, url: override }
-  }
-  if (options.database) return { driver: "postgres", source: "Default Database" }
-  if (driver === "postgres") throw realtimeErrorDiagnostics.REALTIME_MISSING_BUS_CONNECTION({ driver: "postgres" })
-  if (options.shared) throw realtimeErrorDiagnostics.REALTIME_MISSING_SHARED_BUS()
-  return { driver: "memory" }
 }
 
 function describeChoice(choice: RealtimeNodeDriverChoice): string {
@@ -130,10 +108,50 @@ function buses(): Map<RealtimeNodeDriver, Promise<RealtimeBus | undefined>> {
 export function useRealtimeBus(driver: RealtimeNodeDriver = "auto", options: RealtimeNodeBusOptions = {}): Promise<RealtimeBus | undefined> {
   const existing = buses().get(driver)
   if (existing) return existing
+  const track = options.env === undefined
+  const namespace = resolveRealtimeNamespace(options.namespace, options.env)
+  const initial = track
+    ? inspectRealtimeBus(driver, { database: !!options.databases, namespace: options.namespace, shared: options.shared })
+    : undefined
+  if (track && initial) {
+    recordRealtimeBusConfig(driver, { database: !!options.databases, namespace: options.namespace, shared: options.shared })
+    setTrackedRealtimeBusState(driver, initial.status === "idle" ? { ...initial, status: "connecting" } : initial)
+  }
   const pending = createRealtimeNodeBus(driver, options)
   buses().set(driver, pending)
-  pending.catch(() => {
+  pending.then((bus) => {
+    if (!track || !initial || buses().get(driver) !== pending) return
+    if (!bus) {
+      setTrackedRealtimeBusState(driver, { driver: "memory", scope: "in-process", namespace, source: "memory", status: "in-process" })
+      return
+    }
+    setTrackedRealtimeBusState(driver, {
+      driver: bus.authority,
+      scope: "shared",
+      namespace,
+      source: initial.source,
+      status: "connected",
+    })
+    bus.onClose(async () => {
+      setTrackedRealtimeBusState(driver, {
+        driver: bus.authority,
+        scope: "shared",
+        namespace,
+        source: initial.source,
+        status: "closed",
+      })
+    })
+  }, (error: unknown) => {
     if (buses().get(driver) === pending) buses().delete(driver)
+    if (!track || !initial) return
+    setTrackedRealtimeBusState(driver, {
+      driver: initial.driver,
+      scope: initial.scope,
+      namespace: initial.namespace,
+      source: initial.source,
+      status: "error",
+      errorCode: sanitizedRealtimeBusErrorCode(error),
+    })
   })
   return pending
 }
@@ -143,6 +161,7 @@ export function useRealtimeBus(driver: RealtimeNodeDriver = "auto", options: Rea
  * `database` is true when the build found the Default Database on Postgres.
  */
 export function logRealtimeNodeDriver(driver: RealtimeNodeDriver = "auto", options: { database?: boolean, namespace?: string, shared?: boolean } = {}): void {
+  recordRealtimeBusConfig(driver, options)
   try {
     const choice = resolveRealtimeNodeDriver(driver, options)
     console.info(choice.driver === "memory" ? describeChoice(choice) : `${describeChoice(choice).slice(0, -1)}, namespace "${resolveRealtimeNamespace(options.namespace)}".`)
@@ -156,6 +175,7 @@ export function logRealtimeNodeDriver(driver: RealtimeNodeDriver = "auto", optio
 export async function closeRealtimeBuses(): Promise<void> {
   const pending = [...buses().values()]
   buses().clear()
+  markTrackedRealtimeBusesClosed()
   await Promise.allSettled(pending.map(async (bus) => {
     await (await bus.catch(() => undefined))?.close()
   }))

@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { createRealtimeNodeBus, resolveRealtimeNodeDriver } from "../src/bus.ts"
+import { closeRealtimeBuses, createRealtimeNodeBus, inspectRealtimeBus, logRealtimeNodeDriver, resolveRealtimeNodeDriver, useRealtimeBus } from "../src/bus.ts"
+import { resetTrackedRealtimeBusStatus } from "../src/bus-status.ts"
+import { inspectRealtimeBus as inspectFromInspect } from "../src/inspect.ts"
+import { inspectRealtimeBus as inspectFromServer } from "../src/server.ts"
 
 describe("the Realtime driver of a Node server", () => {
   it("does not read DATABASE_URL", () => {
@@ -49,5 +52,171 @@ describe("the Realtime driver of a Node server", () => {
 
   it("keeps rooms in this process without a connection", async () => {
     await expect(createRealtimeNodeBus("auto", { env: { DATABASE_URL: "postgres://other/unrelated" } })).resolves.toBeUndefined()
+  })
+})
+
+describe("sanitized runtime bus inspection", () => {
+  afterEach(async () => {
+    await closeRealtimeBuses()
+    resetTrackedRealtimeBusStatus()
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+  })
+
+  it("exposes the same inspectRealtimeBus helper from bus, server, and inspect modules", () => {
+    expect(inspectFromServer).toBe(inspectRealtimeBus)
+    expect(inspectFromInspect).toBe(inspectRealtimeBus)
+  })
+
+  it("returns resolved driver, scope, namespace, config source label, and status without leaking URLs or secrets", () => {
+    const redisSecret = "rediss://default:top-secret-redis-password@cache.internal.example:6379/0"
+    const pgSecret = "postgres://admin:top-secret-pg-password@db.internal.example:5432/app"
+
+    const redisStatus = inspectRealtimeBus("auto", {
+      env: { REALTIME_NAMESPACE: "staging", REDIS_URL: redisSecret },
+      namespace: "docs",
+    })
+    expect(redisStatus).toEqual({
+      driver: "redis",
+      scope: "shared",
+      namespace: "staging",
+      source: "REDIS_URL",
+      status: "idle",
+    })
+    expect(JSON.stringify(redisStatus)).not.toContain("top-secret-redis-password")
+    expect(JSON.stringify(redisStatus)).not.toContain("cache.internal.example")
+
+    const kvStatus = inspectRealtimeBus("auto", {
+      env: { KV_URL: redisSecret },
+      namespace: "docs",
+    })
+    expect(kvStatus).toEqual({
+      driver: "redis",
+      scope: "shared",
+      namespace: "docs",
+      source: "KV_URL",
+      status: "idle",
+    })
+
+    const pgStatus = inspectRealtimeBus("auto", {
+      env: { REALTIME_POSTGRES_URL: pgSecret },
+      namespace: "docs",
+    })
+    expect(pgStatus).toEqual({
+      driver: "postgres",
+      scope: "shared",
+      namespace: "docs",
+      source: "REALTIME_POSTGRES_URL",
+      status: "idle",
+    })
+    expect(JSON.stringify(pgStatus)).not.toContain("top-secret-pg-password")
+    expect(JSON.stringify(pgStatus)).not.toContain("db.internal.example")
+
+    const defaultDbStatus = inspectRealtimeBus("auto", { database: true, env: {}, namespace: "docs" })
+    expect(defaultDbStatus).toEqual({
+      driver: "postgres",
+      scope: "shared",
+      namespace: "docs",
+      source: "Default Database",
+      status: "idle",
+    })
+
+    const memoryStatus = inspectRealtimeBus("auto", { env: {}, namespace: "docs" })
+    expect(memoryStatus).toEqual({
+      driver: "memory",
+      scope: "in-process",
+      namespace: "docs",
+      source: "memory",
+      status: "in-process",
+    })
+  })
+
+  it("reports sanitized diagnostic error codes when bus configuration is invalid or missing", () => {
+    const invalidPg = inspectRealtimeBus("auto", {
+      env: { REALTIME_POSTGRES_URL: "mysql://admin:secret-pass@db.internal:3306/app" },
+    })
+    expect(invalidPg).toEqual({
+      driver: null,
+      scope: "in-process",
+      namespace: "default",
+      source: null,
+      status: "error",
+      errorCode: "REALTIME_INVALID_POSTGRES_URL",
+    })
+    expect(JSON.stringify(invalidPg)).not.toContain("secret-pass")
+
+    const missingShared = inspectRealtimeBus("auto", { env: {}, shared: true })
+    expect(missingShared).toEqual({
+      driver: null,
+      scope: "shared",
+      namespace: "default",
+      source: null,
+      status: "error",
+      errorCode: "REALTIME_MISSING_SHARED_BUS",
+    })
+
+    const missingExplicit = inspectRealtimeBus("redis", { env: {} })
+    expect(missingExplicit).toEqual({
+      driver: "redis",
+      scope: "shared",
+      namespace: "default",
+      source: null,
+      status: "error",
+      errorCode: "REALTIME_MISSING_BUS_CONNECTION",
+    })
+  })
+
+  it("tracks default startup config and live bus lifecycle across logRealtimeNodeDriver, useRealtimeBus, and closeRealtimeBuses", async () => {
+    vi.stubEnv("REDIS_URL", "")
+    vi.stubEnv("KV_URL", "")
+    vi.stubEnv("REALTIME_POSTGRES_URL", "")
+    vi.stubEnv("REALTIME_NAMESPACE", "")
+    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {})
+
+    logRealtimeNodeDriver("auto", { database: true, namespace: "wiki" })
+    expect(infoSpy).toHaveBeenCalledOnce()
+    expect(inspectRealtimeBus()).toEqual({
+      driver: "postgres",
+      scope: "shared",
+      namespace: "wiki",
+      source: "Default Database",
+      status: "idle",
+    })
+
+    let rejectDb!: (error: Error) => void
+    const pendingDb = new Promise<{ default: { db: object } }>((_, reject) => { rejectDb = reject })
+    const connecting = useRealtimeBus("auto", { databases: () => pendingDb, namespace: "wiki" })
+
+    expect(inspectRealtimeBus()).toEqual({
+      driver: "postgres",
+      scope: "shared",
+      namespace: "wiki",
+      source: "Default Database",
+      status: "connecting",
+    })
+
+    rejectDb(new Error("connect failed: postgres://user:leaked-secret@db.internal:5432/app"))
+    await expect(connecting).rejects.toThrow("connect failed")
+
+    const failedStatus = inspectRealtimeBus()
+    expect(failedStatus).toEqual({
+      driver: "postgres",
+      scope: "shared",
+      namespace: "wiki",
+      source: "Default Database",
+      status: "error",
+      errorCode: "REALTIME_BUS_CONNECT_FAILED",
+    })
+    expect(JSON.stringify(failedStatus)).not.toContain("leaked-secret")
+
+    await closeRealtimeBuses()
+    expect(inspectRealtimeBus()).toEqual({
+      driver: "postgres",
+      scope: "shared",
+      namespace: "wiki",
+      source: "Default Database",
+      status: "closed",
+      errorCode: "REALTIME_BUS_CONNECT_FAILED",
+    })
   })
 })
