@@ -1,97 +1,57 @@
 ---
 title: Docs site
 layout: landing
+landingTemplate: v2
 navigation.title: Overview
 description: Turn a folder of Markdown files into a documentation site with navigation, search, tutorials, agent resources, and a docs assistant.
 navigation.order: 1
 icon: i-lucide-library
 ---
 
-::product-hero{headline="Turn Markdown folders into a Nuxt docs site." tagline="Add `vite-hub/docs/nuxt` for navigation, browser search, `/raw` copies, `llms.txt`, and `/mcp`." hosts="Node, Cloudflare"}
+::product-hero{install="pnpm add @vite-hub/docs" headline="Turn Markdown folders into a Nuxt docs site." tagline="Add `vite-hub/docs/nuxt` in `nuxt.config.ts` for navigation, browser search, `/raw` copies, `llms.txt`, and `/mcp`."}
   :landing-demo{name="docs-site"}
 ::
 
-::code-tree
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/docs/nuxt'],
-  docs: {
-    // Name in titles, the rail, and llms.txt
-    site: { name: 'Lumen', url: 'https://lumen.example.com' },
-  },
-})
-```
+## Use it when
 
-````md [content/docs/guide/install.md]
----
-title: Install Lumen
-description: Install the lumen binary with pnpm.
----
+| You need | Use |
+| --- | --- |
+| A Nuxt docs shell with search, tutorials, and agent endpoints | Docs site |
+| Editable Markdown collections or non-Nuxt Vite apps | [Content](/docs/content) |
+| Custom app tools for external coding agents | [MCP server](/docs/mcp) |
 
-Install the binary globally:
+## Hosts
 
-```sh
-pnpm add -g lumen-cli
-```
-````
-
-```yaml [content/docs/guide/.navigation.yml]
-title: Guide
-icon: i-lucide-book-open
-```
+::support-matrix{rows="runtime-helpers"}
 ::
 
-`@vite-hub/docs` is a Nuxt module. Each folder in `content/docs/` is a section, and each Markdown file in it is a page. The module adds a shell, search, and a Markdown copy of each page for coding agents. [vitehub.dev](https://vitehub.dev) uses it.
+Runs on Nuxt apps deployed to Node or Cloudflare, with or without `vite-hub`.
 
-## Pick it when
+## What you get
 
-Pick Docs site for a Nuxt docs shell. Pick Content for custom pages or non-Nuxt Vite apps.
+- [Nuxt app integration](/docs/docs-site/nuxt-app): serve `content/docs/` at `/docs` inside an existing Nuxt app without losing your pages.
+- [Built-in agent resources](/docs/docs-site/configure#agent-resources): serve `/raw` Markdown copies, `llms.txt`, `sitemap.xml`, and `/mcp` with no extra setup.
+- [Layouts and overrides](/docs/docs-site/configure#layouts): use `article`, `tutorial`, or `landing` layouts and replace shell parts by component name.
+- [Browser search](/docs/docs-site/configure#search): indexes every `h2` and `h3` heading and ranks titles, headings, then body text.
+- [Comments and assistant](/docs/docs-site/assistant): pair with `vite-hub/nuxt` for page comments, CMS edits, or a docs assistant.
 
-::product-features
-  :::product-feature-item{title="Run inside a Nuxt app" icon="i-lucide-square-plus" to="/docs/docs-site/nuxt-app"}
-  Serve `content/docs/` at `/docs` and keep your pages. Needs Nuxt UI. Pages are read at build time.
-  :::
+## Limits
 
-  :::product-feature-item{title="Serve Markdown to coding agents" icon="i-lucide-bot" to="/docs/docs-site/configure#agent-resources"}
-  Get `/raw` Markdown copies, `llms.txt`, `sitemap.xml`, and `/mcp` with no setup.
-  :::
+- Requires Nuxt 4.7 (with `nitro`) or Nuxt 5 and Nuxt UI; plain Vite apps are not supported.
+- Manifests and routes are generated at build time; remote Sources like `github()` are not live-watched.
+- No default `/docs` page without `content/docs/index.md`. Comments and the assistant require `vite-hub/nuxt`.
 
-  :::product-feature-item{title="Pick layouts and shell parts" icon="i-lucide-layout-template" to="/docs/docs-site/configure#layouts"}
-  Use layouts such as `article`, `tutorial`, or `landing`, or add a same-named component to replace shell parts.
-  :::
-
-  :::product-feature-item{title="Add comments, CMS, or assistant" icon="i-lucide-message-square" to="/docs/docs-site/assistant"}
-  With `vite-hub/nuxt`, add Comments, CMS edits through a pull request, or an assistant on your ChatGPT plan.
-  :::
-::
+See [Limits and errors](/docs/docs-site/limits-and-errors).
 
 ## Next
 
-- [Start a docs site](/docs/docs-site/get-started)
-- [Configure the docs site](/docs/docs-site/configure)
-- [Read docs site limits](/docs/docs-site/limits-and-errors)
+- [Build your first docs site](/docs/docs-site/get-started)
+- [Read the server API](/docs/docs-site/server-api)
 
-## Defaults first
+::agent-only
+`@vite-hub/docs` is a Nuxt module for documentation sites (used by vitehub.dev). Add `vite-hub/docs/nuxt` in `nuxt.config.ts` inside a ViteHub app, or `@vite-hub/docs/nuxt` standalone without `vite-hub` (import helpers like `createDocsManifest()` from `@vite-hub/docs/server`). Without `vite-hub/nuxt`, Comments and the docs assistant are unavailable.
 
-The design follows the comark-ui site: Geist, neutral grays, small radii, hairline rings, and a faint grain. Every option has a default, so a site name is enough to start. To change a default, edit one option in `nuxt.config.ts`, one frontmatter field, or one component. See [Configure](/docs/docs-site/configure).
+Install `@vite-hub/docs`, `@nuxt/ui`, `tailwindcss`, `comark`, `@comark/vue`, `@comark/html`, and `comark-ui` (plus `nitro` on Nuxt 4.7). Each folder in `content/docs/` is a section configured by `.navigation.yml`. Put agent-only instructions inside `::agent-only` blocks; they are omitted from HTML and included in `/raw/<page>.md`, `llms.txt`, and `/mcp`.
 
-## Reference and limits
-
-The [Server API](/docs/docs-site/server-api) lists every module option, frontmatter field, export, and route. [Limits and errors](/docs/docs-site/limits-and-errors) lists what the module does not do yet and how to fix each error.
-
-## Use without ViteHub
-
-The module also works in a Nuxt app without `vite-hub`. Install `@vite-hub/docs` and add `@vite-hub/docs/nuxt` to `modules`:
-
-```bash pm [commands/install-alone]
-pnpm add @vite-hub/docs
-```
-
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['@vite-hub/docs/nuxt'],
-  docs: { site: { name: 'Lumen' } },
-})
-```
-
-Import the other paths from `@vite-hub/docs` too, such as `createDocsManifest()` from `@vite-hub/docs/server`. Without `vite-hub/nuxt`, the site has no [Comments](/docs/docs-site/configure#comments) and no [assistant](/docs/docs-site/assistant).
+Prove the site by loading a docs route in HTML, fetching `/raw/docs/<section>/<page>.md`, and checking `/llms.txt` and `DOCS_*` build diagnostics.
+::
