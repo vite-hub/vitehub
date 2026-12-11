@@ -1,7 +1,7 @@
 import type { Connect, ConnectProvider, ConnectProviderKind, ConnectProviderName } from "@vite-hub/web-container/connect";
-import { computed, defineComponent, h, type PropType, ref, useId, type VNode } from "vue";
+import { computed, defineComponent, h, nextTick, type PropType, ref, useId, type VNode } from "vue";
 import { icon, providerLogo } from "./icons.ts";
-import { ViteHubInput } from "../ui-sdk/components.ts";
+import { ViteHubButton, ViteHubInput } from "../ui-sdk/components.ts";
 
 /**
  * - `idle`: no token yet.
@@ -47,7 +47,7 @@ function defaultState(provider: ConnectProvider): ConnectProviderState {
 }
 
 function copyButton(text: string, onCopy: (text: string) => void): VNode {
-  return h("button", { class: "vh-ws-button", type: "button", onClick: () => onCopy(text) }, [icon("copy"), "Copy command"]);
+  return h(ViteHubButton, { color: "neutral", label: "Copy command", size: "sm", variant: "outline", onClick: () => onCopy(text) }, { leading: () => icon("copy") });
 }
 
 /** One provider: logo, label, one status line, and one action. */
@@ -69,11 +69,17 @@ export const ConnectProviderRow = defineComponent({
     const open = ref(false);
     const token = ref("");
     const inputId = useId();
+    const root = ref<HTMLElement>();
     const state = computed(() => props.state ?? defaultState(props.provider));
     const label = computed(() => connectProviderLabel(props.provider.name));
 
     function startEdit() {
       open.value = true;
+    }
+    function cancel() {
+      open.value = false;
+      token.value = "";
+      void nextTick(() => root.value?.querySelector<HTMLElement>(".vh-ws-provider-action button")?.focus());
     }
     function submit(event: Event) {
       event.preventDefault();
@@ -90,7 +96,7 @@ export const ConnectProviderRow = defineComponent({
       const env = h("code", { class: "vh-ws-env" }, props.provider.env);
       switch (status) {
         case "connecting":
-          return h("span", "Checking the token...");
+          return h("span", "Checking the token…");
         case "connected":
           return h("span", { class: "vh-ws-connected" }, [icon("check"), h("span", { class: "vh-ws-sr-only" }, "Connected: "), account ? `${account} · ` : "", env]);
         case "error":
@@ -109,13 +115,13 @@ export const ConnectProviderRow = defineComponent({
     function action(): VNode | VNode[] | undefined {
       const { status, command } = state.value;
       const relay = props.relayUrl
-        ? h("a", { class: "vh-ws-button", href: props.relayUrl, rel: "noopener", target: "_blank" }, "Set up relay")
+        ? h(ViteHubButton, { color: "neutral", label: "Set up relay", rel: "noopener", size: "sm", target: "_blank", to: props.relayUrl, variant: "outline" })
         : undefined;
       switch (status) {
         case "connected":
-          return h("button", { "aria-label": `Disconnect ${label.value}`, class: "vh-ws-button", type: "button", onClick: () => emit("disconnect") }, "Disconnect");
+          return h(ViteHubButton, { "aria-label": `Disconnect ${label.value}`, color: "neutral", label: "Disconnect", size: "sm", variant: "outline", onClick: () => emit("disconnect") });
         case "connecting":
-          return h("button", { class: "vh-ws-button", disabled: true, type: "button" }, "Connecting");
+          return h(ViteHubButton, { color: "neutral", disabled: true, label: "Connecting", size: "sm", variant: "outline" });
         case "blocked":
           return [relay, command ? copyButton(command, copy) : undefined].filter((node): node is VNode => node !== undefined);
         case "needs-relay":
@@ -125,15 +131,15 @@ export const ConnectProviderRow = defineComponent({
         case "error":
         case "idle":
           if (props.provider.auth === "oauth") {
-            return h("button", { "aria-label": `Connect ${label.value}`, class: "vh-ws-button", type: "button", onClick: () => emit("oauth", props.provider) }, "Connect");
+            return h(ViteHubButton, { "aria-label": `Connect ${label.value}`, color: "neutral", label: "Connect", size: "sm", variant: "outline", onClick: () => emit("oauth", props.provider) });
           }
           return open.value
             ? undefined
-            : h("button", { "aria-label": `Connect ${label.value}`, class: "vh-ws-button", type: "button", onClick: startEdit }, status === "error" ? "Paste a new token" : "Connect");
+            : h(ViteHubButton, { "aria-label": `Connect ${label.value}`, color: "neutral", label: status === "error" ? "Paste a new token" : "Connect", size: "sm", variant: "outline", onClick: startEdit });
       }
     }
 
-    return () => h("li", { class: "vh-ws-provider", "data-provider": props.provider.name, "data-status": state.value.status }, [
+    return () => h("li", { class: "vh-ws-provider", "data-provider": props.provider.name, "data-status": state.value.status, ref: root }, [
       h("div", { class: "vh-ws-provider-row" }, [
         providerLogo(props.provider.name),
         h("div", { class: "vh-ws-provider-text" }, [
@@ -157,10 +163,10 @@ export const ConnectProviderRow = defineComponent({
                 spellcheck: false,
                 type: "password",
                 "onUpdate:modelValue": (value: string | number) => { token.value = String(value); },
-                onKeydown: (event: KeyboardEvent) => { if (event.key === "Escape") open.value = false; },
+                onKeydown: (event: KeyboardEvent) => { if (event.key === "Escape") cancel(); },
               }),
-              h("button", { class: "vh-ws-button vh-ws-button--primary", disabled: !token.value.trim(), type: "submit" }, "Save"),
-              h("button", { class: "vh-ws-button", type: "button", onClick: () => { open.value = false; token.value = ""; } }, "Cancel"),
+              h(ViteHubButton, { color: "neutral", disabled: !token.value.trim(), label: "Save", size: "sm", type: "submit", variant: "solid" }),
+              h(ViteHubButton, { color: "neutral", label: "Cancel", size: "sm", variant: "outline", onClick: cancel }),
             ]),
             h("a", { class: "vh-ws-link", href: providerInfo[props.provider.name].tokenUrl, rel: "noopener", target: "_blank" }, "Create a token"),
           ])
@@ -217,7 +223,7 @@ export const ConnectPanel = defineComponent({
       h("footer", { class: "vh-ws-connect-footer" }, [
         icon("lock"),
         h("p", "Tokens stay in this browser. They are passed to the workspace as environment variables. ViteHub servers never receive them."),
-        h("button", { class: "vh-ws-button", disabled: !anyConnected.value, type: "button", onClick: () => emit("remove-all") }, "Remove all"),
+        h(ViteHubButton, { color: "neutral", disabled: !anyConnected.value, label: "Remove all", size: "sm", variant: "outline", onClick: () => emit("remove-all") }),
       ]),
     ]);
   },

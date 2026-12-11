@@ -74,7 +74,6 @@ export const WorkspaceGuide = defineComponent({
 
       return h("article", { class: "vh-ws-guide-pane", "data-step": total ? index : undefined }, [
         h("div", { class: "vh-ws-guide-body", ref: body }, [
-          total > 1 ? h("p", { class: "vh-ws-guide-kicker" }, `Step ${index + 1} of ${total}`) : undefined,
           title ? h("h2", { class: "vh-ws-guide-title" }, title) : undefined,
           h("div", { class: "vh-ws-guide-content" }, slots.default?.(slotProps)),
         ]),

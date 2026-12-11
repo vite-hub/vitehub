@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 
 import { sections, sizes } from "../prototype.mjs"
 
-const guide = { padTop: 18, padX: 22, kicker: 12, title: 20, prototypeTitle: 17, text: 62 }
+const guide = { padTop: 18, padX: 22, title: 20, prototypeTitle: 17, text: 62 }
 
 /** @param {import("../../workspace-parts.browser.mjs").Harness} harness */
 export default function ({ test, open, rects, near }) {
@@ -10,7 +10,6 @@ export default function ({ test, open, rects, near }) {
     bar: ".vh-ws-bar",
     guide: ".vh-ws-guide",
     pane: ".vh-ws-guide-pane",
-    kicker: ".vh-ws-guide-kicker",
     title: ".vh-ws-guide-title",
     footer: ".vh-ws-guide-footer",
     back: ".vh-ws-guide-back",
@@ -29,7 +28,7 @@ export default function ({ test, open, rects, near }) {
         near(got.guide[side], sections[layout].guide[side], `guide.${side}`)
         near(got.pane[side], got.guide[side], `pane.${side}`)
       }
-      near(got.kicker.y, got.guide.y + guide.padTop, "kicker at the top padding")
+      near(got.title.y, got.guide.y + guide.padTop, "title at the top padding")
       near(got.title.x, got.guide.x + guide.padX, "title at the side padding")
       const title = await page.locator(selectors.title).evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize))
       near(title, guide.title, "title size")

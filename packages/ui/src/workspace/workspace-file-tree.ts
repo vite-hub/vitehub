@@ -3,7 +3,6 @@ import { FileTree, useFileTree } from "../components/file-tree.ts";
 import { fileTreeIcons } from "./file-icons.ts";
 
 const treeCSS = `
-[data-type="item"][data-item-selected="true"] { box-shadow: inset 1px 0 0 var(--vh-ws-accent); }
 [data-type="item"][data-item-type="folder"] > [data-item-section="content"] { color: var(--vh-highlighted); }
 [data-type="item"][data-item-type="folder"] > [data-item-section="icon"] { color: var(--trees-fg-muted); }
 [data-type="item"][data-item-type="folder"] > [data-item-section="icon"] svg { height: 14px; width: 14px; }
@@ -12,7 +11,7 @@ const treeCSS = `
 [data-item-section="git"] { align-items: center; display: flex; justify-content: flex-end; opacity: 1; }
 [data-item-section="git"] > span { font-size: 0; }
 [data-item-section="git"] > span svg { display: none; }
-[data-item-git-status="modified"] > [data-item-section="git"] > span { background: var(--vh-ws-accent); border-radius: 50%; flex: none; height: 6px; margin-inline-end: 2px; width: 6px; }
+[data-item-git-status="modified"] > [data-item-section="git"] > span { background: var(--vh-muted); border-radius: 50%; flex: none; height: 6px; margin-inline-end: 2px; width: 6px; }
 `;
 
 /** The file list of a workspace, with an icon per file type and a dot on each edited file. */

@@ -1,7 +1,7 @@
 import { computed, defineComponent, h, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch, type PropType } from "vue";
 import { DeviceFrame, type DeviceFramePreset, type DeviceFrameSize } from "../components/device-frame.ts";
 import { icon, type WorkspaceIconName } from "./icons.ts";
-import { ViteHubInput } from "../ui-sdk/components.ts";
+import { ViteHubButton, ViteHubInput } from "../ui-sdk/components.ts";
 
 function join(base: string, path: string) {
   try {
@@ -198,7 +198,7 @@ export const WorkspacePreview = defineComponent({
     }
 
     const button = (name: WorkspaceIconName, label: string, title: string, disabled: boolean, onClick: () => void) =>
-      h("button", { "aria-label": label, class: "vh-ws-icon-button", disabled, title, type: "button", onClick }, [icon(name)]);
+      h(ViteHubButton, { "aria-label": label, color: "neutral", disabled, size: "sm", square: true, title, variant: "ghost", onClick }, { leading: () => icon(name) });
 
     return () => {
       const connected = !!port.value && !!src.value;
@@ -226,24 +226,29 @@ export const WorkspacePreview = defineComponent({
             "onUpdate:modelValue": (value: string | number) => { draft.value = String(value); },
           }),
           h("div", { "aria-label": "Device width", class: "vh-ws-preview-devices", role: "group" }, devices.map(device =>
-            h("button", {
+            h(ViteHubButton, {
               "aria-label": device.label,
               "aria-pressed": picked.value === device.id ? "true" : "false",
-              class: "vh-ws-icon-button",
+              color: "neutral",
               key: device.id,
+              size: "sm",
+              square: true,
               title: device.id === "desktop" ? device.label : `${device.label}, ${sizeOf(device.id).width} pixels wide`,
-              type: "button",
+              variant: "ghost",
               onClick: () => pick(device.id),
-            }, [icon(device.icon)]))),
-          h("a", {
+            }, { leading: () => icon(device.icon) }))),
+          h(ViteHubButton, {
             "aria-disabled": src.value ? undefined : "true",
             "aria-label": "Open preview in a new tab",
-            class: "vh-ws-icon-button",
-            href: props.url ? join(props.url, current.value) : undefined,
+            color: "neutral",
             rel: "noopener",
+            size: "sm",
+            square: true,
             target: "_blank",
             title: "Open in new tab",
-          }, [icon("external-link")]),
+            to: props.url ? join(props.url, current.value) : undefined,
+            variant: "ghost",
+          }, { leading: () => icon("external-link") }),
         ]),
         src.value
           ? h(DeviceFrame, {

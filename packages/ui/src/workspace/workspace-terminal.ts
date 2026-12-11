@@ -25,11 +25,33 @@ function cssColor(element: HTMLElement, name: string) {
 }
 
 function terminalTheme(element: HTMLElement) {
+  const error = cssColor(element, "--vh-text-error");
+  const success = cssColor(element, "--vh-text-success");
+  const warning = cssColor(element, "--vh-text-warning");
+  const info = cssColor(element, "--vh-text-info");
+  const muted = cssColor(element, "--vh-muted");
+  const highlighted = cssColor(element, "--vh-highlighted");
   return {
     background: cssColor(element, "--vh-ws-terminal-bg"),
+    black: cssColor(element, "--vh-dimmed"),
+    blue: info,
+    brightBlack: muted,
+    brightBlue: info,
+    brightCyan: info,
+    brightGreen: success,
+    brightMagenta: highlighted,
+    brightRed: error,
+    brightWhite: highlighted,
+    brightYellow: warning,
     cursor: cssColor(element, "--vh-ws-terminal-fg"),
+    cyan: info,
     foreground: cssColor(element, "--vh-ws-terminal-fg"),
+    green: success,
+    magenta: highlighted,
+    red: error,
     selectionBackground: cssColor(element, "--vh-ws-code-selection"),
+    white: cssColor(element, "--vh-text"),
+    yellow: warning,
   };
 }
 
