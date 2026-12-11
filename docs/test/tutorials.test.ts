@@ -1,14 +1,14 @@
 import { existsSync, readFileSync } from "node:fs";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
-import { parse } from "yaml";
 
 import { frameworkNodes, parseCurl, restartsDevServer, splitTutorialDocument, tutorialStepFiles, tutorialWorkspaceFiles } from "@vite-hub/docs/runnable";
 
 import { buildRunnableTutorial, frameworkView, readWorkspaceVersions, resolveManifest } from "../../packages/docs/src/runnable/build";
 import { learnLessonSource } from "../../packages/docs/src/runnable/workspaces";
+import { serverPrimitiveSections } from "./product-sections";
 import { learnPages } from "./workspace-pages";
 
 const docsRoot = resolve(import.meta.dirname, "..");
@@ -57,25 +57,9 @@ describe("documentation tutorials", () => {
     }
   });
 
-  it("gives every Server Primitive and UI section a tutorial with runnable steps", async () => {
-    const docs = resolve(docsRoot, "content/docs");
-    const entries = await readdir(docs, { withFileTypes: true });
-    const tutorialPaths: string[] = [];
-    const primitiveCategories = new Set(["Data", "Compute", "Access", "Delivery", "Files"]);
-
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const navigation: unknown = parse(await readFile(resolve(docs, entry.name, ".navigation.yml"), "utf8"));
-      const isPrimitive = navigation !== null && typeof navigation === "object"
-        && "category" in navigation && typeof navigation.category === "string"
-        && primitiveCategories.has(navigation.category);
-      if (entry.name !== "ui" && !isPrimitive) continue;
-      tutorialPaths.push(resolve(docs, entry.name, "get-started.md"));
-    }
-
-    expect(tutorialPaths.length).toBeGreaterThanOrEqual(19);
-
-    for (const path of tutorialPaths) {
+  it("gives every Server Primitive, UI, and docs site section a tutorial with runnable steps", async () => {
+    for (const section of [...serverPrimitiveSections, "ui", "docs-site"]) {
+      const path = resolve(docsRoot, "content/docs", section, "get-started.md");
       const source = await readFile(path, "utf8");
       expect(source, path).toContain("layout: tutorial");
       expect(source, path).toMatch(/navigation\.title: (?:Get started|Tutorial)/);

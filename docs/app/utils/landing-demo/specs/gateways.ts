@@ -55,19 +55,16 @@ const spec: ChatSpec = {
   ],
   "steps": [
     {
-      "at": 300,
       "line": 0,
       "show": "nokey",
       "hot": "nokey"
     },
     {
-      "at": 1700,
       "line": 1,
       "show": "ask",
       "hot": "ask"
     },
     {
-      "at": 2800,
       "line": [
         0,
         1
@@ -76,7 +73,6 @@ const spec: ChatSpec = {
       "hot": "call"
     },
     {
-      "at": 4000,
       "line": 2,
       "show": "reply",
       "hot": "reply"
