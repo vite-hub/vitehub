@@ -633,12 +633,16 @@ async function writeVercelDeploymentOutput(options: VercelDeploymentOutputOption
     try {
       rmSync(previousOutputRoot, { force: true, recursive: true })
     }
-    catch {}
+    catch {
+      // Best-effort cleanup of the previous output directory after swap.
+    }
     if (replacedExternalStatic) {
       try {
         rmSync(previousStaticOutputDir, { force: true, recursive: true })
       }
-      catch {}
+      catch {
+        // Best-effort cleanup of the previous static directory after swap.
+      }
     }
   }
   catch (error) {
@@ -714,7 +718,9 @@ async function writeNetlifyDeploymentOutput(options: NetlifyDeploymentOutputOpti
   try {
     rmSync(previousOutputRoot, { force: true, recursive: true })
   }
-  catch {}
+  catch {
+    // Best-effort cleanup of the previous output directory after swap.
+  }
 }
 
 async function cleanupCloudflareDeploymentOutput(rootDir: string, cleanupInput: CloudflareProviderDeploymentCleanup | (() => CloudflareProviderDeploymentCleanup | Promise<CloudflareProviderDeploymentCleanup>), signal?: AbortSignal): Promise<void> {
