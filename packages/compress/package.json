@@ -1,0 +1,92 @@
+{
+  "name": "@vite-hub/compress",
+  "version": "0.11.0",
+  "description": "Response compression for ViteHub: zstd, brotli and gzip with ETag handling.",
+  "keywords": [
+    "brotli",
+    "compress",
+    "gzip",
+    "typescript",
+    "vite",
+    "vitehub",
+    "zstd"
+  ],
+  "homepage": "https://vitehub.dev",
+  "bugs": "https://github.com/vite-hub/vitehub/issues",
+  "license": "Apache-2.0",
+  "author": "onmax <maximogarciamtnez@gmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vite-hub/vitehub.git",
+    "directory": "packages/compress"
+  },
+  "files": [
+    "dist",
+    "package.json"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "workerd": "./dist/index.js",
+      "worker": "./dist/index.js",
+      "browser": "./dist/index.js",
+      "edge-light": "./dist/index.js",
+      "node": "./dist/index.node.js",
+      "default": "./dist/index.js"
+    },
+    "./runtime/install": {
+      "types": "./dist/runtime/install.d.ts",
+      "workerd": "./dist/runtime/install.js",
+      "worker": "./dist/runtime/install.js",
+      "browser": "./dist/runtime/install.js",
+      "edge-light": "./dist/runtime/install.js",
+      "node": "./dist/runtime/install.node.js",
+      "default": "./dist/runtime/install.js"
+    },
+    "./vite": {
+      "types": "./dist/vite.d.ts",
+      "import": "./dist/vite.js",
+      "default": "./dist/vite.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "vp pack",
+    "dev": "vp pack --watch",
+    "typecheck": "vp run --cache -t @vite-hub/compress#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json",
+    "test": "vp run --cache -t @vite-hub/compress#build && vp test"
+  },
+  "dependencies": {
+    "@vite-hub/runtime": "workspace:*",
+    "nostics": "catalog:runtime"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:tooling",
+    "@vite-hub/internal": "workspace:*",
+    "esbuild": "catalog:tooling",
+    "fast-check": "catalog:tooling",
+    "h3": "catalog:unjs",
+    "miniflare": "4.20260730.0",
+    "nitro": "catalog:unjs",
+    "publint": "catalog:tooling",
+    "typescript": "catalog:tooling",
+    "vite": "catalog:vite",
+    "vite-plus": "catalog:tooling",
+    "vitest": "catalog:tooling"
+  },
+  "peerDependencies": {
+    "nitro": "catalog:nitro-compat",
+    "vite": "catalog:vite-compat"
+  },
+  "peerDependenciesMeta": {
+    "vite": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=24.15.0"
+  }
+}
