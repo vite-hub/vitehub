@@ -63,6 +63,10 @@ const spec: CodeResultSpec = {
       "body": "CONTENT_INVALID · nothing published"
     }
   ],
+  "primaryFiles": {
+    "edit": "terminal",
+    "pub": "terminal"
+  },
   "steps": [
     {
       "line": 4,

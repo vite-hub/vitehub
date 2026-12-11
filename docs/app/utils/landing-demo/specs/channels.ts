@@ -99,15 +99,18 @@ const spec: ChatSpec = {
   "hosts": [
     [
       "Node, Docker",
-      "Nitro"
+      "Nitro",
+      "needs configuration"
     ],
     [
       "Cloudflare",
-      "Nitro"
+      "Nitro",
+      "needs configuration"
     ],
     [
       "Vercel",
-      "Nitro"
+      "Nitro",
+      "needs configuration"
     ]
   ],
   "off": []

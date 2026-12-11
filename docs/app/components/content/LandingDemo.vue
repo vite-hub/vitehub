@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { CopyButton } from "@vite-hub/ui";
 import { highlightedPreClass, plainLines } from "~/utils/highlight-plain";
-import { demoFinal, demoHosts, demoItems, demoPanes, demoTabs, isLandingDemoName, loadLandingDemo } from "~/utils/landing-demo/runtime";
+import { demoFinal, demoHosts, demoItems, demoPanes, demoSurfaceLabel, demoTabs, isLandingDemoName, loadLandingDemo } from "~/utils/landing-demo/runtime";
 import type { ChatMessage, DemoPane, DemoTab, ResultRow, SurfaceLine } from "~/utils/landing-demo/runtime";
 
 const props = defineProps<{
@@ -27,18 +27,16 @@ const linesOf = (id: string, code: string) => highlighted.value?.[id] ?? plainLi
 
 const final = demoFinal<object>(spec.steps);
 const patched = <T extends { id: string }>(item: T): T => ({ ...item, ...final.patches.get(item.id) });
-const items = demoItems(spec);
-const linesById = new Map(items.map((item) => [item.id, item.lines]));
+const items = demoItems(spec, at);
+const itemsById = new Map(items.map((item) => [item.id, item]));
 const selected = ref(items[0]?.id);
 const optionId = (id: string) => `vh-demo-${name}-${id}`;
 
 const lit = computed(() => {
-  const places = (linesById.get(selected.value ?? "") ?? []).map((index) => at[index]).filter((place) => place && place[1] >= 0);
+  const places = (itemsById.get(selected.value ?? "")?.lines ?? []).map((index) => at[index]).filter((place) => place && place[1] >= 0);
   return new Set(places.map((place) => `${place![0]}:${place![1]}`));
 });
-const tabOf = (id: string) => linesById.get(id)?.map((index) => at[index]?.[0]).find((tab) => tab !== undefined && tab >= 0);
-
-const openTab = ref(tabOf(items[0]?.id ?? "") ?? 0);
+const openTab = ref(items[0]?.primary?.[0] ?? 0);
 const tabLabel = (tab: DemoTab) => (tab.kind === "config" ? configPath.value : tab.path.split("/").at(-1) ?? tab.path);
 const tabItems = computed(() => tabs.map((tab, index) => ({ label: tabLabel(tab), value: String(index) })));
 const selectedTab = computed({
@@ -70,18 +68,18 @@ function describe(id: string): string {
 const status = computed(() => {
   const index = items.findIndex((item) => item.id === selected.value);
   if (index < 0) return spec.label;
-  const places = (linesById.get(selected.value!) ?? []).map((line) => at[line]).filter((place) => place && place[1] >= 0);
-  const tab = places[0] && tabs[places[0][0]];
-  const where = tab && tab.kind === "file" ? ` · ${tab.path.split("/").at(-1)} line ${Math.min(...places.filter((place) => place![0] === places[0]![0]).map((place) => place![1])) + 1}` : "";
+  const primary = items[index]?.primary;
+  const tab = primary && tabs[primary[0]];
+  const where = primary && tab?.kind === "file" ? ` · ${tabLabel(tab)} line ${primary[1] + 1}` : "";
   return `Step ${index + 1} of ${items.length}: ${describe(selected.value!)}${where}`;
 });
 
 const code = useTemplateRef<HTMLElement>("code");
 async function select(id: string) {
-  if (!linesById.has(id)) return;
+  const item = itemsById.get(id);
+  if (!item) return;
   selected.value = id;
-  const tab = tabOf(id);
-  if (tab !== undefined) openTab.value = tab;
+  if (item.primary) openTab.value = item.primary[0];
   await nextTick();
   const pane = code.value?.querySelector<HTMLElement>(".vh-demo-pane.is-on");
   const line = pane?.querySelector<HTMLElement>(".vh-demo-ln.is-hot");
@@ -111,9 +109,9 @@ function onKeydown(event: KeyboardEvent) {
 const option = (id: string) => ({
   id: optionId(id),
   role: "option",
-  "aria-selected": linesById.has(id) ? selected.value === id : undefined,
-  "aria-disabled": linesById.has(id) ? undefined : true,
-  tabindex: !linesById.has(id) ? undefined : selected.value === id ? 0 : -1,
+  "aria-selected": itemsById.has(id) ? selected.value === id : undefined,
+  "aria-disabled": itemsById.has(id) ? undefined : true,
+  tabindex: !itemsById.has(id) ? undefined : selected.value === id ? 0 : -1,
   "data-focus-inset": "",
   onClick: () => select(id),
 });
@@ -186,7 +184,7 @@ const hosts = demoHosts(name, spec);
           </ol>
 
           <div v-else class="vh-demo-surfaces" :class="{ 'is-two': surfaces.length > 1 }" role="listbox" aria-label="Result" @keydown="onKeydown">
-            <div v-for="surface in surfaces" :key="surface.id" class="vh-demo-surface" role="group" :aria-label="surface.title">
+            <div v-for="surface in surfaces" :key="surface.id" class="vh-demo-surface" role="group" :aria-label="demoSurfaceLabel(surface)">
               <div class="vh-demo-surface-title" aria-hidden="true">
                 <span>{{ surface.title }}</span><span v-if="surface.meta">{{ surface.meta }}</span>
               </div>

@@ -63,6 +63,9 @@ const spec: CodeResultSpec = {
       "body": "EMAIL_INVALID_MESSAGE · not retried"
     }
   ],
+  "primaryFiles": {
+    "render": "server/emails/welcome.md"
+  },
   "steps": [
     {
       "line": [

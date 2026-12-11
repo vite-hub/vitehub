@@ -4,7 +4,7 @@ import { toRawMarkdown } from "@vite-hub/docs/server";
 import { H3 } from "h3";
 import { array, parse, record, string } from "valibot";
 import { describe, expect, it } from "vitest";
-import { MAX_DEMO_TABS, demoFinal, demoHosts, demoItemIds, demoItems, demoPanes, demoTabs, isLandingDemoName, landingDemos, loadLandingDemo } from "../app/utils/landing-demo";
+import { MAX_DEMO_TABS, demoFinal, demoHosts, demoItemIds, demoItems, demoPanes, demoSurfaceLabel, demoTabs, isLandingDemoName, landingDemos, loadLandingDemo } from "../app/utils/landing-demo";
 import { expandLandingDemos } from "../modules/vitehub-docs/landing-demo-markdown";
 import landingDemoHighlightHandler from "../server/api/_docs/landing-demo/[name].get";
 
@@ -89,16 +89,22 @@ describe("landing demos", () => {
     expect(JSON.stringify(landingDemos[key])).not.toMatch(/\u2014/);
   });
 
-  it.each(keys)("%s: has a first step to select, and each step marks a line of the code", (key) => {
+  it.each(keys)("%s: opens a marked line for each result linked to code", (key) => {
     const spec = landingDemos[key];
-    const items = demoItems(spec);
-    expect(items.length).toBeGreaterThan(0);
-    const { at } = demoTabs(spec);
-    expect(items.some((item) => item.lines.some((line) => (at[line]?.[1] ?? -1) >= 0)), key).toBe(true);
-    for (const item of items) for (const line of item.lines) expect(at[line], `${key}: ${item.id} line ${line}`).toBeDefined();
+    const { at, tabs } = demoTabs(spec);
+    const items = demoItems(spec, at);
+    expect(items[0]?.primary).toBeDefined();
+    for (const item of items) {
+      const places = item.lines.map((line) => at[line]);
+      for (const place of places) expect(place?.[1] ?? -1, item.id).toBeGreaterThanOrEqual(0);
+      if (places.length > 0) expect(places, item.id).toContainEqual(item.primary);
+      if (new Set(places.map((place) => place?.[0])).size > 1) {
+        expect(tabs[item.primary![0]]).toMatchObject({ kind: "file", path: spec.primaryFiles?.[item.id] });
+      }
+    }
   });
 
-  it.each(keys)("%s: lists every host once, with no status that the catalog does not give", (key) => {
+  it.each(keys)("%s: lists every host once and marks unsupported hosts", (key) => {
     const hosts = demoHosts(key, landingDemos[key]);
     expect(hosts).toHaveLength(landingDemos[key].hosts.length + landingDemos[key].off.length);
     expect(new Set(hosts.map((host) => host.host)).size).toBe(hosts.length);
@@ -124,10 +130,31 @@ describe("landing demo final state", () => {
 
   it("gives a step without hot the items of the step before", () => {
     const spec = { ...landingDemos.kv, steps: [{ line: 0, hot: "get1" }, { line: 2 }, { line: [3, 4], hot: "put" }] };
-    expect(demoItems(spec)).toEqual([{ id: "get1", lines: [0, 2] }, { id: "put", lines: [3, 4] }]);
+    expect(demoItems(spec).map(({ id, lines }) => ({ id, lines }))).toEqual([{ id: "get1", lines: [0, 2] }, { id: "put", lines: [3, 4] }]);
   });
 
-  it("marks the host of the example as the default and the off hosts as not supported", () => {
+  it.each([
+    ["source", "intro", "server/api/intro.get.ts", "await useSource"],
+    ["source", "articles", "server/collections/articles.ts", "access: 'public'"],
+    ["database", "bad", "server/api/notes.post.ts", "readValidatedBody"],
+  ] as const)("opens the code for %s/%s in %s", (key, id, path, source) => {
+    const spec = landingDemos[key];
+    const { tabs, at } = demoTabs(spec);
+    const item = demoItems(spec, at).find((candidate) => candidate.id === id);
+    expect(item?.primary).toBeDefined();
+    const [tab, line] = item!.primary!;
+    expect(tabs[tab]).toMatchObject({ kind: "file", path });
+    expect(spec.files[tab]?.code.split("\n")[line]).toContain(source);
+    if (id === "articles") expect(item?.lines.every((index) => at[index]?.[0] === tab)).toBe(true);
+  });
+
+  it("names groups with both their title and their reader or device", () => {
+    expect(landingDemos.realtime.surfaces.map(demoSurfaceLabel)).toEqual(["welcome.md · Ada", "welcome.md · Ben"]);
+    expect(landingDemos.sync.surfaces.map(demoSurfaceLabel)).toEqual(["/todos · Phone · offline", "/todos · Laptop"]);
+    expect(demoSurfaceLabel({ title: "Result" })).toBe("Result");
+  });
+
+  it("uses catalog defaults unless the example needs extra setup", () => {
     expect(demoHosts("kv", landingDemos.kv).map((host) => [host.host, host.status])).toEqual([
       ["Node, Docker", "default"],
       ["Cloudflare", "default"],
@@ -136,7 +163,21 @@ describe("landing demo final state", () => {
       ["Deno", "default"],
     ]);
     expect(demoHosts("database", landingDemos.database).find((host) => host.host === "Vercel")?.status).toBe("needs configuration");
-    expect(demoHosts("queue", landingDemos.queue).filter((host) => host.status === "not supported").map((host) => host.host)).toEqual(["Netlify", "Deno"]);
+    expect(demoHosts("queue", landingDemos.queue)).toContainEqual({ host: "Netlify", provider: "Async Workloads", status: "needs configuration" });
+    expect(demoHosts("queue", landingDemos.queue).filter((host) => host.status === "not supported").map((host) => host.host)).toEqual(["Deno"]);
+    expect(demoHosts("realtime", landingDemos.realtime).map(({ host, status }) => [host, status])).toEqual([
+      ["Cloudflare", "default"],
+      ["Node, Docker", "needs configuration"],
+      ["Vercel", "needs configuration"],
+      ["Netlify", "not supported"],
+      ["Deno", "not supported"],
+    ]);
+    expect(demoHosts("rate-limit", landingDemos["rate-limit"]).find((host) => host.host === "Cloudflare")?.status).toBe("default");
+    expect(demoHosts("schedule", landingDemos.schedule).find((host) => host.host === "Cloudflare")?.status).toBe("default");
+    expect(demoHosts("workflows", landingDemos.workflows).find((host) => host.host === "Node, Docker")?.status).toBe("default");
+    for (const key of ["agents", "channels", "webhooks"] as const) {
+      expect(demoHosts(key, landingDemos[key]).find((host) => host.host === "Node, Docker")?.status).toBe("needs configuration");
+    }
     expect(demoHosts("shell", landingDemos.shell).every((host) => host.status === undefined)).toBe(true);
   });
 });

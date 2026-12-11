@@ -1,6 +1,6 @@
 import { featureIds, featureSupport } from "@vite-hub/internal/features";
 import type { FeatureHost, FeatureId } from "@vite-hub/internal/features";
-import type { DemoConfig, DemoSpec, DemoStep } from "./types";
+import type { DemoConfig, DemoSpec, DemoStep, Surface } from "./types";
 
 export type * from "./types";
 
@@ -113,7 +113,7 @@ export function demoItemIds(spec: DemoSpec): string[] {
   return spec.rows.map((row) => row.id);
 }
 
-export function demoItems(spec: DemoSpec): { id: string; lines: number[] }[] {
+export function demoItems(spec: DemoSpec, at = demoTabs(spec).at) {
   const lines = new Map<string, Set<number>>();
   let hot: string[] = [];
   for (const step of spec.steps) {
@@ -124,7 +124,22 @@ export function demoItems(spec: DemoSpec): { id: string; lines: number[] }[] {
       lines.set(id, own);
     }
   }
-  return demoItemIds(spec).filter((id) => lines.has(id)).map((id) => ({ id, lines: [...lines.get(id)!].sort((a, b) => a - b) }));
+  return demoItemIds(spec).filter((id) => lines.has(id)).map((id) => {
+    const marked = [...lines.get(id)!].sort((a, b) => a - b);
+    const places = marked.flatMap((line) => {
+      const place = at[line];
+      return place && place[1] >= 0 ? [place] : [];
+    });
+    const primaryFile = spec.primaryFiles?.[id];
+    const primary = primaryFile === undefined
+      ? places.find(([tab]) => places.every(([other]) => tab === other))
+      : places.find(([tab]) => spec.files[tab]?.path === primaryFile);
+    return { id, lines: marked, primary };
+  });
+}
+
+export function demoSurfaceLabel({ title, meta }: Pick<Surface, "title" | "meta">): string {
+  return meta ? `${title} · ${meta}` : title;
 }
 
 export type HostStatus = "default" | "needs configuration" | "not supported";
@@ -150,7 +165,7 @@ export function demoHosts(name: LandingDemoName, spec: DemoSpec): { host: string
     return feature && target ? hostStatus[featureSupport(feature, target).level] : undefined;
   };
   return [
-    ...spec.hosts.map(([host, provider]) => ({ host, provider: provider ?? "", status: statusOf(host) })),
+    ...spec.hosts.map(([host, provider, setup]) => ({ host, provider: provider ?? "", status: setup ?? statusOf(host) })),
     ...spec.off.map((host) => ({ host, provider: "", status: "not supported" as const })),
   ];
 }

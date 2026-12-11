@@ -64,6 +64,9 @@ const spec: RuleSpec = {
       "body": "72838d15-…  contact  open  I want to build a shop."
     }
   ],
+  "primaryFiles": {
+    "ok": "server/forms/contact.ts"
+  },
   "steps": [
     {
       "line": [

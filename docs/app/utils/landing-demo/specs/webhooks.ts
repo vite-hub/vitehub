@@ -48,6 +48,9 @@ const spec: CodeResultSpec = {
       "body": "attempt 1 of 4"
     }
   ],
+  "primaryFiles": {
+    "events": "server/comments.ts"
+  },
   "steps": [
     {
       "line": 3,
@@ -92,15 +95,18 @@ const spec: CodeResultSpec = {
   "hosts": [
     [
       "Node, Docker",
-      "local Queue"
+      "local Queue",
+      "needs configuration"
     ],
     [
       "Cloudflare",
-      "Queues"
+      "Queues",
+      "needs configuration"
     ],
     [
       "Vercel",
-      "Vercel Queues"
+      "Vercel Queues",
+      "needs configuration"
     ]
   ],
   "off": [

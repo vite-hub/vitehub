@@ -54,6 +54,9 @@ const spec: CodeResultSpec = {
       "note": "Build with host: 'node' and browser: false. To run the same code on Node, set browser: true and provide Chromium."
     }
   ],
+  "primaryFiles": {
+    "ok": "server/browsers/page-html.ts"
+  },
   "steps": [
     {
       "line": 1,

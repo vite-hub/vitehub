@@ -69,22 +69,26 @@ const spec: CodeResultSpec = {
       "body": "path leaves the Source · rejected"
     }
   ],
+  "primaryFiles": {
+    "intro": "server/api/intro.get.ts"
+  },
   "steps": [
     {
       "line": [
         1,
         2,
         4,
-        5
+        5,
+        6
       ],
       "show": "intro",
       "hot": "intro"
     },
     {
       "line": [
-        6,
         7,
-        8
+        8,
+        9
       ],
       "show": "articles",
       "hot": "articles"

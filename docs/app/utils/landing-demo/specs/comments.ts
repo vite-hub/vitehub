@@ -71,6 +71,9 @@ const spec: PinsSpec = {
       ]
     }
   ],
+  "primaryFiles": {
+    "t1": "server/api/open-threads.get.ts"
+  },
   "steps": [
     {
       "line": 0,

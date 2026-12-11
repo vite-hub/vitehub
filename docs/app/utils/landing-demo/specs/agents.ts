@@ -66,7 +66,8 @@ const spec: ChatSpec = {
   "hosts": [
     [
       "Node, Docker",
-      "Codex Driver example"
+      "Codex Driver example",
+      "needs configuration"
     ]
   ],
   "off": []
