@@ -65,7 +65,7 @@ describe("docs product navigation", () => {
   });
 
   it("orders every Server Primitive section by the product page template", () => {
-    const template = ["Overview", "Get started", "Commands", "Files", "Ports", "Configure", "Server API", "Tasks", "Browser API", "Agent capability", "Hosts", "Limits and errors"];
+    const template = ["Overview", "Get started", "Commands", "Files", "Ports", "Configure", "Server API", "Tasks", "Browser API", "URL state", "Agent capability", "Hosts", "Limits and errors"];
 
     for (const sectionId of serverPrimitiveSections) {
       const product = section(sectionId);

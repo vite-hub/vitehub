@@ -352,6 +352,16 @@
       "import": "./dist/compress.js",
       "default": "./dist/compress.js"
     },
+    "./compress/url": {
+      "types": "./dist/compress/url.d.ts",
+      "import": "./dist/compress/url.js",
+      "default": "./dist/compress/url.js"
+    },
+    "./compress/vue": {
+      "types": "./dist/compress/vue.d.ts",
+      "import": "./dist/compress/vue.js",
+      "default": "./dist/compress/vue.js"
+    },
     "./connections": {
       "types": "./dist/connections.d.ts",
       "import": "./dist/connections.js",

@@ -134,6 +134,8 @@ it("checks the owner package of each vite-hub facade that the app imports", () =
     ["vite-hub/browser", "browser"],
     ["vite-hub/channels", "channels"],
     ["vite-hub/compress", "compress"],
+    ["vite-hub/compress/url", "compress"],
+    ["vite-hub/compress/vue", "compress"],
     ["vite-hub/connections/google", "connections"],
     ["vite-hub/choices/vue", "choices"],
     ["vite-hub/device", "device"],
