@@ -6,7 +6,7 @@ navigation.group: Parts
 icon: i-lucide-sparkles
 ---
 
-Most motion in `@vite-hub/ui` needs no code. The motion layer moves controls by their element and role: a pointer press squashes a compact native button, a switch knob travels, a tab indicator slides, a tooltip rises, and the chevron of a `<details>` or an `aria-expanded` control turns. A sidebar that sets `data-motion-panel` follows a spring to its new width when it opens. The parts on this page are for changes that only your component knows about: a label, a count, or an icon that changes with state, a list that changes, work that runs, files that a person drags in, and a delete that can be undone. The rules behind them are in [docs/design/motion.md](https://github.com/vite-hub/vitehub/blob/main/docs/design/motion.md).
+Most motion in `@vite-hub/ui` runs automatically by element and role: pointer presses squash compact native buttons, switch knobs slide, tab indicators glide, tooltips rise, and `<details>` or `aria-expanded` chevrons rotate. Sidebars with `data-motion-panel` spring to their open width. Use the parts on this page for app-driven state changes: dynamic labels, counts, icons, lists, progress bars, file drops, and undoable deletes. See [docs/design/motion.md](https://github.com/vite-hub/vitehub/blob/main/docs/design/motion.md).
 
 ::example{name="MotionExample" height=8}
 ::
@@ -75,10 +75,10 @@ Use `Progress` for work that runs, `DropField` for files that a person drags in,
 
 Some motion comes from attributes, with no part:
 
-- `data-motion-press` on any element makes it squash on a pointer press. `data-motion-press="icon"` squashes only its icon. `data-motion-press="none"` turns press squash off on an element or a subtree.
-- `data-motion-appear="<trigger>"` on an element that appears next to its trigger, such as a bubble next to a pin, makes it come out of the trigger as a tooltip does. The value selects the trigger around the element or next to it.
-- `data-motion-chevron` on an element in a `<summary>` or in a control with `aria-expanded` turns it with a spring when the control opens or closes, as the layer does with an icon there. Set its angle for each state in CSS, with no transition.
-- `data-leaving="true"` on a mark that the page removes a moment later folds a copy of it away.
+- `data-motion-press` enables press squash on any element; `"icon"` squashes only its icon, and `"none"` disables squash on an element or subtree.
+- `data-motion-appear="<trigger>"` animates an element out of the matching nearby trigger (like a tooltip).
+- `data-motion-chevron` springs an element inside `<summary>` or an `aria-expanded` control on open/close; set each state's angle in CSS without a transition.
+- `data-leaving="true"` folds away a departing mark.
 
 ### Press squash
 
@@ -114,7 +114,7 @@ app.use(createViteHubUI({ motion: { press: "opt-in" } }));
 
 ## Animation
 
-Each part continues from where it is when its value changes again in the middle of its motion. The element keeps the final text for screen readers the whole time, and holds plain text again at the end. With reduced motion turned on in the system, the parts crossfade in 150ms. Inside `data-motion="none"` they change at once.
+Each part retargets mid-animation when its value changes, keeps final text exposed to screen readers, and restores plain text on completion. Under `prefers-reduced-motion`, parts crossfade in 150ms; inside `data-motion="none"`, updates apply immediately.
 
 ## Without Vue
 
