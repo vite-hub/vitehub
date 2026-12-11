@@ -1,6 +1,7 @@
 ---
 title: Choices
 layout: landing
+landingTemplate: v2
 navigation.title: Overview
 description: Turn what people type into choices from your options, for filters, search facets, and command palettes.
 seo.title: Text to filters and choices for Vite apps with ViteHub
@@ -8,85 +9,40 @@ navigation.order: 1
 icon: i-lucide-list-checks
 ---
 
-::product-hero{headline="Turn user text into selections from your options." tagline="Declare options in `defineChoices()`, resolve text on your server, and connect Vue inputs with `useChoices()`."}
+::product-hero{install="pnpm add @vite-hub/choices" headline="Turn user text into your declared options." tagline="Define options with `defineChoices()` from `vite-hub/choices` and bind Vue inputs with `useChoices()` from `vite-hub/choices/vue`."}
   :landing-demo{name="choices"}
 ::
 
-::code-tree
-```ts [server/utils/forecast-choices.ts] fragment
-import { defineChoices, toOptions } from 'vite-hub/choices'
-import { typesafe } from 'vite-hub/gateways'
+## Use it when
 
-// Bridge in: your data becomes options
-export const forecast = defineChoices({
-  gateway: typesafe(), // reads TYPESAFE_API_KEY
-  groups: {
-    supplier: {
-      label: 'Supplier',
-      options: toOptions(suppliers, {
-        value: s => s.id,
-        label: s => s.name,
-      }),
-    },
-  },
-})
-```
+| You need | Use |
+| --- | --- |
+| Turning typed text into fixed filter, facet, or command picks | Choices |
+| Single-call JSON extraction or free-form text | [AI Gateways](/docs/gateways) |
+| Multi-turn chat or tool calls | [Agents](/docs/agents) |
 
-```ts [server/api/choices.post.ts]
-import { defineEventHandler, HTTPError, readValidatedBody } from 'vite-hub/server'
-import * as v from 'valibot'
-import { forecast } from '../utils/forecast-choices'
+## Hosts
 
-// The route is yours. Add auth and limits here.
-export default defineEventHandler(async (event) => {
-  const { text } = await readValidatedBody(event, v.parser(v.object({ text: v.string() })))
-  const [error, selection] = await forecast.resolve(text)
-  if (error) throw new HTTPError({ status: 422, message: error.message })
-  return selection
-})
-```
-
-```vue [FilterBar.vue]
-<script setup lang="ts">
-import { useChoices } from 'vite-hub/choices/vue'
-import type { forecast } from '~~/server/utils/forecast-choices'
-
-const filters = useFilters() // your state
-const ai = useChoices<typeof forecast>({
-  resolve: (text, { signal }) =>
-    $fetch('/api/choices', { method: 'POST', body: { text }, signal }),
-  // Bridge out: the selection becomes your state
-  onSelect: selection => filters.setSuppliers(selection.supplier),
-})
-</script>
-
-<template>
-  <input v-model="ai.text.value" @keydown.enter="ai.submit()">
-</template>
-```
+::support-matrix{rows="runtime-helpers"}
 ::
 
-## Pick it when
+Choices runs in your own server route on any host, with no Vite plugin.
 
-Pick Choices for fixed filters or commands. Pick Agents for tools or free text.
+## What you get
 
-::product-features
-  :::product-feature-item{title="Never invent an option" icon="i-lucide-list-checks" to="/docs/choices/concepts#the-model-never-invents-a-value"}
-  Returns `include` and `exclude`. Every value comes from your options.
-  :::
+- [Closed option sets](/docs/choices/concepts#the-model-never-invents-a-value): returns `include`, `exclude`, or ranked picks only from your declared option values.
+- [Server routes you own](/docs/choices/server-api#resolve-text): call `resolve()` in your route so auth, rate limits, and keys stay server-side.
+- [Vue input binding](/docs/choices/client): `useChoices()` tracks typing, cancels stale requests, and writes selections to your state.
+- [Keyless dev mode](/docs/choices/server-api#run-with-no-api-key): `wordGateway()` and dev fallback match option words locally without an API key.
+- [Pre-flight inspection](/docs/choices/server-api#inspect): `inspect()` checks option limits and gateway setup before any model call.
 
-  :::product-feature-item{title="Own the route and state" icon="i-lucide-route" to="/docs/choices/client"}
-  Call `resolve()` in your server route. `useChoices()` wires Vue inputs.
-  :::
+## Limits
 
-  :::product-feature-item{title="Develop without an API key" icon="i-lucide-flask-conical" to="/docs/choices/limits-and-errors#decisions_r0005"}
-  Without a key, presets word-match in dev and tests only.
-  :::
+- Defaults cap 40 groups, 100 options per group, 100 total options, and 300 text characters.
+- Default thresholds are `option: 0.5` and `supported: 0.6`. Multi-select asks 1 question per option plus 1 `supported` check.
+- Models cannot compare numbers or invent values.
 
-  :::product-feature-item{title="Built-in limits and errors" icon="i-lucide-scale" to="/docs/choices/limits-and-errors#limits"}
-  Defaults cap 100 options, 300 characters. Cannot compare numbers.
-  :::
-::
+See [Limits and errors](/docs/choices/limits-and-errors).
 
 ## Next
 
@@ -94,9 +50,9 @@ Pick Choices for fixed filters or commands. Pick Agents for tools or free text.
 - [Read the server API](/docs/choices/server-api)
 
 ::agent-only
-Use Choices to turn free text into a typed selection over options that the app declares. Choices has no routes, no UI, and no store. Write the two bridges: data to options, and selection to state.
+Use Choices to turn free text into a typed selection over options that the app declares. Install `@vite-hub/choices` (plus `@vite-hub/gateways` and `advocaat` for TypeSafe). Import `defineChoices` and `toOptions` from `vite-hub/choices`, `useChoices` from `vite-hub/choices/vue`, and `wordGateway` from `vite-hub/choices/testing`.
 
-Call `resolve()` only on the server, inside a route that you own. Never import the choices value in browser code. Import its type with `import type`. A decision model cannot compare numbers or invent a value, so keep numeric filters in normal controls.
+Choices has no routes, no UI, and no store. Write the two bridges: data to options, and selection to state. Call `resolve()` only on the server, inside a route that you own. Never import the choices value in browser code; import its type with `import type`. A decision model cannot compare numbers or invent a value, so keep numeric filters in normal controls.
 
-Prove it with `inspect()` first, then with a test gateway that has `ask()`. Do not claim live model behavior without a key.
+Prove it with `inspect()` first, then with `wordGateway()` or a test gateway that has `ask()`. Do not claim live model behavior without a key.
 ::
