@@ -641,6 +641,30 @@ describe("vitehub add", () => {
     expect(again.json).toMatchObject({ changes: [], status: "unchanged" })
   })
 
+  it.each([
+    ["forge", "@vite-hub/forge", "https://vitehub.dev/docs/forge"],
+    ["gateways", "@vite-hub/gateways", "https://vitehub.dev/docs/gateways"],
+  ] as const)("adds %s by installing %s without editing vite.config.ts", async (id, pkg, docsUrl) => {
+    const config = viteConfig('{ host: "node" }')
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": config })
+    const pm = fakePackageManager(root)
+
+    const first = await add([id, "--yes"], root, pm.spawn)
+    expect(first.exitCode, first.stdout).toBe(0)
+    expect(first.json.status).toBe("applied")
+    expect(first.json.changes).toEqual([])
+    expect(first.json.install.packages).toEqual([pkg])
+    expect(first.json.nextSteps).toEqual(expect.arrayContaining([expect.stringContaining(docsUrl)]))
+    expect(await readFile(join(root, "vite.config.ts"), "utf8")).toBe(config)
+
+    const status = (await runSetup<SetupStatus>(["status", "--json"], root)).json
+    expect(status.features.find(feature => feature.id === id)?.enabled).toBe("on")
+
+    const again = await add([id, "--yes"], root, pm.spawn)
+    expect(again.exitCode, again.stdout).toBe(0)
+    expect(again.json.status).toBe("unchanged")
+  })
+
   it.each(fixtures)("adds each native feature to a copy of docs-hosts/%s once", async (fixture, host, configFile) => {
     const native = featureConfigKeys.filter(id => featureSupport(id, host).level === "native")
     expect(native.length).toBeGreaterThan(5)
