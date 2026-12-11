@@ -164,7 +164,6 @@ export function observabilityVitePlugin(options: Omit<ObservabilityOptions, "bro
       }
       const kit = createNitroServerKit(viteConfig.nitro)
       if (telemetry) {
-        // SAFETY: ViteHub's project-root config value is an externally supplied Vite extension key.
         const projectRoot = typeof viteConfig[VITEHUB_PROJECT_ROOT] === "string"
           ? resolve(viteConfig[VITEHUB_PROJECT_ROOT])
           : resolveViteHubProjectRoot(config.root || process.cwd())
