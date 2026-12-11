@@ -16,7 +16,8 @@ import type { Result } from "@vite-hub/runtime"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import type { KVCapabilities } from "../capabilities.ts"
 import type { KVDriver, KVErrorCode, KVGetOptions, KVOperation, KVStorage, KVStoreName, KVStoreOptions, KVWriteOptions, ReadonlyKVStorage, ResolvedKVModuleOptions } from "../types.ts"
-import { createHostedKVStorage, resolveHostedKVStore, type RuntimeStorage } from "./hosted-storage.ts"
+import type { RuntimeStorage } from "./hosted-storage.ts"
+import { resolveHostedKVStore } from "./resolve-store.ts"
 import type { KVDatabasesLoader } from "./driver.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 import { kvStoreWithMode } from "../store-mode.ts"
@@ -78,20 +79,24 @@ function hostedCapabilities(name: string): KVCapabilities {
   return kvDriverCapabilities(resolveHostedKVStore(hostedConfig().kv, name).driver)
 }
 
+async function loadHostedStorageFactory() {
+  return (await import("./hosted-storage.ts")).createHostedKVStorage
+}
+
 async function resolveStorage(name = "default") {
   const test = getViteHubTestMode()
   if (test) {
     resolveHostedKVStore(hostedConfig().kv, name)
-    return await test.backend(`kv:${name}`, async () => createHostedKVStorage({
+    return await test.backend(`kv:${name}`, async () => (await loadHostedStorageFactory())({
       store: { base: await test.directory(`kv-${name}`), driver: "fs-lite" },
     }, "default"), storage => storage.dispose())
   }
   if (disposal) await disposal
   const existing = storagePromises.get(name)
   if (existing) return existing
-  const promise = Promise.resolve().then(() => {
+  const promise = Promise.resolve().then(async () => {
     const config = hostedConfig()
-    return createHostedKVStorage(config.kv, name, config.loadDatabases)
+    return (await loadHostedStorageFactory())(config.kv, name, config.loadDatabases)
   })
   storagePromises.set(name, promise)
   void promise.catch(() => {

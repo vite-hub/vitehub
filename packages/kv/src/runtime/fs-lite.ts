@@ -4,7 +4,6 @@ import { join, resolve } from "node:path"
 
 import type { TransactionOptions } from "unstorage"
 import createDriver from "unstorage/drivers/fs-lite"
-import { lock } from "proper-lockfile"
 
 import type { KVItemDetails, KVMetadata, KVPageOptions, ResolvedFsLiteKVStoreConfig } from "../types.ts"
 import type { KVRuntimeDriver } from "./driver.ts"
@@ -99,6 +98,7 @@ async function drainFolderQueue(layout: string, queue: LockedTask[]): Promise<vo
     const tasks = queue.splice(0, count)
     let release: () => Promise<void>
     try {
+      const { lock } = await import("proper-lockfile")
       release = await lock(layout, { lockfilePath: join(layout, "lock"), retries: lockRetries })
     }
     catch (error) {
