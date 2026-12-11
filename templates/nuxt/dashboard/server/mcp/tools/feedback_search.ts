@@ -6,13 +6,14 @@ import { statuses, topics } from "../../../shared/feedback"
 import { feedback } from "../../databases/default"
 
 export default defineMcpTool({
+  title: "Search feedback",
   description: "Find feedback messages. All filters are optional. Returns the newest 20 matches.",
   input: z.object({
     text: z.string().optional().describe("Words in the message, the name, or the email."),
     status: z.enum(statuses).optional(),
     topic: z.enum(topics).optional(),
   }),
-  annotations: { readOnlyHint: true },
+  annotations: { title: "Search feedback", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   async handler({ text, status, topic }) {
     const { db } = useDatabase()
     const words = text ? `%${text}%` : undefined
