@@ -62,8 +62,8 @@ Pick Daemon for work that must stay on, such as a stream reader. Pick Schedule f
   With a Default Database, servers share one Lease for each Daemon. A new holder starts in about 30 seconds.
   :::
 
-  :::product-feature-item{title="Node, Docker, and Cloudflare" icon="i-lucide-cloud-cog" to="/docs/daemon/hosts#host-support"}
-  On Cloudflare, one Durable Object runs each Daemon. Vercel builds fail until support lands. Netlify and Deno cannot run a Daemon.
+  :::product-feature-item{title="Node, Docker, Cloudflare, and Vercel" icon="i-lucide-cloud-cog" to="/docs/daemon/hosts#host-support"}
+  On Cloudflare, one Durable Object runs each Daemon. Vercel runs each Daemon in its own Vercel Daemon container. Netlify and Deno cannot run a Daemon.
   :::
 ::
 
@@ -71,6 +71,7 @@ Pick Daemon for work that must stay on, such as a stream reader. Pick Schedule f
 
 - [Run a stream reader](/docs/daemon/get-started)
 - [Read the Daemon server API](/docs/daemon/server-api)
+- See a Daemon in a full app in [Tidepool](https://github.com/vite-hub/tidepool), which reads the Bluesky firehose on Cloudflare, Vercel, and Docker.
 
 ::agent-only
 Use Daemon for work that must stay on and has no end, such as a stream reader or a socket client. Use Schedule for clock triggers and Queue for jobs that finish.
