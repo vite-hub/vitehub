@@ -53,6 +53,7 @@ let reported = false
  */
 export function ensureWebContainerRequestState(): void {
   if (!isWebContainer()) return
+  // SAFETY: Better Auth owns this symbol and initializes its value with a context record; it may not have loaded yet.
   const globals = globalThis as typeof globalThis & { [betterAuthGlobal]?: BetterAuthGlobal }
   const state = globals[betterAuthGlobal] ??= { epoch: 1, context: {} }
   state.context ??= {}

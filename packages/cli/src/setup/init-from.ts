@@ -3,6 +3,7 @@ import { existsSync } from "node:fs"
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 
+import { isRecord } from "@vite-hub/internal/object"
 import { decodePlaygroundDiff, isProjectPath, readPlaygroundHash, readZipFiles, workspacePageSlug } from "@vite-hub/internal/playground"
 import { basename, dirname, extname, join, resolve, sep } from "pathe"
 import * as v from "valibot"
@@ -203,7 +204,8 @@ function checkProject(project: Pick<FromProject, "files" | "assets">, from: stri
 function readName(manifest: string | undefined): string | undefined {
   if (manifest === undefined) return undefined
   try {
-    const name: unknown = Reflect.get(JSON.parse(manifest) as object, "name")
+    const parsed: unknown = JSON.parse(manifest)
+    const name = isRecord(parsed) ? parsed.name : undefined
     return typeof name === "string" ? name : undefined
   }
   catch {
