@@ -57,6 +57,6 @@ Use these after [Installation](/docs/getting-started/installation). End-to-end a
 ## Learn the concepts
 
 - [Rate limiting vs throttling, and the four rate limiting algorithms](/docs/rate-limit/algorithms).
-- [Durable execution: steps, retries, replay, and idempotency](/docs/workflows/durable-execution).
+- [Durable execution: steps, retries, replay, and idempotency](/docs/workflow/durable-execution).
 
 Each service sets its own access, pricing, quotas, and limits. One API does not make them the same or move data between services. The [support matrix](/docs/frameworks-hosts/support-matrix) shows what we tested.

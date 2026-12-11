@@ -43,7 +43,7 @@ export const diagnosticSections: Record<string, string> = {
   "vite-hub": "development",
   "webhooks": "webhooks",
   "web-container": "web-container",
-  "workflow": "workflows",
+  "workflow": "workflow",
   "workspace": "workspace",
 }
 

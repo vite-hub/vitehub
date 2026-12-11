@@ -87,6 +87,10 @@ describe("Cloudflare docs artifact", () => {
   it.each([
     ["/forms.md", "/raw/docs/forms.md", "# Forms"],
     ["/docs/guides/codex-sdk.md", "/raw/docs/agents/codex-sdk.md", "# Run the Codex SDK in production with ViteHub"],
+    ["/docs/workflows.md", "/raw/docs/workflow.md", "# Workflows"],
+    ["/docs/workflows/get-started.md", "/raw/docs/workflow/get-started.md", "# Start your first Workflow"],
+    ["/docs/workflows/diagnostics.md", "/raw/docs/workflow/diagnostics.md", " diagnostics"],
+    ["/docs/workflows/diagnostics/workflow_r0001.md", "/raw/docs/workflow/diagnostics/workflow_r0001.md", "# WORKFLOW_R0001"],
   ])("redirects %s to Markdown in one hop", async (path, expectedTarget, heading) => {
     const options = { headers: { accept: "*/*" }, redirect: "manual" } as const;
     const redirect = await server.fetch(path, options);

@@ -38,7 +38,7 @@ const landingDemoLoaders = {
   source: () => import("./specs/source"),
   sync: () => import("./specs/sync"),
   webhooks: () => import("./specs/webhooks"),
-  workflows: () => import("./specs/workflows"),
+  workflow: () => import("./specs/workflow"),
   workspace: () => import("./specs/workspace"),
 } satisfies Record<string, () => Promise<{ default: DemoSpec }>>;
 
@@ -144,7 +144,7 @@ export function demoSurfaceLabel({ title, meta }: Pick<Surface, "title" | "meta"
 
 export type HostStatus = "default" | "needs configuration" | "not supported";
 
-const demoFeatures: Partial<Record<LandingDemoName, FeatureId>> = { agents: "agent", "rate-limit": "rateLimit", workflows: "workflow" };
+const demoFeatures: Partial<Record<LandingDemoName, FeatureId>> = { agents: "agent", "rate-limit": "rateLimit" };
 const hostStatus = { native: "default", explicit: "needs configuration", unsupported: "not supported" } as const;
 
 function featureOf(name: LandingDemoName): FeatureId | undefined {

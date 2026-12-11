@@ -17,7 +17,7 @@ promise cannot do.
 | Job | Use | Reason |
 | --- | --- | --- |
 | Process an upload after the route replies. | [Queue](/docs/queue) | Delivers a message to a consumer. |
-| Create a record, call a service, resume after a failed step. | [Workflow](/docs/workflows) | Tracks runs and steps. |
+| Create a record, call a service, resume after a failed step. | [Workflow](/docs/workflow) | Tracks runs and steps. |
 | Start a daily report at a set time. | [Schedule](/docs/schedule) | A cron trigger starts it. |
 | Return a short result in the request. | A server route or inline Agent. | The request owns the work. |
 
@@ -31,7 +31,7 @@ from the job to test the job without waiting.
   rules. `vitehub queue jobs list` shows them. A sent message does not mean the
   consumer finished.
 - **Workflow** supports Cloudflare, Vercel, and the documented OpenWorkflow
-  stores for self-hosting. [Workflow hosts](/docs/workflows/hosts) lists what
+  stores for self-hosting. [Workflow hosts](/docs/workflow/hosts) lists what
   each needs.
 - **Schedule** writes the host's cron config where the host supports it. A
   process-based scheduler needs one Node process that stays up, not a
@@ -54,7 +54,7 @@ your app needs. Check the provider's final state and the external result, not
 only the returned ID.
 
 Start with [Queue](/docs/queue/get-started),
-[Workflow](/docs/workflows/get-started), or
+[Workflow](/docs/workflow/get-started), or
 [Schedule](/docs/schedule/get-started). The
 [support matrix](/docs/frameworks-hosts/support-matrix) shows which checks ran
 on a live provider.

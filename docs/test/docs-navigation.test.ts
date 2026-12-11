@@ -54,7 +54,7 @@ describe("docs product navigation", () => {
       Start: ["getting-started"],
       Agents: ["agents", "presets", "gateways", "choices", "mcp"],
       Data: ["kv", "database", "blob", "sync", "device"],
-      Compute: ["queue", "schedule", "workflows", "daemon", "sandbox", "shell", "browser"],
+      Compute: ["queue", "schedule", "workflow", "daemon", "sandbox", "shell", "browser"],
       Access: ["auth", "env", "connections", "forge", "rate-limit"],
       Messaging: ["email", "channels", "webhooks", "realtime"],
       "App and UI": ["ui", "docs-site", "comments", "forms", "i18n"],
@@ -267,6 +267,9 @@ describe("docs product navigation", () => {
       expect(routeRules[`${from}/`]).toBeUndefined();
       expect(routeRules[`/raw${from}.md`]).toBeUndefined();
       expect(workerRawMarkdownRedirects.get(`/raw${from}.md`)).toBe(`/raw${to}.md`);
+      if (to === "/docs/workflow" || to.startsWith("/docs/workflow/")) {
+        expect(routeRules[`${from}.md`]).toEqual({ redirect: { status: 301, to: `/raw${to}.md` } });
+      }
     }
   });
 

@@ -22,7 +22,7 @@ export default defineEventHandler(async () => {
 })
 ```
 
-Each method returns `[error, data]`. A known failure, such as an invalid payload or an operation that the host cannot run, is `error`, with a `code` from the [result codes](/docs/workflows/limits-and-errors#result-codes). A config error, such as a Workflow name that does not exist, throws.
+Each method returns `[error, data]`. A known failure, such as an invalid payload or an operation that the host cannot run, is `error`, with a `code` from the [result codes](/docs/workflow/limits-and-errors#result-codes). A config error, such as a Workflow name that does not exist, throws.
 
 | Method | Returns as `data` |
 | --- | --- |
@@ -53,7 +53,7 @@ On Vercel, a custom id reserves the run for 30 days after it starts, or until th
 
 ### Start later
 
-`delay` is a [duration](/docs/workflows/sleep-and-events#durations), such as `'30 minutes'`, or a `Date`. A `Date` in the past starts the run now. A delay that is not a duration returns `RUNTIME_DURATION_INVALID`. A `Date` that the host cannot hold returns `RUNTIME_DELAY_INVALID`.
+`delay` is a [duration](/docs/workflow/sleep-and-events#durations), such as `'30 minutes'`, or a `Date`. A `Date` in the past starts the run now. A delay that is not a duration returns `RUNTIME_DURATION_INVALID`. A `Date` that the host cannot hold returns `RUNTIME_DELAY_INVALID`.
 
 ### Start after the response
 
@@ -122,7 +122,7 @@ Some hosts do not keep every field: `name`, `payload`, and `createdAt` can be mi
 | `cancelled` | `cancel()` stopped it. |
 | `unknown` | The host does not know the run id. |
 
-Some hosts do not show every status. See [Hosts](/docs/workflows/hosts#what-each-host-reports).
+Some hosts do not show every status. See [Hosts](/docs/workflow/hosts#what-each-host-reports).
 
 ## List runs
 
@@ -154,7 +154,7 @@ An invalid option returns `WORKFLOW_LIST_OPTIONS_INVALID`. Cloudflare cannot lis
 | `pause(id)` | Stops the run at the next step boundary. |
 | `resume(id)` | Continues a paused run. |
 | `restart(id)` | Runs the Workflow again from the start, with the same id and payload. Saved step results are dropped. |
-| `sendEvent(id, { type, payload })` | Gives an event to [`step.waitForEvent()`](/docs/workflows/sleep-and-events#wait-for-an-event). |
+| `sendEvent(id, { type, payload })` | Gives an event to [`step.waitForEvent()`](/docs/workflow/sleep-and-events#wait-for-an-event). |
 
 ## Check `capabilities`
 
@@ -183,7 +183,7 @@ export default defineEventHandler(async (event) => {
 | `backoffs` | The `retries.backoff` kinds that the host runs. |
 | `retryMaxDelay` | The host keeps `retries.maxDelay`. |
 
-A method that the host cannot run returns `WORKFLOW_OPERATION_UNSUPPORTED`. `error.data` has the `driver`, the `operation`, and the `reason`. [Hosts](/docs/workflows/hosts#capabilities) has the value of each capability per host.
+A method that the host cannot run returns `WORKFLOW_OPERATION_UNSUPPORTED`. `error.data` has the `driver`, the `operation`, and the `reason`. [Hosts](/docs/workflow/hosts#capabilities) has the value of each capability per host.
 
 ## CLI
 

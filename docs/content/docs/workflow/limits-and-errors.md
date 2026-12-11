@@ -11,11 +11,11 @@ icon: i-lucide-circle-alert
 The methods of `useWorkflow()` return these codes as `error.code` in `[error, data]`. They do not throw.
 
 - `WORKFLOW_PAYLOAD_INVALID`: The `schema` rejected the payload. `error.data.issues` lists each `path` and `message`.
-- `WORKFLOW_RUN_ID_INVALID`: The run id breaks the [id rule](/docs/workflows/server-api#set-the-run-id).
-- `RUNTIME_DURATION_INVALID`: A duration option is not a [duration](/docs/workflows/sleep-and-events#durations). A number is not one.
+- `WORKFLOW_RUN_ID_INVALID`: The run id breaks the [id rule](/docs/workflow/server-api#set-the-run-id).
+- `RUNTIME_DURATION_INVALID`: A duration option is not a [duration](/docs/workflow/sleep-and-events#durations). A number is not one.
 - `RUNTIME_DELAY_INVALID`: The `delay` of `start()` is a `Date` that the host cannot hold.
 - `WORKFLOW_LIST_OPTIONS_INVALID`: `list()` got a `limit` outside 1 to 100, an unknown `status`, or a bad `cursor`.
-- `WORKFLOW_OPERATION_UNSUPPORTED`: The host cannot run the method, set the run id, or start later. `error.data` has `driver`, `operation`, and `reason`. Check [`capabilities`](/docs/workflows/server-api#check-capabilities) first.
+- `WORKFLOW_OPERATION_UNSUPPORTED`: The host cannot run the method, set the run id, or start later. `error.data` has `driver`, `operation`, and `reason`. Check [`capabilities`](/docs/workflow/server-api#check-capabilities) first.
 - `WORKFLOW_EVENT_NOT_WAITING`: `sendEvent()` went to a run that already ended.
 - `WORKFLOW_RUN_NOT_FOUND`: The host has no run with that id.
 - `WORKFLOW_PROVIDER_OPERATION_FAILED`: The host failed the call. See [Host failures](#host-failures).
@@ -64,7 +64,7 @@ A `NonRetryableError` fails the run at once. Any other error retries the step un
 
 These throw at build time or when the server starts. They do not return in a tuple.
 
-- `WORKFLOW_VERCEL_RUN_UNSUPPORTED`: The file breaks a [rule for code in `run`](/docs/workflows/steps#rules-for-code-in-run). The build checks it for every host.
+- `WORKFLOW_VERCEL_RUN_UNSUPPORTED`: The file breaks a [rule for code in `run`](/docs/workflow/steps#rules-for-code-in-run). The build checks it for every host.
 - `WORKFLOW_C0015`: `defineWorkflow()` got a removed option, such as `handler`, or the `(name, handler)` form.
 - `WORKFLOW_STEP_FILES_REMOVED`: A Workflow folder still has numbered step files.
 - `WORKFLOW_DEFINITION_DUPLICATE`: A plugin in `vitehub.workflows` adds a Workflow with a name that a file or another plugin already uses.
@@ -84,7 +84,7 @@ These throw at build time or when the server starts. They do not return in a tup
 - `WORKFLOW_OPENWORKFLOW_SETUP_LOCK_TIMEOUT`: Another server held the setup lock too long. The server tries again.
 - `WORKFLOW_AGENT_NOT_DISCOVERED`: An Agent turn needs an Agent in `server/agents/`.
 
-The [diagnostics](/docs/workflows/diagnostics) have the cause and the fix of each code.
+The [diagnostics](/docs/workflow/diagnostics) have the cause and the fix of each code.
 
 ## Limits
 

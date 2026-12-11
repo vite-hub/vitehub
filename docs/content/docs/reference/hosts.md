@@ -29,7 +29,7 @@ To see which host runs which driver, read the [support matrix](/docs/frameworks-
 | Schedule | [Schedule hosts](/docs/schedule/hosts#capabilities) | Capabilities of each host |
 | Shell | [Shell hosts](/docs/shell/hosts#capabilities) | Capabilities of each driver |
 | Source | [Source hosts](/docs/source/hosts#capabilities) | What each loader needs |
-| Workflow | [Workflows hosts](/docs/workflows/hosts#capabilities) | Capabilities of each driver |
+| Workflow | [Workflows hosts](/docs/workflow/hosts#capabilities) | Capabilities of each driver |
 | Workspace | [Workspace hosts](/docs/workspace/hosts#compare-the-stores) | What each Store supports |
 
 ## Other products

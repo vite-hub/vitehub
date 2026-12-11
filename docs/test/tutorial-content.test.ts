@@ -30,7 +30,7 @@ function labels(source: string) {
 
 describe("multi-file tutorial examples", () => {
   it("shows the Workflow file with its steps and the route that starts it", async () => {
-    const source = await readFile(resolve(docsRoot, "content/docs/workflows/get-started.md"), "utf8")
+    const source = await readFile(resolve(docsRoot, "content/docs/workflow/get-started.md"), "utf8")
     const files = labels(source)
 
     expect(files).toEqual(expect.arrayContaining([

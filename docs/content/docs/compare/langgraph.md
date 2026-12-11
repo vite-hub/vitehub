@@ -46,4 +46,4 @@ Sources checked on 29 October 2026:
 [LangGraph JavaScript overview](https://docs.langchain.com/oss/javascript/langgraph/overview)
 and [LangSmith Deployment](https://docs.langchain.com/langsmith/deployments).
 Read [ViteHub runtime policy](/docs/agents/runtime-policy)
-and [Workflow hosts](/docs/workflows/hosts).
+and [Workflow hosts](/docs/workflow/hosts).

@@ -23,7 +23,7 @@ it("gives each code that replaced WorkflowOperationError a fix and its own docs 
     expect(error.code, code).toBe(code)
     expect(error.message, code).toMatch(/\S/)
     expect(error.fix, code).toMatch(/\S/)
-    expect(error.docs, code).toBe(`https://vitehub.dev/docs/workflows/diagnostics/${code.toLowerCase()}`)
+    expect(error.docs, code).toBe(`https://vitehub.dev/docs/workflow/diagnostics/${code.toLowerCase()}`)
   }
 })
 

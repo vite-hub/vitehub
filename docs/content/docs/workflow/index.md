@@ -8,7 +8,7 @@ icon: i-lucide-workflow
 ---
 
 ::product-hero{headline="Write long jobs as durable steps." tagline="Define `run(event, step)` in `server/workflows`, start it with `useWorkflow()`, and read the run later." hosts="Cloudflare, Vercel, Node, Docker"}
-  :landing-demo{name="workflows"}
+  :landing-demo{name="workflow"}
 ::
 
 A Workflow is a function that the host runs in steps. The host saves the result of each `step.do()`. After a crash, a deploy, or a long sleep, the run continues from the last saved step.
@@ -91,28 +91,28 @@ export default defineConfig({
 Pick Workflows for a job with several steps, waits of hours or days, or a reply from outside. Pick [Queue](/docs/queue) for one independent job, and [Schedule](/docs/schedule) to start work at a time.
 
 ::product-features
-  :::product-feature-item{title="Steps in one function" icon="i-lucide-list-checks" to="/docs/workflows/steps"}
+  :::product-feature-item{title="Steps in one function" icon="i-lucide-list-checks" to="/docs/workflow/steps"}
   `step.do()` saves each result. A failed step retries with its own limit, delay, and timeout.
   :::
 
-  :::product-feature-item{title="Sleep and wait for events" icon="i-lucide-hourglass" to="/docs/workflows/sleep-and-events"}
+  :::product-feature-item{title="Sleep and wait for events" icon="i-lucide-hourglass" to="/docs/workflow/sleep-and-events"}
   Sleep for days, or wait for `sendEvent()`. A wait that times out returns `null`.
   :::
 
-  :::product-feature-item{title="Typed client, no throws" icon="i-lucide-code-2" to="/docs/workflows/server-api"}
+  :::product-feature-item{title="Typed client, no throws" icon="i-lucide-code-2" to="/docs/workflow/server-api"}
   `useWorkflow(name)` checks the name and payload. Each method returns `[error, data]`.
   :::
 
-  :::product-feature-item{title="One API on every host" icon="i-lucide-cloud-cog" to="/docs/workflows/hosts"}
+  :::product-feature-item{title="One API on every host" icon="i-lucide-cloud-cog" to="/docs/workflow/hosts"}
   Cloudflare, Vercel, and OpenWorkflow pass the same conformance tests. `capabilities` tells what each host supports.
   :::
 ::
 
 ## Next
 
-- [Build your first Workflow](/docs/workflows/get-started)
-- [Write steps](/docs/workflows/steps)
-- [Compare Workflow hosts](/docs/workflows/hosts)
+- [Build your first Workflow](/docs/workflow/get-started)
+- [Write steps](/docs/workflow/steps)
+- [Compare Workflow hosts](/docs/workflow/hosts)
 
 ::agent-only
 Use a Workflow when work outlives a request and needs saved steps, waits, or a reply from outside. The run id is the handle: return it, store it, and read the run with `useWorkflow(name).get(id)`.

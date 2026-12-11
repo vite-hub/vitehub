@@ -62,7 +62,7 @@ mention them. The host picks the service for each part:
 
 When you change the host, the build writes output for the new host. Your
 Agent file and routes stay the same. Existing state does not move. Read
-[Workflows hosts](/docs/workflows/hosts) and
+[Workflows hosts](/docs/workflow/hosts) and
 [Sandbox hosts](/docs/sandbox/hosts) for provider details.
 
 ## Where the Cloudflare Agents SDK is stronger

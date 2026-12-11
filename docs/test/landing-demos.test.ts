@@ -175,7 +175,7 @@ describe("landing demo final state", () => {
     ]);
     expect(demoHosts("rate-limit", landingDemos["rate-limit"]).find((host) => host.host === "Cloudflare")?.status).toBe("default");
     expect(demoHosts("schedule", landingDemos.schedule).find((host) => host.host === "Cloudflare")?.status).toBe("default");
-    expect(demoHosts("workflows", landingDemos.workflows).find((host) => host.host === "Node, Docker")?.status).toBe("default");
+    expect(demoHosts("workflow", landingDemos.workflow).find((host) => host.host === "Node, Docker")?.status).toBe("default");
     for (const key of ["agents", "channels", "webhooks"] as const) {
       expect(demoHosts(key, landingDemos[key]).find((host) => host.host === "Node, Docker")?.status).toBe("needs configuration");
     }

@@ -54,7 +54,7 @@ When `fn` throws, the host runs the step again. Without options, a step gets the
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `retries.limit` | `3` | Retries after the first attempt. `0` runs the step once. |
-| `retries.delay` | `'10 seconds'` | The wait before the first retry. A [duration](/docs/workflows/sleep-and-events#durations). |
+| `retries.delay` | `'10 seconds'` | The wait before the first retry. A [duration](/docs/workflow/sleep-and-events#durations). |
 | `retries.backoff` | `'exponential'` | `'constant'` keeps `delay`. `'linear'` waits `delay` times the retry number. `'exponential'` doubles the wait after each retry. |
 
 When the last retry fails, the run fails. Its `error` has the `message` and `name` of the last error.
@@ -99,7 +99,7 @@ export default defineWorkflow<{ cardToken: string, amount: number }>({
 })
 ```
 
-The run `error` keeps the name `NonRetryableError` and the message. Local Cloudflare dev (workerd) is different: the run fails, but it does not keep the name or the message. See [Hosts](/docs/workflows/hosts#what-each-host-reports).
+The run `error` keeps the name `NonRetryableError` and the message. Local Cloudflare dev (workerd) is different: the run fails, but it does not keep the name or the message. See [Hosts](/docs/workflow/hosts#what-each-host-reports).
 
 ## Rules for code in `run`
 

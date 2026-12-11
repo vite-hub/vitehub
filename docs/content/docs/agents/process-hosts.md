@@ -8,7 +8,7 @@ icon: i-lucide-server-cog
 navigation.kind: Guide
 ---
 
-A process host runs background Agent work, such as a pull-request Agent, inside one long-lived Node process. It gives a process capacity limit, an Invocation journal (a record of each run), recovery for work a stopped process left behind, provider session storage, and a graceful drain that finishes running work before the process stops. For work that must continue on another host or across a durable wait, use a [Workflow](/docs/workflows).
+A process host runs background Agent work, such as a pull-request Agent, inside one long-lived Node process. It gives a process capacity limit, an Invocation journal (a record of each run), recovery for work a stopped process left behind, provider session storage, and a graceful drain that finishes running work before the process stops. For work that must continue on another host or across a durable wait, use a [Workflow](/docs/workflow).
 
 ::warning
 `createProcessAgentHost()` works inside one process only. Its `dataDir` must belong to one running process host. To run a host on one server of many, use a [preset process host with a Database](#run-one-host-across-servers).
