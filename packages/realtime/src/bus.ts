@@ -99,6 +99,19 @@ async function defaultDatabaseClient(databases: (() => Promise<RealtimeDatabases
   return isPostgresClient(client) ? client : undefined
 }
 
+async function createResolvedNodeBus(
+  choice: RealtimeNodeDriverChoice,
+  namespace: string,
+  clientPromise: Promise<PostgresClient | undefined> | undefined,
+): Promise<RealtimeBus | undefined> {
+  if (choice.driver === "redis") return await createRedisRealtimeBus(choice.url!, { namespace })
+  if (choice.driver === "memory") return undefined
+  if (choice.url) return await createPostgresRealtimeBus({ namespace, url: choice.url })
+  const client = await clientPromise
+  if (!client) throw realtimeErrorDiagnostics.REALTIME_MISSING_BUS_CONNECTION({ driver: "postgres" })
+  return await createPostgresRealtimeBus({ client, namespace })
+}
+
 /**
  * Creates the bus for `driver`, or `undefined` when the rooms stay in this process. `useRealtimeBus()` keeps one per
  * process. A bus on the Default Database borrows its client and never closes it.
@@ -106,12 +119,8 @@ async function defaultDatabaseClient(databases: (() => Promise<RealtimeDatabases
 export async function createRealtimeNodeBus(driver: RealtimeNodeDriver, options: RealtimeNodeBusOptions = {}): Promise<RealtimeBus | undefined> {
   const choice = resolveRealtimeNodeDriver(driver, { database: !!options.databases, env: options.env, shared: options.shared })
   const namespace = resolveRealtimeNamespace(options.namespace, options.env)
-  if (choice.driver === "redis") return await createRedisRealtimeBus(choice.url!, { namespace })
-  if (choice.driver === "memory") return undefined
-  if (choice.url) return await createPostgresRealtimeBus({ namespace, url: choice.url })
-  const client = await defaultDatabaseClient(options.databases)
-  if (!client) throw realtimeErrorDiagnostics.REALTIME_MISSING_BUS_CONNECTION({ driver: "postgres" })
-  return await createPostgresRealtimeBus({ client, namespace })
+  const client = choice.driver === "postgres" && !choice.url ? defaultDatabaseClient(options.databases) : undefined
+  return await createResolvedNodeBus(choice, namespace, client)
 }
 
 interface RealtimeBusConfig {
@@ -121,6 +130,7 @@ interface RealtimeBusConfig {
 }
 
 interface CachedRealtimeBus {
+  client?: Promise<PostgresClient | undefined>
   config: RealtimeBusConfig
   pending: Promise<RealtimeBus | undefined>
 }
@@ -140,6 +150,18 @@ function busConfigConflict(existing: RealtimeBusConfig, next: RealtimeBusConfig)
   }
   if (existing.shared !== next.shared) return "shared"
   return undefined
+}
+
+async function reuseBorrowedBus(
+  driver: RealtimeNodeDriver,
+  existing: CachedRealtimeBus,
+  databases: (() => Promise<RealtimeDatabases>) | undefined,
+): Promise<RealtimeBus | undefined> {
+  const [existingClient, nextClient] = await Promise.all([existing.client, defaultDatabaseClient(databases)])
+  if (existingClient !== nextClient) {
+    throw realtimeErrorDiagnostics.REALTIME_BUS_OPTIONS_CONFLICT({ driver, field: "connection" })
+  }
+  return await existing.pending
 }
 
 const busesKey: unique symbol = Symbol.for("vitehub.realtime.buses")
@@ -167,10 +189,12 @@ export function useRealtimeBus(driver: RealtimeNodeDriver = "auto", options: Rea
   if (existing) {
     const conflict = busConfigConflict(existing.config, config)
     if (conflict) return Promise.reject(realtimeErrorDiagnostics.REALTIME_BUS_OPTIONS_CONFLICT({ driver, field: conflict }))
+    if (existing.client) return reuseBorrowedBus(driver, existing, options.databases)
     return existing.pending
   }
-  const pending = createRealtimeNodeBus(driver, options)
-  buses().set(driver, { config, pending })
+  const client = config.choice.driver === "postgres" && !config.choice.url ? defaultDatabaseClient(options.databases) : undefined
+  const pending = createResolvedNodeBus(config.choice, config.namespace, client)
+  buses().set(driver, { client, config, pending })
   pending.catch(() => {
     if (buses().get(driver)?.pending === pending) buses().delete(driver)
   })

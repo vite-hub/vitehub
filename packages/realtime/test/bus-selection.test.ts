@@ -74,4 +74,36 @@ describe("useRealtimeBus() singleton options", () => {
     await closeRealtimeBuses()
     await expect(useRealtimeBus("auto", { env: {}, namespace: "app-b" })).resolves.toBeUndefined()
   })
+
+  it("reuses the cached bus for the same borrowed Postgres client and rejects a different one", async () => {
+    const createClient = () => {
+      const query = async () => Object.assign([], { count: 0 })
+      return Object.assign(query, {
+        begin: async <T>(task: (transaction: unknown) => Promise<T>) => await task(query),
+        end: async () => {},
+        listen: async () => ({ unlisten: async () => {} }),
+        options: {},
+      })
+    }
+    const firstClient = createClient()
+    const secondClient = createClient()
+
+    const first = await useRealtimeBus("postgres", {
+      databases: async () => ({ default: { db: { $client: firstClient } } }),
+      env: {},
+      namespace: "app-a",
+    })
+    const sameClient = await useRealtimeBus("postgres", {
+      databases: async () => ({ default: { db: { $client: firstClient } } }),
+      env: {},
+      namespace: "app-a",
+    })
+    expect(sameClient).toBe(first)
+
+    await expect(useRealtimeBus("postgres", {
+      databases: async () => ({ default: { db: { $client: secondClient } } }),
+      env: {},
+      namespace: "app-a",
+    })).rejects.toMatchObject({ code: "REALTIME_BUS_OPTIONS_CONFLICT" })
+  })
 })
