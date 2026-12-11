@@ -900,6 +900,28 @@ describe("Markdown negotiation", { timeout: 30_000 }, () => {
       expect(missing.headers.get("content-type")).toBe("text/markdown; charset=utf-8")
     })
 
+    it.each([
+      ["unquoted attributes", "<meta name=robots content=noindex>", "noindex"],
+      ["a quoted greater-than sign", `<meta data-note="a > b" name="robots" content="noindex">`, "noindex"],
+      ["lookalike data attributes", `<meta data-name="robots" data-content="noindex">`, null],
+      ["a comment marker in a script", `<script>const marker = "<!--";</script><meta name=robots content=noindex>`, "noindex"],
+      ["a comment marker in another tag", `<link rel="alternate" title="<!--" href="/feed"><meta name=robots content=noindex>`, "noindex"],
+      ["a commented-out meta tag", "<!--<meta name=robots content=noindex>-->", null],
+      ["a meta tag inside an attribute", `<link title='<meta name="robots" content="noindex">'>`, null],
+      ["a slash in an unquoted name", "<meta content=noindex name=robots/>", null],
+      ["a slash in unquoted content", "<meta name=robots content=noindex/>", "noindex/"],
+      ["duplicate attributes", "<META NAME=ROBOTS name=other CONTENT=noindex content=index>", "noindex"],
+      ["an encoded line break in content", '<meta name=robots content="noindex,&#10;follow">', "noindex, follow"],
+    ])("copies robots directives with %s", async (_label, head, expected) => {
+      const content = await site({ site: "https://example.com", markdown: { pages: true } })
+      const app: H3 = new H3().use(defineContentMarkdownHandler(content, { render: request => app.fetch(request) }))
+      app.get("/page", () => html(`<html><head>${head}</head><body><main><h1>Page</h1></main></body></html>`))
+
+      const response = await app.request("https://example.com/page.md")
+      expect(response.status).toBe(200)
+      expect(response.headers.get("x-robots-tag")).toBe(expected)
+    })
+
     it("converts nothing without pages: true", async () => {
       const content = await site({ site: "https://example.com", markdown: true })
       const app = pages(content)
