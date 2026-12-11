@@ -95,6 +95,12 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | --- | --- | --- | --- |
 | `packages/vite-hub/src/internal/optional-owners.ts` | `resolvesPackage` (the `import.meta.resolve(packageName)` fallback) | [drizzle-orm#6695](https://github.com/drizzle-team/drizzle-orm/issues/6695) | `drizzle-orm/package.json` resolves to the manifest. |
 
+### rolldown/rolldown
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/vite-hub/src/nuxt.ts` | `installNitroBuildPlugins` (the `createFileUrlPlugin()` entry, from `packages/internal/src/build/rolldown.ts`) | Not reported. | The WASI binding of Rolldown (`@rolldown/binding-wasm32-wasi`, used in WebContainers) resolves `file://` import specifiers. It keeps them as external imports now, with no warning, so a Nitro dev server loads the app file with Node and fails on an extensionless import. |
+
 ### nuxt/test-utils
 
 | File | Symbol | Upstream | Remove when |

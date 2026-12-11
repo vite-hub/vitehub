@@ -470,7 +470,7 @@ function createViteRawPlugin(rootDir: string | undefined, frameworkRuntime: bool
   }
 }
 
-function createFileUrlPlugin(): Plugin {
+export function createFileUrlPlugin(): Plugin {
   return {
     name: "vitehub-file-url",
     resolveId(source) {
