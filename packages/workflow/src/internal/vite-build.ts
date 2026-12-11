@@ -584,7 +584,9 @@ async function readVercelNativeWorkflowState(rootDir: string): Promise<VercelNat
     const config = parseJsonRecord(await readFile(resolve(outputRoot, "config.json"), "utf8"), "Vercel output config")
     routes = Array.isArray(config.routes) ? config.routes : []
   }
-  catch {}
+  catch {
+    // Missing or unreadable Vercel config.json leaves the routes array empty.
+  }
   return {
     files: existsSync(workflowRoot) ? await collectVercelNativeWorkflowFiles(workflowRoot) : {},
     ownership: await readVercelNativeWorkflowOwnership(resolve(workflowRoot, vercelNativeWorkflowOwnershipMarker)),

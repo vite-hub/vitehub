@@ -700,7 +700,9 @@ export async function writeVercelScheduleFunctions(options: {
       try {
         rmSync(backupFunctionRoot, { force: true, recursive: true })
       }
-      catch {}
+      catch {
+        // Best-effort cleanup of the backup function directory after swap.
+      }
     }
   }
 }

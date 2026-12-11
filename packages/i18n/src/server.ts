@@ -87,7 +87,9 @@ function setLocaleHeader(event: RequestEvent, locale: string): void {
     request.headers.set(localeHeader, locale)
     if (request.headers.get(localeHeader) === locale) return
   }
-  catch {}
+  catch {
+    // Immutable request headers fall through to the cloned request path below.
+  }
   if (request.method !== "GET" && request.method !== "HEAD") return
   const headers = new Headers(request.headers)
   headers.set(localeHeader, locale)
