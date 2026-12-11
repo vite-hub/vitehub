@@ -109,6 +109,55 @@ describe.each(["H3", "Standard Context"] as const)("request body limit of a dev 
     const [error] = await createBlobStorage(driver, "default").handleUpload(event(formRequest(5 * mb)))
     expect(error).toBeUndefined()
   })
+
+  it("answers 413 while streaming a multipart body before the final chunk arrives", async () => {
+    const { driver, puts } = memoryDriver("vercel")
+    const storage = createBlobStorage(driver, "default")
+    setBlobRequestBodyLimit(64)
+
+    let releaseFinal!: () => void
+    const finalChunk = new Promise<void>((resolve) => {
+      releaseFinal = resolve
+    })
+    let finalChunkSent = false
+    const encoder = new TextEncoder()
+    const boundary = "----vitehub-streaming-limit"
+    let step = 0
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (step === 0) {
+          step = 1
+          controller.enqueue(encoder.encode(`--${boundary}\r\nContent-Disposition: form-data; name="files"; filename="big.bin"\r\nContent-Type: application/octet-stream\r\n\r\n${"a".repeat(128)}`))
+          return
+        }
+        await finalChunk
+        finalChunkSent = true
+        controller.enqueue(encoder.encode(`\r\n--${boundary}--\r\n`))
+        controller.close()
+      },
+    })
+    const init: RequestInit & { duplex: "half" } = {
+      body,
+      duplex: "half",
+      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+      method: "POST",
+    }
+    const request = new Request("http://localhost/api/files", init)
+
+    try {
+      const outcome = await Promise.race([
+        storage.handleUpload(event(request)).then(() => "resolved", error => error),
+        new Promise<"timed-out">(resolve => setTimeout(() => resolve("timed-out"), 250)),
+      ])
+      expect(outcome).not.toBe("timed-out")
+      expect(outcome).toMatchObject({ statusCode: 413, statusMessage: "FUNCTION_PAYLOAD_TOO_LARGE" })
+      expect(finalChunkSent).toBe(false)
+      expect(puts).toEqual([])
+    }
+    finally {
+      releaseFinal()
+    }
+  })
 })
 
 describe("generated Nitro plugin", () => {

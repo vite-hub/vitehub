@@ -19,7 +19,7 @@ Use this section when you know the ViteHub contract you need to verify. Product 
 
 ## Runtime and output
 
-- [Runtime](/docs/reference/runtime), [Runtime Helpers](/docs/reference/runtime-helpers), [Runtime Context](/docs/reference/runtime-context), [Runtime events](/docs/reference/runtime-events), and [Runtime Server API](/docs/reference/runtime-server-api): shared host-independent runtime contracts.
+- [Runtime](/docs/reference/runtime), [Runtime Helpers](/docs/reference/helpers), [Runtime Context](/docs/reference/context), [Runtime events](/docs/reference/events), and [Runtime Server API](/docs/reference/runtime-server-api): shared host-independent runtime contracts.
 - [One grammar](/docs/reference/grammar), [Public fetch](/docs/reference/public-fetch), [Primitive hosts](/docs/reference/hosts), and [Provider output](/docs/reference/provider-output): shared conventions and generated build artifacts.
 
 ## Diagnostics and checks

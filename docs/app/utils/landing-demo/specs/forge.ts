@@ -58,9 +58,11 @@ const spec: CodeResultSpec = {
       "body": "{ \"url\": \"https://github.com/acme/web/issues/41\" }"
     }
   ],
+  "primaryFiles": {
+    "token": "server/api/issues.post.ts"
+  },
   "steps": [
     {
-      "at": 300,
       "line": [
         2,
         3
@@ -69,7 +71,6 @@ const spec: CodeResultSpec = {
       "hot": "miss"
     },
     {
-      "at": 1700,
       "line": [
         0,
         1,
@@ -79,7 +80,6 @@ const spec: CodeResultSpec = {
       "hot": "token"
     },
     {
-      "at": 3100,
       "line": [
         4,
         5,

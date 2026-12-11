@@ -402,9 +402,9 @@ Do not import from `src`, `dist`, or ViteHub's `_internal` paths.
 
 ## Go deeper
 
-- [Runtime Context](https://vitehub.dev/docs/reference/runtime-context)
+- [Runtime Context](https://vitehub.dev/docs/reference/context)
 - [Runtime policy, approvals, and traces](https://vitehub.dev/docs/agents/runtime-policy)
-- [Runtime events](https://vitehub.dev/docs/reference/runtime-events)
+- [Runtime events](https://vitehub.dev/docs/reference/events)
 - [Runtime error contract](https://vitehub.dev/docs/reference/errors-diagnostics)
 - [Stable import paths](https://vitehub.dev/docs/reference/import-paths)
 - [Node Runtime diagnostics](https://vitehub.dev/docs/agents/capabilities/diagnostics)

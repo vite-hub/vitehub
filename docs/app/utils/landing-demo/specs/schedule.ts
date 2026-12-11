@@ -54,7 +54,6 @@ const spec: CodeResultSpec = {
   ],
   "steps": [
     {
-      "at": 300,
       "line": [
         0,
         1
@@ -63,13 +62,11 @@ const spec: CodeResultSpec = {
       "hot": "sched"
     },
     {
-      "at": 1400,
       "line": 1,
       "show": "next",
       "hot": "next"
     },
     {
-      "at": 2900,
       "line": [
         2,
         3

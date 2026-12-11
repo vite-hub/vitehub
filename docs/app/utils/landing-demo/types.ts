@@ -16,7 +16,6 @@ export interface DemoExcerpt {
 }
 
 export interface DemoStep<Patch = never> {
-  at: number;
   line?: number | number[];
   show?: string | string[];
   hot?: string | string[];
@@ -30,7 +29,8 @@ interface DemoBase {
   files: DemoFile[];
   config?: DemoConfig;
   code: DemoExcerpt[];
-  hosts: [string, string?][];
+  primaryFiles?: Record<string, string>;
+  hosts: [host: string, provider?: string, setup?: "needs configuration"][];
   off: string[];
 }
 
@@ -99,16 +99,4 @@ export interface PinsSpec extends DemoBase {
   steps: DemoStep<Partial<Pick<SurfaceLine, "box" | "tag" | "text">>>[];
 }
 
-export interface QueueSpec extends DemoBase {
-  type: "queue";
-  scale: number;
-  routes: { path: string; y: number; callLines: number[]; waitMs?: number }[];
-  heads: { routes: [string, string]; queue: string; consumer: string };
-  finalNote: [string, string];
-  runLines: number[];
-  retryLines: number[];
-  finalLines: number[];
-}
-
-export type DemoSpec = CodeResultSpec | RuleSpec | ChatSpec | PinsSpec | QueueSpec;
-export type StepSpec = Exclude<DemoSpec, QueueSpec>;
+export type DemoSpec = CodeResultSpec | RuleSpec | ChatSpec | PinsSpec;

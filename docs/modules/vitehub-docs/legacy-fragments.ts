@@ -425,7 +425,7 @@ export const docsLegacyFragmentRedirects = {
     "repeat-content-for-each-item": "/docs/markdown-template/syntax#repeat-content-for-each-item",
     "insert-trusted-markdown": "/docs/markdown-template/syntax#insert-trusted-markdown",
     "rendering-behavior": "/docs/markdown-template/server-api#rendering-behavior",
-    "migrate-existing-templates": "/docs/markdown-template/migrate",
+    "migrate-existing-templates": "/docs/markdown-template/migrate#syntax-changes",
     "render-options": "/docs/markdown-template/server-api#render-options",
     "related-pages": "/docs/markdown-template",
   },

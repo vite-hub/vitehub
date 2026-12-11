@@ -92,7 +92,7 @@ A `ResultError` is a [Nostics](https://github.com/vercel-labs/nostics) diagnosti
 
 ### Return an error from a route
 
-`toResponse(error)` from `vite-hub/runtime` turns a `ResultError` into a JSON `Response` with `code`, `why`, and `fix`. The status is the `status` of the catalog code, such as 409 for a conflict, or 500 when the code has none. The body never has the `stack`, `cause`, or `data` of the error. Any other Nostics diagnostic gets the same body. A `ViteHubError` answers its `status`, such as 409 for `WORKSPACE_CONFLICT`, or 500 when it has none, with its `code` and its message as `why`. Any other `Error` answers 500 with [`RUNTIME_HIDDEN_ERROR`](/docs/development/diagnostics/runtime_hidden_error), because its message can name server details.
+`toResponse(error)` from `vite-hub/runtime` turns a `ResultError` into a JSON `Response` with `code`, `why`, and `fix`. The status is the `status` of the catalog code, such as 409 for a conflict, or 500 when the code has none. The body never has the `stack`, `cause`, or `data` of the error. Any other Nostics diagnostic gets the same body. A `ViteHubError` answers its `status`, such as 409 for `WORKSPACE_CONFLICT`, or 500 when it has none, with its `code` and its message as `why`. Any other `Error` answers 500 with [`RUNTIME_HIDDEN_ERROR`](/docs/development/runtime-diagnostics/runtime_hidden_error), because its message can name server details.
 
 In the body of a handler that has already authorized the caller to edit translations:
 
@@ -405,5 +405,5 @@ Keep secrets out of production diagnostics. Put runtime secrets in Server Env an
 ## Related
 
 - [Troubleshooting](/docs/development/troubleshooting)
-- [Runtime events](/docs/reference/runtime-events)
+- [Runtime events](/docs/reference/events)
 - [Verification](/docs/development/verification)

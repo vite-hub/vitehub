@@ -55,9 +55,11 @@ const spec: CodeResultSpec = {
       "body": "attempt 1"
     }
   ],
+  "primaryFiles": {
+    "run": "server/api/onboard.post.ts"
+  },
   "steps": [
     {
-      "at": 300,
       "line": [
         0,
         1
@@ -66,7 +68,6 @@ const spec: CodeResultSpec = {
       "hot": "run"
     },
     {
-      "at": 1300,
       "line": 2,
       "show": "s1",
       "set": {
@@ -77,13 +78,11 @@ const spec: CodeResultSpec = {
       "hot": "s1"
     },
     {
-      "at": 2300,
       "line": 3,
       "show": "s2",
       "hot": "s2"
     },
     {
-      "at": 3300,
       "line": 3,
       "set": {
         "s2": {
@@ -96,7 +95,6 @@ const spec: CodeResultSpec = {
       "hot": "s2"
     },
     {
-      "at": 4400,
       "line": 3,
       "set": {
         "run": {
