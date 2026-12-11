@@ -607,9 +607,10 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
     const storePaths: string[] = []
     const sourcePaths = new Map<string, string[]>()
     const requestedPaths = query.paths?.length ? query.paths : [query.cwd || ""]
+    const normalizedRequestedPaths = requestedPaths.map(path => normalizeWorkspacePath(path))
+    const includesRoot = normalizedRequestedPaths.includes("")
 
-    for (const requestedPath of requestedPaths) {
-      const normalized = normalizeWorkspacePath(requestedPath)
+    for (const normalized of normalizedRequestedPaths) {
       const resolution = resolveWorkspacePath(definition, normalized)
       if (resolution.type === "store") {
         storePaths.push(resolution.workspacePath)
@@ -621,24 +622,23 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
     }
 
     for (const source of sources) {
-      if (source.materialize !== "startup" || !requestedPaths.some(path => sourceMountIntersectsPath(source, normalizeWorkspacePath(path)))) continue
+      if (source.materialize !== "startup" || !normalizedRequestedPaths.some(path => sourceMountIntersectsPath(source, path))) continue
       await ensurePrepared(source.key)
       await ensureMaterialized(source.key)
     }
 
-    const results: WorkspaceSearchHit[] = await searchMaterializedStore(readStore(), {
-      ...query,
-      paths: storePaths.filter(Boolean).length ? storePaths.filter(Boolean) : undefined,
-      limit,
-    })
-
-    if (query.paths?.length && !storePaths.filter(Boolean).length) {
-      results.length = 0
-    }
+    const storeSearchPaths = includesRoot || storePaths.includes("") ? undefined : [...new Set(storePaths)]
+    const results: WorkspaceSearchHit[] = includesRoot || storePaths.length
+      ? await searchMaterializedStore(readStore(), {
+          ...query,
+          paths: storeSearchPaths,
+          limit,
+        })
+      : []
 
     for (const source of descriptorSources) {
       const entryPath = workspaceSourceRequestDescriptorPath(source.key)
-      if (query.paths?.length && !requestedPaths.some(path => !normalizeWorkspacePath(path) || sourceMountContainsPath({ mountPath: normalizeWorkspacePath(path) }, entryPath))) {
+      if (query.paths?.length && !includesRoot && !normalizedRequestedPaths.some(path => sourceMountContainsPath({ mountPath: path }, entryPath))) {
         continue
       }
       results.push(...searchText(entryPath, descriptorContent(source), { ...query, limit: limit - results.length }))
@@ -647,12 +647,12 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
 
     for (const source of sources) {
       const paths = sourcePaths.get(source.key)
-      if (query.paths?.length && !paths?.length && !query.paths.some(path => !normalizeWorkspacePath(path))) continue
+      if (query.paths?.length && !paths?.length && !includesRoot) continue
       if (usesLiveProvider(source)) {
         await ensurePrepared(source.key)
         const liveEntries = liveSourceEntries(source)
           .filter(entry => entry.type === "file")
-          .filter(entry => !paths?.length || paths.some(path => !path || entry.path === path || entry.path.startsWith(`${path}/`)))
+          .filter(entry => includesRoot || !paths?.length || paths.some(path => !path || entry.path === path || entry.path.startsWith(`${path}/`)))
         for (const entry of liveEntries) {
           const sourcePath = source.livePaths![entry.path]
           if (typeof sourcePath !== "string") continue
@@ -668,7 +668,7 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
       await ensureMaterialized(source.key)
       results.push(...await searchMaterializedStore(readStore(), {
         ...query,
-        paths,
+        paths: includesRoot || paths?.includes("") ? undefined : paths,
         limit: limit - results.length,
       }))
       if (results.length >= limit) break
