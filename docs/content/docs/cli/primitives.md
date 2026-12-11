@@ -2,7 +2,7 @@
 title: Server Primitive commands
 description: Read and write blobs, KV keys, Database tables, Content, Schedules, Workflows, and Workspaces of a running or deployed app from the terminal.
 navigation.order: 3
-navigation.group: Commands
+navigation.group: Build
 icon: i-lucide-boxes
 ---
 

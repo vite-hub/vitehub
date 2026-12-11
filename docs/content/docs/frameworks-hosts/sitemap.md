@@ -3,7 +3,7 @@ title: Serve a sitemap and robots.txt
 description: Turn on /sitemap.xml and /robots.txt with one vitehub() option. ViteHub lists your pages, your Content pages, and the pages that you add in server/sitemap.ts.
 navigation.title: Sitemap and robots.txt
 navigation.order: 48.5
-navigation.group: Deployment hosts
+navigation.group: Deploy and operate
 icon: i-lucide-map
 ---
 

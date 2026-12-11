@@ -3,7 +3,7 @@ title: Frameworks
 description: Choose how to register ViteHub in Nuxt, Vite, or an existing Nitro app, and see where each framework keeps its options.
 navigation.title: Overview
 navigation.order: 1
-navigation.group: Frameworks
+navigation.group: Build
 icon: i-lucide-layout-grid
 ---
 

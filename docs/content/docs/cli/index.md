@@ -3,7 +3,7 @@ title: ViteHub CLI
 description: Run package-owned development workflows through the local Vite config with the vitehub command.
 navigation.title: Overview
 navigation.order: 1
-navigation.group: Start
+navigation.group: Learn
 icon: i-lucide-terminal-square
 ---
 

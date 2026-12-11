@@ -2,7 +2,7 @@
 title: Nitro
 description: Add ViteHub to an app that already runs Nitro 3 with nitro() and nitro.config.ts, and see what ViteHub changes in the Nitro build.
 navigation.order: 30
-navigation.group: Frameworks
+navigation.group: Build
 icon: i-lucide-server
 ---
 

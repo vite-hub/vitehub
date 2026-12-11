@@ -2,7 +2,7 @@
 title: Node and self-hosted
 description: Build a Node.js server with the node host and choose storage that survives restarts.
 navigation.order: 47
-navigation.group: Deployment hosts
+navigation.group: Deploy and operate
 icon: i-lucide-server-cog
 ---
 

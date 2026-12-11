@@ -3,7 +3,7 @@ title: Runtime Context
 navigation.title: Runtime Context
 description: The host resources that ViteHub passes to a server operation or Agent request.
 navigation.order: 62
-navigation.group: Runtime and output
+navigation.group: Build
 icon: i-lucide-waypoints
 ---
 

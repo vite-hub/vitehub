@@ -2,7 +2,7 @@
 title: Provider output
 description: The deploy and runtime files that ViteHub packages generate for each host.
 navigation.order: 56
-navigation.group: Runtime and output
+navigation.group: Deploy and operate
 icon: i-lucide-cloud-upload
 ---
 

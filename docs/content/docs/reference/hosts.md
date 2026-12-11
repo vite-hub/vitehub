@@ -3,7 +3,7 @@ title: Hosts for every primitive
 navigation.title: Primitive hosts
 description: Find the hosts page of each primitive, and read which drivers each one supports before you pick a host.
 navigation.order: 67
-navigation.group: Runtime and output
+navigation.group: Deploy and operate
 icon: i-lucide-cloud-cog
 ---
 

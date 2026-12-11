@@ -3,7 +3,6 @@ title: ViteHub and Vercel AI SDK
 description: Compare AI SDK model, Agent, and streaming APIs with the Agent Definitions and server services that ViteHub adds around them.
 navigation.title: Vercel AI SDK
 navigation.order: 4
-navigation.group: Agent frameworks
 icon: i-lucide-messages-square
 ---
 

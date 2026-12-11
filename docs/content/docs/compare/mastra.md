@@ -3,7 +3,6 @@ title: ViteHub vs Mastra
 description: Compare Mastra, a TypeScript agent framework with its own server, workflows, memory, and evals, with ViteHub Agents and Server Primitives in a Vite app.
 seo.title: "Mastra alternative: ViteHub vs Mastra compared"
 navigation.order: 2
-navigation.group: Agent frameworks
 icon: i-lucide-bot
 navigation.title: Mastra
 ---

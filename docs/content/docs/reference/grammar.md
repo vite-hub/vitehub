@@ -3,7 +3,7 @@ title: One grammar for every primitive
 navigation.title: One grammar
 description: Durations, delays, pages, retries, capabilities, the unsupported error, and check and require names work the same in every ViteHub primitive.
 navigation.order: 65
-navigation.group: Runtime and output
+navigation.group: Build
 icon: i-lucide-spell-check
 ---
 

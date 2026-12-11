@@ -3,7 +3,6 @@ title: ViteHub vs VoltAgent
 description: Compare ViteHub and VoltAgent for TypeScript Agent configuration, tools, workflows, server services, and inspection.
 navigation.title: VoltAgent
 navigation.order: 3
-navigation.group: Agent frameworks
 icon: i-lucide-bot
 ---
 

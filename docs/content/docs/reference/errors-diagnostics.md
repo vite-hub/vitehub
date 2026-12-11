@@ -2,7 +2,7 @@
 title: Errors and diagnostics
 description: ViteHub error codes, what they mean, and how to find and fix the cause.
 navigation.order: 58
-navigation.group: Runtime and output
+navigation.group: Deploy and operate
 icon: i-lucide-circle-alert
 ---
 

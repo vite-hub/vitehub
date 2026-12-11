@@ -3,7 +3,7 @@ title: Definition discovery
 navigation.title: Definition discovery
 description: Understand how a file location becomes a named ViteHub runtime entry, and check which Definitions the integration found.
 navigation.order: 33.1
-navigation.group: Build state
+navigation.group: Build
 icon: i-lucide-file-code-2
 ---
 

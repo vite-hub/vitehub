@@ -3,7 +3,7 @@ title: Vite integrations and Provider Output
 navigation.title: Vite integrations and Provider Output
 description: Learn how ViteHub wires a package into Vite and what it builds for your host.
 navigation.order: 33.2
-navigation.group: Build state
+navigation.group: Build
 icon: i-lucide-plug
 ---
 

@@ -3,7 +3,7 @@ title: Redirect to one canonical address
 description: Send www, http, and trailing-slash variants of each page to one address on every host.
 navigation.title: Canonical redirects
 navigation.order: 48.5
-navigation.group: Deployment hosts
+navigation.group: Deploy and operate
 icon: i-lucide-signpost
 ---
 

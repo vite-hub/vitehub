@@ -3,7 +3,7 @@ title: Fetch URLs that users supply
 navigation.title: Public fetch
 description: Use publicFetch() from vite-hub/runtime/fetch to check each URL before sending it. On Node.js, it also checks DNS answers.
 navigation.order: 66
-navigation.group: Runtime and output
+navigation.group: Build
 icon: i-lucide-shield-check
 ---
 
