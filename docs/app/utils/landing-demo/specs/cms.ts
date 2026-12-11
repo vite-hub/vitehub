@@ -63,20 +63,21 @@ const spec: CodeResultSpec = {
       "body": "CONTENT_INVALID · nothing published"
     }
   ],
+  "primaryFiles": {
+    "edit": "terminal",
+    "pub": "terminal"
+  },
   "steps": [
     {
-      "at": 300,
       "line": 4,
       "show": "edit",
       "hot": "edit"
     },
     {
-      "at": 1500,
       "line": 2,
       "hot": "edit"
     },
     {
-      "at": 2700,
       "line": [
         5,
         1
@@ -85,13 +86,11 @@ const spec: CodeResultSpec = {
       "hot": "pub"
     },
     {
-      "at": 4100,
       "line": 6,
       "show": "invalid-draft",
       "hot": "invalid-draft"
     },
     {
-      "at": 5300,
       "line": 7,
       "show": "blocked",
       "hot": "blocked"
