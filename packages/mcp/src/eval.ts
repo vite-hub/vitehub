@@ -112,7 +112,7 @@ export interface McpEvalOptions<MODELS extends Record<string, LanguageModel>> {
   maxSteps?: number
   /** The budgets of the efficiency score. With them, `summary.md` scores cases and compares them with usable baseline samples. */
   budgets?: McpEvalBudgets
-  /** Abort signal for the eval run, including remote case fetches. */
+  /** Cancels case loading only. It does not cancel later MCP requests or model calls. */
   signal?: AbortSignal
   /** Milliseconds to wait before aborting remote eval case fetches. Defaults to 30,000 ms. */
   timeoutMs?: number
@@ -544,9 +544,15 @@ async function executeEval<MODELS extends Record<string, LanguageModel>>(
 ): Promise<0 | 1> {
   const modelKey = flags.model ?? Object.keys(options.models)[0]
   const model = modelKey === undefined ? undefined : options.models[modelKey]
+  const url = String(options.server.url)
+  out.set({ server: url })
   const loaded = await loadCases(options.cases, { signal: options.signal, timeoutMs: options.timeoutMs })
-  const cases = flags.caseIds ? loaded.cases.filter(testCase => flags.caseIds?.includes(testCase.id)) : loaded.cases
   report.problems.push(...flags.problems, ...loaded.problems)
+  if (loaded.readFailed) {
+    for (const problem of report.problems) out.error(problem)
+    return 1
+  }
+  const cases = flags.caseIds ? loaded.cases.filter(testCase => flags.caseIds?.includes(testCase.id)) : loaded.cases
   if (!flags.dryRun && !loaded.cases.length && !loaded.problems.length) report.problems.push("No cases.")
   for (const id of flags.caseIds ?? []) {
     if (!loaded.cases.some(testCase => testCase.id === id)) report.problems.push(`--case ${id}: no case has this id.`)
@@ -556,8 +562,6 @@ async function executeEval<MODELS extends Record<string, LanguageModel>>(
   const baseline = flags.baseline === undefined ? undefined : await readBaseline(flags.baseline)
   if (baseline && "problem" in baseline) report.problems.push(baseline.problem)
 
-  const url = String(options.server.url)
-  out.set({ server: url })
   let client: Awaited<ReturnType<typeof createMCPClient>>
   try {
     client = await connect(url, options.server.headers)

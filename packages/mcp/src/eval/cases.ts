@@ -81,6 +81,8 @@ function parseCase(value: unknown, label: string, problems: string[]): McpEvalCa
 }
 
 const defaultCaseFetchTimeoutMs = 30_000
+const maxCaseFetchTimeoutMs = 2_147_483_647
+const casesAborted = "The signal was aborted while loading eval cases."
 
 export interface LoadCasesOptions {
   signal?: AbortSignal
@@ -98,12 +100,13 @@ async function readCasesText(source: string | URL, options: LoadCasesOptions = {
       return { text: await readFile(url ? fileURLToPath(url) : source, { encoding: "utf8", ...(options.signal ? { signal: options.signal } : {}) }) }
     }
     catch (error) {
+      if (options.signal?.aborted) return { problem: casesAborted }
       return { problem: `Cannot read the cases: ${errorMessage(error)}` }
     }
   }
   const timeoutMs = options.timeoutMs ?? defaultCaseFetchTimeoutMs
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    return { problem: `Cannot read the cases from ${url.href}: timeoutMs must be a positive finite number.` }
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > maxCaseFetchTimeoutMs) {
+    return { problem: `Cannot read the cases from ${url.href}: timeoutMs must be positive and no greater than ${maxCaseFetchTimeoutMs}.` }
   }
   const controller = new AbortController()
   let timedOut = false
@@ -144,7 +147,8 @@ async function readCasesText(source: string | URL, options: LoadCasesOptions = {
   }
 }
 
-export async function loadCases(source: string | URL | McpEvalCase[], options?: LoadCasesOptions): Promise<{ cases: McpEvalCase[], problems: string[] }> {
+export async function loadCases(source: string | URL | McpEvalCase[], options?: LoadCasesOptions): Promise<{ cases: McpEvalCase[], problems: string[], readFailed?: true }> {
+  if (options?.signal?.aborted) return { cases: [], problems: [casesAborted], readFailed: true }
   const rows: Array<{ label: string, value: unknown }> = []
   const problems: string[] = []
   if (Array.isArray(source)) {
@@ -152,7 +156,7 @@ export async function loadCases(source: string | URL | McpEvalCase[], options?: 
   }
   else {
     const read = await readCasesText(source, options)
-    if ("problem" in read) return { cases: [], problems: [read.problem] }
+    if ("problem" in read) return { cases: [], problems: [read.problem], readFailed: true }
     read.text.split("\n").forEach((line, index) => {
       if (!line.trim()) return
       try {

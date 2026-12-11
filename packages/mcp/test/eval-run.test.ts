@@ -704,6 +704,74 @@ describe("runMcpEval with a baseline", () => {
     expect(report.exitCode).toBe(1)
   })
 
+  it("stops before MCP or model calls when case loading is already aborted", async () => {
+    const fetchMcp = vi.fn(serve)
+    vi.stubGlobal("fetch", fetchMcp)
+    const model = docsModel()
+
+    const report = await runMcpEval({
+      server: { url: "https://docs.example.com/mcp" },
+      cases,
+      models: { mock: model },
+      signal: AbortSignal.abort(),
+      argv: ["--out", out],
+    })
+
+    expect(report.exitCode).toBe(1)
+    expect(report.problems).toEqual([expect.stringContaining("aborted while loading eval cases")])
+    expect(fetchMcp).not.toHaveBeenCalled()
+    expect(model.doGenerateCalls).toHaveLength(0)
+  })
+
+  it("rejects remote case deadlines above the timer limit without fetching", async () => {
+    const fetchMcp = vi.fn(serve)
+    vi.stubGlobal("fetch", fetchMcp)
+    const model = docsModel()
+
+    const report = await runMcpEval({
+      server: { url: "https://docs.example.com/mcp" },
+      cases: "https://docs.example.com/cases.jsonl",
+      models: { mock: model },
+      timeoutMs: 2_592_000_000,
+      argv: ["--out", out],
+    })
+
+    expect(report.exitCode).toBe(1)
+    expect(report.problems).toEqual([expect.stringContaining("2147483647")])
+    expect(fetchMcp).not.toHaveBeenCalled()
+    expect(model.doGenerateCalls).toHaveLength(0)
+  })
+
+  it("reports caller cancellation while reading a remote case body", async () => {
+    const caller = new AbortController()
+    const body = new ReadableStream<Uint8Array>({
+      pull(stream) {
+        caller.abort()
+        stream.close()
+      },
+    }, { highWaterMark: 0 })
+    const fetchCases = vi.fn((_input: URL, init: RequestInit) => {
+      expect(init.signal?.aborted).toBe(false)
+      return Promise.resolve(new Response(body))
+    })
+    vi.stubGlobal("fetch", fetchCases)
+    const model = docsModel()
+
+    const report = await runMcpEval({
+      server: { url: "https://docs.example.com/mcp" },
+      cases: "https://docs.example.com/cases.jsonl",
+      models: { mock: model },
+      signal: caller.signal,
+      argv: ["--out", out],
+    })
+
+    expect(report.exitCode).toBe(1)
+    expect(report.problems).toEqual([expect.stringContaining("aborted while loading eval cases")])
+    expect(fetchCases).toHaveBeenCalledTimes(1)
+    expect(fetchCases.mock.calls[0]?.[1].signal?.aborted).toBe(true)
+    expect(model.doGenerateCalls).toHaveLength(0)
+  })
+
   it("aborts a stalled remote eval cases response at the deadline with no model call", async () => {
     let socketAborted = false
     let markAborted!: () => void
@@ -722,7 +790,13 @@ describe("runMcpEval with a baseline", () => {
       }
       res.writeHead(404).end()
     })
-    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", () => resolve()))
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject)
+      server.listen(0, "127.0.0.1", () => {
+        server.off("error", reject)
+        resolve()
+      })
+    })
     const { port } = server.address() as AddressInfo
     const casesUrl = `http://127.0.0.1:${port}/cases.jsonl`
     vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) => {
