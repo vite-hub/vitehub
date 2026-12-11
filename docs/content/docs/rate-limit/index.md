@@ -1,6 +1,7 @@
 ---
 title: Rate Limit
 layout: landing
+landingTemplate: v2
 navigation.title: Overview
 description: Add an API rate limiter to your server routes. Limit requests per client or user, and reject the extra ones with HTTP 429 on Node or Cloudflare.
 seo.title: API rate limiter for Vite apps with ViteHub
@@ -8,124 +9,48 @@ navigation.order: 1
 icon: i-lucide-gauge
 ---
 
-::product-hero{headline="Cap requests per client and return 429." tagline="Call `requireRateLimit()` in a route to count by IP or `key`." hosts="Node, Docker, Cloudflare"}
+::product-hero{install="vitehub add rate-limit" headline="Cap requests per client and return 429." tagline="Call `requireRateLimit()` or `checkRateLimit()` from `vite-hub/rate-limit` to enforce request budgets per IP or key."}
   :landing-demo{name="rate-limit"}
 ::
 
-::code-tree{feature="rateLimit"}
-:::framework{name="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    host: 'node',
-    // On Node, counts stay in memory. Turn on shared KV to share them.
-    rateLimit: true,
-  },
-})
-```
-:::
-:::framework{name="Vite"}
-```ts [vite.config.ts]
-import { vitehub } from 'vite-hub'
-import { defineConfig } from 'vite'
+## Use it when
 
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'node',
-      // On Node, counts stay in memory. Turn on shared KV to share them.
-      rateLimit: true,
-    }),
-  ],
-})
-```
-:::
+| You need | Use |
+| --- | --- |
+| Atomic request caps per IP, user, or Agent tool | Rate Limit |
+| Small values or locks addressed by key | [KV](/docs/kv) |
+| Relational tables and SQL queries | [Database](/docs/database) |
 
-```ts [server/api/upload.post.ts]
-import { defineEventHandler } from 'vite-hub/server'
-import { requireRateLimit } from 'vite-hub/rate-limit'
+## Hosts
 
-// 2 requests a minute for each client.
-// The third gets a 429 error.
-export default defineEventHandler(async (event) => {
-  await requireRateLimit(event, 'image-upload', {
-    limit: 2,
-    window: '1m',
-  })
-  return { ok: true }
-})
-```
-
-```ts [server/api/messages.post.ts]
-import { defineEventHandler, type H3Event } from 'vite-hub/server'
-import { withAuth } from 'vite-hub/auth/server'
-import { requireRateLimit } from 'vite-hub/rate-limit'
-
-// Count per signed-in user, not per address
-export default defineEventHandler(
-  withAuth(async (event: H3Event, { user }) => {
-    await requireRateLimit(event, 'send-message', {
-      key: user.id,
-      limit: 10,
-      window: '1m',
-    })
-    return { ok: true }
-  }),
-)
-```
-
-```ts [server/api/search.get.ts]
-import { defineEventHandler } from 'vite-hub/server'
-import { createRateLimiter } from 'vite-hub/rate-limit'
-import {
-  memoryRateLimitDriver,
-} from 'vite-hub/rate-limit/drivers/memory'
-
-const limiter = createRateLimiter({
-  driver: memoryRateLimitDriver(),
-  limit: 30,
-  window: '1m',
-})
-
-// Read the result and answer your own way
-export default defineEventHandler(async () => {
-  const [error] = await limiter.consume({ key: 'all' })
-  if (error) return { busy: true }
-  return { results: [] }
-})
-```
+::support-matrix{rows="rate-limit"}
 ::
 
-## Pick it when
+[Compare Rate Limit hosts](/docs/rate-limit/hosts).
 
-Pick Rate Limit for atomic request caps. Pick KV for settings or locks, not read-then-write counters.
+## What you get
 
-::product-features
-  :::product-feature-item{title="Guard routes or read decisions" icon="i-lucide-shield-alert" to="/docs/rate-limit/server-api#require-a-managed-rate-limit"}
-  `requireRateLimit()` stops extra calls with 429. Pass `key` per user, or call `checkRateLimit()` to decide without throwing.
-  :::
+- [Route guards or decisions](/docs/rate-limit/server-api#require-a-managed-rate-limit): `requireRateLimit()` stops extra calls with 429. Call `checkRateLimit()` for `[error, decision]` without throwing.
+- [Host-backed counters](/docs/rate-limit/hosts#deploy-to-cloudflare): Cloudflare uses a Durable Object, Vercel uses Upstash KV, and Node uses memory or shared KV.
+- [Build-time manifest](/docs/rate-limit/hosts#inspect-generated-guarantees): builds write `.vitehub/rate-limit/manifest.json` with each limit, provider, window, and guarantee.
+- [Slot refunds](/docs/rate-limit/limits-and-errors#limitations): call `decision.refund()` to give back a slot inside the active window.
+- [Agent Capability](/docs/rate-limit/agent-capability): attach the same atomic rate limiters to Agent tool calls.
 
-  :::product-feature-item{title="Node, Docker, Cloudflare, or Vercel" icon="i-lucide-server" to="/docs/rate-limit/hosts#deploy-to-cloudflare"}
-  Node counts in memory; add Redis or Postgres KV to share counts. Vercel needs Upstash Redis. No Netlify or Deno.
-  :::
+## Limits
 
-  :::product-feature-item{title="Inspect limits before deploy" icon="i-lucide-file-search" to="/docs/rate-limit/hosts#inspect-generated-guarantees"}
-  The build writes `.vitehub/rate-limit/manifest.json` listing each limit, provider, window, and guarantee.
-  :::
+- The memory driver holds at most 100,000 counters per process, resets on restart, and rejects `enforcement: 'strict'` in production builds.
+- Each `kv` driver storage call times out after 1 second.
+- Cloudflare `cloudflare-binding` supports only `10s` and `1m` windows as best-effort. Netlify and Deno are unsupported.
 
-  :::product-feature-item{title="Know memory and Cloudflare limits" icon="i-lucide-info" to="/docs/rate-limit/limits-and-errors#limitations"}
-  Memory resets on restart. On Cloudflare, one Durable Object counts every window exactly, at one Durable Object request for each check.
-  :::
-::
+See [Limits and errors](/docs/rate-limit/limits-and-errors).
 
 ## Next
 
-- [Add your first rate limit](/docs/rate-limit/get-started)
-- [Read the Rate Limit server API](/docs/rate-limit/server-api)
+- [Add a rate limit](/docs/rate-limit/get-started)
+- [Read the server API](/docs/rate-limit/server-api)
 
 ::agent-only
-Use Rate Limit to guard an action with an atomic counter and a defined window. Put identity derivation in the caller or Agent Capability.
+Use Rate Limit to guard an action with an atomic counter and a defined window. Turn Rate Limit on with `vitehub add rate-limit`. Put identity derivation in the caller or Agent Capability.
 
 Choose a driver whose guarantees match the action. Memory is local to one process. On Node, the `kv` driver shares counts when KV uses Redis or Postgres; read the boot line that names the driver. Inspect `.vitehub/rate-limit/manifest.json` before a production deploy. Do not replace a Rate Limit with a KV read followed by a write.
 

@@ -67,11 +67,6 @@ export const hostConfigs: Partial<Record<FeatureId, HostConfigs>> = {
     node: { options: { queue: { comment: "On Node, jobs run in the server process", value: "true" } } },
     vercel: { options: { queue: { comment: "On Vercel, jobs go to Vercel Queues", value: "true" } } },
   },
-  rateLimit: {
-    cloudflare: { options: { rateLimit: { comment: "On Cloudflare, a binding keeps counts", value: "true" } } },
-    node: { options: { rateLimit: { comment: "On Node, counts stay in memory. Turn on shared KV to share them.", value: "true" } } },
-    vercel: { options: { rateLimit: { comment: "On Vercel, counts stay in Upstash Redis through KV", value: "true" } } },
-  },
   realtime: {
     cloudflare: { options: { realtime: { comment: "Keep rooms in Durable Objects", value: "true" } } },
     node: { options: { realtime: { comment: "Share rooms through Redis (REDIS_URL) or a Postgres Default Database", value: "true" } } },
