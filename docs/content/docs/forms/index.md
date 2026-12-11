@@ -25,15 +25,15 @@ icon: i-lucide-inbox
 ::support-matrix{rows="database,email"}
 ::
 
-Inbox storage uses your Database; alerts use Email. To run without a Database, set `store: false` and provide `notify.email` or `onSubmit`.
+Store messages in Database and send alerts with Email. Without Database, set `store: false` and provide `notify.email` or `onSubmit`.
 
 ## What you get
 
-- [Spam guard by default](/docs/forms/protect#the-checks-in-order): checks method, content type, origin, body size, honeypot, and per-address rate limits.
-- [Standard Schema validation](/docs/forms/configure#write-the-schema): validates submissions with Valibot, Zod, or ArkType and returns field errors.
-- [Inbox and email alerts](/docs/forms/inbox): stores messages in `vitehub_form_submissions`, lists them in Console and CLI, and sends email.
-- [One schema, every surface](/docs/forms/mcp-and-chat): renders Vue `AutoForm` views, MCP elicitations, and Slack or Teams modals from one schema.
-- [Custom submit hooks](/docs/forms/configure#run-code-on-each-submit): runs `onSubmit` after validation. A retry of a stored submission with the same values and `Idempotency-Key` does not run the hook or send email again. With `store: false`, retries are not deduplicated.
+- [Spam guard](/docs/forms/protect#the-checks-in-order): checks method, content type, origin, body size, honeypot, and rate limits.
+- [Standard Schema](/docs/forms/configure#write-the-schema): returns field errors with Valibot, Zod, or ArkType.
+- [Inbox and alerts](/docs/forms/inbox): read stored messages in Console or CLI and get email alerts.
+- [Shared schema](/docs/forms/mcp-and-chat): powers Vue `AutoForm`, MCP elicitations, and Slack or Teams modals.
+- [Submit hooks](/docs/forms/configure#run-code-on-each-submit): `onSubmit` runs after validation. Retries of stored submissions with matching values and `Idempotency-Key` skip hooks and email. `store: false` disables deduplication.
 
 ## Limits
 

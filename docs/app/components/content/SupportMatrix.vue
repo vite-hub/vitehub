@@ -2,6 +2,7 @@
 import {
   selectSupportMatrixGroups,
   supportLevels,
+  supportMatrixGroups,
   supportMatrixHosts,
   supportMatrixStatuses,
   type SupportMatrixCell,
@@ -61,11 +62,11 @@ const status = computed(
 const headerHeight = `calc(${Math.max(...hosts.map((host) => host.label.length))}ch * 0.71 + 3.5rem)`;
 
 const coverage = computed(() => {
-  const group = groups.value.find((item) => item.label === coverageGroup)!;
-  return hosts.map((_, index) => {
+  const group = supportMatrixGroups.find((item) => item.label === coverageGroup)!;
+  return hosts.map((host) => {
     const counts = { available: 0, package: 0, local: 0 };
     for (const row of group.rows) {
-      const cellStatus = row.cells[index]!.status;
+      const cellStatus = row.values[host.id].status;
       if (cellStatus in counts) counts[cellStatus as keyof typeof counts]++;
     }
     return { counts, total: group.rows.length };
@@ -111,7 +112,7 @@ function describe(cell: SupportMatrixCell) {
 
 <template>
   <div class="not-prose my-8">
-    <div class="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3">
+    <div v-if="props.rows === undefined" class="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3">
       <UInput
         v-model="filter"
         icon="i-lucide-search"
@@ -120,8 +121,8 @@ function describe(cell: SupportMatrixCell) {
         class="w-full sm:w-72"
       />
       <USwitch v-model="differing" label="Only rows that differ" size="sm" />
-      <p class="sr-only" role="status">{{ status }}</p>
     </div>
+    <p class="sr-only" role="status">{{ status }}</p>
 
     <div class="space-y-2 text-xs text-muted">
       <div class="flex gap-3">
@@ -173,7 +174,7 @@ function describe(cell: SupportMatrixCell) {
       @focusout="leave"
     >
       <table
-        class="support-matrix interlaced-matrix w-full border-separate border-spacing-0 pr-12 lg:w-max lg:pr-16"
+        class="support-matrix interlaced-matrix w-full border-separate border-spacing-0 pr-14 lg:w-max lg:pr-16"
         :style="{ '--matrix-columns': hosts.length }"
       >
         <caption class="sr-only">
@@ -195,7 +196,7 @@ function describe(cell: SupportMatrixCell) {
               <component
                 :is="host.to ? NuxtLink : 'span'"
                 :to="host.to"
-                class="relative flex flex-col items-center justify-end gap-2 pb-2 font-mono text-[11px] text-muted transition-colors hover:text-highlighted lg:text-xs"
+                class="relative flex flex-col items-center justify-end gap-2 pb-2 font-mono text-xs text-muted transition-colors hover:text-highlighted"
                 :class="{
                   'text-highlighted': index === hoveredColumn || index === highlighted,
                 }"
@@ -213,7 +214,7 @@ function describe(cell: SupportMatrixCell) {
         </thead>
 
         <tbody v-for="group of visible" :key="group.label">
-          <tr>
+          <tr v-if="props.rows === undefined">
             <th
               :id="group.anchor"
               :colspan="hosts.length + 1"
