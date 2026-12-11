@@ -66,15 +66,15 @@ Runtime does not discover framework globals, keep an ambient context, or isolate
 ## Read next
 
 ::card-group
-:::card{title="Runtime Helpers" icon="i-lucide-code-2" to="/docs/reference/runtime-helpers"}
+:::card{title="Runtime Helpers" icon="i-lucide-code-2" to="/docs/reference/helpers"}
 Find the server import path for each feature and fix import errors.
 :::
 
-:::card{title="Runtime Context" icon="i-lucide-waypoints" to="/docs/reference/runtime-context"}
+:::card{title="Runtime Context" icon="i-lucide-waypoints" to="/docs/reference/context"}
 Pass host resources from a route to an Agent or server operation.
 :::
 
-:::card{title="Runtime events" icon="i-lucide-activity" to="/docs/reference/runtime-events"}
+:::card{title="Runtime events" icon="i-lucide-activity" to="/docs/reference/events"}
 Inspect Trace Event, policy, approval, stream, and usage records.
 :::
 

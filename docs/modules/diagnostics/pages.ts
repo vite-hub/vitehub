@@ -33,7 +33,7 @@ export const diagnosticSections: Record<string, string> = {
   "queue": "queue",
   "rate-limit": "rate-limit",
   "realtime": "realtime",
-  "runtime": "development",
+  "runtime": "runtime",
   "sandbox": "sandbox",
   "schedule": "schedule",
   "shell": "shell",
@@ -48,6 +48,10 @@ export const diagnosticSections: Record<string, string> = {
 }
 
 export const diagnosticsFolder = "diagnostics"
+
+export function diagnosticDirectory(section: string): string {
+  return section === "runtime" ? "docs/development/runtime-diagnostics" : `docs/${section}/${diagnosticsFolder}`
+}
 
 export interface DiagnosticGuide {
   frontmatter: string
@@ -65,7 +69,7 @@ export interface DiagnosticPagesInput {
 const families: Record<string, string> = { C: "Configuration errors", B: "Build errors", R: "Runtime errors" }
 
 export function diagnosticPath(section: string, code: string): string {
-  return `/docs/${section}/${diagnosticsFolder}/${code.toLowerCase()}`
+  return `/${diagnosticDirectory(section)}/${code.toLowerCase()}`
 }
 
 export function diagnosticSection(code: Pick<DiagnosticCode, "pkg">): string | null {
@@ -83,18 +87,19 @@ export function diagnosticPages(input: DiagnosticPagesInput): Map<string, string
   for (const guide of Object.keys(input.guides)) {
     if (!input.codes.some(code => code.code === guide)) throw new Error(`docs/diagnostics/${guide}.md has no diagnostic code ${guide} in any package catalog.`)
   }
-  const sections = [...bySection.keys()].sort((left, right) => (input.sectionTitles[left] ?? left).localeCompare(input.sectionTitles[right] ?? right))
+  const sectionTitle = (section: string) => section === "runtime" ? "Runtime" : input.sectionTitles[section] ?? section
+  const sections = [...bySection.keys()].sort((left, right) => sectionTitle(left).localeCompare(sectionTitle(right)))
   for (const section of sections) {
     const codes = bySection.get(section)!
-    const title = input.sectionTitles[section] ?? section
+    const title = sectionTitle(section)
     const details = limitsSections(input.limits[section] ?? "")
-    pages.set(`docs/${section}/${diagnosticsFolder}/index.md`, overviewPage(section, title, codes, input.guides))
+    pages.set(`${diagnosticDirectory(section)}/index.md`, overviewPage(section, title, codes, input.guides))
     const ordered = [...groupCodes(codes).values()].flat()
     for (const code of codes) {
-      pages.set(`docs/${section}/${diagnosticsFolder}/${code.code.toLowerCase()}.md`, codePage(section, title, code, details.get(code.code) ?? null, input.guides[code.code] ?? null, input.repository, ordered.indexOf(code)))
+      pages.set(`${diagnosticPath(section, code.code).slice(1)}.md`, codePage(section, title, code, details.get(code.code) ?? null, input.guides[code.code] ?? null, input.repository, ordered.indexOf(code)))
     }
   }
-  pages.set("docs/reference/diagnostics.md", allPage(sections.map(section => ({ section, title: input.sectionTitles[section] ?? section, count: bySection.get(section)!.length }))))
+  pages.set("docs/reference/diagnostics.md", allPage(sections.map(section => ({ section, title: sectionTitle(section), count: bySection.get(section)!.length }))))
   return pages
 }
 
@@ -163,7 +168,7 @@ function codePage(section: string, sectionTitle: string, code: DiagnosticCode, d
     if (!code.why && !messages.length && !code.fix && !details) lines.push(`The message of this error tells what went wrong. Read it with \`error.why\`, or \`error.message\` in a log.`, "")
   }
   lines.push("## Source", "", `\`${code.code}\` belongs to the \`${code.pkg}\` package. ${sourceLinks(code, repository)}`, "")
-  lines.push(`See [all ${sectionTitle} diagnostics](/docs/${section}/${diagnosticsFolder}).`, "")
+  lines.push(`See [all ${sectionTitle} diagnostics](/${diagnosticDirectory(section)}).`, "")
   return lines.join("\n")
 }
 
@@ -185,7 +190,7 @@ function allPage(sections: { section: string, title: string, count: number }[]):
     "",
     "| Primitive | Codes |",
     "| --- | --- |",
-    ...sections.map(entry => `| [${entry.title}](/docs/${entry.section}/${diagnosticsFolder}) | ${entry.count} |`),
+    ...sections.map(entry => `| [${entry.title}](/${diagnosticDirectory(entry.section)}) | ${entry.count} |`),
     "",
   ].join("\n")
 }

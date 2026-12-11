@@ -103,7 +103,7 @@ export default defineEventHandler(async (event) => {
 
 `runAgent()` creates a memo cache, waits for background work to finish, and returns `[undefined, result]` on success or `[error, undefined]` on failure. Check `error` before reading `result.text`.
 
-When a run needs request metadata or host bindings, pass the public [`getRuntimeContext(event)` adapter](/docs/reference/runtime-context) as `runAgent(agent, input, { runtimeContext: getRuntimeContext(event) })`. This greeting needs only `prompt`.
+When a run needs request metadata or host bindings, pass the public [`getRuntimeContext(event)` adapter](/docs/reference/context) as `runAgent(agent, input, { runtimeContext: getRuntimeContext(event) })`. This greeting needs only `prompt`.
 
 ::
 
