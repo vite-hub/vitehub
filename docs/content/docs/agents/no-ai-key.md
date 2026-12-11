@@ -5,7 +5,7 @@ navigation.title: Run with no AI key
 navigation.order: 51.5
 navigation.group: Inspect and evaluate
 icon: i-lucide-key-round
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 The AI emulator (`@emulators/ai`) is a local server that speaks the OpenAI and Anthropic model APIs. It answers from rules that you write, not from a model. Turn it on, and your Agents run in dev and tests with no AI key. The Agent files do not change, and no request goes to a real provider.
