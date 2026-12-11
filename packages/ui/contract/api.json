@@ -908,7 +908,7 @@
         },
         {
           "name": "messages",
-          "type": "readonly xs<unknown, bs, Ts>[] | undefined",
+          "type": "readonly Zs<unknown, Xs, tc>[] | undefined",
           "required": false,
           "default": "[]"
         },
@@ -926,7 +926,7 @@
         },
         {
           "name": "status",
-          "type": "ta | undefined",
+          "type": "Aa | undefined",
           "required": false,
           "values": [
             "error",
@@ -984,7 +984,7 @@
       "props": [
         {
           "name": "message",
-          "type": "xs<unknown, bs, Ts>",
+          "type": "Zs<unknown, Xs, tc>",
           "required": true
         },
         {
@@ -1039,7 +1039,7 @@
         },
         {
           "name": "status",
-          "type": "ta | undefined",
+          "type": "Aa | undefined",
           "required": false,
           "values": [
             "error",
@@ -4113,7 +4113,7 @@
       "props": [
         {
           "name": "parts",
-          "type": "Ss<bs, Ts>[]",
+          "type": "Qs<Xs, tc>[]",
           "required": true
         },
         {
@@ -4799,7 +4799,7 @@
         },
         {
           "name": "defaultFiles",
-          "type": "readonly cs[] | undefined",
+          "type": "readonly Rs[] | undefined",
           "required": false
         },
         {
@@ -4816,7 +4816,7 @@
         },
         {
           "name": "files",
-          "type": "readonly cs[] | undefined",
+          "type": "readonly Rs[] | undefined",
           "required": false
         },
         {
@@ -4848,7 +4848,7 @@
         },
         {
           "name": "status",
-          "type": "ta | undefined",
+          "type": "Aa | undefined",
           "required": false,
           "values": [
             "error",
@@ -4883,7 +4883,7 @@
         },
         {
           "name": "update:files",
-          "type": "[files: readonly cs[]]"
+          "type": "[files: readonly Rs[]]"
         },
         {
           "name": "update:modelValue",
