@@ -29,16 +29,16 @@ icon: i-lucide-logs
 
 ## What you get
 
-- [Local dev capture](/docs/logs/get-started): set `logs: true` on Nitro 3 to buffer request events in memory without a backend.
-- [Production log sources](/docs/logs/configure#read-an-existing-backend): point `logs.source` to a `LogSource` module that queries your existing log backend.
-- [Native Evlog options](/docs/logs/configure#evlog-options): configure `redact`, `exclude`, and drains under `observability.evlog`.
-- [Browser error reports](/docs/logs/configure#log-browser-errors): enable `observability.browserErrors` or call `reportBrowserError()` to log client failures.
-- [Console and CLI queries](/docs/logs/server-api#inspection): inspect events in the Console or run `vitehub logs list` and `vitehub logs follow`.
+- [Local dev capture](/docs/logs/get-started): set `logs: true` on Nitro 3 to buffer request events in memory.
+- [Production log sources](/docs/logs/configure#read-an-existing-backend): use a `LogSource` module to query your existing backend.
+- [Native Evlog options](/docs/logs/configure#evlog-options): set `redact` and `exclude` under `observability.evlog`. Register drains with Nitro's [`evlog:drain` hook](/docs/logs/server-api#local-buffer).
+- [Browser error reports](/docs/logs/configure#log-browser-errors): enable `observability.browserErrors` for automatic reports. Then use `reportBrowserError()` for caught errors.
+- [Console and CLI queries](/docs/logs/server-api#inspection): query with `vitehub logs list`, or follow events in Console Stream.
 
 ## Limits
 
-- Local capture keeps 256 entries up to 16 KiB each in one process and clears on restart. Production builds reject `logs: true`.
-- Queries return 200 entries by default, 500 at most, with 512-character search and 4 MiB responses. Console holds 1,000 events; follow polls every 2 seconds.
+- Local capture defaults to 256 entries of up to 16 KiB, configurable via `logs.maxEntries` and `logs.maxEntryBytes`. The buffer clears on restart. Production builds reject `logs: true`.
+- Queries return 200 entries by default, 500 at most, with 512-character search and 4 MiB responses. Console holds 1,000 events; Stream polls every 2 seconds in follow mode.
 - Browser error reports cap at 16 KiB bodies and 20 reports per minute per address per process.
 
 See [Limits and errors](/docs/logs/limits-and-errors).
