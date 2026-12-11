@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   renderSupportMatrixMarkdownTable,
+  selectSupportMatrixGroups,
   supportLevel,
   supportMatrixCatalogHosts,
   supportMatrixGroups,
@@ -31,6 +32,14 @@ function generatedTable(page: string, anchor: string): string | undefined {
 }
 
 describe("support matrix and feature catalog", () => {
+  it("limits the Forms host matrix without changing the full catalog", () => {
+    const forms = readFileSync(resolve(import.meta.dirname, "../content/docs/forms/index.md"), "utf8");
+    const rows = /::support-matrix\{rows="([^"]+)"\}/.exec(forms)?.[1];
+    expect(selectSupportMatrixGroups(rows).flatMap((group) => group.rows.map((row) => row.id)))
+      .toEqual(["database", "email"]);
+    expect(selectSupportMatrixGroups()).toEqual(supportMatrixGroups);
+  });
+
   it("has one row for every catalog feature", () => {
     const ids = catalogRows().map((row) => rowFeatures[row.id] ?? row.id);
     expect(ids.sort()).toEqual([...featureIds].sort());

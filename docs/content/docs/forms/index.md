@@ -25,7 +25,7 @@ icon: i-lucide-inbox
 ::support-matrix{rows="database,email"}
 ::
 
-Inbox storage uses your Database; alerts use Email. Set `store: false` to run without a Database.
+Inbox storage uses your Database; alerts use Email. To run without a Database, set `store: false` and provide `notify.email` or `onSubmit`.
 
 ## What you get
 
@@ -33,12 +33,12 @@ Inbox storage uses your Database; alerts use Email. Set `store: false` to run wi
 - [Standard Schema validation](/docs/forms/configure#write-the-schema): validates submissions with Valibot, Zod, or ArkType and returns field errors.
 - [Inbox and email alerts](/docs/forms/inbox): stores messages in `vitehub_form_submissions`, lists them in Console and CLI, and sends email.
 - [One schema, every surface](/docs/forms/mcp-and-chat): renders Vue `AutoForm` views, MCP elicitations, and Slack or Teams modals from one schema.
-- [Custom submit hooks](/docs/forms/configure#run-code-on-each-submit): runs `onSubmit` after validation and deduplicates retries with `Idempotency-Key`.
+- [Custom submit hooks](/docs/forms/configure#run-code-on-each-submit): runs `onSubmit` after validation. A retry of a stored submission with the same values and `Idempotency-Key` does not run the hook or send email again. With `store: false`, retries are not deduplicated.
 
 ## Limits
 
 - Default `maxBytes` is 64 KB with a 1,024-byte floor. Default `rateLimit` is 5 messages per minute per address.
-- Fixed caps: 2,000 characters for `_page`, 500 for `_anchor.selector`, 1,000 for `_anchor.exact`, and 64 for context.
+- Fixed caps: 2,000 characters for `_page`, 500 for `_anchor.selector`, 1,000 for `_anchor.exact`, and 64 each for `_anchor.prefix` and `_anchor.suffix`.
 - `forms.list()` returns 100 messages by default, 500 at most. `Idempotency-Key` requires a UUID; non-UUIDs return 400.
 
 See [Limits and errors](/docs/forms/limits-and-errors).
@@ -51,7 +51,7 @@ See [Limits and errors](/docs/forms/limits-and-errors).
 ::agent-only
 Use Forms for validated visitor or user submissions with spam protection, Database inbox storage, email alerts, and `onSubmit` hooks.
 
-Put one `defineForm()` default export from `vite-hub/forms` per file in `server/forms/<name>.ts`; ViteHub mounts `POST /_vitehub/forms/<name>`. Share the Standard Schema (Valibot, Zod, or ArkType) with `AutoForm` from `vite-hub/forms/vue` or `submitForm()` from `vite-hub/forms/client`. Forms requires a Database for `vitehub_form_submissions` unless you set `store: false`. Apply the Database migration before production deployment (`FORMS_TABLES_MISSING`).
+Put one `defineForm()` default export from `vite-hub/forms` per file in `server/forms/<name>.ts`; ViteHub mounts `POST /_vitehub/forms/<name>`. Share the Standard Schema (Valibot, Zod, or ArkType) with `AutoForm` from `vite-hub/forms/vue` or `submitForm()` from `vite-hub/forms/client`. To store submissions, use a Database and apply the `vitehub_form_submissions` migration before production deployment (`FORMS_TABLES_MISSING`). To run without a Database, set `store: false` and provide `notify.email` or `onSubmit`.
 
 Definition and schema drawing checks throw diagnostics. Runtime and client methods (`submitForm()`, `checkForm()`, `forms.list()`, `forms.get()`, `forms.setStatus()`) return `[error, data]`. Honeypot submissions answer `202 { ok: true }` without storing anything.
 

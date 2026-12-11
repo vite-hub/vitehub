@@ -41,6 +41,14 @@ export type SupportMatrixGroup = {
   rows: SupportMatrixRow[];
 };
 
+export function selectSupportMatrixGroups(rows?: string): SupportMatrixGroup[] {
+  if (rows === undefined) return supportMatrixGroups;
+  const ids = new Set(rows.split(",").map((id) => id.trim()));
+  return supportMatrixGroups
+    .map((group) => ({ ...group, rows: group.rows.filter((row) => ids.has(row.id)) }))
+    .filter((group) => group.rows.length > 0);
+}
+
 export const supportMatrixHosts: SupportMatrixHost[] = [
   { id: "local", label: "Local Vite", icon: "i-simple-icons-vite" },
   {
