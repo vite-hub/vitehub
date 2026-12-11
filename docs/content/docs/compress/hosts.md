@@ -24,7 +24,7 @@ In `always` mode, ViteHub removes the codings that the host cannot run from `enc
 - Cloudflare Workers `CompressionStream` supports `gzip` only. ViteHub also removes `br` on Cloudflare.
 - Vercel, Netlify, and Deno run `br` and `gzip`.
 
-If no coding is left, the build fails with [`COMPRESS_ENCODINGS_UNSUPPORTED`](/docs/compress/diagnostics#compress_encodings_unsupported). For example, `encodings: ["zstd"]` fails on every host except Node.
+If no coding is left, the build fails with [`COMPRESS_ENCODINGS_UNSUPPORTED`](/docs/compress/diagnostics/compress_encodings_unsupported). For example, `encodings: ["zstd"]` fails on every host except Node.
 
 In `auto` mode on a host other than Node, the platform compresses at its edge and you keep its settings. ViteHub does not compress, but it still adds the weak ETag and 304 wrapper while `etag` is `true`, which is the default. With `etag: false`, ViteHub adds no code in `auto` mode on these hosts.
 

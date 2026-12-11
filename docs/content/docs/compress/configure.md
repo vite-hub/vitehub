@@ -61,7 +61,7 @@ export default defineConfig({
 | `exclude` | `[]` | Path prefixes that start with `/`. A request under one of them is not compressed. |
 | `static` | `true` | On Node, precompress static files at build time through `nitro.compressPublicAssets`. |
 
-`compress: false` and a missing `compress` option turn Compress off. An unknown key, or a value of the wrong type, fails with [`COMPRESS_OPTION_INVALID`](/docs/compress/diagnostics#compress_option_invalid).
+`compress: false` and a missing `compress` option turn Compress off. An unknown key, or a value of the wrong type, fails with [`COMPRESS_OPTION_INVALID`](/docs/compress/diagnostics/compress_option_invalid).
 
 ## Modes
 

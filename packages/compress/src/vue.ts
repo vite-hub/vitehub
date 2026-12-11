@@ -4,7 +4,7 @@
  * and stays read-only on the server.
  */
 import type { StandardSchemaV1 } from "@standard-schema/spec"
-import { getCurrentInstance, onScopeDispose, ref, watch } from "vue"
+import { getCurrentInstance, onScopeDispose, ref, toRaw, watch } from "vue"
 
 import type { Ref } from "vue"
 
@@ -161,9 +161,9 @@ export function useUrlState<T>(key: string, initial: T, options?: UseUrlStateOpt
   const debounceMs = options?.debounce ?? DEFAULT_DEBOUNCE_MS
   const schema = options?.schema
 
-  const initialJson = JSON.stringify(initial)
-  // SAFETY: JSON.parse of initialJson restores a deep clone of T (or undefined when initial was undefined).
-  const cloneInitial = (): T => (initialJson === undefined ? (undefined as T) : (JSON.parse(initialJson) as T))
+  const initialSnapshot = structuredClone(toRaw(initial))
+  const initialJson = JSON.stringify(initialSnapshot)
+  const cloneInitial = (): T => structuredClone(initialSnapshot)
 
   const router = getRouter()
   const initialRaw = router

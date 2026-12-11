@@ -28,7 +28,8 @@ const compressor = createCompressor({
 })
 
 export default async function handler(request: Request) {
-  const upstream = new Response(JSON.stringify(await loadReport()), {
+  const report = { rows: Array.from({ length: 100 }, (_, id) => ({ id, ok: true })) }
+  const upstream = new Response(JSON.stringify(report), {
     headers: { 'Content-Type': 'application/json' },
   })
   return compressor.respond(request, upstream)

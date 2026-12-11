@@ -63,6 +63,8 @@ export default defineConfig({
 Pass an options object to change the defaults:
 
 ```ts
+import { vitehub } from "vite-hub";
+
 vitehub({
   compress: {
     mode: "always",

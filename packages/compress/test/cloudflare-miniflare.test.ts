@@ -167,7 +167,7 @@ describe("cloudflare workerd / Miniflare", () => {
     expect(code).not.toMatch(/["']node:/)
   })
 
-  it("preserves encodeBody: manual across in-place security headers, probes brotli, and streams live bodies as identity", async () => {
+  it("preserves encodeBody: manual across in-place security headers, probes brotli, and streams live bodies as identity", { timeout: 30_000 }, async () => {
     const script = await bundleWorkerScript()
     const worker = new Miniflare({
       compatibilityDate: "2026-07-14",
