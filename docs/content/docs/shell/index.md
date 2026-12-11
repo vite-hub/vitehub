@@ -1,117 +1,57 @@
 ---
 title: Shell
 layout: landing
+landingTemplate: v2
 navigation.title: Overview
 description: Run shell commands from server code on files you choose, with limits on commands, output, and time.
 navigation.order: 1
 icon: i-lucide-terminal
 ---
 
-::product-hero{headline="Run bounded shell commands on chosen files." tagline="Call `useShell()` with a Workspace to run commands like `rg` in JavaScript, with no OS processes." hosts="Node, Docker, Cloudflare"}
+::product-hero{install="pnpm add @vite-hub/shell" headline="Run bounded shell commands on chosen files." tagline="Call `useShell()` from `vite-hub/shell` to run allowlisted commands like `rg` over a Workspace in JavaScript."}
   :landing-demo{name="shell"}
 ::
 
-::code-tree
-```ts [server/utils/docs-shell.ts]
-import { useShell } from 'vite-hub/shell'
-import { useWorkspace } from 'vite-hub/workspace'
+## Use it when
 
-// A shell that can only read the docs Workspace
-export function docsShell(policy = {}) {
-  return useShell({
-    workspace: useWorkspace('docs'),
-    // The only commands it can run
-    commands: ['ls', 'cat', 'rg'],
-    policy: { timeout: '10s', maxOutputLength: 5_000, ...policy },
-  })
-}
-```
+| You need | Use |
+| --- | --- |
+| Allowlisted shell commands over Workspace files in JavaScript | Shell |
+| Isolated machines, npm dependencies, or untrusted code | [Sandbox](/docs/sandbox) |
+| Direct file reads and writes without a shell | [Workspace](/docs/workspace) |
 
-```ts [server/api/search.get.ts]
-import { defineEventHandler } from 'vite-hub/server'
-import { docsShell } from '../utils/docs-shell'
+## Hosts
 
-// Find every line that mentions "auth"
-export default defineEventHandler(async () => {
-  const [error, result] = await docsShell().exec('rg auth .')
-  if (error) throw error
-
-  // Exit code 0 means the command worked
-  return {
-    exitCode: result.exitCode,
-    output: result.stdout,
-  }
-})
-```
-
-```ts [server/api/overview.get.ts]
-import { defineEventHandler } from 'vite-hub/server'
-import { docsShell } from '../utils/docs-shell'
-
-// One Shell shares one limit across commands
-export default defineEventHandler(async () => {
-  const shell = docsShell({ maxShellCalls: 2 })
-  try {
-    const [, files] = await shell.exec('ls')
-    const [, intro] = await shell.exec('cat intro.md')
-    return [files?.stdout, intro?.stdout]
-  }
-  finally {
-    await shell.close()
-  }
-})
-```
-
-```ts [server/api/check.post.ts]
-import { defineEventHandler, readValidatedBody } from 'vite-hub/server'
-import * as v from 'valibot'
-import { analyzeShellCommand } from 'vite-hub/shell'
-
-// Read what a command does before you run it
-export default defineEventHandler(async (event) => {
-  const body = await readValidatedBody(event, body => v.parse(v.object({ command: v.string() }), body))
-  const facts = await analyzeShellCommand(body.command)
-
-  // For example: { commands: ['rg'], ... }
-  return {
-    commands: facts.commands,
-    hasPipelines: facts.hasPipelines,
-  }
-})
-```
+::support-matrix{rows="runtime-helpers"}
 ::
 
-## Pick it when
+Just Bash runs in-process on every host with no plugin. [Compare Shell drivers](/docs/shell/hosts).
 
-Pick Shell for allowlisted Bash commands on Workspace files in JavaScript. Pick Sandbox for isolated machines or npm packages.
+## What you get
 
-::product-features
-  :::product-feature-item{title="Allow only chosen commands" icon="i-lucide-list-checks" to="/docs/shell/configure#drivers"}
-  Set `commands` to allow only those programs. Network stays off without `networkGrants`. Blocked calls exit 126.
-  :::
+- [Command allowlists](/docs/shell/configure#drivers): set `commands` to allow only listed programs. Network stays off without `networkGrants`.
+- [Workspace mounts](/docs/shell/server-api#workspace-filesystem): mount a Workspace at `/workspace`, read-only by default or writable with `mode: 'write'`.
+- [Shared budgets](/docs/shell/server-api#share-limits-across-commands): cap `maxShellCalls`, `timeout`, and `maxOutputLength`, and pass an `AbortSignal` to cancel.
+- [Static analysis](/docs/shell/server-api#analyze-commands): `analyzeShellCommand()` lists programs, pipelines, and redirects before execution.
+- [Sandbox driver](/docs/shell/configure#drivers): wrap `useSandbox()` with `sandboxShell()` to run commands in a Sandbox.
 
-  :::product-feature-item{title="Mount Workspace files safely" icon="i-lucide-folder-open" to="/docs/shell/server-api#workspace-filesystem"}
-  Mount a Workspace at `/workspace`, read-only or writable. `just-bash` runs in-process, not an OS isolate.
-  :::
+## Limits
 
-  :::product-feature-item{title="Cap calls, time, and output" icon="i-lucide-gauge" to="/docs/shell/server-api#share-limits-across-commands"}
-  A Shell caps calls. Commands get `timeout` and `maxOutputLength`. Pass `AbortSignal` to cancel. `just-bash` truncates after buffering.
-  :::
+- Blocked commands and interpreter limits exit 126; interpreter deadlines exit 124.
+- `just-bash` runs in-process (not an OS isolate) and buffers full output before `maxOutputLength` truncation.
+- Neither `just-bash` nor `sandboxShell()` supports background `processes` or `streaming`. Exhausting `maxShellCalls` returns `policy_denied`.
 
-  :::product-feature-item{title="Inspect commands before running" icon="i-lucide-search" to="/docs/shell/server-api#analyze-commands"}
-  `analyzeShellCommand()` lists programs, pipes, and redirects so your policy can decide. Analysis alone enforces nothing.
-  :::
-::
+See [Limits and errors](/docs/shell/limits-and-errors).
 
 ## Next
 
 - [Run a Shell command](/docs/shell/get-started)
-- [Read the Shell server API](/docs/shell/server-api)
+- [Read the server API](/docs/shell/server-api)
 
 ::agent-only
-Use Shell to run bounded Unix-like commands with explicit filesystem, process, network, timeout, and policy access.
+Install `@vite-hub/shell` (and `@vite-hub/workspace` when mounting a Workspace) and import `useShell`, `createJustBashDriver`, `sandboxShell`, and `analyzeShellCommand` from `vite-hub/shell`. Shell has no Vite plugin or host config.
 
-Treat command text, working directory, environment, and network access as authority. Prefer an allowlist and a small working directory. Resource bounds and cancellation are part of the run contract.
+Pass either `workspace` (mounted read-only at `/workspace` by default) or `driver`. Set `commands` to an explicit allowlist, and set `policy: { timeout, maxOutputLength, maxShellCalls }` for untrusted input. `exec()` returns `[error, observation]`; non-zero exit codes and `policy_denied` are observations, not `error`.
 
-Prove a permitted command, a rejected command, timeout, cancellation, output limit, and cleanup.
+Use `executionLimitProfile: 'hardened'` and `executionLimits` on `createJustBashDriver()` to cap loops and command counts. Remember `just-bash` buffers full command and Source responses before truncating to `maxOutputLength`. Prove a permitted command, a denied command (exit 126), a timeout, cancellation via `AbortSignal`, and `close()`.
 ::
