@@ -4,7 +4,7 @@ description: Give an Agent the files it needs, and choose if it can read or also
 navigation.order: 31
 navigation.group: History and context
 icon: i-lucide-folder-search
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 A Workspace gives an Agent a named file tree and optional Sources, such as a folder or a GitHub repository. The Workspace decides which files exist. Capabilities (tools) and the Driver decide how the Agent reaches them.
@@ -156,4 +156,4 @@ Check the resolved Workspace, Sources, and access policy with the [CLI](/docs/cl
 
 ## Next steps
 
-Use [Chat History](/docs/agents/chat-history-sessions) for earlier messages. Connect [Channels](/docs/agents/channels) for messages from a web chat or another service.
+Use [Chat History](/docs/agents/chat-history-sessions) for earlier messages. Connect [Channels](/docs/channels/agent-channels) for messages from a web chat or another service.

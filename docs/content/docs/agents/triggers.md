@@ -4,7 +4,7 @@ description: Turn product events into Agent Invocations. The Driver still runs t
 navigation.order: 43
 navigation.group: Channels
 icon: i-lucide-route
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 A Trigger turns a product event, such as a new chat message or an opened ticket, into input for an Invocation (one run of the Agent). Use one when a Capability (tools and behavior that you add to an Agent) decides the event's shape or rules. The Driver, which runs the model, still runs the Invocation.
@@ -164,7 +164,7 @@ The trigger gets the verified webhook as `{ payload, body, request }`, where `pa
 
 The Trigger translates the validated event and adds trusted context. Keep model selection, tools, and execution behavior in the Agent Definition (what `defineAgent()` returns).
 
-When the Channel declares message methods, also return `message`: JSON that identifies the provider message, which hooks use through `event.message`. See [Act on the Channel message in hooks](/docs/agents/channel-hooks#act-on-the-channel-message-in-hooks).
+When the Channel declares message methods, also return `message`: JSON that identifies the provider message, which hooks use through `event.message`. See [Act on the Channel message in hooks](/docs/channels/hooks#act-on-the-channel-message-in-hooks).
 
 ### Ignore a webhook
 
@@ -417,7 +417,7 @@ With the built-in SQLite state providers, a pending notification survives a rest
 | --- | --- |
 | A server route already owns validation and input | `runAgent()` or `streamAgent()` |
 | A Capability owns history, policy, or event preparation | `runAgentTrigger()` or `streamAgentTrigger()` |
-| A messaging provider delivers an event | A [Channel](/docs/agents/channels) and its Trigger |
+| A messaging provider delivers an event | A [Channel](/docs/channels/agent-channels) and its Trigger |
 | A model delegates through a trusted application tool | A Capability tool backed by [`startAgentInvocation()`](/docs/agents/controlled-child-invocations) for control or [`runAgent()`](/docs/agents/invocations) for the result |
 
 Webhook adapters can keep ownership of the request until the delivery finishes. Configure timeout, concurrency, and durable delivery in the Channel, not the Driver.

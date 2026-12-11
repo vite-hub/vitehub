@@ -5,7 +5,7 @@ navigation.title: Process hosts
 navigation.order: 77
 navigation.group: Advanced
 icon: i-lucide-server-cog
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 A process host runs background Agent work, such as a pull-request Agent, inside one long-lived Node process. It gives a process capacity limit, an Invocation journal (a record of each run), recovery for work a stopped process left behind, provider session storage, and a graceful drain that finishes running work before the process stops. For work that must continue on another host or across a durable wait, use a [Workflow](/docs/workflows).
@@ -116,7 +116,7 @@ The drain route does not give authorization. Protect it with the same host polic
 On a persistent server, ViteHub finishes Agent work on `SIGTERM` and `SIGINT`, then exits, with no code from you. Each package registers its drain once, and all drains run in parallel with one shared time budget. On the first signal, ViteHub:
 
 1. Runs every drain while HTTP stays up, so webhooks still reach durable queues:
-   - `agent.webhook-queues` stops the webhook queues. Active deliveries and [early-answered](/docs/agents/channel-webhooks#answer-slow-webhooks-early) admissions get the budget, and the next process replays what did not finish. A stopped delivery's Invocation stays `running` until the replay finishes it, or ends `failed` if the queue does not run it again.
+   - `agent.webhook-queues` stops the webhook queues. Active deliveries and [early-answered](/docs/channels/webhooks#answer-slow-webhooks-early) admissions get the budget, and the next process replays what did not finish. A stopped delivery's Invocation stays `running` until the replay finishes it, or ends `failed` if the queue does not run it again.
    - `agent.chat` waits for inline Chat Invocations. One that runs past the budget posts a restart notice with the `HOST_RESTARTED` error, and the next process retries each message once.
    - `agent.process-host` and `agent.process-hosts` close [process hosts](#recover-and-drain).
    - `agent.preparation` stops Workspace preparation, `agent.discord-gateway` the Discord Gateway, and `schedule` the Schedule Process Runtime.

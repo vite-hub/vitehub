@@ -4,7 +4,7 @@ description: Tell an Agent's model how to behave, in a Markdown file next to the
 navigation.order: 20
 navigation.group: Instructions and tools
 icon: i-lucide-scroll-text
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 Instructions tell a model or coding provider how to behave: which evidence to
@@ -155,7 +155,7 @@ export default defineAgent({
   Invocation context.
 - A colocated `instructions.md` cannot extend the parent's document.
 
-Read [Extend an Agent](/docs/agents/agent-presets#extend-an-agent) for other
+Read [Extend an Agent](/docs/presets/inheritance#extend-an-agent) for other
 rules.
 
 ## Insert trusted invocation values

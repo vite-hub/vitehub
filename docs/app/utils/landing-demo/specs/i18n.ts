@@ -64,15 +64,16 @@ const spec: CodeResultSpec = {
       "note": "The missing one is t`Payment received` in server/api/greeting.ts."
     }
   ],
+  "primaryFiles": {
+    "es": "src/App.vue"
+  },
   "steps": [
     {
-      "at": 300,
       "line": 0,
       "show": "en",
       "hot": "en"
     },
     {
-      "at": 1600,
       "line": [
         1,
         2,
@@ -82,7 +83,6 @@ const spec: CodeResultSpec = {
       "hot": "es"
     },
     {
-      "at": 3000,
       "line": 4,
       "show": "miss",
       "hot": "miss"

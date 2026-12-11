@@ -2,10 +2,10 @@
 title: Agent UI
 description: "Let an Agent answer with UI, such as an approval card or a form: define the catalog, prompt the model, check each spec, and render it in Vue."
 seo.title: "Agent UI: cards and forms that an Agent sends"
-navigation.order: 23
-navigation.group: Instructions and tools
+navigation.order: 9
+navigation.group: AI components
 icon: i-lucide-layout-template
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 An Agent can answer with UI instead of text. It writes a [json-render](https://json-render.dev) spec: a JSON tree of components, such as a card with two buttons. `vite-hub/agent/ui` is the contract for that spec. It holds the catalog of components that the Agent may use, the prompt that teaches the model the catalog, and the check that the app runs before it shows a spec.

@@ -3,7 +3,7 @@ title: Workspace preset
 description: Read mounted Sources and cite files at their resolved GitHub revision.
 navigation.order: 3
 icon: i-lucide-folder-search
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 The Workspace preset gives you a read-only Codex Agent that answers from mounted Sources (file trees such as a GitHub repository). It cites each file with a GitHub link to the exact revision it read.
@@ -40,7 +40,7 @@ Read the relevant files before answering and cite the lines you used.
 Say when the Source does not contain the answer.
 ```
 
-Run the Agent through your app's [invocation path](/docs/agents/invocations) or a [Channel](/docs/agents/channels). The preset adds no Channel or background worker.
+Run the Agent through your app's [invocation path](/docs/agents/invocations) or a [Channel](/docs/channels/agent-channels). The preset adds no Channel or background worker.
 
 ## What the preset supplies
 

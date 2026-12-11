@@ -5,7 +5,7 @@ description: Reconcile GitHub pull requests in an Agent Channel. Start runs on p
 navigation.order: 40.8
 navigation.group: Channels
 icon: i-lucide-git-branch
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 ## Reconcile GitHub pull requests
@@ -120,7 +120,7 @@ With the Workspace, the Channel also adds the `vitehub-resolving-merge-conflicts
 The checkout uses the exact head SHA, so the pull request loads before the Invocation starts. If that fails, the delivery fails with `AGENT_R0370` and the GitHub error, such as a connection reset, 401, or 404. With `workspace: false`, pull request details are best effort: a failure leaves them out and sets `pullRequest.metadata.unavailable`.
 
 ::warning
-Only queued deliveries retry automatically. A first metadata failure happens before admission and needs redelivery, which GitHub does not do on its own. With durable webhook State and acknowledgement, the inbox replays failed admissions at startup, not while the process runs. See [Answer slow webhooks early](/docs/agents/channel-webhooks#answer-slow-webhooks-early).
+Only queued deliveries retry automatically. A first metadata failure happens before admission and needs redelivery, which GitHub does not do on its own. With durable webhook State and acknowledgement, the inbox replays failed admissions at startup, not while the process runs. See [Answer slow webhooks early](/docs/channels/webhooks#answer-slow-webhooks-early).
 ::
 
 A GitHub Source is a repository declared as Workspace files. The pull request checkout replaces a Source with the same repository, scope, and non-root mount for that Invocation, and reads the head SHA. The Source stays unchanged for other Invocations. Different repositories, a different `root`, `include`, or `ignore` scope, overlapping parent or child mounts, and Sources from other Capabilities still conflict.
@@ -168,7 +168,7 @@ export default defineAgent({
 Run your own code on pull request comments and reviews, and publish Agent activity.
 :::
 
-:::card{title="Webhook routes" icon="i-lucide-webhook" to="/docs/agents/channel-webhooks"}
+:::card{title="Webhook routes" icon="i-lucide-webhook" to="/docs/channels/webhooks"}
 Verify signatures and answer slow webhooks early.
 :::
 

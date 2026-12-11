@@ -4,7 +4,7 @@ description: Run an Agent on GitLab, Forgejo, and Codeberg pull requests, and se
 navigation.order: 41
 navigation.group: Channels
 icon: i-lucide-git-pull-request
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 `gitlab()` and `forgejo()` start an Agent from pull request events. A GitLab merge request counts as a pull request, and its `iid` is the number, also in nested groups.
@@ -104,7 +104,7 @@ Sync errors carry `CHANNEL_FORGE_SYNC_*` codes, such as `CHANNEL_FORGE_SYNC_CRED
 
 The plan never shows tokens or secrets. It lists `webhookSecret` as unverifiable, because Forges do not return it. `--force` resends the secret to existing hooks. Sync never deletes hooks and leaves hooks with other URLs alone. It fails if a repository has duplicate hooks at the desired URL, so remove them first.
 
-Without `sync.repositories`, the plan shows the Channel with no change and an unverifiable entry that names the option. You can still add webhooks by hand. See [Channel Env and sync](/docs/agents/channels#channel-env) and [CLI channel synchronization](/docs/cli/agents#synchronize-channel-webhooks) for deploy checks and origin confirmation.
+Without `sync.repositories`, the plan shows the Channel with no change and an unverifiable entry that names the option. You can still add webhooks by hand. See [Channel Env and sync](/docs/channels/agent-channels#channel-env) and [CLI channel synchronization](/docs/cli/agents#synchronize-channel-webhooks) for deploy checks and origin confirmation.
 
 For Forgejo, sync sets JSON payloads and handles its grouped event subscriptions. If GitLab auto-disabled a hook, re-enable it with a successful test request in GitLab before sync. Different deployed webhook URLs can manage hooks on the same repositories.
 

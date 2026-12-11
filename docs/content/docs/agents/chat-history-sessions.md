@@ -4,7 +4,7 @@ description: Choose which earlier chat messages an Agent sees, and how this diff
 navigation.order: 30
 navigation.group: History and context
 icon: i-lucide-messages-square
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 Chat History is the earlier messages one chat Invocation can see, in order. A
@@ -240,4 +240,4 @@ starts with no history.
 
 ## Next steps
 
-Use [Workspace context](/docs/agents/workspace-context) for project files and [Channels](/docs/agents/channels) for message delivery. [Build a chat app](/docs/agents/build-a-chat-app) shows browser chat state with streaming. [Invocation storage](/docs/agents/invocation-storage) keeps run records apart from model history.
+Use [Workspace context](/docs/agents/workspace-context) for project files and [Channels](/docs/channels/agent-channels) for message delivery. [Build a chat app](/docs/agents/build-a-chat-app) shows browser chat state with streaming. [Invocation storage](/docs/agents/invocation-storage) keeps run records apart from model history.

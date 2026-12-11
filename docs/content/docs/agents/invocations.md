@@ -4,7 +4,7 @@ description: Run, stream, and observe one request to an Agent, validate its inpu
 navigation.order: 12
 navigation.group: Define and run
 icon: i-lucide-play-circle
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 An Agent Invocation is one request to an Agent. ViteHub prepares its input, Invoker, Capabilities, Workspace, and Driver, then returns or streams the result.
@@ -260,7 +260,7 @@ export default defineAgent({
 })
 ```
 
-When a Channel (a message source such as Slack or GitHub) started the Invocation, both hooks also get `event.message`. Its methods act on the provider message, for example to reply or add a label. With `dryRun: true` in the input, ViteHub records write calls in the trace instead of calling the provider. See [Act on the Channel message in hooks](/docs/agents/channel-hooks#act-on-the-channel-message-in-hooks).
+When a Channel (a message source such as Slack or GitHub) started the Invocation, both hooks also get `event.message`. Its methods act on the provider message, for example to reply or add a label. With `dryRun: true` in the input, ViteHub records write calls in the trace instead of calling the provider. See [Act on the Channel message in hooks](/docs/channels/hooks#act-on-the-channel-message-in-hooks).
 
 Error hooks get the raw `event.error`, only for protected server diagnostics, and the sanitized `event.publicError` for logs, HTTP responses, or Channel replies. See [Agent public errors](/docs/reference/errors-diagnostics#agent-public-errors) for stable codes and redaction rules.
 

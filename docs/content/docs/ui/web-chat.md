@@ -1,11 +1,11 @@
 ---
 title: Web chat
 navigation.title: Web chat
-description: Connect a browser to an Agent Channel web chat with useChat(), authenticate the route, and resume active replies.
-navigation.order: 40.1
-navigation.group: Channels
+description: "Connect a browser to an Agent Channel web chat with useChat(), authenticate the route, and resume active replies."
+navigation.order: 10
+navigation.group: AI components
 icon: i-lucide-messages-square
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 The `webChat()` Channel connects a browser chat to an Agent. For a complete app with sign-in and saved chats, follow [Build a chat app](/docs/agents/build-a-chat-app). To choose which prior messages reach the model, see [Chat History and sessions](/docs/agents/chat-history-sessions).
@@ -141,7 +141,7 @@ With D1, use Workers Paid. Turn on shared streams only when the writer and each 
 ## Next steps
 
 ::card-group
-:::card{title="Agent Channels" icon="i-lucide-radio" to="/docs/agents/channels"}
+:::card{title="Agent Channels" icon="i-lucide-radio" to="/docs/channels/agent-channels"}
 Add Channels for Slack, Discord, Teams, Telegram, and GitHub.
 :::
 
@@ -153,7 +153,7 @@ Build a Nuxt chat app with sign-in, streaming, and saved chats.
 Choose which prior messages reach the model.
 :::
 
-:::card{title="Admission and delivery" icon="i-lucide-inbox" to="/docs/agents/channel-messages"}
+:::card{title="Admission and delivery" icon="i-lucide-inbox" to="/docs/channels/messages"}
 Choose which messages start the Agent and how replies return.
 :::
 ::

@@ -4,7 +4,7 @@ description: Send the same inputs to an Agent every time and score its answers a
 navigation.order: 52
 navigation.group: Inspect and evaluate
 icon: i-lucide-clipboard-check
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 An Agent Eval sends fixed input to a real Agent Definition and scores the
@@ -414,4 +414,4 @@ registered configuration.
 
 ## Next steps
 
-Use [Test an Agent](/docs/agents/testing) for input validation and custom Driver logic. Share tested configuration with [Agent presets and inheritance](/docs/agents/agent-presets). Keep run records with [Invocation storage](/docs/agents/invocation-storage).
+Use [Test an Agent](/docs/agents/testing) for input validation and custom Driver logic. Share tested configuration with [Agent presets and inheritance](/docs/presets/inheritance). Keep run records with [Invocation storage](/docs/agents/invocation-storage).

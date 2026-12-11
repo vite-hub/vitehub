@@ -1,11 +1,10 @@
 ---
 title: Agent Channels
-navigation.title: Channels
+navigation.title: Agent Channels
 description: Agent Channels connect an Agent to web chat, Slack, Discord, Teams, Telegram, GitHub, and other platforms, and keep transport apart from identity.
-navigation.order: 40
-navigation.group: Channels
+navigation.order: 10
 icon: i-lucide-radio
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 A Channel connects your Agent to a place where people send messages, such as a web chat, Slack, or GitHub. When a message arrives, the Channel starts an Invocation, one run of the Agent, and sends the reply back to the same place.
@@ -24,7 +23,7 @@ A Channel is a connection in `server/channels/<name>.ts` defined with `defineCha
 ## Add a Channel
 
 ::copy-prompt
-Add a Channel to this app in `server/channels/` and list it in the Agent that answers it. Follow https://vitehub.dev/docs/agents/channels#add-a-channel
+Add a Channel to this app in `server/channels/` and list it in the Agent that answers it. Follow https://vitehub.dev/docs/channels/agent-channels#add-a-channel
 ::
 
 Install the Channels package in the app. An Agent with a Channel needs it, also when the Channel is inline in the Agent file. Without it, the build stops with `VITE_HUB_R0136` and this command:
@@ -67,11 +66,11 @@ export default defineAgent({
 - Server code, such as a Schedule, sends through any of these Channels with `useChannel(name).send()`, also when the Channel is inline: `useChannel('slack').send('Deploy finished.', { recipient: { user: 'U0456' } })`. See [Send through a chat adapter](/docs/channels/server-api#send-through-a-chat-adapter).
 - The `github()`, `gitlab()`, and `forgejo()` Channels talk to the Forge through [Forge](/docs/forge). Install it with `pnpm add @vite-hub/forge`. The build stops with this command when the app uses one of these Channels without it. Apps without them do not install or bundle Forge.
 
-The server bundle contains only the adapters that you import. Every Channel also answers webhooks at `/_vitehub/channels/<name>`. See [Webhook paths](/docs/agents/channel-webhooks#webhook-paths).
+The server bundle contains only the adapters that you import. Every Channel also answers webhooks at `/_vitehub/channels/<name>`. See [Webhook paths](/docs/channels/webhooks#webhook-paths).
 
 Built-in adapters include `discord()`, `github()`, [`gitlab()` and `forgejo()`](/docs/agents/forge-channels), [`gmail()`](/docs/agents/gmail), `slack()`, `teams()`, `telegram()`, and `webChat()`. Use `channelAdapter(kind, options)` for platforms without a built-in adapter.
 
-- `webChat()` adds a generated AI SDK chat route by default. See [Web chat](/docs/agents/web-chat).
+- `webChat()` adds a generated AI SDK chat route by default. See [Web chat](/docs/ui/web-chat).
 - `teams()` tells the Agent to cite sources as descriptive Markdown links to verified URLs. A native web citation that the Chat SDK cannot resolve shows `[source link unavailable]`, also while streaming. Codex app-server gives no citation-ID-to-URL map, so those links cannot be recovered. Ordinary links stay as they are.
 
 ## Try Channels without credentials
@@ -301,27 +300,27 @@ To send an application message without an Agent, use the [Channels Server Primit
 ## Next steps
 
 ::card-group
-:::card{title="Web chat" icon="i-lucide-messages-square" to="/docs/agents/web-chat"}
+:::card{title="Web chat" icon="i-lucide-messages-square" to="/docs/ui/web-chat"}
 Connect and resume a browser chat.
 :::
 
-:::card{title="Admission and delivery" icon="i-lucide-inbox" to="/docs/agents/channel-messages"}
+:::card{title="Admission and delivery" icon="i-lucide-inbox" to="/docs/channels/messages"}
 Admission, steering, and custody.
 :::
 
-:::card{title="Conversations" icon="i-lucide-scroll-text" to="/docs/agents/channel-conversations"}
+:::card{title="Conversations" icon="i-lucide-scroll-text" to="/docs/channels/conversations"}
 Export and keep transcripts.
 :::
 
-:::card{title="Webhook routes" icon="i-lucide-webhook" to="/docs/agents/channel-webhooks"}
+:::card{title="Webhook routes" icon="i-lucide-webhook" to="/docs/channels/webhooks"}
 Paths, signatures, and slow webhooks.
 :::
 
-:::card{title="Hooks and dispatch" icon="i-lucide-workflow" to="/docs/agents/channel-hooks"}
+:::card{title="Hooks and dispatch" icon="i-lucide-workflow" to="/docs/channels/hooks"}
 Hooks, dispatch, and change logs.
 :::
 
-:::card{title="Replay history" icon="i-lucide-history" to="/docs/agents/channel-replay"}
+:::card{title="Replay history" icon="i-lucide-history" to="/docs/channels/replay"}
 Replay without duplicate runs.
 :::
 
@@ -333,7 +332,7 @@ Reconcile pull requests and hosted CI.
 Act on comments and reviews.
 :::
 
-:::card{title="Attachments and forms" icon="i-lucide-paperclip" to="/docs/agents/channel-attachments-forms"}
+:::card{title="Attachments and forms" icon="i-lucide-paperclip" to="/docs/channels/attachments-and-forms"}
 Files, images, and forms.
 :::
 ::

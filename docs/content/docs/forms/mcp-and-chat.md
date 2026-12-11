@@ -3,7 +3,7 @@ title: One schema in MCP and chat
 description: Draw web forms, MCP elicitations, and Slack or Teams modals from one flat schema and validate every surface with the same rules.
 navigation.title: MCP and chat
 navigation.order: 12
-navigation.kind: Guides
+navigation.kind: Guide
 icon: i-lucide-messages-square
 ---
 
@@ -70,7 +70,7 @@ export async function onFeedbackSubmit(event: { values: Record<string, string> }
 
 ## Ask from an Agent
 
-Pass forms to the `forms()` Agent capability so an Agent can ask a person in Slack to fill in structured fields through a modal. See [Channel attachments and forms](/docs/agents/channel-attachments-forms) for the setup and channel rules.
+Pass forms to the `forms()` Agent capability so an Agent can ask a person in Slack to fill in structured fields through a modal. See [Channel attachments and forms](/docs/channels/attachments-and-forms) for the setup and channel rules.
 
 ## What cannot be drawn
 

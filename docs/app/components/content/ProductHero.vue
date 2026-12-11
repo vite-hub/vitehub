@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import { CopyButton } from "@vite-hub/ui";
 
 const props = defineProps<{
   headline?: string;
   tagline?: string;
+  install?: string;
+  feature?: string;
   hosts?: string;
   channels?: string;
   channelMode?: "builtin" | "custom";
@@ -20,6 +23,8 @@ const subpages = computed(() => section.value?.pages.filter(candidate => candida
 const getStarted = computed(
   () => subpages.value.find((candidate) => candidate.id === "get-started") ?? subpages.value[0],
 );
+const serverApi = computed(() => subpages.value.find((candidate) => candidate.id === "server-api"));
+const installCommand = computed(() => props.install || (props.feature ? `vitehub add ${props.feature}` : ""));
 const hostsPage = computed(() =>
   section.value?.pages.find((candidate) => candidate.id === "hosts"),
 );
@@ -72,7 +77,7 @@ const channelItems = computed(() =>
     .map((name) => ({ name, icon: channelIcons.get(name.toLowerCase()) ?? "i-lucide-plug" })),
 );
 const channelPath = computed(() =>
-  props.channelMode === "custom" ? "/docs/channels/get-started" : "/docs/agents/channels",
+  props.channelMode === "custom" ? "/docs/channels/get-started" : "/docs/channels/agent-channels",
 );
 </script>
 
@@ -86,7 +91,16 @@ const channelPath = computed(() =>
       <h1 v-else class="vh-hero-title">{{ page?.sourceTitle || page?.title }}</h1>
       <p class="vh-hero-tagline"><template v-for="(part, index) in taglineParts" :key="index"><code v-if="part.code">{{ part.text }}</code><template v-else>{{ part.text }}</template></template></p>
 
-      <div class="vh-hero-actions">
+      <div v-if="installCommand" class="vh-hero-install">
+        <code class="vh-hero-install-command">{{ installCommand }}</code>
+        <CopyButton :value="installCommand" size="xs" :aria-label="`Copy ${installCommand}`" />
+      </div>
+
+      <div v-if="installCommand" class="vh-hero-actions">
+        <UButton v-if="getStarted" :to="getStarted.path" label="Get started" trailing-icon="i-lucide-arrow-right" />
+        <UButton v-if="serverApi" :to="serverApi.path" label="Server API" color="neutral" variant="link" />
+      </div>
+      <div v-else class="vh-hero-actions">
         <UButton v-if="getStarted" :to="getStarted.path" :label="getStarted.title" trailing-icon="i-lucide-arrow-right" />
       </div>
 
@@ -104,7 +118,7 @@ const channelPath = computed(() =>
         </ul>
         <p v-if="channelMode === 'custom'" class="vh-hero-channel-note">
           One adapter for each Channel. An
-          <NuxtLink to="/docs/agents/channels">Agent</NuxtLink> answers the messages of the
+          <NuxtLink to="/docs/channels/agent-channels">Agent</NuxtLink> answers the messages of the
           Channels that it lists.
         </p>
       </div>
@@ -211,6 +225,33 @@ const channelPath = computed(() =>
   font-size: 1.125rem;
   line-height: 1.75rem;
   text-wrap: pretty;
+}
+
+.vh-hero-install {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 2rem;
+  border: 1px solid var(--ui-border);
+  border-radius: calc(var(--ui-radius) * 1.5);
+  background: var(--ui-bg-muted);
+  padding: 0.25rem 0.25rem 0.25rem 0.875rem;
+}
+
+.vh-hero-install-command {
+  min-width: 0;
+  overflow-x: auto;
+  color: var(--ui-text-highlighted);
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  white-space: nowrap;
+  scrollbar-width: none;
+}
+
+.vh-hero-install + .vh-hero-actions {
+  margin-top: 1.25rem;
 }
 
 .vh-hero-actions {

@@ -191,7 +191,7 @@ export const agentStory = {
       line: 6,
       lines: [6, 7, 8],
       text: "A new GitHub pull request starts it.",
-      doc: { label: "Channels", to: "/docs/agents/channels" },
+      doc: { label: "Channels", to: "/docs/channels/agent-channels" },
     },
     {
       id: "driver",
@@ -525,3 +525,8 @@ export const landingPrimitiveGroups: readonly { label: string; ids: readonly Pri
   { label: "Content", ids: ["content", "source", "cms", "i18n", "comments", "realtime"] },
   { label: "Operate", ids: ["env", "logs", "sandbox", "browser", "shell", "forge"] },
 ];
+
+export const landingCode: readonly { path: string; code: string }[] = [...heroJobs, ...agentStory.files].map((file) => ({
+  path: file.path,
+  code: file.code.join("\n"),
+}));

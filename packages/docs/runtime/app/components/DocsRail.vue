@@ -36,7 +36,8 @@ function target(entry: DocsRailEntry<DocsAppPage>) {
   const opensStart = startPage && !currentPanel.value && entry.sections.some(section => section.id === start?.section)
   return opensStart ? startPage : docsRailTarget(entry.sections[0]!, currentPanel.value)
 }
-const brandLabel = site.badge ? `${site.name} ${site.badge.label}` : site.name
+const staticBadge = site.badge?.to ? null : site.badge
+const brandLabel = staticBadge ? `${site.name} ${staticBadge.label}` : site.name
 const brandLink = useDocsBrandLink()
 const currentEntry = computed(() => groups.flat().find(({ entry }) => entry.sections.some(section => section.id === currentSection.value?.id)))
 
@@ -82,24 +83,38 @@ onBeforeUnmount(() => {
   <PrimitiveRail ref="rail" :label="`${site.name} navigation`" class="vh-docs-rail" :class="{ 'vh-docs-rail-labeled': labeled }">
     <!-- Like the header brand, it opens the home page. -->
     <template v-if="brand || toggle" #header="{ expanded }">
-      <DocsRailTooltip
-        v-if="brand"
-        :text="site.badge?.tooltip || brandLabel"
-        :content="{ side: 'right', sideOffset: 6 }"
-        :delay-duration="150"
-        :suspended="expanded && !site.badge?.tooltip"
-        ignore-non-keyboard-focus
-        :ui="{ content: 'h-auto max-w-64 whitespace-normal px-3 py-2 text-left leading-5' }"
-      >
-        <PrimitiveRailItem :as="NuxtLink" v-bind="brandLink" :label="brandLabel" class="vh-docs-rail-brand">
-          <DocsBrandMark v-if="site.logo" />
-          <span v-else class="vh-docs-rail-brand-initial">{{ site.name.charAt(0) }}</span>
-          <template #label>
-            <span class="vh-docs-rail-brand-name">{{ site.name }}</span>
-            <span v-if="site.badge" class="vh-docs-rail-brand-badge">{{ site.badge.label }}</span>
-          </template>
-        </PrimitiveRailItem>
-      </DocsRailTooltip>
+      <div v-if="brand" class="vh-docs-rail-brand-row">
+        <DocsRailTooltip
+          :text="staticBadge?.tooltip || brandLabel"
+          :content="{ side: 'right', sideOffset: 6 }"
+          :delay-duration="150"
+          :suspended="(expanded || (labeled && !!site.badge?.to)) && !staticBadge?.tooltip"
+          ignore-non-keyboard-focus
+          :ui="{ content: 'h-auto max-w-64 whitespace-normal px-3 py-2 text-left leading-5' }"
+        >
+          <PrimitiveRailItem :as="NuxtLink" v-bind="brandLink" :label="brandLabel" class="vh-docs-rail-brand">
+            <DocsBrandMark v-if="site.logo" />
+            <span v-else class="vh-docs-rail-brand-initial">{{ site.name.charAt(0) }}</span>
+            <template #label>
+              <span class="vh-docs-rail-brand-name">{{ site.name }}</span>
+              <span v-if="staticBadge" class="vh-docs-rail-brand-badge">{{ staticBadge.label }}</span>
+            </template>
+          </PrimitiveRailItem>
+        </DocsRailTooltip>
+        <UTooltip
+          v-if="site.badge?.to && (expanded || labeled)"
+          :text="site.badge.tooltip ?? undefined"
+          :disabled="!site.badge.tooltip"
+          :content="{ side: 'right', sideOffset: 6 }"
+          :delay-duration="150"
+          ignore-non-keyboard-focus
+          :ui="{ content: 'h-auto max-w-64 whitespace-normal px-3 py-2 text-left leading-5' }"
+        >
+          <NuxtLink :to="site.badge.to" class="vh-docs-rail-brand-badge vh-docs-rail-brand-badge-link" data-focus-inset>
+            {{ site.badge.label }}
+          </NuxtLink>
+        </UTooltip>
+      </div>
       <!-- The open and collapsed sidebars put this button in the same place, so the pointer can toggle in place. -->
       <DocsRailTooltip v-if="toggle" :text="toggle === 'show' ? 'Show navigation' : 'Hide navigation'" :content="{ side: 'right', sideOffset: 6 }" :delay-duration="150" :suspended="expanded" ignore-non-keyboard-focus>
         <PrimitiveRailItem
@@ -206,8 +221,15 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
 }
 
+.vh-docs-rail-brand-row {
+  display: flex;
+  align-items: center;
+}
+
 .vh-docs-rail-brand {
   --vh-docs-mark-size: 1.125rem;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .vh-docs-rail-brand-initial,
@@ -222,5 +244,18 @@ onBeforeUnmount(() => {
   color: var(--ui-text-muted);
   font-family: var(--font-mono);
   font-size: 0.625rem;
+}
+
+.vh-docs-rail-brand-badge-link {
+  max-width: 50%;
+  margin-inline: 0 0.25rem;
+  padding: 0.125rem 0.25rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vh-docs-rail-brand-badge-link:hover {
+  color: var(--ui-text-highlighted);
 }
 </style>

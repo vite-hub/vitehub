@@ -2,10 +2,9 @@
 title: Agent Channel conversations
 navigation.title: Conversations
 description: See, export, and keep Agent Channel conversations, control who reads transcripts, and choose the State that serves them.
-navigation.order: 40.4
-navigation.group: Channels
+navigation.order: 13
 icon: i-lucide-scroll-text
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 ## See and export a conversation
@@ -115,7 +114,7 @@ The JSON export is the `channels history` archive with `schemaVersion: 1`:
 - ViteHub searches quoted messages in `replyTo` for attachments at any depth.
 - `retention` adds `durable`. `truncated: true` marks that the transcript limit cut the oldest messages.
 
-`vitehub channels history` writes the same messages from a signed request to the deployed webhook route. It needs no known thread and never breaks on a failing journal. See [Replay Channel history](/docs/agents/channel-replay#replay-channel-history).
+`vitehub channels history` writes the same messages from a signed request to the deployed webhook route. It needs no known thread and never breaks on a failing journal. See [Replay Channel history](/docs/channels/replay#replay-channel-history).
 
 | Error | Status | Cause |
 | --- | --- | --- |
@@ -132,16 +131,16 @@ The Console reads conversations with the State and the adapters that the webhook
 
 With a custom State that the generated code does not install, the operations answer `AGENT_CHANNELS_HOST_UNAVAILABLE` and name the State options to use.
 
-A Channel with its own `history` collection has no per-thread conversation. Use `channels history` and `channels replay` for it. See [Replay Channel history](/docs/agents/channel-replay).
+A Channel with its own `history` collection has no per-thread conversation. Use `channels history` and `channels replay` for it. See [Replay Channel history](/docs/channels/replay).
 
 ## Next steps
 
 ::card-group
-:::card{title="Replay history" icon="i-lucide-history" to="/docs/agents/channel-replay"}
+:::card{title="Replay history" icon="i-lucide-history" to="/docs/channels/replay"}
 Run the Agent again on messages that a Channel already received.
 :::
 
-:::card{title="Admission and delivery" icon="i-lucide-inbox" to="/docs/agents/channel-messages"}
+:::card{title="Admission and delivery" icon="i-lucide-inbox" to="/docs/channels/messages"}
 Choose which messages start the Agent and inspect delivery custody.
 :::
 

@@ -1,10 +1,9 @@
 ---
 title: Reuse Agent Definitions
 description: Extend an Agent, publish a preset, and keep its settings readable for build-time discovery.
-navigation.title: Agent presets and inheritance
-navigation.order: 70
-navigation.group: Advanced
-navigation.kind: Guides
+navigation.title: Inheritance and custom presets
+navigation.order: 5
+navigation.kind: Guide
 icon: i-lucide-copy
 ---
 

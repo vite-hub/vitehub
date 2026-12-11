@@ -4,7 +4,7 @@ description: Build a support Agent that answers in Teams from files it is allowe
 navigation.order: 80
 navigation.group: Start
 icon: i-lucide-life-buoy
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 A support Agent needs files to read, a read tool, a caller check, and a
@@ -139,7 +139,7 @@ Reads still run. Replies and other writes are recorded as skipped deliveries.
 
 ## Read more
 
-- [Channels](/docs/agents/channels): mentions, subscriptions, webhooks, and dry runs.
+- [Channels](/docs/channels/agent-channels): mentions, subscriptions, webhooks, and dry runs.
 - [Access](/docs/agents/capabilities/access): scope resolution and chat admission.
 - [Workspace context](/docs/agents/workspace-context): Sources, mounts, and provider workspaces.
 - [Instructions](/docs/agents/instructions): bindings and reusable policy.

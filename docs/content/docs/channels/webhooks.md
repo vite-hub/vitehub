@@ -2,10 +2,9 @@
 title: Agent Channel webhook routes
 navigation.title: Webhook routes
 description: Choose the webhook URL of an Agent Channel, serve an Agent Channel without an Agent, verify signatures, and answer slow providers early.
-navigation.order: 40.5
-navigation.group: Channels
+navigation.order: 14
 icon: i-lucide-webhook
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 Serve, verify, and acknowledge the webhooks that start Agent Channel Invocations. For every registration option, see [Receive webhooks](/docs/channels/server-api#receive-webhooks).
@@ -234,15 +233,15 @@ Chat message webhooks always wait for admission. Logs use `scope: "vitehub.chann
 ## Next steps
 
 ::card-group
-:::card{title="Hooks and dispatch" icon="i-lucide-workflow" to="/docs/agents/channel-hooks"}
+:::card{title="Hooks and dispatch" icon="i-lucide-workflow" to="/docs/channels/hooks"}
 Act on messages and dispatch Invocations.
 :::
 
-:::card{title="Replay history" icon="i-lucide-history" to="/docs/agents/channel-replay"}
+:::card{title="Replay history" icon="i-lucide-history" to="/docs/channels/replay"}
 Run an Agent on past messages.
 :::
 
-:::card{title="Admission and delivery" icon="i-lucide-inbox" to="/docs/agents/channel-messages#control-admission-and-delivery"}
+:::card{title="Admission and delivery" icon="i-lucide-inbox" to="/docs/channels/messages#control-admission-and-delivery"}
 Control admission and replies.
 :::
 
