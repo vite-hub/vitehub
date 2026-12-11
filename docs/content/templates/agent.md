@@ -5,7 +5,7 @@ layout: playground
 start: true
 connect: [anthropic, github, netlify, openai, vercel]
 examples:
-  - { id: agent, label: Agent, group: Templates, description: "A chat assistant with tools, memory, and channels. About 112 MiB, 1 to 2 minutes to boot.", dir: ../templates/nuxt/agent, open: server/agents/assistant.ts, preview: /, include: ["@emulators/ai", "@emulators/core"] }
+  - { id: agent, label: Agent, group: Templates, description: "A chat assistant with tools, memory, and channels. Boot downloads about 112 MiB, takes 1 to 2 minutes, and uses about 5 GiB of memory.", dir: ../templates/nuxt/agent, open: server/agents/assistant.ts, preview: /, include: ["@emulators/ai", "@emulators/core"] }
 ---
 
 ## Before you open it
