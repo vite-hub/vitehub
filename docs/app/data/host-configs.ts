@@ -4,18 +4,6 @@ import type { HostConfigs } from "../utils/host-config";
 
 const envImport = "import { env } from 'vite-hub/env'";
 
-const libsqlConnection = `{
-  connection: {
-    url: env({
-      source: env.source('TURSO_DATABASE_URL'),
-    }),
-    authToken: env({
-      secret: true,
-      source: env.source('TURSO_AUTH_TOKEN'),
-    }),
-  },
-}`;
-
 const resendDriver = `{
   driver: 'resend',
   // The server reads the key when it sends
@@ -39,13 +27,6 @@ export const hostConfigs: Partial<Record<FeatureId, HostConfigs>> = {
     netlify: { options: { blob: { comment: "On Netlify, files are saved in Netlify Blobs", value: "true" } } },
     node: { options: { blob: { comment: "On Node, files are saved in .vitehub/data/blob", value: "true" } } },
     vercel: { options: { blob: { comment: "On Vercel, files are saved in Vercel Blob", value: "true" } } },
-  },
-  database: {
-    cloudflare: { options: { database: { comment: "On Cloudflare, tables are saved in D1", value: "true" } } },
-    deno: { imports: [envImport], options: { database: { comment: "On Deno, tables are saved in hosted libSQL", value: libsqlConnection } } },
-    netlify: { imports: [envImport], options: { database: { comment: "On Netlify, tables are saved in hosted libSQL", value: libsqlConnection } } },
-    node: { options: { database: { comment: "On Node, tables are saved in local SQLite", value: "true" } } },
-    vercel: { imports: [envImport], options: { database: { comment: "On Vercel, tables are saved in hosted libSQL", value: libsqlConnection } } },
   },
   email: {
     cloudflare: { options: { email: { comment: "Cloudflare Email sends the email", value: "true" } } },

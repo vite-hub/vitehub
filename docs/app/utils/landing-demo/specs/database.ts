@@ -8,16 +8,16 @@ const spec: CodeResultSpec = {
   "files": [
     {
       "path": "server/databases/default.ts",
-      "code": "import { defineDatabase } from 'vite-hub/database'\nimport {\n  integer,\n  sqliteTable,\n  text,\n} from 'drizzle-orm/sqlite-core'\n\n// Your tables, written with Drizzle\nexport default defineDatabase({\n  schema: {\n    notes: sqliteTable('notes', {\n      id: integer('id').primaryKey(),\n      title: text('title').notNull(),\n    }),\n  },\n})"
+      "code": "import { defineDatabase } from 'vite-hub/database'\nimport {\n  integer,\n  sqliteTable,\n  text,\n} from 'drizzle-orm/sqlite-core'\n\nexport default defineDatabase({\n  schema: {\n    notes: sqliteTable('notes', {\n      id: integer('id').primaryKey(),\n      title: text('title').notNull(),\n    }),\n  },\n})"
     },
     {
       "path": "server/api/notes.post.ts",
-      "code": "import { defineEventHandler, readValidatedBody } from 'vite-hub/server'\nimport * as v from 'valibot'\nimport { useDatabase } from 'vite-hub/database'\n\n// Add a note and return the new row\nexport default defineEventHandler(async (event) => {\n  const body = await readValidatedBody(event, v.object({ title: v.string() }))\n  const { db, schema } = useDatabase('default')\n\n  const [note] = await db\n    .insert(schema.notes)\n    .values({ title: body.title })\n    .returning()\n  return note\n})"
+      "code": "import { defineEventHandler, readValidatedBody } from 'vite-hub/server'\nimport * as v from 'valibot'\nimport { useDatabase } from 'vite-hub/database'\n\nexport default defineEventHandler(async (event) => {\n  const body = await readValidatedBody(event, v.object({ title: v.string() }))\n  const { db, schema } = useDatabase('default')\n\n  const [note] = await db\n    .insert(schema.notes)\n    .values({ title: body.title })\n    .returning()\n  return note\n})"
     }
   ],
   "config": {
-    "nuxt": "export default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n  vitehub: {\n    host: 'node',\n    // On Node, tables are saved in local SQLite\n    database: true,\n  },\n})",
-    "vite": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig({\n  plugins: [\n    vitehub({\n      host: 'node',\n      // On Node, tables are saved in local SQLite\n      database: true,\n    }),\n  ],\n})"
+    "nuxt": "export default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n  vitehub: { host: 'node', database: true },\n})",
+    "vite": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig({\n  plugins: [vitehub({ host: 'node', database: true })],\n})"
   },
   "code": [
     {
