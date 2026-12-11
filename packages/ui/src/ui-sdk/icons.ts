@@ -40,6 +40,7 @@ export const uiSdkIcons: Readonly<Record<string, IconShapes>> = {
   "i-lucide-square-code": [["path",{"d":"m10 9l-3 3l3 3m4 0l3-3l-3-3"}],["rect",{"width":"18","height":"18","x":"3","y":"3","rx":"2"}]],
   "i-lucide-square-pen": [["path",{"d":"M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"}],["path",{"d":"M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"}]],
   "i-lucide-strikethrough": [["path",{"d":"M16 4H9a3 3 0 0 0-2.83 4M14 12a4 4 0 0 1 0 8H6m-2-8h16"}]],
+  "i-lucide-terminal": [["path",{"d":"M12 19h8M4 17l6-6l-6-6"}]],
   "i-lucide-text-wrap": [["path",{"d":"m16 16l-3 3l3 3"}],["path",{"d":"M3 12h14.5a1 1 0 0 1 0 7H13M3 19h6M3 5h18"}]],
   "i-lucide-trash-2": [["path",{"d":"M10 11v6m4-6v6m5-11v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"}]],
   "i-lucide-type": [["path",{"d":"M12 4v16M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2M9 20h6"}]],

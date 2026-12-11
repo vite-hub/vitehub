@@ -3,7 +3,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, type PropType } from "vue";
-import { decodePlaygroundLink, playgroundLinkLimit, readPlaygroundHash } from "../src/playground/share.ts";
+import { decodePlaygroundLink, encodePlaygroundLink, playgroundLinkLimit, readPlaygroundHash } from "../src/playground/share.ts";
 import { render } from "../src/workspace/runners/render.ts";
 import type { WorkspaceExample } from "../src/workspace/workspace-examples.ts";
 import { Workspace, type WorkspaceSlotProps } from "../src/workspace/workspace.ts";
@@ -24,7 +24,8 @@ const ModalStub = defineComponent({
 const IconStub = defineComponent(() => () => h("i"));
 const global = { stubs: { ViteHubButton: ButtonStub, ViteHubDropdownMenu: DropdownMenuStub, ViteHubIcon: IconStub, ViteHubModal: ModalStub, WorkspaceEditor: true, WorkspaceFileTree: true } };
 
-const demo: WorkspaceExample = { id: "my demo", label: "Demo", files: { "a.txt": "one", "b.txt": "two" } };
+const demoFiles = { "a.txt": "one", "b.txt": "two", "package.json": JSON.stringify({ scripts: { dev: "vite" } }) };
+const demo: WorkspaceExample = { id: "my demo", label: "Demo", files: demoFiles };
 const runner = () => render(async files => ({ html: `<p>${files["a.txt"]}</p>` }));
 
 function viewport(width: number) {
@@ -96,7 +97,7 @@ describe("Workspace local", () => {
     await vi.waitFor(() => expect(command(wrapper)).toContain("#code="));
     const url = /'([^']+)'/.exec(command(wrapper))![1]!;
     const code = readPlaygroundHash(new URL(url).hash)!;
-    expect(await decodePlaygroundLink(code, [{ files: { ...demo.files }, id: demo.id }])).toEqual({ files: { "a.txt": "edited", "b.txt": "two" }, template: "my demo" });
+    expect(await decodePlaygroundLink(code, [{ files: demoFiles, id: demo.id }])).toEqual({ files: { ...demoFiles, "a.txt": "edited" }, template: "my demo" });
     wrapper.unmount();
   });
 
@@ -122,11 +123,26 @@ describe("Workspace local", () => {
     wrapper.unmount();
   });
 
-  it("shows Run locally on the phone card", async () => {
+  it("includes the restored share edits in the command on the phone card", async () => {
     viewport(400);
+    const files = { ...demoFiles, "a.txt": "shared edit" };
+    const code = await encodePlaygroundLink({ files, template: demo.id }, demoFiles);
+    history.replaceState(null, "", `/play#code=${code}`);
     const wrapper = mount(Workspace, { global, props: { examples: [demo], local: true, runner: { ...runner(), desktop: true } } });
     await flushPromises();
-    expect(button(wrapper, "Run locally")).toBeDefined();
+    await button(wrapper, "Run locally")!.trigger("click");
+    await vi.waitFor(() => expect(command(wrapper)).toContain("#code="));
+    const url = /'([^']+)'/.exec(command(wrapper))![1]!;
+    const restored = await decodePlaygroundLink(readPlaygroundHash(new URL(url).hash)!, [{ files: demoFiles, id: demo.id }]);
+    expect(restored).toEqual({ files, template: demo.id });
+    wrapper.unmount();
+  });
+
+  it.each([undefined, '{"scripts":{}}'])("does not offer Run locally without a dev script (%s)", async (manifest) => {
+    const files = { "index.html": "<h1>Demo</h1>", ...manifest === undefined ? {} : { "package.json": manifest } };
+    const wrapper = mount(Workspace, { global, props: { examples: [{ ...demo, files }], local: true, runner: runner() } });
+    await flushPromises();
+    expect(button(wrapper, "Run locally")).toBeUndefined();
     wrapper.unmount();
   });
 });

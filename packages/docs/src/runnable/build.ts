@@ -214,11 +214,11 @@ export function resolveDependencies(dependencies: Record<string, string>, versio
       resolved[name] = version
     }
     else if (specifier.startsWith("workspace:")) {
-      const version = versions.packages[name]
+      const version = Object.hasOwn(versions.packages, name) ? versions.packages[name] : undefined
       if (!version) throw docsErrorDiagnostics.DOCS_RUNNABLE_WORKSPACE_PACKAGE_MISSING({ name })
       resolved[name] = `^${version}`
     }
-    else if (specifier === "*" && versions.packages[name]) {
+    else if (specifier === "*" && Object.hasOwn(versions.packages, name) && versions.packages[name]) {
       resolved[name] = `^${versions.packages[name]}`
     }
     else {
