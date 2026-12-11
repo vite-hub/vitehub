@@ -7210,31 +7210,6 @@
     },
     {
       "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/vite-hub/src/console/runtime/client/project-session.ts",
-      "fingerprint": "4a0c85377c3a95eed594889c5e9aab5b59eef202dea3f23f9c510e0b13e29c2c"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/vite-hub/src/console/runtime/client/setup.ts",
-      "fingerprint": "593fb728a14fd67d2163e8e5cd69feafd81f5d206c49758ec90e32de1d3d649f"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/vite-hub/src/internal/test-loader.ts",
-      "fingerprint": "f710994f27ad59420e5dba96a76538a894f957cc991589f46207cdbd1b65ba4f"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/vite-hub/src/security-vite.ts",
-      "fingerprint": "f78df7e84f0a474b0af73be0eac4f6aef450460b851704a5f71cbb67f7df94e5"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/vite-hub/src/version.ts",
-      "fingerprint": "85ebc77fe733c4f595cee9ec9c0b75c98f4fea28a2c164195f54d9b91339b28d"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
       "file": "packages/web-container/src/lockfile.ts",
       "fingerprint": "d79ee93c8ef84c61237d9a2df4085ffee7608fc7f03fe6ba962203194d55842e"
     },

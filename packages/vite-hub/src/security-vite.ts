@@ -3,6 +3,7 @@ import { validateHeaderValue } from "node:http"
 import { join } from "node:path"
 
 import { hostFromNitroPreset } from "@vite-hub/internal/deployment"
+import * as v from "valibot"
 
 import { viteHubErrorDiagnostics } from "./error-diagnostics.ts"
 
@@ -140,6 +141,15 @@ export function addSecurityHeadersToVercelConfig(config: { routes?: VercelRoute[
   return { ...config, routes }
 }
 
+const vercelRouteSchema = v.looseObject({
+  handle: v.optional(v.string()),
+  headers: v.optional(v.record(v.string(), v.string())),
+})
+
+const vercelConfigSchema = v.looseObject({
+  routes: v.optional(v.array(vercelRouteSchema)),
+})
+
 interface NitroLike {
   hooks: { hook(name: "compiled", callback: () => Promise<void>): unknown }
   options: { baseURL: string, dev: boolean, output: { dir: string, publicDir: string }, preset?: string }
@@ -158,7 +168,8 @@ export function securityHeadersNitroModule(headers: SecurityPolicy["headers"]): 
     nitro.hooks.hook("compiled", async () => {
       if (host === "vercel") {
         const file = join(nitro.options.output.dir, "config.json")
-        const config = JSON.parse(await readFile(file, "utf8")) as { routes?: VercelRoute[] }
+        const raw: unknown = JSON.parse(await readFile(file, "utf8"))
+        const config = v.parse(vercelConfigSchema, raw)
         await writeFile(file, `${JSON.stringify(addSecurityHeadersToVercelConfig(config, headers), null, 2)}\n`, "utf8")
         return
       }
