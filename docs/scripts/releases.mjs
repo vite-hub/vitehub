@@ -12,6 +12,7 @@ export const VALID_PRIMITIVES = [
   "choices",
   "cli",
   "comments",
+  "compress",
   "connections",
   "console",
   "content",

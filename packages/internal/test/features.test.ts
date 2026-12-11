@@ -165,4 +165,13 @@ describe("feature catalog", () => {
       level: "native",
     })
   })
+
+  it("registers Compress as an opt-in feature backed by @vite-hub/compress", () => {
+    expect(features.compress.enabledByDefault).toBe(false)
+    expect(features.compress.packages).toEqual(["@vite-hub/compress"])
+    expect(features.compress.service).toBeUndefined()
+    expect(featureSupport("compress", "node")).toMatchObject({ driver: "server", level: "native" })
+    expect(featureSupport("compress", "cloudflare")).toMatchObject({ driver: "host", level: "native" })
+    expect(featureSupport("compress", "dev", "cloudflare")).toMatchObject({ driver: "etag", level: "native" })
+  })
 })

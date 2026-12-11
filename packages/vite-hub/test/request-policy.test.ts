@@ -13,7 +13,14 @@ import { applicationRequestOrigin, matchesPublicOrigin } from "@vite-hub/interna
 import { getStandardContext, installStandardContext } from "../src/_internal/runtime/internal/h3.ts"
 
 import { installRequestPolicy, isCrossOriginWrite, trustForwardedProto, trustProxyHeaders } from "../src/_internal/runtime/request-policy.ts"
+import { installSecurity } from "../src/_internal/runtime/security.ts"
+import { resolveSecurityPolicy } from "../src/security-vite.ts"
 import { hubEnv } from "@vite-hub/env/vite"
+import { resolveCompressPlan } from "@vite-hub/compress/vite"
+import { installCompress } from "../../compress/src/runtime/install.node.ts"
+import { viteHubPlugins } from "../src/plugins.ts"
+import { markCmsStoreFeaturesResolved } from "../src/internal/cms-store-features.ts"
+import { isNitroOrderPlugin } from "../src/nitro-order.ts"
 import { renderRequestPolicyNitroPlugin, requestPolicyVitePlugin, trustProxyEnvPlugin } from "../src/request-policy-vite.ts"
 
 function post(url: string, headers: Record<string, string>, method = "POST"): Request {
@@ -246,6 +253,103 @@ describe("request policy Vite plugin", () => {
     finally {
       await rm(root, { force: true, recursive: true })
     }
+  })
+
+  it("renders installRequestPolicy, installCompress, and installSecurity in exact order", () => {
+    const builtPlan = resolveCompressPlan(true, "node", { dev: false })!
+    const devPlan = resolveCompressPlan(true, "node", { dev: true })!
+    const security = resolveSecurityPolicy({ headers: true })
+    const code = renderRequestPolicyNitroPlugin(
+      { trustProxy: false, trustProxyAddress: true, sameOriginWrites: { exclude: [] } },
+      security,
+      { builtPlan, devPlan, runtimeModule: "/virtual/compress/install.node.js" },
+    )
+    const requestPolicyIndex = code.indexOf("installRequestPolicy(nitroApp")
+    const compressIndex = code.indexOf("installCompress(nitroApp")
+    const securityIndex = code.indexOf("installSecurity(nitroApp")
+    expect(requestPolicyIndex).toBeGreaterThan(-1)
+    expect(compressIndex).toBeGreaterThan(requestPolicyIndex)
+    expect(securityIndex).toBeGreaterThan(compressIndex)
+  })
+
+  it("applies security headers to compressed responses and 304 responses", async () => {
+    const payload = "hello compressed world ".repeat(120)
+    const nitroApp = {
+      fetch: async (_request: Request) => new Response(payload, { headers: { "content-type": "text/plain; charset=utf-8" } }),
+      hooks: { _hooks: { request: [] as unknown[] }, hook: () => {} },
+    }
+    const builtPlan = resolveCompressPlan(true, "node", { dev: false })!
+    const security = resolveSecurityPolicy({ headers: true })!
+    installRequestPolicy(nitroApp, { trustProxy: false, sameOriginWrites: false })
+    installCompress(nitroApp, {
+      compressor: builtPlan.compressor,
+      encodings: builtPlan.encodings,
+      etag: builtPlan.etag,
+      exclude: builtPlan.exclude,
+      threshold: builtPlan.threshold,
+      dev: false,
+    })
+    installSecurity(nitroApp, { headers: security.headers })
+
+    const externalRequest = (headers: Record<string, string>) => {
+      const request = new Request("https://app.test/page", { headers })
+      Object.defineProperty(request, "runtime", { configurable: true, value: { name: "node" } })
+      return request
+    }
+
+    const compressed = await nitroApp.fetch(externalRequest({ "accept-encoding": "gzip" }))
+    expect(compressed.status).toBe(200)
+    expect(compressed.headers.get("content-encoding")).toBe("gzip")
+    expect(compressed.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(compressed.headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin")
+    const etag = compressed.headers.get("etag")
+    expect(etag).toBeTruthy()
+
+    const notModified = await nitroApp.fetch(externalRequest({ "accept-encoding": "gzip", "if-none-match": etag! }))
+    expect(notModified.status).toBe(304)
+    expect(notModified.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(notModified.headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin")
+    expect(notModified.headers.get("strict-transport-security")).toBe("max-age=31536000")
+  })
+
+  it("sets nitro.compressPublicAssets on Node build unless already configured", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-request-policy-compress-"))
+    try {
+      const builtPlan = resolveCompressPlan(true, "node", { dev: false })!
+      const devPlan = resolveCompressPlan(true, "node", { dev: true })!
+      const compress = { builtPlan, devPlan, runtimeModule: "/virtual/compress/install.node.js" }
+      const plugin = requestPolicyVitePlugin("node", {}, undefined, compress)
+      const configHook = plugin.config as (config: object, env: object) => Promise<void>
+
+      const buildConfig: { root: string, nitro?: { compressPublicAssets?: unknown, plugins?: string[] } } = { root }
+      await configHook(buildConfig, { command: "build", mode: "production" })
+      expect(buildConfig.nitro?.compressPublicAssets).toEqual({ gzip: true, brotli: true, zstd: true })
+
+      const userConfig: { root: string, nitro?: { compressPublicAssets?: unknown } } = { root, nitro: { compressPublicAssets: false } }
+      await configHook(userConfig, { command: "build", mode: "production" })
+      expect(userConfig.nitro?.compressPublicAssets).toBe(false)
+
+      const serveConfig: { root: string, nitro?: { compressPublicAssets?: unknown } } = { root }
+      await configHook(serveConfig, { command: "serve", mode: "development" })
+      expect(serveConfig.nitro?.compressPublicAssets).toBeUndefined()
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
+  it("keeps nitroOrderPlugins last and avoids double-registering compress in vitehub()", () => {
+    const flatten = (list: readonly unknown[]): Plugin[] => list.flatMap((entry) => {
+      if (Array.isArray(entry)) return flatten(entry)
+      if (entry && typeof entry === "object" && "name" in entry) return [entry as Plugin]
+      return []
+    })
+    const plugins = flatten(viteHubPlugins(markCmsStoreFeaturesResolved({ host: "node", env: false, compress: true })))
+    const names = plugins.map(plugin => plugin.name)
+    expect(names).toContain("vite-hub/request-policy")
+    expect(names).not.toContain("@vite-hub/compress/vite")
+    expect(plugins.slice(-2).every(isNitroOrderPlugin)).toBe(true)
+    expect(names.indexOf("vite-hub/request-policy")).toBeLessThan(plugins.length - 2)
   })
 })
 

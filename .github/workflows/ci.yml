@@ -663,7 +663,7 @@ jobs:
           elif git diff --quiet "$BASE_REF...HEAD" -- \
             test/consumer/nuxt-primitives test/consumer/nuxt-primitives.test.ts test/consumer/packed-app.ts test/consumer/vitest.config.ts \
             test/layers.ts test/utils/release-artifacts.ts packages/internal packages/ui/src packages/ui/registry \
-            packages/agent packages/auth packages/blob packages/browser packages/bundle packages/channels packages/choices packages/cli packages/comments packages/connections \
+            packages/agent packages/auth packages/blob packages/browser packages/bundle packages/channels packages/choices packages/cli packages/comments packages/compress packages/connections \
             packages/cms packages/content packages/i18n \
             packages/daemon packages/database packages/device packages/email packages/env packages/forge packages/forms packages/gateways packages/kv packages/markdown-template packages/mcp packages/queue \
             packages/rate-limit packages/realtime packages/runtime packages/sandbox packages/schedule packages/shell packages/source packages/sync \

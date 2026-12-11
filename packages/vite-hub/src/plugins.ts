@@ -57,7 +57,7 @@ import { resolveDeployManifest, writeIndexNowKeyFile, type DeployOptions } from 
 import { viteHubSeoPlugin, type SeoOptions } from "./seo/vite.ts"
 import { envStartCheckVitePlugin } from "./env-start-check-vite.ts"
 import { generatedNitroPlugin } from "./generated-nitro-plugin.ts"
-import { requestPolicyVitePlugin, trustProxyEnvPlugin, type SameOriginWritesOptions } from "./request-policy-vite.ts"
+import { requestPolicyVitePlugin, trustProxyEnvPlugin, type ResolvedCompressRequestPolicy, type SameOriginWritesOptions } from "./request-policy-vite.ts"
 import { resolveSecurityPolicy, type SecurityOptions } from "./security-vite.ts"
 import { redirectsVitePlugin, resolveRedirectsPolicy, type RedirectsOptions } from "./redirects-vite.ts"
 import { staleChunkReloadVitePlugin } from "./stale-chunk-reload.ts"
@@ -93,6 +93,7 @@ import type { AgentInvocationsDefault } from "@vite-hub/agent"
 import type { BlobOptions } from "@vite-hub/blob/types"
 import type { BrowserOptions } from "@vite-hub/browser/vite"
 import type { ChannelsOptions } from "@vite-hub/channels/vite"
+import type { CompressOption } from "@vite-hub/compress"
 import type { ConnectionsVitePluginOptions } from "@vite-hub/connections/vite"
 import type { DatabaseOptions } from "@vite-hub/database"
 import type { EmailOptions } from "@vite-hub/email/vite"
@@ -138,6 +139,7 @@ export type { AuthOptions } from "@vite-hub/auth"
 export type { BlobOptions } from "@vite-hub/blob/types"
 export type { BrowserOptions } from "@vite-hub/browser/vite"
 export type { ChannelsOptions } from "@vite-hub/channels/vite"
+export type { CompressMode, CompressOption, CompressOptions, CompressPolicy, Encoding } from "@vite-hub/compress"
 export type { DatabaseOptions } from "@vite-hub/database"
 export type { EmailOptions } from "@vite-hub/email/vite"
 export type { EnvOptions } from "@vite-hub/env"
@@ -182,6 +184,7 @@ const generatedOwnerPackageAccess = {
   "@vite-hub/cli": false,
   "@vite-hub/cms": true,
   "@vite-hub/comments": true,
+  "@vite-hub/compress": true,
   "@vite-hub/connections": true,
   "@vite-hub/content": true,
   "@vite-hub/daemon": true,
@@ -685,6 +688,12 @@ export interface ViteHubOptions {
    * `i18n.workspace`.
    */
   i18n?: I18nOptions
+  /**
+   * Response compression (zstd, Brotli, gzip) and ETag handling. On Node, `true` compresses dynamic responses and
+   * precompresses static assets on build. On Cloudflare, Vercel, Netlify, and Deno, `mode: "auto"` leaves compression
+   * to the host edge and keeps ETag validation on. Default: off. Needs `@vite-hub/compress`.
+   */
+  compress?: CompressOption
   /**
    * Comments on the app's pages. `true`, or an object with the Database, the SQL dialect, or `overlay: false` (no page
    * tool), turns it on, with `server/comments.ts` or else the default `defineComments()`, and turns the Database on
@@ -1555,6 +1564,22 @@ function doctorPlugin(): Plugin {
   }
 }
 
+function resolveCompressRequestPolicy(
+  option: ViteHubOptions["compress"],
+  host: ViteHubHost,
+): ResolvedCompressRequestPolicy | undefined {
+  if (!option) return undefined
+  const compressOwner = requireOptionalOwner(ownerModules.compressVite, "compress")
+  const builtPlan = compressOwner.resolveCompressPlan(option, host, { dev: false })
+  const devPlan = compressOwner.resolveCompressPlan(option, host, { dev: true })
+  if (!builtPlan || !devPlan) return undefined
+  const runtimeModule = ownModule(
+    import.meta.resolve("@vite-hub/compress/package.json"),
+    host === "node" ? "runtime/install.node" : "runtime/install",
+  )
+  return { builtPlan, devPlan, runtimeModule }
+}
+
 function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boolean, layerAliases?: Readonly<Record<string, string>>): PluginOption[] {
   if (!options || typeof options !== "object") throw viteHubErrorDiagnostics.VITE_HUB_R0085({ message: "vitehub() requires an options object." })
   const host = resolveBuildHost(options.host)
@@ -1602,6 +1627,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     ["browser", options.browser],
     ["channels", options.channels],
     ["comments", options.comments],
+    ["compress", options.compress],
     ["console agents", configuredConsole && options.agent],
     ["connections", options.connections],
     ["daemon", options.daemon],
@@ -1707,7 +1733,8 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   plugins.push(resultErrorVitePlugin(errorReport))
   plugins.push(evlogBridgeVitePlugin())
   const security = resolveSecurityPolicy(options.security)
-  plugins.push(requestPolicyVitePlugin(host, options, security))
+  const compress = resolveCompressRequestPolicy(options.compress, plan.host)
+  plugins.push(requestPolicyVitePlugin(host, options, security, compress))
   if (options.health) {
     const resolvedKV = options.kv && kvVite ? kvVite.resolveKVViteConfig(configuredKV, { hosting: kvHosting }).kv : false
     plugins.push(healthVitePlugin(options.health === true ? {} : options.health, {

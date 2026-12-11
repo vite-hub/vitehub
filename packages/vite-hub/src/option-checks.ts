@@ -30,6 +30,7 @@ const viteHubOptionForms: Readonly<Record<keyof ViteHubOptions, ViteHubOptionFor
   channels: "feature",
   cloudflare: "object",
   comments: "feature",
+  compress: "feature",
   connections: "checked-by-owner",
   console: "checked-by-owner",
   daemon: "boolean",
@@ -88,6 +89,7 @@ const movedNestedOptions: Readonly<Record<string, string>> = {
 
 const nestedOptionKeys: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ["cloudflare", new Set(["vars"])],
+  ["compress", new Set(["mode", "etag", "encodings", "threshold", "exclude", "static"])],
   ["logs", new Set(["source", "maxEntries", "maxEntryBytes"])],
   ["sandbox", new Set(["driver", "tasks"])],
   ["observability", new Set(["service", "environment", "posthog", "evlog", "papercuts", "maxPending", "browserErrors"])],

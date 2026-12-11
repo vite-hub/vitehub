@@ -4778,6 +4778,9 @@ importers:
       '@vite-hub/comments':
         specifier: workspace:*
         version: link:../comments
+      '@vite-hub/compress':
+        specifier: workspace:*
+        version: link:../compress
       '@vite-hub/connections':
         specifier: workspace:*
         version: link:../connections
