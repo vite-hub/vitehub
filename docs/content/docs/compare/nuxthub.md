@@ -26,7 +26,7 @@ Neither has a 1.0 release yet, and ViteHub's public API still changes between re
 | Blob | File system, Cloudflare R2, Vercel Blob, and S3 | Same as NuxtHub, plus Netlify Blobs, MinIO, Google Cloud Storage, and Azure Blob Storage via Files SDK, multiple named stores, and image resizing |
 | Cache | Nitro route and function caching on any unstorage driver | Nitro caching on your host or KV store, plus cache tags to invalidate related pages at once and serve stale responses on errors |
 | Extra Server Primitives | N/A | Queue, Workflows, Schedule, Sandbox, Browser, Auth, Email, Rate Limit, Realtime, Logs |
-| AI and Agents | Removed in v0.10, see [self-hosting post](https://hub.nuxt.com/changelog/self-hosting-first) | [Agent Definitions](/docs/agents), [Capabilities](/docs/agents/capabilities), and [Channels](/docs/agents/channels) |
+| AI and Agents | Removed in v0.10, see [self-hosting post](https://hub.nuxt.com/changelog/self-hosting-first) | [Agent Definitions](/docs/agents), [Capabilities](/docs/agents/capabilities), and [Channels](/docs/channels/agent-channels) |
 | Inspection | Nuxt DevTools database view | Hosted [Console](/docs/console) and `vitehub` CLI. No Nuxt DevTools integration. |
 | License | Apache-2.0 | Apache-2.0 |
 
