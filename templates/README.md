@@ -1,9 +1,10 @@
 # Templates
 
-Starter apps that developers copy. Each template is a full Nuxt app on ViteHub.
+Starter apps that developers copy. Templates cover both Vite + Nitro 3 and Nuxt on ViteHub.
 
 | Template | Path | App |
 | --- | --- | --- |
+| Starter | `templates/vite/starter` | A minimal Vite + Nitro app with KV storage and API routes. |
 | Dashboard | `templates/nuxt/dashboard` | A SaaS app with a landing page, a blog, and a signed-in dashboard. |
 | Agent | `templates/nuxt/agent` | A chat assistant with tools, memory, and channels. |
 | Jobs | `templates/nuxt/jobs` | A nightly repository reviewer that runs on a schedule. |
@@ -45,4 +46,4 @@ The run checks three things:
 - Gates: no `@nuxt/ui` or `reka-ui`, `nuxt typecheck`, and a copy in a temporary folder that installs from npm and builds. Skip them with `--no-gates`.
 - Smoke flows: `test/templates/flows.ts` has one flow for each claimed primitive. A `pending` flow fails, so a template is done only when every flow runs.
 
-Each template uses a fixed port (Dashboard 29641, Agent 29642, Jobs 29643). Set another one with `--port`.
+Each template uses a fixed port (Dashboard 29641, Agent 29642, Jobs 29643, Starter 29644). Set another one with `--port`.
