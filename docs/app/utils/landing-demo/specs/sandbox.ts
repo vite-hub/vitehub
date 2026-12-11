@@ -106,6 +106,10 @@ const spec: CodeResultSpec = {
     [
       "Node",
       "Docker"
+    ],
+    [
+      "Netlify",
+      "Vercel Sandbox"
     ]
   ],
   "off": [
