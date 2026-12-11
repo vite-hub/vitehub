@@ -1888,4 +1888,34 @@ export default function (_options, nuxt) {
     expect(stderr.output()).toContain("Unknown provision argument: --dry-run")
     expect(stderr.output()).toContain("Usage: vitehub provision status")
   })
+
+  it("keeps --version off the command graph in the built CLI entry", async () => {
+    const entry = resolve(import.meta.dirname, "../dist/index.js")
+    const source = await readFile(entry, "utf8")
+    const staticImports = [...source.matchAll(/^import\s+[^\n]+from\s+["']([^"']+)["'];?$/gm)].map(match => match[1]!)
+    expect(staticImports.every(specifier => specifier.startsWith("node:") || specifier.startsWith("./routing-args-"))).toBe(true)
+
+    const { stdout } = await execFileAsync(process.execPath, [
+      "--input-type=module",
+      "-e",
+      `
+        import { registerHooks } from "node:module"
+        const loaded = []
+        registerHooks({
+          load(url, context, nextLoad) {
+            loaded.push(url)
+            return nextLoad(url, context)
+          },
+        })
+        const { runViteHubCli } = await import(${JSON.stringify(entry)})
+        let version = ""
+        const code = await runViteHubCli({ args: ["--version"], stdout: { write: chunk => { version += String(chunk); return true } } })
+        console.log(JSON.stringify({ code, loaded, version: version.trim() }))
+      `,
+    ])
+    const result = JSON.parse(stdout.trim()) as { code: number, loaded: string[], version: string }
+    expect(result.code).toBe(0)
+    expect(result.version).toBe(cliPackageManifest.version)
+    expect(result.loaded.length).toBeLessThanOrEqual(4)
+  })
 })
