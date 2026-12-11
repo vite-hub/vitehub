@@ -19,7 +19,7 @@ import { getScheduleOccurrenceClaims, getScheduleRunStore, getScheduleRuntimeReg
 import type { Duration, LeaseStore } from "@vite-hub/runtime"
 import type { ProcessScheduleWake, ProcessWakeContext } from "../internal/process-wake-runtime.ts"
 import type { ScheduleCronRecord } from "./due.ts"
-import type { ScheduleDefinition, ScheduleDefinitionRegistry, ScheduleRunStore } from "../types.ts"
+import type { ScheduleDefinition, ScheduleDefinitionRegistry, ScheduleRunRecord, ScheduleRunStore } from "../types.ts"
 
 export interface ProcessScheduleRuntimeOptions {
   /**
@@ -253,20 +253,53 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
     if (catchUpMs <= 0) return
     const currentMinute = Math.floor((options.now?.() ?? new Date()).getTime() / minuteMs) * minuteMs
     const since = currentMinute - catchUpMs
+    const sinceDate = new Date(since)
+    const candidates: Array<{ dueIds: Set<string>, entry: StaticScheduleEntry }> = []
     for (const entry of definitions.values()) {
       try {
         const cron = scheduleCronRecord(entry)
+        const dueIds = new Set<string>()
         for (let minute = currentMinute - minuteMs; minute >= since; minute -= minuteMs) {
           const scheduledAt = new Date(minute)
-          if (!isScheduleDue(cron, scheduledAt)) continue
-          const run = await options.scheduleRunStore.getRun(toRunId("static", entry.name, scheduledAt))
-          if (!run) continue
-          if (run.status !== "queued" && run.status !== "running") continue
-          held.set(run.id, { scheduleId: entry.name, scheduledAt: run.scheduledAt })
+          if (isScheduleDue(cron, scheduledAt)) dueIds.add(toRunId("static", entry.name, scheduledAt))
         }
+        if (dueIds.size > 0) candidates.push({ dueIds, entry })
       }
       catch (error) {
         reportError(error)
+      }
+    }
+    if (!candidates.length) return
+    const queries = candidates.map(({ entry }) => ({ idPrefix: "srun_static_", scheduleId: entry.name, since: sinceDate }))
+    let results: ReadonlyArray<readonly ScheduleRunRecord[] | undefined>
+    if (candidates.length > 1 && options.scheduleRunStore.listRunsBatch) {
+      try {
+        results = await options.scheduleRunStore.listRunsBatch(queries)
+      }
+      catch (error) {
+        reportError(error)
+        return
+      }
+    }
+    else {
+      results = await Promise.all(queries.map(async (query) => {
+        try {
+          return await options.scheduleRunStore.listRuns(query)
+        }
+        catch (error) {
+          reportError(error)
+          return undefined
+        }
+      }))
+    }
+    for (let index = 0; index < candidates.length; index++) {
+      const { dueIds, entry } = candidates[index]!
+      const runs = results[index]
+      if (!runs) continue
+      for (const run of runs) {
+        if (!dueIds.has(run.id)) continue
+        if (run.status !== "queued" && run.status !== "running") continue
+        held.set(run.id, { scheduleId: entry.name, scheduledAt: run.scheduledAt })
       }
     }
   }

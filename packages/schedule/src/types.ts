@@ -132,6 +132,8 @@ export interface ScheduleRunListOptions {
   /** Maximum number of records, newest scheduled occurrence first. */
   limit?: number
   scheduleId?: string
+  /** Only records whose `scheduledAt` is at or after this time. Applied before `limit`. */
+  since?: Date
 }
 
 export interface ScheduleRunStore {

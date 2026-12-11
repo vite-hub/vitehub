@@ -241,14 +241,17 @@ export function createMemoryScheduleRunStore(): ScheduleRunStore {
 }
 
 function selectRuns(runs: ScheduleRunRecord[], options: ScheduleRunListOptions = {}): ScheduleRunRecord[] {
+  const since = options.since?.getTime()
   const selected = runs.filter(run => (options.scheduleId === undefined || run.scheduleId === options.scheduleId)
-    && (options.idPrefix === undefined || run.id.startsWith(options.idPrefix)))
+    && (options.idPrefix === undefined || run.id.startsWith(options.idPrefix))
+    && (since === undefined || run.scheduledAt.getTime() >= since))
   selected.sort((left, right) => right.scheduledAt.getTime() - left.scheduledAt.getTime())
   return options.limit === undefined ? selected : selected.slice(0, options.limit)
 }
 
 interface HistoryEntry {
   indexKey: string
+  order: string
   orderKey: string
   scheduleSegment: string
 }
@@ -343,7 +346,7 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
     for (const key of await store.keys(base)) {
       const [scheduleSegment, order, runSegment] = listedSegments(key, 3) ?? []
       if (scheduleSegment !== undefined && order !== undefined && runSegment !== undefined) {
-        entries.push({ indexKey: key, orderKey: `${order}/${runSegment}`, scheduleSegment })
+        entries.push({ indexKey: key, order, orderKey: `${order}/${runSegment}`, scheduleSegment })
       }
     }
     return entries.sort((left, right) => left.orderKey < right.orderKey ? -1 : left.orderKey > right.orderKey ? 1 : 0)
@@ -370,7 +373,10 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
 
   async function listRuns(options: ScheduleRunListOptions, history: HistoryEntry[], cache: ReadCache) {
     const scheduleSegment = options.scheduleId === undefined ? undefined : shortHash(options.scheduleId)
-    const matching = scheduleSegment === undefined ? history : history.filter(entry => entry.scheduleSegment === scheduleSegment)
+    const maxOrder = options.since === undefined ? undefined : newestFirst(options.since.getTime())
+    const matching = history.filter(entry =>
+      (scheduleSegment === undefined || entry.scheduleSegment === scheduleSegment)
+      && (maxOrder === undefined || entry.order <= maxOrder))
     const runs: ScheduleRunRecord[] = []
     let offset = 0
     while (offset < matching.length && (options.limit === undefined || runs.length < options.limit)) {

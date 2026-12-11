@@ -313,6 +313,42 @@ describe("Process Schedule Runtime", () => {
       scheduleRunStore: createMemoryScheduleRunStore(),
     })).rejects.toThrow("five-field cron expression")
   })
+
+  it("batches unfinished occurrence recovery instead of reading every minute with getRun", async () => {
+    const kv = new Map<string, unknown>()
+    const baseStore = createKVScheduleRunStore({ kvStore: {
+      delete: async key => { kv.delete(key) },
+      get: async key => kv.get(key),
+      has: async key => kv.has(key),
+      keys: async prefix => [...kv.keys()].filter(key => !prefix || key.startsWith(prefix)),
+      set: async (key, value) => { kv.set(key, value) },
+    } })
+    const oldTime = new Date("2026-11-08T09:00:00.000Z")
+    const unfinishedTime = new Date("2026-11-09T09:50:00.000Z")
+    await baseStore.createRun({ attemptCount: 1, createdAt: oldTime, id: "srun_static_alpha_2026-11-08T09:00:00.000Z", scheduleId: "alpha", scheduledAt: oldTime, status: "completed", target: "alpha", updatedAt: oldTime })
+    await baseStore.createRun({ attemptCount: 1, createdAt: unfinishedTime, id: "srun_static_alpha_2026-11-09T09:50:00.000Z", scheduleId: "alpha", scheduledAt: unfinishedTime, status: "running", target: "alpha", updatedAt: unfinishedTime })
+    const getRun = vi.fn(baseStore.getRun.bind(baseStore))
+    const listRunsBatch = vi.fn(baseStore.listRunsBatch!.bind(baseStore))
+    const scheduleRunStore = { ...baseStore, getRun, listRunsBatch }
+
+    const controller = await installProcessScheduleRuntime({
+      catchUp: "1h",
+      now: () => new Date("2026-11-09T10:00:20.000Z"),
+      registry: {
+        alpha: async () => ({ cron: "* * * * *", run: vi.fn() }),
+        beta: async () => ({ cron: "* * * * *", run: vi.fn() }),
+      },
+      scheduleRunStore,
+      timings: {
+        alpha: { cron: "* * * * *" },
+        beta: { cron: "* * * * *" },
+      },
+    })
+    await controller.close()
+
+    expect(listRunsBatch).toHaveBeenCalledOnce()
+    expect(getRun.mock.calls.length).toBeLessThan(10)
+  })
 })
 
 describe("Process Schedule Wake Driver", () => {
