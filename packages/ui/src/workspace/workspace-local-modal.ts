@@ -12,6 +12,20 @@ const storageKey = "vitehub:workspace:pm";
 
 const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 
+/** Whether the example declares a local development command. */
+export function canRunLocally(files: WorkspaceExample["files"]): boolean {
+  const text = files?.["package.json"];
+  if (!text) return false;
+  try {
+    const manifest: unknown = JSON.parse(text);
+    if (!manifest || typeof manifest !== "object" || !("scripts" in manifest)) return false;
+    const { scripts } = manifest;
+    return !!scripts && typeof scripts === "object" && "dev" in scripts && typeof scripts.dev === "string" && !!scripts.dev.trim();
+  } catch {
+    return false;
+  }
+}
+
 /** A safe folder name for the new project. */
 export function localDirectory(id: string): string {
   return id.toLowerCase().replace(/[^a-z\d]+/g, "-").replace(/^-|-$/g, "") || "vitehub-app";
@@ -43,7 +57,6 @@ export const WorkspaceLocalModal = defineComponent({
     open: { default: false, type: Boolean },
     example: { required: true, type: Object as PropType<WorkspaceExample> },
     files: { required: true, type: Object as PropType<Readonly<Record<string, string>>> },
-    edited: { default: () => [], type: Array as PropType<readonly string[]> },
     zip: { required: true, type: String },
   },
   emits: {
@@ -62,12 +75,18 @@ export const WorkspaceLocalModal = defineComponent({
       }
     }
 
+    const edited = computed(() => {
+      const base = props.example.files ?? {};
+      const paths = new Set([...Object.keys(base), ...Object.keys(props.files)]);
+      return [...paths].filter(path => base[path] !== props.files[path]).length;
+    });
     const url = ref<string>();
     let request = 0;
-    watch(() => [props.open, props.files, props.edited, props.example] as const, async ([open]) => {
+    watch(() => [props.open, props.files, props.example] as const, async ([open]) => {
       const current = ++request;
+      url.value = undefined;
       if (!open) return;
-      if (props.edited.length === 0) {
+      if (!edited.value) {
         url.value = `${location.origin}${location.pathname}?example=${encodeURIComponent(props.example.id)}`;
         return;
       }
@@ -75,7 +94,7 @@ export const WorkspaceLocalModal = defineComponent({
       if (current === request) url.value = `${location.origin}${playgroundUrl(location.pathname, code)}`;
     }, { immediate: true, deep: true });
 
-    const tooLarge = computed(() => props.edited.length > 0 && url.value !== undefined && url.value.length > playgroundLinkLimit);
+    const tooLarge = computed(() => edited.value && url.value !== undefined && url.value.length > playgroundLinkLimit);
     const dir = computed(() => localDirectory(props.example.id));
     const command = computed(() => {
       if (tooLarge.value) return localCommand(manager.value, dir.value, quote(`./${props.zip}.zip`));
@@ -89,7 +108,7 @@ export const WorkspaceLocalModal = defineComponent({
     };
 
     const note = () => {
-      const count = props.edited.length;
+      const count = edited.value;
       if (count === 0) return undefined;
       if (tooLarge.value) return `Your ${count === 1 ? "edit exceeds" : `${count} edited files exceed`} the ${playgroundLinkLimit / 1000} KB link limit. Download the zip, then run the command in the folder that holds it.`;
       return `Includes ${count} edited ${count === 1 ? "file" : "files"}.`;

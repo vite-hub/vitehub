@@ -1,3 +1,4 @@
+import { isRecord } from "../object.ts";
 import { isProjectPath } from "./paths.ts";
 
 /** Files by project-relative path. */
@@ -70,7 +71,7 @@ async function inflate(bytes: Uint8Array<ArrayBuffer>): Promise<string | undefin
  * It runs in browsers and in Node, so a build can write playground links too.
  */
 export async function encodePlaygroundLink(state: PlaygroundState, base: PlaygroundFiles = {}): Promise<string> {
-  const changed = Object.fromEntries(Object.entries(state.files).filter(([path, contents]) => base[path] !== contents));
+  const changed = Object.fromEntries(Object.entries(state.files).filter(([path, contents]) => !Object.hasOwn(base, path) || base[path] !== contents));
   const removed = Object.keys(base).filter(path => !Object.hasOwn(state.files, path));
   const payload: Payload = {
     ...state.template !== undefined && { t: state.template },
@@ -100,8 +101,8 @@ export async function decodePlaygroundDiff(code: string): Promise<PlaygroundDiff
     const text = await inflate(fromBase64Url(code))
     if (text === undefined) return undefined
     const payload: unknown = JSON.parse(text)
-    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return undefined
-    const { t, f = {}, d = [] } = payload as Payload
+    if (!isRecord(payload)) return undefined
+    const { t, f = {}, d = [] } = payload
     if ((t !== undefined && typeof t !== "string") || !isFiles(f) || !Array.isArray(d) || !d.every(path => typeof path === "string" && isProjectPath(path))) return undefined
     return { ...t !== undefined && { template: t }, files: f, deleted: d }
   }

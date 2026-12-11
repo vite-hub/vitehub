@@ -43,7 +43,7 @@ describe("examples catalog", () => {
           to: "https://github.com/vite-hub/tidepool",
         },
         builtWith: ["Daemon", "Queue", "Browser", "Schedule", "Channels", "Connections", "Database", "Blob", "Forms", "KV", "Rate Limit"],
-        website: "https://tidepool.onmax.me",
+        website: "https://tidepool.vitehub.dev",
         preview: expect.objectContaining({ kind: "screenshot", src: "/examples/tidepool.jpg" }),
       }),
       expect.objectContaining({
