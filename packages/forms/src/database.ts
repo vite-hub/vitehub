@@ -11,7 +11,7 @@ import type {
   FormAnchor,
   FormReservation,
   FormReservationPhase,
-  FormsStore,
+  FormsStoreWithReservations,
   FormStatus,
   FormSubmission,
   FormUser,
@@ -120,7 +120,7 @@ function encodePending(phase: FormReservationPhase, revision: string, data: unkn
 }
 
 function parsePending(row: Row): { phase: FormReservationPhase, revision: string, hasPayload: boolean, data: unknown } {
-  const legacy = { phase: "reserved" as FormReservationPhase, revision: `legacy:${row.updatedAt}`, hasPayload: false, data: null }
+  const legacy = { phase: "reserved" as const, revision: `legacy:${row.updatedAt}`, hasPayload: false, data: null }
   let parsed: unknown
   try {
     parsed = JSON.parse(row.data)
@@ -132,7 +132,7 @@ function parsePending(row: Row): { phase: FormReservationPhase, revision: string
     const phase: unknown = Reflect.get(parsed, "phase")
     const revision: unknown = Reflect.get(parsed, "revision")
     if ((phase === "reserved" || phase === "publishing") && typeof revision === "string" && revision.length > 0) {
-      return { phase, revision, hasPayload: true, data: Reflect.get(parsed, "data") }
+      return { phase, revision, hasPayload: Object.hasOwn(parsed, "data"), data: Reflect.get(parsed, "data") }
     }
   }
   return legacy
@@ -182,7 +182,7 @@ async function guarded<T>(action: string, run: () => Promise<T>): Promise<T> {
  * Submissions in a Drizzle Database, SQLite or Postgres. Pass a function when the Database connects per request, as D1
  * does on Cloudflare.
  */
-export function createDrizzleFormsStore(database: FormsDatabase | (() => FormsDatabase)): FormsStore {
+export function createDrizzleFormsStore(database: FormsDatabase | (() => FormsDatabase)): FormsStoreWithReservations {
   const connect = typeof database === "function" ? database : () => database
   const postgres = () => is(connect(), PgDatabase)
   // SAFETY: Both tables have the same columns and the same query builder methods, so one store serves both dialects.

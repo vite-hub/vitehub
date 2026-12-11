@@ -102,6 +102,10 @@ Custom `FormsStore` implementations must:
 
 `createFormsInbox(store)` exposes `list`, `get`, `setStatus`, and `reservations` (`list` and `resolve`), each returning `[error, data]`. Use `reservations.list()` to inspect pending reservations with age, phase, and revision, and `reservations.resolve(id, { expectedRevision, action })` with `"release"` or `"commit"` to recover a stuck reservation after a crash without silently repeating `onSubmit`.
 
+Neither age nor phase tells you whether `onSubmit` is still running or whether it performed its external action. Check the worker and any external system before resolving: `release` lets a retry run `onSubmit` again and may repeat the action; `commit` publishes the stored submission without running `onSubmit`, even if the action never happened.
+
+Reservation recovery is optional for custom stores. If the store does not implement `reservations`, both inbox recovery methods return a `FORMS_RESERVATION_RECOVERY_UNSUPPORTED` error.
+
 ## Client, Vue, and Formisch
 
 Submit from any JavaScript client with `@vite-hub/forms/client`:

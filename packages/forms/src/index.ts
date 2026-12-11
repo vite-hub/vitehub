@@ -33,6 +33,7 @@ export type {
   FormsReservationsStore,
   FormStatus,
   FormsStore,
+  FormsStoreWithReservations,
   FormSubmission,
   FormSubmitContext,
   FormUser,

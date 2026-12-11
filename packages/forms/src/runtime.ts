@@ -12,7 +12,7 @@ import { formsTableNames } from "./table-names.ts"
 import type { FormsDatabase } from "./database.ts"
 import type { FormsInbox } from "./inbox.ts"
 import type { SharedRateLimit } from "@vite-hub/internal/runtime/client-rate-limit"
-import type { FormDefinition, FormEmailMessage, FormIdentity, FormServices, FormsStore } from "./types.ts"
+import type { FormDefinition, FormEmailMessage, FormIdentity, FormServices, FormsStore, FormsStoreWithReservations } from "./types.ts"
 
 /**
  * `useDatabase()` of `@vite-hub/database/runtime/registry`, as the generated handler passes it. Without a name it returns
@@ -53,7 +53,7 @@ export type FormsSharedRateLimit = SharedRateLimit
 const installedKey = Symbol.for("vitehub.forms.installed")
 const rejectMissingStore = () => Promise.reject(new Error("[vitehub] Forms has no store."))
 
-const emptyFormsStore: FormsStore = {
+const emptyFormsStore: FormsStoreWithReservations = {
   insert: rejectMissingStore,
   insertWith: rejectMissingStore,
   list: async () => [],
@@ -66,8 +66,8 @@ const emptyFormsStore: FormsStore = {
   },
 }
 
-function createHistoricalFormsStore(database: () => FormsDatabase): FormsStore {
-  async function withStore<T>(run: (store: FormsStore) => Promise<T>, fallback: T): Promise<T> {
+function createHistoricalFormsStore(database: () => FormsDatabase): FormsStoreWithReservations {
+  async function withStore<T>(run: (store: FormsStoreWithReservations) => Promise<T>, fallback: T): Promise<T> {
     try {
       return await run(createDrizzleFormsStore(database))
     }

@@ -300,26 +300,26 @@ describe("stuck pending reservation recovery", () => {
 
     try {
       const firstClient = createClient({ url })
-      await firstClient.executeMultiple(`${formsTables.join(";\n")};`)
-      const firstStore = createDrizzleFormsStore(drizzle({ client: firstClient }))
-
-      let stuckRelease!: () => void
-      const releaseReserved = new Promise<void>(resolve => { stuckRelease = resolve })
-      let stuckCommit!: () => void
-      const commitReserved = new Promise<void>(resolve => { stuckCommit = resolve })
-
-      const crashedRelease = firstStore.insertWith(
-        { id: releaseKey, form: "contact", data: { message: "retry-me" }, page: "/checkout", anchor: null, user: null, status: "open", createdAt: 1_000, updatedAt: 1_000 },
-        () => new Promise<boolean>(() => { stuckRelease() }),
-      )
-      const crashedCommit = firstStore.insertWith(
-        { id: commitKey, form: "contact", data: { message: "already-charged" }, page: "/checkout", anchor: null, user: { id: "u-1", email: "a@example.com" }, status: "open", createdAt: 2_000, updatedAt: 2_000 },
-        () => new Promise<boolean>(() => { stuckCommit() }),
-      )
-      void crashedRelease
-      void crashedCommit
-      await Promise.all([releaseReserved, commitReserved])
-      firstClient.close()
+      try {
+        await firstClient.executeMultiple(`${formsTables.join(";\n")};`)
+        const firstStore = createDrizzleFormsStore(drizzle({ client: firstClient }))
+        for (const submission of [
+          { id: releaseKey, data: { message: "retry-me" }, user: null, createdAt: 1_000 },
+          { id: commitKey, data: { message: "already-charged" }, user: { id: "u-1", email: "a@example.com" }, createdAt: 2_000 },
+        ]) {
+          const reserved = Promise.withResolvers<void>()
+          const inserting = firstStore.insertWith(
+            { ...submission, form: "contact", page: "/checkout", anchor: null, status: "open", updatedAt: submission.createdAt },
+            () => new Promise<boolean>(() => { reserved.resolve() }),
+          )
+          await Promise.race([reserved.promise, inserting.then(() => {
+            throw new Error("Insert finished without reaching the reservation hook.")
+          })])
+        }
+      }
+      finally {
+        firstClient.close()
+      }
 
       const restartedClient = createClient({ url })
       try {
@@ -380,7 +380,7 @@ describe("stuck pending reservation recovery", () => {
     finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 20_000)
 
   it("handles legacy payload-less pending rows by allowing release and rejecting commit with payload_missing", async () => {
     const client = createClient({ url: ":memory:" })

@@ -125,7 +125,7 @@ const reservationsResolve = defineFormsOperation<{ id: string, expectedRevision:
     expectedRevision: v.pipe(v.string(), v.minLength(1)),
     action: reservationAction,
   }),
-  kind: "write",
+  kind: "destructive",
   name: "forms.reservations-resolve",
   run: async input => await unwrap((await inbox()).reservations.resolve(input.id, { expectedRevision: input.expectedRevision, action: input.action })),
 })

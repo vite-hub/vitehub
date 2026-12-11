@@ -46,6 +46,10 @@ async function attempt<T>(run: () => Promise<T>): Result<T> {
 /** The inbox of a store. */
 export function createFormsInbox(store: FormsStore, now: () => number = Date.now): FormsInbox {
   const missing = (id: string) => formsDiagnostics.FORMS_R0002({ message: `[vitehub] No form submission has the id ${JSON.stringify(id)}.` })
+  const reservations = () => {
+    if (!store.reservations) throw formsDiagnostics.FORMS_RESERVATION_RECOVERY_UNSUPPORTED()
+    return store.reservations
+  }
   return {
     list: options => attempt(() => store.list(options)),
     get: id => attempt(async () => {
@@ -60,12 +64,12 @@ export function createFormsInbox(store: FormsStore, now: () => number = Date.now
       return submission
     }),
     reservations: {
-      list: options => attempt(() => store.reservations.list({ ...options, now: now() })),
+      list: options => attempt(() => reservations().list({ ...options, now: now() })),
       resolve: (id, options) => attempt(async () => {
         if (!reservationActions.includes(options.action)) {
           throw formsDiagnostics.FORMS_RESERVATION_ACTION_INVALID({ action: JSON.stringify(options.action) })
         }
-        return await store.reservations.resolve(id, { ...options, now: now() })
+        return await reservations().resolve(id, { ...options, now: now() })
       }),
     },
   }

@@ -38,6 +38,10 @@ export const formsDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ action }: { action: string }) => `[vitehub] A form reservation action is release or commit, not ${action}.`,
       fix: "Pass `reservations.resolve()` an action of `release` or `commit`.",
     },
+    FORMS_RESERVATION_RECOVERY_UNSUPPORTED: {
+      why: "[vitehub] This Forms store does not support reservation recovery.",
+      fix: "Use a built-in Forms store or implement `reservations.list()` and `reservations.resolve()` on the custom store.",
+    },
     FORMS_SUBMISSION_STATUS_INVALID: {
       why: ({ status }: { status: string }) => `[vitehub] A form submission status is open, done, or spam, not ${status}.`,
       fix: "Pass `setStatus()` one of `open`, `done`, or `spam`.",

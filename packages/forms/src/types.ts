@@ -275,5 +275,10 @@ export interface FormsStore {
   /** Deletes the submissions that this signed-in user sent. Auth calls it when the user deletes the account. */
   deleteUser(userId: string): Promise<void>
   /** Lists and conditionally resolves stuck pending reservations. */
+  reservations?: FormsReservationsStore
+}
+
+/** A Forms store with built-in support for reservation recovery. */
+export interface FormsStoreWithReservations extends FormsStore {
   reservations: FormsReservationsStore
 }

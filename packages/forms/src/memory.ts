@@ -1,7 +1,7 @@
 import type {
   FormReservation,
   FormReservationPhase,
-  FormsStore,
+  FormsStoreWithReservations,
   FormSubmission,
   ListFormReservationsOptions,
   ResolveFormReservationOptions,
@@ -15,7 +15,7 @@ interface MemoryPendingReservation {
 }
 
 /** Submissions in memory, for tests and for a dev server without a Database. They go away when the process stops. */
-export function createMemoryFormsStore(): FormsStore {
+export function createMemoryFormsStore(): FormsStoreWithReservations {
   const rows = new Map<string, FormSubmission>()
   const pending = new Map<string, MemoryPendingReservation>()
   const copy = (submission: FormSubmission): FormSubmission => structuredClone(submission)
