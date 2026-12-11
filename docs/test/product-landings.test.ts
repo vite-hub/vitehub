@@ -67,8 +67,9 @@ function landingContract(source: string): string[] {
     if (!new RegExp(`^${heading}\\s*$`, "m").test(readerBody)) problems.push(`the page has ${heading}`);
   }
   const hosts = readerBody.match(/^## Hosts[ \t]*\n([\s\S]*?)(?=^#{1,2} |(?![\s\S]))/m)?.[1] ?? "";
+  const supportMatrix = /^::support-matrix(?:\{rows="[^"\n]+"\})?[ \t]*$/m;
   const hostTable = /^\|[^\n]+\|[ \t]*\n\|(?:[ \t]*:?-+:?[ \t]*\|)+[ \t]*\n\|[^\n]+\|/m;
-  if (!/^::support-matrix[ \t]*$/m.test(readerBody) && !hostTable.test(hosts)) {
+  if (!supportMatrix.test(hosts) && !hostTable.test(hosts)) {
     problems.push("the page has ::support-matrix or a table under ## Hosts");
   }
   if (!/^::agent-only\b/m.test(markdown)) problems.push("the page has ::agent-only");
@@ -173,10 +174,14 @@ describe("landing template v2", () => {
     expect(landingContract(v2Fixture)).toEqual([]);
   });
 
-  it("accepts a host table and rejects unsupported support matrix options", () => {
+  it("accepts a host table or a support matrix with selected rows", () => {
     const table = "| Feature | Host requirement |\n| --- | --- |\n| Local files | Runtime disk access |";
     expect(landingContract(v2Fixture.replace("::support-matrix\n::", table))).toEqual([]);
-    const unsupported = v2Fixture.replace("::support-matrix", '::support-matrix{rows="runtime-helpers"}');
+    expect(landingContract(v2Fixture.replace("::support-matrix", '::support-matrix{rows="kv,queue"}'))).toEqual([]);
+  });
+
+  it("rejects unsupported support matrix options", () => {
+    const unsupported = v2Fixture.replace("::support-matrix", '::support-matrix{features="kv"}');
     expect(landingContract(unsupported)).toEqual(["the page has ::support-matrix or a table under ## Hosts"]);
   });
 
