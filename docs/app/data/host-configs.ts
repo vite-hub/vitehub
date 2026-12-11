@@ -54,12 +54,6 @@ export const hostConfigs: Partial<Record<FeatureId, HostConfigs>> = {
     node: resend,
     vercel: resend,
   },
-  queue: {
-    cloudflare: { options: { queue: { comment: "On Cloudflare, jobs go to Cloudflare Queues", value: "true" } } },
-    netlify: { options: { queue: { comment: "On Netlify, jobs go to Async Workloads", value: "true" } } },
-    node: { options: { queue: { comment: "On Node, jobs run in the server process", value: "true" } } },
-    vercel: { options: { queue: { comment: "On Vercel, jobs go to Vercel Queues", value: "true" } } },
-  },
   rateLimit: {
     cloudflare: { options: { rateLimit: { comment: "On Cloudflare, a binding keeps counts", value: "true" } } },
     node: { options: { rateLimit: { comment: "On Node, counts stay in memory. Turn on shared KV to share them.", value: "true" } } },
