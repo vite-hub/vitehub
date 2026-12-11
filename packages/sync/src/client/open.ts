@@ -1,16 +1,16 @@
+import { syncErrors } from "../errors.ts"
 import { syncLiveRoute, syncRoute } from "../protocol.ts"
-import { knownAccount, setKnownUser } from "./account.ts"
+import { knownAccount, setKnownUser, syncIdentity } from "./account.ts"
 import { createBrowserEnvironment, postClear } from "./environment.ts"
 import { createIndexedDBStorage } from "./indexeddb.ts"
 import { createSyncLive } from "./live.ts"
 import { createMemoryStorage } from "./storage.ts"
 import { actionCalls, createSyncStore } from "./store.ts"
 import { whereKey } from "./view.ts"
-import { syncErrors } from "../errors.ts"
 
 import type { SyncRow, SyncValues } from "../protocol.ts"
 import type { SyncLive } from "./live.ts"
-import type { SyncQueuedWrite, SyncStorage } from "./storage.ts"
+import type { SyncStorage } from "./storage.ts"
 import type { SyncOptimisticAction, SyncPage, SyncStoreWithReset } from "./store.ts"
 import type { InspectSyncOutboxOptions, SyncOptions, SyncOutboxEntry, SyncOutboxInspection, SyncState, SyncStore } from "./types.ts"
 import type { SyncActionsOf, SyncName, SyncRowOf, SyncSubsetOf } from "../types.ts"
@@ -21,6 +21,7 @@ const storedRoutePrefix = "/api/_vitehub/sync"
 
 interface SharedStore {
   store: SyncStoreWithReset<SyncRow>
+  storage: SyncStorage
   users: number
 }
 
@@ -156,6 +157,7 @@ function openSync<TName extends SyncName>(name: TName, options: SyncOptions<Sync
     const fetch = options.fetch ?? defaultFetch
     const storage = storageFor(options.persist !== false)
     entry = {
+      storage,
       store: createSyncStore<SyncRow>(name, {
         url,
         id: sharedKey,
@@ -239,6 +241,7 @@ interface ClearSyncOptions {
  */
 async function clearSync(options: ClearSyncOptions = {}): Promise<void> {
   if (!isBrowser()) return
+  setKnownUser(null)
   const keepWrites = options.keepWrites === true
   for (const { store } of shared.values()) store.forget(keepWrites)
   for (const store of draining.keys()) store.forget(keepWrites)
@@ -260,20 +263,19 @@ function setSyncUser(userId: string | null): void {
 
 interface OutboxCursor {
   seq: number
-  id: string
   writeId: string
 }
 
 function encodeOutboxCursor(item: OutboxCursor): string {
-  return JSON.stringify([item.seq, item.id, item.writeId])
+  return JSON.stringify([item.seq, item.writeId])
 }
 
 function decodeOutboxCursor(cursor: string | undefined): OutboxCursor | undefined {
   if (!cursor) return undefined
   try {
     const parsed: unknown = JSON.parse(cursor)
-    if (Array.isArray(parsed) && parsed.length === 3 && typeof parsed[0] === "number" && typeof parsed[1] === "string" && typeof parsed[2] === "string") {
-      return { seq: parsed[0], id: parsed[1], writeId: parsed[2] }
+    if (Array.isArray(parsed) && parsed.length === 2 && typeof parsed[0] === "number" && Number.isSafeInteger(parsed[0]) && typeof parsed[1] === "string") {
+      return { seq: parsed[0], writeId: parsed[1] }
     }
     return undefined
   }
@@ -284,35 +286,33 @@ function decodeOutboxCursor(cursor: string | undefined): OutboxCursor | undefine
 
 function compareOutboxKey(left: OutboxCursor, right: OutboxCursor): number {
   if (left.seq !== right.seq) return left.seq - right.seq
-  if (left.id !== right.id) return left.id < right.id ? -1 : 1
   return left.writeId === right.writeId ? 0 : left.writeId < right.writeId ? -1 : 1
 }
 
-function storagesForInspect(persist: boolean | undefined): SyncStorage[] {
-  if (persist === false) return memoryStorage ? [memoryStorage] : []
-  if (persist === true) return [storageFor(true)]
-  const list: SyncStorage[] = []
-  if (indexedDBStorage || typeof indexedDB !== "undefined") list.push(storageFor(true))
-  if (memoryStorage && !list.includes(memoryStorage)) list.push(memoryStorage)
-  return list
-}
-
-function isVisibleToCaller(write: SyncQueuedWrite, metaAccount: string | undefined, known: string | null): boolean {
-  const knownHash = known?.startsWith("user:") ? known.slice(5) : null
-  if (metaAccount !== undefined) {
-    return write.account === null || write.account === metaAccount || (known !== null && write.account === known)
+async function* outboxBackends(persist: boolean | undefined) {
+  if (persist !== false && typeof indexedDB !== "undefined") {
+    const storage = storageFor(true)
+    const ids = await storage.queuedIds().catch(() => [])
+    if (storage.persisted) yield { storage, ids }
+    else {
+      if (persist !== true && memoryStorage) yield { storage: memoryStorage, ids }
+      return
+    }
   }
-  if (known !== null) return write.account === known || write.account === knownHash
-  return write.account === null
+  if (persist !== true && memoryStorage) {
+    yield { storage: memoryStorage, ids: await memoryStorage.queuedIds() }
+  }
 }
 
 /**
- * Lists queued and failed Sync outbox entries visible to the current account without exposing row payloads or action
- * arguments. Filter by `baseURL` and paginate with `cursor` and `limit`. On the server it returns an empty page.
+ * Lists queued and failed Sync writes without exposing row payloads, subset values, or action arguments. A write
+ * needs a pull from an open store that confirms the current account, or an owner set by `setSyncUser()` before its
+ * first pull. Filter by `baseURL` and paginate with `cursor` and `limit`. On the server it returns an empty page.
  * @experimental
  */
 async function inspectSyncOutbox(options: InspectSyncOutboxOptions = {}): Promise<SyncOutboxInspection> {
-  if (!isBrowser()) return { entries: [], cursor: null }
+  const identity = syncIdentity()
+  if (!isBrowser() || identity.account === null) return { entries: [], cursor: null }
   const now = options.now ?? Date.now()
   const limit = Math.min(Math.max(Math.trunc(options.limit ?? 100), 1), 500)
   const targetBase = options.baseURL === undefined ? undefined : baseOf(options.baseURL)
@@ -320,20 +320,22 @@ async function inspectSyncOutbox(options: InspectSyncOutboxOptions = {}): Promis
   const known = knownAccount()
   const items: { key: OutboxCursor, entry: SyncOutboxEntry }[] = []
 
-  for (const storage of storagesForInspect(options.persist)) {
-    const ids = await storage.queuedIds().catch(() => [])
+  for await (const { storage, ids } of outboxBackends(options.persist)) {
     for (const id of ids) {
       const { base, route } = parseStoredId(id)
       if (targetBase !== undefined && base !== targetBase) continue
-      const { meta, writes } = await storage.readQueue(id)
-      const openError = shared.get(id)?.store.getState().error ?? null
+      const { writes } = await storage.readQueue(id)
+      const active = shared.get(id)
+      const store = active && (active.storage === storage || (!active.storage.persisted && storage === memoryStorage)) ? active.store : undefined
+      const verified = store?.verifiedAccount()
+      const openError = store?.getState().error
       for (const write of writes) {
-        if (!isVisibleToCaller(write, meta?.account, known)) continue
-        const key: OutboxCursor = { seq: write.seq, id, writeId: write.id }
+        if (write.account === null || (write.account !== verified && write.account !== known)) continue
+        const key: OutboxCursor = { seq: write.seq, writeId: write.id }
         const lastError = write.error
-          ? { code: write.error.code, message: write.error.message }
+          ? { code: write.error.code, message: "Sync write failed." }
           : openError
-            ? { code: openError.code, message: openError.why }
+            ? { code: openError.code, message: "Sync could not continue." }
             : null
         items.push({
           key,
@@ -349,6 +351,7 @@ async function inspectSyncOutbox(options: InspectSyncOutboxOptions = {}): Promis
     }
   }
 
+  if (identity !== syncIdentity()) return { entries: [], cursor: null }
   items.sort((left, right) => compareOutboxKey(left.key, right.key))
   const filtered = after ? items.filter(item => compareOutboxKey(item.key, after) > 0) : items
   const pageItems = filtered.slice(0, limit)

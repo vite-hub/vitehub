@@ -195,6 +195,7 @@ type SyncOutboxEntryStatus = "queued" | "failed"
 /** Sanitized error summary for an outbox write. @experimental */
 interface SyncOutboxError {
   code: SyncClientErrorCode
+  /** A fixed summary, not the server's diagnostic text. */
   message: string
 }
 

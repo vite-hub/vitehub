@@ -2,7 +2,7 @@ import { backoffDelay, randomUUID } from "@vite-hub/internal/browser-environment
 
 import { syncErrors } from "../errors.ts"
 import { syncPushBytes, syncPushLimit } from "../protocol.ts"
-import { isProvisionalAccount, knownAccount } from "./account.ts"
+import { isProvisionalAccount, knownAccount, syncIdentity } from "./account.ts"
 import { addedWrites, applyQueueChange, applyRowChange, storageLost } from "./storage.ts"
 import { SyncError } from "./types.ts"
 import { buildView, clientError, generationOf, isActive, isOwnFailure, isPull, keyColumnOf, keyedWrite, keySourceOf, linkWrite, linkWrites, mergeTarget, pullChange, pushChange, readAnswerError, resolvedKey, retryAfterOf, toMutation, toWireError, whereKey } from "./view.ts"
@@ -63,6 +63,8 @@ interface SyncStoreWithReset<TRow, TArgs = Record<string, unknown>> extends Sync
   forget: (keepWrites?: boolean) => void
   /** Adds the optimistic functions of a later `createSync()` call that the store does not have yet. */
   addActions: (actions: Record<string, SyncOptimisticAction | undefined>) => void
+  /** The Sync account confirmed by a pull for the current page identity. */
+  verifiedAccount: () => string | undefined
 }
 
 type Answer = { ok: true, body: unknown, response: Response } | { ok: false, error: SyncError, retryAfter?: number }
@@ -215,6 +217,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
   let live = false
   let state!: SyncState<SyncRow>
   let pulled = false
+  let verified: { identity: ReturnType<typeof syncIdentity>, account: string } | undefined
   let stopped = false
   let started = false
 
@@ -769,11 +772,15 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
 
   async function pull(): Promise<boolean> {
     const mark = holdMark
+    const identity = syncIdentity()
     for (;;) {
       const sentAfter = freshSnapshot ? undefined : meta?.after
       const claim = writes.some(write => isProvisionalAccount(write.account))
-      const answer = await request(`${url}${pullQuery(claim)}`, { method: "GET", headers: { accept: "application/json" } })
-      if (!answer.ok) return fail(answer.error, answer.retryAfter)
+      const answer = await request(`${url}${pullQuery(claim || typeof identity.account === "string")}`, { method: "GET", headers: { accept: "application/json" } })
+      if (!answer.ok) {
+        if (answer.error.code === "SYNC_UNAUTHORIZED" || answer.error.code === "SYNC_FORBIDDEN") verified = undefined
+        return fail(answer.error, answer.retryAfter)
+      }
       if (!isPull(answer.body)) return fail(clientError(syncErrors.SYNC_SERVER_ERROR({ message: "The Sync route answered without a pull." })))
       if (ignoredPage(sentAfter, answer.body)) {
         freshSnapshot = true
@@ -785,6 +792,10 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       await commit(pullChange(meta, answer.body, writes, claimant), answer.body.more ? undefined : mark)
       pulled = true
       if (!answer.body.more) {
+        const authAccount = answer.body.authAccount === undefined ? answer.body.account : answer.body.authAccount
+        if (identity === syncIdentity() && identity.account !== null) {
+          verified = identity.account === undefined || identity.account === authAccount ? { identity, account: answer.body.account } : undefined
+        }
         attempts.pull = 0
         return true
       }
@@ -1111,6 +1122,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
   }
 
   function forget(keepWrites = false): void {
+    verified = undefined
     const reason = new SyncError("SYNC_CLEARED", "The Sync data was cleared before the server confirmed this write.")
     if (keepWrites) {
       if (local.length) flush(true)
@@ -1179,6 +1191,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
   }
 
   return {
+    verifiedAccount: () => verified?.identity === syncIdentity() ? verified.account : undefined,
     // SAFETY: the rows are the JSON rows of the table of `TRow`.
     getState: () => current() as SyncState<TRow>,
     subscribe(listener) {
