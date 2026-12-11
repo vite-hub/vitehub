@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { tokenize } from "./code";
+import { highlightedPreClass } from "~/utils/highlight-plain";
+import { useLandingCode } from "~/utils/landing-code";
 import { agentStory } from "./content";
 
 type Note = (typeof agentStory.notes)[number];
 
-const files = agentStory.files.map((file) => ({ ...file, lines: file.code.map(tokenize) }));
+const linesOf = await useLandingCode();
 const fileItems = agentStory.files.map((file) => ({ label: file.label, value: file.path }));
 
 const activeNote = shallowRef<Note>(agentStory.notes[0]);
@@ -70,7 +71,7 @@ function move(index: number, step: number) {
 
       <div class="min-w-0 overflow-hidden rounded-lg border border-default">
         <div class="overflow-x-auto border-b border-default px-2 [scrollbar-width:none]">
-          <UTabs v-model="activeFile" :items="fileItems" :content="false" :ui="{ trigger: 'font-mono text-xs' }" aria-label="Files" />
+          <UTabs v-model="activeFile" :items="fileItems" :content="false" class="font-mono" aria-label="Files" />
         </div>
         <div class="flex min-h-8 items-center gap-4 border-b border-default bg-muted px-3.5 font-mono text-xs text-muted">
           <Transition name="agent-swap" mode="out-in">
@@ -83,21 +84,17 @@ function move(index: number, step: number) {
         </div>
         <div id="agent-code" class="agent-code grid bg-muted">
           <pre
-            v-for="file in files"
+            v-for="file in agentStory.files"
             :key="file.path"
             class="agent-file col-start-1 row-start-1 py-3 font-mono text-[0.8125rem]/[1.7]"
             :class="{ 'is-active': file.path === activeNote.file }"
             :aria-hidden="file.path !== activeNote.file"
           ><code><span
-            v-for="(line, index) in file.lines"
+            v-for="(line, index) in linesOf(file.path, file.code)"
             :key="index"
             class="agent-line"
             :class="{ 'is-lit': isLit(file.path, index) }"
-          ><span class="agent-line-number" aria-hidden="true">{{ numberOn(file.path, index) }}</span><span class="agent-line-text"><span
-            v-for="(token, tokenIndex) in line"
-            :key="tokenIndex"
-            :class="`token-${token.kind}`"
-          >{{ token.text }}</span>{{ line.length ? "" : " " }}</span></span></code></pre>
+          ><span class="agent-line-number" aria-hidden="true">{{ numberOn(file.path, index) }}</span><span class="agent-line-text" :class="highlightedPreClass" v-html="line || ' '" /></span></code></pre>
         </div>
       </div>
     </div>
@@ -164,7 +161,7 @@ function move(index: number, step: number) {
 }
 
 .agent-line.is-lit {
-  background: var(--ui-bg-accented);
+  background: var(--vh-line-mark);
   box-shadow: inset 2px 0 0 var(--ui-text-highlighted);
 }
 
@@ -205,19 +202,6 @@ function move(index: number, step: number) {
   text-indent: -4ch;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.token-keyword,
-.token-call {
-  color: var(--ui-text-highlighted);
-}
-
-.token-keyword {
-  font-weight: 500;
-}
-
-.token-string {
-  color: var(--ui-text-toned);
 }
 
 @media (prefers-reduced-motion: reduce) {

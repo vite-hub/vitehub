@@ -161,6 +161,22 @@ const movedRuntimeDiagnosticCodes = [
   "runtime_serialized_response_invalid",
 ];
 
+const movedAgentChannelPages = {
+  "/docs/agents/channels": "/docs/channels/agent-channels",
+  "/docs/agents/channel-attachments-forms": "/docs/channels/attachments-and-forms",
+  "/docs/agents/channel-conversations": "/docs/channels/conversations",
+  "/docs/agents/channel-hooks": "/docs/channels/hooks",
+  "/docs/agents/channel-messages": "/docs/channels/messages",
+  "/docs/agents/channel-replay": "/docs/channels/replay",
+  "/docs/agents/channel-webhooks": "/docs/channels/webhooks",
+};
+
+const movedAgentGuidePages = {
+  "/docs/agents/agent-presets": "/docs/presets/inheritance",
+  "/docs/agents/ui": "/docs/ui/agent-ui",
+  "/docs/agents/web-chat": "/docs/ui/web-chat",
+};
+
 export const docsPageRedirects = {
   "/blog/agents": "/docs/getting-started/first-agent",
   "/blog/build-ai-chatbot": "/docs/agents/build-a-chat-app",
@@ -170,16 +186,8 @@ export const docsPageRedirects = {
   "/docs/agents/capabilities/code-host": "/docs/agents/capabilities/forge",
   "/docs/agents/capabilities/llm-gate": "/docs/agents/capabilities/official",
   "/docs/agents/capabilities/llm-route": "/docs/agents/capabilities/official",
-  "/docs/agents/agent-presets": "/docs/presets/inheritance",
-  "/docs/agents/channels": "/docs/channels/agent-channels",
-  "/docs/agents/channel-attachments-forms": "/docs/channels/attachments-and-forms",
-  "/docs/agents/channel-conversations": "/docs/channels/conversations",
-  "/docs/agents/channel-hooks": "/docs/channels/hooks",
-  "/docs/agents/channel-messages": "/docs/channels/messages",
-  "/docs/agents/channel-replay": "/docs/channels/replay",
-  "/docs/agents/channel-webhooks": "/docs/channels/webhooks",
-  "/docs/agents/ui": "/docs/ui/agent-ui",
-  "/docs/agents/web-chat": "/docs/ui/web-chat",
+  ...movedAgentChannelPages,
+  ...movedAgentGuidePages,
   "/docs/agents/code-host-channels": "/docs/agents/forge-channels",
   "/docs/agents/actors": "/docs/agents/trusted-invokers",
   "/docs/agents/ai-gateways": "/docs/gateways",
@@ -289,6 +297,12 @@ export function createDocsRedirectRouteRules(redirects: Record<string, string> =
 
   for (const [from, to] of Object.entries(redirects)) {
     routeRules[from] = { redirect: { status: 301, to } };
+    if (Object.hasOwn(movedAgentGuidePages, from)) {
+      routeRules[`${from}.md`] = { redirect: { status: 301, to: rawMarkdownPath(to) } };
+    }
+    if (Object.hasOwn(movedAgentChannelPages, from)) {
+      routeRules[`${from}.md`] = { redirect: { status: 301, to: rawMarkdownPath(to) } };
+    }
   }
 
   for (const [from, to] of Object.entries({
