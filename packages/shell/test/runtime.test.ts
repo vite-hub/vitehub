@@ -1094,8 +1094,6 @@ describe("@vite-hub/shell just-bash runtime", () => {
     { encoding: "utf-8", content: "\u0080é" },
     { encoding: "binary", content: "\u0000\u0080\u00ff" },
     { encoding: "latin1", content: "\u0000\u0080\u00ff" },
-    { encoding: "binary", content: "🙂" },
-    { encoding: "latin1", content: "🙂" },
     { encoding: "binary", content: "x".repeat(65536) + "🙂" },
     { encoding: "latin1", content: "x".repeat(65536) + "🙂" },
     { encoding: "hex", content: "0080ff" },

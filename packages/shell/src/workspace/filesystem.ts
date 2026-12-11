@@ -21,8 +21,13 @@ import type {
 } from "./types.ts"
 import { shellErrorDiagnostics } from "../error-diagnostics.ts"
 
+export type WorkspaceFileEncoding = BufferEncoding | "utf16le" | "utf-16le" | "ucs2" | "ucs-2"
+
 export interface WorkspaceShellFileSystem extends IFileSystem {
   readonly writeFs: boolean
+  readFile(path: string, options?: ReadFileOptions | WorkspaceFileEncoding): Promise<string>
+  writeFile(path: string, content: FileContent, options?: WriteFileOptions | WorkspaceFileEncoding): Promise<void>
+  appendFile(path: string, content: FileContent, options?: WriteFileOptions | WorkspaceFileEncoding): Promise<void>
 }
 
 export interface WritableWorkspaceFsOptions {
@@ -45,11 +50,11 @@ interface DirentEntry {
 }
 
 interface ReadFileOptions {
-  encoding?: BufferEncoding | null
+  encoding?: WorkspaceFileEncoding | null
 }
 
 interface WriteFileOptions {
-  encoding?: BufferEncoding
+  encoding?: WorkspaceFileEncoding
 }
 
 function createEscapeError(path: string) {
@@ -60,7 +65,11 @@ function createReadonlyError() {
   return shellErrorDiagnostics.SHELL_R0014({ message: "[vitehub] Workspace filesystem is read-only." })
 }
 
-function toShellContent(content: ShellContent, encoding?: BufferEncoding): Uint8Array {
+function isUtf16Encoding(encoding?: WorkspaceFileEncoding | null): boolean {
+  return encoding === "utf16le" || encoding === "utf-16le" || encoding === "ucs2" || encoding === "ucs-2"
+}
+
+function toShellContent(content: ShellContent, encoding?: WorkspaceFileEncoding): Uint8Array {
   if (typeof content !== "string") return content
   if (encoding === "base64") {
     const decoded = atob(content)
@@ -76,18 +85,27 @@ function toShellContent(content: ShellContent, encoding?: BufferEncoding): Uint8
     return bytes
   }
   if (encoding === "binary" || encoding === "latin1") {
-    if (content.length <= 65536) return Uint8Array.from(content, char => char.charCodeAt(0))
     const bytes = new Uint8Array(content.length)
     for (let index = 0; index < content.length; index++) bytes[index] = content.charCodeAt(index)
+    return bytes
+  }
+  if (isUtf16Encoding(encoding)) {
+    const bytes = new Uint8Array(content.length * 2)
+    for (let index = 0; index < content.length; index++) {
+      const codeUnit = content.charCodeAt(index)
+      bytes[index * 2] = codeUnit & 0xFF
+      bytes[index * 2 + 1] = codeUnit >>> 8
+    }
     return bytes
   }
   return new TextEncoder().encode(content)
 }
 
-function decodeContent(content: Uint8Array, encoding?: BufferEncoding | null) {
+function decodeContent(content: Uint8Array, encoding?: WorkspaceFileEncoding | null) {
   if (encoding === "base64") return Buffer.from(content).toString("base64")
   if (encoding === "hex") return Buffer.from(content).toString("hex")
   if (encoding === "latin1" || encoding === "binary") return Buffer.from(content).toString(encoding)
+  if (isUtf16Encoding(encoding)) return Buffer.from(content).toString("utf16le")
   return new TextDecoder().decode(content)
 }
 
@@ -157,7 +175,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
     this.writeFs = writeFs
   }
 
-  async readFile(path: string, options?: ReadFileOptions | BufferEncoding): Promise<string> {
+  async readFile(path: string, options?: ReadFileOptions | WorkspaceFileEncoding): Promise<string> {
     return decodeContent(await this.readFileBuffer(path), typeof options === "string" ? options : options?.encoding)
   }
 
@@ -168,7 +186,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
     return toShellContent(content)
   }
 
-  async writeFile(path: string, content: FileContent, options?: WriteFileOptions | BufferEncoding): Promise<void> {
+  async writeFile(path: string, content: FileContent, options?: WriteFileOptions | WorkspaceFileEncoding): Promise<void> {
     if (this.#isDevNull(path)) return
     const workspace = this.#requireWritable()
     const relativePath = this.#toRelativePath(path)
@@ -177,7 +195,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
     await this.#recordAddedPath(relativePath)
   }
 
-  async appendFile(path: string, content: FileContent, options?: WriteFileOptions | BufferEncoding): Promise<void> {
+  async appendFile(path: string, content: FileContent, options?: WriteFileOptions | WorkspaceFileEncoding): Promise<void> {
     if (this.#isDevNull(path)) return
     const workspace = this.#requireWritable()
     const relativePath = this.#toRelativePath(path)
