@@ -138,7 +138,6 @@ export function createDurableFailureDeadline(timeout: number): DurableFailureDea
 function durableFailureTimeoutError(timeout: number): Error & { isRetryable: false } {
   return Object.assign(
     agentDiagnostics.AGENT_R0435({ message: `Durable chat error fallback delivery timed out after ${timeout}ms.` }),
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
     { isRetryable: false as const },
   )
 }
@@ -200,7 +199,7 @@ export async function resolveDurableFailureFinishExtensions<
 ): Promise<AgentFinishExtensions> {
   return await runWithinDurableFailureDeadline(
     deadline,
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+    // SAFETY: Finish extension providers accept the erased AgentFinishEvent shape without generics.
     async () => await createAgentInvocationExtensions(event as never, providers),
   )
 }
@@ -307,10 +306,10 @@ export function provisionalFinishEvent<
   context: InvocationRunContext<TRuntimeConfig, CALL_OPTIONS>,
   eventBase: Omit<AgentFinishEvent<TRuntimeConfig, CALL_OPTIONS>, "extensions">,
 ): AgentFinishEvent<TRuntimeConfig, CALL_OPTIONS> {
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+  // SAFETY: The provisional finish event supplies a stub extensions getter until real extensions resolve.
   return {
     ...eventBase,
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+    // SAFETY: The empty getter stub satisfies AgentFinishExtensions before any finish extension runs.
     extensions: asUnknownBoundary({ get: () => undefined }) as AgentFinishExtensions,
   } as AgentFinishEvent<TRuntimeConfig, CALL_OPTIONS>
 }
@@ -346,7 +345,7 @@ export async function deliverUnpreparedWorkflowFailure<TRuntimeConfig extends Ag
   input: AgentRunInput<CALL_OPTIONS>,
   error: unknown,
 ): Promise<void> {
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+  // SAFETY: Workflow execution tags the runtime context with this private symbol when active.
   if (!(context as AgentRuntimeContext & { [agentWorkflowExecutionContextKey]?: boolean })[agentWorkflowExecutionContextKey]) return
   const options = getChatCapabilityOptions(definition?.capabilities || [])
   if (!options) return
@@ -367,11 +366,11 @@ export async function deliverUnpreparedWorkflowFailure<TRuntimeConfig extends Ag
       toolResults: [],
     }, async resolution => await resolution)
     if (abortSignal.aborted || !intents.length) return
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+    // SAFETY: Unprepared workflow failure delivery passes the minimal invocation fields needed by channel effects.
     await applyChannelDeliveryEffectIntents({
       channels: definition?.channels,
       context: invocationContext,
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+      // SAFETY: Agent hooks conform to AgentHookObserverHooks for delivery effect observation.
       hooks: definition?.hooks as AgentHookObserverHooks | undefined,
       input: { ...input, abortSignal },
       invoker,
