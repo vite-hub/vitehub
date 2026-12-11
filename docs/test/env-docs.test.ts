@@ -16,8 +16,10 @@ import {
 } from "typescript";
 import { describe, expect, it } from "vitest";
 
+import { toRawMarkdown } from "../../packages/docs/src/raw";
 import { frameworkView } from "../../packages/docs/src/runnable/build";
 import envLandingDemo from "../app/utils/landing-demo/specs/env";
+import { expandLandingDemos } from "../modules/vitehub-docs/landing-demo-markdown";
 
 const docsRoot = resolve(import.meta.dirname, "..");
 const canonicalPages = [
@@ -27,6 +29,17 @@ const canonicalPages = [
   "content/docs/env/server-api.md",
   "content/docs/reference/config-options.md",
 ] as const;
+
+it("keeps the Env configs and browser and server examples in plain Markdown", async () => {
+  const page = await readFile(resolve(docsRoot, canonicalPages[0]), "utf8");
+  const raw = toRawMarkdown(expandLandingDemos(page));
+  expect(raw).toContain(`\`\`\`ts [nuxt.config.ts]\n${envLandingDemo.config!.nuxt}\n\`\`\``);
+  expect(raw).toContain(`\`\`\`ts [vite.config.ts]\n${envLandingDemo.config!.vite}\n\`\`\``);
+  expect(raw).toContain("```ts [src/app.ts]\nimport { usePublicEnv } from '#vitehub/env/public'");
+  for (const { path, code } of envLandingDemo.files) {
+    expect(raw).toContain(`\`\`\`ts [${path}]\n${code}\n\`\`\``);
+  }
+});
 
 function typescriptExamples(markdown: string) {
   return [...markdown.matchAll(/^```(?:ts|typescript)(?: \[[^\]]+\])?\n([\s\S]*?)^```$/gm)].map(

@@ -8,7 +8,7 @@ navigation.order: 1
 icon: i-lucide-key-round
 ---
 
-::product-hero{install="vitehub add env" headline="Declare typed settings and secrets once." tagline="Parse host strings into typed values with `usePublicEnv()` and `useServerEnv()` from `vite-hub/env`."}
+::product-hero{install="vitehub add env" headline="Declare typed settings and secrets once." tagline="Read typed values with `usePublicEnv()` from `#vitehub/env/public` in the browser and `useServerEnv()` from `vite-hub/env` on the server."}
   :landing-demo{name="env"}
 ::
 
@@ -38,7 +38,7 @@ icon: i-lucide-key-round
 ## Limits
 
 - Public Env is fixed at build time and readable in client bundles. Put secrets only in Server Env.
-- `seal()` and `unseal()` require a secret of at least 32 characters and reject a zero `ttl`.
+- `seal()` and `unseal()` require a secret of at least 32 characters. `seal()` rejects a zero `ttl`.
 - Accessors throw `ENV_NOT_GENERATED` outside a Vite build. On Cloudflare, Server Env checks run on the first request of each isolate.
 
 See [Limits and errors](/docs/env/limits-and-errors).
