@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { timeZoneOffsets, utcCronForTimeZone } from "../src/internal/time-zone-cron.ts"
 import { isScheduleDue } from "../src/runtime/due.ts"
@@ -31,6 +31,25 @@ describe("UTC cron for a time zone", () => {
 
   it("needs no UTC cron for a time zone that is always UTC", () => {
     expect(utcCronForTimeZone("0 3 * * *", "Etc/UTC", builtAt)).toBeUndefined()
+  })
+
+  it("shares time zone offset samples across distinct expressions for the same zone and UTC date", () => {
+    const date = new Date("2027-03-01T00:00:00Z")
+    const formatSpy = vi.spyOn(Intl.DateTimeFormat.prototype, "formatToParts")
+    try {
+      expect(utcCronForTimeZone("0 9 * * *", "Europe/Paris", date)).toBe("0 7,8 * * *")
+      const firstCalls = formatSpy.mock.calls.length
+      expect(firstCalls).toBe(733)
+      expect(utcCronForTimeZone("15 10 * * *", "Europe/Paris", date)).toBe("15 8,9 * * *")
+      expect(utcCronForTimeZone("30 11 * * *", "Europe/Paris", date)).toBe("30 9,10 * * *")
+      expect(formatSpy.mock.calls.length).toBe(firstCalls)
+      const offsets = timeZoneOffsets("Europe/Paris", date)
+      offsets.push(999)
+      expect(timeZoneOffsets("Europe/Paris", date)).toEqual([60, 120])
+    }
+    finally {
+      formatSpy.mockRestore()
+    }
   })
 })
 
