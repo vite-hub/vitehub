@@ -384,6 +384,5 @@ export function formatGitHubReleaseBody(release) {
     lines.push("")
   }
 
-  lines.push(`Full release notes and primitive filters: https://vitehub.dev/releases#${release.version}`)
   return `${lines.join("\n").trimEnd()}\n`
 }

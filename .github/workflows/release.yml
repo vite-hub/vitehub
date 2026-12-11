@@ -85,7 +85,10 @@ jobs:
           if (publish && existsSync(notesPath)) {
             try {
               const release = parseReleaseFile(readFileSync(notesPath, "utf8"), filename)
-              if (!validateRelease(release, filename).length) notes = formatGitHubReleaseBody(release)
+              if (!validateRelease(release, filename).length) {
+                const body = formatGitHubReleaseBody(release).trimEnd()
+                notes = `${body}\n\nFull release notes and primitive filters: https://vitehub.dev/releases#${release.version}\n`
+              }
             }
             catch {
               console.warn("::warning::Could not read curated release notes; GitHub release will use fallback notes.")

@@ -90,6 +90,6 @@ describe("docs/releases", () => {
     expect(body).toContain("## Breaking Changes")
     expect(body).toContain("## Enhancements")
     expect(body).toContain("## Performance")
-    expect(body).toContain("https://vitehub.dev/releases#v0.12.0")
+    expect(body).not.toContain("https://vitehub.dev/releases")
   })
 })

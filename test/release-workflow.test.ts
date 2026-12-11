@@ -434,7 +434,9 @@ describe("release workflow artifact handoff", () => {
       })
       expect(fromCheckedIn.body).toContain("### Portable capabilities, Date instants, and runtime bundle cuts")
       expect(fromCheckedIn.body).toContain("## Breaking Changes")
-      expect(fromCheckedIn.body).toContain("https://vitehub.dev/releases#v0.11.0")
+      expect(fromCheckedIn.body.match(/^Full release notes and primitive filters: .*$/gm)).toEqual([
+        "Full release notes and primitive filters: https://vitehub.dev/releases#v0.11.0",
+      ])
       expect(fromCheckedIn.stdout).toContain("::warning::Previous release tag v0.10.0 is missing docs/releases/v0.10.0.md.")
     })
 
