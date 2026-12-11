@@ -187,9 +187,9 @@ export function createAuthNitroConfig(plugin: AuthVitePlugin, options: {
     ...(options.serverDirs ? { [VITEHUB_SERVER_DIRS]: options.serverDirs } : {}),
     ...(options.nuxtDiscovery ? { [VITEHUB_NUXT_AUTH_DISCOVERY]: options.nuxtDiscovery } : {}),
   }
-  // SAFETY: This hook mutates the supplied Nitro config because Vite concatenates returned arrays.
   if (plugin.config && typeof plugin.config === "function") {
     const dev = options.nitro.dev === true
+    // SAFETY: This hook mutates the supplied Nitro config because Vite concatenates returned arrays.
     plugin.config.call({} as never, viteConfig, { command: dev ? "serve" : "build", isPreview: false, isSsrBuild: true, mode: dev ? "development" : "production" })
   }
   return viteConfig.nitro
