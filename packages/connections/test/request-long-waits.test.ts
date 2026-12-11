@@ -121,6 +121,20 @@ it("preserves a 30d request timeout across chained timers without firing early",
   expect((error as DOMException).name).toBe("TimeoutError")
   expect(vi.getTimerCount()).toBe(0)
 })
+
+it("clears the rearmed request timeout when the request completes", async () => {
+  const scheduler = createRequestScheduler()
+  const policy = scheduler.resolve("items", { timeout: "30d" })
+  const { promise, resolve } = Promise.withResolvers<Response>()
+  const sent = scheduler.send(policy, {}, () => promise)
+
+  await vi.advanceTimersByTimeAsync(delayMs)
+  expect(vi.getTimerCount()).toBe(1)
+
+  resolve(new Response(null, { status: 204 }))
+  expect((await sent).status).toBe(204)
+  expect(vi.getTimerCount()).toBe(0)
+})
 })
 
 describe("real timers", () => {
