@@ -105,7 +105,9 @@ export function createPortableRedisKeyLister(provider: string, scan: (cursor: st
           }
         }
       } while (seen.size < limit && next !== "0")
-      batch.push(...[...added].sort())
+      for (const key of [...added].sort()) {
+        batch.push(key)
+      }
     }
     const keys = batch.slice(0, limit)
     const overflow = batch.slice(limit)

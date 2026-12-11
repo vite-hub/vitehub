@@ -837,10 +837,11 @@ describe("kv runtime", () => {
 
     const first = await driver.listKeys({ limit: 2 })
     await expect(driver.listKeys({ cursor: first.cursor, limit: 2 })).resolves.toEqual({
-      keys: ["c"],
-      cursor: expect.any(String),
+      keys: ["c", "changed"],
     })
-    expect(upstashScan).toHaveBeenCalledOnce()
+    expect(upstashScan).toHaveBeenCalledTimes(2)
+    expect(upstashScan).toHaveBeenNthCalledWith(1, "0", { count: 2, match: "app:*" })
+    expect(upstashScan).toHaveBeenNthCalledWith(2, "7", { count: 2, match: "app:*" })
   })
 
   it("rejects a malformed Upstash cursor", async () => {
