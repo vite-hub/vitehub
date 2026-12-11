@@ -291,10 +291,20 @@ const applicationFeatures: SupportMatrixGroup = {
       "Variables are validated at build and in the Nitro output of the selected host.",
       "Nitro runtime",
     )),
+    featureRow("forge", "GitHub, GitLab, Forgejo, and Gitea identities", cell(
+      "available",
+      "Runs on every Nitro host over HTTP using server environment credentials.",
+      "GitHub / GitLab / Forgejo / Gitea",
+    )),
     featureRow("forms", "Validated forms with inbox storage", cell(
       "package",
       "Form routes and inbox storage run through the generated Nitro handlers and Database.",
       "Host database",
+    )),
+    featureRow("gateways", "Shared AI gateway objects", cell(
+      "available",
+      "Runs on every Nitro host over fetch with no extra runtime requirement.",
+      "HTTP",
     )),
     featureRow("i18n", "Source-text messages in the request locale", cell(
       "available",
