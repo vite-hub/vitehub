@@ -10,6 +10,8 @@ import {
 
 type MatrixRow = SupportMatrixRow & { cells: SupportMatrixCell[]; group: string };
 
+const props = defineProps<{ rows?: string }>();
+const selectedRows = computed(() => new Set(props.rows?.split(",").map((id) => id.trim()).filter(Boolean)));
 const hosts = supportMatrixHosts;
 const coverageGroup = "Server primitives";
 const NuxtLink = resolveComponent("NuxtLink");
@@ -22,7 +24,7 @@ const highlighted = computed(() => hosts.findIndex((host) => host.id === route.q
 const groups = computed(() =>
   supportMatrixGroups.map((group) => ({
     ...group,
-    rows: group.rows.map(
+    rows: group.rows.filter((row) => !selectedRows.value.size || selectedRows.value.has(row.id)).map(
       (row): MatrixRow => ({
         ...row,
         group: group.label,
@@ -34,7 +36,7 @@ const groups = computed(() =>
 const rows = computed(
   () => new Map(groups.value.flatMap((group) => group.rows.map((row) => [row.id, row]))),
 );
-const total = supportMatrixGroups.reduce((count, group) => count + group.rows.length, 0);
+const total = computed(() => rows.value.size);
 
 const visible = computed(() => {
   const needle = filter.value.trim().toLowerCase();
@@ -54,7 +56,7 @@ const visible = computed(() => {
 });
 const status = computed(
   () =>
-    `${visible.value.reduce((count, group) => count + group.rows.length, 0)} of ${total} rows shown`,
+    `${visible.value.reduce((count, group) => count + group.rows.length, 0)} of ${total.value} rows shown`,
 );
 
 const headerHeight = `calc(${Math.max(...hosts.map((host) => host.label.length))}ch * 0.71 + 3.5rem)`;
@@ -110,7 +112,7 @@ function describe(cell: SupportMatrixCell) {
 
 <template>
   <div class="not-prose my-8">
-    <div class="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3">
+    <div v-if="!selectedRows.size" class="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3">
       <UInput
         v-model="filter"
         icon="i-lucide-search"
@@ -252,7 +254,7 @@ function describe(cell: SupportMatrixCell) {
           </tr>
         </tbody>
 
-        <tfoot>
+        <tfoot v-if="!selectedRows.size">
           <tr>
             <th
               scope="row"

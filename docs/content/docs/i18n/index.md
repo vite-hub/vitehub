@@ -9,7 +9,11 @@ navigation.order: 1
 icon: i-ph-translate-light
 ---
 
-::product-hero{install="vitehub add i18n" headline="Translate Vue and server text without keys." tagline="Write source text with `t` and `plural()` from `vite-hub/i18n` and `<Trans>` in Vue. Serve each request's locale."}
+::product-hero{headline="Translate Vue and server text without keys." tagline="Write source text with `t` and `plural()` from `vite-hub/i18n` and `<Trans>` in Vue. Serve each request's locale."}
+---
+install: >-
+  vitehub add i18n --option 'i18n.locales=["en","es"]'
+---
   :landing-demo{name="i18n"}
 ::
 
@@ -38,7 +42,7 @@ Requires Nitro 3 with request async context.
 
 ## Limits
 
-- Nitro 3 only (Nuxt 4.7+ or Nuxt 5); older hosts fail with `I18N_UNSUPPORTED_HOST`. On Nuxt 4.7, `i18n.workspace` is unsupported.
+- Use Vite with Nitro 3, Nuxt 4.7+ with `nitro`, or Nuxt 5. On Nuxt 4.7, `i18n.workspace` is unsupported.
 - Workspace catalogs poll the `published` head at most once every 5 seconds. The live catalog route ignores the app base URL.
 - `save()` rejects messages exceeding 256 distinct tag sequences per ICU branch expansion with `I18N_INVALID_TRANSLATION`.
 

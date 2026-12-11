@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
+import { parseMarkdown } from "comark";
 import { describe, expect, it } from "vitest";
 import { parseDocument } from "yaml";
 
@@ -26,15 +27,19 @@ function usesV2Template(source: string): boolean {
 
 const v2Landings = indexPages.filter(({ source }) => usesV2Template(source));
 
-function heroAttribute(source: string, name: string): string | undefined {
-  const hero = source.match(/^::product-hero\{([^\n]*)\}\s*$/m)?.[1] ?? "";
-  return hero.match(new RegExp(`(?:^|\\s)${name}="([^"]*)"`))?.[1];
+async function productHero(source: string) {
+  const { nodes } = await parseMarkdown(source, { autoClose: true });
+  return nodes.find((node) => typeof node !== "string" && node[0] === "product-hero");
+}
+
+function withoutHeroProps(source: string): string {
+  return source.replace(/^(::product-hero[^\n]*\n)---[ \t]*\n[\s\S]*?^---[ \t]*\n/gm, "$1");
 }
 
 const wordsOf = (text: string) => text.split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word));
 
 function proseWords(source: string): number {
-  const body = source
+  const body = withoutHeroProps(source)
     .split("\n")
     .filter((line) => !line.trim().startsWith(":") && !/^\s*\|(?:\s*:?-+:?\s*\|)+\s*$/.test(line))
     .join("\n")
@@ -44,7 +49,7 @@ function proseWords(source: string): number {
   return wordsOf(body).length;
 }
 
-function landingContract(source: string): string[] {
+async function landingContract(source: string): Promise<string[]> {
   const header = landingHeader(source);
   const markdown = source
     .slice(header?.[0].length ?? 0)
@@ -52,15 +57,16 @@ function landingContract(source: string): string[] {
     .replace(/^ {0,3}((`|~)\2{2,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1\2*[ \t]*$|(?![\s\S]))/gm, "");
   const readerBody = markdown.replace(/^::agent-only[ \t]*\n[\s\S]*?^::[ \t]*$/gm, "");
   const problems: string[] = [];
-  if (!/^::product-hero(?:[{ \t]|$)/m.test(readerBody)) {
+  const hero = await productHero(readerBody);
+  if (!hero || typeof hero === "string") {
     problems.push("the page has ::product-hero");
   } else {
-    const headline = heroAttribute(readerBody, "headline");
-    const tagline = heroAttribute(readerBody, "tagline");
-    if (!headline || wordsOf(headline).length > 8) problems.push("the hero headline has 1 to 8 words");
-    if (!tagline || wordsOf(tagline).length > 20) problems.push("the hero tagline has 1 to 20 words");
-    if (!heroAttribute(readerBody, "install")) problems.push("the hero sets install");
-    if (!/^::product-hero\{[^\n]*\}\s*\n\s+:landing-demo\{name="[\w-]+"\}\s*\n::\s*$/m.test(readerBody)) problems.push("the hero holds a :landing-demo");
+    const [, { headline, tagline, install }, demo] = hero;
+    if (typeof headline !== "string" || !headline || wordsOf(headline).length > 8) problems.push("the hero headline has 1 to 8 words");
+    if (typeof tagline !== "string" || !tagline || wordsOf(tagline).length > 20) problems.push("the hero tagline has 1 to 20 words");
+    if (typeof install !== "string" || !install.trim()) problems.push("the hero sets install");
+    if (hero.length !== 3 || !demo || typeof demo === "string" || demo[0] !== "landing-demo" ||
+      typeof demo[1].name !== "string" || !/^[\w-]+$/.test(demo[1].name)) problems.push("the hero holds a :landing-demo");
   }
   if (/^::code-tree\b/m.test(readerBody)) problems.push("no ::code-tree repeats the demo code");
   for (const heading of ["## Use it when", "## Limits", "## Next"]) {
@@ -101,7 +107,8 @@ describe("product landings", () => {
 
   it.each(landings)("$path has one hero that holds only its code", ({ source }) => {
     expect(source.match(/^::product-hero/gm)).toHaveLength(1);
-    const stray = block(source, "product-hero").filter((line) => line.trim() && !line.startsWith("  "));
+    const stray = block(withoutHeroProps(source.replaceAll("\r\n", "\n")), "product-hero")
+      .filter((line) => line.trim() && !line.startsWith("  "));
     expect(stray).toEqual([]);
   });
 
@@ -146,35 +153,35 @@ ${"Words only an agent reads. ".repeat(80)}
 `;
 
 describe("landing template v2", () => {
-  it("selects opted-in pages even without a hero or install command", () => {
+  it("selects opted-in pages even without a hero or install command", async () => {
     const noHero = v2Fixture.replace(/^::product-hero[^\n]*\n[^\n]*\n::\n/m, "");
     const noInstall = v2Fixture.replace('install="vitehub add kv" ', "");
     const legacy = v2Fixture.replace("landingTemplate: v2\n", "") + "\nlandingTemplate: v2\n";
     expect([v2Fixture, noHero, noInstall, legacy].filter(usesV2Template)).toEqual([v2Fixture, noHero, noInstall]);
-    expect(landingContract(noHero)).toEqual(["the page has ::product-hero"]);
-    expect(landingContract(noInstall)).toEqual(["the hero sets install"]);
+    expect(await landingContract(noHero)).toEqual(["the page has ::product-hero"]);
+    expect(await landingContract(noInstall)).toEqual(["the hero sets install"]);
   });
 
-  it("requires reader-facing sections outside examples and agent-only text", () => {
+  it("requires reader-facing sections outside examples and agent-only text", async () => {
     const hidden = v2Fixture
       .replace("## Limits", "~~~md\n## Limits\n~~~")
       .replace('::support-matrix{features="kv"}\n::\n', "")
       .replace("::agent-only\n", '::agent-only\n::support-matrix{features="kv"}\n');
-    expect(landingContract(hidden)).toEqual(["the page has ## Limits", "the page has ::support-matrix"]);
+    expect(await landingContract(hidden)).toEqual(["the page has ## Limits", "the page has ::support-matrix"]);
   });
 
-  it("accepts a page that follows the template", () => {
-    expect(landingContract(v2Fixture)).toEqual([]);
+  it("accepts a page that follows the template", async () => {
+    expect(await landingContract(v2Fixture)).toEqual([]);
   });
 
-  it("names each part that a page leaves out", () => {
+  it("names each part that a page leaves out", async () => {
     const broken = v2Fixture
       .replace('install="vitehub add kv" ', "")
       .replace("## Limits", "## Limitations")
       .replace("::support-matrix", "::support-table")
       .replace(/::agent-only[\s\S]*?\n::\n/, "")
       .replace("::\n\n## Use it when", "::\n\n::code-tree{feature=\"kv\"}\n::\n\n## Use it when");
-    expect(landingContract(broken)).toEqual([
+    expect(await landingContract(broken)).toEqual([
       "the hero sets install",
       "no ::code-tree repeats the demo code",
       "the page has ## Limits",
@@ -183,16 +190,22 @@ describe("landing template v2", () => {
     ]);
   });
 
-  it("counts prose without code, frontmatter, or agent-only text", () => {
+  it("counts prose without code, frontmatter, or agent-only text", async () => {
     const long = v2Fixture.replace("## Limits", `${"More words here. ".repeat(40)}\n\n## Limits`);
-    expect(landingContract(long)).toEqual([expect.stringMatching(/^the prose has 90 to 180 words, not \d+$/)]);
+    expect(await landingContract(long)).toEqual([expect.stringMatching(/^the prose has 90 to 180 words, not \d+$/)]);
     const list = v2Fixture.replace("## Limits", `${"- A list item counts.\n".repeat(40)}\n## Limits`);
-    expect(landingContract(list)).toEqual([expect.stringMatching(/^the prose has 90 to 180 words, not \d+$/)]);
+    expect(await landingContract(list)).toEqual([expect.stringMatching(/^the prose has 90 to 180 words, not \d+$/)]);
     const code = v2Fixture.replace("## Limits", `\`\`\`ts\n${"const value = 1\n".repeat(80)}\`\`\`\n\n## Limits`);
-    expect(landingContract(code)).toEqual([]);
+    expect(await landingContract(code)).toEqual([]);
   });
 
-  it.each(v2Landings)("$path follows the landing template", ({ source }) => {
-    expect(landingContract(source)).toEqual([]);
+  it.each(v2Landings)("$path follows the landing template", async ({ source }) => {
+    expect(await landingContract(source)).toEqual([]);
+  });
+
+  it("preserves the JSON locale list in the i18n install command", async () => {
+    const source = readFileSync(resolve(docsRoot, "i18n/index.md"), "utf8");
+    const hero = await productHero(source);
+    expect(hero?.[1]).toHaveProperty("install", `vitehub add i18n --option 'i18n.locales=["en","es"]'`);
   });
 });
