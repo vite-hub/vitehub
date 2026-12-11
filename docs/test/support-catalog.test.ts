@@ -10,6 +10,7 @@ import {
   supportLevel,
   supportMatrixCatalogHosts,
   supportMatrixGroups,
+  supportMatrixGroupsFor,
 } from "../app/data/support-matrix";
 
 const catalogGroups = ["server-primitives", "application-features"] as const;
@@ -31,6 +32,24 @@ function generatedTable(page: string, anchor: string): string | undefined {
 }
 
 describe("support matrix and feature catalog", () => {
+  it("shows only queued Webhooks support on the Webhooks landing page", () => {
+    const page = readFileSync(resolve(import.meta.dirname, "../content/docs/webhooks/index.md"), "utf8");
+    const scope = /^::support-matrix\{scope="(webhooks)"\}$/m.exec(page)?.[1];
+    expect(scope).toBe("webhooks");
+    const rows = supportMatrixGroupsFor(scope === "webhooks" ? scope : undefined).flatMap((group) => group.rows);
+    expect(rows.map((row) => row.id)).toEqual(["webhooks"]);
+    expect(rows[0]?.values).toMatchObject({
+      local: { status: "local", display: "Dev Queue + SQLite" },
+      node: { status: "package", display: "Local Queue + SQLite or libSQL" },
+      cloudflare: { status: "package", display: "Cloudflare Queues + D1" },
+      vercel: { status: "package", display: "Vercel Queues + libSQL" },
+      netlify: { status: "none" },
+      deno: { status: "none" },
+    });
+    expect(rows[0]?.description).toContain("Postgres is not supported");
+    expect(supportMatrixGroupsFor()).toBe(supportMatrixGroups);
+  });
+
   it("has one row for every catalog feature", () => {
     const ids = catalogRows().map((row) => rowFeatures[row.id] ?? row.id);
     expect(ids.sort()).toEqual([...featureIds].sort());

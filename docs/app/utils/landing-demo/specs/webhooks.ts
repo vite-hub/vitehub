@@ -13,6 +13,10 @@ const spec: CodeResultSpec = {
     {
       "path": "server/comments.ts",
       "code": "import { defineComments } from 'vite-hub/comments'\nimport { sendWebhook } from 'vite-hub/webhooks'\n\n// 10 comments in 30 minutes give one delivery with the last body\nexport const comments = defineComments({\n  onComment: async ({ thread, message }) => {\n    const [error] = await sendWebhook('t3', { thread: thread.id, message: message.body }, { event: 'comments.comment' })\n    if (error) console.error(error)\n  },\n})"
+    },
+    {
+      "path": ".env",
+      "code": "T3_WEBHOOK_URL=https://example.com/hooks/vitehub\nT3_WEBHOOK_SECRET=..."
     }
   ],
   "code": [

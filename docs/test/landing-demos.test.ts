@@ -57,6 +57,14 @@ describe("landing demos", () => {
     for (const { code } of landingDemos.sync.files) expect(raw).toContain(code);
   });
 
+  it("includes the Webhooks Definition, sender, and env setup in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("webhooks")));
+    expect(raw).toContain("```ts [server/webhooks/t3.ts]\nimport { defineWebhook }");
+    expect(raw).toContain("```ts [server/comments.ts]\nimport { defineComments }");
+    expect(raw).toContain("await sendWebhook('t3'");
+    expect(raw).toContain("```bash [.env]\nT3_WEBHOOK_URL=https://example.com/hooks/vitehub\nT3_WEBHOOK_SECRET=...\n```");
+  });
+
   it("shows the delayed reminder as its own step, with the line that delays it", () => {
     const spec = landingDemos.queue;
     const { at, tabs } = demoTabs(spec);

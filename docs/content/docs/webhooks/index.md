@@ -3,7 +3,7 @@ title: Webhooks
 layout: landing
 landingTemplate: v2
 navigation.title: Overview
-description: Send your app's events to external URLs with HMAC signatures, retries, and a durable debounce window, such as 30 minutes, on every host.
+description: Send your app's events to external URLs with HMAC signatures, retries, and a durable debounce window, such as 30 minutes.
 navigation.order: 1
 icon: i-lucide-webhook
 ---
@@ -22,10 +22,10 @@ icon: i-lucide-webhook
 
 ## Hosts
 
-::support-matrix{rows="queue,database"}
+::support-matrix{scope="webhooks"}
 ::
 
-[Compare Webhooks hosts](/docs/webhooks/hosts).
+Definitions need Queue and a SQLite-compatible Default Database, not Postgres. [Compare Webhooks hosts](/docs/webhooks/hosts).
 
 ## What you get
 
@@ -33,13 +33,13 @@ icon: i-lucide-webhook
 - [Durable debounce](/docs/webhooks/configure#debounce): collapse bursty sends into one delivery with the latest body across restarts.
 - [Retries under one ID](/docs/webhooks/limits-and-errors#delivery): deliver at least once with one `x-vitehub-delivery` ID, marking failed runs `dead`.
 - [Inspect and redeliver](/docs/webhooks/server-api#inspect-and-operate): list, flush, cancel, or redeliver runs from `vite-hub/webhooks/runtime`.
-- [Member endpoints](/docs/webhooks/member-endpoints): let each member register one signed endpoint with URL checks and failure alerts.
+- [Member endpoints](/docs/webhooks/member-endpoints): register one signed endpoint per member per address. Queue is optional.
 
 ## Limits
 
 - `debounce` is at most 24 hours on every host.
 - Each delivery makes up to 4 attempts with a 10-second receiver timeout, and a stuck `sending` run frees after 70 seconds.
-- Retention keeps `sent` and `cancelled` deliveries for 7 days and `dead` ones for 30 days. Requires Queue and SQLite, libSQL, or D1; no Postgres, Netlify, or Deno.
+- Retention keeps `sent` and `cancelled` deliveries for 7 days and `dead` ones for 30 days.
 
 See [Limits and errors](/docs/webhooks/limits-and-errors).
 
