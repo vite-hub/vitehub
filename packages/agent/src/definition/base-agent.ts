@@ -192,11 +192,11 @@ export function defineBaseAgent<
   }
   const run = driver.kind === "run" || driver.kind === "ask" ? driver.run : undefined
   const capabilitiesResolver = typeof capabilities === "function"
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+    // SAFETY: Narrowing the function branch yields the Agent capabilities resolver signature.
     ? capabilities as AgentCapabilitiesResolver<TRuntimeConfig, WorkspaceName, CALL_OPTIONS>
     : undefined
   const baseCapabilities = normalizeCapabilities(Array.isArray(capabilities) ? capabilities : undefined)
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+  // SAFETY: Normalized invoker options preserve the Agent runtime config and call options generics.
   const invoker = normalizeAgentInvokerOptions(options.invoker) as AgentInvokerOptions<TRuntimeConfig, CALL_OPTIONS> | undefined
   const channelChat = resolveAgentChannelChatOptions<TRuntimeConfig>(channels, messages)
   const chatCapability = getChatCapabilityOptions(baseCapabilities)
@@ -213,7 +213,7 @@ export function defineBaseAgent<
       ? budgetCapability(options.budget)
       : undefined)
   const normalizedCapabilities = channelChat
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+    // SAFETY: The chat capability carries the same TRuntimeConfig generic as channelChat.
     ? [...baseCapabilities, defineChatCapability(channelChat) as AgentCapabilityDefinition<TRuntimeConfig>, ...(configuredBudget ? [configuredBudget] : [])]
     : [...baseCapabilities, ...(configuredBudget ? [configuredBudget] : [])]
   if (!workspace) validateAgentCapabilityComposition(normalizedCapabilities, {
@@ -231,7 +231,7 @@ export function defineBaseAgent<
   let providerAdapter: Promise<AgentAdapter<CALL_OPTIONS>> | undefined
   const resolveBaseAgent: BaseAgentResolver<TRuntimeConfig, CALL_OPTIONS> = async (context) => {
     const resolvedAdapter = driver.kind === "model"
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+      // SAFETY: Model driver fields satisfy createAiSdkAdapter and return an adapter for CALL_OPTIONS.
       ? (await import("../ai-sdk.ts")).createAiSdkAdapter({
           execution: driver.execution,
           gateway: driver.gateway,
@@ -272,12 +272,12 @@ export function defineBaseAgent<
     }
     const resolvedContext = createResolvedRuntimeContext(context)
     return typeof resolvedAdapter === "function"
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+      // SAFETY: A function adapter is an AgentAdapterFactory parameterized by the Agent generics.
       ? await (resolvedAdapter as AgentAdapterFactory<TRuntimeConfig, CALL_OPTIONS>)(resolvedContext)
       : resolvedAdapter
   }
 
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+  // SAFETY: The constructed object populates every symbol and public field of AgentDefinitionWithBaseResolve.
   const definition = {
     [baseAgentDriver]: driver,
     ...(driver.kind === "model" ? { [baseAgentModel]: inheritedModel } : {}),
