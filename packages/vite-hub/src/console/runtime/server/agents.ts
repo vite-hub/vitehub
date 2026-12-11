@@ -104,13 +104,17 @@ function resolveConsoleAgentInvocations(
   return installConsoleInvocations(installation.projectRoot, journalError ? undefined : configured[0])
 }
 
+function asConsoleAgentInvocations(invocations: AgentInvocations): ConsoleAgentInvocations {
+  // SAFETY: This intersection only attaches console-owned metadata to the Agent invocation journal.
+  return invocations as ConsoleAgentInvocations
+}
+
 export function installConsoleAgents(
   agentNames: readonly string[],
   invocations: AgentInvocations,
 ): readonly string[] {
   const agents = [...new Set(agentNames.map(name => name.trim()).filter(Boolean))].sort()
-  // SAFETY: This intersection only attaches console-owned metadata to the Agent invocation journal.
-  const consoleInvocations = invocations as ConsoleAgentInvocations
+  const consoleInvocations = asConsoleAgentInvocations(invocations)
   consoleInvocations[consoleAgentsKey] = agents
   return agents
 }
@@ -137,8 +141,7 @@ export function installConsoleAgentDefinitions(
     return fallbackName
   })
   const installed = installConsoleAgents(names, invocations)
-  // SAFETY: This intersection only attaches console-owned metadata to the Agent invocation journal.
-  const consoleInvocations = invocations as ConsoleAgentInvocations
+  const consoleInvocations = asConsoleAgentInvocations(invocations)
   if (installation.capabilities) consoleInvocations[consoleAgentCapabilitiesKey] = installation.capabilities
   else delete consoleInvocations[consoleAgentCapabilitiesKey]
   consoleInvocations[consoleAgentDefinitionsKey] = new Map(definitions.flatMap((definition, index) => {
