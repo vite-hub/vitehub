@@ -51,11 +51,11 @@ export function isoDate(value: unknown): string | undefined {
 
 function chatMessageAuthorEmail(message: ChatSdkMessage): string | undefined {
   return firstString(
-    // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
-    (message.author as { email?: unknown }).email,
-    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+    // SAFETY: Chat SDK message authors expose provider-specific email aliases at runtime.
+    (message.author as { email?: unknown, mail?: unknown, userPrincipalName?: unknown }).email,
+    // SAFETY: Chat SDK message authors may populate mail on directory-backed adapters.
     (message.author as { mail?: unknown }).mail,
-    // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
+    // SAFETY: Chat SDK message authors may populate userPrincipalName on Teams adapters.
     (message.author as { userPrincipalName?: unknown }).userPrincipalName,
   )
 }
@@ -204,7 +204,7 @@ function attachmentPartFromAttachment(attachment: Attachment, index: number): At
     type,
     url,
   })
-  // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+  // SAFETY: Every normalized field above satisfies AttachmentPart.
   return part as AttachmentPart
 }
 
@@ -557,15 +557,12 @@ interface ChatThreadHistoryCache {
 }
 
 export function chatThreadHistoryCache(thread: Thread): ChatThreadHistoryCache | undefined {
-  // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
+  // SAFETY: Chat SDK attaches the optional thread history cache under _threadHistory.
   const history = (thread as { _threadHistory?: unknown })._threadHistory
   if (!history || typeof history !== "object") return
-  // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
-  const getMessages = (history as { getMessages?: unknown }).getMessages
-  if (typeof getMessages !== "function") return
-  // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+  if (!("getMessages" in history) || typeof history.getMessages !== "function") return
+  // SAFETY: Checking getMessages confirms this cache object implements ChatThreadHistoryCache.
   return history as ChatThreadHistoryCache
-  // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
 }
 
 async function durableChatThreadMessages(thread: Thread, limit: number): Promise<ChatSdkMessage[]> {

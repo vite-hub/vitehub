@@ -185,35 +185,26 @@ async function channelHistoryAttachment(
     return unavailable()
   }
   const maxBytes = Math.min(channelHistoryAttachmentMaxBytes, budget.remaining)
-  let data: unknown = typeof resolved.size === "number" && resolved.size > maxBytes ? undefined : resolved.data
-  if (isAttachmentBlob(data)) {
-    const blob = isAttachmentBlob(data) ? data : undefined
-    if (blob && blob.size <= maxBytes) {
-      try {
-        // SAFETY: The helper binds the native arrayBuffer method to a branded Blob.
-        data = new Uint8Array(await boundedChannelHistoryOperation(() => blob.arrayBuffer(), signal) as ArrayBuffer)
-      } catch {
-        data = undefined
-      }
-    } else data = undefined
+  const readBlobBytes = async (candidate: unknown): Promise<unknown> => {
+    if (!isAttachmentBlob(candidate)) return candidate
+    if (candidate.size > maxBytes) return undefined
+    try {
+      // SAFETY: The helper binds the native arrayBuffer method to a branded Blob.
+      return new Uint8Array(await boundedChannelHistoryOperation(() => candidate.arrayBuffer(), signal) as ArrayBuffer)
+    }
+    catch {
+      return undefined
+    }
   }
+  let data: unknown = typeof resolved.size === "number" && resolved.size > maxBytes ? undefined : resolved.data
+  data = await readBlobBytes(data)
   const boundedLazySize = typeof resolved.size === "number" && Number.isFinite(resolved.size) && resolved.size >= 0 && resolved.size <= maxBytes
   if (!data && resolved.fetchData && boundedLazySize) {
     try {
       data = await boundedChannelHistoryOperation(() => resolved.fetchData!(), signal)
     } catch {}
   }
-  if (isAttachmentBlob(data)) {
-    const blob = isAttachmentBlob(data) ? data : undefined
-    if (blob && blob.size <= maxBytes) {
-      try {
-        // SAFETY: The helper binds the native arrayBuffer method to a branded Blob.
-        data = new Uint8Array(await boundedChannelHistoryOperation(() => blob.arrayBuffer(), signal) as ArrayBuffer)
-      } catch {
-        data = undefined
-      }
-    } else data = undefined
-  }
+  data = await readBlobBytes(data)
   let bytes: Uint8Array | undefined
   try {
     if (typeof data === "string") {
