@@ -756,7 +756,6 @@ describe("Shared changes while Local only", () => {
     const moved: ConsoleDocument = { ...shared, body: "Someone else's body", digest: "moved-digest" }
     const client = { ...createConsoleDocumentsClient("", "content"), get: vi.fn(async (): Promise<ConsoleDocument | null> => structuredClone(shared)), save: vi.fn() }
     const menu = defineComponent({ name: "ConsoleMenu", props: ["items"], setup: () => () => null })
-    // The list refresh counter that the Console bumps when someone else changes the collection.
     const changes = ref(0)
     const Host = defineComponent(() => () => h(ConsoleDocumentEditor, { changes: changes.value, client, collection: { ...collection, format: "markdown", path: "posts/*.md" }, documentId: "hello" }))
     const wrapper = shallowMount(Host, { global: { stubs: { ...stubs, ConsoleDocumentEditor: false, ConsoleMarkdownEditor: false, ConsoleMenu: menu } } })
@@ -830,7 +829,6 @@ describe("Local only edits on the third review", () => {
       wrappers.push(wrapper)
       await flushPromises()
 
-      // The editor, its banner, and the editing menu stay, instead of the empty state that hid them.
       expect(wrapper.find("[data-slot=empty]").exists()).toBe(false)
       expect(wrapper.getComponent({ name: "ConsoleSchemaForm" }).props("modelValue")).toEqual(privateEdit)
       expect(wrapper.getComponent({ name: "ConsoleMarkdownEditor" }).props("modelValue")).toBe("PRIVATE body")
