@@ -27,6 +27,10 @@ export const commentsErrors = /*#__PURE__*/ defineErrors({
       why: "The thread is resolved, so it takes no new replies.",
       fix: "Reopen the thread with `comments.reopen(id)` first.",
     },
+    COMMENTS_THREAD_CHANGED: {
+      why: "The thread changed after you read it.",
+      fix: "Read the thread again with `comments.get(id)`. Check the replies before you resolve it with the new `updatedAt`.",
+    },
     COMMENTS_CONTENT_MISSING: {
       why: "Inline edits need Content, and the app has no `server/content.ts` with document collections.",
       fix: "Define collections with `defineContent()` in `server/content.ts`, and mark rendered fields with `contentField()`.",

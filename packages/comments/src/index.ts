@@ -55,8 +55,8 @@ export interface Comments {
   create(input: CreateCommentThreadInput): Promise<Result<CommentThread, Codes<"COMMENTS_NOT_INSTALLED" | "COMMENTS_INVALID_INPUT">>>
   /** Adds a message to an open thread. Runs `onComment`. */
   reply(threadId: string, input: ReplyInput, options?: ReplyOptions): Promise<Result<CommentMessage, Codes<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND" | "COMMENTS_INVALID_INPUT" | "COMMENTS_RESOLVED">>>
-  /** `actor`: the agent that resolves it for `by`, as on `reply`. */
-  resolve(threadId: string, options: { by: CommentUser, actor?: CommentActor }): Promise<Result<CommentThread, Codes<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND">>>
+  /** Pass the thread's `updatedAt` as `ifUpdatedAt` to resolve only the version you read. */
+  resolve(threadId: string, options: { by: CommentUser, actor?: CommentActor, ifUpdatedAt?: number }): Promise<Result<CommentThread, Codes<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND" | "COMMENTS_THREAD_CHANGED">>>
   /** Opens a resolved thread again. */
   reopen(threadId: string): Promise<Result<CommentThread, Codes<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND">>>
   /** Deletes a thread and all its messages. */
@@ -202,12 +202,19 @@ export function defineComments(options: DefineCommentsOptions = {}): Comments {
         return [resultError(error, threadId), undefined]
       }
     },
-    async resolve(threadId, { by, actor }) {
+    async resolve(threadId, { by, actor, ifUpdatedAt }) {
       const current = await runtime()
       if (!current) return notInstalled()
       if (!await current.store.getById(threadId)) return notFound(threadId)
-      const thread = await current.store.setStatus(threadId, "resolved", by, Date.now(), actor).catch(gone)
-      if (!thread) return notFound(threadId)
+      let thread: CommentThread
+      try {
+        thread = await current.store.setStatus(threadId, "resolved", by, Date.now(), actor, ifUpdatedAt)
+      }
+      catch (error) {
+        if (commentsErrors.COMMENTS_THREAD_CHANGED.is(error)) return [error, undefined]
+        gone(error)
+        return notFound(threadId)
+      }
       await threadChanged(current, thread)
       return [undefined, thread]
     },

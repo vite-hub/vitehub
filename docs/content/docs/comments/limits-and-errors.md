@@ -115,6 +115,10 @@ When GitHub returns an error, such as for a callback URL the App does not list, 
 
 The thread is resolved and takes no replies. Reopen it with `comments.reopen(id)` or the reopen button on the page, then reply.
 
+### COMMENTS_THREAD_CHANGED
+
+The thread changed since the `ifUpdatedAt` you passed to `comments.resolve()`. The server left its status alone. Call `comments.get(id)`, review the messages, and use the new `updatedAt` if you still want to close it.
+
 ## Content edit errors
 
 ### COMMENTS_CONTENT_MISSING
