@@ -3,7 +3,7 @@ title: Run the Codex SDK in production with ViteHub
 description: "Run OpenAI Codex as a ViteHub Agent. Define it with codexDriver(), call it from a route or a Channel, inspect each run, and deploy it to a Node.js host."
 navigation.title: Codex SDK
 navigation.order: 16
-navigation.group: Define and run
+navigation.group: Define
 icon: i-simple-icons-openai
 navigation.kind: Guide
 ---

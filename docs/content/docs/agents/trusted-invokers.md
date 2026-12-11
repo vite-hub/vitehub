@@ -2,7 +2,7 @@
 title: Trusted Invokers
 description: Carry trusted caller identity into one Agent Invocation, normalize Invoker fields, and use Invokers for access decisions.
 navigation.order: 33
-navigation.group: History and context
+navigation.group: Define
 icon: i-lucide-user-check
 navigation.kind: Guide
 ---

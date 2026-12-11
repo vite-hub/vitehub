@@ -2,7 +2,7 @@
 title: Sandboxes
 description: Run a built-in provider Driver inside a Sandbox with a private Home, checkout, credentials, and process requirements.
 navigation.order: 75
-navigation.group: Advanced
+navigation.group: Operate
 icon: i-lucide-package-open
 navigation.kind: Guide
 ---

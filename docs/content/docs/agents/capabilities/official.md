@@ -3,7 +3,7 @@ title: Official capabilities
 description: Find the built-in Capability for what your Agent needs to do, such as Blob, Browser, Email, MCP, Sandbox, or Channel delivery.
 navigation.title: Official capabilities
 navigation.order: 22
-navigation.group: Instructions and tools
+navigation.group: Capabilities
 icon: i-lucide-list-checks
 navigation.kind: Reference
 ---

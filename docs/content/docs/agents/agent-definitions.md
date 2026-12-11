@@ -2,7 +2,7 @@
 title: Agent Definitions
 description: Declare how one Agent runs, what it can use, and how callers reach it.
 navigation.order: 10
-navigation.group: Define and run
+navigation.group: Define
 icon: i-lucide-file-user
 navigation.kind: Reference
 ---
