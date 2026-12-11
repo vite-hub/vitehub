@@ -3454,26 +3454,6 @@
       "fingerprint": "57cfd64bd78e3c06f78db6ec817062efdf495d711785680a267882ac063de67b"
     },
     {
-      "ruleId": "nitro/runtime/no-process-env-in-server",
-      "file": "packages/console/server/routes/p/[id]/mcp-client.ts",
-      "fingerprint": "054c7580f3714c40b813193392860ae65363aaf2259ab3421379e9105fe83919"
-    },
-    {
-      "ruleId": "nitro/runtime/no-process-env-in-server",
-      "file": "packages/console/server/utils/console.ts",
-      "fingerprint": "1fec963639b8f50cd6f3e76f1549ea9c33ec0ddf5cc06e04de3294891cca7d2b"
-    },
-    {
-      "ruleId": "nitro/runtime/no-process-env-in-server",
-      "file": "packages/console/server/utils/console.ts",
-      "fingerprint": "215a7cf10fab1f560a070c19680a83ec4b985a40448c8588a43afe734fb158a4"
-    },
-    {
-      "ruleId": "nitro/runtime/no-process-env-in-server",
-      "file": "packages/console/server/utils/env-values.ts",
-      "fingerprint": "11be526dbdc69b42bdf6379c660352a767f5f4179558c29d027b4650a0e2222a"
-    },
-    {
       "ruleId": "typescript/boundaries/no-cross-realm-builtin-instanceof",
       "file": "packages/agent/src/agent-diagnostics.ts",
       "fingerprint": "2b2a16a76f270db39b4057a347f224dd0ee3ab0714bd684bdf2197c13facfb03"
