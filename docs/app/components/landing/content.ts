@@ -191,7 +191,7 @@ export const agentStory = {
       line: 6,
       lines: [6, 7, 8],
       text: "A new GitHub pull request starts it.",
-      doc: { label: "Channels", to: "/docs/agents/channels" },
+      doc: { label: "Channels", to: "/docs/channels/agent-channels" },
     },
     {
       id: "driver",
