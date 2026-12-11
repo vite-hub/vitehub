@@ -66,13 +66,17 @@ function registerErrorHandler(config: Record<string, unknown>, file: string, pos
   }]
 }
 
+function asViteHubUserConfig(config: unknown): ViteHubUserConfig {
+  // SAFETY: ViteHub and Nitro extend Vite's user config with these documented top-level keys.
+  return config as ViteHubUserConfig
+}
+
 /** Write a Nitro plugin under the `nitro` folder of the generated code root that the process owns, and register it with Nitro. */
 export function generatedNitroPlugin(name: string, file: string, render: RenderGenerated, options: GeneratedNitroPluginOptions = {}): Plugin {
   return {
     name,
     async config(config, env) {
-      // SAFETY: ViteHub and Nitro extend Vite's user config with these documented top-level keys.
-      const viteConfig = config as ViteHubUserConfig
+      const viteConfig = asViteHubUserConfig(config)
       const projectRoot = projectRootOf(viteConfig)
       if (options.when && !options.when(projectRoot)) return
       const plugin = resolve(generatedNitroDirectory(viteConfig), file)
@@ -99,8 +103,7 @@ export function generatedNitroErrorHandler(name: string, file: string, render: R
   return {
     name,
     async config(config, env) {
-      // SAFETY: ViteHub and Nitro extend Vite's user config with these documented top-level keys.
-      const viteConfig = config as ViteHubUserConfig
+      const viteConfig = asViteHubUserConfig(config)
       const handler = resolve(generatedNitroDirectory(viteConfig), file)
       const kit = createNitroServerKit(viteConfig.nitro)
       await writeGenerated(kit.config, handler, render, { env, config: viteConfig, projectRoot: projectRootOf(viteConfig) }, renderOnBuild && env.command === "serve")
