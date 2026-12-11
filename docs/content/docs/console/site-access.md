@@ -9,7 +9,7 @@ icon: i-lucide-door-open
 
 From the Console you can open your app already signed in, sign in a phone and invite guests. The same signed token opens drafts and impersonation on your app's own origin, and your pages can link back to the Console.
 
-With `console.authorize`, a member needs the `site` section. The result’s `grants` selects their [page tool roles](/docs/console/access#what-authorize-returns).
+With `console.authorize`, a member needs the `site` section. The result's `grants` selects their [page tool roles](/docs/console/access#what-authorize-returns).
 
 ## Sign browsers in
 
@@ -21,11 +21,11 @@ With `console.authorize`, a member needs the `site` section. The result’s `gra
 | **Link phone** | Shows a QR code, valid for 10 minutes, that signs the phone in as you. |
 | **Invite** | Makes a link for a guest with the name that their comments show and the roles that you pick, such as **Write comments**. It works once, in one browser, for 1, 7 or 30 days. |
 
-A member gets the `console` role, which shows the **Console** segment of the Comments pill, and the page tool roles allowed by `grants` (every page tool when `grants` is omitted). Without `console.authorize`, a member keeps the roles in their token and gets any new roles from the app's current page tools on the next request. Turning off the Comments overlay does not remove signed Comments API permissions. With `authorize`, only the roles in the token apply until the Console signs the next one. A guest gets the roles that you picked, such as the `comments-read`, `comments-write`, `comments-resolve` and `comments-delete` roles that [Comments checks](/docs/comments/configure#roles-from-site-access). A guest never gets the **Console** segment or into the Console.
+A member receives the `console` role (showing the **Console** segment of the Comments pill) plus the page tool roles allowed by `grants` (all page tools when `grants` is omitted). Without `console.authorize`, members keep their token roles and pick up newly enabled page tools on the next request; disabling the Comments overlay does not revoke signed Comments API access. With `authorize`, only token roles apply until the next signed token. Guests receive only the roles you pick (such as `comments-read`, `comments-write`, `comments-resolve`, and `comments-delete` for [Comments](/docs/comments/configure#roles-from-site-access)) and never get the **Console** segment or Console access.
 
-The person and the roles live only in the app's site cookie. They are not app users, so routes that check the app's Auth session do not let them in. The page tools, the **Console** segment, and Comments read the person of the site cookie.
+Site-cookie identities are not app users, so routes guarded by app Auth reject them. Only page tools, the **Console** segment, and Comments read the site cookie.
 
-**Revoke** next to a browser in the Console stops the Console from signing new tokens for it. The app keeps the cookie that it has until the cookie ends, at most 12 hours later. To sign every browser out at once, rotate the [Console key](/docs/console/signed-requests) of the app.
+**Revoke** next to a browser stops future token renewals, while existing cookies remain valid up to 12 hours. Rotate the app's [Console key](/docs/console/signed-requests) to sign every browser out immediately.
 
 ### How the app checks a visit
 
@@ -42,7 +42,7 @@ The app refuses a token for another app, for another browser, an expired token, 
 
 ### Use HTTPS or a localhost name
 
-Site access needs HTTPS or a localhost name. The browser keeps the `Secure` cookies only on an `https://` origin, or on `http://localhost`, `http://<name>.localhost`, `http://127.0.0.1`, and `http://[::1]`. On another plain `http://` origin, such as `http://192.168.0.43:3000` on a LAN, `/_vitehub/site` refuses the visit with `403` and `CONSOLE_SITE_ORIGIN_INSECURE` and sets no cookie. To open the app from a phone or another computer, serve it over HTTPS, for example through a tunnel, and set `vitehub({ publicUrl })` to that URL.
+Site access requires HTTPS or a localhost origin (`https://`, `http://localhost`, `http://<name>.localhost`, `http://127.0.0.1`, or `http://[::1]`) because browsers reject `Secure` cookies on other plain HTTP origins. On a LAN HTTP origin (such as `http://192.168.0.43:3000`), `/_vitehub/site` returns `403 CONSOLE_SITE_ORIGIN_INSECURE` without setting a cookie. To open the app from a phone or another device, expose it over HTTPS (for example via a tunnel) and set `vitehub({ publicUrl })`.
 
 The Console does not create guest invites or phone codes for a LAN HTTP app. It refuses existing links without using them. Signed Console operations and Hosted Comments invites do not use this Site access flow.
 
@@ -61,7 +61,7 @@ A draft preview needs your app's origin to render, and impersonation needs it to
 | `auth.impersonate` | `impersonate` | The app home as the user. See [impersonation](/docs/auth/console#changes-and-limits). | The browser's app session has the person's email and Better Auth's `impersonate` permission. |
 | `auth.stop-impersonating` | `impersonate` | The app home as the administrator again. | The browser impersonates for the person. |
 
-The app refuses a token for another app, for another browser, of another kind, and an expired token with `401` and `CONSOLE_SITE_TOKEN_REFUSED`. A `site` token cannot run an action, and an action token cannot sign a browser in to Site access. In a browser signed in to the app as another person, an impersonation gets `403` with `CONSOLE_SITE_ACCOUNT_MISMATCH`. When the app runs an action, its response clears the state cookie of the browser. After the browser applies that response, the app refuses the same token.
+The app rejects tokens for another app, another browser, another kind, or past expiry with `401 CONSOLE_SITE_TOKEN_REFUSED`. A `site` token cannot run actions, and action tokens cannot grant Site access. If the browser is signed in as a different user, impersonation returns `403 CONSOLE_SITE_ACCOUNT_MISMATCH`. Running an action clears the state cookie so the token cannot replay.
 
 ## Link to the Console
 

@@ -260,7 +260,7 @@ export function isSerializedResponse(value: unknown): value is SerializedRespons
   // SAFETY: isRuntimeObject establishes an object record for property inspection.
   const record = value as Record<string, unknown>
   if (!isRuntimeObject(record.body)) return false
-  // SAFETY: isRuntimeObject establishes an object record for property inspection.
+  // SAFETY: isRuntimeObject guarantees record.body is a non-null object for serialized body inspection.
   const body = record.body as Record<string, unknown>
   if (typeof body.data !== "string" || body.encoding !== "base64" || typeof body.mediaType !== "string") return false
   if (body.isNull !== undefined && typeof body.isNull !== "boolean") return false
