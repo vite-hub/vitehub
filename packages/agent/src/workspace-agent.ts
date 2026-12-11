@@ -1575,7 +1575,9 @@ function readLocalWorkspaceInstructions<
       const content = fs.readFileSync(file, "utf8").trim()
       if (content) return content
     }
-    catch {}
+    catch {
+      // Try the next candidate path when the instruction file is missing.
+    }
   }
 }
 
@@ -1616,7 +1618,9 @@ export async function resolveWorkspaceAgentDefaultInstructions<
   try {
     content = (await workspace.fs.readFile(colocatedAgentInstructionsWorkspacePath as never)).trim()
   }
-  catch {}
+  catch {
+    // Colocated agent instructions file is optional.
+  }
   if (!content) return undefined
 
   return content

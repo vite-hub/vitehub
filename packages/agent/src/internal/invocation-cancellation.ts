@@ -126,7 +126,9 @@ export function isAgentInvocationAbortError(error: unknown, names: readonly stri
       try {
         branded = Boolean(nameGetter && typeof nameGetter.call(error) === "string")
       }
-      catch {}
+      catch {
+        // Foreign error objects may reject the DOMException name getter.
+      }
     }
     const name: unknown = Reflect.get(error, "name")
     return branded && typeof name === "string" && names.includes(name)

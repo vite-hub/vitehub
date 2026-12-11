@@ -488,7 +488,9 @@ export function toAgentPublicError(failure: unknown, context: AgentPublicErrorCo
       return publicError(viteHubError.code, "Audio transcription is temporarily unavailable. Try again later.")
     }
   }
-  catch {}
+  catch {
+    // Unreadable or throwing error getters fall back to the generic public error.
+  }
   const fallback = context === "http"
     ? "Agent request failed."
     : context === "invocation"

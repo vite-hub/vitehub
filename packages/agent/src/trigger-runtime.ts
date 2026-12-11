@@ -99,13 +99,17 @@ function channelHistoryAnnotations<TRuntimeConfig extends AgentRuntimeConfig>(
     const key = history.key(input)
     if (typeof key === "string" && key.trim()) annotations["vitehub.channel.key"] = key
   }
-  catch {}
+  catch {
+    // Ignore user history key extractor errors when annotating triggers.
+  }
   if (history.thread) {
     try {
       const thread = history.thread(input)
       if (typeof thread === "string" && thread.trim()) annotations["vitehub.channel.thread"] = thread
     }
-    catch {}
+    catch {
+      // Ignore user history thread extractor errors when annotating triggers.
+    }
   }
   return Object.keys(annotations).length ? annotations : undefined
 }

@@ -282,7 +282,9 @@ export async function applyChannelDeliveryEffectIntents<
         try {
           await delivery?.event({ type: "outbound.started", runId: context.run?.runId })
         }
-        catch {}
+        catch {
+          // Delivery telemetry is best-effort and must not block outbound sends.
+        }
         await runObservedAgentHook(context.hooks, {
           ids: { channelId: active.channelId, runId: context.run?.runId },
           metadata,
@@ -328,11 +330,15 @@ export async function applyChannelDeliveryEffectIntents<
             error: agentErrorMessage(error).slice(0, 2_000),
           }))
         }
-        catch {}
+        catch {
+          // Logging failure must not hide the outbound delivery error.
+        }
         try {
           await delivery?.event({ error: agentErrorMessage(error), type: "outbound.failed", runId: context.run?.runId })
         }
-        catch {}
+        catch {
+          // Delivery failure telemetry is best-effort.
+        }
         const deliveredContent = messageChannelDeliveredReplyBody(deliveryEffectContext)
           ?? (intent.kind === "reply" ? streamedReplyContent || messageChannelReplyBody({ effect: deliveredIntent }) : undefined)
         await traceAgentChannelDeliveryEffect(toTraceContext(context), deliveredIntent, {
@@ -348,7 +354,9 @@ export async function applyChannelDeliveryEffectIntents<
         try {
           await delivery?.event({ type: "outbound.completed", runId: context.run?.runId })
         }
-        catch {}
+        catch {
+          // Delivery completion telemetry is best-effort.
+        }
       }
     }
     if (titleDelivery) {

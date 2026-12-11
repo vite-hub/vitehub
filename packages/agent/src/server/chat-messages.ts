@@ -629,7 +629,9 @@ async function selectChatTriggerMessages(
       fetchedNewestFirst.push(item.id && message.id && item.id === message.id ? current : await chatSdkMessageToUiMessage(item, undefined, history))
       if (fetchedNewestFirst.length >= limit) break
     }
-  } catch {}
+  } catch {
+    // Fall back to the retained messages when thread history iteration fails.
+  }
   if (!reachedCurrent && !historyThroughCurrent) fetchedNewestFirst.push(...unindexedNewestFirst)
 
   let durable = await durableChatThreadMessages(thread, limit)

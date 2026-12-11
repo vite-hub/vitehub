@@ -3093,7 +3093,9 @@ async function readChannelConversation(
     if (!completed && iterator?.return) {
       try {
         await boundedChannelHistoryOperation(() => iterator!.return!(), AbortSignal.timeout(30_000))
-      } catch {}
+      } catch {
+        // Best-effort iterator cleanup after channel history scan.
+      }
     }
   }
   if (retention.transcripts) {
@@ -3104,7 +3106,9 @@ async function readChannelConversation(
         const key = identity ? await identity({ adapter: adapterName!, author: author as never, message: message as never }) : typeof author.userId === "string" ? `${adapterName}:${author.userId}` : null
         if (typeof key === "string" && key) keys.add(key)
       }
-      catch {}
+      catch {
+        // Skip author identity lookup failures when collecting transcript keys.
+      }
     }
   }
   const transcripts = await readTranscripts(keys, channelTranscriptReadLimit)

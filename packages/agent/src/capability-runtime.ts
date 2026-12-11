@@ -639,7 +639,9 @@ async function sourceConflictPaths(source: { key: string, mountPath: string, pro
       })
       if (keys.length) return keys.map(key => joinSourcePath(source.mountPath, key))
     }
-    catch {}
+    catch {
+      // Fall back to the mount path when the source cannot list keys.
+    }
   }
   return [source.mountPath]
 }
@@ -656,7 +658,9 @@ async function workspaceSourcePathExists(
         const stat = await workspace.fs.stat(parent as never)
         if (stat?.type !== "directory") return true
       }
-      catch {}
+      catch {
+        // Missing parent paths do not conflict with the source mount.
+      }
     }
     if (await workspacePathExists(workspace, path)) {
       const owner = retainedPaths.get(path)
@@ -1828,7 +1832,9 @@ export function withCapabilityCleanup<T extends AsyncIterable<unknown>>(
         try {
           await options.cancelOnAbort?.(cancelReason)
         }
-        catch {}
+        catch {
+          // Ignore abort hook failures so stream cleanup still finishes.
+        }
       }
       await closeCapabilityStreamIterator(iterator, completed, outcome, close)
     })()

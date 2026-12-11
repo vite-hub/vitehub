@@ -35,12 +35,16 @@ function classifyInvocationFailureCancellation(error: unknown, signal: AbortSign
     try {
       pending.push(Reflect.get(current, "cause"))
     }
-    catch {}
+    catch {
+      // Error objects may throw from custom cause getters.
+    }
     try {
       const errors: unknown = Reflect.get(current, "errors")
       if (Array.isArray(errors)) pending.push(...errors)
     }
-    catch {}
+    catch {
+      // Aggregate errors may throw from custom errors getters.
+    }
     if (current === error && isAgentInvocationAbortError(current)) {
       markAgentInvocationCancellationFailure(current, signal.reason)
       return true

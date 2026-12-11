@@ -51,7 +51,9 @@ function decodeRequest(value: string | undefined): ChannelFormRequest | undefine
   try {
     return readRequest(JSON.parse(value))
   }
-  catch {}
+  catch {
+    // Invalid JSON in form payload returns undefined.
+  }
   return undefined
 }
 

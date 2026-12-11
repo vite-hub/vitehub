@@ -2896,7 +2896,9 @@ const agentDiagnosticHandles = defineDiagnostics({
               if (typeof providerMessage === "string") return providerMessage;
             }
           }
-        } catch {}
+        } catch {
+          // Non-JSON provider messages fall back to the raw reason string.
+        }
         return reason;
       },
       fix: ({ message }: { message?: unknown }) => {

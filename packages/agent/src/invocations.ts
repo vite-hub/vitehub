@@ -1979,7 +1979,9 @@ function captureMetadataContentValues(event: TraceEvent, keys: ReadonlySet<strin
         if (snapshot !== undefined) values.set(key, snapshot)
       }
     }
-    catch {}
+    catch {
+      // Skip non-cloneable or throwing trace attribute values.
+    }
   }
   return values
 }
@@ -2037,7 +2039,9 @@ function journalTraceLog(
         if (content === "metadata" && !auxiliaryTitle) restoreMetadataContentValues(safeEntry, metadataContentValues)
         observations.append(safeEntry)
       }
-      catch {}
+      catch {
+        // Observation buffering is best-effort and must not fail trace append.
+      }
       return entry
     },
     entries() {
@@ -2462,7 +2466,9 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       const write = async (operation: () => MaybePromise<unknown>): Promise<void> => {
         writes = writes.then(async () => {
           try { await operation() }
-          catch {}
+          catch {
+            // Keep the serialized journal write queue alive when one write fails.
+          }
         })
         await writes
       }

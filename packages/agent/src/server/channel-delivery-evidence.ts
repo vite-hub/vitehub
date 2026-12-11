@@ -29,7 +29,9 @@ export function channelDeliveryError(error: unknown): string {
 export async function recordChannelDeliveryEvidence(delivery: AgentChannelDeliveryTracker, input: AgentChannelDeliveryEventInput): Promise<void> {
   try {
     await delivery.event(input)
-  } catch {}
+  } catch {
+    // Delivery evidence recording is best-effort.
+  }
 }
 
 export async function settleChannelDeliveryInvocation(

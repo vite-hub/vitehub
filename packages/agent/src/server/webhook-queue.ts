@@ -425,7 +425,9 @@ export async function steerQueuedWebhookDelivery(
           const result = await controller.sendInput(input, { mode: "steer" })
           accepted = result.outcome === "accepted"
           invalidState = result.outcome === "invalid-state"
-        } catch {}
+        } catch {
+          // Failed steer leaves accepted false so the webhook falls back to queuing.
+        }
         if (invalidState) {
           try {
             await state.set(claimKey, "invalid-state")

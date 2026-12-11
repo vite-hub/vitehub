@@ -30,6 +30,8 @@ export function registerAgentInvocationRecovery(context: AgentRuntimeContext, pr
     try {
       context.waitUntil(task)
     }
-    catch {}
+    catch {
+      // Runtime may reject waitUntil after the request lifecycle ends.
+    }
   }
 }
