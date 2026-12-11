@@ -301,7 +301,7 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     written = simulate(withoutKeys(redundant), emptied)
   }
   const turnedOff = unkeyed.size ? offIn(written.status) : candidates
-  if (enabled(written.status, "content").enabled === "on") {
+  if (enabled(written.status, "content").enabled === "on" || enabled(written.status, "cms").enabled === "on") {
     for (const id of setupContentRequirements(contentStore)) {
       if (turnedOff.includes(id)) throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_REQUIRED({ by: "content", feature: id }), setupExitCodes.conflict, { data: { impliedBy: ["content"] } })
     }

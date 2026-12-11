@@ -13,6 +13,7 @@ export const featureIds = [
   "browser",
   "cache",
   "channels",
+  "cms",
   "comments",
   "connections",
   "console",
@@ -32,6 +33,7 @@ export const featureIds = [
   "realtime",
   "sandbox",
   "schedule",
+  "source",
   "sync",
   "webhooks",
   "workflow",
@@ -39,7 +41,7 @@ export const featureIds = [
 ] as const
 export type FeatureId = (typeof featureIds)[number]
 /** A feature that is a key of `vitehub({...})`. */
-export type FeatureConfigKey = Exclude<FeatureId, "content" | "device" | "forms" | "sync" | "webhooks">
+export type FeatureConfigKey = Exclude<FeatureId, "cms" | "content" | "device" | "forms" | "source" | "sync" | "webhooks">
 
 /** `dev` stores default Node development support. Use `featureSupport()` with the configured host for development lookups. */
 export const featureHosts = ["dev", "cloudflare", "vercel", "netlify", "deno", "node"] as const
@@ -268,6 +270,45 @@ export default defineAgent({
     packages: ["@vite-hub/channels"],
     summary: "Chat channels such as Slack, Discord, and GitHub that deliver messages to Agents.",
     title: "Channels",
+  }),
+  cms: feature({
+    configKey: false,
+    definition: {
+      conflicts: () => sourceFiles("server/content"),
+      dir: "server",
+      file: () => "server/content.ts",
+      named: false,
+      template: () => `import { defineContent } from "vite-hub/content"
+import { documents } from "vite-hub/content/collections"
+import { z } from "zod"
+
+export default defineContent({
+  collections: {
+    posts: documents({
+      path: "posts/**/*.md",
+      fields: {
+        title: z.string(),
+        date: z.coerce.date(),
+      },
+    }),
+  },
+})
+`,
+    },
+    docs: "/docs/cms",
+    hosts: {
+      cloudflare: native("cloudflare", "D1 + R2", "The editable starter keeps files in R2 and refs in D1."),
+      deno: explicit("database.connection", "libSQL / D1 + S3", "Use hosted libSQL or authenticated D1 HTTP and an S3-compatible Blob store."),
+      dev: native("sqlite", "SQLite + filesystem", "The editable starter uses local SQLite and filesystem Blob storage.", "single-host"),
+      netlify: explicit("database.connection", "libSQL / D1 + Netlify Blobs", "Use hosted libSQL or authenticated D1 HTTP with Netlify Blobs."),
+      node: native("sqlite", "SQLite / libSQL + Blob", "Use SQLite or hosted libSQL with a Blob store.", "single-host"),
+      vercel: explicit("database.connection", "libSQL / D1 + Vercel Blob", "Use hosted libSQL or authenticated D1 HTTP with Vercel Blob."),
+    },
+    id: "cms",
+    nextSteps: ["Run `vitehub database generate` to write the migration for the CMS tables. The dev server applies it on start."],
+    packages: ["@vite-hub/cms", "@vite-hub/content", "zod"],
+    summary: "Editable Content collections backed by Blob and Database or a GitHub repository.",
+    title: "CMS",
   }),
   comments: feature({
     docs: "/docs/comments",
@@ -610,6 +651,20 @@ export default defineSchedule({
     packages: ["@vite-hub/schedule"],
     summary: "Cron Schedules in `server/schedules/` that run on the host's scheduler.",
     title: "Schedule",
+  }),
+  source: feature({
+    configKey: false,
+    definition: starter("server/sources", name => `import { glob } from "vite-hub/source"
+
+export default glob({ cwd: ${JSON.stringify(name)}, include: "**/*.md" })
+`, { defaultName: "docs" }),
+    docs: "/docs/source",
+    enabledByDiscovery: ["sources"],
+    hosts: everywhere("source", "Source", "Runs on every host. Local file and glob loaders bundle literal matches at build time; GitHub and MCP loaders read over the network."),
+    id: "source",
+    packages: [],
+    summary: "Read-only file, GitHub, and MCP Sources in `server/sources/` with typed retrieval.",
+    title: "Source",
   }),
   sync: feature({
     configKey: false,

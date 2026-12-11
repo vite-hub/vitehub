@@ -312,21 +312,23 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
     const current = project.config?.ok ? project.config.site.keys[id] : undefined
     return mergeValue(current?.kind === "literal" ? current.value : undefined, args.options[id])
   }
-  const scaffoldContent = args.features.includes("content") && project.config?.ok && status.features.some(item => item.id === "content" && item.enabled === "off")
+  const addsEditableContent = args.features.includes("content") || args.features.includes("cms")
+  const editableFeature: FeatureId = args.features.includes("cms") && !args.features.includes("content") ? "cms" : "content"
+  const scaffoldContent = addsEditableContent && project.config?.ok && status.features.some(item => item.id === editableFeature && item.enabled === "off")
   const contentStore = scaffoldContent ? "blob-database" : setupContentStore(project)
-  const contentRequirements = args.features.includes("content") ? setupContentRequirements(contentStore) : []
+  const contentRequirements = addsEditableContent ? setupContentRequirements(contentStore) : []
   if (scaffoldContent) {
     for (const id of contentRequirements) {
       if (keep.includes(id) && !args.options[id]) {
-        const detail = `The editable Content starter requires ${features[id].title}. Remove \`${id}: false\` or add \`${id}\` to the same command.`
-        throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_UNSUPPORTED({ detail, feature: "content", host }), setupExitCodes.conflict)
+        const detail = `The editable ${features[editableFeature].title} starter requires ${features[id].title}. Remove \`${id}: false\` or add \`${id}\` to the same command.`
+        throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_UNSUPPORTED({ detail, feature: editableFeature, host }), setupExitCodes.conflict)
       }
     }
     const database = valueFor("database")
     const connection = isRecord(database) && isRecord(database.connection) ? database.connection : undefined
     if (typeof connection?.url === "string" && /^postgres(?:ql)?:/iu.test(connection.url)) {
-      const detail = "The editable Content starter requires SQLite, hosted libSQL, or D1. Select a SQLite-compatible Database instead of Postgres."
-      throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_UNSUPPORTED({ detail, feature: "content", host }), setupExitCodes.conflict)
+      const detail = `The editable ${features[editableFeature].title} starter requires SQLite, hosted libSQL, or D1. Select a SQLite-compatible Database instead of Postgres.`
+      throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_UNSUPPORTED({ detail, feature: editableFeature, host }), setupExitCodes.conflict)
     }
   }
   const inputFeatures = [...args.features, ...setupImpliedFeatures(args.features, keep.filter(id => id !== "database"), contentStore)]
@@ -338,7 +340,7 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
     }
   }
   for (const id of inputFeatures) {
-    const support = featureSupport(id === "database" && contentRequirements.includes(id) ? "content" : id, host)
+    const support = featureSupport(id === "database" && contentRequirements.includes(id) ? editableFeature : id, host)
     const current = project.config?.ok ? project.config.site.keys[id] : undefined
     const value = valueFor(id)
     if (id === "observability" && isRecord(value) && value.papercuts) {
@@ -375,7 +377,7 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
     }
     const storageSelected = id === "workflow" && host !== "netlify" && selectsProvider(id, value, host)
     const usesCmsWorkspace = id === "workspace" && contentRequirements.includes(id) && !args.features.includes(id) && !args.options.workspace
-    if (support.level === "explicit" && id !== "content" && !usesCmsWorkspace && !storageSelected) {
+    if (support.level === "explicit" && id !== "content" && id !== "cms" && !usesCmsWorkspace && !storageSelected) {
       const field = missingProviderOption(project, support.option, value)
       if (field) {
         const choices = optionChoices[support.option]
@@ -601,7 +603,7 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
     if (support.level === "native" && support.guarantee === "process-local") nextSteps.push(`${features[id].title} on ${host} uses ${support.display} by default. ${support.detail}`)
   }
   if (args.name !== undefined && args.features.includes("realtime")) nextSteps.push(`${join(serverDir, "realtime", `${args.name}.ts`)} stores documents in the Workspace "${args.name}". Add a Workspace Definition in ${join(serverDir, "workspaces", `${args.name}.ts`)}.`)
-  for (const id of args.features) nextSteps.push(...(id === "content" && !contentStore ? [] : features[id].nextSteps ?? []), `${features[id].title}: https://vitehub.dev${features[id].docs}`)
+  for (const id of args.features) nextSteps.push(...((id === "content" || id === "cms") && !contentStore ? [] : features[id].nextSteps ?? []), `${features[id].title}: https://vitehub.dev${features[id].docs}`)
   nextSteps.push("Run `vitehub status` to check the result.")
 
   const plan: SetupAddPlan = {

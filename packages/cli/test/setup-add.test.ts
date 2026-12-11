@@ -603,6 +603,44 @@ describe("vitehub add", () => {
     expect(again.json.status).toBe("unchanged")
   })
 
+  it("adds Source with a default docs starter and custom --name without extra packages", async () => {
+    const config = viteConfig('{ host: "node" }')
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": config })
+
+    const first = await add(["source", "--no-install", "--yes"], root)
+    expect(first.exitCode, first.stdout).toBe(0)
+    expect(first.json.changes.map(change => [change.kind, change.path])).toEqual([["create", "server/sources/docs.ts"]])
+    expect(await readFile(join(root, "server/sources/docs.ts"), "utf8")).toContain('export default glob({ cwd: "docs", include: "**/*.md" })')
+    expect(first.json.install.packages).toEqual([])
+    expect(await readFile(join(root, "vite.config.ts"), "utf8")).toBe(config)
+
+    const status = (await runSetup<SetupStatus>(["status", "--json"], root)).json
+    expect(status.features.find(feature => feature.id === "source")?.enabled).toBe("on")
+
+    const named = await add(["source", "--name", "handbook", "--no-install", "--yes"], root)
+    expect(named.exitCode, named.stdout).toBe(0)
+    expect(await readFile(join(root, "server/sources/handbook.ts"), "utf8")).toContain('cwd: "handbook"')
+  })
+
+  it("adds CMS with the editable server/content.ts starter and storage implications", async () => {
+    const config = viteConfig('{ host: "node" }')
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": config })
+
+    const first = await add(["cms", "--no-install", "--yes"], root)
+    expect(first.exitCode, first.stdout).toBe(0)
+    expect(first.json.changes.map(change => [change.kind, change.path])).toEqual([["create", "server/content.ts"]])
+    expect(await readFile(join(root, "server/content.ts"), "utf8")).toBe(contentStarter)
+    expect(await readFile(join(root, "vite.config.ts"), "utf8")).toBe(config)
+    expect(first.json.install.packages).toEqual(expect.arrayContaining(["@vite-hub/cms", "@vite-hub/content", "zod", "@vite-hub/database", "@vite-hub/workspace", "@vite-hub/blob"]))
+
+    const status = (await runSetup<SetupStatus>(["status", "--json"], root)).json
+    expect(status.features.find(feature => feature.id === "cms")?.enabled).toBe("on")
+
+    const again = await add(["cms", "--no-install", "--yes"], root)
+    expect(again.exitCode, again.stdout).toBe(0)
+    expect(again.json).toMatchObject({ changes: [], status: "unchanged" })
+  })
+
   it.each(fixtures)("adds each native feature to a copy of docs-hosts/%s once", async (fixture, host, configFile) => {
     const native = featureConfigKeys.filter(id => featureSupport(id, host).level === "native")
     expect(native.length).toBeGreaterThan(5)
