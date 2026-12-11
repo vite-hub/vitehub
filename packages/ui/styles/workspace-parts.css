@@ -74,7 +74,7 @@
   /* UTabs draws the strip, its divider, and its underline, in the head height. */
   .vh-ws-tab-list { box-sizing: border-box; flex: none; height: var(--vh-ws-head); }
   .vh-ws-tab-list :is([data-slot="list"], [data-slot="tabs-list"]) { box-sizing: border-box; height: 100%; }
-  .vh-ws-tab-list :is([data-slot="trigger"], [data-slot="tabs-tab"]) { max-height: 100%; }
+  .vh-ws-tab-list :is([data-slot="trigger"], [data-slot="tabs-tab"]) { font-size: 0.8125rem; max-height: 100%; }
   .vh-ws-tab-panels { flex: 1; min-height: 0; position: relative; }
   .vh-ws-tab-panel { display: flex; flex-direction: column; inset: 0; overflow: auto; position: absolute; }
   /* Hidden panels stay mounted, so the terminal keeps its output and the preview keeps its page. */
@@ -261,10 +261,11 @@
   .vh-ws-bar > .vh-ws-topbar { background: none; border: 0; flex: 1; height: 100%; padding: 0; }
   .vh-ws-spacer { flex: 1; }
   /* ui-sdk buttons have data-slot="button" and Nuxt UI buttons have data-slot="base". */
-  .vh-ws-topbar :is([data-slot="button"], :is(button, a)[data-slot="base"], .vh-ws-bar-button) { border-radius: var(--vh-ws-r-control); gap: 6px; height: 30px; min-height: 30px; padding-inline: 10px; }
+  .vh-ws-topbar :is([data-slot="button"], :is(button, a)[data-slot="base"], .vh-ws-bar-button) { border-radius: var(--vh-ws-r-control); font-size: 0.8125rem; gap: 5px; height: 30px; min-height: 30px; padding-inline: 8px; }
+  .vh-ws-topbar :is([data-slot="button"], :is(button, a)[data-slot="base"], .vh-ws-bar-button) :is(svg, .iconify) { height: 0.875rem; width: 0.875rem; }
   .vh-ws-topbar :is(.vh-ws-bar-icon, :is([data-slot="button"], :is(button, a)[data-slot="base"])[aria-label]:has(> :is(svg, [data-slot="leadingIcon"]):only-child)) { justify-content: center; padding: 0; width: 30px; }
   .vh-ws-topbar :is([data-slot="button"], :is(button, a)[data-slot="base"])[aria-expanded="true"] { background: var(--vh-bg-elevated); color: var(--vh-highlighted); }
-  .vh-ws-bar-title { color: var(--vh-highlighted); font-size: 0.875rem; font-weight: 500; padding-inline: 6px; white-space: nowrap; }
+  .vh-ws-bar-title { color: var(--vh-highlighted); font-size: 0.8125rem; font-weight: 500; padding-inline: 6px; white-space: nowrap; }
   .vh-ws-bar-step { color: var(--vh-muted); font-size: 0.8125rem; margin-inline: 6px; white-space: nowrap; }
   .vh-ws-examples-current { color: var(--vh-highlighted); font-weight: 500; }
 
