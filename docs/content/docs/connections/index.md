@@ -33,7 +33,8 @@ icon: i-lucide-plug
 - [Origin allowlists](/docs/connections/configure#provider-origins): lock each provider to allowed origins. Unlisted origins fail without sending credentials.
 - [Per-caller access rules](/docs/connections/configure#access-rules): allow, deny, or require approval per caller. An `access` map denies unlisted callers.
 - [Redacted activity log](/docs/connections/server-api#activity): audit calls without storing tokens, headers, or request bodies.
-- [Built-in providers](/docs/connections/configure#oauth-provider-objects): connect OAuth 2, API keys, Google, Bluesky, or ChatGPT from `server/connections/`.
+- [Built-in providers](/docs/connections/configure#oauth-provider-objects): call OAuth 2, API key, Google, and Bluesky providers with `useConnection()`.
+- [ChatGPT plan grants](/docs/connections/chatgpt): run Agents through the ChatGPT gateway, not `useConnection()`.
 
 ## Limits
 
