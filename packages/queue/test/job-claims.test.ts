@@ -81,10 +81,11 @@ describe("local driver running job claim metadata", () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
     try {
       await engine.start()
-      const [runningId] = await engine.enqueue("active", [{ id: "running-1", payload: { ok: true } }])
+      const [runningId] = await engine.enqueue("active", [{ delaySeconds: 60, id: "running-1", payload: { ok: true } }])
       const [pendingId] = await engine.enqueue("active", [{ delaySeconds: 60, id: "pending-1", payload: { ok: true } }])
       const [deadId] = await engine.enqueue("failing", [{ id: "dead-1", payload: { ok: false } }])
 
+      const retried = await engine.retry(runningId!)
       await started.promise
       await vi.waitFor(async () => expect((await engine.job(deadId!))?.state).toBe("dead"))
 
@@ -103,6 +104,12 @@ describe("local driver running job claim metadata", () => {
 
       const detail = await engine.job(runningId!)
       expect(detail?.claim).toEqual(runningList[0]?.claim)
+      expect(retried).toMatchObject({ state: "running", claim: detail?.claim })
+
+      const originalTime = detail?.claim?.claimedAt?.getTime()
+      detail?.claim?.claimedAt?.setUTCFullYear(2000)
+      runningList[0]?.claim?.claimedAt?.setUTCFullYear(2001)
+      expect((await engine.job(runningId!))?.claim?.claimedAt?.getTime()).toBe(originalTime)
 
       const pendingJob = await engine.job(pendingId!)
       expect(pendingJob?.state).toBe("pending")
