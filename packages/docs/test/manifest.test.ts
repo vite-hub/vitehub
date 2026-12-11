@@ -245,6 +245,14 @@ describe("createDocsManifest", () => {
     })
   })
 
+  it("accepts the v2 landing template opt-in", async () => {
+    const manifest = await manifestOf({
+      "docs/kv/index.md": "---\ntitle: KV\nlayout: landing\nlandingTemplate: v2\n---\n",
+    }, "/docs")
+
+    expect(findDocsPage(manifest, "/docs/kv")?.page.layout).toBe("landing")
+  })
+
   it("stops on a playground that connects Cloudflare, which needs a relay", async () => {
     const page = "---\ntitle: Try\nlayout: playground\nexamples:\n  - { id: hello, label: Hello, dir: examples/hello }\nconnect: [cloudflare]\n---\n"
     await withContent({ "docs/try.md": page }, async (dir) => {

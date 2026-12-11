@@ -71,9 +71,11 @@ const spec: PinsSpec = {
       ]
     }
   ],
+  "primaryFiles": {
+    "t1": "server/api/open-threads.get.ts"
+  },
   "steps": [
     {
-      "at": 300,
       "line": 0,
       "show": "t1",
       "hot": [
@@ -82,7 +84,6 @@ const spec: PinsSpec = {
       ]
     },
     {
-      "at": 1700,
       "line": 2,
       "set": {
         "t1": {
@@ -92,7 +93,6 @@ const spec: PinsSpec = {
       "hot": "t1"
     },
     {
-      "at": 3300,
       "line": 0,
       "show": "g",
       "hot": "g"
