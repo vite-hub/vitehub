@@ -147,7 +147,9 @@ function localWrangler(cwd: string | undefined): string | undefined {
       const bin = typeof pkg.bin === "string" ? pkg.bin : isRecord(pkg.bin) ? pkg.bin.wrangler : undefined
       return typeof bin === "string" ? resolve(dirname(manifest), bin) : undefined
     }
-    catch {}
+    catch {
+      // Wrangler is absent or unreadable at this directory; walk up to the parent.
+    }
     const parent = dirname(directory)
     if (parent === directory) return
     directory = parent
