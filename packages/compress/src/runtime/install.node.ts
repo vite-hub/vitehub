@@ -1,10 +1,13 @@
 /**
  * Contract: Node.js runtime installer for `@vite-hub/compress`.
  * Wraps `nitroApp.fetch` with response compression and ETag validation using `node:zlib` codecs.
- * Stub body until the runtime installer lands.
  */
-import type { CompressInstallOptions, NitroAppLike } from "./shared.ts"
+import { createZlibCodecs } from "../codecs.node.ts"
+import { installCompressWithCodecs, type CompressInstallOptions, type NitroAppLike } from "./shared.ts"
 
 export type { CompressInstallOptions, NitroAppLike }
 
-export function installCompress(_nitroApp: NitroAppLike, _options: CompressInstallOptions): void {}
+/** Installs compression and ETag middleware on `nitroApp.fetch` using `node:zlib` codecs. */
+export function installCompress(nitroApp: NitroAppLike, options: CompressInstallOptions): void {
+  installCompressWithCodecs(nitroApp, options, createZlibCodecs)
+}
