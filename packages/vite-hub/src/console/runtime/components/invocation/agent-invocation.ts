@@ -285,6 +285,11 @@ function renderPayloadTree(
   ]);
 }
 
+function detailsToggleOpen(event: Event): boolean {
+  // SAFETY: DOM toggle events for details elements expose HTMLDetailsElement as currentTarget.
+  return (event.currentTarget as HTMLDetailsElement).open;
+}
+
 const InvocationPayload = defineComponent({
   name: "InvocationPayload",
   props: {
@@ -317,11 +322,9 @@ const InvocationPayload = defineComponent({
 
     const copyPayload = () => copy(text.value);
 
-    // SAFETY: DOM toggle events for this details element expose HTMLDetailsElement as currentTarget.
     return () => h("details", {
       class: "vh-invocation-event__payload",
-      // SAFETY: DOM toggle events for this details element expose HTMLDetailsElement as currentTarget.
-      onToggle: (event: Event) => { open.value = (event.currentTarget as HTMLDetailsElement).open; },
+      onToggle: (event: Event) => { open.value = detailsToggleOpen(event); },
       open: open.value,
     }, [
       h("summary", [
@@ -1500,8 +1503,7 @@ function renderWorkSummary(
   return h("li", { class: "vh-invocation-work", key: "invocation-work" }, [
     h("details", {
       class: "vh-invocation-work__details",
-      // SAFETY: DOM toggle events for this details element expose HTMLDetailsElement as currentTarget.
-      onToggle: (event: Event) => setOpen((event.currentTarget as HTMLDetailsElement).open),
+      onToggle: (event: Event) => setOpen(detailsToggleOpen(event)),
       open: detailsOpen,
     }, [
       h("summary", { class: "vh-invocation-work__summary" }, [
