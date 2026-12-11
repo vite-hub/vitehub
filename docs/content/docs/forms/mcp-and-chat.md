@@ -3,7 +3,7 @@ title: One schema in MCP and chat
 description: Draw web forms, MCP elicitations, and Slack or Teams modals from one flat schema and validate every surface with the same rules.
 navigation.title: MCP and chat
 navigation.order: 12
-navigation.kind: Guides
+navigation.kind: Guide
 icon: i-lucide-messages-square
 ---
 

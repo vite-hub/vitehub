@@ -5,7 +5,7 @@ navigation.title: Test an Agent
 navigation.order: 51
 navigation.group: Inspect and evaluate
 icon: i-lucide-test-tube
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 Each check below uses the same Agent Definition but answers a different

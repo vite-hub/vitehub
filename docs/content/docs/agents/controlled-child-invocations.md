@@ -4,7 +4,7 @@ description: Start, inspect, respond to, and cancel child Agent work from truste
 navigation.order: 74
 navigation.group: Advanced
 icon: i-lucide-workflow
-navigation.kind: Guides
+navigation.kind: Guide
 ---
 
 `startAgentInvocation()` starts a child Agent and returns a controller. With

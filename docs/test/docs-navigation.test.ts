@@ -1,9 +1,10 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { docsCatalog, docsRailGroups, docsSectionForPath, docsSidebarGroups, findDocsPage } from "@vite-hub/docs";
-import { docsPanelPages, docsSectionPanels } from "@vite-hub/docs/navigation";
+import { docsManifestPages, docsPanelPages, docsSectionPanels } from "@vite-hub/docs/navigation";
 import { createDocsManifest } from "@vite-hub/docs/server";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 import config from "../nuxt.config";
 import { createDocsRedirectRouteRules, docsLegacyFragmentRedirects, docsPageRedirects, workerRawMarkdownRedirects } from "../modules/vitehub-docs/redirects";
 
@@ -282,5 +283,60 @@ describe("docs product navigation", () => {
       expect(routeRules[`${from}.md`], from).toEqual({ redirect: { status: 301, to: markdownTarget } });
       expect(routeRules[markdownTarget], from).toBeUndefined();
     }
+  });
+
+  it("enforces unique section order, valid category, canonical kind spelling, and ViteHub section icons", () => {
+    const validKinds = new Set(["Tutorial", "Guide", "Reference", "Concept"]);
+    const vitehubIcons = new Set(
+      readdirSync(resolve(docsRoot, "../packages/icons/svg"))
+        .filter(name => name.endsWith(".svg"))
+        .map(name => `i-vitehub-${name.slice(0, -4)}`),
+    );
+
+    const navFiles: string[] = [];
+    const walkNav = (dir: string, rel = "") => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const nextRel = rel ? `${rel}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) walkNav(resolve(dir, entry.name), nextRel);
+        else if (entry.name === ".navigation.yml") navFiles.push(nextRel);
+      }
+    };
+    walkNav(resolve(docsRoot, "content/docs"));
+
+    const nestedNavFiles = navFiles.filter(file => file.split("/").length !== 2);
+    expect(nestedNavFiles).toEqual([]);
+
+    const orders = new Map<number, string[]>();
+    for (const file of navFiles) {
+      const sectionId = file.split("/")[0]!;
+      const raw = parse(readFileSync(resolve(docsRoot, "content/docs", file), "utf8")) as {
+        order?: unknown;
+        category?: unknown;
+        icon?: unknown;
+      };
+      expect(typeof raw.order, sectionId).toBe("number");
+      expect(Number.isFinite(raw.order), sectionId).toBe(true);
+      const order = raw.order as number;
+      orders.set(order, [...(orders.get(order) ?? []), sectionId]);
+
+      expect(typeof raw.category, sectionId).toBe("string");
+      expect(categories, sectionId).toContain(raw.category);
+
+      expect(typeof raw.icon, sectionId).toBe("string");
+      const icon = raw.icon as string;
+      if (icon.startsWith("i-vitehub-")) {
+        expect(vitehubIcons.has(icon), `${sectionId}: ${icon}`).toBe(true);
+      } else {
+        expect(vitehubIcons.has(`i-vitehub-${sectionId}`), `${sectionId} should use i-vitehub-${sectionId}`).toBe(false);
+      }
+    }
+
+    const collisions = [...orders.entries()].filter(([, ids]) => ids.length > 1);
+    expect(collisions).toEqual([]);
+
+    const invalidKinds = docsManifestPages(docsManifest)
+      .filter(page => page.kind !== null && !validKinds.has(page.kind))
+      .map(page => `${page.path}: ${page.kind}`);
+    expect(invalidKinds).toEqual([]);
   });
 });
