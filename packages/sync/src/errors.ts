@@ -74,8 +74,8 @@ export const syncErrors = /*#__PURE__*/ defineErrors({
       fix: "Call `insert`, `update`, `delete`, and `retry` from an event handler or after mount.",
     },
     SYNC_CLEARED: {
-      why: "The browser lost this unconfirmed write when `clearSync()` dropped it or IndexedDB was deleted, upgraded, or closed. `keepWrites: true` keeps queued writes only for a signed-in account.",
-      fix: "Await required writes before calling `clearSync()` on sign-out. After storage loss, the next snapshot reflects current rows without proving whether a write applied; retry only if safe or verified unapplied.",
+      why: "The browser lost this unconfirmed write when `clearSync()` dropped it or IndexedDB was deleted, upgraded, or closed. `keepWrites: true` retains queued writes that belong to an account, even after sign-out.",
+      fix: "Await required writes before calling `clearSync()` on sign-out. After storage loss, the next full snapshot shows current rows in scope without proving whether a write applied. Retry only if safe or if you verify the write did not apply.",
     },
     SYNC_LOCAL_CLOSED: {
       why: "An optimistic action changed `local` after it returned, such as after an `await`.",

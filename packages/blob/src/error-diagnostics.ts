@@ -14,7 +14,7 @@ export const blobErrors = /*#__PURE__*/ defineErrors({
   codes: {
     BLOB_CONFLICT: {
       why: ({ detail, operation, store }: BlobErrorParams) => detail ?? `The Blob ${operation} operation conflicts with existing objects in the "${store}" store.`,
-      fix: "Use a free pathname or empty folder. Pass `{ overwrite: true }` to `blob.copy()` or `media.move()`, or `{ force: true }` to `media.removeFolder()`. For `put()` with `ifMatch` or `overwrite: false`, re-read and retry with the new `httpEtag`.",
+      fix: "Use a free pathname or empty folder. Pass `{ overwrite: true }` to `blob.copy()` or `media.move()`, or `{ force: true }` to `media.removeFolder()`. To update an existing object, read its latest contents, merge your changes, then retry `put()` with `ifMatch` set to its new `httpEtag`.",
     },
     BLOB_DELETE_PREFIX_EMPTY: {
       status: 400,
@@ -93,7 +93,7 @@ export const blobErrors = /*#__PURE__*/ defineErrors({
     BLOB_STORE_ACCESS_MISMATCH: {
       status: 502,
       why: ({ access, detail }: { access: string, detail: string }) => `The Vercel Blob store refused a write with \`access: "${access}"\`: ${detail}.`,
-      fix: "Match `access` to the Vercel Blob store of this token, for example `blob: { driver: \"vercel\", access: \"private\", serve: { access: \"public\" } }`. `blob.serve.access: \"public\"` alone writes public objects, which private stores reject.",
+      fix: "Match `access` to the Vercel Blob store of this token, for example `blob: { driver: \"vercel\", access: \"private\" }`. Add `serve: { access: \"public\" }` only if anyone may read the files through the app. Without explicit store access, public serving writes public objects, which private stores reject.",
     },
     BLOB_STORE_READ_ONLY: {
       status: 400,
