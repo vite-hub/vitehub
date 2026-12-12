@@ -36,11 +36,6 @@ export const hostConfigs: Partial<Record<FeatureId, HostConfigs>> = {
     node: { options: { rateLimit: { comment: "On Node, counts stay in memory. Turn on shared KV to share them.", value: "true" } } },
     vercel: { options: { rateLimit: { comment: "On Vercel, counts stay in Upstash Redis through KV", value: "true" } } },
   },
-  realtime: {
-    cloudflare: { options: { realtime: { comment: "Keep rooms in Durable Objects", value: "true" } } },
-    node: { options: { realtime: { comment: "Share rooms through Redis (REDIS_URL) or a Postgres Default Database", value: "true" } } },
-    vercel: { options: { realtime: { comment: "Share rooms through Redis (REDIS_URL or KV_URL) or Postgres", value: "true" } } },
-  },
   sandbox: {
     netlify: { options: { sandbox: { comment: "Run remotely with Vercel credentials", value: "{ tasks: { driver: 'vercel' } }" } } },
     node: { options: { sandbox: { comment: "Each run starts a Docker container", value: "{ tasks: true }" } } },

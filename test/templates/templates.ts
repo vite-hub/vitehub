@@ -15,17 +15,24 @@ import { createVercelBridge } from "../local/vercel-bridge.mjs"
 import { repoRoot, run, stopProcessGroup } from "../consumer/packed-app.ts"
 import { nuxtBuild } from "./nuxt-build.ts"
 
-export const templatesRoot = join(repoRoot, "templates/nuxt")
+export const templatesRoot = join(repoRoot, "templates")
 export const modes = ["dev", "docker", "cloudflare", "vercel", "url"] as const
 export type Mode = typeof modes[number]
+export type TemplateFramework = "vite" | "nuxt"
 
 const manifestSchema = object({ description: string(), primitives: array(string()), title: string() })
 
-export const templates = readdirSync(templatesRoot, { withFileTypes: true })
-  .filter(entry => entry.isDirectory())
-  .map((entry) => {
-    const dir = join(templatesRoot, entry.name)
-    return { dir, name: entry.name, ...parse(manifestSchema, JSON.parse(readFileSync(join(dir, "template.json"), "utf8"))) }
+export const templates = (["nuxt", "vite"] as const satisfies readonly TemplateFramework[])
+  .flatMap((framework) => {
+    const frameworkDir = join(templatesRoot, framework)
+    if (!existsSync(frameworkDir)) return []
+    return readdirSync(frameworkDir, { withFileTypes: true })
+      .filter(entry => entry.isDirectory())
+      .map((entry) => {
+        const dir = join(frameworkDir, entry.name)
+        const raw: unknown = JSON.parse(readFileSync(join(dir, "template.json"), "utf8"))
+        return { dir, framework, name: entry.name, ...parse(manifestSchema, raw) }
+      })
   })
   .sort((left, right) => left.name.localeCompare(right.name))
 
@@ -40,7 +47,7 @@ export const selectedTemplates = templates.filter(template => (requested.length 
 
 export const templateEnv: Record<string, Record<string, string>> = {}
 
-const ports: Record<string, number> = { agent: 29642, dashboard: 29641, jobs: 29643 }
+const ports: Record<string, number> = { agent: 29642, dashboard: 29641, jobs: 29643, starter: 29644 }
 
 async function portIsFree(port: number) {
   const server = createServer()
@@ -62,6 +69,22 @@ async function waitForFreePort(port: number) {
 
 export function nuxt(template: Template, args: string[]) {
   return run(join(template.dir, "node_modules/.bin/nuxt"), args, template.dir, { ...process.env, NUXT_TELEMETRY_DISABLED: "1" })
+}
+
+export function vite(template: Template, args: string[], env: NodeJS.ProcessEnv = process.env) {
+  const localVite = join(template.dir, "node_modules/.bin/vite")
+  if (existsSync(localVite)) return run(localVite, args, template.dir, env)
+  return run(join(repoRoot, "node_modules/.bin/vp"), args, template.dir, env)
+}
+
+export function typecheckTemplate(template: Template) {
+  if (template.framework === "nuxt") return nuxt(template, ["typecheck"])
+  return vitehub(template, ["types", "prepare"]).then(() => run(join(template.dir, "node_modules/.bin/tsc"), ["--noEmit"], template.dir))
+}
+
+function buildTemplate(template: Template, preset: string) {
+  if (template.framework === "nuxt") return nuxtBuild(template.dir, preset)
+  return vite(template, ["build"], { ...process.env, NITRO_PRESET: preset })
 }
 
 function vitehub(template: Template, args: string[], env: NodeJS.ProcessEnv = process.env) {
@@ -267,11 +290,12 @@ export async function startTemplate(template: Template, mode: Mode): Promise<Tem
   const productionEnv = { VITEHUB_SECRET: productionSecret, ...claim ? { VITEHUB_ADMIN_CLAIM: claim } : {}, ...templateEnv[template.name] }
 
   if (mode === "vercel") {
-    await nuxtBuild(template.dir, "vercel")
-    const services = isJobs ? await startVercelServices(template, port, origin) : undefined
+    await buildTemplate(template, "vercel")
+    const isStarter = template.name === "starter"
+    const services = isJobs || isStarter ? await startVercelServices(template, port, origin) : undefined
     const stopServices = () => services?.stop()
     const defaults = { ...productionEnv, ...services?.env }
-    const blob = isJobs || (isAgent && process.env.VERCEL_BLOB_API_URL) ? undefined : await startVercelBlobEmulator()
+    const blob = isJobs || isStarter || (isAgent && process.env.VERCEL_BLOB_API_URL) ? undefined : await startVercelBlobEmulator()
     const stop = async () => {
       await Promise.all([stopServices(), blob?.close()])
     }
@@ -295,22 +319,31 @@ export async function startTemplate(template: Template, mode: Mode): Promise<Tem
 
   let server: ReturnType<typeof spawnServer>
   if (mode === "dev") {
-    if (hasDatabase(template)) {
-      await nuxt(template, ["prepare"])
-      await vitehub(template, ["database", "migrate"])
+    if (template.framework === "nuxt") {
+      if (hasDatabase(template)) {
+        await nuxt(template, ["prepare"])
+        await vitehub(template, ["database", "migrate"])
+      }
+      server = spawnServer(join(template.dir, "node_modules/.bin/nuxt"), ["dev", "--no-fork", "--host", "127.0.0.1", "--port", String(port)], template.dir, productionEnv)
     }
-    server = spawnServer(join(template.dir, "node_modules/.bin/nuxt"), ["dev", "--no-fork", "--host", "127.0.0.1", "--port", String(port)], template.dir, productionEnv)
+    else {
+      const localVite = join(template.dir, "node_modules/.bin/vite")
+      const devArgs = ["--host", "127.0.0.1", "--port", String(port), "--strictPort"]
+      server = existsSync(localVite)
+        ? spawnServer(localVite, devArgs, template.dir, productionEnv)
+        : spawnServer(join(repoRoot, "node_modules/.bin/vp"), ["dev", ...devArgs], template.dir, productionEnv)
+    }
   }
   else if (mode === "cloudflare") {
     if (hasDatabase(template)) await writePlaceholderProvisionState(template)
-    await nuxtBuild(template.dir, "cloudflare_module")
+    await buildTemplate(template, "cloudflare_module")
     if (hasDatabase(template)) await applyLocalD1Migrations(template)
     server = spawnServer(join(repoRoot, "node_modules/.bin/wrangler"), ["dev", "--config", ".output/server/wrangler.json", "--persist-to", ".wrangler/state", "--ip", "127.0.0.1", "--port", String(port), "--local", "--show-interactive-dev-session=false", ...isJobs ? ["--enable-containers=false"] : [], ...Object.entries(productionEnv).map(([name, value]) => `--var=${name}:${value}`)], template.dir)
   }
   else {
     const image = `vitehub-template-${template.name}:test`
     const container = `vitehub-template-${template.name}-${port}`
-    await nuxtBuild(template.dir, "node-server")
+    await buildTemplate(template, "node-server")
     await run("docker", ["build", "--tag", image, template.dir], template.dir)
     const volume = !isAgent && hasDatabase(template) ? ["--volume", `${join(template.dir, ".vitehub/data")}:/app/.vitehub/data`] : []
     if (!isAgent && hasDatabase(template)) await vitehub(template, ["database", "migrate"])
