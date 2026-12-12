@@ -17,7 +17,7 @@ import { queueRetryPolicy } from "../internal/retries.ts"
 import { runQueueJob } from "../internal/run-handler.ts"
 import { delayMs, localQueueDeliveryRules, retryDeadBatchSize } from "./local.ts"
 
-import type { LocalQueueClearFilter, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, PostgresQueueClient, QueueDefinition, QueueDeliveryErrorDetails, QueueJobsFilter, QueueJobStore, QueueRetryDeadResult, QueueTransaction } from "../types.ts"
+import type { LocalQueueClearFilter, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, PostgresQueueClient, QueueDefinition, QueueDeliveryErrorDetails, QueueJobClaim, QueueJobsFilter, QueueJobStore, QueueRetryDeadResult, QueueTransaction } from "../types.ts"
 import type { LocalQueueEntry } from "./local.ts"
 import type { PostgresQueueDriver, PostgresQueueQuery } from "../internal/postgres-driver.ts"
 import type { QueueRetryPolicy } from "../internal/retries.ts"
@@ -90,12 +90,15 @@ interface JobRow extends Record<string, unknown> {
   idempotency_key: string | null
   last_error: DeliveryError | null
   locked: boolean
+  locked_by: string | null
+  locked_until: string | null
   message_id: string
   no_payload?: boolean
   payload?: unknown
   queue: string
   run_at: string
   status: "dead" | "pending" | "running"
+  updated_at: string | null
 }
 
 const identifier = /^[a-z_][a-z\d_]{0,62}$/
@@ -136,15 +139,24 @@ function compile(fragment: SqlFragment, params: unknown[]): string {
 const instant = (date: string) => new Date(date)
 
 function toJobSummary(row: JobRow): LocalQueueJob {
+  const state = row.status === "running" && !row.locked ? "pending" : row.status
+  const claim: QueueJobClaim | undefined = state === "running"
+    ? {
+        ...(row.updated_at ? { claimedAt: instant(row.updated_at) } : {}),
+        ...(row.locked_until ? { expiresAt: instant(row.locked_until) } : {}),
+        ...(row.locked_by ? { holder: row.locked_by } : {}),
+      }
+    : undefined
   return {
     attempts: row.attempts,
     availableAt: instant(row.run_at),
+    ...(claim ? { claim } : {}),
     enqueuedAt: instant(row.created_at),
     ...(row.last_error ? { error: row.last_error } : {}),
     ...(row.failed_at ? { failedAt: instant(row.failed_at) } : {}),
     id: row.message_id,
     queue: row.queue,
-    state: row.status === "running" && !row.locked ? "pending" : row.status,
+    state,
   }
 }
 
@@ -187,7 +199,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   const dedupeName = `"${table}_dedupe"`
   const d = raw(dedupeName)
   let sweptAt = 0
-  const times = sql`to_json(run_at) #>> '{}' as run_at, to_json(created_at) #>> '{}' as created_at, to_json(failed_at) #>> '{}' as failed_at`
+  const times = sql`to_json(run_at) #>> '{}' as run_at, to_json(created_at) #>> '{}' as created_at, to_json(failed_at) #>> '{}' as failed_at, to_json(updated_at) #>> '{}' as updated_at, to_json(locked_until) #>> '{}' as locked_until`
 
   const running = new Map<string, Promise<void>>()
   const renewals = new Set<() => void>()
@@ -331,7 +343,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       update ${t} set status = 'running', attempts = attempts + 1, locked_by = ${workerId},
         locked_until = now() + make_interval(secs => ${lockSeconds}), updated_at = now()
       from next_jobs where id = next_jobs.claim_id
-      returning id, message_id, queue, payload, payload is null as no_payload, attempts, status, ${times}, last_error, idempotency_key, true as locked`)
+      returning id, message_id, queue, payload, payload is null as no_payload, attempts, status, ${times}, last_error, idempotency_key, locked_by, true as locked`)
   }
 
   function start(row: JobRow, claimedAt: number) {
@@ -405,7 +417,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       if (!handling || checkExpiry() || renewing) return
       renewing = true
       const nextDeadline = performance.now() + lockMs
-      void run(sql`update ${t} set locked_until = now() + make_interval(secs => ${lockSeconds}), updated_at = now()
+      void run(sql`update ${t} set locked_until = now() + make_interval(secs => ${lockSeconds})
         where id = ${row.id} and locked_by = ${workerId} and attempts = ${row.attempts}`).then((result) => {
         if (!handling || checkExpiry()) return
         if (!result.count) {
@@ -475,7 +487,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     }
   }
 
-  const columns = sql`id, message_id, queue, attempts, status, ${times}, last_error, idempotency_key,
+  const columns = sql`id, message_id, queue, attempts, status, ${times}, last_error, idempotency_key, locked_by,
     (status = 'running' and locked_until >= now()) as locked`
 
   async function findJob(id: string, payload: boolean): Promise<JobRow | undefined> {

@@ -804,11 +804,23 @@ export interface LocalQueueStatus {
   queues: Record<string, { dead: number, pending: number, running: number }>
 }
 
+/** Claim metadata for a currently running stored job, when the driver tracks claims (`capabilities.jobClaims`). */
+export interface QueueJobClaim {
+  /** When the current worker claimed this running attempt. */
+  claimedAt?: Date
+  /** When the claim lease expires if not renewed. Omitted when the driver holds an in-process claim without a timed lease. */
+  expiresAt?: Date
+  /** Identifier of the worker holding the claim. */
+  holder?: string
+}
+
 /** One stored job, as `vitehub queue jobs list` shows it. Times are `Date` values. Over JSON they are ISO strings. */
 export interface LocalQueueJob {
   attempts: number
   /** When a pending job runs next. */
   availableAt: Date
+  /** Active worker claim metadata when `state` is `"running"` and the driver tracks claims (`capabilities.jobClaims`). */
+  claim?: QueueJobClaim
   enqueuedAt: Date
   /** The last delivery error. A pending job has one after a failed attempt. */
   error?: QueueDeliveryErrorDetails
