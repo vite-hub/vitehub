@@ -6,7 +6,7 @@ import { resolveConfig } from "vite"
 import { nitro } from "nitro/vite"
 import { collectViteHubConfigInspection } from "@vite-hub/internal/inspect"
 
-import type { ConfigEnv } from "vite"
+import type { ConfigEnv, PluginOption } from "vite"
 import type { ViteHubOptions } from "../src/index.ts"
 
 import { hasNitroConfigFile, withNitroConfigHost } from "../src/nitro-config-host.ts"
@@ -77,7 +77,7 @@ describe("nitro.config preset as the host", () => {
 
   it.each(["file", "package"])("adds the Cloudflare recovery wake for a %s Events listener", async (kind) => {
     const root = await project("cloudflare-module")
-    const plugins = [vitehub({ console: false, database: true, schedule: true }), nitro()]
+    const plugins: PluginOption[] = [vitehub({ console: false, database: true, schedule: true }), nitro()]
     if (kind === "file") {
       await mkdir(join(root, "server/events"), { recursive: true })
       await writeFile(join(root, "server/events/audit.ts"), 'import { on } from "vite-hub/events"\nexport default on("forms.submit", () => {})\n')
