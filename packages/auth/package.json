@@ -177,7 +177,7 @@
     "@vite-hub/internal": "workspace:*",
     "better-auth": "catalog:auth",
     "bun-types": "^1.4.5",
-    "evlog": "2.37.1",
+    "evlog": "2.40.1",
     "fast-check": "catalog:tooling",
     "happy-dom": "21.0.4",
     "miniflare": "4.20260730.0",
