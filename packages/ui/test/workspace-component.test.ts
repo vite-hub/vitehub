@@ -4,8 +4,8 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { defineConnect } from "@vite-hub/web-container/connect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, onScopeDispose, type PropType, ref } from "vue";
+import { downloadZip } from "../src/playground/download-zip.ts";
 import { decodePlaygroundLink, encodePlaygroundLink, playgroundUrl } from "../src/playground/share.ts";
-import { downloadZip } from "../src/playground/zip.ts";
 import type { WorkspaceExample } from "../src/workspace/workspace-examples.ts";
 import type { WorkspaceRunner, WorkspaceSlotProps } from "../src/workspace/workspace.ts";
 
@@ -21,7 +21,7 @@ vi.mock("@xterm/xterm", () => ({
   },
 }));
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit = vi.fn(); } }));
-vi.mock("../src/playground/zip.ts", () => ({ downloadZip: vi.fn() }));
+vi.mock("../src/playground/download-zip.ts", () => ({ downloadZip: vi.fn() }));
 
 const fake = vi.hoisted(() => ({
   boots: [] as { files: Record<string, string>, snapshot: boolean }[],
