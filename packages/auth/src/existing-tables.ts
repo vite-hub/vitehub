@@ -12,6 +12,7 @@ export interface AuthExistingIndex {
   name: string
   columns: readonly string[]
   unique: boolean
+  where?: string
 }
 
 export interface AuthExistingForeignKey {
@@ -48,6 +49,7 @@ interface SnapshotEntity {
   default?: unknown
   columns?: unknown
   isUnique?: unknown
+  where?: unknown
   tableTo?: unknown
   columnsTo?: unknown
   onDelete?: unknown
@@ -94,7 +96,12 @@ export function readAuthExistingTables(migrationsDir: string, tableNames: readon
     else if (entity.entityType === "indexes" && Array.isArray(entity.columns)) {
       const columns = entity.columns.filter(isRecord)
       if (columns.length !== entity.columns.length || columns.some(column => column.isExpression === true || typeof column.value !== "string")) continue
-      target.indexes.push({ name: entity.name, columns: columns.map(column => column.value as string), unique: entity.isUnique === true })
+      target.indexes.push({
+        name: entity.name,
+        columns: columns.map(column => column.value as string),
+        unique: entity.isUnique === true,
+        ...(typeof entity.where === "string" ? { where: entity.where } : {}),
+      })
     }
     else if (entity.entityType === "uniques") {
       target.uniques.push({ ...(entity.nameExplicit === true ? { name: entity.name } : {}), columns: strings(entity.columns) })

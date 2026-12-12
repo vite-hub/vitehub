@@ -22,7 +22,7 @@ afterEach(async () => {
 
 const handSchema = `
 import { sql } from "drizzle-orm"
-import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
+import { index, integer, sqliteTable, text, unique, uniqueIndex } from "drizzle-orm/sqlite-core"
 
 const now = sql\`(cast(unixepoch('subsecond') * 1000 as integer))\`
 const createdAt = () => integer("created_at", { mode: "timestamp_ms" }).default(now).notNull()
@@ -33,7 +33,7 @@ export const user = sqliteTable("user", {
   name: text("name").notNull(),
   email: text("email").notNull(),
   emailVerified: integer("email_verified", { mode: "boolean" }).default(false).notNull(),
-  image: text("image"),
+  image: text("image").unique(),
   role: text("role").notNull().default("user"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
@@ -65,7 +65,7 @@ export const account = sqliteTable("account", {
   password: text("password"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
-}, table => [index("account_user_idx").on(table.userId)])
+}, table => [index("account_user_idx").on(table.userId), uniqueIndex("account_provider_idx").on(table.providerId, table.accountId)])
 
 export const verification = sqliteTable("verification", {
   id: text("id").primaryKey(),
@@ -91,7 +91,11 @@ export const member = sqliteTable("member", {
   userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
   role: text("role").notNull().default("member"),
   createdAt: createdAt(),
-}, table => [uniqueIndex("member_user_organization_idx").on(table.userId, table.organizationId)])
+}, table => [
+  unique("member_user_organization_key").on(table.userId, table.organizationId),
+  uniqueIndex("member_owner_per_org").on(table.organizationId).where(sql\`role = 'owner'\`),
+  index("member_userId_idx").on(table.userId).where(sql\`role = 'owner'\`),
+])
 
 export const oauthClient = sqliteTable("oauth_client", {
   id: text("id").primaryKey(),
@@ -163,6 +167,8 @@ describe("authDatabase() on a Database with Better Auth tables", () => {
     expect(sql).not.toContain("ALTER TABLE `user` ADD `role`")
     expect(sql).toContain("ALTER TABLE `user` ADD `language` text;")
     expect(sql).toContain("CREATE TABLE `rate_limit`")
+    expect(sql).toContain("CREATE INDEX `member_userId_idx_full` ON `member` (`user_id`)")
+    expect(sql).not.toContain("member_owner_per_org")
 
     const next = readAuthExistingTables(join(root, "migrations"), tableNames)
     expect(await generate(root, authSchema(next), "3_again")).toBe("")
