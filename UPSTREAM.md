@@ -139,6 +139,12 @@ The latest Nitro release is `v3.0.261103-rc` (2026-11-03). It is older than ever
 | --- | --- | --- | --- |
 | `packages/vite-hub/src/nuxt.ts` | `viteHubNuxtModule` (the `nitro:config` hook that deletes `alias.h3`) | [mcp-toolkit#416](https://github.com/nuxt-modules/mcp-toolkit/pull/416) was closed as a duplicate, not merged. [mcp-toolkit#418](https://github.com/nuxt-modules/mcp-toolkit/pull/418) fixed the same bug (merged 2026-11-19). | The lowest supported `@nuxtjs/mcp-toolkit` is 0.24.4 (2026-11-25) or newer. ViteHub declares no range for this module, so older versions can still be installed. Set a range first, or keep the hook. |
 
+### electric-sql/pglite
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/kv/src/runtime/database.ts` | `queryText` | `@electric-sql/pglite` 0.6.3 (fixes `TextDecoder("utf-8")` stripping leading UTF-8 BOMs in PGlite 0.5) | The lowest supported `@electric-sql/pglite` is 0.6.3 or newer. Staying on `^0.5.17` keeps existing file-backed PGlite 0.5 databases readable. |
+
 ## Kept on purpose
 
 An upstream change exists, but it does not replace this code. Do not remove the code for it. Delete the row only when the code goes for another reason.
