@@ -48,6 +48,30 @@ async function configure(root: string, options: HubWebhooksOptions, plugins: unk
   return { plugin, config }
 }
 
+describe("Events at build time", () => {
+  const hook = (events: string) => `import { defineWebhook } from "@vite-hub/webhooks"\nexport default defineWebhook({ url: "A_URL", secret: "A_SECRET", events: ${events} })\n`
+
+  it("turns Events on for a webhook that lists an event of vite-hub/events, and not for failed runs only", async () => {
+    const queue = { database: true, queue: true }
+    const listed = await configure(await project({ "server/webhooks/a.ts": hook("[\"forms.submit\"]") }), queue, [])
+    expect(listed.plugin.vitehub.events).toBe(true)
+    const failed = await configure(await project({ "server/webhooks/a.ts": hook("[\"workflow.failed\"]") }), queue, [])
+    expect(failed.plugin.vitehub.events).toBe(false)
+    const none = await configure(await project({ "server/webhooks/a.ts": hook("[]") }), queue, [])
+    expect(none.plugin.vitehub.events).toBe(false)
+    const unreadable = await configure(await project({ "server/webhooks/a.ts": hook("names") }), queue, [])
+    expect(unreadable.plugin.vitehub.events).toBe(true)
+  })
+
+  it("turns Events on for a plugin that subscribes members, with no files", async () => {
+    const root = await project()
+    const subscriber = { name: "fixture-subscribe", vitehub: { webhooks: { memberEndpoints: true, events: true, reason: "Sends activity to members." } } }
+    expect((await configure(root, { database: true }, [subscriber])).plugin.vitehub.events).toBe(true)
+    expect((await configure(root, { database: true }, [sendPlugin])).plugin.vitehub.events).toBe(false)
+    await expect(configure(root, { database: true }, [{ name: "fixture-bad", vitehub: { webhooks: { memberEndpoints: true, events: false, reason: "x" } } }])).rejects.toMatchObject({ code: "WEBHOOKS_CONTRIBUTION_INVALID" })
+  })
+})
+
 describe("member endpoints at build time", () => {
   it("installs with no server/webhooks/ files and no Queue when a sibling plugin uses them", async () => {
     const root = await project()

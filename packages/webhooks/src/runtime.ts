@@ -3,18 +3,21 @@ import { onRunFailed } from "@vite-hub/runtime/internal/run-failed"
 
 import { isWebhookDefinition, resolveWebhooksRetention } from "./define.ts"
 import { webhooksErrors } from "./errors.ts"
+import { toMemberEndpoint } from "./members.ts"
 import { memberBodyLabel, sealedMemberBodyPrefix, unsealEndpoint, unsealWebhooksText } from "./sealing.ts"
 import { readTrimmedString, serverEnv } from "./server-env.ts"
+import { authorizeMemberFlush, gateMemberClaim, registerWebhooksEventListener } from "./subscriptions.ts"
 import { resolveWebhookUrl } from "./url-guard.ts"
 
 import type { LookupAddress } from "node:dns"
 import type { Duration, Result, ResultError } from "@vite-hub/runtime"
 import type { RunFailedEvent } from "@vite-hub/runtime/internal/run-failed"
-import type { ResolvedWebhooksRetention, WebhookDefinition, WebhookEvent, WebhookSignature, WebhooksRetention } from "./define.ts"
+import type { ResolvedWebhooksRetention, WebhookDefinition, WebhookEventName, WebhookSignature, WebhooksRetention } from "./define.ts"
 import type { ListWebhookDeliveriesOptions, MemberEndpoint, WebhookDelivery, WebhookDeliveryStore, WebhookEndpointStore, WebhooksDatabase } from "./database.ts"
 import type { SendWebhookErrorCode, WebhookDeliveryErrorCode } from "./errors.ts"
 import type { SendToMemberEndpointResult } from "./members.ts"
 import type { EndpointTarget } from "./sealing.ts"
+import type { MemberAuthorizePhase, MemberGate } from "./subscriptions.ts"
 import type { ResolvedWebhookUrl } from "./url-guard.ts"
 
 export { webhooksQueueName } from "./queue-name.ts"
@@ -77,7 +80,7 @@ export interface WebhookInfo {
   signature: WebhookSignature
   debounceMs: number
   /** The events that ViteHub sends to this webhook by itself. */
-  events: readonly WebhookEvent[]
+  events: readonly WebhookEventName[]
   /** Whether this server has a value for `url` and for `secret`. */
   urlSet: boolean
   secretSet: boolean
@@ -116,6 +119,7 @@ export function installWebhooks(options: InstallWebhooksOptions): InstalledWebho
   const installed: InstalledWebhooks = { webhooks, store: options.store, wake: options.wake, endpoints: options.endpoints, developmentKey: options.developmentKey, resolveVerifiedOwner: options.resolveVerifiedOwner, retention }
   Reflect.set(globalThis, installedKey, installed)
   if (!Reflect.get(globalThis, listenerKey)) Reflect.set(globalThis, listenerKey, onRunFailed(sendRunFailed))
+  registerWebhooksEventListener()
   return installed
 }
 
@@ -180,7 +184,7 @@ export function selectDefaultDatabase(useDatabase: () => { db: WebhooksDatabase 
   }
 }
 
-type Target = { url: string, secret: string, signature: WebhookSignature, guard?: boolean }
+type Target = { url: string, secret: string, signature: WebhookSignature, guard?: boolean, hosts?: readonly string[] }
 type TargetError = ReturnType<typeof webhooksErrors.WEBHOOKS_URL_UNSET | typeof webhooksErrors.WEBHOOKS_URL_INVALID | typeof webhooksErrors.WEBHOOKS_SECRET_UNSET>
 type WakeError = ReturnType<typeof webhooksErrors.WEBHOOKS_WAKE_FAILED>
 
@@ -227,7 +231,7 @@ export function ownsMemberEndpoint(endpoint: Pick<MemberEndpoint, "owner" | "own
  * failed post is `"failed"`. A new delivery gets its wake before the claim, so a stop at any later point leaves one.
  * With `takeOver`, it claims a `sending` delivery only when a stopped server left it, and wakes only after it wins.
  */
-export async function deliverMemberDelivery(installed: InstalledWebhooks, delivery: { id: string, revision: number, webhook: string }, target: EndpointTarget | undefined, options: { takeOver?: boolean } = {}): Promise<[WakeError, undefined] | [undefined, SendToMemberEndpointResult]> {
+export async function deliverMemberDelivery(installed: InstalledWebhooks, delivery: { id: string, revision: number, webhook: string }, target: EndpointTarget | undefined, options: { takeOver?: boolean, phase?: MemberAuthorizePhase } = {}): Promise<[WakeError, undefined] | [undefined, SendToMemberEndpointResult]> {
   const { store } = installed
   const wakeQueue = async () => target && installed.wake ? await wake(installed, delivery, webhookTimeoutMs) : undefined
   let wakeError = options.takeOver ? undefined : await wakeQueue()
@@ -237,7 +241,7 @@ export async function deliverMemberDelivery(installed: InstalledWebhooks, delive
     : await store.claim(delivery.id, delivery.revision, now, 0)
   if (!claim) return [undefined, { id: delivery.id, status: "pending" }]
   if (options.takeOver) wakeError = await wakeQueue()
-  return postMemberClaim(installed, claim, target, async () => wakeError)
+  return postMemberClaim(installed, claim, target, async () => wakeError, options.phase ?? claimPhase(claim, options.takeOver === true))
 }
 
 /**
@@ -245,16 +249,23 @@ export async function deliverMemberDelivery(installed: InstalledWebhooks, delive
  * again through the Queue when the app has one, so its status is `"pending"`; without Queue it is `"failed"`.
  */
 export async function deliverMemberClaim(installed: InstalledWebhooks, claim: WebhookDelivery, target: EndpointTarget | undefined): Promise<[WakeError, undefined] | [undefined, SendToMemberEndpointResult]> {
-  return postMemberClaim(installed, claim, target, () => wake(installed, claim, webhookTimeoutMs))
+  return postMemberClaim(installed, claim, target, () => wake(installed, claim, webhookTimeoutMs), claimPhase(claim, false))
 }
 
-async function postMemberClaim(installed: InstalledWebhooks, claim: WebhookDelivery, target: EndpointTarget | undefined, wakeRetry: () => Promise<WakeError | undefined>): Promise<[WakeError, undefined] | [undefined, SendToMemberEndpointResult]> {
+function claimPhase(claim: WebhookDelivery, takeOver: boolean): MemberAuthorizePhase {
+  if (claim.event === webhookTestEvent) return "test"
+  return takeOver || claim.attempts > 1 ? "retry" : "send"
+}
+
+async function postMemberClaim(installed: InstalledWebhooks, claim: WebhookDelivery, target: EndpointTarget | undefined, wakeRetry: () => Promise<WakeError | undefined>, phase: MemberAuthorizePhase): Promise<[WakeError, undefined] | [undefined, SendToMemberEndpointResult]> {
   const { store } = installed
+  const gate = await gateMemberClaim(installed, claim, phase)
+  if (!gate.go) return gate.wakeError ? [gate.wakeError, undefined] : [undefined, { id: claim.id, status: gate.status }]
   if (!target) {
     await store.sent(claim, { status: null, error: null }, Date.now())
     return [undefined, { id: claim.id, status: "inbox" }]
   }
-  const result = await postDelivery(claim, { ...target, signature: "github", guard: true }, installed.developmentKey)
+  const result = await postDelivery(claim, { ...gate.target ?? target, signature: "github", guard: true, hosts: gate.hosts }, installed.developmentKey, gate.body)
   if (result.ok) {
     await store.sent(claim, { status: result.status, error: null }, Date.now())
     return [undefined, { id: claim.id, status: "sent" }]
@@ -396,14 +407,20 @@ export async function deliverWebhookWake(payload: unknown): Promise<void> {
     }
     return
   }
-  const [targetError, target] = claim.webhook.startsWith(memberWebhookPrefix)
+  const member = claim.webhook.startsWith(memberWebhookPrefix)
+  const gate: MemberGate = member ? await gateMemberClaim(installed, claim, claimPhase(claim, takeOver !== undefined)) : { go: true }
+  if (!gate.go) {
+    if (gate.wakeError) throw gate.wakeError
+    return
+  }
+  const [targetError, target] = member
     ? await resolveMemberTarget(installed, claim.webhook.slice(memberWebhookPrefix.length))
     : resolveFileTarget(installed, claim.webhook)
   if (targetError !== undefined) {
     await store.failed(claim, { status: null, error: targetError }, Date.now(), true)
     return
   }
-  const result = await postDelivery(claim, target, installed.developmentKey)
+  const result = await postDelivery(claim, member ? { ...target, ...gate.target, hosts: gate.hosts } : target, installed.developmentKey, member ? gate.body : undefined)
   if (result.ok) {
     await store.sent(claim, { status: result.status, error: null }, Date.now())
     return
@@ -451,15 +468,15 @@ async function postWithCheckedAddresses(url: URL, addresses: LookupAddress[], bo
 }
 
 /** Posts a claimed delivery once, signed, with a 10 second timeout and no redirects. */
-export async function postDelivery(claim: WebhookDelivery, target: Target, developmentKey?: string): Promise<PostResult> {
+export async function postDelivery(claim: WebhookDelivery, target: Target, developmentKey?: string, bodyOverride?: string): Promise<PostResult> {
   let checked: ResolvedWebhookUrl | undefined
   if (target.guard) {
-    const [refused, resolved] = await resolveWebhookUrl(target.url)
+    const [refused, resolved] = await resolveWebhookUrl(target.url, target.hosts ? { hosts: target.hosts } : {})
     if (refused) return { ok: false, status: null, failure: refused.message, final: true }
     checked = resolved
   }
-  const sealed = sealedMemberBody(claim)
-  let body = JSON.stringify(claim.body)
+  const sealed = bodyOverride === undefined ? sealedMemberBody(claim) : undefined
+  let body = bodyOverride ?? JSON.stringify(claim.body)
   if (sealed !== undefined) {
     const [error, opened] = await unsealWebhooksText(memberBodyLabel(claim.webhook, claim.event), sealed, developmentKey)
     if (error) return { ok: false, status: null, failure: error.message, final: true }
@@ -502,6 +519,7 @@ const deliveryErrorCodes: readonly string[] = [
   "WEBHOOKS_ENDPOINT_NOT_FOUND",
   "WEBHOOKS_KEY_INVALID",
   "WEBHOOKS_KEY_UNSET",
+  "WEBHOOKS_MEMBER_DENIED",
   "WEBHOOKS_STORE_FAILED",
   "WEBHOOKS_WAKE_FAILED",
 ] satisfies readonly WebhookDeliveryErrorCode[]
@@ -561,7 +579,7 @@ export function getWebhookDelivery(id: string): Promise<Result<WebhookDelivery, 
   return attempt(async installed => inspectDelivery(await findDelivery(installed, id)))
 }
 
-function sealedMemberBody(delivery: WebhookDelivery): string | undefined {
+export function sealedMemberBody(delivery: WebhookDelivery): string | undefined {
   if (delivery.webhook.startsWith(memberWebhookPrefix) && typeof delivery.body === "string" && delivery.body.startsWith(sealedMemberBodyPrefix)) {
     return delivery.body.slice(sealedMemberBodyPrefix.length)
   }
@@ -598,6 +616,12 @@ export function flushWebhookDelivery(id: string, options: WebhookDeliveryActionO
     if (current.webhook.startsWith(memberWebhookPrefix)) {
       const endpoint = await ownedMemberEndpoint(installed, current, options)
       if (endpoint.disabledAt !== null) throw webhooksErrors.WEBHOOKS_ENDPOINT_DISABLED({ id: endpoint.id })
+      const verdict = await authorizeMemberFlush(installed, current, toMemberEndpoint(endpoint))
+      if (verdict === "cancel") {
+        await installed.store.cancel(id, Date.now())
+        throw webhooksErrors.WEBHOOKS_MEMBER_DENIED({ reason: "access was not confirmed" })
+      }
+      if (verdict === "hold") return inspectDelivery(current)
     }
     const delivery = await installed.store.due(id, Date.now())
     if (!delivery) {
@@ -652,7 +676,7 @@ async function redeliverToMember(installed: InstalledWebhooks, source: WebhookDe
   }
   const now = Date.now()
   const recorded = await installed.store.record({ id: createDeliveryId(), webhook: source.webhook, owner: endpoint.owner, key: null, event: source.event, body: JSON.stringify(source.body), count: source.count, dueAt: now, now })
-  const [wakeError, result] = await deliverMemberDelivery(installed, { ...recorded, webhook: source.webhook }, target)
+  const [wakeError, result] = await deliverMemberDelivery(installed, { ...recorded, webhook: source.webhook }, target, { phase: "redeliver" })
   if (wakeError) throw wakeError
   return result
 }

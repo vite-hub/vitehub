@@ -222,6 +222,10 @@ export interface WebhookDeliveryStore {
    * of the same key is pending, since that one carries the newer body. Returns the new state.
    */
   failed: (claim: WebhookDelivery, result: WebhookAttemptResult, now: number, dead: boolean) => Promise<WebhookDeliveryState | undefined>
+  /** Puts a claimed delivery back to pending at `dueAt` without counting the attempt, as a deferred send. */
+  release: (claim: WebhookDelivery, dueAt: number, now: number) => Promise<boolean>
+  /** Cancels a claimed delivery for `reason`, as a send that the app no longer authorizes. */
+  cancelClaimed: (claim: WebhookDelivery, reason: string, now: number) => Promise<boolean>
   /** Makes a pending delivery due now. */
   due: (id: string, now: number) => Promise<WebhookDelivery | undefined>
   /** Cancels a pending delivery. */
@@ -374,6 +378,20 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
         await db().update(t).set({ count: sql`${t.count} + ${claim.count}` }).where(and(eq(t.webhook, claim.webhook), eq(t.key, claim.key ?? ""), eq(t.state, "pending")))
       }
       return row?.state
+    }),
+    release: (claim, dueAt, now) => guarded("defer a delivery", async () => {
+      const rows = await db().update(t)
+        .set({ state: "pending", attempts: sql`${t.attempts} - 1`, dueAt, updatedAt: now })
+        .where(and(eq(t.id, claim.id), eq(t.revision, claim.revision), eq(t.state, "sending"), eq(t.attempts, claim.attempts)))
+        .returning({ id: t.id })
+      return rows.length > 0
+    }),
+    cancelClaimed: (claim, reason, now) => guarded("cancel a claimed delivery", async () => {
+      const rows = await db().update(t)
+        .set({ state: "cancelled", lastStatus: null, lastError: reason, updatedAt: now })
+        .where(and(eq(t.id, claim.id), eq(t.revision, claim.revision), eq(t.state, "sending"), eq(t.attempts, claim.attempts)))
+        .returning({ id: t.id })
+      return rows.length > 0
     }),
     due: (id, now) => guarded("flush a delivery", async () => {
       const [row] = await db().update(t).set({ dueAt: now, updatedAt: now }).where(and(eq(t.id, id), eq(t.state, "pending"))).returning()
