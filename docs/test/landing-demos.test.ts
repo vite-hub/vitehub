@@ -52,11 +52,10 @@ describe("landing demos", () => {
     expect(toRawMarkdown(expandLandingDemos(pageOf(key)))).not.toContain(":landing-demo");
   });
 
-  it.each(["gateways", "sync", "forge"] as const)("includes the %s demo files in plain Markdown", (key) => {
+  it.each(["gateways", "sync", "forge", "auth"] as const)("includes the %s demo files in plain Markdown", (key) => {
     const raw = toRawMarkdown(expandLandingDemos(pageOf(key)));
     for (const { path, code } of landingDemos[key].files) {
-      expect(raw).toContain(`[${path}]`);
-      expect(raw).toContain(code);
+      expect(raw).toContain(`[${path}]\n${code}\n\`\`\``);
     }
   });
 
@@ -93,6 +92,18 @@ describe("landing demos", () => {
     for (const { path, code } of landingDemos.realtime.files) {
       expect(raw).toContain(`[${path}]`);
       expect(raw).toContain(code);
+    }
+  });
+
+  it("includes the Schedule definition and both framework configs in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("schedule")));
+    const { files, config } = landingDemos.schedule;
+    for (const { path, code } of [
+      ...files,
+      { path: "nuxt.config.ts", code: config!.nuxt },
+      { path: "vite.config.ts", code: config!.vite },
+    ]) {
+      expect(raw).toContain(`\`\`\`ts [${path}]\n${code}\n\`\`\``);
     }
   });
 

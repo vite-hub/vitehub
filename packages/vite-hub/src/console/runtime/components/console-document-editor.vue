@@ -311,14 +311,13 @@ if (live) {
   watch(live.readOnlyReason, (reason) => {
     if (reason === "document") liveFallback.value = "document";
   });
-  let joinTimer: ReturnType<typeof setTimeout> | undefined;
-  watch(liveRoom, (room) => {
-    clearTimeout(joinTimer);
-    if (room) joinTimer = setTimeout(() => {
+  watch(liveRoom, (room, _previous, onCleanup) => {
+    if (!room) return;
+    const joinTimer = setTimeout(() => {
       if (!live.ready.value && liveRoom.value === room) liveFallback.value = "unreachable";
     }, 8_000);
+    onCleanup(() => clearTimeout(joinTimer));
   }, { immediate: true });
-  onBeforeUnmount(() => clearTimeout(joinTimer));
   watch(live.document, () => liveEpoch.value++);
   watch(() => live.fields.value, (fields) => {
     if (!fields || !liveActive.value) return;
