@@ -101,7 +101,7 @@ describe("KV Vite output", () => {
       await driver.setItem("proof", "bundled")
       assert.equal(data.get("vitehub:kv:default:proof"), "bundled")
       assert.equal(await driver.getItem("proof"), "bundled")
-      assert.equal(driver.dispose, undefined)
+      assert.equal(await driver.dispose(), undefined)
     `], { cwd: rootDir, env: { ...process.env, NODE_PATH: "" } })
   })
 

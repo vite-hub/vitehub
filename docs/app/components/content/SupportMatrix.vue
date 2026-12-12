@@ -2,6 +2,7 @@
 import {
   supportLevels,
   supportMatrixGroups,
+  supportMatrixGroupsForRows,
   supportMatrixHosts,
   supportMatrixStatuses,
   type SupportMatrixCell,
@@ -11,6 +12,7 @@ import {
 type MatrixRow = SupportMatrixRow & { cells: SupportMatrixCell[]; group: string };
 
 const props = defineProps<{ mode?: "static"; rows?: string }>();
+const scoped = computed(() => props.rows !== undefined);
 const hosts = supportMatrixHosts;
 const coverageGroup = "Server primitives";
 const NuxtLink = resolveComponent("NuxtLink");
@@ -20,21 +22,16 @@ const filter = ref("");
 const differing = ref(false);
 const hoveredColumn = ref<number>();
 const highlighted = computed(() => hosts.findIndex((host) => host.id === route.query.host));
-const selectedRows = computed(() =>
-  props.rows === undefined ? undefined : new Set(props.rows.split(",").map((id) => id.trim())),
-);
 const groups = computed(() =>
-  supportMatrixGroups.map((group) => ({
+  supportMatrixGroupsForRows(props.rows).map((group) => ({
     ...group,
-    rows: group.rows
-      .filter((row) => !selectedRows.value || selectedRows.value.has(row.id))
-      .map(
-        (row): MatrixRow => ({
-          ...row,
-          group: group.label,
-          cells: hosts.map((host) => row.values[host.id]),
-        }),
-      ),
+    rows: group.rows.map(
+      (row): MatrixRow => ({
+        ...row,
+        group: group.label,
+        cells: hosts.map((host) => row.values[host.id]),
+      }),
+    ),
   })),
 );
 const rows = computed(
@@ -43,6 +40,7 @@ const rows = computed(
 const total = computed(() => groups.value.reduce((count, group) => count + group.rows.length, 0));
 
 const visible = computed(() => {
+  if (scoped.value) return groups.value;
   const needle = filter.value.trim().toLowerCase();
   return groups.value
     .map((group) => ({
@@ -111,12 +109,13 @@ function describe(cell: SupportMatrixCell) {
   const label = supportMatrixStatuses[cell.status].label;
   return cell.display && cell.display !== "—" ? `${label}: ${cell.display}` : label;
 }
+
 </script>
 
 <template>
-  <slot v-if="mode === 'static'" />
+  <slot v-if="props.mode === 'static'" />
   <div v-else class="not-prose my-8">
-    <div v-if="!selectedRows" class="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3">
+    <div v-if="!scoped" class="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3">
       <UInput
         v-model="filter"
         icon="i-lucide-search"
@@ -218,7 +217,7 @@ function describe(cell: SupportMatrixCell) {
         </thead>
 
         <tbody v-for="group of visible" :key="group.label">
-          <tr v-if="!selectedRows">
+          <tr v-if="!scoped">
             <th
               :id="group.anchor"
               :colspan="hosts.length + 1"
@@ -258,7 +257,7 @@ function describe(cell: SupportMatrixCell) {
           </tr>
         </tbody>
 
-        <tfoot v-if="!selectedRows">
+        <tfoot v-if="!scoped">
           <tr>
             <th
               scope="row"

@@ -296,7 +296,7 @@ function trustAgentChannelChatRouteInput(
   for (const field of options.trust) {
     if (field === "meta" && body.meta !== undefined) patch.meta = optionalBodyRecord(body.meta, "meta")
     else if (field === "session" && body.session !== undefined)
-      // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+      // SAFETY: optionalBodyRecord validates that session is a plain object matching the trigger input shape.
       patch.session = optionalBodyRecord(body.session, "session") as AgentChatMessageTriggerInput["session"]
     else if (field === "timeout" && typeof body.timeout === "number" && Number.isFinite(body.timeout) && body.timeout > 0) patch.timeout = body.timeout
     else if (field === "user" && body.user !== undefined) patch.user = optionalBodyRecord(body.user, "user")
@@ -314,7 +314,7 @@ function mergeAgentChannelChatRouteInput(
   return {
     ...input,
     ...rest,
-    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+    // SAFETY: Merging validated request run overrides onto input.run preserves AgentRunMetadata.
     ...(run ? { run: { ...input.run, ...run } as AgentRunMetadata } : {}),
     ...(session ? { session: { ...input.session, ...session } } : {}),
   }
@@ -564,15 +564,14 @@ export function createChannelChatRouteHandler(
         throw error
       }
       const invoker = await resolveAgentInvoker(
-        // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+        // SAFETY: Resolved route agents conform to AgentDefinition<ViteAgentRouteRuntimeConfig> when defined.
         (agent as AgentDefinition<ViteAgentRouteRuntimeConfig> | undefined)?.invoker,
-        // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
         context,
         createAgentInvocationContextStore(invokerInput.context),
         invokerInput,
         triggerInput.run,
       )
-      // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+      // SAFETY: Enriching triggerInput with invoker fields preserves AgentChatMessageTriggerInput.
       triggerInput = withAgentInvokerRunAnnotation(withResolvedAgentInvokerInput({
         ...triggerInput,
         context: invokerInput.context,
@@ -655,7 +654,7 @@ export function createChannelChatRouteHandler(
       let result = await runWithRuntimeCloudflareEnv(
         context,
         async () =>
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+          // SAFETY: streamAgentTrigger erases the route agent and context generics for chat.message dispatch.
           await streamAgentTrigger(agent as never, context as never, "chat.message", triggerInput, {
             output: "ui-message-stream",
           }),
