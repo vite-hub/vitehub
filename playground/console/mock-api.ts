@@ -488,7 +488,7 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
     return true
   }
   if (path === "/_vitehub/api/sections") {
-    json(response, { build: "playground", contributions: [...playgroundConsoleContributions, playgroundCommentsSection, playgroundWebhooksSection, servedSkillsConsoleSection], projectName: manifest.name, sections: playgroundSections(request) })
+    json(response, { build: "playground", contributions: [...playgroundConsoleContributions, playgroundCommentsSection, playgroundWebhooksSection, servedSkillsConsoleSection], operations: ["events.retry", "events.replay"], projectName: manifest.name, sections: playgroundSections(request) })
     return true
   }
 

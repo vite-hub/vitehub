@@ -323,6 +323,18 @@ pnpm vitehub database rows users --database analytics --offset 20 --url https://
 
 `database rows` reads at most 100 rows at a time and cuts cells at 32 KiB. `--offset` pages, `--sort <column>` and `--direction asc|desc` sort, and `--search <text>` matches any column. Without a table, it reads the tables only. A table that does not exist fails with `CONSOLE_NOT_FOUND`. `--database` picks a named database. Access needs the `databases` section, and `databases:read` is enough.
 
+## Inspect and repeat Database events
+
+`events deliveries`, `events retry`, and `events replay` run `events.deliveries`, `events.retry`, and `events.replay`, [operations](/docs/console/operations) of the Console Databases section. See [Database events](/docs/database/events#console-cli-and-mcp).
+
+```bash [Terminal]
+pnpm vitehub events deliveries --state failed --listener notify-team
+pnpm vitehub events retry obx_123
+pnpm vitehub events replay obx_123 --yes
+```
+
+`events deliveries` filters by `--listener`, `--state`, and `--event` and never prints event data or error text. `events replay` repeats one finished delivery for its own listener only, so it asks for confirmation on a terminal and needs `--yes` in scripts. `events retry` and `events replay` need `console.invoke`. A `databases:read` access can list but not change.
+
 ## Check Database migrations
 
 `database migrations` runs `databases.migrations`. It lists the migrations that the app ships, and says for each one whether the live database has applied it or it is still pending. A pending migration lists the data loss that `vitehub database migrate` and `migrateOnStart` would refuse, such as a dropped column. It reads the migrations table of the running app's database and never writes, so it works on D1 and Postgres where the Console runs, without Wrangler or `psql`.

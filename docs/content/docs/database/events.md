@@ -123,6 +123,18 @@ A `key` dedupes the event while its deliveries exist. After the sweep deletes th
 | `replay(deliveryId)` | Runs the listener of a delivery again, as a new delivery of the same event, when it is `sent` or `failed`. The other listeners do not run. Returns the new delivery ID. It returns `undefined` for a `pending` delivery, which runs by itself. |
 | `sweep()` | Runs the due deliveries and deletes old sent and failed ones. |
 
+### Console, CLI, and MCP
+
+The Console Databases section has an Events tab, and `vitehub events` and the ViteHub MCP run the same operations. They need the `databases` section. A `databases:read` grant lists deliveries and cannot change them.
+
+| Operation | CLI | Use |
+| --- | --- | --- |
+| `events.deliveries` | `vitehub events deliveries --listener notify-team --state failed --event evt_...` | Lists the newest deliveries. Each has its ids, listener, state, and attempts, and `failed` when an attempt failed. It never has the event data or the error text. |
+| `events.retry` | `vitehub events retry <delivery>` | Runs a `failed` delivery again. |
+| `events.replay` | `vitehub events replay <delivery> --yes` | Runs one finished delivery again, as a new delivery. Only its listener runs. The call asks for confirmation, and over MCP it needs `run_destructive_operation`. |
+
+`events.retry` and `events.replay` run app code, so they need `console.invoke`, which is off in a production build.
+
 ## Limits
 
 - Events need a Default Database. They use its table `vitehub_outbox`, which Queue also uses. Queue reads and sweeps only its own jobs there.
