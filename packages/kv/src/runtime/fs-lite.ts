@@ -4,9 +4,8 @@ import { join, resolve } from "node:path"
 
 import type { TransactionOptions } from "unstorage"
 import createDriver from "unstorage/drivers/fs-lite"
-import { lock } from "proper-lockfile"
 
-import type { KVItemDetails, KVMetadata, KVPageOptions, ResolvedFsLiteKVStoreConfig } from "../types.ts"
+import type { KVDriverPage, KVItemDetails, KVMetadata, KVPageOptions, ResolvedFsLiteKVStoreConfig } from "../types.ts"
 import type { KVRuntimeDriver } from "./driver.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 import { createKVContinuations } from "./continuations.ts"
@@ -111,6 +110,7 @@ async function drainFolderQueue(layout: string, queue: LockedTask[]): Promise<vo
     const tasks = queue.splice(0, count)
     let release: () => Promise<void>
     try {
+      const { lock } = await import("proper-lockfile")
       release = await lock(layout, { lockfilePath: join(layout, "lock"), retries: lockRetries })
     }
     catch (error) {
@@ -445,28 +445,32 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     listKeys: async ({ cursor, limit, prefix = "" }: KVPageOptions) => {
       const iterator = cursor ? continuations.take(cursor) : walk()
       if (!iterator) throw expired()
-      const candidates: (string | undefined)[] = []
       let finished = false
-      while (candidates.length < limit) {
-        const entry = await iterator.next()
-        if (entry.done) {
-          finished = true
-          break
+      let page: KVDriverPage
+      try {
+        const candidates: (string | undefined)[] = []
+        while (candidates.length < limit) {
+          const entry = await iterator.next()
+          if (entry.done) {
+            finished = true
+            break
+          }
+          candidates.push(entry.value)
         }
-        candidates.push(entry.value)
+        const keys = (await liveKeys(candidates)).filter(key => key.startsWith(prefix))
+        const details = new Map<string, KVItemDetails>()
+        for (const key of keys) {
+          const [expiresAt, metadata] = await Promise.all([readExpiry(key), readMetadata(key)])
+          if (expiresAt !== undefined || metadata !== undefined) details.set(key, { ...expiresAt === undefined ? {} : { expiresAt }, ...metadata === undefined ? {} : { metadata } })
+        }
+        page = details.size === 0 ? { keys } : { keys, details }
       }
-      const checked = await liveKeys(candidates).catch(async (error: unknown) => {
+      catch (error) {
         await iterator.return(undefined)
         throw error
-      })
-      const keys = checked.filter(key => key.startsWith(prefix))
-      const details = new Map<string, KVItemDetails>()
-      for (const key of keys) {
-        const [expiresAt, metadata] = await Promise.all([readExpiry(key), readMetadata(key)])
-        if (expiresAt !== undefined || metadata !== undefined) details.set(key, { ...expiresAt === undefined ? {} : { expiresAt }, ...metadata === undefined ? {} : { metadata } })
       }
-      const found = details.size === 0 ? { keys } : { keys, details }
-      return finished ? found : { ...found, cursor: await continuations.retain(iterator) }
+      if (!finished) page.cursor = await continuations.retain(iterator)
+      return page
     },
   }
   return driver

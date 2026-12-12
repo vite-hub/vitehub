@@ -1,8 +1,6 @@
-import { Actions, Button, Card, CardText, Message } from "chat"
-
 import { isRuntimeRecord } from "./runtime-type.ts"
 
-import type { ActionEvent, CardElement, Chat, ModalElement, ModalResponse, ModalSubmitEvent, Thread } from "chat"
+import type { ActionEvent, CardElement, Chat, Message, ModalElement, ModalResponse, ModalSubmitEvent, Thread } from "chat"
 import type { MessageChannelStateBinding } from "./channels.ts"
 
 /** The id of the button that opens a form, and the callback id of its modal. */
@@ -51,12 +49,14 @@ function decodeRequest(value: string | undefined): ChannelFormRequest | undefine
   try {
     return readRequest(JSON.parse(value))
   }
-  catch {}
-  return undefined
+  catch {
+    return undefined
+  }
 }
 
 /** The card that the tool posts: why the Agent asks, and one button that opens the form. */
-export function channelFormCard(form: Pick<ChannelForm, "name" | "title">, message: string): { card: CardElement, fallbackText: string } {
+export async function channelFormCard(form: Pick<ChannelForm, "name" | "title">, message: string): Promise<{ card: CardElement, fallbackText: string }> {
+  const { Actions, Button, Card, CardText } = await import("chat")
   const request: ChannelFormRequest = { form: form.name, id: crypto.randomUUID(), expiresAt: Date.now() + requestLifetimeMs }
   const card = Card({
     title: form.title,
@@ -126,6 +126,7 @@ export function registerChannelForms(chat: Chat, forms: Map<string, ChannelForm>
     }
     const answer = await form.read(event.values)
     if ("errors" in answer) return { action: "errors", errors: answer.errors }
+    const { Message } = await import("chat")
     const message = new Message({
       attachments: [],
       author: event.user,

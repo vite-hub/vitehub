@@ -16,30 +16,7 @@ const libsqlConnection = `{
   },
 }`;
 
-const resendDriver = `{
-  driver: 'resend',
-  // The server reads the key when it sends
-  options: {
-    apiKey: env({
-      secret: true,
-      source: env.source('RESEND_API_KEY'),
-    }),
-  },
-}`;
-
-const resend = {
-  imports: [envImport],
-  options: { email: { comment: "Resend sends the email", value: resendDriver } },
-};
-
 export const hostConfigs: Partial<Record<FeatureId, HostConfigs>> = {
-  blob: {
-    cloudflare: { options: { blob: { comment: "On Cloudflare, files are saved in R2", value: "true" } } },
-    deno: { options: { blob: { comment: "On Deno, files are saved in an S3 bucket", value: "{ driver: 's3', bucket: 'avatars' }" } } },
-    netlify: { options: { blob: { comment: "On Netlify, files are saved in Netlify Blobs", value: "true" } } },
-    node: { options: { blob: { comment: "On Node, files are saved in .vitehub/data/blob", value: "true" } } },
-    vercel: { options: { blob: { comment: "On Vercel, files are saved in Vercel Blob", value: "true" } } },
-  },
   database: {
     cloudflare: { options: { database: { comment: "On Cloudflare, tables are saved in D1", value: "true" } } },
     deno: { imports: [envImport], options: { database: { comment: "On Deno, tables are saved in hosted libSQL", value: libsqlConnection } } },
@@ -47,22 +24,10 @@ export const hostConfigs: Partial<Record<FeatureId, HostConfigs>> = {
     node: { options: { database: { comment: "On Node, tables are saved in local SQLite", value: "true" } } },
     vercel: { imports: [envImport], options: { database: { comment: "On Vercel, tables are saved in hosted libSQL", value: libsqlConnection } } },
   },
-  email: {
-    cloudflare: { options: { email: { comment: "Cloudflare Email sends the email", value: "true" } } },
-    deno: resend,
-    netlify: resend,
-    node: resend,
-    vercel: resend,
-  },
   rateLimit: {
     cloudflare: { options: { rateLimit: { comment: "On Cloudflare, a binding keeps counts", value: "true" } } },
     node: { options: { rateLimit: { comment: "On Node, counts stay in memory. Turn on shared KV to share them.", value: "true" } } },
     vercel: { options: { rateLimit: { comment: "On Vercel, counts stay in Upstash Redis through KV", value: "true" } } },
-  },
-  realtime: {
-    cloudflare: { options: { realtime: { comment: "Keep rooms in Durable Objects", value: "true" } } },
-    node: { options: { realtime: { comment: "Share rooms through Redis (REDIS_URL) or a Postgres Default Database", value: "true" } } },
-    vercel: { options: { realtime: { comment: "Share rooms through Redis (REDIS_URL or KV_URL) or Postgres", value: "true" } } },
   },
   sandbox: {
     netlify: { options: { sandbox: { comment: "Run remotely with Vercel credentials", value: "{ tasks: { driver: 'vercel' } }" } } },
