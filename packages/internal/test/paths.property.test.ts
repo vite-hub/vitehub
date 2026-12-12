@@ -8,7 +8,7 @@ import { hostilePath, propertyRuns } from "../test-utils/property.ts"
 
 const root = resolve("project/app")
 
-it("distinguishes a parent segment from a child name that starts with two dots", () => {
+it("distinguishes a parent segment from a child name that starts with two dots (#6827)", () => {
   fc.assert(fc.property(hostilePath, (suffix) => {
     const name = `..notes${suffix.replaceAll(/[\\/]/g, "_")}`
     expect(isPathInside(root, join(root, name))).toBe(true)
