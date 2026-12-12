@@ -89,7 +89,7 @@ describe("vitehub() in a config that Nuxt does not load", () => {
   it("fails when only a layer has the Definition files of a feature whose key is unset", async () => {
     const root = await createApp({ ...appFiles, "nuxt.config.ts": "export default {}\n" })
 
-    await expect(resolveAsVitest(root, { database: true, host: "node" })).rejects.toMatchObject({
+    await expect(resolveAsVitest(root, { console: false, database: true, host: "node" })).rejects.toMatchObject({
       code: "VITE_HUB_DEFINITION_ROOT_MISMATCH",
       fix: "Set `queue`, `schedule` to `true` or `false` in the ViteHub options of that config file.",
     })

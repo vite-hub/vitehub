@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestHarness } from "wrangler";
 
 import { docsUi } from "../../packages/docs/src/theme";
+import { supportMatrixGroups } from "../app/data/support-matrix";
 
 import type { Unstable_RawConfig } from "wrangler";
 
@@ -21,6 +22,19 @@ beforeAll(async () => {
 afterAll(() => server.close());
 
 describe("Cloudflare docs artifact", () => {
+  it.each([
+    { path: "/docs/comments", rows: ["comments"] },
+    {
+      path: "/docs/hosts/support-matrix",
+      rows: supportMatrixGroups.flatMap(group => group.rows.map(row => row.id)),
+    },
+  ])("renders the expected support matrix rows on $path", async ({ path, rows }) => {
+    const response = await server.fetch(path, { headers: { accept: "text/html" } });
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(Array.from(html.matchAll(/<tr\b[^>]*\bdata-row="([^"]+)"/g), match => match[1])).toEqual(rows);
+  });
+
   it("excludes Worker sourcemaps from the deployment", () => {
     const serverDir = resolve(docsRoot, ".output/server");
     const config: unknown = JSON.parse(readFileSync(resolve(serverDir, "wrangler.json"), "utf8"));
@@ -42,6 +56,7 @@ describe("Cloudflare docs artifact", () => {
   it.each([
     { name: "HTML docs", path: "/docs", status: 200, type: "text/html", content: "<title", accept: "text/html" },
     { name: "raw Markdown", path: "/raw/docs/getting-started.md", status: 200, type: "text/markdown", content: "# Introduction", accept: "text/markdown" },
+    { name: "raw Daemon example", path: "/raw/docs/daemon.md", status: 200, type: "text/markdown", content: "```ts [server/daemons/stream-reader.ts]", accept: "text/markdown" },
     { name: "sitemap", path: "/sitemap.xml", status: 200, type: "application/xml", content: "<urlset", accept: "*/*" },
     { name: "HTML 404", path: "/missing-docs-artifact-smoke", status: 404, type: "text/html", content: "Page not found", accept: "text/html" },
     { name: "static logo", path: "/vitehub-logo.svg", status: 200, type: "image/svg+xml", content: "<svg", accept: "*/*" },
@@ -55,7 +70,7 @@ describe("Cloudflare docs artifact", () => {
     expect(await response.text()).toContain(content);
   });
 
-  it("scopes the Workflow landing matrix without filtering the full support page", async () => {
+  it("scopes the Daemon and Workflow landing matrices without filtering the full support page", async () => {
     async function matrixRows(path: string) {
       const response = await server.fetch(path, { headers: { accept: "text/html" } });
       expect(response.status).toBe(200);
@@ -63,6 +78,7 @@ describe("Cloudflare docs artifact", () => {
       return [...html.matchAll(/<tr\b[^>]*\bdata-row="([^"]+)"/g)].map((match) => match[1]);
     }
 
+    expect(await matrixRows("/docs/daemon")).toEqual(["daemon"]);
     expect(await matrixRows("/docs/workflow")).toEqual(["workflow"]);
     expect(await matrixRows("/docs/hosts/support-matrix")).toEqual(expect.arrayContaining(["workflow", "schedule", "workspace"]));
   });
@@ -157,6 +173,16 @@ describe("Cloudflare docs artifact", () => {
     const html = await response.text();
     const content = html.slice(html.indexOf(`class="comark-content"`), html.indexOf(`class="vh-product-footer`));
     expect(content).toMatch(/<a href="\/docs\/[^"]+" class="[^"]*underline/);
+  });
+
+  it.each([
+    ["/docs/blob", ["blob"]],
+    ["/docs/hosts/support-matrix", expect.arrayContaining(["blob", "kv", "agent"])],
+  ])("server-renders the intended support matrix rows on %s", async (path, rows) => {
+    const response = await server.fetch(path, { headers: { accept: "text/html" } });
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(Array.from(html.matchAll(/<tr\b[^>]*\bdata-row="([^"]+)"/g), (match) => match[1])).toEqual(rows);
   });
 
   it("serves a prerendered robots.txt before the Worker for AhrefsBot", async () => {
