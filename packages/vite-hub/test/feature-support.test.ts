@@ -7,7 +7,7 @@ import { VITEHUB_PREPARE } from "@vite-hub/internal/build/vite"
 import type { ViteHubHost } from "@vite-hub/internal/deployment"
 import { resolveDeploymentPlan } from "@vite-hub/internal/deployment"
 import type { FeatureId } from "@vite-hub/internal/features"
-import { featureIds, featureSupport } from "@vite-hub/internal/features"
+import { featureIds, features, featureSupport } from "@vite-hub/internal/features"
 import type { hubSource } from "@vite-hub/source/vite"
 import type { Plugin, PluginOption } from "vite"
 
@@ -22,7 +22,7 @@ const checks: Partial<Record<FeatureId, { code: string, at: "vitehub" | "config"
   sandbox: { at: "config", code: "INTERNAL_R0002" },
 }
 
-const ownerChecked: FeatureId[] = ["daemon", "realtime"]
+const ownerChecked: FeatureId[] = ["daemon", "realtime", "webhooks"]
 
 const warned: Partial<Record<FeatureId, string>> = {
   browser: "VITE_HUB_BROWSER_PROVIDER_FROM_ENV",
@@ -106,6 +106,23 @@ describe("feature catalog host checks", () => {
         expect(check, `${id} on ${host} has no vitehub() check`).toBeDefined()
         expect(() => build(host, enable(id)), `${id} on ${host}`).toThrow(expect.objectContaining({ code: check?.code }))
       }
+    }
+  })
+
+  it("rejects discovered Webhooks on each host without a Queue driver", async () => {
+    const root = await mkdtemp(join(tmpdir(), "webhooks-host-"))
+    try {
+      await mkdir(join(root, "server/webhooks"), { recursive: true })
+      await writeFile(join(root, "server/webhooks/notify.ts"), features.webhooks.definition!.template("notify"))
+      const unsupported = hosts.filter(host => featureSupport("webhooks", host).level === "unsupported")
+      expect(unsupported).toContain("deno")
+      for (const host of unsupported) {
+        const plugin = findPlugin(vitehub({ host, database: true, queue: true }), "@vite-hub/webhooks/vite")
+        await expect(runConfigHook(plugin, { root })).rejects.toMatchObject({ code: "WEBHOOKS_QUEUE_OFF" })
+      }
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
     }
   })
 
