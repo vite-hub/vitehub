@@ -1,9 +1,9 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises"
-import { dirname, resolve } from "node:path"
+import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { flattenPluginOptions } from "@vite-hub/internal/contributions"
 import { reportViteHubHint, VITEHUB_NUXT_HINTS } from "@vite-hub/internal/hints"
+import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { resolveDurabilityModule } from "@vite-hub/internal/durability"
 import { sqliteUrlInput } from "@vite-hub/runtime/durability"
@@ -160,16 +160,10 @@ export function renderAgentInvocationsNitroPlugin(options: AgentInvocationsRende
   ].join("\n")
 }
 
-async function writeIfChanged(file: string, contents: string): Promise<void> {
-  if (await readFile(file, "utf8").catch(() => undefined) === contents) return
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, contents, "utf8")
-}
-
 /** Write the generated Agent Invocations Nitro plugin of a project. Returns its path. */
 export async function writeAgentInvocationsNitroPlugin(options: AgentInvocationsRenderOptions & { projectRoot: string }): Promise<string> {
   const plugin = resolve(options.projectRoot, generatedAgentInvocationsPlugin)
-  await writeIfChanged(plugin, renderAgentInvocationsNitroPlugin(options))
+  await writeFileIfChanged(plugin, renderAgentInvocationsNitroPlugin(options))
   return plugin
 }
 
