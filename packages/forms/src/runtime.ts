@@ -12,7 +12,7 @@ import { formsTableNames } from "./table-names.ts"
 import type { FormsDatabase } from "./database.ts"
 import type { FormsInbox } from "./inbox.ts"
 import type { SharedRateLimit } from "@vite-hub/internal/runtime/client-rate-limit"
-import type { FormDefinition, FormEmailMessage, FormIdentity, FormServices, FormsStore } from "./types.ts"
+import type { FormDefinition, FormEmailMessage, FormIdentity, FormServices, FormsStore, FormsStoreWithReservations } from "./types.ts"
 
 /**
  * `useDatabase()` of `@vite-hub/database/runtime/registry`, as the generated handler passes it. Without a name it returns
@@ -53,17 +53,21 @@ export type FormsSharedRateLimit = SharedRateLimit
 const installedKey = Symbol.for("vitehub.forms.installed")
 const rejectMissingStore = () => Promise.reject(new Error("[vitehub] Forms has no store."))
 
-const emptyFormsStore: FormsStore = {
+const emptyFormsStore: FormsStoreWithReservations = {
   insert: rejectMissingStore,
   insertWith: rejectMissingStore,
   list: async () => [],
   get: async () => undefined,
   setStatus: async () => undefined,
   deleteUser: async () => undefined,
+  reservations: {
+    list: async () => [],
+    resolve: async () => ({ resolved: false, reason: "not_found" }),
+  },
 }
 
-function createHistoricalFormsStore(database: () => FormsDatabase): FormsStore {
-  async function withStore<T>(run: (store: FormsStore) => Promise<T>, fallback: T): Promise<T> {
+function createHistoricalFormsStore(database: () => FormsDatabase): FormsStoreWithReservations {
+  async function withStore<T>(run: (store: FormsStoreWithReservations) => Promise<T>, fallback: T): Promise<T> {
     try {
       return await run(createDrizzleFormsStore(database))
     }
@@ -79,6 +83,10 @@ function createHistoricalFormsStore(database: () => FormsDatabase): FormsStore {
     get: id => withStore(store => store.get(id), undefined),
     setStatus: (id, status, now) => withStore(store => store.setStatus(id, status, now), undefined),
     deleteUser: id => withStore(store => store.deleteUser(id), undefined),
+    reservations: {
+      list: options => withStore(store => store.reservations.list(options), []),
+      resolve: (id, options) => withStore(store => store.reservations.resolve(id, options), { resolved: false, reason: "not_found" }),
+    },
   }
 }
 
