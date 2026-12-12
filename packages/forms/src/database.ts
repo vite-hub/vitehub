@@ -1,3 +1,4 @@
+import { emitHubEvent, hasHubEventListeners, stageHubEvent } from "@vite-hub/runtime/internal/hub-events"
 import { and, asc, desc, eq, is, lt, lte, ne, or, sql } from "drizzle-orm"
 import { bigint, index as pgIndex, pgTable, PgDatabase, text as pgText } from "drizzle-orm/pg-core"
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
@@ -178,6 +179,36 @@ async function guarded<T>(action: string, run: () => Promise<T>): Promise<T> {
   }
 }
 
+async function writeWithEvent<Row>(db: FormsSqliteDatabase, submission: { id: string, form: string }, atomic: boolean, write: (target: FormsSqliteDatabase) => PromiseLike<Row[]>): Promise<Row[]> {
+  const event = { form: submission.form, submission: submission.id }
+  const key = { key: submission.id }
+  if (!hasHubEventListeners("forms.submit")) return await write(db)
+  const batch: unknown = Reflect.get(db, "batch")
+  if (typeof batch === "function") {
+    if (!atomic) {
+      const rows = await write(db)
+      if (rows.length > 0) await emitHubEvent("forms.submit", event, key)
+      return rows
+    }
+    const staged = await stageHubEvent("forms.submit", event, key)
+    // SAFETY: a batch answers each statement in order; the first one is the write.
+    const [rows] = await Reflect.apply(batch, db, [[write(db), ...staged.statements]]) as [Row[]]
+    return rows
+  }
+  const transact: unknown = Reflect.get(db, "transaction")
+  if (typeof transact !== "function") {
+    const rows = await write(db)
+    if (rows.length > 0) await emitHubEvent("forms.submit", event, key)
+    return rows
+  }
+  // SAFETY: `transaction()` of a Drizzle Database gives the callback a Database of the same dialect.
+  return await Reflect.apply(transact, db, [async (tx: FormsSqliteDatabase) => {
+    const rows = await write(tx)
+    if (rows.length > 0) await emitHubEvent("forms.submit", event, { ...key, transaction: tx })
+    return rows
+  }]) as Row[]
+}
+
 /**
  * Submissions in a Drizzle Database, SQLite or Postgres. Pass a function when the Database connects per request, as D1
  * does on Cloudflare.
@@ -189,12 +220,14 @@ export function createDrizzleFormsStore(database: FormsDatabase | (() => FormsDa
   const table = () => (postgres() ? formSubmissionsPostgres : formSubmissions) as typeof formSubmissions
   // SAFETY: The Database of a dialect runs the builder calls of the table of the same dialect.
   const db = () => connect() as FormsSqliteDatabase
-  const insertRow = (row: () => Row) => guarded("store a submission", async () => {
-    const rows = await db().insert(table()).values(row()).onConflictDoNothing().returning({ id: table().id })
+  const insertRow = (row: () => Row, announce = false) => guarded("store a submission", async () => {
+    const values = row()
+    const insert = (target: FormsSqliteDatabase) => target.insert(table()).values(values).onConflictDoNothing().returning({ id: table().id })
+    const rows = announce ? await writeWithEvent(db(), values, true, insert) : await insert(db())
     return rows.length > 0
   })
   return {
-    insert: submission => insertRow(() => toRow(submission)),
+    insert: submission => insertRow(() => toRow(submission), true),
     async insertWith(submission, beforeInsert) {
       const { id } = submission
       const reservedData = encodePending("reserved", crypto.randomUUID(), submission.data)
@@ -214,7 +247,7 @@ export function createDrizzleFormsStore(database: FormsDatabase | (() => FormsDa
       if (!accepted) return false
       try {
         return await guarded("finish storing a submission", async () => {
-          const rows = await db().update(table()).set({ ...toRow(submission), id }).where(pending).returning({ id: table().id })
+          const rows = await writeWithEvent(db(), submission, false, target => target.update(table()).set({ ...toRow(submission), id }).where(pending).returning({ id: table().id }))
           return rows.length > 0
         })
       }
@@ -278,7 +311,7 @@ export function createDrizzleFormsStore(database: FormsDatabase | (() => FormsDa
         }
         if (!parsed.hasPayload) return { resolved: false, reason: "payload_missing" }
         const now = options.now ?? Date.now()
-        const [updated] = await db().update(table()).set({ status: "open", data: JSON.stringify(parsed.data), updatedAt: now }).where(match).returning()
+        const [updated] = await writeWithEvent(db(), row, false, target => target.update(table()).set({ status: "open", data: JSON.stringify(parsed.data), updatedAt: now }).where(match).returning())
         if (updated) {
           const submission = toSubmission(updated)
           if (submission) return { resolved: true, action: "commit", id, submission }

@@ -93,7 +93,7 @@ You do not need to declare an event in another file or register it. ViteHub decl
 | `content.publish` | `{ path }` |
 | `forms.submit` | `{ form, submission }` |
 
-These names are typed. ViteHub packages emit them when their producers are wired to Events: until then, declaring a listener for one does nothing, so check the page of the package. Failed runs of an Invocation, a Schedule, or a Workflow are not Events: they use the run-failed channel.
+These names are typed. Forms emits `forms.submit` once for each stored submission, Comments emits `comments.comment` for each new thread and each reply, and Auth emits `auth.event` for each auth event that its store records. Nothing is emitted for an invalid, rejected, repeated, or denied request. Forms and Comments save the event in the same transaction or `db.batch()` as the write when the write always inserts, and right after it when the write can change no row; use the Default Database for them, because the event rows live there. Blob and Content events follow in their own pages. Failed runs of an Invocation, a Schedule, or a Workflow are not Events: they use the run-failed channel.
 
 The built-in events carry IDs and metadata. A listener reads the submission, comment, or upload with its ID. Do the same with your events: the data stays in the Database until the sent delivery is deleted, so do not put secrets or personal data in it.
 
