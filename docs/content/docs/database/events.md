@@ -88,14 +88,14 @@ You do not need to declare an event in another file or register it. ViteHub decl
 | Event | Data |
 | --- | --- |
 | `auth.event` | `{ type, user? }` |
-| `blob.upload` | `{ pathname, size, contentType? }` |
+| `blob.upload` | `{ store, pathname, size, contentType? }` |
 | `comments.comment` | `{ thread, message }` |
 | `content.publish` | `{ path }` |
 | `forms.submit` | `{ form, submission }` |
 
 Forms emits `forms.submit` for a stored submission. Comments emits `comments.comment` when someone starts a thread or adds a reply. Auth emits `auth.event` for each event its store records. Invalid submissions, duplicate requests and denied comments produce no event.
 
-Use the Default Database for Forms and Comments. Their event rows live in that database. On a database with transactions, the write and event commit together. With a batch, a new submission or thread includes the event in the batch. A conditional reply or reservation can affect zero rows. In that case the store checks the result first and emits just after a successful write. A process that stops between those two steps can miss an event.
+Forms and Comments save event rows in the Default Database. When the write uses that Database, a transaction commits the write and event together, and a batch can include the event for a new thread. With a named Database, or when a batched write can affect zero rows, the store checks the result and emits after a successful write. A process that stops between those steps can miss an event.
 
 Blob emits `blob.upload` after a successful `put()`, a completed direct upload or a multipart upload that passes the route's checks. Conflicts and internal Workspace history writes produce no event. Content emits `content.publish` for each document that `publish()` commits to the published branch. A draft, an empty publish or opening a pull request leaves that branch unchanged.
 

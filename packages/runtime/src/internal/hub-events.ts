@@ -13,7 +13,7 @@ import { runtimeErrorDiagnostics } from "../error-diagnostics.ts"
 
 export interface BuiltinHubEvents {
   "auth.event": { type: string, user?: string }
-  "blob.upload": { pathname: string, size: number, contentType?: string }
+  "blob.upload": { store: string, pathname: string, size: number, contentType?: string }
   "comments.comment": { thread: string, message: string }
   "content.publish": { path: string }
   "forms.submit": { form: string, submission: string }
@@ -32,6 +32,7 @@ export interface HubEventStaged {
 }
 
 export interface HubEventEmitter {
+  ownsDatabase?: (database: unknown) => boolean
   emit: (name: string, data: unknown, options: HubEventEmitOptions) => Promise<unknown>
   stage: (name: string, data: unknown, options: Pick<HubEventEmitOptions, "key">) => Promise<HubEventStaged>
   listens: (name: string) => boolean
@@ -69,6 +70,12 @@ export function installHubEventEmitter(emitter: HubEventEmitter | undefined): vo
 /** Whether a listener takes `name`. A producer can skip building the data when it is `false`. */
 export function hasHubEventListeners(name: keyof BuiltinHubEvents): boolean {
   return slot()[emitterKey]?.listens(name) ?? false
+}
+
+/** Whether the event can be saved on the same connection as the producer's write. */
+export function canStageHubEvent(name: keyof BuiltinHubEvents, database: unknown): boolean {
+  const emitter = slot()[emitterKey]
+  return emitter?.listens(name) === true && emitter.ownsDatabase?.(database) === true
 }
 
 /**

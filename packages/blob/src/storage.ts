@@ -64,7 +64,7 @@ export function toBlobMultipartUpload(upload: BlobDriverMultipartUpload, store: 
     complete: (parts, options) => {
       validateMultipartParts(parts)
       return blobResult("multipart", store, () => upload.complete(parts)).then(async (result) => {
-        if (!result[0] && options?.events !== false) await emitBlobUpload(result[1])
+        if (!result[0] && options?.events !== false) await emitBlobUpload(store, result[1])
         return result
       })
     },
@@ -344,7 +344,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
         store,
       ))
     },
-    handleMultipartUpload: (event, options) => handleBlobMultipartUpload(storage, event, options),
+    handleMultipartUpload: (event, options) => handleBlobMultipartUpload(storage, event, options, store),
     handleUpload: createUploadHandler(() => storage, store),
     async resumeMultipartUpload(pathname, uploadId) {
       const capabilities = blobDriverCapabilities(driver)
@@ -441,7 +441,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
             : `Blob ${normalizedPath} in the "${store}" store does not have the \`ifMatch\` ETag of the put(). Another writer changed or deleted it.`,
         }), undefined]
       }
-      if (events !== false) await emitBlobUpload(object, error => logCacheFailure("put", "Blob stored an object but could not save its upload event.", error, () => console.warn(`[vitehub] Blob stored ${normalizedPath} but could not save its upload event.`)))
+      if (events !== false) await emitBlobUpload(store, object, error => logCacheFailure("put", "Blob stored an object but could not save its upload event.", error, () => console.warn(`[vitehub] Blob stored ${normalizedPath} but could not save its upload event.`)))
       return [undefined, object]
     },
     async sign(pathname, options) {

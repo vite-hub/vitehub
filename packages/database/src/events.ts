@@ -73,5 +73,5 @@ export async function stageEvent<Name extends HubEventName>(name: Name, data: Hu
 /** Installs the listeners by file name and turns on the events of ViteHub packages. The build calls it. */
 export function installEvents(listeners: Record<string, EventListener>): void {
   installEventListeners(listeners)
-  installEventsSeam(useEvents)
+  installEventsSeam(useEvents, database => lookup().db === database)
 }

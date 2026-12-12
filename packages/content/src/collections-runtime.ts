@@ -2364,8 +2364,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
             message: commitMessage,
             metadata: commitMetadata,
           }))
-          const affected = [...new Set(documents.map(document => document.collection))]
-          await publishedDocuments(publishListeners, affected, documents.map(({ collection, id, locale }) => requireCollection(collection).pathFor(id, locale)), revision.id)
           return { revision, documents }
         }
         if (!retained.openPullRequest) {
@@ -2412,25 +2410,23 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         return { revision, documents, pullRequest: { number: pullRequest.number, url: pullRequest.url }, pending: true }
       }
       const release = await acquireMutation()
+      let result: ContentPublishResult
       try {
         const latestDraftHead = await retained.head({ ref: "draft" })
         let draftExpectation: { draft: string } | undefined = draftHead ? { draft: draftHead.id } : undefined
         if ((latestDraftHead?.id ?? null) !== (draftHead?.id ?? null)) {
           const latestDraft = latestDraftHead ? await openRevision(latestDraftHead) : undefined
           const moved = expectations?.some(({ path, digest }) => (latestDraft?.files.get(path) ?? null) !== (digest ?? null)) ?? true
-          if (!moved) {}
-          else {
-          throw contentConflict("[vitehub] The draft Content changed before publish().", {
+          if (moved) throw contentConflict("[vitehub] The draft Content changed before publish().", {
             ref: "draft", expected: draftHead?.id ?? null, actual: latestDraftHead?.id ?? null,
             ...(expectations ? { documents: expectations.map(({ collection, id, path, digest }) => ({
               collection: collection.name, id, expected: digest ?? null, actual: latestDraft?.files.get(path) ?? null,
             })) } : {}),
           })
-          }
           draftExpectation = undefined
         }
         if (beforeCommit && !await beforeCommit()) throw contentScheduleCancelled()
-        return await land(draftExpectation)
+        result = await land(draftExpectation)
       }
       catch (error) {
         if (expectations && isWorkspaceConflict(error) && conflictRef(error) === "draft") {
@@ -2439,18 +2435,20 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           const moved = expectations.some(({ path, digest }) => (actualDraft?.files.get(path) ?? null) !== (digest ?? null))
           if (!moved) {
             if (beforeCommit && !await beforeCommit()) throw contentScheduleCancelled()
-            return await land(undefined)
+            result = await land(undefined)
           }
-          throw contentConflict("[vitehub] The draft Content changed before publish().", {
+          else throw contentConflict("[vitehub] The draft Content changed before publish().", {
             ref: "draft", documents: expectations.map(({ collection, id, path, digest }) => ({
               collection: collection.name, id, expected: digest ?? null, actual: actualDraft?.files.get(path) ?? null,
             })),
           })
         }
-        if (isWorkspaceConflict(error) && conflictRef(error) === "published" && publishOptions.ifHead === undefined && attempt < maxCommitAttempts) continue
-        throw error
+        else if (isWorkspaceConflict(error) && conflictRef(error) === "published" && publishOptions.ifHead === undefined && attempt < maxCommitAttempts) continue
+        else throw error
       }
       finally { release() }
+      if (options.publish !== "pr") await publishedDocuments(publishListeners, result, ({ collection, id, locale }) => requireCollection(collection).pathFor(id, locale))
+      return result
     }
   }
 

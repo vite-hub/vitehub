@@ -3,12 +3,17 @@ import { installHubEventEmitter } from "@vite-hub/runtime/internal/hub-events"
 import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, expect, it } from "vitest"
 
+import { createDrizzleSqliteAdapter } from "../../database/src/runtime/drizzle-adapter.ts"
+import { createEvents, installEventListeners, installEventsSeam, on } from "../../database/src/runtime/events.ts"
+import { createLibsqlDrizzle } from "../../database/src/runtime/libsql-drizzle.ts"
+import { createOutbox } from "../../database/src/runtime/outbox.ts"
 import { commentsTables } from "../src/database.ts"
 import { createCommentsStore } from "../src/operations-core/store.ts"
 
 const calls: { name: string, data: unknown, key: string | undefined, staged: boolean }[] = []
 
 afterEach(() => {
+  installEventListeners({})
   installHubEventEmitter(undefined)
   calls.length = 0
 })
@@ -16,16 +21,29 @@ afterEach(() => {
 async function open() {
   const client = createClient({ url: ":memory:" })
   await client.executeMultiple(`${commentsTables.join(";\n")};`)
+  const db = drizzle({ client })
   installHubEventEmitter({
+    ownsDatabase: database => database === db,
     listens: () => true,
     emit: async (name, data, options) => { calls.push({ name, data, key: options.key, staged: false }) },
     stage: async (name, data, options) => { calls.push({ name, data, key: options.key, staged: true }); return { statements: [] } },
   })
-  return createCommentsStore(drizzle({ client }))
+  return createCommentsStore(db)
 }
 
 const author = { id: "u1" }
 const message = (id: string) => ({ attachments: [], author, body: "private text", id, mentions: [], now: Date.now() })
+
+it("stores named Database comments before delivering through the Default Database", async () => {
+  const store = await open()
+  const db = createDrizzleSqliteAdapter({ connection: { url: ":memory:" }, name: "default" }, {}, { libsql: { createClient, drizzle: createLibsqlDrizzle }, missingConnection: "a URL", requireRemoteUrl: false })
+  const seen: unknown[] = []
+  installEventListeners({ comment: on("comments.comment", event => { seen.push(event.data) }) })
+  const events = createEvents(db, createOutbox(db))
+  installEventsSeam(() => events, database => database === db)
+  await store.createThread({ ...message("m1"), anchor: { kind: "page" }, scope: "page:/a", subject: { kind: "page", id: "/a" }, threadId: "t1" })
+  expect(seen).toEqual([{ thread: "t1", message: "m1" }])
+})
 
 it("saves a comments.comment event for a new thread and for a reply, with ids only", async () => {
   const store = await open()
