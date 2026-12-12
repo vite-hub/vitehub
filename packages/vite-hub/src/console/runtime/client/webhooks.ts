@@ -134,7 +134,7 @@ export interface ConsoleSubscriptionList {
   subscriptions: ConsoleSubscription[]
 }
 
-export interface ConsoleSubscriptionInput {
+export type ConsoleSubscriptionInput = {
   name: string
   url: string
   events: string[]
