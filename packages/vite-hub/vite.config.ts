@@ -335,7 +335,11 @@ export default defineConfig({
           to: "dist/console/runtime/components",
         },
         {
-          from: "src/console/runtime/components/console-account-t3-code.vue",
+          from: "src/console/runtime/components/console-account-agent-setup.vue",
+          to: "dist/console/runtime/components",
+        },
+        {
+          from: "src/console/runtime/components/console-account-agents.vue",
           to: "dist/console/runtime/components",
         },
         {
