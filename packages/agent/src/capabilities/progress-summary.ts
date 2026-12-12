@@ -1,6 +1,6 @@
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { streamAgentOutputToEvents, toAgentRunResult } from "../agent-output.ts"
-import { capabilityInvocationStartSymbol, defineCapability, eagerFinishExtensionSymbol } from "../capability-runtime.ts"
+import { capabilityInvocationStartSymbol, defineCapability, eagerFinishExtensionSymbol, promptRunInput } from "../capability-runtime.ts"
 import { toAgentUiMessageStreamResponse } from "../http-response.ts"
 import { normalizeAgentDriver } from "../internal/agent-driver.ts"
 import { progressSummaryOutputContextKey } from "../internal/agent-output-events.ts"
@@ -181,11 +181,6 @@ async function renderProgressSummaryTemplate(
   })
 }
 
-function progressSummaryDriverInput(input: ProgressSummaryExecuteInput, prompt: string): AgentRunInput {
-  const { message: _message, messages: _messages, prompt: _prompt, ...base } = input.input
-  return { ...base, prompt }
-}
-
 function progressSummaryAdapterRunContext(
   context: AgentCapabilityRuntimeContext,
   input: ProgressSummaryExecuteInput,
@@ -197,7 +192,7 @@ function progressSummaryAdapterRunContext(
   return markAuxiliaryMessageChannelInstructionContext({
     context: context.context,
     toolStepReporter: context.runtimeContext.toolStepReporter,
-    input: progressSummaryDriverInput(input, prompt),
+    input: promptRunInput(input.input, prompt),
     invoker: context.invoker,
     messages: [],
     prompt,
@@ -217,7 +212,7 @@ function progressSummaryRunContext(
   return {
     ...runtime,
     context: context.context,
-    input: progressSummaryDriverInput(input, prompt),
+    input: promptRunInput(input.input, prompt),
     invoker: context.invoker,
     messages: [],
     prompt,
