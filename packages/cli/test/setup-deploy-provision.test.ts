@@ -77,6 +77,63 @@ async function readState(root: string): Promise<unknown> {
 }
 
 describe("vitehub deploy provisions the host", () => {
+  it("requires consent for each preview binding and never provisions a Worker version", async () => {
+    const root = await builtProject("cloudflare", {
+      ".output/server/wrangler.json": JSON.stringify({
+        d1_databases: [{ binding: "DB", database_id: "main", preview_database_id: "other" }],
+        kv_namespaces: [{ binding: "CACHE", id: "main", preview_id: "other" }],
+        r2_buckets: [{ binding: "MEDIA", bucket_name: "main", preview_bucket_name: "other" }],
+        queues: { producers: [{ binding: "JOBS", queue: "jobs" }] },
+      }),
+    })
+    const hosts = await fakeHosts(cloudflareEnv)
+    const provisionSteps = vi.fn(() => [fakeD1().step])
+    const run = (...args: string[]) => runSetup<DeployJson>(["deploy", "--preview", "--yes", "--json", ...args], root, hosts.env, { provisionSteps, spawn: fakeBuild(root, []) })
+    const blocked = await run()
+    expect(blocked.json.error?.code).toBe("SETUP_DEPLOY_PREVIEW_RESOURCES")
+    const resources = ["d1:DB", "kv:CACHE", "r2:MEDIA", "queue:JOBS"]
+    expect(blocked.json.previewResources).toEqual(resources.map(resource => expect.objectContaining({ resource, status: "shared" })))
+    const partial = await run("--no-build", "--no-provision", "--allow-shared", "d1:DB")
+    expect(partial.exitCode).toBe(3)
+    expect(partial.json.error?.fix).toContain("--allow-shared kv:CACHE")
+    expect(await hosts.calls()).toEqual([])
+    const allowed = await run(...resources.flatMap(resource => ["--allow-shared", resource]))
+    expect(allowed.exitCode, allowed.stdout).toBe(0)
+    expect(allowed.json.previewResources).toEqual(blocked.json.previewResources)
+    expect(provisionSteps).not.toHaveBeenCalled()
+    expect(existsSync(join(root, ".vitehub/provision.json"))).toBe(false)
+    expect((await hosts.calls()).map(call => call.argv.slice(0, 2))).toEqual([["versions", "upload"]])
+  })
+
+  it("compares the selected Wrangler environment with all top-level targets", async () => {
+    const root = await builtProject("cloudflare", {
+      ".output/server/wrangler.json": JSON.stringify({
+        d1_databases: [{ binding: "DB", database_id: "main" }, { binding: "LOGS", database_id: "logs" }],
+        env: { staging: { d1_databases: [{ binding: "DB", database_id: "staging" }, { binding: "OTHER", database_id: "logs" }] } },
+      }),
+    })
+    const hosts = await fakeHosts({ ...cloudflareEnv, CLOUDFLARE_ENV: "staging" })
+    const result = await runSetup<DeployJson>(["deploy", "--preview", "--no-build", "--yes", "--json"], root, hosts.env)
+    expect(result.json.previewResources).toMatchObject([{ resource: "d1:DB", status: "separate" }, { resource: "d1:OTHER", status: "shared" }])
+    expect(await hosts.calls()).toEqual([])
+  })
+
+  it("blocks unverified Vercel Blob and database writes before it can connect a store or set env", async () => {
+    const env = [{ owners: ["blob"], names: ["BLOB_STORE_ID", "BLOB_READ_WRITE_TOKEN"] }, { owners: ["database"], names: ["DB_URL"] }]
+    const root = await builtProject("vercel", {
+      ".vercel/output/deployment.json": JSON.stringify({ host: "vercel", identity: { name: "my-app" }, env }),
+    })
+    const hosts = await fakeHosts({ VERCEL_TOKEN: "vercel-token-1", VERCEL_PROJECT_ID: "prj_env", BLOB_READ_WRITE_TOKEN: "private-token", DB_URL: "private-url" })
+    const fetch = vi.fn<typeof globalThis.fetch>()
+    const result = await runSetup<DeployJson>(["deploy", "--preview", "--yes", "--json"], root, hosts.env, {
+      fetch, provisionSteps: () => [createBlobVercelProvisionStep(() => ({ driver: "vercel", access: "public" }))], spawn: fakeBuild(root, []),
+    })
+    expect(result.json.previewResources).toMatchObject([{ resource: "blob:BLOB_STORE_ID", status: "unverified" }, { resource: "database:DB_URL", status: "unverified" }])
+    expect(fetch).not.toHaveBeenCalled()
+    expect(await hosts.calls()).toEqual([])
+    expectNoLeak([], result.stdout + result.stderr, ["private-token", "private-url"])
+  })
+
   it("creates the missing resources, then builds, migrates, and deploys", async () => {
     const root = await builtProject("cloudflare", buildOutput("cloudflare", migratingDeploy))
     const hosts = await fakeHosts(cloudflareEnv)

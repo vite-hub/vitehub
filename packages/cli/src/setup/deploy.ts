@@ -23,6 +23,7 @@ import { denoAdapter, denoOrganization } from "./deploy/deno.ts"
 import { createDeployRun, readDeployCommit } from "./deploy/host.ts"
 import { readLiveDeployment } from "./deployments.ts"
 import { netlifyAdapter } from "./deploy/netlify.ts"
+import { checkPreviewResources, consumePreview, type PreviewResource } from "./deploy/preview.ts"
 import { provisionForDeploy } from "./deploy/provision.ts"
 import { hasVercelLogin, resolveVercelTarget, vercelAdapter, vercelDeployLink } from "./deploy/vercel.ts"
 import { setupExitCodes, type SetupFailure, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
@@ -45,13 +46,17 @@ import type { SetupProject } from "./project.ts"
 const deployHosts: readonly DeployHost[] = ["cloudflare", "vercel", "netlify", "deno"]
 const temporaryHosts: readonly DeployHost[] = ["cloudflare", "vercel"]
 
-const usage = "vitehub deploy [--host <host>] [--preview] [--push-env] [--no-build] [--no-provision] [--no-push] [--no-check] [--no-index-now] [--no-console] [--temporary] [--yes] [--json]"
+const usage = "vitehub deploy [--host <host>] [--preview [--allow-shared <resource>]] [--push-env] [--no-build] [--no-provision] [--no-push] [--no-check] [--no-index-now] [--no-console] [--temporary] [--yes] [--json]"
 
 const help = `--host picks a host target of .vitehub/link.json. Without it, deploy uses the default target. The build runs
 with VITEHUB_HOST set to that host, which wins over \`host\` in vitehub(). Each host has its own resources, such as D1,
 KV, R2, and libSQL.
 
-On Cloudflare and Vercel, deploy first creates the missing resources of the app, such as D1, KV, R2, Queues, and Vercel
+--preview skips provisioning. It lists write targets and stops for shared or unverified resources.
+Repeat --allow-shared <resource> for each one you accept, for example --allow-shared d1:DB.
+--yes and --no-provision do not skip this check.
+
+On Cloudflare and Vercel, a production deploy first creates the missing resources of the app, such as D1, KV, R2, Queues, and Vercel
 Blob, with the same login, and records their ids in .vitehub/provision.json. The build binds those ids, and a second
 deploy creates nothing. It lists what it creates and asks first, unless you pass --yes. --no-provision skips it.
 
@@ -84,6 +89,7 @@ export interface SetupDeployArgs {
   /** The host of --host, as the user wrote it. */
   host?: string
   preview: boolean
+  allowShared: string[]
   /** `--push-env`: set every local value on the host, also the names that the host has. */
   pushEnv: boolean
   build: boolean
@@ -105,6 +111,7 @@ export interface SetupDeployArgs {
 
 /** What `vitehub deploy --json` prints, after `schemaVersion: 1`. */
 export interface SetupDeployOutput {
+  previewResources?: PreviewResource[]
   host: DeployHost
   /** The URL that serves the new version. Missing when the host reports none, such as a Worker with only `*.example.com/*` routes. */
   url?: string
@@ -133,6 +140,7 @@ export function readDeployArgs(args: readonly string[]): SetupDeployArgs {
     const { values } = parseArgs({
       args: [...args],
       options: {
+        "allow-shared": { type: "string", multiple: true, default: [] },
         "help": { short: "h", type: "boolean", default: false },
         "host": { type: "string" },
         "json": { type: "boolean", default: false },
@@ -149,7 +157,8 @@ export function readDeployArgs(args: readonly string[]): SetupDeployArgs {
       },
       strict: true,
     })
-    return { build: !values["no-build"], check: !values["no-check"], console: !values["no-console"], help: values.help, indexNow: !values["no-index-now"], ...(values.host === undefined ? {} : { host: values.host }), json: values.json, preview: values.preview, pushEnv: values["push-env"], provision: !values["no-provision"], push: !values["no-push"], temporary: values.temporary, yes: values.yes }
+    if (values["allow-shared"].length && !values.preview) throw new Error("--allow-shared requires --preview.")
+    return { allowShared: values["allow-shared"], build: !values["no-build"], check: !values["no-check"], console: !values["no-console"], help: values.help, indexNow: !values["no-index-now"], ...(values.host === undefined ? {} : { host: values.host }), json: values.json, preview: values.preview, pushEnv: values["push-env"], provision: !values["no-provision"], push: !values["no-push"], temporary: values.temporary, yes: values.yes }
   }
   catch (error: unknown) {
     throw cliErrorDiagnostics.CLI_R0003({ message: `[vitehub] ${error instanceof Error ? error.message : String(error)} Usage: ${usage}` })
@@ -157,7 +166,7 @@ export function readDeployArgs(args: readonly string[]): SetupDeployArgs {
 }
 
 function rerunCommand(args: SetupDeployArgs, extra: { provision?: boolean, temporary?: boolean } = {}): string {
-  return ["vitehub deploy", ...(args.host ? [`--host ${args.host}`] : []), ...(args.preview ? ["--preview"] : []), ...(args.pushEnv ? ["--push-env"] : []), ...(args.build ? [] : ["--no-build"]), ...(args.provision && extra.provision !== false ? [] : ["--no-provision"]), ...(args.push ? [] : ["--no-push"]), ...(args.check ? [] : ["--no-check"]), ...(args.indexNow ? [] : ["--no-index-now"]), ...(args.console ? [] : ["--no-console"]), ...(args.temporary || extra.temporary ? ["--temporary"] : []), "--yes", ...(args.json ? ["--json"] : [])].join(" ")
+  return ["vitehub deploy", ...(args.host ? [`--host ${args.host}`] : []), ...(args.preview ? ["--preview", ...args.allowShared.map(resource => `--allow-shared ${shellQuote(resource)}`)] : []), ...(args.pushEnv ? ["--push-env"] : []), ...(args.build ? [] : ["--no-build"]), ...(args.provision && extra.provision !== false ? [] : ["--no-provision"]), ...(args.push ? [] : ["--no-push"]), ...(args.check ? [] : ["--no-check"]), ...(args.indexNow ? [] : ["--no-index-now"]), ...(args.console ? [] : ["--no-console"]), ...(args.temporary || extra.temporary ? ["--temporary"] : []), "--yes", ...(args.json ? ["--json"] : [])].join(" ")
 }
 
 function supportedHost(host: string): DeployHost {
@@ -311,14 +320,16 @@ async function runDeploy(args: SetupDeployArgs, context: ViteHubCliContext): Pro
     }
   }
 
-  const provisioned = args.provision && !args.temporary
+  const provisioned = args.provision && !args.temporary && !args.preview
     ? await provisionForDeploy({ build: args.build, credentials, host, json: args.json, link, rerun: rerunCommand(args, { provision: false }), yes: args.yes }, context)
     : undefined
 
   const checkouts = args.push && !args.preview ? await prepareDeployCheckouts(project.root, context) : undefined
   if (!link && !args.temporary) writeSeparateResourcesNote(context, host, links)
   if (args.build) await build(project, host, context, { migrate: !args.preview && !args.temporary })
-  const output = await readBuildOutput(project.root, host)
+  const built = await readBuildOutput(project.root, host)
+  const preview = args.preview ? await checkPreviewResources(host, built, args.allowShared, context) : undefined
+  const output = preview ? consumePreview(preview) : built
   const projectName = link?.project.name ?? output.identityName
   if (!args.temporary && savedLink && link && output.identityName && output.identityName !== link.project.name) writeLinkedNameNote(context, host, link, output.identityName)
   if (!projectName) throw setupFailure(cliErrorDiagnostics.SETUP_LINK_NAME_REQUIRED(), setupExitCodes.inputNeeded, { missing: [{ field: "project" }], rerun: "vitehub link --project <name>" })
@@ -376,6 +387,7 @@ async function runDeploy(args: SetupDeployArgs, context: ViteHubCliContext): Pro
 
   const deployed: SetupDeployOutput = {
     host,
+    ...(preview ? { previewResources: preview.resources } : {}),
     ...(result.url ? { url: result.url } : {}),
     ...(result.deploymentId ? { deploymentId: result.deploymentId } : {}),
     ...(result.version ? { version: result.version } : {}),

@@ -380,6 +380,7 @@ pnpm vitehub deploy --temporary --yes --json
 
 - `--host`: `cloudflare`, `vercel`, `netlify`, or `deno`. Without it, the command uses the default target of `.vitehub/link.json`, else the only target, else the host that `vitehub status` reports. With several targets and no default, it exits with `SETUP_LINK_HOST_REQUIRED`.
 - `--preview`: a preview deploy instead of production. Deno has none. A preview does not push the checkout folders of `vitehub.lock`.
+- `--allow-shared <resource>`: accept writes to one shared or unverified resource in a preview. Repeat for each resource.
 - `--push-env`: set every env value that is available locally on the host, also the names that the host has. See [Check Env before a deploy](#check-env-before-a-deploy).
 - `--no-build`: deploy the build output that is there.
 - `--no-provision`: do not create the missing host resources first.
@@ -392,6 +393,17 @@ pnpm vitehub deploy --temporary --yes --json
 
 The build runs with `VITEHUB_HOST=<host>` and `VITEHUB_HOST_SOURCE=cli`, so it uses the preset of that host even when `vitehub()` sets another `host`. A `nitro.preset`, `NITRO_PRESET`, or `SERVER_PRESET` for another host still fails the build. With `--no-build`, the build output must be for the same host.
 
+A preview skips provisioning. Before it sets environment variables or uploads code, the CLI checks the write targets in the build. With `--json`, see `previewResources`. Each entry gives the resource name, its status and the reason.
+
+- `shared` means a Worker version uses the same binding as a production deploy. ViteHub runs `wrangler versions upload --no-experimental-provision` to prevent Wrangler from creating resources. Wrangler Previews and the `preview_database_id`, `preview_id` and `preview_bucket_name` fields do not isolate that version.
+- `separate` means the selected `CLOUDFLARE_ENV` uses an existing D1, KV, R2 or Queue target that differs from the top-level and production targets in the build. This comparison uses the generated configuration. It does not inspect the live Worker.
+- `unverified` means the CLI cannot establish separation. For example, a Vercel Blob store can connect to both preview and production. Environment variable names alone cannot identify the store or database. The check covers Worker bindings and the resource variables listed in `deployment.json`. It cannot see writes in custom code.
+
+Shared and unverified targets stop the preview with `SETUP_DEPLOY_PREVIEW_RESOURCES` and exit code 3, even with `--yes` or `--no-provision`. Configure separate resources and rebuild. To accept the risk for specific resources, use the names the CLI prints.
+
+```bash [Terminal]
+pnpm vitehub deploy --preview --allow-shared d1:DB --allow-shared kv:CACHE
+```
 
 The command runs each host CLI with an argument array and no shell. It runs only the deploy command that ViteHub's build writes, and refuses any other command.
 
@@ -426,7 +438,7 @@ Provisioned 1 resource on cloudflare. Ids are in .vitehub/provision.json.
 - Provision uses the credentials of the deploy: environment variables first, then a `wrangler login`. A Cloudflare login with several accounts needs `CLOUDFLARE_ACCOUNT_ID`, or the account of the link.
 - Vercel deploy uses the same project for provisioning, Env checks, and upload. It uses the `vitehub link` for Vercel, then `VERCEL_PROJECT_ID`, then the `.vercel/project.json` of `vercel link`. If the ViteHub link has only a name and the folder link matches the name and any specified team, ViteHub uses the folder link's project id. Vercel Blob needs a project id and `VERCEL_TOKEN`. If the id is still missing, run `vitehub link --host vercel` with the token to store it. A saved `vercel login` can deploy but cannot create resources.
 - When a step cannot check its resources, the deploy stops before it builds or deploys, with `SETUP_DEPLOY_PROVISION_UNCHECKED`.
-- The deploy asks before it creates or changes a resource. `--yes` skips the question. A preview deploy also provisions, because it binds the same resources. A temporary deploy does not.
+- The deploy asks before it creates or changes a resource. `--yes` skips the question. Preview and temporary deploys skip provisioning.
 - `--json` returns the result in `provision`: `changed` lists what the deploy created or changed, and `ids` the ids of the host resources. It is missing when the app declares no host resource, or with `--no-provision`.
 
 ```json [vitehub deploy --json]
