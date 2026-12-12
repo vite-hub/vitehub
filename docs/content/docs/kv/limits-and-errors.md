@@ -59,7 +59,7 @@ See [KV diagnostics](/docs/kv/diagnostics) for the complete list of codes, inclu
 Every driver limits a normalized key to 512 UTF-8 bytes and returns `KV_KEY_TOO_LONG` above it, so the same keys work on every host.
 Existing entries above that limit in a database store still appear in `kv.list()`, including when `values: true` is set.
 
-A store with the `cloudflare` driver also checks the other [Workers KV limits](https://developers.cloudflare.com/kv/platform/limits/) before it calls the binding, and returns a named code instead of `KV_OPERATION_FAILED`. The same check runs in production and in `vite dev` with the Cloudflare host, so a write that Cloudflare rejects fails during development with the same code. When the dev runtime has no binding, the local `fs-lite` store of the Cloudflare host checks the same limits.
+A `cloudflare` store checks the other [Workers KV limits](https://developers.cloudflare.com/kv/platform/limits/) before calling the binding and returns a named code instead of `KV_OPERATION_FAILED`. The same checks run in production and in `vite dev` on the Cloudflare host, including its local `fs-lite` fallback, so oversized values fail with the same code in development.
 
 | Limit | Scope | Maximum | Code |
 | --- | --- | --- | --- |
@@ -74,13 +74,13 @@ Each Cloudflare KV binding `list()` request returns at most 1,000 keys. With `li
 
 ## See expiry failures in logs
 
-A `database` store deletes expired rows in the background, at most once a minute. A failed delete does not fail the write that started it. With the evlog Nitro module, added through `vitehub({ observability })` or by hand, KV logs each failure as its own evlog event:
+A `database` store deletes expired rows in the background at most once per minute. A failed delete does not fail the write that triggered it. With evlog enabled (via `vitehub({ observability })` or manually), KV logs each failure as an evlog event:
 
 ```json
 { "level": "warn", "action": "kv", "message": "KV could not delete expired rows", "kv": { "op": "expiry-sweep", "driver": "database", "namespace": "sessions", "code": "SQLITE_BUSY" } }
 ```
 
-`code` is the `code` of the error, else its class name. When the KV Nitro plugin cannot read the KV configuration at startup, it logs `kv: { op: "read-config" }`. A streak of failed deletes logs once, and a delete that works ends the streak. The event never holds the error's message. Without evlog, or with evlog's `enabled: false`, KV prints the failure to the server console.
+`code` is `error.code`, or the error class name. When the KV Nitro plugin fails to read KV config at startup, it logs `kv: { op: "read-config" }`. Consecutive delete failures log once until a delete succeeds. Events never include the error message. Without evlog (or with `enabled: false`), KV logs to the server console.
 
 ## Runtime errors
 

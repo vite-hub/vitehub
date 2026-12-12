@@ -146,7 +146,9 @@ export async function startOpenWorkflowWorker(options: StartOpenWorkflowWorkerOp
       if (proc?.emitWarning) proc.emitWarning(error)
       else console.error(error)
     }
-    catch {}
+    catch {
+      // Error reporting must not crash the OpenWorkflow worker loop.
+    }
   }
 
   const reportError = (error: ViteHubError): void => {
@@ -285,7 +287,9 @@ export function installOpenWorkflow(app: OpenWorkflowWorkerApp, options: Install
       console.error("[vitehub:workflow]", reported)
       app.captureError?.(reported, { tags: ["vitehub-workflow"] })
     }
-    catch {}
+    catch {
+      // Error reporting must not crash the OpenWorkflow worker loop.
+    }
   }
 
   let started: Promise<boolean> = Promise.resolve(false)

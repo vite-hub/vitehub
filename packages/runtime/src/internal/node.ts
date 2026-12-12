@@ -420,7 +420,9 @@ export function createProcessReconciler(options: ProcessReconcilerOptions): Proc
           try {
             await options.onError?.(error, "drain")
           }
-          catch {}
+          catch {
+            // User error handler failures must not crash the shutdown drain loop.
+          }
         })
       }
     : undefined

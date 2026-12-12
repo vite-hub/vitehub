@@ -569,7 +569,9 @@ async function resolveDevelopmentSecretUnlocked(projectRoot: string, loadedEnv: 
             await unlink(stalePath).catch(() => {})
           }
         }
-        catch {}
+        catch {
+          // Lock file may disappear while checking staleness; retry on the next loop.
+        }
         await new Promise(resolve => setTimeout(resolve, 5))
       }
     }

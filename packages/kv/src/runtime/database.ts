@@ -141,7 +141,9 @@ function decodeCursor(cursor: string | undefined): string | undefined {
     const after: unknown = typeof value === "object" && value !== null && "after" in value ? value.after : undefined
     if (typeof after === "string") return after
   }
-  catch {}
+  catch {
+    // Malformed cursor payloads fall through to the invalid cursor error below.
+  }
   throw kvErrorDiagnostics.KV_INVALID_CURSOR({ problem: "invalid" })
 }
 
@@ -167,7 +169,9 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
         await client.query(`select metadata from ${table} limit 0`, [])
         return client
       }
-      catch {}
+      catch {
+        // Missing table or metadata column triggers schema migration below.
+      }
       if (client.dialect === "postgresql") {
         await client.query(`do $$ begin perform pg_advisory_xact_lock(hashtext('${table}')); create table if not exists ${table} ${columns}; alter table ${table} add column if not exists metadata text; ${index}; end $$`, [])
       }

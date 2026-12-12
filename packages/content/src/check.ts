@@ -254,7 +254,9 @@ function normalizePath(path: string): string {
   try {
     decoded = decodeURIComponent(path)
   }
-  catch {}
+  catch {
+    // Malformed percent-encoding keeps the original path string.
+  }
   decoded = decoded.toLowerCase().replace(/\.(?:md|markdown)$/, "").replace(/\/index$/, "/")
   return decoded.length > 1 ? decoded.replace(/\/+$/, "") : decoded
 }
@@ -357,7 +359,9 @@ export function checkContentDocuments(input: ContentCheckInput): { pages: number
   try {
     origin = options.site ? new URL(options.site).origin : undefined
   }
-  catch {}
+  catch {
+    // Invalid site URL skips same-origin link matching.
+  }
   const walked = new Map<CheckedPage, { links: string[], headings: number[] }>()
   for (const page of pages.values()) {
     const links: string[] = []
@@ -428,7 +432,9 @@ export function checkContentDocuments(input: ContentCheckInput): { pages: number
       try {
         id = decodeURIComponent(hash)
       }
-      catch {}
+      catch {
+        // Malformed percent-encoding checks the raw fragment identifier.
+      }
       if (!found.ids.has(id)) add("anchor", at, `${page.url} links to ${url.pathname}#${id}, but that page has no heading with id "${id}". Link to an existing heading.`)
     }
 

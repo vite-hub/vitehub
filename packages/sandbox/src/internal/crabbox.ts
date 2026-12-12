@@ -318,7 +318,9 @@ function createCrabboxProvider(options: CrabboxSandboxOptions) {
           try {
             await session.destroy?.()
           }
-          catch {}
+          catch {
+            // Keep the original error when cleanup session destroy also fails.
+          }
           throw error
         }
       }
@@ -970,7 +972,9 @@ async function warmup(options: CrabboxSessionOptions, abortSignal: AbortSignal |
     const leaseId = Reflect.get(Object(parsed), "leaseId")
     if (Object.prototype.toString.call(leaseId) === "[object String]" && leaseId) return String(leaseId)
   }
-  catch {}
+  catch {
+    // Non-JSON warmup output falls through to the missing lease id error below.
+  }
   throw sandboxErrorDiagnostics.SANDBOX_R0108({ message: "[vitehub] Crabbox warmup did not return a lease id." })
 }
 
