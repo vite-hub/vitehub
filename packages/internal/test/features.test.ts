@@ -134,8 +134,8 @@ describe("feature catalog", () => {
   })
 
   it("lists features without a vitehub() key", () => {
-    expect(featureIds.filter(id => !featureConfigKeys.includes(id))).toEqual(["cms", "content", "device", "forms", "source", "sync", "webhooks"])
-    expect(featureConfigKeys).toHaveLength(featureIds.length - 7)
+    expect(featureIds.filter(id => !featureConfigKeys.includes(id))).toEqual(["cms", "content", "device", "forge", "forms", "gateways", "source", "sync", "webhooks"])
+    expect(featureConfigKeys).toHaveLength(featureIds.length - 9)
     expect(features.content.enabledByDiscovery).toEqual(["content.ts", "content.mts", "content.js", "content.mjs", "content.cts", "content.cjs"])
     expect(features.forms.enabledByDiscovery).toEqual(["forms"])
     expect(features.source.enabledByDiscovery).toEqual(["sources"])
@@ -171,6 +171,11 @@ describe("feature catalog", () => {
     expect(featurePackages("cms", undefined, "node")).toEqual(["@vite-hub/cms", "@vite-hub/content", "zod"])
     expect(features.cms.definition?.named).toBe(false)
     expect(features.cms.definition?.file("")).toBe("server/content.ts")
+  })
+
+  it("declares packages for Forge and Gateways", () => {
+    expect(featurePackages("forge", undefined, "node")).toEqual(["@vite-hub/forge"])
+    expect(featurePackages("gateways", undefined, "node")).toEqual(["@vite-hub/gateways"])
   })
 
   it("installs the CMS packages and turns on Database, Workspace, and Blob for Content", () => {
