@@ -62,6 +62,7 @@
   },
   "dependencies": {
     "@standard-schema/spec": "catalog:runtime",
+    "@valibot/to-json-schema": "catalog:runtime",
     "@vite-hub/runtime": "workspace:*",
     "nostics": "catalog:runtime",
     "valibot": "catalog:runtime"

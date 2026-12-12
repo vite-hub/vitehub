@@ -36,7 +36,7 @@ describe("landing demos", () => {
       }
     });
     expect(named.sort()).toEqual([...keys].sort());
-    expect(keys).toHaveLength(34);
+    expect(keys).toHaveLength(35);
   });
 
   it.each(keys)("%s: is the demo of its own landing page", (key) => {

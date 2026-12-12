@@ -25,7 +25,7 @@ export default defineConfig({
       customExports: withNodeBuilds,
     },
     deps: {
-      neverBundle: ["vite", "vue"],
+      neverBundle: ["@valibot/to-json-schema", "vite", "vue"],
       alwaysBundle: [/^@vite-hub\/internal/],
       onlyBundle: false,
     },

@@ -92,6 +92,7 @@ const bundledInternal: Record<string, string[]> = {
   bundle: ["@valibot/to-json-schema"],
   cli: ["@valibot/to-json-schema", "birpc"],
   comments: ["@valibot/to-json-schema", "birpc"],
+  compress: ["@valibot/to-json-schema"],
   connections: ["@valibot/to-json-schema"],
   content: ["@valibot/to-json-schema", "birpc"],
   daemon: ["@valibot/to-json-schema"],
