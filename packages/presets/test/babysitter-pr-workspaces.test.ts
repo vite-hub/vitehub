@@ -202,6 +202,12 @@ describe("Babysitter PR workspaces", () => {
     expect(providerSessionDecision(previous, "warm", { base: "b", release: "2" })).toEqual({ resume: false, reason: "new-release" });
   });
 
+  it("starts a new thread when the repair model changes in a warm workspace", () => {
+    const previous = { head: "a", base: "b", ok: true, resumable: true, session: "run-1", model: "regular" };
+    expect(providerSessionDecision(previous, "warm", { base: "b", model: "retry" })).toEqual({ resume: false, reason: "model-changed" });
+    expect(providerSessionDecision(previous, "warm", { base: "b", model: "regular" }).resume).toBe(true);
+  });
+
   it("validates warmWorkspaces", () => {
     expect(() => defineAgent({ extends: babysitter, options: { warmWorkspaces: { resumeThreads: true, budgetGb: 10 } } })).not.toThrow();
     for (const warmWorkspaces of [{ budgetGb: -1 }, { resumeThreads: "yes" }, { minFreePercent: 101 }, { unknown: 1 }]) {
