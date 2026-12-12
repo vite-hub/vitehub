@@ -99,6 +99,19 @@ async function defaultDatabaseClient(databases: (() => Promise<RealtimeDatabases
   return isPostgresClient(client) ? client : undefined
 }
 
+async function createResolvedNodeBus(
+  choice: RealtimeNodeDriverChoice,
+  namespace: string,
+  clientPromise: Promise<PostgresClient | undefined> | undefined,
+): Promise<RealtimeBus | undefined> {
+  if (choice.driver === "redis") return await createRedisRealtimeBus(choice.url!, { namespace })
+  if (choice.driver === "memory") return undefined
+  if (choice.url) return await createPostgresRealtimeBus({ namespace, url: choice.url })
+  const client = await clientPromise
+  if (!client) throw realtimeErrorDiagnostics.REALTIME_MISSING_BUS_CONNECTION({ driver: "postgres" })
+  return await createPostgresRealtimeBus({ client, namespace })
+}
+
 /**
  * Creates the bus for `driver`, or `undefined` when the rooms stay in this process. `useRealtimeBus()` keeps one per
  * process. A bus on the Default Database borrows its client and never closes it.
@@ -106,19 +119,56 @@ async function defaultDatabaseClient(databases: (() => Promise<RealtimeDatabases
 export async function createRealtimeNodeBus(driver: RealtimeNodeDriver, options: RealtimeNodeBusOptions = {}): Promise<RealtimeBus | undefined> {
   const choice = resolveRealtimeNodeDriver(driver, { database: !!options.databases, env: options.env, shared: options.shared })
   const namespace = resolveRealtimeNamespace(options.namespace, options.env)
-  if (choice.driver === "redis") return await createRedisRealtimeBus(choice.url!, { namespace })
-  if (choice.driver === "memory") return undefined
-  if (choice.url) return await createPostgresRealtimeBus({ namespace, url: choice.url })
-  const client = await defaultDatabaseClient(options.databases)
-  if (!client) throw realtimeErrorDiagnostics.REALTIME_MISSING_BUS_CONNECTION({ driver: "postgres" })
-  return await createPostgresRealtimeBus({ client, namespace })
+  const client = choice.driver === "postgres" && !choice.url ? defaultDatabaseClient(options.databases) : undefined
+  return await createResolvedNodeBus(choice, namespace, client)
+}
+
+interface RealtimeBusConfig {
+  choice: RealtimeNodeDriverChoice
+  namespace: string
+  shared: boolean
+}
+
+interface CachedRealtimeBus {
+  client?: Promise<PostgresClient | undefined>
+  config: RealtimeBusConfig
+  pending: Promise<RealtimeBus | undefined>
+}
+
+function resolveBusConfig(driver: RealtimeNodeDriver, options: RealtimeNodeBusOptions): RealtimeBusConfig {
+  return {
+    choice: resolveRealtimeNodeDriver(driver, { database: !!options.databases, env: options.env, shared: options.shared }),
+    namespace: resolveRealtimeNamespace(options.namespace, options.env),
+    shared: Boolean(options.shared),
+  }
+}
+
+function busConfigConflict(existing: RealtimeBusConfig, next: RealtimeBusConfig): "connection" | "namespace" | "shared" | undefined {
+  if (existing.namespace !== next.namespace) return "namespace"
+  if (existing.choice.driver !== next.choice.driver || existing.choice.source !== next.choice.source || existing.choice.url !== next.choice.url) {
+    return "connection"
+  }
+  if (existing.shared !== next.shared) return "shared"
+  return undefined
+}
+
+async function reuseBorrowedBus(
+  driver: RealtimeNodeDriver,
+  existing: CachedRealtimeBus,
+  databases: (() => Promise<RealtimeDatabases>) | undefined,
+): Promise<RealtimeBus | undefined> {
+  const [existingClient, nextClient] = await Promise.all([existing.client, defaultDatabaseClient(databases)])
+  if (existingClient !== nextClient) {
+    throw realtimeErrorDiagnostics.REALTIME_BUS_OPTIONS_CONFLICT({ driver, field: "connection" })
+  }
+  return await existing.pending
 }
 
 const busesKey: unique symbol = Symbol.for("vitehub.realtime.buses")
 // SAFETY: This module owns the process slot shared by the separately bundled handler and Nitro plugin.
-const busScope = globalThis as typeof globalThis & { [busesKey]?: Map<RealtimeNodeDriver, Promise<RealtimeBus | undefined>> }
+const busScope = globalThis as typeof globalThis & { [busesKey]?: Map<RealtimeNodeDriver, CachedRealtimeBus> }
 
-function buses(): Map<RealtimeNodeDriver, Promise<RealtimeBus | undefined>> {
+function buses(): Map<RealtimeNodeDriver, CachedRealtimeBus> {
   busScope[busesKey] ??= new Map()
   return busScope[busesKey]
 }
@@ -128,12 +178,25 @@ function buses(): Map<RealtimeNodeDriver, Promise<RealtimeBus | undefined>> {
  * The generated Realtime handler of a Node build calls it.
  */
 export function useRealtimeBus(driver: RealtimeNodeDriver = "auto", options: RealtimeNodeBusOptions = {}): Promise<RealtimeBus | undefined> {
+  let config: RealtimeBusConfig
+  try {
+    config = resolveBusConfig(driver, options)
+  }
+  catch (error) {
+    return Promise.reject(error)
+  }
   const existing = buses().get(driver)
-  if (existing) return existing
-  const pending = createRealtimeNodeBus(driver, options)
-  buses().set(driver, pending)
+  if (existing) {
+    const conflict = busConfigConflict(existing.config, config)
+    if (conflict) return Promise.reject(realtimeErrorDiagnostics.REALTIME_BUS_OPTIONS_CONFLICT({ driver, field: conflict }))
+    if (existing.client) return reuseBorrowedBus(driver, existing, options.databases)
+    return existing.pending
+  }
+  const client = config.choice.driver === "postgres" && !config.choice.url ? defaultDatabaseClient(options.databases) : undefined
+  const pending = createResolvedNodeBus(config.choice, config.namespace, client)
+  buses().set(driver, { client, config, pending })
   pending.catch(() => {
-    if (buses().get(driver) === pending) buses().delete(driver)
+    if (buses().get(driver)?.pending === pending) buses().delete(driver)
   })
   return pending
 }
@@ -154,7 +217,7 @@ export function logRealtimeNodeDriver(driver: RealtimeNodeDriver = "auto", optio
 
 /** Removes this instance's presence from the other instances and closes every bus. Nitro calls it when the server closes. */
 export async function closeRealtimeBuses(): Promise<void> {
-  const pending = [...buses().values()]
+  const pending = [...buses().values()].map(entry => entry.pending)
   buses().clear()
   await Promise.allSettled(pending.map(async (bus) => {
     await (await bus.catch(() => undefined))?.close()

@@ -102,6 +102,26 @@ describe("array()", () => {
     expect((await query(descending, {})).items.map(item => item.slug)).toEqual(["untagged", "gamma", "beta", "alpha"])
   })
 
+  it.each(["asc", "desc"] as const)("sorts mixed numbers and strings in a strict total order across all %s permutations", async (direction) => {
+    const permutations = [
+      [2, 10, "11"],
+      [2, "11", 10],
+      [10, 2, "11"],
+      [10, "11", 2],
+      ["11", 2, 10],
+      ["11", 10, 2],
+    ] as const
+    const expected = direction === "asc" ? [2, 10, "11"] : ["11", 10, 2]
+    for (const values of permutations) {
+      const collection = defineCollection({
+        route: false,
+        source: array(values.map(value => ({ value })), { sort: { direction, field: "value" } }),
+      })
+      const page = await collection.page({ query: {} })
+      expect(page.items.map(item => item.value)).toEqual(expected)
+    }
+  })
+
   it.each(["asc", "desc"] as const)("keeps nested sort ties stable across %s pages without reordering the loader array", async (direction) => {
     const items = [
       { id: "first", meta: { ranks: [{ value: 2 }] } },
@@ -269,6 +289,20 @@ describe("array()", () => {
       await expect(collection.page({ cursor: legacyCursor, limit: 1, query: {} })).rejects.toMatchObject({ code: "SOURCE_R0027", reason: "stale" })
     })
 
+    it("rejects a cursor from before numbers and strings were sorted separately", async () => {
+      const items = [{ value: "1" }, { value: 2 }, { value: 3 }]
+      const collection = defineCollection({ route: false, source: array(items, { sort: { field: "value" } }) })
+      const legacyCursor = "eyJkaWdlc3QiOiJmYzNiOGI3OTdhZjBmNDE4MDZlM2E5NDkzYWViNmZlMjZkZDQzNzRmNmJiYzBiOTcwOWQwYzM4ZWE3ZjI5ZWY1Iiwib2Zmc2V0IjoxLCJxdWVyeSI6ImVmZTZmMjhkMGE2MDZkZTQ4NjJmOGU5YTcyMGJhYTBjYTM2MTY2NjNhZWU1NzYwZTFlMDU5MDBjNTM2OTZkOGYifQ"
+      await expect(collection.page({ cursor: legacyCursor, limit: 1, query: {} })).rejects.toMatchObject({ code: "SOURCE_R0027", reason: "stale" })
+    })
+
+    it("keeps existing unsorted cursors valid", async () => {
+      const items = [{ value: "1" }, { value: 2 }, { value: 3 }]
+      const collection = defineCollection({ route: false, source: array(items) })
+      const legacyCursor = "eyJkaWdlc3QiOiJmYzNiOGI3OTdhZjBmNDE4MDZlM2E5NDkzYWViNmZlMjZkZDQzNzRmNmJiYzBiOTcwOWQwYzM4ZWE3ZjI5ZWY1Iiwib2Zmc2V0IjoxLCJxdWVyeSI6IjA5MTVlZTQ5YjJlODAzYmU3OTg1MzJjNjE3MmViNGJlYWQ3NjU2MjgzZTU0YzgzZDMyZjU3N2IwNjgxMzZlZjkifQ"
+      await expect(collection.page({ cursor: legacyCursor, limit: 1, query: {} })).resolves.toMatchObject({ items: [{ value: 2 }] })
+    })
+
     it("rejects malformed and non-canonical cursors", async () => {
       const collection = articles(Array.from({ length: 12 }, (_, id) => ({ id })))
       const first = await query(collection, {}, undefined, 1)
@@ -361,5 +395,49 @@ describe("array()", () => {
     expect((await app.request(`/articles?search=guide&cursor=${encodeURIComponent(body.nextCursor!)}`)).status).toBe(409)
     items = [...records, { category: "guide", slug: "zeta" }]
     expect((await app.request(`/articles?category=guide&cursor=${encodeURIComponent(body.nextCursor!)}`)).status).toBe(409)
+  })
+
+  it("selects bounded top-k facets in exact count and Latin-folded tie-break order", async () => {
+    const items = [
+      { tag: "zeta" },
+      { tag: "Beta" },
+      { tag: "beta" },
+      { tag: "Éclair" },
+      { tag: "eclair" },
+      { tag: "alpha" },
+      { tag: "alpha" },
+      { tag: "Gamma" },
+      { tag: "Gamma" },
+      { tag: "Delta" },
+      { tag: "Åland" },
+      { tag: "A\u030Aland" },
+    ]
+    const collection = defineCollection({
+      route: false,
+      source: array(items, { defaultLimit: 5, facets: ["tag"], maxLimit: 5 }),
+    })
+    const page = await collection.page({ query: {} })
+    expect(page.facets?.tag).toEqual([
+      { count: 2, value: "alpha" },
+      { count: 2, value: "Gamma" },
+      { count: 1, value: "A\u030Aland" },
+      { count: 1, value: "Åland" },
+      { count: 1, value: "Beta" },
+    ])
+  })
+
+  it("keeps mixed numeric and string sort values ordered consistently", async () => {
+    const items = [
+      { key: 10 },
+      { key: "beta" },
+      { key: 2 },
+      { key: "É" },
+      { key: "e" },
+      { key: undefined },
+    ]
+    const asc = defineCollection({ route: false, source: array(items, { sort: { direction: "asc", field: "key" } }) })
+    const desc = defineCollection({ route: false, source: array(items, { sort: { direction: "desc", field: "key" } }) })
+    expect((await asc.page({ query: {} })).items.map(item => item.key)).toEqual([2, 10, undefined, "beta", "e", "É"])
+    expect((await desc.page({ query: {} })).items.map(item => item.key)).toEqual(["É", "e", "beta", undefined, 10, 2])
   })
 })

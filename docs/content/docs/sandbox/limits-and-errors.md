@@ -57,11 +57,11 @@ Each driver declares a `capabilities` object. A flag is `false` only with a reas
 
 ## Timeouts
 
-- A timeout limits one attempt after the provider starts. It covers staging and execution. Queueing, Sandbox startup, and retry delays can make the full `run()` call take longer.
-- The package install of a task with a `package.json` does not count against the timeout. It has its own limit of 5 minutes. An install that reaches it returns HTTP 504 with `SANDBOX_TASK_PREPARATION_TIMEOUT`. A later run of the same project reuses its installed packages in the same Sandbox, with `sandboxId`, or in a Sandbox from a snapshot, with `snapshot`. See [Reuse a Sandbox and start warm](/docs/sandbox/tasks#reuse-a-sandbox-and-start-warm).
-- A task without a `timeout` stops after 5 minutes (`300_000` milliseconds) on Vercel and on Cloudflare.
-- A run that reaches its timeout returns HTTP 504 with `SANDBOX_TASK_TIMEOUT` on every provider.
-- On Vercel, the Sandbox session gets the task timeout plus 30 seconds because its clock starts before Sandbox setup. For tasks that install packages, ViteHub asks for 5 more minutes. If the plan does not allow that extra time, ViteHub retries with less time for the install without lowering the task timeout. The plan limit can still end the session before the task finishes.
+- A timeout caps a single attempt once the provider starts, covering staging and execution (queueing, startup, and retry delays add to total `run()` time).
+- Installing dependencies from `package.json` does not count against the task timeout. It has its own 5-minute limit and returns HTTP 504 `SANDBOX_TASK_PREPARATION_TIMEOUT` if it reaches that limit. Later runs of the same project can reuse installed packages with `sandboxId` or `snapshot`. See [Reuse a Sandbox and start warm](/docs/sandbox/tasks#reuse-a-sandbox-and-start-warm).
+- Without `timeout`, tasks stop after 5 minutes (`300_000` ms) on Vercel and Cloudflare.
+- Timed-out runs return HTTP 504 `SANDBOX_TASK_TIMEOUT` on every provider.
+- On Vercel, ViteHub requests the task timeout plus 30 seconds (plus 5 extra minutes when installing packages) because the session clock starts before setup. If the plan rejects the extra install time, ViteHub trims the install buffer without shrinking the task timeout; the plan limit can still end the session early.
 
 | Provider | Default | Maximum task timeout |
 | --- | --- | --- |
@@ -97,11 +97,11 @@ When the failure has a named code, such as `SANDBOX_TASK_VERCEL_CREDENTIALS_MISS
 
 ## Cloudflare retries
 
-The Cloudflare runtime retries only requests that are safe to repeat: session cleanup, file reads, full file writes, file deletes, file listing, and recursive directory creation. It retries when Cloudflare marks the error `retryable`. With no flag, it retries temporary failures, such as a Container that is still starting. It does not retry when the Durable Object is `overloaded` or the error has `retryable: false`, even during Container startup.
+For requests that are safe to repeat, the Cloudflare runtime retries errors marked `retryable` and temporary failures without that flag. Temporary failures include cold starts, lost connections, and Durable Object resets. This applies to session cleanup, file reads, full file writes, file deletes, file listing, and recursive directory creation. The runtime does not retry if the error has `overloaded` or `retryable: false`, even during startup.
 
-The runtime does not retry `session.exec()`, a new process, a file move, or a port exposure once the request can reach the Container. If the response is lost, the command may have run, and a retry could run it twice. A Container that is still starting never got the command, so ViteHub retries that case. The error keeps the Cloudflare flag in `error.retryable` and the original error in `error.cause`. Retry yourself only when running twice is safe.
+Once a request can reach the Container, the runtime does not retry `session.exec()`, process starts, file moves, or port exposure. If the response is lost, the operation may already have run. The runtime can retry a cold-start failure before the Container receives the request. The error keeps the Cloudflare flag in `error.retryable` and the original error in `error.cause`. Retry manually only if it is safe to repeat the operation.
 
-`run()` on Cloudflare follows the same rule for the whole run. A failed run starts again in a new Sandbox only until the package install, the project setup, or the handler command can reach the Container. After a command starts, the Task does not start again. The transport can retry an individual command on a cold start without repeating earlier commands. Handler errors never start the Task again.
+On Cloudflare, `run()` can restart in a new Sandbox only before any package install, project setup, or handler command can reach the Container. The transport can retry an individual command on a cold start without repeating earlier commands. Handler errors never restart the Task.
 
 ## Production checks
 

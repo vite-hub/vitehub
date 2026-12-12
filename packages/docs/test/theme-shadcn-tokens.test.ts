@@ -15,8 +15,6 @@ const dark = block(":root.dark");
 const systemDark = block(":root:not(.light):not(.dark)");
 const shadcn = (tokens: Map<string, string>) => [...tokens.keys()].filter(name => !/^--(?:ui|vh)-/.test(name)).sort();
 
-// Apps set these names after vitehub.css to change the Nuxt UI and ViteHub tokens. The docs list them, and
-// @vite-hub/docs keeps an app's own values for them (src/theme-css.ts).
 describe("the shadcn/ui tokens of vitehub.css", () => {
   it("sets the documented names, and the radius once", () => {
     expect(shadcn(light)).toEqual(["--background", "--border", "--destructive", "--foreground", "--input", "--muted", "--muted-foreground", "--overlay", "--popover", "--popover-foreground", "--primary", "--primary-foreground", "--radius", "--ring", "--shadow-dialog", "--shadow-popover"]);

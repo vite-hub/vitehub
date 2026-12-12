@@ -80,13 +80,20 @@ function compareProtocolStrings(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0
 }
 
-function foldLatinText(value: string): string {
-  return value.replace(/[A-Za-z\u00C0-\u017F\u0300-\u036F\u1E00-\u1EFF\u212A\u212B]+/g, latin =>
-    latin.normalize("NFD").replace(/[\u0300-\u036F]/g, "").toLowerCase())
+const latinFoldRegex = /(?:[A-Za-z\u00C0-\u017F\u1E00-\u1EFF\u212A\u212B]|[\u0300-\u036F])+/g
+const combiningMarksRegex = /[\u0300-\u036F]/g
+
+function isAscii(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    if (value.charCodeAt(i) > 0x7F) return false
+  }
+  return true
 }
 
-function compareText(left: string, right: string): number {
-  return compareProtocolStrings(foldLatinText(left), foldLatinText(right)) || compareProtocolStrings(left, right)
+function foldLatinText(value: string): string {
+  if (isAscii(value)) return value.toLowerCase()
+  return value.replace(latinFoldRegex, latin =>
+    latin.normalize("NFD").replace(combiningMarksRegex, "").toLowerCase())
 }
 
 const arrayCursorSchema: StandardSchemaV1<ArrayCursor, ArrayCursor> = {
@@ -109,17 +116,31 @@ const arrayCursorSchema: StandardSchemaV1<ArrayCursor, ArrayCursor> = {
 
 const cursorCodec = createCollectionCursorCodec(arrayCursorSchema)
 
-function collectionValueAt(value: unknown, path: string): unknown {
-  const segments = path.split(".").filter(Boolean)
-  function visit(current: unknown, remaining: string[]): unknown {
-    if (!remaining.length) return current
-    if (Array.isArray(current)) return current.map(item => visit(item, remaining)).filter(item => item !== undefined)
-    if (!isRecord(current)) return
-    const segment = remaining[0]!
-    if (!Object.hasOwn(current, segment)) return
-    return visit(current[segment], remaining.slice(1))
+function compileFieldPath(path: string): readonly string[] {
+  return path.split(".").filter(Boolean)
+}
+
+function visitPath(current: unknown, segments: readonly string[], startIndex: number): unknown {
+  let cursor = current
+  for (let index = startIndex; index < segments.length; index++) {
+    if (Array.isArray(cursor)) {
+      const out: unknown[] = []
+      for (let i = 0; i < cursor.length; i++) {
+        const next = visitPath(cursor[i], segments, index)
+        if (next !== undefined) out.push(next)
+      }
+      return out
+    }
+    if (!isRecord(cursor)) return
+    const segment = segments[index]!
+    if (!Object.hasOwn(cursor, segment)) return
+    cursor = cursor[segment]
   }
-  return visit(value, segments)
+  return cursor
+}
+
+function collectionValueAt(value: unknown, segments: readonly string[]): unknown {
+  return visitPath(value, segments, 0)
 }
 
 function dateTime(value: unknown): number | undefined {
@@ -181,41 +202,166 @@ function normalizeQuery(query: Readonly<Record<string, unknown>>): NormalizedQue
   return normalized
 }
 
-function matches(item: unknown, query: NormalizedQuery, searchFields: readonly string[]): boolean {
-  for (const [field, expected] of Object.entries(query.filters)) {
-    const values = scalarValues(collectionValueAt(item, field)).map(value => value.toLocaleLowerCase())
-    if (!expected.some(candidate => values.includes(candidate))) return false
+interface CompiledFilterEntry {
+  expected: readonly string[]
+  segments: readonly string[]
+}
+
+interface CompiledQuery {
+  empty: readonly (readonly string[])[]
+  filters: readonly CompiledFilterEntry[]
+  search: string
+}
+
+interface CompiledSort {
+  direction: -1 | 1
+  segments: readonly string[]
+}
+
+interface CompiledFacetField {
+  field: string
+  segments: readonly string[]
+}
+
+type SortEntry<TItem> = {
+  index: number
+  item: TItem
+} & ({ num: number } | { folded: string, raw: string })
+
+interface FacetCandidate {
+  count: number
+  folded: string
+  value: string
+}
+
+function compareFacetCandidate(left: FacetCandidate, right: FacetCandidate): number {
+  return right.count - left.count
+    || compareProtocolStrings(left.folded, right.folded)
+    || compareProtocolStrings(left.value, right.value)
+}
+
+function siftFacetUp(heap: FacetCandidate[], index: number): void {
+  let current = index
+  while (current > 0) {
+    const parent = (current - 1) >> 1
+    if (compareFacetCandidate(heap[current]!, heap[parent]!) <= 0) break
+    const swap = heap[current]!
+    heap[current] = heap[parent]!
+    heap[parent] = swap
+    current = parent
   }
-  for (const field of query.empty) {
-    if (scalarValues(collectionValueAt(item, field)).length) return false
+}
+
+function siftFacetDown(heap: FacetCandidate[], index: number): void {
+  const length = heap.length
+  let current = index
+  while (true) {
+    let worst = current
+    const left = current * 2 + 1
+    const right = left + 1
+    if (left < length && compareFacetCandidate(heap[left]!, heap[worst]!) > 0) worst = left
+    if (right < length && compareFacetCandidate(heap[right]!, heap[worst]!) > 0) worst = right
+    if (worst === current) break
+    const swap = heap[current]!
+    heap[current] = heap[worst]!
+    heap[worst] = swap
+    current = worst
+  }
+}
+
+function compileQuery(query: NormalizedQuery, compiledFilterPaths: ReadonlyMap<string, readonly string[]>): CompiledQuery {
+  const resolvePath = (field: string) => compiledFilterPaths.get(field) ?? compileFieldPath(field)
+  return {
+    empty: query.empty.map(resolvePath),
+    filters: Object.entries(query.filters).map(([field, expected]) => ({ expected, segments: resolvePath(field) })),
+    search: query.search,
+  }
+}
+
+function matches(item: unknown, query: CompiledQuery, searchFields: readonly (readonly string[])[]): boolean {
+  for (let i = 0; i < query.filters.length; i++) {
+    const { expected, segments } = query.filters[i]!
+    const values = scalarValues(collectionValueAt(item, segments))
+    let matched = false
+    for (let j = 0; j < values.length; j++) {
+      const lowered = values[j]!.toLocaleLowerCase()
+      if (expected.includes(lowered)) {
+        matched = true
+        break
+      }
+    }
+    if (!matched) return false
+  }
+  for (let i = 0; i < query.empty.length; i++) {
+    if (scalarValues(collectionValueAt(item, query.empty[i]!)).length) return false
   }
   if (query.search) {
-    return searchFields.some(field => scalarValues(collectionValueAt(item, field))
-      .some(value => value.toLocaleLowerCase().includes(query.search)))
+    for (let i = 0; i < searchFields.length; i++) {
+      const values = scalarValues(collectionValueAt(item, searchFields[i]!))
+      for (let j = 0; j < values.length; j++) {
+        if (values[j]!.toLocaleLowerCase().includes(query.search)) return true
+      }
+    }
+    return false
   }
   return true
 }
 
-function sortItems<TItem>(items: TItem[], sort: ArrayCollectionSort | undefined): TItem[] {
-  if (!sort) return items
-  const direction = sort.direction === "desc" ? -1 : 1
-  return items.map(item => ({ item, value: firstScalar(collectionValueAt(item, sort.field)) }))
-    .sort(({ value: leftValue }, { value: rightValue }) => {
-      if (Number(leftValue) === leftValue && Number(rightValue) === rightValue) return (leftValue - rightValue) * direction
-      return compareText(String(leftValue ?? ""), String(rightValue ?? "")) * direction
-    })
-    .map(({ item }) => item)
+function compareSortEntries<TItem>(left: SortEntry<TItem>, right: SortEntry<TItem>): number {
+  if ("num" in left) {
+    if (!("num" in right)) return -1
+    return left.num < right.num ? -1 : left.num > right.num ? 1 : 0
+  }
+  if ("num" in right) return 1
+  return compareProtocolStrings(left.folded, right.folded) || compareProtocolStrings(left.raw, right.raw)
 }
 
-function buildFacets(items: readonly unknown[], fields: readonly string[], maxValues: number): CollectionFacets {
-  return Object.fromEntries(fields.map((field) => {
-    const counts = new Map<string, number>()
-    for (const item of items) {
-      for (const value of new Set(scalarValues(collectionValueAt(item, field)))) counts.set(value, (counts.get(value) ?? 0) + 1)
+function sortItems<TItem>(items: TItem[], sort: CompiledSort | undefined): TItem[] {
+  if (!sort) return items
+  const { direction, segments } = sort
+  const decorated: SortEntry<TItem>[] = items.map((item, index) => {
+    const value = firstScalar(collectionValueAt(item, segments))
+    if (typeof value === "number" && !Number.isNaN(value)) {
+      return { index, item, num: value }
     }
-    const values: CollectionFacetValue[] = [...counts].map(([value, count]) => ({ count, value }))
-      .sort((left, right) => right.count - left.count || compareText(left.value, right.value))
-      .slice(0, maxValues)
+    const raw = String(value ?? "")
+    return { folded: foldLatinText(raw), index, item, raw }
+  })
+  decorated.sort((left, right) => (compareSortEntries(left, right) * direction) || (left.index - right.index))
+  return decorated.map(entry => entry.item)
+}
+
+function buildFacets(items: readonly unknown[], fields: readonly CompiledFacetField[], maxValues: number): CollectionFacets {
+  return Object.fromEntries(fields.map(({ field, segments }) => {
+    if (maxValues <= 0) return [field, []]
+    const counts = new Map<string, number>()
+    for (let i = 0; i < items.length; i++) {
+      const rawValues = scalarValues(collectionValueAt(items[i], segments))
+      if (rawValues.length === 1) {
+        const value = rawValues[0]!
+        counts.set(value, (counts.get(value) ?? 0) + 1)
+      }
+      else if (rawValues.length > 1) {
+        for (const value of new Set(rawValues)) counts.set(value, (counts.get(value) ?? 0) + 1)
+      }
+    }
+    const heap: FacetCandidate[] = []
+    for (const [value, count] of counts) {
+      if (heap.length < maxValues) {
+        heap.push({ count, folded: foldLatinText(value), value })
+        siftFacetUp(heap, heap.length - 1)
+      }
+      else {
+        const worst = heap[0]!
+        if (count < worst.count) continue
+        const candidate: FacetCandidate = { count, folded: foldLatinText(value), value }
+        if (count === worst.count && compareFacetCandidate(candidate, worst) >= 0) continue
+        heap[0] = candidate
+        siftFacetDown(heap, 0)
+      }
+    }
+    heap.sort(compareFacetCandidate)
+    const values: CollectionFacetValue[] = heap.map(({ count, value }) => ({ count, value }))
     return [field, values]
   }))
 }
@@ -223,8 +369,8 @@ function buildFacets(items: readonly unknown[], fields: readonly string[], maxVa
 /**
  * A Collection source that filters, searches, sorts, counts, and pages an array in memory.
  *
- * `load` runs on every request, so keep the array bounded. Cursors are bound to the data digest and the query:
- * a cursor from changed data or another query is rejected as stale (`409` on the generated route).
+ * `load` runs on every request, so keep the array bounded. Cursors are bound to the data digest, query, and sort order.
+ * A cursor from changed data, another query, or an older sort order is stale (`409` on the generated route).
  *
  * Pass `schema` to validate every item on load and type the items from its output.
  *
@@ -256,11 +402,17 @@ export function array<TItem, const TFilter extends string = never>(
     throw sourceErrorDiagnostics.SOURCE_R0028({ message: "[vitehub] array() sort must name a field." })
   }
   const filters = new Set<string>(options.filters ?? [])
+  const compiledFilterPaths = new Map<string, readonly string[]>((options.filters ?? []).map(field => [field, compileFieldPath(field)]))
   const isFilter = (key: string): key is TFilter => filters.has(key)
   const searchFields = options.search ?? []
+  const compiledSearchFields = searchFields.map(compileFieldPath)
   const facetFields = options.facets ?? []
+  const compiledFacetFields: CompiledFacetField[] = facetFields.map(field => ({ field, segments: compileFieldPath(field) }))
+  const compiledSort: CompiledSort | undefined = options.sort
+    ? { direction: options.sort.direction === "desc" ? -1 : 1, segments: compileFieldPath(options.sort.field) }
+    : undefined
   const maxValues = options.maxLimit ?? defaultMaxLimit
-  const signatureFields = JSON.stringify({ search: [...searchFields].sort(), sort: options.sort ? { direction: options.sort.direction ?? "asc", field: options.sort.field, text: "latin-fold-v1" } : null })
+  const signatureFields = JSON.stringify({ search: [...searchFields].sort(), sort: options.sort ? { direction: options.sort.direction ?? "asc", field: options.sort.field, order: "numeric-first-latin-fold-v1" } : null })
 
   async function snapshot(signal: AbortSignal | undefined, includeDigest: boolean): Promise<{ digest: string, items: readonly TItem[] }> {
     const result = typeof load === "function" ? await load({ signal }) : load
@@ -334,7 +486,8 @@ export function array<TItem, const TFilter extends string = never>(
     async load({ cursor, limit, query, signal }) {
       const { digest, items } = await snapshot(signal, true)
       const normalized = normalizeQuery(query)
-      const matching = sortItems(items.filter(item => matches(item, normalized, searchFields)), options.sort)
+      const compiledQuery = compileQuery(normalized, compiledFilterPaths)
+      const matching = sortItems(items.filter(item => matches(item, compiledQuery, compiledSearchFields)), compiledSort)
       const signature = await sha256(`${signatureFields}\n${JSON.stringify(normalized)}`)
       const decoded = await cursorCodec.decode(cursor)
       if (decoded && (decoded.digest !== digest || decoded.query !== signature)) throw new CollectionCursorError(undefined, { reason: "stale" })
@@ -347,16 +500,17 @@ export function array<TItem, const TFilter extends string = never>(
         nextCursor: nextOffset < matching.length ? cursorCodec.encode({ digest, offset: nextOffset, query: signature }) : null,
         total: matching.length,
       }
-      if (facetFields.length) page.facets = buildFacets(matching, facetFields, maxValues)
+      if (compiledFacetFields.length) page.facets = buildFacets(matching, compiledFacetFields, maxValues)
       return page
     },
   }
   const key = options.key
   if (key !== undefined) {
     if (String(key) !== key || !key) throw sourceErrorDiagnostics.SOURCE_R0028({ message: "[vitehub] array() key must be a field path." })
+    const compiledKey = compileFieldPath(key)
     source.get = async (value, { signal }) => {
       const { items } = await snapshot(signal, false)
-      return items.find(item => scalarValues(collectionValueAt(item, key)).includes(value)) ?? null
+      return items.find(item => scalarValues(collectionValueAt(item, compiledKey)).includes(value)) ?? null
     }
   }
   return source
