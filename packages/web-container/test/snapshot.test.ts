@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { bootWebContainer, fetchSnapshot } from "../src/index.ts"
 import { snapshotLinksFile } from "../src/links.ts"
-import { createSha256 } from "../src/sha256.ts"
 import { createNodeModulesSnapshot, packSnapshot } from "../src/snapshot.ts"
 
 const api = vi.hoisted(() => ({ boot: vi.fn() }))
@@ -308,23 +307,14 @@ describe("snapshots", () => {
     expect(written.get("node_modules/.vitehub-restore-links.cjs")).toContain("symlinkSync")
   })
 
-  it("hashes multi-part snapshots incrementally without materializing a joined ArrayBuffer", async () => {
-    for (const length of [0, 1, 55, 56, 63, 64, 65, 128, 1000]) {
-      const input = new Uint8Array(randomBytes(length))
-      const hasher = createSha256()
-      for (let offset = 0; offset < input.byteLength; offset += 13) {
-        hasher.update(input.subarray(offset, offset + 13))
-      }
-      expect(hasher.digestHex()).toBe(createHash("sha256").update(input).digest("hex"))
-    }
+  it("verifies the SHA-256 of all compressed parts in order", async () => {
     const data = new Uint8Array(randomBytes(200_000))
     const parts = packSnapshot(data, { partBytes: 40_000 })
     const sha256 = createHash("sha256").update(Buffer.concat(parts)).digest("hex")
     const urls = parts.map((_, index) => `https://docs.test/multi.${index}.bin`)
     vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(parts[urls.indexOf(url)])))
-    const arrayBufferSpy = vi.spyOn(Blob.prototype, "arrayBuffer")
     expect(await fetchSnapshot(urls, { sha256 })).toEqual(data)
-    expect(arrayBufferSpy).not.toHaveBeenCalled()
+    await expect(fetchSnapshot([...urls].reverse(), { sha256 })).rejects.toThrow(`not ${sha256}`)
   })
 
   it("skips redundant match, put, and delete calls on a warm multi-part cache hit", async () => {

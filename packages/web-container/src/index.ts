@@ -4,7 +4,6 @@ import { defineDiagnostics } from "nostics"
 
 import { webContainerErrorDiagnostics } from "./error-diagnostics.ts"
 import { restoreLinksScript, snapshotLinksFile } from "./links.ts"
-import { createSha256 } from "./sha256.ts"
 
 export type { FileSystemAPI, FileSystemTree } from "@webcontainer/api"
 export { matchesWebContainerRoute } from "./routes.ts"
@@ -363,30 +362,13 @@ export async function fetchSnapshot(urls: readonly string[], options: FetchSnaps
 }
 
 async function inflateSnapshot(parts: Blob[], url: string, sha256?: string): Promise<Uint8Array> {
+  const joined = new Blob(parts)
   if (sha256) {
-    const hex = await hashSnapshotParts(parts)
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await joined.arrayBuffer()))
+    const hex = [...digest].map(byte => byte.toString(16).padStart(2, "0")).join("")
     if (hex !== sha256.toLowerCase()) throw webContainerErrorDiagnostics.WEB_CONTAINER_SNAPSHOT_DAMAGED({ detail: `The snapshot has SHA-256 ${hex}, not ${sha256}.`, url })
   }
-  const joined = new Blob(parts)
   return new Uint8Array(await new Response(joined.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer())
-}
-
-async function hashSnapshotParts(parts: readonly Blob[]): Promise<string> {
-  const hasher = createSha256()
-  for (const part of parts) {
-    const reader = part.stream().getReader()
-    try {
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) break
-        hasher.update(value)
-      }
-    }
-    finally {
-      reader.releaseLock()
-    }
-  }
-  return hasher.digestHex()
 }
 
 async function readCachedPart(cache: SnapshotCache, url: string): Promise<Blob | undefined> {
