@@ -2,7 +2,6 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, watch, writeF
 import { createRequire } from "node:module"
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { reportViteHubHint, startViteHubHints } from "@vite-hub/internal/hints"
-import { invariantError } from "@vite-hub/internal/invariant"
 import { dirname, join, posix, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -26,7 +25,6 @@ import { vitehubTheme } from "./vitehub-theme.ts"
 import { defu } from "defu"
 import { formatDiagnostic } from "nostics"
 import { addRoute, createRouter, findAllRoutes, routeToRegExp } from "rou3"
-import * as v from "valibot"
 
 import { setupDocsAssistant } from "./assistant-nuxt.ts"
 import { docsCommentsDependencies, type DocsCommentsOptions } from "./comments-nuxt.ts"
@@ -43,6 +41,7 @@ import { docsContentSource, docsReportDetails, docsReportUrl } from "./agent-cop
 import { docsMount, replacesDocsPage } from "./page.ts"
 import { docsRedirectError, docsRedirectProblems, docsRedirects, docsServerRoutes, type DocsRouteRule, type DocsServerRoute } from "./redirects.ts"
 import { comarkStylesheets, extractDocsContentClasses, kitStylesheet } from "./docs-styles.ts"
+import { stylesheet } from "./package-stylesheet.ts"
 import { publicImageSizes } from "./public-image-sizes.ts"
 import { docsErrorDiagnostics } from "./error-diagnostics.ts"
 import { docsSeoError, docsSeoHints, docsSeoProblems, docsSitemapPaths, readDocsSeoPage, type DocsSeoPage } from "./seo-audit.ts"
@@ -1176,24 +1175,6 @@ function mockedExportsProxy(): string {
   return createRequire(dependency("nuxt-og-image")).resolve("mocked-exports/proxy-mjs")
 }
 
-const packageNameSchema = v.object({
-  name: v.optional(v.string()),
-})
-
-const packageStyleExportsSchema = v.object({
-  exports: v.object({
-    ".": v.object({
-      style: v.string(),
-    }),
-  }),
-})
-
-function readPackageName(file: string): string | undefined {
-  const raw: unknown = JSON.parse(readFileSync(file, "utf8"))
-  const parsed = v.safeParse(packageNameSchema, raw)
-  return parsed.success ? parsed.output.name : undefined
-}
-
 const missingKatexId = "\0vite-hub:docs-missing-katex"
 
 function optionalKatexPlugin() {
@@ -1212,17 +1193,6 @@ function optionalKatexPlugin() {
       return null
     },
   }
-}
-
-function stylesheet(name: string): string {
-  let root = dirname(fileURLToPath(import.meta.resolve(name)))
-  while (!existsSync(join(root, "package.json")) || readPackageName(join(root, "package.json")) !== name) {
-    if (dirname(root) === root) throw invariantError(`a resolved package has a package.json above its entry, but ${name} has none`)
-    root = dirname(root)
-  }
-  const raw: unknown = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
-  const { exports } = v.parse(packageStyleExportsSchema, raw)
-  return join(root, exports["."].style)
 }
 
 function docsLogo(logo: DocsSiteOptions["logo"], appBase: string): DocsLogo | null {

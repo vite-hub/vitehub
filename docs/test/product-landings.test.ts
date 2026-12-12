@@ -73,7 +73,7 @@ async function landingContract(source: string): Promise<string[]> {
     if (!new RegExp(`^${heading}\\s*$`, "m").test(readerBody)) problems.push(`the page has ${heading}`);
   }
   const hosts = readerBody.split(/^## Hosts[ \t]*$/m)[1]?.split(/^#{1,2} /m)[0] ?? "";
-  const supportMatrix = /^::support-matrix(?:\{(?:rows="[^"\n]+"|feature="sync")\})?[ \t]*$/m;
+  const supportMatrix = /^::support-matrix(?:\{(?:rows="[^"\n]+"|feature="sync"|scope="webhooks")\})?[ \t]*$/m;
   const hostTable = /^\|[^|\n]+\|[^\n]+\|[ \t]*\n\|(?:[ \t]*:?-+:?[ \t]*\|){2,}[ \t]*\n\|[^|\n]+\|[^\n]+\|[ \t]*$/m;
   if (!supportMatrix.test(hosts) && !hostTable.test(hosts)) {
     problems.push("the page has ::support-matrix or a Hosts table");
@@ -203,14 +203,24 @@ describe("landing template v2", () => {
     expect(await landingContract(v2Fixture.replace("::support-matrix", '::support-matrix{rows="kv,queue"}'))).toEqual([]);
   });
 
+  it("accepts the queued Webhooks matrix", async () => {
+    expect(await landingContract(v2Fixture.replace("::support-matrix", '::support-matrix{scope="webhooks"}'))).toEqual([]);
+  });
+
   it("rejects unsupported support matrix options", async () => {
     const unsupported = v2Fixture.replace("::support-matrix", '::support-matrix{features="kv"}');
+    expect(await landingContract(unsupported)).toEqual(["the page has ::support-matrix or a Hosts table"]);
+  });
+
+  it("rejects an unknown support matrix scope", async () => {
+    const unsupported = v2Fixture.replace("::support-matrix", '::support-matrix{scope="kv"}');
     expect(await landingContract(unsupported)).toEqual(["the page has ::support-matrix or a Hosts table"]);
   });
 
   it.each([
     "| Host | Coverage |\n| --- | --- |\n| Node.js | Tested |",
     "| Feature | Host requirement |\n| --- | --- |\n| Local files | Runtime disk access |",
+    "| Driver | Hosts |\n| --- | --- |\n| Just Bash | All |",
   ])("accepts a dedicated Hosts table in place of the shared matrix (%s)", async (table) => {
     const page = v2Fixture.replace("::support-matrix\n::", table);
     expect(await landingContract(page)).toEqual([]);

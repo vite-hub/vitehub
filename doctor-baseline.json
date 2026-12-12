@@ -5910,11 +5910,6 @@
     },
     {
       "ruleId": "typescript/boundaries/no-inherited-key-lookup",
-      "file": "packages/docs/src/nuxt.ts",
-      "fingerprint": "4702bfcbec65b0e7f8bad58147e7ab0abe58010728bc095e526a7fc8a2f72fbb"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
       "file": "packages/docs/src/raw.ts",
       "fingerprint": "174784ed03cbc28c13006c01e00f3df71d8ac91043a0a136e86a2331c2b14588"
     },

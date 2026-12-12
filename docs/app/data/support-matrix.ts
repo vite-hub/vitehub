@@ -461,8 +461,28 @@ export const supportMatrixGroups: SupportMatrixGroup[] = [
   },
 ];
 
-export function supportMatrixGroupsForRows(rows?: string, feature?: "sync"): SupportMatrixGroup[] {
-  const groups = feature === "sync" ? [syncSupportGroup] : supportMatrixGroups;
+const webhooksSupport: SupportMatrixGroup = {
+  label: "Webhooks",
+  rows: [{
+    id: "webhooks",
+    label: "Queued Webhooks",
+    description: "Webhook Definitions need a Queue and a SQLite-compatible Default Database. Postgres is not supported.",
+    values: {
+      local: cell("local", "The dev server runs Queue jobs and stores deliveries in a local SQLite file.", "Dev Queue + SQLite"),
+      node: cell("package", "Use the local Queue with a SQLite file on a lasting disk or a libSQL Default Database.", "Local Queue + SQLite or libSQL"),
+      cloudflare: cell("package", "Use Cloudflare Queues with a D1 Default Database.", "Cloudflare Queues + D1"),
+      vercel: cell("package", "Use Vercel Queues with a libSQL Default Database.", "Vercel Queues + libSQL"),
+      netlify: cell("none", "Queued Webhooks support is not documented for Netlify."),
+      deno: cell("none", "Deno has no Queue provider for Webhook Definitions."),
+      nitro: cell("package", "Use the Queue and SQLite-compatible Default Database for the deployment host.", "Depends on deployment host"),
+    },
+  }],
+};
+
+export function supportMatrixGroupsForRows(rows?: string, feature?: "sync" | "webhooks"): SupportMatrixGroup[] {
+  const groups = feature === "sync" ? [syncSupportGroup]
+    : feature === "webhooks" ? [webhooksSupport]
+    : supportMatrixGroups;
   if (rows === undefined) return groups;
   const ids = new Set(rows.split(/[,\s]+/));
   return groups

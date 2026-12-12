@@ -15,7 +15,7 @@ export async function publicImageSizes(dirs: string[]): Promise<DocsImageSizes> 
     if (!existsSync(dir)) continue
     for (const file of await readdir(dir, { recursive: true })) {
       const path = encodeURI(`/${file.split(sep).join("/")}`)
-      if (!pictures.test(file) || sizes[path]) continue
+      if (!pictures.test(file) || Object.hasOwn(sizes, path)) continue
       const size = await sizeOf(await readFile(join(dir, file)))
       if (size) sizes[path] = [size.width, size.height]
     }

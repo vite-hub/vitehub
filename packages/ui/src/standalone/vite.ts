@@ -22,8 +22,8 @@ const lucideIconSetSchema = v.object({
   icons: v.record(v.string(), v.object({ body: v.string() })),
 });
 
-const standIns = ["ViteHubButton", "ViteHubIcon", "ViteHubModal", "ViteHubTooltip"];
-const empty = ["ViteHubDropdownMenu", "ViteHubInput", "ViteHubTabs"];
+const standIns = ["ViteHubButton", "ViteHubDropdownMenu", "ViteHubIcon", "ViteHubModal", "ViteHubTooltip"];
+const empty = ["ViteHubInput", "ViteHubTabs"];
 
 const icons: Record<string, string> = Object.fromEntries([
   "arrow-left",
@@ -32,9 +32,11 @@ const icons: Record<string, string> = Object.fromEntries([
   "check",
   "circle-alert",
   "copy",
+  "ellipsis",
   "external-link",
   "file",
   "inbox",
+  "link",
   "list",
   "loader-circle",
   "message-circle",

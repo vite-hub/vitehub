@@ -58,10 +58,33 @@ describe("landing demos", () => {
     expect(raw).toContain(`vitehub add i18n --option 'i18n.locales=["en","es"]'`);
   });
 
-  it.each(["gateways", "sync", "forge", "auth", "forms", "browser", "sandbox"] as const)("includes the %s demo files in plain Markdown", (key) => {
+  it.each(["sync", "rate-limit"] as const)("%s: keeps the demo files and setup in plain Markdown", (key) => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf(key)));
+    const { tabs } = demoTabs(landingDemos[key]);
+    for (const { path, code } of demoPanes(tabs)) {
+      expect(raw).toContain(`[${path}]\n${code}\n\`\`\``);
+    }
+  });
+
+  it.each(["gateways", "forge", "auth", "forms", "browser", "sandbox"] as const)("includes the %s demo files in plain Markdown", (key) => {
     const raw = toRawMarkdown(expandLandingDemos(pageOf(key)));
     for (const { path, code } of landingDemos[key].files) {
       expect(raw).toContain(`[${path}]\n${code}\n\`\`\``);
+    }
+  });
+
+  it("includes the Webhooks Definition, sender, and env setup in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("webhooks")));
+    expect(raw).toContain("```ts [server/webhooks/t3.ts]\nimport { defineWebhook }");
+    expect(raw).toContain("```ts [server/comments.ts]\nimport { defineComments }");
+    expect(raw).toContain("await sendWebhook('t3'");
+    expect(raw).toContain("```sh [.env]\nT3_WEBHOOK_URL=https://example.com/hooks/vitehub\nT3_WEBHOOK_SECRET=...\n```");
+  });
+
+  it("includes the Shell demo files in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("shell")));
+    for (const { path, code } of landingDemos.shell.files) {
+      expect(raw).toContain(`[${path}]\n${code}`);
     }
   });
 

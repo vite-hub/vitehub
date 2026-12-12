@@ -1,4 +1,5 @@
-import { cloneVNode, computed, defineComponent, h, type PropType, ref, Teleport, watch } from "vue";
+import { cloneVNode, computed, defineComponent, h, onBeforeUnmount, type PropType, ref, Teleport, useId, watch } from "vue";
+import type { CommentThreadMenuItem } from "../components/comment-thread.ts";
 import { icons } from "virtual:vitehub-ui-icons";
 
 
@@ -50,6 +51,84 @@ export const ViteHubButton = defineComponent({
   },
 });
 
+/** The grouped actions of a comment thread. The popover stays in the trigger's shadow root. */
+export const ViteHubDropdownMenu = defineComponent({
+  name: "ViteHubDropdownMenu",
+  inheritAttrs: false,
+  props: {
+    items: { required: true, type: Array as PropType<CommentThreadMenuItem[][]> },
+    ui: { required: true, type: Object as PropType<{ content: string }> },
+  },
+  setup(props, { slots }) {
+    const id = useId();
+    const menu = ref<HTMLElement>();
+    const open = ref(false);
+    let last = false;
+    const buttons = () => Array.from(menu.value!.querySelectorAll("button"));
+    const trigger = () => menu.value!.previousElementSibling!;
+    function close() {
+      menu.value!.hidePopover();
+      const button = trigger();
+      if (button instanceof HTMLElement) button.focus({ preventScroll: true });
+    }
+    function onToggle(event: ToggleEvent) {
+      open.value = event.newState === "open";
+      if (!open.value) return;
+      const panel = menu.value!;
+      const rect = trigger().getBoundingClientRect();
+      const below = rect.bottom + 8;
+      const above = rect.top - panel.offsetHeight - 8;
+      const limit = innerHeight - panel.offsetHeight - 8;
+      panel.style.top = `${below > limit && above >= 8 ? above : Math.min(below, limit)}px`;
+      panel.style.left = `${Math.max(8, rect.right - panel.offsetWidth)}px`;
+      buttons().at(last ? -1 : 0)?.focus();
+      last = false;
+    }
+    function onKeydown(event: KeyboardEvent) {
+      const entries = buttons();
+      const index = entries.findIndex(item => item === event.target);
+      switch (event.key) {
+        case "ArrowDown": entries[(index + 1) % entries.length]?.focus(); break;
+        case "ArrowUp": entries.at(index - 1)?.focus(); break;
+        case "Home": entries[0]?.focus(); break;
+        case "End": entries.at(-1)?.focus(); break;
+        case "Escape": close(); break;
+        case "Tab": close(); return;
+        default: return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    function entry(item: CommentThreadMenuItem) {
+      return h("button", {
+        role: "menuitem",
+        tabindex: -1,
+        type: "button",
+        onClick() {
+          close();
+          return item.onSelect();
+        },
+      }, [item.icon ? h(ViteHubIcon, { name: item.icon }) : null, item.label]);
+    }
+    return () => [
+      cloneVNode(slots.default!()[0]!, {
+        "aria-expanded": open.value,
+        "aria-haspopup": "menu",
+        popovertarget: id,
+        onKeydown(event: KeyboardEvent) {
+          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+          event.preventDefault();
+          last = event.key === "ArrowUp";
+          menu.value!.showPopover();
+        },
+      }),
+      h("div", { class: props.ui.content, id, onKeydown, onToggle, popover: "auto", ref: menu, role: "menu" },
+        props.items.map(group => h("div", { role: "group" }, group.map(entry))),
+      ),
+    ];
+  },
+});
+
 function modalRoot(trigger: HTMLElement): HTMLElement {
   const root = trigger.getRootNode();
   // SAFETY: Teleport inserts with `insertBefore`, which a shadow root has like an element.
@@ -73,38 +152,40 @@ export const ViteHubModal = defineComponent({
     const inner = ref(false);
     const open = computed(() => props.open ?? inner.value);
     const anchor = ref<HTMLElement | null>(null);
-    const dialog = ref<HTMLElement | null>(null);
-    let returnFocus: HTMLElement | undefined;
+    const dialog = ref<HTMLDialogElement | null>(null);
     const setOpen = (value: boolean) => {
       inner.value = value;
       emit("update:open", value);
     };
     const close = () => setOpen(false);
-    const onKeydown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || !open.value) return;
+    const onCancel = (event: Event) => {
       event.preventDefault();
-      event.stopPropagation();
       close();
     };
+    const closeDialog = () => { if (dialog.value?.open) dialog.value.close(); };
     watch(dialog, (element) => {
-      if (element) {
-        const root = element.getRootNode();
-        const active = root instanceof ShadowRoot ? root.activeElement : element.ownerDocument.activeElement;
-        returnFocus = anchor.value?.querySelector<HTMLElement>("button, a") ?? (active instanceof HTMLElement ? active : undefined);
-        (element.querySelector<HTMLElement>("a[href], button:not([disabled])") ?? element).focus();
-      } else {
-        returnFocus?.focus({ preventScroll: true });
-        returnFocus = undefined;
-      }
+      if (element && open.value && !element.open) element.showModal();
     }, { flush: "post" });
+    watch(open, value => { if (!value) closeDialog(); }, { flush: "sync" });
+    onBeforeUnmount(closeDialog);
     return () => {
       const ui = props.ui;
       return [
         h("span", { "data-slot": slots.default ? "standalone-modal-trigger" : undefined, hidden: !slots.default, onClick: () => setOpen(true), ref: anchor }, slots.default?.()),
         open.value && anchor.value
           ? h(Teleport, { to: modalRoot(anchor.value) },
-              h("div", { class: ui.overlay, "data-slot": "standalone-modal", onClick: (event: MouseEvent) => event.target === event.currentTarget && close() },
-                h("div", { "aria-label": props.title, "aria-modal": "true", class: ui.content, onKeydown, ref: dialog, role: "dialog", tabindex: -1 }, slots.content?.({ close }))))
+              h("dialog", {
+                "aria-label": props.title,
+                class: ui.overlay,
+                "data-slot": "standalone-modal",
+                onCancel,
+                onClick: (event: MouseEvent) => event.target === event.currentTarget && close(),
+                onKeydown: (event: KeyboardEvent) => {
+                  if (event.key !== "Escape") return;
+                  event.stopPropagation();
+                },
+                ref: dialog,
+              }, h("div", { class: ui.content, "data-slot": "standalone-modal-content" }, slots.content?.({ close }))))
           : null,
       ];
     };
