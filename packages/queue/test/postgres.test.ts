@@ -346,6 +346,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       await new Promise(resolve => setTimeout(resolve, 1500))
       expect(errors).toHaveBeenCalledWith(expect.stringContaining("cannot renew"), expect.any(Error))
       expect(started).toHaveLength(1)
+      expect(started[0]?.signal).toMatchObject({ aborted: true, reason: { code: "QUEUE_CLAIM_LOST" } })
       expect((await consumer.jobs())[0]?.attempts).toBe(1)
       let drained = false
       const closed = consumer.close().then(() => { drained = true })
@@ -353,8 +354,8 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       expect(drained).toBe(false)
       gate.resolve()
       await closed
-      const [{ count }] = await sql!<{ count: number }[]>`select count(*)::int as count from ${sql!(name)}`
-      expect(count).toBe(0)
+      const rows = await sql!`select attempts, status from ${sql!(name)}`
+      expect(rows).toEqual([{ attempts: 1, status: "running" }])
     }
     finally {
       gate.resolve()

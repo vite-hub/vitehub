@@ -100,7 +100,11 @@ Custom `FormsStore` implementations must:
 - Reserve the `id` atomically in `insertWith(submission, beforeInsert)`, keep pending reservations hidden from `get`, `list`, and `setStatus`, release the reservation if `beforeInsert` returns `false` or throws, and attempt best-effort release if publishing fails.
 - Implement `deleteUser(userId)` to delete submissions for a deleted Auth user.
 
-`createFormsInbox(store)` exposes `list`, `get`, and `setStatus`, each returning `[error, data]`.
+`createFormsInbox(store)` exposes `list`, `get`, `setStatus`, and `reservations` (`list` and `resolve`), each returning `[error, data]`. Use `reservations.list()` to inspect pending reservations with age, phase, and revision, and `reservations.resolve(id, { expectedRevision, action })` with `"release"` or `"commit"` to recover a stuck reservation after a crash without silently repeating `onSubmit`.
+
+Neither age nor phase tells you whether `onSubmit` is still running or whether it performed its external action. Check the worker and any external system before resolving: `release` lets a retry run `onSubmit` again and may repeat the action; `commit` publishes the stored submission without running `onSubmit`, even if the action never happened.
+
+Reservation recovery is optional for custom stores. If the store does not implement `reservations`, both inbox recovery methods return a `FORMS_RESERVATION_RECOVERY_UNSUPPORTED` error.
 
 ## Client, Vue, and Formisch
 

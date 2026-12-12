@@ -4,7 +4,7 @@ import * as v from "valibot"
 import { randomUUID } from "node:crypto"
 import { mkdir, readFile, rename, rm, stat } from "node:fs/promises"
 import { createRequire } from "node:module"
-import { dirname, isAbsolute, relative, resolve } from "node:path"
+import { dirname, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { createRuntimeEnvRegistry } from "@vite-hub/env/vite"
@@ -19,6 +19,7 @@ import { assertNoBindingsInCode, inferMarkdownTemplateDataType } from "@vite-hub
 import { contributeServerEnv, createNoExternalAddition, isServerEnvironment, resolveViteHubGeneratedRoot, resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { resolveHost } from "@vite-hub/internal/hosting"
 import { isRecord } from "@vite-hub/internal/object"
+import { isPathInside } from "@vite-hub/internal/paths"
 import { formatRuntimeDiagnosticError } from "@vite-hub/runtime"
 
 import type { EnvRuntimeConfigOptions, EnvRuntimeRegistry } from "@vite-hub/env"
@@ -423,11 +424,6 @@ function exactIdPattern(id: string): RegExp {
   return new RegExp(`^${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`)
 }
 
-function isInside(directory: string, file: string): boolean {
-  const path = relative(directory, file)
-  return path === "" || (!path.startsWith("..") && !isAbsolute(path))
-}
-
 function vueTemplateDataType(file: string): { required: true, type: string } {
   const component = `typeof import(${JSON.stringify(`../../${file.replaceAll("\\", "/")}`)}).default`
   return { required: true, type: `Omit<InstanceType<${component}>["$props"], keyof import("vue").AllowedComponentProps | keyof import("vue").VNodeProps>` }
@@ -757,7 +753,7 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
             if (module.id) {
               const modulePath = module.id.split("?", 1)[0]
               const queriedSource = normalizeTemplateModulePath(module.id)
-              if (modulePath === previewRegistryPath() || isInside(materializedRoot, modulePath) || watchFiles.has(queriedSource) || watchFiles.has(modulePath) || [...watchFiles].some(file => normalizeWatchedPath(file) === normalizeWatchedPath(queriedSource) || normalizeWatchedPath(file) === normalizeWatchedPath(modulePath))) {
+              if (modulePath === previewRegistryPath() || isPathInside(materializedRoot, modulePath) || watchFiles.has(queriedSource) || watchFiles.has(modulePath) || [...watchFiles].some(file => normalizeWatchedPath(file) === normalizeWatchedPath(queriedSource) || normalizeWatchedPath(file) === normalizeWatchedPath(modulePath))) {
                 server.moduleGraph.invalidateModule(module)
               }
             }
@@ -767,7 +763,7 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
       }
       const refreshForFile = (file: string) => {
         if (closed) return
-        if (!templatesRoots.some(root => isInside(root, file)) && !watchFiles.has(file)) return
+        if (!templatesRoots.some(root => isPathInside(root, file)) && !watchFiles.has(file)) return
         refreshPending = true
         refreshPromise ??= refresh().finally(() => {
           refreshPromise = undefined
