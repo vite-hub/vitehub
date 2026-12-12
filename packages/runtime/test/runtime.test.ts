@@ -514,6 +514,11 @@ describe("@vite-hub/runtime", () => {
     expect(getter).not.toHaveBeenCalled()
   })
 
+  it("accepts public details from another JavaScript realm", () => {
+    const details = runInNewContext('({ attempts: [{ status: 503 }], provider: "fixture" })')
+    expect(new ViteHubError("PROVIDER_FAILED", "The provider request failed.", { details }).toJSON().details).toEqual({ attempts: [{ status: 503 }], provider: "fixture" })
+  })
+
   it("preserves structural toJSON borrowers with a first-call snapshot", () => {
     const structural = {
       code: "STRUCTURAL_FAILURE",
