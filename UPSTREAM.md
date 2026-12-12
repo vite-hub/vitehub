@@ -83,6 +83,7 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
 | `packages/presets/src/github/auto-merge.ts` | `requestAutoMerge` (the `enablePullRequestAutoMerge` GraphQL call) | [forges#298](https://github.com/made-in-common/forges/issues/298) | forges can enable native auto-merge on GitHub. |
+| `packages/presets/src/babysitter/github-rest.ts` | `readPulls` (the pull requests query by head or base branch) | [forges#299](https://github.com/made-in-common/forges/issues/299) | forges can filter pull requests by head and base branch. |
 | `packages/presets/src/babysitter/server.ts` | `markDraftReady` (the `markPullRequestReadyForReview` GraphQL call) | [forges#300](https://github.com/made-in-common/forges/issues/300) | forges has a ready-for-review operation. |
 | `packages/presets/src/babysitter/ci-recovery.ts` | `rerunFailedActions` (the `rerun` request for a cancelled run) | [forges#301](https://github.com/made-in-common/forges/issues/301) | forges can rerun a whole CI run. |
 | `packages/presets/src/babysitter/server.ts` | `retestMissingRequiredChecks` (the `rerun` request for each run) | [forges#301](https://github.com/made-in-common/forges/issues/301) | forges can rerun a whole CI run. |
