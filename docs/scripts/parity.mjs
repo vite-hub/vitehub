@@ -166,7 +166,9 @@ async function crawl(baseInput, outDir) {
     try {
       body = stableJson(JSON.parse(content))
     }
-    catch {}
+    catch {
+      // Non-JSON tool output is recorded as raw normalized text.
+    }
     record(key, { status, type: result?.isError ? "mcp/error" : message?.error ? `mcp/error ${message.error.code}` : "mcp/result" }, normalizeText(body))
     return content
   }
@@ -227,7 +229,9 @@ async function crawl(baseInput, outDir) {
       try {
         for (const page of JSON.parse(list)) if (typeof page?.path === "string") enqueuePage(page.path)
       }
-      catch {}
+      catch {
+        // Non-JSON page list output skips dynamic page enqueueing.
+      }
     } })
   }
   await drain()
@@ -259,7 +263,9 @@ async function crawl(baseInput, outDir) {
       try {
         return normalizeText(stableJson(JSON.parse(text)))
       }
-      catch {}
+      catch {
+        // Non-JSON response bodies fall back to raw text normalization below.
+      }
     }
     return normalizeText(text)
   }
