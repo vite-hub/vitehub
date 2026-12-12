@@ -610,6 +610,39 @@ describe("hubEmail", () => {
     }
   })
 
+  it("refreshes when a template is added under ..notes", async () => {
+    const root = await createTempProject()
+    const emails = join(root, "server", "emails")
+    await mkdir(join(emails, "..notes"), { recursive: true })
+    await writeFile(join(emails, "welcome.md"), "Welcome")
+    const plugin = hubEmail({ driver: "resend" })
+    await plugin.api.prepareTypes({ materialize: true, projectRoot: root })
+    await resolvePlugin(plugin, root)
+    const watcher = Object.assign(new EventEmitter(), { add: vi.fn() })
+    const send = vi.fn()
+    const logError = vi.fn()
+    functionHook(plugin.configureServer, "configureServer")({
+      config: { logger: { error: logError } },
+      middlewares: { use: vi.fn() },
+      moduleGraph: { idToModuleMap: new Map(), invalidateModule: vi.fn() },
+      watcher,
+      ws: { send },
+    })
+    try {
+      const note = join(emails, "..notes", "copy.md")
+      await writeFile(note, "Launch copy")
+      watcher.emit("add", note)
+      await vi.waitFor(() => expect(send.mock.calls.length + logError.mock.calls.length).toBeGreaterThan(0))
+      expect(logError.mock.calls).toEqual([])
+      expect(send).toHaveBeenCalledWith({ type: "full-reload" })
+      const output = resolveEmailTemplateModulePath(join(root, ".vitehub/email/templates"), "#vitehub/emails/..notes/copy")
+      expect(await readFile(output!, "utf8")).toContain("Launch copy")
+    }
+    finally {
+      await functionHook(plugin.closeBundle, "closeBundle")()
+    }
+  })
+
   it("drains active and queued template refreshes and removes listeners on close", async () => {
     const root = await createTempProject()
     const template = join(root, "server", "emails", "welcome.md")
