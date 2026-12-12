@@ -134,6 +134,7 @@ Each open thread has **Open in T3 Code** and **Copy**, and the list of open thre
 | Import | Purpose |
 | --- | --- |
 | `@vite-hub/comments` | `defineComments()` and types. `installComments()` is in `@vite-hub/comments/server`. |
+| `@vite-hub/comments/card.js` | `mountCommentCard(target, options)` mounts a composer or thread in an element or shadow root. The browser module includes Vue and the card styles. |
 | `@vite-hub/comments/client` | Framework-free client, transport types, `createAnchor()`, `resolveAnchor()`, `commentsAgentPrompt()`, the text of **Copy**, `commentsPagePrompt()`, the text of **Copy prompt** in the pill, and `commentsT3CodeLink()`, the link of **Open in T3 Code**. |
 | `@vite-hub/comments/testing` | In-memory client transport for tests and examples. |
 | `@vite-hub/comments/anchor` | DOM anchoring: `createAnchor()`, `placeAnchor()`, `selectorOf()`, `labelOf()`. |
