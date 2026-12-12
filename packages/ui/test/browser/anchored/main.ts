@@ -1,10 +1,11 @@
 import { createCommentsClient, type CommentUser } from "@vite-hub/comments/client";
 import { createMemoryTransport } from "@vite-hub/comments/testing";
-import { createApp, defineComponent, h } from "vue";
+import { createApp, defineComponent, h, ref, Transition } from "vue";
 
 import "./styles.css";
 import { createViteHubUI } from "../../../src/config.ts";
 import { AgentSession, AgentSessionDetailsRow, AgentSessionDetailsSection } from "../../../src/agent-session.ts";
+import { CommentCard, CommentCardComposer, CommentThread } from "../../../src/components/comments.ts";
 import { CommentLayer } from "../../../src/components/comment-layer.ts";
 import { useComments, type CommentsState } from "../../../src/headless/comments.ts";
 
@@ -41,5 +42,30 @@ const Session = defineComponent({
   },
 });
 
+const Cards = defineComponent({
+  setup() {
+    const open = ref(true);
+    const anchor = { attach: "pin", rect: { left: 80, top: 100, right: 108, bottom: 128 } } as const;
+    const messages = ["Check this", "Done"].map((body, index) => ({
+      author: ana, body, id: String(index), threadId: "one", createdAt: Date.now(), attachments: [], mentions: [],
+    }));
+    const thread = {
+      id: "one", n: 1, scope: "site", subject: pricing, author: ana, messages, status: "open",
+      createdAt: Date.now(), updatedAt: Date.now(), anchor: { kind: "page" },
+    } as const;
+    return () => [
+      h(CommentCard, { anchor, kind: "composer" }, () => h(CommentCardComposer, {
+        onSubmit: ({ body }) => document.body.dataset.sent = body,
+      })),
+      h(Transition, () => open.value ? h(CommentCard, {
+        anchor: { ...anchor, rect: { ...anchor.rect, top: 250, bottom: 278 } },
+        kind: "thread",
+        onClose: () => open.value = false,
+      }, () => h(CommentThread, { thread, size: "sm" })) : null),
+      h(CommentCard, { anchor: { ...anchor, rail: { left: 550, width: 220 } }, kind: "thread", label: "Rail" }),
+    ];
+  },
+});
+
 const view = new URLSearchParams(location.search).get("view");
-createApp(view === "session" ? Session : Comments).use(createViteHubUI()).mount("#app");
+createApp(view === "cards" ? Cards : view === "session" ? Session : Comments).use(createViteHubUI()).mount("#app");
