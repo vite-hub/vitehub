@@ -13,11 +13,18 @@ The tables list the state on 2026-12-10.
 
 The upstream issue or pull request is still open.
 
+### Vue Router
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/compress/src/vue.ts` | `replaceEncodedRoute` | [Vue Router's navigation implementation](https://github.com/vuejs/router/blob/v5.5.1/packages/router/src/router.ts) | `router.replace(string)` keeps the encoded fragment in `fullPath` and browser history, as `router.push(string)` does. |
+
 ### stackblitz/webcontainer-core
 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
 | `packages/agent/src/internal/channel-simulation.ts` | `createSimulatedChatAdapter` | [webcontainer-core#1169](https://github.com/stackblitz/webcontainer-core/issues/1169) | A WebContainer keeps `AsyncLocalStorage` after the first `await`. Then the `AsyncLocalStorage.snapshot()` in the `initialize` override is not needed. |
+| `packages/auth/src/web-container-cookies.ts` | `withWebContainerCookies` | Not reported. | The WebContainer preview proxy keeps `HttpOnly` `Set-Cookie` headers. Then Auth does not need to clear `HttpOnly`. |
 
 ### vercel/chat
 
@@ -96,6 +103,12 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | --- | --- | --- | --- |
 | `packages/vite-hub/src/internal/optional-owners.ts` | `resolvesPackage` (the `import.meta.resolve(packageName)` fallback) | [drizzle-orm#6695](https://github.com/drizzle-team/drizzle-orm/issues/6695) | `drizzle-orm/package.json` resolves to the manifest. |
 
+### rolldown/rolldown
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/vite-hub/src/nuxt.ts` | `installNitroBuildPlugins` (the `createFileUrlPlugin()` entry, from `packages/internal/src/build/rolldown.ts`) | Not reported. | The WASI binding of Rolldown (`@rolldown/binding-wasm32-wasi`, used in WebContainers) resolves `file://` import specifiers. It keeps them as external imports now, with no warning, so a Nitro dev server loads the app file with Node and fails on an extensionless import. |
+
 ### nuxt/test-utils
 
 | File | Symbol | Upstream | Remove when |
@@ -107,6 +120,7 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
 | `packages/docs/src/nuxt.ts` | `optionalKatexPlugin` | Not reported (`comark-mathml` 0.14.6 minifies `const KATEX = "katex"` into `` import(/* @vite-ignore */ `katex`) ``, so Rolldown fails when `katex` is not installed). | The lowest supported `comark-ui` depends on a `comark-mathml` release that keeps the optional `katex` import opaque to Rolldown. |
+| `patches/comark-ui@0.14.6.patch` | `comark-ui/vue/plugins` | Comark UI 0.14.6 exposes lazy Vue components but no matching parser-only preset. | Comark UI ships a parser-only preset for its lazy Vue components. |
 
 ## Upstream closed, remove after the fix is in the lowest supported version
 

@@ -70,4 +70,17 @@ describe("comments on the Postgres db.batch()", () => {
     expect(await count("vitehub_comment_threads")).toBe(1)
     expect(await count("vitehub_comment_messages")).toBe(1)
   })
+
+  it("checks the thread timestamp on Postgres even when an edit keeps the message id", async () => {
+    const comments = open(withBatch())
+    const [, thread] = await comments.create({ subject: { kind: "doc", id: "b" }, body: "Original", author: ada })
+    const [editError] = await comments.edit(thread!.messages[0]!.id, { body: "Clarification" })
+    expect(editError).toBeUndefined()
+    const [error] = await comments.resolve(thread!.id, { by: ada, ifUpdatedAt: thread!.updatedAt })
+    expect(error?.code).toBe("COMMENTS_THREAD_CHANGED")
+    const [, current] = await comments.get(thread!.id)
+    expect(current?.status).toBe("open")
+    const [, resolved] = await comments.resolve(thread!.id, { by: ada, ifUpdatedAt: current!.updatedAt })
+    expect(resolved?.status).toBe("resolved")
+  })
 })
