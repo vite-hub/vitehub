@@ -384,6 +384,11 @@ describe("vitehub deploy with checkout folders in vitehub.lock", () => {
     expect(noTerminal.exitCode).toBe(2)
     expect(existsSync(importMarker(root))).toBe(false)
 
+    const agent = await inTerminal(async () => await runSetup(["deploy", "--no-build"], root, { ...hosts.env, AI_AGENT: "codex" }))
+    expect(agent.exitCode).toBe(2)
+    expect(agent.stderr).toContain("--yes")
+    expect(existsSync(importMarker(root))).toBe(false)
+
     terminal.answer = "n"
     const declined = await inTerminal(async () => await runSetup(["deploy", "--no-build"], root, hosts.env))
     expect(declined.exitCode, declined.stderr).toBe(1)
