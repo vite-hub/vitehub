@@ -37,7 +37,7 @@ export type ConsoleProjectGate =
   | { kind: "problem", problem: ConsoleProjectProblem, home?: boolean }
   /**
    * The sign-in page of an `account` Console, or the `/invite/<id>` page of an invitation to a team. `returnTo` is the
-   * `/open` link that the person followed, which the sign-in opens again when it completes.
+   * Console link to open after sign-in.
    */
   | { kind: "account", invitation?: string, returnTo?: string }
   /** An `account` Console linked the project, but the project does not have the public key of the link yet. */
@@ -627,9 +627,8 @@ function startAccountState(account: ConsoleAccount | undefined, options: Console
   const invitation = consoleInvitationOf(options.pathname)
   const page = accountPageOf(options.pathname)
   consoleInviteRequested.value = Boolean(account && page === "team" && new URLSearchParams(search).get("invite") === "1")
-  const returnTo = !account && !invitation && options.pathname.replace(/\/+$/, "") === `${options.home.replace(/\/+$/, "")}/open`
-    ? consoleOpenReturnPath(options.home, search)
-    : undefined
+  const returnTo = openPath ? consoleOpenReturnPath(options.home, search)
+    : page === "settings" && options.hash === "#connect-ai" ? "/settings#connect-ai" : undefined
   if (!account || invitation) started.gate.value = { kind: "account", ...(invitation ? { invitation } : {}), ...(returnTo ? { returnTo } : {}) }
   else if (mcpCallback) {
     started.gate.value = { kind: "mcp-callback", search: options.search ?? "" }
@@ -760,10 +759,11 @@ let showAccountPath: ((path: string) => void) | undefined
  * Show a page of an `account` Console outside the projects, such as `/team`. Before a project opens, the page changes in
  * place. In an open project, the Console loads again, because the router owns the path there.
  */
-export function showConsoleAccountPage(page: ConsoleAccountPage, action?: "invite"): void {
+export function showConsoleAccountPage(page: ConsoleAccountPage, action?: "invite" | "connect-ai"): void {
   const projects = useState()
   ++probeVersion
-  const path = `${projects.home.replace(/\/+$/, "")}/${page}`
+  const anchor = page === "settings" && action === "connect-ai" ? "#connect-ai" : ""
+  const path = `${projects.home.replace(/\/+$/, "")}/${page}${anchor}`
   const invite = page === "team" && action === "invite"
   if (projects.gate.value.kind === "ready") {
     projects.navigate(invite ? `${path}?invite=1` : path)
@@ -872,7 +872,7 @@ function stopConsoleReads(): void {
   projectRead = undefined
 }
 
-/** The page that a completed sign-in opens: the `/open` link that the person followed, else the Console home. */
+/** The page that a completed sign-in opens: the requested Console link or the Console home. */
 export function consoleSignInReturnPath(): string {
   const projects = useState()
   const gate = projects.gate.value

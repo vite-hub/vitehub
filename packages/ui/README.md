@@ -455,7 +455,7 @@ The page displays **ViteHub UI is ready.** in bold. This confirms the public com
 - [Chat and transport boundary](https://vitehub.dev/docs/ui/chat)
 - [Prompt input](https://vitehub.dev/docs/ui/prompt-input) and [attachments](https://vitehub.dev/docs/ui/attachments)
 - [Headless message scroller](https://vitehub.dev/docs/ui/message-scroller)
-- [Comments](https://vitehub.dev/docs/ui/comments) has pins, threads and a side list built on [`@vite-hub/comments`](https://github.com/vite-hub/vitehub/tree/main/packages/comments). For a custom layout, put `CommentCardComposer` or `CommentThread` in a `CommentCard` and pass the pin or text rectangle as its anchor.
+- [Comments](https://vitehub.dev/docs/ui/comments) has pins, threads and a side list built on [`@vite-hub/comments`](https://github.com/vite-hub/vitehub/tree/main/packages/comments). For a custom layout, put `CommentCardComposer` or `CommentThread` in a `CommentCard` and pass the pin or text rectangle as its anchor. Use the `mention-item` and `mention-empty` slots for directory-specific details. A failed search keeps a Retry button next to the message. Give the thread an `attachmentUrl` resolver to open pictures in the shared gallery. Hosts without Vue can import `placeCommentCard`, `commentPlaceholder`, `commentPasteText` and `commentImageCover` from `@vite-hub/ui/headless` for the same placement, prompts, paste handling and zoom crop.
 - [Diff](https://vitehub.dev/docs/ui/diff) and [file-tree views](https://vitehub.dev/docs/ui/file-tree)
 
 ## Console views
