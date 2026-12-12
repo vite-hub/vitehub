@@ -156,6 +156,12 @@ describe("the Comments overlay on the comment parts", () => {
       root.querySelector<HTMLButtonElement>('[data-slot="comment-panel-item"]')!.click()
     }
     await vi.waitFor(() => expect(composer(root, "Reply")).not.toBeNull())
+    const copy = root.querySelector('button[data-action="copy-prompt"]')
+    if (surface === "layer") {
+      expect(copy?.getAttribute("aria-label")).toBe("Copy")
+      expect(copy?.getAttribute("data-square")).toBe("true")
+    }
+    else expect(copy?.textContent).toBe("Copy")
     expect(root.querySelector('[aria-label="Resolve"]')).not.toBeNull()
     expect(root.querySelector('[aria-label="Delete"]')).not.toBeNull()
   })

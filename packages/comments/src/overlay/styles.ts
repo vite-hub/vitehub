@@ -56,6 +56,7 @@ ${themeTokens}
  * the pin's corner from the spot, and the card opens beside the pin, level with it, or under it near the right edge of
  * the screen.
  */
+:host(.dark) [data-slot="comment-layer-item"] { --vh-ui-bg: oklch(0.145 0 0); }
 [data-slot="comment-layer-item"] { --pin-x: 0px; --pin-y: calc(var(--vh-comment-pin-size) * -1); }
 [data-slot="comment-layer-item"][data-kind="text"] { --pin-x: 0px; --pin-y: calc(var(--vh-comment-pin-size) / -2); }
 [data-slot="comment-layer-item"]:is([data-kind="area"], [data-kind="image"]) { --pin-x: calc(var(--vh-comment-pin-size) / -2); --pin-y: calc(var(--vh-comment-pin-size) / -2); }
