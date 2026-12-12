@@ -52,12 +52,19 @@ describe("landing demos", () => {
     expect(toRawMarkdown(expandLandingDemos(pageOf(key)))).not.toContain(":landing-demo");
   });
 
-  it.each(["gateways", "sync"] as const)("includes the %s demo files in plain Markdown", (key) => {
+  it.each(["gateways", "sync", "forge"] as const)("includes the %s demo files in plain Markdown", (key) => {
     const raw = toRawMarkdown(expandLandingDemos(pageOf(key)));
     for (const { path, code } of landingDemos[key].files) {
       expect(raw).toContain(`[${path}]`);
       expect(raw).toContain(code);
     }
+  });
+
+  it("keeps Forge host setup and the git/gh example link in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("forge")));
+    expect(raw).toContain("```sh [.env]");
+    expect(raw).toMatch(/^\| Cloudflare Workers \|[^\n]*`VITEHUB_GITHUB_PRIVATE_KEY`/m);
+    expect(raw).toContain("/docs/forge/server-api#give-a-token-to-git-or-gh");
   });
 
   it("includes the Email route, template, and Resend configs in plain Markdown", () => {
