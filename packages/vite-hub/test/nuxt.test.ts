@@ -792,6 +792,8 @@ describe("ViteHub Nuxt integration", () => {
       ["vite-hub/ui", "@vite-hub/ui"],
       ["vite-hub/ui/headless", "@vite-hub/ui"],
       ["vite-hub/ui/styles.css", "@vite-hub/ui"],
+      ["vite-hub/ui/styles/core.css", "@vite-hub/ui"],
+      ["vite-hub/ui/styles/comments.css", "@vite-hub/ui"],
       ["vite-hub/presets/babysitter/server", "@vite-hub/presets"],
       ["vite-hub/shell", "@vite-hub/shell"],
       ["vite-hub/shell/workspace", "@vite-hub/shell"],

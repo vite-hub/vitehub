@@ -52,11 +52,10 @@ describe("landing demos", () => {
     expect(toRawMarkdown(expandLandingDemos(pageOf(key)))).not.toContain(":landing-demo");
   });
 
-  it.each(["gateways", "sync", "forge"] as const)("includes the %s demo files in plain Markdown", (key) => {
+  it.each(["gateways", "sync", "forge", "auth"] as const)("includes the %s demo files in plain Markdown", (key) => {
     const raw = toRawMarkdown(expandLandingDemos(pageOf(key)));
     for (const { path, code } of landingDemos[key].files) {
-      expect(raw).toContain(`[${path}]`);
-      expect(raw).toContain(code);
+      expect(raw).toContain(`[${path}]\n${code}\n\`\`\``);
     }
   });
 
