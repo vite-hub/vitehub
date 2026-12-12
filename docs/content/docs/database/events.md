@@ -33,7 +33,9 @@ The handler gets:
 | `attempt` | `1` on the first run of this listener for this event. |
 | `listener` | The file name of the listener. |
 
-A listener that throws retries independently. If a file starts listening to a different event, deliveries for the previous event wait for the original listener to return, up to the retry limit.
+A ViteHub package, such as Webhooks, can register a package listener named `@<package>`. It takes events without a file in `server/events/`, whatever the order in which listeners install. Its deliveries show with that name in `deliveries()`. App files cannot use names that start with `@`.
+
+A listener that throws retries independently. A listener that runs longer than 30 seconds counts as failed and runs again later: keep it short. If a file starts listening to a different event, deliveries for the previous event wait for the original listener to return, up to the retry limit.
 
 ## Emit an event
 
@@ -90,9 +92,8 @@ You do not need to declare an event in another file or register it. ViteHub decl
 | `comments.comment` | `{ thread, message }` |
 | `content.publish` | `{ path }` |
 | `forms.submit` | `{ form, submission }` |
-| `invocation.failed` | `{ agent, invocationId, error, failedAt }` |
-| `schedule.failed` | `{ schedule, runId, error, failedAt }` |
-| `workflow.failed` | `{ workflow, runId, error, failedAt }` |
+
+These names are typed. ViteHub packages emit them when their producers are wired to Events: until then, declaring a listener for one does nothing, so check the page of the package. Failed runs of an Invocation, a Schedule, or a Workflow are not Events: they use the run-failed channel.
 
 The built-in events carry IDs and metadata. A listener reads the submission, comment, or upload with its ID. Do the same with your events: the data stays in the Database until the sent delivery is deleted, so do not put secrets or personal data in it.
 
@@ -102,21 +103,14 @@ Each listener has its own delivery for each event. A delivery is `pending` until
 
 - A listener that throws runs again after 30 seconds, then twice as long after each failure, at most one hour. After 10 runs, the delivery is `failed`.
 - A process that stops while a listener runs leaves the delivery claimed for five minutes. Then the next sweep runs it again. A listener can run more than once for one event: use the event `id` to skip work that is done.
-- The sweep runs after an emit, at most once a minute in each process. An app that emits few events can also run it from a Schedule:
+- An emit runs only its own deliveries. It never retries older ones. When the app has a listener, the build adds the Schedule `events/sweep` with Schedule's contribution route. It runs `useEvents().sweep()` every five minutes, so a retry does not wait for the next emit. The app needs a host that runs ViteHub Schedules. You can also call `useEvents().sweep()` yourself.
+- The error that a listener threw is not saved in the delivery, because it can hold secrets. `lastError` names the error type. The server log has the full error.
 
-```ts [server/schedules/events.ts]
-import { defineSchedule } from 'vite-hub/schedule'
-import { useEvents } from 'vite-hub/events'
+### Retention
 
-export default defineSchedule({
-  cron: '*/5 * * * *',
-  async run() {
-    await useEvents().sweep()
-  },
-})
-```
+The sweep deletes `sent` deliveries 7 days after they ran, and `failed` ones 30 days after the event was emitted. A `pending` delivery stays until it runs.
 
-The sweep deletes sent deliveries after 7 days.
+A `key` dedupes the event while its deliveries exist. After the sweep deletes them, an emit with the same key is a new event. So a key stops duplicates for 7 days after the last delivery ran, or 30 days when one failed. For a longer guard, keep the key in your own table. The sweep touches only the Events deliveries: the Queue rows in the same table keep their own rules.
 
 ## Read and replay deliveries
 
@@ -124,10 +118,10 @@ The sweep deletes sent deliveries after 7 days.
 
 | Call | Use |
 | --- | --- |
-| `deliveries({ listener, state, limit })` | The newest deliveries first, with `event`, `name`, `listener`, `state`, `attempts`, and `lastError`. |
+| `deliveries({ event, listener, state, limit })` | The newest deliveries first, with `event`, `name`, `listener`, `state`, `attempts`, and `lastError`. `event` is an exact event ID, with its replays, and applies before `limit`. |
 | `retry(deliveryId)` | Runs a `failed` delivery again, with new attempts. Returns `false` when no failed delivery has the ID. |
-| `replay(deliveryId)` | Runs the listener of a delivery again, as a new delivery of the same event, in any state. The other listeners do not run. Returns the new delivery ID. |
-| `sweep()` | Runs the due deliveries and deletes old sent ones. |
+| `replay(deliveryId)` | Runs the listener of a delivery again, as a new delivery of the same event, when it is `sent` or `failed`. The other listeners do not run. Returns the new delivery ID. It returns `undefined` for a `pending` delivery, which runs by itself. |
+| `sweep()` | Runs the due deliveries and deletes old sent and failed ones. |
 
 ## Limits
 

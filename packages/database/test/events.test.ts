@@ -6,7 +6,7 @@ import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js"
 import postgres from "postgres"
 import { afterAll, beforeEach, describe, expect, it } from "vitest"
 
-import { emitHubEvent, hasHubEventListeners, installHubEventEmitter } from "@vite-hub/runtime/internal/hub-events"
+import { emitHubEvent, hasHubEventListeners, installHubEventEmitter, registerHubEventListener, stageHubEvent } from "@vite-hub/runtime/internal/hub-events"
 
 import { createDrizzleSqliteAdapter } from "../src/runtime/drizzle-adapter.ts"
 import { createEvents, installEventListeners, installEventsSeam, on } from "../src/runtime/events.ts"
@@ -70,6 +70,7 @@ async function open(make: () => TestDatabase) {
 const later = Date.now() + 3_600_000
 
 beforeEach(() => {
+  Reflect.deleteProperty(globalThis, Symbol.for("vitehub.runtime.hubEventListeners"))
   installEventListeners({})
   installHubEventEmitter(undefined)
 })
@@ -121,7 +122,7 @@ describe.each(databases)("events on %s", (_, make) => {
     await db.transaction(async tx => await events.emit("note.saved", { note: "n1" }, { transaction: tx }))
     expect(runs.sort()).toEqual(["fails-once", "works"])
     const deliveries = await events.deliveries()
-    expect(deliveries.find(item => item.listener === "fails-once")).toMatchObject({ attempts: 1, lastError: "receiver down", state: "pending" })
+    expect(deliveries.find(item => item.listener === "fails-once")).toMatchObject({ attempts: 1, lastError: expect.not.stringContaining("receiver down"), state: "pending" })
     expect(deliveries.find(item => item.listener === "works")).toMatchObject({ state: "sent" })
     expect(deliveries[0]).not.toHaveProperty("data")
 
@@ -213,6 +214,106 @@ describe.each(databases)("events on %s", (_, make) => {
     expect(hasHubEventListeners("blob.upload")).toBe(false)
     await db.transaction(async tx => await emitHubEvent("forms.submit", { form: "contact", submission: "s2" }, { transaction: tx }))
     expect(seen).toEqual(["s2"])
+  })
+})
+
+describe.each(databases)("event deliveries on %s", (_, make) => {
+  it("does not retry a failed delivery when another event is emitted", async () => {
+    const { db, events } = await open(make)
+    let runs = 0
+    installEventListeners({ audit: on("note.saved", () => { runs++; throw new Error("down") }) })
+    await db.transaction(async tx => await events.emit("note.saved", { note: "n1" }, { transaction: tx }))
+    expect(runs).toBe(1)
+    await db.transaction(async tx => await events.emit("note.saved", { note: "n2" }, { transaction: tx }))
+    expect(runs).toBe(2)
+    expect((await events.deliveries()).map(item => item.attempts)).toEqual([1, 1])
+  })
+
+  it("keeps the message of a thrown error out of the deliveries", async () => {
+    const { db, events } = await open(make)
+    installEventListeners({ audit: on("note.saved", () => { throw new TypeError("token sk_live_secret") }) })
+    await db.transaction(async tx => await events.emit("note.saved", { note: "n1" }, { transaction: tx }))
+    const [delivery] = await events.deliveries()
+    expect(delivery?.lastError).toContain("TypeError")
+    expect(JSON.stringify(delivery)).not.toContain("sk_live_secret")
+  })
+
+  it("fails a listener that runs too long, and retries it", async () => {
+    const { db, outbox } = await open(make)
+    const events = createEvents(db, outbox, { listenerTimeoutMs: 20 })
+    installEventListeners({ slow: on("note.saved", async () => { await new Promise(resolve => setTimeout(resolve, 200)) }) })
+    await db.transaction(async tx => await events.emit("note.saved", { note: "n1" }, { transaction: tx }))
+    expect(await events.deliveries()).toMatchObject([{ attempts: 1, lastError: expect.stringContaining("did not finish"), state: "pending" }])
+  })
+
+  it("does not replay a pending delivery", async () => {
+    const { db, events } = await open(make)
+    let runs = 0
+    installEventListeners({ audit: on("note.saved", () => { runs++; throw new Error("down") }) })
+    await db.transaction(async tx => await events.emit("note.saved", { note: "n1" }, { transaction: tx }))
+    const [pending] = await events.deliveries()
+    expect(pending?.state).toBe("pending")
+    expect(await events.replay(pending!.id)).toBeUndefined()
+    expect(runs).toBe(1)
+    expect(await events.deliveries()).toHaveLength(1)
+  })
+
+  it("filters deliveries by the exact event id before the limit", async () => {
+    const { db, events } = await open(make)
+    installEventListeners({ first: on("note.saved", () => {}), second: on("note.saved", () => {}) })
+    const old = await db.transaction(async tx => await events.emit("note.saved", { note: "old" }, { transaction: tx }))
+    for (const note of ["n1", "n2", "n3"]) await db.transaction(async tx => await events.emit("note.saved", { note }, { transaction: tx }))
+    const [delivery] = await events.deliveries({ event: old.id, listener: "first" })
+    await events.replay(delivery!.id)
+    const found = await events.deliveries({ event: old.id, limit: 1 })
+    expect(found).toHaveLength(1)
+    expect(found[0]?.event).toBe(old.id)
+    expect(await events.deliveries({ event: old.id })).toHaveLength(3)
+    expect(await events.deliveries({ event: old.id.slice(0, -1) })).toEqual([])
+    expect(await events.deliveries({ event: "evt_missing" })).toEqual([])
+  })
+
+  it("deletes failed deliveries after 30 days, and leaves the Queue rows alone", async () => {
+    const { db, events, outbox } = await open(make)
+    installEventListeners({ audit: on("note.saved", () => { throw new Error("down") }) })
+    await db.transaction(async (tx) => {
+      await events.emit("note.saved", { note: "n1" }, { transaction: tx })
+      await outbox.stage(tx, { payload: { job: 1 }, topic: "send-receipt" }, () => {})
+    })
+    const [delivery] = await events.deliveries()
+    let now = Date.now()
+    for (let attempt = 1; attempt < 10; attempt++) {
+      now += 3_700_000
+      await events.sweep({ now })
+    }
+    expect((await events.deliveries())[0]).toMatchObject({ attempts: 10, state: "failed" })
+    expect((await events.sweep({ now: delivery!.createdAt + 29 * 86_400_000 })).pruned).toBe(0)
+    expect(await events.deliveries()).toHaveLength(1)
+    expect((await events.sweep({ now: delivery!.createdAt + 31 * 86_400_000 })).pruned).toBe(1)
+    expect(await events.deliveries()).toEqual([])
+    expect(await outbox.list()).toHaveLength(1)
+  })
+
+  it("runs a package listener without a file, whatever the install order", async () => {
+    const { db, events } = await open(make)
+    const seen: string[] = []
+    registerHubEventListener("@webhooks", { handler: ({ id, listener }) => { seen.push(`${listener}:${id}`) }, matches: name => name.startsWith("note.") })
+    installEventListeners({})
+    installEventListeners({ audit: on("note.saved", () => {}) })
+    const { id, listeners } = await db.transaction(async tx => await events.emit("note.saved", { note: "n1" }, { transaction: tx }))
+    expect(listeners).toEqual(["@webhooks", "audit"])
+    expect(seen).toEqual([`@webhooks:${id}`])
+    expect(await events.emit("forms.submit", { form: "contact", submission: "s1" })).toMatchObject({ listeners: [] })
+    expect(await events.deliveries({ listener: "@webhooks" })).toMatchObject([{ listener: "@webhooks", state: "sent" }])
+  })
+
+  it("stages a built-in event for a D1 batch, and stages nothing when Events are off", async () => {
+    const { events } = await open(make)
+    expect(await stageHubEvent("forms.submit", { form: "contact", submission: "s1" })).toEqual({ statements: [] })
+    installEventsSeam(() => events)
+    expect(await stageHubEvent("forms.submit", { form: "contact", submission: "s1" })).toEqual({ statements: [] })
+    registerHubEventListener("@webhooks", { handler: () => {}, matches: name => name === "forms.submit" })
+    expect((await stageHubEvent("forms.submit", { form: "contact", submission: "s1" })).statements).toHaveLength(1)
   })
 })
 

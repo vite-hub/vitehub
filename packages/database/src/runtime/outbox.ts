@@ -75,10 +75,17 @@ export interface OutboxClaimOptions extends OutboxNamespaceOption {
 export interface OutboxListFilter extends OutboxNamespaceOption {
   /** Lists this message only. */
   id?: string
+  /** Lists the messages whose idempotency key is exactly this, or starts with this and a colon. Applies before `limit`. */
+  keyFamily?: string
   /** Default 100. */
   limit?: number
   state?: OutboxEntry["state"]
   topic?: string
+}
+
+export interface OutboxPruneOptions extends OutboxNamespaceOption {
+  /** Which messages to delete. `failed` deletes the messages created before `before`. Default `sent`. */
+  state?: "failed" | "sent"
 }
 
 export interface OutboxSettleOptions {
@@ -112,8 +119,11 @@ export interface Outbox {
   list: (filter?: OutboxListFilter) => Promise<OutboxEntry[]>
   /** Makes a `failed` message pending again with new attempts. Returns `false` when no failed message has the id. */
   retry: (id: string, options?: OutboxNamespaceOption) => Promise<boolean>
-  /** Deletes `sent` messages sent before `before`, except those with a `dedupeUntil` that has not passed. Returns how many. */
-  prune: (before: number, options?: OutboxNamespaceOption) => Promise<number>
+  /**
+   * Deletes `sent` messages sent before `before`, except those with a `dedupeUntil` that has not passed. With
+   * `state: "failed"`, deletes `failed` messages created before `before`. Returns how many.
+   */
+  prune: (before: number, options?: OutboxPruneOptions) => Promise<number>
 }
 
 export const outboxTable = "vitehub_outbox"
@@ -272,10 +282,12 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       const rows = await query(sql`UPDATE ${table} SET state = ${state}, last_error = ${error}, claimed_until = NULL, next_attempt_at = ${now + backoff(entry.attempts)} WHERE ${claim} RETURNING id`)
       return rows.length ? state : undefined
     },
-    async list({ id, limit = 100, namespace, state, topic }: OutboxListFilter = {}) {
+    async list({ id, keyFamily, limit = 100, namespace, state, topic }: OutboxListFilter = {}) {
+      const family = keyFamily === undefined ? undefined : `${keyFamily}:`
       const filters = [
         inNamespace(namespace),
         ...(id === undefined ? [] : [sql`id = ${id}`]),
+        ...(keyFamily === undefined || family === undefined ? [] : [sql`(idempotency_key = ${keyFamily} OR substr(idempotency_key, 1, ${family.length}) = ${family})`]),
         ...(state ? [sql`state = ${state}`] : []),
         ...(topic ? [sql`topic = ${topic}`] : []),
       ]
@@ -286,7 +298,8 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
         WHERE id = ${id} AND state = 'failed' AND ${inNamespace(namespace)} RETURNING id`)
       return rows.length > 0
     },
-    async prune(before, { namespace }: OutboxNamespaceOption = {}) {
+    async prune(before, { namespace, state = "sent" }: OutboxPruneOptions = {}) {
+      if (state === "failed") return (await query(sql`DELETE FROM ${table} WHERE state = 'failed' AND created_at < ${before} AND ${inNamespace(namespace)} RETURNING id`)).length
       const holds = sql.raw(`options LIKE '%"${dedupeUntilKey}"%'`)
       const sentBefore = sql`state = 'sent' AND sent_at < ${before} AND ${inNamespace(namespace)}`
       const plain = await query(sql`DELETE FROM ${table} WHERE ${sentBefore} AND (options IS NULL OR NOT ${holds}) RETURNING id`)

@@ -4,7 +4,7 @@ import { join } from "node:path"
 
 import { afterEach, expect, it } from "vitest"
 
-import { findEventListeners, renderEventsPlugin } from "../src/internal/events-discovery.ts"
+import { findEventListeners, renderEventsPlugin, renderEventsSweepSchedule } from "../src/internal/events-discovery.ts"
 
 const roots: string[] = []
 afterEach(async () => {
@@ -48,4 +48,10 @@ it("renders a plugin that installs the listeners by name", () => {
     "}",
     "",
   ].join("\n"))
+})
+
+it("renders a recovery Schedule with a literal cron that sweeps the deliveries", () => {
+  const source = renderEventsSweepSchedule()
+  expect(source).toContain("cron: \"*/5 * * * *\"")
+  expect(source).toContain("useEvents().sweep()")
 })

@@ -1,15 +1,19 @@
 /**
  * Typed, durable app events on the outbox of the Default Database. Each listener file of `server/events/` is one
- * consumer, named by its file. `emit()` saves one outbox message per listener that takes the event, with the topic
- * `events:<listener>`, in the caller's transaction or `db.batch()`. After the commit, each message runs its listener and
- * records the result alone, so a failed listener retries with backoff and never runs the others again. A process that
- * stops mid-run leaves the message claimed for five minutes, then the next sweep runs it. The outbox namespace keeps
- * these messages away from the Queue sweep.
+ * consumer, named by its file. A ViteHub package can also register a package listener, such as `@webhooks`, with
+ * `registerHubEventListener()`: it needs no file, and it takes events whatever the order of installs. `emit()` saves one
+ * outbox message per listener that takes the event, with the topic `events:<listener>`, in the caller's transaction or
+ * `db.batch()`. After the commit, each message runs its own listener only, and records the result alone, so a failed
+ * listener retries with backoff and never runs the others again. A retry never waits for the next emit: `sweep()` runs
+ * the due messages, and the build adds a Schedule for it when Events are on. A process that stops mid-run leaves the
+ * message claimed for five minutes, then the next sweep runs it. The outbox namespace keeps these messages away from
+ * the Queue sweep.
  *
  * The event id is stable: retries and replays keep it, and an emit with a `key` derives it from the key, so a second
- * emit is the same event. Reads for operators return metadata only, never the event data.
+ * emit is the same event for 7 days after its delivery is sent, and for 30 days after a failed one. Reads for
+ * operators return metadata only, never the event data or the message of an error that a listener threw.
  */
-import { installHubEventEmitter } from "@vite-hub/runtime/internal/hub-events"
+import { hubEventListener, hubEventListenerNames, installHubEventEmitter } from "@vite-hub/runtime/internal/hub-events"
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
 
 import type { HubEventName, HubEvents } from "../events.ts"
@@ -80,6 +84,8 @@ export interface EventDelivery {
 
 export interface EventDeliveryFilter {
   listener?: string
+  /** The exact event ID, with its replays. It applies before `limit`. */
+  event?: string
   state?: EventDelivery["state"]
   /** Default 100. */
   limit?: number
@@ -101,20 +107,20 @@ interface StoredEvent {
 
 export const eventsNamespace = "events"
 const sentRetentionMs = 7 * 24 * 60 * 60 * 1000
-const sweepIntervalMs = 60_000
+const failedRetentionMs = 30 * 24 * 60 * 60 * 1000
+const defaultListenerTimeoutMs = 30_000
 const listenerName = /^[a-z0-9][a-z0-9-]*$/
 
 const stateKey = Symbol.for("vitehub.database.events")
 
 interface EventsState {
   listeners: Map<string, EventListener>
-  lastSweep: number
 }
 
 function state(): EventsState {
   // SAFETY: only this module reads and writes `stateKey` on `globalThis`.
   const holder = globalThis as { [stateKey]?: EventsState }
-  return holder[stateKey] ??= { lastSweep: 0, listeners: new Map() }
+  return holder[stateKey] ??= { listeners: new Map() }
 }
 
 /**
@@ -142,7 +148,7 @@ export function installEventListeners(listeners: Record<string, EventListener>):
 }
 
 export function listenersOf(name: string): string[] {
-  return [...state().listeners].filter(([, listener]) => listener.event === name).map(([listener]) => listener).sort()
+  return [...[...state().listeners].filter(([, listener]) => listener.event === name).map(([listener]) => listener), ...hubEventListenerNames(name)].sort()
 }
 
 async function eventId(name: string, key: string | undefined): Promise<string> {
@@ -176,8 +182,11 @@ function toDelivery(entry: OutboxEntry): EventDelivery {
   }
 }
 
+class DeliveryError extends Error {}
+
 function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  if (error instanceof DeliveryError) return error.message
+  return `The listener threw ${error instanceof Error && error.name ? error.name : "a value that is not an Error"}. See the server log.`
 }
 
 /** The events of one Database. `useEvents()` returns the one of the Default Database. */
@@ -186,29 +195,55 @@ export interface Events {
   emit(name: string, data: unknown, options?: EmitOptions): Promise<EmitResult>
   /** The `db.batch()` statements of an event. Untyped: use `stageEvent()` of `vite-hub/events`. */
   stage(name: string, data: unknown, options?: Pick<EmitOptions, "key">): Promise<StagedEvent>
-  /** Runs the due deliveries and deletes the sent ones older than seven days. Call it from a Schedule. */
+  /**
+   * Runs the due deliveries, deletes the sent ones older than seven days, and the failed ones older than thirty. The
+   * Schedule that the build adds calls it.
+   */
   sweep(options?: { limit?: number, now?: number }): Promise<EventSweepResult>
   /** The newest deliveries first, without the event data. */
   deliveries(filter?: EventDeliveryFilter): Promise<EventDelivery[]>
   /** Runs a `failed` delivery again with new attempts. Returns `false` when no failed delivery has the id. */
   retry(id: string): Promise<boolean>
   /**
-   * Runs the listener of one delivery again, as a new delivery of the same event, whatever its state. Other
-   * listeners do not run. Returns the new delivery id, or `undefined` when no delivery has the id.
+   * Runs the listener of one delivery again, as a new delivery of the same event, when it is `sent` or `failed`. Other
+   * listeners do not run. Returns the new delivery id, or `undefined` when no delivery has the id or it is still
+   * `pending`: a pending delivery runs by itself, so a replay would run its listener twice.
    */
   replay(id: string): Promise<string | undefined>
 }
 
-export function createEvents(db: object, outbox: Outbox): Events {
+export interface CreateEventsOptions {
+  /** How long a listener may run before its delivery counts as failed and retries. Default 30 seconds. */
+  listenerTimeoutMs?: number
+}
+
+async function withTimeout<T>(work: Promise<T>, ms: number, name: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new DeliveryError(`The listener "${name}" did not finish in ${Math.round(ms / 1000)} seconds. It runs again later.`)), ms)
+  })
+  try {
+    return await Promise.race([work, timeout])
+  }
+  finally {
+    clearTimeout(timer)
+  }
+}
+
+export function createEvents(db: object, outbox: Outbox, { listenerTimeoutMs = defaultListenerTimeoutMs }: CreateEventsOptions = {}): Events {
   async function run(entry: OutboxEntry): Promise<OutboxEntry["state"] | undefined> {
     const event = readEvent(entry)
     const name = entry.topic.slice(eventsNamespace.length + 1)
-    const listener = state().listeners.get(name)
+    const fileListener = state().listeners.get(name)
+    const packageListener = hubEventListener(name)
     let error: string | undefined
     try {
-      if (listener?.event !== event.name) throw new Error(`The app has no listener "${name}" for "${event.name}".`)
+      const takes = fileListener ? fileListener.event === event.name : packageListener?.matches(event.name) === true
+      if (!takes) throw new DeliveryError(`The app has no listener "${name}" for "${event.name}".`)
       // SAFETY: `emit()` saved `event.data` for `event.name`, and the listener takes that name.
-      await listener.handler({ attempt: entry.attempts, data: event.data, emittedAt: event.emittedAt, id: event.id, listener: name, name: event.name } as HubEvent)
+      const delivered = { attempt: entry.attempts, data: event.data, emittedAt: event.emittedAt, id: event.id, listener: name, name: event.name } as HubEvent
+      const handler = fileListener ? fileListener.handler(delivered) : packageListener?.handler(delivered)
+      await withTimeout(Promise.resolve(handler), listenerTimeoutMs, name)
     }
     catch (cause) {
       error = errorText(cause)
@@ -220,19 +255,18 @@ export function createEvents(db: object, outbox: Outbox): Events {
   }
 
   async function sweep({ limit = 50, now = Date.now() }: { limit?: number, now?: number } = {}): Promise<EventSweepResult> {
-    state().lastSweep = now
     const result: EventSweepResult = { failed: 0, pending: 0, pruned: 0, sent: 0 }
     for (const entry of await outbox.claim({ limit, namespace: eventsNamespace, now })) {
       const settled = await run(entry)
       if (settled) result[settled]++
     }
     result.pruned = await outbox.prune(now - sentRetentionMs, { namespace: eventsNamespace })
+    result.pruned += await outbox.prune(now - failedRetentionMs, { namespace: eventsNamespace, state: "failed" })
     return result
   }
 
   async function deliver(id: string): Promise<void> {
     for (const entry of await outbox.claim({ id, namespace: eventsNamespace })) await run(entry)
-    if (Date.now() - state().lastSweep >= sweepIntervalMs) await sweep()
   }
 
   async function write(messages: { listener: string, key: string, event: StoredEvent }[], transaction: object | undefined): Promise<{ duplicate: boolean, id: string }[]> {
@@ -271,8 +305,8 @@ export function createEvents(db: object, outbox: Outbox): Events {
       return { id, statements: staged.map(item => item.statement as EventBatchStatement) }
     },
     sweep,
-    async deliveries({ limit, listener, state: deliveryState }: EventDeliveryFilter = {}): Promise<EventDelivery[]> {
-      const entries = await outbox.list({ ...(limit === undefined ? {} : { limit }), namespace: eventsNamespace, ...(deliveryState ? { state: deliveryState } : {}), ...(listener ? { topic: topicOf(listener) } : {}) })
+    async deliveries({ event, limit, listener, state: deliveryState }: EventDeliveryFilter = {}): Promise<EventDelivery[]> {
+      const entries = await outbox.list({ ...(event ? { keyFamily: event } : {}), ...(limit === undefined ? {} : { limit }), namespace: eventsNamespace, ...(deliveryState ? { state: deliveryState } : {}), ...(listener ? { topic: topicOf(listener) } : {}) })
       return entries.map(toDelivery)
     },
     async retry(id: string): Promise<boolean> {
@@ -282,7 +316,7 @@ export function createEvents(db: object, outbox: Outbox): Events {
     },
     async replay(id: string): Promise<string | undefined> {
       const [entry] = await outbox.list({ id, namespace: eventsNamespace })
-      if (!entry) return
+      if (!entry || entry.state === "pending") return
       const event = readEvent(entry)
       const [staged] = await write([{ event, key: `${event.id}:replay:${crypto.randomUUID()}`, listener: toDelivery(entry).listener }], undefined)
       return staged?.id
@@ -294,6 +328,7 @@ export function createEvents(db: object, outbox: Outbox): Events {
 export function installEventsSeam(events: () => Events): void {
   installHubEventEmitter({
     emit: async (name, data, options) => await events().emit(name, data, options),
+    stage: async (name, data, options) => await events().stage(name, data, options),
     listens: name => listenersOf(name).length > 0,
   })
 }

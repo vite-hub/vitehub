@@ -3,6 +3,7 @@
  * `server/events/`, made with `on()`; the build installs them. `emit()` saves one delivery per listener in the Default
  * Database, in the caller's transaction when it passes one, and runs each listener after the commit. Each delivery
  * retries alone. `useEvents()` reads deliveries without their data, retries and replays one, and sweeps due ones.
+ * A package listener, such as `@webhooks`, takes events without a file. The build adds a Schedule that sweeps.
  */
 import { lookupDrizzleDatabase as lookup } from "./idempotency.ts"
 import { useOutbox } from "./outbox.ts"

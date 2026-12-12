@@ -30,7 +30,7 @@ import { pgliteDatabases, renderDatabaseConfigExpression, renderPostgresDatabase
 import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, dbPackageName, supportsHostedDatabaseRuntime, usesLongRunningServerEntry, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
 import { assertContributedTablesGenerated, warnContributedTablesNotGenerated } from "./internal/contributed-tables-check.ts"
 import { assertDrizzlePostgresHost, DRIZZLE_POSTGRES_NODE_ENTRY_AND_TRANSPORT, drizzlePostgresDatabases, keepDrizzlePostgresTransport } from "./internal/drizzle-postgres.ts"
-import { eventsPluginFile, findEventListeners, renderEventsPlugin } from "./internal/events-discovery.ts"
+import { eventsPluginFile, eventsSweepScheduleFile, findEventListeners, renderEventsPlugin, renderEventsSweepSchedule } from "./internal/events-discovery.ts"
 import { migrateOnStartPluginFile, renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectDevMigrateOnStartDatabases, selectLocalStartDatabases, selectMigrateOnStartDatabases } from "./internal/migrate-on-start.ts"
 import { installMigrateOnDeploy } from "./internal/migrate-on-deploy.ts"
 import { readProvisionStateSync } from "@vite-hub/internal/provision-state"
@@ -46,6 +46,7 @@ import type { DeploymentEnvContribution } from "@vite-hub/internal/build/deploym
 import type { DBProvider } from "./internal/vite-build.ts"
 import type { DatabaseBundleStartupRule } from "./internal/bundle-startup.ts"
 import type { ModuleNode, Plugin, ResolvedConfig, ViteDevServer } from "vite"
+import type { Contribution } from "@vite-hub/internal/contributions"
 import type { CollectedDatabaseContributions, DatabaseContributingPlugin } from "./contributions.ts"
 import type { DatabaseTableNameOptions } from "./internal/schema-tables.ts"
 import type { DatabaseOptions, NuxtDatabaseViteOptions, ResolvedDBViteConfig } from "./types.ts"
@@ -113,6 +114,8 @@ interface DBCliContributingPlugin {
   vitehub?: NonNullable<DatabaseContributingPlugin["vitehub"]> & DurabilityPluginMetadata & {
     cli?: () => Promise<ViteHubCliContributor | undefined>
     inspect?: () => ViteHubInspectionContributor | undefined
+    events?: boolean
+    schedules?: () => readonly Contribution[]
   }
 }
 
@@ -549,10 +552,17 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     if (!plugins.includes(plugin)) plugins.push(plugin)
   }
 
+  function eventListeners() {
+    return findEventListeners(databaseServerDirs() ?? [resolve(databaseRoot(), "server")])
+  }
+
+  function eventsEnabled() {
+    return eventListeners().length > 0 || (resolved?.plugins ?? []).some(plugin => Reflect.get(Reflect.get(plugin, "vitehub") ?? {}, "events") === true)
+  }
+
   function installNitroEvents() {
-    if (!nitroOptions || !runtimeConfig) return
-    const listeners = findEventListeners(databaseServerDirs() ?? [resolve(databaseRoot(), "server")])
-    if (!listeners.length) return
+    if (!nitroOptions || !runtimeConfig || !eventsEnabled()) return
+    const listeners = eventListeners()
     const plugin = writeNitroModule(eventsPluginFile, renderEventsPlugin(listeners, resolveRuntimeModule(computePackageDir(import.meta.url), "events")))
     const plugins = nitroOptions.plugins ??= []
     if (!plugins.includes(plugin)) plugins.push(plugin)
@@ -633,6 +643,12 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
       },
     },
     vitehub: {
+      schedules: () => {
+        if (!runtimeConfig || !eventsEnabled()) return []
+        const module = resolve(databaseRoot(), eventsSweepScheduleFile)
+        writeFileIfChangedSync(module, renderEventsSweepSchedule())
+        return [{ definition: { module }, name: "events/sweep", reason: "Runs the due Events deliveries again, so a retry does not wait for the next emit." }]
+      },
       durability: () => {
         if (!runtimeConfig) return []
         const module = resolve(databaseRoot(), ".vitehub/database/durability.mjs")

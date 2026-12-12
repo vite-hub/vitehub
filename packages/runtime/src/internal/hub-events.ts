@@ -1,20 +1,20 @@
 /**
+ * The events that ViteHub packages emit. Apps add their own by augmenting `HubEvents` of `vite-hub/events`.
+ *
  * The seam between ViteHub producers and Events. A producer, such as Forms, calls `emitHubEvent()` after a change it
  * owns. The call does nothing until the app turns Events on, which installs the emitter, and nothing for an event that
  * no listener takes. Built-in events carry ids and metadata only, never submitted values, message text, or secrets.
+ *
+ * A ViteHub package that consumes events, such as Webhooks, registers a package listener here. It needs no file in
+ * `server/events/`, and it does not depend on the order in which the app installs its file listeners. Failed runs of an
+ * Invocation, a Schedule, or a Workflow have their own channel in `run-failed.ts`, not an event.
  */
-import type { RunFailedError } from "./run-failed.ts"
-
-/** The events that ViteHub packages emit. Apps add their own by augmenting `HubEvents` of `vite-hub/events`. */
 export interface BuiltinHubEvents {
   "auth.event": { type: string, user?: string }
   "blob.upload": { pathname: string, size: number, contentType?: string }
   "comments.comment": { thread: string, message: string }
   "content.publish": { path: string }
   "forms.submit": { form: string, submission: string }
-  "invocation.failed": { agent: string | null, invocationId: string, error: RunFailedError, failedAt: string }
-  "schedule.failed": { schedule: string, runId: string, error: RunFailedError, failedAt: string }
-  "workflow.failed": { workflow: string, runId: string, error: RunFailedError, failedAt: string }
 }
 
 export interface HubEventEmitOptions {
@@ -24,9 +24,32 @@ export interface HubEventEmitOptions {
   key?: string
 }
 
+/** The statements that save an event, for `db.batch([...])`. Listeners run after the batch commits. */
+export interface HubEventStaged {
+  statements: readonly object[]
+}
+
 export interface HubEventEmitter {
   emit: (name: string, data: unknown, options: HubEventEmitOptions) => Promise<unknown>
+  stage: (name: string, data: unknown, options: Pick<HubEventEmitOptions, "key">) => Promise<HubEventStaged>
   listens: (name: string) => boolean
+}
+
+/** What a package listener gets. `id` stays the same for every retry and replay of the event. */
+export interface HubPackageEvent {
+  id: string
+  name: string
+  data: unknown
+  emittedAt: number
+  attempt: number
+  listener: string
+}
+
+/** A listener that a ViteHub package owns. Its delivery topic is `events:<name>`, so `name` starts with `@`. */
+export interface HubPackageEventListener {
+  /** Whether the listener takes the event `name`. It runs on every emit, so keep it cheap. */
+  matches: (name: string) => boolean
+  handler: (event: HubPackageEvent) => unknown
 }
 
 const emitterKey = Symbol.for("vitehub.runtime.hubEvents")
@@ -53,4 +76,40 @@ export function hasHubEventListeners(name: keyof BuiltinHubEvents): boolean {
 export async function emitHubEvent<Name extends keyof BuiltinHubEvents>(name: Name, data: BuiltinHubEvents[Name], options: HubEventEmitOptions = {}): Promise<void> {
   const emitter = slot()[emitterKey]
   if (emitter?.listens(name)) await emitter.emit(name, data, options)
+}
+
+const packageListenersKey = Symbol.for("vitehub.runtime.hubEventListeners")
+const packageListenerName = /^@[a-z0-9][a-z0-9-]*$/
+
+function packageListeners(): Map<string, HubPackageEventListener> {
+  // SAFETY: only this module reads and writes `packageListenersKey` on `globalThis`.
+  const holder = globalThis as { [packageListenersKey]?: Map<string, HubPackageEventListener> }
+  return holder[packageListenersKey] ??= new Map()
+}
+
+/**
+ * Registers or replaces the package listener `name`, such as `@webhooks`. The name is reserved: a file in
+ * `server/events/` cannot use it, and its deliveries keep it, so keep it stable. Call it when the package loads.
+ */
+export function registerHubEventListener(name: `@${string}`, listener: HubPackageEventListener): void {
+  if (!packageListenerName.test(name)) throw new TypeError(`[vitehub] The package listener name ${JSON.stringify(name)} must be "@" and lowercase letters, digits, and dashes.`)
+  packageListeners().set(name, listener)
+}
+
+export function hubEventListener(name: string): HubPackageEventListener | undefined {
+  return packageListeners().get(name)
+}
+
+/** The names of the package listeners that take the event `name`. */
+export function hubEventListenerNames(name: string): string[] {
+  return [...packageListeners()].filter(([, listener]) => listener.matches(name)).map(([listener]) => listener)
+}
+
+/**
+ * The statements that save a built-in event, for `db.batch([...])` on Cloudflare D1. Returns none when the app has not
+ * turned Events on or no listener takes the event, so a producer adds them to its batch without a check.
+ */
+export async function stageHubEvent<Name extends keyof BuiltinHubEvents>(name: Name, data: BuiltinHubEvents[Name], options: Pick<HubEventEmitOptions, "key"> = {}): Promise<HubEventStaged> {
+  const emitter = slot()[emitterKey]
+  return emitter?.listens(name) ? await emitter.stage(name, data, options) : { statements: [] }
 }

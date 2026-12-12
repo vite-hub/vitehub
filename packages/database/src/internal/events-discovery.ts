@@ -9,6 +9,7 @@ import { join } from "pathe"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 
 export const eventsPluginFile = ".vitehub/nitro/database/events.mjs"
+export const eventsSweepScheduleFile = ".vitehub/database/events-sweep.mjs"
 
 const listenerFile = /^(.+)\.(?:[cm]?[jt]s)$/
 const listenerName = /^[a-z0-9][a-z0-9-]*$/
@@ -44,6 +45,21 @@ export function renderEventsPlugin(listeners: readonly EventListenerFile[], even
     "export default function viteHubEvents() {",
     `  installEvents({ ${listeners.map((listener, index) => `${JSON.stringify(listener.name)}: listener${index}`).join(", ")} })`,
     "}",
+    "",
+  ].join("\n")
+}
+
+/** The Schedule that runs due deliveries again. The Schedule build reads its cron from this literal source. */
+export function renderEventsSweepSchedule(): string {
+  return [
+    "import { defineSchedule } from \"vite-hub/schedule\"",
+    "import { useEvents } from \"vite-hub/events\"",
+    "",
+    "export default defineSchedule({",
+    "  cron: \"*/5 * * * *\",",
+    "  manual: true,",
+    "  run: async () => await useEvents().sweep(),",
+    "})",
     "",
   ].join("\n")
 }
