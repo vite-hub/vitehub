@@ -71,10 +71,12 @@ export const CommentCard = defineComponent({
         "data-slot": "comment-card",
         "data-kind": props.kind,
         "data-corner": card?.corner ?? "none",
+        "data-positioned": card ? "" : undefined,
         "data-docked": !props.anchor || props.anchor.rail ? "" : undefined,
         ref: root,
         role: thread ? "dialog" : undefined,
         style: card ? {
+          "--vh-card-available-height": `${card.maxHeight}px`,
           position: "fixed",
           left: `${card.left}px`,
           top: `${card.top}px`,

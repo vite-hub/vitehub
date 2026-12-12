@@ -1507,8 +1507,13 @@
         --vh-card-edge: light-dark(rgb(0 0 0 / 22%), rgb(255 255 255 / 22%));
       }
 
+      &[data-positioned] {
+        max-height: var(--vh-card-available-height);
+        overflow-y: auto;
+      }
+
       &:has([data-slot="comment-card-composer"][data-expanded], [data-suggestion], [data-slot="comment-composer-extra"]) {
-        max-height: min(24rem, 60dvh);
+        max-height: min(24rem, 60dvh, var(--vh-card-available-height, 100dvh));
         overflow-y: auto;
       }
 
@@ -1521,7 +1526,7 @@
     &[data-kind="thread"] {
       border: 1px solid var(--vh-border);
       box-shadow: var(--shadow-lg, 0 10px 15px -3px rgb(0 0 0 / 10%), 0 4px 6px -4px rgb(0 0 0 / 10%));
-      max-height: min(28rem, 60dvh);
+      max-height: min(28rem, 60dvh, var(--vh-card-available-height, 100dvh));
       overflow: hidden;
     }
 

@@ -14,6 +14,7 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { defineComponent, h, ref, Teleport, type Component } from "vue";
 import {
+  CommentCardComposer,
   CommentComposer,
   CommentLayer,
   CommentPanel,
@@ -85,6 +86,32 @@ function keep<T extends VueWrapper>(wrapper: T): T {
   mounted.push(wrapper);
   return wrapper;
 }
+
+describe("CommentCardComposer paste", () => {
+  it("leaves links in the draft and submits replacement text without stale mentions", async () => {
+    const wrapper = keep(mount(CommentCardComposer, {
+      attachTo: document.body,
+      global,
+      props: { defaultValue: "@Ana Ruiz", defaultMentions: [ana.id], people: [ana] },
+    }));
+    const field = wrapper.get("textarea").element;
+    field.select();
+    const paste = (text: string) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", text);
+      const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data });
+      field.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    expect(paste("mailto:help@example.org")).toBe(false);
+    expect(paste("[See the guide](/docs/guide)")).toBe(false);
+    expect(wrapper.emitted("submit")).toBeUndefined();
+    expect(paste(" Replacement ")).toBe(true);
+    await flushPromises();
+    expect(wrapper.emitted("submit")).toEqual([[{ body: "Replacement", files: [], mentions: [] }]]);
+  });
+});
 
 function withState(child: () => ReturnType<typeof h>, comments = client()) {
   return defineComponent({

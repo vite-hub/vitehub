@@ -16,7 +16,15 @@ export type {
 export { calculatePrependScrollTop, useMessageScroller } from "./headless/message-scroller.ts";
 export type { MessageScrollBehavior, MessageScrollerContext, MessageScrollPosition } from "./headless/message-scroller.ts";
 export * from "./headless/comments.ts";
-export * from "./headless/comment-card.ts";
+export {
+  type CommentCardAnchor,
+  type CommentCardCorner,
+  type CommentCardInset,
+  type CommentCardKind,
+  type PlaceholderContext,
+  commentPlaceholder,
+  placeCommentCard,
+} from "./headless/comment-card.ts";
 export * from "./headless/comment-visibility.ts";
 export * from "./headless/choices-input.ts";
 export * from "./headless/relative-time.ts";

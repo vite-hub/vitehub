@@ -1,18 +1,18 @@
 import { expect, it } from "vitest";
 import { commentPlaceholder, placeCommentCard, type CommentCardAnchor, type CommentCardInset } from "../src/headless/comment-card.ts";
 
-function place(left: number, top: number, anchor: Partial<CommentCardAnchor> = {}, inset?: CommentCardInset) {
+function place(left: number, top: number, anchor: Partial<CommentCardAnchor> = {}, inset?: CommentCardInset, height = 200) {
   return placeCommentCard({
     kind: "thread",
     anchor: { attach: "pin", rect: { left, top, right: left + 28, bottom: top + 28 }, ...anchor },
-    size: { width: 340, height: 200 },
+    size: { width: 340, height },
     viewport: { width: 800, height: 600 },
     inset,
   });
 }
 
 it("fits to the right of a pin up to the last pixel", () => {
-  expect(place(416, 60)).toEqual({ left: 452, top: 60, width: 340, corner: "top-left", origin: "0 14px" });
+  expect(place(416, 60)).toEqual({ left: 452, top: 60, width: 340, maxHeight: 584, corner: "top-left", origin: "0 14px" });
 });
 
 it("falls below a pin, then above it, pointing at the nearest corner", () => {
@@ -34,9 +34,15 @@ it("clamps both axes and changes the corner after a vertical clamp", () => {
 
 it("takes the rail width without a pointed corner and fits a narrow viewport", () => {
   expect(place(40, 70, { rail: { left: 500, width: 210 } })).toEqual({
-    left: 500, top: 70, width: 210, corner: "none", origin: "100% 0",
+    left: 500, top: 70, width: 210, maxHeight: 584, corner: "none", origin: "100% 0",
   });
   expect(place(40, 70, { rail: { left: 50, width: 900 } })).toMatchObject({ left: 8, width: 784 });
+});
+
+it("caps an oversized card between the vertical insets", () => {
+  const inset = { top: 80, bottom: 200 };
+  expect(place(100, 300, {}, inset, 360)).toMatchObject({ top: 80, maxHeight: 320, corner: "bottom-left" });
+  expect(place(100, 300, { rail: { left: 0, width: 220 } }, inset, 360)).toMatchObject({ top: 80, maxHeight: 320 });
 });
 
 it("picks the placeholder from the draft", () => {

@@ -35,7 +35,7 @@ export function placeCommentCard({ kind, anchor, size, viewport, inset = {} }: {
   size: { width: number; height: number };
   viewport: { width: number; height: number };
   inset?: CommentCardInset;
-}): { left: number; top: number; width: number; corner: CommentCardCorner; origin: string } {
+}): { left: number; top: number; width: number; maxHeight: number; corner: CommentCardCorner; origin: string } {
   const { rect, rail } = anchor;
   const minLeft = inset.left ?? gap;
   const minTop = inset.top ?? gap;
@@ -43,11 +43,12 @@ export function placeCommentCard({ kind, anchor, size, viewport, inset = {} }: {
   const bottom = viewport.height - (inset.bottom ?? gap);
   const preferred = size.width || (kind === "composer" ? 288 : 340);
   const width = Math.min(rail?.width ?? preferred, Math.max(0, right - minLeft));
-  const { height } = size;
+  const maxHeight = Math.max(0, bottom - minTop);
+  const height = Math.min(size.height, maxHeight);
   const clampLeft = (x: number) => Math.max(minLeft, Math.min(x, right - width));
   const clampTop = (y: number) => Math.max(minTop, Math.min(y, bottom - height));
 
-  if (rail) return { left: clampLeft(rail.left), top: clampTop(rect.top), width, corner: "none", origin: "100% 0" };
+  if (rail) return { left: clampLeft(rail.left), top: clampTop(rect.top), width, maxHeight, corner: "none", origin: "100% 0" };
 
   const beside = anchor.attach === "pin" && rect.right + gap + width <= right;
   const aligned = anchor.attach === "text" ? rect.left : right - width;
@@ -60,5 +61,5 @@ export function placeCommentCard({ kind, anchor, size, viewport, inset = {} }: {
   const y = (rect.top + rect.bottom) / 2 - top;
   const corner: CommentCardCorner = `${y > height / 2 ? "bottom" : "top"}-${x > width / 2 ? "right" : "left"}`;
   const origin = beside ? `0 ${y}px` : `${x}px ${y > height / 2 ? height + gap : -gap}px`;
-  return { left, top, width, corner, origin };
+  return { left, top, width, maxHeight, corner, origin };
 }

@@ -45,8 +45,10 @@ const Session = defineComponent({
 const Cards = defineComponent({
   setup() {
     const open = ref(true);
+    const tall = view === "tall-card";
     const anchor = { attach: "pin", rect: { left: 80, top: 100, right: 108, bottom: 128 } } as const;
-    const messages = ["Check this", "Done"].map((body, index) => ({
+    const bodies = tall ? Array.from({ length: 20 }, () => "Check this") : ["Check this", "Done"];
+    const messages = bodies.map((body, index) => ({
       author: ana, body, id: String(index), threadId: "one", createdAt: Date.now(), attachments: [], mentions: [],
     }));
     const thread = {
@@ -55,10 +57,15 @@ const Cards = defineComponent({
     } as const;
     return () => [
       h(CommentCard, { anchor, kind: "composer" }, () => h(CommentCardComposer, {
-        onSubmit: ({ body }) => document.body.dataset.sent = body,
+        people: [ana],
+        onSubmit: ({ body, mentions }) => {
+          document.body.dataset.sent = body;
+          document.body.dataset.mentions = JSON.stringify(mentions);
+        },
       })),
       h(Transition, () => open.value ? h(CommentCard, {
         anchor: { ...anchor, rect: { ...anchor.rect, top: 250, bottom: 278 } },
+        inset: tall ? { top: 80, bottom: 200 } : undefined,
         kind: "thread",
         onClose: () => open.value = false,
       }, () => h(CommentThread, { thread, size: "sm" })) : null),
@@ -68,4 +75,4 @@ const Cards = defineComponent({
 });
 
 const view = new URLSearchParams(location.search).get("view");
-createApp(view === "cards" ? Cards : view === "session" ? Session : Comments).use(createViteHubUI()).mount("#app");
+createApp(view === "cards" || view === "tall-card" ? Cards : view === "session" ? Session : Comments).use(createViteHubUI()).mount("#app");

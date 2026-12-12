@@ -1628,7 +1628,8 @@
       "dataAttributes": [
         "data-corner",
         "data-docked",
-        "data-kind"
+        "data-kind",
+        "data-positioned"
       ],
       "types": [
         "CommentCardProps",

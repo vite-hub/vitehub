@@ -37,6 +37,16 @@ async function openThread(page, x, y) {
 
 const near = (actual, expected, label) => assert.ok(Math.abs(actual - expected) < 1.5, `${label}: ${actual} is not ${expected}`)
 
+const paste = (field, text, file = false) => field.evaluate((element, { text, file }) => {
+  const data = new DataTransfer()
+  data.setData("text/plain", text)
+  if (file) data.items.add(new File(["<svg xmlns='http://www.w3.org/2000/svg'/>"], "sample.svg", { type: "image/svg+xml" }))
+  const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true })
+  Object.defineProperty(event, "clipboardData", { value: data })
+  element.dispatchEvent(event)
+  return event.defaultPrevented
+}, { text, file })
+
 for (const [name, type] of [["chromium", chromium], ["firefox", firefox], ["webkit", webkit]]) {
   describe(name, async () => {
     const browser = await type.launch()
@@ -117,24 +127,52 @@ for (const [name, type] of [["chromium", chromium], ["firefox", firefox], ["webk
       const composer = page.getByLabel("New comment", { exact: true })
       const field = composer.locator("textarea")
       await field.fill("abc")
-      const paste = (text, file = false) => field.evaluate((element, { text, file }) => {
+      await field.evaluate(element => {
         element.maxLength = 6
         element.setSelectionRange(1, 2)
-        const data = new DataTransfer()
-        data.setData("text/plain", text)
-        if (file) data.items.add(new File(["<svg xmlns='http://www.w3.org/2000/svg'/>"], "sample.svg", { type: "image/svg+xml" }))
-        const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true })
-        Object.defineProperty(event, "clipboardData", { value: data })
-        element.dispatchEvent(event)
-        return document.body.dataset.sent
-      }, { text, file })
-      assert.equal(await paste("See https://example.org"), undefined)
-      assert.equal(await paste("x\r\ny😀"), "ax\nyc")
-      assert.equal(await paste("photo", true), "ax\nyc")
+      })
+      for (const link of ["See https://example.org", "mailto:help@example.org", "[See the guide](/docs/guide)"]) {
+        assert.equal(await paste(field, link), false)
+        assert.equal(await page.locator("body").getAttribute("data-sent"), null)
+      }
+      assert.equal(await paste(field, "x\r\ny😀"), true)
+      await page.waitForFunction(() => document.body.dataset.sent === "ax\nyc")
+      await paste(field, "photo", true)
       await composer.locator("[data-expanded]").waitFor()
+      assert.equal(await page.locator("body").getAttribute("data-sent"), "ax\nyc")
       assert.equal(await field.getAttribute("placeholder"), "Add a note (optional)")
       assert.equal(await composer.evaluate(el => getComputedStyle(el).maxHeight), "384px")
       assert.equal(await composer.evaluate(el => getComputedStyle(el).overflowY), "auto")
+      assert.deepEqual(errors, [])
+      await page.close()
+    })
+
+    test("sends pasted text without a mention that the paste replaced", async () => {
+      const { page, errors } = await open("cards")
+      const field = page.getByLabel("New comment", { exact: true }).locator("textarea")
+      await field.fill("@An")
+      await page.getByRole("option", { name: "Ana Ruiz" }).click()
+      assert.equal((await field.inputValue()).trim(), "@Ana Ruiz")
+      await field.selectText()
+      assert.equal(await paste(field, " Replacement "), true)
+      await page.waitForFunction(() => document.body.dataset.sent === "Replacement")
+      assert.equal(await page.locator("body").getAttribute("data-mentions"), "[]")
+      assert.deepEqual(errors, [])
+      await page.close()
+    })
+
+    test("keeps a tall thread within the vertical insets and scrolls messages", async () => {
+      const { page, errors } = await open("tall-card", { width: 800, height: 600 })
+      await page.emulateMedia({ reducedMotion: "reduce" })
+      const thread = page.getByRole("dialog", { name: "Comment thread", exact: true })
+      await page.waitForFunction(() => document.querySelector('[data-kind="thread"]').style.top === "80px")
+      const box = await thread.boundingBox()
+      near(box.y, 80, "top")
+      near(box.y + box.height, 400, "bottom")
+      assert.equal(await thread.locator("[data-slot=comment-thread-messages]").evaluate(element => {
+        element.scrollTop = element.scrollHeight
+        return element.scrollTop > 0
+      }), true)
       assert.deepEqual(errors, [])
       await page.close()
     })

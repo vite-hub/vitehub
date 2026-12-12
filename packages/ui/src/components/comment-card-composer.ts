@@ -3,7 +3,7 @@
  * Only plain text without links sends on paste. Files stay with CommentComposer.
  */
 import type { CommentUser } from "@vite-hub/comments/client";
-import { defineComponent, type ExtractPublicPropTypes, h, type PropType, ref, type SlotsType } from "vue";
+import { defineComponent, type ExtractPublicPropTypes, h, nextTick, type PropType, ref, type SlotsType } from "vue";
 import { commentPlaceholder, type PlaceholderContext } from "../headless/comment-card.ts";
 import { draftModel } from "../internal/comment-draft.ts";
 import { CommentComposer, type CommentComposerSlots, type CommentComposerSubmit } from "./comment-composer.ts";
@@ -18,6 +18,11 @@ function afterPaste(field: HTMLTextAreaElement, pasted: string) {
     inserted = inserted.slice(0, room);
   }
   return inserted ? prefix + inserted + suffix : field.value;
+}
+
+function containsLink(text: string) {
+  return /\b(?:[a-z][a-z\d+.-]*:\/\/|www\.|mailto:|tel:|sms:)\S/i.test(text)
+    || /\[[^\]\n]*\]\s*(?:\([^\n)]*\)|\[[^\]\n]*\])|<[^<>\s@]+@[^<>\s@]+>/u.test(text);
 }
 
 // SAFETY: Both mention models hold the string IDs emitted by CommentComposer.
@@ -77,12 +82,15 @@ export const CommentCardComposer = defineComponent({
       const data = event.clipboardData;
       if (props.busy || !(field instanceof HTMLTextAreaElement) || field.closest("[data-suggestion]") || !data || data.files.length) return;
       const pasted = data.getData("text/plain");
-      if (!pasted.trim() || /\b(?:https?:\/\/|www\.)\S/i.test(pasted)) return;
+      const form = field.form;
+      if (!form || !pasted.trim() || containsLink(pasted)) return;
       const text = afterPaste(field, pasted);
       if (text === field.value) return;
       event.preventDefault();
       update(text);
-      emit("submit", { body: text, files: files.value, mentions: mentions.value } satisfies CommentComposerSubmit);
+      void nextTick(() => {
+        if (form.isConnected && field.value === text) form.requestSubmit();
+      });
     }
 
     expose({
