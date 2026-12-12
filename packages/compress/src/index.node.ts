@@ -1,11 +1,12 @@
 /**
  * Contract: Node.js entry of `@vite-hub/compress`. Exports `createCompressor` backed by
- * `node:zlib` codecs and re-exports the public types.
+ * `node:zlib` codecs, `etagMatches`, and the public types.
  */
 import { createZlibCodecs } from "./codecs.node.ts"
 import { createCompressorInternal } from "./compressor.ts"
 import type { Compressor, CompressorOptions } from "./types.ts"
 
+export { matches as etagMatches } from "./etag.ts"
 export type * from "./types.ts"
 
 /** Creates a response compressor and ETag validator backed by `node:zlib`. */

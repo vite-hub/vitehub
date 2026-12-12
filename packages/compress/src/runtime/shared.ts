@@ -8,16 +8,41 @@
  */
 import type { CodecRegistry } from "../codecs.ts"
 import { createCompressorInternal, type CompressDecision, type InternalCompressor } from "../compressor.ts"
-import type { CompressPolicy } from "../types.ts"
+import { DEFAULT_ENCODINGS, DEFAULT_THRESHOLD } from "../defaults.ts"
+import type { CompressPolicy, Encoding } from "../types.ts"
 
 /** Minimal Nitro application surface needed to wrap `fetch`. */
 export interface NitroAppLike {
   fetch?: unknown
+  h3?: { fetch?: unknown }
 }
 
 /** Resolved compression policy passed by the generated Nitro plugin to `installCompress`. */
 export interface CompressInstallOptions extends CompressPolicy {
   dev?: boolean
+}
+
+/** Partial options accepted by the public `@vite-hub/compress/nitro` installer. */
+export interface InstallCompressOptions {
+  compressor?: CompressPolicy["compressor"]
+  dev?: boolean
+  encodings?: readonly Encoding[]
+  etag?: boolean
+  exclude?: readonly string[]
+  threshold?: number
+}
+
+/** Resolves partial Nitro installer options using production or dev defaults. */
+export function resolveNitroInstallOptions(options: InstallCompressOptions = {}): CompressInstallOptions {
+  const dev = options.dev === true
+  return {
+    compressor: options.compressor ?? (dev ? "off" : "server"),
+    dev,
+    encodings: options.encodings ? [...options.encodings] : [...DEFAULT_ENCODINGS],
+    etag: options.etag ?? true,
+    exclude: options.exclude ? [...options.exclude] : [],
+    threshold: options.threshold ?? DEFAULT_THRESHOLD,
+  }
 }
 
 type FetchHandler = (this: unknown, request: Request, ...rest: unknown[]) => Response | Promise<Response>
@@ -90,7 +115,8 @@ export function installCompressWithCodecs(
   const activeEncodings = options.compressor === "server" ? options.encodings : []
   if (!options.etag && activeEncodings.length === 0) return
 
-  const originalFetch = nitroApp.fetch
+  const target = nitroApp.h3 && isFetchHandler(nitroApp.h3.fetch) ? nitroApp.h3 : nitroApp
+  const originalFetch = target.fetch
   if (!isFetchHandler(originalFetch)) return
 
   const dev = options.dev === true
@@ -120,8 +146,8 @@ export function installCompressWithCodecs(
     return { compressor, devFallback }
   }
 
-  nitroApp.fetch = async function wrappedFetch(this: unknown, request: Request, ...rest: unknown[]): Promise<Response> {
-    const receiver = this ?? nitroApp
+  target.fetch = async function wrappedFetch(this: unknown, request: Request, ...rest: unknown[]): Promise<Response> {
+    const receiver = this ?? target
     const callUpstream = () => originalFetch.call(receiver, request, ...rest)
 
     if (!isExternalRequest(request)) return callUpstream()

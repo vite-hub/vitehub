@@ -32,6 +32,8 @@ export default defineConfig({
     entry: [
       "src/index.ts",
       "src/index.node.ts",
+      "src/nitro.ts",
+      "src/nitro.node.ts",
       "src/operations.ts",
       "src/runtime/install.ts",
       "src/runtime/install.node.ts",

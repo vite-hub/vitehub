@@ -16,10 +16,10 @@ export function weaken(tag: string): string {
 }
 
 /** Whether `If-None-Match` matches the tag by weak comparison (RFC 9110 section 13.1.2). */
-export function matches(header: string, tag: string): boolean {
-  if (header.trim() === "*") return true
-  const opaque = strip(tag)
-  for (const [candidate] of header.matchAll(/(?:W\/)?"[^"]*"/g)) {
+export function matches(ifNoneMatch: string, etag: string): boolean {
+  if (ifNoneMatch.trim() === "*") return true
+  const opaque = strip(etag)
+  for (const [candidate] of ifNoneMatch.matchAll(/(?:W\/)?"[^"]*"/g)) {
     if (strip(candidate) === opaque) return true
   }
   return false

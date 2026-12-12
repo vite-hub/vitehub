@@ -3,9 +3,11 @@ import { describe, expectTypeOf, it } from "vitest"
 import type { Plugin } from "vite"
 
 import type * as RootEntry from "../src/index.ts"
+import { installCompress as installPublicNodeCompress } from "../src/nitro.node.ts"
+import { installCompress as installPublicWebCompress } from "../src/nitro.ts"
 import { installCompress as installNodeCompress } from "../src/runtime/install.node.ts"
 import { installCompress as installWebCompress } from "../src/runtime/install.ts"
-import type { CompressInstallOptions, NitroAppLike } from "../src/runtime/shared.ts"
+import type { CompressInstallOptions, InstallCompressOptions, NitroAppLike } from "../src/runtime/shared.ts"
 import type {
   CompressMode,
   CompressOption,
@@ -50,7 +52,8 @@ describe("@vite-hub/compress types", () => {
       threshold: number
     }>()
     expectTypeOf<CompressInstallOptions>().toMatchTypeOf<CompressPolicy & { dev?: boolean }>()
-    expectTypeOf<keyof typeof RootEntry>().toEqualTypeOf<"createCompressor">()
+    expectTypeOf<keyof typeof RootEntry>().toEqualTypeOf<"createCompressor" | "etagMatches">()
+    expectTypeOf<typeof RootEntry.etagMatches>().toEqualTypeOf<(ifNoneMatch: string, etag: string) => boolean>()
     expectTypeOf<Compressor>().toEqualTypeOf<{
       respond(request: Request, response: Response): Promise<Response>
     }>()
@@ -69,6 +72,8 @@ describe("@vite-hub/compress types", () => {
     expectTypeOf(hubCompress).toEqualTypeOf<(options?: CompressOption, context?: HubCompressContext) => Plugin[]>()
     expectTypeOf(installWebCompress).toEqualTypeOf<(nitroApp: NitroAppLike, options: CompressInstallOptions) => void>()
     expectTypeOf(installNodeCompress).toEqualTypeOf<(nitroApp: NitroAppLike, options: CompressInstallOptions) => void>()
+    expectTypeOf(installPublicWebCompress).toEqualTypeOf<(nitroApp: NitroAppLike, options?: InstallCompressOptions) => void>()
+    expectTypeOf(installPublicNodeCompress).toEqualTypeOf<(nitroApp: NitroAppLike, options?: InstallCompressOptions) => void>()
 
     const plan: ResolvedCompressPlan | undefined = resolveCompressPlan({ mode: "auto" }, "node")
     if (plan) {
