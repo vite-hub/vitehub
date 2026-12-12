@@ -358,7 +358,7 @@ describe("composer attachments", () => {
   const shot = new File(["png"], "shot.png", { type: "image/png" });
   const notes = new File(["text"], "notes.txt", { type: "text/plain" });
 
-  it("revokes previews a moment after a controlled file list is cleared or mutated, and at once on unmount", async () => {
+  it("keeps each removed preview for its own grace period and clears pending previews on unmount", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     onTestFinished(() => { vi.useRealTimers(); });
     const files = ref([shot, notes]);
@@ -368,16 +368,18 @@ describe("composer attachments", () => {
     files.value.splice(0, 1);
     await flushPromises();
     expect(URL.revokeObjectURL).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1000);
-    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(500);
     files.value = [];
     await flushPromises();
-    vi.advanceTimersByTime(1000);
-    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(500);
+    expect(vi.mocked(URL.revokeObjectURL).mock.calls).toEqual([["blob:test/1"]]);
     files.value = [shot];
     await flushPromises();
     expect(URL.createObjectURL).toHaveBeenCalledTimes(3);
     wrapper.unmount();
+    expect(vi.mocked(URL.revokeObjectURL).mock.calls).toEqual([["blob:test/1"], ["blob:test/2"], ["blob:test/3"]]);
+    vi.advanceTimersByTime(1000);
     expect(URL.revokeObjectURL).toHaveBeenCalledTimes(3);
   });
 
