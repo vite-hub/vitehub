@@ -116,6 +116,7 @@ the same behavior.
 | `vite-hub/channels/adapters` | Every Channel adapter: `webhook()`, `stripe()`, `bluesky()`, `slack()`, `teams()`, `discord()`, `telegram()`, `github()`, `gitlab()`, `forgejo()`, and `gmail()`. It does not load `@vite-hub/agent`. `webChat()`, `channelAdapter()`, and the pull request triggers come from `vite-hub/agent/channels`. |
 | `vite-hub/comments` | `defineComments()` for `server/comments.ts`, as the `comments` export or the default export. One definition runs the overlay, Comments API, presence, MCP, and [comment operations](/docs/comments/operations/get-started). |
 | `vite-hub/comments/anchor`, `vite-hub/comments/database`, and `vite-hub/comments/runtime` | Browser pin anchors, the Comments tables, and the API handler and Nitro plugin that generated output imports. |
+| `vite-hub/comments/card.js` | `mountCommentCard(target, options)` renders a comment card in an element or shadow root. Call `show(view)` to open a composer or thread, `show(null)` to close it, and `unmount()` to remove it. |
 | `vite-hub/comments/client`, `vite-hub/comments/rpc`, `vite-hub/comments/server`, and `vite-hub/comments/database/postgres` | The operations browser client and anchors, RPC transport, server runtime, and Postgres tables. |
 | `vite-hub/comments/testing` | `createMemoryTransport()`: comments in memory, for tests and examples. |
 | `vite-hub/compress` | [`createCompressor()`](/docs/compress/server-api): standalone HTTP response compression (`zstd`, `br`, `gzip`) and weak ETag / `304` handling for Fetch responses. Re-exports `@vite-hub/compress`. |
@@ -137,6 +138,7 @@ the same behavior.
 | `vite-hub/database/cloudflare` | `useDatabaseBinding()` and the D1 binding types, for code that runs on a Cloudflare Worker. |
 | `vite-hub/database/postgres` | `getPostgresConnectionUrl()`, the URL that a Postgres Database connects with. |
 | `vite-hub/database/schedule-storage` | `useScheduleStorage()`, the Database storage that Schedule uses. |
+| `vite-hub/events` | `on()`, `emit()`, `stageEvent()`, and `useEvents()` for [Database events](/docs/database/events). Re-exports `@vite-hub/database/events`. |
 | `vite-hub/env` | Env Declaration helpers, presets, `defineEnvProvider()`, purpose-bound `seal()` and `unseal()`, `parseSchema()`, `SecretEnv`, and generated Env access (`useServerEnv()`, `usePublicEnv()`, `loadServerEnv()`, `deriveSecret()`). |
 | `vite-hub/env/server` | Resolve, load, describe, or inspect an explicit Server Env registry. |
 | `vite-hub/env/bridge` | Runtime credential replacement, scoped grants, durable activity, the authentication adapter `createEnvAuthenticator()`, and the management handler `createEnvBridgeHandler()`. |

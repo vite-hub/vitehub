@@ -27,11 +27,13 @@ async function openThread(page, x, y) {
     window.comments.open(thread)
     await new Promise(requestAnimationFrame)
     await new Promise(requestAnimationFrame)
-    const item = document.querySelector("[data-slot=comment-layer-item]:has(> [data-slot=comment-layer-popover]:not([data-preview]))")
-    const card = item.querySelector(":scope > [data-slot=comment-layer-popover]").getBoundingClientRect()
-    const at = item.getBoundingClientRect()
-    const flip = ["x", "y"].filter(axis => item.getAttribute(`data-flip-${axis}`) === "true").join("") || "none"
-    return { card: { left: card.left, top: card.top, right: card.right, bottom: card.bottom, height: card.height }, flip, spot: { x: at.left, y: at.top } }
+    const element = document.querySelector("[data-slot=comment-card]:not([data-preview])")
+    await Promise.all(element.getAnimations().map(animation => animation.finished))
+    await document.fonts.ready
+    await new Promise(requestAnimationFrame)
+    const { left, top, right, bottom } = element.getBoundingClientRect()
+    const pin = document.querySelector("[data-slot=comment-pin][data-active]").getBoundingClientRect()
+    return { card: { left, top, right, bottom }, corner: element.dataset.corner, pin: pin.toJSON() }
   }, [x, y])
 }
 
@@ -40,7 +42,7 @@ const near = (actual, expected, label) => assert.ok(Math.abs(actual - expected) 
 const paste = (field, text, file = false) => field.evaluate((element, { text, file }) => {
   const data = new DataTransfer()
   data.setData("text/plain", text)
-  if (file) data.items.add(new File(["<svg xmlns='http://www.w3.org/2000/svg'/>"], "sample.svg", { type: "image/svg+xml" }))
+  if (file) data.items.add(new File(["<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><rect width='32' height='32'/></svg>"], "sample.svg", { type: "image/svg+xml" }))
   const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true })
   Object.defineProperty(event, "clipboardData", { value: data })
   element.dispatchEvent(event)
@@ -78,7 +80,7 @@ for (const [name, type] of [["chromium", chromium], ["firefox", firefox], ["webk
       assert.equal(await style(composer, "transformOrigin"), "0px 14px")
       assert.equal(await style(composer, "borderRadius"), "6px 18px 18px")
       assert.equal(await style(composer, "animationDuration"), "0.15s")
-      assert.equal(await style(composer, "maxHeight"), "none")
+      assert.equal(await style(composer, "maxHeight"), "784px")
       const shadow = await style(composer, "boxShadow")
       assert.match(shadow, /0\.06\) 0px 0px 0px 1px/)
       assert.match(shadow, /0\.06\) 0px 2px 4px/)
@@ -161,6 +163,44 @@ for (const [name, type] of [["chromium", chromium], ["firefox", firefox], ["webk
       await page.close()
     })
 
+    for (const [label, view, kind] of [
+      ["pinned draft", "attachment-pin", "composer"],
+      ["margin draft", "attachment-margin", "composer"],
+      ["thread reply", "attachment-pin", "thread"],
+    ]) {
+      test(`can preview and remove an image in a ${label}`, async (t) => {
+        const { page, errors } = await open(view)
+        t.after(() => page.close())
+        await page.emulateMedia({ reducedMotion: "reduce" })
+        await page.waitForFunction(() => window.comments)
+        if (kind === "thread") await openThread(page, 200, 350)
+        else await page.evaluate(() => {
+          const spot = document.querySelector("#spot")
+          Object.assign(spot.style, { left: "200px", top: "350px" })
+          window.comments.startDraft(spot, { point: { x: 200, y: 350 } })
+        })
+        const card = page.locator(`[data-slot=comment-card][data-kind=${kind}]:not([data-preview])`)
+        const form = card.locator("[data-slot=comment-composer]")
+        assert.equal(await form.getAttribute("data-size"), "md")
+        if (view !== "attachment-margin") await card.locator("xpath=self::*[@data-positioned]").waitFor()
+        assert.equal(await card.getAttribute("data-positioned") !== null, view !== "attachment-margin")
+        await paste(form.locator("textarea"), "", true)
+        const maxHeight = await card.evaluate(element => getComputedStyle(element).maxHeight)
+        assert.notEqual(maxHeight, "none")
+        await card.getByRole("button", { name: /Show .*picture/ }).hover()
+        const preview = card.getByRole("button", { name: "Preview sample.svg" })
+        await preview.click()
+        const dialog = page.getByRole("dialog", { name: "sample.svg", exact: true })
+        await dialog.waitFor()
+        assert.equal(await card.evaluate(element => getComputedStyle(element).maxHeight), maxHeight)
+        await page.keyboard.press("Escape")
+        await dialog.waitFor({ state: "detached" })
+        await card.getByRole("button", { name: "Remove sample.svg" }).click()
+        await card.locator("[data-slot=comment-image-stack]").waitFor({ state: "detached" })
+        assert.deepEqual(errors, [])
+      })
+    }
+
     test("keeps a tall thread within the vertical insets and scrolls messages", async () => {
       const { page, errors } = await open("tall-card", { width: 800, height: 600 })
       await page.emulateMedia({ reducedMotion: "reduce" })
@@ -177,96 +217,52 @@ for (const [name, type] of [["chromium", chromium], ["firefox", firefox], ["webk
       await page.close()
     })
 
-    test("the browser supports CSS anchor positioning", async () => {
-      const { page } = await open("comments")
-      assert.equal(await page.evaluate(() => CSS.supports("anchor-name: --a")), true)
-      await page.close()
-    })
+    for (const [label, x, y, corner] of [
+      ["beside the pin", 200, 160, "top-left"],
+      ["beside the pin when a short thread fits", 200, 500, "top-left"],
+      ["below the pin at the right edge", 1200, 160, "top-right"],
+      ["beside the pin at the bottom edge", 200, 760, "bottom-left"],
+      ["above the pin in the bottom right", 1200, 760, "bottom-right"],
+    ]) {
+      test(`opens the thread ${label}`, async () => {
+        const { page, errors } = await open("comments")
+        await page.waitForFunction(() => window.comments)
+        const { card, corner: actual, pin } = await openThread(page, x, y)
+        assert.equal(actual, corner)
+        if (corner.endsWith("left")) near(card.left, pin.right + 8, "left")
+        else near(card.right, 1280 - 8, "right")
+        if (corner === "bottom-right") near(card.bottom, pin.top - 8, "bottom")
+        else if (corner === "bottom-left") near(card.bottom, 800 - 8, "bottom")
+        else near(card.top, corner === "top-right" ? pin.bottom + 8 : pin.top, "top")
+        await shot(page, `card-${x}-${y}`)
+        assert.deepEqual(errors, [])
+        await page.close()
+      })
+    }
 
-    test("a thread's card opens under its pin and to the right where it fits, with its small corner at the pin", async () => {
-      const { page, errors } = await open("comments")
-      await page.waitForFunction(() => window.comments)
-      const { card, flip, spot } = await openThread(page, 200, 160)
-      near(card.left, spot.x + 8, "left")
-      near(card.top, spot.y + 8, "top")
-      assert.equal(flip, "none")
-      await shot(page, "card-below-right")
-      assert.deepEqual(errors, [])
-      await page.close()
-    })
-
-    test("a card that fits under its pin stays there, though the guessed 420px card would not", async () => {
-      const { page } = await open("comments")
-      await page.waitForFunction(() => window.comments)
-      const { card, flip, spot } = await openThread(page, 200, 500)
-      assert.ok(spot.y + 420 > 800, "the spot is where the size guess flips the card")
-      assert.ok(card.bottom <= 800 - 8, `the card fits (${card.bottom})`)
-      near(card.top, spot.y + 8, "top")
-      assert.equal(flip, "none")
-      await page.close()
-    })
-
-    test("near the right edge, the card opens to the left of its pin", async () => {
-      const { page } = await open("comments")
-      await page.waitForFunction(() => window.comments)
-      const { card, flip, spot } = await openThread(page, 1200, 160)
-      near(card.right, spot.x - 8, "right")
-      near(card.top, spot.y + 8, "top")
-      assert.equal(flip, "x")
-      await shot(page, "card-right-edge")
-      await page.close()
-    })
-
-    test("near the bottom edge, the card opens above its pin", async () => {
-      const { page } = await open("comments")
-      await page.waitForFunction(() => window.comments)
-      const { card, flip, spot } = await openThread(page, 200, 760)
-      near(card.left, spot.x + 8, "left")
-      near(card.bottom, spot.y - 40, "bottom")
-      assert.equal(flip, "y")
-      await shot(page, "card-bottom-edge")
-      await page.close()
-    })
-
-    test("in the bottom right corner, the card opens above its pin and to the left", async () => {
-      const { page } = await open("comments")
-      await page.waitForFunction(() => window.comments)
-      const { card, flip, spot } = await openThread(page, 1200, 760)
-      near(card.right, spot.x - 8, "right")
-      near(card.bottom, spot.y - 40, "bottom")
-      assert.equal(flip, "xy")
-      await shot(page, "card-corner")
-      await page.close()
-    })
-
-    test("an open card moves to the left of its pin when the screen gets narrower, and its corner follows", async () => {
+    test("an open card follows its pin when the screen gets narrower", async () => {
       const { page } = await open("comments")
       await page.waitForFunction(() => window.comments)
       const wide = await openThread(page, 700, 160)
-      near(wide.card.left, wide.spot.x + 8, "left at 1280px")
-      assert.equal(wide.flip, "none")
+      near(wide.card.left, wide.pin.right + 8, "left at 1280px")
       await page.setViewportSize({ width: 900, height: 800 })
-      const opened = "[data-slot=comment-layer-item]:has(> [data-slot=comment-layer-popover]:not([data-preview]))"
-      await page.waitForFunction(opened => document.querySelector(opened)?.getAttribute("data-flip-x") === "true", opened)
-      const narrow = await page.evaluate((opened) => {
-        const item = document.querySelector(opened)
-        return { right: item.querySelector(":scope > [data-slot=comment-layer-popover]").getBoundingClientRect().right, spot: item.getBoundingClientRect().left }
-      }, opened)
-      near(narrow.right, narrow.spot - 8, "right at 900px")
+      const narrow = page.locator("[data-slot=comment-card][data-corner=top-left]")
+      await page.waitForFunction(() => document.querySelector("[data-slot=comment-card]")?.style.left === "552px")
+      near((await narrow.boundingBox()).y, wide.pin.bottom + 8, "top at 900px")
       await page.close()
     })
 
-    test("on a phone, the card stays inside the screen", async () => {
+    test("on a phone, the card stays inside the screen and points at the pin", async () => {
       const { page } = await open("comments", { width: 375, height: 700 })
       await page.waitForFunction(() => window.comments)
-      for (const [x, side] of [[40, "none"], [180, "none"], [340, "x"]]) {
-        const { card, flip, spot } = await openThread(page, x, 160)
+      for (const [x, side] of [[40, "top-left"], [180, "top-left"], [340, "top-right"]]) {
+        const { card, corner, pin } = await openThread(page, x, 160)
         assert.ok(card.left >= 8 - 1 && card.right <= 375 - 8 + 1, `x=${x}: ${card.left}, ${card.right}`)
-        near(card.top, spot.y + 8, `x=${x} top`)
-        assert.equal(flip, side, `x=${x} corner`)
+        near(card.top, pin.bottom + 8, `x=${x} top`)
+        assert.equal(corner, side, `x=${x} corner`)
+        await shot(page, `card-phone-${x}`)
         await page.evaluate(() => window.comments.close())
       }
-      await shot(page, "card-phone")
       await page.close()
     })
 

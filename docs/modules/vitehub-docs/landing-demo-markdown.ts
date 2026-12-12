@@ -1,5 +1,5 @@
 import { langOfPath } from "../../app/utils/highlight-plain";
-import { isLandingDemoName, landingDemos } from "../../app/utils/landing-demo";
+import { demoPanes, demoTabs, isLandingDemoName, landingDemos } from "../../app/utils/landing-demo";
 
 function envExamples() {
   const { config, files } = landingDemos.env;
@@ -22,8 +22,9 @@ document.title = appName`,
 export function expandLandingDemos(markdown: string): string {
   return markdown.replace(/^(::product-hero\{[^\n]*\}\r?\n)(?:---[ \t]*\r?\n[\s\S]*?^---[ \t]*\r?\n)?[ \t]+:landing-demo\{name="([\w-]+)"\}\r?\n(::[ \t]*$)/m, (hero, open: string, name: string, close: string) => {
     if (!isLandingDemoName(name)) return hero;
-    if (name !== "env" && name !== "sync" && name !== "auth" && name !== "forms" && name !== "realtime" && name !== "email" && name !== "workflows" && name !== "gateways" && name !== "daemon" && name !== "forge" && name !== "browser" && name !== "schedule" && name !== "sandbox" && name !== "device" && name !== "rate-limit") return `${open}${close}`;
-    const files = name === "env" ? envExamples() : [...landingDemos[name].files];
+    if (name !== "env" && name !== "sync" && name !== "auth" && name !== "forms" && name !== "realtime" && name !== "email" && name !== "webhooks" && name !== "workflows" && name !== "gateways" && name !== "daemon" && name !== "forge" && name !== "browser" && name !== "schedule" && name !== "sandbox" && name !== "device" && name !== "rate-limit" && name !== "shell" && name !== "database") return `${open}${close}`;
+    const spec = landingDemos[name];
+    const files = name === "env" ? envExamples() : name === "database" ? demoPanes(demoTabs(spec).tabs) : [...spec.files];
     const config = name === "email" || name === "schedule" || name === "device" || name === "rate-limit" || name === "sync" ? landingDemos[name].config : undefined;
     if (config) files.push({ path: "nuxt.config.ts", code: config.nuxt }, { path: "vite.config.ts", code: config.vite });
     const blocks = files.map(({ path, code }) => {

@@ -10,6 +10,12 @@ import { listWorkspacePackageInfos } from "../packages/internal/src/workspace-in
 import { packageDir, packageInfos, packageManifestSchema, readPackageManifest, repoRoot, toRepoPath, walkFiles } from "./utils/repo"
 
 describe("public package export contracts", () => {
+  it("uses the Database peer for the Events API and its declarations", () => {
+    const contract = publicPackageExportContracts.find(entry => entry.specifier === "vite-hub/events")
+    expect(contract?.optionalRuntimePeers).toEqual(["@vite-hub/database"])
+    expect(contract?.optionalDeclarationPeers).toEqual(["@vite-hub/database"])
+  })
+
   it("exports Observability only from vite-hub/observability, with its optional peers", () => {
     const exports = readPackageManifest("vite-hub").exports
     expect(exports?.["./agent/observability"]).toBeUndefined()

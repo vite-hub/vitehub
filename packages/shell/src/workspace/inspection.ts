@@ -1,7 +1,7 @@
 import { posix } from "node:path"
 
 import { createJustBashDriver } from "../providers/just-bash.ts"
-import { ShellSessionCore } from "../runtime/session.ts"
+import { normalizeLimit, ShellSessionCore } from "../runtime/session.ts"
 import { analyzeWorkspaceInspectionCommand } from "./command-analysis.ts"
 import { devNullPath, workspaceMountPoint } from "./filesystem.ts"
 import { cleanWorkspaceShellPath } from "./path.ts"
@@ -36,7 +36,7 @@ export async function runWorkspaceInspectionCommand(
   throwIfAborted(options.signal)
   const maxOutputLength = options.maxOutputLength === undefined
     ? 30_000
-    : normalizeOutputLength(options.maxOutputLength)
+    : normalizeLimit(options.maxOutputLength)
   const timeout = options.timeout ?? 30_000
   const driver = options.driver && options.networkGrants && await usesWorkspaceNetworkGrant(command)
     ? undefined
@@ -103,12 +103,6 @@ function limitInspectionObservation(observation: ShellObservation, maxLength: nu
     stderr: boundedError.stdout,
     outputTruncated: true,
   }
-}
-
-function normalizeOutputLength(value: number | undefined): number | undefined {
-  if (value === undefined) return undefined
-  if (value === Number.POSITIVE_INFINITY) return undefined
-  return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0
 }
 
 async function withInspectionTimeout(timeout: number, callerSignal: AbortSignal | undefined, run: (signal: AbortSignal) => Promise<ShellObservation | undefined>, command: string, cwd?: string) {

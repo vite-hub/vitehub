@@ -60,6 +60,10 @@ JSDoc on exported API and comments that a tool reads, such as `@ts-expect-error`
 
 Name a new catalog code `<PREFIX>_<WHAT_FAILED>`, such as `AUTH_FORWARD_AUTH_INCOMPLETE`, and put its key in alphabetical order in its catalog group, so concurrent pull requests edit different lines. Published numbered codes, such as `AUTH_C0068`, keep their names. Write the `why` and `fix` in the catalog; put more text in `docs/diagnostics/<CODE>.md`.
 
+## Library ownership
+
+Use an existing library API first. When a bug reproduces outside this app in a library primarily authored by onmax, add a regression test and fix it in the library. Improve an existing owner PR or open one, then pin and verify the consumer. Link the changes where visibility allows. Install [library-ownership](https://github.com/onmax/comark-ui/blob/main/skills/library-ownership/SKILL.md) with `npx skills add onmax/comark-ui --skill library-ownership`.
+
 ## Before you push
 
 Read the nearest package README. Trace a contract change from configuration through generated output, runtime behavior, and consumers, on every affected host, provider, and configuration form. Pick focused checks with [CONTRIBUTING.md](CONTRIBUTING.md#verify-the-changed-behavior); run the repository-wide `vp run verify` only when the task needs it. CI must not be the first check of your change.
@@ -81,6 +85,7 @@ Automated reviewers read this section. The Babysitter fixes P0 and P1 findings a
 - Report defects only: P0 (security hole, data loss, broken main path) and P1 (real bug on a supported path, broken documented contract). Do not post style, naming, wording or cleanup comments.
 - Post a P2 (edge case, missing test, docs gap) only when the fix is small and inside the PR's scope. Code that the PR did not change is "Pre-existing" and P2 at most.
 - A case that needs a forged or hostile runtime object is not a finding. Examples: a fake `Request`, a Proxy, a getter that throws, a patched prototype. Report such a case only when the value comes from outside the process (request body, webhook payload, file, model output, user configuration) and the code does not parse it at that boundary. Do not ask for a guard against input that no caller produces.
+- When shared behavior changes, consult [library-ownership](https://github.com/onmax/comark-ui/blob/main/skills/library-ownership/SKILL.md) on comark-ui’s main branch if available. Only flag a misplaced fix or missing companion change for a library primarily authored by onmax in `onmax`, `vite-hub` or `words-with-agents`. Cite the diff, the failure you reproduced without the app, the owner and the missing change. Skip app-specific behavior, forks and third parties, including Comark core, Nuxt, Nitro and H3. Keep private details and links out of public reviews.
 - Name the bug class and list every instance in the diff in one comment, so the author fixes the class once.
 - On a re-review, review only the commits since your last review. Do not repeat a finding that is already on the PR, and do not report a new case of a class that is already reported.
 - When the new commits only merge the base branch, report nothing unless the merge changed lines that the PR adds or changes.

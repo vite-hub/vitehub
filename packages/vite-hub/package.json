@@ -321,6 +321,10 @@
       "import": "./dist/comments.js",
       "default": "./dist/comments.js"
     },
+    "./comments/card.js": {
+      "types": "./dist/comments/card.d.ts",
+      "default": "./dist/comments/card.js"
+    },
     "./comments/client": {
       "types": "./dist/comments/client.d.ts",
       "import": "./dist/comments/client.js",
@@ -600,6 +604,11 @@
       "types": "./dist/env/vite.d.ts",
       "import": "./dist/env/vite.js",
       "default": "./dist/env/vite.js"
+    },
+    "./events": {
+      "types": "./dist/events.d.ts",
+      "import": "./dist/events.js",
+      "default": "./dist/events.js"
     },
     "./forge": {
       "types": "./dist/forge.d.ts",

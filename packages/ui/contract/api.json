@@ -1650,6 +1650,16 @@
           "required": false
         },
         {
+          "name": "attachments",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "autofocus",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
           "name": "busy",
           "type": "boolean | undefined",
           "required": false
@@ -1688,6 +1698,11 @@
           "required": false
         },
         {
+          "name": "guard",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
           "name": "mentions",
           "type": "string[] | undefined",
           "required": false
@@ -1701,6 +1716,16 @@
           "name": "people",
           "type": "CommentUser[] | undefined",
           "required": false
+        },
+        {
+          "name": "size",
+          "type": "CommentComposerSize | undefined",
+          "required": false,
+          "values": [
+            "md",
+            "sm"
+          ],
+          "default": "\"sm\""
         },
         {
           "name": "user",
@@ -2107,19 +2132,15 @@
         "comment-layer"
       ],
       "dataAttributes": [
-        "data-above",
         "data-active",
         "data-comments-ui",
         "data-corner",
         "data-draft",
-        "data-flip-x",
-        "data-flip-y",
         "data-floating",
         "data-kind",
         "data-leaving",
         "data-margin",
         "data-margin-key",
-        "data-motion-appear",
         "data-preview",
         "data-shape",
         "data-status",

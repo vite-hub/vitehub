@@ -2,6 +2,7 @@ import { smtpCapabilities } from "../capabilities.ts"
 import { emailErrorDiagnostics } from "../error-diagnostics.ts"
 import { emailProviderError, isEmailProviderError } from "../provider.ts"
 import {
+  addressList,
   addresses,
   applyUnsubscribe,
   formatAddress,
@@ -95,17 +96,13 @@ function sendFailure(cause: unknown): EmailProviderError {
   })
 }
 
-function list(value: EmailMessage["to"] | undefined): string[] | undefined {
-  return value === undefined ? undefined : addresses(value).map(formatAddress)
-}
-
 function mailOptions(message: EmailMessage) {
   return {
     from: formatAddress(addresses(message.from)[0] ?? ""),
-    to: list(message.to),
-    cc: list(message.cc),
-    bcc: list(message.bcc),
-    replyTo: list(message.replyTo),
+    to: addressList(message.to),
+    cc: addressList(message.cc),
+    bcc: addressList(message.bcc),
+    replyTo: addressList(message.replyTo),
     subject: message.subject,
     text: message.text,
     html: message.html,

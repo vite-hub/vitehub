@@ -135,6 +135,11 @@
       "import": "./dist/internal/h3.js",
       "default": "./dist/internal/h3.js"
     },
+    "./internal/hub-events": {
+      "types": "./dist/internal/hub-events.d.ts",
+      "import": "./dist/internal/hub-events.js",
+      "default": "./dist/internal/hub-events.js"
+    },
     "./internal/node": {
       "types": "./dist/internal/node.d.ts",
       "import": "./dist/internal/node.js",
