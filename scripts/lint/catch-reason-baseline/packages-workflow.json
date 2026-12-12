@@ -1,5 +1,0 @@
-{
-  "packages/workflow/src/internal/vite-build.ts": 1,
-  "packages/workflow/src/runtime/openworkflow-worker.ts": 2,
-  "packages/workflow/src/runtime/state.ts": 1
-}
