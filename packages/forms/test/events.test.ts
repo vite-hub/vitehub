@@ -3,7 +3,7 @@ import { installHubEventEmitter } from "@vite-hub/runtime/internal/hub-events"
 import { sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/libsql"
 import * as v from "valibot"
-import { afterEach, expect, it } from "vitest"
+import { afterEach, expect, it, vi } from "vitest"
 
 import { createDrizzleSqliteAdapter } from "../../database/src/runtime/drizzle-adapter.ts"
 import { createEvents, installEventListeners, installEventsSeam, on } from "../../database/src/runtime/events.ts"
@@ -26,6 +26,7 @@ function listen() {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks()
   installEventListeners({})
   installHubEventEmitter(undefined)
   calls.length = 0
@@ -47,6 +48,31 @@ it("saves one forms.submit event with ids only for a stored submission", async (
   const response = await post(defineForm({ schema }), "private words", { store: forms })
   const { id } = await response.json() as { id: string }
   expect(calls).toEqual([{ name: "forms.submit", data: { form: "contact", submission: id }, key: id, staged: false }])
+})
+
+it.each([
+  { driver: "batch", status: 201, rows: 1 },
+  { driver: "transaction", status: 500, rows: 0 },
+])("only rolls back a submission when the event is in the same transaction ($driver)", async ({ driver, status, rows }) => {
+  const client = createClient({ url: ":memory:" })
+  await client.executeMultiple(`${formsTables.join(";\n")};`)
+  const db = drizzle({ client })
+  const forms = createDrizzleFormsStore(driver === "batch" ? db : new Proxy(db, {
+    get: (target, key, receiver) => key === "batch" ? undefined : Reflect.get(target, key, receiver),
+  }))
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+  installHubEventEmitter({
+    ownsDatabase: () => true,
+    listens: () => true,
+    emit: async () => { throw new Error("event store unavailable") },
+    stage: async () => { throw new Error("a conditional write cannot stage an event") },
+  })
+  const response = await post(defineForm({ schema }), "private words", { store: forms })
+  expect(response.status).toBe(status)
+  expect(await forms.list()).toHaveLength(rows)
+  if (driver === "batch") expect(warn).toHaveBeenCalledWith(expect.stringContaining("forms.submit"))
+  else expect(warn).not.toHaveBeenCalled()
+  client.close()
 })
 
 it("does not save an outbox event for a conflict without an earlier event marker", async () => {

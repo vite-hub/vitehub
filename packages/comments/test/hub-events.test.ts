@@ -1,7 +1,7 @@
 import { createClient } from "@libsql/client"
 import { installHubEventEmitter } from "@vite-hub/runtime/internal/hub-events"
 import { drizzle } from "drizzle-orm/libsql"
-import { afterEach, expect, it } from "vitest"
+import { afterEach, expect, it, vi } from "vitest"
 
 import { createDrizzleSqliteAdapter } from "../../database/src/runtime/drizzle-adapter.ts"
 import { createEvents, installEventListeners, installEventsSeam, on } from "../../database/src/runtime/events.ts"
@@ -13,6 +13,7 @@ import { createCommentsStore } from "../src/operations-core/store.ts"
 const calls: { name: string, data: unknown, key: string | undefined, staged: boolean }[] = []
 
 afterEach(() => {
+  vi.restoreAllMocks()
   installEventListeners({})
   installHubEventEmitter(undefined)
   calls.length = 0
@@ -33,6 +34,26 @@ async function open() {
 
 const author = { id: "u1" }
 const message = (id: string) => ({ attachments: [], author, body: "private text", id, mentions: [], now: Date.now() })
+
+it.each(["batch", "statements"])("keeps committed threads and replies when their event fails after %s", async (driver) => {
+  const client = createClient({ url: ":memory:" })
+  await client.executeMultiple(`${commentsTables.join(";\n")};`)
+  const db = drizzle({ client })
+  const store = createCommentsStore(driver === "batch" ? db : new Proxy(db, {
+    get: (target, key, receiver) => key === "batch" || key === "transaction" ? undefined : Reflect.get(target, key, receiver),
+  }))
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+  installHubEventEmitter({
+    listens: () => true,
+    emit: async () => { throw new Error("event store unavailable") },
+    stage: async () => { throw new Error("cannot stage on another Database") },
+  })
+  await store.createThread({ ...message("m1"), anchor: { kind: "page" }, scope: "page:/a", subject: { kind: "page", id: "/a" }, threadId: "t1" })
+  await store.addMessage("t1", message("m2"))
+  expect((await store.getById("t1"))?.messages.map(item => item.id)).toEqual(["m1", "m2"])
+  expect(warn).toHaveBeenCalledTimes(2)
+  client.close()
+})
 
 it("stores named Database comments before delivering through the Default Database", async () => {
   const store = await open()
