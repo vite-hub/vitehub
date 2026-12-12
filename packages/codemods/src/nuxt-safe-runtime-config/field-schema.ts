@@ -189,7 +189,9 @@ function stringRejection(node: JsonObject, value: string): string | undefined {
     try {
       if (!new RegExp(node.pattern, "u").test(value)) return `the pattern ${node.pattern}`
     }
-    catch {}
+    catch {
+      // Skip invalid regular expressions in external JSON Schema patterns.
+    }
   }
   if (typeof node.format === "string") {
     const format = node.format

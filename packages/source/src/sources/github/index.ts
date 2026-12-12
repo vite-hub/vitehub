@@ -184,7 +184,9 @@ export function github(options: GitHubSourceOptions): GitHubSource {
           sparsePatterns,
         })
       }
-      catch {}
+      catch {
+        // Fall back to the full archive download when sparse git fetch fails.
+      }
     }
     return await loadArchiveFiles(token, ref, shouldInclude)
   }
