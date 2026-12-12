@@ -33,6 +33,14 @@ function generatedTable(page: string, anchor: string): string | undefined {
 }
 
 describe("support matrix and feature catalog", () => {
+  it("scopes the Agents landing to the Agent row", () => {
+    const landing = readFileSync(resolve(import.meta.dirname, "../content/docs/agents/index.md"), "utf8");
+    const rows = /^::support-matrix\{rows="([^"]+)"\}$/m.exec(landing)?.[1];
+    expect(rows).toBe("agent");
+    const selected = supportMatrixGroupsForRows(rows).flatMap((group) => group.rows);
+    expect(selected.map((row) => row.id)).toEqual(["agent"]);
+  });
+
   it("shows only Sync's supported host and driver combinations on its landing", () => {
     const rows = supportMatrixGroupsForRows(undefined, "sync").flatMap((group) => group.rows);
     expect(rows.map((row) => row.id)).toEqual(["sync"]);
