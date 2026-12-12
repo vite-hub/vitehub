@@ -3,7 +3,8 @@ import { createRequire } from "node:module"
 
 import { dirname, join, resolve } from "pathe"
 
-import { resolveConfigValue } from "../config-value.ts"
+import { readDatabaseDefinitionConnectionIsStatic } from "../config.ts"
+import { resolveConfigValue, unsetConfigValueEnvNames } from "../config-value.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { drizzlePostgresPoolOptions } from "../runtime/drizzle-postgres-options.ts"
 import { localPgliteDir, resolveLocalSqlitePath } from "../runtime/local-path.ts"
@@ -115,12 +116,26 @@ export function resolvePostgresTarget(database: ResolvedDrizzleDatabaseConfig, {
   return { kind: "postgres", url }
 }
 
+export function resolveMigrationTarget(database: ResolvedDrizzleDatabaseConfig, options: MigrationPlanOptions, file?: string) {
+  if (database.dialect !== "postgresql") return resolveSqliteTarget(database, options)
+  const { env } = options
+  const url = database.connection?.url
+  if (database.driver !== "pglite" && !resolveConfigValue(url, env)?.trim() && !env.PGHOST?.trim() && !env.PGDATABASE?.trim()) {
+    if (url !== undefined || (file && !readDatabaseDefinitionConnectionIsStatic(file))) {
+      const names = unsetConfigValueEnvNames(url, env)
+      const needs = `a value for \`connection.url\`${names.length ? ` (${names.join(" or ")})` : ""} or a Postgres destination in PGHOST or PGDATABASE`
+      throw databaseErrorDiagnostics.DATABASE_MISSING_CONNECTION({ database: database.name, needs })
+    }
+  }
+  return resolvePostgresTarget(database, options)
+}
+
 function isMemorySqliteUrl(url: string): boolean {
   return url === ":memory:"
     || /^file:(?::memory:|memory:|\/\/(?:localhost\/)?(?::memory:|memory:))/i.test(url)
 }
 
-function describeTarget(target: MigrationTarget, projectRoot: string): string {
+export function describeTarget(target: MigrationTarget, projectRoot: string): string {
   switch (target.kind) {
     case "d1-http":
       return target.proxy

@@ -261,7 +261,7 @@ Leave `driver`, `DATABASE_URL` and `PG*` unset on your computer. Development the
 - The CLI and `vitehub inspect definitions` use the same folder.
 - App tests with `vite-hub/test` get an empty in-memory PGlite with the Definition's migrations applied, again after each reset. This is true for every Postgres Definition, also with a URL or a `driver`. See [Testing](/docs/development/testing#test-a-postgres-database).
 - With the fallback, `db.$client` is a PGlite instance. Use Drizzle queries with either client. For driver methods, narrow the client first with `typeof client === 'function'`, which is true for postgres.js.
-- `vitehub database migrate` prints a line when it migrates PGlite because no connection was found.
+- Development can use PGlite when `DATABASE_URL` is unset. If the Definition declares that URL, `vitehub database migrate` requires a value, `PGHOST`, or `PGDATABASE`. Omit the URL declaration or set `driver: 'pglite'` to migrate PGlite.
 - `driver: 'postgres-js'`, `driver: 'drizzle-postgres'`, and `driver: 'node-postgres'` turn the fallback off. A missing or misspelled `DATABASE_URL` then fails with `DATABASE_MISSING_CONNECTION`, in development and in the CLI, and never migrates a local folder. Use `driver: 'postgres-js'` to keep postgres.js and its Cloudflare support.
 
 > [!NOTE]
