@@ -45,7 +45,7 @@ const open = computed(() => comments.pageThreads.value.length);
       <slot name="list-icon"><List data-slot="comment-icon" aria-hidden="true" /></slot><span>{{ open }}</span>
     </button>
     <button
-      v-if="!props.hidePageAction"
+      v-if="!props.pageComposerOnEntry"
       type="button"
       data-slot="comment-toolbar-page"
       data-comment-button=""

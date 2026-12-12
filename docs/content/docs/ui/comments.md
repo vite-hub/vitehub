@@ -64,10 +64,10 @@ The layer loads the threads of the subject, draws a pin for each, and shows a to
 
 ## How it works
 
-- `C` or the toolbar button starts comment mode. The cursor becomes a speech bubble.
+- `C` or the toolbar button starts comment mode. The cursor becomes a speech bubble. If you can comment, you can type a whole-page comment right away. While the box has focus, `C` and `Shift+C` type letters.
 - A click drops a numbered pin with your avatar and opens its composer with focus.
 - `Enter` sends. `Shift+Enter` breaks the line.
-- `Esc` in an empty composer closes it.
+- `Esc` in the empty whole-page box leaves comment mode and returns focus to the control you used. In an empty pin composer, it closes the composer.
 - `Esc` or a click outside a composer with text shakes it, and keeps the focus and text. With reduced motion, the border flashes instead.
 - `Esc` outside a composer leaves comment mode.
 - Hover a pin to preview its thread. Click it to open the thread, reply, resolve, or reopen.
@@ -81,8 +81,8 @@ The layer loads the threads of the subject, draws a pin for each, and shows a to
 - Select text, then press `C`: the comment is about that text.
 - A pin drops when the pointer goes up without moving. A touch that scrolls drops nothing.
 - In comment mode, `Enter` starts a comment on the focused element.
-- Comments on the whole page live in the island at the top center of the screen. It shows the faces and the count of the open whole-page threads. In comment mode, for people who may comment, it also says "Comment on the whole page". A click opens it as a card with those threads and a box for a new one. The box has focus when the card opened to comment. Click a thread to open it in the card, and Back returns to the list. `Esc` or a click outside closes the card, unless the box has text. The island has no pin, and it hides with the comments.
-- The trigger uses the shared press effect, and the card opens at once. Nothing moves when the page loads or with reduced motion. Set `--vh-comment-island-top` to move it down, for example under a bar at the top.
+- Comments on the whole page live in the island at the top center of the screen. It shows the faces and the count of the open whole-page threads. Click the count to open a card with those threads and a box for a new one. In comment mode, the box moves to the bottom center of the screen, above the toolbar. Click a thread to open it in the card, and Back returns to the list. `Esc` or a click outside closes the card, unless the box has text. The island has no pin, and it hides with the comments.
+- The trigger uses the shared press effect, and the card opens at once. Nothing moves when the page loads or with reduced motion. Set `--vh-comment-island-top` to move the count below a top bar and `--vh-comment-composer-bottom` to move the box above a bottom bar.
 - A draft pin has no number. The server gives it one on send.
 - A drag in comment mode draws an area, with its corners and size while the drag lasts. The comment is about that area.
 - With `placement="margin"`, every thread is a card in a column on the right edge of the screen, level with its pin. Click a card or its pin to open the thread in that card and reply there. A new comment is written there too. On a screen narrower than 900px, threads open beside their pins.
@@ -115,7 +115,7 @@ CommentPanel
 └── CommentComposer (a comment on the whole page)
 ```
 
-Every part has a `data-slot`, as in shadcn/ui: `comment-layer`, `comment-pin`, `comment-thread`, `comment-reply`, `comment-composer`, `comment-selection-bar`, `comment-mention`, `comment-list`, `comment-filters`, `comment-toolbar`, `comment-panel`, and `comment-page-island`. The island has `data-state`: `none`, `count`, `hint`, or `open`. The default styles sit in the `components` layer of `vite-hub/ui/styles.css`, so utility classes override them.
+Every part has a `data-slot`, as in shadcn/ui: `comment-layer`, `comment-pin`, `comment-thread`, `comment-reply`, `comment-composer`, `comment-selection-bar`, `comment-mention`, `comment-list`, `comment-filters`, `comment-toolbar`, `comment-panel`, and `comment-page-island`. The island has `data-state`: `none`, `count`, `compose`, or `open`. The default styles sit in the `components` layer of `vite-hub/ui/styles.css`, so utility classes override them.
 
 ## Build your own layout
 
@@ -125,7 +125,7 @@ Every part has a `data-slot`, as in shadcn/ui: `comment-layer`, `comment-pin`, `
 <template>
   <CommentLayer :client="client" :subject="subject">
     <template #default="{ comments }">
-      <CommentToolbar :comments="comments" :people="people" />
+      <CommentToolbar :comments="comments" :people="people" page-composer-on-entry />
       <CommentList :comments="comments" />
     </template>
   </CommentLayer>
@@ -850,13 +850,14 @@ Use this control in a review toolbar or as a link to a page with comments on. Th
 
 ### CommentToolbar
 
-The comment, "Comment on page", and list buttons, and the people on the page. Set `hide-page-action` if your layer already offers a whole-page composer on mode entry. Its default slot adds your tools after them, such as an Edit link. The `mode-icon`, `list-icon`, and `page-icon` slots replace the icons. Renders a `div` with `data-slot="comment-toolbar"`.
+The comment, "Comment on page", and list buttons, and the people on the page. Set `page-composer-on-entry` if your layer already offers a whole-page composer on mode entry. Its default slot adds your tools after them, such as an Edit link. The `mode-icon`, `list-icon`, and `page-icon` slots replace the icons. Renders a `div` with `data-slot="comment-toolbar"`.
 
 #### Props
 
 | Prop | Type | Default | Description |
 | --- | --- | --- | --- |
 | `comments` | `CommentsState` | | The state from `useComments()`. Defaults to the layer's state. |
+| `pageComposerOnEntry` | `boolean` | `false` | The layer opens the page composer when comment mode starts, so the toolbar omits the separate "Comment on page" button. |
 | `people` | `AvatarStackPerson[]` | `[]` | The people on the page. |
 
 ### CommentList

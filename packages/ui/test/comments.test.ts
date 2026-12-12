@@ -111,7 +111,7 @@ async function drop(wrapper: Page) {
 
 const composer = (wrapper: Page) => wrapper.get("[data-slot=comment-composer]");
 const textarea = (wrapper: Page) => wrapper.get("textarea");
-const pinComposer = (wrapper: Page) => wrapper.find("[data-slot=comment-layer-popover] [data-slot=comment-composer]");
+const pinComposer = (wrapper: Page) => wrapper.find("[data-slot=comment-card][data-kind=composer] [data-slot=comment-composer]");
 
 describe("comment mode", () => {
   it("enters with C and returns focus on Escape from the composer", async () => {
@@ -709,10 +709,11 @@ describe("list and filters", () => {
 
   async function panel(navigate = vi.fn()) {
     const { client } = setup(threads);
+    let comments!: CommentsState;
     const wrapper = mount(
       defineComponent({
         setup() {
-          const comments = useComments({
+          comments = useComments({
             client,
             location: () => ({ href: "http://app.test/pricing", origin: "http://app.test", search: "" }),
             subject: pricing,
@@ -725,12 +726,18 @@ describe("list and filters", () => {
     mounted.push(wrapper);
     await vi.waitFor(() => expect(client.status).toBe("ready"));
     await flushPromises();
-    return { navigate, wrapper };
+    return { comments, navigate, wrapper };
   }
 
   const numbers = (wrapper: VueWrapper) => wrapper.findAll("[data-slot=comment-list-number]").map((item) => item.text());
   const filter = (wrapper: VueWrapper, label: string) =>
     wrapper.get("[data-slot=comment-list]").findAll("[data-slot=comment-filter]").find((button) => button.text().startsWith(label))!;
+
+  it("keeps the whole-page action on a standalone toolbar without an icon slot", async () => {
+    const { comments, wrapper } = await panel();
+    await wrapper.get('[aria-label="Comment on page"]').trigger("click");
+    expect(comments.draft.value?.anchor.kind).toBe("page");
+  });
 
   it("lists the open threads of this page, with their counts", async () => {
     const { wrapper } = await panel();

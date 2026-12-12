@@ -2874,7 +2874,7 @@
           "required": false
         },
         {
-          "name": "hidePageAction",
+          "name": "pageComposerOnEntry",
           "type": "boolean | undefined",
           "required": false
         },

@@ -9,6 +9,7 @@ import { overlayAliases, standaloneUI } from "../../overlay.aliases.ts"
 
 const port = Number(process.env.COMMENTS_BROWSER_PORT ?? 4797)
 const evidence = process.env.COMMENTS_BROWSER_EVIDENCE
+const pinComposer = "vitehub-comments [data-slot='comment-card'][data-kind='composer'] textarea[aria-label='Comment']"
 const builtOverlay = new URL("../../dist/overlay/", import.meta.url)
 const harness = fileURLToPath(new URL("../harness.ts", import.meta.url))
 const handlerFile = fileURLToPath(new URL("../../src/runtime/handler.ts", import.meta.url))
@@ -85,7 +86,7 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
   page.on("pageerror", error => errors.push(error.message))
   await page.goto(`http://127.0.0.1:${port}/`)
   await page.locator("vitehub-comments [data-slot='comment-layer']").waitFor({ state: "attached" })
-  const composer = page.locator("vitehub-comments [data-slot='comment-layer-popover'] textarea[aria-label='Comment']")
+  const composer = page.locator(pinComposer)
 
   await t.test("document highlights follow CSS-only themes with a light system preference", async (t) => {
     t.after(() => page.evaluate(() => document.documentElement.removeAttribute("style")))
@@ -358,7 +359,7 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
     await field.waitFor({ timeout: 5000 })
     assert.ok(await field.evaluate(node => node.getRootNode().activeElement === node))
     await page.keyboard.press("c")
-    await page.keyboard.press("Shift+c")
+    await page.keyboard.press("Shift+KeyC")
     assert.equal(await field.inputValue(), "cC")
     await field.fill("")
     await page.keyboard.press("Escape")
@@ -849,7 +850,7 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
       })
       await held.goto(`http://127.0.0.1:${port}/held`)
       await held.locator("vitehub-comments [data-slot='comment-layer']").waitFor({ state: "attached" })
-      const box = held.locator("vitehub-comments [data-slot='comment-layer-popover'] textarea[aria-label='Comment']")
+      const box = held.locator(pinComposer)
       const pending = held.locator("vitehub-comments [data-slot='comment-pin'][data-pending='true']")
       const spot = await held.locator("#second").boundingBox()
       await held.mouse.click(900, 650)
