@@ -9,6 +9,7 @@ import { basename, dirname, join, resolve } from "pathe"
 import { minVersion, satisfies, subset, validRange } from "semver"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
+import { interactiveTerminal } from "../interactive.ts"
 import { flattenOptions, mergeValue, planSetupAdd, readAddArgs, setupDiff, shellQuote } from "./add.ts"
 import { isSetupFailure, setupExitCodes, type SetupFailure, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { defaultFromDir, type FromProject, readFromProject, writeFromProject } from "./init-from.ts"
@@ -582,8 +583,8 @@ async function planWithAnswers(args: InitInputs, root: string, state: DirState, 
   }
 }
 
-async function terminalWizard(): Promise<InitPrompts | undefined> {
-  return process.stdin.isTTY && process.stderr.isTTY ? await terminalPrompts() : undefined
+async function terminalWizard(env: NodeJS.ProcessEnv): Promise<InitPrompts | undefined> {
+  return interactiveTerminal(env) ? await terminalPrompts() : undefined
 }
 
 async function askDir(args: SetupInitArgs, prompts: InitPrompts, context: Pick<ViteHubCliContext, "env" | "rootDir">): Promise<{ dir: string, state: DirState }> {
@@ -919,7 +920,7 @@ async function runFrom(args: FromInputs, prompts: InitPrompts | undefined, conte
 }
 
 /** Runs `vitehub init`. `wizard` gives the prompts for a person at a terminal; tests pass fake prompts. */
-export async function runInit(rawArgs: string[], context: ViteHubCliContext, wizard: () => Promise<InitPrompts | undefined> = terminalWizard): Promise<number> {
+export async function runInit(rawArgs: string[], context: ViteHubCliContext, wizard: () => Promise<InitPrompts | undefined> = () => terminalWizard(context.env)): Promise<number> {
   let json = rawArgs.includes("--json")
   try {
     const parsed = readInitArgs(rawArgs)

@@ -13,6 +13,7 @@ import { isRecord } from "@vite-hub/internal/object"
 import { basename, join } from "pathe"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
+import { interactiveTerminal } from "../interactive.ts"
 import { build, readBuildOutput } from "./build-output.ts"
 import { formatFailedChecks, rollbackFor, runDeployChecks, submitIndexNow } from "./deploy/after.ts"
 import { formatDeployConsole, linkDeployedApp, openDeployConsole, readsConsoleKey } from "./deploy/console.ts"
@@ -300,7 +301,7 @@ async function runDeploy(args: SetupDeployArgs, context: ViteHubCliContext): Pro
   else if (!credentials.ok && !vercelLogin) throw credentialsMissing(host, credentials, args)
   const link = host === "vercel" && !args.temporary ? await resolveVercelTarget(project.root, context.env, savedLink) : savedLink
 
-  const interactive = !args.json && !!process.stdin.isTTY && !!process.stderr.isTTY
+  const interactive = !args.json && interactiveTerminal(context.env)
   if (!args.yes) {
     if (!interactive) {
       throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] `vitehub deploy` publishes the app and was not confirmed. Without a terminal, pass --yes." }), setupExitCodes.inputNeeded, { rerun: rerunCommand(args) })
