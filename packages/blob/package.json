@@ -169,7 +169,7 @@
     "@types/node": "catalog:tooling",
     "@vercel/blob": "catalog:storage",
     "@vite-hub/internal": "workspace:*",
-    "@vite-hub/netlify-blobs-runtime": "npm:@netlify/blobs@11.1.9",
+    "@vite-hub/netlify-blobs-runtime": "npm:@netlify/blobs@11.1.13",
     "esbuild": "catalog:tooling",
     "files-sdk": "catalog:storage",
     "miniflare": "4.20260730.0",
