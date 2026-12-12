@@ -133,6 +133,7 @@ const optionalPeerUsage = new Map<string, Readonly<Record<string, OptionalPeerUs
   ["@vite-hub/blob/vite", { "vite": "declaration" }],
   ["@vite-hub/browser/vite", { "vite": "declaration" }],
   ["@vite-hub/channels/vite", { "vite": "both" }],
+  ["@vite-hub/compress/vite", { "vite": "declaration" }],
   ["@vite-hub/connections/vite", { "vite": "declaration" }],
   ["@vite-hub/database/vite", { "vite": "both" }],
   ["@vite-hub/database/nuxt", { "vite": "both" }],
