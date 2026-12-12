@@ -63,8 +63,7 @@ function githubInstallationId(payload: unknown): number | undefined {
   // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
   const installation = (payload as { installation?: unknown }).installation
   if (!installation || typeof installation !== "object") return
-  // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
-  const id = (installation as { id?: unknown }).id
+  const id = "id" in installation ? installation.id : undefined
   return typeof id === "number" ? id : undefined
 }
 
@@ -781,7 +780,7 @@ async function queuedWebhookTrigger(
   bindAgentChannelTriggerState(request, match.registration.channelId, { keyPrefix: `${delivery.scope}channel-state:`, state })
   const dispatched = delivery.invocation?.trigger
   if (typeof dispatched === "string") {
-    // SAFETY: The owning Agent runtime boundary creates these values with the asserted route contract.
+    // SAFETY: Trigger resolution erases the route agent and context runtime-config generics.
     const triggers = await resolveAgentTriggers(agent as never, context as never)
     return triggers[`${match.registration.channelId}.${dispatched}`] as ResolvedAgentTriggerDefinition<ViteAgentRouteRuntimeConfig> | undefined
   }
@@ -836,7 +835,7 @@ export async function executeQueuedWebhookDelivery(
   }
   if (delivery.attempts >= maxWebhookQueueAttempts) {
     const channelDelivery = delivery.channelDeliveryId ? await resumeAgentChannelDelivery(state, delivery.channelDeliveryId) : undefined
-    // SAFETY: The queue persists invocation input and run metadata from this route contract.
+    // SAFETY: Persisted delivery invocations store the AgentRunInput and AgentRunMetadata recorded at enqueue time.
     if (await deliverQueuedWebhookFailure(agent, state, handlerOptions, delivery, new Error(`[vitehub] Queued webhook delivery exhausted ${maxWebhookQueueAttempts} execution leases.`), delivery.attempts, delivery.invocation as { input?: AgentRunInput, run?: AgentRunMetadata } | undefined)) {
       await channelDelivery
         ?.event({
@@ -921,6 +920,10 @@ export async function executeQueuedWebhookDelivery(
   let executionAgent: AgentInput<ViteAgentRouteRuntimeContext> = agent
   // SAFETY: The queue persists this value from the asserted route contract.
   let failedInvocation = delivery.invocation as { agentName?: string, input?: AgentRunInput, run?: AgentRunMetadata } | undefined
+  const deliveryRunId = () => {
+    const run = delivery.invocation?.run
+    return isRuntimeRecord(run) && typeof run.runId === "string" ? run.runId : undefined
+  }
   try {
     if (delivery.concurrencyKey) {
       const fenceAcquisition = state.acquireLock(webhookConcurrencyFenceKey(delivery.concurrencyKey), delivery.leaseTtlMs)
@@ -970,7 +973,7 @@ export async function executeQueuedWebhookDelivery(
       task?: string
       requiresPrepare?: true
     }
-    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+    // SAFETY: Persisted webhook deliveries store the PersistedInvocation shape written by enqueueWebhookDelivery.
     let invocation = delivery.invocation as PersistedInvocation | undefined
     const replayMatch = await Promise.race([runWithRuntimeCloudflareEnv(context, async () => {
       const match = await findAgentWebhookRegistration(agent, context, request, delivery.webhookId)
@@ -992,11 +995,10 @@ export async function executeQueuedWebhookDelivery(
       const resolved = await Promise.race([runWithRuntimeCloudflareEnv(context, async () => {
         const input = createAgentWebhookTriggerInput(request, replayMatch.registration, delivery.request.body)
         const replayed = await resolveAgentTriggerInvocationWithResolvedContext(
-          // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
+          // SAFETY: Webhook replay resolves triggers through the erased AgentInput generic boundary.
           agent as never,
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+          // SAFETY: createExecutionContext produces the resolved runtime context expected by trigger replay.
           createExecutionContext(context as never) as never,
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
           replayMatch.trigger.id,
           input,
           { verifyWebhook: false, queuedInvocation: invocation && { ...invocation, acceptedAt: delivery.enqueuedAt }, rawBody: new TextEncoder().encode(delivery.request.body), deliveryId: delivery.deliveryId },
@@ -1109,11 +1111,11 @@ export async function executeQueuedWebhookDelivery(
       }
       await runWithRuntimeCloudflareEnv(runContext, async () => {
         const invocationStartup = startAgentInvocation(
-          // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
+          // SAFETY: executionAgent is the resolved Agent for this queued webhook delivery.
           executionAgent as never,
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+          // SAFETY: runContext carries the resolved runtime and Cloudflare env for startAgentInvocation.
           runContext as never,
-          // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
+          // SAFETY: Combining persisted invocation input with the ownership abort signal matches AgentRunInput.
           {
             ...invocation.input,
             abortSignal: invocation.input.abortSignal ? AbortSignal.any([invocation.input.abortSignal, ownershipAbort.signal]) : ownershipAbort.signal,
@@ -1226,8 +1228,7 @@ export async function executeQueuedWebhookDelivery(
       await settleChannelDeliveryInvocation(channelDelivery, invocationStarted ? "completed" : undefined, handledResponse && !handledResponse.ok ? "rejected" : "completed", {
         attempt: delivery.attempts + 1,
         ...(handledReason ? { reason: handledReason } : {}),
-        // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-        ...(invocationStarted ? { runId: (delivery.invocation?.run as AgentRunMetadata | undefined)?.runId } : {}),
+        ...(invocationStarted ? { runId: deliveryRunId() } : {}),
       })
     resolveActiveCompletion?.()
   } catch (error) {
@@ -1253,9 +1254,7 @@ export async function executeQueuedWebhookDelivery(
           await settleChannelDeliveryInvocation(channelDelivery, invocationStarted ? "failed" : undefined, "failed", {
             attempt: delivery.attempts + 1,
             error: channelDeliveryError(error),
-            // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-            ...(invocationStarted ? { runId: (delivery.invocation?.run as AgentRunMetadata | undefined)?.runId } : {}),
-            // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+            ...(invocationStarted ? { runId: deliveryRunId() } : {}),
           })
         console.error(
           `[vitehub] Queued webhook delivery "${delivery.deliveryId}" failed after ${maxWebhookQueueAttempts} attempts and will not be retried.`,
@@ -1272,16 +1271,13 @@ export async function executeQueuedWebhookDelivery(
           attempt: delivery.attempts + 1,
           error: channelDeliveryError(error),
           type: "invocation.failed",
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-          runId: (delivery.invocation?.run as AgentRunMetadata | undefined)?.runId,
+          runId: deliveryRunId(),
         })
       if (channelDelivery)
         await recordChannelDeliveryEvidence(channelDelivery, {
           attempt: delivery.attempts + 1,
           type: "retrying",
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-          ...(invocationStarted ? { runId: (delivery.invocation?.run as AgentRunMetadata | undefined)?.runId } : {}),
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+          ...(invocationStarted ? { runId: deliveryRunId() } : {}),
         })
       if (lifecycleSignal.aborted) return retryAt
       console.error(
@@ -1312,7 +1308,7 @@ export async function executeQueuedWebhookDelivery(
 
 export async function resolveChatAdapters(options: AgentChatOptions | undefined, context: ViteAgentRouteRuntimeContext): Promise<Record<string, Adapter>> {
   const adapters = await resolveMaybe(
-    // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
+    // SAFETY: Chat platform maps resolve against ViteAgentRouteRuntimeContext at the webhook route boundary.
     options?.platforms as MaybeResolvable<Record<string, MaybeResolvable<Adapter, ViteAgentRouteRuntimeContext>>, ViteAgentRouteRuntimeContext> | undefined,
     context,
   )
@@ -1436,7 +1432,7 @@ export function createQueuedChannelDispatch(
           commit.mutations.push({ key: orderKey, type: "set", value: order.version })
         }
         const invocation = await resolveAgentTriggerInvocationWithResolvedContext(
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+          // SAFETY: Dispatched webhook batch items target the owning Agent across the erased generic boundary.
           agent as never,
           // SAFETY: The trigger that called dispatch() supplies its resolved runtime context.
           context as never,
