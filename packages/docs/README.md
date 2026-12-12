@@ -79,7 +79,7 @@ The module reads the folder at build time. In development it watches the folder.
 
 Read pages from more than one place with `sources`. It replaces `dir`. Each entry is a folder relative to the app root, a Source from `vite-hub/source`, such as `glob()` or `github()`, or `{ source, mount?, exclude?, frontmatter? }` with one of them. `mount` is the public path of the pages, `exclude` leaves out file globs, and `frontmatter` adapts metadata before schema validation.
 
-The module reads the `.md` and `.navigation.yml` files of every source through ViteHub Content when it builds. In development the server reads folders through Nitro server assets, and the module watches them. The build copies the pages of any other Source into `.nuxt/docs/sources/docs-<index>/` and serves that copy, so a `github()` Source shows its branch as it was at build time. A production build packs the Markdown and rewritten agent copies into one gzip module to stay below Cloudflare’s module limit. A `glob()` Source lists dot files only when its `include` names them, such as `**/.navigation.yml`, and reads only below the app root.
+The module reads `.md` and `.navigation.yml` files from every source through ViteHub Content at build time. In development, Nitro server assets read local folders while the module watches them. Builds copy remote sources into `.nuxt/docs/sources/docs-<index>/`, so a `github()` Source reflects its build-time branch. Production builds pack Markdown and rewritten agent copies into one gzip module to stay under Cloudflare's module limit. `glob()` Sources include dotfiles only when listed in `include` (such as `**/.navigation.yml`) and never read outside the app root.
 
 `sources` configures the site pages, search, Markdown resources, and the pages that the docs assistant reads.
 
@@ -424,6 +424,8 @@ With `name`, the preview is a Vue file in `app/examples/`, and Code shows its so
 ### Comark plugins
 
 The server parses each page with Comark, and the browser renders the nodes with [comark-ui](https://comark-ui.onmax.me)'s blocks: GitHub callouts (`> [!NOTE]`, and `::note`, `::tip`, `::warning`, `::caution`, `::important`), tabs and code groups, steps, code with a copy bar, zoomable images, charts, diagrams, file trees, cards, and the rest. comark-ui's typeset is off, since the design styles the prose. Chips are off too: they turn every web link into a chip and fetch its favicon. Annotated screenshots, diffs, quizzes, and comments have no Vue components, so the server draws them as HTML in a `comark-html` node, with the block's tag in `block`.
+
+If your site registers custom Vega schemes with `vega.scheme()`, move that registration to [`configureVega()` in comark-charts](https://github.com/onmax/comark-ui/blob/v0.14.6/packages/charts/docs/index.md#custom-vega-schemes-and-locales). comark-charts bundles its own Vega runtime, so registrations on a separate Vega instance no longer reach the chart renderer.
 
 An image from `public/`, such as `![Console](/screenshots/console.png)`, gets its `width` and `height` from the file, so the page does not move when the picture loads. The build measures the pictures in the `public/` folders of the app and its layers. A side that the page sets, such as `{width=640}`, stays, and the other follows the picture's ratio. Restart the development server to measure a picture added while it runs.
 

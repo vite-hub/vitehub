@@ -5,7 +5,7 @@ import { dirname, join, relative } from "node:path"
 import { describe, expect, it } from "vitest"
 
 import { repoRoot, run, type PackageManifest } from "../consumer/packed-app.ts"
-import { nuxt, selectedTemplates } from "./templates.ts"
+import { selectedTemplates, typecheckTemplate } from "./templates.ts"
 
 const bannedPackages = ["@nuxt/ui", "reka-ui"]
 
@@ -17,8 +17,8 @@ describe.each(selectedTemplates)("$name gates", (template) => {
     expect(dependencies.filter(name => bannedPackages.includes(name))).toEqual([])
   })
 
-  it("passes nuxt typecheck", async () => {
-    await nuxt(template, ["typecheck"])
+  it("passes typecheck", async () => {
+    await typecheckTemplate(template)
   }, 600_000)
 
   it("installs and builds from npm outside the workspace", async () => {
@@ -35,7 +35,8 @@ describe.each(selectedTemplates)("$name gates", (template) => {
       const installed = await Array.fromAsync(glob(bannedPackages.map(name => `**/node_modules/${name}/package.json`), { cwd: appDir }))
 
       expect(installed).toEqual([])
-      await run(join(appDir, "node_modules/.bin/nuxt"), ["build"], appDir, env)
+      const buildBin = template.framework === "nuxt" ? "nuxt" : "vite"
+      await run(join(appDir, `node_modules/.bin/${buildBin}`), ["build"], appDir, env)
     }
     finally {
       await rm(appDir, { force: true, recursive: true })
