@@ -859,8 +859,8 @@ describe("account Console", () => {
 })
 
 describe("MCP sign-in callback of an account Console", () => {
-  const appA = { id: "p-a", url: "https://a.example.com", publicKey: "a".repeat(43), keyVariable: "VITEHUB_CONSOLE_KEY_CONSOLE_PA" }
-  const appB = { id: "p-b", url: "https://b.example.com", publicKey: "b".repeat(43), keyVariable: "VITEHUB_CONSOLE_KEY_CONSOLE_PB" }
+  const appA = { id: "p-a", url: "https://a.example.com", label: null, publicKey: "a".repeat(43), keyVariable: "VITEHUB_CONSOLE_KEY_CONSOLE_PA" }
+  const appB = { id: "p-b", url: "https://b.example.com", label: null, publicKey: "b".repeat(43), keyVariable: "VITEHUB_CONSOLE_KEY_CONSOLE_PB" }
   const search = `?code=abc&state=p-a.random&iss=${encodeURIComponent("https://auth.example.com")}`
   const connected = { ok: true, value: { connection: { id: "mcp_1", auth: "oauth", status: "connected" }, teamId: "t-a" } }
 

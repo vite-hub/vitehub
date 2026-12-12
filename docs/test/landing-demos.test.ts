@@ -36,7 +36,7 @@ describe("landing demos", () => {
       }
     });
     expect(named.sort()).toEqual([...keys].sort());
-    expect(keys).toHaveLength(33);
+    expect(keys).toHaveLength(34);
   });
 
   it.each(keys)("%s: is the demo of its own landing page", (key) => {
@@ -52,7 +52,7 @@ describe("landing demos", () => {
     expect(toRawMarkdown(expandLandingDemos(pageOf(key)))).not.toContain(":landing-demo");
   });
 
-  it.each(["gateways", "sync"] as const)("includes the %s demo files in plain Markdown", (key) => {
+  it.each(["gateways", "sync", "forge"] as const)("includes the %s demo files in plain Markdown", (key) => {
     const raw = toRawMarkdown(expandLandingDemos(pageOf(key)));
     for (const { path, code } of landingDemos[key].files) {
       expect(raw).toContain(`[${path}]`);
@@ -65,7 +65,55 @@ describe("landing demos", () => {
     expect(raw).toContain("```ts [server/webhooks/t3.ts]\nimport { defineWebhook }");
     expect(raw).toContain("```ts [server/comments.ts]\nimport { defineComments }");
     expect(raw).toContain("await sendWebhook('t3'");
-    expect(raw).toContain("```bash [.env]\nT3_WEBHOOK_URL=https://example.com/hooks/vitehub\nT3_WEBHOOK_SECRET=...\n```");
+    expect(raw).toContain("```sh [.env]\nT3_WEBHOOK_URL=https://example.com/hooks/vitehub\nT3_WEBHOOK_SECRET=...\n```");
+  });
+
+  it("keeps Forge host setup and the git/gh example link in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("forge")));
+    expect(raw).toContain("```sh [.env]");
+    expect(raw).toMatch(/^\| Cloudflare Workers \|[^\n]*`VITEHUB_GITHUB_PRIVATE_KEY`/m);
+    expect(raw).toContain("/docs/forge/server-api#give-a-token-to-git-or-gh");
+  });
+
+  it("includes the Email route, template, and Resend configs in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("email")));
+    expect(raw).toContain("```ts [server/api/welcome.post.ts]");
+    expect(raw).toContain("```md [server/emails/welcome.md]");
+    for (const { code } of landingDemos.email.files) expect(raw).toContain(code);
+    expect(raw).toContain(`\`\`\`ts [vite.config.ts]\n${landingDemos.email.config?.vite}`);
+    expect(raw).toContain(`\`\`\`ts [nuxt.config.ts]\n${landingDemos.email.config?.nuxt}`);
+  });
+
+  it("includes the runnable Daemon example in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("daemon")));
+    expect(raw).toContain(`\`\`\`ts [server/daemons/stream-reader.ts]\n${landingDemos.daemon.files[0]!.code}\n\`\`\``);
+  });
+
+  it("includes the copyable Realtime example in the demo tabs and plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("realtime")));
+    const { tabs } = demoTabs(landingDemos.realtime);
+    expect(tabs.map((tab) => tab.kind === "file" ? tab.path : tab.kind)).toEqual([
+      "server/realtime/docs.ts",
+      "src/App.vue",
+      "server/workspaces/docs.ts",
+    ]);
+    expect(tabs[1]).toMatchObject({ kind: "file", code: expect.stringContaining('v-for="person in people"') });
+    for (const { path, code } of landingDemos.realtime.files) {
+      expect(raw).toContain(`[${path}]`);
+      expect(raw).toContain(code);
+    }
+  });
+
+  it("includes the Schedule definition and both framework configs in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("schedule")));
+    const { files, config } = landingDemos.schedule;
+    for (const { path, code } of [
+      ...files,
+      { path: "nuxt.config.ts", code: config!.nuxt },
+      { path: "vite.config.ts", code: config!.vite },
+    ]) {
+      expect(raw).toContain(`\`\`\`ts [${path}]\n${code}\n\`\`\``);
+    }
   });
 
   it("includes the Workflow definition and start route in plain Markdown", () => {

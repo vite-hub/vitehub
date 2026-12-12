@@ -50,6 +50,24 @@ describe("support matrix and feature catalog", () => {
     expect(rows[0]?.description).toContain("Postgres is not supported");
   });
 
+  it("scopes the Content landing to the Content row", () => {
+    const landing = readFileSync(
+      resolve(import.meta.dirname, "../content/docs/content/index.md"),
+      "utf8",
+    );
+    const rows = /^::support-matrix\{rows="([^"]+)"\}$/m.exec(landing)?.[1];
+    const selected = supportMatrixGroupsForRows(rows).flatMap((group) => group.rows);
+    expect(selected.map((row) => row.id)).toEqual(["content"]);
+  });
+
+  it("scopes the Agents landing to the Agent row", () => {
+    const landing = readFileSync(resolve(import.meta.dirname, "../content/docs/agents/index.md"), "utf8");
+    const rows = /^::support-matrix\{rows="([^"]+)"\}$/m.exec(landing)?.[1];
+    expect(rows).toBe("agent");
+    const selected = supportMatrixGroupsForRows(rows).flatMap((group) => group.rows);
+    expect(selected.map((row) => row.id)).toEqual(["agent"]);
+  });
+
   it("scopes the Gateways landing to Gateway support on every host", () => {
     const landing = readFileSync(resolve(import.meta.dirname, "../content/docs/gateways/index.md"), "utf8");
     const rows = /^::support-matrix\{rows="([^"]+)"\}$/m.exec(landing)?.[1];
