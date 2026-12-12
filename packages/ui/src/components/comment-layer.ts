@@ -11,22 +11,12 @@ import { commentThreadKey } from "../internal/comment-selection.ts";
 import { commentTitle, deliveryAttributes } from "../../registry/comments/status.ts";
 import { createMotionList, type MotionList } from "../motion/list.ts";
 import type { AvatarStackPerson } from "./avatar-stack.ts";
+import { CommentCard } from "./comment-card.ts";
+import { CommentCardComposer } from "./comment-card-composer.ts";
 import { CommentComposer, type CommentComposerSize, type CommentComposerSubmit } from "./comment-composer.ts";
 import { CommentList, CommentPin, CommentToolbar } from "../../registry/comments/index.ts";
 import type { CommentUpload } from "./comment-panel.ts";
 import { type CommentAttachmentUrl, CommentThread } from "./comment-thread.ts";
-
-const popoverWidth = 360;
-const popoverHeight = 420;
-
-function placeDraft(point: AnchorPoint, width: number, viewport: number) {
-  const rem = Number.parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16;
-  const inset = rem / 2;
-  const x = point.x;
-  const flipX = x > viewport / 2 && x + inset + width > viewport - inset;
-  const left = Math.max(inset, Math.min(flipX ? x - inset - width : x + inset, viewport - inset - width));
-  return { x, y: point.y, flipX, left: left - x };
-}
 
 const pinShape = (kind: CommentThreadModel["anchor"]["kind"]) => (kind === "area" || kind === "image" ? "round" : "point");
 
@@ -36,6 +26,7 @@ const minimumArea = 8;
 const marginMinWidth = 900;
 const marginGap = 8;
 const marginCardHeight = 72;
+const marginOpenHeight = 420;
 
 /** Where a thread opens: in a card beside its pin, or in a column of cards on the right edge of the screen. */
 export type CommentPlacement = "pin" | "margin";
@@ -208,69 +199,14 @@ export const CommentLayer = defineComponent({
       },
       { flush: "sync" },
     );
-    const draftAboveRoom = 72;
-    const draftCard = ref<HTMLElement | null>(null);
-    const draftBelow = ref(false);
-    const draftWidth = ref(0);
-    const measureDraft = () => { draftWidth.value = draftCard.value?.offsetWidth ?? 0; };
-    watch(() => state.draft.value, (next, previous) => {
-      if (next !== previous) draftBelow.value = false;
-    });
-    const fits = typeof ResizeObserver === "function"
-      ? new ResizeObserver(() => {
-          measureDraft();
-          const card = draftCard.value;
-          if (card?.parentElement?.hasAttribute("data-above") && card.getBoundingClientRect().top < 8) draftBelow.value = true;
-        })
-      : undefined;
-    watch(draftCard, (card, previous) => {
-      if (previous) fits?.unobserve(previous);
-      if (card) fits?.observe(card);
-      measureDraft();
-    });
-    onBeforeUnmount(() => fits?.disconnect());
-    const place = ({ x, y }: { x: number; y: number }) => ({ left: `${x}px`, top: `${y}px`, "--vh-comment-x": `${x}px` });
-    const picked = reactive(new Map<string, { x: boolean; y: boolean }>());
-    const placedItems = new Map<string, HTMLElement>();
-    const observedCards = new Map<string, HTMLElement>();
-    const observeCard = (key: string, card: HTMLElement | null) => {
-      const previous = observedCards.get(key);
-      if (previous === card) return;
-      if (previous) cardSizes?.unobserve(previous);
-      observedCards.delete(key);
-      if (card) {
-        observedCards.set(key, card);
-        cardSizes?.observe(card);
-      }
-    };
-    const readSides = () => {
-      for (const [key, item] of placedItems) {
-        const card = item.querySelector<HTMLElement>(":scope > [data-slot='comment-layer-popover']");
-        const area = card ? getComputedStyle(card).getPropertyValue("position-area") : "";
-        observeCard(key, card && area && area !== "none" ? card : null);
-        if (!card || !area || area === "none") {
-          picked.delete(key);
-          continue;
-        }
-        const spot = item.getBoundingClientRect();
-        const box = card.getBoundingClientRect();
-        const next = { x: box.left + box.right < spot.left * 2, y: box.top + box.bottom < spot.top * 2 };
-        const now = picked.get(key);
-        if (now?.x !== next.x || now?.y !== next.y) picked.set(key, next);
-      }
-    };
-    const cardSizes = typeof ResizeObserver === "function" ? new ResizeObserver(readSides) : undefined;
-    let sideFrame = 0;
-    const readSidesSoon = () => {
-      if (!sideFrame) sideFrame = requestAnimationFrame(() => {
-        sideFrame = 0;
-        readSides();
-      });
-    };
-    onMounted(() => {
-      readSides();
-      window.addEventListener("resize", readSidesSoon, { passive: true });
-      window.visualViewport?.addEventListener("resize", readSidesSoon, { passive: true });
+    const place = ({ x, y }: AnchorPoint) => ({ left: `${x}px`, top: `${y}px` });
+    const pinAnchor = ({ x, y }: AnchorPoint, id?: string) => ({
+      attach: "pin" as const,
+      get rect() {
+        const selector = id ? `[data-thread-id="${CSS.escape(id)}"]` : "[data-draft]";
+        return layer.value?.querySelector(`[data-slot="comment-pin"]${selector}`)?.getBoundingClientRect()
+          ?? { left: x, top: y, right: x, bottom: y };
+      },
     });
     let marginList: MotionList | undefined;
     const moveMargin = () => {
@@ -281,31 +217,8 @@ export const CommentLayer = defineComponent({
       marginList.measure();
     };
     onMounted(moveMargin);
-    onUpdated(() => {
-      readSides();
-      moveMargin();
-    });
-    onBeforeUnmount(() => {
-      marginList?.destroy();
-      cardSizes?.disconnect();
-      cancelAnimationFrame(sideFrame);
-      window.removeEventListener("resize", readSidesSoon);
-      window.visualViewport?.removeEventListener("resize", readSidesSoon);
-    });
-    const placedItem = (key: string) => (element: unknown) => {
-      if (element instanceof HTMLElement) placedItems.set(key, element);
-      else {
-        placedItems.delete(key);
-        observeCard(key, null);
-        picked.delete(key);
-      }
-    };
-    const side = (x: number, y: number, key?: string) => {
-      const seen = key === undefined ? undefined : picked.get(key);
-      const flipX = seen ? seen.x : x + popoverWidth > window.innerWidth;
-      const flipY = seen ? seen.y : y + popoverHeight > window.innerHeight;
-      return { "data-flip-x": flipX ? "true" : undefined, "data-flip-y": flipY ? "true" : undefined };
-    };
+    onUpdated(moveMargin);
+    onBeforeUnmount(() => marginList?.destroy());
 
     const pageDraft = (files?: File[]): CommentDraft | null => {
       const current = state.draft.value;
@@ -318,8 +231,8 @@ export const CommentLayer = defineComponent({
       const next = state.draft.value;
       return next?.anchor.kind === "page" ? next : null;
     };
-    const composerView = (given: CommentDraft | null, island?: CommentPageIslandComposerScope) =>
-      h(CommentComposer, {
+    const composerView = (given: CommentDraft | null, island?: CommentPageIslandComposerScope) => {
+      const bindings = {
         accept: props.accept,
         attachments: attachmentsOn.value,
         autofocus: island ? island.autofocus : true,
@@ -331,8 +244,6 @@ export const CommentLayer = defineComponent({
         modelValue: given?.body ?? "",
         onCancel: island ? island.onCancel : () => state.cancelDraft(),
         files: draftFiles.value,
-        frame: "none",
-        layout: "row",
         onSubmit: async (submit: CommentComposerSubmit) => {
           const draft = given ?? pageDraft(submit.files);
           if (!draft || draft.busy || uploadingDraft.value === draft || state.draft.value !== draft) return;
@@ -375,15 +286,18 @@ export const CommentLayer = defineComponent({
         size: props.size,
         user: user.value,
         users: state.users,
-      });
+      };
+      return island
+        ? h(CommentComposer, { ...bindings, frame: "none", layout: "row" })
+        : h(CommentCardComposer, bindings);
+    };
 
     const screenWidth = ref(0);
     const onResize = () => {
       screenWidth.value = window.innerWidth;
-      measureDraft();
     };
     onMounted(() => {
-      screenWidth.value = window.innerWidth;
+      onResize();
       window.addEventListener("resize", onResize, { passive: true });
     });
     onBeforeUnmount(() => window.removeEventListener("resize", onResize));
@@ -446,7 +360,7 @@ export const CommentLayer = defineComponent({
       });
       if (draftY !== undefined) entries.push({ active: true, key: draftPositionKey, y: draftY });
       entries.sort((a, b) => a.y - b.y);
-      const height = (entry: Entry) => cardHeights.get(entry.key) ?? (entry.active ? popoverHeight : marginCardHeight);
+      const height = (entry: Entry) => cardHeights.get(entry.key) ?? (entry.active ? marginOpenHeight : marginCardHeight);
       const tops: number[] = [];
       let below = -Infinity;
       for (const entry of entries) {
@@ -515,13 +429,11 @@ export const CommentLayer = defineComponent({
           h(
             "div",
             {
-              ...side(position.x, position.y, thread.id),
               "data-kind": thread.anchor.kind,
               "data-leaving": leaving ? "true" : undefined,
               "data-slot": "comment-layer-item",
               inert: leaving || undefined,
               key: thread.id,
-              ref: placedItem(thread.id),
               style: place(position),
             },
             [
@@ -543,7 +455,8 @@ export const CommentLayer = defineComponent({
                 status: thread.status,
               }),
               hover
-                ? h("div", { "data-preview": "true", "data-slot": "comment-layer-popover" }, h(CommentThread, { preview: true, size: props.size, thread }, statusSlot()))
+                ? h(CommentCard, { anchor: pinAnchor(position, thread.id), "data-preview": "true", kind: "thread", role: "presentation" },
+                    () => h(CommentThread, { preview: true, size: props.size, thread }, statusSlot()))
                 : null,
             ],
           ),
@@ -554,11 +467,16 @@ export const CommentLayer = defineComponent({
       const draftPosition = draft && state.positions.value.get(draftPositionKey);
       const pointDraft = draft && draft.anchor.kind !== "page" ? draft : null;
       const point = pointDraft && draftPosition && !draftPosition.detached ? draftPosition : pointDraft?.point;
-      const draftInMargin = Boolean(inMargin.value && pointDraft && point);
-      const margin = inMargin.value ? marginLayout(spots, draftInMargin ? point!.y : undefined) : null;
+      const margin = inMargin.value ? marginLayout(spots, point?.y) : null;
       const inColumn = (key: string) => {
         const top = margin?.at.get(key);
-        return top === undefined ? undefined : { "data-margin": "true", "data-margin-key": key, style: { top: `${top}px` } };
+        return top === undefined ? undefined : {
+          "data-margin": "true",
+          "data-margin-key": key,
+          "data-slot": "comment-layer-popover",
+          ref: measured(key),
+          style: { top: `${top}px` },
+        };
       };
 
       const shown = state.opened.value;
@@ -568,54 +486,31 @@ export const CommentLayer = defineComponent({
       const openedColumn = opened && pointForThread ? inColumn(opened.id) : undefined;
       const openThread = opened
         ? h("div", {
-            ...(pointForThread ? side(pointForThread.x, pointForThread.y, "opened-thread") : {}),
-            "data-kind": opened.anchor.kind,
-            "data-slot": "comment-layer-item",
+            ...(openedColumn ?? { "data-slot": "comment-layer-item" }),
             key: "opened-thread",
-            ref: placedItem("opened-thread"),
-            style: pointForThread ? place(pointForThread) : undefined,
-          }, h("div", {
-            ...openedColumn,
+          }, h(CommentCard, {
+            anchor: pointForThread && !openedColumn ? pinAnchor(pointForThread, opened.id) : undefined,
             "data-floating": pointForThread ? undefined : "true",
-            "data-slot": "comment-layer-popover",
-            ref: (element: unknown) => openedColumn && measured(opened.id)(element),
-          }, threadView(opened)))
+            kind: "thread",
+            role: "presentation",
+          }, () => threadView(opened)))
         : null;
 
-      const placement = pointDraft && point ? placeDraft(point, draftWidth.value, screenWidth.value) : undefined;
-      const draftColumn = draftInMargin ? inColumn(draftPositionKey) : undefined;
-      const composing =
-        pointDraft && placement
-          ? h(
-              "div",
-              {
-                ...side(placement.x, placement.y),
-                "data-flip-x": placement.flipX ? "true" : undefined,
-                ...(pointDraft.anchor.kind === "area" || pointDraft.anchor.kind === "image") && placement.y > draftAboveRoom && !draftBelow.value ? { "data-above": "true" } : {},
-                "data-draft": "true",
-                "data-kind": pointDraft.anchor.kind,
-                "data-slot": "comment-layer-item",
-                style: place(placement),
-              },
-              [
-                h(CommentPin, { author: user.value, "data-shape": pinShape(pointDraft.anchor.kind), draft: true }),
-                h(
-                  "div",
-                  {
-                    ...draftColumn,
-                    "data-motion-appear": draftColumn ? undefined : "[data-slot=comment-pin]",
-                    "data-slot": "comment-layer-popover",
-                    style: draftColumn?.style ?? { "--vh-comment-draft-left": `${placement.left}px` },
-                    ref: (element: unknown) => {
-                      draftCard.value = element instanceof HTMLElement ? element : null;
-                      if (draftColumn) measured(draftPositionKey)(element);
-                    },
-                  },
-                  composerView(pointDraft),
-                ),
-              ],
-            )
-          : null;
+      const draftColumn = inColumn(draftPositionKey);
+      const composing = pointDraft && point
+        ? h("div", {
+            "data-draft": "true",
+            "data-kind": pointDraft.anchor.kind,
+            "data-slot": "comment-layer-item",
+            style: place(point),
+          }, [
+            h(CommentPin, { author: user.value, "data-shape": pinShape(pointDraft.anchor.kind), draft: true }),
+            h("div", draftColumn, h(CommentCard, {
+              anchor: draftColumn ? undefined : pinAnchor(point),
+              kind: "composer",
+            }, () => composerView(pointDraft))),
+          ])
+        : null;
 
       return h(
         "div",

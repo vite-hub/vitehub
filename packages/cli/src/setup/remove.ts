@@ -1,6 +1,5 @@
 import { existsSync } from "node:fs"
 import { readdir, readFile, rm, rmdir } from "node:fs/promises"
-import process from "node:process"
 
 import { keyName, parseProgram } from "@vite-hub/internal/ast"
 import { hasDefinitionFiles, isDefinitionSourceFile, listMatchingFiles } from "@vite-hub/internal/definition-catalog"
@@ -8,6 +7,7 @@ import { featureIds, features, featureSupport } from "@vite-hub/internal/feature
 import { dirname, join, relative } from "pathe"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
+import { interactiveTerminal } from "../interactive.ts"
 import { assertConfigFilesUnchanged, confirmSetupChange, readFeatureId, setupDiff, writeConfigFiles } from "./add.ts"
 import { isRecord } from "@vite-hub/internal/object"
 import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
@@ -505,7 +505,7 @@ async function runRemove(args: string[], context: ViteHubCliContext): Promise<nu
       return setupExitCodes.done
     }
     if (!parsed.yes) {
-      const interactive = !parsed.json && !!process.stdin.isTTY && !!process.stderr.isTTY
+      const interactive = !parsed.json && interactiveTerminal(context.env)
       if (!interactive) {
         if (!parsed.json) writePlan(plan, context)
         throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] `vitehub remove` changes files and was not confirmed. Without a terminal, pass --yes." }), setupExitCodes.inputNeeded, {

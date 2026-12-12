@@ -139,15 +139,21 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
     await composer.waitFor({ timeout: 5000 })
     assert.equal((await highlights(page))["vh-comment-draft"], 1)
     await composer.fill("Say which airport")
-    const bubble = await page.locator("vitehub-comments [data-draft='true'] > [data-slot='comment-layer-popover']").evaluate((element) => {
+    const bubble = await page.locator("vitehub-comments [data-slot='comment-card'][data-kind='composer']").evaluate((element) => {
       const send = [...element.querySelectorAll("button")].at(-1)
       const [red, green, blue] = getComputedStyle(send).backgroundColor.match(/\d+/g).map(Number)
       return { outline: getComputedStyle(element).outlineStyle, neutral: Math.max(red, green, blue) - Math.min(red, green, blue) < 8, font: getComputedStyle(element).fontFamily }
     })
     assert.deepEqual({ ...bubble, font: bubble.font.split(",")[0] }, { outline: "none", neutral: true, font: "\"Geist Variable\"" })
-    await composer.press("Enter")
+    await composer.selectText()
+    await composer.evaluate((field) => {
+      const clipboardData = new DataTransfer()
+      clipboardData.setData("text/plain", "Say which airport?")
+      field.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }))
+    })
     await page.waitForFunction(() => CSS.highlights.get("vh-comment")?.size === 1, undefined, { timeout: 5000 })
     const [thread] = await api.stored(threads => threads.length === 1)
+    assert.equal(thread.messages[0].body, "Say which airport?")
     assert.equal(thread.anchor.kind, "text")
     assert.match(thread.anchor.exact, /^Most of you/)
   })
@@ -238,7 +244,7 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
     const corners = await pin.evaluate(element => [element, element.querySelector("[data-slot='avatar-stack-item']")].map(node => getComputedStyle(node).borderRadius))
     assert.deepEqual(corners, ["14px", "14px"])
     await pin.click()
-    const thread = page.locator("vitehub-comments [data-slot='comment-layer-popover'] [data-slot='comment-thread']")
+    const thread = page.locator("vitehub-comments [data-slot='comment-card'] [data-slot='comment-thread']")
     await thread.waitFor({ timeout: 5000 })
     assert.equal(await thread.getAttribute("data-size"), "sm")
     const card = await thread.evaluate((element) => {
@@ -263,17 +269,20 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
     assert.equal((await api.threads()).length, 2)
   })
 
-  await t.test("a new area comment that grows past the top of the screen moves under its area", async () => {
+  await t.test("a growing area comment stays inside the viewport", async () => {
     if (!await page.evaluate(() => document.documentElement.classList.contains("vitehub-comment-mode"))) await page.keyboard.press("c")
     await page.locator("vitehub-comments [data-slot='comment-layer-overlay']").waitFor()
     const box = await page.locator("#second").boundingBox()
     await drag(page, { x: box.x + 300, y: box.y + 4 }, { x: box.x + 500, y: box.y + box.height - 4 })
     await composer.waitFor({ timeout: 5000 })
-    const card = page.locator("vitehub-comments [data-draft='true'] > [data-slot='comment-layer-popover']")
-    assert.equal(await page.locator("vitehub-comments [data-slot='comment-layer-item'][data-draft='true']").getAttribute("data-above"), "true")
+    const card = page.locator("vitehub-comments [data-slot='comment-card'][data-kind='composer']")
+    assert.equal(await card.getAttribute("data-positioned"), "")
+    const before = await card.boundingBox()
     await composer.fill(Array.from({ length: 9 }, (_, line) => `Line ${line + 1}`).join("\n"))
     await page.waitForTimeout(200)
-    assert.ok((await card.boundingBox()).y >= 0, `the card starts at ${(await card.boundingBox()).y}`)
+    const after = await card.boundingBox()
+    assert.ok(after.height > before.height)
+    assert.ok(after.y >= 8 && after.y + after.height <= 720 - 8)
     await composer.press("Escape")
     await composer.press("Escape")
     await composer.waitFor({ state: "detached", timeout: 5000 })
@@ -296,7 +305,10 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
     assert.equal(await page.evaluate(() => document.activeElement?.className), "menu-button")
   })
 
-  await t.test("on a narrow screen a new comment stays on screen", async () => {
+  await t.test("on a narrow screen a new comment stays on screen", async (t) => {
+    const content = page.locator("main")
+    await content.evaluate(element => element.style.minHeight = "100vh")
+    t.after(() => content.evaluate(element => element.style.removeProperty("min-height")))
     if (!await page.evaluate(() => document.documentElement.classList.contains("vitehub-comment-mode"))) await page.keyboard.press("c")
     await page.locator("vitehub-comments [data-slot='comment-layer-overlay']").waitFor()
     for (const rootSize of [16, 10]) {
@@ -306,11 +318,8 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
         for (const [x, y] of [[100, 60], [180, 150], [200, 60], [width - 10, 30], [180, 600]]) {
           await page.mouse.click(x, y)
           await composer.waitFor({ timeout: 5000 })
-          const bubble = page.locator("vitehub-comments [data-draft='true'] > [data-slot='comment-layer-popover']")
-          await bubble.evaluate(card => new Promise((resolve) => {
-            const check = () => (card.style.translate || card.style.clipPath || card.style.opacity ? requestAnimationFrame(check) : resolve())
-            check()
-          }))
+          const bubble = page.locator("vitehub-comments [data-slot='comment-card'][data-kind='composer']")
+          await bubble.evaluate(card => Promise.all(card.getAnimations().map(animation => animation.finished)))
           await composer.fill("A visible Send button")
           const card = await bubble.boundingBox()
           assert.ok(card.x >= 0 && card.x + card.width <= width, `at x ${x} in ${width}px (${rootSize}px root) the card is at ${card.x}..${card.x + card.width}`)

@@ -156,6 +156,12 @@ describe("the Comments overlay on the comment parts", () => {
       root.querySelector<HTMLButtonElement>('[data-slot="comment-panel-item"]')!.click()
     }
     await vi.waitFor(() => expect(composer(root, "Reply")).not.toBeNull())
+    const copy = root.querySelector('button[data-action="copy-prompt"]')
+    if (surface === "layer") {
+      expect(copy?.getAttribute("aria-label")).toBe("Copy")
+      expect(copy?.getAttribute("data-square")).toBe("true")
+    }
+    else expect(copy?.textContent).toBe("Copy")
     expect(root.querySelector('[aria-label="Resolve"]')).not.toBeNull()
     expect(root.querySelector('[aria-label="Delete"]')).not.toBeNull()
   })
@@ -445,11 +451,11 @@ describe("the Comments overlay on the comment parts", () => {
     await clickPage(shadow, 60, 20)
     await vi.waitFor(() => expect(composer(shadow, "Comment")).not.toBeNull())
     const file = new File(["png bytes"], "shot.png", { type: "image/png" })
-    const picker = shadow.querySelector<HTMLInputElement>('[data-slot="comment-layer-popover"] input[type="file"]')!
+    const picker = shadow.querySelector<HTMLInputElement>('[data-slot="comment-card"] input[type="file"]')!
     Object.defineProperty(picker, "files", { configurable: true, value: [file] })
     picker.dispatchEvent(new Event("change", { bubbles: true }))
     await type(composer(shadow, "Comment")!, "With a screenshot")
-    await vi.waitFor(() => expect(shadow.querySelector('[data-slot="comment-layer-popover"] [data-slot="comment-image-stack"] img[alt="shot.png"]')).not.toBeNull())
+    await vi.waitFor(() => expect(shadow.querySelector('[data-slot="comment-card"] [data-slot="comment-image-stack"] img[alt="shot.png"]')).not.toBeNull())
     press(composer(shadow, "Comment")!, "Enter")
     await vi.waitFor(async () => expect((await comments.list())[1]).toHaveLength(1))
     expect(stored).toEqual([{ name: "shot.png", type: "image/png", size: 9 }])
@@ -466,11 +472,11 @@ describe("the Comments overlay on the comment parts", () => {
     press(document.body, "c")
     await clickPage(shadow, 60, 20)
     await vi.waitFor(() => expect(composer(shadow, "Comment")).not.toBeNull())
-    const picker = shadow.querySelector<HTMLInputElement>('[data-slot="comment-layer-popover"] input[type="file"]')!
+    const picker = shadow.querySelector<HTMLInputElement>('[data-slot="comment-card"] input[type="file"]')!
     Object.defineProperty(picker, "files", { configurable: true, value: [new File(["png"], "shot.png", { type: "image/png" })] })
     picker.dispatchEvent(new Event("change", { bubbles: true }))
     await type(composer(shadow, "Comment")!, "On the drop")
-    await vi.waitFor(() => expect(shadow.querySelector('[data-slot="comment-layer-popover"] [data-slot="comment-image-stack"] img[alt="shot.png"]')).not.toBeNull())
+    await vi.waitFor(() => expect(shadow.querySelector('[data-slot="comment-card"] [data-slot="comment-image-stack"] img[alt="shot.png"]')).not.toBeNull())
     press(composer(shadow, "Comment")!, "Enter")
     await vi.waitFor(async () => expect((await comments.list())[1]).toHaveLength(1))
     expect((await comments.list())[1]![0]!.subject).toEqual({ kind: "drop", id: "pricing" })

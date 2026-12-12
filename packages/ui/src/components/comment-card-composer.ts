@@ -6,7 +6,7 @@ import type { CommentUser } from "@vite-hub/comments/client";
 import { defineComponent, type ExtractPublicPropTypes, h, nextTick, type PropType, ref, type SlotsType } from "vue";
 import { commentPasteText, commentPlaceholder, type PlaceholderContext } from "../headless/comment-card.ts";
 import { draftModel } from "../internal/comment-draft.ts";
-import { CommentComposer, type CommentComposerSlots, type CommentComposerSubmit } from "./comment-composer.ts";
+import { CommentComposer, type CommentComposerSize, type CommentComposerSlots, type CommentComposerSubmit } from "./comment-composer.ts";
 
 function containsLink(text: string) {
   return /\b(?:[a-z][a-z\d+.-]*:\/\/|www\.|mailto:|tel:|sms:)\S/i.test(text)
@@ -32,6 +32,11 @@ const composerProps = {
   // SAFETY: Vue can check a function but cannot express the async mention lookup signature.
   users: Function as PropType<(query: string) => Promise<CommentUser[]>>,
   accept: String,
+  attachments: { default: undefined, type: Boolean },
+  autofocus: Boolean,
+  guard: Boolean,
+  // SAFETY: Vue's String constructor cannot express the CommentComposerSize literal union.
+  size: { default: "sm", type: String as PropType<CommentComposerSize> },
   busy: Boolean,
   error: String,
   // SAFETY: Only the optional fields read by commentPlaceholder are part of the context.
@@ -100,18 +105,19 @@ export const CommentCardComposer = defineComponent({
         h(CommentComposer, {
           accept: props.accept,
           allowEmpty: true,
-          autofocus: false,
+          attachments: props.attachments,
+          autofocus: props.autofocus,
           busy: props.busy,
           error: failure.value ?? props.error,
           files: files.value,
           frame: "none",
-          guard: false,
+          guard: props.guard,
           layout: "row",
           mentions: mentions.value,
           modelValue: body.value,
           people: props.people,
           placeholder: commentPlaceholder({ ...context, files: count }),
-          size: "sm",
+          size: props.size,
           user: props.user,
           users: props.users,
           onCancel: () => emit("cancel"),
