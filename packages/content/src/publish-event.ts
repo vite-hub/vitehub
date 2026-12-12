@@ -5,9 +5,14 @@
  */
 import { emitHubEvent } from "@vite-hub/runtime/internal/hub-events"
 
-export async function publishedDocuments(listeners: ReadonlyArray<(collections: string[]) => Promise<void> | void>, collections: string[], paths: string[], revision: string): Promise<void> {
+import type { ContentPublishedDocument, ContentPublishResult } from "./collections-runtime.ts"
+
+export async function publishedDocuments(listeners: ReadonlyArray<(collections: string[]) => Promise<void> | void>, { documents, revision }: ContentPublishResult, pathFor: (document: ContentPublishedDocument) => string): Promise<void> {
+  if (!revision) return
+  const collections = [...new Set(documents.map(document => document.collection))]
   for (const listener of listeners) await listener(collections)
-  for (const path of paths) {
-    await emitHubEvent("content.publish", { path }, { key: `${revision}:${path}` }).catch(error => console.warn(`[vitehub] Content published ${JSON.stringify(path)} but could not save its event: ${error instanceof Error ? error.message : String(error)}`))
+  for (const document of documents) {
+    const path = pathFor(document)
+    await emitHubEvent("content.publish", { path }, { key: `${revision.id}:${path}` }).catch(error => console.warn(`[vitehub] Content published ${JSON.stringify(path)} but could not save its event: ${error instanceof Error ? error.message : String(error)}`))
   }
 }

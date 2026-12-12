@@ -1,4 +1,4 @@
-import { emitHubEvent, stageHubEvent } from "@vite-hub/runtime/internal/hub-events"
+import { canStageHubEvent, emitHubEvent, stageHubEvent } from "@vite-hub/runtime/internal/hub-events"
 import { and, asc, desc, eq, gt, inArray, is, isNotNull, lt, lte, or, sql } from "drizzle-orm"
 import { PgTable } from "drizzle-orm/pg-core"
 import type { SQL, SQLWrapper } from "drizzle-orm"
@@ -295,21 +295,24 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
     const data = event ? { thread: event.thread, message: event.message } : { thread: "", message: "" }
     const options = { key: data.message }
     const emitted = (results: unknown[]) => event !== undefined && (event.written?.(results) ?? true)
+    const sameDatabase = event !== undefined && canStageHubEvent("comments.comment", db)
     if (typeof driver.batch === "function") {
       await before?.(db)
-      const staged = event?.atomic ? await stageHubEvent("comments.comment", data, options) : undefined
+      const staged = event?.atomic && sameDatabase ? await stageHubEvent("comments.comment", data, options) : undefined
       const results = await driver.batch([...build(db), ...staged?.statements ?? []])
-      if (event && !event.atomic && emitted(results)) await emitHubEvent("comments.comment", data, options)
+      if (!staged && emitted(results)) await emitHubEvent("comments.comment", data, options)
       return results
     }
-    async function run(target: CommentsDatabase, transaction?: object) {
+    async function run(target: CommentsDatabase, inTransaction = false) {
       await before?.(target)
       const results: unknown[] = []
       for (const statement of build(target)) results.push(await statement)
-      if (event && emitted(results)) await emitHubEvent("comments.comment", data, { ...options, ...transaction ? { transaction } : {} })
+      if (inTransaction && sameDatabase && emitted(results)) await emitHubEvent("comments.comment", data, { ...options, transaction: target })
       return results
     }
-    return typeof driver.transaction === "function" ? driver.transaction(target => run(target, target)) : run(db)
+    const results = typeof driver.transaction === "function" ? await driver.transaction(target => run(target, true)) : await run(db)
+    if ((!sameDatabase || typeof driver.transaction !== "function") && emitted(results)) await emitHubEvent("comments.comment", data, options)
+    return results
   }
 
   const newer = (now: number) => sql`case when ${threads.updatedAt} >= ${now} then ${threads.updatedAt} + 1 else ${now} end`
@@ -510,7 +513,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
           ${input.actor ? JSON.stringify(input.actor) : null}, ${JSON.stringify(input.mentions)}, ${JSON.stringify(input.attachments)},
           ${threads.updatedAt}, null
           from ${threads} where ${threads.id} = ${threadId}${allowResolved ? sql`` : sql` and ${threads.status} = 'open'`}`).returning({ id: messages.id }),
-      ], undefined, { thread: threadId, message: input.id, atomic: false, written: results => (results[1] as Array<{ id: string }>).length > 0 }).catch((error: unknown) => {
+      ], undefined, { thread: threadId, message: input.id, atomic: false, written: results => Array.isArray(results[1]) && results[1].length > 0 }).catch((error: unknown) => {
         throw isUniqueViolation(error) ? commentsErrorDiagnostics.COMMENTS_R0022() : error
       }) as [unknown, Array<{ id: string }>]
       const after = await one(threadId)

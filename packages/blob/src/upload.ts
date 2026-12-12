@@ -2,6 +2,7 @@ import { createError } from "nitro/h3"
 
 import { isPlainObject } from "@vite-hub/internal/object"
 
+import { completeUploadEvent } from "./internal/fs-sign.ts"
 import { emitBlobUpload } from "./internal/upload-event.ts"
 import { ensureBlob, ensureBlobSize, ensureBlobType, ensureMaxBytes } from "./ensure.ts"
 import { blobErrorDiagnostics } from "./error-diagnostics.ts"
@@ -373,12 +374,16 @@ async function signDirectPut(
   contentType: string,
   maxSize: BlobSize | undefined,
 ): Promise<Result<BlobSignedRequest, BlobErrorCode> | undefined> {
-  const sign = (bindSize: boolean) => storage.sign(pathname, {
-    contentType,
-    expiresIn: directSignExpiresIn,
-    method: "PUT",
-    ...(bindSize && maxSize ? { maxSize } : {}),
-  })
+  const sign = (bindSize: boolean) => {
+    const options = {
+      [completeUploadEvent]: true,
+      contentType,
+      expiresIn: directSignExpiresIn,
+      method: "PUT" as const,
+      ...(bindSize && maxSize ? { maxSize } : {}),
+    }
+    return storage.sign(pathname, options)
+  }
   let result = await sign(true)
   if (maxSize && cannotSign(result)) result = await sign(false)
   return cannotSign(result) ? undefined : result
@@ -412,7 +417,7 @@ async function completeDirectUpload(
       throw error
     }
   }
-  await emitBlobUpload(object)
+  await emitBlobUpload(store, object)
   await options.onCompleted?.(object, request)
   return [undefined, [object]]
 }
@@ -425,6 +430,7 @@ export async function handleBlobMultipartUpload(
   storage: MultipartStorage,
   event: BlobMultipartEvent,
   options: BlobMultipartHandlerOptions = {},
+  store = "default",
 ): Promise<Result<BlobMultipartHandlerResult, BlobErrorCode>> {
   const { action, pathname } = event.context.params ?? {}
   if (!isMultipartAction(action)) {
@@ -490,7 +496,7 @@ export async function handleBlobMultipartUpload(
         throw error
       }
     }
-    await emitBlobUpload(stored)
+    await emitBlobUpload(store, stored)
     return [undefined, { action, object }]
   }
   const [error] = await upload.abort()

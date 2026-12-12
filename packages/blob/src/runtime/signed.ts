@@ -50,7 +50,7 @@ export async function handleSignedBlobRequest(request: Request): Promise<Respons
         },
       }))
     : request.body ?? ""
-  const [error, object] = await storage.put(verified.path, body, verified.contentType ? { contentType: verified.contentType } : {})
+  const [error, object] = await storage.put(verified.path, body, { contentType: verified.contentType, ...(verified.completeUpload ? { events: false } : {}) })
   if (wrongSize && contentLength !== undefined) return rejectSize(contentLength)
   if (tooLarge && maxSize !== undefined) return rejectTooLarge(maxSize)
   if (error) throw error

@@ -13,6 +13,10 @@ import { registerWorkspace } from "@vite-hub/workspace/test"
 
 import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { createBlobStorage } from "../../blob/src/storage.ts"
+import { createDrizzleSqliteAdapter } from "../../database/src/runtime/drizzle-adapter.ts"
+import { createEvents, installEventListeners, installEventsSeam, on } from "../../database/src/runtime/events.ts"
+import { createLibsqlDrizzle } from "../../database/src/runtime/libsql-drizzle.ts"
+import { createOutbox } from "../../database/src/runtime/outbox.ts"
 import { documents } from "../src/collections.ts"
 import { defineContent } from "../src/index.ts"
 
@@ -21,6 +25,7 @@ const cleanup: Array<() => Promise<void> | void> = []
 const emitted: { name: string, data: unknown }[] = []
 
 afterEach(async () => {
+  installEventListeners({})
   installHubEventEmitter(undefined)
   emitted.length = 0
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
@@ -59,4 +64,20 @@ it("emits nothing for a publish that conflicts", async () => {
   await content.collection("posts").save("first", { data: { title: "A" }, body: "x\n" })
   await expect(content.publish({ ifHead: "0".repeat(64) })).rejects.toThrow()
   expect(emitted).toEqual([])
+})
+
+it("lets a content.publish listener save a draft before publish returns", async () => {
+  const content = await setup()
+  const posts = content.collection("posts")
+  await posts.save("first", { data: { title: "First" }, body: "First.\n" })
+  const db = createDrizzleSqliteAdapter({ connection: { url: ":memory:" }, name: "default" }, {}, { libsql: { createClient, drizzle: createLibsqlDrizzle }, missingConnection: "a URL", requireRemoteUrl: false })
+  let saved = false
+  installEventListeners({ draft: on("content.publish", async () => {
+    await posts.save("second", { data: { title: "Second" }, body: "Second.\n" })
+    saved = true
+  }) })
+  const events = createEvents(db, createOutbox(db), { listenerTimeoutMs: 1000 })
+  installEventsSeam(() => events)
+  await content.publish()
+  expect(saved).toBe(true)
 })

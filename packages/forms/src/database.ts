@@ -1,4 +1,4 @@
-import { emitHubEvent, hasHubEventListeners, stageHubEvent } from "@vite-hub/runtime/internal/hub-events"
+import { canStageHubEvent, emitHubEvent, hasHubEventListeners } from "@vite-hub/runtime/internal/hub-events"
 import { and, asc, desc, eq, is, lt, lte, ne, or, sql } from "drizzle-orm"
 import { bigint, index as pgIndex, pgTable, PgDatabase, text as pgText } from "drizzle-orm/pg-core"
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
@@ -179,24 +179,12 @@ async function guarded<T>(action: string, run: () => Promise<T>): Promise<T> {
   }
 }
 
-async function writeWithEvent<Row>(db: FormsSqliteDatabase, submission: { id: string, form: string }, atomic: boolean, write: (target: FormsSqliteDatabase) => PromiseLike<Row[]>): Promise<Row[]> {
+async function writeWithEvent<Row>(db: FormsSqliteDatabase, submission: { id: string, form: string }, write: (target: FormsSqliteDatabase) => PromiseLike<Row[]>): Promise<Row[]> {
   const event = { form: submission.form, submission: submission.id }
   const key = { key: submission.id }
   if (!hasHubEventListeners("forms.submit")) return await write(db)
-  const batch: unknown = Reflect.get(db, "batch")
-  if (typeof batch === "function") {
-    if (!atomic) {
-      const rows = await write(db)
-      if (rows.length > 0) await emitHubEvent("forms.submit", event, key)
-      return rows
-    }
-    const staged = await stageHubEvent("forms.submit", event, key)
-    // SAFETY: a batch answers each statement in order; the first one is the write.
-    const [rows] = await Reflect.apply(batch, db, [[write(db), ...staged.statements]]) as [Row[]]
-    return rows
-  }
   const transact: unknown = Reflect.get(db, "transaction")
-  if (typeof transact !== "function") {
+  if (typeof transact !== "function" || typeof Reflect.get(db, "batch") === "function" || !canStageHubEvent("forms.submit", db)) {
     const rows = await write(db)
     if (rows.length > 0) await emitHubEvent("forms.submit", event, key)
     return rows
@@ -223,7 +211,7 @@ export function createDrizzleFormsStore(database: FormsDatabase | (() => FormsDa
   const insertRow = (row: () => Row, announce = false) => guarded("store a submission", async () => {
     const values = row()
     const insert = (target: FormsSqliteDatabase) => target.insert(table()).values(values).onConflictDoNothing().returning({ id: table().id })
-    const rows = announce ? await writeWithEvent(db(), values, true, insert) : await insert(db())
+    const rows = announce ? await writeWithEvent(db(), values, insert) : await insert(db())
     return rows.length > 0
   })
   return {
@@ -247,7 +235,7 @@ export function createDrizzleFormsStore(database: FormsDatabase | (() => FormsDa
       if (!accepted) return false
       try {
         return await guarded("finish storing a submission", async () => {
-          const rows = await writeWithEvent(db(), submission, false, target => target.update(table()).set({ ...toRow(submission), id }).where(pending).returning({ id: table().id }))
+          const rows = await writeWithEvent(db(), submission, target => target.update(table()).set({ ...toRow(submission), id }).where(pending).returning({ id: table().id }))
           return rows.length > 0
         })
       }
@@ -311,7 +299,7 @@ export function createDrizzleFormsStore(database: FormsDatabase | (() => FormsDa
         }
         if (!parsed.hasPayload) return { resolved: false, reason: "payload_missing" }
         const now = options.now ?? Date.now()
-        const [updated] = await writeWithEvent(db(), row, false, target => target.update(table()).set({ status: "open", data: JSON.stringify(parsed.data), updatedAt: now }).where(match).returning())
+        const [updated] = await writeWithEvent(db(), row, target => target.update(table()).set({ status: "open", data: JSON.stringify(parsed.data), updatedAt: now }).where(match).returning())
         if (updated) {
           const submission = toSubmission(updated)
           if (submission) return { resolved: true, action: "commit", id, submission }

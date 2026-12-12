@@ -7,9 +7,9 @@ import { emitHubEvent } from "@vite-hub/runtime/internal/hub-events"
 
 import type { BlobObject } from "../types.ts"
 
-export async function emitBlobUpload(object: BlobObject, onFailure?: (error: unknown) => void): Promise<void> {
+export async function emitBlobUpload(store: string, object: BlobObject, onFailure?: (error: unknown) => void): Promise<void> {
   try {
-    await emitHubEvent("blob.upload", { pathname: object.pathname, size: object.size ?? 0, ...(object.contentType ? { contentType: object.contentType } : {}) })
+    await emitHubEvent("blob.upload", { store, pathname: object.pathname, size: object.size ?? 0, ...(object.contentType ? { contentType: object.contentType } : {}) })
   }
   catch (error) {
     if (onFailure) onFailure(error)

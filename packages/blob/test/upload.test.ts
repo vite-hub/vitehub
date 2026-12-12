@@ -314,6 +314,7 @@ describe("uploads from host Standard Context events", () => {
   })
 
   it("serves multipart actions from the Standard Context request", async () => {
+    storage = createBlobStorage(createDriver({ base, driver: "fs" }), "reports")
     const events = captureUploads()
     const event = (action: string, init: RequestInit & { query?: Record<string, string> }) =>
       hostEvent(multipartRequest(action, "videos/clip.bin", init), { action, pathname: "videos/clip.bin" })
@@ -324,7 +325,7 @@ describe("uploads from host Standard Context events", () => {
     const completed = ok(await storage.handleMultipartUpload(event("complete", { body: JSON.stringify({ parts: [uploaded.part] }), method: "POST", query: { uploadId: created.uploadId } })))
 
     expect(completed).toMatchObject({ action: "complete", object: { pathname: "videos/clip.bin" } })
-    expect(events).toEqual([{ name: "blob.upload", data: { pathname: "videos/clip.bin", size: 4, contentType: "video/mp4" } }])
+    expect(events).toEqual([{ name: "blob.upload", data: { store: "reports", pathname: "videos/clip.bin", size: 4, contentType: "video/mp4" } }])
     expect(await (ok(await storage.get("videos/clip.bin")))?.text()).toBe("part")
     await expect(storage.handleMultipartUpload(event("upload", { body: "part", method: "POST", query: { partNumber: "1", uploadId: created.uploadId } })))
       .rejects.toMatchObject({ statusCode: 405 })

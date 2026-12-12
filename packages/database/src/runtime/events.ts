@@ -362,8 +362,9 @@ export function createEvents(db: EventDatabase, outbox: Outbox, { listenerTimeou
 }
 
 /** Turns on the seam of `@vite-hub/runtime/internal/hub-events`, so ViteHub packages emit their events. */
-export function installEventsSeam(events: () => Events): void {
+export function installEventsSeam(events: () => Events, ownsDatabase?: (database: unknown) => boolean): void {
   installHubEventEmitter({
+    ownsDatabase,
     emit: async (name, data, options) => await events().emit(name, data, options),
     stage: async (name, data, options) => await events().stage(name, data, options),
     listens: name => listenersOf(name).length > 0,

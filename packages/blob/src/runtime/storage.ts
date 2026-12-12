@@ -207,7 +207,7 @@ function createRuntimeBlobStorage(name = "default"): BlobStorage {
       const [error, upload] = await resolved.createMultipartUpload(pathname, options)
       return error ? [error, undefined] : [undefined, withServedMultipartUrl(name, upload)]
     },
-    handleMultipartUpload: (event, options) => handleBlobMultipartUpload(storage, event, options),
+    handleMultipartUpload: (event, options) => handleBlobMultipartUpload(storage, event, options, name),
     handleUpload: createUploadHandler(() => storage, name),
     async resumeMultipartUpload(pathname, uploadId) {
       const [resolutionError, resolved] = await resolveStorageResult("multipart", name)

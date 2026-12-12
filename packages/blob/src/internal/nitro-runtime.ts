@@ -209,7 +209,7 @@ export function renderBlobRuntimeModule(file: string, blobConfig: false | Resolv
           "      const [error, upload] = await storage.createMultipartUpload(pathname, options)",
           "      return error ? [error, undefined] : [undefined, withServedMultipartUrl(name, upload)]",
           "    },",
-          "    handleMultipartUpload: (event, options) => handleBlobMultipartUpload(runtimeStorage, event, options),",
+          "    handleMultipartUpload: (event, options) => handleBlobMultipartUpload(runtimeStorage, event, options, name),",
           "    handleUpload: (event, options) => handleBlobUpload(runtimeStorage, event, options, name),",
           "    async resumeMultipartUpload(pathname, uploadId) {",
           "      const [error, upload] = await storage.resumeMultipartUpload(pathname, uploadId)",
