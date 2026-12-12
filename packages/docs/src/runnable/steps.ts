@@ -1,3 +1,5 @@
+import { isRecord } from "@vite-hub/internal/object"
+
 import type { WorkspaceRenderContext, WorkspaceRenderResult } from "@vite-hub/ui/workspace"
 import type { Component } from "vue"
 
@@ -65,6 +67,8 @@ export interface DocsPlaygroundData {
   port: number
   /** Without `render`: the accounts that the reader can connect. */
   connect?: DocsConnectProvider[]
+  /** Without `render`: static environment variables for the dev server. They ship with the page, so they hold no secret. */
+  env?: Record<string, string>
   /** Without `render`: `false` boots the open example at once, `true` shows the start screen. */
   start?: boolean
 }
@@ -121,11 +125,15 @@ export function restartsDevServer(before: TutorialFiles, after: TutorialFiles): 
   return startFiles.some(path => (path in before) !== (path in after))
 }
 
-/** The `dependencies` of a `package.json`, sorted, so two apps with the same install compare equal. Invalid JSON has its own key. */
-export function dependencyKey(packageJson: string | undefined): string {
+/**
+ * The `dependencies` of a `package.json` and the `devDependencies` that `include` names, sorted, so two apps with the
+ * same install compare equal. Invalid JSON has its own key.
+ */
+export function dependencyKey(packageJson: string | undefined, include: readonly string[] = []): string {
   try {
-    const dependencies: unknown = packageJson ? JSON.parse(packageJson).dependencies : undefined
-    const entries = dependencies && typeof dependencies === "object" ? Object.entries(dependencies) : []
+    const manifest: unknown = packageJson ? JSON.parse(packageJson) : undefined
+    const field = (name: "dependencies" | "devDependencies") => isRecord(manifest) && isRecord(manifest[name]) ? Object.entries(manifest[name]) : []
+    const entries = [...field("dependencies"), ...field("devDependencies").filter(([name]) => include.includes(name))]
     return JSON.stringify(entries.sort(([a], [b]) => a.localeCompare(b)))
   }
   catch {

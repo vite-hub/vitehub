@@ -71,8 +71,8 @@ export function docsPageOf(frontmatter: DocsPageFrontmatter, at: { id: string, p
 }
 
 function workspaceOf(frontmatter: DocsPageFrontmatter): DocsPageWorkspace {
-  const { examples, tabs, render, connect, start, port, fixture, guide, lesson, preview } = frontmatter
-  return { examples, tabs, render, connect, start, port, fixture, guide, lesson, preview }
+  const { examples, tabs, render, connect, env, start, port, fixture, guide, lesson, preview } = frontmatter
+  return { examples, tabs, render, connect, env, start, port, fixture, guide, lesson, preview }
 }
 
 /**

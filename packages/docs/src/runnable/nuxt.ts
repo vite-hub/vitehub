@@ -141,7 +141,7 @@ export async function setupDocsRunnable(options: DocsRunnableOptions, input: { n
     if (page.workspace.render) {
       return workspacePageModule({ layout: "playground", examples: pageData, port }, { render: resolve(rootDir, page.workspace.render), tabs })
     }
-    return workspacePageModule({ layout: "playground", examples: pageData, port, connect: page.workspace.connect, start: page.workspace.start }, { tabs })
+    return workspacePageModule({ layout: "playground", examples: pageData, port, connect: page.workspace.connect, env: page.workspace.env, start: page.workspace.start }, { tabs })
   }
   const playgroundExamples = async (page: WorkspacePage) => page.workspace.render ? renderExamples(page, rootDir) : pageExamples(page, await currentTemplates())
   const projectsDir = resolve(assetsDir, "projects")

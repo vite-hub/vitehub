@@ -1,3 +1,4 @@
+import { isRecord } from "../object.ts";
 import { isProjectPath } from "./paths.ts";
 
 /** Files by project-relative path. */
@@ -100,8 +101,8 @@ export async function decodePlaygroundDiff(code: string): Promise<PlaygroundDiff
     const text = await inflate(fromBase64Url(code))
     if (text === undefined) return undefined
     const payload: unknown = JSON.parse(text)
-    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return undefined
-    const { t, f = {}, d = [] }: { t?: unknown; f?: unknown; d?: unknown } = payload
+    if (!isRecord(payload)) return undefined
+    const { t, f = {}, d = [] } = payload
     if ((t !== undefined && typeof t !== "string") || !isFiles(f) || !Array.isArray(d) || !d.every(path => typeof path === "string" && isProjectPath(path))) return undefined
     return { ...t !== undefined && { template: t }, files: f, deleted: d }
   }

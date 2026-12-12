@@ -30,7 +30,7 @@ async function write(path: string, contents: string | Uint8Array) {
 
 const pagePath = "/playground"
 const slug = workspacePageSlug(pagePath)
-const page: WorkspacePage = { path: pagePath, layout: "playground", workspace: { start: false, examples: [{ id: "kv", label: "KV", dir: "examples/kv" }, { id: "blob", label: "Blob", dir: "examples/blob" }] } }
+const page: WorkspacePage = { path: pagePath, layout: "playground", workspace: { start: false, env: { VITEHUB_ADMIN_CLAIM: "sha256:demo" }, examples: [{ id: "kv", label: "KV", dir: "examples/kv" }, { id: "blob", label: "Blob", dir: "examples/blob" }] } }
 
 async function setup() {
   await write("examples/kv/package.json", JSON.stringify({ name: "kv", dependencies: { "vite-hub": "^1.0.0" } }))
@@ -41,7 +41,7 @@ async function setup() {
   const projects = resolve(dir, "projects")
   await writeProjectManifests(projects, [{ page: pagePath, examples }], "/_tutorials/projects")
   const read = <T>(name: string) => JSON.parse(readFileSync(resolve(projects, name), "utf8")) as T
-  const moduleSource = workspacePageModule({ layout: "playground", examples, port: 3000, start: page.workspace.start })
+  const moduleSource = workspacePageModule({ layout: "playground", examples, port: 3000, env: page.workspace.env, start: page.workspace.start })
   const data = JSON.parse(/^const data = (.*)$/m.exec(moduleSource)![1]!) as DocsPlaygroundData
   return { read, data, moduleSource }
 }
@@ -66,6 +66,7 @@ describe("static project manifests", () => {
     }
     const kv = read<ProjectManifest>(`${slug}--kv.json`)
     expect(kv.assets).toBeUndefined()
+    expect(JSON.stringify([index, kv, read<ProjectManifest>(`${slug}--blob.json`)])).not.toContain("VITEHUB_ADMIN_CLAIM")
     expect(Object.keys(kv.files)).toContain("server/kv.ts")
     expect(read<ProjectManifest>(`${slug}--blob.json`).assets).toEqual({ "model.bin": Buffer.from([0xFF, 0xFE, 0x00, 0x80]).toString("base64") })
   })
@@ -84,6 +85,7 @@ describe("static project manifests", () => {
   it("carries start: false into the page data", async () => {
     const { data, moduleSource } = await setup()
     expect(data.start).toBe(false)
+    expect(data.env).toEqual({ VITEHUB_ADMIN_CLAIM: "sha256:demo" })
     expect(moduleSource).toContain(`"start":false`)
     expect(docsPageSchema.safeParse({ title: "Try", layout: "playground", start: false, examples: [{ id: "kv", label: "KV", dir: "examples/kv" }] }).success).toBe(true)
     expect(docsPageSchema.safeParse({ title: "Guide", start: false }).success).toBe(false)

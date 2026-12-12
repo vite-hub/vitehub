@@ -81,12 +81,33 @@ export function readManifest(source: string | undefined): Manifest {
 }
 
 /**
- * The package that the `dev` script of a fixture runs, when it is in `devDependencies`. A snapshot installs
- * `dependencies` only, so the workspace could not start that dev server.
+ * The package that the `dev` script runs, when it is in `devDependencies` but not in the snapshot.
  */
-export function devServerInDevDependencies(manifest: Manifest): string | undefined {
+export function missingSnapshotDevServer(manifest: Manifest, dependencies: Record<string, string>): string | undefined {
   const command = manifest.scripts.dev?.trim().split(/\s+/)[0]
-  return command && command in manifest.devDependencies && !(command in manifest.dependencies) ? command : undefined
+  return command && Object.hasOwn(manifest.devDependencies, command) && !Object.hasOwn(dependencies, command) ? command : undefined
+}
+
+/**
+ * The packages that the snapshot of a fixture installs: its `dependencies`, and the `devDependencies` that `include`
+ * names. A name in `include` that is not in `devDependencies` fails the build.
+ */
+export function snapshotDependencies(manifest: Manifest, source: { fixture: string, include?: readonly string[] }): Record<string, string> {
+  const dependencies = { ...manifest.dependencies }
+  for (const name of source.include ?? []) {
+    const specifier = Object.hasOwn(manifest.devDependencies, name) ? manifest.devDependencies[name] : undefined
+    if (specifier === undefined) throw docsErrorDiagnostics.DOCS_RUNNABLE_INCLUDE_MISSING({ fixture: source.fixture, name })
+    dependencies[name] = specifier
+  }
+  return dependencies
+}
+
+/**
+ * The names in `dependencies` that the snapshot packs from the workspace: a `workspace:` specifier, or the name of a
+ * public workspace package with any specifier, such as `"@vite-hub/kv": "*"` in a template.
+ */
+export function localDependencies(dependencies: Record<string, string>, isPublicWorkspacePackage: (name: string) => boolean): string[] {
+  return Object.entries(dependencies).filter(([name, specifier]) => specifier.startsWith("workspace:") || isPublicWorkspacePackage(name)).map(([name]) => name)
 }
 
 function readWorkerResult(stdout: string): { files: string[], sha256: string, bytes: number, compressed: number } {
@@ -140,6 +161,7 @@ export async function tutorialSnapshotInputs(input: {
   for (const tutorial of input.tutorials) {
     add(`${tutorial.slug} fixture`, await read(resolve(input.fixturesDir, tutorial.fixture, "package.json")))
     add(`${tutorial.slug} lockfile`, await read(tutorialLockfile(input.fixturesDir, tutorial.fixture)))
+    if (tutorial.include?.length) add(`${tutorial.slug} include`, JSON.stringify(tutorial.include))
   }
   if (input.workspaceRoot) {
     add("pnpm-lock.yaml", await read(resolve(input.workspaceRoot, "pnpm-lock.yaml")))
@@ -167,11 +189,11 @@ export async function readTutorialSnapshots(outDir: string, options: { inputs: s
 /**
  * Builds the `node_modules` snapshot of each tutorial, so its workspace skips `npm install` in the browser.
  *
- * With a pnpm workspace, this builds and packs the workspace packages that each fixture uses, so the snapshot holds
- * the code that the docs describe. It installs them with the other dependencies of the fixture through
- * `createNodeModulesSnapshot` in `snapshot-worker.mjs`, pinned by the npm lockfile beside the fixture, and writes the
- * gzip parts to `<outDir>/snapshots/` with `snapshots.json` beside them. A build that resolves new versions writes the
- * lockfile.
+ * With a pnpm workspace, this builds and packs the workspace packages that each fixture uses (`localDependencies`), so
+ * the snapshot holds the code that the docs describe. It installs them with the other dependencies of the fixture, and
+ * the `devDependencies` that `include` names, through `createNodeModulesSnapshot` in `snapshot-worker.mjs`, pinned by
+ * the npm lockfile beside the fixture, and writes the gzip parts to `<outDir>/snapshots/` with `snapshots.json` beside
+ * them. A build that resolves new versions writes the lockfile.
  */
 export async function buildTutorialSnapshots(input: {
   tutorials: RunnableTutorialSource[]
@@ -190,6 +212,7 @@ export async function buildTutorialSnapshots(input: {
     const manifest = readManifest(await readFile(resolve(dir, "package.json"), "utf8").catch(() => undefined))
     if (manifest.name) workspace.set(manifest.name, { dir, manifest })
   }
+  const isPublicWorkspacePackage = (name: string) => workspace.get(name)?.manifest.private === false
   const closure = (names: string[]): string[] => {
     const seen = new Set<string>()
     const visit = (name: string) => {
@@ -210,12 +233,13 @@ export async function buildTutorialSnapshots(input: {
 
   const allPlans = await Promise.all(input.tutorials.map(async (tutorial) => {
     const source = readManifest(await readFile(resolve(input.fixturesDir, tutorial.fixture, "package.json"), "utf8"))
-    const devServer = devServerInDevDependencies(source)
+    const dependencies = snapshotDependencies(source, tutorial)
+    const devServer = missingSnapshotDevServer(source, dependencies)
     if (devServer) throw docsErrorDiagnostics.DOCS_RUNNABLE_DEV_SERVER_MISSING({ fixture: tutorial.fixture, name: devServer })
-    const local = Object.entries(source.dependencies).filter(([, specifier]) => specifier.startsWith("workspace:")).map(([name]) => name)
-    return { tutorial, source, local, packages: closure(local) }
+    const local = localDependencies(dependencies, isPublicWorkspacePackage)
+    return { tutorial, source, dependencies, local, packages: closure(local) }
   }))
-  const plans = allPlans.filter(plan => Object.keys(plan.source.dependencies).length > 0)
+  const plans = allPlans.filter(plan => Object.keys(plan.dependencies).length > 0)
   const packed = [...new Set(plans.flatMap(plan => plan.packages))]
   if (workspaceRoot && packed.length > 0) {
     const filters = packed.flatMap(name => ["--filter", `${name}...`])
@@ -235,7 +259,7 @@ export async function buildTutorialSnapshots(input: {
     tarballFiles.set(name, file)
   }
 
-  const buildSnapshot = async ({ tutorial, source, local, packages }: typeof plans[number]): Promise<TutorialSnapshot> => {
+  const buildSnapshot = async ({ tutorial, source, dependencies: wanted, local, packages }: typeof plans[number]): Promise<TutorialSnapshot> => {
     const started = performance.now()
     const work = resolve(workDir, tutorial.slug)
     await mkdir(resolve(work, "tarballs"), { recursive: true })
@@ -253,7 +277,7 @@ export async function buildTutorialSnapshots(input: {
         if (!optionalPeers.has(peer) && !tarballs[peer] && !peer.startsWith("@types/")) peers[peer] = specifier
       }
     }
-    const dependencies = resolveDependencies({ ...peers, ...source.dependencies }, input.versions)
+    const dependencies = resolveDependencies({ ...peers, ...wanted }, input.versions)
     for (const name of local) dependencies[name] = tarballs[name]!
     await writeFile(resolve(work, "package.json"), `${JSON.stringify({ name: source.name, private: true, dependencies, overrides: tarballs }, null, 2)}\n`)
     await writeFile(resolve(work, ".npmrc"), "legacy-peer-deps=true\n")

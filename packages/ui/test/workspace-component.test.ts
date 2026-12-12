@@ -26,6 +26,7 @@ vi.mock(import("../src/playground/download-zip.ts"), () => ({ downloadZip: vi.fn
 const fake = vi.hoisted(() => ({
   boots: [] as { files: Record<string, string>, snapshot: boolean }[],
   runs: [] as unknown[],
+  envs: [] as (Record<string, string> | undefined)[],
   disk: new Map<string, string>(),
   supported: true,
   hold: false,
@@ -62,8 +63,9 @@ vi.mock("@vite-hub/web-container", () => ({
         if (event === "server-ready") onServerReady = listener;
         return () => {};
       },
-      async run(command: unknown) {
+      async run(command: unknown, runOptions?: { env?: Record<string, string> }) {
         fake.runs.push(command);
+        fake.envs.push(runOptions?.env);
         if (command !== "install") {
           url = "https://preview.example";
           ready({ port: 3000, url });
@@ -141,6 +143,7 @@ beforeEach(() => {
   vi.mocked(downloadZip).mockClear();
   fake.boots.length = 0;
   fake.runs.length = 0;
+  fake.envs.length = 0;
   fake.disk.clear();
   fake.supported = true;
   fake.hold = false;
@@ -412,6 +415,20 @@ describe("Workspace with webContainer()", () => {
     expect(wrapper.get(".extra").text()).toBe("0 edited");
     expect(wrapper.text()).not.toContain("Copy link");
     expect(wrapper.find(".vh-ws-topbar [data-item='Restart dev server']").exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it("passes static env to the dev server, and a Connect token overrides a key", async () => {
+    sessionStorage.setItem("vitehub:connect", JSON.stringify({ github: "token-from-connect" }));
+    const wrapper = mount(Workspace, {
+      global,
+      props: {
+        examples: [agent],
+        runner: webContainer({ connect: defineConnect({ github: true }), env: { GITHUB_TOKEN: "static", VITEHUB_ADMIN_CLAIM: "sha256:demo" } }),
+      },
+    });
+    await vi.waitFor(() => expect(fake.envs.length).toBeGreaterThan(0));
+    expect(fake.envs.at(-1)).toEqual({ GITHUB_TOKEN: "token-from-connect", VITEHUB_ADMIN_CLAIM: "sha256:demo" });
     wrapper.unmount();
   });
 

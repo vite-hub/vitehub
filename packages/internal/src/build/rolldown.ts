@@ -470,11 +470,16 @@ function createViteRawPlugin(rootDir: string | undefined, frameworkRuntime: bool
   }
 }
 
-function createFileUrlPlugin(): Plugin {
+export function createFileUrlPlugin(): Plugin {
   return {
     name: "vitehub-file-url",
-    resolveId(source) {
-      if (source.startsWith("file:")) return fileURLToPath(source)
+    async resolveId(source, importer, extra) {
+      if (!source.startsWith("file:")) return
+      const options = { custom: extra.custom, isEntry: extra.isEntry, kind: extra.kind, skipSelf: true }
+      const resolved = await this.resolve(source, importer, options)
+      if (resolved) return resolved
+      const suffix = source.match(/[?#].*$/s)?.[0] ?? ""
+      return await this.resolve(fileURLToPath(source) + suffix, importer, options)
     },
   }
 }

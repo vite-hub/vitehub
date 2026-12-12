@@ -33,6 +33,12 @@ export interface DocsPlaygroundExample {
    * them. A path that is not a text file of `dir` fails the build with `DOCS_WORKSPACE_READONLY_MISSING`.
    */
   readonly?: string[]
+  /**
+   * Packages of the `devDependencies` of `dir` that the snapshot installs with its `dependencies`, such as
+   * `["@emulators/ai"]` for an app whose dev server loads an emulator. A name that is not in `devDependencies` fails the
+   * build with `DOCS_RUNNABLE_INCLUDE_MISSING`.
+   */
+  include?: string[]
 }
 
 /** An output tab of a `layout: playground` page. */
@@ -105,6 +111,12 @@ export interface DocsPageFrontmatter {
    * `[github, vercel]`. A credential stays in the browser tab and reaches the app as an environment variable.
    */
   connect?: DocsConnectProvider[]
+  /**
+   * `layout: playground` without `render`. Static environment variables for the dev server, such as a demo
+   * `VITEHUB_ADMIN_CLAIM` hash. The page ships them to every reader, so never put a secret here. A Connect token with
+   * the same name overrides a value.
+   */
+  env?: Record<string, string>
   /**
    * `layout: playground` without `render`. `true` shows the start screen before the app boots, `false` boots the open
    * example at once. Defaults to `true` for a page with more than one example.
@@ -189,6 +201,7 @@ const exampleFields: Fields<DocsPlaygroundExample> = {
   open: z.string().optional(),
   preview: z.string().startsWith("/").optional(),
   readonly: z.array(z.string()).optional(),
+  include: z.array(z.string()).optional(),
 }
 
 const pageFields: Fields<DocsPageFrontmatter> = {
@@ -211,6 +224,7 @@ const pageFields: Fields<DocsPageFrontmatter> = {
   tabs: z.array(z.strictObject({ value: z.string().regex(/^[a-z][\w-]*$/i, "Use letters, digits, `-`, or `_`, starting with a letter"), label: z.string() })).optional(),
   render: z.string().optional(),
   connect: z.array(z.enum(connectProviders)).min(1).optional(),
+  env: z.record(z.string().regex(/^[A-Z_][A-Z0-9_]*$/, "Use an environment variable name, such as `VITEHUB_ADMIN_CLAIM`"), z.string()).optional(),
   start: z.boolean().optional(),
   port: z.number().int().min(1).max(65535).optional(),
   fixture: z.string().optional(),
@@ -224,6 +238,7 @@ const layoutFields = {
   tabs: ["playground"],
   render: ["playground"],
   connect: ["playground"],
+  env: ["playground"],
   start: ["playground"],
   port: ["playground", "learn"],
   fixture: ["learn"],
@@ -248,6 +263,7 @@ function checkLayoutFields(page: DocsPageFrontmatter, context: z.RefinementCtx) 
     if (page.render !== undefined && page.port !== undefined) context.addIssue({ code: "custom", path: ["port"], message: "A `render` page runs in the browser page and has no dev server port" })
     if (page.render !== undefined && page.start !== undefined) context.addIssue({ code: "custom", path: ["start"], message: "A `render` page boots no app, so it has no start screen" })
     if (page.render !== undefined && page.connect !== undefined) context.addIssue({ code: "custom", path: ["connect"], message: "A `render` page runs no app, so it has no accounts to connect" })
+    if (page.render !== undefined && page.env !== undefined) context.addIssue({ code: "custom", path: ["env"], message: "A `render` page runs no dev server, so it has no environment variables" })
   }
   if (layout === "learn" && page.fixture === undefined) context.addIssue({ code: "custom", path: ["fixture"], message: "A learn page needs the `fixture` folder of its app" })
 }

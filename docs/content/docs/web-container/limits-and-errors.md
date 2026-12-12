@@ -8,10 +8,12 @@ icon: i-lucide-triangle-alert
 
 ## Limits
 
-- Node is 22.22.3 and cannot be changed. `engines` and `.nvmrc` are ignored.
+- Node is 24.22.2 (measured in December 2026) and cannot be changed. `engines` and `.nvmrc` are ignored.
+- A full Nuxt app is heavy. Measured with the Agent and Dashboard templates: the `node_modules` snapshot is about 112 MiB gzipped, in 6 parts. The first HTTP 200 takes 41 to 97 s. The browser uses about 5 GiB of memory. Use a desktop browser, and let the reader click to boot the app instead of booting on page load.
 - `node:sqlite` loads but has no `exec()` or `prepare()`. Use `@libsql/client` with a `file:` URL.
 - workerd and Miniflare cannot run, so the Cloudflare preset cannot run locally in a container.
 - Outbound `fetch()` from the app is subject to CORS from a StackBlitz origin. A blocked request fails with `SocketError: other side closed`.
+- `AsyncLocalStorage` loses its store at the first `await`. `@vite-hub/auth` gives Better Auth a request-state store that works there.
 - Spawned arguments lose backslashes. Mount a script file and run it instead of `node -e`.
 - Only one container runs per page, and only one `run("dev")` may be active in it.
 - The preview origin does not answer a `fetch()` from the page. Show it in an `<iframe>`.

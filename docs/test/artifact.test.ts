@@ -207,6 +207,23 @@ describe("Cloudflare docs artifact", () => {
     expect(response.headers.get("content-type")).toContain("text/markdown");
   });
 
+  it("serves the Agent project and caches its hashed snapshot part immutably", async () => {
+    const snapshotDir = "_tutorials/snapshots";
+    const part = readdirSync(resolve(docsRoot, ".output/public", snapshotDir))
+      .find(name => /^playground-templates-agent--agent\.[a-f0-9]{12}\.0\.bin$/.test(name));
+    expect(part).toBeDefined();
+    const snapshot = await server.fetch(`/${snapshotDir}/${part}`);
+    await snapshot.body?.cancel();
+    expect(snapshot.status).toBe(200);
+    expect(snapshot.headers.get("cache-control")).toMatch(/\bmax-age=31536000\b/);
+    expect(snapshot.headers.get("cache-control")).toMatch(/\bimmutable\b/);
+
+    const manifest = await server.fetch("/_tutorials/projects/templates-agent--agent.json");
+    expect(manifest.status).toBe(200);
+    expect(manifest.headers.get("cache-control") ?? "").not.toMatch(/\bimmutable\b/);
+    expect(await manifest.json()).toMatchObject({ schemaVersion: 1, page: "/templates/agent", id: "agent" });
+  });
+
   it.each([
     ["/api/_docs/search.json", "application/json"],
     ["/api/_docs/page/docs/kv.json", "application/json"],

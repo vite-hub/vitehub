@@ -28,6 +28,8 @@ export interface PlaygroundTemplateSource {
   preview?: string
   /** The paths of the files that the editor does not let the reader change. */
   readonly?: string[]
+  /** Packages of the fixture's `devDependencies` that the snapshot installs too. */
+  include?: string[]
 }
 
 /**
@@ -49,7 +51,7 @@ export async function buildPlaygroundTemplates(input: {
   const read = await Promise.all(input.examples.map(async (source) => {
     const { files, assets } = await readTree(resolve(input.fixturesDir, source.fixture))
     if (files["package.json"]) files["package.json"] = resolveManifest(files["package.json"], input.versions)
-    return { source, files, assets, key: dependencyKey(await manifest(source.fixture)) }
+    return { source, files, assets, key: dependencyKey(await manifest(source.fixture), source.include) }
   }))
   const shared = new Map(tutorialKeys.toReversed().map(tutorial => [tutorial.key, tutorial.slug]))
   return read.map(({ source, files, assets, key }) => {
@@ -68,7 +70,7 @@ export function snapshotSources(tutorials: RunnableTutorialSource[], examples: P
     ...own.map((template) => {
       const example = examples.find(source => source.id === template.id)
       if (!example) throw invariantError(`a playground template comes from an example (${template.id})`)
-      return { slug: template.snapshotOf, page: "/playground", fixture: example.fixture }
+      return { slug: template.snapshotOf, page: "/playground", fixture: example.fixture, ...example.include?.length ? { include: example.include } : {} }
     }),
   ]
 }
