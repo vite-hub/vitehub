@@ -4,12 +4,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { afterEach, describe, expect, it } from "vitest"
+import { resolveConfig } from "vite"
 
 import { viteHubErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { definitionFeaturesRootPlugin, resolveDefinitionFeatures } from "../src/internal/definition-features.ts"
 import { forgetPackageChecks } from "../src/internal/optional-owners.ts"
-
-import type { ResolvedConfig } from "vite"
 
 import type { ViteHubOptions } from "../src/plugins.ts"
 
@@ -148,13 +147,13 @@ describe("resolveDefinitionFeatures", () => {
 })
 
 describe("definitionFeaturesRootPlugin", () => {
-  it("fails when the Vite root has other Definition files than the working directory", () => {
+  it("fails when the Vite root has other Definition files than the working directory", async () => {
     const workingDirectory = project({ "package.json": "{}\n" })
     const root = project({ "package.json": "{}\n", "server/auth.ts": "export default {}\n" })
     const plugin = definitionFeaturesRootPlugin({}, { projectRoot: workingDirectory })
-    const configResolved = plugin.configResolved as (config: ResolvedConfig) => void
-    expect(() => configResolved({ root } as ResolvedConfig)).toThrow(expect.objectContaining({ code: "VITE_HUB_DEFINITION_ROOT_MISMATCH" }))
+    await expect(resolveConfig({ configFile: false, plugins: [plugin], root }, "build"))
+      .rejects.toMatchObject({ code: "VITE_HUB_DEFINITION_ROOT_MISMATCH" })
     const keyed = definitionFeaturesRootPlugin({ auth: false }, { projectRoot: workingDirectory })
-    expect(() => (keyed.configResolved as (config: ResolvedConfig) => void)({ root } as ResolvedConfig)).not.toThrow()
+    await expect(resolveConfig({ configFile: false, plugins: [keyed], root }, "build")).resolves.toBeDefined()
   })
 })
