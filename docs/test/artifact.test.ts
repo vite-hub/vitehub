@@ -92,6 +92,20 @@ describe("Cloudflare docs artifact", () => {
     expect(sources.filter((source, index) => sources.indexOf(source) !== index)).toEqual([]);
   });
 
+  it("scopes the Workspace landing matrix without changing the site-wide matrix", async () => {
+    async function matrixRows(path: string) {
+      const response = await server.fetch(path, { headers: { accept: "text/html" } });
+      expect(response.status).toBe(200);
+      const html = await response.text();
+      return [...html.matchAll(/<tr\b[^>]*\bdata-row="([^"]+)"/g)].map((match) => match[1]);
+    }
+
+    expect(await matrixRows("/docs/workspace")).toEqual(["workspace"]);
+    expect(await matrixRows("/docs/frameworks-hosts/support-matrix")).toEqual(
+      expect.arrayContaining(["runtime-helpers", "workspace", "blob"]),
+    );
+  });
+
   it.each(["/docs/server-primitives/kv", "/docs/server-primitives/kv/"])("redirects the removed page %s to its new page", async (path) => {
     let location = path;
     for (let hop = 0; hop < 3 && location.startsWith("/docs/server-primitives/"); hop++) {
@@ -153,6 +167,16 @@ describe("Cloudflare docs artifact", () => {
     const html = await response.text();
     const content = html.slice(html.indexOf(`class="comark-content"`), html.indexOf(`class="vh-product-footer`));
     expect(content).toMatch(/<a href="\/docs\/[^"]+" class="[^"]*underline/);
+  });
+
+  it.each([
+    ["/docs/blob", ["blob"]],
+    ["/docs/frameworks-hosts/support-matrix", expect.arrayContaining(["blob", "kv", "agent"])],
+  ])("server-renders the intended support matrix rows on %s", async (path, rows) => {
+    const response = await server.fetch(path, { headers: { accept: "text/html" } });
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(Array.from(html.matchAll(/<tr\b[^>]*\bdata-row="([^"]+)"/g), (match) => match[1])).toEqual(rows);
   });
 
   it("serves a prerendered robots.txt before the Worker for AhrefsBot", async () => {
