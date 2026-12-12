@@ -34,6 +34,11 @@ describe("locale matching", () => {
     expect(parseAcceptLanguage("fr;q=0.2, es-MX, de;q=0, en;q=0.8")).toEqual(["es-MX", "en", "fr"])
   })
 
+  it("reads the quality parameter case-insensitively", () => {
+    expect(parseAcceptLanguage("fr;Q=0, en;Q=0.2, es-MX;Q=0.8")).toEqual(["es-MX", "en"])
+    expect(resolveRequestLocale(new Headers({ "accept-language": "fr;Q=0, es;Q=0.8" }), config)).toBe("es")
+  })
+
   it("prefers an exact tag, then the same language", () => {
     expect(matchLocale(["pt-br"], config.locales)).toBe("pt-BR")
     expect(matchLocale(["pt-PT"], config.locales)).toBe("pt-BR")
