@@ -160,6 +160,7 @@ The workspace is a region named by `label`. The bar, the editor, the tabs, and t
 | `guide` | `"top" \| "side"` | | Where the guide goes: `top` over the code, or `side` in a column. Without steps, `side` puts the output over the code. |
 | `tabs` | `WorkspaceTabItem[]` | `[]` | More output tabs, after the tabs of the runner. Each one shows the slot with the name of its `value`. |
 | `share` | `boolean` | `true` | Copy link and Download, and opening `#code=` links. |
+| `local` | `boolean` | `false` | Shows Run locally when the example has a `dev` script. The page must publish project manifests for `vitehub init --from`. Long share links use a zip instead. |
 | `name` | `string` | `""` | The start of the zip name. The example id follows it. |
 | `start` | `boolean` | `false` | Shows the examples as cards on a first visit, before any run starts or any snapshot loads. A share link skips them. |
 | `label` | `string` | `"workspace"` | What the reader calls this, in lowercase, such as `"playground"`. It names the region, the Open button, and the notices. |

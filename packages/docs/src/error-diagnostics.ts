@@ -57,8 +57,8 @@ export const docsErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Set `docs.runnable.pnpmWorkspace` to the folder of pnpm-workspace.yaml, and add the package to the catalog that the specifier names.",
     },
     DOCS_RUNNABLE_DEV_SERVER_MISSING: {
-      why: ({ fixture, name }: { fixture: string, name: string }) => `[@vite-hub/docs] The dev script of the fixture ${fixture} runs ${name}, but ${name} is in devDependencies. The snapshot of docs.runnable installs dependencies only, so the workspace cannot start.`,
-      fix: "Move the package that the message names from `devDependencies` to `dependencies` in the package.json of the fixture.",
+      why: ({ fixture, name }: { fixture: string, name: string }) => `[@vite-hub/docs] The dev script of the fixture ${fixture} runs ${name}, but its snapshot does not install that devDependency.`,
+      fix: "Move the package to `dependencies` in the fixture's package.json, or add it to the example's `include` list.",
     },
     DOCS_RUNNABLE_FIXTURE_FILE_MISSING: {
       why: ({ fixture, label, page }: { fixture: string, label: string, page: string }) => `[@vite-hub/docs] ${page} shows ${label}, but the fixture ${fixture} has no such file.`,

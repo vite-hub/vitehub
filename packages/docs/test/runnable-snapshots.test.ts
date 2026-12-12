@@ -5,7 +5,7 @@ import { resolve } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { noWorkspaceVersions, resolveDependencies } from "../src/runnable/build.ts"
-import { buildTutorialSnapshots, devServerInDevDependencies, localDependencies, readManifest, readTutorialSnapshots, snapshotDependencies, sortPackedManifest, tutorialLockfile, tutorialSnapshotInputs } from "../src/runnable/snapshots.ts"
+import { buildTutorialSnapshots, localDependencies, missingSnapshotDevServer, readManifest, readTutorialSnapshots, snapshotDependencies, sortPackedManifest, tutorialLockfile, tutorialSnapshotInputs } from "../src/runnable/snapshots.ts"
 import { dependencyKey } from "../src/runnable/steps.ts"
 
 let dir: string
@@ -112,10 +112,11 @@ describe("fixture manifests", () => {
     expect(readManifest("[]")).toMatchObject({ name: undefined, dependencies: {} })
   })
 
-  it("finds a dev server that only devDependencies install", () => {
-    expect(devServerInDevDependencies(readManifest(JSON.stringify({ scripts: { dev: "vite --host" }, devDependencies: { vite: "^8.0.0" } })))).toBe("vite")
-    expect(devServerInDevDependencies(readManifest(JSON.stringify({ scripts: { dev: "vite" }, dependencies: { vite: "^8.0.0" } })))).toBeUndefined()
-    expect(devServerInDevDependencies(readManifest(JSON.stringify({ dependencies: { vite: "^8.0.0" } })))).toBeUndefined()
+  it("finds a dev server only when the snapshot omits it", () => {
+    const manifest = readManifest(JSON.stringify({ scripts: { dev: "vite --host" }, devDependencies: { vite: "^8.0.0" } }))
+    expect(missingSnapshotDevServer(manifest, snapshotDependencies(manifest, { fixture: "app" }))).toBe("vite")
+    expect(missingSnapshotDevServer(manifest, snapshotDependencies(manifest, { fixture: "app", include: ["vite"] }))).toBeUndefined()
+    expect(missingSnapshotDevServer(readManifest('{"scripts":{"dev":"node server.mjs"}}'), {})).toBeUndefined()
   })
 })
 
@@ -149,6 +150,7 @@ describe("devDependencies in a snapshot", () => {
 
   it("fails the build when include names a package that is not in devDependencies", async () => {
     expect(() => snapshotDependencies(manifest, { fixture: "agent", include: ["nuxt"] })).toThrow(expect.objectContaining({ code: "DOCS_RUNNABLE_INCLUDE_MISSING" }))
+    expect(() => snapshotDependencies(manifest, { fixture: "agent", include: ["constructor"] })).toThrow(expect.objectContaining({ code: "DOCS_RUNNABLE_INCLUDE_MISSING" }))
     await mkdir(resolve(dir, "fixtures/agent"), { recursive: true })
     await writeFile(resolve(dir, "fixtures/agent/package.json"), JSON.stringify({ scripts: { dev: "nuxt dev" }, dependencies: { nuxt: "^4.7.0" }, devDependencies: { typescript: "^6.0.3" } }))
     await expect(buildTutorialSnapshots({

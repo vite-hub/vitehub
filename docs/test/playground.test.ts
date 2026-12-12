@@ -87,8 +87,15 @@ describe("playground", () => {
     expect((await playgroundPage()).workspace.connect).toEqual(["anthropic", "github", "netlify", "openai", "vercel"]);
   });
 
-  it("isolates each template page, which /templates does not shadow", async () => {
-    expect(webContainerRoutes([await agentTemplatePage()])).toEqual(["/templates/agent"]);
-    expect(webContainerRoutes([await dashboardTemplatePage()])).toEqual(["/templates/dashboard"]);
+  it("isolates the Agent template page and offers only source and deploy connections", async () => {
+    const page = await agentTemplatePage();
+    expect(webContainerRoutes([page])).toEqual(["/templates/agent"]);
+    expect(page.workspace.connect).toEqual(["github", "netlify", "vercel"]);
+  });
+
+  it("isolates the Dashboard template page and offers only source and deploy connections", async () => {
+    const page = await dashboardTemplatePage();
+    expect(webContainerRoutes([page])).toEqual(["/templates/dashboard"]);
+    expect(page.workspace.connect).toEqual(["github", "netlify", "vercel"]);
   });
 });
