@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { glob, readFile, realpath, stat } from 'node:fs/promises'
 import { dirname, relative, resolve } from 'node:path'
+import { isPathInside } from '@vite-hub/internal/paths'
 import picomatch from 'picomatch'
 import * as v from 'valibot'
 import type { Duration } from '@vite-hub/runtime/duration'
@@ -57,17 +58,12 @@ const lockfiles: Array<{ file: string, manager: SandboxTaskPackageManager }> = [
 
 const projectFileExcludes = ['node_modules/**', '.git/**', '**/.env', '**/.env.*', '**/.npmrc', 'bun.lockb']
 
-function isInside(root: string, path: string) {
-  const next = relative(root, path)
-  return next === '' || (!next.startsWith('..') && !next.startsWith('/'))
-}
-
 async function isFile(path: string, root: string) {
   const file = await stat(path).then(value => value.isFile(), () => false)
   if (!file)
     return false
   const target = await realpath(path)
-  if (!isInside(root, target))
+  if (!isPathInside(root, target))
     throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0055({ message: `[vitehub] Sandbox project file escapes its scan root: ${path}` })
   return true
 }
@@ -75,7 +71,7 @@ async function isFile(path: string, root: string) {
 function ancestors(start: string, root: string) {
   const paths: string[] = []
   let current = start
-  while (isInside(root, current)) {
+  while (isPathInside(root, current)) {
     paths.push(current)
     if (current === root)
       break
@@ -282,7 +278,7 @@ export async function resolveSandboxTaskProject(
 ): Promise<SandboxTaskProject> {
   const root = await realpath(resolve(scanRoot))
   const definition = await realpath(resolve(definitionFile))
-  if (!isInside(root, definition))
+  if (!isPathInside(root, definition))
     throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0062({ message: `[vitehub] Sandbox Task Definition is outside its scan root: ${definitionFile}` })
 
   const packageRoot = await firstDirectoryWithFile(ancestors(dirname(definition), root), 'package.json', root)
@@ -325,14 +321,14 @@ export async function resolveSandboxTaskProject(
       ? parseManifest(await readFile(installManifestPath, 'utf8'), installManifestPath)
       : undefined
   for (const patchPath of pnpmPatchPaths(installManifest || {})) {
-    if (!isInside(installRoot, resolve(installRoot, patchPath))) {
+    if (!isPathInside(installRoot, resolve(installRoot, patchPath))) {
       throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0064({ message: `[vitehub] Sandbox pnpm patch must stay inside its install root: ${patchPath}` })
     }
     await addProjectFile(files, installRoot, resolve(installRoot, patchPath), root)
   }
   if (workspace) {
     for (const patchPath of await parsePnpmWorkspacePatchPaths(workspace.source)) {
-      if (!isInside(installRoot, resolve(installRoot, patchPath))) {
+      if (!isPathInside(installRoot, resolve(installRoot, patchPath))) {
         throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0065({ message: `[vitehub] Sandbox pnpm patch must stay inside its install root: ${patchPath}` })
       }
       await addProjectFile(files, installRoot, resolve(installRoot, patchPath), root)
