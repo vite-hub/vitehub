@@ -1270,7 +1270,9 @@ export async function flushChatFinishExtensionMessages(
                 if (manualDelivery.placeholderCleanup === placeholderCleanup) manualDelivery.placeholderCleanup = undefined
               }))
             }
-            catch {}
+            catch {
+              // Runtime may reject waitUntil; placeholder cleanup still runs in the background.
+            }
           }
           else if (manualDelivery.placeholder === placeholder) manualDelivery.placeholder = undefined
           await settleChatFinishDeliveryCallbacks(callbacks, capture)

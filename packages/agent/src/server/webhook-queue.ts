@@ -424,7 +424,9 @@ export async function steerQueuedWebhookDelivery(
           const result = await controller.sendInput(input, { mode: "steer" })
           accepted = result.outcome === "accepted"
           invalidState = result.outcome === "invalid-state"
-        } catch {}
+        } catch {
+          console.warn("[vitehub] Could not steer a queued Channel webhook delivery. The delivery remains queued.")
+        }
         if (invalidState) {
           try {
             await state.set(claimKey, "invalid-state")

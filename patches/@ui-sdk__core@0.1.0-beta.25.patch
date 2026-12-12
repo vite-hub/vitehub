@@ -1,8 +1,8 @@
 diff --git a/dist/components/trigger-menu/trigger-menu-api.js b/dist/components/trigger-menu/trigger-menu-api.js
-index cf94236de4ce366bb4f940a77ee3aaf72eda18fe..bac9c6aa263eade08f33e7d21e3abe14fc6917b0 100644
+index 1262255202..6946e9a7c1 100644
 --- a/dist/components/trigger-menu/trigger-menu-api.js
 +++ b/dist/components/trigger-menu/trigger-menu-api.js
-@@ -384,9 +384,15 @@ function triggerMenuApiBody(context) {
+@@ -397,9 +397,15 @@ function triggerMenuApiBody(context) {
      if (!ownKeys && typeof document !== "undefined") {
        const onKey = (event) => {
          const target = event.target;
@@ -18,10 +18,10 @@ index cf94236de4ce366bb4f940a77ee3aaf72eda18fe..bac9c6aa263eade08f33e7d21e3abe14
 +        }
 +        onKeyDown(event);
        };
-       document.addEventListener("keydown", onKey, true);
-       cleanups.push(() => document.removeEventListener("keydown", onKey, true));
+       let keysFrom;
+       let stopKeys = () => {
 diff --git a/dist/foundation/date/parse.js b/dist/foundation/date/parse.js
-index 7141700411334237c5bfd6b99d278dfa9245c28b..6a4a81823df598b6b1230c0c822df6a5d90f8799 100644
+index 61ede86..3facd9d 100644
 --- a/dist/foundation/date/parse.js
 +++ b/dist/foundation/date/parse.js
 @@ -1,5 +1,5 @@
@@ -31,7 +31,7 @@ index 7141700411334237c5bfd6b99d278dfa9245c28b..6a4a81823df598b6b1230c0c822df6a5
  import { dateParts, isoDate } from "./plain-date.js";
  var directionMarks = /[‎‏؜]/g;
  var fieldLetters = { year: "Y", month: "M", day: "D" };
-@@ -66,8 +66,17 @@ function parseDate(text, locale, options = {}) {
+@@ -66,6 +66,10 @@ function parseDate(text, locale, options = {}) {
      return normalized;
    }
    const referenceYear = Number((options.referenceDate ?? "").slice(0, 4)) || (/* @__PURE__ */ new Date()).getFullYear();
@@ -41,52 +41,69 @@ index 7141700411334237c5bfd6b99d278dfa9245c28b..6a4a81823df598b6b1230c0c822df6a5
 +  }
    let namedMonth;
    let words = normalized.toLocaleLowerCase(locale);
-+  const eraName = erasOf(locale).pattern?.exec(words);
-+  const era = eraName ? erasOf(locale).offsets.get(compact(eraName[0], locale)) : void 0;
-+  if (eraName) {
-+    words = `${words.slice(0, eraName.index)} ${words.slice(eraName.index + eraName[0].length)}`;
-+  }
-   for (const [name, month] of months(locale).spaced) {
-     const at = wordIndex(words, name);
-     if (at >= 0) {
-@@ -100,7 +109,7 @@ function parseDate(text, locale, options = {}) {
-         month: String(namedMonth)
-       };
-       order.filter((field) => field !== "month").forEach((field, index) => named[field] = numbers[index]);
--      const date = dateOf(named, locale, referenceYear);
-+      const date = dateOf(named, locale, referenceYear, era);
-       if (date) {
-         return date;
-       }
-@@ -120,19 +129,119 @@ function parseDate(text, locale, options = {}) {
+   const { named, first } = eras(locale);
+@@ -131,25 +135,30 @@ function parseDate(text, locale, options = {}) {
    } else if (numbers.length === 2 || numbers.length === 3) {
      const short = shortPattern(locale);
      const typed = normalized.match(/\d(\D+)\d/)?.[1]?.trim();
 -    const all = typed === short.separator && short.separator !== separator.trim() ? short.fields : fields;
-+    const year2 = numbers.findIndex((number) => number.length > 2);
-+    const all = typed === short.separator && short.separator !== separator.trim() || numbers.length === 3 && year2 === -1 ? short.fields : numbers.length === 3 && fields[year2] !== "year" && short.fields[year2] === "year" ? short.fields : fields;
++    const yearIndex = numbers.findIndex((number) => number.length > 2);
++    const shortYear = numbers.length === 3 && yearIndex === -1;
++    const yearInShortOrder = numbers.length === 3 && fields[yearIndex] !== "year" && short.fields[yearIndex] === "year";
++    const useShortOrder = typed === short.separator && short.separator !== separator.trim() || shortYear || yearInShortOrder;
++    const all = useShortOrder ? short.fields : fields;
      const order = numbers.length === 3 ? all : all.filter((field) => field !== "year");
      order.forEach((field, index) => values[field] = numbers[index]);
    } else {
      return void 0;
    }
--  return dateOf(values, locale, referenceYear);
+-  return dateOf(values, locale, referenceYear, era);
 +  return dateOf(values, locale, referenceYear, era) ?? (dateParts(normalized) ? normalized : void 0);
  }
--function dateOf(values, locale, referenceYear) {
-+function dateOf(values, locale, referenceYear, era) {
-+  if (era !== void 0 && values.year !== void 0) {
-+    for (const year2 of eraYears(values.year, era, referenceYear)) {
+ function dateOf(values, locale, referenceYear, era) {
+   if (era) {
+     if (values.year === void 0) {
+       return void 0;
+     }
+-    const date = isoDate(
+-      Number(values.year) + era[1],
+-      Number(values.month),
+-      Number(values.day)
+-    );
+-    return date && eraNamesOf(date, locale).includes(era[0]) ? date : void 0;
++    for (const year2 of eraYears(values.year, era[1], referenceYear)) {
 +      const date = isoDate(year2, Number(values.month), Number(values.day));
-+      if (date && eraOf(date, locale) === era) {
++      if (date && eraNamesOf(date, locale).includes(era[0])) {
 +        return date;
 +      }
 +    }
 +    return void 0;
-+  }
+   }
    const offset = yearOffset(locale);
    const year = values.year === void 0 ? referenceYear : fullYear(values.year, referenceYear + offset) - offset;
-   return isoDate(year, Number(values.month), Number(values.day));
+@@ -177,6 +186,10 @@ function readEras(locale) {
+   const counting = /* @__PURE__ */ new Set();
+   const first = /* @__PURE__ */ new Set();
+   for (let year = 1868; year <= 2100; year++) {
++    const numericYear = dateFormatter(locale, numericDate).formatToParts(
++      Date.UTC(year, 6, 1)
++    ).find((part) => part.type === "year")?.value;
++    const numericOffset = numericYear ? year - Number(toLatinDigits(numericYear, locale)) : Number.NaN;
+     for (const style of eraStyles) {
+       const parts = dateFormatter(locale, style).formatToParts(
+         Date.UTC(year, 6, 1)
+@@ -187,7 +200,7 @@ function readEras(locale) {
+         continue;
+       }
+       const era = name.value.replace(directionMarks, "").toLocaleLowerCase(locale);
+-      const offset = year - Number(toLatinDigits(written.value, locale));
++      const offset = Number.isNaN(Number(toLatinDigits(written.value, locale))) ? Number.NaN : numericOffset;
+       if (Number.isNaN(offset)) {
+         first.add(written.value.toLocaleLowerCase(locale));
+         continue;
+@@ -209,6 +222,103 @@ function eraNamesOf(date, locale) {
+     )
+   );
  }
 +var writtenStyles = ["full", "long", "medium"];
 +var writtenDates = /* @__PURE__ */ new Map();
@@ -102,9 +119,9 @@ index 7141700411334237c5bfd6b99d278dfa9245c28b..6a4a81823df598b6b1230c0c822df6a5
 +    }
 +    const values = {};
 +    fields.forEach((field, index) => values[field] = match[index + 1]);
-+    const { offsets, firstYears } = erasOf(locale);
-+    const era = values.era === void 0 ? void 0 : offsets.get(values.era);
-+    const written = firstYears.has(values.year ?? "") ? "1" : values.year ?? "";
++    const { named, first } = eras(locale);
++    const era = values.era === void 0 ? void 0 : named.find(([name]) => compact(name, locale) === values.era)?.[1];
++    const written = first.some((year) => compact(year, locale) === values.year) ? "1" : values.year ?? "";
 +    const offset = yearOffset(locale);
 +    const years = era === void 0 ? [fullYear(written, referenceYear + offset) - offset] : eraYears(written, era, referenceYear);
 +    for (const year of years) {
@@ -150,7 +167,9 @@ index 7141700411334237c5bfd6b99d278dfa9245c28b..6a4a81823df598b6b1230c0c822df6a5
 +      weekdays.add(compact(name, locale));
 +    }
 +  }
-+  const { offsets, firstYears } = erasOf(locale);
++  const { named, first } = eras(locale);
++  const eraNames = named.map(([name]) => compact(name, locale));
++  const firstYears = first.map((year) => compact(year, locale));
 +  const fields = [];
 +  const source = formatter.formatToParts(Date.UTC(2026, 9, 16)).map((part) => {
 +    if (part.type === "day") {
@@ -159,11 +178,11 @@ index 7141700411334237c5bfd6b99d278dfa9245c28b..6a4a81823df598b6b1230c0c822df6a5
 +    }
 +    if (part.type === "year") {
 +      fields.push("year");
-+      return `(\\d+${firstYears.size ? `|${anyOf(firstYears)}` : ""})`;
++      return `(\\d+${firstYears.length ? `|${anyOf(firstYears)}` : ""})`;
 +    }
-+    if (part.type === "era" && offsets.size) {
++    if (part.type === "era" && eraNames.length) {
 +      fields.push("era");
-+      return `(${anyOf(offsets.keys())})`;
++      return `(${anyOf(eraNames)})`;
 +    }
 +    if (part.type === "month") {
 +      fields.push("month");
@@ -178,112 +197,25 @@ index 7141700411334237c5bfd6b99d278dfa9245c28b..6a4a81823df598b6b1230c0c822df6a5
 +}
 +var anyOf = (names) => [...names].map(escapeRegExp).join("|");
 +var escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
- var yearOffsets = /* @__PURE__ */ new Map();
- function yearOffset(locale) {
-   const key = locale ?? "";
-@@ -156,6 +265,77 @@ function readYearOffset(locale) {
-   }
-   return year - 2026;
- }
-+var eraCache = /* @__PURE__ */ new Map();
-+var eraWidths = ["narrow", "short", "long"];
-+function erasOf(locale) {
-+  const key = locale ?? "";
-+  let eras = eraCache.get(key);
-+  if (!eras) {
-+    eras = { offsets: /* @__PURE__ */ new Map(), firstYears: /* @__PURE__ */ new Set() };
-+    const writesEras = [
-+      numericDate,
-+      ...writtenStyles.map((dateStyle) => ({ dateStyle }))
-+    ].some(
-+      (options) => dateFormatter(locale, options).formatToParts(Date.UTC(2026, 9, 16)).some((part) => part.type === "era")
-+    );
-+    const partsOf = (era, time) => {
-+      const parts = dateFormatter(locale, { year: "numeric", era }).formatToParts(time).map((part) => ({ ...part, value: compact(part.value, locale) }));
-+      const valueOf = (type) => parts.find((part) => part.type === type)?.value ?? "";
-+      return { era: valueOf("era"), year: valueOf("year") };
-+    };
-+    const written = /* @__PURE__ */ new Set();
-+    const found = /* @__PURE__ */ new Map();
-+    for (let year = 1868; writesEras && year <= 2100; year++) {
-+      const { era, year: value } = partsOf("short", Date.UTC(year, 0, 1));
-+      if (!era) {
-+        break;
-+      }
-+      const offset = year - Number(value);
-+      const known = found.get(era);
-+      found.set(era, {
-+        offset: !known || known.offset === offset ? offset : null,
-+        year: known?.year ?? year
-+      });
-+    }
-+    for (const { offset, year } of found.values()) {
-+      if (offset === null) {
-+        continue;
-+      }
-+      for (const width of eraWidths) {
-+        const name = dateFormatter(locale, { year: "numeric", era: width }).formatToParts(Date.UTC(year, 0, 1)).find((part) => part.type === "era")?.value;
-+        if (name) {
-+          eras.offsets.set(compact(name, locale), offset);
-+          written.add(
-+            toLatinDigits(name.replace(directionMarks, ""), locale).trim().toLocaleLowerCase(locale)
-+          );
-+        }
-+        const first = partsOf(width, Date.UTC(offset + 1, 11, 31)).year;
-+        if (!/\d/.test(first)) {
-+          eras.firstYears.add(first);
-+        }
-+      }
-+    }
-+    if (written.size) {
-+      const names = anyOf([...written].sort((a, b) => b.length - a.length));
-+      eras.pattern = new RegExp(
-+        `(?<![\\p{L}\\p{M}])(?:${names})(?![\\p{L}\\p{M}])`,
-+        "u"
-+      );
-+    }
-+    eraCache.set(key, eras);
-+  }
-+  return eras;
-+}
-+function eraOf(date, locale) {
-+  const { year, month, day } = dateParts(date);
-+  const era = dateFormatter(locale, { year: "numeric", era: "short" }).formatToParts(Date.UTC(year, month - 1, day)).find((part) => part.type === "era")?.value;
-+  return erasOf(locale).offsets.get(compact(era ?? "", locale));
-+}
 +function eraYears(text, offset, referenceYear) {
 +  const literal = Number(text) + offset;
 +  const expanded = fullYear(text, referenceYear - offset) + offset;
 +  return /^0\d$/.test(text) ? [expanded, literal] : [literal, expanded];
 +}
- function fullYear(text, referenceYear) {
-   const year = Number(text);
-   if (text.length > 2) {
-@@ -253,6 +433,13 @@ function monthLookup(locale) {
-       }
-     }
-   }
-+  const short = dateFormatter(locale, { dateStyle: "short" });
-+  for (let index = 0; index < 12; index++) {
-+    const name = short.formatToParts(Date.UTC(2026, index, 16)).find((part) => part.type === "month")?.value;
-+    if (name && !/\p{Nd}/u.test(name)) {
-+      add(name, index + 1);
-+    }
-+  }
-   return lookup;
- }
- var patternWords = /* @__PURE__ */ new Map();
+ var yearOffsets = /* @__PURE__ */ new Map();
+ function yearOffset(locale) {
+   const key = locale ?? "";
 diff --git a/dist/foundation/focus/tabbable.js b/dist/foundation/focus/tabbable.js
-index 0b492092dcad92fb21f87b2bc76d79133b629a69..ef84f8e0351f74a9ed4e1f6e0769be94da0b9711 100644
+index 8fa315752e..5b5bddf4e9 100644
 --- a/dist/foundation/focus/tabbable.js
 +++ b/dist/foundation/focus/tabbable.js
 @@ -1,5 +1,4 @@
  // src/foundation/focus/tabbable.ts
 -import { isAfter } from "../kernel/order.js";
+ import { inertByModal } from "../popups/modal.js";
  var candidates = [
    "a[href]",
-   "area[href]",
-@@ -84,11 +83,52 @@ function positiveTabStops(stops, root) {
+@@ -85,11 +84,52 @@ function positiveTabStops(stops, root) {
    };
    return stops.filter((el) => el.tabIndex > 0 && !slotted(el)).sort((a, b) => a.tabIndex - b.tabIndex);
  }
@@ -339,7 +271,7 @@ index 0b492092dcad92fb21f87b2bc76d79133b629a69..ef84f8e0351f74a9ed4e1f6e0769be94
  var focusables = 'a[href],button,input:not([type="hidden"]),select,textarea,iframe,summary,[contenteditable]:not([contenteditable="false"]),[tabindex]';
  var ownTabStops = /* @__PURE__ */ new WeakSet();
 diff --git a/dist/foundation/popups/frame-guards.js b/dist/foundation/popups/frame-guards.js
-index 3d7c371d3b0fc95c83fcbca57daab922d0e76532..351d07546fb98aca292912eca9ec9c190f206367 100644
+index 3d7c371d3b..351d07546f 100644
 --- a/dist/foundation/popups/frame-guards.js
 +++ b/dist/foundation/popups/frame-guards.js
 @@ -1,9 +1,11 @@
@@ -389,7 +321,7 @@ index 3d7c371d3b0fc95c83fcbca57daab922d0e76532..351d07546fb98aca292912eca9ec9c19
      offFocusOut();
      offFocus();
 diff --git a/dist/web.css b/dist/web.css
-index 94080853f2c35b969ffeb9065caced160c7752b1..e2833c80f0a91ae35ef25d801a538f406ef707a2 100644
+index 940cc5d551..4e392aad6f 100644
 --- a/dist/web.css
 +++ b/dist/web.css
 @@ -86,8 +86,8 @@
@@ -414,7 +346,7 @@ index 94080853f2c35b969ffeb9065caced160c7752b1..e2833c80f0a91ae35ef25d801a538f40
    }
  
    [data-slot] > svg {
-@@ -754,7 +754,7 @@
+@@ -771,7 +771,7 @@
      background: var(--ui-background);
  
      &:has(:focus-visible) {
@@ -423,7 +355,7 @@ index 94080853f2c35b969ffeb9065caced160c7752b1..e2833c80f0a91ae35ef25d801a538f40
      }
  
      &[data-disabled] {
-@@ -949,7 +949,7 @@
+@@ -966,7 +966,7 @@
      overflow-y: auto;
      overscroll-behavior: contain;
      border: 1px solid var(--ui-border);
@@ -432,7 +364,7 @@ index 94080853f2c35b969ffeb9065caced160c7752b1..e2833c80f0a91ae35ef25d801a538f40
      background: var(--ui-background);
      box-shadow: var(--ui-shadow);
      color: var(--ui-foreground);
-@@ -1024,7 +1024,7 @@
+@@ -1044,7 +1044,7 @@
      gap: calc(var(--ui-spacing) * 2);
      min-height: calc(var(--ui-spacing) * 7.5);
      padding-inline: calc(var(--ui-spacing) * 2);
@@ -441,7 +373,7 @@ index 94080853f2c35b969ffeb9065caced160c7752b1..e2833c80f0a91ae35ef25d801a538f40
      outline: none;
      cursor: default;
      user-select: none;
-@@ -1127,7 +1127,7 @@
+@@ -1154,7 +1154,7 @@
      max-width: 100%;
      overflow: hidden;
      border: 1px solid var(--ui-border);
@@ -450,7 +382,7 @@ index 94080853f2c35b969ffeb9065caced160c7752b1..e2833c80f0a91ae35ef25d801a538f40
      background: var(--ui-background);
      color: var(--ui-foreground);
      font-size: var(--ui-font-size);
-@@ -1186,7 +1186,7 @@
+@@ -1213,7 +1213,7 @@
      max-width: 100%;
      padding: var(--ui-spacing);
      border: 1px solid var(--ui-input);
@@ -459,7 +391,7 @@ index 94080853f2c35b969ffeb9065caced160c7752b1..e2833c80f0a91ae35ef25d801a538f40
      background: var(--ui-background);
      font-size: var(--ui-font-size);
    }
-@@ -1270,12 +1270,12 @@
+@@ -1301,12 +1301,12 @@
        flex-direction: column;
        gap: 2px;
        padding: calc(var(--ui-spacing) * 2);
@@ -474,7 +406,7 @@ index 94080853f2c35b969ffeb9065caced160c7752b1..e2833c80f0a91ae35ef25d801a538f40
  
        &:is(:hover, [data-highlighted]) {
          background: var(--ui-muted);
-@@ -1433,7 +1433,7 @@
+@@ -1464,7 +1464,7 @@
      overflow-y: auto;
      overscroll-behavior: contain;
      border: 1px solid var(--ui-border);
@@ -483,7 +415,7 @@ index 94080853f2c35b969ffeb9065caced160c7752b1..e2833c80f0a91ae35ef25d801a538f40
      background: var(--ui-background);
      box-shadow: var(--ui-shadow);
      color: var(--ui-foreground);
-@@ -1792,7 +1792,7 @@
+@@ -1848,7 +1848,7 @@
  
      &:has(:focus-visible) {
        border-color: var(--ui-ring-border);
@@ -492,7 +424,7 @@ index 94080853f2c35b969ffeb9065caced160c7752b1..e2833c80f0a91ae35ef25d801a538f40
      }
  
      &:is([data-invalid], :has([aria-invalid="true"])) {
-@@ -2056,7 +2056,7 @@
+@@ -2117,7 +2117,7 @@
      &[data-active] {
        z-index: 1;
        border-color: var(--ui-ring-border);
@@ -501,7 +433,7 @@ index 94080853f2c35b969ffeb9065caced160c7752b1..e2833c80f0a91ae35ef25d801a538f40
      }
  
      &[data-fake-caret]:empty::after {
-@@ -2276,7 +2276,7 @@
+@@ -2337,7 +2337,7 @@
      gap: calc(var(--ui-spacing) * 2) 0;
      padding: calc(var(--ui-spacing) * 3);
      border: 1px solid var(--ui-border);
@@ -510,7 +442,7 @@ index 94080853f2c35b969ffeb9065caced160c7752b1..e2833c80f0a91ae35ef25d801a538f40
      background: var(--ui-background);
      color: var(--ui-foreground);
      font-size: var(--ui-font-size);
-@@ -2429,7 +2429,7 @@
+@@ -2493,7 +2493,7 @@
      overflow-y: auto;
      overscroll-behavior: contain;
      border: 1px solid var(--ui-border);
@@ -519,7 +451,7 @@ index 94080853f2c35b969ffeb9065caced160c7752b1..e2833c80f0a91ae35ef25d801a538f40
      background: var(--ui-background);
      box-shadow: var(--ui-shadow);
      color: var(--ui-foreground);
-@@ -2610,7 +2610,7 @@
+@@ -2674,7 +2674,7 @@
      }
  
      &:focus-visible {
@@ -528,7 +460,7 @@ index 94080853f2c35b969ffeb9065caced160c7752b1..e2833c80f0a91ae35ef25d801a538f40
        outline-offset: 2px;
      }
    }
-@@ -2735,7 +2735,7 @@
+@@ -2799,7 +2799,7 @@
        outline: none;
  
        &::after {
@@ -537,7 +469,7 @@ index 94080853f2c35b969ffeb9065caced160c7752b1..e2833c80f0a91ae35ef25d801a538f40
        }
      }
    }
-@@ -2977,7 +2977,7 @@
+@@ -3041,7 +3041,7 @@
      width: 100%;
      height: 100%;
      border-radius: inherit;
@@ -546,7 +478,7 @@ index 94080853f2c35b969ffeb9065caced160c7752b1..e2833c80f0a91ae35ef25d801a538f40
    }
  
    [data-slot="scroll-area-content"] {
-@@ -3176,7 +3176,7 @@
+@@ -3240,7 +3240,7 @@
  
      &:focus-visible > [data-slot="tree-label"],
      &:focus-visible > :not([data-slot]) > [data-slot="tree-label"] {
@@ -555,7 +487,7 @@ index 94080853f2c35b969ffeb9065caced160c7752b1..e2833c80f0a91ae35ef25d801a538f40
      }
    }
  
-@@ -3233,18 +3233,31 @@
+@@ -3297,18 +3297,31 @@
      }
    }
  
@@ -592,7 +524,7 @@ index 94080853f2c35b969ffeb9065caced160c7752b1..e2833c80f0a91ae35ef25d801a538f40
      }
    }
  
-@@ -3303,7 +3316,7 @@
+@@ -3368,7 +3381,7 @@
      gap: calc(var(--ui-spacing) * 1) calc(var(--ui-spacing) * 3);
      padding: calc(var(--ui-spacing) * 4);
      border: 1px solid var(--ui-border);
