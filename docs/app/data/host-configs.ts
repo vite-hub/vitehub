@@ -30,11 +30,4 @@ export const hostConfigs: Partial<Record<FeatureId, HostConfigs>> = {
     cloudflare: { options: { sandbox: { comment: "Each run starts a Cloudflare Sandbox", value: "{ tasks: true }" } } },
     vercel: { options: { sandbox: { comment: "Each run starts a Vercel Sandbox", value: "{ tasks: true }" } } },
   },
-  schedule: {
-    cloudflare: { options: { schedule: { comment: "Cron Triggers start each schedule", value: "true" } }, remove: ["kv"] },
-    deno: { options: { schedule: { comment: "Deno.cron starts each schedule", value: "true" } }, remove: ["kv"] },
-    netlify: { options: { schedule: { comment: "A scheduled function starts each schedule", value: "true" } }, remove: ["kv"] },
-    node: { options: { schedule: { comment: "Checks for due schedules every minute", value: "true" } } },
-    vercel: { options: { schedule: { comment: "Vercel Cron starts each schedule", value: "true" } }, remove: ["kv"] },
-  },
 };
