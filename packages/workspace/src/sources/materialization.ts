@@ -12,7 +12,7 @@ import { withWorkspaceStoreMutation } from "../storage/mutation.ts"
 import { workspaceStoreIdentity } from "../storage/identity.ts"
 import { resolveWorkspaceStoreTarget } from "../storage/target.ts"
 import { withWorkspaceFileCheckpoint, recordWorkspaceFileOwner, readWorkspaceFileOwner, removeWorkspaceFileOwner, removeWorkspaceOwnedFile, writeWorkspaceOwnedFiles } from "./file-ownership.ts"
-import { createWorkspaceSourceMountAuthority, type WorkspaceSourceMountGrant } from "./mount-grants.ts"
+import { createWorkspaceSourceMountAuthority, sourceMountOwnsPath, type WorkspaceSourceMountGrant } from "./mount-grants.ts"
 import { listSnapshotScope, type SourceSnapshotScope } from "./snapshot-scope.ts"
 import type { ResolvedWorkspaceSource } from "./config.ts"
 import type { ResolvedSourcePath } from "./resolver.ts"
@@ -389,10 +389,6 @@ function parentDirectoryPaths(path: string) {
   return paths
 }
 
-function sourceOwnsDirectory(source: Pick<ResolvedWorkspaceSource, "mountPath">, path: string) {
-  return !source.mountPath || path === source.mountPath || path.startsWith(`${source.mountPath}/`)
-}
-
 async function removeStaleMaterializedSourceFiles(
   store: WorkspaceStore,
   grant: WorkspaceSourceMountGrant,
@@ -412,7 +408,7 @@ async function removeStaleMaterializedSourceFiles(
   const scopedPreviousPaths = [...previousPaths].filter(path => materializationPathMatches(path, scope))
   const nextDirectories = new Set([...nextPaths].flatMap(path => parentDirectoryPaths(path)))
   const staleDirectories = new Set((previousSnapshot?.ownedDirectories || []).filter(path =>
-    sourceOwnsDirectory(source, path) && materializationPathMatches(path, scope),
+    sourceMountOwnsPath(source, path) && materializationPathMatches(path, scope),
   ))
   const retainedMounts = new Map<string, SourceSnapshotMetadata>()
   if (source.materialize === "startup" && source.mountPath) {
@@ -473,7 +469,7 @@ async function removeStaleMaterializedSourceFiles(
       )
       if (currentOwner === source.key || (currentOwner === undefined && (previousPaths.has(entry.path) || (Boolean(source.mountPath) && !overlapsAnotherSource)))) {
         for (const directory of parentDirectoryPaths(entry.path)) {
-          if (sourceOwnsDirectory(source, directory)
+          if (sourceMountOwnsPath(source, directory)
             && (directory !== source.mountPath || previousSnapshot?.ownsMount)) staleDirectories.add(directory)
         }
         for (const candidate of sources) {
@@ -586,7 +582,7 @@ async function reconcileRemovedStartupSourcesInternal(
     const previousPaths = invalidatedSnapshot
       ? (await store.list(source.mountPath, { recursive: true })).filter(entry => entry.type === "file").map(entry => entry.path)
       : Object.keys(snapshot?.items || {})
-    const staleDirectories = new Set([...(snapshot?.ownedAncestors || []), ...(snapshot?.ownedDirectories || []).filter(path => sourceOwnsDirectory(source, path))])
+    const staleDirectories = new Set([...(snapshot?.ownedAncestors || []), ...(snapshot?.ownedDirectories || []).filter(path => sourceMountOwnsPath(source, path))])
     if (source.mountPath && snapshot?.ownsMount) staleDirectories.add(source.mountPath)
     for (const path of previousPaths) {
       if (source.mountPath && !sourceMountContainsPath(source, path)) continue
@@ -1050,7 +1046,7 @@ async function materializeWorkspaceSourcesInternal(
         })
         const missingDirectories: string[] = []
         for (const directory of parentDirectoryPaths(path)) {
-          if (directory !== source.mountPath && sourceOwnsDirectory(source, directory) && !await store.stat(directory)) missingDirectories.push(directory)
+          if (directory !== source.mountPath && sourceMountOwnsPath(source, directory) && !await store.stat(directory)) missingDirectories.push(directory)
         }
         const tracked = Object.hasOwn(itemMetadata, path)
         const previousItemMetadata = itemMetadata[path]
@@ -1138,7 +1134,7 @@ async function materializeWorkspaceSourcesInternal(
                 blocked = true
                 break
               }
-              if (!type && directory !== source.mountPath && sourceOwnsDirectory(source, directory)) absent.push(directory)
+              if (!type && directory !== source.mountPath && sourceMountOwnsPath(source, directory)) absent.push(directory)
             }
             if (blocked || await pathType(entry.path)) {
               replaced.push({ entry, item })

@@ -1,12 +1,13 @@
 import { createRuntimePackageResolver, isPackageResolutionMiss } from "./runtime-package-resolution.ts"
 import { access, copyFile, mkdir, readFile, realpath, rm, stat } from "node:fs/promises"
 import { createRequire } from "node:module"
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import { dirname, join, relative, resolve } from "node:path"
 
 import { updateRuntimePackageDirectory } from "./runtime-package-directory.ts"
-import { copyRuntimePackageFiles } from "./runtime-package-files.ts"
+import { copyRuntimePackageFiles, hasNodeModulesSegment } from "./runtime-package-files.ts"
 import { createDefaultVercelOutputRoot } from "./vercel-config.ts"
 import { internalErrorDiagnostics } from "../error-diagnostics.ts"
+import { isPathInside } from "../paths.ts"
 
 const runtimeExportConditions = new Set(["default", "import", "module", "node", "node-addons", "require"])
 const resolvePackageJson = createRuntimePackageResolver((source, path) => parsePackageJson(JSON.parse(source), path).name)
@@ -226,7 +227,7 @@ async function copyTracedPackageFiles(
   fileList.add(relative(packageDir, packageJsonPath))
   for (const file of fileList) {
     const source = resolve(packageDir, file)
-    if (!isInsideDirectory(packageDir, source) || hasNodeModulesSegment(file)) continue
+    if (!isPathInside(packageDir, source) || hasNodeModulesSegment(file)) continue
     const sourceStat = await stat(source)
     if (!sourceStat.isFile()) continue
     const target = resolve(targetDir, file)
@@ -309,15 +310,6 @@ function collectRuntimeExportTargets(exportsValue: unknown, condition?: string):
     for (const target of entryTargets) targets.add(target)
   }
   return targets
-}
-
-function hasNodeModulesSegment(path: string): boolean {
-  return path.split(/[\\/]/).includes("node_modules")
-}
-
-function isInsideDirectory(parent: string, child: string): boolean {
-  const childRelativePath = relative(parent, child)
-  return childRelativePath === "" || (!childRelativePath.startsWith(`..${sep}`) && childRelativePath !== ".." && !isAbsolute(childRelativePath))
 }
 
 function parsePackageJson(value: unknown, path: string): Record<string, unknown> {
