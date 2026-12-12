@@ -1,3 +1,5 @@
+import { isPlainRecord } from "@vite-hub/internal/object"
+
 import { runtimeErrorDiagnostics } from "./error-diagnostics.ts"
 export type ViteHubErrorDetail =
   | boolean
@@ -80,10 +82,10 @@ function clonePublicDetail(
   if (typeof value === "number" && Number.isFinite(value)) return value
   if (typeof value !== "object" || depth > MAX_DETAIL_DEPTH || state.ancestors.has(value)) invalidPublicError()
 
-  let prototype: object | null
+  let plainRecord: boolean
   let keys: PropertyKey[]
   try {
-    prototype = Object.getPrototypeOf(value)
+    plainRecord = isPlainRecord(value)
     keys = Reflect.ownKeys(value)
   }
   catch {
@@ -104,7 +106,7 @@ function clonePublicDetail(
       return Object.freeze(result)
     }
 
-    if (prototype !== Object.prototype && prototype !== null) invalidPublicError()
+    if (!plainRecord) invalidPublicError()
     if (keys.length > MAX_DETAIL_ENTRIES || keys.some(key => typeof key !== "string")) invalidPublicError()
     const result: Record<string, ViteHubErrorDetail | undefined> = {}
     for (const key of keys as string[]) {
