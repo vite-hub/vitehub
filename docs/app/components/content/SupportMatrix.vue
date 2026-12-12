@@ -11,7 +11,7 @@ import {
 
 type MatrixRow = SupportMatrixRow & { cells: SupportMatrixCell[]; group: string };
 
-const props = defineProps<{ rows?: string }>();
+const props = defineProps<{ mode?: "static"; rows?: string }>();
 const scoped = computed(() => props.rows !== undefined);
 const hosts = supportMatrixHosts;
 const coverageGroup = "Server primitives";
@@ -37,7 +37,7 @@ const groups = computed(() =>
 const rows = computed(
   () => new Map(groups.value.flatMap((group) => group.rows.map((row) => [row.id, row]))),
 );
-const total = computed(() => groups.value.reduce((count, group) => count + group.rows.length, 0));
+const total = computed(() => rows.value.size);
 
 const visible = computed(() => {
   if (scoped.value) return groups.value;
@@ -64,6 +64,7 @@ const status = computed(
 const headerHeight = `calc(${Math.max(...hosts.map((host) => host.label.length))}ch * 0.71 + 3.5rem)`;
 
 const coverage = computed(() => {
+  if (scoped.value) return [];
   const group = supportMatrixGroups.find((item) => item.label === coverageGroup)!;
   return hosts.map((host) => {
     const counts = { available: 0, package: 0, local: 0 };
@@ -113,7 +114,8 @@ function describe(cell: SupportMatrixCell) {
 </script>
 
 <template>
-  <div class="not-prose my-8">
+  <slot v-if="props.mode === 'static'" />
+  <div v-else class="not-prose my-8">
     <div v-if="!scoped && total > 1" class="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3">
       <UInput
         v-model="filter"

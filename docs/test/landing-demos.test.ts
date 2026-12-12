@@ -58,7 +58,7 @@ describe("landing demos", () => {
     expect(raw).toContain(`vitehub add i18n --option 'i18n.locales=["en","es"]'`);
   });
 
-  it.each(["gateways", "sync", "forge", "auth", "sandbox"] as const)("includes the %s demo files in plain Markdown", (key) => {
+  it.each(["gateways", "sync", "forge", "auth", "forms", "browser", "sandbox"] as const)("includes the %s demo files in plain Markdown", (key) => {
     const raw = toRawMarkdown(expandLandingDemos(pageOf(key)));
     for (const { path, code } of landingDemos[key].files) {
       expect(raw).toContain(`[${path}]\n${code}\n\`\`\``);
@@ -104,6 +104,15 @@ describe("landing demos", () => {
       expect(raw).toContain(`[${path}]`);
       expect(raw).toContain(code);
     }
+  });
+
+  it("keeps Device setup, browser support, and demo files in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("device")));
+    expect(raw).toContain("/docs/device/get-started#name-the-account");
+    expect(raw).toContain("| Device | IndexedDB | Memory only | Any host |");
+    for (const { code } of landingDemos.device.files) expect(raw).toContain(code);
+    expect(raw).toContain(landingDemos.device.config!.nuxt);
+    expect(raw).toContain(landingDemos.device.config!.vite);
   });
 
   it("includes the Schedule definition and both framework configs in plain Markdown", () => {

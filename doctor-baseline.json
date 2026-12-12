@@ -60,11 +60,6 @@
     },
     {
       "ruleId": "design-system/no-arbitrary-values",
-      "file": "packages/vite-hub/src/console/runtime/components/console-account-t3-code.vue",
-      "fingerprint": "7e42380c586aa49147f79ebc0963e79ae0467131f9319ddba416fe264daed5f5"
-    },
-    {
-      "ruleId": "design-system/no-arbitrary-values",
       "file": "packages/vite-hub/src/console/runtime/components/console-account-unlink.vue",
       "fingerprint": "1844590050fc5a35a6ebe186db945fdc075aceed8db0d33955fa3f5533ccda1e"
     },
@@ -6992,26 +6987,6 @@
       "ruleId": "typescript/boundaries/no-inherited-key-lookup",
       "file": "playground/vite/build/vite-e2e.ts",
       "fingerprint": "52420e8f2b8154b6c0b5dd974e7e0727364485f7373fcc89469ccf1a2478c3ff"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/agent/src/invocations/d1.ts",
-      "fingerprint": "2b4a505d21a2738cdc2f8e2bb1ec18dc7781091f6c4c1d503ea0cef4e3108d1a"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/agent/src/invocations/d1.ts",
-      "fingerprint": "88070d05070f4633fd921c352fa633428e20bc747adf94be57d15faad610156e"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/agent/src/invocations/postgres-store.ts",
-      "fingerprint": "0dc366de38490fca388b44cca10c2f53ac68c5e59c1301f0f40c0eb00faa3e48"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/agent/src/invocations/postgres-store.ts",
-      "fingerprint": "475ec700b0419f7356a331a87f4d81c6f72609e20d772263a779cc401d370556"
     },
     {
       "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
@@ -20492,11 +20467,6 @@
       "ruleId": "vue/template/prefer-same-name-prop-shorthand",
       "file": "packages/vite-hub/src/console/runtime/components/console-account-shell.vue",
       "fingerprint": "dbab47497e5d1359b1090d9410e48a6efc4959b4898d6f7460f5d12737db00cb"
-    },
-    {
-      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
-      "file": "packages/vite-hub/src/console/runtime/components/console-account-t3-code.vue",
-      "fingerprint": "e8bf4e15ace2fac5008947f486c8860adc3236f1527da92c50ab895e6e81c1bd"
     },
     {
       "ruleId": "vue/template/prefer-same-name-prop-shorthand",

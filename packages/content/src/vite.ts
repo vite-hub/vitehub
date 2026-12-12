@@ -2,11 +2,12 @@ import { ownModule } from "@vite-hub/internal/build/paths"
 import { readdirSync, readFileSync } from "node:fs"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { randomUUID } from "node:crypto"
-import { dirname, join, resolve } from "node:path"
+import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { gzipSync } from "node:zlib"
 
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { findContentEntry, inspectContentEntry, inspectContentModule } from "@vite-hub/source/vite"
 import { relativeDefinitionFile } from "@vite-hub/internal/inspect"
 
@@ -64,11 +65,7 @@ async function writeContentOperationsModule(projectRoot: string, file: string): 
     "export { contentOperations }",
     "",
   ].join("\n")
-  const current = await readFile(module, "utf8").catch(() => undefined)
-  if (current !== code) {
-    await mkdir(dirname(module), { recursive: true })
-    await writeFile(module, code)
-  }
+  await writeFileIfChanged(module, code)
   return module
 }
 
