@@ -29,11 +29,13 @@ import { resolveAuthTableSpecs } from "./table-specs.ts"
 
 import type { AuthSchemaOptions, AuthSchemaPlugin, AuthTableField } from "./table-specs.ts"
 
+type PluginFactory = Exclude<AuthSchemaPlugin, `organization.${string}`> | "organization"
+
 interface AuthSourceParts {
   file: string
   body: ObjectExpression
   pluginCalls: string[]
-  plugins: AuthSchemaPlugin[]
+  plugins: Array<{ id: string, schemas: AuthSchemaPlugin[] }>
   pluginFields: PluginSchemaFields[]
 }
 
@@ -74,13 +76,13 @@ function readAuthDatabaseImports(module: ScannedModule): Set<string> {
   return names
 }
 
-const authSchemaPluginImports: Readonly<Record<string, Readonly<Record<string, AuthSchemaPlugin>>>> = {
-  "better-auth/plugins": { admin: "admin", anonymous: "anonymous", lastLoginMethod: "lastLoginMethod", phoneNumber: "phoneNumber", twoFactor: "twoFactor", username: "username" },
+const authSchemaPluginImports: Readonly<Record<string, Readonly<Record<string, PluginFactory>>>> = {
+  "better-auth/plugins": { admin: "admin", anonymous: "anonymous", lastLoginMethod: "lastLoginMethod", organization: "organization", phoneNumber: "phoneNumber", twoFactor: "twoFactor", username: "username" },
   "@better-auth/api-key": { apiKey: "apiKey" },
   "@better-auth/stripe": { stripe: "stripe" },
 }
 
-function pluginFactoriesOf(source: string): Readonly<Record<string, AuthSchemaPlugin>> | undefined {
+function pluginFactoriesOf(source: string): Readonly<Record<string, PluginFactory>> | undefined {
   return authSchemaPluginImports[source.startsWith("better-auth/plugins/") ? "better-auth/plugins" : source]
 }
 
@@ -110,11 +112,11 @@ function staticMemberName(member: Extract<Node, { type: "MemberExpression" }>): 
 interface ModuleBindings {
   declarations: Map<string, Node[]>
   imports: Map<string, { file: string, imported: string }>
-  exports: Map<string, { local: string } | { file: string, imported: string } | { plugin: AuthSchemaPlugin | undefined }>
+  exports: Map<string, { local: string } | { file: string, imported: string } | { plugin: PluginFactory | undefined }>
   exportAll: string[]
-  exportAllFactories: Array<Readonly<Record<string, AuthSchemaPlugin>>>
-  pluginFactories: Map<string, AuthSchemaPlugin>
-  pluginNamespaces: Map<string, Readonly<Record<string, AuthSchemaPlugin>>>
+  exportAllFactories: Array<Readonly<Record<string, PluginFactory>>>
+  pluginFactories: Map<string, PluginFactory>
+  pluginNamespaces: Map<string, Readonly<Record<string, PluginFactory>>>
 }
 
 function addBoundNames(pattern: Node, names: string[]): void {
@@ -230,8 +232,8 @@ function readConfiguredPluginFields(
   moduleOf: (file: string) => ScannedModule,
   bindingsOf: (file: string) => ModuleBindings,
   scan: ScanContext,
-  knownFactory: (callee: Node, scope: PluginScope) => AuthSchemaPlugin | undefined,
-  plugins: AuthSchemaPlugin[],
+  knownFactory: (callee: Node, scope: PluginScope) => PluginFactory | undefined,
+  plugins: AuthSourceParts["plugins"],
 ): PluginSchemaFields[] {
   const start = readObjectPropertyValue(body, "plugins")
   if (!start) return []
@@ -281,7 +283,8 @@ function readConfiguredPluginFields(
         const registered = read === readPlugin
         const known = registered ? knownFactory(node.callee, scope) : undefined
         if (known) {
-          plugins.push(known)
+          const schemas = known === "organization" ? organizationSchemas(node, scope) : [known]
+          plugins.push({ id: pluginIdOf(known), schemas })
           return
         }
         return visit(node.callee, scope, (factory, factoryScope) => {
@@ -331,6 +334,22 @@ function readConfiguredPluginFields(
     return result
   }
   const objectAt = (entry: Entry | undefined, keysOnly = false, unreadable?: () => Error) => entry && entries(entry.value, entry.scope, keysOnly, unreadable)
+  function organizationSchemas(call: CallExpression, scope: PluginScope): AuthSchemaPlugin[] {
+    const [argument] = call.arguments
+    if (!argument) return []
+    const options = argument.type === "SpreadElement" ? undefined : entries(argument, scope)
+    const schemas: AuthSchemaPlugin[] = []
+    for (const key of ["teams", "dynamicAccessControl"] as const) {
+      if (options && !options.has(key)) continue
+      const feature = objectAt(options?.get(key))
+      const enabled = feature?.get("enabled")
+      if (feature && !enabled) continue
+      const disabled = enabled?.value && visit(unwrapExpression(enabled.value), enabled.scope, value => value.type === "Literal" && value.value === false)
+      if (disabled) continue
+      schemas.push(`organization.${key}`)
+    }
+    return schemas
+  }
   const fields: PluginSchemaFields[] = []
   const readPlugin: Reader<undefined> = (node, scope) => {
     if (node.type === "ArrayExpression") {
@@ -375,7 +394,7 @@ function readConfiguredPluginFields(
 }
 
 function readDefinitionSchemaPlugins(definition: ScannedModule, scan: ScanContext, options: Expression, body: ObjectExpression): Pick<AuthSourceParts, "plugins" | "pluginFields"> {
-  const plugins: AuthSchemaPlugin[] = []
+  const plugins: AuthSourceParts["plugins"] = []
   const modules = new Map<string, ScannedModule>([[definition.file, definition]])
   const moduleOf = (file: string): ScannedModule => {
     let module = modules.get(file)
@@ -388,7 +407,7 @@ function readDefinitionSchemaPlugins(definition: ScannedModule, scan: ScanContex
     if (!bindings) bindingsByFile.set(file, bindings = readModuleBindings(moduleOf(file), scan.layers))
     return bindings
   }
-  const exportedFactory = (file: string, name: string, seen = new Set<string>()): AuthSchemaPlugin | undefined => {
+  const exportedFactory = (file: string, name: string, seen = new Set<string>()): PluginFactory | undefined => {
     const key = `${file}\0${name}`
     if (seen.has(key)) return undefined
     seen.add(key)
@@ -408,7 +427,7 @@ function readDefinitionSchemaPlugins(definition: ScannedModule, scan: ScanContex
     }
     return undefined
   }
-  const knownFactory = (callee: Node, scope: PluginScope): AuthSchemaPlugin | undefined => {
+  const knownFactory = (callee: Node, scope: PluginScope): PluginFactory | undefined => {
     const bindings = bindingsOf(scope.module.file)
     if (callee.type === "Identifier" && !scope.locals?.has(callee.name)) {
       const imported = bindings.imports.get(callee.name)
@@ -722,7 +741,7 @@ function readAuthExtension(file: string, scan: ScanContext): AuthExtensionParts 
   return { file, body, pluginCalls: readPluginCalls(module, body), ...readDefinitionSchemaPlugins(module, scan, body, body), additionalFields: readAuthAdditionalFields(body) }
 }
 
-const pluginIdOf = (plugin: AuthSchemaPlugin): string => plugin.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)
+const pluginIdOf = (plugin: PluginFactory): string => plugin.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)
 
 function staticFieldAttributes(field: ObjectExpression): Record<string, unknown> {
   return effectiveFieldAttributes(Object.fromEntries(readObjectEntries(field).map(entry => [entry.key, entry.value ? staticValue(entry.value) : dynamic])))
@@ -751,7 +770,7 @@ function readAuthTablesConfig(definition: DefinitionObjectBody, extensions: read
   }
   const sources: AuthExtensionParts[] = [{ ...definition, additionalFields: call ? readAuthAdditionalFields(body) : undefined }, ...extensions]
   const file = (source: { file: string }) => relative(rootDir, source.file)
-  assertUniquePluginIds(sources.map(source => ({ file: file(source), ids: [...source.plugins.map(pluginIdOf), ...source.pluginFields.map(written => written.plugin)] })))
+  assertUniquePluginIds(sources.map(source => ({ file: file(source), ids: [...source.plugins.map(plugin => plugin.id), ...source.pluginFields.map(written => written.plugin)] })))
   mergeFieldDeclarations(sources.flatMap(source => [
     ...staticOptionFieldDeclarations(source, rootDir),
     ...source.pluginFields.flatMap(written => written.fields.flatMap(({ model, field, attributes }) => attributes ? [{ model, field, file: file(written), attributes }] : [])),
@@ -761,7 +780,7 @@ function readAuthTablesConfig(definition: DefinitionObjectBody, extensions: read
     ...source.pluginFields.flatMap(written => written.fields.flatMap(({ model, field, spec }) => spec ? [{ model, field, file: file(written), attributes: spec }] : [])),
   ]))
   if (!call) return false
-  const plugins = [...new Set(sources.flatMap(source => source.plugins))].sort()
+  const plugins = [...new Set(sources.flatMap(source => source.plugins.flatMap(plugin => plugin.schemas)))].sort()
   const existing = resolveAuthTableSpecs({ plugins })
   for (const written of sources.flatMap(source => source.pluginFields)) {
     for (const { model, field, spec } of written.fields) {
