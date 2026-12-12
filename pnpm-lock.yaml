@@ -497,8 +497,8 @@ catalogs:
       specifier: ^0.3.2
       version: 0.3.2
     readerly:
-      specifier: 0.2.0
-      version: 0.2.0
+      specifier: 0.2.1
+      version: 0.2.1
     standard-context:
       specifier: 0.0.4
       version: 0.0.4
@@ -1805,7 +1805,7 @@ importers:
         version: 3.1.0
       readerly:
         specifier: catalog:runtime
-        version: 0.2.0
+        version: 0.2.1
       semver:
         specifier: ^7.8.6
         version: 7.8.6
@@ -3580,7 +3580,7 @@ importers:
         version: 2.0.3
       readerly:
         specifier: catalog:runtime
-        version: 0.2.0
+        version: 0.2.1
     devDependencies:
       '@ai-sdk/mcp':
         specifier: catalog:ai
@@ -18400,8 +18400,8 @@ packages:
     resolution: {integrity: sha512-uMPKOTGXHUxovz66M+4jhuZqXmcTkoKILUUzx+NuX4xv1GPGfRlLoKWl2aDh+uRqlTIqfft+2EffOzdphysgQQ==}
     engines: {node: '>=22.12.0'}
 
-  readerly@0.2.0:
-    resolution: {integrity: sha512-GnfwyxDmEyxr80Rb2I4rrh72vML7RK4oyM/AGKy76ANciTgVFce+flJc6ofi/iBXDRkkKwdKAYdOuog9tLPCXw==}
+  readerly@0.2.1:
+    resolution: {integrity: sha512-X/pWFdwo8qiapnDCgKw6A2NClwTjJQGn/lzZWcobIJZm+7B7s7z2JC/slefwm5rSxM5rc9WoxpVVptpYGL/oVQ==}
     engines: {node: '>=22.12.0'}
 
   real-require@1.0.0:
@@ -42582,7 +42582,7 @@ snapshots:
 
   readerly@0.1.2: {}
 
-  readerly@0.2.0: {}
+  readerly@0.2.1: {}
 
   real-require@1.0.0: {}
 
