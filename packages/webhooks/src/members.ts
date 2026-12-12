@@ -1,4 +1,4 @@
-import { webhooksErrors } from "./errors.ts"
+import { storeError, webhooksErrors } from "./errors.ts"
 import { memberBodyLabel, sealedMemberBodyPrefix, sealEndpoint, sealWebhooksText, unsealEndpoint } from "./sealing.ts"
 import { checkWebhookUrl, outsideHosts } from "./url-guard.ts"
 import { createDeliveryId, deliverMemberDelivery, inspectDelivery, memberWebhookPrefix, pruneWebhookDeliveries, requireMemberEndpoints } from "./runtime.ts"
@@ -82,11 +82,6 @@ const limits = { owner: 256, name: 120, agent: 64, email: 320, secret: 1024, url
 
 function toMemberEndpoint({ sealed: _sealed, address, ...endpoint }: StoredMemberEndpoint): MemberEndpoint {
   return { ...endpoint, address: address || null }
-}
-
-function storeError(error: unknown): ResultError<"WEBHOOKS_DATABASE_MISSING" | "WEBHOOKS_STORE_FAILED"> {
-  if (webhooksErrors.WEBHOOKS_STORE_FAILED.is(error) || webhooksErrors.WEBHOOKS_DATABASE_MISSING.is(error)) return error
-  throw error
 }
 
 function text(value: unknown, field: string, max: number): string | undefined {

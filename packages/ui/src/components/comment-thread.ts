@@ -1,6 +1,6 @@
 import { draftModel } from "../internal/comment-draft.ts";
 import type { CommentDelivery, CommentMessage, CommentThread as CommentThreadModel, CommentUser } from "@vite-hub/comments/client";
-import { type Component, computed, defineComponent, h, inject, nextTick, type PropType, provide, ref, type Ref, type SlotsType, type VNode } from "vue";
+import { type Component, computed, defineComponent, h, inject, nextTick, onBeforeUnmount, type PropType, provide, ref, type Ref, type SlotsType, type VNode } from "vue";
 import { RollNumber } from "./motion.ts";
 import {
   commentThreadPortals,
@@ -25,7 +25,7 @@ import { MotionList } from "./motion-list.ts";
 import type { MotionRenderProps } from "./motion.ts";
 import { RelativeTime } from "./relative-time.ts";
 import { useViteHubUIIcons } from "../config.ts";
-import { ViteHubButton, ViteHubIcon } from "../ui-sdk/components.ts";
+import { ViteHubButton, ViteHubDropdownMenu, ViteHubIcon, ViteHubModal } from "../ui-sdk/components.ts";
 
 type Done = Promise<unknown> | void;
 
@@ -75,7 +75,11 @@ export type CommentReplySlots = {
   status?: (scope: CommentStatusSlotScope) => VNode[];
 };
 
-
+export interface CommentThreadMenuItem {
+  label: string;
+  icon?: string;
+  onSelect: () => void | Promise<void>;
+}
 
 /** The scope of the `actions`, `anchor`, and `after` slots of `CommentThread`. */
 export interface CommentThreadSlotScope {
@@ -397,6 +401,12 @@ export const CommentThread = defineComponent({
     onEdit: { type: Function as PropType<(messageId: string, body: string, mentions: string[]) => Done> },
     /** Deletes a message. Gets `(messageId)`. Deleting the first message deletes the thread. */
     onDelete: { type: Function as PropType<(messageId: string) => Done> },
+    /** Adds Copy link to More actions. */
+    onCopyLink: { type: Function as PropType<() => void | Promise<void>> },
+    /** Asks before deleting the thread. Requires delete permission on the first message. */
+    onDeleteThread: { type: Function as PropType<() => void | Promise<void>> },
+    /** Host actions after Copy link. */
+    menu: { type: Array as PropType<CommentThreadMenuItem[]> },
     onResolve: { type: Function as PropType<() => Done> },
     onReopen: { type: Function as PropType<() => Done> },
   },
@@ -415,6 +425,10 @@ export const CommentThread = defineComponent({
     const composer = ref<{ focus: () => void } | null>(null);
     const portals = inject(commentThreadPortals, undefined) ?? new Set<Ref<HTMLElement | undefined>>();
     provide(commentThreadPortals, portals);
+    const confirmation = ref<HTMLElement>();
+    portals.add(confirmation);
+    onBeforeUnmount(() => portals.delete(confirmation));
+    const confirmingThread = ref<string>();
 
     const user = computed(() => props.user ?? comments?.user.value);
     const users = computed(() => props.users ?? (comments ? (query: string) => comments.users(query, props.thread.id) : undefined));
@@ -433,7 +447,7 @@ export const CommentThread = defineComponent({
       const path = pathOf(event);
       if (props.preview || !props.dismissible || !root.value || path.includes(root.value)) return;
       for (const portal of portals) if (portal.value && path.includes(portal.value)) return;
-      if (path.some((element) => element.matches("[data-slot='comment-pin']")) || consumedPointerEvents.has(event)) return;
+      if (path.some((element) => element.matches("[data-slot='comment-pin'], .vh-comment-menu, .vh-comment-backdrop")) || consumedPointerEvents.has(event)) return;
       consumedPointerEvents.add(event);
       const where = root.value.getRootNode();
       if (shakeDirtyComposers(where instanceof ShadowRoot ? where : document)) {
@@ -474,13 +488,49 @@ export const CommentThread = defineComponent({
       }
     }
     async function act(task: (() => Done) | undefined) {
-      if (root.value && shakeDirtyComposers(root.value)) return;
       failure.value = undefined;
       try {
         await task?.();
       } catch (cause) {
         failure.value = reason(cause);
       }
+    }
+
+    function askToDelete(thread: CommentThreadModel) {
+      if (root.value && shakeDirtyComposers(root.value)) {
+        failure.value = "Send or clear your draft before deleting this thread.";
+        return;
+      }
+      failure.value = undefined;
+      confirmingThread.value = thread.id;
+    }
+
+    function deleteDialog(thread: CommentThreadModel) {
+      const title = "Delete this thread?";
+      const cancel = () => { confirmingThread.value = undefined; };
+      const remove = () => {
+        if (confirmingThread.value !== thread.id) return;
+        cancel();
+        void act(props.onDeleteThread);
+      };
+      return h(ViteHubModal, {
+        open: confirmingThread.value === thread.id,
+        title,
+        ui: { content: "vh-comment-confirm", overlay: "vh-comment-backdrop" },
+        "onUpdate:open": cancel,
+      }, {
+        content: () => h("div", { ref: confirmation }, [
+          h("header", [
+            h("strong", title),
+            h("p", "The comment and every reply to it go away for everyone."),
+            h(ViteHubButton, { "aria-label": "Close", color: "neutral", icon: icons.value.close, onClick: cancel, size: "xs", variant: "ghost" }),
+          ]),
+          h("footer", [
+            h(ViteHubButton, { color: "neutral", label: "Cancel", onClick: cancel, variant: "ghost" }),
+            h(ViteHubButton, { color: "error", label: "Delete thread", onClick: remove }),
+          ]),
+        ]),
+      });
     }
 
     function close() {
@@ -516,6 +566,11 @@ export const CommentThread = defineComponent({
           replies > 0 ? h("p", { "data-slot": "comment-thread-count" }, [h(RollNumber, { value: replies }), replies === 1 ? " reply" : " replies"]) : null,
         ]);
       }
+      const actions = (props.menu ?? []).map(item => ({ ...item, onSelect: () => item.onSelect() }));
+      if (props.onCopyLink) actions.unshift({ icon: "i-lucide-link", label: "Copy link", onSelect: () => props.onCopyLink?.() });
+      const items = actions.length ? [actions] : [];
+      const deletable = props.onDeleteThread && first && allowed("delete", first);
+      if (deletable) items.push([{ icon: icons.value.delete, label: "Delete thread", onSelect: () => askToDelete(thread) }]);
       const back = props.navigation === "back";
       const anchor = slots.anchor ? slots.anchor({ thread }) : quote ? h("blockquote", { "data-slot": "comment-thread-quote" }, quote) : null;
       return h(
@@ -536,16 +591,26 @@ export const CommentThread = defineComponent({
             h("span", { "data-slot": "comment-thread-title" }, commentHeading(thread)),
             h("span", { "data-slot": "comment-thread-spacer" }),
             slots.actions ? h("div", { "data-slot": "comment-thread-actions" }, slots.actions({ thread })) : null,
+            items.length ? h(ViteHubDropdownMenu, {
+              content: { align: "end", sideOffset: 8 },
+              items,
+              ui: { content: deletable ? "vh-comment-menu vh-comment-menu-delete" : "vh-comment-menu" },
+            }, () =>
+              h(ViteHubButton, { "aria-label": "More actions", color: "neutral", icon: "i-lucide-ellipsis", size: "xs", variant: "ghost" }),
+            ) : null,
             !allowed("resolve") ? null : h(ViteHubButton, {
               "aria-label": resolved ? "Reopen" : "Resolve",
               color: "neutral",
               icon: resolved ? icons.value.reopen : icons.value.check,
-              onClick: () => void act(resolved ? props.onReopen : props.onResolve),
+              onClick: () => {
+                if (!root.value || !shakeDirtyComposers(root.value)) void act(resolved ? props.onReopen : props.onResolve);
+              },
               size: "xs",
               variant: "ghost",
             }),
             back ? null : h(ViteHubButton, { "aria-label": "Close", color: "neutral", icon: icons.value.close, onClick: close, size: "xs", variant: "ghost" }),
           ]),
+          deletable ? deleteDialog(thread) : null,
           h(MotionList, null, { render: ({ props: list, children }: MotionRenderProps) => h("div", { ...list, "data-slot": "comment-thread-messages" }, [children]), default: () => [
             anchor,
             props.detached

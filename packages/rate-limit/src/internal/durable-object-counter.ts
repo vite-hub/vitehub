@@ -1,4 +1,5 @@
 import { rateLimitErrorDiagnostics } from "../error-diagnostics.ts"
+import { retryAfterSeconds } from "./algorithms.ts"
 
 import type { RateLimitDriverPeekResult, RateLimitDriverResult } from "../types.ts"
 
@@ -72,10 +73,6 @@ function windowEnd(timestamp: number, windowMs: number): number {
   return assertTimestamp(Math.floor(timestamp / windowMs) * windowMs + windowMs)
 }
 
-function seconds(milliseconds: number): number {
-  return Math.max(1, Math.ceil(milliseconds / 1_000))
-}
-
 function fixedUsed(window: RateLimitCounterWindow): number {
   return window.admitted + window.rejected
 }
@@ -131,7 +128,7 @@ export function createRateLimitCounter(store: RateLimitCounterStore, options: Ra
     if (window.admitted + cost > limit) {
       window.rejected += cost
       save(state, created)
-      return { allowed: false, remaining: Math.max(0, limit - window.admitted), resetAt, retryAfter: seconds(resetAt - timestamp), used: fixedUsed(window) }
+      return { allowed: false, remaining: Math.max(0, limit - window.admitted), resetAt, retryAfter: retryAfterSeconds(resetAt - timestamp), used: fixedUsed(window) }
     }
     window.admitted += cost
     save(state, created)
@@ -146,7 +143,7 @@ export function createRateLimitCounter(store: RateLimitCounterStore, options: Ra
     const admitted = window ? slidingAdmitted(window) : 0
     if (admitted + cost > limit) {
       if (!window) {
-        return { allowed: false, remaining: Math.max(0, limit - admitted), resetAt: expiresAt, retryAfter: seconds(windowMs), used: cost }
+        return { allowed: false, remaining: Math.max(0, limit - admitted), resetAt: expiresAt, retryAfter: retryAfterSeconds(windowMs), used: cost }
       }
       window.limit = limit
       window.rejected += cost
@@ -161,7 +158,7 @@ export function createRateLimitCounter(store: RateLimitCounterStore, options: Ra
       }
       const resetAt = assertTimestamp(window.hits[0]!.at + windowMs)
       save(state, false)
-      return { allowed: false, remaining: Math.max(0, limit - admitted), resetAt, retryAfter: seconds(retryAt - timestamp), used: admitted + window.rejected }
+      return { allowed: false, remaining: Math.max(0, limit - admitted), resetAt, retryAfter: retryAfterSeconds(retryAt - timestamp), used: admitted + window.rejected }
     }
     const created = !window
     if (!window) {

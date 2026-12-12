@@ -1,3 +1,5 @@
+import { isPlainRecord } from "@vite-hub/internal/object"
+
 import { formSubmitError, type FormSubmitError } from "./client.ts"
 import { formsDiagnostics } from "./errors.ts"
 import { unwrap } from "./schema.ts"
@@ -306,8 +308,7 @@ function jsonData<T>(value: T): { value: T } | undefined {
     if (value === null || typeof value === "string" || typeof value === "boolean") return true
     if (typeof value === "number") return Number.isFinite(value)
     if (typeof value !== "object" || ancestors.has(value)) return false
-    const prototype: unknown = Object.getPrototypeOf(value)
-    if (!Array.isArray(value) && prototype !== Object.prototype && prototype !== null) return false
+    if (!Array.isArray(value) && !isPlainRecord(value)) return false
     ancestors.add(value)
     const values: unknown[] = Array.isArray(value) ? Array.from(value) : Object.values(value)
     const accepted = values.every(valid)

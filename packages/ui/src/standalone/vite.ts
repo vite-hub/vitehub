@@ -16,8 +16,8 @@ const virtualIcons = "virtual:vitehub-ui-icons";
 const standInSet = "\0vitehub-ui-standalone-components";
 const unusedStyles = /@import\s+["'](?:katex\/dist\/katex\.min\.css|comark-chat\/style\.css|@xterm\/xterm\/css\/xterm\.css)["']/;
 
-const standIns = ["ViteHubButton", "ViteHubIcon", "ViteHubModal", "ViteHubTooltip"];
-const empty = ["ViteHubDropdownMenu", "ViteHubInput", "ViteHubTabs"];
+const standIns = ["ViteHubButton", "ViteHubDropdownMenu", "ViteHubIcon", "ViteHubModal", "ViteHubTooltip"];
+const empty = ["ViteHubInput", "ViteHubTabs"];
 
 const icons: Record<string, string> = Object.fromEntries([
   "arrow-left",
@@ -26,9 +26,11 @@ const icons: Record<string, string> = Object.fromEntries([
   "check",
   "circle-alert",
   "copy",
+  "ellipsis",
   "external-link",
   "file",
   "inbox",
+  "link",
   "list",
   "loader-circle",
   "message-circle",

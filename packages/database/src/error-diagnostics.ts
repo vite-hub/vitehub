@@ -396,7 +396,7 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     DATABASE_SEED_FAILED: {
       why: ({ database, problem }: { database: string, problem: string }) => `ViteHub cannot seed the database "${database}". ${problem}`,
-      fix: "Read the problem in `why`. Without `--remote`, `vitehub seed` writes only the local database: the SQLite file or the PGlite folder. With `--remote`, it needs the same connection as `vitehub database export --remote`. A seed that throws keeps the rows that it wrote before the error. Write them in `db.transaction()` to keep all or none.",
+      fix: "Check `why`. Without `--remote`, `vitehub seed` targets only local SQLite or PGlite; `--remote` uses the same connection as `vitehub database export --remote`. Wrap seed writes in `db.transaction()` to avoid partial inserts on error.",
     },
 
     // Definition errors. `defineDatabase()` throws them.
@@ -469,6 +469,14 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     DATABASE_DUPLICATE_TABLE: {
       why: ({ database, first, kind, name, second }: { database: string, first: string, kind: "schema key" | "table", name: string, second: string }) => `The database "${database}" has two ${kind}s named "${name}":${fileList([first, second])}`,
       fix: "Rename one of them, or remove the contribution. If the Definition already lists the contributed tables, remove them from its schema.",
+    },
+    DATABASE_EVENT_LISTENER_DUPLICATE: {
+      why: ({ files, name }: { files: readonly string[], name: string }) => `Two event listener files have the name "${name}":${fileList(files)}`,
+      fix: "Rename one of the files. The file name is the identity of a listener, so each name must be unique across server directories.",
+    },
+    DATABASE_EVENT_LISTENER_NAME_INVALID: {
+      why: ({ file }: { file: string }) => `The event listener file ${file} has a name that is not lowercase letters, digits, and dashes.`,
+      fix: "Rename the file, such as `server/events/notify-team.ts`. Keep the name stable after the first deploy, because its deliveries use it.",
     },
     DATABASE_INVALID_CONTRIBUTION: {
       why: ({ problem }: { problem: string }) => problem,

@@ -1,10 +1,10 @@
 import { workspaceError } from "../core/errors.ts"
-import { contentStreamToBytes, sha256 } from "../core/path.ts"
+import { sha256 } from "../core/path.ts"
 import { createSourceContext, normalizeWorkspaceSources, sourceMountContainsPath, type ResolvedWorkspaceSource } from "./config.ts"
 import { normalizeMetadataValue, normalizeSourceFileMetadata } from "./file-metadata.ts"
 import { createWorkspaceSourceMountAuthority, sourceMountOwnsPath } from "./mount-grants.ts"
 import { prepareWorkspaceSource } from "./preparation.ts"
-import { normalizeSourceItemPath } from "./source-items.ts"
+import { normalizeSourceItemPath, readSourceItemContent } from "./source-items.ts"
 import { withWorkspaceStoreMutation } from "../storage/mutation.ts"
 import {
   readWorkspaceSourceSyncState,
@@ -19,7 +19,6 @@ import type {
   WorkspaceDefinition,
   WorkspaceFile,
   WorkspaceSnapshot,
-  WorkspaceSourceItem,
   WorkspaceSourceSyncCounts,
   WorkspaceSourceSyncPathResult,
   WorkspaceSourceSyncResult,
@@ -52,16 +51,6 @@ function zeroCounts(): WorkspaceSourceSyncCounts {
 
 function countPath(counts: WorkspaceSourceSyncCounts, status: WorkspaceSourceSyncPathResult["status"]) {
   counts[status]++
-}
-
-async function contentFromItem(item: WorkspaceSourceItem) {
-  if (item.contentStream) {
-    if (typeof item.content !== "undefined" || typeof item.data !== "undefined") {
-      throw workspaceError("[vitehub] Workspace source items cannot define contentStream with content or data.")
-    }
-    return await contentStreamToBytes(item.contentStream)
-  }
-  return item.content ?? (typeof item.data === "undefined" ? "" : JSON.stringify(item.data, null, 2))
 }
 
 async function sourceConfigHash(source: ResolvedWorkspaceSource) {
@@ -144,7 +133,7 @@ async function planSourceSync(
     if (nextPaths[path]) {
       throw workspaceError(`[vitehub] Workspace Source Sync produced duplicate path: ${path}.`)
     }
-    const content = await contentFromItem(item)
+    const content = await readSourceItemContent(item)
     const digest = await sha256(content)
     const metadata = normalizeSourceFileMetadata({
       ...normalizeSourceFileMetadata(item.metadata || {}),

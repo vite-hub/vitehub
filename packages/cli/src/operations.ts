@@ -9,6 +9,7 @@ import { callOperation, collectOperationContributions, createOperationRegistry, 
 import { resolve } from "pathe"
 
 import { cliErrorDiagnostics } from "./error-diagnostics.ts"
+import { interactiveTerminal } from "./interactive.ts"
 import { skipRoutingUrls } from "./routing-args.ts"
 
 import type { ViteHubCliCommandNamespace, ViteHubCliConsoleRoute, ViteHubCliContext, ViteHubCliFeature } from "@vite-hub/internal/cli"
@@ -539,7 +540,7 @@ function featureOf(operation: AnyOperation, transport: OperationTransport): Vite
       const confirmKey = transport.confirmKey?.(operation)
       let confirmed = parsed.yes || (confirmKey !== undefined && parsed.input[confirmKey] === true)
       if (operation.kind === "destructive" && !confirmed && !reads) {
-        if (!(process.stdin.isTTY && process.stderr.isTTY) || !await confirm(operation, connection.target)) {
+        if (!interactiveTerminal(context.env) || !await confirm(operation, connection.target)) {
           return transport.fail(cliErrorDiagnostics.CLI_R0004({ message: `${operation.name} changes or removes data and was not confirmed.` }), parsed, context)
         }
         confirmed = true

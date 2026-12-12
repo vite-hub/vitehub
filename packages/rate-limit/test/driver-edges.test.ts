@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest"
 
+import { durableObjectRateLimitDriver } from "../src/drivers/durable-object.ts"
 import { kvRateLimitDriver } from "../src/drivers/kv.ts"
 import { memoryRateLimitDriver } from "../src/drivers/memory.ts"
+
+import { memoryDurableObjects } from "./fixtures/memory-durable-object.ts"
 
 import type { RateLimitKVStorage } from "../src/drivers/kv.ts"
 import type { RateLimitDriverInput } from "../src/types.ts"
@@ -50,6 +53,19 @@ describe("driver edges", () => {
     expect(refused).toMatchObject({ allowed: false })
     clock += refused!.retryAfter! * 1_000
     expect(await driver.consume(request)).toMatchObject([undefined, { allowed: true }])
+  })
+
+  it.each([[1, 1], [999, 1], [1_000, 1], [1_001, 2], [2_500, 3]])("rounds a refusal %i ms before reset to %i seconds", async (wait, expected) => {
+    const now = () => 120_000 - wait
+    const request = input({ limit: 1 })
+    for (const driver of [
+      kvRateLimitDriver({ now, storage: fakeKV() }),
+      memoryRateLimitDriver({ now }),
+      durableObjectRateLimitDriver({ binding: memoryDurableObjects(now) }),
+    ]) {
+      await driver.consume(request)
+      expect(await driver.consume(request)).toMatchObject([undefined, { allowed: false, retryAfter: expected }])
+    }
   })
 
   it("reads remaining from admitted cost in the kv peek", async () => {
