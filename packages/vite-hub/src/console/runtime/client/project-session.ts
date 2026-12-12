@@ -627,7 +627,7 @@ function startAccountState(account: ConsoleAccount | undefined, options: Console
   const page = accountPageOf(options.pathname)
   consoleInviteRequested.value = Boolean(account && page === "team" && new URLSearchParams(search).get("invite") === "1")
   const returnTo = openPath ? consoleOpenReturnPath(options.home, search)
-    : page === "settings" && options.hash === "#connect-ai" ? "/settings#connect-ai" : undefined
+    : page === "settings" && (options.hash === "#connect-ai" || options.hash === "#vitehub-settings-api-keys") ? `/settings${options.hash}` : undefined
   if (!account || invitation) started.gate.value = { kind: "account", ...(invitation ? { invitation } : {}), ...(returnTo ? { returnTo } : {}) }
   else if (mcpCallback) {
     started.gate.value = { kind: "mcp-callback", search: options.search ?? "" }

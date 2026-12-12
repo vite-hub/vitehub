@@ -312,6 +312,8 @@ describe("account Console", () => {
     expect(module.consoleSignInReturnPath()).toBe("/settings#connect-ai")
     module.finishConsoleSignIn()
     expect(boot.navigate).toHaveBeenCalledWith("/settings#connect-ai")
+    await module.startConsoleAccount({ ...boot, hash: "#vitehub-settings-api-keys" })
+    expect(module.consoleSignInReturnPath()).toBe("/settings#vitehub-settings-api-keys")
 
     vi.stubGlobal("fetch", withAccount(() => state.account.value, async () => Response.json(projectGet)))
     await module.startConsoleAccount(boot)
