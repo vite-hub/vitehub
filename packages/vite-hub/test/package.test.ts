@@ -447,6 +447,9 @@ describe("framework package contract", () => {
       existsSync(`${packageRoot}/dist/console/runtime/components/console-workspace-file.ts`),
     ).toBe(true);
     expect(existsSync(`${packageRoot}/dist/console/runtime/console-route.js`)).toBe(true);
+    expect(
+      existsSync(`${packageRoot}/dist/console/runtime/components/console-session-trace-layout.js`),
+    ).toBe(true);
     expect(existsSync(`${packageRoot}/dist/console/runtime/sections.js`)).toBe(true);
     expect(existsSync(`${packageRoot}/dist/console/runtime/client/request.js`)).toBe(true);
     expect(existsSync(`${packageRoot}/dist/console/runtime/client/request.d.ts`)).toBe(true);
@@ -455,6 +458,7 @@ describe("framework package contract", () => {
     expect(existsSync(`${packageRoot}/dist/console/runtime/client/appearance.js`)).toBe(true);
     expect(existsSync(`${packageRoot}/dist/console/runtime/client/appearance.d.ts`)).toBe(true);
     expect(manifest.exports).not.toHaveProperty("./console/runtime/console-route");
+    expect(manifest.exports).not.toHaveProperty("./console/runtime/components/console-session-trace-layout");
     expect(manifest.exports).not.toHaveProperty("./console/runtime/sections");
     expect(manifest.exports).not.toHaveProperty("./console/runtime/client/request");
     expect(manifest.exports).not.toHaveProperty("./console/runtime/client/format");

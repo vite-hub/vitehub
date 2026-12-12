@@ -95,6 +95,7 @@ const runtimeEntries = [
   "src/console/runtime/server/sections.ts",
   "src/console/auth-types.ts",
   "src/console/runtime/console-route.ts",
+  "src/console/runtime/components/console-session-trace-layout.ts",
   "src/console/runtime/client/account.ts",
   "src/console/runtime/client/account-views.ts",
   "src/console/runtime/client/appearance.ts",
@@ -533,7 +534,6 @@ export default defineConfig({
         { from: "src/console/runtime/components/console-dashboard-navbar.vue", to: "dist/console/runtime/components" },
         { from: "src/console/runtime/components/console-dashboard-sidebar.vue", to: "dist/console/runtime/components" },
         { from: "src/console/runtime/components/console-command-list.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-session-trace-layout.ts", to: "dist/console/runtime/components" },
         {
           from: "src/console/runtime/components/console-auth.vue",
           to: "dist/console/runtime/components",
@@ -658,6 +658,7 @@ export default defineConfig({
         customExports(exports) {
           delete exports["./console/auth-types"];
           delete exports["./console/runtime/console-route"];
+          delete exports["./console/runtime/components/console-session-trace-layout"];
           delete exports["./console/runtime/client/sections"];
           delete exports["./console/runtime/client/account"];
           delete exports["./console/runtime/client/account-views"];
