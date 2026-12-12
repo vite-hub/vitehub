@@ -69,6 +69,8 @@ export interface OutboxClaimOptions extends OutboxNamespaceOption {
   id?: string
   /** Default 50. */
   limit?: number
+  /** Cutoff for retry times, when a sweep claims work one row at a time. Defaults to `now`. */
+  dueBy?: number
   now?: number
 }
 
@@ -96,6 +98,11 @@ export interface OutboxSettleOptions {
   now?: number
 }
 
+interface OutboxInsertOptions {
+  id?: string
+  requires?: string
+}
+
 /**
  * The outbox of one Database: messages saved in a transaction and sent after it commits. The Queue sends with
  * `send(payload, { transaction: tx })` use it on every driver that cannot join the transaction itself.
@@ -105,9 +112,11 @@ export interface Outbox {
    * Saves `message` in the transaction of `tx` and runs `onCommit(id)` after it commits. When the topic already has a
    * message with the key, it saves nothing, runs nothing, and returns that message's id with `duplicate: true`.
    */
-  stage: (tx: unknown, message: OutboxMessage, onCommit: (id: string) => unknown) => Promise<{ duplicate: boolean, id: string }>
+  stage: (tx: unknown, message: OutboxMessage, onCommit: (id: string) => unknown, insert?: OutboxInsertOptions) => Promise<{ duplicate: boolean, id: string }>
   /** Builds a batch statement and a provisional ID. A duplicate key keeps the existing row and discards this ID. */
-  statement: (message: OutboxMessage, onCommit: (id: string) => unknown) => Promise<{ id: string, statement: object }>
+  statement: (message: OutboxMessage, onCommit: (id: string) => unknown, insert?: OutboxInsertOptions) => Promise<{ id: string, statement: object }>
+  /** Deletes group markers with no remaining deliveries. A delivery key is the marker ID, optionally with a suffix. */
+  pruneGroups: (markerTopic: string, deliveryNamespace: string) => Promise<void>
   /**
    * Takes pending messages that are due for one sender and counts an attempt. A taken message stays with the sender for
    * five minutes: when its process dies, the next claim after that takes it again. With `id`, it takes that message only.
@@ -150,7 +159,14 @@ function createStatements(db: IdempotencyDatabase): SQL[] {
 
 async function createTable(db: IdempotencyDatabase): Promise<void> {
   if (ready.has(db)) return
-  for (const statement of createStatements(db)) await queryRows(db, statement)
+  for (const statement of createStatements(db)) {
+    if (db.execute) await db.execute(statement)
+    else {
+      const run: unknown = Reflect.get(db, "run")
+      if (typeof run === "function") await Reflect.apply(run, db, [statement])
+      else await db.all(statement)
+    }
+  }
   ready.add(db)
 }
 
@@ -185,10 +201,11 @@ function toEntry(row: Record<string, unknown>): OutboxEntry {
   }
 }
 
-function insertStatement(id: string, message: OutboxMessage, now: number): SQL {
+function insertStatement(id: string, message: OutboxMessage, now: number, requires?: string): SQL {
   const options = message.options === undefined ? null : JSON.stringify(message.options)
+  const values = sql`${id}, ${message.topic}, ${message.idempotencyKey ?? id}, ${JSON.stringify(message.payload ?? null)}, ${options}, 'pending', 0, CAST(${now} AS BIGINT), CAST(${now} AS BIGINT)`
   return sql`INSERT INTO ${table} (id, topic, idempotency_key, payload, options, state, attempts, next_attempt_at, created_at)
-    VALUES (${id}, ${message.topic}, ${message.idempotencyKey ?? id}, ${JSON.stringify(message.payload ?? null)}, ${options}, 'pending', 0, ${now}, ${now})
+    ${requires === undefined ? sql`VALUES (${values})` : sql`SELECT ${values} WHERE EXISTS (SELECT 1 FROM ${table} WHERE id = ${requires})`}
     ON CONFLICT (topic, idempotency_key) DO NOTHING`
 }
 
@@ -201,10 +218,10 @@ function dedupeDeadline(options: unknown): number | undefined {
   if (typeof until === "number" && Number.isFinite(until)) return until
 }
 
-function inNamespace(namespace: string | undefined): SQL {
-  if (namespace === undefined) return sql`topic NOT LIKE '%:%'`
+function inNamespace(namespace: string | undefined, topic = sql.raw("topic")): SQL {
+  if (namespace === undefined) return sql`${topic} NOT LIKE '%:%'`
   const prefix = `${namespace}:`
-  return sql`substr(topic, 1, ${prefix.length}) = ${prefix}`
+  return sql`substr(${topic}, 1, ${prefix.length}) = ${prefix}`
 }
 
 function backoff(attempts: number): number {
@@ -234,16 +251,15 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
   }
 
   return {
-    async stage(tx, message, onCommit) {
+    async stage(tx, message, onCommit, { id = crypto.randomUUID(), requires } = {}) {
       const root = openTransactionRoot(tx)
       if (root !== transactionDatabase(db)) throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_WRONG_DATABASE()
       const executor = asDatabase(tx)
       await createTableInTransaction(executor, root)
-      const id = crypto.randomUUID()
-      const insert = async () => (await queryRows(executor, sql`${insertStatement(id, message, Date.now())} RETURNING id`)).length > 0
+      const insert = async () => (await queryRows(executor, sql`${insertStatement(id, message, Date.now(), requires)} RETURNING id`)).length > 0
       if (!await insert()) {
         const [existing] = await queryRows(executor, sql`SELECT id, options, state FROM ${table} WHERE topic = ${message.topic} AND idempotency_key = ${message.idempotencyKey ?? id}`)
-        if (existing?.state !== "sent" || (dedupeDeadline(existing.options) ?? Infinity) > Date.now()) return { duplicate: true, id: String(existing?.id) }
+        if (existing?.state !== "sent" || (dedupeDeadline(existing.options) ?? Infinity) > Date.now()) return { duplicate: true, id: existing ? String(existing.id) : id }
         await queryRows(executor, sql`DELETE FROM ${table} WHERE id = ${existing.id} AND state = 'sent' RETURNING id`)
         if (!await insert()) {
           const [winner] = await queryRows(executor, sql`SELECT id FROM ${table} WHERE topic = ${message.topic} AND idempotency_key = ${message.idempotencyKey ?? id}`)
@@ -253,19 +269,24 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       afterCommit(tx, () => onCommit(id))
       return { duplicate: false, id }
     },
-    async statement(message, onCommit) {
+    async statement(message, onCommit, { id = crypto.randomUUID(), requires } = {}) {
       await createTable(db)
-      const id = crypto.randomUUID()
       const run: unknown = Reflect.get(db, isPostgres(db) ? "execute" : "run")
       if (typeof run !== "function") throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_NO_TRANSACTION()
-      const statement: unknown = Reflect.apply(run, db, [insertStatement(id, message, Date.now())])
+      const statement: unknown = Reflect.apply(run, db, [insertStatement(id, message, Date.now(), requires)])
       if (statement === null || typeof statement !== "object") throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_NO_TRANSACTION()
       return { id, statement: afterBatchCommit(statement, () => onCommit(id)) }
     },
-    async claim({ id, limit = 50, namespace, now = Date.now() }: OutboxClaimOptions = {}) {
+    async pruneGroups(markerTopic, deliveryNamespace) {
+      await query(sql`DELETE FROM ${table} AS marker WHERE marker.topic = ${markerTopic} AND NOT EXISTS (
+        SELECT 1 FROM ${table} AS delivery WHERE ${inNamespace(deliveryNamespace, sql.raw("delivery.topic"))}
+          AND (delivery.idempotency_key = marker.id OR substr(delivery.idempotency_key, 1, length(marker.id) + 1) = marker.id || ':')
+      ) RETURNING id`)
+    },
+    async claim({ id, limit = 50, namespace, now = Date.now(), dueBy = now }: OutboxClaimOptions = {}) {
       const free = sql`state = 'pending' AND (claimed_until IS NULL OR claimed_until <= ${now}) AND ${inNamespace(namespace)}`
       const pick = id === undefined
-        ? sql`SELECT id FROM ${table} WHERE ${free} AND next_attempt_at <= ${now} ORDER BY created_at, id LIMIT ${limit}`
+        ? sql`SELECT id FROM ${table} WHERE ${free} AND next_attempt_at <= ${dueBy} ORDER BY created_at, id LIMIT ${limit}`
         : sql`SELECT id FROM ${table} WHERE ${free} AND id = ${id}`
       const rows = await query(sql`UPDATE ${table} SET claimed_until = ${now + claimLeaseMs}, attempts = attempts + 1
         WHERE id IN (${pick}) AND ${free} RETURNING *`)

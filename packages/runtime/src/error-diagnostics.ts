@@ -44,6 +44,7 @@ type RuntimeErrorCode =
   | "RUNTIME_CONSOLE_URL_INVALID"
   | "RUNTIME_DELAY_INVALID"
   | "RUNTIME_DURATION_INVALID"
+  | "RUNTIME_EVENT_LISTENER_NAME_INVALID"
   | "RUNTIME_EVENT_LOOP_WARNING_INVALID"
   | "RUNTIME_EXECUTION_BUDGET_AMOUNT_INVALID"
   | "RUNTIME_EXECUTION_BUDGET_EXCEEDED"
@@ -102,6 +103,10 @@ const codes: Record<RuntimeErrorCode, RuntimeCodeDefinition> = {
     fix: ({ suggestion, value }) => suggestion
       ? `Write the time as a string with a unit: ${value} milliseconds is ${suggestion}.`
       : "Write a number of 0 or more and one unit: `ms`, `s`, `m`, `h`, `d`, or `w`, or a long name such as `minutes` or `days`. For example `\"30s\"`, `\"5m\"`, or `\"1 day\"`.",
+  },
+  RUNTIME_EVENT_LISTENER_NAME_INVALID: {
+    why: ({ name }) => `The package event listener name ${JSON.stringify(name)} is not valid.`,
+    fix: "Start the name with `@` and use lowercase letters, digits, and dashes, such as `@webhooks`.",
   },
   RUNTIME_EVENT_LOOP_WARNING_INVALID: {
     why: ({ value }) => `\`watchEventLoop()\` received \`afterMs: ${value}\`. The threshold must be a whole number of milliseconds of 100 or more.`,

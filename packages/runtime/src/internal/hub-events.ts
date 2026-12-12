@@ -9,6 +9,8 @@
  * `server/events/`, and it does not depend on the order in which the app installs its file listeners. Failed runs of an
  * Invocation, a Schedule, or a Workflow have their own channel in `run-failed.ts`, not an event.
  */
+import { runtimeErrorDiagnostics } from "../error-diagnostics.ts"
+
 export interface BuiltinHubEvents {
   "auth.event": { type: string, user?: string }
   "blob.upload": { pathname: string, size: number, contentType?: string }
@@ -92,7 +94,7 @@ function packageListeners(): Map<string, HubPackageEventListener> {
  * `server/events/` cannot use it, and its deliveries keep it, so keep it stable. Call it when the package loads.
  */
 export function registerHubEventListener(name: `@${string}`, listener: HubPackageEventListener): void {
-  if (!packageListenerName.test(name)) throw new TypeError(`[vitehub] The package listener name ${JSON.stringify(name)} must be "@" and lowercase letters, digits, and dashes.`)
+  if (!packageListenerName.test(name)) throw runtimeErrorDiagnostics.RUNTIME_EVENT_LISTENER_NAME_INVALID({ name })
   packageListeners().set(name, listener)
 }
 
@@ -102,7 +104,11 @@ export function hubEventListener(name: string): HubPackageEventListener | undefi
 
 /** The names of the package listeners that take the event `name`. */
 export function hubEventListenerNames(name: string): string[] {
-  return [...packageListeners()].filter(([, listener]) => listener.matches(name)).map(([listener]) => listener)
+  const names: string[] = []
+  for (const [id, listener] of packageListeners()) {
+    if (listener.matches(name)) names.push(id)
+  }
+  return names
 }
 
 /**

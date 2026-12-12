@@ -46,7 +46,7 @@ import type { DeploymentEnvContribution } from "@vite-hub/internal/build/deploym
 import type { DBProvider } from "./internal/vite-build.ts"
 import type { DatabaseBundleStartupRule } from "./internal/bundle-startup.ts"
 import type { ModuleNode, Plugin, ResolvedConfig, ViteDevServer } from "vite"
-import type { Contribution } from "@vite-hub/internal/contributions"
+import type { ContributionFactory } from "@vite-hub/internal/contributions"
 import type { CollectedDatabaseContributions, DatabaseContributingPlugin } from "./contributions.ts"
 import type { DatabaseTableNameOptions } from "./internal/schema-tables.ts"
 import type { DatabaseOptions, NuxtDatabaseViteOptions, ResolvedDBViteConfig } from "./types.ts"
@@ -115,7 +115,7 @@ interface DBCliContributingPlugin {
     cli?: () => Promise<ViteHubCliContributor | undefined>
     inspect?: () => ViteHubInspectionContributor | undefined
     events?: boolean
-    schedules?: () => readonly Contribution[]
+    schedules?: ContributionFactory
   }
 }
 
@@ -557,7 +557,11 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
   }
 
   function eventsEnabled() {
-    return eventListeners().length > 0 || (resolved?.plugins ?? []).some(plugin => Reflect.get(Reflect.get(plugin, "vitehub") ?? {}, "events") === true)
+    return eventListeners().length > 0 || hasPackageEvents(resolved?.plugins)
+  }
+
+  function hasPackageEvents(plugins: readonly unknown[] = []) {
+    return plugins.some(plugin => plugin !== null && typeof plugin === "object" && Reflect.get(Reflect.get(plugin, "vitehub") ?? {}, "events") === true)
   }
 
   function installNitroEvents() {
@@ -643,9 +647,15 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
       },
     },
     vitehub: {
-      schedules: () => {
-        if (!runtimeConfig || !eventsEnabled()) return []
-        const module = resolve(databaseRoot(), eventsSweepScheduleFile)
+      schedules: (context) => {
+        const database = resolvedOptions()
+        if (database === false) return []
+        const root = database && "projectRoot" in database && database.projectRoot !== undefined
+          ? databaseRoot(database, context.root)
+          : context.projectRoot
+        const directories = databaseServerDirs(database, root) ?? context.serverDirs ?? ["server"]
+        if (!hasPackageEvents(context.plugins) && !findEventListeners(directories.map(directory => resolve(root, directory))).length) return []
+        const module = resolve(root, eventsSweepScheduleFile)
         writeFileIfChangedSync(module, renderEventsSweepSchedule())
         return [{ definition: { module }, name: "events/sweep", reason: "Runs the due Events deliveries again, so a retry does not wait for the next emit." }]
       },

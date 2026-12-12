@@ -2,22 +2,26 @@
  * Typed, durable app events on the outbox of the Default Database. Each listener file of `server/events/` is one
  * consumer, named by its file. A ViteHub package can also register a package listener, such as `@webhooks`, with
  * `registerHubEventListener()`: it needs no file, and it takes events whatever the order of installs. `emit()` saves one
- * outbox message per listener that takes the event, with the topic `events:<listener>`, in the caller's transaction or
+ * outbox message per listener that takes the event, in a reserved namespace, in the caller's transaction or
  * `db.batch()`. After the commit, each message runs its own listener only, and records the result alone, so a failed
  * listener retries with backoff and never runs the others again. A retry never waits for the next emit: `sweep()` runs
- * the due messages, and the build adds a Schedule for it when Events are on. A process that stops mid-run leaves the
+ * the due messages, and the build adds a wake when Schedule and Events are both on. A process that stops mid-run leaves the
  * message claimed for five minutes, then the next sweep runs it. The outbox namespace keeps these messages away from
  * the Queue sweep.
  *
- * The event id is stable: retries and replays keep it, and an emit with a `key` derives it from the key, so a second
- * emit is the same event for 7 days after its delivery is sent, and for 30 days after a failed one. Reads for
- * operators return metadata only, never the event data or the message of an error that a listener threw.
+ * Retries and replays keep the event ID. A keyed publication writes a unique group marker in the same commit as
+ * its deliveries. The marker keeps the key taken until the sweep removes the last delivery. Reads for operators
+ * return metadata only, never the event data or the message of an error that a listener threw.
  */
 import { hubEventListener, hubEventListenerNames, installHubEventEmitter } from "@vite-hub/runtime/internal/hub-events"
+import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
 
+import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
+
 import type { HubEventName, HubEvents } from "../events.ts"
-import type { Outbox, OutboxEntry } from "./outbox.ts"
+import type { IdempotencyDatabase } from "./idempotency.ts"
+import type { Outbox, OutboxEntry, OutboxMessage } from "./outbox.ts"
 
 /** What a listener gets. `id` stays the same for every retry and replay of the event. */
 export interface HubEvent<Name extends HubEventName = HubEventName> {
@@ -62,6 +66,7 @@ export interface EventBatchStatement {
 }
 
 export interface StagedEvent {
+  /** Provisional event ID. A duplicate key discards this ID and keeps the original event. */
   id: string
   /** Statements for `db.batch([...])`. Empty when no listener takes the event. */
   statements: EventBatchStatement[]
@@ -103,9 +108,12 @@ interface StoredEvent {
   name: string
   data: unknown
   emittedAt: number
+  keyed?: true
 }
 
-export const eventsNamespace = "events"
+export const eventsNamespace = "vitehub-events"
+const markerNamespace = "vitehub-event-keys"
+const markerTopic = `${markerNamespace}:key`
 const sentRetentionMs = 7 * 24 * 60 * 60 * 1000
 const failedRetentionMs = 30 * 24 * 60 * 60 * 1000
 const defaultListenerTimeoutMs = 30_000
@@ -142,19 +150,26 @@ export function installEventListeners(listeners: Record<string, EventListener>):
   const current = state().listeners
   current.clear()
   for (const [name, listener] of Object.entries(listeners)) {
-    if (!listenerName.test(name)) throw new TypeError(`[vitehub] The event listener name ${JSON.stringify(name)} must use lowercase letters, digits, and dashes.`)
+    if (!listenerName.test(name)) throw databaseErrorDiagnostics.DATABASE_EVENT_LISTENER_NAME_INVALID({ file: name })
     current.set(name, listener)
   }
 }
 
 export function listenersOf(name: string): string[] {
-  return [...[...state().listeners].filter(([, listener]) => listener.event === name).map(([listener]) => listener), ...hubEventListenerNames(name)].sort()
+  const names = hubEventListenerNames(name)
+  for (const [id, listener] of state().listeners) {
+    if (listener.event === name) names.push(id)
+  }
+  return names.sort()
 }
 
-async function eventId(name: string, key: string | undefined): Promise<string> {
-  if (key === undefined) return `evt_${crypto.randomUUID().replaceAll("-", "")}`
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${name}\n${key}`))
-  return `evt_${[...new Uint8Array(digest).slice(0, 16)].map(byte => byte.toString(16).padStart(2, "0")).join("")}`
+function newEvent(name: string, data: unknown, key: string | undefined): StoredEvent {
+  return { data: data ?? null, emittedAt: Date.now(), id: `evt_${crypto.randomUUID().replaceAll("-", "")}`, name, ...(key === undefined ? {} : { keyed: true }) }
+}
+
+async function markerMessage(name: string, key: string): Promise<OutboxMessage> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([name, key])))
+  return { idempotencyKey: Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join(""), payload: null, topic: markerTopic }
 }
 
 function topicOf(listener: string): string {
@@ -162,7 +177,7 @@ function topicOf(listener: string): string {
 }
 
 function readEvent(entry: OutboxEntry): StoredEvent {
-  // SAFETY: `emit()` and `replay()` write the payload of every `events:` message as a `StoredEvent`.
+  // SAFETY: only Events writes messages in its delivery namespace, with a `StoredEvent` payload.
   return entry.payload as StoredEvent
 }
 
@@ -182,11 +197,8 @@ function toDelivery(entry: OutboxEntry): EventDelivery {
   }
 }
 
-class DeliveryError extends Error {}
-
 function errorText(error: unknown): string {
-  if (error instanceof DeliveryError) return error.message
-  return `The listener threw ${error instanceof Error && error.name ? error.name : "a value that is not an Error"}. See the server log.`
+  return `The listener threw ${isNativeError(error) && error.name ? error.name : "a value that is not an Error"}. See the server log.`
 }
 
 /** The events of one Database. `useEvents()` returns the one of the Default Database. */
@@ -217,20 +229,22 @@ export interface CreateEventsOptions {
   listenerTimeoutMs?: number
 }
 
-async function withTimeout<T>(work: Promise<T>, ms: number, name: string): Promise<T> {
+async function listenerTimeout(work: unknown, ms: number, name: string): Promise<string | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new DeliveryError(`The listener "${name}" did not finish in ${Math.round(ms / 1000)} seconds. It runs again later.`)), ms)
+  const timeout = new Promise<string>((resolve) => {
+    timer = setTimeout(() => resolve(`The listener "${name}" did not finish in ${Math.round(ms / 1000)} seconds. It runs again later.`), ms)
   })
   try {
-    return await Promise.race([work, timeout])
+    return await Promise.race([Promise.resolve(work).then(() => undefined), timeout])
   }
   finally {
     clearTimeout(timer)
   }
 }
 
-export function createEvents(db: object, outbox: Outbox, { listenerTimeoutMs = defaultListenerTimeoutMs }: CreateEventsOptions = {}): Events {
+type EventDatabase = IdempotencyDatabase & { batch?: unknown, transaction?: unknown }
+
+export function createEvents(db: EventDatabase, outbox: Outbox, { listenerTimeoutMs = defaultListenerTimeoutMs }: CreateEventsOptions = {}): Events {
   async function run(entry: OutboxEntry): Promise<OutboxEntry["state"] | undefined> {
     const event = readEvent(entry)
     const name = entry.topic.slice(eventsNamespace.length + 1)
@@ -239,11 +253,11 @@ export function createEvents(db: object, outbox: Outbox, { listenerTimeoutMs = d
     let error: string | undefined
     try {
       const takes = fileListener ? fileListener.event === event.name : packageListener?.matches(event.name) === true
-      if (!takes) throw new DeliveryError(`The app has no listener "${name}" for "${event.name}".`)
+      if (!takes) return outbox.settle(entry, { error: `The app has no listener "${name}" for "${event.name}".` })
       // SAFETY: `emit()` saved `event.data` for `event.name`, and the listener takes that name.
       const delivered = { attempt: entry.attempts, data: event.data, emittedAt: event.emittedAt, id: event.id, listener: name, name: event.name } as HubEvent
       const handler = fileListener ? fileListener.handler(delivered) : packageListener?.handler(delivered)
-      await withTimeout(Promise.resolve(handler), listenerTimeoutMs, name)
+      error = await listenerTimeout(handler, listenerTimeoutMs, name)
     }
     catch (cause) {
       error = errorText(cause)
@@ -256,12 +270,16 @@ export function createEvents(db: object, outbox: Outbox, { listenerTimeoutMs = d
 
   async function sweep({ limit = 50, now = Date.now() }: { limit?: number, now?: number } = {}): Promise<EventSweepResult> {
     const result: EventSweepResult = { failed: 0, pending: 0, pruned: 0, sent: 0 }
-    for (const entry of await outbox.claim({ limit, namespace: eventsNamespace, now })) {
+    const started = Date.now()
+    for (let count = 0; count < limit; count++) {
+      const [entry] = await outbox.claim({ dueBy: now, limit: 1, namespace: eventsNamespace, now: now + Date.now() - started })
+      if (!entry) break
       const settled = await run(entry)
       if (settled) result[settled]++
     }
     result.pruned = await outbox.prune(now - sentRetentionMs, { namespace: eventsNamespace })
     result.pruned += await outbox.prune(now - failedRetentionMs, { namespace: eventsNamespace, state: "failed" })
+    await outbox.pruneGroups(markerTopic, eventsNamespace)
     return result
   }
 
@@ -269,40 +287,51 @@ export function createEvents(db: object, outbox: Outbox, { listenerTimeoutMs = d
     for (const entry of await outbox.claim({ id, namespace: eventsNamespace })) await run(entry)
   }
 
-  async function write(messages: { listener: string, key: string, event: StoredEvent }[], transaction: object | undefined): Promise<{ duplicate: boolean, id: string }[]> {
-    const outboxMessages = messages.map(message => ({ idempotencyKey: message.key, payload: message.event, topic: topicOf(message.listener) }))
-    if (transaction) {
-      const staged: { duplicate: boolean, id: string }[] = []
-      for (const message of outboxMessages) staged.push(await outbox.stage(transaction, message, deliver))
-      return staged
-    }
-    const batch: unknown = Reflect.get(db, "batch")
-    const transact: unknown = Reflect.get(db, "transaction")
-    if (typeof batch === "function") {
-      const statements = await Promise.all(outboxMessages.map(async message => await outbox.statement(message, deliver)))
-      await Reflect.apply(batch, db, [statements.map(item => item.statement)])
-      return await Promise.all(statements.map(async ({ id }) => ({ duplicate: !(await outbox.list({ id, namespace: eventsNamespace })).length, id })))
-    }
-    if (typeof transact !== "function") throw new TypeError("[vitehub] Events need a Database with `transaction()` or `batch()`.")
-    const staged: { duplicate: boolean, id: string }[] = await Reflect.apply(transact, db, [async (tx: object) => await write(messages, tx)])
-    return staged
+  const { batch, transaction: transactionMethod } = db
+
+  async function transact<T>(callback: (tx: unknown) => Promise<T>): Promise<T> {
+    if (typeof transactionMethod !== "function") throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_NO_TRANSACTION()
+    return await Reflect.apply(transactionMethod, db, [callback])
+  }
+
+  async function statements(event: StoredEvent, messages: OutboxMessage[], marker: OutboxMessage | undefined) {
+    const group = marker && await outbox.statement(marker, () => {}, { id: event.id })
+    const deliveries = []
+    for (const message of messages) deliveries.push(await outbox.statement(message, deliver, group ? { requires: group.id } : undefined))
+    return group ? [group, ...deliveries] : deliveries
+  }
+
+  function messagesFor(event: StoredEvent, listeners: string[]): OutboxMessage[] {
+    return listeners.map(listener => ({ idempotencyKey: event.id, payload: event, topic: topicOf(listener) }))
   }
 
   return {
     async emit(name: string, data: unknown, { key, transaction }: EmitOptions = {}): Promise<EmitResult> {
       const listeners = listenersOf(name)
-      const id = await eventId(name, key)
+      const event = newEvent(name, data, key)
+      const { id } = event
       if (!listeners.length) return { duplicate: false, id, listeners }
-      const event: StoredEvent = { data: data ?? null, emittedAt: Date.now(), id, name }
-      const staged = await write(listeners.map(listener => ({ event, key: id, listener })), transaction)
-      return { duplicate: staged.every(item => item.duplicate), id, listeners }
+      const marker = key === undefined ? undefined : await markerMessage(name, key)
+      const messages = messagesFor(event, listeners)
+      const publish = async (tx: unknown): Promise<EmitResult> => {
+        const group = marker && await outbox.stage(tx, marker, () => {}, { id })
+        if (group?.duplicate) return { duplicate: true, id: group.id, listeners }
+        for (const message of messages) await outbox.stage(tx, message, deliver)
+        return { duplicate: false, id, listeners }
+      }
+      if (transaction) return await publish(transaction)
+      if (typeof batch !== "function") return await transact(publish)
+      const staged = await statements(event, messages, marker)
+      await Reflect.apply(batch, db, [staged.map(item => item.statement)])
+      const [saved] = marker ? await outbox.list({ keyFamily: marker.idempotencyKey, namespace: markerNamespace, topic: markerTopic, limit: 1 }) : []
+      return { duplicate: saved !== undefined && saved.id !== id, id: saved?.id ?? id, listeners }
     },
     async stage(name: string, data: unknown, { key }: Pick<EmitOptions, "key"> = {}): Promise<StagedEvent> {
-      const id = await eventId(name, key)
-      const event: StoredEvent = { data: data ?? null, emittedAt: Date.now(), id, name }
-      const staged = await Promise.all(listenersOf(name).map(async listener => await outbox.statement({ idempotencyKey: id, payload: event, topic: topicOf(listener) }, deliver)))
+      const event = newEvent(name, data, key)
+      const messages = messagesFor(event, listenersOf(name))
+      const staged = messages.length ? await statements(event, messages, key === undefined ? undefined : await markerMessage(name, key)) : []
       // SAFETY: `outbox.statement()` builds each statement with `run()` or `execute()` of the Default Database, a Drizzle batch item.
-      return { id, statements: staged.map(item => item.statement as EventBatchStatement) }
+      return { id: event.id, statements: staged.map(item => item.statement as EventBatchStatement) }
     },
     sweep,
     async deliveries({ event, limit, listener, state: deliveryState }: EventDeliveryFilter = {}): Promise<EventDelivery[]> {
@@ -318,8 +347,16 @@ export function createEvents(db: object, outbox: Outbox, { listenerTimeoutMs = d
       const [entry] = await outbox.list({ id, namespace: eventsNamespace })
       if (!entry || entry.state === "pending") return
       const event = readEvent(entry)
-      const [staged] = await write([{ event, key: `${event.id}:replay:${crypto.randomUUID()}`, listener: toDelivery(entry).listener }], undefined)
-      return staged?.id
+      const message = { idempotencyKey: `${event.id}:replay:${crypto.randomUUID()}`, payload: event, topic: entry.topic }
+      const insert = event.keyed ? { requires: event.id } : undefined
+      if (typeof batch === "function") {
+        const staged = await outbox.statement(message, deliver, insert)
+        await Reflect.apply(batch, db, [[staged.statement]])
+        const [saved] = await outbox.list({ id: staged.id, namespace: eventsNamespace })
+        return saved?.id
+      }
+      const staged = await transact(async tx => await outbox.stage(tx, message, deliver, insert))
+      return staged.duplicate ? undefined : staged.id
     },
   }
 }
