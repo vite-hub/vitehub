@@ -157,6 +157,26 @@ describe.each(databases)("events on %s", (_, make) => {
     expect(seen).toEqual([2])
   })
 
+  it("backs off from the sweep clock after a failed retry", async () => {
+    const { events } = await open(make)
+    const attempts: number[] = []
+    installEventListeners({ audit: on("note.saved", ({ attempt }) => {
+      attempts.push(attempt)
+      if (attempt < 3) throw new Error("receiver down")
+    }) })
+    await events.emit("note.saved", { note: "n1" })
+
+    expect(await events.sweep({ now: later })).toMatchObject({ failed: 0, pending: 1, sent: 0 })
+    expect(attempts).toEqual([1, 2])
+    const [delivery] = await events.deliveries()
+    expect(delivery?.state).toBe("pending")
+    const next = delivery!.nextAttemptAt
+    expect(next).toBeGreaterThan(later)
+    expect(await events.sweep({ now: next - 1 })).toMatchObject({ pending: 0, sent: 0 })
+    expect(await events.sweep({ now: next })).toMatchObject({ pending: 0, sent: 1 })
+    expect(attempts).toEqual([1, 2, 3])
+  })
+
   it("keeps an old event away from a listener that now takes a different event", async () => {
     const { db, events } = await open(make)
     installEventListeners({ audit: on("note.saved", () => {}) })
