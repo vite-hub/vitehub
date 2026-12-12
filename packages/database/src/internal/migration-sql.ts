@@ -634,3 +634,8 @@ export function withoutNewTableDataLoss<T extends DataLossMigration>(migrations:
     return { ...migration, dataLoss: [...dataLoss, ...losses] }
   })
 }
+
+/** Quotes a SQL identifier for SQLite and Postgres. Double quotes inside the name double. */
+export function quoteIdentifier(name: string): string {
+  return `"${name.replaceAll("\"", "\"\"")}"`
+}

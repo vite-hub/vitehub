@@ -1,4 +1,4 @@
-import { consoleDateTime, consoleDuration } from "../../client/format.ts";
+import { consoleDateTime, consoleDuration, payloadText } from "../../client/format.js";
 import { useIntervalFn, useMounted, useNow } from "@vueuse/core";
 import { channelIcon } from "./internal/channel-icon.ts";
 import { invocationBrand, invocationBrandMark, invocationModelMaker, invocationModelName } from "./internal/invocation-brand.ts";
@@ -27,7 +27,6 @@ import { AgentInvocationTimeline, invocationTimeline } from "./agent-invocation-
 
 export { invocationActivities } from "./internal/invocation-activity.ts";
 import { buildInvocationConversation, type InvocationConversation } from "./internal/invocation-conversation.ts";
-import { payloadText } from "./internal/payload-text.ts";
 import { renderToolList } from "./internal/tool-list.ts";
 import { isSafeExternalUrl } from "./internal/url.ts";
 import { Markdown, useCopy, useViteHubUIIconComponent } from "@vite-hub/ui";
@@ -133,13 +132,14 @@ const InvocationError = defineComponent({
     const detailsOpen = ref(false);
     const clipboard = useCopy();
     const copyStatus = computed(() => clipboard.copied.value ? "copied" : clipboard.failed.value ? "failed" : undefined);
-    const copyError = () => clipboard.copy(() => payloadText(diagnosticPayload(props.error)));
+    const payload = computed(() => diagnosticPayload(props.error));
+    const details = computed(() => payloadText(payload.value));
+    const copyError = () => clipboard.copy(() => details.value);
 
     return () => {
       const error = props.error;
-      const payload = diagnosticPayload(error);
       const docs = error.docs?.startsWith("https://") && isSafeExternalUrl(error.docs) ? error.docs : undefined;
-      const hasDetails = Object.keys(payload).length > 1;
+      const hasDetails = Object.keys(payload.value).length > 1;
       const meta = [error.name && error.name !== "Error" ? error.name : undefined, error.code === undefined ? undefined : String(error.code), error.status ?? error.statusCode]
         .filter(value => value !== undefined && value !== "")
         .join(" · ");
@@ -178,7 +178,7 @@ const InvocationError = defineComponent({
           ]) : null,
           h("span", { "aria-live": "polite", "data-slot": "visually-hidden", role: "status" }, copyStatus.value === "copied" ? "Error copied" : copyStatus.value === "failed" ? "Could not copy the error" : ""),
         ]),
-        hasDetails ? h("pre", { class: "vh-invocation-error__details", hidden: !detailsOpen.value, id: detailsId }, payloadText(payload)) : null,
+        hasDetails ? h("pre", { class: "vh-invocation-error__details", hidden: !detailsOpen.value, id: detailsId }, details.value) : null,
       ]);
     };
   },
@@ -302,6 +302,7 @@ const InvocationPayload = defineComponent({
     const open = ref(false);
     const { copied, copy, failed: copyFailed } = useCopy({ duration: 1_600 });
     const text = computed(() => payloadText(props.value));
+    const preview = computed(() => payloadPreview(props.value, text.value));
     const normalized = computed<unknown>(() => {
       if (typeof props.value !== "object" || props.value === null) return props.value;
       try {
@@ -329,7 +330,7 @@ const InvocationPayload = defineComponent({
     }, [
       h("summary", [
         h("strong", props.label),
-        h("code", payloadPreview(props.value, text.value)),
+        h("code", preview.value),
         renderDisclosureChevron("vh-invocation-event__disclosure"),
       ]),
       open.value ? h("div", { class: "vh-invocation-payload__content" }, [
