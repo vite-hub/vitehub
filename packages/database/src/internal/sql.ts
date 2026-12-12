@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs"
 import { createRequire } from "node:module"
 
-import { createClient } from "@libsql/client"
+import { isRuntimeArrayBuffer } from "@vite-hub/runtime/internal/runtime-type"
 import { join } from "pathe"
 
 import { createD1Query } from "./d1-migrations.ts"
@@ -62,9 +62,9 @@ export async function openSqlConnection(database: ResolvedDrizzleDatabaseConfig,
     case "local":
       if (target.path === ":memory:") return { problem: "It uses an in-memory SQLite URL, which a separate process cannot reach. Use a file-backed SQLite URL." }
       if (!existsSync(target.path)) return { missing: description }
-      return { connection: openLibsql({ url: `file:${target.path}` }, description) }
+      return { connection: await openLibsql({ url: `file:${target.path}` }, description) }
     case "libsql":
-      return { connection: openLibsql({ authToken: target.authToken, url: target.url }, description) }
+      return { connection: await openLibsql({ authToken: target.authToken, url: target.url }, description) }
     case "d1-proxy":
       return { connection: openD1(createD1Query({ proxy: { token: target.token, url: target.url } }, problem => new Error(problem), options.fetch), description) }
     case "d1": {
@@ -84,7 +84,8 @@ function toObjectRows(columns: readonly string[], rows: ArrayLike<unknown>[]): A
   return rows.map(row => Object.fromEntries(columns.map((column, index) => [column, row[index]])))
 }
 
-function openLibsql(config: { authToken?: string, url: string }, target: string): SqlConnection {
+async function openLibsql(config: { authToken?: string, url: string }, target: string): Promise<SqlConnection> {
+  const { createClient } = await import("@libsql/client")
   const client = createClient(config)
   return {
     close: async () => client.close(),
@@ -293,13 +294,28 @@ async function planPostgresDrop(connection: SqlConnection, migrationsSchema?: st
   }
 }
 
+function hexBytes(value: unknown): string | undefined {
+  if (typeof value !== "object" || value === null) return
+  if (ArrayBuffer.isView(value)) return Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString("hex")
+  if (isRuntimeArrayBuffer(value)) return Buffer.from(value).toString("hex")
+}
+
+function jsonValue(_key: string, value: unknown): unknown {
+  return typeof value === "bigint" ? value.toString() : hexBytes(value) ?? value
+}
+
 function formatCell(value: unknown): string {
   if (value === null || value === undefined) return "NULL"
   if (value instanceof Date) return value.toISOString()
-  if (value instanceof ArrayBuffer) return `x'${Buffer.from(value).toString("hex")}'`
-  if (ArrayBuffer.isView(value)) return `x'${Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString("hex")}'`
+  const hex = hexBytes(value)
+  if (hex !== undefined) return `x'${hex}'`
   const text = typeof value === "object" ? JSON.stringify(value, (_key, item: unknown) => typeof item === "bigint" ? item.toString() : item) : String(value)
   return text.replaceAll("\r", "\\r").replaceAll("\n", "\\n")
+}
+
+/** Formats the statement results as JSON. Array buffers and views use hex. A `bigint` uses decimal digits. */
+export function formatSqlJson(results: SqlStatementResult[]): string {
+  return `${JSON.stringify(results, jsonValue, 2)}\n`
 }
 
 /** Formats one statement result as a text table, or as the number of changed rows for a statement without rows. */
