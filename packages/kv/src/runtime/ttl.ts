@@ -23,3 +23,16 @@ export function requireTtlSeconds(ttl: unknown): number {
   if (seconds === undefined) throw kvErrorDiagnostics.KV_INVALID_TTL()
   return seconds
 }
+
+/** Round the decimal seconds up once, so 2.007 seconds expires after 2007 milliseconds. */
+export function ttlMilliseconds(seconds: unknown): number | undefined {
+  if (typeof seconds !== "number" || !(seconds > 0) || seconds > Number.MAX_SAFE_INTEGER / 1000) return
+  const ms = parseDuration(`${seconds}s`, undefined, "ceil")
+  return Number.isSafeInteger(ms) ? ms : undefined
+}
+
+export function requireTtlMilliseconds(seconds: unknown): number {
+  const ms = ttlMilliseconds(seconds)
+  if (ms === undefined) throw kvErrorDiagnostics.KV_INVALID_TTL()
+  return ms
+}

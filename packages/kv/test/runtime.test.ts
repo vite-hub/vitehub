@@ -635,11 +635,11 @@ describe("kv runtime", () => {
     const { createHostedKVStorage } = await import("../src/runtime/hosted-storage.ts")
     const storage = createHostedKVStorage({ store: { driver: "deno-kv" } })
 
-    await storage.setItem("temporary", "value", { ttl: 1.5 })
+    await storage.setItem("temporary", "value", { ttl: 2.007 })
     await storage.setItem("persistent", "value")
 
     const native = await openKv.mock.results[0]!.value
-    expect(native.set).toHaveBeenNthCalledWith(1, ["temporary"], "value", { expireIn: 1500 })
+    expect(native.set).toHaveBeenNthCalledWith(1, ["temporary"], "value", { expireIn: 2007 })
     expect(native.set).toHaveBeenNthCalledWith(2, ["persistent"], "value", undefined)
   })
 

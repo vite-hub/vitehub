@@ -72,12 +72,12 @@ export type FormFieldErrors = Record<string, string>
  * `address.city`. Issues of the whole form are left out: read `error.message` for them.
  */
 export function fieldErrors(error: { issues: readonly FormIssue[] } | undefined): FormFieldErrors {
-  const errors: FormFieldErrors = {}
+  const errors = new Map<string, string>()
   for (const issue of error?.issues ?? []) {
     const name = issue.path.join(".")
-    if (name && !(name in errors)) errors[name] = issue.message
+    if (name && !errors.has(name)) errors.set(name, issue.message)
   }
-  return errors
+  return Object.fromEntries(errors)
 }
 
 function requestBody(values: Record<string, unknown> | FormData, page: string | undefined, anchor: FormAnchor | undefined): { type: string, body: string } {

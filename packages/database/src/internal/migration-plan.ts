@@ -15,9 +15,9 @@ import { applyD1Migrations, createD1Query, listD1Migrations, readD1Ledger } from
 import { readStartMigrations } from "./migrate-on-start.ts"
 import { migrationSqlFile, readMigrations, readPendingMigration } from "./migration-journal.ts"
 import { hubMigrationIdentitiesTable, hubMigrationsTable, ledgerUpgradeProblem, ledgerUpgradeStatements, matchLedger, matchRenamedRows, toLedgerRow } from "./migration-ledger.ts"
-import { addStatementBreakpoints, migrationParts, withoutNewTableDataLoss } from "./migration-sql.ts"
+import { addStatementBreakpoints, migrationParts, quoteIdentifier, withoutNewTableDataLoss } from "./migration-sql.ts"
 import { postgresLedgerTable } from "./postgres-ledger.ts"
-import { matchSqliteRecordedHistory, quoteSqliteIdentifier, recordedLedgerTables, sqliteMigrationsTable } from "./sqlite-ledger.ts"
+import { matchSqliteRecordedHistory, recordedLedgerTables, sqliteMigrationsTable } from "./sqlite-ledger.ts"
 
 import type { Client as LibsqlClient } from "@libsql/client"
 import type postgres from "postgres"
@@ -183,7 +183,7 @@ async function readSqliteLedgers(client: LibsqlClient, recordedTables: readonly 
   }
   for (const table of recordedTables) {
     if (!tables.has(table)) continue
-    const result = await client.execute(`SELECT name FROM ${quoteSqliteIdentifier(table)}`)
+    const result = await client.execute(`SELECT name FROM ${quoteIdentifier(table)}`)
     ledgers.recorded.push({ names: result.rows.map(row => String(row.name)), table })
   }
   return ledgers

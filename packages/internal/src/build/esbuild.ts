@@ -1,8 +1,10 @@
-import { readFile, stat } from "node:fs/promises"
-import { dirname, resolve } from "node:path"
+import { readFile } from "node:fs/promises"
+import { dirname } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import type { build, Plugin } from "esbuild"
+
+import { parseViteRawRequest, resolveViteRawSpecifier } from "./vite-raw.ts"
 
 interface BundleEsbuildEntryOptions {
   define?: Record<string, string>
@@ -46,29 +48,6 @@ function renderMarkdownTemplateModule(template: string): string {
   ].join("\n")
 }
 
-function hasViteRawQuery(path: string): boolean {
-  const queryIndex = path.indexOf("?")
-  return queryIndex !== -1 && /(?:^|&)raw(?:&|$)/.test(path.slice(queryIndex + 1))
-}
-
-async function resolveViteRawSpecifier(path: string, rootDir: string | undefined): Promise<string> {
-  if (path.startsWith("/@fs/")) return path.slice("/@fs/".length)
-  if (!rootDir || !path.startsWith("/")) return path
-
-  const rootRelativePath = path.slice(1)
-  const publicPath = resolve(rootDir, "public", rootRelativePath)
-  try {
-    await stat(publicPath)
-    return publicPath
-  }
-  catch (error) {
-    if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error
-    const rootPath = resolve(rootDir, rootRelativePath)
-    const exists = async (file: string) => await stat(file).then(() => true, () => false)
-    return await exists(rootPath) || !await exists(path) ? rootPath : path
-  }
-}
-
 function createViteRawPlugin(rootDir: string | undefined): Plugin {
   return {
     name: "vitehub-vite-raw",
@@ -79,10 +58,9 @@ function createViteRawPlugin(rootDir: string | undefined): Plugin {
       build.onResolve({ filter: /\?|\.template\.md$/ }, async (args) => {
         if (args.pluginData?.[skipMarkdownTemplateResolve]) return
         const markdownTemplate = parseMarkdownTemplateRequest(args.path)
-        const raw = hasViteRawQuery(args.path)
-        if (!markdownTemplate && !raw) return
-        const path = markdownTemplate?.path ?? args.path.slice(0, args.path.indexOf("?"))
-        const specifier = await resolveViteRawSpecifier(path, rootDir)
+        const request = markdownTemplate ?? parseViteRawRequest(args.path)
+        if (!request) return
+        const specifier = await resolveViteRawSpecifier(request.path, rootDir)
         let pluginData = args.pluginData
         if (markdownTemplate) {
           pluginData = {

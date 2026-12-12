@@ -2,7 +2,7 @@ import { createCloudflareHostedWorker } from "@vite-hub/internal/runtime/cloudfl
 
 import { normalizeQueueOptions } from "../../config.ts"
 import { getCloudflareQueueDefinitionName } from "../../integrations/cloudflare.ts"
-import { getCloudflareQueueName } from "../cloudflare-resource-name.ts"
+import { cloudflareQueueDefinitionNames } from "../cloudflare-resource-name.ts"
 import { createCloudflareQueueBatchHandler } from "../../drivers/cloudflare.ts"
 
 import { createCloudflareRuntimeEvent, createQueueJob, runWithActiveCloudflareEnv, type CloudflareWorkerEnv, type CloudflareWorkerExecutionContext } from "../../runtime/cloudflare-shared.ts"
@@ -28,25 +28,12 @@ export interface QueueCloudflareWorker {
   queue: (batch: CloudflareQueueMessageBatch, env: CloudflareWorkerEnv, context: CloudflareWorkerExecutionContext) => Promise<void>
 }
 
-function createRegistryDefinitionNames(registry: QueueDefinitionRegistry | undefined, namePrefix: string): Record<string, string> | undefined {
-  if (!registry) return undefined
-  const definitions: Record<string, string> = {}
-  for (const name of Object.keys(registry)) {
-    const physicalName = getCloudflareQueueName(name, namePrefix)
-    if (definitions[physicalName]) {
-      throw queueErrorDiagnostics.QUEUE_NAME_COLLISION({ first: definitions[physicalName], resolved: physicalName, second: name })
-    }
-    definitions[physicalName] = name
-  }
-  return definitions
-}
-
 export function createQueueCloudflareWorker(options: QueueCloudflareWorkerOptions = {}): QueueCloudflareWorker {
   const queueConfig = options.queue === false ? false : normalizeQueueOptions(options.queue, { hosting: "cloudflare" })!
   const registry = options.registry
   const definitions = options.definitions
-  const registryDefinitions = !definitions && queueConfig !== false && queueConfig.driver === "cloudflare"
-    ? createRegistryDefinitionNames(registry, queueConfig.namePrefix ?? "")
+  const registryDefinitions = !definitions && registry && queueConfig !== false && queueConfig.driver === "cloudflare"
+    ? cloudflareQueueDefinitionNames(Object.keys(registry), queueConfig.namePrefix)
     : undefined
 
   const applyRuntimeState = () => {
@@ -74,7 +61,7 @@ export function createQueueCloudflareWorker(options: QueueCloudflareWorkerOption
       await runWithActiveCloudflareEnv(env, async () => {
         const definitionName = definitions
           ? Object.hasOwn(definitions, batch.queue) ? definitions[batch.queue] : undefined
-          : registryDefinitions?.[batch.queue]
+          : registryDefinitions?.get(batch.queue)
             ?? (/-[0-9a-f]{32}$/.test(batch.queue)
             && !/(?:^|-)queue--(?:[0-9a-f]{2})+$/i.test(batch.queue)
             || (queueConfig.namePrefix && !batch.queue.startsWith(queueConfig.namePrefix))

@@ -1,5 +1,6 @@
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { findRenumbered, hubMigrationIdentitiesTable, hubMigrationsTable, matchHubMigrations, matchLedger, matchRecordedNames, nameLedgerTables, toLedgerRow } from "./migration-ledger.ts"
+import { quoteIdentifier } from "./migration-sql.ts"
 
 import type { LedgerMigration, NamedMigration } from "./migration-ledger.ts"
 
@@ -207,10 +208,6 @@ function normalizeSqlLineEndings(sql: string): string {
     else if (char === "[") quote = "]"
   }
   return normalized
-}
-
-function quoteIdentifier(name: string): string {
-  return `"${name.replaceAll("\"", "\"\"")}"`
 }
 
 function readD1Rows(payload: unknown, write: boolean): unknown[] | undefined {

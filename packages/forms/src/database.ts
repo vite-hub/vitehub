@@ -1,4 +1,4 @@
-import { canStageHubEvent, emitHubEvent, hasHubEventListeners } from "@vite-hub/runtime/internal/hub-events"
+import { canStageHubEvent, emitCommittedHubEvent, emitHubEvent, hasHubEventListeners } from "@vite-hub/runtime/internal/hub-events"
 import { and, asc, desc, eq, is, lt, lte, ne, or, sql } from "drizzle-orm"
 import { bigint, index as pgIndex, pgTable, PgDatabase, text as pgText } from "drizzle-orm/pg-core"
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
@@ -181,18 +181,17 @@ async function guarded<T>(action: string, run: () => Promise<T>): Promise<T> {
 
 async function writeWithEvent<Row>(db: FormsSqliteDatabase, submission: { id: string, form: string }, write: (target: FormsSqliteDatabase) => PromiseLike<Row[]>): Promise<Row[]> {
   const event = { form: submission.form, submission: submission.id }
-  const key = { key: submission.id }
   if (!hasHubEventListeners("forms.submit")) return await write(db)
   const transact: unknown = Reflect.get(db, "transaction")
   if (typeof transact !== "function" || typeof Reflect.get(db, "batch") === "function" || !canStageHubEvent("forms.submit", db)) {
     const rows = await write(db)
-    if (rows.length > 0) await emitHubEvent("forms.submit", event, key)
+    if (rows.length > 0) await emitCommittedHubEvent("forms.submit", event, submission.id)
     return rows
   }
   // SAFETY: `transaction()` of a Drizzle Database gives the callback a Database of the same dialect.
   return await Reflect.apply(transact, db, [async (tx: FormsSqliteDatabase) => {
     const rows = await write(tx)
-    if (rows.length > 0) await emitHubEvent("forms.submit", event, { ...key, transaction: tx })
+    if (rows.length > 0) await emitHubEvent("forms.submit", event, { key: submission.id, transaction: tx })
     return rows
   }]) as Row[]
 }

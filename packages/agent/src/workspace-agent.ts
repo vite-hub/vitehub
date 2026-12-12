@@ -23,6 +23,7 @@ import {
   normalizeMode,
   resolveAgentCapabilities,
   resolveAgentCapabilityDefinitions,
+  toAgentCallbackContext,
   validateAgentCapabilityComposition,
 } from "./capability-runtime.ts"
 import { agentInvocationCallbackContextValues, agentInvocationSourceContext, createAgentInvocationContextStore } from "./invocation-context.ts"
@@ -1826,15 +1827,6 @@ function createInspectionMetadataRuntime<
   }
 }
 
-function agentCallbackContext<
-  TRuntimeConfig extends AgentRuntimeConfig,
->(
-  runtime: ResolvedAgentRuntimeContext<TRuntimeConfig>,
-) {
-  const { runtimeConfig: _runtimeConfig, ...context } = runtime
-  return context
-}
-
 async function resolveMetadataCapabilitySelection<
   TRuntimeConfig extends AgentRuntimeConfig,
   Name extends WorkspaceName,
@@ -1845,7 +1837,7 @@ async function resolveMetadataCapabilitySelection<
   const runtime = createInspectionMetadataRuntime(resolution)
   const input = resolution.input || { messages: [] }
   const invocationContext: AgentInvocationContextStore = createAgentInvocationContextStore(input.context)
-  const callbackContext = agentCallbackContext(runtime)
+  const callbackContext = toAgentCallbackContext(runtime)
   const invoker = await resolveAgentInvoker(
     settings.invoker as never,
     callbackContext,
@@ -1909,7 +1901,7 @@ async function resolveWorkspaceMetadataCapabilityContext<
     definition: resolvedDefinition,
     metadataContext: {
       ...agentInvocationCallbackContextValues(invocationContext),
-      ...agentCallbackContext(runtime),
+      ...toAgentCallbackContext(runtime),
       abortSignal: input.abortSignal,
       context: invocationContext,
       driver: { kind: driverKind },
@@ -1993,7 +1985,7 @@ async function resolveNonWorkspaceAgentInspectionMetadata<
   return await withMetadataCapabilityCleanup(capabilities, async () => {
     const context = {
       ...agentInvocationCallbackContextValues(selection.invocationContext),
-      ...agentCallbackContext(selection.runtime),
+      ...toAgentCallbackContext(selection.runtime),
       abortSignal: selection.input.abortSignal,
       context: selection.invocationContext,
       driver: { kind: selection.driverKind },

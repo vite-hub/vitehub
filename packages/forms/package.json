@@ -98,6 +98,7 @@
     "@ui-sdk/vue": "0.1.0-beta.25",
     "@vite-hub/database": "workspace:*",
     "@vite-hub/internal": "workspace:*",
+    "fast-check": "catalog:tooling",
     "happy-dom": "21.0.4",
     "publint": "catalog:tooling",
     "strip-ansi": "7.2.0",

@@ -1,4 +1,4 @@
-import { canStageHubEvent, emitHubEvent, stageHubEvent } from "@vite-hub/runtime/internal/hub-events"
+import { canStageHubEvent, emitCommittedHubEvent, emitHubEvent, stageHubEvent } from "@vite-hub/runtime/internal/hub-events"
 import { and, asc, desc, eq, gt, inArray, is, isNotNull, lt, lte, or, sql } from "drizzle-orm"
 import { PgTable } from "drizzle-orm/pg-core"
 import type { SQL, SQLWrapper } from "drizzle-orm"
@@ -300,7 +300,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       await before?.(db)
       const staged = event?.atomic && sameDatabase ? await stageHubEvent("comments.comment", data, options) : undefined
       const results = await driver.batch([...build(db), ...staged?.statements ?? []])
-      if (!staged && emitted(results)) await emitHubEvent("comments.comment", data, options)
+      if (!staged && emitted(results)) await emitCommittedHubEvent("comments.comment", data, data.message)
       return results
     }
     async function run(target: CommentsDatabase, inTransaction = false) {
@@ -311,7 +311,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       return results
     }
     const results = typeof driver.transaction === "function" ? await driver.transaction(target => run(target, true)) : await run(db)
-    if ((!sameDatabase || typeof driver.transaction !== "function") && emitted(results)) await emitHubEvent("comments.comment", data, options)
+    if ((!sameDatabase || typeof driver.transaction !== "function") && emitted(results)) await emitCommittedHubEvent("comments.comment", data, data.message)
     return results
   }
 
