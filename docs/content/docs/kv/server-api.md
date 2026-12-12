@@ -74,7 +74,7 @@ if (readError) throw readError
 // [{ name: 'Ada' }, null, { name: 'Linus' }]
 ```
 
-The options work as in `get()` and `set()` and apply to every key. In `setMany()`, the last entry of a key wins, and a `value` of `undefined` deletes the key, as `set()` does. `setMany()` is not atomic: when it fails, some entries can be written. Use `setIfAbsent()` or a Database transaction when all writes must succeed together.
+The options match `get()` and `set()` and apply to every key. In `setMany()`, the last entry for a key wins, and `undefined` deletes the key. `setMany()` is not atomic, so a partial failure can leave some keys written. Use `setIfAbsent()` or a Database transaction when writes must succeed together.
 
 | Driver | `getMany()` | `setMany()` |
 | --- | --- | --- |
@@ -137,7 +137,7 @@ if (!claimed) throw new HTTPError({ status: 409, message: 'Ticket already used' 
 | `fs-lite` | Atomic on one disk, also across processes. It writes a temporary file and links it into place, so other calls see the whole value or none. A key with `ttl` expires on time, and a later call can claim it. |
 | `cloudflare` | Returns `KV_OPERATION_UNSUPPORTED`. Workers KV is eventually consistent, so two requests can both see a missing key. [Add a claims store on a D1 binding](/docs/kv/limits-and-errors#kv_operation_unsupported). |
 
-`increment()` applies the TTL only when it creates the counter. Redis and Upstash round it up to whole seconds. A stored value that is not an integer, or that is already `Number.MAX_SAFE_INTEGER`, returns `KV_OPERATION_FAILED` and does not change. Deno KV accepts a new relative expiry on each write, so matching that fixed window would require a hidden deadline and cleanup. Deno KV and Cloudflare KV therefore return `KV_OPERATION_UNSUPPORTED` for `increment()`. Cloudflare KV also returns it for `getAndDelete()`. A local `fs-lite` store runs both under a file lock in its folder, so code that counts in development works the same on Redis. The lock holds for the processes of one host only.
+`increment()` sets the TTL only when creating the counter. Redis and Upstash round it up to whole seconds. A non-integer value or `Number.MAX_SAFE_INTEGER` returns `KV_OPERATION_FAILED` without modifying the key. Deno KV and Cloudflare KV return `KV_OPERATION_UNSUPPORTED` for `increment()`, and Cloudflare KV also returns it for `getAndDelete()`. `fs-lite` runs both under a single-host file lock so local counters match Redis behavior.
 
 `deleteIfEquals(key, expected)` deletes the key only when it holds `expected`, in one atomic step, and returns `true` when this call deleted it. Use it to free a token that only its owner may free. For a lock, use [`kv.lock()`](#locks), which does this for you:
 
@@ -152,7 +152,7 @@ if (claimed) {
 }
 ```
 
-KV compares the stored text with `expected` serialized as `set()` stores it, so objects with the same fields in another order are not equal. The `redis`, `database`, `upstash`, `deno-kv`, and `fs-lite` drivers support it. Cloudflare KV returns `KV_OPERATION_UNSUPPORTED`. `kv.capabilities.deleteIfEquals` tells you if the store supports it. Use the [Rate Limit primitive](/docs/rate-limit) when provider-managed request budgets fit the application.
+KV compares the stored text with `expected` serialized as `set()` writes it, so objects with different key order do not match. `redis`, `database`, `upstash`, `deno-kv`, and `fs-lite` support it; Cloudflare KV returns `KV_OPERATION_UNSUPPORTED`. Check `kv.capabilities.deleteIfEquals` before calling it. For provider-managed request budgets, use [Rate Limit](/docs/rate-limit).
 
 ## Locks
 
@@ -167,13 +167,13 @@ if (!result.acquired) return // Another runner holds the lock.
 console.log(result.value)
 ```
 
-- `ttl` is required: a duration such as `'1m'`. The lock expires after `ttl`, so a crashed runner never keeps it. Pick a value longer than the work.
-- `wait` is optional, in seconds. Without it, `run()` returns `{ acquired: false }` at once when the lock is held. With it, `run()` polls with backoff until the lock is free or `wait` ends.
-- An error from your function is thrown again after the release. A failed release returns `KV_OPERATION_FAILED`, after your function ran. The lock then expires after `ttl`.
+- `ttl` is required (for example `'1m'`). The lock expires after `ttl` so a crashed runner never holds it forever. Pick a duration longer than the work.
+- `wait` is an optional duration, such as `'5s'`. Without it, `run()` returns `{ acquired: false }` immediately when another runner holds the lock. With it, `run()` polls with backoff until the lock frees or `wait` ends.
+- Errors thrown by your function propagate after lock release. A failed release returns `KV_OPERATION_FAILED` after your function finishes, and the lock expires after `ttl`.
 
-Each lock writes a random owner token with `setIfAbsent()`, and the release frees it with `deleteIfEquals()`. A runner whose lock expired cannot delete the lock of the next runner.
+Each lock writes a random owner token with `setIfAbsent()` and frees it with `deleteIfEquals()`, so an expired holder cannot release another runner's lock.
 
-KV does not renew a lock. There is no compare-and-set that changes only the TTL, so a runner cannot extend a lock. When the work runs longer than `ttl`, another runner can take the lock while the first one still runs.
+KV does not renew locks. If work runs longer than `ttl`, another runner can acquire the lock while the first still runs.
 
 When you must hold the lock across code that does not fit in one function, use `acquire()`. Call `release()` in `finally`:
 

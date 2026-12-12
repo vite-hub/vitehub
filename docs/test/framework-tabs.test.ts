@@ -32,6 +32,7 @@ const singleFramework: Record<string, string> = {
   "docs-site/get-started.md nuxt.config.ts": "@vite-hub/docs is a Nuxt module.",
   "docs-site/index.md nuxt.config.ts": "@vite-hub/docs is a Nuxt module.",
   "docs-site/nuxt-app.md nuxt.config.ts": "The tutorial adds the docs Nuxt module to an existing Nuxt app.",
+  "docs-site/nuxt-app.md standalone/nuxt.config.ts": "The standalone docs module also requires Nuxt.",
   "frameworks/nuxt-server-auto-imports.md nuxt.config.ts": "The page is about the Nuxt module's server auto-imports.",
   "frameworks/nuxt.md nuxt.config.ts": "The page is about the Nuxt module.",
   "frameworks/vite.md vite.config.ts": "The page is about vitehub() in a Vite app.",
