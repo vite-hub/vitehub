@@ -12,7 +12,6 @@
   "packages/vite-hub/test/console-account-invite-github.test.ts": 3,
   "packages/vite-hub/test/console-account-setup.test.ts": 3,
   "packages/vite-hub/test/console-account-snippet.test.ts": 3,
-  "packages/vite-hub/test/console-account-t3-code.test.ts": 6,
   "packages/vite-hub/test/console-add-primitive.test.ts": 1,
   "packages/vite-hub/test/console-agent-session-query.test.ts": 3,
   "packages/vite-hub/test/console-agents-url-state.test.ts": 4,

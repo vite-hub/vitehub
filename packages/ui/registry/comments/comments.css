@@ -564,6 +564,10 @@
     z-index: 1;
   }
 
+  :is([data-slot="comment-card-composer"], [data-slot="comment-card"][data-kind="composer"]) [data-slot="comment-composer-mentions"] {
+    position: static;
+  }
+
   [data-slot="comment-composer-mention"] {
     border-radius: calc(var(--vh-radius) * 0.75);
     cursor: pointer;
@@ -574,11 +578,26 @@
     background: var(--vh-bg-accented);
   }
 
-  /* The line of a mention menu that has no one to show. It is not an option, so it has no hover or pointer. */
+  [data-slot="comment-composer-mentions"][data-state] {
+    align-items: center;
+    border-radius: var(--vh-radius);
+    box-sizing: border-box;
+    display: flex;
+    gap: 0.5rem;
+    justify-content: space-between;
+    padding: 0.375rem 0.625rem;
+  }
+
+  [data-slot="comment-composer"][data-frame="none"] [data-slot="comment-composer-mentions"][data-state] {
+    box-shadow: none;
+    padding-block: 0.125rem;
+  }
+
   [data-slot="comment-composer-mention-empty"] {
     color: var(--vh-muted);
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
     margin: 0;
-    padding: 0.375rem 0.5rem;
   }
 
   [data-slot="comment-composer-error"] {
@@ -1052,7 +1071,7 @@
 
   [data-slot="comment-image-stack"][data-fanned="true"] [data-slot="comment-image-stack-cards"] {
     --vh-fan-width: min(var(--vh-fan-room), calc(var(--vh-fan-count) * 4rem + 0.5rem));
-    bottom: 100%;
+    bottom: calc(100% + var(--vh-fan-offset));
     box-sizing: border-box;
     display: flex;
     gap: 0.5rem;
@@ -1069,7 +1088,7 @@
 
     &[data-below] {
       bottom: auto;
-      top: 100%;
+      top: calc(100% + var(--vh-fan-offset));
     }
   }
 
@@ -1523,9 +1542,8 @@
         overflow-y: auto;
       }
 
-      & [data-slot="comment-composer-mentions"] {
-        margin-top: 0.25rem;
-        position: static;
+      &:has([data-slot="comment-image-stack"][data-fanned]) {
+        overflow: visible;
       }
     }
 
