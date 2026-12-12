@@ -8,7 +8,7 @@ import { readWorkspaceVersions } from "../../packages/docs/src/runnable/build";
 import { buildPlaygroundTemplates, snapshotSources } from "../../packages/docs/src/runnable/playground";
 import { webContainerRoutes } from "../../packages/docs/src/runnable/workspaces";
 import { isIsolatedTutorialPath } from "../app/utils/runnable-tutorial";
-import { agentTemplatePage, learnPages, playgroundExamples, playgroundPage, runnableLessons } from "./workspace-pages";
+import { agentTemplatePage, dashboardTemplatePage, learnPages, playgroundExamples, playgroundPage, runnableLessons } from "./workspace-pages";
 
 const docsRoot = resolve(import.meta.dirname, "..");
 const repoRoot = resolve(docsRoot, "..");
@@ -90,6 +90,12 @@ describe("playground", () => {
   it("isolates the Agent template page and offers only source and deploy connections", async () => {
     const page = await agentTemplatePage();
     expect(webContainerRoutes([page])).toEqual(["/templates/agent"]);
+    expect(page.workspace.connect).toEqual(["github", "netlify", "vercel"]);
+  });
+
+  it("isolates the Dashboard template page and offers only source and deploy connections", async () => {
+    const page = await dashboardTemplatePage();
+    expect(webContainerRoutes([page])).toEqual(["/templates/dashboard"]);
     expect(page.workspace.connect).toEqual(["github", "netlify", "vercel"]);
   });
 });

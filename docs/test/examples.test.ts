@@ -61,6 +61,20 @@ describe("examples catalog", () => {
         preview: expect.objectContaining({ kind: "screenshot", src: "/examples/agent-template.png" }),
       }),
       expect.objectContaining({
+        name: "Dashboard",
+        kind: "template",
+        status: "published",
+        action: {
+          kind: "open",
+          label: "Open in browser",
+          to: "/templates/dashboard",
+        },
+        source: "https://github.com/vite-hub/vitehub/tree/main/templates/nuxt/dashboard",
+        command: "pnpm dlx vite-hub init my-dashboard --template dashboard",
+        startPath: "server/auth.ts",
+        preview: expect.objectContaining({ kind: "screenshot", src: "/examples/dashboard-template.png" }),
+      }),
+      expect.objectContaining({
         name: "Calories",
         kind: "template",
         status: "published",

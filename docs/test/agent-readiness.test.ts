@@ -10,7 +10,7 @@ import config from "../nuxt.config";
 const docsRoot = resolve(import.meta.dirname, "..");
 const packageRoot = resolve(docsRoot, "../packages/docs");
 const trustPages = ["about", "contact", "privacy"];
-const workspacePages = ["learn/choices", "learn/first-agent", "learn/first-server-primitive", "playground", "templates/agent"];
+const workspacePages = ["learn/choices", "learn/first-agent", "learn/first-server-primitive", "playground", "templates/agent", "templates/dashboard"];
 
 describe("agent-ready HTTP contracts", () => {
   it("negotiates Markdown through nuxt-agent-discovery from @vite-hub/docs", async () => {
