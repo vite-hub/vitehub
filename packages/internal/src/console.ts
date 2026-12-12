@@ -96,7 +96,7 @@ export interface ViteHubConsoleOperationFilter {
 /** A row detail that renders a read-only spec with the result of a `read` operation. */
 export interface ViteHubConsoleSpecDetail {
   kind: "spec"
-  /** The version of the spec format. A Console that does not know it shows a notice instead. */
+  /** The version of the spec format. A Console that does not know it keeps the table. */
   version: 1
   operation: string
   spec: ConsoleViewSpec

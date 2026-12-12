@@ -333,7 +333,7 @@ export interface OperationConsoleDetailElement {
  */
 export interface OperationConsoleDetail {
   kind: "spec"
-  /** The version of the spec format. The Console shows a notice instead of a spec of a version it does not know. */
+  /** The version of the spec format. The Console keeps the table when it does not know the version. */
   version: 1
   /** A `read` operation of the same plugin, such as `reports.get`. */
   operation: string
@@ -352,7 +352,7 @@ export interface OperationConsoleSection {
   id: string
   label: string
   description: string
-  /** Iconify class name, such as `i-lucide-file-text`. */
+  /** ViteHub or Lucide class name, such as `i-vitehub-bundle` or `i-lucide-file-text`. */
   icon: string
   view: {
     kind: "operation-view"

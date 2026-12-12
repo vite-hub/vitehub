@@ -51,6 +51,11 @@ describe("collectOperationConsoleSections", () => {
     expect(await collect(() => undefined)).toEqual([])
   })
 
+  it("does not grant a section the operations of another plugin with the same name", async () => {
+    const other = { name: "fixture-reports", vitehub: { operations: [{ module: "other/operations" }] } }
+    await expect(collectOperationConsoleSections([plugin(other.name, [reportsSection()]), other], notReserved)).rejects.toThrow("same name")
+  })
+
   it("counts the same section of two instances of one plugin once, and sorts by id", async () => {
     const audits = reportsSection({ detail: undefined, operation: "audits.list" }, { id: "audits", label: "Audits" })
     const collected = await collectOperationConsoleSections([plugin("fixture-reports", [reportsSection(), audits]), plugin("fixture-reports", [reportsSection()])], notReserved)
@@ -70,7 +75,8 @@ describe("collectOperationConsoleSections", () => {
     ["a Tools element", reportsSection({ detail: { kind: "spec", operation: "reports.get", spec: { elements: { root: { props: { names: [] }, type: "Tools" } }, root: "root" }, version: 1 } }), "has the type \"Tools\""],
     ["an operation of another namespace", reportsSection({ operation: "audits.list" }), "named \"reports.<verb>\""],
     ["a detail operation of another namespace", reportsSection({ detail: { kind: "spec", operation: "audits.get", spec: detailSpec, version: 1 } }), "`view.detail.operation`"],
-    ["an icon that is not a class name", reportsSection({}, { icon: "<svg/>" }), "Iconify class name"],
+    ["an icon that is not a class name", reportsSection({}, { icon: "<svg/>" }), "ViteHub or Lucide class name"],
+    ["an icon set outside the Console bundle", reportsSection({}, { icon: "i-other-file" }), "ViteHub or Lucide class name"],
   ])("refuses %s", async (_case, section, problem) => {
     const reserved = (id: string) => _case === "a reserved id" && id === "reports"
     await expect(collect([section], reserved)).rejects.toMatchObject({ code: "INTERNAL_CONSOLE_SECTION_INVALID", message: expect.stringContaining(problem) })

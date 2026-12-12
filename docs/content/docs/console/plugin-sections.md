@@ -166,7 +166,7 @@ The Console owns the Vue components for `detail.spec`. Plugin code imports neith
 
 ## Ownership and access
 
-Use a unique lowercase route segment for the section ID. Both operations must come from the same plugin, have `kind: 'read'`, use the section ID as a fixed `section` and start with `<id>.`. Leave `invoke` off. A section that conflicts with an existing route or calls another plugin's operation fails validation with `INTERNAL_CONSOLE_SECTION_INVALID`.
+Give the plugin a unique name. Use a unique lowercase route segment for the section ID. Both operations must come from the same plugin, have `kind: 'read'`, use the section ID as a fixed `section` and start with `<id>.`. Leave `invoke` off. A section that conflicts with an existing route or calls another plugin's operation fails validation with `INTERNAL_CONSOLE_SECTION_INVALID`.
 
 To give someone read access, return `{ sections: ['reports:read'] }` from [`console.authorize`](/docs/console/access). The server checks each call. If people may only see some reports, filter the list and check the requested ID inside `run` using `context.user`.
 

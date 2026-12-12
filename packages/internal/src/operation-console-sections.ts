@@ -11,7 +11,8 @@
  */
 import { checkConsoleViewSpec } from "./console-view-spec.ts"
 import { internalErrorDiagnostics } from "./error-diagnostics.ts"
-import { isRecordOrFunction } from "./object.ts"
+import { isRecord, isRecordOrFunction } from "./object.ts"
+import { operationPluginName } from "./operations.ts"
 
 import type { ViteHubConsoleOperationColumn, ViteHubConsoleOperationSection } from "./console.ts"
 import type { AnyOperation } from "./operation-definition.ts"
@@ -33,15 +34,6 @@ const verbPattern = /^[a-z][a-z0-9-]*$/
 const columnFormats: ReadonlySet<unknown> = new Set(["datetime", "excerpt", "status"])
 const tones: ReadonlySet<unknown> = new Set(["error", "info", "neutral", "success", "warning"])
 
-function pluginName(plugin: object): string {
-  const name: unknown = Reflect.get(plugin, "name")
-  return String(name) === name && name ? name : "unnamed plugin"
-}
-
-function fields(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : undefined
-}
-
 function text(value: unknown): value is string {
   return typeof value === "string" && value.trim() !== ""
 }
@@ -59,15 +51,14 @@ function sectionOperation(id: string, value: unknown, place: string): string {
 
 class SectionProblem extends Error {}
 
-function checkColumn(value: unknown, index: number): ViteHubConsoleOperationColumn {
-  const column = fields(value)
-  if (!column || !text(column.key) || !text(column.label)) throw new SectionProblem(`column ${index} needs a \`key\` and a \`label\`.`)
+function checkColumn(column: unknown, index: number): ViteHubConsoleOperationColumn {
+  if (!isRecord(column) || !text(column.key) || !text(column.label)) throw new SectionProblem(`column ${index} needs a \`key\` and a \`label\`.`)
   const extra = extraKey(column, ["format", "key", "label", "tones"])
   if (extra) throw new SectionProblem(`column ${JSON.stringify(column.key)} sets \`${extra}\`, which a plugin section does not support. A plugin section only reads.`)
   if (column.format !== undefined && !columnFormats.has(column.format)) {
     throw new SectionProblem(`column ${JSON.stringify(column.key)} has the format ${JSON.stringify(column.format)}. Use "datetime", "excerpt", or "status".`)
   }
-  const toneMap = fields(column.tones)
+  const toneMap = isRecord(column.tones) ? column.tones : undefined
   if (column.tones !== undefined && (!toneMap || !Object.values(toneMap).every(tone => tones.has(tone)))) {
     throw new SectionProblem(`column ${JSON.stringify(column.key)} needs \`tones\` that map values to "error", "info", "neutral", "success", or "warning".`)
   }
@@ -79,20 +70,19 @@ function checkColumn(value: unknown, index: number): ViteHubConsoleOperationColu
   }
 }
 
-function checkSection(value: unknown, reserved: (id: string) => boolean): ViteHubConsoleOperationSection {
-  const section = fields(value)
-  if (!section) throw new SectionProblem("a section must be an object.")
+function checkSection(section: unknown, reserved: (id: string) => boolean): ViteHubConsoleOperationSection {
+  if (!isRecord(section)) throw new SectionProblem("a section must be an object.")
   const id = section.id
   if (typeof id !== "string" || !sectionIdPattern.test(id)) throw new SectionProblem(`the id must be a lowercase route segment, such as "reports"; received ${JSON.stringify(id)}.`)
   if (reserved(id)) throw new SectionProblem(`the id "${id}" belongs to ViteHub. Choose another id.`)
   const extra = extraKey(section, ["description", "icon", "id", "label", "view"])
   if (extra) throw new SectionProblem(`it sets \`${extra}\`. A plugin section has id, label, description, icon, and view.`)
   if (!text(section.label) || !text(section.description)) throw new SectionProblem("it needs a `label` and a `description`.")
-  if (typeof section.icon !== "string" || !/^i-[a-z0-9]+(?:-[a-z0-9]+)+$/.test(section.icon)) {
-    throw new SectionProblem(`the icon must be an Iconify class name, such as "i-lucide-file-text"; received ${JSON.stringify(section.icon)}.`)
+  if (typeof section.icon !== "string" || !/^i-(?:lucide|vitehub)(?:-[a-z0-9]+)+$/.test(section.icon)) {
+    throw new SectionProblem(`the icon must be a ViteHub or Lucide class name, such as "i-lucide-file-text". Received ${JSON.stringify(section.icon)}.`)
   }
-  const view = fields(section.view)
-  if (view?.kind !== "operation-view") throw new SectionProblem("its view must be `{ kind: \"operation-view\", columns, notice, operation }`.")
+  const view = section.view
+  if (!isRecord(view) || view.kind !== "operation-view") throw new SectionProblem("its view must be `{ kind: \"operation-view\", columns, notice, operation }`.")
   const viewExtra = extraKey(view, ["columns", "detail", "kind", "notice", "operation"])
   if (viewExtra) throw new SectionProblem(`its view sets \`${viewExtra}\`, which a plugin section does not support. A plugin section only reads.`)
   if (!text(view.notice)) throw new SectionProblem("its view needs a `notice`.")
@@ -107,7 +97,7 @@ function checkSection(value: unknown, reserved: (id: string) => boolean): ViteHu
     view: { columns, kind: "operation-view", notice: view.notice, operation },
   }
   if (view.detail === undefined) return described
-  const detail = fields(view.detail)
+  const detail = isRecord(view.detail) ? view.detail : undefined
   if (detail?.kind !== "spec") throw new SectionProblem(`its detail has the kind ${JSON.stringify(detail?.kind)}. A plugin section shows \`{ kind: "spec", version: 1, operation, spec }\`.`)
   const detailExtra = extraKey(detail, ["kind", "operation", "spec", "version"])
   if (detailExtra) throw new SectionProblem(`its detail sets \`${detailExtra}\`. A detail has kind, version, operation, and spec.`)
@@ -132,12 +122,16 @@ export async function collectOperationConsoleSections(plugins: readonly unknown[
     if (!isRecordOrFunction(plugin) || !Object.hasOwn(plugin, "vitehub")) continue
     const declared: unknown = Reflect.get(Object(Reflect.get(plugin, "vitehub")), "consoleSections")
     if (declared === undefined) continue
-    const owner = pluginName(plugin)
+    const owner = operationPluginName(plugin)
     const entries: unknown = declared instanceof Function ? await declared() : declared
     if (entries === undefined) continue
     if (!Array.isArray(entries)) throw invalid(owner, "", "`vitehub.consoleSections` must be a list of sections or a function that returns one.")
+    if (entries.length && plugins.some(other => other !== plugin && isRecordOrFunction(other) && operationPluginName(other) === owner
+      && isRecord(other.vitehub) && other.vitehub.operations !== undefined)) {
+      throw invalid(owner, "", "another plugin with the same name contributes operations. Give the plugin a unique name.")
+    }
     for (const entry of entries as unknown[]) {
-      const id: unknown = fields(entry)?.id
+      const id = isRecord(entry) ? entry.id : undefined
       let section: ViteHubConsoleOperationSection
       try {
         section = checkSection(entry, reserved)

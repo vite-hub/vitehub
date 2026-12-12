@@ -1,3 +1,5 @@
+import { isRecord } from "./object.ts"
+
 /** A component of the read-only subset. `Tools` is only for Agent capability inspection. */
 export type ConsoleViewSpecComponent = "KeyValue" | "Section" | "Stack" | "Text" | "Tools"
 
@@ -38,7 +40,7 @@ const maxNodes = 512
 const unsafeKeys: ReadonlySet<string> = new Set(["__proto__", "prototype", "constructor"])
 
 function record(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : undefined
+  return isRecord(value) ? { ...value } : undefined
 }
 
 function isPointer(value: unknown): value is string {
