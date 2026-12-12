@@ -1,12 +1,15 @@
-import { demoPanes, demoTabs, isLandingDemoName, landingDemos } from "../../app/utils/landing-demo";
+import { langOfPath } from "../../app/utils/highlight-plain";
+import { isLandingDemoName, landingDemos } from "../../app/utils/landing-demo";
 
 export function expandLandingDemos(markdown: string): string {
   return markdown.replace(/^(::product-hero\{[^\n]*\}\r?\n)[ \t]+:landing-demo\{name="([\w-]+)"\}\r?\n(::[ \t]*$)/m, (hero, open: string, name: string, close: string) => {
     if (!isLandingDemoName(name)) return hero;
-    if (name !== "sync" && name !== "rate-limit" && name !== "workflows") return `${open}${close}`;
-    const { tabs } = demoTabs(landingDemos[name]);
-    const panes = name === "workflows" ? landingDemos[name].files : demoPanes(tabs);
-    const files = panes.map(({ path, code }) => `\`\`\`${path.endsWith(".vue") ? "vue" : "ts"} [${path}]\n${code}\n\`\`\``);
-    return `${open}${close}\n\n${files.join("\n\n")}`;
+    if (name !== "sync" && name !== "realtime" && name !== "email" && name !== "workflows" && name !== "gateways" && name !== "daemon" && name !== "rate-limit") return `${open}${close}`;
+    const spec = landingDemos[name];
+    const files = [...spec.files];
+    const config = name === "email" || name === "rate-limit" || name === "sync" ? spec.config : undefined;
+    if (config) files.push({ path: "nuxt.config.ts", code: config.nuxt }, { path: "vite.config.ts", code: config.vite });
+    const blocks = files.map(({ path, code }) => `\`\`\`${langOfPath(path) ?? ""} [${path}]\n${code}\n\`\`\``);
+    return `${open}${close}\n\n${blocks.join("\n\n")}`;
   });
 }

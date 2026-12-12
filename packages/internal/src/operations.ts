@@ -1,10 +1,7 @@
-import { resolveViteHubProjectRoot } from "./build/vite.ts"
-import { findViteHubDevServerUrl } from "./cli.ts"
 import type { ViteHubCliContext } from "./cli.ts"
 import { internalErrorDiagnostics } from "./error-diagnostics.ts"
 import { isRecordOrFunction as isObject } from "./object.ts"
-import { callOperationRpc, operationRpcPath, readOperationRpcError } from "./operation-rpc.ts"
-import { readConsoleSigningKey, signConsoleRequest } from "./console-signature.ts"
+import { operationRpcPath } from "./operation-rpc-path.ts"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import { hasOperationDefinition, invalidDefinition, isOperation, isSectionId, nameOperationFromPath, operationInputJsonSchema, reservedOperationNamespaces } from "./operation-definition.ts"
@@ -428,6 +425,7 @@ export function operationHeaders(): Headers {
  */
 export async function signedOperationHeaders(env: Record<string, string | undefined>, url: string | URL, body: string): Promise<Headers> {
   const headers = operationHeaders()
+  const { readConsoleSigningKey, signConsoleRequest } = await import("./console-signature.ts")
   const key = readConsoleSigningKey(env)
   if (key) {
     const signed = await signConsoleRequest({ body, caller: { via: "cli" }, key, method: "POST", url })
@@ -479,12 +477,14 @@ export async function callOperation(target: OperationTarget, name: string, input
     const env = target.roots?.length ? {} : target.env
     if (!target.authorization) {
       try {
+        const { readConsoleSigningKey } = await import("./console-signature.ts")
         readConsoleSigningKey(env)
       }
       catch (error) {
         return { ok: false, code: "INTERNAL_R0024", fix: "Run `vitehub secret console-key` for a new key pair. Set its private key here and its public key on the app.", message: error instanceof Error ? error.message : String(error), status: 401 }
       }
     }
+    const { callOperationRpc, readOperationRpcError } = await import("./operation-rpc.ts")
     const outcome = await callOperationRpc(name, input ?? {}, async (body) => {
       const signal = target.signal ?? AbortSignal.timeout(target.timeout ?? 30_000)
       const headers = target.authorization ? operationHeaders() : await signedOperationHeaders(env, url, body)
@@ -558,6 +558,10 @@ export interface CliOperationCall {
  * dev server the result is an `INTERNAL_R0024` failure that says to start one.
  */
 export async function callOperationFromCli(call: CliOperationCall, name: string, input: unknown): Promise<OperationResult> {
+  const [{ resolveViteHubProjectRoot }, { findViteHubDevServerUrl }] = await Promise.all([
+    import("./build/vite.ts"),
+    import("./cli.ts"),
+  ])
   let roots: string[]
   try {
     roots = [...new Set([call.rootDir, resolveViteHubProjectRoot(call.rootDir)])]
