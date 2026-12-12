@@ -136,14 +136,13 @@ it.each(["schema", "config"] as const)("finishes sibling %s writes before reject
       blocked.resolve()
       await release.promise
       try {
-        await write(file, contents)
+        return await write(file, contents)
       }
       finally {
         finished.resolve()
       }
-      return
     }
-    await write(file, contents)
+    return write(file, contents)
   })
   const { writeGeneratedDatabaseArtifacts: writeArtifacts } = await vi.importActual<typeof import("../src/internal/generated.ts")>("../src/internal/generated.ts")
   let settled = false
