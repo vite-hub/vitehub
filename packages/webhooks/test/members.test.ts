@@ -156,7 +156,7 @@ it("uses only the checked addresses without replacing the HTTPS hostname on eith
   const url = `https://relay.t3.codes/hooks/abc?token=${token}`
   const [error] = await createMemberEndpoint({ owner: "user_ana", name: "Launch plan", kind: "url", url, secret })
   expect(error).toBeUndefined()
-  httpsRequest.mockImplementation((target: URL, options: RequestOptions, onResponse: (response: { statusCode: number, destroy: () => void }) => void) => {
+  httpsRequest.mockImplementation((target: URL, options: RequestOptions, onResponse: (response: { statusCode: number, headers: Record<string, string>, destroy: () => void }) => void) => {
     expect(target.href).toBe(url)
     expect(options.agent).toBe(false)
     const lookup = vi.fn()
@@ -169,7 +169,7 @@ it("uses only the checked addresses without replacing the HTTPS hostname on eith
       on: vi.fn(),
       end: (body: string) => {
         received.push({ headers: {}, body, url: target.pathname + target.search })
-        onResponse({ statusCode: statuses.shift() ?? 202, destroy: vi.fn() })
+        onResponse({ statusCode: statuses.shift() ?? 202, headers: {}, destroy: vi.fn() })
       },
     }
   })
