@@ -144,6 +144,16 @@ export async function switchConsoleTeam(teamId: string): Promise<void> {
   if (error) throw failure(error, "The team did not open.")
 }
 
+/** Switch only when one team of the person can open this project. */
+export async function switchToConsoleProjectTeam(project: string, app: string | null): Promise<boolean> {
+  const query = new URLSearchParams({ project })
+  if (app) query.set("app", app)
+  const { teamId } = await json<{ teamId: string | null }>(`/api/project-team?${query}`)
+  if (!teamId) return false
+  await switchConsoleTeam(teamId)
+  return true
+}
+
 /** Make a team, with the person as its owner, and open it. */
 export async function createConsoleTeam(name: string): Promise<void> {
   const trimmed = name.replace(/\s+/g, " ").trim()

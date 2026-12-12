@@ -99,11 +99,24 @@ export async function listConsoleProjects(db: ConsoleDatabase, teamId: string): 
   return (await db.select().from(consoleProjects).where(eq(consoleProjects.teamId, teamId)).orderBy(asc(consoleProjects.createdAt), asc(consoleProjects.id))).map(toProject)
 }
 
+function projectMembership(userId: string) {
+  const { member } = authSqliteSchema
+  return and(eq(member.organizationId, consoleProjects.teamId), eq(member.userId, userId), memberReaches(consoleProjects.id))
+}
+
+/** The one team through which the person can open this link. An app id can distinguish links to the same URL. */
+export async function consoleProjectTeam(db: ConsoleDatabase, userId: string, url: string, app: string | null): Promise<string | null> {
+  const matches = await db.select({ teamId: consoleProjects.teamId }).from(consoleProjects)
+    .innerJoin(authSqliteSchema.member, projectMembership(userId))
+    .where(and(eq(consoleProjects.url, url), app ? eq(consoleProjects.id, app) : undefined)).limit(2)
+  return matches.length === 1 ? matches[0]!.teamId : null
+}
+
 /** A linked project in any team that the person is a member of and may reach, whatever team the session has open. */
 export async function memberConsoleProject(db: ConsoleDatabase, userId: string, id: string): Promise<ConsoleProject | undefined> {
   const [row] = await db.select({ project: consoleProjects }).from(consoleProjects)
-    .innerJoin(authSqliteSchema.member, and(eq(authSqliteSchema.member.organizationId, consoleProjects.teamId), eq(authSqliteSchema.member.userId, userId)))
-    .where(and(eq(consoleProjects.id, id), memberReaches(consoleProjects.id))).limit(1)
+    .innerJoin(authSqliteSchema.member, projectMembership(userId))
+    .where(eq(consoleProjects.id, id)).limit(1)
   return row ? toProject(row.project) : undefined
 }
 

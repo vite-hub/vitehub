@@ -173,6 +173,7 @@ The `/api/projects` routes and the forward need a session or an API key. They ac
 | Route | Use |
 | --- | --- |
 | `GET /api/account` | The person, their teams, their roles in the session's team, and its projects, with one session check. The page HTML starts this read with `<link rel="preload">` when the request has a session cookie. Signed out, it answers `401`. |
+| `GET /api/project-team?project=<app URL>&app=<id>` | The single team through which the signed-in person can access the app, or `{ "teamId": null }` when none or several match. The optional `app` id distinguishes links to the same URL. |
 | `GET /api/projects` | The projects of the team, with the public key of each link (`publicKey`) and its variable (`keyVariable`). |
 | `POST /api/projects` | Owners and admins link a project with `{ "url": "https://app.example.com", "label": "Docs" }`. Set `"kind": "site"` to register a static site for Hosted Comments. A site registration has `publicKey: null` and `keyVariable: null`. Answers `201` with the new project and `400` for an invalid URL. When the team already linked the URL the same way, it answers `200` with that project and its key, so a deploy script can call it on every deploy. It answers `409` when the team linked the URL as the other kind (app or site), or when the Console cannot open the existing app's signing key. |
 | `POST /api/projects/<id>/check` | Call `project.get` on the project. `linked` is `true` once the project has the public key. |

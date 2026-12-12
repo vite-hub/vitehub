@@ -12,7 +12,8 @@ vi.mock("../../device/src/indexeddb.ts", () => ({
   browserChannel: () => browser.tabs.channel(),
 }))
 const signOut = vi.fn(async (): Promise<{ error: { message: string, status: number } | null }> => ({ error: null }))
-vi.mock("better-auth/client", () => ({ createAuthClient: () => ({ signOut }) }))
+const setActive = vi.fn(async (_input: { organizationId: string }) => ({ error: null }))
+vi.mock("better-auth/client", () => ({ createAuthClient: () => ({ signOut, organization: { setActive } }) }))
 vi.mock("better-auth/client/plugins", () => ({ organizationClient: () => ({}) }))
 vi.mock("@better-auth/passkey/client", () => ({ passkeyClient: () => ({}) }))
 
@@ -84,6 +85,46 @@ async function firstVisit(app: ReturnType<typeof server>) {
 }
 
 describe("account Console with stored reads", () => {
+  it("opens an invocation from a link to another team even with the previous app stored", async () => {
+    const app = server()
+    await firstVisit(app)
+    const teams = [...ada.teams, { id: "t-2", name: "Shop", slug: "shop" }]
+    const project = { ...linked, id: "p-2", url: "https://shop.example.com/portal" }
+    app.answers.account = { ...ada, teams }
+    app.sent.length = 0
+    const path = "/agents/support/invocations/abc?tab=trace#step"
+    const search = `?${new URLSearchParams({ project: project.url, path })}`
+    const page = await openPage(app, { pathname: "/open", search })
+    const lookup = `/api/project-team?project=${encodeURIComponent(project.url)}`
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) => url === lookup ? Response.json({ teamId: "t-2" }) : app.fetch(url, init))
+    setActive.mockImplementationOnce(async ({ organizationId }) => {
+      app.answers.account = { ...ada, teams, teamId: organizationId, roles: ["member"], projects: [project] }
+      return { error: null }
+    })
+    expect(await page.start()).toBe(path)
+    expect(setActive).toHaveBeenCalledWith({ organizationId: "t-2" })
+    await page.session.openConsoleProject()
+    const state = page.session.useConsoleProjects()
+    expect(state.account.value).toMatchObject({ teamId: "t-2", roles: ["member"] })
+    expect(state.current.value?.id).toBe("p-2")
+    expect(state.gate.value.kind).toBe("ready")
+    expect(app.sent).toEqual(["account", "account", "project.get /p/p-2/_vitehub/rpc"])
+  })
+
+  it("does not reopen a consumed link when another tab switches teams", async () => {
+    const app = server()
+    const search = `?${new URLSearchParams({ project: linked.url, path: "/kv" })}`
+    const page = await openPage(app, { pathname: "/open", search })
+    expect(await page.start()).toBe("/kv")
+    await page.session.openConsoleProject()
+    app.answers.account = { ...ada, teamId: "t-2", projects: [] }
+    const { createDevice } = await import("../../device/src/device.ts")
+    const other = createDevice({ openStorage: () => browser.disk.open(), channel: browser.tabs.channel() })
+    await other.open({ version: "console-1" })
+    await other.clear()
+    await vi.waitFor(() => expect(page.navigate).toHaveBeenCalledWith("/"))
+  })
+
   it("opens a warm visit from the stored account and project.get, before either answers, then refreshes them", async () => {
     const app = server()
     await firstVisit(app)
