@@ -19,7 +19,7 @@ import { getScheduleOccurrenceClaims, getScheduleRunStore, getScheduleRuntimeReg
 import type { Duration, LeaseStore } from "@vite-hub/runtime"
 import type { ProcessScheduleWake, ProcessWakeContext } from "../internal/process-wake-runtime.ts"
 import type { ScheduleCronRecord } from "./due.ts"
-import type { ScheduleDefinition, ScheduleDefinitionRegistry, ScheduleRunStore } from "../types.ts"
+import type { ScheduleDefinition, ScheduleDefinitionRegistry, ScheduleRunRecord, ScheduleRunStore } from "../types.ts"
 
 export interface ProcessScheduleRuntimeOptions {
   /**
@@ -133,7 +133,9 @@ function createErrorReporter(onError: ProcessScheduleRuntimeOptions["onError"]):
     try {
       void Promise.resolve(onError(error)).catch(() => {})
     }
-    catch {}
+    catch {
+      // Synchronous onError failures must not crash the scheduled process runner.
+    }
   }
 }
 
@@ -249,21 +251,52 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
   }
   const driver = createProcessWakeDriver(options, context)
 
+  async function readRecoveryRuns(ids: string[]): Promise<readonly (ScheduleRunRecord | undefined)[]> {
+    const store = options.scheduleRunStore
+    if (store.getRuns) {
+      try {
+        return await store.getRuns(ids)
+      }
+      catch (error) {
+        reportError(error)
+      }
+    }
+    return await Promise.all(ids.map(async (id) => {
+      try {
+        return await store.getRun(id)
+      }
+      catch (error) {
+        reportError(error)
+        return undefined
+      }
+    }))
+  }
+
   async function recoverUnfinishedOccurrences(): Promise<void> {
     if (catchUpMs <= 0) return
     const currentMinute = Math.floor((options.now?.() ?? new Date()).getTime() / minuteMs) * minuteMs
     const since = currentMinute - catchUpMs
+    const batchSize = 16
     for (const entry of definitions.values()) {
       try {
         const cron = scheduleCronRecord(entry)
+        let dueIds: string[] = []
+        const recoverBatch = async (ids: string[]) => {
+          for (const run of await readRecoveryRuns(ids)) {
+            if (run?.status !== "queued" && run?.status !== "running") continue
+            held.set(run.id, { scheduleId: entry.name, scheduledAt: run.scheduledAt })
+          }
+        }
         for (let minute = currentMinute - minuteMs; minute >= since; minute -= minuteMs) {
           const scheduledAt = new Date(minute)
           if (!isScheduleDue(cron, scheduledAt)) continue
-          const run = await options.scheduleRunStore.getRun(toRunId("static", entry.name, scheduledAt))
-          if (!run) continue
-          if (run.status !== "queued" && run.status !== "running") continue
-          held.set(run.id, { scheduleId: entry.name, scheduledAt: run.scheduledAt })
+          dueIds.push(toRunId("static", entry.name, scheduledAt))
+          if (dueIds.length === batchSize) {
+            await recoverBatch(dueIds)
+            dueIds = []
+          }
         }
+        if (dueIds.length > 0) await recoverBatch(dueIds)
       }
       catch (error) {
         reportError(error)

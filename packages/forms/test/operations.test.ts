@@ -4,6 +4,11 @@ import { formsOperations } from "../src/operations.ts"
 
 import type { FormSubmission } from "../src/types.ts"
 
+it("classifies reservation resolution as destructive for confirmation policy", () => {
+  expect(formsOperations.find(operation => operation.name === "forms.reservations-resolve")?.kind).toBe("destructive")
+  expect(formsOperations.find(operation => operation.name === "forms.reservations-list")?.kind).toBe("read")
+})
+
 it("prints submission previews without terminal controls and preserves stored data", () => {
   const message = "\u001B[2JHello \u001B]0;Untrusted title\u0007world\u001B[31m!\u001B[0m\b\r\nNext line"
   const row: FormSubmission = {
