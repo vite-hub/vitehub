@@ -12,9 +12,20 @@ Subscriptions are **off** until the app turns them on. The app decides which eve
 
 ## Turn subscriptions on
 
-Call `configureUserSubscriptions()` once from a server plugin, and let the Vite plugin that owns the feature turn on member endpoints and events:
+Enable member endpoints and Events in the app. Register the plugin with Vite alongside ViteHub.
 
-```ts [server/plugins/subscriptions.ts]
+```ts [vite.config.ts] fragment
+const subscriptions = {
+  name: 'my-app:subscriptions',
+  vitehub: {
+    webhooks: { memberEndpoints: true, events: true, reason: 'Users subscribe to comments.' },
+  },
+}
+```
+
+In a server plugin, call `configureUserSubscriptions()` once. The `comments.comment` event contains the IDs of a thread and a message. The app looks up the thread to find the resource and checks the user's current permissions. Here, `readThreadSubject` and `canRead` are functions in the app.
+
+```ts [server/plugins/subscriptions.ts] fragment
 import { configureUserSubscriptions } from 'vite-hub/webhooks'
 
 export default () =>
@@ -22,17 +33,16 @@ export default () =>
     events: ['comments.comment'],
     trustedHosts: ['hooks.example.com'],
     maxPerUser: 5,
-    subject: ({ data }) => {
-      const thread = (data as { thread?: { page?: string } }).thread
-      return thread?.page ? { kind: 'page', id: thread.page } : undefined
+    async subject({ data }) {
+      if (!data || typeof data !== 'object' || !('thread' in data) || typeof data.thread !== 'string')
+        throw new Error('Missing comment thread')
+      return await readThreadSubject(data.thread)
     },
     authorize: ({ owner, subject }) => canRead(owner, subject),
   })
 ```
 
-```ts [vite.config.ts]
-const plugin = { name: 'my-app', vitehub: { webhooks: { memberEndpoints: true, events: true, reason: 'Users subscribe to comments.' } } }
-```
+Make `readThreadSubject` return the resource, such as `{ kind: 'page', id: '/guide' }`. If the thread cannot be resolved, deny the delivery. Allow an absent subject only for owners who have access to the whole app.
 
 | Option | What it does |
 | --- | --- |
@@ -76,7 +86,9 @@ The receiver answers `2xx` with the header `x-vitehub-proof`, set to the hex HMA
 ```ts
 import { createHmac } from 'node:crypto'
 
-const proof = createHmac('sha256', secret).update(challenge).digest('hex')
+export function signChallenge(challenge: string, secret: string) {
+  return createHmac('sha256', secret).update(challenge).digest('hex')
+}
 ```
 
 Without a valid proof the subscription stays `unverified`. Check `x-hub-signature-256` first, as for any delivery.
