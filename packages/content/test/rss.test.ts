@@ -216,16 +216,19 @@ describe("seo.rss for github() Sources", () => {
 describe("page dates after a head move", () => {
   function gateGraphQL() {
     let open!: () => void
+    let markStarted!: (value: true) => void
     const gate = new Promise<void>((resolve) => { open = resolve })
+    const started = new Promise<true>((resolve) => { markStarted = resolve })
     const waiting = { count: 0 }
     vi.stubGlobal("fetch", vi.fn(async (input: Request | string | URL, init?: RequestInit) => {
       if (new URL(input instanceof Request ? input.url : String(input)).pathname.endsWith("/graphql")) {
         waiting.count++
+        markStarted(true)
         await gate
       }
       return await fake.fetch(input, init)
     }))
-    return { open, waiting }
+    return { open, started, waiting }
   }
 
   function hostRequest(url: string) {
@@ -321,6 +324,7 @@ describe("page dates after a head move", () => {
   })
 
   it.each([true, false])("shares date work between background and blocking reads (background first: %s)", async (backgroundFirst) => {
+    registerContentKV(undefined)
     fake.commit("main", { "content/a.md": page("A") }, { author: { date: at(1), name: "Ada" } })
     const dateLeases = createMemoryLeaseStore()
     const acquire = vi.spyOn(dateLeases, "acquire")
@@ -330,18 +334,24 @@ describe("page dates after a head move", () => {
     const tasks: Promise<unknown>[] = []
     const background = () => content.rss({ waitUntil: task => tasks.push(task) })
     let blocking: Promise<string>
-    if (backgroundFirst) {
-      await background()
-      await vi.waitFor(() => expect(gate.waiting.count).toBe(1))
-      blocking = content.rss()
+    try {
+      if (backgroundFirst) {
+        await background()
+        expect(tasks).toHaveLength(1)
+        expect(await Promise.race([gate.started, tasks[0]!.then(() => false)])).toBe(true)
+        blocking = content.rss()
+      }
+      else {
+        blocking = content.rss()
+        expect(await Promise.race([gate.started, blocking.then(() => false)])).toBe(true)
+        await background()
+        expect(tasks).toHaveLength(1)
+      }
     }
-    else {
-      blocking = content.rss()
-      await vi.waitFor(() => expect(gate.waiting.count).toBe(1))
-      await background()
+    finally {
+      gate.open()
     }
 
-    gate.open()
     const xml = await blocking
     await Promise.all(tasks)
     expect(xml).toContain(`<pubDate>${new Date(at(1)).toUTCString()}</pubDate>`)

@@ -14,7 +14,8 @@ export default defineMcpTool({
     operation: z.string().describe(promptFreeMcpWriteList),
     input: z.record(z.string(), z.unknown()).optional().describe("The input of the operation"),
   }),
-  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  // doctor-disable-next-line mcp/tools/require-safety-hint -- run_operation is intentionally restricted to non-destructive additive writes while destructive changes use run_destructive_operation.
+  annotations: { title: "Run an operation", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   handler: async ({ id, input, operation, team }, { caller }) => {
     if (!isPromptFreeMcpWrite(operation)) {
       throw new HTTPError({ message: `run_operation only runs ${promptFreeMcpWriteList}. Use read_operation for reads and dry runs. For other changes, explain the change and use run_destructive_operation with confirm: true after the user agrees.`, status: 400 })

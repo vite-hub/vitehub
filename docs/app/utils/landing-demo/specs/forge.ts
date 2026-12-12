@@ -41,7 +41,8 @@ const spec: CodeResultSpec = {
       "req": "POST /api/issues · no .env",
       "status": "error",
       "tone": "err",
-      "body": "FORGE_MISSING_ENV"
+      "body": "FORGE_MISSING_ENV",
+      "note": "Set VITEHUB_GITHUB_APP_ID and the private key."
     },
     {
       "id": "token",

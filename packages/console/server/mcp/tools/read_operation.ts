@@ -13,6 +13,6 @@ export default defineMcpTool({
     operation: z.string().describe("The operation name from list_operations, such as kv.list"),
     input: z.record(z.string(), z.unknown()).optional().describe("The input of the operation"),
   }),
-  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  annotations: { title: "Read with an operation", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   handler: async ({ id, input, operation, team }, { caller }) => projectOperation(caller, id, operation, input ?? {}, { readOnly: true, team }),
 })

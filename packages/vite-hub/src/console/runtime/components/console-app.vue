@@ -85,9 +85,6 @@ const selectedInvocationId = ref<string>();
 const selectedAgentName = ref(initialAgentParam?.trim() ? initialAgentParam : undefined);
 const newChatAgentName = ref<string>();
 const inspectorViewNames = ["details", "trace", "workspace", "capabilities", "diff"] as const;
-// The session filters, the details panel, and its tab or file live in the URL, so a reload, a shared link, or a new
-// tab opens the same view. The session itself is in the path. The sessions drawer of narrow screens stays out: the
-// dashboard sidebar closes it on every navigation, so a URL write would close it at once.
 const sessionQuery = {
   capability: querySelection({ history: "replace" }),
   details: queryChoice(["closed", "open", "max"], "closed", { history: "push" }),
@@ -111,7 +108,6 @@ const {
     if (names.includes("tab") || names.includes("file") || (names.includes("details") && detailsOpen.value)) showInspectorSurface();
   },
 });
-/** The URL query of the page as it shows now, for a route that only fills in the Agent or the first session. */
 function currentSessionQuery() {
   return writeConsoleQuery(sessionQuery, {
     capability: selectedCapabilityId.value,
@@ -122,7 +118,6 @@ function currentSessionQuery() {
     triggeredBy: selectedTriggeredBy.value,
   }, route.query);
 }
-/** The query to keep when another session or Agent opens: the filters, and the details panel unless `closeDetails`. */
 function keptSessionQuery(options: { closeDetails?: boolean } = {}) {
   return writeConsoleQuery(sessionQuery, {
     capability: selectedCapabilityId.value,
@@ -138,7 +133,6 @@ const capabilitiesLoading = ref(false);
 const capabilitiesError = ref<unknown>();
 const initialBootstrapPending = ref(!selectedAgentName.value);
 const agentNames = ref<string[]>([]);
-// Names that appear only in invocation history. Their sessions stay browsable, but they are not listed as Agents.
 const historicalAgentNames = ref<string[]>([]);
 const sessionAgentNames = computed(() => [...agentNames.value, ...historicalAgentNames.value]);
 const agentsLoading = ref(true);
@@ -149,7 +143,6 @@ interface ConsoleAgentProfile {
 }
 const agentInvocationOptions = ref<Record<string, { profiles: ConsoleAgentProfile[] }>>({});
 const nowMs = ref(Date.now());
-// Usage links to the sessions with `?sessions=open`.
 const sessionsOpen = ref(route.query.sessions === "open");
 const detailsOpen = computed({
   get: () => detailsView.value !== "closed",
@@ -166,7 +159,6 @@ const detailsMaximized = computed({
 const inspectorActiveSurface = ref("");
 const inspectorOpenViews = ref<Array<(typeof inspectorViewNames)[number]>>([]);
 const inspectorOpenPaths = ref<string[]>([]);
-/** Opens the tab or file of the URL in the inspector, for a link, Back, and Forward. */
 function showInspectorSurface(): void {
   const path = inspectorSelectedPath.value;
   if (path) {
@@ -288,11 +280,9 @@ const connectionUnavailable = useConsoleConnectionUnavailable(() => ({
   pending: refreshing.value || agentsLoading.value || list.isLoading.value || detail.isLoading.value,
 }));
 
-// Sign-in covers the whole panel: neither request can succeed until the user signs in again.
 const sessionsSignInError = computed(() =>
   [agentsError.value, list.error.value].find((error) => isConsoleSignInRequired(error)),
 );
-// When the Agents and their sessions both fail for another reason, one state explains both.
 const sessionsPanelError = computed(() =>
   sessionsSignInError.value ?? (!connectionUnavailable.value && agentsError.value && list.error.value ? agentsError.value : undefined),
 );
@@ -306,7 +296,6 @@ const invocationItems = computed<AgentInvocationListItem[]>(() =>
         .filter((value): value is string => Boolean(value))
         .join(" · ") || undefined,
     id: invocation.id,
-    // The list is already filtered by Agent, so the project line only names a different origin.
     project: agentInvocationProject(invocation) === invocation.agentName ? undefined : agentInvocationProject(invocation),
     provider:
       stringValue(invocation.annotations?.["agent.model.provider"]) ||
@@ -320,7 +309,6 @@ const invocationItems = computed<AgentInvocationListItem[]>(() =>
     updatedAt: invocation.updatedAt || invocation.startedAt || invocation.createdAt,
   })).filter(item => matchesSessionSearch(item)),
 );
-/** The search matches the title or the ID of a loaded session. An empty result keeps reading older pages. */
 function matchesSessionSearch(item: Pick<AgentInvocationListItem, "id" | "title">): boolean {
   const query = sessionSearch.value.trim().toLowerCase();
   return !query || `${item.title ?? ""} ${item.id}`.toLowerCase().includes(query);
@@ -334,11 +322,9 @@ const newChatTargetName = computed(() =>
 );
 const agentListOpen = ref(readConsoleAgentListOpen());
 const showAllAgents = ref(false);
-// The list shows a few Agents first. The selected Agent stays in it, so the panel always names the active filter.
 const agentRows = computed(() =>
   resolveConsoleAgentRows(agentNames.value, selectedAgentName.value, showAllAgents.value),
 );
-// Search shows the same New chat action as the sidebar button.
 const searchActions = computed<ConsoleCommand[]>(() =>
   newChatTargetName.value
     ? [{
@@ -460,7 +446,6 @@ const selectedExternalUrl = computed(() =>
   selectedDisplay.value ? agentInvocationExternalUrl(selectedDisplay.value) : undefined,
 );
 
-/** Opens or closes the details panel. It opens on the tab of the URL, Invocation by default. */
 function toggleDetails(): void {
   detailsOpen.value = !detailsOpen.value;
   if (detailsOpen.value && !inspectorActiveSurface.value) showInspectorSurface();
@@ -479,9 +464,6 @@ function closeDetails(): void {
   detailsMaximized.value = false;
 }
 
-// On desktop, the session navbar and the inspector move to another layout when the details panel is maximized or
-// restored. Vue mounts new elements there, so keyboard focus would fall to the page body. Put it back on the same
-// control, on the active inspector tab, or on the details toggle.
 watch([detailsOpen, detailsMaximized], () => {
   const focused = document.activeElement;
   const panel = focused instanceof HTMLElement ? focused.closest(".vitehub-console__session-panel") : null;
@@ -566,7 +548,6 @@ function invocationUsage(value: unknown): Record<string, unknown> | undefined {
   return record(record(value)?.usage);
 }
 
-// A channel thread ID such as `teams:19:…` repeats what the channel icon shows, so the row leaves it out.
 function invocationListContext(invocation: Parameters<typeof agentInvocationContext>[0]): string | undefined {
   const context = agentInvocationContext(invocation);
   return invocation.channelId && context === invocation.threadId ? undefined : context;
@@ -715,7 +696,6 @@ function selectTriggeredBy(triggeredBy?: string): void {
   void applySessionFilters();
 }
 
-/** Each group holds one value: a checked item replaces the other item of its group, and unchecking clears it. */
 function updateSessionFilters(ids: string[]): void {
   const items = sessionFilterGroups.value.flatMap((group) => group.items).filter((item) => ids.includes(item.id));
   const previous = new Set(selectedSessionFilters.value.map((item) => item.id));
@@ -748,7 +728,6 @@ function loadMoreSessions(): void {
   void list.loadMore();
 }
 
-// A filtered page can come back empty with a cursor. The list keeps reading, so "No sessions yet" means the end.
 watch(
   () => [invocationItems.value.length, list.cursor.value, list.isLoading.value, list.isLoadingMore.value] as const,
   ([count, cursor, loading, loadingMore]) => {
@@ -1008,7 +987,6 @@ watch(selectedInvocationId, () => {
     ? `${props.apiBase}/${selectedInvocationId.value}`
     : undefined;
   if (identity !== inspectorWorkspaceIdentity.value) {
-    // A new session's URL omits the file. Back and Forward can restore one from the destination session.
     inspectorOpenPaths.value = inspectorSelectedPath.value ? [inspectorSelectedPath.value] : [];
     inspectorWorkspaceIdentity.value = identity;
   }
@@ -1038,7 +1016,6 @@ watch(
 watch(
   selectedAgentName,
   () => {
-    // Filter values scan every Invocation of the Agent. Load them for the open menu or to validate an active filter.
     if (filterOpen.value || selectedCapabilityId.value || selectedTriggeredBy.value) void loadCapabilityIds();
   },
   { immediate: true },

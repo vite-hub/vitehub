@@ -87,13 +87,26 @@ interface EvaluateResponse {
   result?: { value?: unknown }
 }
 
+const asyncFunctionPrototype: unknown = Object.getPrototypeOf(async () => {})
+const methodTrivia = String.raw`(?:\s|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/|//[^\r\n\u2028\u2029]*(?=[\r\n\u2028\u2029]|$))`
+const identifierMethodName = String.raw`[$\p{ID_Start}][$\u200C\u200D\p{ID_Continue}]*`
+const literalMethodName = String.raw`"(?:\\(?:\r\n|[\s\S])|[^"\\\r\n])*"|'(?:\\(?:\r\n|[\s\S])|[^'\\\r\n])*'|(?:0[xX][\da-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d[\d_]*)?)n?`
+const methodPattern = new RegExp(String.raw`^(?:(async)${methodTrivia}+)?(?:(${identifierMethodName})|(${literalMethodName}))${methodTrivia}*\(`, "u")
+
+function shorthandMethodKey(script: (arg: never) => unknown, source: string): string | undefined {
+  const match = methodPattern.exec(source)
+  if (!match) return
+  const [, asyncPrefix, name, literal] = match
+  if (name === "function") return
+  if (name === "async" && !asyncPrefix && Object.getPrototypeOf(script) === asyncFunctionPrototype) return
+  return literal ?? JSON.stringify(name)
+}
+
 function pageScript(script: string | ((arg: never) => unknown), arg: unknown): string {
   if (typeof script === "string") return script
   const source = Function.prototype.toString.call(script)
-  const method = /^(?:async\s+)?([$\p{ID_Start}][$\u200C\u200D\p{ID_Continue}]*)\s*\(/u.exec(source)?.[1]
-  const isMethod = method && method !== "function"
-    && (method !== "async" || Object.getPrototypeOf(script) !== Object.getPrototypeOf(async () => {}))
-  const callable = isMethod ? `({${source}})[${JSON.stringify(method)}]` : `(${source})`
+  const key = shorthandMethodKey(script, source)
+  const callable = key === undefined ? `(${source})` : `({${source}})[${key}]`
   return `${callable}(${JSON.stringify(arg) ?? ""})`
 }
 

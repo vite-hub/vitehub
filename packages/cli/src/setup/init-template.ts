@@ -5,24 +5,28 @@ import { invariant } from "@vite-hub/internal/invariant"
 import agent from "../../../../templates/nuxt/agent/template.json" with { type: "json" }
 import dashboard from "../../../../templates/nuxt/dashboard/template.json" with { type: "json" }
 import jobs from "../../../../templates/nuxt/jobs/template.json" with { type: "json" }
+import starter from "../../../../templates/vite/starter/template.json" with { type: "json" }
 
 import type { SetupPackageManager } from "./project.ts"
 
-/** The templates in `templates/nuxt/` that `vitehub init --template` starts from. */
-export const initTemplates = ["dashboard", "agent", "jobs"] as const
+/** The templates in `templates/vite/` and `templates/nuxt/` that `vitehub init --template` starts from. */
+export const initTemplates = ["starter", "dashboard", "agent", "jobs"] as const
 export type InitTemplate = typeof initTemplates[number]
+export type InitTemplateFramework = "vite" | "nuxt"
 
-/** The title and description of each template, as its `template.json` gives them. A test keeps both in sync. */
-export const initTemplateInfo: Readonly<Record<InitTemplate, { title: string, description: string }>> = {
-  agent: { description: agent.description, title: agent.title },
-  dashboard: { description: dashboard.description, title: dashboard.title },
-  jobs: { description: jobs.description, title: jobs.title },
+/** The title, description, and framework of each template, as its `template.json` gives them. A test keeps both in sync. */
+export const initTemplateInfo: Readonly<Record<InitTemplate, { description: string, framework: InitTemplateFramework, title: string }>> = {
+  agent: { description: agent.description, framework: "nuxt", title: agent.title },
+  dashboard: { description: dashboard.description, framework: "nuxt", title: dashboard.title },
+  jobs: { description: jobs.description, framework: "nuxt", title: jobs.title },
+  starter: { description: starter.description, framework: "vite", title: starter.title },
 }
 
 export const templatePnpmWorkspace: Readonly<Record<InitTemplate, string>> = {
   agent: 'allowBuilds:\n  esbuild: false\n  "@mongodb-js/zstd": false\n  node-liblzma: false\n',
   dashboard: "allowBuilds:\n  esbuild: false\n",
   jobs: 'allowBuilds:\n  esbuild: false\n  "@swc/core": false\n  cbor-extract: false\n',
+  starter: "allowBuilds:\n  esbuild: false\n",
 }
 
 /** The pinned giget that downloads a template folder from GitHub. */
@@ -41,7 +45,7 @@ export function templateVersion(): string {
 
 /** The giget source of a template at a release tag. */
 export function templateSource(template: InitTemplate, version: string): string {
-  return `gh:vite-hub/vitehub/templates/nuxt/${template}#v${version}`
+  return `gh:vite-hub/vitehub/templates/${initTemplateInfo[template].framework}/${template}#v${version}`
 }
 
 /** Whether a downloaded template folder is complete. */
@@ -54,7 +58,7 @@ export interface SetupInitTemplatePlan {
   status: "planned" | "applied"
   root: string
   mode: "create"
-  framework: "nuxt"
+  framework: InitTemplateFramework
   template: InitTemplate
   /** The giget source, pinned to the release tag of this CLI. */
   source: string

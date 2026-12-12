@@ -11,7 +11,7 @@ import { normalizeKey } from "unstorage"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { hostileJson, hostileKey, hostilePath, propertyRuns } from "../../internal/test-utils/property.ts"
-import { kvInvalidKeyError, listKVKeys } from "../src/errors.ts"
+import { kvKeyError, kvListPage, listKVKeys } from "../src/errors.ts"
 import { createHostedKVStorage } from "../src/runtime/hosted-storage.ts"
 import { cloudflareCapabilities, fsLiteCapabilities } from "../src/capabilities.ts"
 import { createKVLock } from "../src/runtime/lock.ts"
@@ -425,29 +425,27 @@ async function hostileOutcome(storage: RuntimeStorage, name: string): Promise<Re
   }
 }
 
-const hostileName = fc.oneof(hostileKey, hostilePath).filter(name => kvInvalidKeyError([name]) === undefined)
+const hostileName = fc.oneof(hostileKey, hostilePath).filter(name => kvKeyError([name]) === undefined)
 
 const nul = "\u0000"
 const bom = "\uFEFF"
-const isPglite = (target: Target) => target.name === "database on PGlite"
-const keepsText = (target: Target, text: string) => !isPglite(target) || !text.startsWith(bom)
 const wellFormed = (text: string) => Buffer.from(text, "utf8").toString("utf8")
 const hostileValue = fc.oneof(hostileJson, fc.string({ maxLength: 8, unit: "binary" })).filter(value => !stringify(value).includes(nul))
 
 describe("KV keys and values with hostile text", () => {
   it("rejects a key with a NUL character before any store, because fs-lite and Postgres reject it and SQLite cuts the key", () => {
     fc.assert(fc.property(hostileKey, hostileKey, (before, after) => {
-      expect(kvInvalidKeyError([`a${before}${nul}${after}`])?.code).toBe("KV_INVALID_KEY")
+      expect(kvKeyError([`a${before}${nul}${after}`])?.code).toBe("KV_INVALID_KEY")
     }), runs(100))
   })
 
   it.each(targets.map(target => [target.name, target] as const))("%s reads back each value as text with lone surrogates as U+FFFD", async (_name, target) => {
     const storage = target.open(randomUUID())
     try {
-      await fc.assert(fc.asyncProperty(hostileValue.filter(value => keepsText(target, stringify(value))), async (value) => {
+      await fc.assert(fc.asyncProperty(hostileValue, async (value) => {
         await storage.setItem("value", value)
         expect(await storage.getItem("value")).toEqual(destr(wellFormed(stringify(value))))
-      }), { ...runs(100), examples: isPglite(target) ? [] : [[`${bom}a`]] })
+      }), { ...runs(100), examples: [[`${bom}a`]] })
     }
     finally {
       await storage.dispose()
@@ -510,7 +508,7 @@ describe("KV keys and values with hostile text", () => {
   it.each(targets.map(target => [target.name, target] as const))("%s stores, finds, lists, and deletes each valid key", async (_name, target) => {
     const storage = target.open(randomUUID())
     try {
-      await fc.assert(fc.asyncProperty(hostileName.filter(name => keepsText(target, normalizeKey(name))), async (name) => {
+      await fc.assert(fc.asyncProperty(hostileName, async (name) => {
         expect(await hostileOutcome(storage, name)).toEqual({
           set: { value: undefined },
           get: { value: "v" },
@@ -549,15 +547,119 @@ async function roundTrip(target: Target, names: string[]) {
 }
 
 const eachTarget = (pick: (target: Target) => boolean) => targets.filter(pick).map(target => [target.name, target] as const)
-const fsBacked = (target: Target) => !target.name.startsWith("database")
 
 describe("KV keys with edge shapes", () => {
+  it("includes values for legacy oversized database keys without allowing direct reads", async () => {
+    const place = randomUUID()
+    const storage = databaseStorage(place, { $client: libsql })
+    const key = longKey(513)
+    try {
+      await storage.setItem("short", { current: true })
+      await libsql.execute({
+        sql: 'insert into vitehub_kv (namespace, "key", value) values (?, ?, ?)',
+        args: [`model-${place}`, key, '{"legacy":true}'],
+      })
+      await expect(kvListPage(storage, { values: true })).resolves.toEqual({
+        cursor: null,
+        items: [{ key, value: { legacy: true } }, { key: "short", value: { current: true } }],
+      })
+      await expect(storage.getMany(["short", key])).rejects.toMatchObject({ code: "KV_KEY_TOO_LONG" })
+    }
+    finally {
+      await storage.dispose()
+    }
+  })
+
+  it("rejects malformed UTF-16 keys without rejecting valid surrogate pairs", () => {
+    expect(kvKeyError([`${"k".repeat(509)}\uD800`])).toMatchObject({ code: "KV_INVALID_KEY" })
+    expect(kvKeyError(["😀".repeat(128)])).toBeUndefined()
+  })
+
   it.each(eachTarget(() => true))("%s stores keys that end in dots, with the same file name for older keys", (_name, target) => roundTrip(target, ["a..", "...", "a:b..", "a.", "a%2E", "a%2E."]))
   it.each(eachTarget(() => true))("%s stores a key of 251 bytes", (_name, target) => roundTrip(target, [longKey(251)]))
-  it.each(eachTarget(target => !fsBacked(target)))("%s stores keys of 252 to 600 bytes", (_name, target) => roundTrip(target, [252, 300, 512, 600].map(longKey)))
-  it.fails.each(eachTarget(fsBacked))("%s stores keys of 252 to 512 bytes, open gap #6266: the file name is too long", (_name, target) => roundTrip(target, [252, 300, 512].map(longKey)))
-  it.each(eachTarget(target => !isPglite(target)))("%s lists a key that starts with a BOM", (_name, target) => roundTrip(target, ["\uFEFFa"]))
-  it.fails.each(eachTarget(isPglite))("%s lists a key that starts with a BOM, open gap #6267: the listing drops the BOM", (_name, target) => roundTrip(target, ["\uFEFFa"]))
+  it.each(eachTarget(() => true))("%s stores keys of 252 to 512 bytes", (_name, target) => roundTrip(target, [longKey(252), longKey(300), longKey(512), "é".repeat(256), `a:${"b:".repeat(90)}c`]))
+  it.each(eachTarget(() => true))("%s rejects keys above 512 UTF-8 bytes with KV_KEY_TOO_LONG", async (_name, target) => {
+    const storage = target.open(randomUUID())
+    try {
+      for (const name of [longKey(513), longKey(600), "é".repeat(257)]) {
+        const expected = { code: "KV_KEY_TOO_LONG" }
+        await expect(storage.setItem(name, "v")).rejects.toMatchObject(expected)
+        await expect(storage.getItem(name)).rejects.toMatchObject(expected)
+        await expect(storage.hasItem(name)).rejects.toMatchObject(expected)
+        await expect(storage.removeItem(name)).rejects.toMatchObject(expected)
+        await expect(storage.getMany(["ok", name])).rejects.toMatchObject(expected)
+        await expect(storage.setMany([{ key: "ok", value: "v" }, { key: name, value: "v" }])).rejects.toMatchObject(expected)
+        if (storage.expiryItem) await expect(storage.expiryItem(name)).rejects.toMatchObject(expected)
+        if (storage.setIfAbsentItem) await expect(storage.setIfAbsentItem(name, "v")).rejects.toMatchObject(expected)
+        if (storage.incrementItem) await expect(storage.incrementItem(name, undefined, 1)).rejects.toMatchObject(expected)
+        if (storage.getAndDeleteItem) await expect(storage.getAndDeleteItem(name)).rejects.toMatchObject(expected)
+        if (storage.deleteIfEqualsItem) await expect(storage.deleteIfEqualsItem(name, "v")).rejects.toMatchObject(expected)
+        if (target.atomic) {
+          const lock = createKVLock("model", () => fsLiteCapabilities, async () => storage, name, { ttl: "30s" })
+          const [lockError] = await lock.acquire()
+          expect(lockError).toMatchObject(expected)
+        }
+      }
+      expect(await storage.hasItem("ok")).toBe(false)
+    }
+    finally {
+      await storage.dispose()
+    }
+  })
+  it.each(eachTarget(target => target.atomic))("%s supports atomic operations and lock on keys of 252 to 512 bytes", async (_name, target) => {
+    const storage = target.open(randomUUID())
+    const key = longKey(512)
+    try {
+      const lock = createKVLock("model", () => fsLiteCapabilities, async () => storage, key, { ttl: "30s" })
+      const [acquireError, acquired] = await lock.acquire()
+      expect(acquireError).toBeUndefined()
+      expect(acquired?.acquired).toBe(true)
+      expect((await listKVKeys(options => storage.listKeys(options), {})).keys).toEqual([key])
+      if (acquired?.acquired) expect(await acquired.release()).toEqual([undefined, true])
+      expect(await storage.hasItem(key)).toBe(false)
+
+      expect(await storage.incrementItem?.(key, 60, 2)).toBe(2)
+      expect(await storage.getAndDeleteItem?.(key)).toBe(2)
+      expect(await storage.hasItem(key)).toBe(false)
+
+      await storage.setItem(key, "keep", { ttl: 60 })
+      await storage.clear(key.slice(0, 10))
+      expect(await storage.hasItem(key)).toBe(false)
+    }
+    finally {
+      await storage.dispose()
+    }
+  })
+  it.each(eachTarget(() => true))("%s lists a key that starts with a BOM", (_name, target) => roundTrip(target, ["\uFEFFa"]))
+
+  it.each(eachTarget(target => target.name === "database on PGlite" || target.name === "database on libSQL"))("%s preserves BOMs in bulk reads, cursors, and atomic reads", async (_name, target) => {
+    const storage = target.open(randomUUID())
+    const first = `${bom}a`
+    const second = `${bom}b`
+    const value = `${bom}${bom}value`
+    const metadata = { label: value }
+    try {
+      await storage.setItem("a", "!plain")
+      await storage.setItem(first, value, { metadata })
+      await storage.setItem(second, "")
+      expect(await storage.getMany([second, "a", first, "missing"])).toEqual(["", "!plain", value, null])
+
+      const page = await storage.listKeys({ prefix: bom, limit: 1 })
+      expect(page.keys).toEqual([first])
+      expect(page.details?.get(first)?.metadata).toEqual(metadata)
+      expect(page.cursor).toBeDefined()
+      const next = await storage.listKeys({ prefix: bom, limit: 1, cursor: page.cursor })
+      expect(next.keys).toEqual([second])
+      expect(next.cursor).toBeUndefined()
+
+      expect(await storage.getAndDeleteItem?.(first)).toBe(value)
+      expect(await storage.hasItem(first)).toBe(false)
+      expect(await storage.getItem("a")).toBe("!plain")
+    }
+    finally {
+      await storage.dispose()
+    }
+  })
 })
 
 describe("KV lock", () => {

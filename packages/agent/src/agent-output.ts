@@ -119,12 +119,10 @@ function textFromResult(result: Record<string, unknown>): string | undefined {
   const steps = ownValue(result, "steps")
   if (Array.isArray(steps)) {
     for (const step of steps.slice().reverse()) {
-      if (step && typeof step === "object") {
-        // SAFETY: Agent output normalization establishes the asserted stream result contract.
-        const record = step as Record<string, unknown>
-        const stepText = ownValue(record, "text")
+      if (isRuntimeRecord(step)) {
+        const stepText = ownValue(step, "text")
         if (typeof stepText === "string" && stepText) return stepText
-        const stepContentText = textFromContent(ownValue(record, "content"))
+        const stepContentText = textFromContent(ownValue(step, "content"))
         if (stepContentText) return stepContentText
       }
     }
@@ -135,9 +133,8 @@ function finalTextFromContent(content: unknown): string | undefined {
   if (!Array.isArray(content)) return
 
   const boundary = content.findLastIndex((part) => {
-    if (!part || typeof part !== "object") return false
-    // SAFETY: Agent output normalization establishes the asserted stream result contract.
-    const type = ownValue(part as Record<string, unknown>, "type")
+    if (!isRuntimeRecord(part)) return false
+    const type = ownValue(part, "type")
     return typeof type === "string" && type.startsWith("tool-")
   })
   return boundary >= 0 ? textFromContent(content.slice(boundary + 1)) ?? "" : undefined
@@ -195,20 +192,19 @@ export function finalTextFromAgentOutput(value: unknown): string | undefined {
 }
 
 export function toAgentRunResult(value: unknown): AgentRunResult {
-  if (typeof value !== "object" || value === null) {
+  if (!isRuntimeRecord(value)) {
     return { raw: value, text: typeof value === "string" ? value : undefined }
   }
 
-  // SAFETY: Agent output normalization establishes the asserted stream result contract.
-  const result = value as Record<string, unknown>
+  const result = value
   const explicitText = ownValue(result, "text")
   const selectedChannelOutput = Object.getOwnPropertyDescriptor(result, finalChannelOutputSelectedSymbol)?.value === true
   const raw = selectedChannelOutput ? ownValue(result, "raw") : value
   const normalized = selectedChannelOutput && isRuntimeRecord(raw) ? raw : result
   const selectedValue = (key: string) => ownValue(result, key) ?? ownValue(normalized, key)
-  const usageRecord = isUsageRecord(selectedValue("usageRecord"))
-    // SAFETY: Agent output normalization establishes the asserted stream result contract.
-    ? withFallbackUsageMetadata(withFallbackUsageMetadata(selectedValue("usageRecord") as AgentUsageRecord, result), normalized)
+  const selectedUsageRecord = selectedValue("usageRecord")
+  const usageRecord = isUsageRecord(selectedUsageRecord)
+    ? withFallbackUsageMetadata(withFallbackUsageMetadata(selectedUsageRecord, result), normalized)
     : usageRecordFromUsage(selectedValue("usage") ?? selectedValue("totalUsage"), result, normalized)
   const artifacts = publishedDeliveryArtifactsFromUnknown(selectedValue("artifacts"))
   const sessionLog = selectedValue("sessionLog")
@@ -406,7 +402,6 @@ function modelMetadataFromResult(result: unknown): Pick<AgentUsageRecord, "model
   return {
     ...(model !== undefined ? { model } : {}),
     ...(provider && provider !== "gateway" ? { provider: executionProviderScope(provider) } : {}),
-    // SAFETY: Agent output normalization establishes the asserted stream result contract.
     ...(provider === "gateway" ? { transport: "gateway" as const } : {}),
   }
 }
@@ -669,11 +664,9 @@ function toolTitle(value: Record<string, unknown>, defaults: Pick<AgentToolDefin
 }
 
 function agentActivity(value: unknown): AgentActivity | undefined {
-  if (!value || typeof value !== "object") return
-  // SAFETY: Agent output normalization establishes the asserted stream result contract.
-  const activity = value as { kind?: unknown, name?: unknown }
-  if (activity.kind === "tool") return { kind: "tool" }
-  if (activity.kind === "action" && typeof activity.name === "string" && activity.name) return { kind: "action", name: activity.name }
+  if (!isRuntimeRecord(value)) return
+  if (value.kind === "tool") return { kind: "tool" }
+  if (value.kind === "action" && typeof value.name === "string" && value.name) return { kind: "action", name: value.name }
 }
 
 function optionalAgentActivity(value: unknown): { activity?: AgentActivity } {
@@ -692,12 +685,11 @@ export function toAgentStreamEvent(
   if (typeof chunk === "string") {
     return { text: chunk, type: "text-delta" }
   }
-  if (!chunk || typeof chunk !== "object") {
+  if (!isRuntimeRecord(chunk)) {
     return undefined
   }
 
-  // SAFETY: Agent output normalization establishes the asserted stream result contract.
-  const value = chunk as Record<string, unknown>
+  const value = chunk
   const type = String(value.type || "")
   const explicitMessageId = typeof value.messageId === "string" ? value.messageId : undefined
   if (type === "start") {
@@ -732,15 +724,15 @@ export function toAgentStreamEvent(
     const inheritedPhase = !hasExplicitPhase && textId ? textPhases?.get(textId) : undefined
     if (inheritedPhase === "hidden") return undefined
     const textPhase = phase ?? inheritedPhase
-    // SAFETY: Agent output normalization establishes the asserted stream result contract.
+    // SAFETY: Stream text-delta chunks carry a string role forwarded verbatim on the normalized event.
     return { id: textId, ...optionalMessageId(messageId), ...(textPhase ? { phase: textPhase } : {}), ...(typeof value.role === "string" ? { role: value.role as never } : {}), text: String(value.text || value.textDelta || value.delta || ""), type: "text-delta" }
   }
   if (type === "reasoning-delta" && typeof value.text === "string" && typeof value.id === "string" && /^reasoning(?:_summary)?_text:/.test(value.id)) {
     return { ...(typeof value.id === "string" ? { id: value.id } : {}), text: value.text, type: "reasoning-delta" }
   }
   if (type === "data" || type.startsWith("data-")) {
-    // SAFETY: Agent output normalization establishes the asserted stream result contract.
-    return { data: value.data, id: value.id as string | undefined, ...optionalMessageId(messageId), ...(typeof value.transient === "boolean" ? { transient: value.transient } : {}), type: type as "data" | `data-${string}` }
+    // SAFETY: The branch condition guarantees type is "data" or starts with "data-".
+    return { data: value.data, id: typeof value.id === "string" ? value.id : undefined, ...optionalMessageId(messageId), ...(typeof value.transient === "boolean" ? { transient: value.transient } : {}), type: type as "data" | `data-${string}` }
   }
   if (type === "tool-input-start") {
     const id = String(value.id || value.toolCallId)
@@ -782,8 +774,8 @@ export function toAgentStreamEvent(
     return { id, ...optionalMessageId(messageId), name: String(value.toolName ?? toolNames?.get(toolCallId) ?? "tool"), toolCallId, type: "approval-request" }
   }
   if (type === "approval-decision") {
-    // SAFETY: Agent output normalization establishes the asserted stream result contract.
-    return { approved: value.approved === true, decidedAt: value.decidedAt as Date | string | undefined, id: String(value.id), ...optionalMessageId(messageId), reason: typeof value.reason === "string" ? value.reason : undefined, type: "approval-decision" }
+    const decidedAt = typeof value.decidedAt === "string" || isDateValue(value.decidedAt) ? value.decidedAt : undefined
+    return { approved: value.approved === true, decidedAt, id: String(value.id), ...optionalMessageId(messageId), reason: typeof value.reason === "string" ? value.reason : undefined, type: "approval-decision" }
   }
   if (type === "error") {
     const approvalRequest = getViteHubErrorShape(value.error)?.code === "APPROVAL_REQUIRED"
@@ -798,7 +790,6 @@ export function toAgentStreamEvent(
       const reason = typeof request.reason === "string" ? request.reason : undefined
       return { id: approvalId, input: request.input, ...optionalMessageId(messageId), name: capability, reason, type: "approval-request" }
     }
-    // SAFETY: Agent output normalization establishes the asserted stream result contract.
     const error = value.error
     const nativeError = isNativeError(error) ? error : undefined
     const diagnostic = gatewayAuthenticationRunError(error)
@@ -963,7 +954,7 @@ function hasPropertyGetter(value: unknown, key: PropertyKey): boolean {
     visited.add(current)
     const descriptor = Object.getOwnPropertyDescriptor(current, key)
     if (descriptor) return typeof descriptor.get === "function"
-    // SAFETY: Agent output normalization establishes the asserted stream result contract.
+    // SAFETY: Object.getPrototypeOf returns the next prototype object or null.
     current = Object.getPrototypeOf(current) as object | null
   }
   return false
@@ -975,9 +966,8 @@ export async function* streamAgentOutputToEvents(value: unknown): AsyncIterable<
     yield { type: "finish" }
     return
   }
-  const result = value && typeof value === "object"
-    // SAFETY: Agent output normalization establishes the asserted stream result contract.
-    ? value as { fullStream?: unknown, stream?: unknown, textStream?: unknown }
+  const result = isRuntimeRecord(value)
+    ? value
     : undefined
   const textStreamIsLazy = !!result && hasPropertyGetter(result, "textStream")
   let textStreamRead = !textStreamIsLazy
@@ -1024,24 +1014,18 @@ export async function* streamAgentOutputToEvents(value: unknown): AsyncIterable<
     return
   }
   if (isAsyncIterable(value)) {
-    // SAFETY: Agent output normalization establishes the asserted stream result contract.
-    yield* streamChunksToEvents(value as AsyncIterable<unknown>)
+    yield* streamChunksToEvents(value)
     return
   }
-  const text = typeof value === "object" && value !== null
-    // SAFETY: Agent output normalization establishes the asserted stream result contract.
-    ? textFromResult(value as Record<string, unknown>)
-    : undefined
+  const text = result ? textFromResult(result) : undefined
   if (typeof text === "string") {
     if (text) yield { text, type: "text-delta" }
     const usageRecord = await resolveAgentUsageRecord(value)
     if (usageRecord) {
       yield { type: "usage", usageRecord }
     }
-    // SAFETY: Agent output normalization establishes the asserted stream result contract.
-    const reason = typeof (value as { finishReason?: unknown }).finishReason === "string"
-      // SAFETY: Agent output normalization establishes the asserted stream result contract.
-      ? (value as { finishReason: string }).finishReason
+    const reason = typeof result?.finishReason === "string"
+      ? result.finishReason
       : undefined
     yield { ...(reason ? { reason } : {}), type: "finish" }
     return

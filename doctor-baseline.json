@@ -60,11 +60,6 @@
     },
     {
       "ruleId": "design-system/no-arbitrary-values",
-      "file": "packages/vite-hub/src/console/runtime/components/console-account-t3-code.vue",
-      "fingerprint": "7e42380c586aa49147f79ebc0963e79ae0467131f9319ddba416fe264daed5f5"
-    },
-    {
-      "ruleId": "design-system/no-arbitrary-values",
       "file": "packages/vite-hub/src/console/runtime/components/console-account-unlink.vue",
       "fingerprint": "1844590050fc5a35a6ebe186db945fdc075aceed8db0d33955fa3f5533ccda1e"
     },
@@ -3344,86 +3339,6 @@
       "fingerprint": "628a72f7c6501962dd0d8dd1831fc695ec32f9ed7b6ad2d6580eab581af6c9cd"
     },
     {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "packages/console/server/mcp/tools/check_app.ts",
-      "fingerprint": "12b6b7ef22678749ee8e80aa65ae63bc0f20f0046d5c46062bf15bf73aa43285"
-    },
-    {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "packages/console/server/mcp/tools/get-page.ts",
-      "fingerprint": "51adf70988c80abc69128489b6bcd69eec008329b5c099f96b77a38f222c6faf"
-    },
-    {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "packages/console/server/mcp/tools/link_app.ts",
-      "fingerprint": "ebefe32cd59edbed2e854ed66a7eae6f9274563a1ab99df32843708d4472a62e"
-    },
-    {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "packages/console/server/mcp/tools/list_apps.ts",
-      "fingerprint": "03035962fd50c82f79ac5ea9fa320acec703f82aff41fe085a695d35d2c468d0"
-    },
-    {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "packages/console/server/mcp/tools/list_operations.ts",
-      "fingerprint": "93f5beb4294db14a517b31ac8012c0edfb1671dc6c8d34637c6b0328bb800463"
-    },
-    {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "packages/console/server/mcp/tools/list-pages.ts",
-      "fingerprint": "b133b22232b2cfee82c13d07fcf18dae364cce5dcfb3505d7283a740254bf60a"
-    },
-    {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "packages/console/server/mcp/tools/read_operation.ts",
-      "fingerprint": "577b5caf7904303978719d9482715eeaef0cb6bb08413a5cd8cb757b3964da0b"
-    },
-    {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "packages/console/server/mcp/tools/run_destructive_operation.ts",
-      "fingerprint": "9a1962c32caa906440d6c90f121d515030080c0c9c136452f8a71371cbc00fd1"
-    },
-    {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "packages/console/server/mcp/tools/run_operation.ts",
-      "fingerprint": "093a56bef57b70686e14ca6cd277aa3603f92fa90f485a6da5c8a3c27727e93c"
-    },
-    {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "packages/console/server/mcp/tools/unlink_app.ts",
-      "fingerprint": "23f2426665f723533a0562d8dd67475be7117e19af2b28c5033fdd4e6f419258"
-    },
-    {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "packages/console/server/mcp/tools/whoami.ts",
-      "fingerprint": "2766e3b219a20b2c0aaa8ab78fc75882c89171656d13d99b0b702f3b10157db7"
-    },
-    {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "templates/nuxt/dashboard/server/mcp/tools/customer_lookup.ts",
-      "fingerprint": "33abaa77bbefa490280026ab4229de488f1f18ff50e7bd749bb739f81cd2f0ec"
-    },
-    {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "templates/nuxt/dashboard/server/mcp/tools/feedback_search.ts",
-      "fingerprint": "908560644ff53825d84acbe02280d530019ff8f00f5646b50cd9cd51e16a88b9"
-    },
-    {
-      "ruleId": "mcp/tools/require-annotation-title",
-      "file": "templates/nuxt/dashboard/server/mcp/tools/feedback_stats.ts",
-      "fingerprint": "ae0207dee55751defe2e9abb35f0f72261bebee3fffa17f06de5a01edf5d0d64"
-    },
-    {
-      "ruleId": "mcp/tools/require-safety-hint",
-      "file": "packages/console/server/mcp/tools/link_app.ts",
-      "fingerprint": "54462502c9b89355fc4dffa6f43f05522c96862bb24d8abd2ce0c9bf9faeb098"
-    },
-    {
-      "ruleId": "mcp/tools/require-safety-hint",
-      "file": "packages/console/server/mcp/tools/run_operation.ts",
-      "fingerprint": "5e55c0ad31431f0a056c2c94c5aa6aa5cfa6ec125d2e2c38d995118269b35381"
-    },
-    {
       "ruleId": "nitro/h3/prefer-nitro-h3",
       "file": "packages/console/server/utils/mcp.ts",
       "fingerprint": "042f90aead98eb0baf5d2008769782ca98279932a99148080cc1ab89fb5286ba"
@@ -3452,26 +3367,6 @@
       "ruleId": "nitro/h3/prefer-nitro-h3",
       "file": "playground/content/server/routes/login.get.ts",
       "fingerprint": "57cfd64bd78e3c06f78db6ec817062efdf495d711785680a267882ac063de67b"
-    },
-    {
-      "ruleId": "nitro/runtime/no-process-env-in-server",
-      "file": "packages/console/server/routes/p/[id]/mcp-client.ts",
-      "fingerprint": "054c7580f3714c40b813193392860ae65363aaf2259ab3421379e9105fe83919"
-    },
-    {
-      "ruleId": "nitro/runtime/no-process-env-in-server",
-      "file": "packages/console/server/utils/console.ts",
-      "fingerprint": "1fec963639b8f50cd6f3e76f1549ea9c33ec0ddf5cc06e04de3294891cca7d2b"
-    },
-    {
-      "ruleId": "nitro/runtime/no-process-env-in-server",
-      "file": "packages/console/server/utils/console.ts",
-      "fingerprint": "215a7cf10fab1f560a070c19680a83ec4b985a40448c8588a43afe734fb158a4"
-    },
-    {
-      "ruleId": "nitro/runtime/no-process-env-in-server",
-      "file": "packages/console/server/utils/env-values.ts",
-      "fingerprint": "11be526dbdc69b42bdf6379c660352a767f5f4179558c29d027b4650a0e2222a"
     },
     {
       "ruleId": "typescript/boundaries/no-cross-realm-builtin-instanceof",
@@ -7095,26 +6990,6 @@
     },
     {
       "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/agent/src/invocations/d1.ts",
-      "fingerprint": "2b4a505d21a2738cdc2f8e2bb1ec18dc7781091f6c4c1d503ea0cef4e3108d1a"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/agent/src/invocations/d1.ts",
-      "fingerprint": "88070d05070f4633fd921c352fa633428e20bc747adf94be57d15faad610156e"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/agent/src/invocations/postgres-store.ts",
-      "fingerprint": "0dc366de38490fca388b44cca10c2f53ac68c5e59c1301f0f40c0eb00faa3e48"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/agent/src/invocations/postgres-store.ts",
-      "fingerprint": "475ec700b0419f7356a331a87f4d81c6f72609e20d772263a779cc401d370556"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
       "file": "packages/blob/src/drivers/fs.ts",
       "fingerprint": "41537cc339b3789a1f5a17ea7ac98b4cd56b2f16ceefc291fff42cf28a70f070"
     },
@@ -7207,31 +7082,6 @@
       "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
       "file": "packages/ui/src/standalone/vite.ts",
       "fingerprint": "e2dbe8ac60c7c373ffe6bbbca49bd358bf65617b80b44ee4ff5094df4f2228ba"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/vite-hub/src/console/runtime/client/project-session.ts",
-      "fingerprint": "4a0c85377c3a95eed594889c5e9aab5b59eef202dea3f23f9c510e0b13e29c2c"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/vite-hub/src/console/runtime/client/setup.ts",
-      "fingerprint": "593fb728a14fd67d2163e8e5cd69feafd81f5d206c49758ec90e32de1d3d649f"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/vite-hub/src/internal/test-loader.ts",
-      "fingerprint": "f710994f27ad59420e5dba96a76538a894f957cc991589f46207cdbd1b65ba4f"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/vite-hub/src/security-vite.ts",
-      "fingerprint": "f78df7e84f0a474b0af73be0eac4f6aef450460b851704a5f71cbb67f7df94e5"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/vite-hub/src/version.ts",
-      "fingerprint": "85ebc77fe733c4f595cee9ec9c0b75c98f4fea28a2c164195f54d9b91339b28d"
     },
     {
       "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
@@ -7927,46 +7777,6 @@
       "ruleId": "typescript/evidence/no-chained-type-assertions",
       "file": "packages/workspace/src/ai.ts",
       "fingerprint": "ecac58cac521710ba5badd4320c77a941ca9ee156a152151ce79c9c13d0f3309"
-    },
-    {
-      "ruleId": "typescript/evidence/no-known-value-widening",
-      "file": "packages/agent/src/invocation/finish-delivery.ts",
-      "fingerprint": "fbf81fc9f1575f8118a0d5a808e3bb0996668c4a986893744faaf199d5cbe5b5"
-    },
-    {
-      "ruleId": "typescript/evidence/no-known-value-widening",
-      "file": "packages/codemods/src/docus/index.ts",
-      "fingerprint": "caa80d9e01681b8559c81e8b8a1dc79aade78e76647c56b4feb74f39541f862f"
-    },
-    {
-      "ruleId": "typescript/evidence/no-known-value-widening",
-      "file": "packages/connections/src/vite.ts",
-      "fingerprint": "d5520bc19dae010c9225b03ada358b4fb6bdb3b0022eaefe1fcbf64f58fb5af8"
-    },
-    {
-      "ruleId": "typescript/evidence/no-known-value-widening",
-      "file": "packages/content/src/runtime/console.ts",
-      "fingerprint": "9dcdcbcc2cbec5dc65cfb78c5d4d0c061a872e0e275da0c39eb6f347a28960fc"
-    },
-    {
-      "ruleId": "typescript/evidence/no-known-value-widening",
-      "file": "packages/docs/runtime/app/components/DocsMarkdown.vue",
-      "fingerprint": "2d1c695e8d97d94bfe73ae12e76767cbb8042451881a3a6247b9a7cd9487cc1d"
-    },
-    {
-      "ruleId": "typescript/evidence/no-known-value-widening",
-      "file": "packages/sandbox/src/internal/container.ts",
-      "fingerprint": "0f00b01fe38d6f7afc667faa8718494e872ff612fbd851d3401f5718c6e9e416"
-    },
-    {
-      "ruleId": "typescript/evidence/no-known-value-widening",
-      "file": "packages/ui/src/workspace/workspace.ts",
-      "fingerprint": "b6b87b440beb2f4c6c967dcb142beb39c8f29093073d33fe0545a2ae7c12e51a"
-    },
-    {
-      "ruleId": "typescript/evidence/no-known-value-widening",
-      "file": "packages/vite-hub/src/console/vite.ts",
-      "fingerprint": "c18b1f70f8d30455da412680676e77e2f16e9da9800e378b1ee4c1899c56ac29"
     },
     {
       "ruleId": "typescript/evidence/no-object-parameters",
@@ -13920,11 +13730,6 @@
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/choices/src/vue.ts",
-      "fingerprint": "e30ba2c0f65709f31816965a80eccb680001e0b69dbf6494d9da42851762c94b"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
       "file": "packages/choices/src/word-gateway.ts",
       "fingerprint": "b942d2739d949b92e0555c59c18d6fd8b3732f1d00c90d8c60aa4d50e1815961"
     },
@@ -19729,11 +19534,6 @@
       "fingerprint": "658151f0e5a8fac370a6ce59c4d9312bd3416e229f8eb76f2211cfbe3d72f0e7"
     },
     {
-      "ruleId": "vue/security/restrict-v-html",
-      "file": "packages/vite-hub/src/console/runtime/components/console-session-code-preview.vue",
-      "fingerprint": "2f04ebdb1f21b384af4c70addb220c6654ec9622609096fa006581d44f555444"
-    },
-    {
       "ruleId": "vue/ssr/no-random-or-local-time-render",
       "file": "packages/ui/registry/example-relative-time/RelativeTimeExample.vue",
       "fingerprint": "b97dea72d91c02a17d32b9bc27b0c6924af1fe100be4b42a6a634f6e9cd79977"
@@ -19897,41 +19697,6 @@
       "ruleId": "vue/style/prefer-type-props",
       "file": "packages/vite-hub/src/console/runtime/components/console-comark-component.vue",
       "fingerprint": "3d27b25c7960d7e8aad495362e634baa1357d5beb845ff9b3cd31afe62e40440"
-    },
-    {
-      "ruleId": "vue/template/html-button-has-type",
-      "file": "packages/vite-hub/src/console/runtime/components/console-auth.vue",
-      "fingerprint": "3359ae8d3446e56f8d2039e6a02d247f4a31f92b277f2d667018abf681018efa"
-    },
-    {
-      "ruleId": "vue/template/html-button-has-type",
-      "file": "packages/vite-hub/src/console/runtime/components/console-auth.vue",
-      "fingerprint": "5cc4fc588a7d04c8a289f4c027fabc3ec22b5c21334820b6de18dc60c6e6aec9"
-    },
-    {
-      "ruleId": "vue/template/html-button-has-type",
-      "file": "packages/vite-hub/src/console/runtime/components/console-auth.vue",
-      "fingerprint": "764b8caeeb3b1aaf6762db7ee1f8edbaaa3fdf39f153679f7eab58d1dc5ecdba"
-    },
-    {
-      "ruleId": "vue/template/html-button-has-type",
-      "file": "packages/vite-hub/src/console/runtime/components/console-auth.vue",
-      "fingerprint": "b6c7e4cb1244dc5ce08f9ddf9b6deee0917293b8dbc02911518d149be7e15171"
-    },
-    {
-      "ruleId": "vue/template/html-button-has-type",
-      "file": "packages/vite-hub/src/console/runtime/components/console-auth.vue",
-      "fingerprint": "d9f0cb1364b22e80220a7d6d1e4afbc848084c853b3a98040e4bd24cb9d3c2c5"
-    },
-    {
-      "ruleId": "vue/template/html-button-has-type",
-      "file": "packages/vite-hub/src/console/runtime/components/console-logs.vue",
-      "fingerprint": "1a9f87645e600a4878bc76910e8a306933c7e166cbe43a3bb953bb53c18b9fc6"
-    },
-    {
-      "ruleId": "vue/template/html-button-has-type",
-      "file": "packages/vite-hub/src/console/runtime/components/console-logs.vue",
-      "fingerprint": "bacc6eafc3d17adb634f1d4e2a89ea9119385015df8a4e62cb4ae2b3381e62fe"
     },
     {
       "ruleId": "vue/template/no-useless-template-attributes",
@@ -20702,11 +20467,6 @@
       "ruleId": "vue/template/prefer-same-name-prop-shorthand",
       "file": "packages/vite-hub/src/console/runtime/components/console-account-shell.vue",
       "fingerprint": "dbab47497e5d1359b1090d9410e48a6efc4959b4898d6f7460f5d12737db00cb"
-    },
-    {
-      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
-      "file": "packages/vite-hub/src/console/runtime/components/console-account-t3-code.vue",
-      "fingerprint": "e8bf4e15ace2fac5008947f486c8860adc3236f1527da92c50ab895e6e81c1bd"
     },
     {
       "ruleId": "vue/template/prefer-same-name-prop-shorthand",
@@ -22367,51 +22127,6 @@
       "ruleId": "vue/template/prefer-use-template-ref",
       "file": "packages/vite-hub/src/console/runtime/components/console-session-inspector.vue",
       "fingerprint": "8cb13b72e2b7ae6ee257879e042daa43e6c58600ef0b1b91b850dcb142188bad"
-    },
-    {
-      "ruleId": "vue/watch/require-side-effect-cleanup",
-      "file": "packages/agent/src/invocations-vue.ts",
-      "fingerprint": "9eba59de8ea228b4564a58b507fd899e36c3be008a92dab8b5c200889c451004"
-    },
-    {
-      "ruleId": "vue/watch/require-side-effect-cleanup",
-      "file": "packages/choices/src/vue.ts",
-      "fingerprint": "84611c68410d1b807ef19ea7274e443117eb233b9f351b1ea61bbdb1533b7ecc"
-    },
-    {
-      "ruleId": "vue/watch/require-side-effect-cleanup",
-      "file": "packages/ui/src/components/comment-composer.ts",
-      "fingerprint": "4e0f30e49dd32ad846279bb54c1670ca0180bfcc16bf8492c042734e64a74d56"
-    },
-    {
-      "ruleId": "vue/watch/require-side-effect-cleanup",
-      "file": "packages/ui/src/workspace/workspace-boot-status.ts",
-      "fingerprint": "32981938acd45d29865d142f5f8625595b7686ec10377a96cfd26c44c41cedd7"
-    },
-    {
-      "ruleId": "vue/watch/require-side-effect-cleanup",
-      "file": "packages/vite-hub/src/console/runtime/components/console-document-editor.vue",
-      "fingerprint": "76d879915eb98671cd3e6a278924beadc8ea2c280ded20ad4b9bd28b062ca27b"
-    },
-    {
-      "ruleId": "vue/watch/require-side-effect-cleanup",
-      "file": "packages/vite-hub/src/console/runtime/components/console-logs.vue",
-      "fingerprint": "f1d6ca4c1f09a56ab9dcca1435ed6c5532e0effe14f0ec6567789e04f85a9c7b"
-    },
-    {
-      "ruleId": "vue/watch/require-side-effect-cleanup",
-      "file": "packages/vite-hub/src/console/runtime/components/console-relative-time.vue",
-      "fingerprint": "275c0e9c37de36197b0aab368781b026f0d78c2f203b23e94b91772f02866ee4"
-    },
-    {
-      "ruleId": "vue/watch/require-side-effect-cleanup",
-      "file": "packages/vite-hub/src/console/runtime/components/console-webhooks.vue",
-      "fingerprint": "16a2e9b696ae8b5dba5f72aba7511ccb717a958ead82ab9033d2a62b58c793ed"
-    },
-    {
-      "ruleId": "vue/watch/require-side-effect-cleanup",
-      "file": "packages/vite-hub/src/console/runtime/components/invocation/agent-invocation.ts",
-      "fingerprint": "8c1c14dbbcccf9eaadab7d4fa3a712b7addac2d52dfe187d26737d20c13bd666"
     }
   ]
 }

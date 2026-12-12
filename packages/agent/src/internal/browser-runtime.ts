@@ -4,7 +4,6 @@ import { homedir, tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { spawn } from "node:child_process"
 import { setTimeout as delay } from "node:timers/promises"
-import { lock } from "proper-lockfile"
 
 import type { AgentInvocationContextStore } from "../types.ts"
 import { assertTrustedBrowserCache } from "./browser-cache.ts"
@@ -160,6 +159,7 @@ async function provision(root: string, npmCommand = "npm", platform: NodeJS.Plat
   const assertLock = () => {
     if (lockError) throw lockError
   }
+  const { lock } = await import("proper-lockfile")
   const lockPromise = (async () => {
     while (true) {
       signal?.throwIfAborted()

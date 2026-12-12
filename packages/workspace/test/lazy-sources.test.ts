@@ -2794,6 +2794,33 @@ describe("lazy sources", () => {
     }
   })
 
+  it.each([
+    { mount: "", limit: 2 },
+    { mount: "", limit: 3 },
+    { mount: "zdocs", limit: 2 },
+    { mount: "zdocs", limit: 3 },
+  ])("returns $limit unique hits with a lazy Source at '$mount'", async ({ mount, limit }) => {
+    const store = createMemoryWorkspaceStore()
+    await store.writeFile("a.txt", { path: "a.txt", content: "needle" })
+    const sourcePath = "zdocs/source.txt"
+    const view = createWorkspaceSourceView({
+      name: "lazy-search-limit",
+      sources: {
+        docs: custom({
+          mount,
+          materialize: "lazy",
+          files: [{ path: mount ? "source.txt" : sourcePath, content: "needle needle" }],
+        }),
+      },
+    }, store)
+
+    const storeHit = { path: "a.txt", line: 1, column: 1, text: "needle" }
+    const sourceHit = { path: sourcePath, line: 1, column: 1, text: "needle needle" }
+    await expect(view.search({ pattern: "needle", paths: [""], limit })).resolves.toEqual(
+      [storeHit, sourceHit, { ...sourceHit, column: 8 }].slice(0, limit),
+    )
+  })
+
   it("searches materialized source snapshots", async () => {
     const getItem = vi.fn(async (key: string) => ({ key, path: key, content: "hello\n" }))
 

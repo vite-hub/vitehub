@@ -1,12 +1,15 @@
 import { destr } from "destr"
 import { normalizeKey } from "unstorage"
 
-import type { KVPageOptions, KVDriverPage, ResolvedKVModuleOptions, ResolvedKVStoreConfig } from "../types.ts"
+import type { KVPageOptions, KVDriverPage, ResolvedKVModuleOptions } from "../types.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
-import { assertKVTextValue } from "../errors.ts"
+import { assertKVKeyLength, assertKVTextValue } from "../errors.ts"
 import { createLazyKVRuntimeDriver, type KVDatabasesLoader } from "./driver.ts"
 import { normalizeKVListPrefix } from "./list-prefix.ts"
 import { createKVStorage } from "./create-storage.ts"
+import { kvRemoteNotice, resolveHostedKVStore } from "./resolve-store.ts"
+
+export { kvRemoteNotice, resolveHostedKVStore } from "./resolve-store.ts"
 
 export interface RuntimeStorage {
   dispose(): Promise<void>
@@ -18,6 +21,7 @@ export interface RuntimeStorage {
   getAndDeleteItem?<T = unknown>(key: string, options?: { type?: "text" }): Promise<T | null>
   expiryItem?(key: string): Promise<number | null | undefined>
   getKeys(base?: string, options?: unknown): Promise<string[]>
+  getListedValues(keys: readonly string[]): Promise<unknown[]>
   // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- This mirrors the KV caller-typed read contract.
   getMany<T = unknown>(keys: readonly string[], options?: unknown): Promise<(T | null)[]>
   incrementItem?(key: string, ttl: number | undefined, by?: number): Promise<number>
@@ -27,11 +31,6 @@ export interface RuntimeStorage {
   setItem<T = unknown>(key: string, value: T, options?: unknown): Promise<void>
   setMany(entries: readonly { key: string, value: unknown }[], options?: unknown): Promise<void>
   setIfAbsentItem?<T = unknown>(key: string, value: T, ttl?: number): Promise<boolean>
-}
-
-function assertHostedConfig(config: false | ResolvedKVModuleOptions | undefined): ResolvedKVModuleOptions {
-  if (!config) throw kvErrorDiagnostics.KV_DISABLED()
-  return config
 }
 
 function deserializeValue(value: unknown) {
@@ -66,25 +65,6 @@ function serializeJSONValue(value: unknown, operation: "deleteIfEquals" | "setIf
   throw kvErrorDiagnostics.KV_INVALID_VALUE({ operation, problem: "unserializable" })
 }
 
-/** The line that `vite dev` prints when a store uses real data. Only `vite dev` resolves a store with `remote: true`. */
-export function kvRemoteNotice(name: string, store: ResolvedKVStoreConfig): string | undefined {
-  if (store.driver === "upstash" && store.remote) {
-    return `[vitehub] KV store "${name}" is remote: \`vite dev\` uses the real Upstash database. Writes change real data.`
-  }
-  if (store.driver === "cloudflare" && store.remote) {
-    const namespace = store.namespaceId ? ` ${store.namespaceId}` : ""
-    return `[vitehub] KV store "${name}" is remote: \`vite dev\` uses the real Cloudflare KV namespace${namespace} through the \`${store.binding}\` binding. Writes change real data.`
-  }
-}
-
-export function resolveHostedKVStore(config: false | ResolvedKVModuleOptions | undefined, name = "default"): ResolvedKVStoreConfig {
-  const resolved = assertHostedConfig(config)
-  const stores = resolved.stores || { default: resolved.store }
-  const store = Object.hasOwn(stores, name) ? stores[name] : undefined
-  if (!store) throw kvErrorDiagnostics.KV_STORE_NOT_FOUND({ store: name })
-  return store
-}
-
 /** Creates storage with the build-selected driver; connection credentials are resolved at runtime. */
 export function createHostedKVStorage(config: false | ResolvedKVModuleOptions | undefined, name = "default", loadDatabases?: KVDatabasesLoader): RuntimeStorage {
   const store = resolveHostedKVStore(config, name)
@@ -100,17 +80,33 @@ export function createHostedKVStorage(config: false | ResolvedKVModuleOptions | 
     listKeys: options => driver.listKeys({ ...options, prefix: normalizeKVListPrefix(options.prefix) }),
     // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- This implements RuntimeStorage's caller-typed atomic read contract.
     getAndDeleteItem: getAndDeleteItem && (async <T = unknown>(key: string, options?: { type?: "text" }): Promise<T | null> => {
-      const value = await getAndDeleteItem(normalizeKey(key))
+      const normalized = normalizeKey(key)
+      assertKVKeyLength(normalized)
+      const value = await getAndDeleteItem(normalized)
       // SAFETY: kv.getAndDelete() types a `type: "text"` read as string; otherwise destr mirrors the caller-typed storage.getItem read.
       return (options?.type === "text" ? value : deserializeValue(value)) as T | null
     }),
-    expiryItem: expiryItem && (key => expiryItem(normalizeKey(key))),
-    incrementItem: incrementItem && ((key, ttl, by) => incrementItem(normalizeKey(key), ttl, by)),
+    expiryItem: expiryItem && (async (key) => {
+      const normalized = normalizeKey(key)
+      assertKVKeyLength(normalized)
+      return expiryItem(normalized)
+    }),
+    incrementItem: incrementItem && (async (key, ttl, by) => {
+      const normalized = normalizeKey(key)
+      assertKVKeyLength(normalized)
+      return incrementItem(normalized, ttl, by)
+    }),
     setIfAbsentItem: setIfAbsentItem && (async (key, value, ttl) => {
+      const normalized = normalizeKey(key)
+      assertKVKeyLength(normalized)
       const text = serializeValue(value)
       assertKVTextValue(text, "setIfAbsent")
-      return setIfAbsentItem(normalizeKey(key), text, ttl)
+      return setIfAbsentItem(normalized, text, ttl)
     }),
-    deleteIfEqualsItem: deleteIfEqualsItem && (async (key, expected) => deleteIfEqualsItem(normalizeKey(key), serializeValue(expected, "deleteIfEquals"))),
+    deleteIfEqualsItem: deleteIfEqualsItem && (async (key, expected) => {
+      const normalized = normalizeKey(key)
+      assertKVKeyLength(normalized)
+      return deleteIfEqualsItem(normalized, serializeValue(expected, "deleteIfEquals"))
+    }),
   }
 }

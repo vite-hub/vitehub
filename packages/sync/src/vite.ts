@@ -1,11 +1,11 @@
 import { existsSync, readdirSync } from "node:fs"
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
-import { dirname, join, relative, resolve } from "node:path"
+import { rm } from "node:fs/promises"
+import { join, relative, resolve } from "node:path"
 import { loadConfigFromFile } from "vite"
 
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { addViteHubRouteBaseModule, viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
-import { typeModuleSpecifier } from "@vite-hub/internal/definition-catalog"
+import { typeModuleSpecifier, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { installStandaloneOperationRpc, publishStandaloneOperationServer } from "@vite-hub/internal/operations-vite"
 
@@ -129,13 +129,6 @@ export function renderSyncTypes(typesFile: string, definitions: readonly Discove
   ].join("\n")
 }
 
-async function writeIfChanged(file: string, contents: string): Promise<void> {
-  const current = await readFile(file, "utf8").catch(() => undefined)
-  if (current === contents) return
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, contents)
-}
-
 /**
  * Sync in a ViteHub app: each `server/sync/<name>.ts` that default-exports `defineSync()` gets the route
  * `<base>_vitehub/sync/<name>`, its change log goes to the `vitehub_sync_*` tables of the Database, and
@@ -191,8 +184,8 @@ export function hubSync(options: HubSyncOptions = {}): Plugin & { vitehub: { dat
         }
         const handler = join(directory, "handler.mjs")
         await Promise.all([
-          writeIfChanged(handler, renderSyncHandler(definitions, { ...options, imports })),
-          writeIfChanged(types, renderSyncTypes(types, definitions)),
+          writeFileIfChanged(handler, renderSyncHandler(definitions, { ...options, imports })),
+          writeFileIfChanged(types, renderSyncTypes(types, definitions)),
         ])
         const { mount } = viteHubPageToolsBase(config)
         const kit = createNitroServerKit(Reflect.get(config, "nitro"))

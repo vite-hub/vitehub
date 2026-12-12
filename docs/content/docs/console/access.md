@@ -110,9 +110,9 @@ The Console hides sections that you may not use, but the server check is the sec
 Change `console.authorize` in this app so that read-only callers get `'<section>:read'` grants instead of whole sections. Follow https://vitehub.dev/docs/console/access#read-only-grants
 ::
 
-`'<section>:read'` allows only `kind: 'read'` operations and calls that `readOnlyWhen` marks as reads. It holds on every surface (Console RPC, `vitehub <namespace> --url`, agent tools and MCP) and refuses Schedule runs and writes such as `channels.replay`, `agents.invoke` and `media.upload`, which the Console then hides. With both `'kv:read'` and `'kv'`, the full grant wins.
+`'<section>:read'` permits only `kind: 'read'` operations and calls marked read-only by `readOnlyWhen` across Console RPC, `vitehub <namespace> --url`, agent tools, and MCP. It blocks writes such as Schedule runs, `channels.replay`, `agents.invoke`, and `media.upload`, and the Console hides them. If both `'kv:read'` and `'kv'` are granted, the full grant wins.
 
-A section grant includes its writes. `'kv'` sets and deletes keys, `'blob'` uploads and deletes blobs, and `'rate-limits'` resets counters. For a read-only role, grant `'<section>:read'`, such as `{ sections: ['kv:read', 'blob:read'] }`.
+Plain section grants include writes (`'kv'` sets and deletes keys, `'blob'` uploads and deletes files, `'rate-limits'` resets counters). Use `'<section>:read'` for read-only roles, such as `{ sections: ['kv:read', 'blob:read'] }`.
 
 ## Grant one Blob store
 

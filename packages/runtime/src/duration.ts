@@ -58,7 +58,7 @@ const units: Record<string, number> = {
 
 const maximumTime = 8_640_000_000_000_000
 
-const pattern = /^(\d+(?:\.\d+)?)\s*([a-z]+)$/i
+const pattern = /^\+?((?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*([a-z]+)$/i
 
 function suggest(milliseconds: number): string {
   for (const [unit, size] of [["w", week], ["d", day], ["h", hour], ["m", minute], ["s", second]] as const) {
@@ -74,14 +74,24 @@ function describe(value: unknown): string {
 }
 
 function toMilliseconds(amount: string, size: number, round?: "ceil"): number {
-  const [whole, fraction = ""] = amount.split(".")
-  const scaled = BigInt(`${whole}${fraction}`) * BigInt(size)
-  if (fraction.length === 0) return Number(scaled)
+  const [mantissa = "", exponentText = "0"] = amount.toLowerCase().split("e")
+  const [whole = "", fraction = ""] = mantissa.split(".")
+  const significant = `${whole}${fraction}`.replace(/^0+/, "")
+  if (significant.length === 0) return 0
+  const digits = significant.replace(/0+$/, "")
+  const exponent = Number(exponentText)
+  if (!Number.isSafeInteger(exponent)) return exponent < 0 ? (round === "ceil" ? 1 : 0) : Number.NaN
+  const scale = exponent - fraction.length + (significant.length - digits.length)
+  const magnitude = digits.length - 1 + scale
+  if (magnitude > 310) return Number.NaN
+  if (magnitude < -350) return round === "ceil" ? 1 : 0
+  const scaled = BigInt(digits) * BigInt(size)
+  if (scale >= 0) return Number(`${scaled}e${scale}`)
   if (round === "ceil") {
-    const divisor = 10n ** BigInt(fraction.length)
+    const divisor = 10n ** BigInt(-scale)
     return Number((scaled + divisor - 1n) / divisor)
   }
-  return Number(`${scaled}e-${fraction.length}`)
+  return Number(`${scaled}e${scale}`)
 }
 
 /**

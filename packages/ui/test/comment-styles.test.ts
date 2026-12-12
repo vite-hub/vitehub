@@ -19,7 +19,10 @@ it("gives the thread header and message buttons 44px targets on a touch screen o
   const coarse = /@media \(pointer: coarse\) \{\s*:is\(\[data-slot="comment-thread-header"\], \[data-slot="comment-reply-actions"\]\) > :is\(button, a\) \{([^}]*)\}/.exec(stylesheet);
   expect(coarse?.[1]).toContain("min-height: 2.75rem;");
   expect(coarse?.[1]).toContain("min-width: 2.75rem;");
-  expect(stylesheet.replace(coarse![0], "")).not.toMatch(/comment-thread-header"\][^{]*>[^{]*button[^{]*\{[^}]*min-height/);
+  const fine = /@media \(pointer: fine\) \{\s*& \[data-slot="comment-thread-header"\][^{]*\{([^}]*)\}/.exec(stylesheet);
+  expect(fine?.[1]).toContain("min-height: 1.75rem;");
+  expect(fine?.[1]).toContain("min-width: 1.75rem;");
+  expect(stylesheet.replace(coarse![0], "").replace(fine![0], "")).not.toMatch(/comment-thread-header"\][^{]*>[^{]*button[^{]*\{[^}]*min-height/);
 });
 
 it("keeps a long thread in the margin inside the screen, its messages scrolling above the reply box", () => {

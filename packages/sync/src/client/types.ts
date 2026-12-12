@@ -189,5 +189,65 @@ interface SyncOptions<TRow = SyncRow, TArgs = Record<string, never>, TWhere = Pa
   fetch?: typeof fetch
 }
 
+/** Status of one queued client write in the Sync outbox. @experimental */
+type SyncOutboxEntryStatus = "queued" | "failed"
+
+/** Sanitized error summary for an outbox write. @experimental */
+interface SyncOutboxError {
+  code: SyncClientErrorCode
+  /** A fixed summary, not the server's diagnostic text. */
+  message: string
+}
+
+/** One account-scoped entry returned by `inspectSyncOutbox()`. Contains metadata only and never row payloads or action arguments. @experimental */
+interface SyncOutboxEntry {
+  /** The Sync route path, such as `/_vitehub/sync/todos` or `/a/_vitehub/sync/todos`. */
+  route: string
+  /** The Sync mutation write ID. */
+  writeId: string
+  /** Milliseconds elapsed since the write was queued. */
+  ageMs: number
+  /** `"queued"` while awaiting sync, or `"failed"` when refused by the server. */
+  status: SyncOutboxEntryStatus
+  /** The last error recorded for this write, or `null`. */
+  lastError: SyncOutboxError | null
+}
+
+/** Options of `inspectSyncOutbox()`. @experimental */
+interface InspectSyncOutboxOptions {
+  /** Filter entries to one normalized app base URL. Omit to inspect all base URLs in storage. */
+  baseURL?: string
+  /** Pagination cursor returned by the previous `inspectSyncOutbox()` call. */
+  cursor?: string
+  /** Page size, from 1 to 500. Default `100`. */
+  limit?: number
+  /** Inspect persisted storage (`true`) or memory storage (`false`). Omit to inspect active storage. */
+  persist?: boolean
+  /** Current time in milliseconds since the epoch for computing `ageMs`. Default `Date.now()`. */
+  now?: number
+}
+
+/** Paginated result of `inspectSyncOutbox()`. @experimental */
+interface SyncOutboxInspection {
+  entries: SyncOutboxEntry[]
+  cursor: string | null
+}
+
 export { SyncError }
-export type { SyncActionCalls, SyncClientErrorCode, SyncFailure, SyncLocal, SyncOptimisticActions, SyncOptions, SyncState, SyncStatus, SyncStore, SyncWrite }
+export type {
+  InspectSyncOutboxOptions,
+  SyncActionCalls,
+  SyncClientErrorCode,
+  SyncFailure,
+  SyncLocal,
+  SyncOptimisticActions,
+  SyncOptions,
+  SyncOutboxEntry,
+  SyncOutboxEntryStatus,
+  SyncOutboxError,
+  SyncOutboxInspection,
+  SyncState,
+  SyncStatus,
+  SyncStore,
+  SyncWrite,
+}

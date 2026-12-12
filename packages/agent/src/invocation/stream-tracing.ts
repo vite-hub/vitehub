@@ -111,17 +111,23 @@ function maybeTraceUiMessageStreamResult<
   })
 }
 
+function maybeTraceAsyncIterableStream<
+  TRuntimeConfig extends AgentRuntimeConfig,
+  CALL_OPTIONS,
+>(rendered: AsyncIterable<unknown>, context: InvocationRunContext<TRuntimeConfig, CALL_OPTIONS>) {
+  // SAFETY: Async iterable stream outputs yield normalized Agent StreamEvent values.
+  return maybeTraceAgentStream(rendered as AsyncIterable<StreamEvent>, context)
+}
+
 export function maybeTraceUiMessageStreamOutput<
   TRuntimeConfig extends AgentRuntimeConfig,
   CALL_OPTIONS,
 >(rendered: unknown, context: InvocationRunContext<TRuntimeConfig, CALL_OPTIONS>): unknown {
   if (context.runtimeContext.traceLog || context.activity) {
     if (isUIMessageStreamResult(rendered)) return maybeTraceUiMessageStreamResult(rendered, context)
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-    if (isAsyncIterable(rendered)) return maybeTraceAgentStream(rendered as AsyncIterable<StreamEvent>, context)
+    if (isAsyncIterable(rendered)) return maybeTraceAsyncIterableStream(rendered, context)
     if (!hasTraceableStreamResult(rendered)) return rendered
     return maybeTraceAgentStream(streamAgentOutputToEvents(rendered), context)
   }
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-  return isAsyncIterable(rendered) ? maybeTraceAgentStream(rendered as AsyncIterable<StreamEvent>, context) : rendered
+  return isAsyncIterable(rendered) ? maybeTraceAsyncIterableStream(rendered, context) : rendered
 }

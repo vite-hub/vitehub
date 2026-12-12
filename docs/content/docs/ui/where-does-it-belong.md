@@ -7,7 +7,7 @@ navigation.group: Start
 icon: i-lucide-signpost
 ---
 
-Each bug or feature belongs to one layer, and each layer has one test that catches it. Fix a problem at the first layer where it is wrong. If no test caught it, the fix adds one. Each test name links to its file.
+Every UI bug or feature belongs to one layer with a dedicated test. Fix defects at the first layer that breaks, and add a test if none caught it.
 
 Name the layer in the issue or the pull request title, such as `fix(kit): keep the last tag after Backspace`.
 

@@ -90,7 +90,7 @@ KV selects its driver at build time: `database` with a Postgres Default Database
 [vitehub] Rate Limit counts in the memory of this process, because the KV store "default" uses fs-lite, which has no shared atomic increment. Each server process allows the full limit. Configure a Redis KV store or use a Postgres Database to share the counts.
 ```
 
-A build that counts in memory also prints a warning, and fails with `RATE_LIMIT_MEMORY_STRICT_UNSUPPORTED` when a Rate Limit sets `enforcement: 'strict'`. Set `rateLimit: { driver: 'memory' }` to keep memory counts with KV on. An explicit `rateLimit: { driver: 'kv' }` asks for shared counts, so the build fails with `RATE_LIMIT_KV_STORE_UNSUPPORTED` when the KV store cannot share them, for example on `fs-lite`. `vite dev` still counts in memory. `driver: 'kv'` works on every host. It fails the config with `VITE_HUB_R0144` when the app has no KV store. Without ViteHub, use [`kvRateLimitDriver()`](/docs/rate-limit/server-api#use-a-direct-driver) with any KV store. The `kv` driver counts rejected requests too, see [KV limits](/docs/rate-limit/limits-and-errors#kv-limits).
+Builds counting in memory warn, and fail with `RATE_LIMIT_MEMORY_STRICT_UNSUPPORTED` if any Rate Limit uses `enforcement: 'strict'`. Set `rateLimit: { driver: 'memory' }` to stay in memory even with KV enabled. Explicit `rateLimit: { driver: 'kv' }` requires a shared KV store (failing with `RATE_LIMIT_KV_STORE_UNSUPPORTED` on `fs-lite` or `VITE_HUB_R0144` without KV), works on every host, and still uses memory in `vite dev`. Without ViteHub, pass any KV store to [`kvRateLimitDriver()`](/docs/rate-limit/server-api#use-a-direct-driver). See [KV limits](/docs/rate-limit/limits-and-errors#kv-limits).
 
 ## Deploy to Vercel
 

@@ -1,6 +1,6 @@
 {
   "name": "vite-hub",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "The cohesive ViteHub framework distribution for Vite applications and agents.",
   "keywords": [
     "agent",
@@ -38,7 +38,11 @@
   "type": "module",
   "sideEffects": [
     "./dist/bin.js",
-    "./dist/ui/styles.css"
+    "./dist/ui/styles.css",
+    "./dist/ui/styles/chat.css",
+    "./dist/ui/styles/comments.css",
+    "./dist/ui/styles/core.css",
+    "./dist/ui/styles/workspace.css"
   ],
   "types": "./dist/index.d.ts",
   "exports": {
@@ -346,6 +350,21 @@
       "types": "./dist/comments/testing.d.ts",
       "import": "./dist/comments/testing.js",
       "default": "./dist/comments/testing.js"
+    },
+    "./compress": {
+      "types": "./dist/compress.d.ts",
+      "import": "./dist/compress.js",
+      "default": "./dist/compress.js"
+    },
+    "./compress/url": {
+      "types": "./dist/compress/url.d.ts",
+      "import": "./dist/compress/url.js",
+      "default": "./dist/compress/url.js"
+    },
+    "./compress/vue": {
+      "types": "./dist/compress/vue.d.ts",
+      "import": "./dist/compress/vue.js",
+      "default": "./dist/compress/vue.js"
     },
     "./connections": {
       "types": "./dist/connections.d.ts",
@@ -1052,6 +1071,10 @@
       "default": "./dist/page/pill.iife.js"
     },
     "./ui/styles.css": "./dist/ui/styles.css",
+    "./ui/styles/chat.css": "./dist/ui/styles/chat.css",
+    "./ui/styles/comments.css": "./dist/ui/styles/comments.css",
+    "./ui/styles/core.css": "./dist/ui/styles/core.css",
+    "./ui/styles/workspace.css": "./dist/ui/styles/workspace.css",
     "./tsconfig": "./tsconfig.json",
     "./console/ui": {
       "types": "./dist/console/ui.d.ts",
@@ -1183,8 +1206,8 @@
     "@tiptap/starter-kit": "catalog:realtime",
     "@tiptap/vue-3": "catalog:realtime",
     "@tiptap/y-tiptap": "catalog:realtime",
-    "@ui-sdk/core": "0.1.0-beta.20",
-    "@ui-sdk/vue": "0.1.0-beta.20",
+    "@ui-sdk/core": "0.1.0-beta.25",
+    "@ui-sdk/vue": "0.1.0-beta.25",
     "@vercel/sandbox": "catalog:sandbox",
     "@vite-hub/agent": "workspace:*",
     "@vite-hub/auth": "workspace:*",
@@ -1194,6 +1217,7 @@
     "@vite-hub/choices": "workspace:*",
     "@vite-hub/cms": "workspace:*",
     "@vite-hub/comments": "workspace:*",
+    "@vite-hub/compress": "workspace:*",
     "@vite-hub/connections": "workspace:*",
     "@vite-hub/content": "workspace:*",
     "@vite-hub/daemon": "workspace:*",
@@ -1285,6 +1309,7 @@
     "@vite-hub/choices": "workspace:*",
     "@vite-hub/cms": "workspace:*",
     "@vite-hub/comments": "workspace:*",
+    "@vite-hub/compress": "workspace:*",
     "@vite-hub/connections": "workspace:*",
     "@vite-hub/content": "workspace:*",
     "@vite-hub/daemon": "workspace:*",
@@ -1402,6 +1427,9 @@
       "optional": true
     },
     "@vite-hub/comments": {
+      "optional": true
+    },
+    "@vite-hub/compress": {
       "optional": true
     },
     "@vite-hub/connections": {

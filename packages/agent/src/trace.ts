@@ -76,7 +76,9 @@ function traceMessages(messages: Message[]): Message[] {
           const parsed = new URL(part.url, "http://vitehub.local")
           if (["http:", "https:"].includes(parsed.protocol) && !parsed.username && !parsed.password && !parsed.search && !parsed.hash) url = part.url
         }
-        catch {}
+        catch {
+          url = undefined
+        }
       }
       return { type: part.type, id: part.id, mediaType: part.mediaType, name: part.name, size: part.size, ...(url ? { url } : {}) }
     }),

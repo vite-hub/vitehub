@@ -2,12 +2,6 @@
 import ConsoleDialog from "./console-dialog.vue"
 import Icon from "./console-icon.vue"
 import { Button } from "@ui-sdk/vue/button"
-/**
- * A dialog that asks before an action that changes data, such as deleting a key or cancelling a run: a title, one
- * paragraph that says what happens, Cancel, and the action. `destructive` makes the action red and the dialog an
- * `alertdialog`. The default slot replaces the paragraph when the body needs markup, such as a key in code. The width
- * comes from the Console's `modal` app config, like every Console dialog.
- */
 withDefaults(
   defineProps<{
     cancelLabel?: string;

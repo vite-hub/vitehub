@@ -166,7 +166,9 @@ export function clientRegistrations(options: { now: () => number, request: typeo
     try {
       value = JSON.parse(stored.value)
     }
-    catch {}
+    catch {
+      // Corrupted stored client JSON fails schema validation below.
+    }
     const client = v.safeParse(storedClientSchema, value)
     return { ...(client.success ? { client: client.output } : {}), revision: stored.revision ?? null }
   }

@@ -7,11 +7,11 @@ A keyed `kv` call, such as `kv.get()` or `kv.set()`, returns `KV_INVALID_KEY`.
 
 ## Why it happens
 
-The key is empty, such as `''` or `':'`, has a `.` or `..` segment, such as `'a/../b'`, or has a NUL character (`\u0000`) anywhere in the input. Both `/` and `:` separate segments. KV returns this code before any provider call. Older versions could pass keys with NUL characters to the provider: Redis can keep them, `fs-lite` and Postgres reject them, and libSQL cuts the key at the NUL character.
+The key is empty, such as `''` or `':'`, has a `.` or `..` segment, such as `'a/../b'`, has a NUL character (`\u0000`) anywhere in the input, or contains an unpaired UTF-16 surrogate. Both `/` and `:` separate segments. KV returns this code before any provider call. Older versions could pass keys with NUL characters to the provider: Redis can keep them, `fs-lite` and Postgres reject them, and libSQL cuts the key at the NUL character.
 
 ## Fix it
 
-Use a key such as `users:alice`. For request text, use `` `users:id-${encodeURIComponent(text)}` ``. The `id-` prefix keeps the last segment valid even when `text` is empty, `.` or `..`, and `encodeURIComponent()` writes a NUL character as `%00`.
+Use a key such as `users:alice`. For well-formed request text, use `` `users:id-${encodeURIComponent(text)}` ``. The `id-` prefix keeps the last segment valid even when `text` is empty, `.` or `..`, and `encodeURIComponent()` writes a NUL character as `%00`.
 
 ## Migrate keys before you upgrade
 

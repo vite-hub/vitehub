@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import type { Dir } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -80,6 +80,28 @@ it("releases a filesystem iterator that finishes opening after disposal", async 
   }
   finally {
     opening.resolve()
+    await driver.dispose?.()
+    await rm(base, { recursive: true, force: true })
+  }
+})
+
+it.each(["first", "resumed"])("closes the directory when metadata on the %s page is invalid", async (page) => {
+  const base = await mkdtemp(join(tmpdir(), "vitehub-kv-invalid-metadata-"))
+  const driver = await createFsLiteKVDriver({ base, driver: "fs-lite" })
+  try {
+    for (const key of ["one", "two"]) await driver.setItem?.(key, "value", { metadata: { size: 5 } })
+    const cursor = page === "resumed" ? (await driver.listKeys({ limit: 1 })).cursor : undefined
+    if (page === "resumed") expect(cursor).toBeDefined()
+
+    const metadata = join(base, ".unstorage-tmp-vitehub-flat-v1", "metadata")
+    for (const file of await readdir(metadata)) await writeFile(join(metadata, file), "{")
+
+    await expect(driver.listKeys({ cursor, limit: 1 })).rejects.toBeInstanceOf(SyntaxError)
+    expect(filesystem.opened).toHaveLength(1)
+    await expect(filesystem.opened[0]!.read()).rejects.toMatchObject({ code: "ERR_DIR_CLOSED" })
+    if (cursor) await expect(driver.listKeys({ cursor, limit: 1 })).rejects.toMatchObject({ code: "KV_INVALID_CURSOR" })
+  }
+  finally {
     await driver.dispose?.()
     await rm(base, { recursive: true, force: true })
   }

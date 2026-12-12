@@ -90,7 +90,7 @@ export function defineQueueConformanceSuite(host: QueueConformanceHost): void {
         stats: async () => await host.queue("flags").stats(),
         transaction: async () => await inTransaction(async transaction => await host.queue("flags").send({}, { transaction })),
       },
-      facts: ["batch", "deadLetter"],
+      facts: ["batch", "deadLetter", "jobClaims"],
       primitive: "QUEUE",
     })
 

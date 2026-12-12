@@ -4,7 +4,7 @@ description: The ViteHub MCP tools and `vitehub` CLI commands that do what the C
 navigation: false
 ---
 
-The Console, the ViteHub MCP, and the `vitehub` CLI run the same operations for who can open a site and who can comment on it, with the same permission rules. The CLI namespace is `access`. Every operation takes `id` (the app id from `list_apps`) and an optional `team`. No operation needs an OAuth scope.
+The Console, ViteHub MCP, and `vitehub` CLI expose the same site and comments access operations with identical permissions. The CLI namespace is `access`. Every operation takes `id` (the app id from `list_apps`) and optional `team`, with no OAuth scope required.
 
 ## Site access
 
@@ -16,7 +16,7 @@ The app's own Site access policy decides what you see and what you give. A perso
 | `access.site-invite` | `invite_site_guest` | `vitehub access site-invite <id> <name> --grants a,b` | Write |
 | `access.site-revoke-invite` | `revoke_site_invite` | `vitehub access site-revoke-invite <id> <invite>` | Destructive |
 | `access.site-revoke-session` | `revoke_site_session` | `vitehub access site-revoke-session <id> <session>` | Destructive |
-| `access.site-phone-link` | — | `vitehub access site-phone-link <id>` | Write |
+| `access.site-phone-link` | None | `vitehub access site-phone-link <id>` | Write |
 
 `site-invite` answers with a link that the guest opens once. Guests never get the `console` role.
 

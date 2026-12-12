@@ -8,14 +8,14 @@ icon: i-lucide-circle-alert
 
 ## Storage and security
 
-- Grants are encrypted with AES-GCM and the encryption key. Each row stores the key id. With a different key, the status is `needs-reconnect`.
-- The connect flow uses PKCE (`S256`), a one-time ticket that expires after 10 minutes, and a `state` cookie. Tokens never go to the browser or the CLI.
-- Connect, callback, and management routes exist in dev, and in production only with `connections: { management: true }` or `{ management: { actor } }`. Each route checks the `actor` policy of the app, or a Console key signature when there is no `actor`. See [Management routes](/docs/connections/server-api#management-routes).
-- Without `management`, production serves only the callback of sign-ins that the Console starts. See [Manage Connections](/docs/console/sections#content-and-people).
-- When the Console fallback returns `404 CONSOLE_NOT_FOUND` to a CLI management request, the CLI reports `CONNECTIONS_CLI_MANAGEMENT_OFF`. An uncoded `404` (for example, when the Console is disabled) can also come from an actor, so the CLI only suggests checking whether the route is mounted if the response gives no fix. To mount the route, set `connections: { management: true }`, then build and deploy again.
-- The OAuth callback accepts a `state` once, only from the browser and manager that started the flow.
-- The routes keep the Vite `base` in management, connect, callback, and return URLs.
-- A database lease lets only one request refresh a rotating refresh token.
+- Connections encrypt grants with AES-GCM and store the key id on each row. Changing keys sets the status to `needs-reconnect`.
+- The connect flow uses PKCE (`S256`), a 10-minute one-time ticket, and a `state` cookie. Tokens never reach the browser or CLI.
+- Connect, callback, and management routes mount in dev, and in production only with `connections: { management: true }` or `{ management: { actor } }`. Each route enforces your `actor` policy, or a Console key signature if no `actor` is set. See [Management routes](/docs/connections/server-api#management-routes).
+- Without `management`, production serves only callbacks for Console-initiated sign-ins. See [Manage Connections](/docs/console/sections#content-and-people).
+- If the Console fallback returns `404 CONSOLE_NOT_FOUND` to a CLI management request, the CLI reports `CONNECTIONS_CLI_MANAGEMENT_OFF`. Uncoded `404` responses (for example when Console is disabled) can come from an actor, so the CLI suggests checking route mounting only when the response has no fix. Set `connections: { management: true }`, rebuild, and redeploy to mount it.
+- OAuth callbacks accept each `state` once, from the same browser and manager that started the flow.
+- All management, connect, callback, and return URLs preserve Vite `base`.
+- A database lease serializes rotating refresh-token refreshes.
 
 ## Errors
 

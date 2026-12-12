@@ -1,94 +1,60 @@
 ---
 title: Schedule
 layout: landing
+landingTemplate: v2
 navigation.title: Overview
 description: Run server code on a schedule as native cron on Cloudflare, Vercel, or Netlify, or inside a long-running Node process.
 navigation.order: 1
 icon: i-lucide-calendar-clock
 ---
 
-::product-hero{headline="Run server code on a recurring schedule." tagline="Define cron files in `server/schedules`, or start a cron-less file with `useSchedule(name).start()`." hosts="Cloudflare, Vercel, Netlify, Node, Docker"}
+::product-hero{install="vitehub add schedule" headline="Run server code on a recurring schedule." tagline="Define cron files with `defineSchedule()` or start timers from code with `useSchedule()` from `vite-hub/schedule`."}
   :landing-demo{name="schedule"}
 ::
 
-::code-tree{feature="schedule"}
-```ts [server/schedules/daily-report.ts]
-import { defineSchedule } from 'vite-hub/schedule'
+Run recurring server jobs with cron.
 
-// Runs every day at 08:00 UTC.
-export default defineSchedule({
-  cron: '0 8 * * *',
-  run({ scheduledAt }) {
-    console.log('Report for', scheduledAt.toISOString())
-  },
-})
-```
+## Use it when
 
-:::framework{name="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    host: 'node',
-    // Keeps Schedule Run history across restarts
-    kv: true,
-    // Checks for due schedules every minute
-    schedule: true,
-  },
-})
-```
-:::
-:::framework{name="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
+| You need | Use |
+| --- | --- |
+| Recurring cron jobs or user-scheduled timers | Schedule |
+| Event-driven background jobs after a request | [Queue](/docs/queue) |
+| Multi-step durable runs with status checks | [Workflows](/docs/workflows) |
 
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'node',
-      // Keeps Schedule Run history across restarts
-      kv: true,
-      // Checks for due schedules every minute
-      schedule: true,
-    }),
-  ],
-})
-```
-:::
+## Hosts
+
+::support-matrix{rows="schedule"}
 ::
 
-## Pick it when
+## What you get
 
-Pick Schedule for clock triggers. Pick Queue for background jobs, or Workflows for durable multi-step runs.
+- [One file per schedule](/docs/schedule/configure#define-a-static-schedule): add files in `server/schedules`. Cron uses UTC unless you set an IANA `timeZone` literal.
+- [Start from code](/docs/schedule/server-api#start-a-schedule-from-code): omit `cron` and call `useSchedule(name).start()` for user timers backed by Workflow.
+- [Retries and timeouts](/docs/schedule/configure#schedule-definition-options): set `retries` and `timeout` per file across all hosts.
+- [Manual runs](/docs/schedule/hosts#run-and-inspect-schedules-during-development): run any static schedule on demand with `vitehub schedule run <name>` unless `manual: false`.
+- [Shared leases](/docs/schedule/configure#run-on-more-than-one-server): Node replicas coordinate through the Default Database while a lease is held. Make external effects idempotent.
 
-::product-features
-  :::product-feature-item{title="One file per schedule" icon="i-lucide-file-code-2" to="/docs/schedule/configure#define-a-static-schedule"}
-  Add a file in `server/schedules`. Cron uses UTC unless you set an IANA `timeZone` literal. Failed runs do not retry.
-  :::
+## Limits
 
-  :::product-feature-item{title="Test without waiting" icon="i-lucide-play-circle" to="/docs/schedule/configure#schedule-definition-options"}
-  In the dev server with Nitro, run static schedules with `vitehub schedule run` or the Console, unless `manual: false`.
-  :::
+- Process Runtime defaults to one-minute polling and 30-day KV retention, keeping the latest repeating run per schedule and source. `list()` returns 1–100 items per page.
+- Started schedules require `@vite-hub/workflow`, run cron schedules in 6-hour windows, and are unsupported on Netlify and Deno.
+- Vercel requires `CRON_SECRET`; Hobby runs crons at most once a day. Retries wait inside one host invocation.
 
-  :::product-feature-item{title="Start schedules from code" icon="i-lucide-calendar-clock" to="/docs/schedule/server-api#start-a-schedule-from-code"}
-  Omit `cron` and call `useSchedule(name).start()`. Needs persistent KV to survive restarts. Node and Cloudflare tested.
-  :::
-
-  :::product-feature-item{title="Host cron or Node process" icon="i-lucide-cloud-cog" to="/docs/schedule/hosts#provider-output"}
-  Cloudflare and Vercel are live-tested; Vercel needs `CRON_SECRET`. Netlify and Deno are experimental. Node needs a long-running process.
-  :::
-::
+See [Schedule hosts](/docs/schedule/hosts) and [Schedule errors](/docs/schedule/server-api#errors).
 
 ## Next
 
 - [Schedule your first task](/docs/schedule/get-started)
 - [Read the Schedule server API](/docs/schedule/server-api)
+- [Run OS timers](/docs/schedule/os-timers)
 
 ::agent-only
-Use Schedule for recurring wakeups or static cron declarations. When users pick the time, such as reminders, define the Schedule without `cron` and call `useSchedule(name).start({ at | cron, timeZone, payload })` from `vite-hub/schedule`. A scheduled run should hand off to idempotent application or Agent work.
+Import `defineSchedule` and `useSchedule` from `vite-hub/schedule`. Enable with `vitehub add schedule` (`schedule: true` in `vitehub()`).
 
-Keep the schedule definition separate from the work it starts. Use a stable key and record the last completed run when the action must not repeat.
+Place Schedule Definitions in `server/schedules/<name>.ts`. Write `cron` and `timeZone` as string literals so the build can generate host cron config. For user-picked times, omit `cron`, enable `workflow: true` with `@vite-hub/workflow`, and call `useSchedule(name).start({ at | cron, timeZone, payload })`.
 
-Prove one manual run, one scheduled wake, retry or overlap behavior, and the terminal state. Inspect generated cron or provider output.
+`useSchedule()` methods return `[error, data]`. Key codes: `SCHEDULE_NOT_STARTABLE`, `SCHEDULE_NOT_FOUND`, `SCHEDULE_OPERATION_UNSUPPORTED`, `SCHEDULE_PAYLOAD_INVALID`, `SCHEDULE_WORKFLOW_MISSING`, `SCHEDULE_CRON_UNSUPPORTED`. Check `useSchedule(name).capabilities` before calling host-dependent methods.
+
+Test manually with `vitehub schedule run <name>` and inspect runs with `vitehub schedule runs list`.
 ::

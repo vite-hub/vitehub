@@ -16,7 +16,7 @@ import type { Codemod } from "./types.ts"
 /**
  * Every available codemod. Add a new codemod here to make the CLI list and run it. NuxtHub runs first: it renames
  * hub to vitehub in place and picks the host from the Wrangler config, and the others add to that vitehub key.
- * `nuxt-server-imports` runs last and detects again after the others, so it imports the helpers that they wrote.
+ * Keep `nuxt-server-imports` after the codemods that add helper calls. It scans for those calls again after edits.
  */
 export const codemods: readonly Codemod[] = [
   nuxthub,

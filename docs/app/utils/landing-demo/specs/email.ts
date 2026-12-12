@@ -60,7 +60,8 @@ const spec: CodeResultSpec = {
       "req": "POST /api/welcome · to: 'ada@'",
       "status": "error",
       "tone": "err",
-      "body": "EMAIL_INVALID_MESSAGE · not retried"
+      "body": "EMAIL_INVALID_MESSAGE · not retried",
+      "note": "Email never retries. Put retry rules in Queue."
     }
   ],
   "primaryFiles": {

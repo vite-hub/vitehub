@@ -49,7 +49,6 @@ it.each([
   for (const name of ["UAlert", "UIcon", "UPopover", "UTooltip"]) app.component(name, slot)
   app.component("UButton", button)
   app.component("UTabs", tabs)
-  // SAFETY: This test runs in happy-dom, whose window is the global scope.
   const { document } = globalThis as unknown as Pick<Window, "document">
   const container = document.createElement("div")
   document.body.append(container)
@@ -74,7 +73,6 @@ it("shows the grid as a list of controls and exposes the picked file", async () 
   for (const name of ["UAlert", "UIcon", "UPopover", "UTooltip"]) app.component(name, slot)
   app.component("UButton", button)
   app.component("UTabs", tabs)
-  // SAFETY: This test runs in happy-dom, whose window is the global scope.
   const { document } = globalThis as unknown as Pick<Window, "document">
   const container = document.createElement("div")
   document.body.append(container)

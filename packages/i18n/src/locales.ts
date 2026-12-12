@@ -66,7 +66,7 @@ export function parseAcceptLanguage(header: string | null | undefined): string[]
   return header.split(",")
     .map((part, index) => {
       const [tag = "", ...params] = part.trim().split(";")
-      const q = params.map(param => param.trim()).find(param => param.startsWith("q="))
+      const q = params.map(param => param.trim()).find(param => /^q=/i.test(param))
       const quality = q ? Number(q.slice(2)) : 1
       return { tag: tag.trim(), quality: Number.isFinite(quality) ? quality : 0, index }
     })

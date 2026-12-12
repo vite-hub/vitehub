@@ -1,134 +1,58 @@
 ---
 title: Channels
 layout: landing
+landingTemplate: v2
 navigation.title: Overview
 description: One connection to Slack, Teams, Stripe, or any HTTP sender, for messages in both directions.
 navigation.order: 1
 icon: i-lucide-send
 ---
 
-::product-hero{headline="Receive webhooks and send chat messages from one file." tagline="Verify signed webhooks and drop repeats in `server/channels`. Send to Slack, Teams, Discord, or Telegram." hosts="Node, Docker, Cloudflare, Vercel"}
+::product-hero{install="vitehub add channels" headline="Receive webhooks and send chat messages." tagline="Define channels in `server/channels/` with `vite-hub/channels` and send replies with `useChannel()` from `vite-hub/channels/server`."}
   :landing-demo{name="channels"}
 ::
 
-::code-tree
-```ts [server/channels/stripe.ts] fragment
-import { defineChannel } from 'vite-hub/channels'
-import { stripe } from 'vite-hub/channels/adapters'
-import { useQueue } from 'vite-hub/queue'
+## Use it when
 
-// The file name makes this the "stripe" Channel.
-export default defineChannel({
-  // Checks Stripe-Signature with STRIPE_WEBHOOK_SECRET
-  adapter: stripe(),
-  on: {
-    // Runs once per Stripe event ID, after ViteHub stores it.
-    // A failed Result retries the event.
-    'checkout.session.completed': event =>
-      useQueue('fulfil').send(event.data),
-  },
-})
-```
+| You need | Use |
+| --- | --- |
+| Stored inbound webhooks and two-way chat platforms | Channels |
+| Outbound signed webhooks with debounce and retries | [Webhooks](/docs/webhooks) |
+| Live updates pushed to many browser clients | [Realtime](/docs/realtime) |
 
-```ts [server/queues/fulfil.ts]
-import type { StripeEvent } from 'vite-hub/channels/adapters'
-import { defineQueue } from 'vite-hub/queue'
+## Hosts
 
-export default defineQueue<StripeEvent>({
-  run: async ({ payload }) => {
-    // Fulfil the order of payload.data.object
-    console.log('fulfil', payload.data.object.id)
-  },
-})
-```
-
-```ts [server/channels/slack.ts]
-import { createSlackAdapter } from '@chat-adapter/slack'
-import { slack } from 'vite-hub/channels/adapters'
-import { defineChannel } from 'vite-hub/channels'
-
-// The Agent that lists "slack" answers its messages.
-export default defineChannel({
-  adapter: slack({ adapter: createSlackAdapter() }),
-})
-```
-
-```ts [server/agents/support.ts]
-import { defineAgent } from 'vite-hub/agent'
-
-export default defineAgent({
-  channels: ['slack'],
-  driver: { model: 'openai/gpt-5.1-mini' },
-})
-```
-
-```ts [server/api/deploys.post.ts] fragment
-import { defineEventHandler } from 'vite-hub/server'
-import { useChannel } from 'vite-hub/channels/server'
-
-export default defineEventHandler(async () => {
-  // Send through the same Channel from any server code
-  const [error, receipt] = await useChannel('slack')
-    .send('Deploy finished.', { recipient: 'slack:C0123:' })
-  // A failed send returns an error, not a throw
-  if (error) throw error
-  return receipt
-})
-```
-
-:::framework{name="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { queue: true },
-})
-```
-:::
-:::framework{name="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ queue: true })],
-})
-```
-:::
+::support-matrix{rows="channels"}
 ::
 
-## Pick it when
+The matrix shows Agent routes. [Compare Channel adapters](/docs/channels/hosts).
 
-Pick Channels for stored webhooks and chat. Pick Webhooks to send events, `verifyWebhook()` to check signatures, or Email. A Channel is not pub/sub: it connects one platform, so use [Realtime](/docs/realtime) to push live updates to many clients.
+## What you get
 
-::product-features
-  :::product-feature-item{title="Verify and deduplicate webhooks" icon="i-lucide-webhook" to="/docs/channels/server-api#receive-webhooks"}
-  Channels checks the signature through Webhooks, keeps delivery IDs in the Database, and retries handlers on a Queue. No Agent needed.
-  :::
+- [Verified inbound webhooks](/docs/channels/server-api#receive-webhooks): verify signatures, store delivery IDs in the Database, and drop repeats. Enable [Queue](/docs/queue) for standalone handler retries; otherwise handlers run inline and failures return HTTP 503.
+- [Handlers, Queues, or Agents](/docs/channels/server-api#start-a-trigger-from-code): route incoming events to handlers, Queues, Workflows, triggers, or Agents.
+- [Outbound sends with receipts](/docs/channels/server-api#send-a-message): `useChannel().send()` returns `[error, receipt]` with optional `idempotencyKey` and `interval` pacing.
+- [Platform capability checks](/docs/channels/hosts#check-a-flag-before-you-call): await `loadCapabilities()`, handle any error, then check the returned flags before calling `send`, `thread`, `update`, `delete`, or `react`.
+- [Agent Capability](/docs/channels/agent-capability): let Agents post and reply through the same Channel definitions.
 
-  :::product-feature-item{title="Trigger handlers or Agents" icon="i-lucide-workflow" to="/docs/channels/server-api#start-a-trigger-from-code"}
-  Target handlers, Queues, Workflows, or Agents. `sendChannelTrigger()` needs a persistent server with SQLite or libSQL State.
-  :::
+## Limits
 
-  :::product-feature-item{title="Send without silent retries" icon="i-lucide-send" to="/docs/channels/server-api#send-through-a-chat-adapter"}
-  `useChannel().send()` returns `[error, receipt]`. Outbound-only skips `@vite-hub/agent`. `thread` and `idempotencyKey` need KV for chat adapters.
-  :::
+- Channels-managed `idempotencyKey` receipts replay for 1 year, and an in-flight Database claim expires after 5 minutes.
+- `stripe()` checks signed timestamps with a 5-minute default tolerance.
+- `useChannel().send()` never retries silently. Chat adapter `thread` and `idempotencyKey` require KV.
 
-  :::product-feature-item{title="Log metadata, not text" icon="i-lucide-scroll-text" to="/docs/channels/server-api#send-a-message"}
-  Logs omit text and options. Scrub adapter errors. Secrets stay in Server Env. Agent routes have no live smoke.
-  :::
-::
+See [Channel errors](/docs/channels/server-api#errors).
 
 ## Next
 
 - [Build a Channel](/docs/channels/get-started)
 - [Read the server API](/docs/channels/server-api)
-- [Add Agent tools](/docs/channels/agent-capability)
-- [Compare platforms](/docs/channels/hosts)
+- [Compare platform adapters](/docs/channels/hosts)
 
 ::agent-only
-A Channel is one connection to a platform, defined once in `server/channels/<name>.ts` with `defineChannel({ adapter, on })` from `vite-hub/channels`. Use it for both directions: inbound webhooks go to the `on` targets (a handler, a Queue or Workflow through a handler, or a `defineChannelTrigger()`), or to the Agent that lists the Channel in `defineAgent({ channels: ['name'] })`. Outbound messages go through `useChannel(name).send()` from any server code. `sendChannelTrigger(name, trigger, input)` starts a trigger from code, such as a Schedule, with the same delivery rules as a webhook.
+A Channel is one connection to a platform, defined once in `server/channels/<name>.ts` with `defineChannel({ adapter, on })` from `vite-hub/channels`. Turn Channels on with `vitehub add channels`. Use it for both directions: inbound webhooks go to the `on` targets (a handler, a Queue or Workflow through a handler, or a `defineChannelTrigger()`), or to the Agent that lists the Channel in `defineAgent({ channels: ['name'] })`. Outbound messages go through `useChannel(name).send()` from `vite-hub/channels/server`. `sendChannelTrigger(name, trigger, input)` starts a trigger from code, such as a Schedule, with the same delivery rules as a webhook. Call it from the persistent server that hosts the Channel and runs the Agent webhook queue with SQLite or libSQL Agent State.
 
-Import `defineChannel()` and `defineChannelTrigger()` from `vite-hub/channels`, and every adapter from `vite-hub/channels/adapters`: `stripe()` or `webhook({ signature, secret })` for HTTP senders, `bluesky({ connection })` for a Bluesky account, and `slack()`, `teams()`, `discord()`, `telegram()`, `github()`, or `gmail()` for chat, forge, and mail. An app with only outbound Channels, such as a custom `{ kind, send }` adapter, needs no `@vite-hub/agent`. Files in `server/channels/` turn Channels on. Install `@vite-hub/channels`. An inbound Channel gets its webhook route without an option. With `@vite-hub/agent` installed, the Agent serves the route instead and adds Agent triggers. Keep secrets in Server Env: a string `secret` is the name of the server variable, such as `webhook({ signature: 'github', secret: 'PREFECT_WEBHOOK_SECRET' })`, and the signature names follow Webhooks. Never parse or verify a webhook by hand. To only check the signature in a plain route, without Agents, use `verifyWebhook(event, { provider: 'stripe', secret: 'STRIPE_WEBHOOK_SECRET' })` from `vite-hub/env`.
+Import `defineChannel()` and `defineChannelTrigger()` from `vite-hub/channels`, and every adapter from `vite-hub/channels/adapters`: `stripe()` or `webhook({ signature, secret })` for HTTP senders, `bluesky({ connection })` for a Bluesky account, and `slack()`, `teams()`, `discord()`, `telegram()`, `github()`, or `gmail()` for chat, forge, and mail. An app with only outbound Channels, such as a custom `{ kind, send }` adapter, needs no `@vite-hub/agent`. Keep secrets in Server Env: a string `secret` is the name of the server variable, and signature names follow Webhooks. Never parse or verify a webhook by hand. To only check the signature in a plain route without Agents, use `verifyWebhook()` from `vite-hub/env`.
 
 Prove one signed delivery reaching its target, one duplicate that does not run twice, and one outbound send with its receipt.
 ::

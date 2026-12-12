@@ -94,7 +94,7 @@ async function formTools(context: AgentCapabilityContext, forms: Map<string, Cha
             fields,
           }
         }
-        const { card, fallbackText } = channelFormCard(form, message)
+        const { card, fallbackText } = await channelFormCard(form, message)
         cards.push({ kind: "reply", payload: { card, markdown: fallbackText } })
         return {
           status: "asked",

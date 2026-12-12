@@ -54,7 +54,7 @@ import { dailyPassResumeAt, nextReviewPushBudget, repairPushAllowance, type Prog
 import { createForgeQuota, createProviderQuota, isProviderFailure, isProviderRateLimit } from "./provider-quota.ts";
 import { baseFixedSinceFailure, staleBaseOverlap, type BaseFreshnessReader } from "./base-freshness.ts";
 import { currentActionRuns, failedOwnActions, inheritedBypassSafety, inheritedCheckEvaluation, jobFailureFacts, parseFailedActionOutput, sameActionFailure, unrelatedFailureWait, type FailedActionOutput, type FailureCause, type InheritedCheckEvaluation, type JobFailureFacts } from "./ci-attribution.ts";
-import { nonDefaultBase, stackRetargetBase, directMergeBranchSafety, sameRepositoryBranches, stackChildBaseDeletion, foldParent, foldMethod, headInBaseRepository, isForkHead, runsOnPush } from "./stack.ts";
+import { nonDefaultBase, stackRetargetBase, resolveStackRetargetBase, directMergeBranchSafety, sameRepositoryBranches, stackChildBaseDeletion, foldParent, foldMethod, headInBaseRepository, inGitHubStack, isForkHead, nativeStackCleanupBlocker, nativeStackTrunkBlocker, openStackParent, runsOnPush } from "./stack.ts";
 import { babysitterModelAdmission, type BabysitterAdmissionResult } from "./admission.ts";
 import { boundedMergeReady } from "./merge-ready.ts";
 import { createBabysitterInstaller } from "./install.ts";
@@ -1213,11 +1213,17 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       let branchSafety = directMergeBranchSafety(repositorySettings, live, children);
       const parentBase = isRuntimeRecord(live) && isRuntimeRecord(live.base) && hasRuntimeType(live.base.ref, "string") ? live.base.ref : undefined;
       if (!pending && parentBase && branchSafety === stackChildBaseDeletion) {
+        const text = nativeStackCleanupBlocker(live, children, parentBase);
+        if (text) {
+          mergeSkipped(text);
+          await pullRequestInbox.finish(claim, { text, wait: await externalWait(snapshot, undefined, "native-stack-trunk") });
+          return "blocked";
+        }
         const retargeted: number[] = [];
         try {
           for (const child of children) {
             if (!isRuntimeRecord(child) || String(child.state).toLowerCase() !== "open" || !isRuntimeRecord(child.base) || child.base.ref !== snapshot.pr?.head?.ref
-              || !Number.isSafeInteger(child.number)) continue;
+              || !Number.isSafeInteger(child.number) || inGitHubStack(child)) continue;
             await pullRequestInbox.setMeta(`stack-dependency:${repository}#${child.number}`, number);
             await provider.request("PATCH", `/repos/${repository}/pulls/${child.number}`, { body: { base: parentBase }, signal });
             retargeted.push(child.number as number);
@@ -1750,7 +1756,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   }
 
   /** Moves a stacked PR to the default branch after its parent merged there, or to the open branch its parent folded into. */
-  async function retargetMergedStackBase(claim: Claim, signal: AbortSignal): Promise<{ from: string; to: string } | { parent: number; ownsBase: boolean } | undefined> {
+  async function retargetMergedStackBase(claim: Claim, signal: AbortSignal): Promise<{ from: string; to: string } | { parent: number; ownsBase: boolean } | { blocked: string } | undefined> {
     const snapshot = claim.snapshot;
     const pr = snapshot.pr;
     const dependency = await pullRequestInbox.metaNumber(`stack-dependency:${snapshot.repository}#${snapshot.number}`);
@@ -1761,26 +1767,19 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     const target = pr && nonDefaultBase(pr);
     if (!pr || !target) return undefined;
     const { base, owner } = target;
-    const parents = await readPulls(snapshot.repository, { state: "all", head: `${owner}:${base}`, limit: 10 }, signal);
-    let to = stackRetargetBase(pr, parents);
-    for (let hop = 0; to && to !== pr.base?.repo?.default_branch; hop++) {
-      const branch: string = to;
-      if (hop === 10) { to = undefined; break; }
-      const owners = await readPulls(snapshot.repository, { state: "all", head: `${owner}:${branch}`, limit: 10 }, signal);
-      if (owners.some(value => isRuntimeRecord(value) && String(value.state).toLowerCase() === "open" && isRuntimeRecord(value.head) && value.head.ref === branch)) break;
-      to = stackRetargetBase({ ...pr, base: { ...pr.base, ref: branch } }, owners);
-    }
+    const readParents = (branch: string) => readPulls(snapshot.repository, { state: "all", head: `${owner}:${branch}`, limit: 10 }, signal);
+    const parents = await readParents(base);
+    const to = await resolveStackRetargetBase(pr, parents, readParents);
     if (!to) {
-      const open = parents.filter(value => isRuntimeRecord(value) && String(value.state).toLowerCase() === "open" && Number.isSafeInteger(value.number)
-        && isRuntimeRecord(value.head) && value.head.ref === base);
-      const parent = open[0];
-      return isRuntimeRecord(parent) && hasRuntimeType(parent.number, "number") ? { parent: parent.number, ownsBase: open.length === 1 } : undefined;
+      const parent = openStackParent(base, parents);
+      return parent && { ...parent, ownsBase: parent.ownsBase && !inGitHubStack(await readPull(snapshot.repository, snapshot.number, signal)) };
     }
     const live = await readPull(snapshot.repository, snapshot.number, signal);
-    if (!isRuntimeRecord(live) || String(live.state).toLowerCase() !== "open"
-      || !isRuntimeRecord(live.base) || live.base.ref !== base
-      || !isRuntimeRecord(live.head) || live.head.sha !== pr.head?.sha
-      || !await pullRequestInbox.isClaimCurrent(claim)) {
+    const current = isRuntimeRecord(live) && String(live.state).toLowerCase() === "open" && isRuntimeRecord(live.base) && live.base.ref === base
+      && isRuntimeRecord(live.head) && live.head.sha === pr.head?.sha && await pullRequestInbox.isClaimCurrent(claim);
+    const blocked = current && nativeStackTrunkBlocker(live, base, to);
+    if (blocked) return { blocked };
+    if (!current || inGitHubStack(live)) {
       await pullRequestInbox.hydrate(claim, { refresh: true });
       throw new DOMException("Stack child changed before retargeting.", "AbortError");
     }
@@ -2136,7 +2135,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         };
         let placementLease: BabysitterPlacementLease | undefined;
         let workspaceEntry: PullRequestWorkspaceEntry | undefined;
-        const workspaceRun: { prepared: boolean; ok: boolean; head?: string; base?: string; reason?: string; durationMs?: number; session?: { resume: boolean; reason: string }; thread?: string } = { prepared: false, ok: false };
+        const workspaceRun: { prepared: boolean; ok: boolean; model?: string; head?: string; base?: string; reason?: string; durationMs?: number; session?: { resume: boolean; reason: string }; thread?: string } = { prepared: false, ok: false };
         let dependencyRefreshes = 0;
         const hostInstall = () => presetOptions.install !== false && !placementLease?.sandbox;
         let modelWorkParked = false;
@@ -2342,6 +2341,10 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             return;
           }
           const retargeted = await retargetMergedStackBase(inboxClaim, passSignal);
+          if (retargeted && "blocked" in retargeted) {
+            await pullRequestInbox.finish(inboxClaim, { text: retargeted.blocked, wait: await externalWait(inboxClaim.snapshot, undefined, "native-stack-trunk") });
+            return;
+          }
           const stackParent = retargeted && "parent" in retargeted ? retargeted.parent : undefined;
           foldInto = foldStacks && retargeted && "ownsBase" in retargeted && retargeted.ownsBase ? retargeted.parent : undefined;
           const parkOnStackParent = async (parent: number, text: string) => {
@@ -3030,12 +3033,10 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 const registeredWorkspace = workspaceName
                   ? await resolveRegisteredWorkspaceDefinition(workspaceName)
                   : undefined;
-                baseWorkspace = {
-                  ...(registeredWorkspace ?? {}),
-                  ...configuredWorkspace,
-                };
+                baseWorkspace = { ...registeredWorkspace, ...configuredWorkspace };
               }
               Reflect.deleteProperty(baseWorkspace, "name");
+              workspaceRun.model = repairOwnPush && presetOptions.failedRepairModel ? presetOptions.failedRepairModel : workerDriver.model;
               const workerOptions = {
                 ...workerSettings,
                 name: workerName,
@@ -3047,6 +3048,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 capabilities: workerCapabilities as never,
                 driver: {
                   ...(placementLease?.sandbox ? withoutCapacity(workerDriver) : workerDriver),
+                  model: workspaceRun.model,
                   output: { ...workerDriver.output, schema: passResultSchema },
                   permissions: "allow-edits-unattended" as const,
                   ...(providerWork ? { cwd: providerWork } : {}),
@@ -3107,7 +3109,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                   : pushWindow.spaced ? `\n\n<push-window>\nThis PR already has ${pushWindow.count} repair pushes in the last 24 hours. Its required checks fail, so this pass may push one commit, and the next push opens two hours later. Make that commit fix the failing required checks (setup, lockfile, lint, typecheck, build or tests) first. Leave review findings below P0 for a later pass.\n</push-window>`
                     : requiredChecksNow === "failed" ? `\n\n<required-checks-failing>\nRequired checks fail on this head. Fix them before review findings, and push the fix in this pass even when review findings remain: the PR cannot merge until they pass.\n</required-checks-failing>` : "";
               if (workspaceEntry && keptWork && workspaces?.resumeThreads) {
-                workspaceRun.session = providerSessionDecision(workspaceEntry.previous, workspaceRun.reason, { base: pullRequest.baseRefOid, release });
+                workspaceRun.session = providerSessionDecision(workspaceEntry.previous, workspaceRun.reason, { base: pullRequest.baseRefOid, release, model: workspaceRun.model });
               }
               const resumeContext = workspaceRun.session?.resume ? `\n\n<resumed-pass>\nThis pass continues your previous session on this PR. The checkout is the one your last pass left at HEAD ${pullRequest.headRefOid}, with its dependencies installed. The snapshot below is the current state; where it differs from what you saw before, it wins. Assess its new comments, reviews and checks before you act.\n</resumed-pass>` : "";
               const settled = reviewPushBudgetSpent(inboxClaim.snapshot, waitPolicy);
@@ -3315,7 +3317,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           if (workspaceEntry) {
             try {
               if (workspaceRun.prepared && workspaceRun.head) {
-                await workspaceEntry.record({ head: pushedHead ?? workspaceRun.head, base: workspaceRun.base, ok: workspaceRun.ok, resumable: workspaceRun.ok && outcome === "waiting", release, session: workspaceRun.thread, outcome });
+                await workspaceEntry.record({ head: pushedHead ?? workspaceRun.head, base: workspaceRun.base, ok: workspaceRun.ok, resumable: workspaceRun.ok && outcome === "waiting", release, model: workspaceRun.model, session: workspaceRun.thread, outcome });
               }
               else if (workspaceEntry.previous) await workspaceEntry.record(workspaceEntry.previous);
             } catch (error) {
@@ -3340,6 +3342,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             schedulerEvent("babysitter.owner.finished", {
               durationMs: Date.now() - startedAt,
               outcome,
+              ...(modelDispatched && workspaceRun.model ? { model: workspaceRun.model } : {}),
               ...(workspaceRun.reason ? { workspace: workspaceRun.reason === "warm" ? "warm" : "reset", workspace_reason: workspaceRun.reason, workspace_ms: workspaceRun.durationMs } : {}),
               ...(workspaceRun.session ? { resumed: workspaceRun.session.resume, session_reason: workspaceRun.session.reason } : {}),
               ...owner,

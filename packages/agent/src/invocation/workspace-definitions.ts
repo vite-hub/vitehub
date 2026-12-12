@@ -36,6 +36,11 @@ function mergeWorkspaceSources(
   return sources
 }
 
+function workspaceDefinitionWithMode(definition: WorkspaceDefinition): WorkspaceDefinition & { mode?: AgentCapabilityMode } {
+  // SAFETY: Agent workspace options may carry an internal mode field alongside WorkspaceDefinition properties.
+  return definition as WorkspaceDefinition & { mode?: AgentCapabilityMode }
+}
+
 export function mergeAgentWorkspaceDefinition(
   name: string,
   registered: WorkspaceDefinition | undefined,
@@ -45,8 +50,7 @@ export function mergeAgentWorkspaceDefinition(
   if (!registered) return configured ? { ...configured, name } : undefined
   if (!configured) return { ...registered, name: registered.name || name }
 
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-  const { name: _configuredName, sources: configuredSources, ...configuredFields } = configured as WorkspaceDefinition & { mode?: AgentCapabilityMode }
+  const { name: _configuredName, sources: configuredSources, ...configuredFields } = workspaceDefinitionWithMode(configured)
   const { mode: _mode, ...configuredDefinitionFields } = configuredFields
   if (!Object.keys(configuredDefinitionFields).length && !Object.keys(configuredSources || {}).length) {
     return registered
@@ -89,8 +93,7 @@ export function setOwnedAgentWorkspaceDefinition(agent: unknown, name: string, d
 
 export function hasWorkspaceDefinitionOverlay(definition: WorkspaceDefinition | undefined): boolean {
   if (!definition) return false
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-  const { name: _name, sources, mode: _mode, ...fields } = definition as WorkspaceDefinition & { mode?: AgentCapabilityMode }
+  const { name: _name, sources, mode: _mode, ...fields } = workspaceDefinitionWithMode(definition)
   return Object.keys(fields).length > 0 || Object.keys(sources || {}).length > 0
 }
 
