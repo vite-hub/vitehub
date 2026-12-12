@@ -14,6 +14,7 @@ describe("useUrlState types", () => {
       debounce?: number
       hash?: boolean
       history?: "push" | "replace"
+      migrate?: (raw: string) => unknown
       schema?: StandardSchemaV1<unknown, { page: number }>
     }>()
 

@@ -86,6 +86,122 @@ describe("useUrlState", () => {
     corruptScope.stop()
   })
 
+  it("migrates a legacy parameter, rewrites it in the compressed format, and leaves unreadable or invalid values alone", async () => {
+    const legacy = btoa(JSON.stringify({ react: "#61dafb" }))
+    history.replaceState(null, "", `/items?colors=${legacy}&other=1`)
+    const migrate = (raw: string) => JSON.parse(atob(raw))
+
+    const scope = effectScope()
+    const colors = scope.run(() => useUrlState<Record<string, string>>("colors", {}, { migrate }))!
+    expect(colors.value).toEqual({ react: "#61dafb" })
+    await nextTick()
+    await Promise.resolve()
+    const rewritten = new URLSearchParams(location.search).get("colors")
+    expect(rewritten).not.toBe(legacy)
+    expect(decodeUrlState(rewritten)).toEqual({ react: "#61dafb" })
+    expect(new URLSearchParams(location.search).get("other")).toBe("1")
+    scope.stop()
+
+    history.replaceState(null, "", "/items?colors=%%%")
+    const brokenScope = effectScope()
+    const broken = brokenScope.run(() => useUrlState<Record<string, string>>("colors", {}, { migrate }))!
+    expect(broken.value).toEqual({})
+    vi.advanceTimersByTime(500)
+    await nextTick()
+    expect(location.search).toBe("?colors=%%%")
+    brokenScope.stop()
+
+    history.replaceState(null, "", `/items?colors=${btoa(JSON.stringify({ react: 5 }))}`)
+    const before = location.search
+    const invalidScope = effectScope()
+    const invalid = invalidScope.run(() => useUrlState("colors", {} as Record<string, string>, { migrate, schema: v.record(v.string(), v.string()) }))!
+    expect(invalid.value).toEqual({})
+    vi.advanceTimersByTime(500)
+    await nextTick()
+    expect(location.search).toBe(before)
+    invalidScope.stop()
+  })
+
+  it("restores compressed null on load and navigation without calling migrate", () => {
+    const encoded = encodeUrlState(null)
+    history.replaceState(null, "", `/items?s=${encoded}`)
+    const migrate = vi.fn(() => "legacy")
+    const scope = effectScope()
+    const state = scope.run(() => useUrlState<string | null>("s", "default", { migrate }))!
+    expect(state.value).toBeNull()
+
+    history.replaceState(null, "", `/items?s=${encodeUrlState("other")}`)
+    window.dispatchEvent(new window.PopStateEvent("popstate"))
+    expect(state.value).toBe("other")
+    history.replaceState(null, "", `/items?s=${encoded}`)
+    window.dispatchEvent(new window.PopStateEvent("popstate"))
+    expect(state.value).toBeNull()
+    expect(migrate).not.toHaveBeenCalled()
+    scope.stop()
+  })
+
+  it("replaces a legacy value equal to the default after initial router navigation", async () => {
+    let ready!: () => void
+    const readyPromise = new Promise<void>((resolve) => { ready = resolve })
+    const { calls, currentRoute, router } = createFakeRouter({ path: "/", matched: [] }, { readyPromise })
+    const Host = defineComponent({
+      setup() {
+        const state = useUrlState("s", "default", {
+          history: "push",
+          migrate: raw => raw === "old" ? "default" : undefined,
+          schema: v.string(),
+        })
+        return () => h("div", state.value)
+      },
+    })
+    const app = createApp(Host)
+    app.config.globalProperties.$router = router
+    app.mount(document.createElement("div"))
+    try {
+      currentRoute.value = { fullPath: "/items?s=old&other=1#top", path: "/items", matched: [{}], query: { s: "old", other: "1" }, hash: "#top" }
+      ready()
+      await nextTick()
+      await nextTick()
+      expect(calls).toEqual([{ method: "replace", query: { s: encodeUrlState("default"), other: "1" }, hash: "#top" }])
+    }
+    finally {
+      app.unmount()
+    }
+  })
+
+  it("serializes legacy rewrites for two bindings on the same route", async () => {
+    const { calls, currentRoute, router } = createFakeRouter({ path: "/items", query: { first: "old", second: "old" } })
+    const replace = router.replace
+    let finish!: () => void
+    const gate = new Promise<void>((resolve) => { finish = resolve })
+    const replaceSpy = vi.spyOn(router, "replace").mockImplementationOnce(async (to) => {
+      await gate
+      return replace(to)
+    })
+    const Host = defineComponent({
+      setup() {
+        useUrlState("first", "default", { migrate: () => "first" })
+        useUrlState("second", "default", { migrate: () => "second" })
+        return () => h("div")
+      },
+    })
+    const app = createApp(Host)
+    app.config.globalProperties.$router = router
+    app.mount(document.createElement("div"))
+    try {
+      await vi.advanceTimersByTimeAsync(0)
+      expect(replaceSpy).toHaveBeenCalledTimes(1)
+      finish()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(calls).toHaveLength(2)
+      expect(currentRoute.value.query).toEqual({ first: encodeUrlState("first"), second: encodeUrlState("second") })
+    }
+    finally {
+      finish()
+      app.unmount()
+    }
+  })
+
   it("coalesces a burst of 10 mutations into 1 write and removes param when returning to initial", async () => {
     history.replaceState({ kept: 42 }, "", "/items?tab=all#section")
     const replaceSpy = vi.spyOn(history, "replaceState")

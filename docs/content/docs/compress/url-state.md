@@ -39,6 +39,23 @@ const filters = useUrlState('f', {
 | `history` | `"replace"` | Replace the current entry, or pass `"push"` to add a history entry for Back and Forward. |
 | `debounce` | `300` | Wait time in milliseconds after the last change before writing to the URL. |
 | `schema` | `undefined` | A synchronous Standard Schema that validates and narrows the decoded value. |
+| `migrate` | `undefined` | A function that reads a parameter in an older format. See [Keep old links working](#keep-old-links-working). |
+
+## Keep old links working
+
+When a page already stores state in a parameter in another format, such as `btoa(JSON.stringify(value))`, pass `migrate` so links people already shared keep working. `useUrlState` calls it when the parameter is not in the compressed format. If the result passes `schema`, the page uses it and rewrites the parameter in the compressed format on load. If `migrate` throws or returns `undefined`, the page uses `initial` and leaves the URL as it is.
+
+Migration replaces the current history entry, even with `history: 'push'`. It preserves an explicit legacy value even when it equals the current default.
+
+```vue [app/pages/[...pkg].vue]
+<script setup lang="ts">
+import { useUrlState } from 'vite-hub/compress/vue'
+
+const colors = useUrlState<Record<string, string>>('colors', {}, {
+  migrate: raw => JSON.parse(atob(raw)),
+})
+</script>
+```
 
 ## Store playground state in the hash
 

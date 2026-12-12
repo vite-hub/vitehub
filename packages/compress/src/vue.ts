@@ -46,6 +46,12 @@ export interface UseUrlStateOptions<T> {
   hash?: boolean
   /** Update the URL by replacing the current history entry or pushing a new one. Defaults to `"replace"`. */
   history?: "push" | "replace"
+  /**
+   * Reads a parameter that `decodeUrlState` cannot, such as one an older version of the app wrote.
+   * Return the value, or `undefined` to fall back to `initial`; a throw counts as `undefined`.
+   * On load, a migrated value that passes `schema` is written back in the compressed format.
+   */
+  migrate?: (raw: string) => unknown
   /** Synchronous Standard Schema used to validate and narrow the decoded value. */
   schema?: StandardSchemaV1<unknown, T>
 }
@@ -165,19 +171,14 @@ function updateHashString(currentHash: string | undefined, key: string, encoded:
   return serialized ? `#${serialized}` : ""
 }
 
-function validateDecoded<T>(key: string, raw: string | undefined, cloneInitial: () => T, schema: StandardSchemaV1<unknown, T> | undefined): T {
-  const decoded = decodeUrlState(raw)
-  if (decoded === undefined) return cloneInitial()
-  if (schema) {
-    const result = schema["~standard"].validate(decoded)
-    if (isThenable(result)) {
-      throw compressErrors.COMPRESS_URL_SCHEMA_ASYNC({ key })
-    }
-    if (result.issues !== undefined) return cloneInitial()
-    return result.value
+function migrateRaw(raw: string | undefined, migrate: ((raw: string) => unknown) | undefined): unknown {
+  if (raw === undefined || !migrate) return undefined
+  try {
+    return migrate(raw)
   }
-  // SAFETY: without a schema, the decoded JSON value is assumed to match the caller's T.
-  return decoded as T
+  catch {
+    return undefined
+  }
 }
 
 /** Binds a reactive ref to a compressed URL query or hash parameter. */
@@ -192,6 +193,7 @@ export function useUrlState<T>(key: string, initial: T, options?: UseUrlStateOpt
   const historyMode = options?.history ?? "replace"
   const debounceMs = options?.debounce ?? DEFAULT_DEBOUNCE_MS
   const schema = options?.schema
+  const migrate = options?.migrate
 
   const initialSnapshot = structuredClone(toRaw(initial))
   const initialJson = JSON.stringify(initialSnapshot)
@@ -202,13 +204,30 @@ export function useUrlState<T>(key: string, initial: T, options?: UseUrlStateOpt
     ? readRawFromRoute(router.currentRoute.value, key, useHash)
     : readRawFromLocation(key, useHash)
 
+  function readState(raw: string | undefined): { value: T, migrated: boolean } {
+    const decoded = decodeUrlState(raw)
+    const candidate = decoded === undefined ? migrateRaw(raw, migrate) : decoded
+    if (candidate === undefined) return { value: cloneInitial(), migrated: false }
+    const migrated = decoded === undefined
+    if (schema) {
+      const result = schema["~standard"].validate(candidate)
+      if (isThenable(result)) throw compressErrors.COMPRESS_URL_SCHEMA_ASYNC({ key })
+      if (result.issues !== undefined) return { value: cloneInitial(), migrated: false }
+      return { value: result.value, migrated }
+    }
+    // SAFETY: without a schema, the decoded JSON value is assumed to match the caller's T.
+    return { value: candidate as T, migrated }
+  }
+
+  const initialRead = readState(initialRaw)
   // SAFETY: Ref<T> preserves the caller's T without Vue UnwrapRef narrowing on generic T.
-  const state = ref(validateDecoded(key, initialRaw, cloneInitial, schema)) as Ref<T>
+  const state = ref(initialRead.value) as Ref<T>
 
   if (!isBrowser()) return state
 
   let syncedJson = JSON.stringify(state.value)
   let disposed = false
+  let canRewriteMigration = !router?.isReady
   let timer: ReturnType<typeof setTimeout> | undefined
   let writeVersion = 0
   let writing: { raw: string | undefined } | undefined
@@ -232,6 +251,32 @@ export function useUrlState<T>(key: string, initial: T, options?: UseUrlStateOpt
     return browserGlobals().location?.pathname
   }
 
+  function currentRaw(): string | undefined {
+    return router
+      ? readRawFromRoute(router.currentRoute.value, key, useHash)
+      : readRawFromLocation(key, useHash)
+  }
+
+  function queueWrite(write: () => Promise<void>): void {
+    if (!router) {
+      void write()
+      return
+    }
+    const next = (routerWrites.get(router) ?? Promise.resolve()).then(write)
+    routerWrites.set(router, next)
+    void next.catch((error: unknown) => console.error(error)).finally(() => {
+      if (routerWrites.get(router) === next) routerWrites.delete(router)
+    })
+  }
+
+  function rewriteMigrated(raw: string | undefined, json: string | undefined): void {
+    const path = currentPath()
+    queueWrite(async () => {
+      if (disposed || currentPath() !== path || currentRaw() !== raw || JSON.stringify(state.value) !== json) return
+      await writeToUrl(true)
+    })
+  }
+
   function syncFromUrl(): void {
     if (disposed) return
     const path = currentPath()
@@ -243,25 +288,26 @@ export function useUrlState<T>(key: string, initial: T, options?: UseUrlStateOpt
       return
     }
     clearPendingWrite()
-    const raw = router
-      ? readRawFromRoute(router.currentRoute.value, key, useHash)
-      : readRawFromLocation(key, useHash)
-    const incoming = validateDecoded(key, raw, cloneInitial, schema)
-    const incomingJson = JSON.stringify(incoming)
+    const raw = currentRaw()
+    const incoming = readState(raw)
+    const incomingJson = JSON.stringify(incoming.value)
     syncedJson = incomingJson
     if (incomingJson !== JSON.stringify(state.value)) {
-      state.value = incoming
+      state.value = incoming.value
     }
+    if (incoming.migrated && canRewriteMigration) rewriteMigrated(raw, incomingJson)
   }
 
-  async function writeToUrl(): Promise<void> {
+  async function writeToUrl(rewriteMigration = false): Promise<void> {
     if (disposed) return
     const value = state.value
     const currentJson = JSON.stringify(value)
-    const encoded = currentJson === initialJson ? undefined : encodeUrlState(value)
+    if (rewriteMigration && currentJson === undefined) return
+    const encoded = !rewriteMigration && currentJson === initialJson ? undefined : encodeUrlState(value)
+    const mode = rewriteMigration ? "replace" : historyMode
 
     if (router) {
-      if (router.isReady) {
+      if (!rewriteMigration && router.isReady) {
         try {
           await router.isReady()
         }
@@ -296,10 +342,10 @@ export function useUrlState<T>(key: string, initial: T, options?: UseUrlStateOpt
         const to = router.resolve
           ? `${useHash && route.fullPath ? route.fullPath.split("#", 1)[0] : router.resolve({ query: nextQuery, hash: "" }).fullPath}${nextHash}`
           : { query: nextQuery, hash: nextHash }
-        if (typeof to === "string" && historyMode === "replace" && nextHash.includes("%")) {
+        if (typeof to === "string" && mode === "replace" && nextHash.includes("%")) {
           await replaceEncodedRoute(router, to)
         }
-        else await router[historyMode](to)
+        else await router[mode](to)
       }
       catch {
         return
@@ -328,7 +374,7 @@ export function useUrlState<T>(key: string, initial: T, options?: UseUrlStateOpt
     const currentUrl = `${location.pathname}${location.search}${location.hash}`
     syncedJson = currentJson
     if (nextUrl === currentUrl) return
-    if (historyMode === "push") {
+    if (mode === "push") {
       history.pushState(history.state, "", nextUrl)
     }
     else {
@@ -346,16 +392,8 @@ export function useUrlState<T>(key: string, initial: T, options?: UseUrlStateOpt
       const version = writeVersion
       timer = setTimeout(() => {
         timer = undefined
-        if (!router) {
-          void writeToUrl()
-          return
-        }
-        const next = (routerWrites.get(router) ?? Promise.resolve()).then(async () => {
+        queueWrite(async () => {
           if (version === writeVersion) await writeToUrl()
-        })
-        routerWrites.set(router, next)
-        void next.catch((error: unknown) => console.error(error)).finally(() => {
-          if (routerWrites.get(router) === next) routerWrites.delete(router)
         })
       }, debounceMs)
     },
@@ -375,6 +413,7 @@ export function useUrlState<T>(key: string, initial: T, options?: UseUrlStateOpt
     if (router.isReady) {
       void router.isReady().then(() => {
         if (disposed) return
+        canRewriteMigration = true
         const path = routePath(router.currentRoute.value)
         if (boundPath === undefined) boundPath = path
         else if (path !== boundPath) return
@@ -402,6 +441,8 @@ export function useUrlState<T>(key: string, initial: T, options?: UseUrlStateOpt
     disposed = true
     clearPendingWrite()
   })
+
+  if (initialRead.migrated && canRewriteMigration) rewriteMigrated(initialRaw, syncedJson)
 
   return state
 }
