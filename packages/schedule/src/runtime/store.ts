@@ -452,6 +452,7 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
       return run ? cloneScheduleRun(run) : undefined
     },
     ...(store.getMany && { async getRuns(ids: readonly string[]) {
+      // SAFETY: Each run key holds only a serialized Schedule Run or a missing value.
       const runs = await store.getMany!(ids.map(runKey)) as readonly (StoredScheduleRunRecord | null | undefined)[]
       return runs.map(run => run ? cloneScheduleRun(run) : undefined)
     } }),

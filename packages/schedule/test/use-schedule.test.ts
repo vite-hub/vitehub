@@ -24,7 +24,7 @@ function installReminder() {
 describe("useSchedule()", () => {
   it("is the only way in from the root", () => {
     for (const name of ["runSchedule", "startSchedule", "getSchedule", "listSchedules", "cancelSchedule"]) expect(root).not.toHaveProperty(name)
-    expect(Object.keys(useSchedule("report")).sort()).toEqual(["cancel", "capabilities", "get", "list", "name", "run", "start"])
+    expect(Object.keys(useSchedule("report")).sort()).toEqual(["cancel", "capabilities", "get", "list", "name", "nextOccurrences", "run", "start"])
   })
 
   it("runs a Definition without cron by hand", async () => {

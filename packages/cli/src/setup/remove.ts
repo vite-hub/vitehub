@@ -288,6 +288,10 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_IN_USE({ features: used, references: list }), setupExitCodes.conflict, { data: { references: blocking } })
   }
   const emptied = new Set(args.keepFiles ? [] : [...discovered].filter(id => withoutTasks(id) === false && !blocking.some(item => item.feature === id)))
+  if (contentStore && (emptied.has("cms") || emptied.has("content"))) {
+    emptied.add("cms")
+    emptied.add("content")
+  }
   const withoutKeys = (omit: ReadonlySet<FeatureId>) => [...edits].flatMap(([id, edit]) => !omit.has(id) ? [edit] : keys[id] ? [{ key: id, op: "delete" as const }] : [])
   let written = simulate([...edits.values()], emptied)
   if (emptied.size) {
@@ -301,7 +305,7 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     written = simulate(withoutKeys(redundant), emptied)
   }
   const turnedOff = unkeyed.size ? offIn(written.status) : candidates
-  if (enabled(written.status, "content").enabled === "on") {
+  if (enabled(written.status, "content").enabled === "on" || enabled(written.status, "cms").enabled === "on") {
     for (const id of setupContentRequirements(contentStore)) {
       if (turnedOff.includes(id)) throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_REQUIRED({ by: "content", feature: id }), setupExitCodes.conflict, { data: { impliedBy: ["content"] } })
     }
