@@ -44,6 +44,12 @@ describe("Cloudflare prerendered page middleware", () => {
     expect(shouldServePrerenderedAsset({ ...input, accept: "text/markdown;q=0.1,text/html;q=1" })).toBe(true);
   });
 
+  it("uses the same order, charset and wildcard rules as the content handler", () => {
+    expect(shouldServePrerenderedAsset({ ...input, accept: "text/html, text/markdown" })).toBe(true);
+    expect(shouldServePrerenderedAsset({ ...input, accept: "text/markdown;charset=ascii" })).toBe(true);
+    expect(shouldServePrerenderedAsset({ ...input, accept: "text/html;q=0, text/*" })).toBe(false);
+  });
+
   it("normalizes media types and quality parameter names", () => {
     expect(shouldServePrerenderedAsset({ ...input, accept: "text/markdown;Q=0,*/*;q=1" })).toBe(true);
     expect(shouldServePrerenderedAsset({ ...input, accept: "text/markdown ; q=1,text/html;q=0" })).toBe(false);
