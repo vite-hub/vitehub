@@ -10,6 +10,7 @@ import cms from "./specs/cms";
 import comments from "./specs/comments";
 import connections from "./specs/connections";
 import content from "./specs/content";
+import daemon from "./specs/daemon";
 import database from "./specs/database";
 import device from "./specs/device";
 import docsSite from "./specs/docs-site";
@@ -47,6 +48,7 @@ export const landingDemos = {
   comments,
   connections,
   content,
+  daemon,
   database,
   device,
   "docs-site": docsSite,
