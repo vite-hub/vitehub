@@ -1,4 +1,5 @@
-import { cloneVNode, computed, defineComponent, h, type PropType, ref, Teleport, watch } from "vue";
+import { cloneVNode, computed, defineComponent, h, type PropType, ref, Teleport, useId, watch } from "vue";
+import type { CommentThreadMenuItem } from "../components/comment-thread.ts";
 import { icons } from "virtual:vitehub-ui-icons";
 
 
@@ -47,6 +48,84 @@ export const ViteHubButton = defineComponent({
       if (props.to) return h("a", { ...shared, href: props.to }, content);
       return h("button", { ...shared, disabled: props.disabled || props.loading, type: props.type }, content);
     };
+  },
+});
+
+/** The grouped actions of a comment thread. The popover stays in the trigger's shadow root. */
+export const ViteHubDropdownMenu = defineComponent({
+  name: "ViteHubDropdownMenu",
+  inheritAttrs: false,
+  props: {
+    items: { required: true, type: Array as PropType<CommentThreadMenuItem[][]> },
+    ui: { required: true, type: Object as PropType<{ content: string }> },
+  },
+  setup(props, { slots }) {
+    const id = useId();
+    const menu = ref<HTMLElement>();
+    const open = ref(false);
+    let last = false;
+    const buttons = () => Array.from(menu.value!.querySelectorAll("button"));
+    const trigger = () => menu.value!.previousElementSibling!;
+    function close() {
+      menu.value!.hidePopover();
+      const button = trigger();
+      if (button instanceof HTMLElement) button.focus({ preventScroll: true });
+    }
+    function onToggle(event: ToggleEvent) {
+      open.value = event.newState === "open";
+      if (!open.value) return;
+      const panel = menu.value!;
+      const rect = trigger().getBoundingClientRect();
+      const below = rect.bottom + 8;
+      const above = rect.top - panel.offsetHeight - 8;
+      const limit = innerHeight - panel.offsetHeight - 8;
+      panel.style.top = `${below > limit && above >= 8 ? above : Math.min(below, limit)}px`;
+      panel.style.left = `${Math.max(8, rect.right - panel.offsetWidth)}px`;
+      buttons().at(last ? -1 : 0)?.focus();
+      last = false;
+    }
+    function onKeydown(event: KeyboardEvent) {
+      const entries = buttons();
+      const index = entries.findIndex(item => item === event.target);
+      switch (event.key) {
+        case "ArrowDown": entries[(index + 1) % entries.length]?.focus(); break;
+        case "ArrowUp": entries.at(index - 1)?.focus(); break;
+        case "Home": entries[0]?.focus(); break;
+        case "End": entries.at(-1)?.focus(); break;
+        case "Escape": close(); break;
+        case "Tab": close(); return;
+        default: return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    function entry(item: CommentThreadMenuItem) {
+      return h("button", {
+        role: "menuitem",
+        tabindex: -1,
+        type: "button",
+        onClick() {
+          close();
+          return item.onSelect();
+        },
+      }, [item.icon ? h(ViteHubIcon, { name: item.icon }) : null, item.label]);
+    }
+    return () => [
+      cloneVNode(slots.default!()[0]!, {
+        "aria-expanded": open.value,
+        "aria-haspopup": "menu",
+        popovertarget: id,
+        onKeydown(event: KeyboardEvent) {
+          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+          event.preventDefault();
+          last = event.key === "ArrowUp";
+          menu.value!.showPopover();
+        },
+      }),
+      h("div", { class: props.ui.content, id, onKeydown, onToggle, popover: "auto", ref: menu, role: "menu" },
+        props.items.map(group => h("div", { role: "group" }, group.map(entry))),
+      ),
+    ];
   },
 });
 

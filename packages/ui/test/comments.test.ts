@@ -1155,6 +1155,62 @@ describe("thread actions", () => {
     expect(wrapper.find("textarea").exists()).toBe(false);
   });
 
+  it("puts host actions between Copy link and Delete thread and asks before deleting", async () => {
+    const onCopyLink = vi.fn();
+    const onDeleteThread = vi.fn();
+    const onSelect = vi.fn();
+    const wrapper = mount(CommentThread, {
+      attachTo: document.body,
+      props: { menu: [{ label: "Open in app", onSelect }], onCopyLink, onDeleteThread, thread: thread(1), user: ana },
+      slots: { actions: () => h("button", "Accept") },
+    });
+    mounted.push(wrapper);
+    const more = wrapper.get('[aria-label="More actions"]');
+    expect(wrapper.get("[data-slot=comment-thread-actions]").text()).toBe("Accept");
+    async function select(index: number) {
+      await more.trigger("keydown", { key: "ArrowDown" });
+      await flushPromises();
+      const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+      expect(items.map(item => item.textContent)).toEqual(["Copy link", "Open in app", "Delete thread"]);
+      items[index]!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      items[index]!.click();
+      await flushPromises();
+    }
+    await select(0);
+    expect(onCopyLink).toHaveBeenCalledOnce();
+    await select(1);
+    expect(onSelect).toHaveBeenCalledOnce();
+    await select(2);
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Delete this thread?"]')!;
+    expect(dialog.textContent).toContain("The comment and every reply to it go away for everyone.");
+    expect(onDeleteThread).not.toHaveBeenCalled();
+    const confirm = [...dialog.querySelectorAll("button")].find(button => button.textContent === "Delete thread")!;
+    confirm.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    confirm.click();
+    await flushPromises();
+    expect(onDeleteThread).toHaveBeenCalledOnce();
+    expect(wrapper.emitted("close")).toBeUndefined();
+  });
+
+  it("shows More actions only for available actions and checks deletion against the first message", async () => {
+    const item = thread(1);
+    item.messages.push(thread(2).messages[0]!);
+    const wrapper = mount(CommentThread, { attachTo: document.body, props: { thread: item, user: ana } });
+    mounted.push(wrapper);
+    const more = () => wrapper.find('[aria-label="More actions"]').exists();
+    expect(more()).toBe(false);
+    await wrapper.setProps({ onDeleteThread: vi.fn(), can: (action, { message }) => action === "delete" && message?.id === "message-2" });
+    expect(more()).toBe(false);
+    await wrapper.setProps({ can: (action, { message }) => action === "delete" && message?.id === "message-1" });
+    expect(more()).toBe(true);
+    await wrapper.setProps({ readOnly: true });
+    expect(more()).toBe(false);
+    await wrapper.setProps({ menu: [{ label: "Open in app", onSelect: vi.fn() }] });
+    expect(more()).toBe(true);
+    await wrapper.setProps({ preview: true });
+    expect(more()).toBe(false);
+  });
+
   it("asks before it deletes the first message, which deletes the thread", async () => {
     const onDelete = vi.fn().mockResolvedValue(undefined);
     const wrapper = mount(CommentThread, { attachTo: document.body, global, props: { onDelete, thread: thread(1), user: ana } });
