@@ -160,6 +160,11 @@ const serverPrimitives: SupportMatrixGroup = {
       "Uses the Blob driver selected for the deployment host.",
       "Host driver",
     )),
+    featureRow("compress", "Response compression and weak body ETags", cell(
+      "package",
+      "Compresses with node:zlib on Node presets and delegates coding to the edge while running weak ETag and 304 validation on Cloudflare, Vercel, Netlify and Deno.",
+      "Node zlib / Host edge",
+    )),
     featureRow("cache", "Nitro cache storage", cell(
       "package",
       "Uses the cache driver selected for the deployment host.",
@@ -215,6 +220,11 @@ const serverPrimitives: SupportMatrixGroup = {
       "Nitro Provider Wake, or the process runtime on a long-lived host. `useSchedule(name).start()` needs Workflow.",
       "Provider Wake",
     )),
+    featureRow("shell", "Bounded server shell execution", cell(
+      "available",
+      "Just Bash runs in the server process on every Nitro host with no OS processes.",
+      "Just Bash / Sandbox",
+    )),
     featureRow("source", "Read-only file, GitHub, and MCP Sources", cell(
       "available",
       "Local file and glob loaders bundle literal matches at build time; GitHub and MCP loaders read over the network.",
@@ -262,6 +272,11 @@ const applicationFeatures: SupportMatrixGroup = {
       "Channel webhooks run through the generated Agent routes.",
       "Agent routes",
     )),
+    featureRow("choices", "Validated selections from user text", cell(
+      "available",
+      "Runs on every Nitro host over fetch through an AI Gateway or AI SDK model.",
+      "AI Gateways",
+    )),
     featureRow("cms", "Editable Content collections", cell(
       "package",
       "The editable starter uses a SQLite-compatible Database and the host's Blob store, or a GitHub repository.",
@@ -292,10 +307,20 @@ const applicationFeatures: SupportMatrixGroup = {
       "Variables are validated at build and in the Nitro output of the selected host.",
       "Nitro runtime",
     )),
+    featureRow("forge", "GitHub, GitLab, Forgejo, and Gitea identities", cell(
+      "available",
+      "Runs on every Nitro host over HTTP using server environment credentials.",
+      "GitHub / GitLab / Forgejo / Gitea",
+    )),
     featureRow("forms", "Validated forms with inbox storage", cell(
       "package",
       "Form routes and inbox storage run through the generated Nitro handlers and Database.",
       "Host database",
+    )),
+    featureRow("gateways", "Shared AI gateway objects", cell(
+      "available",
+      "Runs on every Nitro host over fetch with no extra runtime requirement.",
+      "HTTP",
     )),
     featureRow("i18n", "Source-text messages in the request locale", cell(
       "available",
@@ -315,7 +340,23 @@ const applicationFeatures: SupportMatrixGroup = {
   ],
 };
 
-const gatewayFetch = cell("package", "Calls the configured AI provider over fetch with server credentials.", "HTTP API");
+const syncSupportGroup: SupportMatrixGroup = {
+  label: "Sync",
+  rows: [{
+    id: "sync",
+    label: "Sync",
+    description: "Offline edits for SQLite tables",
+    values: {
+      local: cell("available", "Uses the default local SQLite Database.", "SQLite"),
+      cloudflare: cell("available", "Uses a Cloudflare D1 binding.", "D1"),
+      vercel: cell("package", "Configure hosted libSQL or Cloudflare D1 over HTTP. Local SQLite is not supported in Vercel functions.", "libSQL / D1 HTTP"),
+      netlify: cell("package", "Configure hosted libSQL or Cloudflare D1 over HTTP.", "libSQL / D1 HTTP"),
+      deno: cell("none", "Sync does not support Deno.", "—"),
+      nitro: cell("package", "Uses the SQLite-compatible Database driver of the deployment host.", "Host driver"),
+      node: cell("available", "Use local SQLite or configure hosted libSQL.", "SQLite / libSQL"),
+    },
+  }],
+};
 
 export const supportMatrixGroups: SupportMatrixGroup[] = [
   {
@@ -388,20 +429,6 @@ export const supportMatrixGroups: SupportMatrixGroup[] = [
           ),
         },
       },
-      {
-        id: "gateways",
-        label: "AI Gateways",
-        description: "Server-side model requests and typed questions",
-        values: {
-          local: gatewayFetch,
-          cloudflare: cell("package", "Calls the configured AI provider over fetch. Pass Worker binding credentials explicitly for direct calls.", "HTTP API"),
-          vercel: gatewayFetch,
-          netlify: gatewayFetch,
-          deno: gatewayFetch,
-          nitro: gatewayFetch,
-          node: gatewayFetch,
-        },
-      },
     ],
   },
   serverPrimitives,
@@ -434,10 +461,11 @@ export const supportMatrixGroups: SupportMatrixGroup[] = [
   },
 ];
 
-export function supportMatrixGroupsForRows(rows?: string): SupportMatrixGroup[] {
-  if (rows === undefined) return supportMatrixGroups;
+export function supportMatrixGroupsForRows(rows?: string, feature?: "sync"): SupportMatrixGroup[] {
+  const groups = feature === "sync" ? [syncSupportGroup] : supportMatrixGroups;
+  if (rows === undefined) return groups;
   const ids = new Set(rows.split(/[,\s]+/));
-  return supportMatrixGroups
+  return groups
     .map((group) => ({ ...group, rows: group.rows.filter((row) => ids.has(row.id)) }))
     .filter((group) => group.rows.length > 0);
 }

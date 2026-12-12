@@ -1,4 +1,6 @@
 import { boxedPrimitive } from "./internal/boxed-primitive.ts"
+import { isBuiltinObject } from "./internal/capability-data-snapshot.ts"
+import { isUnbrandedValue } from "./internal/runtime-type.ts"
 import type { OpenTelemetryLogRecordView, OpenTelemetrySpanView } from "@vite-hub/runtime"
 
 import type { AgentRuntimeConfig, AgentTelemetry, AgentTelemetryExportContext, MaybePromise } from "./types.ts"
@@ -46,6 +48,10 @@ function isDate(value: unknown): value is Date {
   }
 }
 
+function isBuiltinFromAnyRealm<T>(value: unknown, constructor: abstract new (...args: never[]) => T, tag: string): value is T {
+  return value instanceof constructor || (!isUnbrandedValue(value) && isBuiltinObject(value, tag))
+}
+
 async function otlpAnyValue(value: unknown, budget: OtlpEncodingBudget, ancestors = new Set<object>()): Promise<OtlpAnyValue> {
   if (typeof value === "boolean") return { boolValue: value }
   if (typeof value === "number") {
@@ -59,17 +65,17 @@ async function otlpAnyValue(value: unknown, budget: OtlpEncodingBudget, ancestor
       : { stringValue: String(value) }
   }
   if (typeof value === "string") return { stringValue: value }
-  if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
+  if (ArrayBuffer.isView(value) || isBuiltinFromAnyRealm(value, ArrayBuffer, "[object ArrayBuffer]")) {
     consumeOtlpBinaryBudget(budget, value.byteLength)
-    const bytes = value instanceof ArrayBuffer
-      ? new Uint8Array(value)
-      : new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+    const bytes = ArrayBuffer.isView(value)
+      ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+      : new Uint8Array(value)
     let binary = ""
     for (const byte of bytes) binary += String.fromCharCode(byte)
     return {
       kvlistValue: {
         values: [
-          { key: "type", value: { stringValue: value instanceof ArrayBuffer ? "ArrayBuffer" : value.constructor.name } },
+          { key: "type", value: { stringValue: ArrayBuffer.isView(value) ? value.constructor.name : "ArrayBuffer" } },
           { key: "bytes", value: { bytesValue: btoa(binary) } },
         ],
       },
@@ -87,7 +93,7 @@ async function otlpAnyValue(value: unknown, budget: OtlpEncodingBudget, ancestor
     }
   }
   if (value instanceof Date) Date.prototype.getTime.call(value)
-  if (value instanceof RegExp) {
+  if (isBuiltinFromAnyRealm(value, RegExp, "[object RegExp]")) {
     return {
       kvlistValue: {
         values: [
@@ -164,7 +170,7 @@ async function otlpAnyValue(value: unknown, budget: OtlpEncodingBudget, ancestor
         },
       }
     }
-    if (value instanceof Map) {
+    if (isBuiltinFromAnyRealm(value, Map, "[object Map]")) {
       return {
         kvlistValue: {
           values: [
@@ -183,7 +189,7 @@ async function otlpAnyValue(value: unknown, budget: OtlpEncodingBudget, ancestor
         },
       }
     }
-    if (value instanceof Set) {
+    if (isBuiltinFromAnyRealm(value, Set, "[object Set]")) {
       return {
         kvlistValue: {
           values: [

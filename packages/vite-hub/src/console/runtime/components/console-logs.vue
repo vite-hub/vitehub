@@ -236,12 +236,16 @@ function onVisibilityChange() {
   clearTimeout(timer);
   void load({ incremental: true }).then(() => schedule());
 }
-watch(following, schedule);
-watch([text, level], () => {
+watch(following, (_value, _previous, onCleanup) => {
+  onCleanup(() => clearTimeout(timer));
+  schedule();
+});
+watch([text, level], (_value, _previous, onCleanup) => {
   opened.value = undefined;
   clearTimeout(debounce);
   request?.abort();
   debounce = setTimeout(() => load(), 250);
+  onCleanup(() => clearTimeout(debounce));
 });
 onMounted(() => {
   if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibilityChange);

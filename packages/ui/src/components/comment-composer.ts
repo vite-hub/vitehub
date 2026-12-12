@@ -31,7 +31,7 @@ import { useViteHubUIIcons } from "../config.ts";
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from "./attachment.ts";
 import { AvatarStack } from "./avatar-stack.ts";
 import { PromptInput, PromptInputAttach, PromptInputSubmit, type PromptInputSubmitEvent, PromptInputTextarea, PromptInputToolbar } from "./prompt-input.ts";
-import { ViteHubIcon } from "../ui-sdk/components.ts";
+import { ViteHubButton, ViteHubIcon } from "../ui-sdk/components.ts";
 
 export type CommentComposerVariant = "comment" | "reply" | "edit";
 
@@ -186,7 +186,7 @@ export const CommentComposer = defineComponent({
     const allowEmpty = computed(() => props.allowEmpty ?? props.variant === "reply");
     const parts = new WeakMap<File, FileUIPart>();
     const urls = new Set<string>();
-    const revokers: Array<ReturnType<typeof setTimeout>> = [];
+    const revokers = new Set<ReturnType<typeof setTimeout>>();
     const partOf = (file: File): FileUIPart => {
       let part = parts.get(file);
       if (!part) {
@@ -197,17 +197,25 @@ export const CommentComposer = defineComponent({
       return part;
     };
     const fileParts = computed(() => files.value.map(partOf));
+    function revokeAfterExit(removed: FileUIPart[]) {
+      const revoker = setTimeout(() => {
+        revokers.delete(revoker);
+        for (const part of removed) {
+          if (urls.delete(part.url)) URL.revokeObjectURL(part.url);
+        }
+      }, revokeDelay);
+      revokers.add(revoker);
+    }
     watch(() => [...files.value], (next, previous) => {
+      const removed: FileUIPart[] = [];
       for (const file of previous) {
         const part = parts.get(file);
         if (part && !next.includes(file)) {
           parts.delete(file);
-          revokers.push(setTimeout(() => {
-            URL.revokeObjectURL(part.url);
-            urls.delete(part.url);
-          }, revokeDelay));
+          removed.push(part);
         }
       }
+      if (removed.length > 0) revokeAfterExit(removed);
     });
     function setFiles(next: File[]) {
       if (props.busy) return;
@@ -374,8 +382,16 @@ export const CommentComposer = defineComponent({
       checkSelection();
       if (run !== lookup || found.start === dismissed) return;
       const sameToken = field.selectionStart === field.selectionEnd && field.value.slice(0, field.selectionStart) === before;
-      const show = items.length > 0 || emptyLineQuery.test(found.query);
+      const show = items.length > 0 || failed || !found.query || emptyLineQuery.test(found.query);
       menu.value = sameToken && show ? { before, failed, index: 0, items, query: found.query, start: found.start } : null;
+    }
+
+    function retryLookup() {
+      const field = textarea();
+      if (!field) return;
+      menu.value = null;
+      field.focus();
+      void findPeople(field);
     }
 
     function submit(payload: PromptInputSubmitEvent) {
@@ -561,12 +577,13 @@ export const CommentComposer = defineComponent({
               ? h(
                   "div",
                   { "data-slot": "comment-composer-mentions", "data-state": menu.value.failed ? "error" : "empty", role: "status" },
-                  h(
-                    "p",
-                    { "data-slot": "comment-composer-mention-empty" },
-                    slots["mention-empty"]?.({ failed: menu.value.failed, query: menu.value.query })
-                      ?? (menu.value.failed ? "Could not load people." : "No one by that name can be mentioned here."),
-                  ),
+                  [
+                    h("p", { "data-slot": "comment-composer-mention-empty" },
+                      slots["mention-empty"]?.({ failed: menu.value.failed, query: menu.value.query })
+                        ?? (menu.value.failed ? "Couldn’t load people." : menu.value.query ? "No matches. You can still send as text." : "No one here to mention yet."),
+                    ),
+                    menu.value.failed ? h(ViteHubButton, { color: "neutral", label: "Retry", onClick: retryLookup, size: "xs", type: "button", variant: "ghost" }) : null,
+                  ],
                 )
               : menu.value
               ? h(

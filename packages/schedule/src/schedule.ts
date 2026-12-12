@@ -7,7 +7,7 @@ import { parseScheduledAt } from "./runtime/date.ts"
 import { nextScheduleOccurrences } from "./runtime/due.ts"
 import { getHostScheduleInventory, getProcessScheduleDefinitions, waitForProcessScheduleRuntime } from "./runtime/state.ts"
 import { startedScheduleErrors } from "./started-errors.ts"
-import { cancelStartedSchedule, getStartedSchedule, listStartedSchedules, startStartedSchedule } from "./started.ts"
+import { cancelStartedSchedule, getStartedSchedule, listStartedSchedulesPage, startStartedSchedule } from "./started.ts"
 
 import type { Result } from "@vite-hub/runtime"
 import type { Page, PageOptions } from "@vite-hub/runtime/grammar"
@@ -49,41 +49,13 @@ export interface ScheduleClient<TPayload = unknown> {
   start: (options: StartScheduleOptions<TPayload>) => ScheduleCallResult<StartedSchedule>
 }
 
-const defaultLimit = 20
 const defaultOccurrencesLimit = 10
-const maxLimit = 100
-
-function cursorOf(schedule: StartedSchedule): string {
-  return `${schedule.createdAt.getTime()}.${schedule.id}`
-}
-
-function invalidList(problem: string): Result<never, StartedScheduleErrorCode> {
-  return [startedScheduleErrors.SCHEDULE_INVALID_OPTIONS({ problem }), undefined]
-}
-
-function pageOf(schedules: StartedSchedule[], options: PageOptions): Result<Page<StartedSchedule>, StartedScheduleErrorCode> {
-  const { cursor, limit = defaultLimit } = options
-  if (!Number.isInteger(limit) || limit < 1 || limit > maxLimit) return invalidList(`\`limit\` must be a whole number from 1 to ${maxLimit}.`)
-  const ordered = [...schedules].sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime() || left.id.localeCompare(right.id))
-  let start = 0
-  if (cursor !== undefined) {
-    const match = typeof cursor === "string" ? /^(\d+)\.(.+)$/.exec(cursor) : null
-    if (!match) return invalidList("`cursor` must be the `cursor` of the previous page.")
-    const time = Number(match[1])
-    const id = match[2]!
-    start = ordered.findIndex(schedule => schedule.createdAt.getTime() > time || (schedule.createdAt.getTime() === time && schedule.id > id))
-    if (start === -1) start = ordered.length
-  }
-  const items = ordered.slice(start, start + limit)
-  const last = items.at(-1)
-  return [undefined, { cursor: last && start + limit < ordered.length ? cursorOf(last) : null, items }]
-}
-
+const maxOccurrencesLimit = 100
 
 async function nextOccurrencesByName(name: string, options: NextOccurrencesOptions = {}): ScheduleCallResult<Date[]> {
   const { from, limit = defaultOccurrencesLimit } = options
-  if (!Number.isInteger(limit) || limit < 1 || limit > maxLimit) {
-    return invalidList(`\`limit\` must be a whole number from 1 to ${maxLimit}.`)
+  if (!Number.isInteger(limit) || limit < 1 || limit > maxOccurrencesLimit) {
+    return [startedScheduleErrors.SCHEDULE_INVALID_OPTIONS({ problem: `\`limit\` must be a whole number from 1 to ${maxOccurrencesLimit}.` }), undefined]
   }
   let start: Date
   try {
@@ -132,8 +104,7 @@ function createScheduleClient(name: string): ScheduleClient {
     async list(options = {}) {
       const error = unsupported("list") ?? unsupported("start")
       if (error) return [error, undefined]
-      const [storeError, schedules] = await listStartedSchedules({ name })
-      return storeError ? [storeError, undefined] : pageOf(schedules, options)
+      return await listStartedSchedulesPage({ ...options, name })
     },
     name,
     nextOccurrences: async options => await nextOccurrencesByName(name, options),

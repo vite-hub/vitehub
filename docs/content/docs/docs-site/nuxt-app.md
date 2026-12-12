@@ -134,3 +134,24 @@ The module adds the docs and leaves the rest of the app as it is:
 It also adds these routes at the root of the app: `/raw/**` for the Markdown copies, `/llms.txt`, `/llms-full.txt`, `/sitemap.md`, `/sitemap.xml`, `/mcp`, and `/api/_docs/**`. `docs: { mcp: false }` removes `/mcp`. See [Agent resources](/docs/docs-site/configure#agent-resources).
 
 To serve the docs at another prefix, rename the folder and set `base`: `content/help/` with `docs: { base: '/help' }` is at `/help`. To make the docs the whole site, leave out `content/docs/` and write the sections in `content/`. See [Organize the content](/docs/docs-site/configure#organize-the-content).
+
+## Use without ViteHub
+
+Install any missing peer dependencies before configuring the module: `@nuxt/ui`, `tailwindcss`, `comark`, `@comark/vue`, `@comark/html`, and `comark-ui`. On Nuxt 4.7, install `nitro` too.
+
+The module also works in a Nuxt app without `vite-hub`. Install `@vite-hub/docs` and add `@vite-hub/docs/nuxt` to `modules`:
+
+```bash pm [commands/install-alone]
+pnpm add @vite-hub/docs
+```
+
+```ts [standalone/nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['@vite-hub/docs/nuxt'],
+  docs: { site: { name: 'Lumen' } },
+})
+```
+
+If you are adapting the earlier example, replace only `vite-hub/docs/nuxt`; keep your app's other modules and styles.
+
+Import the other paths from `@vite-hub/docs` too, such as `createDocsManifest()` from `@vite-hub/docs/server`. Without `vite-hub/nuxt`, the site has no [Comments](/docs/docs-site/configure#comments) and no [assistant](/docs/docs-site/assistant).
