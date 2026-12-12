@@ -148,6 +148,8 @@ vitehub({
 });
 ```
 
+In Nuxt, `rateLimit: true` scans the server directory of the app and each active layer. Add other folders with `rateLimit.scanDirs`. An explicit `rateLimit.projectRoot` replaces Nuxt discovery.
+
 See [Runtime and host support](https://vitehub.dev/docs/frameworks-hosts/support-matrix) for the providers, limitations, and proof available on each host.
 
 A Database Definition in `server/databases/` enables Database automatically when `database` is unset; `database: false` disables it (imports of `vite-hub/database` or `@vite-hub/database` fail the build, and `vitehub database` reports it disabled). Configure options via `vitehub({ database: { ... } })`, or set `database: true` explicitly (for example for `src/database.ts`). Adding `hubDatabase()` manually to `plugins` fails with `VITE_HUB_DATABASE_PLUGIN_CONFLICT`.

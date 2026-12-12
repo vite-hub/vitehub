@@ -52,6 +52,8 @@ export default defineConfig({
 ::::
 :::
 
+In Nuxt, Rate Limit scans the app’s `serverDir` and each active layer’s `serverDir` in Nuxt priority order. Use `rateLimit: { scanDirs: ["policies"] }` to add a folder. An explicit `rateLimit.projectRoot` selects a separate project instead. Matching policies share one ID. If policies disagree, the error lists both files.
+
 To use Rate Limit on another host, see [Hosts](/docs/rate-limit/hosts).
 
 ::

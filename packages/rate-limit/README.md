@@ -83,6 +83,8 @@ export default defineConfig({
 });
 ```
 
+In Nuxt, the managed plugin scans the server directories of the app and its active layers in priority order. `scanDirs` adds folders. An explicit `projectRoot` selects a project tree instead. Plain Vite scans the project tree by default.
+
 Then require a budget before expensive work:
 
 ```ts fragment

@@ -112,6 +112,7 @@ const registeredSections: readonly ConsoleRegisteredSection[] = [
     projectRoot: context.projectRoot,
     rootDir: context.rateLimitDiscoveryRoot ?? context.projectRoot,
     scanDirs: context.rateLimitScanDirs,
+    serverDirs: context.rateLimitDiscoveryRoot === undefined ? context.serverDirs : undefined,
     ...await rateLimitInspectionOptions(context.rateLimitConfig),
   })),
   sandboxTaskVite && registerConsoleSection(sandboxTaskVite.sandboxTaskConsoleSection, context => ({
