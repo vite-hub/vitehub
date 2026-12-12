@@ -58,7 +58,7 @@ describe("landing demos", () => {
     expect(raw).toContain(`vitehub add i18n --option 'i18n.locales=["en","es"]'`);
   });
 
-  it.each(["gateways", "sync", "forge", "auth", "forms", "sandbox"] as const)("includes the %s demo files in plain Markdown", (key) => {
+  it.each(["gateways", "sync", "forge", "auth", "forms", "browser", "sandbox"] as const)("includes the %s demo files in plain Markdown", (key) => {
     const raw = toRawMarkdown(expandLandingDemos(pageOf(key)));
     for (const { path, code } of landingDemos[key].files) {
       expect(raw).toContain(`[${path}]\n${code}\n\`\`\``);
