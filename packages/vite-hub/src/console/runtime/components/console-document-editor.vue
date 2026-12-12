@@ -41,6 +41,7 @@ import {
   compactConsoleFieldValues,
   consoleSchemaDefaults,
   describeConsoleSchemaFields,
+  consoleOwn,
   groupConsoleFieldIssues,
   humanizeConsoleFieldIssues,
 } from "../client/schema-form";
@@ -133,6 +134,7 @@ const publishing = ref(false);
 const savedAt = ref<string>();
 const saveError = ref<string>();
 const fieldErrors = ref<Record<string, string[]>>({});
+const titleErrors = computed(() => (titleField.value ? consoleOwn(fieldErrors.value, titleField.value.name) : undefined));
 const conflict = ref<{ mine: Version, theirs: ConsoleDocument | null }>();
 const conflictOpen = ref(false);
 const deleteOpen = ref(false);
@@ -452,7 +454,7 @@ onBeforeUnmount(() => {
 const publishable = computed(() => canPublish.value && !creating.value && !sharedGone.value && (dirty.value || state.value === "draft" || state.value === "changed" || state.value === "deleted"));
 const title = computed(() => {
   if (single.value) return props.collection.label;
-  const value = titleField.value ? draft.value.data[titleField.value.name] : undefined;
+  const value = titleField.value ? consoleOwn(draft.value.data, titleField.value.name) : undefined;
   return String(value) === value && value.trim() ? value : creating.value ? `New ${noun.value.toLowerCase()}` : props.documentId!;
 });
 const fileExtension = computed(() => /\.[\w-]+$/.exec(props.collection.path)?.[0] ?? ".md");
@@ -691,7 +693,7 @@ watch(() => draft.value.data, (data) => {
   if (!errorCount.value) return;
   const next = Object.fromEntries(Object.entries(fieldErrors.value).filter(([path]) => {
     const name = path.split(".")[0] ?? "";
-    return !name || stableConsoleJSON(data[name] ?? null) === errorSnapshot[name];
+    return !name || stableConsoleJSON(consoleOwn(data, name) ?? null) === (consoleOwn(errorSnapshot, name) ?? stableConsoleJSON(null));
   }));
   if (Object.keys(next).length !== Object.keys(fieldErrors.value).length) fieldErrors.value = next;
 }, { deep: true });
@@ -871,7 +873,7 @@ function scheduleAutosave(): void {
 }
 
 function dataChangedSinceErrors(): boolean {
-  return Object.entries(errorSnapshot).some(([name, value]) => stableConsoleJSON(draft.value.data[name] ?? null) !== value) || draft.value.body !== errorBody;
+  return Object.entries(errorSnapshot).some(([name, value]) => stableConsoleJSON(consoleOwn(draft.value.data, name) ?? null) !== value) || draft.value.body !== errorBody;
 }
 
 watch(draft, () => {
@@ -1807,7 +1809,7 @@ function openHistory(): void {
   else historyOpen.value = true;
 }
 
-watch(() => (titleField.value ? draft.value.data[titleField.value.name] : undefined), (value) => {
+watch(() => (titleField.value ? consoleOwn(draft.value.data, titleField.value.name) : undefined), (value) => {
   if (creating.value && !idEdited.value) newId.value = consoleDocumentSlug(String(value ?? ""));
 });
 watch(historyOpen, (open) => {
@@ -2153,13 +2155,13 @@ const menuItems = computed(() => [[
             <textarea
               :id="`field-${titleField.name}`"
               ref="titleInput"
-              :value="String(draft.data[titleField.name] ?? '')"
+              :value="String(consoleOwn(draft.data, titleField.name) ?? '')"
               rows="1"
               class="block w-full field-sizing-content resize-none bg-transparent text-[32px]/[40px] font-semibold tracking-[-0.015em] text-highlighted placeholder:text-dimmed disabled:cursor-default"
               :placeholder="`${noun} title`"
               :disabled="!editable"
-              :aria-invalid="fieldErrors[titleField.name] ? 'true' : undefined"
-              :aria-describedby="fieldErrors[titleField.name] ? `field-${titleField.name}-error` : undefined"
+              :aria-invalid="titleErrors ? 'true' : undefined"
+              :aria-describedby="titleErrors ? `field-${titleField.name}-error` : undefined"
               @input="onTitleInput"
               @keydown="onTitleKeydown"
               @focus="onFieldFocus"
@@ -2168,7 +2170,7 @@ const menuItems = computed(() => [[
             <span v-if="fieldPeople[`field-${titleField.name}`]" class="-mt-1" role="img" :aria-label="fieldPeople[`field-${titleField.name}`]!.map(person => `${person.name} is editing this field`).join(', ')">
               <AvatarStack aria-hidden="true" :style="{ '--vh-avatar-size': '1rem' }" :people="fieldPeople[`field-${titleField.name}`]!" variant="outline" />
             </span>
-            <p v-if="fieldErrors[titleField.name]" :id="`field-${titleField.name}-error`" class="mt-1 text-xs text-error">{{ fieldErrors[titleField.name]!.join(" ") }}</p>
+            <p v-if="titleErrors" :id="`field-${titleField.name}-error`" class="mt-1 text-xs text-error">{{ titleErrors.join(" ") }}</p>
           </div>
 
           <ConsoleSchemaForm
@@ -2238,7 +2240,7 @@ const menuItems = computed(() => [[
 
           <ConsoleSeoPanel
             v-if="seoField"
-            :model-value="draft.data[seoField.name] as Record<string, unknown> | undefined"
+            :model-value="consoleOwn(draft.data, seoField.name) as Record<string, unknown> | undefined"
             :name="seoField.name"
             :schema="seoField.schema"
             :hint="seoField.hint"

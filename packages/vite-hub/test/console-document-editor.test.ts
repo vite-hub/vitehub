@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { flushPromises, shallowMount } from "@vue/test-utils"
+import { flushPromises, mount, shallowMount } from "@vue/test-utils"
 import { defineComponent, h, ref } from "vue"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -875,5 +875,28 @@ describe("Local only edits on the third review", () => {
     expect(toast?.title).not.toContain("published")
     expect(toast?.action?.label).toBe("Open pull request")
     expect(readConsoleLocalDraft(sessionStorage, "posts", "hello")?.version.data).toEqual(privateEdit)
+  })
+})
+
+describe.each(["subtitle", "constructor", "toString", "valueOf"])("Field errors on a field named %s", (name) => {
+  it("keeps a saved issue for a missing field until the first edit", async () => {
+    const named: ConsoleDocumentCollection = { ...collection, schema: { type: "object", properties: { title: { type: "string" }, [name]: { type: "string" } } } }
+    const invalid: ConsoleDocument = { ...draft, conflict: undefined, data: { title: "My draft" }, issues: [{ field: name, message: "Required", path: [] }] }
+    const client = { ...createConsoleDocumentsClient("", "content"), get: vi.fn(async () => invalid) }
+    const wrapper = mount(ConsoleDocumentEditor, {
+      props: { changes: 0, client, collection: named, documentId: "hello" },
+      global: { stubs: { ...stubs, ConsoleMarkdownEditor: true, RouterLink: true, ConsoleTooltip: { inheritAttrs: false, template: "<slot />" } } },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    const input = () => wrapper.get(`#field-${name}`)
+    expect(input().attributes("aria-invalid")).toBe("true")
+    expect(wrapper.text()).toMatch(/required/i)
+
+    await input().setValue("value")
+    await flushPromises()
+    expect(wrapper.text()).not.toMatch(/required/i)
+    expect(wrapper.find(`#field-${name}[aria-invalid="true"]`).exists()).toBe(false)
   })
 })
