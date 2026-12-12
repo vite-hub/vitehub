@@ -46,7 +46,7 @@ export interface ConsoleMemberEndpoint {
   owner: string
   ownerName: string | null
   name: string
-  /** Where the agent can be reached, such as the T3 thread it paired from. */
+  /** The address the agent provided when it paired. */
   address: string | null
   kind: "url" | "inbox"
   agent: string | null

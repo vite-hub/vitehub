@@ -29,8 +29,6 @@ export interface HostedProject {
   /** The origin of the Console. */
   console: string
   consoleUrl?: string
-  /** The GitHub repository of the site, `owner/name`, from `data-vitehub-repo` on the script tag. */
-  repository?: string
 }
 
 interface Answers {
@@ -58,7 +56,7 @@ function backendOf(frame: Promise<EmbedFrame>, project: HostedProject): Comments
           url.searchParams.set("linked", "")
           value.signIn = { ...value.signIn, url: url.href }
         }
-        return [undefined, project.repository ? { ...value, repository: project.repository } : value]
+        return [undefined, value]
       }
       catch (error) {
         return [apiError(error), undefined]

@@ -329,7 +329,7 @@ export async function revokeConsoleApiKey(id: string): Promise<void> {
   await consoleOperation("keys.revoke", { id, confirm: true }).catch(ignoreMissing)
 }
 
-/** An MCP client, such as T3 Code, that the signed-in person connected to the ViteHub MCP, as `GET /api/mcp-connections` lists it. */
+/** An MCP client that the signed-in person connected to the ViteHub MCP, as `GET /api/mcp-connections` lists it. */
 export interface ConsoleMcpConnection {
   clientId: string
   name: string | null

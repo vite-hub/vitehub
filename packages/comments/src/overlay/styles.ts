@@ -152,10 +152,7 @@ ${themeTokens}
 [data-slot="comment-panel-filters"] { flex: 1 1 auto; flex-wrap: nowrap; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 2px; margin: -2px; }
 [data-slot="comment-panel-filters"] > * { flex: none; }
 [data-slot="comment-panel-actions"] { flex: none; flex-wrap: nowrap; }
-[data-slot="comment-panel-header"] button, [data-slot="comment-panel-header"] a { white-space: nowrap; }
-@container (max-width: 479px) {
-  [data-slot="comment-panel-actions"] [data-action="open-in-t3-code"] > span { display: none; }
-}
+[data-slot="comment-panel-header"] button { white-space: nowrap; }
 @container (max-width: 299px) {
   [data-slot="comment-panel-actions"] [data-action="copy-page-prompt"] > span:not([data-slot]) { display: none; }
 }

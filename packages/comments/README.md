@@ -118,7 +118,9 @@ A failure in `onComment`, `onMention`, or the pull request sync never fails the 
 
 ## Hand comments to an agent
 
-Each open thread has **Open in T3 Code** and **Copy**, and the list of open threads has **Copy prompt** and **Open in T3 Code** in one row under the title. **Copy** and **Open in T3 Code** give a prompt with the page URL, the text and replies of each thread, the element, and the URLs of its files, for every person who may read the comments. For a Console team member whose MCP access may read the threads, the prompt also names the linked app, its team, and the steps of the ViteHub MCP. It includes resolution steps only with Console MCP write access. `/session` supplies `agent: { mcp, project, resolve }`, and `repository`, the GitHub `owner/name` that the T3 Code link opens: `forge.repository`, else the repository of the build. A Hosted Comments script tag gives it with `data-vitehub-repo`. The pill shows **Copy prompt** too, in both modes, when the page has open threads. In the pill and in the list, **Copy prompt** copies the same text. For a Console team member, it is a short prompt that names the page, the app (its Console name, else its domain), and the ViteHub MCP calls that read and resolve the page's threads. Other people get the full text. <kbd>Shift</kbd> <kbd>C</kbd> hides or shows the pins, as the eye does. Build it with `commentsPagePrompt({ url, threads, agent })`.
+Choose **Copy prompt** on an open thread, then paste the text into your coding agent. To copy all open threads on the page, use **Copy prompt** in the pill or in **All comments**. Each prompt includes the page URL, comments, replies, locations, versions and file links. <kbd>Shift</kbd> <kbd>C</kbd> hides or shows the pins.
+
+The agent can work from the text alone. For Console members with read access through the ViteHub MCP, `/session` supplies `agent: { mcp, project, resolve }`. The prompt includes instructions to check the team and app before reading the threads. It asks the agent to resolve them only when the member has write access.
 
 ## Deployment and security boundaries
 
@@ -136,7 +138,7 @@ Each open thread has **Open in T3 Code** and **Copy**, and the list of open thre
 | Import | Purpose |
 | --- | --- |
 | `@vite-hub/comments` | `defineComments()` and types. `installComments()` is in `@vite-hub/comments/server`. |
-| `@vite-hub/comments/client` | Framework-free client, transport types, `createAnchor()`, `resolveAnchor()`, `commentsAgentPrompt()`, the text of **Copy**, `commentsPagePrompt()`, the text of **Copy prompt** in the pill, and `commentsT3CodeLink()`, the link of **Open in T3 Code**. |
+| `@vite-hub/comments/client` | Framework-free client, transport types, `createAnchor()`, `resolveAnchor()`, and `commentsAgentPrompt()` (also exported as `commentsPagePrompt()`) for **Copy prompt**. |
 | `@vite-hub/comments/testing` | In-memory client transport for tests and examples. |
 | `@vite-hub/comments/anchor` | DOM anchoring: `createAnchor()`, `placeAnchor()`, `selectorOf()`, `labelOf()`. |
 | `@vite-hub/comments/database` | `commentsSchema`, the Drizzle tables, and `commentsTables`, the statements that create them. |
