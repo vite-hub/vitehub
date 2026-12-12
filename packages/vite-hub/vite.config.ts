@@ -182,6 +182,13 @@ const runtimeEntries = [
 const configurationOwners = /^@vite-hub\/(?:agent|auth|blob|browser|channels|comments|compress|connections|database|email|i18n|kv|mcp|queue|rate-limit|realtime|sandbox|schedule|web-container|workflow|workspace)(?:\/|$)/;
 const agentDeclarationRoot = `${resolve(import.meta.dirname, "../agent/dist").replaceAll("\\", "/")}/`;
 
+function copyConsoleComponents(...files: string[]) {
+  return files.map(file => ({
+    from: `src/console/runtime/components/${file}`,
+    to: "dist/console/runtime/components",
+  }));
+}
+
 export default defineConfig({
   pack: [
     {
@@ -190,371 +197,115 @@ export default defineConfig({
         { from: "src/cloudflare-prerender.mjs", to: "dist" },
         { from: "../internal/src/diagnostics.ts", to: "dist", rename: "diagnostic-format.ts" },
         { from: "src/console/runtime/diagnostics.ts", to: "dist/console/runtime" },
-        {
-          from: "src/console/runtime/components/console-lazy-views.ts",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-wrap.ts",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-app.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-polling.ts",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-new-chat.ts",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-agent-list.ts",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-connection-state.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-connection.ts",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-session-bootstrap.ts",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-blob.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-database-grid.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-database-model.ts",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-database.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-definitions.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-comment-on-site.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-comment-thread.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-operation-view.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-workflow-actions.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-frame.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-home.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-invocation-composer.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-account-link.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-account-link-kind.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-account-menu.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-account-move.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-team-create.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-account-setup.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-hosted-comments-embed.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-account-sign-in.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-account-api-keys.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-account-env.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-account-settings.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-account-shell.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-account-home.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-account-rename.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-account-snippet.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-account-agent-setup.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-account-agents.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-account-team.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-account-unlink.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-kv.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-cache.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-site.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-mark.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-rail.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-project-switcher.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-search.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-search-palette.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-icon.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-dialog.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-menu.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-overlay.ts",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-popover.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-field.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-input.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-textarea.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-select.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-switch.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-checkbox.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-radio-group.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-section-icon.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-session-code-preview.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-session-code-language.ts",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-session-actions.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-session-cancel.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-session-inspector.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/invocation",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-workspace-file.ts",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-workspace-history.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-session-loading.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-session-navbar.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-agent-session.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-page-changes.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-session-copy-link.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-workspace-browser.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-session-trace-model.ts",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-session-trace.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-session.css",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-usage.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-usage-chart.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-usage-model-detail.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-usage-model.ts",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-usage-share-bar.vue",
-          to: "dist/console/runtime/components",
-        },
-        { from: "src/console/runtime/components/console-env.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-env-details.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-activity-feed.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-badge.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-kbd.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-avatar.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-alert.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-tabs.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-dashboard.ts", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-dashboard-group.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-dashboard-panel.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-dashboard-toggle.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-dashboard-collapse.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-dashboard-navbar.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-dashboard-sidebar.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-command-list.vue", to: "dist/console/runtime/components" },
-        {
-          from: "src/console/runtime/components/console-auth.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-auth-detail.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-auth-action.vue",
-          to: "dist/console/runtime/components",
-        },
-        { from: "src/console/runtime/components/console-account-team-settings.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-app-settings.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-settings.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-settings-card.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-settings-value.vue", to: "dist/console/runtime/components" },
+        ...copyConsoleComponents(
+          "console-lazy-views.ts",
+          "console-wrap.ts",
+          "console-app.vue",
+          "console-polling.ts",
+          "console-new-chat.ts",
+          "console-agent-list.ts",
+          "console-connection-state.vue",
+          "console-connection.ts",
+          "console-session-bootstrap.ts",
+          "console-blob.vue",
+          "console-database-grid.vue",
+          "console-database-model.ts",
+          "console-database.vue",
+          "console-definitions.vue",
+          "console-comment-on-site.vue",
+          "console-comment-thread.vue",
+          "console-operation-view.vue",
+          "console-workflow-actions.vue",
+          "console-frame.vue",
+          "console-home.vue",
+          "console-invocation-composer.vue",
+          "console-account-link.vue",
+          "console-account-link-kind.vue",
+          "console-account-menu.vue",
+          "console-account-move.vue",
+          "console-team-create.vue",
+          "console-account-setup.vue",
+          "console-hosted-comments-embed.vue",
+          "console-account-sign-in.vue",
+          "console-account-api-keys.vue",
+          "console-account-env.vue",
+          "console-account-settings.vue",
+          "console-account-shell.vue",
+          "console-account-home.vue",
+          "console-account-rename.vue",
+          "console-account-snippet.vue",
+          "console-account-agent-setup.vue",
+          "console-account-agents.vue",
+          "console-account-team.vue",
+          "console-account-unlink.vue",
+          "console-kv.vue",
+          "console-cache.vue",
+          "console-site.vue",
+          "console-mark.vue",
+          "console-rail.vue",
+          "console-project-switcher.vue",
+          "console-search.vue",
+          "console-search-palette.vue",
+          "console-icon.vue",
+          "console-dialog.vue",
+          "console-menu.vue",
+          "console-overlay.ts",
+          "console-popover.vue",
+          "console-field.vue",
+          "console-input.vue",
+          "console-textarea.vue",
+          "console-select.vue",
+          "console-switch.vue",
+          "console-checkbox.vue",
+          "console-radio-group.vue",
+          "console-section-icon.vue",
+          "console-session-code-preview.vue",
+          "console-session-code-language.ts",
+          "console-session-actions.vue",
+          "console-session-cancel.vue",
+          "console-session-inspector.vue",
+          "invocation",
+          "console-workspace-file.ts",
+          "console-workspace-history.vue",
+          "console-session-loading.vue",
+          "console-session-navbar.vue",
+          "console-agent-session.vue",
+          "console-page-changes.vue",
+          "console-session-copy-link.vue",
+          "console-workspace-browser.vue",
+          "console-session-trace-model.ts",
+          "console-session-trace.vue",
+          "console-session.css",
+          "console-usage.vue",
+          "console-usage-chart.vue",
+          "console-usage-model-detail.vue",
+          "console-usage-model.ts",
+          "console-usage-share-bar.vue",
+          "console-env.vue",
+          "console-env-details.vue",
+          "console-activity-feed.vue",
+          "console-badge.vue",
+          "console-kbd.vue",
+          "console-avatar.vue",
+          "console-alert.vue",
+          "console-tabs.vue",
+          "console-dashboard.ts",
+          "console-dashboard-group.vue",
+          "console-dashboard-panel.vue",
+          "console-dashboard-toggle.vue",
+          "console-dashboard-collapse.vue",
+          "console-dashboard-navbar.vue",
+          "console-dashboard-sidebar.vue",
+          "console-command-list.vue",
+          "console-auth.vue",
+          "console-auth-detail.vue",
+          "console-auth-action.vue",
+          "console-account-team-settings.vue",
+          "console-app-settings.vue",
+          "console-settings.vue",
+          "console-settings-card.vue",
+          "console-settings-value.vue",
+        ),
         { from: "src/console/runtime/client/auth-management.ts", to: "dist/console/runtime/client" },
         { from: "src/console/runtime/client/add-primitive.ts", to: "dist/console/runtime/client" },
         { from: "src/console/runtime/client/prompts", to: "dist/console/runtime/client" },
@@ -575,64 +326,71 @@ export default defineConfig({
         { from: "src/console/runtime/client/references.ts", to: "dist/console/runtime/client" },
         { from: "src/console/runtime/components/console-reference-field.vue", to: "dist/console/runtime/components" },
         { from: "src/console/runtime/client/highlight-languages.ts", to: "dist/console/runtime/client" },
-        { from: "src/console/runtime/components/console-auth-overview.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-auth-activity.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-auth-chart.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-auth-event-list.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-auth-event-setup.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-auth-user-events.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-state.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-action-button.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-tooltip.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-empty.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-code-text.vue", to: "dist/console/runtime/components" },
-        ...["console-mcp-client.vue", "console-mcp-callback.vue", "console-mcp-connect.vue", "console-mcp-connection.vue", "console-mcp-content.vue", "console-mcp-items.vue"].map(file => ({ from: `src/console/runtime/components/${file}`, to: "dist/console/runtime/components" })),
-        { from: "src/console/runtime/components/console-skills.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-skill-tree.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-skill-file.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-loading.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-content-heads.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-documents.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-document-dashboard.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-media-library.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-media-browser.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-media-crops.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-media-detail.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-media-field.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-media-focal.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-media-move.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-media-picker.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-media-uploads.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-document-settings.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-seo-panel.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-setup-hint.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-document-fields.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-document-list.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-document-editor.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-document-preview.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-document-diff.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-document-history.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-schema-form.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-markdown-editor.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-comark-component.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-media-dialog.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-property-row.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-page-header.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-presence-avatars.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-page-toolbar.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-schema-field.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-schema-list.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-schema-date-input.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-relative-time.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-value.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-property-list.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-facts.ts", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-section.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-stat-grid.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-confirm.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-rate-limit.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-blob-detail.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/components/console-toaster.vue", to: "dist/console/runtime/components" },
+        ...copyConsoleComponents(
+          "console-auth-overview.vue",
+          "console-auth-activity.vue",
+          "console-auth-chart.vue",
+          "console-auth-event-list.vue",
+          "console-auth-event-setup.vue",
+          "console-auth-user-events.vue",
+          "console-state.vue",
+          "console-action-button.vue",
+          "console-tooltip.vue",
+          "console-empty.vue",
+          "console-code-text.vue",
+          "console-mcp-client.vue",
+          "console-mcp-callback.vue",
+          "console-mcp-connect.vue",
+          "console-mcp-connection.vue",
+          "console-mcp-content.vue",
+          "console-mcp-items.vue",
+          "console-skills.vue",
+          "console-skill-tree.vue",
+          "console-skill-file.vue",
+          "console-loading.vue",
+          "console-content-heads.vue",
+          "console-documents.vue",
+          "console-document-dashboard.vue",
+          "console-media-library.vue",
+          "console-media-browser.vue",
+          "console-media-crops.vue",
+          "console-media-detail.vue",
+          "console-media-field.vue",
+          "console-media-focal.vue",
+          "console-media-move.vue",
+          "console-media-picker.vue",
+          "console-media-uploads.vue",
+          "console-document-settings.vue",
+          "console-seo-panel.vue",
+          "console-setup-hint.vue",
+          "console-document-fields.vue",
+          "console-document-list.vue",
+          "console-document-editor.vue",
+          "console-document-preview.vue",
+          "console-document-diff.vue",
+          "console-document-history.vue",
+          "console-schema-form.vue",
+          "console-markdown-editor.vue",
+          "console-comark-component.vue",
+          "console-media-dialog.vue",
+          "console-property-row.vue",
+          "console-page-header.vue",
+          "console-presence-avatars.vue",
+          "console-page-toolbar.vue",
+          "console-schema-field.vue",
+          "console-schema-list.vue",
+          "console-schema-date-input.vue",
+          "console-relative-time.vue",
+          "console-value.vue",
+          "console-property-list.vue",
+          "console-facts.ts",
+          "console-section.vue",
+          "console-stat-grid.vue",
+          "console-confirm.vue",
+          "console-rate-limit.vue",
+          "console-blob-detail.vue",
+          "console-toaster.vue",
+        ),
         { from: "src/ui/styles.css", to: "dist/ui" },
         { from: "src/ui/styles/*.css", to: "dist/ui/styles" },
         { from: "templates/cloudflare-types.d.ts", to: "dist" },
@@ -672,85 +430,9 @@ export default defineConfig({
         bin: distributionBinEntries,
         customExports(exports) {
           delete exports["./console/auth-types"];
-          delete exports["./console/runtime/console-route"];
-          delete exports["./console/runtime/components/console-session-trace-layout"];
-          delete exports["./console/runtime/client/sections"];
-          delete exports["./console/runtime/client/account"];
-          delete exports["./console/runtime/client/account-views"];
-          delete exports["./console/runtime/client/appearance"];
-          delete exports["./console/runtime/client/chunk-recovery"];
-          delete exports["./console/runtime/client/comment-thread"];
-          delete exports["./console/runtime/client/comment-on-site"];
-          delete exports["./console/runtime/client/invocation"];
-          delete exports["./console/runtime/client/invocation-deletion"];
-          delete exports["./console/runtime/client/request"];
-          delete exports["./console/runtime/client/site-link"];
-          delete exports["./console/runtime/client/blob-media"];
-          delete exports["./console/runtime/client/content-heads"];
-          delete exports["./console/runtime/client/documents"];
-          delete exports["./console/runtime/client/editor"];
-          delete exports["./console/runtime/client/env-groups"];
-          delete exports["./console/runtime/client/env-status"];
-          delete exports["./console/runtime/client/format"];
-          delete exports["./console/runtime/client/live"];
-          delete exports["./console/runtime/client/mcp-client"];
-          delete exports["./console/runtime/client/operation-view"];
-          delete exports["./console/runtime/client/media"];
-          delete exports["./console/runtime/client/media-library"];
-          delete exports["./console/runtime/client/media-uploads"];
-          delete exports["./console/runtime/client/presence"];
-          delete exports["./console/runtime/client/preview"];
-          delete exports["./console/runtime/client/publish"];
-          delete exports["./console/runtime/client/problem"];
-          delete exports["./console/runtime/client/project"];
-          delete exports["./console/runtime/client/project-link"];
-          delete exports["./console/runtime/client/project-session"];
-          delete exports["./console/runtime/client/projects"];
-          delete exports["./console/runtime/client/rate-limit"];
-          delete exports["./console/runtime/client/read-only"];
-          delete exports["./console/runtime/client/route-query"];
-          delete exports["./console/runtime/client/schedule-run"];
-          delete exports["./console/runtime/client/schema-form"];
-          delete exports["./console/runtime/client/site-access"];
-          delete exports["./console/runtime/client/stored"];
-          delete exports["./console/runtime/client/toast"];
-          delete exports["./console/runtime/client/workflow"];
-          delete exports["./console/runtime/auth-operations"];
-          delete exports["./console/runtime/definitions"];
-          delete exports["./console/runtime/mcp-client"];
-          delete exports["./console/runtime/primitive-icons"];
-          delete exports["./console/runtime/rpc"];
-          delete exports["./console/runtime/sections"];
-          delete exports["./console/runtime/skills"];
-          delete exports["./console/runtime/server/blob"];
-          delete exports["./console/runtime/server/database"];
-          delete exports["./console/runtime/server/definitions"];
-          delete exports["./console/runtime/server/definitions.get"];
-          delete exports["./console/runtime/server/documents"];
-          delete exports["./console/runtime/server/rpc"];
-          delete exports["./console/runtime/server/site-actions"];
-          delete exports["./console/runtime/server/site-entry"];
-          delete exports["./console/runtime/server/entry"];
-          delete exports["./console/runtime/server/entry-site-access"];
-          delete exports["./console/runtime/server/entry-hosted-comments"];
-          delete exports["./console/runtime/server/hosted-comments"];
-          delete exports["./console/runtime/hosted-comments-loader"];
-          delete exports["./console/runtime/server/env"];
-          delete exports["./console/runtime/server/access-policy"];
-          delete exports["./console/runtime/server/agent-console"];
-          delete exports["./console/runtime/operation-loader"];
-          delete exports["./console/runtime/server/development"];
-          delete exports["./console/runtime/server/operation-contributions"];
-          delete exports["./console/runtime/server/site-access-operation"];
-          delete exports["./console/runtime/server/pill"];
-          delete exports["./console/runtime/server/runtime"];
-          delete exports["./console/runtime/server/sections.get"];
-          delete exports["./console/runtime/server/sections"];
-          delete exports["./console/runtime/server/setup"];
-          delete exports["./console/runtime/server/site"];
-          delete exports["./console/runtime/server/site-visitor"];
-          for (const key of Object.keys(exports)) if (/^\.\/[^/]+\/console\//.test(key)) delete exports[key];
-          for (const key of Object.keys(exports)) if (/^\.\/_?internal\//.test(key)) delete exports[key];
+          for (const key of Object.keys(exports)) {
+            if (key.startsWith("./console/runtime/") || /^\.\/[^/]+\/console\//.test(key) || /^\.\/_?internal\//.test(key)) delete exports[key];
+          }
           delete exports["./task/operations"];
           delete exports["./cache/operations"];
           delete exports["./skills/operations"];
