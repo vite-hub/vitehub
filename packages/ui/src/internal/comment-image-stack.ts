@@ -37,7 +37,7 @@ export const CommentImageStack = defineComponent({
     const root = ref<HTMLElement>();
     const cards = ref<HTMLElement>();
     const fanned = ref(false);
-    const bounds = ref({ left: 0, width: 0, scrollable: false, below: false });
+    const bounds = ref({ left: 0, width: 0, offset: 0, scrollable: false, below: false });
     let observer: ResizeObserver | undefined;
     let list: MotionList | undefined;
     let closer: ReturnType<typeof setTimeout> | undefined;
@@ -53,18 +53,20 @@ export const CommentImageStack = defineComponent({
     function measureBounds() {
       const stack = root.value;
       if (!stack) return;
-      const box = stack.closest("[data-slot=comment-composer-box]") ?? stack;
+      const box = stack.closest("[data-slot=comment-composer]") ?? stack;
       const rect = box.getBoundingClientRect();
       const left = Math.max(0, rect.left);
       const documentRoot = stack.ownerDocument.documentElement;
       const width = Math.max(0, Math.min(documentRoot.clientWidth, rect.right) - left);
       const stackRect = stack.getBoundingClientRect();
-      const offset = left - stackRect.left;
+      const x = left - stackRect.left;
       const rem = Number.parseFloat(getComputedStyle(documentRoot).fontSize) || 16;
       const scrollable = width < (props.images.length * 4 + 0.5) * rem;
-      const below = stackRect.top < 4.5 * rem && documentRoot.clientHeight - stackRect.bottom > stackRect.top;
-      if (bounds.value.left !== offset || bounds.value.width !== width || bounds.value.scrollable !== scrollable || bounds.value.below !== below) {
-        bounds.value = { left: offset, width, scrollable, below };
+      const below = rect.top < 4.5 * rem && documentRoot.clientHeight - rect.bottom > rect.top;
+      const offset = below ? rect.bottom - stackRect.bottom : stackRect.top - rect.top;
+      const previous = bounds.value;
+      if (previous.left !== x || previous.width !== width || previous.offset !== offset || previous.scrollable !== scrollable || previous.below !== below) {
+        bounds.value = { left: x, width, offset, scrollable, below };
       }
     }
     function setFanned(value: boolean) {
@@ -84,7 +86,7 @@ export const CommentImageStack = defineComponent({
 
     onMounted(() => {
       if (cards.value) list = createMotionList(cards.value);
-      const box = root.value?.closest("[data-slot=comment-composer-box]");
+      const box = root.value?.closest("[data-slot=comment-composer]");
       if (box && typeof ResizeObserver !== "undefined") {
         observer = new ResizeObserver(() => {
           if (fanned.value) measureBounds();
@@ -151,7 +153,7 @@ export const CommentImageStack = defineComponent({
           ref: root,
           role: "group",
           "aria-label": `Attached ${label.value}`,
-          style: { "--vh-fan-left": `${bounds.value.left}px`, "--vh-fan-room": `${bounds.value.width}px`, "--vh-fan-count": count },
+          style: { "--vh-fan-offset": `${bounds.value.offset}px`, "--vh-fan-left": `${bounds.value.left}px`, "--vh-fan-room": `${bounds.value.width}px`, "--vh-fan-count": count },
         },
         [
           h("button", {

@@ -21,6 +21,7 @@ export default defineConfig({
       "src/console-signature.ts",
       "src/contributions.ts",
       "src/definition-catalog.ts",
+      "src/diagnostics.ts",
       "src/deployment.ts",
       "src/dev-endpoint.ts",
       "src/dev-peer.ts",

@@ -73,6 +73,7 @@ async function start(): Promise<void> {
             accept: "image/*",
             autofocus: false,
             files: files.value,
+            guard: !inThread,
             layout: params.has("box") ? "box" : "row",
             modelValue: text.value,
             size: "sm",
