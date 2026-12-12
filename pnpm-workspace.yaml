@@ -9,6 +9,7 @@ packages:
   - "playground/docs"
   - "playground/logs"
   - "templates/nuxt/*"
+  - "templates/vite/*"
 catalog:
   "@cloudflare/vitest-plugin": ^1.9.0
   "@t3tools/provider-runtime": https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@1ee7ef6
@@ -62,16 +63,16 @@ catalogs:
   ai-compat:
     ai: ^6.0.0 || ^7.0.0-0
   auth:
-    "@better-auth/api-key": ^1.7.29
-    "@better-auth/cimd": ^1.7.29
+    "@better-auth/api-key": ^1.7.30
+    "@better-auth/cimd": ^1.7.30
     # Keeps the range of better-auth so an app installs one copy.
-    "@better-auth/drizzle-adapter": ^1.7.29
-    "@better-auth/oauth-provider": ^1.7.29
-    "@better-auth/passkey": ^1.7.29
-    "@better-auth/stripe": ^1.7.29
-    "@noble/hashes": ^2.4.0
-    better-auth: ^1.7.29
-    jose: ^6.2.18
+    "@better-auth/drizzle-adapter": ^1.7.30
+    "@better-auth/oauth-provider": ^1.7.30
+    "@better-auth/passkey": ^1.7.30
+    "@better-auth/stripe": ^1.7.30
+    "@noble/hashes": ^2.5.0
+    better-auth: ^1.7.30
+    jose: ^6.3.1
   browser:
     "@cloudflare/playwright": ^1.4.0
     "@msgpack/msgpack": 3.1.3

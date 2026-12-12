@@ -308,6 +308,20 @@ describe("vitehub remove", () => {
     expect(await snapshot(root)).toEqual(original)
   })
 
+  it.each(["cms", "content"])("removes both editable features and their unused packages via %s", async (id) => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "node" }`) })
+    const original = await snapshot(root)
+    const pm = fakePackageManager(root)
+    expect((await add([id], root, pm.spawn)).exitCode).toBe(0)
+
+    const { exitCode, json } = await remove([id, "--yes"], root, pm.spawn)
+    expect(exitCode, JSON.stringify(json.error)).toBe(0)
+    expect(json.changes.map(change => [change.kind, change.path])).toEqual([["delete", "server/content.ts"]])
+    expect(json.turnedOff).toEqual(["blob", "cms", "content", "database", "workspace"])
+    expect(json.uninstall.packages).toEqual(expect.arrayContaining(["@vite-hub/cms", "@vite-hub/content", "zod", "@vite-hub/database", "@vite-hub/workspace", "@vite-hub/blob"]))
+    expect(await snapshot(root)).toEqual(original)
+  })
+
   it.each(["--keep-files", "--force"])("keeps Content's installed storage dependencies with %s", async (flag) => {
     const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "node" }`) })
     const pm = fakePackageManager(root)
