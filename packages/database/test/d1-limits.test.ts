@@ -1,6 +1,7 @@
 import { VITEHUB_DEPLOYMENT_HOST } from "@vite-hub/internal/build/vite"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { runInNewContext } from "node:vm"
 
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { defineRelations, inArray, sql } from "drizzle-orm"
@@ -9,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { d1DatabaseCapabilities, readDatabaseCapabilities } from "../src/runtime/capabilities.ts"
 import { createCloudflareD1HttpResolver } from "../src/runtime/d1-http.ts"
+import { assertD1Statement } from "../src/runtime/d1-limits.ts"
 import { createDrizzleSqliteAdapter } from "../src/runtime/drizzle-adapter.ts"
 import { localLibsql } from "../src/runtime/local-client.ts"
 import { hubDatabase } from "../src/vite.ts"
@@ -85,6 +87,26 @@ describe("D1 limits on local SQLite in a dev server for Cloudflare", () => {
       await db.run(sql`create table notes (id integer primary key, title text not null)`)
       await expect(db.select().from(schema.notes).where(inArray(schema.notes.id, ids(101)))).resolves.toEqual([])
     }
+  })
+})
+
+describe("D1 value size", () => {
+  it("measures BLOBs from any realm and typed array views by their bytes", () => {
+    const foreign = runInNewContext("({ buffer: n => new ArrayBuffer(n), view: n => new Uint8Array(new ArrayBuffer(n + 7), 7) })")
+    const blobs: Array<(bytes: number) => unknown> = [
+      bytes => new ArrayBuffer(bytes),
+      foreign.buffer,
+      foreign.view,
+      bytes => new DataView(new ArrayBuffer(bytes + 3), 3),
+    ]
+    for (const blob of blobs) {
+      expect(() => assertD1Statement("SELECT ?", [blob(2_000_000)])).not.toThrow()
+      expect(() => assertD1Statement("SELECT ?", [blob(2_000_001)])).toThrow(expect.objectContaining({
+        code: "DATABASE_D1_VALUE_TOO_LARGE",
+        why: "A bound value is 2000001 bytes. Cloudflare D1 accepts strings and BLOBs of at most 2000000 bytes.",
+      }))
+    }
+    expect(() => assertD1Statement("SELECT ?, ?, ?, ?", { a: 1, b: null, c: true, d: { byteLength: 3_000_000 } })).not.toThrow()
   })
 })
 
