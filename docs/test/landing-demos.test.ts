@@ -73,6 +73,13 @@ describe("landing demos", () => {
     }
   });
 
+  it("includes the Database demo route, schema, and host configs in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("database")));
+    for (const { path, code } of demoPanes(demoTabs(landingDemos.database).tabs)) {
+      expect(raw).toContain(`\`\`\`ts [${path}]\n${code}\n\`\`\``);
+    }
+  });
+
   it("includes the Webhooks Definition, sender, and env setup in plain Markdown", () => {
     const raw = toRawMarkdown(expandLandingDemos(pageOf("webhooks")));
     expect(raw).toContain("```ts [server/webhooks/t3.ts]\nimport { defineWebhook }");
@@ -155,6 +162,14 @@ describe("landing demos", () => {
     for (const { path, code } of landingDemos.workflows.files) {
       expect(raw).toContain(`\`\`\`ts [${path}]\n${code}\n\`\`\``);
     }
+  });
+
+  it("shows only requests handled by the Database demo POST route", () => {
+    expect(landingDemos.database.rows.map((row) => row.req.split(" · ")[0])).toEqual([
+      "POST /api/notes",
+      "POST /api/notes",
+    ]);
+    expect(landingDemos.database.files.map((file) => file.path)).toContain("server/api/notes.post.ts");
   });
 
   it("shows the delayed reminder as its own step, with the line that delays it", () => {
