@@ -12,6 +12,7 @@ import { resolveConsoleRouteName } from "../console-route";
 import { rememberConsoleSection } from "../sections";
 import { consoleDatabaseNumericColumns, consoleDatabaseRequestQuery, consoleDatabaseRowFields, consoleSchemaLayout, consoleSchemaLines, consoleSchemaTableHeight, parseConsoleDatabase } from "./console-database-model";
 import ConsoleDatabaseGrid from "./console-database-grid.vue";
+import { subscribeConsoleNavigation } from "../client/sections";
 import ConsoleDatabaseEvents from "./console-database-events.vue";
 import ConsoleEmpty from "./console-empty.vue";
 import ConsolePageHeader from "./console-page-header.vue";
@@ -43,6 +44,7 @@ const dataRouteName = "vitehub-console-databases";
 const schemaRouteName = "vitehub-console-databases-schema";
 const sidebarOpen = ref(false);
 const eventsOpen = ref(false);
+const operations = ref<readonly string[]>([]);
 const { dir: direction, offset, q: filter, sort } = useConsoleQuery({
   dir: queryChoice(["asc", "desc"], "asc"),
   offset: queryInteger(0, { history: "push" }),
@@ -261,7 +263,7 @@ async function openDatabase(value: unknown): Promise<void> {
 const viewItems = computed(() => [
   { label: "Data", value: "data", icon: "i-lucide-table", disabled: !selectedTable.value },
   { label: "Schema", value: "schema", icon: "i-lucide-share-2" },
-  { label: "Events", value: "events", icon: "i-lucide-radio" },
+  ...(operations.value.includes("events.deliveries") ? [{ label: "Events", value: "events", icon: "i-lucide-radio" }] : []),
 ]);
 
 function selectView(value: string | number): void {
@@ -322,7 +324,12 @@ function movePage(delta: -1 | 1): void {
     : Math.max(0, page.offset + delta * page.limit);
 }
 
+let unsubscribe: (() => void) | undefined;
 onMounted(() => {
+  unsubscribe = subscribeConsoleNavigation(props.sectionsBase, (navigation) => {
+    operations.value = navigation.operations;
+    if (!operations.value.includes("events.deliveries")) eventsOpen.value = false;
+  });
   rememberConsoleSection("databases");
   void loadDatabase();
 });
@@ -331,6 +338,7 @@ watch(() => route.fullPath, () => { eventsOpen.value = false; });
 watch([routeDatabase, routeTable, () => props.view], resetTableState);
 watch([routeDatabase, routeTable, () => props.view, appliedSearch, sort, direction, offset], () => void loadDatabase());
 onBeforeUnmount(() => {
+  unsubscribe?.();
   request?.abort();
   if (filterTimer) clearTimeout(filterTimer);
 });
@@ -408,7 +416,7 @@ onBeforeUnmount(() => {
         </template>
       </ConsolePageHeader>
 
-      <ConsoleDatabaseEvents v-if="eventsOpen" :sections-base="sectionsBase" />
+      <ConsoleDatabaseEvents v-if="eventsOpen" :operations="operations" />
       <ConsoleState v-else-if="error" :error="error" title="Couldn't load the database" :retry="loadDatabase" />
       <div v-else-if="loading && !database" class="grid content-start gap-2 p-4" aria-busy="true">
         <div data-slot="skeleton" aria-hidden="true" class="h-8 w-64" />

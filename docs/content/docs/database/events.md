@@ -125,7 +125,7 @@ A `key` dedupes the event while its deliveries exist. After the sweep deletes th
 
 ### Console, CLI, and MCP
 
-The Console Databases section has an Events tab, and `vitehub events` and the ViteHub MCP run the same operations. They need the `databases` section. A `databases:read` grant lists deliveries and cannot change them.
+The Console Databases section has an Events tab, and `vitehub events` and the ViteHub MCP run the same operations. They need the `databases` section and a single Database or a Database named `default`. The first read of an empty outbox leaves the schema unchanged. A `databases:read` grant lists deliveries and cannot change them.
 
 | Operation | CLI | Use |
 | --- | --- | --- |

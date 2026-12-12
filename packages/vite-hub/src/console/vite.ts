@@ -15,7 +15,7 @@ import { normalizePath } from "vite"
 import type { Environment, Plugin, ResolvedConfig, ViteDevServer } from "vite"
 import { insertConsoleSection, type ConsoleSectionId } from "./runtime/sections.ts"
 
-import { discoverConsoleBuildCatalog } from "./build.ts"
+import { consoleDatabaseDefinitions, discoverConsoleBuildCatalog, hasEventsDatabase } from "./build.ts"
 import { consoleAppModuleHasDocumentEditors, consoleRuntimeRoot, resolveConsoleRuntimeCapabilityImports, writeConsoleAppModule, type ConsoleAccessBuild, type ConsoleAppModuleOptions } from "./app-module.ts"
 import { loadConsoleOperations } from "./operation-modules.ts"
 import { serializeConsoleRefresh } from "./refresh.ts"
@@ -469,7 +469,9 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
       server.watcher.on("unlink", refresh)
     },
     vitehub: {
-      operations: consoleOperationContributions(() => sections),
+      operations: consoleOperationContributions(() => sections, () => root && projectRoot
+        ? { databaseDiscoveryRoot, databaseImplicitDefault: true, discoveryRoot: root, plugins: resolvedPlugins, projectRoot, serverDirs }
+        : undefined),
     },
   }
   return plugin
@@ -490,10 +492,18 @@ function reloadGeneratedServerModule(server: ViteDevServer, file: string): void 
  * The Console operations, for the CLI and `vitehub inspect`. The Console runtime already holds them, so they are not
  * installed again. `sections` is read when the operations load, after the config hooks set it.
  */
-export function consoleOperationContributions(sections: () => readonly string[]): OperationContributionEntry[] {
+export function consoleOperationContributions(sections: () => readonly string[], discovery: () => Parameters<typeof consoleDatabaseDefinitions>[0] | undefined): OperationContributionEntry[] {
   return [{
     export: "consoleOperations",
-    load: async () => (await loadConsoleOperations()).filter(operation => sections().includes("databases") || !operation.name.startsWith("databases.")),
+    load: async () => {
+      const databases = sections().includes("databases")
+      const context = databases ? discovery() : undefined
+      const events = context && hasEventsDatabase((await consoleDatabaseDefinitions(context)).map(definition => definition.name))
+      return (await loadConsoleOperations()).filter(operation => {
+        if (operation.name.startsWith("events.")) return events
+        return databases || !operation.name.startsWith("databases.")
+      })
+    },
     module: "vite-hub/console/server",
     runtime: false,
   }]

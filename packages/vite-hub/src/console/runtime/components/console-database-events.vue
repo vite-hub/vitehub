@@ -2,7 +2,6 @@
 import { Button } from "@ui-sdk/vue/button";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
-import { loadConsoleNavigation } from "../client/sections";
 import { requestConsoleOperation } from "../client/request";
 import { useConsoleToast } from "../client/toast";
 import ConsoleConfirm from "./console-confirm.vue";
@@ -13,7 +12,7 @@ import ConsoleState from "./console-state.vue";
 
 import type { ConsoleEventDelivery as EventDelivery } from "../../../database/console/operations";
 
-const props = defineProps<{ sectionsBase: string }>();
+const props = defineProps<{ operations: readonly string[] }>();
 
 const allStates = "all";
 const stateItems = [
@@ -26,9 +25,8 @@ const toast = useConsoleToast();
 const deliveries = ref<EventDelivery[]>([]);
 const loading = ref(true);
 const error = ref<unknown>();
-const actions = ref<readonly string[]>([]);
-const canRetry = computed(() => actions.value.includes("events.retry"));
-const canReplay = computed(() => actions.value.includes("events.replay"));
+const canRetry = computed(() => props.operations.includes("events.retry"));
+const canReplay = computed(() => props.operations.includes("events.replay"));
 const state = ref<string>(allStates);
 const listener = ref("");
 const eventId = ref("");
@@ -102,10 +100,7 @@ watch([state, listener, eventId], () => {
   timer = setTimeout(() => void load(), 250);
 });
 
-onMounted(() => {
-  void loadConsoleNavigation(props.sectionsBase).then((value) => { actions.value = value?.operations ?? []; });
-  void load();
-});
+onMounted(load);
 onBeforeUnmount(() => {
   request?.abort();
   if (timer) clearTimeout(timer);
@@ -132,7 +127,7 @@ onBeforeUnmount(() => {
       class="min-h-0 flex-1"
     />
     <div v-else class="min-h-0 flex-1 overflow-auto">
-      <table class="w-full text-left text-[13px]">
+      <table class="w-full text-left text-sm">
         <thead class="max-sm:sr-only">
           <tr class="border-b border-default">
             <th v-for="heading in ['Event', 'Listener', 'State', 'Attempts', 'When']" :key="heading" scope="col" class="h-9 whitespace-nowrap px-3 text-xs font-medium text-dimmed">{{ heading }}</th>

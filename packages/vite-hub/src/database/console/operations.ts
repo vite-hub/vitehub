@@ -145,5 +145,6 @@ export const databaseConsoleOperations: readonly AnyOperation[] = [
   databasesBrowse,
   databasesMigrations,
   databasesTables,
-  ...eventConsoleOperations(async () => (await import("@vite-hub/database/events")).useEvents()),
 ]
+
+export const eventDeliveryOperations: readonly AnyOperation[] = eventConsoleOperations(async () => (await import("@vite-hub/database/events")).useEvents())

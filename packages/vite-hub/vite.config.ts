@@ -209,6 +209,7 @@ export default defineConfig({
           "console-connection.ts",
           "console-session-bootstrap.ts",
           "console-blob.vue",
+          "console-database-events.vue",
           "console-database-grid.vue",
           "console-database-model.ts",
           "console-database.vue",

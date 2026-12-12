@@ -1168,7 +1168,13 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     }] : []),
     ...(consoleOptions ? [{
       name: "vite-hub/console-operations",
-      vitehub: { operations: () => consoleOperationContributions(() => consoleSections) },
+      vitehub: { operations: () => consoleOperationContributions(() => consoleSections, () => ({
+        databaseDiscoveryRoot: configuredDatabaseDiscoveryRoot,
+        discoveryRoot: viteRoot,
+        plugins: nuxt.options.vite?.plugins,
+        projectRoot,
+        serverDirs: resolveNuxtServerDirs(nuxt.options),
+      })) },
     }] : []),
     ...(consoleOptions && options.agent ? [consoleInvocationRootPlugin(consoleInvocationRootState)] : []),
   ]

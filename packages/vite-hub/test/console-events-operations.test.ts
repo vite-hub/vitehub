@@ -1,11 +1,21 @@
-import { operationCliPath } from "@vite-hub/internal/operations"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { operationCliPath, operationsOf } from "@vite-hub/internal/operations"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { hasEventsDatabase } from "../src/console/build.ts"
+import { consoleOperationModules } from "../src/console/operation-modules.ts"
+import { consoleOperationContributions } from "../src/console/vite.ts"
+import { installConsoleSections } from "../src/console/runtime/server/sections.ts"
+import { listConsoleSections } from "../src/console/runtime/server/sections.get.ts"
+import { requestEvent } from "./console-event.ts"
+import { consoleAccess } from "./support/console-access.ts"
 import { consoleFeatureFix } from "../src/console/runtime/server/feature-operations.ts"
 import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
 import { installConsoleAccess } from "../src/console/runtime/server/access.ts"
 import { installConsoleOperations } from "../src/console/runtime/server/operation-contributions.ts"
-import { databaseConsoleOperations, eventConsoleOperations } from "../src/database/console/operations.ts"
+import { eventDeliveryOperations, eventConsoleOperations } from "../src/database/console/operations.ts"
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
 import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
 
@@ -45,8 +55,43 @@ afterEach(() => {
 })
 
 describe("events operations", () => {
+  it.each([
+    { names: [], available: false },
+    { names: ["analytics", "audit"], available: false },
+    { names: ["analytics"], available: true },
+    { names: ["default", "audit"], available: true },
+  ])("offers Events in CLI, MCP and read-only navigation with Databases $names only when a default resolves", async ({ names, available }) => {
+    const root = mkdtempSync(join(tmpdir(), "vitehub-console-events-"))
+    try {
+      const sections = names.length ? ["databases"] : []
+      const dir = join(root, "server/databases")
+      mkdirSync(dir, { recursive: true })
+      for (const name of names) writeFileSync(join(dir, `${name}.ts`), `export default defineDatabase({ name: "${name}", schema: {} })`)
+      const [cli] = consoleOperationContributions(() => sections, () => ({ discoveryRoot: root, projectRoot: root }))
+      const operations = operationsOf(await cli?.load?.())
+      expect(operations.some(operation => operation.name === "databases.browse")).toBe(names.length > 0)
+      expect(operations.filter(operation => operation.name.startsWith("events."))).toHaveLength(available ? 3 : 0)
+
+      const modules = consoleOperationModules.filter(entry => entry.enabled({ documents: false, events: hasEventsDatabase(names), sections, site: false }))
+      const selected = (await Promise.all(modules.map(entry => entry.load()))).flat()
+      installConsoleOperations([{ operations: selected, plugin: "vite-hub" }])
+      installConsoleSections(root, sections)
+      installConsoleAccess({ authorize: () => ({ sections: ["databases:read"] }), mode: "open" })
+      const navigation = await listConsoleSections(await consoleAccess(requestEvent(new Request("https://app.example/_vitehub/api/sections"))))
+      expect(navigation.operations ?? []).toEqual(available ? ["events.deliveries"] : [])
+      if (!available && names.length) {
+        const response = await call("events.deliveries", {}, "mcp")
+        expect(response.status).toBe(404)
+        expect(await response.text()).toContain("single Database")
+      }
+    }
+    finally {
+      rmSync(root, { force: true, recursive: true })
+    }
+  })
+
   it("names them in the Databases section with their own CLI commands and a feature fix", () => {
-    const found = databaseConsoleOperations.filter(operation => operation.name.startsWith("events."))
+    const found = eventDeliveryOperations
     expect(found.map(({ invoke, kind, name, section }) => ({ invoke, kind, name, section }))).toEqual([
       { invoke: undefined, kind: "read", name: "events.deliveries", section: "databases" },
       { invoke: true, kind: "destructive", name: "events.replay", section: "databases" },
