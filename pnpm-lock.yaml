@@ -5794,6 +5794,31 @@ importers:
         specifier: ^3.3.14
         version: 3.3.14(typescript@6.0.3)
 
+  templates/vite/starter:
+    dependencies:
+      '@vite-hub/kv':
+        specifier: '*'
+        version: link:../../../packages/kv
+      nitro:
+        specifier: ^3.0.261103-rc
+        version: 3.0.261103-rc(patch_hash=d4b68e995415b9e1f6cd2417efc51521b82bc47e4e28b9ec1387c18c11cbf11a)
+      valibot:
+        specifier: ^1.5.0
+        version: 1.5.0(typescript@6.0.3)
+      vite-hub:
+        specifier: '*'
+        version: link:../../../packages/vite-hub
+    devDependencies:
+      '@types/node':
+        specifier: ^24.19.2
+        version: 24.19.2
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+      vite:
+        specifier: npm:@voidzero-dev/vite-plus-core@8.3.8000
+        version: '@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1)'
+
 packages:
 
   '@agntn/web@0.7.5':

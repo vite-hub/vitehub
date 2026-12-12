@@ -15,13 +15,13 @@ import { configureI18n, resolveRequestLocale, setI18nScope } from "./runtime.ts"
 import type { ReviewTransition } from "@diglot/core"
 import type { I18n, Messages } from "@lingui/core"
 import type { Result, ResultError } from "@vite-hub/runtime"
-import type { LiveTranslations, TranslationsWorkspace, WritableTranslationsWorkspace } from "./live.ts"
+import type { LiveCatalogStatus, LiveTranslations, TranslationsWorkspace, WritableTranslationsWorkspace } from "./live.ts"
 import type { SourceMessages } from "./manifest.ts"
 import type { TranslationRecord, TranslationRecords } from "./record-format.ts"
 import type { I18nRuntimeConfig } from "./runtime.ts"
 
 export type { TranslationRecord, TranslationRecords } from "./record-format.ts"
-export type { TranslationsWorkspace, WritableTranslationsWorkspace } from "./live.ts"
+export type { LiveCatalogStatus, TranslationsWorkspace, WritableTranslationsWorkspace } from "./live.ts"
 export type { SourceMessage, SourceMessages } from "./manifest.ts"
 
 type HeaderBag = { get(name: string): string | null }
@@ -197,6 +197,15 @@ export function installI18nServer(nitroApp: NitroAppLike, options: I18nServerOpt
 /** The i18n instance that the server created for a request event. */
 export function getRequestI18n(event: unknown): I18n | undefined {
   return (event as RequestEvent | undefined)?.context?.[eventKey] as I18n | undefined
+}
+
+/**
+ * Read-only runtime status of the server's active translation catalog. Reports the build snapshot when no Workspace
+ * is configured or before any published Workspace revision has loaded.
+ */
+export function getCatalogStatus(): LiveCatalogStatus {
+  const live = serverState()?.live
+  return live ? live.status() : { source: "build", revision: "build", lastCheckedAt: null, lastErrorCode: null }
 }
 
 const catalogHeaders = { "cache-control": "no-cache", "content-type": "application/json; charset=utf-8" }

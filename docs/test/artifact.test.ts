@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestHarness } from "wrangler";
 
 import { docsUi } from "../../packages/docs/src/theme";
+import { supportMatrixGroups } from "../app/data/support-matrix";
 
 import type { Unstable_RawConfig } from "wrangler";
 
@@ -21,6 +22,19 @@ beforeAll(async () => {
 afterAll(() => server.close());
 
 describe("Cloudflare docs artifact", () => {
+  it.each([
+    { path: "/docs/comments", rows: ["comments"] },
+    {
+      path: "/docs/frameworks-hosts/support-matrix",
+      rows: supportMatrixGroups.flatMap(group => group.rows.map(row => row.id)),
+    },
+  ])("renders the expected support matrix rows on $path", async ({ path, rows }) => {
+    const response = await server.fetch(path, { headers: { accept: "text/html" } });
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(Array.from(html.matchAll(/<tr\b[^>]*\bdata-row="([^"]+)"/g), match => match[1])).toEqual(rows);
+  });
+
   it("excludes Worker sourcemaps from the deployment", () => {
     const serverDir = resolve(docsRoot, ".output/server");
     const config: unknown = JSON.parse(readFileSync(resolve(serverDir, "wrangler.json"), "utf8"));
