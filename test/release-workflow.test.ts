@@ -309,7 +309,7 @@ describe("release workflow artifact handoff", () => {
       }
     }
 
-    it("uses the merged release PR or generated notes and bounds the body length", () => {
+    it("uses the release PR for the exact merge commit from this repository", () => {
       const exactMatch = runReleaseNotes({
         pullsJson: [
           {
@@ -344,7 +344,9 @@ describe("release workflow artifact handoff", () => {
         "- **database:** fail on missing table (#6638)",
       ].join("\n"))
       expect(exactMatch.calls.some(call => call.includes("releases/generate-notes"))).toBe(false)
+    })
 
+    it("uses the most recent merged release PR during recovery", () => {
       const recoveryMatch = runReleaseNotes({
         pullsJson: [
           {
@@ -362,14 +364,20 @@ describe("release workflow artifact handoff", () => {
         ],
       })
       expect(recoveryMatch.body).toBe("### 🚀 Enhancements\n\n- latest merged release PR")
+    })
 
+    it("uses generated notes when there is no release PR", () => {
       const fallbackOnMissing = runReleaseNotes({ pullsJson: [] })
       expect(fallbackOnMissing.body).toContain("## What's Changed")
       expect(fallbackOnMissing.calls.some(call => call.includes("releases/generate-notes"))).toBe(true)
+    })
 
+    it("uses generated notes when the pull request lookup fails", () => {
       const fallbackOnApiError = runReleaseNotes({ pullsFail: true, pullsJson: [] })
       expect(fallbackOnApiError.body).toContain("## What's Changed")
+    })
 
+    it("keeps only the compare link when release PR notes exceed the body limit", () => {
       const oversizedPrNotes = runReleaseNotes({
         pullsJson: [
           {
@@ -381,7 +389,9 @@ describe("release workflow artifact handoff", () => {
         ],
       })
       expect(oversizedPrNotes.body).toBe("[compare changes](https://github.com/vite-hub/vitehub/compare/v0.10.0...v0.11.0)")
+    })
 
+    it("keeps only the changelog link when generated notes exceed the body limit", () => {
       const oversizedFallback = runReleaseNotes({
         generateNotesBody: `## What's Changed\n- ${"y".repeat(120_500)}\n\n**Full Changelog**: https://github.com/vite-hub/vitehub/compare/v0.10.0...v0.11.0`,
         pullsJson: [],
