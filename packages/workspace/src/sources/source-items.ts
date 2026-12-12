@@ -1,8 +1,8 @@
 import { workspaceError } from "../core/errors.ts"
-import { normalizeSafeWorkspacePath } from "../core/path.ts"
+import { contentStreamToBytes, normalizeSafeWorkspacePath } from "../core/path.ts"
 import { sourceMountContainsPath, type ResolvedWorkspaceSource } from "./config.ts"
 
-import type { WorkspaceSourceItem } from "../core/types.ts"
+import type { WorkspaceContent, WorkspaceContentStream, WorkspaceSourceItem } from "../core/types.ts"
 
 export function normalizeWorkspaceSourceItemPath(
   source: ResolvedWorkspaceSource,
@@ -30,4 +30,25 @@ export function normalizeSourceItemPath(
   options: { operation?: string } = {},
 ) {
   return normalizeWorkspaceSourceItemPath(source, item.path || item.key, options)
+}
+
+type SourceItemContent =
+  | { content: WorkspaceContent, contentStream?: undefined }
+  | { content?: undefined, contentStream: WorkspaceContentStream }
+
+/** One rule for item content: a stream excludes `content` and `data`, `data` becomes JSON, and no content is an empty string. */
+export function sourceItemContent(item: WorkspaceSourceItem): SourceItemContent {
+  if (item.contentStream) {
+    if (item.content !== undefined || item.data !== undefined) {
+      throw workspaceError("[vitehub] Workspace source items cannot define contentStream with content or data.")
+    }
+    return { contentStream: item.contentStream }
+  }
+  return { content: item.content ?? (item.data === undefined ? "" : JSON.stringify(item.data, null, 2)) }
+}
+
+/** Reads the whole item content. Use `sourceItemContent` to keep a stream as a stream. */
+export async function readSourceItemContent(item: WorkspaceSourceItem): Promise<WorkspaceContent> {
+  const value = sourceItemContent(item)
+  return value.contentStream ? await contentStreamToBytes(value.contentStream) : value.content
 }

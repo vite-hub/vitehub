@@ -9,6 +9,7 @@ import type { ESTree, Rolldown } from "vite"
 import { isPlainObject } from "../object.ts"
 import { encodedAliasExactMarker, encodedAliasPrefixMarker, type ViteAlias } from "./bundle-options.ts"
 import { moduleLanguage, walk } from "./ast-walk.ts"
+import { parseViteRawRequest, resolveViteRawSpecifier } from "./vite-raw.ts"
 
 type Plugin = Rolldown.Plugin
 type PluginContext = Rolldown.PluginContext
@@ -413,29 +414,6 @@ function renderMarkdownTemplateModule(template: string): string {
   ].join("\n")
 }
 
-function hasViteRawQuery(path: string): boolean {
-  const queryIndex = path.indexOf("?")
-  return queryIndex !== -1 && /(?:^|&)raw(?:&|$)/.test(path.slice(queryIndex + 1))
-}
-
-async function resolveViteRawSpecifier(path: string, rootDir: string | undefined): Promise<string> {
-  if (path.startsWith("/@fs/")) return path.slice("/@fs/".length)
-  if (!rootDir || !path.startsWith("/")) return path
-
-  const rootRelativePath = path.slice(1)
-  const publicPath = resolve(rootDir, "public", rootRelativePath)
-  try {
-    await stat(publicPath)
-    return publicPath
-  }
-  catch (error) {
-    if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error
-    const rootPath = resolve(rootDir, rootRelativePath)
-    const exists = async (file: string) => await stat(file).then(() => true, () => false)
-    return await exists(rootPath) || !await exists(path) ? rootPath : path
-  }
-}
-
 function createViteRawPlugin(rootDir: string | undefined, frameworkRuntime: boolean, workingDir: string): Plugin {
   return {
     name: "vitehub-vite-raw",
@@ -446,10 +424,9 @@ function createViteRawPlugin(rootDir: string | undefined, frameworkRuntime: bool
       }
       if (extra.custom?.[skipMarkdownTemplateResolve]) return
       const markdownTemplate = parseMarkdownTemplateRequest(source)
-      const raw = hasViteRawQuery(source)
-      if (!markdownTemplate && !raw) return
-      const path = markdownTemplate?.path ?? source.slice(0, source.indexOf("?"))
-      const specifier = await resolveViteRawSpecifier(path, rootDir)
+      const request = markdownTemplate ?? parseViteRawRequest(source)
+      if (!request) return
+      const specifier = await resolveViteRawSpecifier(request.path, rootDir)
       const resolved = await resolveFrom(this, specifier, { custom: extra.custom, importer, isEntry: extra.isEntry, kind: extra.kind }, workingDir, skipMarkdownTemplateResolve)
       if (!resolved) this.error(`[vitehub] Could not resolve ${JSON.stringify(specifier)}, imported as ${JSON.stringify(source)}.`)
       if (resolved.external) return { id: resolved.id, external: resolved.external }

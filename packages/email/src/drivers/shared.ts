@@ -74,6 +74,10 @@ export function formatAddress(input: EmailAddress): string {
     : address.email;
 }
 
+export function addressList(input: EmailAddressList | undefined): string[] | undefined {
+  return input === undefined ? undefined : addresses(input).map(formatAddress);
+}
+
 export function bytesToBase64(value: Uint8Array): string {
   const Buffer = (
     // SAFETY: this optional global is available in Node and omitted in web runtimes.

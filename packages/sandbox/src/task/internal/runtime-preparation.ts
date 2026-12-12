@@ -1,4 +1,5 @@
 import { invariant } from '@vite-hub/internal/invariant'
+import { fileErrorCode } from '@vite-hub/internal/source-files'
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { builtinModules } from 'node:module'
@@ -51,10 +52,6 @@ type SandboxTaskViteContext = {
   hosting?: string
   command: ConfigEnv['command']
   mode: string
-}
-
-function readNodeErrorCode(error: unknown) {
-  return error instanceof Error && 'code' in error ? error.code : undefined
 }
 
 function normalizeSandboxTaskOptions(options: SandboxTaskOptions): SandboxTaskConfig | false {
@@ -377,7 +374,7 @@ async function writeSandboxTaskArtifactsLocked(
           activated = true
         }
         catch (error) {
-          const code = readNodeErrorCode(error)
+          const code = fileErrorCode(error)
           if (code !== 'EEXIST' && code !== 'EISDIR' && code !== 'ENOTEMPTY')
             throw error
 

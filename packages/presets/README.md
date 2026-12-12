@@ -272,7 +272,15 @@ PR in a rolling 24 hours; past it, only a conflict repair pushes, and a PR whose
 required checks fail pushes once every two hours. `priorityLabels` (default none)
 put a labelled PR first in the queue and exempt it from both daily budgets.
 `mainRepairBranchPrefix` (default none) puts PRs from those head branches before
-every other PR and exempts them from `noProgressBudget`. `install` (default `true`) installs
+every other PR and exempts them from `noProgressBudget`. `counterparts` (default `false`)
+lets a pass on a source PR ask the host to open one draft PR in a served repository
+that `targets` allows: `{ targets: { 'acme/core': ['acme/ui'] }, maintainers }`.
+Native auto-merge cannot enforce dependency holds. Use direct merges or disable merging.
+The worker only returns `counterpart: { repository, title, brief, wait }`; the host
+checks the live source head, its maintainer author or a writer's approval of that head,
+and a cap of one open counterpart per destination and one new one a day, then seeds a
+draft, links both PRs and wakes it. Counterparts merge only after a writer approves
+their live head. `install` (default `true`) installs
 dependencies on the host before the model starts: it detects pnpm, npm or
 Yarn from the lockfile and installs frozen, or runs `{ command, args }`. The
 install gets a scrubbed environment and records its result and timing in

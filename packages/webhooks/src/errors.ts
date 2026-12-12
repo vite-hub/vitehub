@@ -1,5 +1,7 @@
 import { defineErrors } from "@vite-hub/runtime"
 
+import type { ResultError } from "@vite-hub/runtime"
+
 export const webhooksErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/webhooks/diagnostics",
   codes: {
@@ -189,3 +191,9 @@ export type WebhookDeliveryErrorCode =
   | "WEBHOOKS_MEMBER_DENIED"
   | "WEBHOOKS_STORE_FAILED"
   | "WEBHOOKS_WAKE_FAILED"
+
+/** Returns the error when a store call failed in a way that a result can carry. Anything else is a bug, so it throws. */
+export function storeError(error: unknown): ResultError<"WEBHOOKS_DATABASE_MISSING" | "WEBHOOKS_STORE_FAILED"> {
+  if (webhooksErrors.WEBHOOKS_STORE_FAILED.is(error) || webhooksErrors.WEBHOOKS_DATABASE_MISSING.is(error)) return error
+  throw error
+}
