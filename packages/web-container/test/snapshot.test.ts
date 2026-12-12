@@ -307,6 +307,35 @@ describe("snapshots", () => {
     expect(written.get("node_modules/.vitehub-restore-links.cjs")).toContain("symlinkSync")
   })
 
+  it("verifies the SHA-256 of all compressed parts in order", async () => {
+    const data = new Uint8Array(randomBytes(200_000))
+    const parts = packSnapshot(data, { partBytes: 40_000 })
+    const sha256 = createHash("sha256").update(Buffer.concat(parts)).digest("hex")
+    const urls = parts.map((_, index) => `https://docs.test/multi.${index}.bin`)
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(parts[urls.indexOf(url)])))
+    expect(await fetchSnapshot(urls, { sha256 })).toEqual(data)
+    await expect(fetchSnapshot([...urls].reverse(), { sha256 })).rejects.toThrow(`not ${sha256}`)
+  })
+
+  it("skips redundant match, put, and delete calls on a warm multi-part cache hit", async () => {
+    const data = new Uint8Array(randomBytes(150_000))
+    const parts = packSnapshot(data, { partBytes: 40_000 })
+    const urls = parts.map((_, index) => `https://docs.test/warm.${index}.bin`)
+    const stored = new Map<string, Response>(urls.map((url, index) => [url, new Response(parts[index])]))
+    const match = vi.fn(async (url: string) => stored.get(url)?.clone())
+    const put = vi.fn(async (url: string, response: Response) => { stored.set(url, response) })
+    const keys = vi.fn(async () => [...stored.keys()].map(url => new Request(url)))
+    const del = vi.fn(async (request: Request) => stored.delete(request.url))
+    vi.stubGlobal("caches", { open: async () => ({ match, put, keys, delete: del }) })
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("unexpected network fetch") }))
+
+    expect(await fetchSnapshot(urls, { cache: "app" })).toEqual(data)
+    expect(match).toHaveBeenCalledTimes(urls.length)
+    expect(put).not.toHaveBeenCalled()
+    expect(keys).toHaveBeenCalledOnce()
+    expect(del).not.toHaveBeenCalled()
+  })
+
   it("runs nothing for a snapshot without a links list", async () => {
     const { container: booted } = container(false)
     await bootWebContainer({ snapshot: new Uint8Array([1]) })

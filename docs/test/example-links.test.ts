@@ -26,6 +26,30 @@ describe("public example link checks", () => {
     expect(result.checks.at(-1)?.url).toBe("https://api.github.com/repos/vite-hub/template/contents/app/index.ts?ref=main");
   });
 
+  it("checks the folder and start path of a template that opens in the browser", async () => {
+    const fetchImpl = vi.fn(async () => new Response("ok", { status: 200 }));
+    const result = await checkExampleLinks([
+      {
+        name: "Agent",
+        kind: "template",
+        status: "published",
+        action: { kind: "open", to: "/templates/agent" },
+        source: "https://github.com/vite-hub/vitehub/tree/main/templates/nuxt/agent",
+        startPath: "server/agents/assistant.ts",
+      },
+      { name: "Broken", kind: "template", status: "published", action: { kind: "open", to: "/templates/broken" }, source: "https://github.com/vite-hub/vitehub", startPath: "a.ts" },
+    ], { attempts: 1, fetchImpl });
+
+    expect(result.checks.map(({ category, url }) => ({ category, url }))).toEqual([
+      { category: "template-source", url: "https://github.com/vite-hub/vitehub/tree/main/templates/nuxt/agent" },
+      { category: "start-path", url: "https://api.github.com/repos/vite-hub/vitehub/contents/templates/nuxt/agent/server/agents/assistant.ts?ref=main" },
+      { category: "template-source", url: "https://github.com/vite-hub/vitehub" },
+    ]);
+    expect(result.failures).toEqual([
+      expect.objectContaining({ name: "Broken", category: "template-source", message: "source is not a GitHub tree URL of a folder" }),
+    ]);
+  });
+
   it("reports repositories without a default branch", async () => {
     const fetchImpl = vi.fn(async (input: string | URL) => new Response(
       String(input).startsWith("https://api.github.com/") ? "{}" : "ok",
