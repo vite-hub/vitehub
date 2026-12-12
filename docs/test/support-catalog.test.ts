@@ -41,6 +41,19 @@ describe("support matrix and feature catalog", () => {
     expect(supportMatrixGroupsForRows()).toBe(supportMatrixGroups);
   });
 
+  it("shows only Observability on the Logs landing and all rows on the standalone page", () => {
+    const logsPage = readFileSync(
+      resolve(import.meta.dirname, "../content/docs/logs/index.md"),
+      "utf8",
+    );
+    const rows = /^::support-matrix\{rows="([^"]+)"\}$/m.exec(logsPage)?.[1];
+    const groups = supportMatrixGroupsForRows(rows);
+    expect(groups.flatMap((group) => group.rows.map((row) => row.id))).toEqual(["observability"]);
+    expect(groups).toHaveLength(1);
+    expect(readFileSync(supportPage, "utf8")).toMatch(/^::support-matrix\r?$/m);
+    expect(supportMatrixGroupsForRows()).toEqual(supportMatrixGroups);
+  });
+
   it("scopes the Content landing to the Content row", () => {
     const landing = readFileSync(
       resolve(import.meta.dirname, "../content/docs/content/index.md"),
@@ -66,7 +79,7 @@ describe("support matrix and feature catalog", () => {
     const selected = supportMatrixGroupsForRows(rows).flatMap((group) => group.rows);
     expect(selected.map((row) => row.id)).toEqual(["gateways"]);
     for (const { id } of supportMatrixHosts) {
-      expect(selected[0]?.values[id]).toMatchObject({ status: "package", display: "HTTP API" });
+      expect(selected[0]?.values[id]).toMatchObject({ status: "available", display: "HTTP" });
     }
     expect(selected[0]?.values.cloudflare.detail).toContain("Worker binding credentials");
     expect(supportMatrixGroupsForRows()).toBe(supportMatrixGroups);

@@ -1626,7 +1626,6 @@ const agentInvocation = defineComponent({
     const mounted = useMounted();
     const now = useNow({ scheduler: (tick) => useIntervalFn(tick, 60_000) });
     const liveNow = ref<Date>();
-    let liveClock: ReturnType<typeof setInterval> | undefined;
     const workOpen = ref(false);
     const openActivities = ref<ReadonlySet<string>>(new Set());
     const clipboard = useCopy();
@@ -1715,15 +1714,14 @@ const agentInvocation = defineComponent({
       if ((previousStatus === "pending" || previousStatus === "running")
         && status !== "pending" && status !== "running") workOpen.value = false;
     });
-    watch([() => invocationInProgress(props.invocation), mounted], ([live, isMounted]) => {
-      if (liveClock) clearInterval(liveClock);
-      liveClock = undefined;
+    watch([() => invocationInProgress(props.invocation), mounted], ([live, isMounted], _previous, onCleanup) => {
       liveNow.value = live && isMounted ? new Date() : undefined;
-      if (live && isMounted) liveClock = setInterval(() => liveNow.value = new Date(), 1_000);
+      if (!live || !isMounted) return;
+      const liveClock = setInterval(() => liveNow.value = new Date(), 1_000);
+      onCleanup(() => clearInterval(liveClock));
     }, { immediate: true });
     onBeforeUnmount(() => {
       clearSelectedElement();
-      if (liveClock) clearInterval(liveClock);
     });
 
     return () => {

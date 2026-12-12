@@ -13,7 +13,7 @@ const exec = promisify(execFile);
 export interface BabysitterWarmWorkspaces {
   /**
    * Continue the previous pass's provider thread when this pass starts in a warm workspace on the
-   * same base commit and release, after a pass that pushed or recorded a wait. Defaults to `false`.
+   * same base commit, release and model, after a pass that pushed or recorded a wait. Defaults to `false`.
    */
   resumeThreads?: boolean;
   /** Disk the kept workspaces may use, in GiB. Least recently used entries go first. Defaults to 60. */
@@ -37,6 +37,7 @@ export interface PullRequestWorkspaceRecord {
   /** The pass pushed or recorded a wait, so its provider thread may continue. */
   resumable?: boolean;
   release?: string;
+  model?: string;
   /** The provider thread suffix the pass ran in. */
   session?: string;
   outcome?: string;
@@ -110,13 +111,14 @@ export function workspaceDecision(previous: PullRequestWorkspaceRecord | undefin
 
 /**
  * Whether a pass continues the previous pass's provider thread: only in a warm workspace, after a
- * pass that pushed or recorded a wait, on the same base commit and the same release.
+ * pass that pushed or recorded a wait, on the same base commit, release and model.
  */
-export function providerSessionDecision(previous: PullRequestWorkspaceRecord | undefined, workspace: string | undefined, current: { base?: string; release?: string }): { resume: boolean; reason: string } {
+export function providerSessionDecision(previous: PullRequestWorkspaceRecord | undefined, workspace: string | undefined, current: { base?: string; release?: string; model?: string }): { resume: boolean; reason: string } {
   if (workspace !== "warm") return { resume: false, reason: `workspace-${workspace ?? "unprepared"}` };
   if (previous?.resumable !== true || !previous.session) return { resume: false, reason: "unfinished-pass" };
   if (!current.base || previous.base !== current.base) return { resume: false, reason: "base-moved" };
   if (previous.release !== current.release) return { resume: false, reason: "new-release" };
+  if (previous.model !== current.model) return { resume: false, reason: "model-changed" };
   return { resume: true, reason: "resumed" };
 }
 
@@ -272,7 +274,7 @@ export function createPullRequestWorkspaces(options: {
           checkout,
           work,
           existed,
-          previous: previous && { head: previous.head, base: previous.base, ok: previous.ok, resumable: previous.resumable, release: previous.release, session: previous.session, outcome: previous.outcome },
+          previous: previous && { head: previous.head, base: previous.base, ok: previous.ok, resumable: previous.resumable, release: previous.release, model: previous.model, session: previous.session, outcome: previous.outcome },
           async record(result) {
             await writeRecord(directory, { ...result, version: 1, repository, number, at: now() });
             const kept = result.resumable ? result.session : undefined;

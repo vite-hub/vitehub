@@ -1,134 +1,63 @@
 ---
 title: Source
 layout: landing
+landingTemplate: v2
 navigation.title: Overview
 description: Read files from your project, GitHub, or your own code without changing them, and serve lists as paged routes.
 navigation.order: 1
 icon: i-lucide-folder-input
 ---
 
-::product-hero{headline="Read project files, GitHub repos, and paged lists." tagline="Define read-only loaders in `server/sources` for `useSource()`, or serve paged GET routes from `server/collections`." hosts="Node, Docker, Cloudflare, Vercel, Netlify, Deno"}
+::product-hero{install="pnpm add vite-hub" headline="Read project files, GitHub repos, and paged lists." tagline="Define read-only loaders in `server/sources` for `useSource()`, or paged GET routes with `defineCollection()` from `vite-hub/source`."}
   :landing-demo{name="source"}
 ::
 
-::code-tree
-```ts [server/sources/docs.ts]
-import { glob } from 'vite-hub/source'
+## Use it when
 
-// Markdown files from your docs folder
-export default glob({
-  cwd: 'docs',
-  include: '**/*.md',
-})
-```
+| You need | Use |
+| --- | --- |
+| Read-only file loaders and paged GET routes | Source |
+| Writable file trees with path rules and diffs | [Workspace](/docs/workspace) |
+| Editable Markdown collections with drafts | [Content](/docs/content) |
 
-```ts [server/sources/handbook.ts]
-import { github } from 'vite-hub/source'
+## Hosts
 
-// Files from a GitHub repository
-export default github({
-  repo: 'acme/handbook',
-  ref: 'main',
-})
-```
+| Source feature | Host requirement |
+| --- | --- |
+| Literal `glob()` options or inline content | No runtime file system |
+| Disk-backed loaders | Files and `node:fs` at runtime |
+| `github()` | Network access to GitHub |
+| Collection routes | Source plugin, added by `vitehub()` or the Nuxt module |
 
-```ts [server/api/intro.get.ts]
-import { defineEventHandler } from 'vite-hub/server'
-import { useSource } from 'vite-hub/source'
+[Compare Source hosts](/docs/source/hosts).
 
-// Read one file: docs/intro.md
-export default defineEventHandler(async () => {
-  const [error, intro] = await useSource('docs').read('intro.md')
-  if (error) throw error
-  return intro
-})
-```
+## What you get
 
-```ts [server/api/handbook.get.ts]
-import { defineEventHandler } from 'vite-hub/server'
-import { useSource } from 'vite-hub/source'
+- [Loaders](/docs/source/configure#source-loader-options): use `glob()`, `github()` with `@vite-hub/forge` installed, or `defineSource()`.
+- [Readers](/docs/source/server-api#source-reader-api): `useSource()` gives you `keys()`, `read()`, and `list()`.
+- [Caching](/docs/source/server-api#cache-a-source-reader): wrap remote Sources with `cachedSource()` and scope the cache name by access.
+- [Paged Collections](/docs/source/server-api#expose-a-typed-collection): generate GET routes over `array()` or Drizzle `table()`.
+- [Route access](/docs/source/server-api#protect-a-collection): set `access: 'public'` or `authorize`. Public `table()` routes require `transform`.
 
-// List the path of every file in the repository
-export default defineEventHandler(async () => {
-  const [error, keys] = await useSource('handbook').keys()
-  if (error) throw error
-  return keys
-})
-```
+## Limits
 
-```ts [server/collections/articles.ts]
-import {
-  array,
-  defineCollection,
-} from 'vite-hub/source'
+- Sources are read-only and reject absolute paths, `..`, drive paths, and null bytes. `glob()` rejects symlinks by default.
+- Invalid query values return HTTP 400. Stale `array()` cursors return HTTP 409. Reload from the first page.
+- `array()` loads every item per request. `authorize` guards routes, not rows. `useCollection()` maps HTTP 401 and 403 to `SOURCE_R0026`.
 
-// ViteHub serves this list to anyone at /api/articles
-export const articles = defineCollection({
-  access: 'public',
-  source: array([
-    { slug: 'hello', title: 'Hello', tag: 'news' },
-    { slug: 'vite', title: 'Why Vite', tag: 'guide' },
-  ], {
-    filters: ['tag'],
-    search: ['title'],
-  }),
-})
-```
-
-```vue [app/pages/articles.vue]
-<script setup lang="ts">
-import { useCollection } from 'vite-hub/source/client'
-
-// Load the guides, one page at a time
-const { items, hasMore, loadMore } =
-  useCollection('articles', {
-    filter: { tag: 'guide' },
-  })
-</script>
-
-<template>
-  <p v-for="article in items" :key="article.slug">
-    {{ article.title }}
-  </p>
-  <button v-if="hasMore" @click="loadMore()">
-    More
-  </button>
-</template>
-```
-::
-
-## Pick it when
-
-Pick Source for read-only loaders and paged GET routes. Pick Workspace for writable files, path rules, diffs, or snapshots.
-
-::product-features
-  :::product-feature-item{title="Built-in and custom readers" icon="i-lucide-files" to="/docs/source/configure#source-loader-options"}
-  Use `glob()`, `github()` with `@vite-hub/forge`, or `defineSource()`. Literal `glob()` bundles files at build time.
-  :::
-
-  :::product-feature-item{title="Read from any route" icon="i-lucide-code-2" to="/docs/source/server-api#source-reader-api"}
-  `useSource()` file readers give read-only `keys()`, `read()`, and `list()`. Paths outside the root fail.
-  :::
-
-  :::product-feature-item{title="Serve typed paged routes" icon="i-lucide-list" to="/docs/source/server-api#expose-a-typed-collection"}
-  `server/collections` generates GET routes for `useCollection()`. Use `array()` for small lists, `table()` for Drizzle.
-  :::
-
-  :::product-feature-item{title="Require route access rules" icon="i-lucide-shield-check" to="/docs/source/server-api#protect-a-collection"}
-  Set `access: 'public'` or `authorize` with Auth. Public `table()` routes must set `transform`. `authorize` answers 401 or 403.
-  :::
-::
+See [Limits and errors](/docs/source/limits-and-errors).
 
 ## Next
 
 - [Read your first Source](/docs/source/get-started)
-- [Read the Source server API](/docs/source/server-api)
-- [Compare Source hosts](/docs/source/hosts)
+- [Read the server API](/docs/source/server-api)
 
 ::agent-only
-Use Source to read files, records, or external resources through a typed, read-only loader. Sources provide context; they do not grant write authority.
+Use Source for read-only file loaders in `server/sources/` and typed paged GET routes in `server/collections/`. Import `glob`, `github`, `defineSource`, `useSource`, `array`, and `defineCollection` from `vite-hub/source`. Import `table` from `vite-hub/source/drizzle` and `useCollection` from `vite-hub/source/client`.
 
-Choose the narrowest loader and scope its root, branch, or query. Validate source provenance and access before passing content to an Agent or route.
+Sources never grant write authority; use Workspace for writable files or diffs. Install `@vite-hub/forge` for `github()`. Read tokens for private repos from Server Env (`VITEHUB_GITHUB_TOKEN` or `FORGES_GITHUB_TOKEN`) or a trusted `auth` callback, never from model input.
 
-Prove a successful read, an out-of-scope path, missing content, and the returned metadata or revision.
+Every routed Collection must set `access: 'public'` or `authorize`. Public `table()` Collections must set `transform` so internal columns are not leaked. Never share one `cachedSource()` name across callers with different access scopes.
+
+Prove a valid read, a rejected `..` path, a missing file, and a filtered Collection request with an invalid cursor returning 400 or 409.
 ::
