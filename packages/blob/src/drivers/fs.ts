@@ -12,6 +12,7 @@ import { fsCapabilities } from "../capabilities.ts"
 import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
 import { checkBlobReadSize, readBlobBytes } from "../internal/bounded-read.ts"
 import { bareETag } from "../internal/etag.ts"
+import { collectFoldedFolderBatch, createFolderPresenceCheck, invalidateFolderWitnesses, recordFolderWitnesses } from "../internal/fs-folder-index.ts"
 import isBlob from "../internal/is-blob.ts"
 import { signFsRequest } from "../internal/fs-sign.ts"
 
@@ -580,9 +581,21 @@ async function readDirectory(root: string, dir: string): Promise<Dirent[]> {
 
 interface ListScope {
   after: string
+  atPageLimit: () => boolean
   folded: boolean
+  folderHasBlob: (parentDir: string, parentKey: string, folderPath: string, folderKey: string) => Promise<boolean>
   hasFolderObject: (key: string) => Promise<boolean>
   prefix: string
+}
+
+const folderIndexOps = {
+  assertNoSymlinkPath,
+  isReadOnly,
+  onWriteError: (error: unknown) => {
+    logFsFailure("fs-folder-index-write", "Blob filesystem folder index write failed", error, () => console.error("[vitehub/blob] Filesystem folder index write failed", error))
+  },
+  readSidecarFile,
+  writeAtomic,
 }
 
 function folderObjectIndex(root: string): (key: string) => Promise<boolean> {
@@ -617,7 +630,8 @@ async function* walkKeys(root: string, scope: ListScope, dir = root, dirKey = ""
     }
     return entry.isFile() ? [{ directory: false, folderObject: false, key: `${dirKey}${entry.name}`, name: entry.name }] : []
   }).sort((left, right) => compareKeys(left.key, right.key))
-  for (const child of children) {
+  for (let index = 0; index < children.length; index++) {
+    const child = children[index]!
     if (!child.directory) {
       if (!child.key.startsWith(scope.prefix) || child.key <= scope.after) continue
       if (!child.folderObject || await scope.hasFolderObject(child.key)) yield { folder: false, key: child.key }
@@ -628,22 +642,34 @@ async function* walkKeys(root: string, scope: ListScope, dir = root, dirKey = ""
     if (child.key < scope.after && !scope.after.startsWith(child.key)) continue
     const path = resolve(dir, child.name)
     if (scope.folded && belowPrefix) {
-      if (await containsFile(root, path, child.key, scope.hasFolderObject)) yield { folder: true, key: child.key }
+      if (scope.atPageLimit()) {
+        if (await scope.folderHasBlob(dir, dirKey, path, child.key)) yield { folder: true, key: child.key }
+        continue
+      }
+      const { batch, nextIndex } = await collectFoldedFolderBatch(dir, children, index, scope.prefix, scope.after, scope.hasFolderObject)
+      index = nextIndex
+      const present = await Promise.all(batch.map(entry => scope.folderHasBlob(dir, dirKey, entry.path, entry.key)))
+      for (let item = 0; item < batch.length; item++) {
+        if (present[item]) yield { folder: true, key: batch[item]!.key }
+      }
       continue
     }
     yield* walkKeys(root, scope, path, child.key)
   }
 }
 
-async function containsFile(root: string, dir: string, dirKey: string, hasFolderObject: ListScope["hasFolderObject"]): Promise<boolean> {
+async function findFirstBlob(root: string, dir: string, dirKey: string, hasFolderObject: ListScope["hasFolderObject"]): Promise<string | undefined> {
   const entries = await readDirectory(root, dir)
-  if (entries.some(entry => entry.isFile())) return true
+  const file = entries.find(entry => entry.isFile())
+  if (file) return `${dirKey}${file.name}`
   for (const entry of entries) {
     if (!entry.isDirectory()) continue
     const key = `${dirKey}${entry.name}`
-    if (await hasFolderObject(key) || await containsFile(root, resolve(dir, entry.name), `${key}/`, hasFolderObject)) return true
+    if (await hasFolderObject(key)) return key
+    const nested = await findFirstBlob(root, resolve(dir, entry.name), `${key}/`, hasFolderObject)
+    if (nested !== undefined) return nested
   }
-  return false
+  return undefined
 }
 
 async function listEntries(root: string, paths: string[]) {
@@ -656,11 +682,18 @@ async function listKeys(root: string, options: BlobListOptions, after: string): 
   const folded = Boolean(options.folded)
   const folders: string[] = []
   const selected: string[] = []
-  const keys = walkKeys(root, { after, folded, hasFolderObject: folderObjectIndex(root), prefix: options.prefix || "" })
+  const atPageLimit = () => selected.length >= limit && (limit > 0 || !folded)
+  const hasFolderObject = folderObjectIndex(root)
+  const folderHasBlob = createFolderPresenceCheck(root, {
+    ...folderIndexOps,
+    findFirstBlob: (dir, dirKey) => findFirstBlob(root, dir, dirKey, hasFolderObject),
+    hasFolderObject,
+  })
+  const keys = walkKeys(root, { after, atPageLimit, folded, folderHasBlob, hasFolderObject, prefix: options.prefix || "" })
   let hasMore = false
 
   for await (const item of keys) {
-    if (selected.length >= limit && (limit > 0 || !folded)) {
+    if (atPageLimit()) {
       hasMore = true
       break
     }
@@ -715,6 +748,7 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
         logFsFailure("fs-hash-cache-write", "Blob filesystem hash cache write failed", error, () => console.error("[vitehub/blob] Filesystem hash cache write failed", error))
       })
     }
+    await recordFolderWitnesses(root, normalizedPathname(root, pathname), folderIndexOps)
     const entry = await readEntry(root, pathname)
     return toBlobObject(entry!)
   }
@@ -906,6 +940,7 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
       await Promise.all((Array.isArray(pathnames) ? pathnames : [pathnames]).map(pathname => oneWriteAtATime(pathname, async () => {
         const removed = await Promise.all([resolveBlobPath(root, pathname), folderObjectPath(root, pathname)].map(path => unpublish(pathname, path)))
         if (!removed.some(Boolean)) await removeMetadata(root, pathname)
+        await invalidateFolderWitnesses(root, normalizedPathname(root, pathname), folderIndexOps)
       })))
     },
     get: pathname => get(pathname),
