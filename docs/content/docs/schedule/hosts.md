@@ -52,7 +52,7 @@ Netlify records no runs, and it does not send the scheduled time. ViteHub estima
 :::
 
 :::tabs-item{label="Process"}
-Node and Docker have no host cron. `vitehub({ host: 'node', schedule: true })` runs the Schedules in the server process with the Process Runtime. It checks once per minute and runs the due occurrences. Several server processes share leases in the Default Database, so one occurrence runs once. [Configure](/docs/schedule/configure#configure-the-vite-integration) lists its options.
+Node and Docker have no host cron. `vitehub({ host: 'node', schedule: true })` runs the Schedules in the server process with the Process Runtime. By default it checks once per minute for due occurrences. Server processes coordinate through shared leases in the Default Database, but an occurrence can run again after a crash. Make external effects idempotent. [Configure](/docs/schedule/configure#configure-the-vite-integration) lists its options.
 
 Run history goes to KV when it is configured, to the `vitehub_schedule_kv` table when there is a Default Database, and to memory otherwise.
 :::
