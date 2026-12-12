@@ -60,7 +60,7 @@ export interface OutboxEntry {
 
 /** Selects the topics `<namespace>:<name>`. Without it, a call sees only topics that have no namespace. */
 export interface OutboxNamespaceOption {
-  /** The exact prefix before the colon, such as `"events"`. */
+  /** The exact prefix before the first colon, such as `"events"`. */
   namespace?: string
 }
 
@@ -220,8 +220,9 @@ function dedupeDeadline(options: unknown): number | undefined {
 
 function inNamespace(namespace: string | undefined, topic = sql.raw("topic")): SQL {
   if (namespace === undefined) return sql`${topic} NOT LIKE '%:%'`
+  if (namespace.includes(":")) return sql`FALSE`
   const prefix = `${namespace}:`
-  return sql`substr(${topic}, 1, ${prefix.length}) = ${prefix}`
+  return sql`substr(${topic}, 1, length(CAST(${prefix} AS TEXT))) = ${prefix}`
 }
 
 function backoff(attempts: number): number {
