@@ -8,7 +8,7 @@ icon: i-lucide-circle-alert
 
 ## Handle Blob errors
 
-Each Blob method returns `[error, value]`. On success, `error` is `undefined`. When `error` is set, `error.code` is `BLOB_CONFLICT`, `BLOB_INVALID_CURSOR`, `BLOB_NOT_FOUND`, `BLOB_OPERATION_FAILED`, `BLOB_PATHNAME_TOO_LONG`, or [`BLOB_STORE_ACCESS_MISMATCH`](/docs/blob/diagnostics/blob_store_access_mismatch). An invalid option returns a named code with status `400`, such as `BLOB_LIST_LIMIT_INVALID`. An option that the driver does not support returns `BLOB_OPERATION_UNSUPPORTED` with status `501` (see [Capabilities](/docs/blob/server-api#capabilities)). `error.why` explains what went wrong, `error.fix` tells what to do, `error.docs` links to the code in [Blob diagnostics](/docs/blob/diagnostics), and `error.cause` keeps the underlying error when one exists. Invalid arguments and configuration errors throw instead. See [Server API](/docs/blob/server-api) for each method.
+Each Blob method returns `[error, value]`. On success, `error` is `undefined`. Failure codes include `BLOB_CONFLICT`, `BLOB_INVALID_CURSOR`, `BLOB_NOT_FOUND`, `BLOB_OPERATION_FAILED`, `BLOB_PATHNAME_TOO_LONG`, and [`BLOB_STORE_ACCESS_MISMATCH`](/docs/blob/diagnostics/blob_store_access_mismatch). Invalid options return a `400` code such as `BLOB_LIST_LIMIT_INVALID`; unsupported driver operations return `BLOB_OPERATION_UNSUPPORTED` (`501`; see [Capabilities](/docs/blob/server-api#capabilities)). Every error exposes `why`, `fix`, `docs` ([Blob diagnostics](/docs/blob/diagnostics)), and optional `cause`. Invalid arguments and configuration errors throw instead. See [Server API](/docs/blob/server-api).
 
 ```ts [server/api/notes.post.ts]
 import { defineEventHandler } from 'vite-hub/server'
@@ -40,7 +40,7 @@ Some Blob failures do not fail the operation: a cache read or write, the cleanup
 | `store`, `driver` | The store and its driver. The `fs` driver operations have no store. |
 | `code` | The `code` of the error, such as `ENOSPC`, else its class name. |
 
-A failure in `serve()` goes on the wide event of its request. Other failures do not know their request, so each one is its own evlog event, `{ action: "blob", message, blob }`. The event has a fixed message and the `code`, never the error's message, a pathname, or file contents. The `fs` driver logs each `op` once per process, because a broken cache folder fails for each file. Without evlog, or with evlog's `enabled: false`, Blob prints the failure to the server console.
+Failures in `serve()` attach to the request's wide event. Background failures emit standalone `{ action: "blob", message, blob }` events containing only a fixed message and `code`, never error messages, pathnames, or file contents. The `fs` driver logs each `op` once per process. Without evlog (or with `enabled: false`), Blob logs to the server console.
 
 ## Limits
 
@@ -53,7 +53,7 @@ ViteHub checks these host limits before the provider sees the request:
 
 A `cloudflare` store checks the key in `put()`, `get()`, `head()`, `delete()`, `serve()`, `sign()`, and multipart uploads, in production and `vite dev`. `serve()` answers such a key with a `400` response. Other drivers keep their own limits.
 
-On Vercel, a request body above 4.5 MB gets `413 FUNCTION_PAYLOAD_TOO_LARGE` before your function runs. `vite dev` has no such limit, so when the build targets Vercel (`vitehub({ host: 'vercel' })` or the Vercel Nitro preset), the dev server copies it. `blob.handleUpload()` and the `upload` action of `blob.handleMultipartUpload()` throw an H3 `413` above 4,500,000 bytes, and the route answers `413`. For larger uploads, use [direct uploads](/docs/blob/server-api#direct-uploads), which send the file straight to storage. Read the [Vercel Blob guide](/docs/blob/vercel-blob#vercel-blob-limits).
+On Vercel, request bodies over 4.5 MB return `413 FUNCTION_PAYLOAD_TOO_LARGE` before your function runs. When targeting Vercel (`vitehub({ host: 'vercel' })` or the Vercel Nitro preset), `vite dev` mirrors this limit: `blob.handleUpload()` and the `upload` action of `blob.handleMultipartUpload()` throw an H3 `413` above 4,500,000 bytes. For larger files, use [direct uploads](/docs/blob/server-api#direct-uploads). See the [Vercel Blob guide](/docs/blob/vercel-blob#vercel-blob-limits).
 
 ## Codes
 
