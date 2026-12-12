@@ -197,7 +197,16 @@ export const CommentComposer = defineComponent({
       return part;
     };
     const fileParts = computed(() => files.value.map(partOf));
-    watch(() => [...files.value], (next, previous, onCleanup) => {
+    function revokeAfterExit(removed: FileUIPart[]) {
+      const revoker = setTimeout(() => {
+        revokers.delete(revoker);
+        for (const part of removed) {
+          if (urls.delete(part.url)) URL.revokeObjectURL(part.url);
+        }
+      }, revokeDelay);
+      revokers.add(revoker);
+    }
+    watch(() => [...files.value], (next, previous) => {
       const removed: FileUIPart[] = [];
       for (const file of previous) {
         const part = parts.get(file);
@@ -206,21 +215,7 @@ export const CommentComposer = defineComponent({
           removed.push(part);
         }
       }
-      if (removed.length === 0) return;
-      const revoker = setTimeout(() => {
-        revokers.delete(revoker);
-        for (const part of removed) {
-          if (urls.delete(part.url)) URL.revokeObjectURL(part.url);
-        }
-      }, revokeDelay);
-      revokers.add(revoker);
-      onCleanup(() => {
-        clearTimeout(revoker);
-        revokers.delete(revoker);
-        for (const part of removed) {
-          if (urls.delete(part.url)) URL.revokeObjectURL(part.url);
-        }
-      });
+      if (removed.length > 0) revokeAfterExit(removed);
     });
     function setFiles(next: File[]) {
       if (props.busy) return;

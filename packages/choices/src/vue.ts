@@ -132,5 +132,7 @@ export function useChoices<TSelection>(options: UseChoicesOptions<TSelection>): 
 
   onScopeDispose(cancel)
 
-  return { abort, clear, error: readonly(error), selection: readonly(selection) as Readonly<Ref<TSelection | undefined>>, status: readonly(status), submit, text }
+  // SAFETY: Vue's readonly wrapper preserves the selection's value shape but maps its type through DeepReadonly, which cannot reduce an unconstrained TSelection.
+  const readonlySelection = readonly(selection) as Readonly<Ref<TSelection | undefined>>
+  return { abort, clear, error: readonly(error), selection: readonlySelection, status: readonly(status), submit, text }
 }

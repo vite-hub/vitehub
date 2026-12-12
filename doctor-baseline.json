@@ -13795,11 +13795,6 @@
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/choices/src/vue.ts",
-      "fingerprint": "e30ba2c0f65709f31816965a80eccb680001e0b69dbf6494d9da42851762c94b"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
       "file": "packages/choices/src/word-gateway.ts",
       "fingerprint": "b942d2739d949b92e0555c59c18d6fd8b3732f1d00c90d8c60aa4d50e1815961"
     },
