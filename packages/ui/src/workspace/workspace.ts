@@ -361,7 +361,7 @@ const WorkspaceSession = defineComponent({
 
     return () => {
       const notice = problem.value ?? props.notice;
-      const shellSlots: Record<string, (() => VNode | (VNode | undefined)[] | undefined) | undefined> = {
+      const shellSlots = {
         bar,
         banner: notice || slots.banner
           ? () => [
@@ -391,7 +391,7 @@ const WorkspaceSession = defineComponent({
           : slots.guide && (() => slots.guide?.(slotProps)),
         ...Object.fromEntries(run.tabs.value.map(item => [`tab-${item.value}`, () => run.panel(item.value)])),
         ...Object.fromEntries(config.tabs.map(item => [`tab-${item.value}`, () => slots[item.value]?.(slotProps)])),
-      };
+      } satisfies Record<string, (() => VNode | (VNode | undefined)[] | undefined) | undefined>;
       return h("div", { class: "vh-workspace-session" }, [
         h(WorkspaceShell, {
           label: capitalize(config.label ?? "workspace"),
