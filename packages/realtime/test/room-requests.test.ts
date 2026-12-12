@@ -36,7 +36,7 @@ describe("room.request()", () => {
     const [timeoutError, timeoutAnswer] = await room.request({}, { timeout: "-1s" })
     expect(timeoutError?.code).toBe("RUNTIME_DURATION_INVALID")
     expect(timeoutAnswer).toBeUndefined()
-    const [waitError] = await room.request({}, { wait: "1e3ms" as "1s" })
+    const [waitError] = await room.request({}, { wait: "soon" as "1s" })
     expect(waitError?.code).toBe("RUNTIME_DURATION_INVALID")
   })
 

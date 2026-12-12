@@ -101,9 +101,36 @@ export interface LiveTranslationsOptions {
   onError?: (error: unknown) => void
 }
 
+export interface LiveCatalogStatus {
+  /** `"workspace"` after a published Workspace revision has loaded; `"build"` while serving the build snapshot. */
+  readonly source: "build" | "workspace"
+  /** The published Workspace revision id, or `"build"` for the build snapshot. */
+  readonly revision: string
+  /** When the live reader last attempted to check the `published` ref, or `null` before any check. */
+  readonly lastCheckedAt: Date | null
+  /** Sanitized error code of the most recent failed refresh (cleared on the next successful check), or `null`. */
+  readonly lastErrorCode: string | null
+}
+
+const safeErrorCodePattern = /^[A-Za-z][A-Za-z0-9_-]{1,63}$/
+const defaultRefreshErrorCode = "I18N_LIVE_REFRESH_FAILED"
+
+function sanitizeRefreshErrorCode(error: unknown): string {
+  if (typeof error === "object" && error !== null && "code" in error) {
+    const code: unknown = Reflect.get(error, "code")
+    if (typeof code === "string") {
+      const trimmed = code.trim()
+      if (safeErrorCodePattern.test(trimmed)) return trimmed
+    }
+  }
+  return defaultRefreshErrorCode
+}
+
 export interface LiveTranslations {
   /** The published Workspace revision of the catalogs, or `build` for the build snapshot. */
   readonly revision: string
+  /** Read-only runtime status of the live catalog, including its source, last check time, and sanitized failure code. */
+  status(): LiveCatalogStatus
   /** Compiled translations of a locale for the server. */
   messages(locale: string): Messages
   /** Compiled translations of a locale for the browser: only the messages of browser code. */
@@ -128,22 +155,30 @@ export function createLiveTranslations(options: LiveTranslationsOptions): LiveTr
   let server: Readonly<Record<string, Messages>> = options.snapshot
   let client: Record<string, Messages> = {}
   let checkedAt = Number.NEGATIVE_INFINITY
+  let lastCheckedAt: Date | null = null
+  let lastErrorCode: string | null = null
   let pending: Promise<void> | undefined
 
   const read = async (): Promise<void> => {
     try {
       const workspace = await options.workspace()
       const head = workspaceData(await workspace.history.head({ ref: publishedRef }))
-      if (!head || head.id === revision) return
+      if (!head || head.id === revision) {
+        lastErrorCode = null
+        return
+      }
       const records = await readRevisionRecords(workspaceData(await workspace.history.open(head.id)), translated)
       server = Object.fromEntries(translated.map(locale => [locale, { ...options.snapshot[locale], ...compile(records[locale] ?? {}) }]))
       client = Object.fromEntries(translated.map(locale => [locale, compile(records[locale] ?? {}, clientIds)]))
       revision = head.id
+      lastErrorCode = null
     }
     catch (error) {
+      lastErrorCode = sanitizeRefreshErrorCode(error)
       options.onError?.(error)
     }
     finally {
+      lastCheckedAt = new Date()
       pending = undefined
     }
   }
@@ -152,6 +187,12 @@ export function createLiveTranslations(options: LiveTranslationsOptions): LiveTr
     get revision() {
       return revision
     },
+    status: () => ({
+      source: revision === "build" ? "build" : "workspace",
+      revision,
+      lastCheckedAt: lastCheckedAt ? new Date(lastCheckedAt.getTime()) : null,
+      lastErrorCode,
+    }),
     messages: locale => server[locale] ?? {},
     clientMessages(locale) {
       if (revision === "build") {
