@@ -134,4 +134,70 @@ describe("cases", () => {
       { ...base, id: "closed", expect: { calls: [{ tool: "search", args: { "groups.docs.slug": "q" } }] } },
     ], tools)).toEqual(["closed: \"groups.docs.slug\" is not in the input schema of \"search\"."])
   })
+
+  it("enforces patternProperties with additionalProperties false and validates matched pattern schemas", () => {
+    const tools = [{
+      name: "tag",
+      inputSchema: {
+        type: "object",
+        patternProperties: { "^x-": { type: "string" } },
+        additionalProperties: false,
+      },
+    }]
+    const base = { kind: "bad" as const, origin: {}, prompt: "Tag" }
+    expect(validateCasesAgainstTools([
+      { ...base, id: "ok", expect: { calls: [{ tool: "tag", args: { "x-name": "ok" } }] } },
+      { ...base, id: "extra", expect: { calls: [{ tool: "tag", args: { unrelated: "no" } }] } },
+      { ...base, id: "bad-type", expect: { calls: [{ tool: "tag", args: { "x-name": 123 } }] } },
+    ], tools)).toEqual([
+      "extra: \"unrelated\" is not in the input schema of \"tag\".",
+      "bad-type: \"x-name\" does not match the input schema of \"tag\".",
+    ])
+  })
+
+  it("checks dotted paths against the possible container types", () => {
+    const tools = [{
+      name: "tag",
+      inputSchema: {
+        type: "object",
+        patternProperties: {
+          "^x-": { type: ["array", "object"], items: { type: "string" }, additionalProperties: false },
+          "-name$": { type: "string" },
+          "-object$": { type: "object" },
+        },
+        additionalProperties: false,
+      },
+    }]
+    const base = { kind: "bad" as const, origin: {}, prompt: "Tag" }
+    const args = { "x-tags.0": "ok" }
+    expect(matchArgs(args, { "x-tags": ["ok"] })).toBe(true)
+    expect(validateCasesAgainstTools([
+      { ...base, id: "array", expect: { calls: [{ tool: "tag", args }] } },
+      { ...base, id: "bad-index", expect: { calls: [{ tool: "tag", args: { "x-tags.01": "ok" } }] } },
+      { ...base, id: "bad-item", expect: { calls: [{ tool: "tag", args: { "x-tags.0": 123 } }] } },
+      { ...base, id: "scalar", expect: { calls: [{ tool: "tag", args: { "item-name.child": "ok" } }] } },
+      { ...base, id: "overlap", expect: { calls: [{ tool: "tag", args: { "x-object.0": "ok" } }] } },
+    ], tools)).toEqual([
+      "bad-index: \"x-tags.01\" is not in the input schema of \"tag\".",
+      "bad-item: \"x-tags.0\" does not match the input schema of \"tag\".",
+      "scalar: \"item-name.child\" is not in the input schema of \"tag\".",
+      "overlap: \"x-object.0\" is not in the input schema of \"tag\".",
+    ])
+  })
+
+  it("matches Unicode pattern keys and treats matcher strings inside literals as values", () => {
+    const tools = [{
+      name: "tag",
+      inputSchema: {
+        patternProperties: { "^.$": { type: "string" } },
+        properties: { data: { properties: { count: { type: "number" }, label: { type: "string" } } } },
+        additionalProperties: false,
+      },
+    }]
+    const base = { kind: "bad" as const, origin: {}, prompt: "Tag" }
+    expect(validateCasesAgainstTools([
+      { ...base, id: "ok", expect: { calls: [{ tool: "tag", args: { "🌱": "ok", "data.count": "~42", "data": { label: "re:literal" } } }] } },
+      { ...base, id: "literal", expect: { calls: [{ tool: "tag", args: { data: { count: "~42" } } }] } },
+    ], tools)).toEqual(["literal: \"data\" does not match the input schema of \"tag\"."])
+  })
 })
