@@ -22,14 +22,14 @@ const open = computed(() => comments.pageThreads.value.length);
       data-comment-button=""
       data-size="sm"
       data-square=""
-      :data-variant="comments.active.value ? 'solid' : 'ghost'"
+      :data-variant="comments.active.value ? 'soft' : 'ghost'"
       aria-keyshortcuts="C"
       aria-label="Comment mode"
       :aria-pressed="comments.active.value"
       title="Comment (C)"
       @click="comments.toggle()"
     >
-      <slot name="mode-icon"><MessageCircle data-slot="comment-icon" aria-hidden="true" /></slot>
+      <slot name="mode-icon"><MessageCircle data-slot="comment-icon" aria-hidden="true" :fill="comments.active.value ? 'currentColor' : 'none'" /></slot>
     </button>
     <button
       type="button"

@@ -403,11 +403,23 @@
     top: auto;
 
     & [data-slot="comment-page-island-card"] {
+      --vh-card-focus-edge: light-dark(rgb(0 0 0 / 12%), rgb(255 255 255 / 16%));
       width: min(28rem, 100vw - 1.5rem);
     }
 
     & [data-slot="comment-page-island-composer"] {
       border: 0;
+
+      @media (pointer: coarse) {
+        & [data-slot="prompt-input-textarea"] {
+          align-self: center;
+        }
+
+        & [data-slot="prompt-input-toolbar"] > button {
+          height: 2.25rem;
+          min-width: 2.25rem;
+        }
+      }
     }
   }
 
@@ -1510,10 +1522,23 @@
     width: 1.1em;
   }
 
+  [data-slot="comment-card"][data-kind="composer"],
+  [data-slot="comment-page-island"][data-state="compose"] > [data-slot="comment-page-island-card"] {
+    --vh-card-edge: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 10%));
+    border-radius: 18px;
+    box-shadow:
+      0 0 0 1px var(--vh-card-edge),
+      0 2px 4px light-dark(rgb(0 0 0 / 6%), transparent),
+      0 10px 24px -6px light-dark(rgb(0 0 0 / 18%), transparent);
+
+    &:has(textarea:focus-visible) {
+      --vh-card-edge: var(--vh-card-focus-edge, light-dark(rgb(0 0 0 / 22%), rgb(255 255 255 / 22%)));
+    }
+  }
+
   [data-slot="comment-card"] {
-    --vh-card-radius: 16px;
     background: var(--vh-bg);
-    border-radius: var(--vh-card-radius);
+    border-radius: 16px;
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
@@ -1521,17 +1546,6 @@
     overscroll-behavior: contain;
 
     &[data-kind="composer"] {
-      --vh-card-radius: 18px;
-      --vh-card-edge: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 10%));
-      box-shadow:
-        0 0 0 1px var(--vh-card-edge),
-        0 2px 4px light-dark(rgb(0 0 0 / 6%), transparent),
-        0 10px 24px -6px light-dark(rgb(0 0 0 / 18%), transparent);
-
-      &:has(textarea:focus-visible) {
-        --vh-card-edge: light-dark(rgb(0 0 0 / 22%), rgb(255 255 255 / 22%));
-      }
-
       &[data-positioned] {
         max-height: var(--vh-card-available-height);
         overflow-y: auto;

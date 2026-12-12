@@ -6,10 +6,12 @@ const deliveryStyles = `
 const themeTokens = `
 :host {
   all: initial;
+  color-scheme: light;
   --ui-bg: #fff; --ui-bg-elevated: #f5f5f5; --ui-bg-accented: #e5e5e5; --ui-bg-muted: #fafafa; --ui-border: #e5e5e5;
   --ui-text: #404040; --ui-text-muted: #737373; --ui-text-highlighted: #171717; --ui-text-inverted: #fff; --ui-primary: #171717;
 }
 :host(.dark) {
+  color-scheme: dark;
   --ui-bg: #171717; --ui-bg-elevated: #262626; --ui-bg-accented: #404040; --ui-bg-muted: #1f1f1f; --ui-border: rgb(255 255 255 / 12%);
   --ui-text: #e5e5e5; --ui-text-muted: #a3a3a3; --ui-text-highlighted: #fafafa; --ui-text-inverted: #171717; --ui-primary: #fafafa;
 }
@@ -105,8 +107,7 @@ ${themeTokens}
   top: auto; bottom: calc(var(--pin-y) * -1 + 4px); border-radius: 16px 16px 16px 6px;
 }
 [data-slot="comment-layer-popover"][data-floating="true"] { border-radius: 16px; }
-/* The whole-page island has the cards' surface and shadow. */
-[data-slot="comment-page-island-card"] { box-shadow: 0 0 0 1px var(--vh-border), 0 8px 24px rgb(0 0 0 / .16), 0 1px 3px rgb(0 0 0 / .08); }
+[data-slot="comment-page-island-card"] { --vh-shadow-floating: 0 0 0 1px var(--vh-border), 0 8px 24px rgb(0 0 0 / .16), 0 1px 3px rgb(0 0 0 / .08); }
 /* The overlay places a card beside its pin itself, so it turns off the CSS anchor placement of @vite-hub/ui/styles.css. */
 [data-slot="comment-layer-item"]:not([data-draft]) > [data-slot="comment-layer-popover"]:not([data-margin], [data-floating]) {
   position: absolute; margin: 0; position-area: none; position-try-fallbacks: none;
@@ -142,8 +143,7 @@ ${deliveryStyles}
  */
 export const panelStyles = `
 ${themeTokens}
-:host { display: block; height: 100%; color-scheme: light; }
-:host(.dark) { color-scheme: dark; }
+:host { display: block; height: 100%; }
 .panel-root { height: 100%; }
 [data-slot="comment-panel"] { height: 100%; background: none; border: 0; container-type: inline-size; }
 /* One row under the window's title: the filters on the left, the page's actions on the right. It never wraps. */
