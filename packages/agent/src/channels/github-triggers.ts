@@ -599,7 +599,6 @@ export function githubEventTriggers<TRuntimeConfig extends AgentRuntimeConfig>(
         const inputRecord = isRuntimeRecord(input) ? input : {}
         const finishEffects = githubPullRequestCommentFinishEffects(options)
         const existingPullRequest = githubPullRequestRunContextFromInput(input)
-        // SAFETY: The dev invocation contract supplies AbortSignal when this control is present.
         const controls = {
           // SAFETY: The dev invocation contract supplies AbortSignal when this control is present.
           ...(inputRecord.abortSignal ? { abortSignal: inputRecord.abortSignal as AbortSignal } : {}),
