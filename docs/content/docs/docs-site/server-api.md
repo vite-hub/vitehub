@@ -16,7 +16,7 @@ icon: i-lucide-code-2
 | `vite-hub/docs/server` | Read a content folder without Nuxt: `createDocsManifest()`, `createDocsParser()`, `docsSearchSections()`, `toRawMarkdown()`, and `docsPageResponse()`. `checkDocsLinks()` runs the built-HTML link check on an output folder. |
 | `vite-hub/docs/assistant` | `docsAssistant`, `docsRateLimit()`, `docsPageFromBody()`, and `docsPageContextKey`. It needs `@vite-hub/agent`. |
 
-Each `vite-hub/docs/*` path re-exports the same path of `@vite-hub/docs`. A site without `vite-hub` imports `@vite-hub/docs/*`, as [Use without ViteHub](/docs/docs-site#use-without-vitehub) shows.
+Each `vite-hub/docs/*` path re-exports the same path of `@vite-hub/docs`. A site without `vite-hub` imports `@vite-hub/docs/*`, as [Use without ViteHub](/docs/docs-site/nuxt-app#use-without-vitehub) shows.
 
 ## Module options
 
