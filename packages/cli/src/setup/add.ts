@@ -13,6 +13,7 @@ import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from ".
 import { declinedBuilds, installPackages, planPnpmBuilds, writePnpmBuilds } from "./install.ts"
 import { editSetupConfig, readSetupProject } from "./project.ts"
 import { installCommand, missingProviderOption, rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupFeaturePackages, setupImpliedFeatures, setupStatus, shellQuote } from "./status.ts"
+import { syncDatabaseIsPostgres, syncDefaultDatabase } from "./sync-database.ts"
 import { webhookDatabaseProblem } from "./webhook-database.ts"
 
 import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
@@ -315,21 +316,32 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
     const current = project.config?.ok ? project.config.site.keys[id] : undefined
     return mergeValue(current?.kind === "literal" ? current.value : undefined, args.options[id])
   }
-  const scaffoldContent = args.features.includes("content") && project.config?.ok && status.features.some(item => item.id === "content" && item.enabled === "off")
-  const contentStore = scaffoldContent ? "blob-database" : setupContentStore(project)
-  const contentRequirements = args.features.includes("content") ? setupContentRequirements(contentStore) : []
+  const addsEditableContent = args.features.includes("content") || args.features.includes("cms")
+  const editableFeature: FeatureId = args.features.includes("cms") && !args.features.includes("content") ? "cms" : "content"
+  const serverDirs = project.serverDirs ?? [join(project.root, "server")]
+  const existingContent = addsEditableContent && project.config?.ok
+    ? serverDirs.flatMap(directory => features.content.definition!.conflicts("").map(file => join(directory, relative("server", file)))).find(existsSync)
+    : undefined
+  const existingStore = setupContentStore(project)
+  if (existingContent && !existingStore && args.features.includes("cms")) {
+    const file = relative(project.root, existingContent)
+    throw setupFailure(cliErrorDiagnostics.SETUP_CMS_STORE_MANUAL({ file }), setupExitCodes.conflict)
+  }
+  const scaffoldContent = addsEditableContent && project.config?.ok && !existingContent
+  const contentStore = scaffoldContent ? "blob-database" : existingStore
+  const contentRequirements = addsEditableContent ? setupContentRequirements(contentStore) : []
   if (scaffoldContent) {
     for (const id of contentRequirements) {
       if (keep.includes(id) && !args.options[id]) {
-        const detail = `The editable Content starter requires ${features[id].title}. Remove \`${id}: false\` or add \`${id}\` to the same command.`
-        throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_UNSUPPORTED({ detail, feature: "content", host }), setupExitCodes.conflict)
+        const detail = `The editable ${features[editableFeature].title} starter requires ${features[id].title}. Remove \`${id}: false\` or add \`${id}\` to the same command.`
+        throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_UNSUPPORTED({ detail, feature: editableFeature, host }), setupExitCodes.conflict)
       }
     }
     const database = valueFor("database")
     const connection = isRecord(database) && isRecord(database.connection) ? database.connection : undefined
     if (typeof connection?.url === "string" && /^postgres(?:ql)?:/iu.test(connection.url)) {
-      const detail = "The editable Content starter requires SQLite, hosted libSQL, or D1. Select a SQLite-compatible Database instead of Postgres."
-      throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_UNSUPPORTED({ detail, feature: "content", host }), setupExitCodes.conflict)
+      const detail = `The editable ${features[editableFeature].title} starter requires SQLite, hosted libSQL, or D1. Select a SQLite-compatible Database instead of Postgres.`
+      throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_UNSUPPORTED({ detail, feature: editableFeature, host }), setupExitCodes.conflict)
     }
   }
   const inputFeatures = [...args.features, ...setupImpliedFeatures(args.features, keep.filter(id => id !== "database"), contentStore)]
@@ -353,7 +365,7 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
     }
   }
   for (const id of inputFeatures) {
-    const support = featureSupport(id === "database" && contentRequirements.includes(id) ? "content" : id, host)
+    const support = featureSupport(id === "database" && contentRequirements.includes(id) ? editableFeature : id, host)
     const current = project.config?.ok ? project.config.site.keys[id] : undefined
     const value = valueFor(id)
     if (id === "observability" && isRecord(value) && value.papercuts) {
@@ -390,7 +402,7 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
     }
     const storageSelected = id === "workflow" && host !== "netlify" && selectsProvider(id, value, host)
     const usesCmsWorkspace = id === "workspace" && contentRequirements.includes(id) && !args.features.includes(id) && !args.options.workspace
-    if (support.level === "explicit" && id !== "content" && !usesCmsWorkspace && !storageSelected) {
+    if (support.level === "explicit" && id !== "content" && id !== "cms" && !usesCmsWorkspace && !storageSelected) {
       const field = missingProviderOption(project, support.option, value)
       if (field) {
         const choices = optionChoices[support.option]
@@ -521,7 +533,17 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
     throw invalid(`${args.features.join(", ")} has no Definition files that take a name, so --name has no effect. Features with named Definitions: ${featureIds.filter(hasName).join(", ")}.`)
   }
   const usesDefaultStarter = (id: FeatureId) => args.name === undefined && features[id].definition?.defaultName !== undefined && status.features.find(item => item.id === id)?.enabled !== "on"
-  const withStarter = args.features.filter(id => features[id].definition && (args.name !== undefined || !hasName(id) || usesDefaultStarter(id)))
+  const withStarter = args.features.filter(id => features[id].definition && (id !== "cms" || editableFeature === id) && (args.name !== undefined || !hasName(id) || usesDefaultStarter(id)))
+  const syncDatabase = withStarter.includes("sync") ? syncDefaultDatabase(project) : undefined
+  const database = valueFor("database")
+  if (syncDatabase?.status === "ambiguous") {
+    const detail = "The Sync starter cannot choose between multiple Databases. Create a SQLite-compatible Database named default, then run this command again."
+    throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_UNSUPPORTED({ detail, feature: "sync", host }), setupExitCodes.conflict)
+  }
+  if (syncDatabase?.files?.some(syncDatabaseIsPostgres) || (syncDatabase?.status === "implicit" && isRecord(database) && database.dialect === "postgresql")) {
+    const detail = "The Sync starter requires a SQLite, libSQL, or D1 Default Database. Select a SQLite-compatible Database instead of Postgres."
+    throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_UNSUPPORTED({ detail, feature: "sync", host }), setupExitCodes.conflict)
+  }
   const configName = project.configFile ?? (project.framework === "nuxt" ? "nuxt.config.ts" : "vite.config.ts")
   if (withStarter.length) {
     if (project.framework === "nuxt" && !project.serverDirs?.length) {
@@ -554,7 +576,7 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
       changes.push({ after: content, diff: setupDiff(path, "", content), kind: "create", path })
       const previous = status.features.find(item => item.id === id)
       const keyed = features[id].configKey !== false
-      if (features[id].enabledByDiscovery && (!keyed || (site && !site.spread && !site.keys[id])) && (previous?.enabled !== "on" || previous.reason === "implied")) addsDiscovery = true
+      if ((features[id].enabledByDiscovery || id === "cms") && (!keyed || (site && !site.spread && !site.keys[id])) && (previous?.enabled !== "on" || previous.reason === "implied")) addsDiscovery = true
     }
   }
 
@@ -618,7 +640,12 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
     if (support.level === "native" && support.guarantee === "process-local") nextSteps.push(`${features[id].title} on ${host} uses ${support.display} by default. ${support.detail}`)
   }
   if (args.name !== undefined && args.features.includes("realtime")) nextSteps.push(`${join(serverDir, "realtime", `${args.name}.ts`)} stores documents in the Workspace "${args.name}". Add a Workspace Definition in ${join(serverDir, "workspaces", `${args.name}.ts`)}.`)
-  for (const id of args.features) nextSteps.push(...(id === "content" && !contentStore ? [] : features[id].nextSteps ?? []), `${features[id].title}: https://vitehub.dev${features[id].docs}`)
+  if (withStarter.includes("sync")) {
+    const syncFile = join(serverDir, "sync", `${args.name ?? features.sync.definition?.defaultName}.ts`)
+    const defaultFile = join(serverDir, "databases/default.ts")
+    nextSteps.push(`In the Default Database Definition (create \`${defaultFile}\` if none exists), import the table from \`${syncFile}\` and add it to the \`schema\` object in \`defineDatabase({ schema: { … } })\`.`)
+  }
+  for (const id of args.features) nextSteps.push(...((id === "content" || id === "cms") && !contentStore ? [] : features[id].nextSteps ?? []), `${features[id].title}: https://vitehub.dev${features[id].docs}`)
   nextSteps.push("Run `vitehub status` to check the result.")
 
   const plan: SetupAddPlan = {
