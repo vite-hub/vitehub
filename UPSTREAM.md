@@ -13,6 +13,12 @@ The tables list the state on 2026-12-10.
 
 The upstream issue or pull request is still open.
 
+### Vue Router
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/compress/src/vue.ts` | `replaceEncodedRoute` | [Vue Router's navigation implementation](https://github.com/vuejs/router/blob/v5.5.1/packages/router/src/router.ts) | `router.replace(string)` keeps the encoded fragment in `fullPath` and browser history, as `router.push(string)` does. |
+
 ### stackblitz/webcontainer-core
 
 | File | Symbol | Upstream | Remove when |
