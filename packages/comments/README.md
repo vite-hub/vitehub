@@ -106,7 +106,7 @@ await comments.reply(threadId, { body: "Fixed in the draft", author: { id: "agen
 await comments.resolve(threadId, { by: { id: "agent", name: "Docs Agent" } })
 ```
 
-To close only the thread you reviewed, call `comments.resolve(thread.id, { by, ifUpdatedAt: thread.updatedAt })`. If a reply, edit, deletion of a message or status change wins the race, the call returns `COMMENTS_THREAD_CHANGED` and leaves the thread alone. Read it again before you retry. Omit `ifUpdatedAt` to resolve unconditionally.
+To close only the thread you reviewed, call `comments.resolve(thread.id, { by, ifUpdatedAt: thread.updatedAt })`. If a reply, edit, deletion of a reply, or status change wins the race, the call returns `COMMENTS_THREAD_CHANGED` and leaves the thread alone. Read it again before you retry. If the thread itself was deleted, the call returns `COMMENTS_NOT_FOUND`. Omit `ifUpdatedAt` to resolve unconditionally.
 
 ## Post to the pull request
 
