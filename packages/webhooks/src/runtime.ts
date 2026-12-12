@@ -5,16 +5,18 @@ import { isWebhookDefinition, resolveWebhooksRetention } from "./define.ts"
 import { webhooksErrors } from "./errors.ts"
 import { memberBodyLabel, sealedMemberBodyPrefix, unsealEndpoint, unsealWebhooksText } from "./sealing.ts"
 import { readTrimmedString, serverEnv } from "./server-env.ts"
+import { gateMemberClaim, memberSubscriptionPolicy, registerWebhooksEventListener } from "./subscriptions.ts"
 import { resolveWebhookUrl } from "./url-guard.ts"
 
 import type { LookupAddress } from "node:dns"
 import type { Duration, Result, ResultError } from "@vite-hub/runtime"
 import type { RunFailedEvent } from "@vite-hub/runtime/internal/run-failed"
-import type { ResolvedWebhooksRetention, WebhookDefinition, WebhookEvent, WebhookSignature, WebhooksRetention } from "./define.ts"
+import type { ResolvedWebhooksRetention, WebhookDefinition, WebhookEventName, WebhookSignature, WebhooksRetention } from "./define.ts"
 import type { ListWebhookDeliveriesOptions, MemberEndpoint, WebhookDelivery, WebhookDeliveryStore, WebhookEndpointStore, WebhooksDatabase } from "./database.ts"
 import type { SendWebhookErrorCode, WebhookDeliveryErrorCode } from "./errors.ts"
 import type { SendToMemberEndpointResult } from "./members.ts"
 import type { EndpointTarget } from "./sealing.ts"
+import type { MemberAuthorizePhase, MemberGate } from "./subscriptions.ts"
 import type { ResolvedWebhookUrl } from "./url-guard.ts"
 
 export { webhooksQueueName } from "./queue-name.ts"
@@ -77,7 +79,7 @@ export interface WebhookInfo {
   signature: WebhookSignature
   debounceMs: number
   /** The events that ViteHub sends to this webhook by itself. */
-  events: readonly WebhookEvent[]
+  events: readonly WebhookEventName[]
   /** Whether this server has a value for `url` and for `secret`. */
   urlSet: boolean
   secretSet: boolean
@@ -116,6 +118,7 @@ export function installWebhooks(options: InstallWebhooksOptions): InstalledWebho
   const installed: InstalledWebhooks = { webhooks, store: options.store, wake: options.wake, endpoints: options.endpoints, developmentKey: options.developmentKey, resolveVerifiedOwner: options.resolveVerifiedOwner, retention }
   Reflect.set(globalThis, installedKey, installed)
   if (!Reflect.get(globalThis, listenerKey)) Reflect.set(globalThis, listenerKey, onRunFailed(sendRunFailed))
+  registerWebhooksEventListener()
   return installed
 }
 
@@ -180,7 +183,7 @@ export function selectDefaultDatabase(useDatabase: () => { db: WebhooksDatabase 
   }
 }
 
-type Target = { url: string, secret: string, signature: WebhookSignature, guard?: boolean }
+type Target = { url: string, secret: string, signature: WebhookSignature, guard?: boolean, hosts?: readonly string[] }
 type TargetError = ReturnType<typeof webhooksErrors.WEBHOOKS_URL_UNSET | typeof webhooksErrors.WEBHOOKS_URL_INVALID | typeof webhooksErrors.WEBHOOKS_SECRET_UNSET>
 type WakeError = ReturnType<typeof webhooksErrors.WEBHOOKS_WAKE_FAILED>
 
@@ -227,7 +230,7 @@ export function ownsMemberEndpoint(endpoint: Pick<MemberEndpoint, "owner" | "own
  * failed post is `"failed"`. A new delivery gets its wake before the claim, so a stop at any later point leaves one.
  * With `takeOver`, it claims a `sending` delivery only when a stopped server left it, and wakes only after it wins.
  */
-export async function deliverMemberDelivery(installed: InstalledWebhooks, delivery: { id: string, revision: number, webhook: string }, target: EndpointTarget | undefined, options: { takeOver?: boolean } = {}): Promise<[WakeError, undefined] | [undefined, SendToMemberEndpointResult]> {
+export async function deliverMemberDelivery(installed: InstalledWebhooks, delivery: { id: string, revision: number, webhook: string }, target: EndpointTarget | undefined, options: { takeOver?: boolean, phase?: MemberAuthorizePhase } = {}): Promise<[WakeError, undefined] | [undefined, SendToMemberEndpointResult]> {
   const { store } = installed
   const wakeQueue = async () => target && installed.wake ? await wake(installed, delivery, webhookTimeoutMs) : undefined
   let wakeError = options.takeOver ? undefined : await wakeQueue()
@@ -237,7 +240,7 @@ export async function deliverMemberDelivery(installed: InstalledWebhooks, delive
     : await store.claim(delivery.id, delivery.revision, now, 0)
   if (!claim) return [undefined, { id: delivery.id, status: "pending" }]
   if (options.takeOver) wakeError = await wakeQueue()
-  return postMemberClaim(installed, claim, target, async () => wakeError)
+  return postMemberClaim(installed, claim, target, async () => wakeError, options.phase ?? claimPhase(claim, options.takeOver === true))
 }
 
 /**
@@ -245,23 +248,30 @@ export async function deliverMemberDelivery(installed: InstalledWebhooks, delive
  * again through the Queue when the app has one, so its status is `"pending"`; without Queue it is `"failed"`.
  */
 export async function deliverMemberClaim(installed: InstalledWebhooks, claim: WebhookDelivery, target: EndpointTarget | undefined): Promise<[WakeError, undefined] | [undefined, SendToMemberEndpointResult]> {
-  return postMemberClaim(installed, claim, target, () => wake(installed, claim, webhookTimeoutMs))
+  return postMemberClaim(installed, claim, target, () => wake(installed, claim, webhookTimeoutMs), claimPhase(claim, false))
 }
 
-async function postMemberClaim(installed: InstalledWebhooks, claim: WebhookDelivery, target: EndpointTarget | undefined, wakeRetry: () => Promise<WakeError | undefined>): Promise<[WakeError, undefined] | [undefined, SendToMemberEndpointResult]> {
+function claimPhase(claim: WebhookDelivery, takeOver: boolean): MemberAuthorizePhase {
+  if (claim.event === webhookTestEvent) return "test"
+  return takeOver || claim.attempts > 1 ? "retry" : "send"
+}
+
+async function postMemberClaim(installed: InstalledWebhooks, claim: WebhookDelivery, target: EndpointTarget | undefined, wakeRetry: () => Promise<WakeError | undefined>, phase: MemberAuthorizePhase): Promise<[WakeError, undefined] | [undefined, SendToMemberEndpointResult]> {
   const { store } = installed
+  const gate = await gateMemberClaim(installed, claim, phase)
+  if (!gate.go) return gate.wakeError ? [gate.wakeError, undefined] : [undefined, { id: claim.id, status: gate.status }]
   if (!target) {
     await store.sent(claim, { status: null, error: null }, Date.now())
     return [undefined, { id: claim.id, status: "inbox" }]
   }
-  const result = await postDelivery(claim, { ...target, signature: "github", guard: true }, installed.developmentKey)
+  const result = await postDelivery(claim, { ...gate.target ?? target, signature: "github", guard: true, hosts: gate.hosts }, installed.developmentKey, gate.body)
   if (result.ok) {
     await store.sent(claim, { status: result.status, error: null }, Date.now())
     return [undefined, { id: claim.id, status: "sent" }]
   }
-  const retry = installed.wake !== undefined && !result.final
+  const retry = installed.wake !== undefined && !result.final && claim.attempts < webhookMaxAttempts
   const wakeError = retry ? await wakeRetry() : undefined
-  const state = await store.failed(claim, { status: result.status, error: result.failure }, Date.now(), !retry || wakeError !== undefined)
+  const state = await store.failed(claim, { status: result.status, error: result.failure, retryAt: result.retryAt }, Date.now(), !retry || wakeError !== undefined)
   if (wakeError) return [wakeError, undefined]
   return [undefined, { id: claim.id, status: state === "pending" ? "pending" : "failed" }]
 }
@@ -369,8 +379,8 @@ function describeFailure(error: unknown): string {
 
 /**
  * The Queue handler of `vitehub-webhooks`. It posts the delivery of a wake when the wake carries the latest revision and
- * the delivery is pending. A 2xx answer marks it `sent`. Any other answer throws, so the Queue tries again, until the
- * last attempt marks it `dead`. A wake that is out of date does nothing.
+ * the delivery is due. A 2xx answer marks it `sent`. A 410 stops delivery. A 429 or 503 can set the earliest retry
+ * with Retry-After. A wake that is out of date does nothing.
  */
 export async function deliverWebhookWake(payload: unknown): Promise<void> {
   if (!isWake(payload)) {
@@ -391,25 +401,31 @@ export async function deliverWebhookWake(payload: unknown): Promise<void> {
     const current = await store.get(payload.id)
     if (current?.revision === payload.revision && (current.state === "sending" || current.state === "pending")) {
       const next = current.state === "sending" ? current.updatedAt + claimLeaseMs + 1 : current.dueAt
-      const error = await wake(installed, current, next - Date.now())
+      const error = await wake(installed, current, Math.min(next - Date.now(), 3_600_000))
       if (error) throw error
     }
     return
   }
-  const [targetError, target] = claim.webhook.startsWith(memberWebhookPrefix)
+  const member = claim.webhook.startsWith(memberWebhookPrefix)
+  const gate: MemberGate = member ? await gateMemberClaim(installed, claim, claimPhase(claim, takeOver !== undefined)) : { go: true }
+  if (!gate.go) {
+    if (gate.wakeError) throw gate.wakeError
+    return
+  }
+  const [targetError, target] = member
     ? await resolveMemberTarget(installed, claim.webhook.slice(memberWebhookPrefix.length))
     : resolveFileTarget(installed, claim.webhook)
   if (targetError !== undefined) {
     await store.failed(claim, { status: null, error: targetError }, Date.now(), true)
     return
   }
-  const result = await postDelivery(claim, target, installed.developmentKey)
+  const result = await postDelivery(claim, member ? { ...target, ...gate.target, hosts: gate.hosts } : target, installed.developmentKey, member ? gate.body : undefined)
   if (result.ok) {
     await store.sent(claim, { status: result.status, error: null }, Date.now())
     return
   }
   const dead = result.final || claim.attempts >= webhookMaxAttempts
-  const state = await store.failed(claim, { status: result.status, error: result.failure }, Date.now(), dead)
+  const state = await store.failed(claim, { status: result.status, error: result.failure, retryAt: result.retryAt }, Date.now(), dead)
   if (state === "pending") throw webhooksErrors.WEBHOOKS_DELIVERY_FAILED({ reason: result.failure, webhook: claim.webhook })
 }
 
@@ -423,9 +439,19 @@ function resolveFileTarget(installed: InstalledWebhooks, name: string): [string,
 /** One attempt. `final` means a retry cannot help, such as a URL that the guard refuses. */
 export type PostResult =
   | { ok: true, status: number }
-  | { ok: false, status: number | null, failure: string, final: boolean }
+  | { ok: false, status: number | null, failure: string, final: boolean, retryAt?: number }
 
-async function postWithCheckedAddresses(url: URL, addresses: LookupAddress[], body: string, headers: Record<string, string>, signal: AbortSignal): Promise<number> {
+function postResult(status: number, retryAfter: string | null | undefined): PostResult {
+  if (status >= 200 && status < 300) return { ok: true, status }
+  const failure = { ok: false, status, failure: `HTTP ${status}`, final: status === 410 } as const
+  if (!retryAfter || (status !== 429 && status !== 503)) return failure
+  const now = Date.now()
+  const retryAt = /^\d+$/.test(retryAfter) ? now + Number(retryAfter) * 1000 : Date.parse(retryAfter)
+  if (!Number.isSafeInteger(retryAt) || retryAt <= now) return failure
+  return { ...failure, retryAt }
+}
+
+async function postWithCheckedAddresses(url: URL, addresses: LookupAddress[], body: string, headers: Record<string, string>, signal: AbortSignal): Promise<PostResult> {
   const { request } = await import("node:https")
   return new Promise((resolve, reject) => {
     const outgoing = request(url, {
@@ -443,7 +469,7 @@ async function postWithCheckedAddresses(url: URL, addresses: LookupAddress[], bo
     }, (response) => {
       const status = response.statusCode ?? 0
       response.destroy()
-      resolve(status)
+      resolve(postResult(status, response.headers["retry-after"]))
     })
     outgoing.on("error", reject)
     outgoing.end(body)
@@ -451,15 +477,15 @@ async function postWithCheckedAddresses(url: URL, addresses: LookupAddress[], bo
 }
 
 /** Posts a claimed delivery once, signed, with a 10 second timeout and no redirects. */
-export async function postDelivery(claim: WebhookDelivery, target: Target, developmentKey?: string): Promise<PostResult> {
+export async function postDelivery(claim: WebhookDelivery, target: Target, developmentKey?: string, bodyOverride?: string): Promise<PostResult> {
   let checked: ResolvedWebhookUrl | undefined
   if (target.guard) {
-    const [refused, resolved] = await resolveWebhookUrl(target.url)
+    const [refused, resolved] = await resolveWebhookUrl(target.url, target.hosts ? { hosts: target.hosts } : {})
     if (refused) return { ok: false, status: null, failure: refused.message, final: true }
     checked = resolved
   }
-  const sealed = sealedMemberBody(claim)
-  let body = JSON.stringify(claim.body)
+  const sealed = bodyOverride === undefined ? sealedMemberBody(claim) : undefined
+  let body = bodyOverride ?? JSON.stringify(claim.body)
   if (sealed !== undefined) {
     const [error, opened] = await unsealWebhooksText(memberBodyLabel(claim.webhook, claim.event), sealed, developmentKey)
     if (error) return { ok: false, status: null, failure: error.message, final: true }
@@ -476,16 +502,10 @@ export async function postDelivery(claim: WebhookDelivery, target: Target, devel
       "x-vitehub-events": String(claim.count),
     }
     const signal = AbortSignal.timeout(webhookTimeoutMs)
-    let status: number
-    if (checked?.addresses) {
-      status = await postWithCheckedAddresses(checked.url, checked.addresses, body, headers, signal)
-    }
-    else {
-      const response = await fetch(checked?.url ?? target.url, { method: "POST", body, headers, redirect: "manual", signal })
-      await response.body?.cancel().catch(() => {})
-      status = response.status
-    }
-    return status >= 200 && status < 300 ? { ok: true, status } : { ok: false, status, failure: `HTTP ${status}`, final: false }
+    if (checked?.addresses) return await postWithCheckedAddresses(checked.url, checked.addresses, body, headers, signal)
+    const response = await fetch(checked?.url ?? target.url, { method: "POST", body, headers, redirect: "manual", signal })
+    await response.body?.cancel().catch(() => {})
+    return postResult(response.status, response.headers.get("retry-after"))
   }
   catch (error) {
     return { ok: false, status: null, failure: describeFailure(error), final: false }
@@ -502,6 +522,7 @@ const deliveryErrorCodes: readonly string[] = [
   "WEBHOOKS_ENDPOINT_NOT_FOUND",
   "WEBHOOKS_KEY_INVALID",
   "WEBHOOKS_KEY_UNSET",
+  "WEBHOOKS_MEMBER_DENIED",
   "WEBHOOKS_STORE_FAILED",
   "WEBHOOKS_WAKE_FAILED",
 ] satisfies readonly WebhookDeliveryErrorCode[]
@@ -561,7 +582,7 @@ export function getWebhookDelivery(id: string): Promise<Result<WebhookDelivery, 
   return attempt(async installed => inspectDelivery(await findDelivery(installed, id)))
 }
 
-function sealedMemberBody(delivery: WebhookDelivery): string | undefined {
+export function sealedMemberBody(delivery: WebhookDelivery): string | undefined {
   if (delivery.webhook.startsWith(memberWebhookPrefix) && typeof delivery.body === "string" && delivery.body.startsWith(sealedMemberBodyPrefix)) {
     return delivery.body.slice(sealedMemberBodyPrefix.length)
   }
@@ -598,6 +619,16 @@ export function flushWebhookDelivery(id: string, options: WebhookDeliveryActionO
     if (current.webhook.startsWith(memberWebhookPrefix)) {
       const endpoint = await ownedMemberEndpoint(installed, current, options)
       if (endpoint.disabledAt !== null) throw webhooksErrors.WEBHOOKS_ENDPOINT_DISABLED({ id: endpoint.id })
+      if (memberSubscriptionPolicy()?.authorize) {
+        const target = await openMemberTarget(installed, endpoint)
+        const claim = await installed.store.claim(id, current.revision, Date.now(), 0, "flush")
+        if (!claim) throw webhooksErrors.WEBHOOKS_DELIVERY_NOT_PENDING({ id: JSON.stringify(id), state: (await findDelivery(installed, id)).state })
+        const recovery = installed.wake && target ? await wake(installed, claim, webhookTimeoutMs) : undefined
+        const [error, result] = await postMemberClaim(installed, claim, target, async () => recovery, "flush")
+        if (error) throw error
+        if (result.status === "cancelled") throw webhooksErrors.WEBHOOKS_MEMBER_DENIED({ reason: "access was not confirmed" })
+        return inspectDelivery(await findDelivery(installed, id))
+      }
     }
     const delivery = await installed.store.due(id, Date.now())
     if (!delivery) {
@@ -642,17 +673,19 @@ export function redeliverWebhookDelivery(id: string, options: WebhookDeliveryAct
   })
 }
 
+async function openMemberTarget(installed: InstalledWebhooks, endpoint: MemberEndpoint & { sealed: string | null }): Promise<EndpointTarget | undefined> {
+  if (endpoint.sealed === null) return
+  const [keyError, target] = await unsealEndpoint({ ...endpoint, sealed: endpoint.sealed }, installed.developmentKey)
+  if (keyError) throw keyError
+  return target
+}
+
 async function redeliverToMember(installed: InstalledWebhooks, source: WebhookDelivery, endpoint: MemberEndpoint & { sealed: string | null }): Promise<SendToMemberEndpointResult> {
   if (endpoint.disabledAt !== null) throw webhooksErrors.WEBHOOKS_ENDPOINT_DISABLED({ id: endpoint.id })
-  let target: EndpointTarget | undefined
-  if (endpoint.sealed !== null) {
-    const [keyError, opened] = await unsealEndpoint({ ...endpoint, sealed: endpoint.sealed }, installed.developmentKey)
-    if (keyError) throw keyError
-    target = opened
-  }
+  const target = await openMemberTarget(installed, endpoint)
   const now = Date.now()
   const recorded = await installed.store.record({ id: createDeliveryId(), webhook: source.webhook, owner: endpoint.owner, key: null, event: source.event, body: JSON.stringify(source.body), count: source.count, dueAt: now, now })
-  const [wakeError, result] = await deliverMemberDelivery(installed, { ...recorded, webhook: source.webhook }, target)
+  const [wakeError, result] = await deliverMemberDelivery(installed, { ...recorded, webhook: source.webhook }, target, { phase: "redeliver" })
   if (wakeError) throw wakeError
   return result
 }

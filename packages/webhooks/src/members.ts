@@ -1,6 +1,7 @@
 import { webhooksErrors } from "./errors.ts"
 import { memberBodyLabel, sealedMemberBodyPrefix, sealEndpoint, sealWebhooksText, unsealEndpoint } from "./sealing.ts"
 import { checkWebhookUrl, outsideHosts } from "./url-guard.ts"
+import { authorizeMemberCreate } from "./subscriptions.ts"
 import { createDeliveryId, deliverMemberDelivery, inspectDelivery, memberWebhookPrefix, pruneWebhookDeliveries, requireMemberEndpoints } from "./runtime.ts"
 
 import type { Result, ResultError } from "@vite-hub/runtime"
@@ -65,22 +66,25 @@ export interface SendToMemberEndpointOptions {
   hosts?: readonly string[]
   /** Seal the body at rest and omit it from delivery inspection. */
   sealBody?: boolean
+  /** Keep a cancelled or exhausted delivery as the result for this key, as Events does. */
+  keepTerminal?: boolean
   /** A preallocated unique delivery ID, for correlating a durable record before sending. */
   deliveryId?: string
 }
 
 /**
  * What `sendToMemberEndpoint()` returns. `status` is `"sent"` when the receiver answered 2xx, `"inbox"` when the
- * delivery waits in an inbox, `"pending"` when the Queue tries again, and `"failed"` when it was not delivered.
+ * delivery waits in an inbox, `"pending"` when the Queue tries again or the app deferred it, `"failed"` when it was not delivered, and `"cancelled"`
+ * when the app's `authorize` callback refused it.
  */
 export interface SendToMemberEndpointResult {
   id: string
-  status: "sent" | "inbox" | "pending" | "failed"
+  status: "sent" | "inbox" | "pending" | "failed" | "cancelled"
 }
 
 const limits = { owner: 256, name: 120, agent: 64, email: 320, secret: 1024, url: 2048, address: 512 }
 
-function toMemberEndpoint({ sealed: _sealed, address, ...endpoint }: StoredMemberEndpoint): MemberEndpoint {
+export function toMemberEndpoint({ sealed: _sealed, address, ...endpoint }: StoredMemberEndpoint): MemberEndpoint {
   return { ...endpoint, address: address || null }
 }
 
@@ -155,6 +159,8 @@ export async function createMemberEndpoint(options: CreateMemberEndpointOptions)
     endpoint.host = url.host
     endpoint.sealed = sealed
   }
+  const denied = await authorizeMemberCreate(toMemberEndpoint(endpoint))
+  if (denied) return [denied, undefined]
   try {
     await endpoints.put(endpoint)
   }
@@ -302,9 +308,11 @@ export async function sendToMemberEndpoint(owner: string, body: unknown, options
     }
     const now = Date.now()
     await pruneWebhookDeliveries(installed, now)
-    const recorded = await store.recordOnce({ id: options.deliveryId ?? createDeliveryId(), webhook, owner: endpoint.owner, key: options.key, event: options.event, body: json, dueAt: now, now })
+    const recorded = await store.recordOnce({ id: options.deliveryId ?? createDeliveryId(), webhook, owner: endpoint.owner, key: options.key, event: options.event, body: json, dueAt: now, now, keepTerminal: options.keepTerminal })
     const done = target ? "sent" : "inbox"
     if (recorded.state === "sent") return [undefined, { id: recorded.id, status: done }]
+    if (recorded.state === "dead") return [undefined, { id: recorded.id, status: "failed" }]
+    if (recorded.state === "cancelled") return [undefined, { id: recorded.id, status: "cancelled" }]
     if (!recorded.created && recorded.state !== "sending") return [undefined, { id: recorded.id, status: "pending" }]
     return await deliverMemberDelivery(installed, { ...recorded, webhook }, target, { takeOver: !recorded.created })
   }

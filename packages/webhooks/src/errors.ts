@@ -94,6 +94,10 @@ export const webhooksErrors = /*#__PURE__*/ defineErrors({
       why: "Webhooks seals the URL and secret of each member endpoint with `VITEHUB_WEBHOOKS_KEY`, but this server has no value for it.",
       fix: "Set `VITEHUB_WEBHOOKS_KEY` to the output of `openssl rand -base64 32`, as a secret on the host. `vite dev` generates one in `.vitehub/data/webhooks-key`.",
     },
+    WEBHOOKS_MEMBER_DENIED: {
+      why: ({ reason }: { reason: string }) => `The app does not authorize this member delivery: ${reason}.`,
+      fix: "The member lost access, or the resource changed. Ask them to subscribe again after access is back.",
+    },
     WEBHOOKS_SECRET_UNSET: {
       why: ({ name, webhook }: { name: string, webhook: string }) => `The webhook ${webhook} signs each delivery with the secret in \`${name}\`, but this server has no value for it.`,
       fix: "Set the variable to the signing secret that the receiver checks: in `.env` for `vite dev`, and as a secret on the host for production.",
@@ -137,6 +141,7 @@ export type CreateMemberEndpointErrorCode =
   | "WEBHOOKS_ENDPOINT_INVALID"
   | "WEBHOOKS_KEY_INVALID"
   | "WEBHOOKS_KEY_UNSET"
+  | "WEBHOOKS_MEMBER_DENIED"
   | "WEBHOOKS_STORE_FAILED"
   | "WEBHOOKS_URL_REFUSED"
 
@@ -162,6 +167,7 @@ export type SendToMemberEndpointErrorCode =
   | "WEBHOOKS_ENDPOINT_NOT_FOUND"
   | "WEBHOOKS_KEY_INVALID"
   | "WEBHOOKS_KEY_UNSET"
+  | "WEBHOOKS_MEMBER_DENIED"
   | "WEBHOOKS_STORE_FAILED"
   | "WEBHOOKS_URL_REFUSED"
   | "WEBHOOKS_WAKE_FAILED"
@@ -180,5 +186,6 @@ export type WebhookDeliveryErrorCode =
   | "WEBHOOKS_ENDPOINT_NOT_FOUND"
   | "WEBHOOKS_KEY_INVALID"
   | "WEBHOOKS_KEY_UNSET"
+  | "WEBHOOKS_MEMBER_DENIED"
   | "WEBHOOKS_STORE_FAILED"
   | "WEBHOOKS_WAKE_FAILED"
