@@ -1,8 +1,8 @@
+import { payloadText } from "../../client/format.js";
 import { Renderer, JSONUIProvider, type ComponentRegistry, type ComponentRenderProps } from "@json-render/vue";
 import type { Spec } from "@json-render/core";
 import { type ComponentOptionsMixin, computed, type DefineComponent, defineComponent, h, ref, watch, type PropType, type VNodeChild } from "vue";
 import { invocationActivities, invocationToolUsage } from "./internal/invocation-activity.ts";
-import { payloadText } from "./internal/payload-text.ts";
 import { renderToolList } from "./internal/tool-list.ts";
 import type { AgentInvocationView } from "./types.ts";
 

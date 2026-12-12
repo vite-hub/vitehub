@@ -3,7 +3,7 @@ import { resolve } from "node:path"
 import { argumentExpression, objectProperties, scanSourceFile, staticString, unwrapExpression } from "@vite-hub/internal/build/scan-module"
 import { discoverServerChannelModules, mergeDefinitions } from "@vite-hub/internal/definition-catalog"
 
-import { discoverChannelDefinitions } from "./discovery.ts"
+import { discoverChannelDefinitions, exportName } from "./discovery.ts"
 import { agentHostOptions, channelsErrorDiagnostics } from "./error-diagnostics.ts"
 
 import type { Expression, Node } from "@vite-hub/internal/build/scan-module"
@@ -37,10 +37,6 @@ const chatAdapterFactories = new Set(["discord", "slack", "teams", "telegram"])
 /** The webhook route that every Channel with an HTTP sender adapter gets, next to its own `path`. */
 export function channelWebhookRoute(name: string): string {
   return `/_vitehub/channels/${name}`
-}
-
-function exportName(node: { type: "Identifier", name: string } | { type: "Literal", value: string }): string {
-  return node.type === "Identifier" ? node.name : node.value
 }
 
 function routeError(file: string, message: string): Error {

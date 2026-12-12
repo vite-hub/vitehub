@@ -16,7 +16,7 @@ import { discoverQueueDefinitions } from "../discovery.ts"
 import { getCloudflareQueueBindingName } from "../integrations/cloudflare.ts"
 import { getNetlifyQueueEventName } from "../integrations/netlify.ts"
 import { getVercelQueueTopicName } from "../integrations/vercel.ts"
-import { getCloudflareQueueName } from "./cloudflare-resource-name.ts"
+import { cloudflareQueueDefinitionNames, getCloudflareQueueName } from "./cloudflare-resource-name.ts"
 import { defaultQueueRetries } from "./retries.ts"
 import { locatedProperties, resolveExpression } from "./static-bindings.ts"
 import type { LocatedProperty } from "./static-bindings.ts"
@@ -50,7 +50,6 @@ export const vercelQueueFunctionEnv = "VITEHUB_VERCEL_QUEUE_FUNCTION"
 const vercelQueueConsumerRoutePrefix = "/api/vitehub/queues/vercel"
 const packageDir = computePackageDir(import.meta.url)
 const packageRequire = createRequire(resolve(packageDir, "package.json"))
-const resolvePackageDependency = (specifier: string) => packageRequire.resolve(specifier)
 
 function resolveVercelDependency(specifier: "@vercel/functions" | "@vercel/queue") {
   try {
@@ -120,19 +119,6 @@ function resolveRuntimeQueueConfig(queueConfig: false | QueueRuntimeOptions, dev
     driver: "local",
     rules: queueConfig.driver,
   }
-}
-
-function createCloudflareQueueDefinitionNames(definitions: DiscoveredQueueDefinition[], namePrefix = ""): Record<string, string> {
-  const names = new Map<string, DiscoveredQueueDefinition>()
-  for (const definition of definitions) {
-    const physicalName = getCloudflareQueueName(definition.name, namePrefix)
-    const existing = names.get(physicalName)
-    if (existing) {
-      throw queueErrorDiagnostics.QUEUE_NAME_COLLISION({ first: existing.name, resolved: physicalName, second: definition.name })
-    }
-    names.set(physicalName, definition)
-  }
-  return Object.fromEntries([...names].map(([physicalName, definition]) => [physicalName, definition.name]))
 }
 
 type QueueModuleScanner = typeof import("@vite-hub/internal/build/scan-module")
@@ -280,7 +266,7 @@ export async function createCloudflareQueueBindings(definitions: DiscoveredQueue
     return undefined
   }
 
-  createCloudflareQueueDefinitionNames(definitions, namePrefix)
+  cloudflareQueueDefinitionNames(definitions.map(definition => definition.name), namePrefix)
   const options = await readQueueDefinitionsBuildOptions(definitions)
   for (const [index, { deadLetter }] of options.entries()) {
     if (deadLetter !== undefined && !definitions.some(definition => definition.name === deadLetter)) {
@@ -390,7 +376,7 @@ export async function writeQueueNitroIntegration(rootDir: string, queue: QueueOp
   const middlewareFile = resolve(rootDir, paths.middleware)
   const queueConfig = resolveOutputQueueConfig(typeof queue === "undefined" ? {} : queue, hosting, database.postgres === true)
   const queueDefinitions = cloudflareQueues && queueConfig !== false && queueConfig.driver === "cloudflare"
-    ? createCloudflareQueueDefinitionNames(definitions, queueConfig.namePrefix)
+    ? Object.fromEntries(cloudflareQueueDefinitionNames(definitions.map(definition => definition.name), queueConfig.namePrefix))
     : {}
   const hasCloudflareDatabase = queueConfig !== false && queueConfig.driver === "cloudflare" && database.default === true
   const configWithDatabase = hasCloudflareDatabase ? { ...queueConfig, defaultDatabase: true } : queueConfig

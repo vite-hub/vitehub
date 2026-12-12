@@ -103,6 +103,7 @@
     "@types/node": "catalog:tooling",
     "@vite-hub/internal": "workspace:*",
     "drizzle-orm": "catalog:database",
+    "fast-check": "catalog:tooling",
     "miniflare": "4.20260730.0",
     "postgres": "catalog:database",
     "publint": "catalog:tooling",

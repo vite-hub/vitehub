@@ -1,4 +1,4 @@
-import { consoleBytes } from "../../../client/format.ts";
+import { consoleBytes } from "../../../client/format.js";
 
 export const inputAttachmentsObservation = "agent.input.attachments";
 
