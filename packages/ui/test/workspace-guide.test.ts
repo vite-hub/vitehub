@@ -75,11 +75,17 @@ describe("WorkspaceSteps", () => {
 });
 
 describe("WorkspaceGuide", () => {
-  it("shows the position, the step title, and the slot, and never touches the slot's text", () => {
+  it("shows the step count, title and slot, and never touches the slot's text", () => {
     const wrapper = mount(WorkspaceGuide, { global, props: { step: 1, steps }, slots: { default: () => h("p", "**not Markdown**") } });
     expect(wrapper.get(".vh-ws-guide-kicker").text()).toBe("Step 2 of 3");
     expect(wrapper.get("h2.vh-ws-guide-title").text()).toBe("Translate it");
     expect(wrapper.get(".vh-ws-guide-content").html()).toContain("<p>**not Markdown**</p>");
+  });
+
+  it("does not repeat the step count when it is shown in the bar", () => {
+    const wrapper = mount(WorkspaceGuide, { global, props: { progressInBar: true, step: 1, steps } });
+    expect(wrapper.find(".vh-ws-guide-kicker").exists()).toBe(false);
+    expect(wrapper.get("h2.vh-ws-guide-title").text()).toBe("Translate it");
   });
 
   it("puts Back and Next in the footer, after the text", async () => {

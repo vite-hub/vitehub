@@ -25,11 +25,33 @@ function cssColor(element: HTMLElement, name: string) {
 }
 
 function terminalTheme(element: HTMLElement) {
+  const error = cssColor(element, "--vh-text-error") ?? cssColor(element, "--vh-error");
+  const success = cssColor(element, "--vh-text-success") ?? cssColor(element, "--vh-success");
+  const warning = cssColor(element, "--vh-text-warning") ?? cssColor(element, "--vh-warning");
+  const info = cssColor(element, "--vh-text-info") ?? cssColor(element, "--vh-info");
+  const muted = cssColor(element, "--vh-muted");
+  const highlighted = cssColor(element, "--vh-highlighted");
   return {
     background: cssColor(element, "--vh-ws-terminal-bg"),
+    black: cssColor(element, "--vh-dimmed"),
+    blue: info,
+    brightBlack: muted,
+    brightBlue: info,
+    brightCyan: info,
+    brightGreen: success,
+    brightMagenta: highlighted,
+    brightRed: error,
+    brightWhite: highlighted,
+    brightYellow: warning,
     cursor: cssColor(element, "--vh-ws-terminal-fg"),
+    cyan: info,
     foreground: cssColor(element, "--vh-ws-terminal-fg"),
+    green: success,
+    magenta: highlighted,
+    red: error,
     selectionBackground: cssColor(element, "--vh-ws-code-selection"),
+    white: cssColor(element, "--vh-text"),
+    yellow: warning,
   };
 }
 
@@ -93,6 +115,7 @@ export const WorkspaceTerminal = defineComponent({
         fontFamily: getComputedStyle(element).getPropertyValue("--vh-ws-font-mono").trim() || "ui-monospace, monospace",
         fontSize: 12,
         lineHeight: 1.4,
+        minimumContrastRatio: 4.5,
         scrollback: 5000,
         theme: terminalTheme(element),
       });

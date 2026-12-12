@@ -6205,6 +6205,12 @@
       "source": "src/workspace/workspace-guide.ts",
       "props": [
         {
+          "name": "progressInBar",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
           "name": "step",
           "type": "number | undefined",
           "required": false

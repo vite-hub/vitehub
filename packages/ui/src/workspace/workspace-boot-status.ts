@@ -2,6 +2,7 @@ import type { WebContainerStage, WebContainerStep } from "@vite-hub/web-containe
 import { computed, defineComponent, h, onBeforeUnmount, type PropType, ref, watch } from "vue";
 import { formatDuration } from "../internal/format.ts";
 import { icon } from "./icons.ts";
+import { ViteHubButton } from "../ui-sdk/components.ts";
 import type { UseWebContainerStatus, WebContainerFailure } from "@vite-hub/web-container/vue";
 
 type ChecklistStage = Extract<WebContainerStage, "checking" | "booting" | "mounting" | "installing" | "starting">;
@@ -106,7 +107,8 @@ export const WorkspaceBootStatus = defineComponent({
     }, { immediate: true });
     onBeforeUnmount(() => { if (timer) clearInterval(timer); });
 
-    const showOutput = () => h("button", { class: "vh-ws-button", type: "button", onClick: () => emit("show-output") }, "Show output");
+    const showOutput = () => h(ViteHubButton, { color: "neutral", label: "Show output", size: "sm", variant: "outline", onClick: () => emit("show-output") });
+    const primary = (label: string, onClick: () => void) => h(ViteHubButton, { color: "neutral", label, size: "sm", variant: "solid", onClick });
 
     return () => {
       const slowInstall = running.value?.stage === "installing" && (running.value.ms ?? 0) > slowInstallMs;
@@ -134,11 +136,11 @@ export const WorkspaceBootStatus = defineComponent({
         failure ? h("div", { class: "vh-ws-failure", role: "alert" }, [
           h("p", { class: "vh-ws-failure-body" }, failureCopy(failure).body),
           h("div", { class: "vh-ws-actions" }, failure.kind === "install"
-            ? [h("button", { class: "vh-ws-button vh-ws-button--primary", type: "button", onClick: () => emit("retry-install") }, "Retry install"), showOutput()]
+            ? [primary("Retry install", () => emit("retry-install")), showOutput()]
             : failure.kind === "server"
-              ? [h("button", { class: "vh-ws-button vh-ws-button--primary", type: "button", onClick: () => emit("restart") }, "Restart server"), showOutput()]
+              ? [primary("Restart server", () => emit("restart")), showOutput()]
               : failure.kind === "boot"
-                ? [h("button", { class: "vh-ws-button vh-ws-button--primary", type: "button", onClick: () => emit("retry") }, "Try again"), showOutput()]
+                ? [primary("Try again", () => emit("retry")), showOutput()]
                 : []),
         ]) : h("div", { class: "vh-ws-actions" }, [showOutput()]),
       ]);

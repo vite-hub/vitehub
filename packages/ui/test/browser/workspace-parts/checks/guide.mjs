@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 
 import { sections, sizes } from "../prototype.mjs"
 
-const guide = { padTop: 18, padX: 22, kicker: 12, title: 20, prototypeTitle: 17, text: 62 }
+const guide = { padTop: 18, padX: 22, title: 20, prototypeTitle: 17, text: 62 }
 
 /** @param {import("../../workspace-parts.browser.mjs").Harness} harness */
 export default function ({ test, open, rects, near }) {
@@ -10,7 +10,6 @@ export default function ({ test, open, rects, near }) {
     bar: ".vh-ws-bar",
     guide: ".vh-ws-guide",
     pane: ".vh-ws-guide-pane",
-    kicker: ".vh-ws-guide-kicker",
     title: ".vh-ws-guide-title",
     footer: ".vh-ws-guide-footer",
     back: ".vh-ws-guide-back",
@@ -29,7 +28,7 @@ export default function ({ test, open, rects, near }) {
         near(got.guide[side], sections[layout].guide[side], `guide.${side}`)
         near(got.pane[side], got.guide[side], `pane.${side}`)
       }
-      near(got.kicker.y, got.guide.y + guide.padTop, "kicker at the top padding")
+      near(got.title.y, got.guide.y + guide.padTop, "title at the top padding")
       near(got.title.x, got.guide.x + guide.padX, "title at the side padding")
       const title = await page.locator(selectors.title).evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize))
       near(title, guide.title, "title size")
@@ -49,7 +48,7 @@ export default function ({ test, open, rects, near }) {
     near(got.steps.y + got.steps.h / 2, got.bar.y + got.bar.h / 2, "steps centered in the bar")
     assert.equal(await page.locator(".vh-ws-step-nav-name").textContent(), "2. Translate it", "menu label")
     const count = page.locator(".vh-ws-step-nav-count")
-    near(await count.evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize)), 12.5, "count size", 0.01)
+    near(await count.evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize)), 13, "count size", 0.01)
     assert.equal(await count.textContent(), "Step 2 of 4", "count text")
   })
 
@@ -65,14 +64,14 @@ export default function ({ test, open, rects, near }) {
     const link = await page.locator(selectors.link).evaluate((element) => {
       const style = getComputedStyle(element)
       const probe = document.createElement("span")
-      probe.style.color = "var(--ring)"
-      document.body.append(probe)
-      const ring = getComputedStyle(probe).color
+      probe.style.color = "var(--vh-highlighted)"
+      element.parentElement.append(probe)
+      const highlighted = getComputedStyle(probe).color
       probe.remove()
-      return { color: style.color, ring, size: Number.parseFloat(style.fontSize), text: element.textContent, underline: style.textDecorationLine }
+      return { color: style.color, highlighted, size: Number.parseFloat(style.fontSize), text: element.textContent, underline: style.textDecorationLine }
     })
     near(link.size, 12, "file link size")
-    assert.equal(link.color, link.ring, "file link in the accent color")
+    assert.equal(link.color, link.highlighted, "file link in the highlighted neutral color")
     assert.equal(link.underline, "underline", "file link underline")
     assert.equal(link.text, "es.json", "file link shows the file name")
   })

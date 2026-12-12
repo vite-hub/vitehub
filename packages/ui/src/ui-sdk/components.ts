@@ -93,7 +93,7 @@ export const ViteHubModal = defineComponent({
             props.description ? h(DialogDescription, () => props.description) : null,
             slots.body?.({ close }),
             slots.footer ? h("div", { "data-slot": "dialog-footer" }, slots.footer({ close })) : null,
-            props.close ? h(DialogClose, { "aria-label": "Close" }, () => h(ViteHubIcon, { name: icons.value.close })) : null,
+            props.close ? h(DialogClose, { "aria-label": "Close" }, () => h(ViteHubIcon, { "data-slot": "dialog-close-icon", name: icons.value.close })) : null,
           ]),
     ]);
   },

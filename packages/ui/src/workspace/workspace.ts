@@ -311,6 +311,10 @@ const WorkspaceSession = defineComponent({
     });
     const tabItems = computed<WorkspaceTabItem[]>(() => [...run.tabs.value, ...config.tabs]);
 
+    const soleLabel = () => config.examples.length === 1 && config.steps.length === 0 && !slots["bar-lead"]
+      ? () => [h("span", { class: "vh-ws-bar-title" }, config.examples[0]?.label)]
+      : undefined;
+
     function bar(): (VNode | undefined)[] {
       const state = run.state?.value;
       const actions = run.actions?.value ?? [];
@@ -326,7 +330,7 @@ const WorkspaceSession = defineComponent({
           sidebarId: hasSidebar ? "vh-workspace-sidebar" : undefined,
           "onUpdate:sidebar": (open: boolean) => { sidebar.value = open; },
         }, {
-          lead: slots["bar-lead"] && (() => slots["bar-lead"]?.(slotProps) ?? []),
+          lead: slots["bar-lead"] ? () => slots["bar-lead"]?.(slotProps) ?? [] : soleLabel(),
           examples,
           default: state
             ? () => [h("span", { class: "vh-workspace-run-state", role: "status" }, h(Status, { colored: state.tone === "error", label: state.label, pulse: state.tone === "busy", tone: statusTones[state.tone] }))]
@@ -395,7 +399,7 @@ const WorkspaceSession = defineComponent({
         }),
         status: () => h(WorkspaceStatus, { cursor: cursor.value, path: selected.value }),
         guide: config.steps.length
-          ? () => h(WorkspaceGuide, { step: props.step, steps: config.steps, "onUpdate:step": (step: number) => emit("update:step", step) }, {
+          ? () => h(WorkspaceGuide, { progressInBar: true, step: props.step, steps: config.steps, "onUpdate:step": (step: number) => emit("update:step", step) }, {
               default: () => slots.guide?.(slotProps),
             })
           : slots.guide && (() => slots.guide?.(slotProps)),
@@ -544,6 +548,7 @@ export const Workspace = defineComponent({
       const text = notice();
       return h("div", { class: "vh-workspace-session" }, [
         h(WorkspaceBar, null, {
+          lead: props.examples.length === 1 && !slots["bar-lead"] ? () => [h("span", { class: "vh-ws-bar-title" }, props.examples[0]?.label)] : undefined,
           examples: props.examples.length > 1
             ? () => h(WorkspaceExamples, { examples: props.examples, modelValue: null, "onUpdate:modelValue": startExample })
             : undefined,

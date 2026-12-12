@@ -1,6 +1,7 @@
 import { defineComponent, h, onBeforeUnmount, onMounted, type PropType, ref, useId } from "vue";
 import { useCopy } from "../components/copy-button.ts";
 import { MorphText, SwapIcon } from "../components/motion.ts";
+import { ViteHubButton } from "../ui-sdk/components.ts";
 import { ring } from "../motion/helpers/ring.ts";
 import { icon, type WorkspaceIconName } from "./icons.ts";
 
@@ -73,19 +74,21 @@ export const BrowserSupportNotice = defineComponent({
             ? "This tutorial still works as text. The site owner needs to enable cross-origin isolation for the live workspace."
             : props.description),
           h("div", { class: "vh-ws-actions" }, [
-            h("button", { class: "vh-ws-button", type: "button", onClick: copy }, [
-              h(SwapIcon, { name: copied.value ? "check" : "copy", enter: copied.value ? "draw" : "blur" }, { default: ({ name }: { name: WorkspaceIconName }) => icon(name) }),
-              h(MorphText, { text: copied.value ? "Copied" : "Copy link" }),
-            ]),
+            h(ViteHubButton, { color: "neutral", size: "sm", variant: "outline", onClick: copy }, {
+              default: () => h(MorphText, { text: copied.value ? "Copied" : "Copy link" }),
+              leading: () => h(SwapIcon, { name: copied.value ? "check" : "copy", enter: copied.value ? "draw" : "blur" }, { default: ({ name }: { name: WorkspaceIconName }) => icon(name) }),
+            }),
             h("div", { class: "vh-ws-popover-anchor" }, [
-              h("button", {
+              h(ViteHubButton, {
                 "aria-controls": whyId,
                 "aria-expanded": why.value ? "true" : "false",
-                class: "vh-ws-button",
-                type: "button",
+                color: "neutral",
+                label: "Why?",
+                size: "sm",
+                variant: "outline",
                 onClick: () => { why.value = !why.value; },
                 onKeydown: (event: KeyboardEvent) => { if (event.key === "Escape") why.value = false; },
-              }, "Why?"),
+              }),
               why.value
                 ? h("p", { class: "vh-ws-popover", id: whyId, role: "note" }, isolation ? props.reason : browser === "safari"
                     ? "Safari does not support the browser isolation that WebContainers need to run Node.js in a tab."
