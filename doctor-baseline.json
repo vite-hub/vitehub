@@ -3374,26 +3374,6 @@
       "fingerprint": "57cfd64bd78e3c06f78db6ec817062efdf495d711785680a267882ac063de67b"
     },
     {
-      "ruleId": "nitro/runtime/no-process-env-in-server",
-      "file": "packages/console/server/routes/p/[id]/mcp-client.ts",
-      "fingerprint": "054c7580f3714c40b813193392860ae65363aaf2259ab3421379e9105fe83919"
-    },
-    {
-      "ruleId": "nitro/runtime/no-process-env-in-server",
-      "file": "packages/console/server/utils/console.ts",
-      "fingerprint": "1fec963639b8f50cd6f3e76f1549ea9c33ec0ddf5cc06e04de3294891cca7d2b"
-    },
-    {
-      "ruleId": "nitro/runtime/no-process-env-in-server",
-      "file": "packages/console/server/utils/console.ts",
-      "fingerprint": "215a7cf10fab1f560a070c19680a83ec4b985a40448c8588a43afe734fb158a4"
-    },
-    {
-      "ruleId": "nitro/runtime/no-process-env-in-server",
-      "file": "packages/console/server/utils/env-values.ts",
-      "fingerprint": "11be526dbdc69b42bdf6379c660352a767f5f4179558c29d027b4650a0e2222a"
-    },
-    {
       "ruleId": "typescript/boundaries/no-cross-realm-builtin-instanceof",
       "file": "packages/agent/src/agent-diagnostics.ts",
       "fingerprint": "2b2a16a76f270db39b4057a347f224dd0ee3ab0714bd684bdf2197c13facfb03"
@@ -7127,31 +7107,6 @@
       "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
       "file": "packages/ui/src/standalone/vite.ts",
       "fingerprint": "e2dbe8ac60c7c373ffe6bbbca49bd358bf65617b80b44ee4ff5094df4f2228ba"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/vite-hub/src/console/runtime/client/project-session.ts",
-      "fingerprint": "4a0c85377c3a95eed594889c5e9aab5b59eef202dea3f23f9c510e0b13e29c2c"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/vite-hub/src/console/runtime/client/setup.ts",
-      "fingerprint": "593fb728a14fd67d2163e8e5cd69feafd81f5d206c49758ec90e32de1d3d649f"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/vite-hub/src/internal/test-loader.ts",
-      "fingerprint": "f710994f27ad59420e5dba96a76538a894f957cc991589f46207cdbd1b65ba4f"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/vite-hub/src/security-vite.ts",
-      "fingerprint": "f78df7e84f0a474b0af73be0eac4f6aef450460b851704a5f71cbb67f7df94e5"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/vite-hub/src/version.ts",
-      "fingerprint": "85ebc77fe733c4f595cee9ec9c0b75c98f4fea28a2c164195f54d9b91339b28d"
     },
     {
       "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
@@ -19649,11 +19604,6 @@
       "fingerprint": "658151f0e5a8fac370a6ce59c4d9312bd3416e229f8eb76f2211cfbe3d72f0e7"
     },
     {
-      "ruleId": "vue/security/restrict-v-html",
-      "file": "packages/vite-hub/src/console/runtime/components/console-session-code-preview.vue",
-      "fingerprint": "2f04ebdb1f21b384af4c70addb220c6654ec9622609096fa006581d44f555444"
-    },
-    {
       "ruleId": "vue/ssr/no-random-or-local-time-render",
       "file": "packages/ui/registry/example-relative-time/RelativeTimeExample.vue",
       "fingerprint": "b97dea72d91c02a17d32b9bc27b0c6924af1fe100be4b42a6a634f6e9cd79977"
@@ -19817,41 +19767,6 @@
       "ruleId": "vue/style/prefer-type-props",
       "file": "packages/vite-hub/src/console/runtime/components/console-comark-component.vue",
       "fingerprint": "3d27b25c7960d7e8aad495362e634baa1357d5beb845ff9b3cd31afe62e40440"
-    },
-    {
-      "ruleId": "vue/template/html-button-has-type",
-      "file": "packages/vite-hub/src/console/runtime/components/console-auth.vue",
-      "fingerprint": "3359ae8d3446e56f8d2039e6a02d247f4a31f92b277f2d667018abf681018efa"
-    },
-    {
-      "ruleId": "vue/template/html-button-has-type",
-      "file": "packages/vite-hub/src/console/runtime/components/console-auth.vue",
-      "fingerprint": "5cc4fc588a7d04c8a289f4c027fabc3ec22b5c21334820b6de18dc60c6e6aec9"
-    },
-    {
-      "ruleId": "vue/template/html-button-has-type",
-      "file": "packages/vite-hub/src/console/runtime/components/console-auth.vue",
-      "fingerprint": "764b8caeeb3b1aaf6762db7ee1f8edbaaa3fdf39f153679f7eab58d1dc5ecdba"
-    },
-    {
-      "ruleId": "vue/template/html-button-has-type",
-      "file": "packages/vite-hub/src/console/runtime/components/console-auth.vue",
-      "fingerprint": "b6c7e4cb1244dc5ce08f9ddf9b6deee0917293b8dbc02911518d149be7e15171"
-    },
-    {
-      "ruleId": "vue/template/html-button-has-type",
-      "file": "packages/vite-hub/src/console/runtime/components/console-auth.vue",
-      "fingerprint": "d9f0cb1364b22e80220a7d6d1e4afbc848084c853b3a98040e4bd24cb9d3c2c5"
-    },
-    {
-      "ruleId": "vue/template/html-button-has-type",
-      "file": "packages/vite-hub/src/console/runtime/components/console-logs.vue",
-      "fingerprint": "1a9f87645e600a4878bc76910e8a306933c7e166cbe43a3bb953bb53c18b9fc6"
-    },
-    {
-      "ruleId": "vue/template/html-button-has-type",
-      "file": "packages/vite-hub/src/console/runtime/components/console-logs.vue",
-      "fingerprint": "bacc6eafc3d17adb634f1d4e2a89ea9119385015df8a4e62cb4ae2b3381e62fe"
     },
     {
       "ruleId": "vue/template/no-useless-template-attributes",

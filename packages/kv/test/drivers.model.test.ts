@@ -429,8 +429,6 @@ const hostileName = fc.oneof(hostileKey, hostilePath).filter(name => kvKeyError(
 
 const nul = "\u0000"
 const bom = "\uFEFF"
-const isPglite = (target: Target) => target.name === "database on PGlite"
-const keepsText = (target: Target, text: string) => !isPglite(target) || !text.startsWith(bom)
 const wellFormed = (text: string) => Buffer.from(text, "utf8").toString("utf8")
 const hostileValue = fc.oneof(hostileJson, fc.string({ maxLength: 8, unit: "binary" })).filter(value => !stringify(value).includes(nul))
 
@@ -444,10 +442,10 @@ describe("KV keys and values with hostile text", () => {
   it.each(targets.map(target => [target.name, target] as const))("%s reads back each value as text with lone surrogates as U+FFFD", async (_name, target) => {
     const storage = target.open(randomUUID())
     try {
-      await fc.assert(fc.asyncProperty(hostileValue.filter(value => keepsText(target, stringify(value))), async (value) => {
+      await fc.assert(fc.asyncProperty(hostileValue, async (value) => {
         await storage.setItem("value", value)
         expect(await storage.getItem("value")).toEqual(destr(wellFormed(stringify(value))))
-      }), { ...runs(100), examples: isPglite(target) ? [] : [[`${bom}a`]] })
+      }), { ...runs(100), examples: [[`${bom}a`]] })
     }
     finally {
       await storage.dispose()
@@ -510,7 +508,7 @@ describe("KV keys and values with hostile text", () => {
   it.each(targets.map(target => [target.name, target] as const))("%s stores, finds, lists, and deletes each valid key", async (_name, target) => {
     const storage = target.open(randomUUID())
     try {
-      await fc.assert(fc.asyncProperty(hostileName.filter(name => keepsText(target, normalizeKey(name))), async (name) => {
+      await fc.assert(fc.asyncProperty(hostileName, async (name) => {
         expect(await hostileOutcome(storage, name)).toEqual({
           set: { value: undefined },
           get: { value: "v" },
@@ -632,8 +630,36 @@ describe("KV keys with edge shapes", () => {
       await storage.dispose()
     }
   })
-  it.each(eachTarget(target => !isPglite(target)))("%s lists a key that starts with a BOM", (_name, target) => roundTrip(target, ["\uFEFFa"]))
-  it.fails.each(eachTarget(isPglite))("%s lists a key that starts with a BOM, open gap #6267: the listing drops the BOM", (_name, target) => roundTrip(target, ["\uFEFFa"]))
+  it.each(eachTarget(() => true))("%s lists a key that starts with a BOM", (_name, target) => roundTrip(target, ["\uFEFFa"]))
+
+  it.each(eachTarget(target => target.name === "database on PGlite" || target.name === "database on libSQL"))("%s preserves BOMs in bulk reads, cursors, and atomic reads", async (_name, target) => {
+    const storage = target.open(randomUUID())
+    const first = `${bom}a`
+    const second = `${bom}b`
+    const value = `${bom}${bom}value`
+    const metadata = { label: value }
+    try {
+      await storage.setItem("a", "!plain")
+      await storage.setItem(first, value, { metadata })
+      await storage.setItem(second, "")
+      expect(await storage.getMany([second, "a", first, "missing"])).toEqual(["", "!plain", value, null])
+
+      const page = await storage.listKeys({ prefix: bom, limit: 1 })
+      expect(page.keys).toEqual([first])
+      expect(page.details?.get(first)?.metadata).toEqual(metadata)
+      expect(page.cursor).toBeDefined()
+      const next = await storage.listKeys({ prefix: bom, limit: 1, cursor: page.cursor })
+      expect(next.keys).toEqual([second])
+      expect(next.cursor).toBeUndefined()
+
+      expect(await storage.getAndDeleteItem?.(first)).toBe(value)
+      expect(await storage.hasItem(first)).toBe(false)
+      expect(await storage.getItem("a")).toBe("!plain")
+    }
+    finally {
+      await storage.dispose()
+    }
+  })
 })
 
 describe("KV lock", () => {

@@ -2,7 +2,7 @@ import { createScheduleError } from "./errors.ts"
 import { runScheduleErrors } from "./run-errors.ts"
 import { parseScheduledAt } from "./runtime/date.ts"
 import { executeManualSchedule, loadStaticScheduleDefinition } from "./runtime/execute.ts"
-import { getStartedScheduleRuntime, waitForProcessScheduleRuntime } from "./runtime/state.ts"
+import { getScheduleRuntimeRegistry, getStartedScheduleRuntime, waitForProcessScheduleRuntime } from "./runtime/state.ts"
 import { startedScheduleErrors } from "./started-errors.ts"
 import { checkSchedulePayload } from "./payload.ts"
 
@@ -26,11 +26,16 @@ export async function loadScheduleRegistry(): Promise<ScheduleDefinitionRegistry
   }
 }
 
-async function loadRunnableDefinition(name: string): Promise<Result<ScheduleDefinition | undefined, StartedScheduleErrorCode>> {
+export async function loadRunnableDefinition(name: string, hostRegistry?: ScheduleDefinitionRegistry): Promise<Result<ScheduleDefinition | undefined, StartedScheduleErrorCode>> {
   try {
+    const hostDefinition = hostRegistry ? await loadStaticScheduleDefinition(name, hostRegistry, false) : undefined
+    if (hostDefinition) return [undefined, hostDefinition]
     const registry = await loadScheduleRegistry().catch(() => ({}))
     const definition = await loadStaticScheduleDefinition(name, registry)
     if (definition) return [undefined, definition]
+    const runtime = getScheduleRuntimeRegistry()
+    const runtimeDefinition = runtime ? await loadStaticScheduleDefinition(name, runtime, false) : undefined
+    if (runtimeDefinition) return [undefined, runtimeDefinition]
     const started = getStartedScheduleRuntime()?.registry
     return [undefined, started ? await loadStaticScheduleDefinition(name, started, false) : undefined]
   }
