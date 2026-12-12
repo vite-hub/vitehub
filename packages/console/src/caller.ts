@@ -1,3 +1,4 @@
+import type { ConsoleProjectSections } from "@vite-hub/internal/console-operations"
 import type { ConsoleCaller, ConsoleCallerUser } from "@vite-hub/internal/console-signature"
 import { operationConfirmationHeader, operationSurfaceHeader } from "@vite-hub/internal/operations"
 
@@ -16,25 +17,36 @@ export interface ConsoleCallOptions {
   readOnly?: boolean
 }
 
+/** The person, team, and roles of a call, and the section limits of the member by app id. */
+export interface ConsoleCallerSource {
+  user: ConsoleCallerUser
+  teamId: string
+  roles: readonly string[]
+  projectSections?: Readonly<ConsoleProjectSections> | null
+}
+
 /**
  * The person that the Console signs into each call to a project: the signed-in user, the team, and the role. The app's
- * `console.authorize` receives them with `via: "console"`.
+ * `console.authorize` receives them with `via: "console"`. When the member has section limits for `projectId`, the
+ * caller names them in `sections`, and the app gives no section outside them.
  */
-export function consoleCallerOf(caller: { user: ConsoleCallerUser, teamId: string, roles: readonly string[] }, options: ConsoleCallOptions = {}): ConsoleCaller {
+export function consoleCallerOf(caller: ConsoleCallerSource, options: ConsoleCallOptions = {}, projectId?: string): ConsoleCaller {
   const role = presentationText(caller.roles.join(","))
+  const sections = projectId === undefined ? undefined : caller.projectSections?.[projectId]
   return {
     team: { id: caller.teamId, ...(role ? { role } : {}) },
     user: caller.user,
     via: "console",
     ...(options.surface ? { surface: options.surface, ...(options.confirmed ? { confirmed: true } : {}) } : {}),
     ...(options.readOnly ? { readOnly: true } : {}),
+    ...(sections ? { sections: [...sections] } : {}),
   }
 }
 
-export function consoleForwardCaller(request: Request, caller: Parameters<typeof consoleCallerOf>[0]): ConsoleCaller {
+export function consoleForwardCaller(request: Request, caller: ConsoleCallerSource, projectId: string): ConsoleCaller {
   return consoleCallerOf(caller, "key" in caller && request.headers.get(operationSurfaceHeader) === "cli"
     ? { surface: "cli", confirmed: request.headers.get(operationConfirmationHeader) === "confirmed" }
-    : undefined)
+    : undefined, projectId)
 }
 
 /**

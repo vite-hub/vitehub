@@ -1,7 +1,15 @@
 /** Operations `members.*` and `invitations.*`: the members of a team and its invitations. */
 import * as v from "valibot"
 
+import { consoleCallerSectionPattern, consoleCallerSectionsLimit } from "../console-signature.ts"
 import { confirmInput, defineConsoleOperation, teamInput } from "./define.ts"
+
+/**
+ * The Console sections that a member reaches in some apps, by app id: a section id such as `site`, or `<section>:read` to
+ * only read it. Each app keeps its own rules: a list can only take sections away. An app with no entry keeps the sections
+ * that the app gives a member.
+ */
+export type ConsoleProjectSections = Record<string, string[]>
 
 /** A member of a team. */
 export interface ConsoleMemberEntry {
@@ -14,6 +22,8 @@ export interface ConsoleMemberEntry {
   role: string
   /** The apps of the team that the member may reach, or `null` for every app. Only a member with the role `member` can have a list. */
   projectIds: string[] | null
+  /** The sections that the member reaches in some apps of `projectIds`. Only a member with a list of apps can have it. */
+  projectSections?: ConsoleProjectSections
   createdAt: string
 }
 
@@ -29,6 +39,8 @@ export interface ConsoleInvitation {
   link: string
   /** The apps of the team that the person reaches after accepting, or `null` for every app. */
   projectIds: string[] | null
+  /** The sections that the person reaches in some apps of `projectIds` after accepting. */
+  projectSections?: ConsoleProjectSections
 }
 
 /** An invitation of the signed-in person, with the name of its team. */
@@ -39,6 +51,15 @@ export interface ConsoleMyInvitation extends ConsoleInvitation {
 const memberId = v.pipe(v.string(), v.description("The member id from list_members. It is not the user id."))
 const invitationId = v.pipe(v.string(), v.description("The invitation id from list_invitations"))
 const teamRole = v.picklist(["owner", "admin", "member"])
+const sectionList = v.pipe(
+  v.array(v.pipe(v.string(), v.regex(consoleCallerSectionPattern))),
+  v.minLength(1),
+  v.maxLength(consoleCallerSectionsLimit),
+)
+const projectSections = v.pipe(
+  v.record(v.string(), sectionList),
+  v.description("The Console sections that the member reaches, by app id, such as { \"<app id>\": [\"comments:read\", \"site\"] }. A section id gives the section, and <section>:read only reads it. Each app must be in projectIds. An app without an entry keeps what the app gives a member. The app's own rules still apply: a list only takes sections away. An empty object removes every limit. Only for the role member."),
+)
 
 export const membersList = defineConsoleOperation<{ members: ConsoleMemberEntry[], team: { id: string, name: string, role: string } }>()({
   name: "members.list",
@@ -52,12 +73,13 @@ export const membersList = defineConsoleOperation<{ members: ConsoleMemberEntry[
 export const membersUpdate = defineConsoleOperation<{ member: ConsoleMemberEntry }>()({
   name: "members.update",
   kind: "write",
-  description: "Change the role of a member of a team, or the apps that the member may reach. Pass role, projectIds, or both. Only owners and admins may do it. Only an owner can make a member an owner, or change an owner. A team always keeps one owner, so the last owner cannot be demoted. projectIds limits a member with the role member to those apps of the team (see list_apps); an empty list gives no app, and null gives every app again. A new app is not in the list until you add it. Owners and admins always reach every app, so a new role of admin or owner removes the list.",
+  description: "Change the role of a member of a team, or the apps that the member may reach. Pass role, projectIds, projectSections, or a combination. Only owners and admins may do it. Only an owner can make a member an owner, or change an owner. A team always keeps one owner, so the last owner cannot be demoted. projectIds limits a member with the role member to those apps of the team (see list_apps); an empty list gives no app, and null gives every app again. A new app is not in the list until you add it. Owners and admins always reach every app, so a new role of admin or owner removes the list. projectSections limits the Console sections of the member in some of those apps; without it, the apps that stay in the list keep their sections.",
   input: v.object({
     team: teamInput,
     id: memberId,
     role: v.optional(v.pipe(teamRole, v.description("The new role: owner, admin, or member"))),
     projectIds: v.optional(v.nullable(v.pipe(v.array(v.string()), v.description("The ids of the apps of the team that the member may reach. An empty list gives no app, null gives every app. Only for the role member.")))),
+    projectSections: v.optional(projectSections),
   }),
   oauthScope: "teams:write",
   mcp: { name: "update_member", title: "Change a member's role or apps", idempotent: true },
@@ -86,13 +108,14 @@ export const invitationsList = defineConsoleOperation<{ invitations: ConsoleInvi
 export const invitationsCreate = defineConsoleOperation<{ invitation: ConsoleInvitation, created: boolean, next: string }>()({
   name: "invitations.create",
   kind: "write",
-  description: "Invite a person to a team. Pass the email of the person, or github, the GitHub login of any existing GitHub account. The invitation is bound to the GitHub id of that login and shows only @login. If the account is not linked to the Console yet, GitHub sign-in must be configured. The invitation then waits until the person signs in with that GitHub account. A login that GitHub does not know fails. Only owners and admins may invite, and only an owner can invite an owner. The Console sends no email for an invitation: give the invited person the link of the answer. If the email already has a pending invitation, the call returns it with a new expiry. projectIds limits the new member to those apps of the team (see list_apps), for the role member only; an empty list gives no app. A renewal with projectIds replaces the list of the pending invitation, and a renewal without it keeps the list.",
+  description: "Invite a person to a team. Pass the email of the person, or github, the GitHub login of any existing GitHub account. The invitation is bound to the GitHub id of that login and shows only @login. If the account is not linked to the Console yet, GitHub sign-in must be configured. The invitation then waits until the person signs in with that GitHub account. A login that GitHub does not know fails. Only owners and admins may invite, and only an owner can invite an owner. The Console sends no email for an invitation: give the invited person the link of the answer. If the email already has a pending invitation, the call returns it with a new expiry. projectIds limits the new member to those apps of the team (see list_apps), for the role member only; an empty list gives no app. A renewal with projectIds replaces the list of the pending invitation, and a renewal without it keeps the list. projectSections limits the Console sections of the new member in some of those apps, and follows the same renewal rules.",
   input: v.object({
     team: teamInput,
     email: v.optional(v.pipe(v.string(), v.description("The email address of the person to invite. Pass email or github, not both."))),
     github: v.optional(v.pipe(v.string(), v.description("The GitHub login of the person, such as octocat. Pass email or github, not both."))),
     role: v.optional(v.pipe(teamRole, v.description("The role of the new member: member (default), admin, or owner")), "member"),
     projectIds: v.optional(v.nullable(v.pipe(v.array(v.string()), v.description("The ids of the apps of the team that the new member may reach. An empty list gives no app, null or no value gives every app. Only for the role member.")))),
+    projectSections: v.optional(projectSections),
   }),
   oauthScope: "teams:write",
   mcp: { name: "invite_member", title: "Invite a person to a team" },

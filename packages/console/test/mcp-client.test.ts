@@ -12,7 +12,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, expectTypeOf, it, vi 
 import { createConsoleApiKey } from "../src/api-keys.ts"
 import { resetConsoleMcp } from "../src/mcp-client.ts"
 import { databaseConsoleMcpRecords } from "../src/mcp-client-records.ts"
-import { answerConsoleMcpCall, consoleMcpCompletionProject, readConsoleMcpRequest } from "../src/mcp-client-rpc.ts"
+import { answerConsoleMcpCall, consoleMcpCompletionProject, consoleMcpSectionRefusal, readConsoleMcpRequest } from "../src/mcp-client-rpc.ts"
 import { memberConsoleProject } from "../src/projects.ts"
 
 const session = vi.hoisted(() => ({ db: undefined as unknown, team: "team-1", user: "user-1" }))
@@ -370,6 +370,76 @@ describe("Console MCP client", () => {
       await signInStartedInTeamOne()
       expect((await complete("project-1", "no-project")).status).toBe(404)
     })
+
+    function limit(client: Awaited<ReturnType<typeof database>>["client"], sections: string[]) {
+      return client.execute({ args: [JSON.stringify({ "project-1": sections })], sql: "INSERT INTO console_member_apps (member_id, project_ids, project_sections) VALUES ('m-1', '[\"project-1\"]', ?) ON CONFLICT (member_id) DO UPDATE SET project_sections = excluded.project_sections" })
+    }
+
+    function send(project: string, operation: string, input: unknown) {
+      return mcpRoute.fetch(new Request(`https://console.example.com/p/${project}/mcp-client`, {
+        body: JSON.stringify({ a: [input], i: "1", m: operation, t: "q" }),
+        headers: { "content-type": "application/json", "x-vitehub-console": "1" },
+        method: "POST",
+      }))
+    }
+
+    it("runs every call for a member with mcp-client, and refuses every call for a member whose list leaves it out", async () => {
+      const { client } = await signInStartedInTeamOne()
+      await limit(client, ["kv", "mcp-client"])
+      expect((await send("project-1", "mcp-client.list", {})).status).toBe(200)
+      expect((await send("project-1", "mcp-client.connect", { server: `${origin}/mcp` })).status).toBe(200)
+      await limit(client, ["kv"])
+      for (const [operation, input] of [["mcp-client.list", {}], ["mcp-client.connect", { server: `${origin}/mcp` }]] as const) {
+        const refused = await send("project-1", operation, input)
+        expect(refused.status).toBe(403)
+        expect(await refused.json()).toMatchObject({ code: "CONSOLE_ACCESS_DENIED", message: expect.stringContaining("does not include the MCP client") })
+      }
+    })
+
+    it("lists and reads with mcp-client:read, and refuses connecting and tool calls", async () => {
+      const { client, db } = await signInStartedInTeamOne()
+      const connected = valueOf(await call(scopeOf(db), "mcp-client.connect", { server: "/mcp", token: "pasted-token" }))
+      const id = Object(connected.connection).id
+      await limit(client, ["mcp-client:read"])
+      const listed = await send("project-1", "mcp-client.list", {})
+      expect(listed.status).toBe(200)
+      expect((await send("project-1", "mcp-client.items", { id, kind: "tools" })).status).toBe(200)
+      for (const [operation, input] of [
+        ["mcp-client.call", { id, tool: "echo", arguments: { text: "hi" } }],
+        ["mcp-client.connect", { server: `${origin}/mcp` }],
+        ["mcp-client.reconnect", { id }],
+        ["mcp-client.disconnect", { id }],
+      ] as const) {
+        const refused = await send("project-1", operation, input)
+        expect(refused.status, operation).toBe(403)
+        expect(await refused.json()).toMatchObject({ code: "CONSOLE_ACCESS_DENIED", message: expect.stringContaining("read-only access to the MCP client") })
+      }
+      expect(toolCalls).toBe(0)
+    })
+
+    it("checks the member's list of the state's project when a sign-in comes back after a switch to another team", async () => {
+      const { client, state } = await signInStartedInTeamOne()
+      session.team = "team-2"
+      await limit(client, ["mcp-client:read"])
+      const readOnly = await complete("project-3", state)
+      expect(readOnly.status).toBe(403)
+      expect(await readOnly.json()).toMatchObject({ code: "CONSOLE_ACCESS_DENIED" })
+      await limit(client, ["kv"])
+      expect((await complete("project-3", state)).status).toBe(403)
+      await limit(client, ["mcp-client"])
+      const finished = await complete("project-3", state)
+      expect(finished.status).toBe(200)
+      expect(await finished.json()).toMatchObject({ r: { connection: { status: "connected" }, teamId: "team-1" } })
+    })
+  })
+
+  it("names the operations that a member with mcp-client:read may run", () => {
+    const body = (m: string) => ({ a: [{}], i: "1", m, t: "q" })
+    for (const name of ["mcp-client.list", "mcp-client.items", "mcp-client.read", "mcp-client.prompt"]) expect(consoleMcpSectionRefusal(body(name), ["mcp-client:read"]), name).toBeUndefined()
+    for (const name of ["mcp-client.call", "mcp-client.connect", "mcp-client.reconnect", "mcp-client.disconnect", "mcp-client.complete", "mcp-client.unknown"]) expect(consoleMcpSectionRefusal(body(name), ["mcp-client:read"]), name).toContain("read-only access to")
+    expect(consoleMcpSectionRefusal(body("mcp-client.call"), undefined)).toBeUndefined()
+    expect(consoleMcpSectionRefusal(body("mcp-client.call"), ["mcp-client", "mcp-client:read"])).toContain("read-only access to")
+    expect(consoleMcpSectionRefusal(body("mcp-client.list"), [])).toContain("does not include")
   })
 
   it("finds the project of a sign-in state through the person's membership of its team, not the open team", async () => {

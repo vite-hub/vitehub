@@ -5,6 +5,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import { consoleMcpAccount, consoleMcpEndpoint, consoleMcpStatus, groupConsoleMcpConnections, requestConsoleMcp } from "../client/mcp-client";
+import { isConsoleSectionReadOnly } from "../client/read-only";
 import { projectAppUrl } from "../client/project";
 import { rememberConsoleSection } from "../sections";
 import ConsoleEmpty from "./console-empty.vue";
@@ -36,6 +37,7 @@ const overview = ref<ConsoleMcpOverview>();
 const loading = ref(true);
 const error = ref<unknown>();
 const sidebarOpen = ref(false);
+const readOnly = ref(true);
 const connectOpen = ref(false);
 const connectPreset = ref<{ another?: boolean, server: string }>();
 let request: AbortController | undefined;
@@ -113,6 +115,7 @@ const statusText = { error: "text-error", info: "text-info", success: "text-succ
 
 onMounted(() => {
   rememberConsoleSection("mcp-client");
+  void isConsoleSectionReadOnly(props.sectionsBase, "mcp-client").then(value => { readOnly.value = value; });
   void load();
 });
 onBeforeUnmount(() => request?.abort());
@@ -133,7 +136,7 @@ onBeforeUnmount(() => request?.abort());
     <template #header="{ collapsed }">
       <div v-if="!collapsed" class="vitehub-console__panel-title">
         <span class="min-w-0 flex-1 truncate">MCP client</span>
-        <ConsoleTooltip text="Connect to a server">
+        <ConsoleTooltip v-if="!readOnly" text="Connect to a server">
           <Button aria-label="Connect to a server" data-variant="ghost" data-size="xs" data-square @click="connect()"><Icon name="i-lucide-plus" data-slot="leadingIcon" /></Button>
         </ConsoleTooltip>
       </div>
@@ -171,7 +174,7 @@ onBeforeUnmount(() => request?.abort());
             </button>
           </ConsoleTooltip>
           <!-- ViteHub MCP has one account: the Console session. -->
-          <ConsoleTooltip v-if="!(group.candidate?.auth === 'console' && group.connections.length)" :text="group.connections.length ? 'Add an account' : 'Connect'" :disabled="!collapsed" side="right">
+          <ConsoleTooltip v-if="!readOnly && !(group.candidate?.auth === 'console' && group.connections.length)" :text="group.connections.length ? 'Add an account' : 'Connect'" :disabled="!collapsed" side="right">
             <button
               type="button"
               class="vitehub-console__section-link text-dimmed"
@@ -203,6 +206,7 @@ onBeforeUnmount(() => request?.abort());
       v-model:tab="tab"
       v-model:item="item"
       :connection="selected"
+      :read-only="readOnly"
       :peers="peers"
       @changed="load"
       @connection="update"
@@ -211,7 +215,7 @@ onBeforeUnmount(() => request?.abort());
     <template v-else>
       <ConsolePageHeader title="MCP client">
         <template #right>
-          <Button data-variant="soft" data-size="sm" @click="connect()"><Icon name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">Connect</span></Button>
+          <Button v-if="!readOnly" data-variant="soft" data-size="sm" @click="connect()"><Icon name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">Connect</span></Button>
         </template>
       </ConsolePageHeader>
       <main class="min-h-0 flex-1 overflow-auto">
@@ -220,6 +224,7 @@ onBeforeUnmount(() => request?.abort());
           <div data-slot="skeleton" aria-hidden="true" class="h-6 w-56" />
           <div data-slot="skeleton" aria-hidden="true" class="h-16 w-full" />
         </div>
+        <ConsoleState v-else-if="readOnly" section="mcp-client" icon="i-vitehub-connections" title="No connection selected" description="You can browse existing MCP connections. Connecting a server and calling tools require full access." />
         <ConsoleState
           v-else
           section="mcp-client"

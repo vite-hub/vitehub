@@ -49,6 +49,14 @@ describe("forwardProjectRequest", () => {
     expect(init?.method).toBe("POST")
   })
 
+  it("asks to upgrade an app that refuses a caller with sections, and passes the same refusal through without sections", async () => {
+    const refusal = () => Response.json({ code: "CONSOLE_SIGNATURE_INVALID", message: "The `x-vitehub-signature` header is malformed.", ok: false, status: 401 }, { status: 401 })
+    const sectioned = await forwardProjectRequest(call(), { ...target, caller: { ...caller, sections: ["comments:read"] } }, "/_vitehub/rpc", upstream(refusal()))
+    expect(sectioned.status).toBe(502)
+    await expect(sectioned.json()).resolves.toMatchObject({ code: "CONSOLE_FORWARD_SECTIONS_UNSUPPORTED", fix: expect.stringContaining("Upgrade vite-hub") })
+    expect((await forwardProjectRequest(call(), target, "/_vitehub/rpc", upstream(refusal()))).status).toBe(401)
+  })
+
   it("sends the Console route", async () => {
     const send = upstream()
     expect((await forwardProjectRequest(call(), target, "/_vitehub/rpc", send)).status).toBe(200)

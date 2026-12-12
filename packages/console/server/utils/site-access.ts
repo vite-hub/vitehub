@@ -20,6 +20,7 @@ import {
   siteRoute,
 } from "@vite-hub/internal/site-token"
 
+import { sectionModeIn } from "../../src/member-apps.ts"
 import { privateHttpProjectUrl } from "../../src/project-url.ts"
 import { consoleProjects } from "../../src/projects.ts"
 import { hostedCommentGuestRoles } from "../../src/hosted-comments.ts"
@@ -347,6 +348,7 @@ export async function consoleSiteRoute(request: Request, caller: ConsoleTeamCall
   const project = await caller.projects.get(decodeURIComponent(rawId!))
   if (!project) return projectNotFound()
   if (!hosted && request.method === "POST" && !isSecureOrigin(project.url)) return consoleProblem(403, "CONSOLE_SITE_ORIGIN_INSECURE", insecureSiteOriginMessage)
+  if (hosted && !sectionModeIn(caller.projectSections?.[project.id], "comments")) return consoleProblem(403, "CONSOLE_SITE_FORBIDDEN", "Your access to this app does not include Comments.")
   if (hosted && route !== "GET " && !canManageProjects(caller)) return consoleProblem(403, "CONSOLE_SITE_FORBIDDEN", "Only owners and admins of the team invite and remove Comments guests.")
   if (route === "POST open") return openSiteIntent(request, caller, project)
   const policy: SiteAccessPolicy | Response = hosted ? { write: true, roles: hostedCommentGuestRoles } : await sitePolicy(caller, project.id, route !== "GET ", operationSurface)

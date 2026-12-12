@@ -24,6 +24,7 @@ import ConsoleTabs from "./console-tabs.vue";
 
 const props = defineProps<{
   connection: ConsoleMcpConnection;
+  readOnly: boolean;
   peers: readonly ConsoleMcpConnection[];
 }>();
 
@@ -136,7 +137,7 @@ async function disconnect(): Promise<void> {
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
     <ConsolePageHeader :title="serverTitle" :description="consoleMcpEndpoint(connection.url)">
-      <template #right>
+      <template v-if="!readOnly" #right>
         <Button
           v-if="needsSignIn"
           data-variant="solid"
@@ -197,6 +198,7 @@ async function disconnect(): Promise<void> {
       v-model:selected="item"
       :connection="connection"
       :kind="activeTab"
+      :read-only="readOnly"
       :peers="peers"
       @connection="emit('connection', $event)"
       @failed="emit('changed')"

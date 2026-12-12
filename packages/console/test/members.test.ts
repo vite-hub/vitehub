@@ -423,7 +423,7 @@ describe("the member and invitation operations", () => {
     }
     const appRows = (userId: string) => db().select({ projectIds: consoleMemberApps.projectIds }).from(consoleMemberApps)
       .innerJoin(member, eq(consoleMemberApps.memberId, member.id)).where(and(eq(member.organizationId, "t1"), eq(member.userId, userId)))
-    const create = async (input: Record<string, unknown>, person: Person = "admin") => (await run("invitations.create", { email: "invitee@example.com", ...input }, person) as { created: boolean, invitation: { id: string, projectIds: string[] | null } })
+    const create = async (input: Record<string, unknown>, person: Person = "admin") => (await run("invitations.create", { email: "invitee@example.com", ...input }, person) as { created: boolean, invitation: { id: string, projectIds: string[] | null, projectSections?: Record<string, string[]> } })
 
     it("limits the person to the apps of the invitation when they accept through the operation", async () => {
       const { docs } = await apps()
@@ -502,6 +502,44 @@ describe("the member and invitation operations", () => {
       expect(await create({ projectIds: null })).toMatchObject({ created: false, invitation: { id: first.id, projectIds: null } })
       expect(await run("invitations.accept", { id: first.id }, "invitee")).toMatchObject({ member: { projectIds: null } })
       expect(await appRows("invitee")).toEqual([])
+    })
+
+    const sectionRows = (userId: string) => db().select({ projectIds: consoleMemberApps.projectIds, projectSections: consoleMemberApps.projectSections }).from(consoleMemberApps)
+      .innerJoin(member, eq(consoleMemberApps.memberId, member.id)).where(and(eq(member.organizationId, "t1"), eq(member.userId, userId)))
+
+    it("carries section limits to the new member on both acceptance paths", async () => {
+      const { docs, shop } = await apps()
+      for (const [person, accept] of [
+        ["invitee", async (id: string) => expect(await run("invitations.accept", { id }, "invitee")).toMatchObject({ invitation: { projectSections: { [docs]: ["comments:read"] } }, member: { projectSections: { [docs]: ["comments:read"] } } })],
+        ["second", async (id: string) => expect((await browserAs("second")("accept-invitation", { invitationId: id })).status).toBe(200)],
+      ] as const) {
+        const { invitation: created } = await create({ email: `${person}@example.com`, projectIds: [docs, shop], projectSections: { [docs]: ["comments:read"] } })
+        expect(created).toMatchObject({ projectIds: [docs, shop], projectSections: { [docs]: ["comments:read"] } })
+        expect(await run("invitations.list", {}, "owner")).toMatchObject({ invitations: [{ id: created.id, projectSections: { [docs]: ["comments:read"] } }] })
+        expect(await run("invitations.mine", {}, person)).toMatchObject({ invitations: [{ id: created.id, projectSections: { [docs]: ["comments:read"] } }] })
+        await accept(created.id)
+        expect(await sectionRows(person), person).toEqual([{ projectIds: [docs, shop], projectSections: { [docs]: ["comments:read"] } }])
+      }
+    })
+
+    it("keeps, prunes, replaces, and clears section limits on renewal", async () => {
+      const { docs, shop } = await apps()
+      const { invitation: first } = await create({ projectIds: [docs, shop], projectSections: { [docs]: ["site"], [shop]: ["comments:read"] } })
+      expect((await create({})).invitation).toMatchObject({ id: first.id, projectSections: { [docs]: ["site"], [shop]: ["comments:read"] } })
+      expect((await create({ projectIds: [docs] })).invitation).toMatchObject({ projectIds: [docs], projectSections: { [docs]: ["site"] } })
+      expect((await create({ projectSections: { [docs]: ["comments"] } })).invitation).toMatchObject({ projectIds: [docs], projectSections: { [docs]: ["comments"] } })
+      expect((await create({ projectSections: {} })).invitation).not.toHaveProperty("projectSections")
+      expect(await refusal(create({ projectSections: { [shop]: ["site"] } }))).toMatchObject({ code: "CONSOLE_MEMBER_SECTIONS_APP_INVALID", status: 400 })
+      expect(await run("invitations.accept", { id: first.id }, "invitee")).toMatchObject({ member: { projectIds: [docs] } })
+      expect(await sectionRows("invitee")).toEqual([{ projectIds: [docs], projectSections: null }])
+    })
+
+    it("refuses section limits without an app list, and for owners and admins", async () => {
+      const { docs } = await apps()
+      expect(await refusal(run("invitations.create", { email: "new@example.com", projectIds: [docs], projectSections: { [docs]: ["mcp-client:read"] } }, "owner"))).toMatchObject({ code: "CONSOLE_MEMBER_SECTIONS_INVALID", status: 400 })
+      expect(await refusal(run("invitations.create", { email: "new@example.com", projectSections: { [docs]: ["site"] } }, "owner"))).toMatchObject({ code: "CONSOLE_MEMBER_SECTIONS_APP_INVALID", status: 400 })
+      expect(await refusal(run("invitations.create", { email: "new@example.com", projectSections: { [docs]: ["site"] }, role: "admin" }, "owner"))).toMatchObject({ code: "CONSOLE_MEMBER_SECTIONS_ROLE_INVALID", status: 400 })
+      expect(await db().select().from(invitation)).toEqual([])
     })
   })
 })

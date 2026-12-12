@@ -20,6 +20,7 @@ import ConsoleKbd from "./console-kbd.vue";
 
 const props = defineProps<{
   connection: ConsoleMcpConnection;
+  readOnly?: boolean;
   kind: "prompts" | "resources" | "tools";
   peers: readonly ConsoleMcpConnection[];
 }>();
@@ -49,6 +50,7 @@ const results = ref<Record<string, Result>>({});
 let request: AbortController | undefined;
 
 const nouns = { prompts: "prompts", resources: "resources", tools: "tools" } as const;
+const toolsReadOnly = computed(() => props.readOnly && props.kind === "tools");
 const action = computed(() => ({ prompts: "Get prompt", resources: "Read", tools: "Run" })[props.kind]);
 
 function text(value: unknown): string {
@@ -134,7 +136,7 @@ function input(id: string): { input: Record<string, unknown>, operation: "mcp-cl
 }
 
 async function run(): Promise<void> {
-  if (!current.value || running.value) return;
+  if (toolsReadOnly.value || !current.value || running.value) return;
   const ids = [...runAs.value];
   results.value = Object.fromEntries(ids.map(id => [id, { pending: true }]));
   await Promise.all(ids.map(async (id) => {
@@ -256,7 +258,8 @@ onBeforeUnmount(() => request?.abort());
           <p v-if="text(current.description)" class="max-w-[68ch] whitespace-pre-line text-pretty text-[13px] leading-relaxed text-muted">{{ text(current.description) }}</p>
         </header>
 
-        <section v-if="kind !== 'resources'" class="grid gap-2" aria-labelledby="vitehub-mcp-arguments">
+        <p v-if="toolsReadOnly" class="text-sm text-muted">Calling tools requires full access to the MCP client.</p>
+        <section v-else-if="kind !== 'resources'" class="grid gap-2" aria-labelledby="vitehub-mcp-arguments">
           <h4 id="vitehub-mcp-arguments" class="text-xs font-medium text-muted">Arguments</h4>
           <ConsoleSchemaForm v-if="schema && hasArguments" v-model="values" :schema="schema" unfolded @submit="run" />
           <p v-else class="text-[13px] text-dimmed">This {{ kind === "tools" ? "tool" : "prompt" }} takes no arguments.</p>
@@ -265,7 +268,7 @@ onBeforeUnmount(() => request?.abort());
           <ConsoleInput v-model="templateUri" class="w-full font-mono" spellcheck="false" autocomplete="off" />
         </ConsoleField>
 
-        <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div v-if="!toolsReadOnly" class="flex flex-wrap items-center gap-x-3 gap-y-2">
           <Button data-variant="solid" data-size="sm" :disabled="(isTemplate && !templateUri.trim()) || running" :aria-busy="running || undefined" @click="run"><Icon v-if="running" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-play" data-slot="leadingIcon" /><span data-slot="label">{{ action }}</span></Button>
           <span class="hidden text-xs text-dimmed sm:inline"><ConsoleKbd value="meta" size="sm" /> <ConsoleKbd value="enter" size="sm" /></span>
           <div v-if="peers.length > 1" class="flex min-w-0 flex-wrap items-center gap-1.5 sm:ms-auto" role="group" aria-label="Run as">

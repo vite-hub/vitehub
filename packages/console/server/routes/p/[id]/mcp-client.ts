@@ -5,8 +5,9 @@ import { useDatabase } from "vite-hub/database"
 
 import { consoleApiKeyOf } from "../../../../src/api-keys.ts"
 import { databaseConsoleMcpRecords } from "../../../../src/mcp-client-records.ts"
-import { answerConsoleMcpCall, consoleMcpCompletionProject, consoleMcpReplyStatus, readConsoleMcpRequest } from "../../../../src/mcp-client-rpc.ts"
+import { answerConsoleMcpCall, consoleMcpCompletionProject, consoleMcpReplyStatus, consoleMcpSectionRefusal, readConsoleMcpRequest } from "../../../../src/mcp-client-rpc.ts"
 import { consoleMcpCallbackPath } from "../../../../src/mcp-client-types.ts"
+import { memberAppPolicy } from "../../../../src/member-apps.ts"
 import { memberConsoleProject } from "../../../../src/projects.ts"
 import { readConsoleRuntimeEnv } from "../../../../src/runtime-env.ts"
 import { consoleSecretProblem, consoleSecretVariable } from "../../../../src/token-box.ts"
@@ -35,13 +36,20 @@ const withSession = withAuthorization(true, async (request: Request, authorizati
   const user = consoleCallerUser(authorization.user)
   const stateProject = consoleMcpCompletionProject(body)
   let project: ConsoleProject | undefined
-  if (stateProject !== undefined) project = await memberConsoleProject(db, user.id, stateProject)
+  let sections: readonly string[] | undefined
+  if (stateProject !== undefined) {
+    project = await memberConsoleProject(db, user.id, stateProject)
+    if (project) sections = (await memberAppPolicy(db, project.teamId, user.id)).projectSections?.[project.id]
+  }
   else {
     const caller = await consoleTeamCaller(user, consoleActiveTeamOf(authorization.session))
     if (caller instanceof Response) return caller
     project = await caller.projects.get(projectIdOf(request, "/p/"))
+    if (project) sections = caller.projectSections?.[project.id]
   }
   if (!project) return projectNotFound()
+  const refusal = consoleMcpSectionRefusal(body, sections)
+  if (refusal) return consoleProblem(403, "CONSOLE_ACCESS_DENIED", refusal)
   const spent = await spendForwardBudget({ user }, project.id)
   if (spent) return consoleDiagnosticProblem(429, spent.diagnostic, { "retry-after": String(spent.retryAfter) })
   const allowPrivate = allowPrivateProjects()

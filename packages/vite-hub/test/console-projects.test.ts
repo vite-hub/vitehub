@@ -184,7 +184,7 @@ describe("project.get probe", () => {
     const build = { commit: { sha: "4f9c2e1" }, time: "2026-11-14T10:00:00.000Z" }
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ok: true, value: { answer: { ...projectGet.value, build, comments: { open: 3 } }, linked: true, status: 200 } })))
     const { checkConsoleAccountProject } = await import("../src/console/runtime/client/account.ts")
-    expect(await checkConsoleAccountProject("p-1")).toEqual({ build, code: 200, comments: { open: 3 }, name: "Shop", status: "connected" })
+    expect(await checkConsoleAccountProject("p-1")).toEqual({ build, code: 200, comments: { open: 3 }, name: "Shop", sections: ["kv", "logs"], status: "connected" })
   })
 
   it.each([
@@ -594,6 +594,29 @@ describe("account Console", () => {
     expect((await sections.loadConsoleNavigation(sections.consoleSectionsPath))?.sections).toEqual(["mcp-client", "logs"])
     expect(sent).toEqual(["project.get /p/p-1/_vitehub/rpc", "sections.list /p/p-1/_vitehub/rpc"])
     expect(stored.get("vitehub-console:account-project:t")).toBe("p-1")
+  })
+
+  it.each([
+    ["no section list", undefined, ["kv", "mcp-client", "logs"], []],
+    ["mcp-client", ["kv", "mcp-client"], ["kv", "mcp-client", "logs"], []],
+    ["mcp-client:read", ["kv", "mcp-client:read"], ["kv", "mcp-client", "logs"], ["mcp-client"]],
+    ["no mcp-client", ["kv", "logs"], ["kv", "logs"], []],
+  ])("shows the MCP client of a member with %s by the project's section list in the account", async (_name, memberSections, shown, readOnly) => {
+    const project = { ...linked, ...(memberSections ? { memberSections } : {}) }
+    const session = { user: { id: "u", name: "Ada", email: "ada@example.com", image: null }, hasEmail: true, teams: [], teamId: "t", roles: ["member"], projects: [project] }
+    vi.stubGlobal("fetch", vi.fn(operationRpcFetch(async (url: string) => {
+      if (url === "/api/account") return Response.json(session)
+      return Response.json({ ok: true, value: { ...projectGet.value, navigation: { sections: ["kv", "logs"] } } })
+    })))
+    const module = await import("../src/console/runtime/client/project-session.ts")
+    await module.startConsoleAccount({ boot: "app", home: "/", navigate: vi.fn(), pageOrigin: "https://console.example.com", pathname: "/", search: "", showPath: () => {} })
+    await module.openConsoleProject()
+    const transport = await import("../src/console/runtime/client/project.ts")
+    expect(transport.consoleProject()).toMatchObject({ base: "/p/p-1", remote: true, ...(memberSections ? { memberSections } : {}) })
+    const sections = await import("../src/console/runtime/client/sections.ts")
+    const navigation = await sections.loadConsoleNavigation(sections.consoleSectionsPath)
+    expect(navigation?.sections).toEqual(shown)
+    expect(navigation?.readOnly).toEqual(readOnly)
   })
 
   it("reopens the app of this tab after a reload, when another tab opened another app since", async () => {

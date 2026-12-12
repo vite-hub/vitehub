@@ -190,7 +190,7 @@ describe("contributed operations over the Console RPC", () => {
         authorization: "Bearer login-key", confirmed, env: {}, url: "http://localhost:3001/p/app",
         fetch: async (input, init) => {
           const request = new Request(input, init)
-          return forwardProjectRequest(request, { caller: consoleForwardCaller(request, caller), key: signer.key, url: "http://vitehub.local" }, "/_vitehub/rpc", async (url, upstreamInit) => {
+          return forwardProjectRequest(request, { caller: consoleForwardCaller(request, caller, "app"), key: signer.key, url: "http://vitehub.local" }, "/_vitehub/rpc", async (url, upstreamInit) => {
             const upstream = new Request(url, upstreamInit)
             expect(upstream.headers.has("authorization")).toBe(false)
             return handleConsoleRpcRequest(upstream, { remoteAddress: "127.0.0.1" })

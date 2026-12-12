@@ -2,6 +2,7 @@ import { answerOperationRpc, operationRpcRefusal, readOperationRpcCall } from "@
 import { z } from "zod"
 
 import { callConsoleMcpTool, completeConsoleMcp, consoleMcpError, consoleMcpStateProject, connectConsoleMcp, disconnectConsoleMcp, getConsoleMcpPrompt, isConsoleMcpError, listConsoleMcp, listConsoleMcpItems, readConsoleMcpResource, reconnectConsoleMcp } from "./mcp-client.ts"
+import { sectionModeIn } from "./member-apps.ts"
 
 import type { OperationRpcReply } from "@vite-hub/internal/operation-rpc"
 import type { ConsoleMcpScope } from "./mcp-client.ts"
@@ -81,6 +82,22 @@ export function consoleMcpCompletionProject(body: unknown): string | undefined {
   const input: unknown = call.a[0]
   const state: unknown = input instanceof Object ? Reflect.get(input, "state") : undefined
   return typeof state === "string" ? consoleMcpStateProject(state) ?? "" : ""
+}
+
+const readOperations: ReadonlySet<string> = new Set(["mcp-client.items", "mcp-client.list", "mcp-client.prompt", "mcp-client.read"])
+
+/**
+ * Why the member's section list for the project refuses this call, or `undefined` when it allows it. The MCP client is a
+ * section of the Console, so no app gives it: no list is no limit, a list without `mcp-client` refuses every call, and
+ * `mcp-client:read` runs only the operations that read.
+ */
+export function consoleMcpSectionRefusal(body: unknown, sections: readonly string[] | null | undefined): string | undefined {
+  const mode = sectionModeIn(sections, "mcp-client")
+  if (mode === "write") return undefined
+  if (!mode) return "Your access to this app does not include the MCP client. Ask an owner or admin of the team to add it in Members."
+  const name = readOperationRpcCall(body)?.m
+  if (name !== undefined && readOperations.has(name)) return undefined
+  return "You have read-only access to the MCP client. Changing connections and calling tools require full access."
 }
 
 /** Answer one birpc call of the MCP client section with the operations of the Console server. */
