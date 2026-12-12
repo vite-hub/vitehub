@@ -169,6 +169,16 @@ describe("Cloudflare docs artifact", () => {
     expect(content).toMatch(/<a href="\/docs\/[^"]+" class="[^"]*underline/);
   });
 
+  it.each([
+    ["/docs/blob", ["blob"]],
+    ["/docs/frameworks-hosts/support-matrix", expect.arrayContaining(["blob", "kv", "agent"])],
+  ])("server-renders the intended support matrix rows on %s", async (path, rows) => {
+    const response = await server.fetch(path, { headers: { accept: "text/html" } });
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(Array.from(html.matchAll(/<tr\b[^>]*\bdata-row="([^"]+)"/g), (match) => match[1])).toEqual(rows);
+  });
+
   it("serves a prerendered robots.txt before the Worker for AhrefsBot", async () => {
     const robots = readFileSync(resolve(docsRoot, ".output/public/robots.txt"), "utf8");
     const config: unknown = JSON.parse(readFileSync(resolve(docsRoot, ".output/server/wrangler.json"), "utf8"));
