@@ -1,6 +1,5 @@
 import { viteHubPageToolsWanted } from "@vite-hub/internal/runtime/page-tools-shared"
 
-import { gitHubRepositoryOf } from "../agent-prompt.ts"
 import { commentsAnswerError, commentsUnansweredError } from "../client-diagnostics.ts"
 import { embedChangedEvent, embedChannelName, embedCodeParam, embedConnectType, embedPath } from "./protocol.ts"
 
@@ -133,7 +132,7 @@ function importTools(): Promise<typeof import("./tools.ts")> {
   return import(/* @vite-ignore */ new URL("hosted-comments/tools.js", import.meta.url).href)
 }
 
-async function start(projectId: string, consoleOrigin: string, repository: string | undefined, wanted: boolean = viteHubPageToolsWanted(location.search, document.cookie), consoleUrl?: string): Promise<void> {
+async function start(projectId: string, consoleOrigin: string, wanted: boolean = viteHubPageToolsWanted(location.search, document.cookie), consoleUrl?: string): Promise<void> {
   const code = takeCode(consoleUrl !== undefined)
   const hint = `${hintPrefix}${projectId}`
   if (!code && !remembered(hint) && !wanted) return
@@ -142,7 +141,7 @@ async function start(projectId: string, consoleOrigin: string, repository: strin
   const frame = connect(consoleOrigin, projectId)
   const redeem = async (value: string) => (await (await frame).call("redeem", value)).value === true
   const tools = importTools()
-  const project = { id: projectId, console: consoleOrigin, ...(repository ? { repository } : {}), ...(consoleUrl ? { consoleUrl } : {}) }
+  const project = { id: projectId, console: consoleOrigin, ...(consoleUrl ? { consoleUrl } : {}) }
   channel.addEventListener("message", ({ data }: MessageEvent<EmbedRelay>) => {
     if (data.type !== "code") return
     void redeem(data.code).then((done) => {
@@ -182,7 +181,7 @@ async function startLinked(keys: readonly string[], consoleOrigin: string, base:
     if (id) target.searchParams.set("app", id)
     return target.href
   }
-  const open = (id: string) => start(id, consoleOrigin, undefined, true, consoleUrl(id))
+  const open = (id: string) => start(id, consoleOrigin, true, consoleUrl(id))
   const fromSignIn = returning ? new URLSearchParams(location.search).get("vhp") : null
   const rememberedProjects = projects.filter(project => remembered(`${hintPrefix}${project.id}`))
   const chosen = fromSignIn ? projects.find(project => project.id === fromSignIn) :
@@ -197,5 +196,5 @@ const script = document.querySelector<HTMLScriptElement>("script[data-vitehub-co
 const consoleOrigin = new URL(import.meta.url).origin
 const projectId = script?.dataset.vitehubComments
 const consoleKeys = script?.dataset.vitehubConsoleKey?.split(/\s+/).filter(Boolean) ?? []
-if (projectId) void start(projectId, consoleOrigin, gitHubRepositoryOf(script?.dataset.vitehubRepo))
+if (projectId) void start(projectId, consoleOrigin)
 else if (consoleKeys.length) void startLinked(consoleKeys, consoleOrigin, script?.dataset.vitehubBase ?? "")
