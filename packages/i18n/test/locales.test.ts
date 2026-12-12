@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest"
 
 import { matchLocale, parseAcceptLanguage, resolveI18nLocaleConfig } from "../src/locales.ts"
 import { activateLocale, configureI18n, getI18n, getLocale, resolveBrowserLocale, resolveRequestLocale, setLocale, translate } from "../src/runtime.ts"
-import { installI18nServer } from "../src/server.ts"
+import { getRequestI18n, installI18nServer } from "../src/server.ts"
 import { t } from "../src/index.ts"
 
 const config = resolveI18nLocaleConfig({ locales: ["en", "es", "pt-BR"] })
@@ -123,6 +123,23 @@ describe("server cache key", () => {
     expect(await vary(new Request("http://app.test/"), new Response("any", { headers: { vary: "*" } }), true)).toEqual(["en", "*"])
     const fetched = await fetch("data:text/plain,translated")
     expect(await vary(new Request("http://app.test/"), fetched, true)).toEqual(["en", "cookie, accept-language"])
+  })
+
+  it("defers Lingui instantiation until a request accesses translations", async () => {
+    const context = new AsyncLocalStorage<object>()
+    let onRequest!: (event: { req: Request, context: Record<string, unknown> }) => unknown
+    const app = {
+      hooks: { hook: (_name: "request", callback: (event: { req: Request, context: Record<string, unknown> }) => unknown) => { onRequest = callback } },
+    }
+    installI18nServer(app, { config: { ...config, catalogs: {} }, messages: { en: {}, es: { greeting: "Hola" } }, current: () => context.getStore() })
+    const untouched = { req: new Request("http://app.test/", { headers: { "accept-language": "es" } }), context: {} as Record<string, unknown> }
+    await onRequest(untouched)
+    expect(untouched.req.headers.get("x-vitehub-locale")).toBe("es")
+    expect(Object.hasOwn(untouched.context, "vitehubI18n")).toBe(false)
+    const lazyInstance = getRequestI18n(untouched)
+    expect(lazyInstance?.locale).toBe("es")
+    expect(untouched.context.vitehubI18n).toBe(lazyInstance)
+    expect(getRequestI18n(untouched)).toBe(lazyInstance)
   })
 })
 
