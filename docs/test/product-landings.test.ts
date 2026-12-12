@@ -211,6 +211,7 @@ describe("landing template v2", () => {
   it.each([
     "| Host | Coverage |\n| --- | --- |\n| Node.js | Tested |",
     "| Feature | Host requirement |\n| --- | --- |\n| Local files | Runtime disk access |",
+    "| Driver | Hosts |\n| --- | --- |\n| Just Bash | All |",
   ])("accepts a dedicated Hosts table in place of the shared matrix (%s)", async (table) => {
     const page = v2Fixture.replace("::support-matrix\n::", table);
     expect(await landingContract(page)).toEqual([]);

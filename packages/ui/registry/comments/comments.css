@@ -400,7 +400,13 @@
   }
 
   [data-slot="comment-composer-mention"][aria-selected="true"] {
-    background: var(--vh-bg-accented);
+    background: var(--vh-bg-elevated);
+    color: var(--vh-highlighted);
+
+    & [data-slot="avatar-stack-item"]:only-child {
+      background: var(--vh-border-accented);
+      box-shadow: none;
+    }
   }
 
   [data-slot="comment-composer-mentions"][data-state] {

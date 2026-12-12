@@ -30,6 +30,15 @@ export interface WorkspaceShellFileSystem extends IFileSystem {
   appendFile(path: string, content: FileContent, options?: WriteFileOptions | WorkspaceFileEncoding): Promise<void>
 }
 
+export interface WritableWorkspaceFsOptions {
+  /**
+   * Skip recursive listings after writes, appends, and directory creation once the index is warm.
+   * Enable only when listing changes occur through this mount and these operations can only add
+   * the requested path and its ancestors, all of which appear in the recursive listing.
+   */
+  incrementalPathIndex?: boolean
+}
+
 export const workspaceMountPoint = "/workspace"
 export const devNullPath = "/dev/null"
 
@@ -152,13 +161,16 @@ async function copyWorkspacePath(workspace: WritableShellWorkspace, from: string
 
 class WorkspaceFileSystem implements WorkspaceShellFileSystem {
   readonly writeFs: boolean
-  #paths = [workspaceMountPoint]
+  #pathSet = new Set<string>([workspaceMountPoint])
+  #paths: string[] | undefined = [workspaceMountPoint]
+  #indexed = false
   #refreshPromise: Promise<void> | undefined
   #refreshAgain = false
 
   constructor(
     private readonly workspace: ReadonlyShellWorkspace | WritableShellWorkspace,
     writeFs: boolean,
+    private readonly incrementalPathIndex = false,
   ) {
     this.writeFs = writeFs
   }
@@ -177,9 +189,10 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
   async writeFile(path: string, content: FileContent, options?: WriteFileOptions | WorkspaceFileEncoding): Promise<void> {
     if (this.#isDevNull(path)) return
     const workspace = this.#requireWritable()
+    const relativePath = this.#toRelativePath(path)
     const encoding = typeof options === "string" ? options : options?.encoding
-    await workspace.writeFile(this.#toRelativePath(path), encoding ? toShellContent(content, encoding) : content)
-    await this.#refreshPaths()
+    await workspace.writeFile(relativePath, encoding ? toShellContent(content, encoding) : content)
+    await this.#recordAddedPath(relativePath)
   }
 
   async appendFile(path: string, content: FileContent, options?: WriteFileOptions | WorkspaceFileEncoding): Promise<void> {
@@ -196,7 +209,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
     merged.set(current, 0)
     merged.set(next, current.byteLength)
     await workspace.writeFile(relativePath, merged)
-    await this.#refreshPaths()
+    await this.#recordAddedPath(relativePath)
   }
 
   async exists(path: string): Promise<boolean> {
@@ -233,7 +246,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
       throw shellErrorDiagnostics.SHELL_R0023({ message: `[vitehub] Workspace directory already exists: "${path}".` })
     }
     await workspace.mkdir(relativePath, { recursive: options?.recursive })
-    await this.#refreshPaths()
+    await this.#recordAddedPath(relativePath)
   }
 
   async readdir(path: string): Promise<string[]> {
@@ -305,6 +318,14 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
   }
 
   getAllPaths(): string[] {
+    if (!this.#paths) {
+      const children: string[] = []
+      for (const path of this.#pathSet) {
+        if (path !== workspaceMountPoint) children.push(path)
+      }
+      children.sort((left, right) => left.localeCompare(right))
+      this.#paths = [workspaceMountPoint, ...children]
+    }
     return [...this.#paths]
   }
 
@@ -369,20 +390,43 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
     return absolutePath.slice(`${workspaceMountPoint}/`.length).replace(/\/$/, "")
   }
 
+  async #recordAddedPath(relativePath: string) {
+    if (!this.incrementalPathIndex || !this.#indexed || this.#refreshPromise) {
+      await this.#refreshPaths()
+      return
+    }
+    if (!relativePath) return
+    let changed = false
+    const parts = relativePath.split("/")
+    let current = workspaceMountPoint
+    for (let index = 0; index < parts.length; index++) {
+      const part = parts[index]!
+      if (!part) continue
+      current = `${current}/${part}`
+      if (!this.#pathSet.has(current)) {
+        this.#pathSet.add(current)
+        changed = true
+      }
+    }
+    if (changed) this.#paths = undefined
+  }
+
   async #refreshPaths() {
+    this.#indexed = false
     this.#refreshAgain = true
     this.#refreshPromise ||= Promise.resolve().then(async () => {
       try {
         do {
           this.#refreshAgain = false
           const entries = await this.workspace.list("", { recursive: true })
-          this.#paths = [
-            workspaceMountPoint,
-            ...entries
-              .map(entry => entry.path ? `${workspaceMountPoint}/${entry.path}` : workspaceMountPoint)
-              .sort((left, right) => left.localeCompare(right)),
-          ]
+          const nextSet = new Set<string>([workspaceMountPoint])
+          for (const entry of entries) {
+            if (entry.path) nextSet.add(`${workspaceMountPoint}/${entry.path}`)
+          }
+          this.#pathSet = nextSet
+          this.#paths = undefined
         } while (this.#refreshAgain)
+        this.#indexed = true
       }
       finally {
         this.#refreshPromise = undefined
@@ -396,6 +440,6 @@ export function createReadonlyWorkspaceFs(workspace: ReadonlyShellWorkspace): Wo
   return new WorkspaceFileSystem(workspace, false)
 }
 
-export function createWritableWorkspaceFs(workspace: WritableShellWorkspace): WorkspaceShellFileSystem {
-  return new WorkspaceFileSystem(workspace, true)
+export function createWritableWorkspaceFs(workspace: WritableShellWorkspace, options?: WritableWorkspaceFsOptions): WorkspaceShellFileSystem {
+  return new WorkspaceFileSystem(workspace, true, options?.incrementalPathIndex)
 }

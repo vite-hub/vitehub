@@ -73,6 +73,13 @@ describe("landing demos", () => {
     }
   });
 
+  it("includes the Shell demo files in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("shell")));
+    for (const { path, code } of landingDemos.shell.files) {
+      expect(raw).toContain(`[${path}]\n${code}`);
+    }
+  });
+
   it("keeps Forge host setup and the git/gh example link in plain Markdown", () => {
     const raw = toRawMarkdown(expandLandingDemos(pageOf("forge")));
     expect(raw).toContain("```sh [.env]");
