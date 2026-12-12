@@ -368,6 +368,8 @@ With the session cookie, Auth also sets `vitehub_session=1`, with the same lifet
 
 When a session starts or ends, Auth clears the `vitehub-tools` cookie of the [ViteHub tools pill](/docs/comments/configure#turn-comment-mode-on-and-off). The next page checks if the new person may use Comments, so the pill appears at sign-in and goes away at sign-out. A session refresh keeps the cookie.
 
+In a WebContainer, Auth sets `advanced.defaultCookieAttributes.httpOnly` to `false` if you do not set it. The preview proxy drops `Set-Cookie` headers with `HttpOnly`. Without `HttpOnly`, page scripts can read the session token, not just the marker. If you set `httpOnly: true` explicitly, Auth keeps it and the preview can fail to store the session cookie. On other hosts, Auth does not change this setting.
+
 ## Keep users in the app Database
 
 Pass `authDatabase()` as `database`. Better Auth then keeps users, sessions, accounts, and verifications in the app Database, and Auth adds their tables through the Database integration:

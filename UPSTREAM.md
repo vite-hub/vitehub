@@ -18,6 +18,7 @@ The upstream issue or pull request is still open.
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
 | `packages/agent/src/internal/channel-simulation.ts` | `createSimulatedChatAdapter` | [webcontainer-core#1169](https://github.com/stackblitz/webcontainer-core/issues/1169) | A WebContainer keeps `AsyncLocalStorage` after the first `await`. Then the `AsyncLocalStorage.snapshot()` in the `initialize` override is not needed. |
+| `packages/auth/src/web-container-cookies.ts` | `withWebContainerCookies` | Not reported. | The WebContainer preview proxy keeps `HttpOnly` `Set-Cookie` headers. Then Auth does not need to clear `HttpOnly`. |
 
 ### vercel/chat
 

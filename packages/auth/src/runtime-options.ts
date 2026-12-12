@@ -15,6 +15,7 @@ import { assertAuthDatabaseIdStrategy, authDatabaseName, authMemoryDatabaseError
 import { assertAuthDatabaseNames } from "./database-schema-options.ts"
 import { withPasswordHasher } from "./password.ts"
 import { ensureWebContainerRequestState } from "./web-container-request-state.ts"
+import { withWebContainerCookies } from "./web-container-cookies.ts"
 import { applyAuthPreset } from "./preset-options.ts"
 import { resolveAuthSecrets } from "./secret.ts"
 import { validateAuthEvents } from "./events-config.ts"
@@ -294,7 +295,7 @@ export function resolveAuthOptions(
       const options = resolveSnapshot()
       const environment = resolveEnvironment()
       ensureWebContainerRequestState()
-      return withResolvedSecrets(withPasswordHasher(stripViteHubOptions(definition, options, environment)), environment)
+      return withResolvedSecrets(withWebContainerCookies(withPasswordHasher(stripViteHubOptions(definition, options, environment))), environment)
     },
     get providerKey() {
       const snapshot = resolveSnapshot()
