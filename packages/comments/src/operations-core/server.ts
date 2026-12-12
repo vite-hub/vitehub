@@ -1,3 +1,4 @@
+import { nameSearchTerms } from "../fold-name.ts"
 import { commentsErrorDiagnostics } from "./errors.ts"
 import type { CommentsPeople } from "./define.ts"
 import type { CommentsRuntime } from "./service.ts"
@@ -60,7 +61,8 @@ export function createAuthUsers(getAuth: () => object | Promise<object>) {
       })
     },
     async search(query, limit): Promise<CommentUser[]> {
-      const found = await (await adapter()).listUsers(limit, 0, undefined, [{ field: "name", operator: "contains", value: query, mode: "insensitive" }])
+      const filters = nameSearchTerms(query).map(value => ({ field: "name", operator: "contains", value, mode: "insensitive", connector: "OR" }))
+      const found = await (await adapter()).listUsers(limit, 0, undefined, filters)
       return found.flatMap(record => {
         const person = toUser(record)
         return person ? [{ ...record, ...person }] : []

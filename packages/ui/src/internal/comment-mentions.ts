@@ -1,5 +1,5 @@
 import type { MarkdownProps } from "@comark/vue";
-import { foldName, type CommentUser } from "@vite-hub/comments/client";
+import { foldName, rankMentionName, type CommentUser } from "@vite-hub/comments/client";
 import type MarkdownIt from "markdown-it";
 import { displayName } from "../../registry/comments/person.ts";
 
@@ -41,9 +41,8 @@ export function rankPeople(people: readonly CommentUser[], query: string, option
   for (const person of people) {
     if (person.id === options.exclude || seen.has(person.id)) continue;
     seen.add(person.id);
-    const name = foldName(displayName(person));
-    const tier = name.startsWith(q) ? 0 : name.split(/\s+/u).some((word, index) => index > 0 && word.startsWith(q)) ? 1 : undefined;
-    if (tier !== undefined) groups[tier * 2 + (participants.has(person.id) ? 0 : 1)]!.push(person);
+    const tier = rankMentionName(displayName(person), q);
+    if (tier === 0 || tier === 1) groups[tier * 2 + (participants.has(person.id) ? 0 : 1)]!.push(person);
   }
   return groups.flat().slice(0, options.limit ?? 6);
 }
