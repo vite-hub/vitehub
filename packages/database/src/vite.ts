@@ -30,6 +30,7 @@ import { pgliteDatabases, renderDatabaseConfigExpression, renderPostgresDatabase
 import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, dbPackageName, supportsHostedDatabaseRuntime, usesLongRunningServerEntry, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
 import { assertContributedTablesGenerated, warnContributedTablesNotGenerated } from "./internal/contributed-tables-check.ts"
 import { assertDrizzlePostgresHost, DRIZZLE_POSTGRES_NODE_ENTRY_AND_TRANSPORT, drizzlePostgresDatabases, keepDrizzlePostgresTransport } from "./internal/drizzle-postgres.ts"
+import { eventsPluginFile, findEventListeners, renderEventsPlugin } from "./internal/events-discovery.ts"
 import { migrateOnStartPluginFile, renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectDevMigrateOnStartDatabases, selectLocalStartDatabases, selectMigrateOnStartDatabases } from "./internal/migrate-on-start.ts"
 import { installMigrateOnDeploy } from "./internal/migrate-on-deploy.ts"
 import { readProvisionStateSync } from "@vite-hub/internal/provision-state"
@@ -426,6 +427,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     installNitroRequestStats()
     installNitroDevRegistry()
     installNitroMigrateOnStart()
+    installNitroEvents()
     installNitroPostgresShutdown()
     updateMigrateOnDeploy?.()
   }
@@ -547,6 +549,15 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     if (!plugins.includes(plugin)) plugins.push(plugin)
   }
 
+  function installNitroEvents() {
+    if (!nitroOptions || !runtimeConfig) return
+    const listeners = findEventListeners(databaseServerDirs() ?? [resolve(databaseRoot(), "server")])
+    if (!listeners.length) return
+    const plugin = writeNitroModule(eventsPluginFile, renderEventsPlugin(listeners, resolveRuntimeModule(computePackageDir(import.meta.url), "events")))
+    const plugins = nitroOptions.plugins ??= []
+    if (!plugins.includes(plugin)) plugins.push(plugin)
+  }
+
   function installNitroPostgresShutdown() {
     const database = resolvedOptions()
     if (!nitroOptions || !usesLongRunningServerEntry(nitroOptions) || !runtimeConfig || !usesPostgres(runtimeConfig) || (database && "nuxtHostResource" in database)) return
@@ -592,6 +603,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
         installNitroRequestStats()
         installNitroDevRegistry()
         installNitroMigrateOnStart()
+        installNitroEvents()
         installNitroPostgresShutdown()
         const hooks: DatabaseNitroHooks = nitro.hooks
         updateMigrateOnDeploy = installMigrateOnDeploy({ hooks, options: nitro.options }, () => {

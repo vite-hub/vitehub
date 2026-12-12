@@ -20,6 +20,7 @@ icon: i-lucide-code-2
 | `useLeases` from `vite-hub/database` | Let one server at a time hold a key, such as a sync or a leader job, and renew it while the work runs. |
 | `afterCommit` from `vite-hub/database` | Run a function after the outermost transaction commits, and not after a rollback. |
 | `useOutbox` from `vite-hub/database` | The transactional outbox that Queue uses for `send(payload, { transaction: tx })`. |
+| `on`, `emit`, `stageEvent`, `useEvents` from `vite-hub/events` | Run listeners of `server/events/` after a commit, each with its own retries. See [Events](/docs/database/events). |
 | `hubDatabase` from `@vite-hub/database/vite` | The plugin that `vitehub({ database })` adds, for `vitehub()` and library authors. It adds database discovery, the generated schema, and Nitro host bindings. |
 | `@vite-hub/database/config` | Resolve config values and discovery config. |
 | `@vite-hub/database/cli` | The `vitehub database` CLI commands. |

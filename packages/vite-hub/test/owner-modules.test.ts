@@ -113,6 +113,18 @@ it("checks Sync and Webhooks together with their Database owner", async () => {
   }
 })
 
+it("checks the Database owner of event listeners", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vitehub-optional-events-"))
+  try {
+    await mkdir(join(root, "server/events"), { recursive: true })
+    await resolveConfig({ configFile: false, root, plugins: [optionalOwnerEntriesPlugin()] }, "build")
+    expect(assertFeaturePackages).toHaveBeenLastCalledWith(["database"], {}, false)
+  }
+  finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 it("checks the owner package of each vite-hub facade that the app imports", () => {
   const { resolveId } = optionalOwnerImportsPlugin()
   if (!resolveId || typeof resolveId !== "object" || !(resolveId.filter?.id instanceof RegExp)) throw new TypeError("Expected a filtered resolver")
@@ -132,6 +144,7 @@ it("checks the owner package of each vite-hub facade that the app imports", () =
     ["vite-hub/shell", "shell"],
     ["vite-hub/shell/workspace", "shell"],
     ["vite-hub/forge", "forge"],
+    ["vite-hub/events", "database"],
     ["vite-hub/console/ui", "console ui"],
     ["vite-hub/blob", "blob"],
     ["vite-hub/blob/vue", "blob"],
