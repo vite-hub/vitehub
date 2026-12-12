@@ -122,6 +122,7 @@ describe("checkConsoleViewSpec", () => {
   })
 
   it.each([
+    ["an empty root", { elements: { "": { props: {}, type: "Stack" } }, root: "" }],
     ["an event handler", { elements: { root: { on: { press: { action: "delete" } }, props: {}, type: "Stack" } }, root: "root" }],
     ["a visibility condition", { elements: { root: { props: {}, type: "Stack", visible: { $state: "/open" } } }, root: "root" }],
     ["an unknown prop", { elements: { root: { props: { href: "https://example.com" }, type: "Text" } }, root: "root" }],
@@ -131,6 +132,12 @@ describe("checkConsoleViewSpec", () => {
     ["an unsafe id", JSON.parse("{\"elements\":{\"__proto__\":{\"props\":{},\"type\":\"Stack\"}},\"root\":\"__proto__\"}")],
   ])("refuses %s", (_case, spec) => {
     expect(checkConsoleViewSpec(spec).ok).toBe(false)
+  })
+
+  it.each([20, 21])("counts the root in the depth of a %i-level spec", (depth) => {
+    const elements = Object.fromEntries(Array.from({ length: depth }, (_, index) =>
+      [String(index), { type: "Stack", props: {}, children: index + 1 < depth ? [String(index + 1)] : [] }]))
+    expect(checkConsoleViewSpec({ elements, root: "0" }).ok).toBe(depth === 20)
   })
 
   it("refuses more than 128 elements", () => {

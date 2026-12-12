@@ -1962,6 +1962,23 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     )
   })
 
+  it.each([true, false])("excludes inactive Vite plugins from the Console catalog (dev: %s)", async (dev) => {
+    const operations = vi.fn(() => [{ module: "inactive/operations", load: async () => [] }])
+    const consoleSections = vi.fn(() => [])
+    const plugin: Plugin & { vitehub: object } = { name: "inactive", apply: dev ? "build" : "serve", vitehub: { operations, consoleSections } }
+    const conditional: Plugin & { vitehub: object } = { ...plugin, name: "inactive-function", apply: (_, env) => env.command === plugin.apply }
+    const application = createNuxt(dev, [[plugin, Promise.resolve(conditional)]])
+    try {
+      await viteHubNuxtModule({ host: "node", console: dev ? { auth: false } : productionConsole }, application.nuxt)
+      await application.runNitroConfigHook({})
+      expect(consoleSections).not.toHaveBeenCalled()
+      expect(operations).not.toHaveBeenCalled()
+    }
+    finally {
+      await application.runCloseHook()
+    }
+  })
+
   it.each([true, false])("builds the Connections Console section (dev: %s)", async (dev) => {
     const application = createNuxt(dev)
     try {

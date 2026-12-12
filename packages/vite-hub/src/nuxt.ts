@@ -3,6 +3,7 @@ import { readProjectWranglerConfig } from "./cloudflare-custom-domain.ts"
 import { assertAgentInvocationsRetention, assertAgentInvocationsUrl, cloudflareAgentJournalHint, defaultJournalNeedsLibsql, hasAgentDefinitions, VITEHUB_AGENT_JOURNAL_STORE, writeAgentInvocationsNitroPlugin } from "./agent-invocations-vite.ts"
 import { isDefaultAgentJournal } from "./agent-invocations-setting.ts"
 import { invariant } from "@vite-hub/internal/invariant"
+import { flattenPluginOptions } from "@vite-hub/internal/contributions"
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs"
 import { mkdir, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { findPackageJSON } from "node:module"
@@ -569,6 +570,25 @@ function flattenPlugins(options: readonly unknown[]): Plugin[] {
   return plugins
 }
 
+function nuxtViteEnvironment(nuxt: NuxtLike): ConfigEnv {
+  return {
+    command: nuxt.options.dev ? "serve" : "build",
+    isPreview: false,
+    isSsrBuild: true,
+    mode: nuxt.options.vite?.mode ?? (nuxt.options.dev ? "development" : "production"),
+  }
+}
+
+async function nuxtConsolePlugins(nuxt: NuxtLike): Promise<Plugin[]> {
+  const config = nuxt.options.vite ?? {}
+  const environment = nuxtViteEnvironment(nuxt)
+  const plugins = flattenPlugins(await flattenPluginOptions(config.plugins))
+  return plugins.filter((plugin) => {
+    if (typeof plugin.apply === "function") return !("vitehub" in plugin) || plugin.apply({ ...config, mode: environment.mode }, environment)
+    return !plugin.apply || plugin.apply === environment.command
+  })
+}
+
 function filterPluginOptions(
   options: readonly PluginOption[],
   keep: (plugin: Plugin) => boolean,
@@ -682,12 +702,7 @@ async function applyNitroConfig(
   deferHint: Exclude<ViteHubHintsConfig[typeof VITEHUB_NUXT_HINTS], true | undefined>,
 ) {
   const incomingNoExternals = typeof nitroConfig.noExternals === "boolean" ? nitroConfig.noExternals : undefined
-  const environment = {
-    command: nuxt.options.dev ? "serve" : "build",
-    isPreview: false,
-    isSsrBuild: true,
-    mode: nuxt.options.vite?.mode ?? (nuxt.options.dev ? "development" : "production"),
-  } as const
+  const environment = nuxtViteEnvironment(nuxt)
   const serverDirs = resolveNuxtServerDirs(nuxt.options)
   const generatedRoot = join(nuxt.options.buildDir, "vitehub")
   let config = mergeConfig({
@@ -1476,7 +1491,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
             : configuredDatabaseDiscoveryRoot,
           discoveryRoot: viteRoot,
           operationResolution: { alias: nuxt.options.alias, root: viteRoot },
-          plugins: nuxt.options.vite?.plugins,
+          plugins: await nuxtConsolePlugins(nuxt),
           projectRoot,
           queueDiscoveryRoot: rootDir,
           rateLimitConfig: consoleRateLimitConfig,
@@ -1619,7 +1634,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
         databaseDiscoveryRoot: configuredDatabaseDiscoveryRoot,
         discoveryRoot: viteRoot,
         operationResolution: { alias: nuxt.options.alias, root: viteRoot },
-        plugins: nuxt.options.vite?.plugins,
+        plugins: await nuxtConsolePlugins(nuxt),
         queueDiscoveryRoot: rootDir,
         get rateLimitConfig() { return consoleRateLimitConfig },
         rateLimitDiscoveryRoot: configuredProjectRoot(viteRoot, options.rateLimit),

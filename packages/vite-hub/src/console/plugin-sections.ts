@@ -5,7 +5,10 @@
 import { consoleContributedSections } from "./contributions.ts"
 import { consoleBuiltinSectionIds, consolePrimitives, resolveConsoleSectionGroup } from "./runtime/sections.ts"
 
-const consoleRouteSegments = ["api", "app-settings", "auth", "env-values", "home", "mcp-client", "rpc", "settings", "team", "team-settings"]
+const consoleRouteIds = [
+  "agent", "api", "app-settings", "auth", "databases-schema", "env-values", "home", "invocation", "mcp-client",
+  "mcp-client-callback", "pending-section", "rpc", "settings", "team", "team-settings",
+]
 
 /**
  * Whether ViteHub uses the section id: a built-in, primitive, or owner section, whether or not this app installs its owner
@@ -17,5 +20,5 @@ export function isReservedConsoleSectionId(id: string): boolean {
     || resolveConsoleSectionGroup(id) !== "more"
     || consolePrimitives.some(primitive => primitive.id === id)
     || consoleContributedSections.has(id)
-    || consoleRouteSegments.includes(id)
+    || consoleRouteIds.includes(id)
 }

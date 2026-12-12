@@ -120,9 +120,23 @@ describe("plugin Console sections in the build", () => {
     expect(without.pluginSections).toBeUndefined()
   })
 
-  it.each(["logs", "comments", "workflows", "team-settings", "app-settings"])("refuses the reserved id %s", async (id) => {
+  it.each(["logs", "comments", "workflows", "team-settings", "app-settings", "agent", "invocation", "databases-schema", "mcp-client-callback", "pending-section"])("refuses the reserved id %s", async (id) => {
     const section = reportsSection({ id, view: { ...reportsSection().view, detail: undefined, operation: `${id}.list` } })
-    await expect(catalogOf([reportsPlugin([section])])).rejects.toMatchObject({ code: "INTERNAL_CONSOLE_SECTION_INVALID" })
+    await expect(catalogOf([reportsPlugin([section])])).rejects.toMatchObject({ code: "INTERNAL_CONSOLE_SECTION_INVALID", message: expect.stringContaining("belongs to ViteHub") })
+  })
+
+  it("refuses a section backed only by CLI operations", async () => {
+    const plugin = reportsPlugin()
+    await expect(catalogOf([{ ...plugin, vitehub: { ...plugin.vitehub, operations: plugin.vitehub.operations.map(entry => ({ ...entry, runtime: false })) } }]))
+      .rejects.toThrow("reports.list")
+  })
+
+  it("defers a missing operation only if its own plugin failed to load", async () => {
+    const missing = { module: "unresolved/operations", load: async () => { throw new Error("Unavailable at build time") } }
+    const plugin = reportsPlugin(undefined, [listReports])
+    await expect(catalogOf([plugin, { name: "other", vitehub: { operations: [missing] } }])).rejects.toThrow("reports.get")
+    const catalog = await catalogOf([{ ...plugin, vitehub: { ...plugin.vitehub, operations: [...plugin.vitehub.operations, missing] } }])
+    expect(catalog.entries).toContain("reports")
   })
 
   it("refuses a section that lists with a write operation", async () => {

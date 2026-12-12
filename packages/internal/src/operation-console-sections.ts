@@ -179,9 +179,9 @@ export function consoleSectionOperationProblem(entry: CollectedConsoleSection, s
 }
 
 /** Throws `INTERNAL_CONSOLE_SECTION_INVALID` for the first section whose operations do not fit it. */
-export function assertConsoleSectionOperations(entries: readonly CollectedConsoleSection[], sources: readonly ConsoleSectionOperationSource[], complete = true): void {
+export function assertConsoleSectionOperations(entries: readonly CollectedConsoleSection[], sources: readonly ConsoleSectionOperationSource[], unresolved?: ReadonlySet<string>): void {
   for (const entry of entries) {
-    const problem = consoleSectionOperationProblem(entry, sources, complete)
+    const problem = consoleSectionOperationProblem(entry, sources, !unresolved?.has(entry.plugin))
     if (problem) throw invalid(entry.plugin, entry.section.id, problem)
   }
 }

@@ -245,16 +245,9 @@ onBeforeUnmount(() => controller?.abort());
                     :title="operationCellTitle(item, column)"
                     :class="{ 'whitespace-nowrap text-muted tabular-nums': column.format === 'datetime', 'whitespace-nowrap': column.format === 'status' }"
                   >
-                    <!-- The button overlay makes the whole row open the item. The theme rings the button itself. -->
-                    <button
-                      v-if="detail && column === openColumn"
-                      type="button"
-                      class="rounded-md text-left after:absolute after:inset-0"
-                      @click="selectRow(itemId(item))"
-                    >{{ operationCell(item, column) }}</button>
                     <!-- Above the row button, so a flip does not open the item. The first column names the row. -->
                     <ConsoleSwitch
-                      v-else-if="column.format === 'switch'"
+                      v-if="column.format === 'switch'"
                       class="relative"
                       size="sm"
                       :model-value="operationValue(item, column.key) === true"
@@ -262,12 +255,15 @@ onBeforeUnmount(() => controller?.abort());
                       :aria-label="`${column.label}: ${operationCell(item, view.columns[0] ?? column)}`"
                       @update:model-value="flip(item, column, $event === true)"
                     />
-                    <template v-else-if="column.format === 'status' && operationStatus(item, column)">
-                      <Status :tone="operationStatus(item, column)!.tone" :label="operationStatus(item, column)!.label" />
-                    </template>
-                    <!-- Above the row button, so the tooltip with the exact time opens on hover. -->
-                    <span v-else-if="column.format === 'datetime' && operationTime(item, column)" class="relative"><ConsoleRelativeTime :value="operationTime(item, column)!" /></span>
-                    <template v-else>{{ operationCell(item, column) }}</template>
+                    <component
+                      :is="detail && column === openColumn ? 'button' : 'span'"
+                      v-else
+                      v-bind="detail && column === openColumn ? { type: 'button', class: 'rounded-md text-left after:absolute after:inset-0', onClick: () => selectRow(itemId(item)) } : {}"
+                    >
+                      <Status v-if="column.format === 'status' && operationStatus(item, column)" :tone="operationStatus(item, column)!.tone" :label="operationStatus(item, column)!.label" />
+                      <span v-else-if="column.format === 'datetime' && operationTime(item, column)" class="relative"><ConsoleRelativeTime :value="operationTime(item, column)!" /></span>
+                      <template v-else>{{ operationCell(item, column) }}</template>
+                    </component>
                   </td>
                   <td v-if="hasActions && !readOnly" class="px-2 py-1 text-right align-top whitespace-nowrap">
                     <!-- Above the row button, so an action does not open the item. -->

@@ -103,7 +103,7 @@ function checkElement(id: string, value: unknown, elements: Record<string, unkno
 export function checkConsoleViewSpec(value: unknown, components: readonly ConsoleViewSpecComponent[] = consoleDetailSpecComponents): ConsoleViewSpecCheck {
   const view = record(value)
   const elements = record(view?.elements)
-  if (!view || !elements || typeof view.root !== "string") return { ok: false, reason: "a spec is `{ root, elements }`." }
+  if (!view || !elements || typeof view.root !== "string" || !view.root) return { ok: false, reason: "a spec is `{ root, elements }`." }
   const key = Object.keys(view).find(key => key !== "root" && key !== "elements")
   if (key) return { ok: false, reason: `a spec has only \`root\` and \`elements\`, not \`${key}\`.` }
   if (!Object.hasOwn(elements, view.root)) return { ok: false, reason: `the root ${JSON.stringify(view.root)} is not an element of the spec.` }
@@ -116,7 +116,7 @@ export function checkConsoleViewSpec(value: unknown, components: readonly Consol
   }
   let remaining = maxNodes
   const visit = (id: string, ancestors: Set<string>): boolean => {
-    if (--remaining < 0 || ancestors.size > maxDepth || ancestors.has(id)) return false
+    if (--remaining < 0 || ancestors.size >= maxDepth || ancestors.has(id)) return false
     const next = new Set([...ancestors, id])
     return parsed[id]!.children?.every(child => visit(child, next)) ?? true
   }

@@ -63,15 +63,18 @@ export async function assertUniqueOperationNames(contributions: readonly Collect
 async function loadOperationSources(contributions: readonly CollectedOperationContribution[], resolution?: OperationModuleResolution) {
   const { loadConsoleOperations } = await import("./operation-modules.ts")
   const loaded = await loadOperationContributions(contributions, resolution)
+  const unresolved = new Set<string>()
   const sources = [
-    { operations: await loadConsoleOperations(), plugin: "vite-hub" },
+    { operations: await loadConsoleOperations(), plugin: "vite-hub", runtime: true },
     ...contributions.flatMap((contribution, index) => {
       const result = loaded[index]!
-      return result.status === "fulfilled" ? [{ operations: result.value, plugin: contribution.plugin }] : []
+      if (result.status === "fulfilled") return [{ operations: result.value, plugin: contribution.plugin, runtime: contribution.runtime !== false }]
+      if (contribution.runtime !== false) unresolved.add(contribution.plugin)
+      return []
     }),
   ]
   createOperationRegistry(sources)
-  return { complete: loaded.every(result => result.status === "fulfilled"), sources }
+  return { sources: sources.filter(source => source.runtime), unresolved }
 }
 
 /**
@@ -176,8 +179,10 @@ export async function discoverConsoleBuildCatalog(options: ConsoleSectionDiscove
   const plugins = await flattenPluginOptions(options.plugins)
   const contributed = await collectOperationContributions(plugins)
   const pluginSections = await collectOperationConsoleSections(plugins, isReservedConsoleSectionId)
-  const loaded = contributed.length ? await loadOperationSources(contributed, pluginSections.length ? options.operationResolution : undefined) : { complete: true, sources: [] }
-  assertConsoleSectionOperations(pluginSections, loaded.sources, loaded.complete)
+  if (contributed.length || pluginSections.length) {
+    const { sources, unresolved } = await loadOperationSources(contributed, pluginSections.length ? options.operationResolution : undefined)
+    assertConsoleSectionOperations(pluginSections, sources, unresolved)
+  }
   for (const { section } of pluginSections) {
     content[section.id] = { kind: "operation-view" }
     sectionOverrides[section.id] = section

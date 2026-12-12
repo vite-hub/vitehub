@@ -23,10 +23,10 @@ const detail: ConsoleSpecDetail = {
     },
   },
 }
-const details: ConsoleContributedSection = {
+const details = {
   id: "reports", description: "Published reports.", icon: "i-vitehub-bundle", label: "Reports",
   view: { kind: "operation-view", operation: "reports.list", columns: [{ label: "Title", key: "title" }], notice: "Published reports.", detail },
-}
+} satisfies ConsoleContributedSection
 const rows = [{ id: "week", title: "Weekly sales" }]
 const weekly = { summary: "Last week", metrics: [{ name: "Sales", count: 42 }] }
 
@@ -38,7 +38,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function openReports(query = "") {
+async function openReports(query = "", section: ConsoleContributedSection = details) {
   vi.stubGlobal("fetch", operationRpcFetch(async (_url: string, init: RequestInit) => {
     const { operation, input } = operationRpcRequest(init.body)
     const value: unknown = await request(operation, input, init.signal)
@@ -48,7 +48,7 @@ async function openReports(query = "") {
   await router.push("/reports" + query)
   const wrapper = mount(OperationView, {
     attachTo: document.body,
-    props: { details, definitionsBase: "/definitions", sectionsBase: "/sections" },
+    props: { details: section, definitionsBase: "/definitions", sectionsBase: "/sections" },
     global: { plugins: [router], stubs: { ConsolePageHeader: true, ConsolePageToolbar: true, ConsoleSearch: true, Icon: true } },
   })
   unmount = () => wrapper.unmount()
@@ -77,6 +77,14 @@ describe("a plugin section", () => {
     spec.elements.body!.repeat = { statePath: "/metrics" }
     expect(fitsConsoleView(spec, { metrics: Array(22).fill(0) })).toBe(true)
     expect(fitsConsoleView(spec, { metrics: Array(23).fill(0) })).toBe(false)
+  })
+
+  it.each(["status", "datetime"] as const)("keeps the %s format inside the row button", async (format) => {
+    request.mockResolvedValueOnce([{ id: "week", value: format === "status" ? "done" : 0 }])
+    const { wrapper } = await openReports("", { ...details, view: { ...details.view, columns: [{ key: "value", label: "Value", format }] } })
+    const button = wrapper.get("tbody button")
+    if (format === "status") expect(button.text()).toBe("Done")
+    else expect(button.get("time").attributes("datetime")).toBe("1970-01-01T00:00:00.000Z")
   })
 
   it("opens a row with item, shows the read result, and restores it with Back", async () => {
