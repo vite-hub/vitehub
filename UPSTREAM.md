@@ -102,6 +102,12 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | --- | --- | --- | --- |
 | `packages/database/src/nuxt.ts` | `hubDatabase` | [`defineVitestProject` config discovery](https://github.com/nuxt/test-utils/blob/v4.4.0/src/config.ts) | Nuxt Test Utils stops calling `nitro:config` for config discovery, or provides a public flag to tell discovery from a build. |
 
+### onmax/comark-ui
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/docs/src/nuxt.ts` | `optionalKatexPlugin` | Not reported (`comark-mathml` 0.14.6 minifies `const KATEX = "katex"` into `` import(/* @vite-ignore */ `katex`) ``, so Rolldown fails when `katex` is not installed). | The lowest supported `comark-ui` depends on a `comark-mathml` release that keeps the optional `katex` import opaque to Rolldown. |
+
 ## Upstream closed, remove after the fix is in the lowest supported version
 
 The upstream work is finished or replaced. Check the lowest supported version of the dependency, as the rules above say.
@@ -119,7 +125,7 @@ The latest Nitro release is `v3.0.261103-rc` (2026-11-03). It is older than ever
 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
-| `packages/agent/src/vite.ts` | `resolveWorkerPackageAliases` | [pkce-challenge#50](https://github.com/crouchcd/pkce-challenge/pull/50) (merged 2026-07-30) | The lowest supported `@ai-sdk/mcp` depends on `pkce-challenge` 6.0.1 or newer, which has a `workerd` export. `pkce-challenge` 6.0.1 is released, but `@ai-sdk/mcp` 2.0.114 still depends on `^5.0.1`, and ViteHub pins `@ai-sdk/mcp` `2.0.103`. |
+| `packages/agent/src/vite.ts` | `resolveWorkerPackageAliases` | [pkce-challenge#50](https://github.com/crouchcd/pkce-challenge/pull/50) (merged 2026-07-30) | The lowest supported `@ai-sdk/mcp` depends on `pkce-challenge` 6.0.1 or newer, which has a `workerd` export. `pkce-challenge` 6.0.1 is released, but `@ai-sdk/mcp` 2.0.114 still depends on `^5.0.1`, and ViteHub pins `@ai-sdk/mcp` `2.0.114`. |
 
 ### nuxt/ui
 

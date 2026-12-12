@@ -56,16 +56,14 @@ describe("landing demos", () => {
     const raw = toRawMarkdown(expandLandingDemos(pageOf(key)));
     const { tabs } = demoTabs(landingDemos[key]);
     for (const { path, code } of demoPanes(tabs)) {
-      expect(raw).toContain(`[${path}]`);
-      expect(raw).toContain(code);
+      expect(raw).toContain(`[${path}]\n${code}\n\`\`\``);
     }
   });
 
-  it.each(["gateways", "forge"] as const)("includes the %s demo files in plain Markdown", (key) => {
+  it.each(["gateways", "forge", "auth"] as const)("includes the %s demo files in plain Markdown", (key) => {
     const raw = toRawMarkdown(expandLandingDemos(pageOf(key)));
     for (const { path, code } of landingDemos[key].files) {
-      expect(raw).toContain(`[${path}]`);
-      expect(raw).toContain(code);
+      expect(raw).toContain(`[${path}]\n${code}\n\`\`\``);
     }
   });
 
