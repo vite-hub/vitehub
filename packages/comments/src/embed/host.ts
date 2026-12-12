@@ -39,7 +39,9 @@ function rememberedAny(): boolean {
       if (sessionStorage.key(index)?.startsWith(hintPrefix)) return true
     }
   }
-  catch {}
+  catch {
+    // Storage may be disabled; treat as no remembered hint.
+  }
   return false
 }
 
@@ -47,7 +49,9 @@ function remember(key: string): void {
   try {
     sessionStorage.setItem(key, "1")
   }
-  catch {}
+  catch {
+    // Storage may be disabled; remembering the embed hint is best-effort.
+  }
 }
 
 function connect(consoleOrigin: string, projectId: string): Promise<EmbedFrame> {

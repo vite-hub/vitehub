@@ -17,6 +17,7 @@ This table lists what each host supports. `useQueue(name).capabilities` reports 
 | `deadLetter` | Yes. `deadLetter` sets `dead_letter_queue`. | No. Netlify has no dead letter queue. | No. Vercel stops a job after `maxDeliveries`. | No. Read dead jobs with `jobs.list()`. | No. Read dead jobs with `jobs.list()`. |
 | `delay` | 24h | 365d | 7d | Unlimited | Unlimited |
 | `idempotency` | Yes, with a Default Database. `dedupeFor` sets the window of a key. | No. Each send makes a new event. | Yes. `dedupeFor` can be up to 24 hours or the `retention`. | Yes. `dedupeFor` holds a key after the job has run. | Yes. `dedupeFor` holds a key after the job has run. |
+| `jobClaims` | No. Cloudflare does not expose active worker claims. | No. Netlify does not expose active worker claims. | No. Vercel does not expose active worker claims. | Yes. Running jobs include `claim` with `claimedAt` and `holder`. | Yes. Running jobs include `claim` with `claimedAt`, `expiresAt`, and `holder`. |
 | `jobs` | No. Read jobs in the Cloudflare dashboard. | No. Read events in the Netlify UI. | No. Read jobs in the Vercel dashboard. | Yes | Yes |
 | `region` | No. Cloudflare picks the location. | No. Netlify uses the region of the site. | Yes | No. The local driver runs in this process. | No. The postgres driver uses one database. |
 | `retention` | No. Cloudflare sets it on the queue. | No. Netlify keeps an event until it runs. | Yes | No. The local driver keeps a job until it runs. | No. The postgres driver keeps a job until it runs. |
@@ -176,5 +177,7 @@ Do not import generated files in app code.
 - Two Cloudflare Previews that bind one queue name send to the same queue ([Resources and isolation](https://developers.cloudflare.com/workers/previews/resources/)).
 - For a Preview, declare queue producers in `previews.queues.producers` of your Wrangler config. ViteHub does not write that block, and Cloudflare accepts no consumers there ([Previews configuration](https://developers.cloudflare.com/workers/previews/configuration/)).
 - For a separate preview Worker, set `queue.namePrefix` in its build.
+
+See [Tidepool](https://github.com/vite-hub/tidepool) for four queues that run on Cloudflare, Vercel, and Docker.
 
 Read [Preview deployments share data](/docs/development/provisioning#preview-deployments-share-data).
