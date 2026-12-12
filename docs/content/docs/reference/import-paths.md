@@ -118,6 +118,9 @@ the same behavior.
 | `vite-hub/comments/anchor`, `vite-hub/comments/database`, and `vite-hub/comments/runtime` | Browser pin anchors, the Comments tables, and the API handler and Nitro plugin that generated output imports. |
 | `vite-hub/comments/client`, `vite-hub/comments/rpc`, `vite-hub/comments/server`, and `vite-hub/comments/database/postgres` | The operations browser client and anchors, RPC transport, server runtime, and Postgres tables. |
 | `vite-hub/comments/testing` | `createMemoryTransport()`: comments in memory, for tests and examples. |
+| `vite-hub/compress` | [`createCompressor()`](/docs/compress/server-api): standalone HTTP response compression (`zstd`, `br`, `gzip`) and weak ETag / `304` handling for Fetch responses. Re-exports `@vite-hub/compress`. |
+| `vite-hub/compress/url` | [`encodeUrlState()` and `decodeUrlState()`](/docs/compress/url-state): synchronous deflated base64url JSON codecs with a decompression byte cap. Re-exports `@vite-hub/compress/url`. |
+| `vite-hub/compress/vue` | [`useUrlState()`](/docs/compress/url-state): Vue composable that syncs reactive state with a compressed query or hash parameter. Re-exports `@vite-hub/compress/vue`; auto-imported in Nuxt when `@vite-hub/compress` is installed. |
 | `vite-hub/page/pill.js` | The page pill of ViteHub's page tools as a classic browser script that declares `ViteHubPagePill`, for a page script of your own to paste in as text, for example with a Vite `?raw` import. It has no module exports. |
 | `vite-hub/connections`, `vite-hub/connections/google`, and `vite-hub/connections/server` | Connection Definitions and `createConnectionsHandler()` (the management and OAuth routes that `connections.management` mounts), the Google preset with typed Gmail Operations, and runtime access. |
 | `vite-hub/connections/chatgpt` | The `chatgpt()` Connection provider for signing in with a ChatGPT plan. |
@@ -189,6 +192,10 @@ the same behavior.
 | `vite-hub/sync/runtime` | `createSyncHandler()`, which the generated Sync route calls, and `installedSync()`. Apps do not import it. Re-exports `@vite-hub/sync/runtime`. |
 | `vite-hub/sync/vue` | `useSync()`: the reactive rows and writes of a Sync table. Re-exports `@vite-hub/sync/vue`; auto-imported in Nuxt. |
 | `vite-hub/ui`, `vite-hub/ui/headless`, and `vite-hub/ui/styles.css` | Every AI interface component, headless message scrolling, and default styles. |
+| `vite-hub/ui/styles/chat.css` | Styles for chat sessions, messages, the prompt input, and traces. |
+| `vite-hub/ui/styles/comments.css` | Styles for the Comments overlay. |
+| `vite-hub/ui/styles/core.css` | Shared tokens and styles for common parts such as status, copy buttons, code views, and Markdown. |
+| `vite-hub/ui/styles/workspace.css` | Styles for Workspace parts, including the file tree, code view, and terminal. |
 | `vite-hub/ui/markdown-editor` | `MarkdownEditor` with uploads to Blob. Kept out of the root import, so it loads Tiptap only where you use it. |
 | `vite-hub/ui/workspace` | The workspace parts, `Workspace`, and the `webContainer()` and `render()` runners, outside the root so a chat page never loads CodeMirror or xterm. |
 | `vite-hub/ui/motion` | The motion layer without Vue: `installMotion()` for a page or a shadow root, the spring engine, reduced motion, and `defineMotionEffect()`. |

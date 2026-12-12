@@ -37,6 +37,16 @@ async function openThread(page, x, y) {
 
 const near = (actual, expected, label) => assert.ok(Math.abs(actual - expected) < 1.5, `${label}: ${actual} is not ${expected}`)
 
+const paste = (field, text, file = false) => field.evaluate((element, { text, file }) => {
+  const data = new DataTransfer()
+  data.setData("text/plain", text)
+  if (file) data.items.add(new File(["<svg xmlns='http://www.w3.org/2000/svg'/>"], "sample.svg", { type: "image/svg+xml" }))
+  const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true })
+  Object.defineProperty(event, "clipboardData", { value: data })
+  element.dispatchEvent(event)
+  return event.defaultPrevented
+}, { text, file })
+
 for (const [name, type] of [["chromium", chromium], ["firefox", firefox], ["webkit", webkit]]) {
   describe(name, async () => {
     const browser = await type.launch()
@@ -51,6 +61,121 @@ for (const [name, type] of [["chromium", chromium], ["firefox", firefox], ["webk
       await page.goto(`${base}?view=${view}`)
       return { page, errors }
     }
+
+    test("measures the shared composer, thread and rail and follows viewport changes", async () => {
+      const { page, errors } = await open("cards")
+      const composer = page.getByLabel("New comment", { exact: true })
+      const thread = page.getByRole("dialog", { name: "Comment thread", exact: true })
+      const rail = page.getByRole("dialog", { name: "Rail" })
+      const style = (locator, property) => locator.evaluate((element, key) => getComputedStyle(element)[key], property)
+      const field = composer.locator("textarea")
+      await field.waitFor()
+      assert.equal(await field.getAttribute("placeholder"), "Comment, ↵ to send")
+      assert.equal(await field.evaluate(el => el.matches(":focus")), false)
+      assert.equal(await style(composer, "left"), "116px")
+      assert.equal(await style(composer, "top"), "100px")
+      assert.equal(await style(composer, "width"), "288px")
+      assert.equal(await style(composer, "transformOrigin"), "0px 14px")
+      assert.equal(await style(composer, "borderRadius"), "6px 18px 18px")
+      assert.equal(await style(composer, "animationDuration"), "0.15s")
+      assert.equal(await style(composer, "maxHeight"), "none")
+      const shadow = await style(composer, "boxShadow")
+      assert.match(shadow, /0\.06\) 0px 0px 0px 1px/)
+      assert.match(shadow, /0\.06\) 0px 2px 4px/)
+      assert.match(shadow, /0\.18\) 0px 10px 24px -6px/)
+      await field.focus()
+      assert.match(await style(composer, "boxShadow"), /0\.22\)/)
+      await field.blur()
+      await page.evaluate(() => document.documentElement.style.colorScheme = "dark")
+      assert.match(await style(composer, "boxShadow"), /255, 255, 255, 0\.1\)/)
+      await shot(page, "shared-card-dark")
+      await page.evaluate(() => document.documentElement.style.colorScheme = "light")
+      assert.equal(await style(thread, "width"), "340px")
+      assert.equal(await style(thread, "borderRadius"), "6px 16px 16px")
+      assert.equal(await style(thread, "borderTopWidth"), "1px")
+      assert.match(await style(thread, "boxShadow"), /0px 10px 15px -3px/)
+      assert.equal(await style(thread, "maxHeight"), "448px")
+      assert.equal(await style(thread, "animationDuration"), "0.18s")
+      assert.equal(await style(thread.locator("[data-slot=comment-thread-title]"), "fontSize"), "12px")
+      assert.equal(await style(thread.locator("[data-slot=comment-reply-author]").first(), "fontSize"), "13px")
+      assert.equal(await style(thread.locator("[data-slot=avatar-stack-item]").first(), "width"), "18px")
+      assert.equal(await style(thread.locator("[data-slot=comment-thread-header] > button").first(), "minHeight"), "28px")
+      assert.equal(await style(thread.locator("[data-slot=comment-reply] [data-slot=markdown]").first(), "fontSize"), "13px")
+      assert.equal(await style(rail, "width"), "220px")
+      assert.equal(await style(rail, "borderRadius"), "12px")
+      await shot(page, "shared-card")
+      await page.setViewportSize({ width: 390, height: 600 })
+      await page.waitForFunction(() => document.querySelector("[data-slot=comment-card]").style.top === "136px")
+      assert.equal(await style(thread, "maxHeight"), "360px")
+      await page.emulateMedia({ reducedMotion: "reduce" })
+      assert.equal(await style(thread, "animationName"), "none")
+      assert.equal(await style(composer, "animationName"), "none")
+      await page.emulateMedia({ reducedMotion: "no-preference" })
+      const leave = await thread.evaluate(async element => {
+        element.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+        await Promise.resolve()
+        return getComputedStyle(element).animationDuration
+      })
+      assert.equal(leave, "0.12s")
+      await thread.waitFor({ state: "detached" })
+      assert.deepEqual(errors, [])
+      await page.close()
+    })
+
+    test("sends plain pasted text up to the field limit and keeps files for the next send", async () => {
+      const { page, errors } = await open("cards")
+      const composer = page.getByLabel("New comment", { exact: true })
+      const field = composer.locator("textarea")
+      await field.fill("abc")
+      await field.evaluate(element => {
+        element.maxLength = 6
+        element.setSelectionRange(1, 2)
+      })
+      for (const link of ["See https://example.org", "mailto:help@example.org", "[See the guide](/docs/guide)"]) {
+        assert.equal(await paste(field, link), false)
+        assert.equal(await page.locator("body").getAttribute("data-sent"), null)
+      }
+      assert.equal(await paste(field, "x\r\ny😀"), true)
+      await page.waitForFunction(() => document.body.dataset.sent === "ax\nyc")
+      await paste(field, "photo", true)
+      await composer.locator("[data-expanded]").waitFor()
+      assert.equal(await page.locator("body").getAttribute("data-sent"), "ax\nyc")
+      assert.equal(await field.getAttribute("placeholder"), "Add a note (optional)")
+      assert.equal(await composer.evaluate(el => getComputedStyle(el).maxHeight), "384px")
+      assert.equal(await composer.evaluate(el => getComputedStyle(el).overflowY), "auto")
+      assert.deepEqual(errors, [])
+      await page.close()
+    })
+
+    test("sends pasted text without a mention that the paste replaced", async () => {
+      const { page, errors } = await open("cards")
+      const field = page.getByLabel("New comment", { exact: true }).locator("textarea")
+      await field.fill("@An")
+      await page.getByRole("option", { name: "Ana Ruiz" }).click()
+      assert.equal((await field.inputValue()).trim(), "@Ana Ruiz")
+      await field.selectText()
+      assert.equal(await paste(field, " Replacement "), true)
+      await page.waitForFunction(() => document.body.dataset.sent === "Replacement")
+      assert.equal(await page.locator("body").getAttribute("data-mentions"), "[]")
+      assert.deepEqual(errors, [])
+      await page.close()
+    })
+
+    test("keeps a tall thread within the vertical insets and scrolls messages", async () => {
+      const { page, errors } = await open("tall-card", { width: 800, height: 600 })
+      await page.emulateMedia({ reducedMotion: "reduce" })
+      const thread = page.getByRole("dialog", { name: "Comment thread", exact: true })
+      await page.waitForFunction(() => document.querySelector('[data-kind="thread"]').style.top === "80px")
+      const box = await thread.boundingBox()
+      near(box.y, 80, "top")
+      near(box.y + box.height, 400, "bottom")
+      assert.equal(await thread.locator("[data-slot=comment-thread-messages]").evaluate(element => {
+        element.scrollTop = element.scrollHeight
+        return element.scrollTop > 0
+      }), true)
+      assert.deepEqual(errors, [])
+      await page.close()
+    })
 
     test("the browser supports CSS anchor positioning", async () => {
       const { page } = await open("comments")

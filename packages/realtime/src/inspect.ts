@@ -5,6 +5,16 @@ import type { ViteHubDefinitionField, ViteHubDefinitionSummary } from "@vite-hub
 import type { ESTree, parseSync } from "vite"
 import type { DiscoveredRealtimeDefinition } from "./types.ts"
 
+export { inspectRealtimeBus } from "./bus-status.ts"
+export type {
+  InspectRealtimeBusOptions,
+  RealtimeBusConnectionStatus,
+  RealtimeBusDriver,
+  RealtimeBusScope,
+  RealtimeBusSource,
+  RealtimeBusStatus,
+} from "./bus-status.ts"
+
 export type RealtimeInspectionDriver = "auto" | "cloudflare" | "memory" | "node" | "postgres" | "redis" | "unsupported"
 
 const driverLabels: Record<RealtimeInspectionDriver, string> = {

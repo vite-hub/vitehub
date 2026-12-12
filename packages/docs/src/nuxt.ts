@@ -1,5 +1,4 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs"
-import { readdir, readFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { reportViteHubHint, startViteHubHints } from "@vite-hub/internal/hints"
@@ -24,7 +23,6 @@ import {
 } from "@nuxt/kit"
 import { findContentEntry } from "@vite-hub/source/vite"
 import { vitehubTheme } from "./vitehub-theme.ts"
-import { sizeOf } from "comark-zoom/size"
 import { defu } from "defu"
 import { formatDiagnostic } from "nostics"
 import { addRoute, createRouter, findAllRoutes, routeToRegExp } from "rou3"
@@ -45,6 +43,7 @@ import { docsContentSource, docsReportDetails, docsReportUrl } from "./agent-cop
 import { docsMount, replacesDocsPage } from "./page.ts"
 import { docsRedirectError, docsRedirectProblems, docsRedirects, docsServerRoutes, type DocsRouteRule, type DocsServerRoute } from "./redirects.ts"
 import { comarkStylesheets, extractDocsContentClasses, kitStylesheet } from "./docs-styles.ts"
+import { publicImageSizes } from "./public-image-sizes.ts"
 import { docsErrorDiagnostics } from "./error-diagnostics.ts"
 import { docsSeoError, docsSeoHints, docsSeoProblems, docsSitemapPaths, readDocsSeoPage, type DocsSeoPage } from "./seo-audit.ts"
 import { docsAppConfigUi, docsThemeAdditions, docsThemeScope, docsUi, type DocsThemeUi } from "./theme.ts"
@@ -55,7 +54,6 @@ import type { Nuxt, PublicRuntimeConfig } from "nuxt/schema"
 
 import type { DocsContentSnapshot, DocsSourceInput } from "./manifest.ts"
 import type { DocsSectionFile } from "./schema.ts"
-import type { DocsImageSizes } from "./markdown.ts"
 import type { DocsManifest, DocsPage } from "./types.ts"
 
 export type { DocsThemeScope } from "./theme.ts"
@@ -304,6 +302,7 @@ interface NitroOptions {
   alias?: Record<string, string>
   handlers?: Array<{ route: string, method?: string, handler: string }>
   virtual?: Record<string, string | (() => string | Promise<string>)>
+  rollupConfig?: { plugins?: unknown }
   publicAssets?: Array<{ baseURL?: string, dir: string, fallthrough?: boolean, maxAge?: number }>
   prerender?: { crawlLinks?: boolean, autoSubfolderIndex?: boolean, routes?: string[], ignore?: Array<string | RegExp | ((path: string) => boolean | null | undefined)> }
 }
@@ -406,6 +405,9 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     const articleLayout = ownsApp ? "default" : "docs-article"
     nuxt.options.alias["#docs/shell"] = addTemplate({ filename: "docs/shell.mjs", write: true, getContents: () => `export const ownsApp = ${ownsApp}\nexport const articleLayout = ${JSON.stringify(articleLayout)}\n` }).dst
     addTemplate({ filename: "docs/shell.d.mts", write: true, getContents: () => `export declare const ownsApp: boolean\nexport declare const articleLayout: ${JSON.stringify(articleLayout)}\n` })
+    nuxt.hook("vite:extend", ({ config }) => {
+      (config.plugins ??= []).push(optionalKatexPlugin())
+    })
     const stylesDir = join(nuxt.options.buildDir, "docs/styles")
     const comarkCss = comarkStylesheets(import.meta.url)
     const kitCss = kitStylesheet(dependency("@vite-hub/kit/styles/default.scoped.css"))
@@ -1066,6 +1068,14 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
         "#docs/manifest": manifestFile, "#docs/content": contentFile, "#docs/parser": parserFile, "#docs/example-sources": exampleSourcesFile, "#docs/image-sizes": imageSizesFile, "#docs/agent": agentFile,
         "mocked-exports/proxy": mockedExportsProxy(),
       }
+      const existingPlugins = nitro.rollupConfig?.plugins
+      nitro.rollupConfig = {
+        ...nitro.rollupConfig,
+        plugins: [
+          ...Array.isArray(existingPlugins) ? existingPlugins : existingPlugins ? [existingPlugins] : [],
+          optionalKatexPlugin(),
+        ],
+      }
       const stores = [...sourceDirs ? sourceDirs.map((dir, index) => ({ name: `docs-${index}`, dir })) : [{ name: "docs", dir: contentDir }], { name: "docs-agent", dir: agentDir }]
       const order = () => docsManifestPages(manifest).flatMap((page): Array<[string, string]> => [[page.source ?? "docs", page.file], ["docs-agent", `${docsContentSource(page)}/${page.file}`]])
       nitro.virtual = {
@@ -1137,22 +1147,6 @@ function setDocsHead(head: Nuxt["options"]["app"]["head"], siteName: string): vo
   head.titleTemplate ??= `%s · ${siteName}`
 }
 
-const pictures = /\.(?:avif|gif|jpe?g|png|svg|webp)$/i
-
-async function publicImageSizes(dirs: string[]): Promise<DocsImageSizes> {
-  const sizes: Record<string, [number, number]> = {}
-  for (const dir of dirs) {
-    if (!existsSync(dir)) continue
-    for (const file of await readdir(dir, { recursive: true })) {
-      const path = encodeURI(`/${file.split(sep).join("/")}`)
-      if (!pictures.test(file) || sizes[path]) continue
-      const size = await sizeOf(await readFile(join(dir, file)))
-      if (size) sizes[path] = [size.width, size.height]
-    }
-  }
-  return sizes
-}
-
 function hasAppComponent(srcDirs: string[], extensions: string[]): boolean {
   return srcDirs.some(dir => ["app", "App"].some(name => extensions.some(extension => existsSync(join(dir, `${name}${extension}`)))))
 }
@@ -1198,6 +1192,26 @@ function readPackageName(file: string): string | undefined {
   const raw: unknown = JSON.parse(readFileSync(file, "utf8"))
   const parsed = v.safeParse(packageNameSchema, raw)
   return parsed.success ? parsed.output.name : undefined
+}
+
+const missingKatexId = "\0vite-hub:docs-missing-katex"
+
+function optionalKatexPlugin() {
+  return {
+    name: "vite-hub:docs-optional-katex",
+    async resolveId(
+      this: { resolve: (source: string, importer?: string, options?: { skipSelf?: boolean }) => Promise<{ id: string } | null> },
+      source: string,
+      importer?: string,
+    ) {
+      if (source !== "katex") return null
+      return await this.resolve(source, importer, { skipSelf: true }) ?? missingKatexId
+    },
+    load(id: string) {
+      if (id === missingKatexId) return "throw new Error(\"katex is not installed\")\n"
+      return null
+    },
+  }
 }
 
 function stylesheet(name: string): string {
