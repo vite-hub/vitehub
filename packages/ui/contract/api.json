@@ -6205,7 +6205,7 @@
       "source": "src/workspace/workspace-guide.ts",
       "props": [
         {
-          "name": "hideProgress",
+          "name": "progressInBar",
           "type": "boolean | undefined",
           "required": false,
           "default": "false"

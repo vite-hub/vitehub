@@ -6,7 +6,7 @@
  */
 @layer components {
   :where(:root, [class^="vh-ws-"], [class*=" vh-ws-"]) {
-    --vh-ws-r-card: var(--vh-ui-radius, calc(var(--radius, 0.25rem) * 2));
+    --vh-ws-r-card: var(--vh-radius);
     --vh-ws-r-control: calc(var(--vh-ws-r-card) * 0.75);
     --vh-ws-r-floating: calc(var(--vh-ws-r-card) * 1.5);
     --vh-ws-font-mono: var(--font-mono, "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);

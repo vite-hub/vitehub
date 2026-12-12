@@ -82,6 +82,12 @@ describe("WorkspaceGuide", () => {
     expect(wrapper.get(".vh-ws-guide-content").html()).toContain("<p>**not Markdown**</p>");
   });
 
+  it("does not repeat the step count when it is shown in the bar", () => {
+    const wrapper = mount(WorkspaceGuide, { global, props: { progressInBar: true, step: 1, steps } });
+    expect(wrapper.find(".vh-ws-guide-kicker").exists()).toBe(false);
+    expect(wrapper.get("h2.vh-ws-guide-title").text()).toBe("Translate it");
+  });
+
   it("puts Back and Next in the footer, after the text", async () => {
     const step = ref(0);
     const wrapper = mount(defineComponent({

@@ -399,7 +399,7 @@ const WorkspaceSession = defineComponent({
         }),
         status: () => h(WorkspaceStatus, { cursor: cursor.value, path: selected.value }),
         guide: config.steps.length
-          ? () => h(WorkspaceGuide, { hideProgress: true, step: props.step, steps: config.steps, "onUpdate:step": (step: number) => emit("update:step", step) }, {
+          ? () => h(WorkspaceGuide, { progressInBar: true, step: props.step, steps: config.steps, "onUpdate:step": (step: number) => emit("update:step", step) }, {
               default: () => slots.guide?.(slotProps),
             })
           : slots.guide && (() => slots.guide?.(slotProps)),
