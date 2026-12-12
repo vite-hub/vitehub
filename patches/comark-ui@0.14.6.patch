@@ -12,7 +12,7 @@ new file mode 100644
 index 0000000..b48fb82
 --- /dev/null
 +++ b/dist/vue-plugins.mjs
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,53 @@
 +import { preset } from "./index.mjs";
 +import badge from "comark-badge";
 +import bundle from "comark-bundle";
@@ -37,12 +37,13 @@ index 0000000..b48fb82
 +import mark from "comark-mark";
 +import math from "comark-mathml";
 +import media from "comark-media";
-+import mermaid from "comark-pele";
++import { t as mermaid } from "./dist-CNa4wRw_.mjs";
 +import metrics from "comark-metrics";
 +import motion from "comark-motion";
 +import outline from "comark-outline";
 +import properties from "comark-properties";
 +import qr from "comark-qr";
++import social from "comark-social";
 +import sources from "comark-sources";
 +import steps from "comark-steps";
 +import table from "comark-table";
@@ -55,7 +56,7 @@ index 0000000..b48fb82
 +	badge, bundle, cards, carousel, cast, charts, chips, code, codeNotes, colors,
 +	details, diagrams, embed, fields, fileTree, gitGraph, icon, magicMove, mark,
 +	math, media, mermaid, metrics, motion, outline, properties, qr, sources,
-+	steps, table, tabs, tests, time, zoom
++	social, steps, table, tabs, tests, time, zoom
 +};
 +const parser = {
 +	...Object.fromEntries(Object.entries(parts).map(([name, plugin]) => [name, { default: plugin }])),
@@ -75,5 +76,5 @@ index a8b480a..312167a 100644
      "./vue/lazy": "./dist/vue-lazy.mjs",
 +    "./vue/plugins": "./dist/vue-plugins.mjs",
      "./package.json": "./package.json",
+     "./pele": "./dist/pele.mjs",
      "./shiki": "./dist/highlighter.mjs",
-     "./skills": "./dist/skills.mjs",
