@@ -36,7 +36,7 @@ describe("landing demos", () => {
       }
     });
     expect(named.sort()).toEqual([...keys].sort());
-    expect(keys).toHaveLength(33);
+    expect(keys).toHaveLength(34);
   });
 
   it.each(keys)("%s: is the demo of its own landing page", (key) => {
@@ -58,6 +58,20 @@ describe("landing demos", () => {
       expect(raw).toContain(`[${path}]`);
       expect(raw).toContain(code);
     }
+  });
+
+  it("includes the Email route, template, and Resend configs in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("email")));
+    expect(raw).toContain("```ts [server/api/welcome.post.ts]");
+    expect(raw).toContain("```md [server/emails/welcome.md]");
+    for (const { code } of landingDemos.email.files) expect(raw).toContain(code);
+    expect(raw).toContain(`\`\`\`ts [vite.config.ts]\n${landingDemos.email.config?.vite}`);
+    expect(raw).toContain(`\`\`\`ts [nuxt.config.ts]\n${landingDemos.email.config?.nuxt}`);
+  });
+
+  it("includes the runnable Daemon example in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("daemon")));
+    expect(raw).toContain(`\`\`\`ts [server/daemons/stream-reader.ts]\n${landingDemos.daemon.files[0]!.code}\n\`\`\``);
   });
 
   it("includes the Workflow definition and start route in plain Markdown", () => {
