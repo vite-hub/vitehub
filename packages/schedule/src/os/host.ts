@@ -112,6 +112,11 @@ export function pathsFor(platform: OsSchedulePlatform): typeof posix {
   return platform === "win32" ? win32 : posix
 }
 
+/** Escapes text for an XML element or attribute. */
+export function escapeXml(value: string): string {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;").replaceAll("'", "&apos;")
+}
+
 /** Trims command output for an error, keeping the end. */
 export function commandOutput(result: ExecResult): string {
   const output = `${result.stderr.trim()}\n${result.stdout.trim()}`.trim()

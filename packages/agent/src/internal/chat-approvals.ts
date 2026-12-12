@@ -1,4 +1,4 @@
-import { isRuntimeRecord } from "./runtime-type.ts"
+import { isReadableStreamLike, isResponseLike, isRuntimeRecord } from "./runtime-type.ts"
 import { defineGrant, type Grant } from "@vite-hub/runtime/internal/grant"
 
 import { agentHttpError, type AgentHttpError } from "../http-error.ts"
@@ -45,26 +45,6 @@ const agentChatApprovalSupersededReason = "The person sent a new message instead
 
 function firstString(...values: unknown[]): string | undefined {
   return values.find((value): value is string => typeof value === "string" && value.length > 0)
-}
-
-function isReadableStreamLike(value: unknown): value is ReadableStream<unknown> {
-  return (
-    isRuntimeRecord(value) && typeof value.getReader === "function" && typeof value.pipeThrough === "function"
-  )
-}
-
-function isHeadersLike(value: unknown): value is Headers {
-  return isRuntimeRecord(value) && typeof value.entries === "function" && typeof value.get === "function"
-}
-
-function isResponseLike(value: unknown): value is Response & { body: ReadableStream<unknown> } {
-  return (
-    isRuntimeRecord(value) &&
-    isReadableStreamLike(value.body) &&
-    isHeadersLike(value.headers) &&
-    typeof value.status === "number" &&
-    typeof value.statusText === "string"
-  )
 }
 
 function isUiMessageStreamResponse(response: Response): boolean {

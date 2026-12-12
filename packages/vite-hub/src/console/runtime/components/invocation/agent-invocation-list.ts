@@ -1,4 +1,4 @@
-import { consoleRelativeTime } from "../../client/format.ts";
+import { consoleRelativeTime } from "../../client/format.js";
 import { channelIcon } from "./internal/channel-icon.ts";
 import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, ref, type PropType, type Slot, type DefineComponent, type ComponentOptionsMixin, watch } from "vue";
 import type { AgentInvocationListItem, AgentInvocationStatus } from "./types.ts";

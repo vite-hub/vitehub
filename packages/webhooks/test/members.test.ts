@@ -6,6 +6,7 @@ import { verifyWebhook } from "@vite-hub/env"
 
 import { createDrizzleWebhookEndpointStore, createDrizzleWebhookStore, webhooksTables } from "../src/database.ts"
 import { checkWebhookUrl, createMemberEndpoint, disableMemberEndpoint, getMemberEndpoint, listMemberDeliveries, removeMemberEndpoint, removeMemberEndpoints, sendToMemberEndpoint } from "../src/index.ts"
+import { webhooksErrors } from "../src/errors.ts"
 import { deliverWebhookWake, getWebhookDelivery, installWebhooks, listWebhookDeliveries } from "../src/runtime.ts"
 
 import type { Client } from "@libsql/client"
@@ -481,5 +482,28 @@ describe("member endpoints", () => {
     process.env.VITEHUB_WEBHOOKS_KEY = btoa("b".repeat(32))
     expect((await sendToMemberEndpoint("user_ana", {}, { event: "comments.send", key: "rotated" }))[0]).toMatchObject({ code: "WEBHOOKS_KEY_INVALID" })
     expect(received).toEqual([])
+  })
+})
+
+describe("member endpoint store failures", () => {
+  function installFailingGet(failure: unknown) {
+    const db = drizzle({ client })
+    installWebhooks({
+      webhooks: {},
+      store: createDrizzleWebhookStore(db),
+      endpoints: { ...createDrizzleWebhookEndpointStore(db), get: async () => { throw failure } },
+    })
+  }
+
+  it.each(["WEBHOOKS_STORE_FAILED", "WEBHOOKS_DATABASE_MISSING"] as const)("returns %s from the store as a result", async (code) => {
+    const failure = code === "WEBHOOKS_STORE_FAILED" ? webhooksErrors.WEBHOOKS_STORE_FAILED({ action: "read an endpoint" }) : webhooksErrors.WEBHOOKS_DATABASE_MISSING()
+    installFailingGet(failure)
+    expect(await getMemberEndpoint("user_ana")).toEqual([failure, undefined])
+  })
+
+  it("throws a store error that is not a Webhooks error", async () => {
+    const bug = new TypeError("store bug")
+    installFailingGet(bug)
+    await expect(getMemberEndpoint("user_ana")).rejects.toBe(bug)
   })
 })

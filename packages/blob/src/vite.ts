@@ -7,14 +7,14 @@ import { readFile } from "node:fs/promises"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { composeNitroCloudflareProviderOutput, contributeCloudflareProviderOutput, contributeProviderRuntime, createProviderDeploymentOutputGenerationState, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
 import { viteHubNitroBase } from "@vite-hub/internal/build/page-tools"
-import { contributeServerEnv, createNoExternalAddition, getDeploymentHost, getResolvedFeatureOptions, hasNitroConfigContext, isServerEnvironment, resolveNitroVercelFunctionName, resolveViteHubProjectRoot, VITEHUB_APP_BASE_URL, VITEHUB_PREPARE, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { contributeServerEnv, createNoExternalAddition, getDeploymentHost, getResolvedFeatureOptions, hasNitroConfigContext, installsPackage, isServerEnvironment, resolveNitroVercelFunctionName, resolveViteHubProjectRoot, VITEHUB_APP_BASE_URL, VITEHUB_PREPARE, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { createNitroServerKit, mergeNitroExternal, ownAccessRouteMeta } from "@vite-hub/internal/nitro-kit"
 import { viteHubBasePath } from "@vite-hub/internal/runtime/page-tools-shared"
 import { getHostingProvider, resolveHost } from "@vite-hub/internal/hosting"
 import { cloneRecord as cloneNitroConfig } from "@vite-hub/internal/object"
 import { normalizeRoute } from "nitro/h3"
 import { init as initCommonJS, parse as parseCommonJS } from "cjs-module-lexer"
-import { dirname, relative, resolve } from "pathe"
+import { relative, resolve } from "pathe"
 
 import { vercelFunctionRequestBodyBytes } from "./internal/host-limits.ts"
 import { blobPackageName, cloudflareImagesBinding, createCloudflareR2Bindings, getBlobVercelRuntimePackages, renderBlobRuntimeModule } from "./internal/nitro-runtime.ts"
@@ -232,13 +232,6 @@ function devServerHost(config: object) {
   return getHostingProvider(resolveHost({ hosting: getDeploymentHost(config), nitro: Reflect.get(config, "nitro") }))
 }
 
-function isPackageInstalled(root: string, name: string): boolean {
-  for (let directory = resolve(root); ; directory = dirname(directory)) {
-    if (existsSync(resolve(directory, "node_modules", name, "package.json"))) return true
-    if (dirname(directory) === directory) return false
-  }
-}
-
 async function resolveImageModule(config: ResolvedConfig, root: string, blob: BlobViteRuntimeConfig["blob"], cloudflare: boolean, provider?: "cloudflare" | "vercel", development = false): Promise<ImageModule | undefined> {
   if (!blob || blob.images === false) return undefined
   const transformer = blob.images?.transformer ?? "auto"
@@ -246,14 +239,14 @@ async function resolveImageModule(config: ResolvedConfig, root: string, blob: Bl
   if (transformer === "photon" || workersDefault) {
     const entry = typeof config.createResolver === "function"
       ? await config.createResolver()("@cf-wasm/photon", resolve(root, generatedNitroBlobPlugin)).catch(() => undefined)
-      : isPackageInstalled(root, "@cf-wasm/photon") ? "@cf-wasm/photon" : undefined
+      : installsPackage(root, "@cf-wasm/photon") ? "@cf-wasm/photon" : undefined
     if (entry && !entry.startsWith("__vite-optional-peer-dep:")) return "photon"
     if (workersDefault) return undefined
     throw blobErrorDiagnostics.BLOB_B0007({ message: "[vitehub] `blob.images.transformer` is \"photon\", but the project cannot resolve @cf-wasm/photon. Install it with: pnpm add @cf-wasm/photon" })
   }
   if (cloudflare || provider === "cloudflare") return undefined
   if (transformer !== "auto" && transformer !== "sharp") return undefined
-  const installed = isPackageInstalled(root, "sharp")
+  const installed = installsPackage(root, "sharp")
   if (!installed && transformer === "sharp") {
     throw blobErrorDiagnostics.BLOB_B0005({ message: "[vitehub] `blob.images.transformer` is \"sharp\", but the project cannot resolve sharp. Install it with: pnpm add sharp" })
   }

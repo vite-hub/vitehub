@@ -15,7 +15,7 @@ import { consoleUpdatePrompt } from "../client/prompts/empty";
 import { consoleUnlinkDocs, consoleUnlinkPrompt } from "../client/prompts/link";
 import { hostedCommentsInstallInstructions } from "../client/site-access";
 import { resolveConsoleRouteName } from "../console-route";
-import { consoleSectionGroupLabels, groupConsoleSections, resolveConsoleSectionGroup } from "../sections";
+import { consoleSectionGroupLabels, groupConsoleSections, isConsoleToolSection, resolveConsoleSectionGroup } from "../sections";
 import ConsoleAccountMove from "./console-account-move.vue";
 import ConsoleAccountUnlink from "./console-account-unlink.vue";
 import ConsoleHostedCommentsEmbed from "./console-hosted-comments-embed.vue";
@@ -65,7 +65,7 @@ const navigation = shallowRef<ConsoleNavigation>();
 const navigationFailed = ref(false);
 const primitiveGroups = computed(() =>
   groupConsoleSections((navigation.value?.sections ?? []).flatMap((id) => {
-    const details = id === "setup" ? undefined : resolveConsoleSectionDetails(navigation.value, id);
+    const details = isConsoleToolSection(id) ? undefined : resolveConsoleSectionDetails(navigation.value, id);
     return details ? [{ id, ...details, to: { name: resolveConsoleRouteName(route.name, details.routeName) } }] : [];
   })).map(items => ({ label: consoleSectionGroupLabels[resolveConsoleSectionGroup(items[0]!.id)], items })),
 );
