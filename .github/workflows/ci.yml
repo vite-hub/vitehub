@@ -798,7 +798,7 @@ jobs:
 
   # docs/content/docs/development/performance.md publishes the dev-start target. A pull request that changes vite-hub,
   # a workspace package that vite-hub depends on, the lockfile, or the bench must keep the medians under
-  # scripts/bench/dev-start.budget.json. The package test selector decides, so the bench follows the same graph.
+  # scripts/bench/dev-start.budget.json. Package test files alone cannot change startup performance.
   dev-start:
     name: dev-start budget
     runs-on: ubuntu-latest
@@ -820,6 +820,13 @@ jobs:
             echo "The dev-start budget gates pull requests only."
             echo "run=false" >> "$GITHUB_OUTPUT"
           else
+            non_test_changes="$(git diff --name-only --no-renames "$BASE_REF...HEAD" -- . \
+              ':(exclude,glob)packages/*/test/**' ':(exclude,glob).github/workflows/**')"
+            if [ -z "$non_test_changes" ]; then
+              echo "Package tests and workflow definitions do not change dev-start performance."
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             selected="$(node test/run-package-task.mjs test --affected "$BASE_REF" --packages vite-hub --list)"
             if [ -z "$selected" ]; then
               echo "This change does not affect vite-hub or the bench."

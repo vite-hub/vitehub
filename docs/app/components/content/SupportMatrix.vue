@@ -64,6 +64,7 @@ const status = computed(
 const headerHeight = `calc(${Math.max(...hosts.map((host) => host.label.length))}ch * 0.71 + 3.5rem)`;
 
 const coverage = computed(() => {
+  if (scoped.value) return [];
   const group = supportMatrixGroups.find((item) => item.label === coverageGroup)!;
   return hosts.map((host) => {
     const counts = { available: 0, package: 0, local: 0 };

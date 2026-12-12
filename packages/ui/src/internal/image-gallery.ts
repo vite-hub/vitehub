@@ -1,7 +1,8 @@
 import { computed, defineComponent, h, inject, nextTick, onBeforeUnmount, type PropType, ref, type VNode, watch } from "vue";
+import { commentImageCover } from "../headless/comment-card.ts";
 import { RollNumber } from "../components/motion.ts";
 import { useViteHubUIIcons } from "../config.ts";
-import { type Travel, type TravelBox, travel } from "../motion/helpers/travel.ts";
+import { type Travel, travel } from "../motion/helpers/travel.ts";
 import { commentThreadPortals } from "./comment-outside.ts";
 import { ViteHubButton, ViteHubModal } from "../ui-sdk/components.ts";
 
@@ -13,14 +14,6 @@ export interface GalleryImage {
 }
 
 const tileCount = 4;
-
-function cover(box: DOMRect, width: number, height: number): TravelBox {
-  if (!width || !height || !box.width || !box.height) return box;
-  const scale = Math.max(box.width / width, box.height / height);
-  const w = width * scale;
-  const h = height * scale;
-  return { left: box.left + (box.width - w) / 2, top: box.top + (box.height - h) / 2, width: w, height: h };
-}
 
 /**
  * Opens the pictures of a comment full size, each travelling from the thumbnail that `origin` gives for its index, and
@@ -54,7 +47,7 @@ export function useImageZoom(images: () => readonly GalleryImage[], origin: (ind
     if (!image || !thumbnail || current.value !== index) return;
     if (!image.complete) await new Promise((resolve) => image.addEventListener("load", resolve, { once: true }));
     if (current.value !== index || !image.isConnected) return;
-    flight = travel(image, { from: cover(thumbnail.getBoundingClientRect(), image.offsetWidth, image.offsetHeight) });
+    flight = travel(image, { from: commentImageCover(thumbnail.getBoundingClientRect(), image.offsetWidth, image.offsetHeight) });
   }
   function open(index: number) {
     flight?.stop();
@@ -69,7 +62,7 @@ export function useImageZoom(images: () => readonly GalleryImage[], origin: (ind
     const thumbnail = origin(current.value);
     closing.value = true;
     if (image && thumbnail && image.complete && image.naturalWidth) {
-      flight = travel(image, { to: cover(thumbnail.getBoundingClientRect(), image.offsetWidth, image.offsetHeight) });
+      flight = travel(image, { to: commentImageCover(thumbnail.getBoundingClientRect(), image.offsetWidth, image.offsetHeight) });
       await flight.done;
     }
     flight?.stop();

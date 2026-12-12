@@ -66,7 +66,7 @@ describe("landing demos", () => {
     }
   });
 
-  it.each(["gateways", "forge", "auth", "forms", "sandbox"] as const)("includes the %s demo files in plain Markdown", (key) => {
+  it.each(["gateways", "forge", "auth", "forms", "browser", "sandbox"] as const)("includes the %s demo files in plain Markdown", (key) => {
     const raw = toRawMarkdown(expandLandingDemos(pageOf(key)));
     for (const { path, code } of landingDemos[key].files) {
       expect(raw).toContain(`[${path}]\n${code}\n\`\`\``);
