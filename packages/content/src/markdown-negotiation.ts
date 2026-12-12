@@ -1,3 +1,5 @@
+import { prefersType } from "whoasks/preference"
+
 import { contentReadDenied, contentReadGated } from "./read-gate.ts"
 
 import type { ContentHandlerOptions, ContentReadAccess } from "./read-gate.ts"
@@ -14,54 +16,6 @@ export function markdownCopyUrl(url: string, prefix = ""): string {
   return `${prefix}${path ? `${path}.md` : "/index.md"}`
 }
 
-interface AcceptEntry {
-  type: string
-  params: Record<string, string>
-  q: number
-}
-
-function parseAccept(accept: string | null): AcceptEntry[] {
-  if (!accept) return []
-  const entries: AcceptEntry[] = []
-  for (const part of accept.split(",")) {
-    const [range, ...rest] = part.trim().split(";")
-    const type = range?.trim().toLowerCase()
-    if (!type) continue
-    let q = 1
-    const params: Record<string, string> = {}
-    for (const param of rest) {
-      const [rawKey, ...value] = param.split("=")
-      const key = rawKey?.trim().toLowerCase()
-      const text = value.join("=").trim().replace(/^"(.*)"$/, "$1")
-      if (!key) continue
-      if (key === "q") {
-        const parsed = Number.parseFloat(text)
-        if (!Number.isNaN(parsed)) q = Math.min(Math.max(parsed, 0), 1)
-        break
-      }
-      params[key] = key === "charset" ? text.toLowerCase() : text
-    }
-    entries.push({ type, params, q })
-  }
-  return entries
-}
-
-const served: Readonly<Record<string, string>> = { charset: "utf-8" }
-
-function matchingRange(entries: readonly AcceptEntry[], target: string): { q: number, specificity: number, index: number } {
-  const type = target.split("/")[0]
-  let best = { q: 0, rank: 0, specificity: 0, index: Infinity }
-  for (const [index, entry] of entries.entries()) {
-    const keys = Object.keys(entry.params)
-    if (keys.some(key => served[key] !== entry.params[key])) continue
-    const specificity = entry.type === target ? 3 : entry.type === `${type}/*` ? 2 : entry.type === "*/*" ? 1 : 0
-    if (!specificity) continue
-    const rank = specificity * 2 + (keys.length ? 1 : 0)
-    if (rank > best.rank || (rank === best.rank && entry.q > best.q)) best = { q: entry.q, rank, specificity, index }
-  }
-  return { q: best.q, specificity: best.specificity, index: best.index }
-}
-
 /**
  * Whether an `Accept` header asks for Markdown before HTML: `text/markdown` with a higher quality than `text/html`. At
  * the same quality, a type named exactly beats a range such as `text/*`, and else the type listed first wins. Without
@@ -69,12 +23,7 @@ function matchingRange(entries: readonly AcceptEntry[], target: string): { q: nu
  * UTF-8, so a range with another `charset` refuses them.
  */
 export function acceptsMarkdown(accept: string | null): boolean {
-  const entries = parseAccept(accept)
-  const html = matchingRange(entries, "text/html")
-  const markdown = matchingRange(entries, "text/markdown")
-  if (!entries.some(entry => entry.type === "text/markdown")) return html.q === 0 && markdown.q > 0
-  if (markdown.q !== html.q) return markdown.q > html.q
-  return markdown.q > 0 && (markdown.specificity !== html.specificity ? markdown.specificity > html.specificity : markdown.index < html.index)
+  return prefersType(accept, "text/markdown", "text/html")
 }
 
 /** A link in the "Where to look next" list of the Markdown 404 body. */

@@ -43,6 +43,11 @@ describe("@vite-hub/content package contract", () => {
     ])
   })
 
+  it("bundles the preference comparison without a runtime converter dependency", async () => {
+    const imports = await startupImports("markdown.js")
+    expect([...imports].filter(name => /^(?:whoasks|mdream)(?:\/|$)/.test(name))).toEqual([])
+  })
+
   it("leaves the Markdown preset external for consumer deduplication", async () => {
     expect(await startupImports("index.js")).toContain("comark-ui/html")
     const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"))
