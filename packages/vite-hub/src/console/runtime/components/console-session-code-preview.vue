@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import type { HighlighterCore } from "shiki/core";
-import { computed, ref, watch } from "vue";
+import type { HighlighterCore, TokensResult } from "shiki/core";
+import { computed, ref, shallowRef, watch } from "vue";
 import { consoleHighlightLanguages } from "../client/highlight-languages";
 import { languageForPath } from "./console-session-code-language";
 import Icon from "./console-icon.vue";
@@ -20,7 +20,7 @@ function loadHighlighter(): Promise<HighlighterCore> {
 }
 
 const props = defineProps<{ content: string; path: string; wrap?: boolean }>();
-const html = ref("");
+const highlighted = shallowRef<Pick<TokensResult, "rootStyle" | "tokens"> | null>(null);
 const loading = ref(false);
 const highlightingFailed = ref(false);
 let renderId = 0;
@@ -33,7 +33,7 @@ watch(
   async ([content]) => {
     const id = ++renderId;
     loading.value = true;
-    html.value = "";
+    highlighted.value = null;
     highlightingFailed.value = false;
     try {
       const languageName = language.value;
@@ -44,12 +44,12 @@ watch(
       }
       const instance = await loadHighlighter();
       if (!instance.getLoadedLanguages().includes(languageName)) await instance.loadLanguage((await loadLanguage()).default);
-      const rendered = instance.codeToHtml(content, {
+      const rendered = instance.codeToTokens(content, {
         defaultColor: false,
         lang: languageName,
         themes: { dark: "github-dark-default", light: "github-light-default" },
       });
-      if (id === renderId) html.value = rendered;
+      if (id === renderId) highlighted.value = { rootStyle: rendered.rootStyle, tokens: rendered.tokens };
     } catch (error) {
       console.error("[vitehub] Workspace syntax highlighting failed.", error);
       if (id === renderId) highlightingFailed.value = true;
@@ -64,14 +64,20 @@ watch(
 
 <template>
   <div class="session-code-preview" :data-wrap="wrap">
-    <div v-if="loading && !html" class="session-inspector__state">
+    <div v-if="loading && !highlighted" class="session-inspector__state">
       <Icon name="i-lucide-loader-circle" class="animate-spin" />Highlighting file…
     </div>
-    <pre v-else-if="highlightingFailed" class="session-code-preview__plain"><code><span
+    <pre v-else-if="highlightingFailed || !highlighted" class="session-code-preview__plain"><code><span
       v-for="(line, index) in plainLines"
       :key="index"
       class="line"
     ><span>{{ line || "\u200b" }}</span></span></code></pre>
-    <div v-else class="session-code-preview__html" v-html="html" />
+    <div v-else class="session-code-preview__html">
+      <!-- doctor-disable-next-line design-system/no-inline-styles -- Shiki supplies the light and dark theme variables for this preview. -->
+      <pre class="shiki" :style="highlighted.rootStyle" tabindex="0"><code><template
+        v-for="(line, lineIndex) in highlighted.tokens" :key="lineIndex"
+      >{{ lineIndex > 0 ? "\n" : "" }}<span class="line"><!-- doctor-disable-next-line design-system/no-inline-styles -- Shiki selects each token's syntax style at runtime.
+      --><span v-for="(token, tokenIndex) in line" :key="tokenIndex" :style="token.htmlStyle">{{ token.content }}</span></span></template></code></pre>
+    </div>
   </div>
 </template>

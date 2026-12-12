@@ -1,4 +1,3 @@
-import { createClient } from "@libsql/client/http"
 import { getActiveCloudflareBinding } from "@vite-hub/internal/runtime/cloudflare-env"
 import { defineRelations } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/sqlite-proxy"
@@ -7,7 +6,7 @@ import { parseDatabaseLocation, postgresSchemes } from "./database-location.ts"
 import { databaseErrorDiagnostics } from "./error-diagnostics.ts"
 import { createSqlProxyExecutors, sqliteProxyCodecs, toSqlRow } from "./runtime/sqlite-proxy.ts"
 
-import type { InValue } from "@libsql/client/http"
+import type { Client, InValue } from "@libsql/client/http"
 import type { SqliteRemoteDatabase } from "drizzle-orm/sqlite-proxy"
 import type { DatabaseLocation } from "./database-location.ts"
 import type { SqlQuery, SqlResult } from "./runtime/sqlite-proxy.ts"
@@ -154,7 +153,16 @@ function d1Driver(d1: D1Binding): SqlDriver {
 }
 
 function libsqlDriver(url: string, authToken: string | undefined): SqlDriver {
-  const client = createClient({ url, ...(authToken ? { authToken } : {}) })
+  let clientPromise: Promise<Client> | undefined
+  const getClient = () => {
+    clientPromise ??= import("@libsql/client/http")
+      .then(({ createClient }) => createClient({ url, ...(authToken ? { authToken } : {}) }))
+      .catch((error) => {
+        clientPromise = undefined
+        throw error
+      })
+    return clientPromise
+  }
   const rowsOf = (result: { columns: string[], rows: ArrayLike<unknown>[] }, { method, rowMode }: SqlQuery): SqlResult => {
     if (method === "run") return []
     const rows = result.rows.map(row => toSqlRow(result.columns, row, rowMode))
@@ -163,8 +171,8 @@ function libsqlDriver(url: string, authToken: string | undefined): SqlDriver {
   // SAFETY: Drizzle binds only SQLite values: text, numbers, blobs, and null.
   const statement = ({ sql, params }: SqlQuery) => ({ sql, args: params as InValue[] })
   return {
-    query: async query => rowsOf(await client.execute(statement(query)), query),
-    batch: async queries => (await client.batch(queries.map(statement), "write")).map((result, index) => rowsOf(result, queries[index]!)),
+    query: async query => rowsOf(await (await getClient()).execute(statement(query)), query),
+    batch: async queries => (await (await getClient()).batch(queries.map(statement), "write")).map((result, index) => rowsOf(result, queries[index]!)),
   }
 }
 
