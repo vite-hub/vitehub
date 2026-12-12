@@ -186,6 +186,10 @@ The folder has no `package.json`, no `vite.config.*`, and no `nuxt.config.*`. Ru
 
 The `vitehub()` options are not an object literal, for example a variable, a function call, or `mergeConfig()`. ViteHub does not run the config to read them. Write the options as an object literal, such as `vitehub({ kv: true })`, or edit the config by hand. `vitehub status` reports this case as `config.manual` and exits with `0`.
 
+### `SETUP_CMS_STORE_MANUAL`
+
+`vitehub add cms` found a Content Definition but could not detect an editable CMS store in it. The command leaves the file and packages unchanged. Edit the existing Definition to select a store or add an editable collection, then rerun the command.
+
 ## Remove a feature
 
 `vitehub remove` undoes `vitehub add`. It plans the change first, then edits the config, deletes the starter files, and uninstalls the packages last, so the app stops using the feature before its files go. It parses the config and never runs it.
