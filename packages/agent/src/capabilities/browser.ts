@@ -6,7 +6,6 @@ import { readAgentWorkspaceDiff } from "../agent-workspace-runtime.ts"
 import { normalizeDeliveryArtifactPath } from "../delivery-artifacts.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { cloneWithPropertyDescriptors } from "../internal/stream-result.ts"
-import { browserRuntimeEnvironment, closeBrowserRuntimeSession, prepareBrowserRuntime, provideBrowserRuntimeEnvironment } from "../internal/browser-runtime.ts"
 import { browserSkillContent, managedBrowserSkillContent } from "../internal/browser-skill.ts"
 
 import type { AgentCapabilityDefinition, AgentDeliveryArtifact } from "../types.ts"
@@ -158,6 +157,7 @@ export function browser(options: BrowserCapabilityOptions = {}): AgentCapability
         ? context.agentDriver.driver
         : context.agentDriver
       const launched = isRuntimeRecord(driver) && driver.launch !== undefined
+      const { prepareBrowserRuntime, provideBrowserRuntimeEnvironment } = await import("../internal/browser-runtime.ts")
       if ((runtimeMode ?? (launched ? "external" : "managed")) !== "managed") {
         provideBrowserRuntimeEnvironment(context.context, Object.freeze({ VITEHUB_BROWSER_ACTIVE: "1" }))
         return
@@ -174,6 +174,7 @@ export function browser(options: BrowserCapabilityOptions = {}): AgentCapability
       if (options.skillContent === undefined) context.context.set(invocationSkillContentKey, managedBrowserSkillContent(runtime.skillContent, skillPath))
     },
     async close(context) {
+      const { browserRuntimeEnvironment, closeBrowserRuntimeSession } = await import("../internal/browser-runtime.ts")
       const environment = browserRuntimeEnvironment(context.context)
       if (environment) await closeBrowserRuntimeSession(environment)
     },

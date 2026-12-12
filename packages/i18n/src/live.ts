@@ -65,21 +65,47 @@ export async function readRevisionRecord(workspace: TranslationsWorkspace, revis
   if (record && record.source === segment.skeleton && (record.salt || undefined) === segment.salt) return record
 }
 
+const readRecordConcurrency = 16
+
+async function runBounded<T>(items: readonly T[], limit: number, run: (item: T) => Promise<void>): Promise<void> {
+  if (!items.length) return
+  let cursor = 0
+  let firstError: { value: unknown } | undefined
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (!firstError && cursor < items.length) {
+      const item = items[cursor++]!
+      try {
+        await run(item)
+      }
+      catch (error) {
+        firstError ??= { value: error }
+        return
+      }
+    }
+  })
+  await Promise.all(workers)
+  if (firstError) throw firstError.value
+}
+
 /** Read the records of every locale in one Workspace revision. A file that is not a record is skipped. */
 export async function readRevisionRecords(view: RevisionView, locales: readonly string[]): Promise<Record<string, TranslationRecords>> {
-  const result: Record<string, TranslationRecords> = {}
-  await Promise.all(locales.map(async (locale) => {
-    const records: TranslationRecords = {}
+  const buckets = new Map<string, TranslationRecords>()
+  const tasks: Array<{ bucket: TranslationRecords, hash: string, path: string }> = []
+  await runBounded(locales, readRecordConcurrency, async (locale) => {
+    const bucket: TranslationRecords = {}
+    buckets.set(locale, bucket)
     const entries = workspaceData(await view.list(`${locale}/segments`, { recursive: true }))
-    await Promise.all(entries.map(async (entry) => {
+    for (const entry of entries) {
       const path = entry.type === "file" ? parseRecordPath(entry.path) : undefined
-      if (!path || path.locale !== locale) return
-      const record = await readRecord(view, entry.path, path.hash)
-      if (record) records[generateMessageId(record.source, record.salt)] = record
-    }))
-    result[locale] = records
-  }))
-  return result
+      if (!path || path.locale !== locale) continue
+      tasks.push({ bucket, hash: path.hash, path: entry.path })
+    }
+  })
+  await runBounded(tasks, readRecordConcurrency, async (task) => {
+    const record = await readRecord(view, task.path, task.hash)
+    if (record) task.bucket[generateMessageId(record.source, record.salt)] = record
+  })
+  return Object.fromEntries(buckets)
 }
 
 function compile(records: TranslationRecords, only?: ReadonlySet<string>): Messages {
@@ -101,9 +127,36 @@ export interface LiveTranslationsOptions {
   onError?: (error: unknown) => void
 }
 
+export interface LiveCatalogStatus {
+  /** `"workspace"` after a published Workspace revision has loaded; `"build"` while serving the build snapshot. */
+  readonly source: "build" | "workspace"
+  /** The published Workspace revision id, or `"build"` for the build snapshot. */
+  readonly revision: string
+  /** When the live reader last attempted to check the `published` ref, or `null` before any check. */
+  readonly lastCheckedAt: Date | null
+  /** Sanitized error code of the most recent failed refresh (cleared on the next successful check), or `null`. */
+  readonly lastErrorCode: string | null
+}
+
+const safeErrorCodePattern = /^[A-Za-z][A-Za-z0-9_-]{1,63}$/
+const defaultRefreshErrorCode = "I18N_LIVE_REFRESH_FAILED"
+
+function sanitizeRefreshErrorCode(error: unknown): string {
+  if (typeof error === "object" && error !== null && "code" in error) {
+    const code: unknown = Reflect.get(error, "code")
+    if (typeof code === "string") {
+      const trimmed = code.trim()
+      if (safeErrorCodePattern.test(trimmed)) return trimmed
+    }
+  }
+  return defaultRefreshErrorCode
+}
+
 export interface LiveTranslations {
   /** The published Workspace revision of the catalogs, or `build` for the build snapshot. */
   readonly revision: string
+  /** Read-only runtime status of the live catalog, including its source, last check time, and sanitized failure code. */
+  status(): LiveCatalogStatus
   /** Compiled translations of a locale for the server. */
   messages(locale: string): Messages
   /** Compiled translations of a locale for the browser: only the messages of browser code. */
@@ -128,22 +181,30 @@ export function createLiveTranslations(options: LiveTranslationsOptions): LiveTr
   let server: Readonly<Record<string, Messages>> = options.snapshot
   let client: Record<string, Messages> = {}
   let checkedAt = Number.NEGATIVE_INFINITY
+  let lastCheckedAt: Date | null = null
+  let lastErrorCode: string | null = null
   let pending: Promise<void> | undefined
 
   const read = async (): Promise<void> => {
     try {
       const workspace = await options.workspace()
       const head = workspaceData(await workspace.history.head({ ref: publishedRef }))
-      if (!head || head.id === revision) return
+      if (!head || head.id === revision) {
+        lastErrorCode = null
+        return
+      }
       const records = await readRevisionRecords(workspaceData(await workspace.history.open(head.id)), translated)
       server = Object.fromEntries(translated.map(locale => [locale, { ...options.snapshot[locale], ...compile(records[locale] ?? {}) }]))
       client = Object.fromEntries(translated.map(locale => [locale, compile(records[locale] ?? {}, clientIds)]))
       revision = head.id
+      lastErrorCode = null
     }
     catch (error) {
+      lastErrorCode = sanitizeRefreshErrorCode(error)
       options.onError?.(error)
     }
     finally {
+      lastCheckedAt = new Date()
       pending = undefined
     }
   }
@@ -152,6 +213,12 @@ export function createLiveTranslations(options: LiveTranslationsOptions): LiveTr
     get revision() {
       return revision
     },
+    status: () => ({
+      source: revision === "build" ? "build" : "workspace",
+      revision,
+      lastCheckedAt: lastCheckedAt ? new Date(lastCheckedAt.getTime()) : null,
+      lastErrorCode,
+    }),
     messages: locale => server[locale] ?? {},
     clientMessages(locale) {
       if (revision === "build") {
