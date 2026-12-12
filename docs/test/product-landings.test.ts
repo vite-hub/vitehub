@@ -73,7 +73,7 @@ async function landingContract(source: string): Promise<string[]> {
     if (!new RegExp(`^${heading}\\s*$`, "m").test(readerBody)) problems.push(`the page has ${heading}`);
   }
   const hosts = readerBody.split(/^## Hosts[ \t]*$/m)[1]?.split(/^#{1,2} /m)[0] ?? "";
-  const supportMatrix = /^::support-matrix(?:\{(?:rows="[^"\n]+"|scope="webhooks")\})?[ \t]*$/m;
+  const supportMatrix = /^::support-matrix(?:\{(?:rows="[^"\n]+"|feature="sync"|scope="webhooks")\})?[ \t]*$/m;
   const hostTable = /^\|[^|\n]+\|[^\n]+\|[ \t]*\n\|(?:[ \t]*:?-+:?[ \t]*\|){2,}[ \t]*\n\|[^|\n]+\|[^\n]+\|[ \t]*$/m;
   if (!supportMatrix.test(hosts) && !hostTable.test(hosts)) {
     problems.push("the page has ::support-matrix or a Hosts table");
@@ -119,6 +119,24 @@ describe("product landings", () => {
 
   it.each(landings)("$path closes each feature item", ({ source }) => {
     expect(nestedFeatureItems(source)).toEqual([]);
+  });
+});
+
+describe("Sync landing", () => {
+  const source = readFileSync(resolve(docsRoot, "sync/index.md"), "utf8");
+  const tutorial = readFileSync(resolve(docsRoot, "sync/get-started.md"), "utf8");
+
+  it("copies both install commands from the tutorial before running migrations", async () => {
+    const install = tutorial.match(/```bash \[commands\/install\]\n([\s\S]*?)\n```/)?.[1];
+    expect(install).toBeDefined();
+    const hero = await productHero(source);
+    expect(hero && typeof hero !== "string" && hero[1].install).toBe(install?.replaceAll("\n", " && "));
+    const setup = block(source, "agent-only").join("\n");
+    expect(setup.slice(0, setup.indexOf("vitehub database generate"))).toContain("pnpm add -D drizzle-kit@");
+  });
+
+  it("selects Sync's own host matrix", () => {
+    expect(source).toContain('::support-matrix{feature="sync"}');
   });
 });
 
