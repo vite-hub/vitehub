@@ -115,7 +115,7 @@ function follow(event: MouseEvent, action: () => void): boolean {
   return true;
 }
 
-watch(() => [page.value, title.value], () => {
+watch(() => [gate.value, title.value], () => {
   if (consoleSidebarDrawer.value) closeConsoleSidebarDrawer();
   void nextTick(() => {
     if (document.activeElement?.matches("input, textarea, select")) return;

@@ -5,6 +5,7 @@ import type { SQL, SQLWrapper } from "drizzle-orm"
 import type { LibSQLDatabase } from "drizzle-orm/libsql"
 
 import { commentsErrors } from "../errors.ts"
+import { nameSearchTerms } from "../fold-name.ts"
 import { guestIdPrefix } from "../identity.ts"
 import { commentsErrorDiagnostics } from "./errors.ts"
 import { commentCounters, commentMessages, commentThreads } from "./database.ts"
@@ -688,7 +689,8 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       return [...seen.values()]
     },
     async knownUsers(query, limit, canRead) {
-      const matching = contains(sql`lower(coalesce(${messages.authorName}, ${messages.authorId}))`, query.toLowerCase())
+      const name = sql`lower(coalesce(${messages.authorName}, ${messages.authorId}))`
+      const matching = or(...nameSearchTerms(query.toLowerCase()).map(term => contains(name, term)))
       const seen = new Map<string, CommentUser>()
       const readable = candidateThreadAccess(canRead)
       let before: { createdAt: number, messageId: string } | undefined

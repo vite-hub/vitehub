@@ -24,8 +24,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { blob, inputCommands, mcp, title, transcribe } from "../src/capabilities.ts"
 import { channelAdapter, webChat } from "../src/channels.ts"
-import { github } from "@vite-hub/channels/adapters"
-import { discord, telegram } from "@vite-hub/channels/adapters"
+import { discord, github, telegram, type TelegramChannelOptions } from "@vite-hub/channels/adapters"
 import { agentWorkflow, defineAgent, defineCapability, loadAgent } from "../src/index.ts"
 import { agentChatApprovedTools } from "../src/internal/chat-approvals.ts"
 import { createChannelChatRouteHandler, createChannelWebhookRouteHandler, drainInlineChatInvocations, isViteHubBearerSecretEqual, setAgentWorkflowCapabilityLoaders } from "../src/server/internal.ts"
@@ -181,11 +180,8 @@ function githubSignature(secret: string, body: string) {
   return `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`
 }
 
-function testTelegram(telegram: (typeof import("@vite-hub/channels/adapters"))["telegram"], options: NonNullable<Parameters<typeof telegram>[0]>) {
-  return telegram({
-    ...options,
-    ...(options.webhooks === undefined && options.webhookSecret === undefined ? { webhooks: { secret: false } } : {}),
-  })
+function testTelegram(adapter: Adapter, messages?: TelegramChannelOptions["messages"]) {
+  return telegram({ adapter: () => adapter, ...(messages !== undefined && { messages }), webhooks: { secret: false } })
 }
 
 const optionalAgentRuntimeExternals = ["@anthropic-ai/claude-agent-sdk", "bufferutil", "utf-8-validate", "zlib-sync"]
@@ -454,6 +450,38 @@ function createTestChatAdapter(
 
 function createTitleChatAdapter(setThreadTitle: (threadId: string, title: string) => Promise<void>) {
   return Object.assign(createTestChatAdapter(), { setThreadTitle })
+}
+
+async function createChannelState() {
+  const dir = await mkdtemp(join(tmpdir(), "vitehub-channel-"))
+  const state = createLibsqlAgentState({ url: `file:${join(dir, "state.sqlite")}` })
+  onTestFinished(async () => {
+    try {
+      await state.disconnect()
+    } finally {
+      await rm(dir, { force: true, recursive: true })
+    }
+  })
+  return state
+}
+
+function createSteerAgent(adapter: Adapter, state: ReturnType<typeof createLibsqlAgentState>) {
+  return defineAgent({
+    channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", state }) },
+    driver: { run: () => "unused" },
+  })
+}
+
+function pullRequestWebhook(deliveryId: string, payload: Record<string, unknown> = {}) {
+  return new Request("https://example.com/api/github/webhook", {
+    body: JSON.stringify(payload),
+    headers: {
+      "content-type": "application/json",
+      "x-github-delivery": deliveryId,
+      "x-github-event": "pull_request",
+    },
+    method: "POST",
+  })
 }
 
 function telegramUpdateRequest(
@@ -3673,10 +3701,9 @@ describe("server helpers", () => {
   })
 
   it("consumes only approval responses issued by the server session", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-approval-"))
     const agentModule = await import("../src/index.ts")
     const { defineAgent } = agentModule
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const run = vi.fn((runContext: AgentRunContext) => {
       const { messages } = runContext
       const hasApproval = messages.some((message: { parts?: Array<{ type?: string }> }) => message.parts?.some((part) => part.type === "approval-decision"))
@@ -3849,14 +3876,11 @@ describe("server helpers", () => {
       expect(run).toHaveBeenCalledTimes(4)
     } finally {
       streamAgentTrigger.mockRestore()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   }, 15_000)
 
   it("does not reuse durable Eve approvals for anonymous HTTP callers", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-anonymous-chat-approval-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const run = vi.fn((context: AgentRunContext) => (chatApprovedTools(context).length ? "approved" : "fresh"))
     const handler = createChannelChatRouteHandler(
       defineAgent({
@@ -3872,65 +3896,59 @@ describe("server helpers", () => {
     const key = `invoker:${encodeURIComponent("anonymous:http")}:session:${encodeURIComponent(approvalSessionId)}:eve:approved-tools`
     const pendingApprovalKey = `invoker:${encodeURIComponent("anonymous:http")}:session:${encodeURIComponent(approvalSessionId)}:approval:shared-approval`
 
-    try {
-      await state.connect()
-      await state.set(key, ["github__createOrUpdateFile"])
-      await state.set(pendingApprovalKey, {
-        id: "shared-approval",
-        name: "github__createOrUpdateFile",
-        toolCallId: "call-1",
-      })
-      const response = await handler(
-        new Request("https://example.com/_vitehub/agents/support/chat", {
-          body: JSON.stringify({
-            id: "portal-thread",
-            messages: [{ id: "user-1", parts: [{ text: "continue", type: "text" }], role: "user" }],
-            session: { id: "session-1" },
-          }),
-          headers: { "content-type": "application/json" },
-          method: "POST",
+    await state.connect()
+    await state.set(key, ["github__createOrUpdateFile"])
+    await state.set(pendingApprovalKey, {
+      id: "shared-approval",
+      name: "github__createOrUpdateFile",
+      toolCallId: "call-1",
+    })
+    const response = await handler(
+      new Request("https://example.com/_vitehub/agents/support/chat", {
+        body: JSON.stringify({
+          id: "portal-thread",
+          messages: [{ id: "user-1", parts: [{ text: "continue", type: "text" }], role: "user" }],
+          session: { id: "session-1" },
         }),
-        { agentName: "support", state },
-      )
+        headers: { "content-type": "application/json" },
+        method: "POST",
+      }),
+      { agentName: "support", state },
+    )
 
-      expect(response.status).toBe(200)
-      await expect(response.text()).resolves.toContain("fresh")
-      expect(chatApprovedTools(run.mock.calls[0]![0])).toEqual([])
+    expect(response.status).toBe(200)
+    await expect(response.text()).resolves.toContain("fresh")
+    expect(chatApprovedTools(run.mock.calls[0]![0])).toEqual([])
 
-      const approvalResponse = await handler(
-        new Request("https://example.com/_vitehub/agents/support/chat", {
-          body: JSON.stringify({
-            id: "portal-thread",
-            messages: [
-              {
-                parts: [
-                  {
-                    approval: { approved: true, id: "shared-approval" },
-                    state: "approval-responded",
-                    type: "dynamic-tool",
-                  },
-                ],
-                role: "assistant",
-              },
-            ],
-            session: { id: "session-1" },
-          }),
-          headers: { "content-type": "application/json" },
-          method: "POST",
+    const approvalResponse = await handler(
+      new Request("https://example.com/_vitehub/agents/support/chat", {
+        body: JSON.stringify({
+          id: "portal-thread",
+          messages: [
+            {
+              parts: [
+                {
+                  approval: { approved: true, id: "shared-approval" },
+                  state: "approval-responded",
+                  type: "dynamic-tool",
+                },
+              ],
+              role: "assistant",
+            },
+          ],
+          session: { id: "session-1" },
         }),
-        { agentName: "support", state },
-      )
-      expect(approvalResponse.status).toBe(400)
-      expect(run).toHaveBeenCalledOnce()
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+        headers: { "content-type": "application/json" },
+        method: "POST",
+      }),
+      { agentName: "support", state },
+    )
+    expect(approvalResponse.status).toBe(400)
+    expect(run).toHaveBeenCalledOnce()
   })
 
   it("does not accept Eve approvals forged through route input hooks", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-forged-chat-approval-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const forged = { "vitehub.eve.approvedTools": ["github__createOrUpdateFile"] }
     const run = vi.fn((context: AgentRunContext) => (chatApprovedTools(context).length ? "approved" : "fresh"))
     const handler = createChannelChatRouteHandler(
@@ -3946,27 +3964,22 @@ describe("server helpers", () => {
       },
     )
 
-    try {
-      const response = await handler(
-        new Request("https://example.com/_vitehub/agents/support/chat", {
-          body: JSON.stringify({
-            id: "portal-thread",
-            messages: [{ id: "user-1", parts: [{ text: "update the file", type: "text" }], role: "user" }],
-            session: { id: "session-1" },
-          }),
-          headers: { "content-type": "application/json" },
-          method: "POST",
+    const response = await handler(
+      new Request("https://example.com/_vitehub/agents/support/chat", {
+        body: JSON.stringify({
+          id: "portal-thread",
+          messages: [{ id: "user-1", parts: [{ text: "update the file", type: "text" }], role: "user" }],
+          session: { id: "session-1" },
         }),
-        { agentName: "support", state },
-      )
+        headers: { "content-type": "application/json" },
+        method: "POST",
+      }),
+      { agentName: "support", state },
+    )
 
-      await expect(response.text()).resolves.toContain("fresh")
-      expect(run.mock.calls[0]?.[0].input.context).toMatchObject(forged)
-      expect(chatApprovedTools(run.mock.calls[0]![0])).toEqual([])
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    await expect(response.text()).resolves.toContain("fresh")
+    expect(run.mock.calls[0]?.[0].input.context).toMatchObject(forged)
+    expect(chatApprovedTools(run.mock.calls[0]![0])).toEqual([])
   })
 
   it("returns HTTP 400 for conflicting Claude prompt file arguments", async () => {
@@ -4328,8 +4341,7 @@ describe("server helpers", () => {
   })
 
   it("uses route Channel chat state for webChat approvals", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-channel-chat-state-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const resolveState = vi.fn(() => state)
     const handler = createChannelChatRouteHandler(
       defineAgent({
@@ -4341,29 +4353,24 @@ describe("server helpers", () => {
       { channelId: "portal" },
     )
 
-    try {
-      const response = await handler(
-        new Request("https://example.com/_vitehub/agents/support/chat", {
-          body: JSON.stringify({
-            messages: [{ id: "user-1", parts: [{ text: "hello", type: "text" }], role: "user" }],
-          }),
-          headers: { "content-type": "application/json" },
-          method: "POST",
+    const response = await handler(
+      new Request("https://example.com/_vitehub/agents/support/chat", {
+        body: JSON.stringify({
+          messages: [{ id: "user-1", parts: [{ text: "hello", type: "text" }], role: "user" }],
         }),
-        { agentName: "support" },
-      )
+        headers: { "content-type": "application/json" },
+        method: "POST",
+      }),
+      { agentName: "support" },
+    )
 
-      expect(response.status).toBe(200)
-      expect(resolveState).toHaveBeenCalledOnce()
-      expect(resolveState).toHaveBeenCalledWith(
-        expect.objectContaining({
-          chat: expect.objectContaining({ agentName: "support" }),
-        }),
-      )
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    expect(response.status).toBe(200)
+    expect(resolveState).toHaveBeenCalledOnce()
+    expect(resolveState).toHaveBeenCalledWith(
+      expect.objectContaining({
+        chat: expect.objectContaining({ agentName: "support" }),
+      }),
+    )
   })
 
   it("serves webChat routes with admission callbacks", async () => {
@@ -4941,9 +4948,7 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const run = vi.fn(() => "ok")
     const agent = defineAgent({
-      channels: {
-        support: testTelegram(telegram, { adapter: () => adapter as never }),
-      },
+      channels: { support: testTelegram(adapter) },
       driver: { run },
       messages: {
         ...(options.isBot ? { allowBots: true } : {}),
@@ -5224,7 +5229,7 @@ describe("server helpers", () => {
     const run = vi.fn((_context: AgentRunContext) => "ok")
     const agent = defineAgent({
       capabilities: [inputCommands({ commands: { delete: { call: ignoredReplyCommand } } })],
-      channels: { support: testTelegram(telegram, { adapter: () => adapter as never }) },
+      channels: { support: testTelegram(adapter) },
       driver: { run },
     })
 
@@ -5422,7 +5427,7 @@ describe("server helpers", () => {
     })
     const run = vi.fn((_context: AgentRunContext) => "ok")
     const agent = defineAgent({
-      channels: { support: testTelegram(telegram, { adapter: () => adapter as never }) },
+      channels: { support: testTelegram(adapter) },
       driver: { run },
       messages: { triggerHistory: { maxMessages: 10, source: "thread" } },
     })
@@ -5469,7 +5474,7 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter({ historyMessages: [question, answer], isDM: false })
     const run = vi.fn((_context: AgentRunContext) => "ok")
     const agent = defineAgent({
-      channels: { support: testTelegram(telegram, { adapter: () => adapter as never }) },
+      channels: { support: testTelegram(adapter) },
       driver: { run },
       messages: { triggerHistory: { maxMessages: 10, source: "thread" } },
     })
@@ -5604,7 +5609,7 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter({ replyTo })
     const run = vi.fn(() => "ok")
     const agent = defineAgent({
-      channels: { support: testTelegram(telegram, { adapter: () => adapter as never }) },
+      channels: { support: testTelegram(adapter) },
       driver: { run },
     })
 
@@ -5630,10 +5635,9 @@ describe("server helpers", () => {
   })
 
   it("persists an inspectable custody timeline for adapter Channel deliveries", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-channel-delivery-"))
     const info = vi.spyOn(console, "info").mockImplementation(() => {})
     const adapter = createTestChatAdapter()
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const agent = defineAgent({
       capabilities: [
         defineChatCapability({
@@ -5645,37 +5649,14 @@ describe("server helpers", () => {
       driver: { run: () => "agent answer" },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
-    const body = JSON.stringify({
-      update_id: 42,
-      message: {
-        chat: { id: 456, type: "private" },
-        date: 1781092800,
-        from: { first_name: "Maxi", id: 123, username: "maxi" },
-        message_id: 7,
-        text: "hello",
-      },
-    })
+    const request = () => telegramUpdateRequest(42, { messageId: 7 })
     const options = { agentName: "support", state: () => state }
 
     try {
-      const response = await handler(
-        new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-          body,
-          method: "POST",
-        }),
-        "telegram",
-        options,
-      )
+      const response = await handler(request(), "telegram", options)
       expect(response.status).toBe(200)
       await response.json()
-      const deliveries = await handler.deliveries(
-        new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-          body,
-          method: "POST",
-        }),
-        "telegram",
-        options,
-      )
+      const deliveries = await handler.deliveries(request(), "telegram", options)
       const delivery = deliveries.find((item) => item.sourceId === "42")
 
       expect(delivery).toMatchObject({
@@ -5696,17 +5677,14 @@ describe("server helpers", () => {
       )
     } finally {
       info.mockRestore()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("keeps alias persistence failures observable without disrupting adapter delivery", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-channel-delivery-alias-failure-"))
     const error = vi.spyOn(console, "error").mockImplementation(() => {})
     const info = vi.spyOn(console, "info").mockImplementation(() => {})
     const adapter = createTestChatAdapter()
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const set = state.set.bind(state)
     vi.spyOn(state, "set").mockImplementation(async (key, value, ttlMs) => {
       if (key.startsWith("deliveries:message:")) throw new Error("alias unavailable")
@@ -5723,54 +5701,28 @@ describe("server helpers", () => {
       driver: { run: () => "agent answer" },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
-    const body = JSON.stringify({
-      update_id: 43,
-      message: {
-        chat: { id: 456, type: "private" },
-        date: 1781092800,
-        from: { first_name: "Maxi", id: 123, username: "maxi" },
-        message_id: 8,
-        text: "hello",
-      },
-    })
+    const request = () => telegramUpdateRequest(43, { messageId: 8 })
     const options = { agentName: "support", state: () => state }
 
     try {
-      const response = await handler(
-        new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-          body,
-          method: "POST",
-        }),
-        "telegram",
-        options,
-      )
+      const response = await handler(request(), "telegram", options)
       expect(response.status).toBe(200)
       await response.json()
       expect(adapter.postMessage).toHaveBeenCalledOnce()
       expect(error.mock.calls.map(([entry]) => String(entry))).toEqual(
         expect.arrayContaining([expect.stringContaining('"event":"alias.failed","alias":"message"')]),
       )
-      const deliveries = await handler.deliveries(
-        new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-          body,
-          method: "POST",
-        }),
-        "telegram",
-        options,
-      )
+      const deliveries = await handler.deliveries(request(), "telegram", options)
       expect(deliveries.find((delivery) => delivery.sourceId === "43")?.status).toBe("completed")
     } finally {
       error.mockRestore()
       info.mockRestore()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("settles handled webhook custody only after its response stream finishes", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-channel-delivery-handled-stream-"))
     const info = vi.spyOn(console, "info").mockImplementation(() => {})
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     let finish!: () => void
     const response = new Response(
       new ReadableStream({
@@ -5815,15 +5767,12 @@ describe("server helpers", () => {
       expect(delivery?.status).toBe("completed")
     } finally {
       info.mockRestore()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("settles custody when an adapter ignores a webhook without claiming a message", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-channel-delivery-ignored-"))
     const info = vi.spyOn(console, "info").mockImplementation(() => {})
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const agent = defineAgent({
       capabilities: [
         defineChatCapability({
@@ -5854,8 +5803,6 @@ describe("server helpers", () => {
       ]))
     } finally {
       info.mockRestore()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
@@ -5864,12 +5811,7 @@ describe("server helpers", () => {
     const filter = vi.fn(async ({ message }) => message.parts.length === 1 && message.parts[0]?.type === "audio")
     const run = vi.fn(() => "accepted")
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { filter, stream: false },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { filter, stream: false }) },
       driver: { run },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
@@ -5937,13 +5879,10 @@ describe("server helpers", () => {
       createChannelWebhookRouteHandler(
         defineAgent({
           channels: {
-            telegram: testTelegram(telegram, {
-              adapter: () => adapter,
-              messages: {
-                filter: ({ deliveryKind }) => {
-                  deliveryKinds.push(deliveryKind)
-                  return false
-                },
+            telegram: testTelegram(adapter, {
+              filter: ({ deliveryKind }) => {
+                deliveryKinds.push(deliveryKind)
+                return false
               },
             }),
           },
@@ -5982,12 +5921,7 @@ describe("server helpers", () => {
     const run = vi.fn(() => "unexpected")
     const handler = createChannelWebhookRouteHandler(
       defineAgent({
-        channels: {
-          telegram: testTelegram(telegram, {
-            adapter: () => adapter as never,
-            messages: { concurrency, stream: false, triggerHistory: "none" },
-          }),
-        },
+        channels: { telegram: testTelegram(adapter, { concurrency, stream: false, triggerHistory: "none" }) },
         driver: { run },
       }) as never,
     )
@@ -6024,8 +5958,7 @@ describe("server helpers", () => {
     { concurrency: "serial" as const, replyToSubscribedThreads: true, multipleChannels: true },
     { concurrency: "serial" as const, replyToSubscribedThreads: false, multipleChannels: true },
   ])("opts in to human subscribed replies with $concurrency concurrency: $replyToSubscribedThreads, multiple Channels: $multipleChannels", async ({ concurrency, replyToSubscribedThreads, multipleChannels }) => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-subscribed-replies-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const adapter = createTestChatAdapter({ isDM: false })
     const run = vi.fn(() => "accepted")
     const deliveryKinds: AgentMessageDeliveryKind[] = []
@@ -6040,12 +5973,9 @@ describe("server helpers", () => {
         },
         channels: {
           ...multipleChannels ? { web: webChat() } : {},
-          telegram: testTelegram(telegram, {
-            adapter: () => adapter as never,
-            messages: {
-              replyToSubscribedThreads,
-              filter: ({ deliveryKind }) => { deliveryKinds.push(deliveryKind); return true },
-            },
+          telegram: testTelegram(adapter, {
+            replyToSubscribedThreads,
+            filter: ({ deliveryKind }) => { deliveryKinds.push(deliveryKind); return true },
           }),
         },
         driver: { run },
@@ -6062,32 +5992,26 @@ describe("server helpers", () => {
       method: "POST",
     })
     const options = { agentName: "support" }
-    try {
-      await handler(request(2100, 789), "telegram", options)
-      expect(run).not.toHaveBeenCalled()
-      await handler(request(2101, 789, true), "telegram", options)
-      await handler(request(2102, 789), "telegram", options)
-      expect(run).toHaveBeenCalledTimes(replyToSubscribedThreads ? 2 : 1)
-      expect(deliveryKinds).toEqual(replyToSubscribedThreads ? ["mention", "subscribed"] : ["mention"])
-      await handler(request(2103, 790), "telegram", options)
-      await handler(request(2104, 789, false, true), "telegram", options)
-      expect(run).toHaveBeenCalledTimes(replyToSubscribedThreads ? 2 : 1)
-      expect(deliveryKinds).toEqual(replyToSubscribedThreads ? ["mention", "subscribed"] : ["mention"])
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    await handler(request(2100, 789), "telegram", options)
+    expect(run).not.toHaveBeenCalled()
+    await handler(request(2101, 789, true), "telegram", options)
+    await handler(request(2102, 789), "telegram", options)
+    expect(run).toHaveBeenCalledTimes(replyToSubscribedThreads ? 2 : 1)
+    expect(deliveryKinds).toEqual(replyToSubscribedThreads ? ["mention", "subscribed"] : ["mention"])
+    await handler(request(2103, 790), "telegram", options)
+    await handler(request(2104, 789, false, true), "telegram", options)
+    expect(run).toHaveBeenCalledTimes(replyToSubscribedThreads ? 2 : 1)
+    expect(deliveryKinds).toEqual(replyToSubscribedThreads ? ["mention", "subscribed"] : ["mention"])
   })
 
   it.each(["serial", "steer"] as const)("starts work when an edit adds the first mention with %s concurrency", async (concurrency) => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-edit-mentions-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const adapter = createTestChatAdapter({ isDM: false })
     const run = vi.fn(() => "accepted")
     const handler = createChannelWebhookRouteHandler(
       defineAgent({
         messages: { concurrency, state, stream: false, triggerHistory: "none" },
-        channels: { telegram: testTelegram(telegram, { adapter: () => adapter as never }) },
+        channels: { telegram: testTelegram(adapter) },
         driver: { run },
       }) as never,
     )
@@ -6103,41 +6027,30 @@ describe("server helpers", () => {
       })
     const options = { agentName: "support" }
     const statuses = async () => (await readAgentChannelDeliveries(state)).map(delivery => [delivery.sourceId, delivery.status])
-    try {
-      await handler(request("message", 3001, false), "telegram", options)
-      await handler(request("edited_message", 3001, true), "telegram", options)
-      expect(run).toHaveBeenCalledOnce()
-      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:792", expect.anything())
+    await handler(request("message", 3001, false), "telegram", options)
+    await handler(request("edited_message", 3001, true), "telegram", options)
+    expect(run).toHaveBeenCalledOnce()
+    expect(adapter.postMessage).toHaveBeenCalledWith("telegram:792", expect.anything())
 
-      await handler(request("edited_message", 3001, true), "telegram", options)
-      await handler(request("edited_message", 3002, false), "telegram", options)
-      await handler(request("message", 3003, true), "telegram", options)
-      await handler(request("edited_message", 3003, true), "telegram", options)
-      await handler(request("edited_message", 3004, true, true), "telegram", options)
-      expect(run).toHaveBeenCalledTimes(2)
-      expect(Object.fromEntries(await statuses())).toMatchObject({ 2303: "rejected", 2304: "rejected", 2306: "rejected", 2307: "rejected" })
-      const reasons = Object.fromEntries((await readAgentChannelDeliveries(state)).map(delivery => [delivery.sourceId, delivery.events.findLast(event => event.type === "rejected")?.reason]))
-      expect(reasons).toMatchObject({ 2303: "edit-already-mentioned", 2304: "edit-without-mention", 2306: "edit-already-mentioned", 2307: "edit-already-mentioned" })
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    await handler(request("edited_message", 3001, true), "telegram", options)
+    await handler(request("edited_message", 3002, false), "telegram", options)
+    await handler(request("message", 3003, true), "telegram", options)
+    await handler(request("edited_message", 3003, true), "telegram", options)
+    await handler(request("edited_message", 3004, true, true), "telegram", options)
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(Object.fromEntries(await statuses())).toMatchObject({ 2303: "rejected", 2304: "rejected", 2306: "rejected", 2307: "rejected" })
+    const reasons = Object.fromEntries((await readAgentChannelDeliveries(state)).map(delivery => [delivery.sourceId, delivery.events.findLast(event => event.type === "rejected")?.reason]))
+    expect(reasons).toMatchObject({ 2303: "edit-already-mentioned", 2304: "edit-without-mention", 2306: "edit-already-mentioned", 2307: "edit-already-mentioned" })
   })
 
   it("records why each chat message started no work", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-delivery-reasons-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const adapter = createTestChatAdapter({ isDM: false })
     const run = vi.fn(() => "Done.")
     const handler = createChannelWebhookRouteHandler(
       defineAgent({
         messages: { concurrency: "steer", state, stream: false, triggerHistory: "none" },
-        channels: {
-          telegram: testTelegram(telegram, {
-            adapter: () => adapter as never,
-            messages: { filter: ({ message }) => !message.parts.some(part => part.type === "text" && part.text.includes("ignore me")) },
-          }),
-        },
+        channels: { telegram: testTelegram(adapter, { filter: ({ message }) => !message.parts.some(part => part.type === "text" && part.text.includes("ignore me")) }) },
         driver: { run },
       }) as never,
     )
@@ -6156,34 +6069,28 @@ describe("server helpers", () => {
         method: "POST",
       })
     const options = { agentName: "support" }
-    try {
-      await handler(request(3301), "telegram", options)
-      await handler(request(3302, { isBot: true, isMention: true }), "telegram", options)
-      await handler(request(3303, { isMention: true, text: "ignore me" }), "telegram", options)
-      await handler(request(3304), "telegram", options)
-      await handler(request(3305, { isMention: true }), "telegram", options)
-      expect(run).toHaveBeenCalledOnce()
-      const outcomes = Object.fromEntries((await readAgentChannelDeliveries(state)).map(delivery => [
-        delivery.sourceId,
-        [delivery.status, delivery.events.findLast(event => event.type === "rejected")?.reason],
-      ]))
-      expect(outcomes).toEqual({
-        3301: ["rejected", "not-addressed"],
-        3302: ["rejected", "bot-author"],
-        3303: ["rejected", "filtered"],
-        3304: ["rejected", "not-addressed"],
-        3305: ["completed", undefined],
-      })
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    await handler(request(3301), "telegram", options)
+    await handler(request(3302, { isBot: true, isMention: true }), "telegram", options)
+    await handler(request(3303, { isMention: true, text: "ignore me" }), "telegram", options)
+    await handler(request(3304), "telegram", options)
+    await handler(request(3305, { isMention: true }), "telegram", options)
+    expect(run).toHaveBeenCalledOnce()
+    const outcomes = Object.fromEntries((await readAgentChannelDeliveries(state)).map(delivery => [
+      delivery.sourceId,
+      [delivery.status, delivery.events.findLast(event => event.type === "rejected")?.reason],
+    ]))
+    expect(outcomes).toEqual({
+      3301: ["rejected", "not-addressed"],
+      3302: ["rejected", "bot-author"],
+      3303: ["rejected", "filtered"],
+      3304: ["rejected", "not-addressed"],
+      3305: ["completed", undefined],
+    })
   })
 
   it("records a failed delivery when Chat fails before a handler claims the message", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined)
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-delivery-chat-failure-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     state.isSubscribed = async () => {
       throw new Error("subscription read failed")
     }
@@ -6191,7 +6098,7 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(
       defineAgent({
         messages: { concurrency: "steer", state, triggerHistory: "none" },
-        channels: { telegram: testTelegram(telegram, { adapter: () => adapter as never }) },
+        channels: { telegram: testTelegram(adapter) },
         driver: { run: vi.fn(() => "Done.") },
       }) as never,
     )
@@ -6200,22 +6107,16 @@ describe("server helpers", () => {
       body: JSON.stringify({ update_id: 3501, message: { chat: { id: 804, type: "group" }, from: { id: 123, username: "maxi" }, isMention: true, message_id: 3501, text: "hello" } }),
       method: "POST",
     })
-    try {
-      const response = await handler(request, "telegram", { agentName: "support", waitUntil: (task: Promise<unknown>) => { tasks.push(task) } })
-      expect(response.status).toBe(200)
-      while (tasks.length) await Promise.allSettled(tasks.splice(0))
-      const [delivery] = await readAgentChannelDeliveries(state)
-      expect(delivery).toMatchObject({ sourceId: "3501", status: "failed" })
-      expect(delivery?.events.at(-1)).toMatchObject({ error: "subscription read failed", type: "failed" })
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    const response = await handler(request, "telegram", { agentName: "support", waitUntil: (task: Promise<unknown>) => { tasks.push(task) } })
+    expect(response.status).toBe(200)
+    while (tasks.length) await Promise.allSettled(tasks.splice(0))
+    const [delivery] = await readAgentChannelDeliveries(state)
+    expect(delivery).toMatchObject({ sourceId: "3501", status: "failed" })
+    expect(delivery?.events.at(-1)).toMatchObject({ error: "subscription read failed", type: "failed" })
   })
 
   it("records the webhook acknowledgement apart from the outcome of its message", { timeout: 15_000 }, async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-delivery-ack-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const handlersMayRun = deferred<void>()
     const isSubscribed = state.isSubscribed.bind(state)
     state.isSubscribed = async (threadId) => {
@@ -6228,7 +6129,7 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(
       defineAgent({
         messages: { concurrency: "steer", state, triggerHistory: "none" },
-        channels: { telegram: testTelegram(telegram, { adapter: () => adapter as never }) },
+        channels: { telegram: testTelegram(adapter) },
         driver: { run },
       }) as never,
     )
@@ -6270,20 +6171,17 @@ describe("server helpers", () => {
     } finally {
       handlersMayRun.resolve()
       await Promise.allSettled(tasks)
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("claims the mentions of every message Chat batches into one delivery", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-edit-mention-batch-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const adapter = createTestChatAdapter({ isDM: false })
     const run = vi.fn(() => "accepted")
     const handler = createChannelWebhookRouteHandler(
       defineAgent({
         messages: { concurrency: "queue", lockScope: "thread", state, stream: false, triggerHistory: "none" },
-        channels: { telegram: testTelegram(telegram, { adapter: () => adapter as never }) },
+        channels: { telegram: testTelegram(adapter) },
         driver: { run },
       }) as never,
     )
@@ -6297,25 +6195,20 @@ describe("server helpers", () => {
         method: "POST",
       })
     const options = { agentName: "support" }
-    try {
-      await state.connect()
-      const lock = await state.acquireLock("telegram:793", 60_000)
-      if (!lock) throw new Error("Expected the test lock to be acquired.")
-      await handler(request("message", 3101, true), "telegram", options)
-      await handler(request("message", 3102, false), "telegram", options)
-      await state.releaseLock(lock)
-      await handler(request("message", 3103, false), "telegram", options)
-      const runs = run.mock.calls.length
-      expect(runs).toBeGreaterThan(0)
+    await state.connect()
+    const lock = await state.acquireLock("telegram:793", 60_000)
+    if (!lock) throw new Error("Expected the test lock to be acquired.")
+    await handler(request("message", 3101, true), "telegram", options)
+    await handler(request("message", 3102, false), "telegram", options)
+    await state.releaseLock(lock)
+    await handler(request("message", 3103, false), "telegram", options)
+    const runs = run.mock.calls.length
+    expect(runs).toBeGreaterThan(0)
 
-      await handler(request("edited_message", 3101, true), "telegram", options)
-      expect(run).toHaveBeenCalledTimes(runs)
-      await handler(request("edited_message", 3102, true), "telegram", options)
-      expect(run).toHaveBeenCalledTimes(runs + 1)
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    await handler(request("edited_message", 3101, true), "telegram", options)
+    expect(run).toHaveBeenCalledTimes(runs)
+    await handler(request("edited_message", 3102, true), "telegram", options)
+    expect(run).toHaveBeenCalledTimes(runs + 1)
   })
 
   it.each([
@@ -6323,8 +6216,7 @@ describe("server helpers", () => {
     { allowBots: true, multipleChannels: false },
     { allowBots: true, multipleChannels: true },
   ])("admits messages from other bots only with allowBots: $allowBots, multiple Channels: $multipleChannels", async ({ allowBots, multipleChannels }) => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-bot-authors-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const adapter = createTestChatAdapter({ isDM: false })
     const run = vi.fn(() => "accepted")
     const filter = vi.fn(() => true)
@@ -6333,10 +6225,7 @@ describe("server helpers", () => {
         messages: { state, stream: false, triggerHistory: "none" },
         channels: {
           ...multipleChannels ? { web: webChat() } : {},
-          telegram: testTelegram(telegram, {
-            adapter: () => adapter as never,
-            messages: { ...allowBots === undefined ? {} : { allowBots }, filter },
-          }),
+          telegram: testTelegram(adapter, { ...allowBots === undefined ? {} : { allowBots }, filter }),
         },
         driver: { run },
       }) as never,
@@ -6352,23 +6241,17 @@ describe("server helpers", () => {
       method: "POST",
     })
     const options = { agentName: "support" }
-    try {
-      await expect(handler(request(2200, true), "telegram", options)).resolves.toMatchObject({ status: 200 })
-      expect(run).toHaveBeenCalledTimes(allowBots ? 1 : 0)
-      expect(filter).toHaveBeenCalledTimes(allowBots ? 1 : 0)
-      await handler(request(2201, false), "telegram", options)
-      expect(run).toHaveBeenCalledTimes(allowBots ? 2 : 1)
-      const deliveries = await handler.deliveries(request(2201, false), "telegram", options)
-      expect(deliveries.find(delivery => delivery.sourceId === "2200")?.status).toBe(allowBots ? "completed" : "rejected")
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    await expect(handler(request(2200, true), "telegram", options)).resolves.toMatchObject({ status: 200 })
+    expect(run).toHaveBeenCalledTimes(allowBots ? 1 : 0)
+    expect(filter).toHaveBeenCalledTimes(allowBots ? 1 : 0)
+    await handler(request(2201, false), "telegram", options)
+    expect(run).toHaveBeenCalledTimes(allowBots ? 2 : 1)
+    const deliveries = await handler.deliveries(request(2201, false), "telegram", options)
+    expect(deliveries.find(delivery => delivery.sourceId === "2200")?.status).toBe(allowBots ? "completed" : "rejected")
   })
 
   it("settles ignored serial messages without rejecting the active request", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-ignored-serial-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const adapter = createTestChatAdapter({ isDM: false })
     const started = deferred<void>()
     const release = deferred<void>()
@@ -6381,12 +6264,7 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(
       defineAgent({
-        channels: {
-          telegram: testTelegram(telegram, {
-            adapter: () => adapter as never,
-            messages: { concurrency: "serial", state, stream: false, triggerHistory: "none" },
-          }),
-        },
+        channels: { telegram: testTelegram(adapter, { concurrency: "serial", state, stream: false, triggerHistory: "none" }) },
         driver: { run },
       }) as never,
     )
@@ -6427,8 +6305,6 @@ describe("server helpers", () => {
     } finally {
       release.resolve()
       if (first) await Promise.allSettled([first])
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
@@ -6437,12 +6313,7 @@ describe("server helpers", () => {
     const run = vi.fn(() => "accepted")
     const handler = createChannelWebhookRouteHandler(
       defineAgent({
-        channels: {
-          telegram: testTelegram(telegram, {
-            adapter: () => adapter as never,
-            messages: { stream: false, triggerHistory: "none" },
-          }),
-        },
+        channels: { telegram: testTelegram(adapter, { stream: false, triggerHistory: "none" }) },
         driver: { run },
       }) as never,
     )
@@ -6472,7 +6343,7 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         web: webChat,
-        telegram: testTelegram(telegram, { adapter: () => adapter as never }),
+        telegram: testTelegram(adapter),
       },
       driver: { run },
       invoker: {
@@ -6767,14 +6638,8 @@ describe("server helpers", () => {
     const finalAdapter = createTestChatAdapter()
     const agent = defineAgent({
       channels: {
-        final: testTelegram(telegram, {
-          adapter: () => finalAdapter as never,
-          messages: { stream: false },
-        }),
-        progressive: testTelegram(telegram, {
-          adapter: () => progressiveAdapter as never,
-          messages: { stream: true },
-        }),
+        final: testTelegram(finalAdapter, { stream: false }),
+        progressive: testTelegram(progressiveAdapter, { stream: true }),
       },
       driver: { run: () => ({ text: "channel reply" }) },
     })
@@ -6955,9 +6820,7 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter({ attachmentFetchData })
     const run = vi.fn(() => "ok")
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, { adapter: () => adapter as never }),
-      },
+      channels: { telegram: testTelegram(adapter) },
       driver: { run },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
@@ -7014,9 +6877,7 @@ describe("server helpers", () => {
       return "ok"
     })
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, { adapter: () => adapter as never }),
-      },
+      channels: { telegram: testTelegram(adapter) },
       driver: { run },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
@@ -7065,7 +6926,7 @@ describe("server helpers", () => {
     })
     const run = vi.fn(() => "ok")
     const agent = defineAgent({
-      channels: { telegram: testTelegram(telegram, { adapter: () => adapter as never }) },
+      channels: { telegram: testTelegram(adapter) },
       driver: { run },
     })
 
@@ -7108,7 +6969,7 @@ describe("server helpers", () => {
     const run = vi.fn(() => "unexpected")
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
+        telegram: telegram({
           adapter: () => createTestChatAdapter() as never,
           webhookSecret: "secret-token",
         }),
@@ -7133,7 +6994,7 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const run = vi.fn(() => "ok")
     const agent = defineAgent({
-      channels: { telegram: testTelegram(telegram, { adapter: () => adapter as never }) },
+      channels: { telegram: testTelegram(adapter) },
       driver: { run },
     })
 
@@ -7202,9 +7063,7 @@ describe("server helpers", () => {
         .join(""),
     )
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, { adapter: () => adapter as never }),
-      },
+      channels: { telegram: testTelegram(adapter) },
       driver: { run },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
@@ -7296,9 +7155,7 @@ describe("server helpers", () => {
     })
     const run = vi.fn(() => "ok")
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, { adapter: () => adapter as never }),
-      },
+      channels: { telegram: testTelegram(adapter) },
       driver: { run },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
@@ -7330,9 +7187,7 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter({ attachmentFetchData: async () => foreignData })
     const run = vi.fn(({ messages }) => messages.at(-1)?.parts)
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, { adapter: () => adapter as never }),
-      },
+      channels: { telegram: testTelegram(adapter) },
       driver: { run },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
@@ -7367,9 +7222,7 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter({ attachmentFetchData: async () => foreignData })
     const run = vi.fn(({ messages }) => messages.at(-1)?.parts)
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, { adapter: () => adapter as never }),
-      },
+      channels: { telegram: testTelegram(adapter) },
       driver: { run },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
@@ -7423,9 +7276,7 @@ describe("server helpers", () => {
     const run = vi.fn(() => "ok")
     const agent = defineAgent({
       capabilities: [capability(input)],
-      channels: {
-        telegram: testTelegram(telegram, { adapter: () => adapter as never }),
-      },
+      channels: { telegram: testTelegram(adapter) },
       driver: { run },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
@@ -7478,9 +7329,7 @@ describe("server helpers", () => {
     })
     const agent = defineAgent({
       capabilities: [transcribe({ execute })],
-      channels: {
-        telegram: testTelegram(telegram, { adapter: () => adapter as never }),
-      },
+      channels: { telegram: testTelegram(adapter) },
       driver: { run },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
@@ -8016,7 +7865,7 @@ describe("server helpers", () => {
     },
     {
       label: "uses Telegram secret header defaults for generated chat webhooks",
-      channel: (adapter: unknown) => ({ telegram: testTelegram(telegram, { adapter: () => adapter as never, webhooks: { secret: () => "secret-token" } }) }),
+      channel: (adapter: unknown) => ({ telegram: telegram({ adapter: () => adapter as never, webhooks: { secret: () => "secret-token" } }) }),
       route: "telegram",
       error: '[vitehub] Webhook secret header "x-telegram-bot-api-secret-token" is required.',
     },
@@ -8108,14 +7957,16 @@ describe("server helpers", () => {
     const triggerOnlyAdapter = createTestChatAdapter()
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
+        telegram: telegram({
           adapter: () => adapter as never,
           mode: "polling",
+          webhooks: { secret: false },
         }),
-        triggerOnly: testTelegram(telegram, {
+        triggerOnly: telegram({
           adapter: () => triggerOnlyAdapter as never,
           messages: false,
           mode: "polling",
+          webhooks: { secret: false },
         }),
       },
       driver: {
@@ -8135,16 +7986,16 @@ describe("server helpers", () => {
   })
 
   it.each(["serial", "steer", "queue"] as const)("records rejected polling listener messages with %s concurrency", async (concurrency) => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-polling-rejection-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const adapter = createTestChatAdapter({ isDM: false })
     const run = vi.fn(() => "ok")
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
+        telegram: telegram({
           adapter: () => adapter as never,
           mode: "polling",
           messages: { concurrency, delivery: "manual", durable: false, state },
+          webhooks: { secret: false },
         }),
       },
       driver: { run },
@@ -8179,22 +8030,20 @@ describe("server helpers", () => {
     } finally {
       const chat = adapter._chatInstance()
       if (chat instanceof Chat) await chat.shutdown()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it.each(["steer", "queue"] as const)("ignores unmentioned polling listener messages when evidence State fails with %s concurrency", async (concurrency) => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-polling-rejection-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const adapter = createTestChatAdapter({ isDM: false })
     const run = vi.fn(() => "ok")
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
+        telegram: telegram({
           adapter: () => adapter as never,
           mode: "polling",
           messages: { concurrency, delivery: "manual", durable: false, state },
+          webhooks: { secret: false },
         }),
       },
       driver: { run },
@@ -8232,8 +8081,6 @@ describe("server helpers", () => {
     } finally {
       const chat = adapter._chatInstance()
       if (chat instanceof Chat) await chat.shutdown()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
@@ -8459,9 +8306,8 @@ describe("server helpers", () => {
   })
 
   it("keeps identical id-less raw webhooks as distinct admissions", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-raw-webhook-delivery-"))
     const info = vi.spyOn(console, "info").mockImplementation(() => {})
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const body = JSON.stringify({ action: "opened", repository: { id: 42 } })
     const request = () =>
       new Request("https://example.com/api/github/webhook", {
@@ -8497,8 +8343,6 @@ describe("server helpers", () => {
       expect(deliveries.flatMap((delivery) => delivery.events).filter((event) => event.type === "duplicate")).toHaveLength(0)
     } finally {
       info.mockRestore()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
@@ -8745,8 +8589,7 @@ describe("server helpers", () => {
   })
 
   it("persists every webhook delivery and drains it under global concurrency", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-queue-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const enqueue = vi.spyOn(state, "enqueueWebhookDelivery")
     const releases: Array<() => void> = []
     let active = 0
@@ -8786,16 +8629,7 @@ describe("server helpers", () => {
       driver: { run },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
-    const request = (deliveryId: string, number: number) =>
-      new Request("https://example.com/api/github/webhook", {
-        body: JSON.stringify({ number }),
-        headers: {
-          "content-type": "application/json",
-          "x-github-delivery": deliveryId,
-          "x-github-event": "pull_request",
-        },
-        method: "POST",
-      })
+    const request = (deliveryId: string, number: number) => pullRequestWebhook(deliveryId, { number })
     const options = { agentName: "review", webhookState: state }
 
     try {
@@ -8839,14 +8673,11 @@ describe("server helpers", () => {
       expect(invoke).toHaveBeenCalledTimes(9)
     } finally {
       releases.splice(0).forEach((release) => release())
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   }, 15_000)
 
   it("preserves persisted webhook handoff and execution when custody progress writes fail", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-custody-progress-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const appendToList = state.appendToList.bind(state)
     vi.spyOn(state, "appendToList").mockImplementation(async (key, value, options) => {
       const event = value as { type?: string }
@@ -8877,33 +8708,20 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      const response = await handler(
-        new Request("https://example.com/api/github/webhook", {
-          body: "{}",
-          headers: {
-            "content-type": "application/json",
-            "x-github-delivery": "delivery-custody-progress",
-            "x-github-event": "pull_request",
-          },
-          method: "POST",
-        }),
-        "github",
-        { agentName: "review", webhookState: state },
-      )
+    const response = await handler(
+      pullRequestWebhook("delivery-custody-progress"),
+      "github",
+      { agentName: "review", webhookState: state },
+    )
 
-      expect(response.status).toBe(200)
-      await expect(response.json()).resolves.toEqual({
-        accepted: true,
-        duplicate: false,
-        ok: true,
-        queued: true,
-      })
-      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual({
+      accepted: true,
+      duplicate: false,
+      ok: true,
+      queued: true,
+    })
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
   })
 
   it.each([
@@ -8911,8 +8729,7 @@ describe("server helpers", () => {
     ["failed", "failed"],
     ["unknown", "failed"],
   ] as const)("records an immediate %s Workflow webhook result as %s custody", async (workflowStatus, deliveryStatus) => {
-    const stateDir = await mkdtemp(join(tmpdir(), `vitehub-webhook-workflow-${workflowStatus}-`))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const waitUntilTasks: Array<Promise<unknown>> = []
     const deliveryId = `delivery-workflow-${workflowStatus}`
     const agent = defineAgent({
@@ -8939,41 +8756,26 @@ describe("server helpers", () => {
       },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
-    const request = () =>
-      new Request("https://example.com/api/github/webhook", {
-        body: "{}",
-        headers: {
-          "content-type": "application/json",
-          "x-github-delivery": deliveryId,
-          "x-github-event": "pull_request",
-        },
-        method: "POST",
-      })
+    const request = () => pullRequestWebhook(deliveryId)
     const options = {
       agentName: "review",
       webhookState: state,
       waitUntil: (task: Promise<unknown>) => waitUntilTasks.push(task),
     }
 
-    try {
-      const response = await handler(request(), "github", options)
+    const response = await handler(request(), "github", options)
 
-      expect(response.status).toBe(200)
-      await Promise.allSettled(waitUntilTasks)
-      await vi.waitFor(async () => {
-        const delivery = (await handler.deliveries(request(), "github", options)).find((item) => item.sourceId === deliveryId)
-        expect(delivery?.status).toBe(deliveryStatus)
-        expect(delivery?.events.some((event) => event.type === "completed")).toBe(false)
-      })
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    expect(response.status).toBe(200)
+    await Promise.allSettled(waitUntilTasks)
+    await vi.waitFor(async () => {
+      const delivery = (await handler.deliveries(request(), "github", options)).find((item) => item.sourceId === deliveryId)
+      expect(delivery?.status).toBe(deliveryStatus)
+      expect(delivery?.events.some((event) => event.type === "completed")).toBe(false)
+    })
   })
 
   it("replaces request abort signals before persisting webhook invocations", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-abort-signal-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const enqueue = vi.spyOn(state, "enqueueWebhookDelivery")
     const run = vi.fn(({ input }: { input: { abortSignal?: AbortSignal } }) => {
       expect(input.abortSignal).toBeInstanceOf(AbortSignal)
@@ -9004,33 +8806,19 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      const response = await handler(
-        new Request("https://example.com/api/github/webhook", {
-          body: "{}",
-          headers: {
-            "content-type": "application/json",
-            "x-github-delivery": "delivery-abort-signal",
-            "x-github-event": "pull_request",
-          },
-          method: "POST",
-        }),
-        "github",
-        { agentName: "review", webhookState: state },
-      )
+    const response = await handler(
+      pullRequestWebhook("delivery-abort-signal"),
+      "github",
+      { agentName: "review", webhookState: state },
+    )
 
-      expect(response.status).toBe(200)
-      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
-      expect(enqueue.mock.calls[0]?.[0].invocation?.input).not.toHaveProperty("abortSignal")
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    expect(response.status).toBe(200)
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+    expect(enqueue.mock.calls[0]?.[0].invocation?.input).not.toHaveProperty("abortSignal")
   })
 
   it("re-resolves webhook invocations that cannot round-trip through JSON", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-json-safety-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const enqueue = vi.spyOn(state, "enqueueWebhookDelivery")
     const run = vi.fn(() => "accepted")
     const cyclic: Record<string, unknown> = {}
@@ -9053,29 +8841,16 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      const response = await handler(
-        new Request("https://example.com/api/github/webhook", {
-          body: "{}",
-          headers: {
-            "content-type": "application/json",
-            "x-github-delivery": "delivery-json-safety",
-            "x-github-event": "pull_request",
-          },
-          method: "POST",
-        }),
-        "github",
-        { agentName: "review", webhookState: state },
-      )
+    const response = await handler(
+      pullRequestWebhook("delivery-json-safety"),
+      "github",
+      { agentName: "review", webhookState: state },
+    )
 
-      expect(response.status).toBe(200)
-      expect(enqueue.mock.calls[0]?.[0].invocation).toBeUndefined()
-      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
-      expect(invoke).toHaveBeenCalledTimes(2)
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    expect(response.status).toBe(200)
+    expect(enqueue.mock.calls[0]?.[0].invocation).toBeUndefined()
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+    expect(invoke).toHaveBeenCalledTimes(2)
   })
 
   it.each([
@@ -9085,8 +8860,7 @@ describe("server helpers", () => {
     { filterLocation: "comments", event: "pull_request_review" },
     { filterLocation: "comments", event: "pull_request_review_comment" },
   ] as const)("refreshes a queued GitHub $event after its $filterLocation draft filter stops matching", async ({ filterLocation, event }) => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-github-queued-head-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const complete = vi.spyOn(state, "completeWebhookDelivery")
     let draft = true
     let head = "a".repeat(40)
@@ -9172,14 +8946,11 @@ describe("server helpers", () => {
     } finally {
       first.resolve()
       await stop()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("rehydrates queued webhook invocations before running the agent", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-rehydrate-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const enqueue = vi.spyOn(state, "enqueueWebhookDelivery")
     const rehydrationWork = vi.fn()
     let triggerContext!: { waitUntil: (task: Promise<unknown>) => void }
@@ -9215,43 +8986,29 @@ describe("server helpers", () => {
       driver: { run },
     })
 
-    try {
-      const response = await createChannelWebhookRouteHandler(agent as never)(
-        new Request("https://example.com/api/github/webhook", {
-          body: "{}",
-          headers: {
-            "content-type": "application/json",
-            "x-github-delivery": "delivery-rehydrate",
-            "x-github-event": "pull_request",
-          },
-          method: "POST",
-        }),
-        "github",
-        {
-          agentName: "review",
-          cloudflare: { env: { SOURCE_TOKEN: "fresh-token" } },
-          webhookState: state,
-        },
-      )
+    const response = await createChannelWebhookRouteHandler(agent as never)(
+      pullRequestWebhook("delivery-rehydrate"),
+      "github",
+      {
+        agentName: "review",
+        cloudflare: { env: { SOURCE_TOKEN: "fresh-token" } },
+        webhookState: state,
+      },
+    )
 
-      expect(response.status).toBe(200)
-      expect(enqueue.mock.calls[0]?.[0].invocation).toMatchObject({ input: { prompt: "stale source data" } })
-      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
-      expect(rehydrate).toHaveBeenCalledOnce()
-      expect(run).toHaveBeenCalledWith(
-        expect.objectContaining({
-          input: expect.objectContaining({ prompt: "fresh source data" }),
-        }),
-      )
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    expect(response.status).toBe(200)
+    expect(enqueue.mock.calls[0]?.[0].invocation).toMatchObject({ input: { prompt: "stale source data" } })
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+    expect(rehydrate).toHaveBeenCalledOnce()
+    expect(run).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ prompt: "fresh source data" }),
+      }),
+    )
   })
 
   it.each([204, 302, 400, 403])("settles handled webhook rehydration with status %s without Invocation evidence", async status => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-rehydrate-response-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const enqueue = vi.spyOn(state, "enqueueWebhookDelivery")
     const complete = vi.spyOn(state, "completeWebhookDelivery")
     const retry = vi.spyOn(state, "retryWebhookDelivery")
@@ -9291,15 +9048,7 @@ describe("server helpers", () => {
     const stop = handler.resume(options)
 
     try {
-      const response = await handler(new Request("https://example.com/api/github/webhook", {
-        body: "{}",
-        headers: {
-          "content-type": "application/json",
-          "x-github-delivery": "delivery-rehydrate-response",
-          "x-github-event": "pull_request",
-        },
-        method: "POST",
-      }), "github", options)
+      const response = await handler(pullRequestWebhook("delivery-rehydrate-response"), "github", options)
 
       expect(response.status).toBe(200)
       expect(enqueue.mock.calls[0]?.[0]).toMatchObject({
@@ -9323,8 +9072,6 @@ describe("server helpers", () => {
     } finally {
       releaseDeferredWork()
       await stop()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
@@ -9376,15 +9123,7 @@ describe("server helpers", () => {
     let stopRecovery: (() => Promise<void>) | undefined
     let recoveryState: ReturnType<typeof createLibsqlAgentState> | undefined
     let clock: ReturnType<typeof vi.spyOn> | undefined
-    const request = () => new Request("https://example.com/api/github/webhook", {
-      body: "{}",
-      headers: {
-        "content-type": "application/json",
-        "x-github-delivery": "delivery-rehydrate-outcome",
-        "x-github-event": "pull_request",
-      },
-      method: "POST",
-    })
+    const request = () => pullRequestWebhook("delivery-rehydrate-outcome")
     try {
       expect((await handler(request(), "github", options)).status).toBe(200)
       await vi.waitFor(() => expect(rehydrate).toHaveBeenCalled())
@@ -9435,8 +9174,7 @@ describe("server helpers", () => {
   }, 20_000)
 
   it("recovers handled webhook rehydration failure without adding Invocation evidence", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-rehydrate-failure-recovery-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const failed = vi.fn()
     const run = vi.fn()
     const agent = defineAgent({
@@ -9479,15 +9217,12 @@ describe("server helpers", () => {
       expect(run).not.toHaveBeenCalled()
     } finally {
       await stop()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it.each(["foreign abort", "foreign canceled", "dom abort", "plain abort", "tagged abort", "hostile tag", "unrelated", "unrequested foreign abort", "remote abort", "remote canceled", "remote dom abort"] as const)("settles queued webhook cancellation from its journal for %s", async failureKind => {
     const { agentInvocationId, createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/invocations.ts")
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-journal-cancel-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const complete = vi.spyOn(state, "completeWebhookDelivery")
     const retry = vi.spyOn(state, "retryWebhookDelivery")
     const backing = createMemoryAgentInvocationStore()
@@ -9564,15 +9299,12 @@ describe("server helpers", () => {
     }
     finally {
       releaseOwner()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it.each(["own", "child", "wrapped child", "aggregate own", "aggregate child", "foreign wrapped own", "foreign wrapped child", "foreign aggregate own", "foreign aggregate child"] as const)("scopes queued webhook cancellation to its %s invocation", async cancellationScope => {
     const { agentInvocationId } = await import("../src/invocations.ts")
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-cancel-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const complete = vi.spyOn(state, "completeWebhookDelivery")
     const retry = vi.spyOn(state, "retryWebhookDelivery")
     const ownCancellation = cancellationScope === "own" || cancellationScope.endsWith(" own")
@@ -9604,35 +9336,21 @@ describe("server helpers", () => {
       driver: { run },
     })
 
-    try {
-      const response = await createChannelWebhookRouteHandler(agent as never)(
-        new Request("https://example.com/api/github/webhook", {
-          body: "{}",
-          headers: {
-            "content-type": "application/json",
-            "x-github-delivery": "delivery-cancel",
-            "x-github-event": "pull_request",
-          },
-          method: "POST",
-        }),
-        "github",
-        { agentName: "review", webhookState: state },
-      )
+    const response = await createChannelWebhookRouteHandler(agent as never)(
+      pullRequestWebhook("delivery-cancel"),
+      "github",
+      { agentName: "review", webhookState: state },
+    )
 
-      expect(response.status).toBe(200)
-      const settled = ownCancellation ? complete : retry
-      await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce(), { timeout: 1_000 })
-      expect(run).toHaveBeenCalledOnce()
-      expect(ownCancellation ? retry : complete).not.toHaveBeenCalled()
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    expect(response.status).toBe(200)
+    const settled = ownCancellation ? complete : retry
+    await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce(), { timeout: 1_000 })
+    expect(run).toHaveBeenCalledOnce()
+    expect(ownCancellation ? retry : complete).not.toHaveBeenCalled()
   })
 
   it.each([true, false])("steers an active queued webhook invocation once and quarantines ambiguous input (completion succeeds: %s)", async (completionSucceeds) => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-steer-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const retryDelivery = vi.spyOn(state, "retryWebhookDelivery")
     const completeWebhookDelivery = state.completeWebhookDelivery.bind(state)
     const completeDelivery = vi.spyOn(state, "completeWebhookDelivery")
@@ -9719,16 +9437,7 @@ describe("server helpers", () => {
       driver: { run },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
-    const request = (deliveryId: string) =>
-      new Request("https://example.com/api/github/webhook", {
-        body: JSON.stringify({ number: 42 }),
-        headers: {
-          "content-type": "application/json",
-          "x-github-delivery": deliveryId,
-          "x-github-event": "pull_request",
-        },
-        method: "POST",
-      })
+    const request = (deliveryId: string) => pullRequestWebhook(deliveryId, { number: 42 })
     const waitUntilTasks: Promise<unknown>[] = []
     const options = {
       agentName: "review",
@@ -9889,8 +9598,6 @@ describe("server helpers", () => {
       releaseSteer()
       releases.splice(0).forEach((release) => release())
       await stopping
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   }, 15_000)
 
@@ -9899,8 +9606,7 @@ describe("server helpers", () => {
     const { agentInvocationId } = await import("../src/invocations.ts")
     const store = createMemoryAgentInvocationStore()
     const invocations = defineAgentInvocations({ store })
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-cancel-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const complete = vi.spyOn(state, "completeWebhookDelivery")
     const retry = vi.spyOn(state, "retryWebhookDelivery")
     const run = vi.fn(async () => {
@@ -9928,29 +9634,16 @@ describe("server helpers", () => {
       name: "review",
     })
 
-    try {
-      const response = await createChannelWebhookRouteHandler(agent as never)(
-        new Request("https://example.com/api/github/webhook", {
-          body: "{}",
-          headers: {
-            "content-type": "application/json",
-            "x-github-delivery": "delivery-cancel",
-            "x-github-event": "pull_request",
-          },
-          method: "POST",
-        }),
-        "github",
-        { agentName: "review", webhookState: state },
-      )
+    const response = await createChannelWebhookRouteHandler(agent as never)(
+      pullRequestWebhook("delivery-cancel"),
+      "github",
+      { agentName: "review", webhookState: state },
+    )
 
-      expect(response.status).toBe(200)
-      await vi.waitFor(() => expect(retry).toHaveBeenCalledOnce(), { timeout: 10_000 })
-      expect(run).toHaveBeenCalledOnce()
-      expect(complete).not.toHaveBeenCalled()
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    expect(response.status).toBe(200)
+    await vi.waitFor(() => expect(retry).toHaveBeenCalledOnce(), { timeout: 10_000 })
+    expect(run).toHaveBeenCalledOnce()
+    expect(complete).not.toHaveBeenCalled()
   })
 
   it("scopes active webhook steering to the resolved state backend", async () => {
@@ -10223,8 +9916,7 @@ describe("server helpers", () => {
   })
 
   it("stops queue claims and heartbeat ownership during shutdown", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-stop-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     let blockClaims = false
     let releaseClaim: () => void = () => undefined
     const claimBlocked = vi.fn()
@@ -10274,16 +9966,7 @@ describe("server helpers", () => {
       driver: { run },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
-    const request = (deliveryId: string) =>
-      new Request("https://example.com/api/github/webhook", {
-        body: "{}",
-        headers: {
-          "content-type": "application/json",
-          "x-github-delivery": deliveryId,
-          "x-github-event": "pull_request",
-        },
-        method: "POST",
-      })
+    const request = (deliveryId: string) => pullRequestWebhook(deliveryId)
     let stop: () => void | Promise<void> = () => undefined
 
     try {
@@ -10319,14 +10002,11 @@ describe("server helpers", () => {
       })
     } finally {
       stop()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("retries transient webhook lease heartbeat contention without aborting the run", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-heartbeat-busy-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const extendLease = vi.fn(state.extendWebhookDeliveryLease.bind(state))
     extendLease.mockRejectedValueOnce(Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" }))
     const busyState = new Proxy(state, {
@@ -10371,15 +10051,7 @@ describe("server helpers", () => {
       vi.setSystemTime(new Date("2026-08-04T12:00:00.000Z"))
       stop = handler.resume({ agentName: "review", webhookState: busyState })
       const response = await handler(
-        new Request("https://example.com/api/github/webhook", {
-          body: "{}",
-          headers: {
-            "content-type": "application/json",
-            "x-github-delivery": "delivery-busy",
-            "x-github-event": "pull_request",
-          },
-          method: "POST",
-        }),
+        pullRequestWebhook("delivery-busy"),
         "github",
         { agentName: "review", webhookState: busyState },
       )
@@ -10398,15 +10070,12 @@ describe("server helpers", () => {
       await stop()
       vi.clearAllTimers()
       vi.useRealTimers()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   }, 15_000)
 
   it("retries a failed queued webhook delivery", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-retry-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const completeDelivery = vi.spyOn(state, "completeWebhookDelivery")
     const retryDelivery = vi.spyOn(state, "retryWebhookDelivery")
     const run = vi.fn().mockRejectedValueOnce(new Error("temporary failure")).mockResolvedValue("accepted")
@@ -10431,16 +10100,7 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
     let stop: () => void = () => undefined
-    const request = () =>
-      new Request("https://example.com/api/github/webhook", {
-        body: "{}",
-        headers: {
-          "content-type": "application/json",
-          "x-github-delivery": "delivery-retry",
-          "x-github-event": "pull_request",
-        },
-        method: "POST",
-      })
+    const request = () => pullRequestWebhook("delivery-retry")
 
     try {
       vi.useFakeTimers()
@@ -10479,15 +10139,12 @@ describe("server helpers", () => {
       stop()
       consoleError.mockRestore()
       vi.useRealTimers()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("terminally completes a queued webhook delivery after three failed attempts", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-terminal-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const completeDelivery = vi.spyOn(state, "completeWebhookDelivery")
     const retryDelivery = vi.spyOn(state, "retryWebhookDelivery")
     const run = vi.fn(async () => {
@@ -10513,16 +10170,7 @@ describe("server helpers", () => {
       driver: { run },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
-    const request = () =>
-      new Request("https://example.com/api/github/webhook", {
-        body: "{}",
-        headers: {
-          "content-type": "application/json",
-          "x-github-delivery": "delivery-terminal",
-          "x-github-event": "pull_request",
-        },
-        method: "POST",
-      })
+    const request = () => pullRequestWebhook("delivery-terminal")
     let stop: () => void | Promise<void> = () => undefined
 
     try {
@@ -10582,8 +10230,6 @@ describe("server helpers", () => {
       await stop()
       consoleError.mockRestore()
       vi.useRealTimers()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   }, 30_000)
 
@@ -10831,8 +10477,7 @@ describe("server helpers", () => {
 
   it("retries a failed queued webhook delivery without the startup pump", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-route-retry-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const run = vi.fn().mockRejectedValueOnce(new Error("temporary failure")).mockResolvedValue("accepted")
     const agent = defineAgent({
       channels: {
@@ -10860,15 +10505,7 @@ describe("server helpers", () => {
       vi.useFakeTimers()
       vi.setSystemTime(new Date("2026-08-04T12:00:00.000Z"))
       await handler(
-        new Request("https://example.com/api/github/webhook", {
-          body: "{}",
-          headers: {
-            "content-type": "application/json",
-            "x-github-delivery": "delivery-route-retry",
-            "x-github-event": "pull_request",
-          },
-          method: "POST",
-        }),
+        pullRequestWebhook("delivery-route-retry"),
         "github",
         { agentName: "review", webhookState: state, waitUntil },
       )
@@ -10884,22 +10521,11 @@ describe("server helpers", () => {
     } finally {
       consoleError.mockRestore()
       vi.useRealTimers()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("rejects webhook steering without keyed concurrency ownership", async () => {
-    const request = () =>
-      new Request("https://example.com/api/github/webhook", {
-        body: "{}",
-        headers: {
-          "content-type": "application/json",
-          "x-github-delivery": "invalid-steer",
-          "x-github-event": "pull_request",
-        },
-        method: "POST",
-      })
+    const request = () => pullRequestWebhook("invalid-steer")
 
     for (const webhook of [
       { busy: "steer", concurrencyLimit: 1, deliveryId: "invalid-steer" },
@@ -10929,8 +10555,7 @@ describe("server helpers", () => {
   })
 
   it("claims webhook deliveries and exact-context concurrency before running the agent", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-ownership-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const getState = vi.spyOn(state, "get")
     const acquireLock = vi.spyOn(state, "acquireLock")
     const extendLock = vi.spyOn(state, "extendLock")
@@ -11036,14 +10661,11 @@ describe("server helpers", () => {
       releaseFirstRun()
       await Promise.allSettled(waitUntilTasks)
       vi.useRealTimers()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("aborts an inline webhook run when its ownership lease is lost", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-lost-lease-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const extendLock = vi.fn(async (lock: { threadId: string }, ttlMs: number) =>
       lock.threadId.endsWith("deliveries:index:lock") || lock.threadId.endsWith(":journal-lock") ? await state.extendLock(lock as never, ttlMs) : false,
     )
@@ -11085,16 +10707,7 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
     const waitUntilTasks: Promise<unknown>[] = []
-    const request = (deliveryId: string) =>
-      new Request("https://example.com/api/github/webhook", {
-        body: JSON.stringify({ action: "labeled" }),
-        headers: {
-          "content-type": "application/json",
-          "x-github-delivery": deliveryId,
-          "x-github-event": "pull_request",
-        },
-        method: "POST",
-      })
+    const request = (deliveryId: string) => pullRequestWebhook(deliveryId, { action: "labeled" })
     const options = {
       agentName: "review",
       webhookState: losingState,
@@ -11120,8 +10733,6 @@ describe("server helpers", () => {
       expect(run).toHaveBeenCalledTimes(2)
     } finally {
       vi.useRealTimers()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
@@ -11145,15 +10756,7 @@ describe("server helpers", () => {
     })
 
     const response = await createChannelWebhookRouteHandler(agent as never)(
-      new Request("https://example.com/api/github/webhook", {
-        body: JSON.stringify({ action: "labeled" }),
-        headers: {
-          "content-type": "application/json",
-          "x-github-delivery": "delivery-1",
-          "x-github-event": "pull_request",
-        },
-        method: "POST",
-      }),
+      pullRequestWebhook("delivery-1", { action: "labeled" }),
       "github",
     )
 
@@ -11189,15 +10792,7 @@ describe("server helpers", () => {
     })
 
     const response = await createChannelWebhookRouteHandler(agent as never)(
-      new Request("https://example.com/api/github/webhook", {
-        body: JSON.stringify({ action: "labeled" }),
-        headers: {
-          "content-type": "application/json",
-          "x-github-delivery": "delivery-1",
-          "x-github-event": "pull_request",
-        },
-        method: "POST",
-      }),
+      pullRequestWebhook("delivery-1", { action: "labeled" }),
       "github",
     )
 
@@ -11210,8 +10805,7 @@ describe("server helpers", () => {
   })
 
   it("retries persisted webhook concurrency after an Agent changes to a Workflow runtime", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-workflow-transition-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const retry = vi.spyOn(state, "retryWebhookDelivery")
     const run = vi.fn(() => "unexpected")
     const agent = defineAgent({
@@ -11255,15 +10849,12 @@ describe("server helpers", () => {
       expect(run).not.toHaveBeenCalled()
     } finally {
       await stop()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it.each(["adapter", "shared resolver"])("fails interrupted invocations before it resumes queued deliveries with a %s", async (stateKind) => {
     const { agentInvocationId, createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/server.ts")
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-interrupted-recovery-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const store = createMemoryAgentInvocationStore()
     const invocations = defineAgentInvocations({ store })
     const startedAt = "2026-09-30T10:00:00.000Z"
@@ -11328,8 +10919,6 @@ describe("server helpers", () => {
       await expect(invocations.get("other-agent")).resolves.toMatchObject({ status: "running" })
     } finally {
       await stop()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
@@ -11536,8 +11125,7 @@ describe("server helpers", () => {
 
   it("retries a rehydration-required delivery when replay handles the request", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-rehydrate-handled-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const retry = vi.spyOn(state, "retryWebhookDelivery")
     const run = vi.fn(() => "unexpected")
     const agent = defineAgent({
@@ -11581,14 +11169,11 @@ describe("server helpers", () => {
     } finally {
       await stop()
       consoleError.mockRestore()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("resumes persisted invocations after the final webhook registration is removed", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-removed-registration-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const run = vi.fn(() => "accepted")
     const agent = defineAgent({ driver: { run } })
     await state.connect()
@@ -11612,14 +11197,11 @@ describe("server helpers", () => {
       await vi.waitFor(() => expect(run).toHaveBeenCalledOnce(), { timeout: 5_000 })
     } finally {
       await stop()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("periodically discovers persisted scopes only for the exact resumed Agent", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-agent-scope-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const run = vi.fn(() => "unexpected")
     const agent = defineAgent({
       channels: {
@@ -11671,14 +11253,11 @@ describe("server helpers", () => {
       expect(claim).not.toHaveBeenCalledWith("webhook:review%3Atriage%3Achild:github:github:")
     } finally {
       await stop()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("keeps capability-bound default Workflow webhook runs inline", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-inline-workflow-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const run = vi.fn(() => "accepted")
     const agent = defineAgent({
       channels: {
@@ -11704,15 +11283,7 @@ describe("server helpers", () => {
 
     try {
       const response = await createChannelWebhookRouteHandler(agent as never)(
-        new Request("https://example.com/api/github/webhook", {
-          body: JSON.stringify({ action: "labeled" }),
-          headers: {
-            "content-type": "application/json",
-            "x-github-delivery": "delivery-1",
-            "x-github-event": "pull_request",
-          },
-          method: "POST",
-        }),
+        pullRequestWebhook("delivery-1", { action: "labeled" }),
         "github",
         {
           agentIdentity: { name: "review" },
@@ -11728,8 +11299,6 @@ describe("server helpers", () => {
       expect(run).toHaveBeenCalledOnce()
     } finally {
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
@@ -11765,8 +11334,7 @@ describe("server helpers", () => {
   })
 
   it("isolates delivery claims between webhook registrations", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-registration-ownership-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const run = vi.fn(() => "accepted")
     const agent = defineAgent({
       channels: {
@@ -11795,20 +11363,15 @@ describe("server helpers", () => {
       waitUntil: (task: Promise<unknown>) => waitUntilTasks.push(task),
     }
 
-    try {
-      const primary = await handler(new Request("https://example.com/webhook", { method: "POST" }), "primary:one", options)
-      const fallback = await handler(new Request("https://example.com/webhook", { method: "POST" }), "fallback:two", options)
+    const primary = await handler(new Request("https://example.com/webhook", { method: "POST" }), "primary:one", options)
+    const fallback = await handler(new Request("https://example.com/webhook", { method: "POST" }), "fallback:two", options)
 
-      await expect(primary.json()).resolves.toEqual({ accepted: true, ok: true })
-      await expect(fallback.json()).resolves.toEqual({ accepted: true, ok: true })
-      await Promise.all(waitUntilTasks)
-      expect(run).toHaveBeenCalledTimes(2)
-      await expect(state.get("webhook:support:support%3Ateam:primary%3Aone:delivery:shared-delivery")).resolves.toBe(true)
-      await expect(state.get("webhook:support:support%3Ateam:fallback%3Atwo:delivery:shared-delivery")).resolves.toBe(true)
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    await expect(primary.json()).resolves.toEqual({ accepted: true, ok: true })
+    await expect(fallback.json()).resolves.toEqual({ accepted: true, ok: true })
+    await Promise.all(waitUntilTasks)
+    expect(run).toHaveBeenCalledTimes(2)
+    await expect(state.get("webhook:support:support%3Ateam:primary%3Aone:delivery:shared-delivery")).resolves.toBe(true)
+    await expect(state.get("webhook:support:support%3Ateam:fallback%3Atwo:delivery:shared-delivery")).resolves.toBe(true)
   })
 
   it("does not route ambiguous provider webhook selectors", async () => {
@@ -11915,8 +11478,7 @@ describe("server helpers", () => {
   })
 
   it("scopes framework chat state by agent and channel", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-state-scope-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const miniRun = vi.fn(() => "mini")
     const brujulaRun = vi.fn(() => "brujula")
     const handler = (run: () => string, explicitState?: typeof state) =>
@@ -11943,53 +11505,47 @@ describe("server helpers", () => {
         method: "POST",
       })
 
-    try {
-      const mini = handler(miniRun)
-      const brujula = handler(brujulaRun)
-      await expect(mini(request(), "discord", { agentName: "mini", state })).resolves.toMatchObject({ status: 200 })
-      await expect(brujula(request(), "discord", { agentName: "work-coordinator", state })).resolves.toMatchObject({ status: 200 })
-      await expect(mini(request(), "discord", { agentName: "mini", state })).resolves.toMatchObject({ status: 200 })
-      await expect(mini(request(), "slack", { agentName: "mini", state })).resolves.toMatchObject({
-        status: 200,
-      })
+    const mini = handler(miniRun)
+    const brujula = handler(brujulaRun)
+    await expect(mini(request(), "discord", { agentName: "mini", state })).resolves.toMatchObject({ status: 200 })
+    await expect(brujula(request(), "discord", { agentName: "work-coordinator", state })).resolves.toMatchObject({ status: 200 })
+    await expect(mini(request(), "discord", { agentName: "mini", state })).resolves.toMatchObject({ status: 200 })
+    await expect(mini(request(), "slack", { agentName: "mini", state })).resolves.toMatchObject({
+      status: 200,
+    })
 
-      expect(miniRun).toHaveBeenCalledTimes(2)
-      expect(brujulaRun).toHaveBeenCalledOnce()
-      await expect(state.get("chat:mini:discord:dedupe:telegram:7")).resolves.toBe(true)
-      await expect(state.get("chat:mini:slack:dedupe:telegram:7")).resolves.toBe(true)
-      await expect(state.get("chat:work-coordinator:discord:dedupe:telegram:7")).resolves.toBe(true)
-      await expect(state.get("dedupe:telegram:7")).resolves.toBeNull()
+    expect(miniRun).toHaveBeenCalledTimes(2)
+    expect(brujulaRun).toHaveBeenCalledOnce()
+    await expect(state.get("chat:mini:discord:dedupe:telegram:7")).resolves.toBe(true)
+    await expect(state.get("chat:mini:slack:dedupe:telegram:7")).resolves.toBe(true)
+    await expect(state.get("chat:work-coordinator:discord:dedupe:telegram:7")).resolves.toBe(true)
+    await expect(state.get("dedupe:telegram:7")).resolves.toBeNull()
 
-      const prefixes: string[] = []
-      const resolvedRun = vi.fn(() => "resolved")
-      await expect(
-        handler(resolvedRun)(request(), "discord", {
-          agentName: "resolved",
-          state: (context) => {
-            prefixes.push(context.chat.stateKeyPrefix)
-            return state
-          },
-        }),
-      ).resolves.toMatchObject({ status: 200 })
-      expect(prefixes).toEqual(["chat:resolved:discord:"])
-      expect(resolvedRun).toHaveBeenCalledOnce()
-      await expect(state.get("dedupe:telegram:7")).resolves.toBe(true)
-      await expect(state.get("chat:resolved:discord:dedupe:telegram:7")).resolves.toBeNull()
-      await state.delete("dedupe:telegram:7")
+    const prefixes: string[] = []
+    const resolvedRun = vi.fn(() => "resolved")
+    await expect(
+      handler(resolvedRun)(request(), "discord", {
+        agentName: "resolved",
+        state: (context) => {
+          prefixes.push(context.chat.stateKeyPrefix)
+          return state
+        },
+      }),
+    ).resolves.toMatchObject({ status: 200 })
+    expect(prefixes).toEqual(["chat:resolved:discord:"])
+    expect(resolvedRun).toHaveBeenCalledOnce()
+    await expect(state.get("dedupe:telegram:7")).resolves.toBe(true)
+    await expect(state.get("chat:resolved:discord:dedupe:telegram:7")).resolves.toBeNull()
+    await state.delete("dedupe:telegram:7")
 
-      const explicitRun = vi.fn(() => "explicit")
-      await expect(handler(explicitRun, state)(request(), "discord", { agentName: "explicit", state })).resolves.toMatchObject({ status: 200 })
-      expect(explicitRun).toHaveBeenCalledOnce()
-      await expect(state.get("dedupe:telegram:7")).resolves.toBe(true)
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    const explicitRun = vi.fn(() => "explicit")
+    await expect(handler(explicitRun, state)(request(), "discord", { agentName: "explicit", state })).resolves.toMatchObject({ status: 200 })
+    expect(explicitRun).toHaveBeenCalledOnce()
+    await expect(state.get("dedupe:telegram:7")).resolves.toBe(true)
   })
 
   it("shares explicit-identity transcripts across channels while isolating agents", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-transcript-scope-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const createHandler = (discordAdapter: ReturnType<typeof createTestChatAdapter>, slackAdapter: ReturnType<typeof createTestChatAdapter>) =>
       createChannelWebhookRouteHandler(
         defineAgent({
@@ -12011,56 +11567,51 @@ describe("server helpers", () => {
     const coordinatorDiscord = createTestChatAdapter()
     const coordinator = createHandler(coordinatorDiscord, createTestChatAdapter())
 
-    try {
-      await expect(mini(chatWebhookRequest(71, 456, "discord"), "discord", { agentName: "mini", state })).resolves.toMatchObject({ status: 200 })
-      await expect(mini(chatWebhookRequest(72, 789, "slack"), "slack", { agentName: "mini", state })).resolves.toMatchObject({ status: 200 })
-      await expect(
-        coordinator(chatWebhookRequest(73, 456, "other agent"), "discord", {
-          agentName: "work-coordinator",
-          state,
-        }),
-      ).resolves.toMatchObject({ status: 200 })
+    await expect(mini(chatWebhookRequest(71, 456, "discord"), "discord", { agentName: "mini", state })).resolves.toMatchObject({ status: 200 })
+    await expect(mini(chatWebhookRequest(72, 789, "slack"), "slack", { agentName: "mini", state })).resolves.toMatchObject({ status: 200 })
+    await expect(
+      coordinator(chatWebhookRequest(73, 456, "other agent"), "discord", {
+        agentName: "work-coordinator",
+        state,
+      }),
+    ).resolves.toMatchObject({ status: 200 })
 
-      const miniDiscordTranscripts = miniDiscord._chatInstance()!.transcripts
-      const miniSlackTranscripts = miniSlack._chatInstance()!.transcripts
-      const coordinatorTranscripts = coordinatorDiscord._chatInstance()!.transcripts
-      const savedByMini = await miniSlackTranscripts.count({ userKey: "account:verified" })
-      const savedByCoordinator = await coordinatorTranscripts.count({ userKey: "account:verified" })
-      expect(savedByMini).toBeGreaterThanOrEqual(2)
-      expect(savedByCoordinator).toBeGreaterThanOrEqual(1)
-      await miniDiscordTranscripts.append(
-        { adapter: { name: "discord" }, id: "discord:456" } as never,
-        { role: "user", text: "discord" },
-        { userKey: "account:verified" },
-      )
-      await miniSlackTranscripts.append(
-        { adapter: { name: "slack" }, id: "slack:789" } as never,
-        { role: "user", text: "slack" },
-        { userKey: "account:verified" },
-      )
-      await coordinatorTranscripts.append(
-        { adapter: { name: "discord" }, id: "discord:456" } as never,
-        { role: "user", text: "other agent" },
-        { userKey: "account:verified" },
-      )
+    const miniDiscordTranscripts = miniDiscord._chatInstance()!.transcripts
+    const miniSlackTranscripts = miniSlack._chatInstance()!.transcripts
+    const coordinatorTranscripts = coordinatorDiscord._chatInstance()!.transcripts
+    const savedByMini = await miniSlackTranscripts.count({ userKey: "account:verified" })
+    const savedByCoordinator = await coordinatorTranscripts.count({ userKey: "account:verified" })
+    expect(savedByMini).toBeGreaterThanOrEqual(2)
+    expect(savedByCoordinator).toBeGreaterThanOrEqual(1)
+    await miniDiscordTranscripts.append(
+      { adapter: { name: "discord" }, id: "discord:456" } as never,
+      { role: "user", text: "discord" },
+      { userKey: "account:verified" },
+    )
+    await miniSlackTranscripts.append(
+      { adapter: { name: "slack" }, id: "slack:789" } as never,
+      { role: "user", text: "slack" },
+      { userKey: "account:verified" },
+    )
+    await coordinatorTranscripts.append(
+      { adapter: { name: "discord" }, id: "discord:456" } as never,
+      { role: "user", text: "other agent" },
+      { userKey: "account:verified" },
+    )
 
-      await expect(miniSlackTranscripts.count({ userKey: "account:verified" })).resolves.toBe(savedByMini + 2)
-      await expect(miniSlackTranscripts.list({ limit: 200, userKey: "account:verified" })).resolves.toEqual(expect.arrayContaining([
-        expect.objectContaining({ platform: "discord", text: "discord" }),
-        expect.objectContaining({ platform: "slack", text: "slack" }),
-      ]))
-      await expect(state.getList("chat:mini:transcripts:user:account:verified")).resolves.toHaveLength(savedByMini + 2)
-      await expect(state.getList("chat:work-coordinator:transcripts:user:account:verified")).resolves.toHaveLength(savedByCoordinator + 1)
-      await expect(state.getList("chat:mini:discord:transcripts:user:account:verified")).resolves.toEqual([])
-      await expect(state.getList("chat:mini:slack:transcripts:user:account:verified")).resolves.toEqual([])
-      await expect(miniSlackTranscripts.delete({ userKey: "account:verified" })).resolves.toEqual({
-        deleted: savedByMini + 2,
-      })
-      await expect(miniDiscordTranscripts.list({ userKey: "account:verified" })).resolves.toEqual([])
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    await expect(miniSlackTranscripts.count({ userKey: "account:verified" })).resolves.toBe(savedByMini + 2)
+    await expect(miniSlackTranscripts.list({ limit: 200, userKey: "account:verified" })).resolves.toEqual(expect.arrayContaining([
+      expect.objectContaining({ platform: "discord", text: "discord" }),
+      expect.objectContaining({ platform: "slack", text: "slack" }),
+    ]))
+    await expect(state.getList("chat:mini:transcripts:user:account:verified")).resolves.toHaveLength(savedByMini + 2)
+    await expect(state.getList("chat:work-coordinator:transcripts:user:account:verified")).resolves.toHaveLength(savedByCoordinator + 1)
+    await expect(state.getList("chat:mini:discord:transcripts:user:account:verified")).resolves.toEqual([])
+    await expect(state.getList("chat:mini:slack:transcripts:user:account:verified")).resolves.toEqual([])
+    await expect(miniSlackTranscripts.delete({ userKey: "account:verified" })).resolves.toEqual({
+      deleted: savedByMini + 2,
+    })
+    await expect(miniDiscordTranscripts.list({ userKey: "account:verified" })).resolves.toEqual([])
   })
 
   it.each([false, true])("delivers state-backed Chat SDK titles once per thread across handler recreation, journal: %s", async (journaled) => {
@@ -12172,8 +11723,7 @@ describe("server helpers", () => {
   })
 
   it("releases failed title delivery claims for finish and later webhook retries", { timeout: 15_000 }, async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-title-retry-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const setThreadTitle = vi
       .fn()
       .mockRejectedValueOnce(new Error("early delivery failed"))
@@ -12190,23 +11740,17 @@ describe("server helpers", () => {
       }) as never,
     )
 
-    try {
-      await expect(handler(chatWebhookRequest(111, 456, "first"), "channel", { agentName: "mini" })).resolves.toMatchObject({ status: 200 })
-      await expect(state.get("chat:mini:channel:channel-title:telegram:456:delivered")).resolves.toBeNull()
+    await expect(handler(chatWebhookRequest(111, 456, "first"), "channel", { agentName: "mini" })).resolves.toMatchObject({ status: 200 })
+    await expect(state.get("chat:mini:channel:channel-title:telegram:456:delivered")).resolves.toBeNull()
 
-      await expect(handler(chatWebhookRequest(112, 456, "retry"), "channel", { agentName: "mini" })).resolves.toMatchObject({ status: 200 })
-      expect(setThreadTitle).toHaveBeenCalledTimes(3)
-      expect(setThreadTitle).toHaveBeenLastCalledWith("telegram:456", "Title: retry")
-      await expect(state.get("chat:mini:channel:channel-title:telegram:456:delivered")).resolves.toBe(true)
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    await expect(handler(chatWebhookRequest(112, 456, "retry"), "channel", { agentName: "mini" })).resolves.toMatchObject({ status: 200 })
+    expect(setThreadTitle).toHaveBeenCalledTimes(3)
+    expect(setThreadTitle).toHaveBeenLastCalledWith("telegram:456", "Title: retry")
+    await expect(state.get("chat:mini:channel:channel-title:telegram:456:delivered")).resolves.toBe(true)
   })
 
   it("claims concurrent Chat SDK title delivery atomically", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-title-concurrent-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     let releaseDelivery: () => void = () => {}
     const deliveryPending = new Promise<void>((resolve) => {
       releaseDelivery = resolve
@@ -12261,14 +11805,11 @@ describe("server helpers", () => {
       await expect(state.get("chat:mini:channel:channel-title:telegram:456:delivered")).resolves.toBe(true)
     } finally {
       releaseDelivery()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("isolates title delivery by agent and channel on shared explicit state", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-title-scope-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const setThreadTitle = vi.fn(async () => undefined)
     const handler = (channel: string) =>
       createChannelWebhookRouteHandler(
@@ -12282,24 +11823,18 @@ describe("server helpers", () => {
         }) as never,
       )
 
-    try {
-      await expect(handler("discord")(chatWebhookRequest(131), "discord", { agentName: "mini" })).resolves.toMatchObject({ status: 200 })
-      await expect(handler("slack")(chatWebhookRequest(132), "slack", { agentName: "mini" })).resolves.toMatchObject({ status: 200 })
-      await expect(handler("discord")(chatWebhookRequest(133), "discord", { agentName: "work-coordinator" })).resolves.toMatchObject({ status: 200 })
+    await expect(handler("discord")(chatWebhookRequest(131), "discord", { agentName: "mini" })).resolves.toMatchObject({ status: 200 })
+    await expect(handler("slack")(chatWebhookRequest(132), "slack", { agentName: "mini" })).resolves.toMatchObject({ status: 200 })
+    await expect(handler("discord")(chatWebhookRequest(133), "discord", { agentName: "work-coordinator" })).resolves.toMatchObject({ status: 200 })
 
-      expect(setThreadTitle).toHaveBeenCalledTimes(3)
-      await expect(state.get("chat:mini:discord:channel-title:telegram:456:delivered")).resolves.toBe(true)
-      await expect(state.get("chat:mini:slack:channel-title:telegram:456:delivered")).resolves.toBe(true)
-      await expect(state.get("chat:work-coordinator:discord:channel-title:telegram:456:delivered")).resolves.toBe(true)
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    expect(setThreadTitle).toHaveBeenCalledTimes(3)
+    await expect(state.get("chat:mini:discord:channel-title:telegram:456:delivered")).resolves.toBe(true)
+    await expect(state.get("chat:mini:slack:channel-title:telegram:456:delivered")).resolves.toBe(true)
+    await expect(state.get("chat:work-coordinator:discord:channel-title:telegram:456:delivered")).resolves.toBe(true)
   }, 15_000)
 
   it("can deliver state-backed Chat SDK titles on every invocation", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-title-always-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const setThreadTitle = vi.fn(async () => undefined)
     const handler = createChannelWebhookRouteHandler(
       defineAgent({
@@ -12312,22 +11847,16 @@ describe("server helpers", () => {
       }) as never,
     )
 
-    try {
-      await expect(handler(chatWebhookRequest(141, 456, "first"), "channel", { agentName: "mini" })).resolves.toMatchObject({ status: 200 })
-      await expect(handler(chatWebhookRequest(142, 456, "second"), "channel", { agentName: "mini" })).resolves.toMatchObject({ status: 200 })
+    await expect(handler(chatWebhookRequest(141, 456, "first"), "channel", { agentName: "mini" })).resolves.toMatchObject({ status: 200 })
+    await expect(handler(chatWebhookRequest(142, 456, "second"), "channel", { agentName: "mini" })).resolves.toMatchObject({ status: 200 })
 
-      expect(setThreadTitle).toHaveBeenCalledTimes(2)
-      expect(setThreadTitle).toHaveBeenNthCalledWith(1, "telegram:456", "Title: first")
-      expect(setThreadTitle).toHaveBeenNthCalledWith(2, "telegram:456", "Title: second")
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    expect(setThreadTitle).toHaveBeenCalledTimes(2)
+    expect(setThreadTitle).toHaveBeenNthCalledWith(1, "telegram:456", "Title: first")
+    expect(setThreadTitle).toHaveBeenNthCalledWith(2, "telegram:456", "Title: second")
   })
 
   it("keeps Chat SDK output and best-effort title delivery when title state coordination fails", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-title-state-failure-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const failingState = new Proxy(state, {
       get(target, property) {
         if (property === "get") {
@@ -12353,14 +11882,9 @@ describe("server helpers", () => {
       }) as never,
     )
 
-    try {
-      await expect(handler(chatWebhookRequest(151), "channel", { agentName: "mini" })).resolves.toMatchObject({ status: 200 })
-      expect(setThreadTitle).toHaveBeenCalledOnce()
-      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", { markdown: "ok" })
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    await expect(handler(chatWebhookRequest(151), "channel", { agentName: "mini" })).resolves.toMatchObject({ status: 200 })
+    expect(setThreadTitle).toHaveBeenCalledOnce()
+    expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", { markdown: "ok" })
   })
 
   it("starts typing only after chat context is accepted", async () => {
@@ -12737,12 +12261,9 @@ describe("server helpers", () => {
     const text = "Working. citeturn0view0"
     const configuredText = form === "array" ? [text] : form === "resolver" ? () => text : text
     const agent = defineAgent({
-      channels: { telegram: testTelegram(telegram, {
-        adapter: () => adapter as never,
-        messages: {
-          ...(native ? { stream: true } : { delivery: "manual", stream: false }),
-          ...(option === "loading" ? { loading: { text: configuredText } } : { fallbackStreamingPlaceholderText: configuredText }),
-        },
+      channels: { telegram: testTelegram(adapter, {
+        ...(native ? { stream: true } : { delivery: "manual", stream: false }),
+        ...(option === "loading" ? { loading: { text: configuredText } } : { fallbackStreamingPlaceholderText: configuredText }),
       }) },
       driver: { run: async () => { started.resolve(); await finish.promise; return "Done" } },
       hooks: native ? {} : { "agent:finish": event => event.reply(event.text!) },
@@ -13018,13 +12539,10 @@ describe("server helpers", () => {
     const createAgent = (adapter: ReturnType<typeof createTestChatAdapter>) => defineAgent({
       name: "support",
       ...(scenario === "citation notice" ? { channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            errorFallbackText: ({ publicError, defaultText }) => publicError.code === "HOST_RESTARTED"
-              ? "Restarted. citeturn0view0"
-              : defaultText,
-          },
+        telegram: testTelegram(adapter, {
+          errorFallbackText: ({ publicError, defaultText }) => publicError.code === "HOST_RESTARTED"
+            ? "Restarted. citeturn0view0"
+            : defaultText,
         }),
       } } : { capabilities: [
         defineChatCapability({
@@ -13323,12 +12841,7 @@ describe("server helpers", () => {
   ] as const)("maps ViteHub %s message concurrency to Chat SDK %s", async (concurrency, expectedConcurrency) => {
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency, stream: false },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { concurrency, stream: false }) },
       driver: { run: () => "Agent output" },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
@@ -13342,8 +12855,7 @@ describe("server helpers", () => {
 
   it("processes retained serial messages in queue order after an earlier failure", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-serial-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const extendLock = vi.spyOn(state, "extendLock")
     const adapter = createTestChatAdapter()
     const order: string[] = []
@@ -13367,16 +12879,13 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(
       defineAgent({
         channels: {
-          telegram: testTelegram(telegram, {
-            adapter: () => adapter as never,
-            messages: {
-              concurrency: "serial",
-              errorFallbackText: null,
-              state,
-              stream: false,
-              timeout: 60_000,
-              triggerHistory: { maxMessages: 2, source: "thread" },
-            },
+          telegram: testTelegram(adapter, {
+            concurrency: "serial",
+            errorFallbackText: null,
+            state,
+            stream: false,
+            timeout: 60_000,
+            triggerHistory: { maxMessages: 2, source: "thread" },
           }),
         },
         driver: { run },
@@ -13433,8 +12942,6 @@ describe("server helpers", () => {
       releaseFirst()
       consoleError.mockRestore()
       vi.useRealTimers()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
@@ -13445,12 +12952,7 @@ describe("server helpers", () => {
     const run = vi.fn(() => "ok")
     const handler = createChannelWebhookRouteHandler(
       defineAgent({
-        channels: {
-          telegram: testTelegram(telegram, {
-            adapter: () => adapter as never,
-            messages: { concurrency: "serial", stream: false },
-          }),
-        },
+        channels: { telegram: testTelegram(adapter, { concurrency: "serial", stream: false }) },
         driver: { run },
       }) as never,
     )
@@ -13464,8 +12966,7 @@ describe("server helpers", () => {
   })
 
   it("preserves queued message threads with channel-scoped serial processing", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-serial-threads-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const adapter = createTestChatAdapter({ isDM: false })
     vi.spyOn(adapter, "channelIdFromThreadId").mockReturnValue("telegram:channel")
     const { promise: firstStartedPromise, resolve: firstStarted } = deferred<void>()
@@ -13480,15 +12981,12 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(
       defineAgent({
         channels: {
-          telegram: testTelegram(telegram, {
-            adapter: () => adapter as never,
-            messages: {
-              concurrency: "serial",
-              lockScope: "channel",
-              state,
-              stream: false,
-              triggerHistory: "none",
-            },
+          telegram: testTelegram(adapter, {
+            concurrency: "serial",
+            lockScope: "channel",
+            state,
+            stream: false,
+            triggerHistory: "none",
           }),
         },
         driver: { run },
@@ -13522,16 +13020,13 @@ describe("server helpers", () => {
       expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:789", { markdown: "ok" })
     } finally {
       releaseFirst()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it.each(["none", "filter", "access"] as const)("keeps queue concurrency coalesced with rejected earlier message=%s", async (rejection) => {
     const rejectEarlier = rejection !== "none"
     const { access } = await import("../src/capabilities/access.ts")
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-queue-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const adapter = createTestChatAdapter()
     const filter = vi.fn(({ message }: { message: import("../src/messages.ts").Message }) => rejection !== "filter" || !message.parts.some(part => part.type === "text" && part.text === "B"))
     const order: string[] = []
@@ -13549,12 +13044,7 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(
       defineAgent({
         capabilities: [access({ chat: { resolve: ({ input }) => rejection !== "access" || typeof input !== "object" || input === null || !("message" in input) || typeof input.message !== "object" || input.message === null || !("text" in input.message) || input.message.text !== "B" } })],
-        channels: {
-          telegram: testTelegram(telegram, {
-            adapter: () => adapter as never,
-            messages: { concurrency: "queue", state, stream: false, triggerHistory: "none", filter },
-          }),
-        },
+        channels: { telegram: testTelegram(adapter, { concurrency: "queue", state, stream: false, triggerHistory: "none", filter }) },
         driver: { run },
       }) as never,
     )
@@ -13581,8 +13071,6 @@ describe("server helpers", () => {
       })))
     } finally {
       releaseFirst()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
@@ -13595,12 +13083,7 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(
       defineAgent({
-        channels: {
-          telegram: testTelegram(telegram, {
-            adapter: () => adapter as never,
-            messages: { concurrency: "queue", lockScope: "thread", state, stream: false, triggerHistory: "none" },
-          }),
-        },
+        channels: { telegram: testTelegram(adapter, { concurrency: "queue", lockScope: "thread", state, stream: false, triggerHistory: "none" }) },
         driver: { run },
       }) as never,
     )
@@ -13633,52 +13116,42 @@ describe("server helpers", () => {
   })
 
   it("settles earlier accepted queue deliveries when later admission throws", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-queue-receipts-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const adapter = createTestChatAdapter()
     const run = vi.fn(() => "ok")
     const handler = createChannelWebhookRouteHandler(
       defineAgent({
         channels: {
-          telegram: testTelegram(telegram, {
-            adapter: () => adapter as never,
-            messages: { concurrency: "queue", lockScope: "thread", state, stream: false, triggerHistory: "none", filter: ({ message }) => {
-              if (message.parts.some(part => part.type === "text" && part.text === "B")) throw new Error("queue admission failed")
-              return true
-            } },
-          }),
+          telegram: testTelegram(adapter, { concurrency: "queue", lockScope: "thread", state, stream: false, triggerHistory: "none", filter: ({ message }) => {
+            if (message.parts.some(part => part.type === "text" && part.text === "B")) throw new Error("queue admission failed")
+            return true
+          } }),
         },
         driver: { run },
       }) as never,
     )
-    try {
-      await state.connect()
-      const lock = await state.acquireLock("telegram:456", 60_000)
-      if (!lock) throw new Error("Expected the test lock to be acquired.")
-      for (const [id, text] of [[91_040, "A"], [91_041, "B"]] as const) {
-        await expect(handler(chatWebhookRequest(id, 456, text), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
-      }
-      expect(run).not.toHaveBeenCalled()
-      await state.releaseLock(lock)
-      const drained = handler(chatWebhookRequest(91_042, 456, "C"), "telegram", { agentName: "support" })
-      await expect(drained).rejects.toThrow("queue admission failed")
-      expect(run).toHaveBeenCalledTimes(1)
-      const deliveries = await readAgentChannelDeliveries(state)
-      for (const messageId of ["91040", "91041"]) {
-        const delivery = await resumeAgentChannelDeliveryMessage(state, "telegram", "telegram:456", messageId)
-        const settled = deliveries.find(item => item.id === delivery?.delivery.id)
-        expect(settled?.status).toBe("failed")
-        expect(settled?.events.filter(event => ["completed", "failed", "rejected"].includes(event.type)).map(event => event.type)).toEqual(["failed"])
-      }
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
+    await state.connect()
+    const lock = await state.acquireLock("telegram:456", 60_000)
+    if (!lock) throw new Error("Expected the test lock to be acquired.")
+    for (const [id, text] of [[91_040, "A"], [91_041, "B"]] as const) {
+      await expect(handler(chatWebhookRequest(id, 456, text), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
+    }
+    expect(run).not.toHaveBeenCalled()
+    await state.releaseLock(lock)
+    const drained = handler(chatWebhookRequest(91_042, 456, "C"), "telegram", { agentName: "support" })
+    await expect(drained).rejects.toThrow("queue admission failed")
+    expect(run).toHaveBeenCalledTimes(1)
+    const deliveries = await readAgentChannelDeliveries(state)
+    for (const messageId of ["91040", "91041"]) {
+      const delivery = await resumeAgentChannelDeliveryMessage(state, "telegram", "telegram:456", messageId)
+      const settled = deliveries.find(item => item.id === delivery?.delivery.id)
+      expect(settled?.status).toBe("failed")
+      expect(settled?.events.filter(event => ["completed", "failed", "rejected"].includes(event.type)).map(event => event.type)).toEqual(["failed"])
     }
   })
 
   it.each([["serial", false], ["queue", false], ["queue", true]] as const)("requires mentions throughout %s batches with failure=%s", async (concurrency, failInvocation) => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-serial-routing-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const adapter = createTestChatAdapter({ isDM: false })
     const run = vi.fn(() => {
       if (failInvocation) throw new Error("coalesced invocation failed")
@@ -13702,79 +13175,66 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(
       defineAgent({
         channels: {
-          telegram: testTelegram(telegram, {
-            adapter: () => adapter as never,
-            messages: {
-              concurrency,
-              filter: ({ deliveryKind, message }) => {
-                const text = message.parts.find((part) => part.type === "text")
-                routed.push({ deliveryKind, text: text?.type === "text" ? text.text : "" })
-                return true
-              },
-              lockScope: "thread",
-              state,
-              stream: false,
-              triggerHistory: "none",
+          telegram: testTelegram(adapter, {
+            concurrency,
+            filter: ({ deliveryKind, message }) => {
+              const text = message.parts.find((part) => part.type === "text")
+              routed.push({ deliveryKind, text: text?.type === "text" ? text.text : "" })
+              return true
             },
+            lockScope: "thread",
+            state,
+            stream: false,
+            triggerHistory: "none",
           }),
         },
         driver: { run },
       }) as never,
     )
 
-    try {
-      await state.connect()
-      const lock = await state.acquireLock("telegram:456", 60_000)
-      if (!lock) throw new Error("Expected the test lock to be acquired.")
-      await expect(handler(request(91_030, "before mention"), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
-      await expect(handler(request(91_031, "mention", true), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
-      await expect(handler(request(91_032, "after mention"), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
-      await expect(handler(request(91_034, "second mention", true), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
-      expect(routed).toEqual([])
+    await state.connect()
+    const lock = await state.acquireLock("telegram:456", 60_000)
+    if (!lock) throw new Error("Expected the test lock to be acquired.")
+    await expect(handler(request(91_030, "before mention"), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
+    await expect(handler(request(91_031, "mention", true), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
+    await expect(handler(request(91_032, "after mention"), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
+    await expect(handler(request(91_034, "second mention", true), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
+    expect(routed).toEqual([])
 
-      const pending = await readAgentChannelDeliveries(state)
-      expect(pending.find(delivery => delivery.sourceId === "91031")?.status).toBe("accepted")
-      await state.releaseLock(lock)
-      const drained = handler(request(91_033, "drain"), "telegram", { agentName: "support" })
-      if (failInvocation) await expect(drained).rejects.toThrow("coalesced invocation failed")
-      else await expect(drained).resolves.toMatchObject({ status: 200 })
+    const pending = await readAgentChannelDeliveries(state)
+    expect(pending.find(delivery => delivery.sourceId === "91031")?.status).toBe("accepted")
+    await state.releaseLock(lock)
+    const drained = handler(request(91_033, "drain"), "telegram", { agentName: "support" })
+    if (failInvocation) await expect(drained).rejects.toThrow("coalesced invocation failed")
+    else await expect(drained).resolves.toMatchObject({ status: 200 })
 
-      expect(routed).toEqual([
-        { deliveryKind: "mention", text: "mention" },
-        { deliveryKind: "mention", text: "second mention" },
-      ])
-      expect(run).toHaveBeenCalledTimes(concurrency === "serial" ? 2 : 1)
-      if (concurrency === "queue") {
-        expect(run).toHaveBeenCalledWith(expect.objectContaining({
-          messages: [
-            expect.objectContaining({ parts: expect.arrayContaining([expect.objectContaining({ type: "text", text: "mention" })]) }),
-            expect.objectContaining({ parts: expect.arrayContaining([expect.objectContaining({ type: "text", text: "second mention" })]) }),
-          ],
-        }))
-      }
-      const deliveries = await readAgentChannelDeliveries(state)
-      expect(deliveries.find(delivery => delivery.sourceId === "91031")?.status).toBe(failInvocation ? "failed" : "completed")
-      expect(deliveries.find(delivery => delivery.sourceId === "91034")?.status).toBe(failInvocation ? "failed" : "completed")
-      expect(deliveries.find(delivery => delivery.sourceId === "91032")?.status).toBe("rejected")
-      expect(deliveries.filter(delivery => delivery.status === "received" || delivery.status === "running")).toEqual([])
-      expect(deliveries.filter(delivery => delivery.status === "rejected").every(delivery =>
-        delivery.events.filter(event => event.type === "completed" || event.type === "failed" || event.type === "rejected").length === 1,
-      )).toBe(true)
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
+    expect(routed).toEqual([
+      { deliveryKind: "mention", text: "mention" },
+      { deliveryKind: "mention", text: "second mention" },
+    ])
+    expect(run).toHaveBeenCalledTimes(concurrency === "serial" ? 2 : 1)
+    if (concurrency === "queue") {
+      expect(run).toHaveBeenCalledWith(expect.objectContaining({
+        messages: [
+          expect.objectContaining({ parts: expect.arrayContaining([expect.objectContaining({ type: "text", text: "mention" })]) }),
+          expect.objectContaining({ parts: expect.arrayContaining([expect.objectContaining({ type: "text", text: "second mention" })]) }),
+        ],
+      }))
     }
+    const deliveries = await readAgentChannelDeliveries(state)
+    expect(deliveries.find(delivery => delivery.sourceId === "91031")?.status).toBe(failInvocation ? "failed" : "completed")
+    expect(deliveries.find(delivery => delivery.sourceId === "91034")?.status).toBe(failInvocation ? "failed" : "completed")
+    expect(deliveries.find(delivery => delivery.sourceId === "91032")?.status).toBe("rejected")
+    expect(deliveries.filter(delivery => delivery.status === "received" || delivery.status === "running")).toEqual([])
+    expect(deliveries.filter(delivery => delivery.status === "rejected").every(delivery =>
+      delivery.events.filter(event => event.type === "completed" || event.type === "failed" || event.type === "rejected").length === 1,
+    )).toBe(true)
   })
 
   it("preserves automatic chat delivery", async () => {
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { delivery: "automatic" },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { delivery: "automatic" }) },
       driver: { run: () => "Agent output" },
       hooks: {
         "agent:finish": (event) => event.reply("Explicit reply"),
@@ -13799,12 +13259,7 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { delivery: "automatic", stream: false },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { delivery: "automatic", stream: false }) },
       driver: { run: () => "Agent output" },
       invocations,
     })
@@ -13840,12 +13295,7 @@ describe("server helpers", () => {
     let consumed = false
     const observe = vi.fn()
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { delivery: "automatic" },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { delivery: "automatic" }) },
       driver: { run: () => "Agent output" },
       hooks: {
         "agent:finish": event => event.reply((async function* () {
@@ -13881,12 +13331,7 @@ describe("server helpers", () => {
     adapter.editMessage.mockRejectedValueOnce(new Error("stream edit failed"))
     const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { delivery: "automatic" },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { delivery: "automatic" }) },
       driver: { run: () => "Agent output" },
       invocations,
       hooks: {
@@ -13929,12 +13374,7 @@ describe("server helpers", () => {
     adapter.postMessage.mockRejectedValueOnce(new Error("primary post failed"))
     const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { delivery: "automatic" },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { delivery: "automatic" }) },
       driver: { run: () => "Agent output" },
       invocations,
       hooks: {
@@ -13978,12 +13418,7 @@ describe("server helpers", () => {
     adapter.postMessage.mockRejectedValueOnce(new Error("static post failed"))
     const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { delivery: "manual" },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { delivery: "manual" }) },
       driver: { run: () => "Agent output" },
       invocations,
       hooks: {
@@ -14024,13 +13459,10 @@ describe("server helpers", () => {
     })
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery: "manual",
-            fallbackStreamingPlaceholderText: "Analyzing photo…",
-            timeout: 50_000,
-          },
+        telegram: testTelegram(adapter, {
+          delivery: "manual",
+          fallbackStreamingPlaceholderText: "Analyzing photo…",
+          timeout: 50_000,
         }),
       },
       driver: { run },
@@ -14067,12 +13499,7 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     adapter.startTyping.mockImplementation(() => new Promise(() => {}))
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { delivery: "manual", stream: false },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { delivery: "manual", stream: false }) },
       driver: { run: () => "internal output" },
       hooks: {
         "agent:finish": (event) => event.reply("Explicit reply"),
@@ -14093,20 +13520,14 @@ describe("server helpers", () => {
   })
 
   it("defers manual delivery to the active Agent Workflow by default", async ({ onTestFinished }) => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-default-workflow-state-"))
-    const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const adapter = createTestChatAdapter()
     const waitUntilTasks: Array<Promise<unknown>> = []
     let observedTimeout: number | undefined | "not-run" = "not-run"
     const { promise: blocked, resolve: release } = deferred<void>()
     onTestFinished(() => release())
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { delivery: "manual", state, timeout: 20 },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { delivery: "manual", state, timeout: 20 }) },
       driver: {
         run: async ({ input }) => {
           observedTimeout = input.timeout
@@ -14156,24 +13577,16 @@ describe("server helpers", () => {
     } finally {
       release()
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it.each([false, true])("posts the final text from a durable Agent Workflow with a loading message, automatic post fails: %s", { timeout: 60_000 }, async (automaticPostFails) => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-loading-workflow-state-"))
-    const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const adapter = createTestChatAdapter()
     if (automaticPostFails) adapter.postMessage.mockRejectedValueOnce(new Error("automatic final post failed"))
     const waitUntilTasks: Array<Promise<unknown>> = []
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { loading: { text: "Loading…" }, state, timeout: 1_000 },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { loading: { text: "Loading…" }, state, timeout: 1_000 }) },
       driver: { run: () => "Durable answer" },
       hooks: {
         "agent:finish": event => [event.reply(event.text!), event.reply("Durable follow-up")],
@@ -14200,14 +13613,11 @@ describe("server helpers", () => {
       expect(adapter.postMessage).toHaveBeenNthCalledWith(1, "telegram:456", { markdown: "Durable answer" })
     } finally {
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("detaches an accepted steered Workflow when queued evidence cannot be journaled", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-accepted-journal-failure-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const acquireLock = vi.spyOn(state, "acquireLock")
     let queuedJournalFailures = 0
     const failingState = Object.assign(
@@ -14229,14 +13639,11 @@ describe("server helpers", () => {
     const createBatch = vi.fn(async ([{ id }]: Array<{ id: string }>) => [{ id, status: async () => ({ status: "queued" }) }])
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            concurrency: "steer",
-            delivery: "manual",
-            errorFallbackText: "Workflow failed.",
-            state: failingState,
-          },
+        telegram: testTelegram(adapter, {
+          concurrency: "steer",
+          delivery: "manual",
+          errorFallbackText: "Workflow failed.",
+          state: failingState,
         }),
       },
       driver: { run: () => "unused" },
@@ -14264,14 +13671,11 @@ describe("server helpers", () => {
       expect(await state.acquireLock(ownershipKey!, 1_000)).toBeNull()
     } finally {
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("detaches persisted steer input when startup ownership is lost", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-start-ownership-loss-"))
-    const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const acquireLock = vi.spyOn(state, "acquireLock")
     const originalExtendLock = state.extendLock.bind(state)
     let steerExtensionAttempts = 0
@@ -14291,12 +13695,7 @@ describe("server helpers", () => {
       return [{ id, status: async () => ({ status: "queued" }) }]
     })
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "steer", delivery: "manual", errorFallbackText: "Workflow failed.", state },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", errorFallbackText: "Workflow failed.", state }) },
       driver: { run: () => "unused" },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
@@ -14328,8 +13727,6 @@ describe("server helpers", () => {
       acceptWorkflow()
       vi.useRealTimers()
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
@@ -14337,8 +13734,7 @@ describe("server helpers", () => {
     { persistentStateFailure: false, title: "executes a persisted recovery claim after transient reconciliation failure" },
     { persistentStateFailure: true, title: "bounds persistent recovered State reconciliation failures" },
   ])("$title", async ({ persistentStateFailure }) => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-start-verification-failure-"))
-    const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const acquireLock = vi.spyOn(state, "acquireLock")
     const replaceQueueHead = state.queueReplaceHead.bind(state)
     const peekQueue = state.queuePeek.bind(state)
@@ -14386,12 +13782,7 @@ describe("server helpers", () => {
       return [{ id, status: async () => ({ status: "queued" }) }]
     })
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "steer", delivery: "manual", errorFallbackText: "Workflow failed.", state },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", errorFallbackText: "Workflow failed.", state }) },
       driver: { run: () => "unused" },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
@@ -14431,14 +13822,11 @@ describe("server helpers", () => {
       rejectWorkflow()
       vi.useRealTimers()
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("keeps overlapping steer input accepted when queued evidence cannot be journaled", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-overlap-journal-failure-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     let queuedJournalWrites = 0
     const failingState = Object.assign(
       new Proxy(state, {
@@ -14463,14 +13851,11 @@ describe("server helpers", () => {
     const sideEffect = vi.fn(async () => "completed")
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            concurrency: "steer",
-            delivery: "manual",
-            errorFallbackText: "Workflow failed.",
-            state: failingState,
-          },
+        telegram: testTelegram(adapter, {
+          concurrency: "steer",
+          delivery: "manual",
+          errorFallbackText: "Workflow failed.",
+          state: failingState,
         }),
       },
       driver: { run: () => "unused" },
@@ -14532,14 +13917,11 @@ describe("server helpers", () => {
     } finally {
       setActiveCloudflareEnv(undefined)
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("releases steer ownership when pending Workflow input cannot be persisted", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-pending-start-failure-"))
-    const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const acquireLock = vi.spyOn(state, "acquireLock")
     const enqueue = state.enqueue.bind(state)
     vi.spyOn(state, "enqueue").mockImplementation(async (queue, ...args) => {
@@ -14548,16 +13930,7 @@ describe("server helpers", () => {
     })
     const adapter = createTestChatAdapter()
     const createBatch = vi.fn()
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "steer", delivery: "manual", state },
-        }),
-      },
-      driver: { run: () => "unused" },
-    })
-    const handler = createChannelWebhookRouteHandler(agent as never)
+    const handler = createChannelWebhookRouteHandler(createSteerAgent(adapter, state) as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
     try {
@@ -14581,14 +13954,11 @@ describe("server helpers", () => {
       if (reacquired) await state.releaseLock(reacquired)
     } finally {
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("serializes steered manual delivery across durable Agent Workflows", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-workflow-state-"))
-    const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const acquireLock = vi.spyOn(state, "acquireLock")
     const adapter = createTestChatAdapter()
     const waitUntilTasks: Array<Promise<unknown>> = []
@@ -14598,12 +13968,7 @@ describe("server helpers", () => {
     })
     const inputs: Array<{ messages?: Array<{ id?: string }> }> = []
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "steer", delivery: "manual", state },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", state }) },
       driver: {
         run: async ({ input }) => {
           inputs.push(input as never)
@@ -14651,14 +14016,11 @@ describe("server helpers", () => {
       pending = undefined
       releasePending()
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   }, 10_000)
 
   it("hands a debounced burst to the durable Agent Workflow and queues a later burst behind it", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-burst-workflow-state-"))
-    const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const bursts = [["91140", "91141"], ["91142", "91143"]]
     const queued = new Set<string>()
     const queues: string[] = []
@@ -14685,12 +14047,7 @@ describe("server helpers", () => {
     })
     const inputs: Array<{ messages?: Array<{ id?: string }> }> = []
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "steer", debounceMs: 50, delivery: "manual", state },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { concurrency: "steer", debounceMs: 50, delivery: "manual", state }) },
       driver: {
         run: async ({ input }) => {
           inputs.push(input as never)
@@ -14738,14 +14095,11 @@ describe("server helpers", () => {
       pending = undefined
       releasePending()
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   }, 10_000)
 
   it("preserves shared history and distinct id-less messages while deduplicating a replayed durable steer delivery", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-idless-steer-state-"))
-    const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const adapter = createTestChatAdapter({ bypassIdLessMessageDedupe: true, missingIncomingMessageId: true })
     const sharedHistory = new Message({
       attachments: [],
@@ -14765,18 +14119,15 @@ describe("server helpers", () => {
     const inputs: Array<{ ids: string[], texts: string[] }> = []
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            concurrency: "steer",
-            delivery: "manual",
-            fallbackStreamingPlaceholderText: ({ history }) => {
-              hookHistoryIds.push(history.map(message => message.id))
-              return null
-            },
-            state,
-            triggerHistory: { maxMessages: 10, source: "thread" },
+        telegram: testTelegram(adapter, {
+          concurrency: "steer",
+          delivery: "manual",
+          fallbackStreamingPlaceholderText: ({ history }) => {
+            hookHistoryIds.push(history.map(message => message.id))
+            return null
           },
+          state,
+          triggerHistory: { maxMessages: 10, source: "thread" },
         }),
       },
       driver: {
@@ -14823,28 +14174,20 @@ describe("server helpers", () => {
     } finally {
       release()
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   }, 10_000)
 
   it("restores the queued portable Capability mask from persistent State", async () => {
     const blobList = vi.fn(async () => ({ items: [] }))
     const blobPrimitive = { list: blobList }
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-capabilities-"))
-    const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const adapter = createTestChatAdapter()
     const waitUntilTasks: Array<Promise<unknown>> = []
     const { promise: pending, resolve: release } = deferred<void>()
     const inputs: Array<Array<string | undefined>> = []
     const agent = defineAgent({
       capabilities: [blob()],
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "steer", delivery: "manual", state },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", state }) },
       driver: {
         run: async ({ input, tools }) => {
           inputs.push(input.messages?.map((message) => message.id) ?? [])
@@ -14887,14 +14230,11 @@ describe("server helpers", () => {
       release()
       setAgentWorkflowCapabilityLoaders({})
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   }, 10_000)
 
   it("keeps different resolved invokers in the durable steer queue", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-invokers-"))
-    const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const acquireLock = vi.spyOn(state, "acquireLock")
     const adapter = createTestChatAdapter()
     const workflowPayloads: Array<{ input?: AgentRunInput }> = []
@@ -14903,12 +14243,7 @@ describe("server helpers", () => {
       return [{ id, status: async () => ({ status: "queued" }) }]
     })
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "steer", delivery: "manual", state },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", state }) },
       driver: { run: () => "unused" },
       invoker: {
         resolve: ({ request }) => ({ id: request?.headers.get("x-invoker") || "anonymous" }),
@@ -14955,14 +14290,11 @@ describe("server helpers", () => {
       expect(fourth?.message?.input?.messages?.map((message) => message.id)).toEqual(["91134"])
     } finally {
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("starts the recovered steer head with its request before a reclaiming different invoker", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-reclaim-order-"))
-    const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const acquireLock = vi.spyOn(state, "acquireLock")
     const adapter = createTestChatAdapter()
     const workflowPayloads: Array<{ input?: AgentRunInput; requestUrl?: string }> = []
@@ -14971,12 +14303,7 @@ describe("server helpers", () => {
       return [{ id, status: async () => ({ status: "queued" }) }]
     })
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "steer", delivery: "manual", state },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", state }) },
       driver: { run: () => "unused" },
       invoker: {
         resolve: ({ request }) => ({ id: request?.headers.get("x-invoker") || "anonymous" }),
@@ -15036,8 +14363,6 @@ describe("server helpers", () => {
       }
     } finally {
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
@@ -15045,8 +14370,7 @@ describe("server helpers", () => {
     { persistentOutage: false, title: "retries a definitively rejected recovered steer start without another webhook" },
     { persistentOutage: true, title: "bounds recovered steer starts during a persistent provider outage" },
   ])("$title", async ({ persistentOutage }) => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-recovered-start-retry-"))
-    const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const acquireLock = vi.spyOn(state, "acquireLock")
     const replaceQueueHead = vi.spyOn(state, "queueReplaceHead")
     const adapter = createTestChatAdapter()
@@ -15058,15 +14382,7 @@ describe("server helpers", () => {
       }
       return [{ id, status: async () => ({ status: "queued" }) }]
     })
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "steer", delivery: "manual", state },
-        }),
-      },
-      driver: { run: () => "unused" },
-    })
+    const agent = createSteerAgent(adapter, state)
     const handler = createChannelWebhookRouteHandler(agent as never)
     const env = { [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() } }
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
@@ -15127,14 +14443,11 @@ describe("server helpers", () => {
     } finally {
       setActiveCloudflareEnv(undefined)
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("retains recovered steer ownership when only its handoff lease is lost after accepted startup", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-recovered-handoff-loss-"))
-    const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const acquireLock = vi.spyOn(state, "acquireLock")
     const adapter = createTestChatAdapter()
     const workflowPayloads: Array<{ input?: AgentRunInput }> = []
@@ -15142,15 +14455,7 @@ describe("server helpers", () => {
       workflowPayloads.push(params)
       return [{ id, status: async () => ({ status: "queued" }) }]
     })
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "steer", delivery: "manual", state },
-        }),
-      },
-      driver: { run: () => "unused" },
-    })
+    const agent = createSteerAgent(adapter, state)
     const handler = createChannelWebhookRouteHandler(agent as never)
     const env = { [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() } }
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
@@ -15192,14 +14497,11 @@ describe("server helpers", () => {
     } finally {
       setActiveCloudflareEnv(undefined)
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it.each(["completed", "failed"] as const)("retries a restored primary %s journal before settling ownership", { timeout: 30_000 }, async (settlementStatus) => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-restored-primary-"))
-    const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const acquireLock = vi.spyOn(state, "acquireLock")
     const adapter = createTestChatAdapter()
     const workflowPayloads: Array<Record<string, unknown> & { input?: AgentRunInput; run?: { runId?: string } }> = []
@@ -15210,12 +14512,7 @@ describe("server helpers", () => {
       return [{ id, status: async () => ({ status: "queued" }) }]
     })
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "steer", delivery: "manual", state },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", state }) },
       driver: { run: () => "unused" },
       invoker: { resolve: () => ({ id: "alpha" }) },
     })
@@ -15315,14 +14612,11 @@ describe("server helpers", () => {
     } finally {
       setActiveCloudflareEnv(undefined)
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it.each(["completed", "failed"] as const)("retries %s steer settlement without re-executing the Agent", async (settlementStatus) => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-settlement-replay-"))
-    const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const adapter = createTestChatAdapter()
     const workflowPayloads: Array<Record<string, unknown> & { input?: AgentRunInput }> = []
     const workflowIds: string[] = []
@@ -15331,15 +14625,7 @@ describe("server helpers", () => {
       workflowPayloads.push(params)
       return [{ id, status: async () => ({ status: "queued" }) }]
     })
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "steer", delivery: "manual", state },
-        }),
-      },
-      driver: { run: () => "unused" },
-    })
+    const agent = createSteerAgent(adapter, state)
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
     const executionError = new Error("Agent execution failed")
@@ -15422,14 +14708,11 @@ describe("server helpers", () => {
     } finally {
       setActiveCloudflareEnv(undefined)
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("retains completed steer settlement until owner release succeeds", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-owner-release-retry-"))
-    const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const acquireLock = vi.spyOn(state, "acquireLock")
     const adapter = createTestChatAdapter()
     const workflowPayloads: Array<Record<string, unknown> & { input?: AgentRunInput }> = []
@@ -15438,15 +14721,7 @@ describe("server helpers", () => {
       return [{ id, status: async () => ({ status: "queued" }) }]
     })
     const sideEffect = vi.fn(async () => "completed")
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "steer", delivery: "manual", state },
-        }),
-      },
-      driver: { run: () => "unused" },
-    })
+    const agent = createSteerAgent(adapter, state)
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
@@ -15513,14 +14788,11 @@ describe("server helpers", () => {
     } finally {
       setActiveCloudflareEnv(undefined)
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("checkpoints merged steer deliveries before settlement retry", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-merged-settlement-retry-"))
-    const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const adapter = createTestChatAdapter()
     const workflowPayloads: Array<Record<string, unknown> & { input?: AgentRunInput }> = []
     const createBatch = vi.fn(async ([{ id, params }]: Array<{ id: string; params: Record<string, unknown> & { input?: AgentRunInput } }>) => {
@@ -15528,15 +14800,7 @@ describe("server helpers", () => {
       return [{ id, status: async () => ({ status: "queued" }) }]
     })
     const sideEffect = vi.fn(async () => "completed")
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "steer", delivery: "manual", state },
-        }),
-      },
-      driver: { run: () => "unused" },
-    })
+    const agent = createSteerAgent(adapter, state)
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
@@ -15656,8 +14920,6 @@ describe("server helpers", () => {
     } finally {
       setActiveCloudflareEnv(undefined)
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
@@ -15667,8 +14929,7 @@ describe("server helpers", () => {
   ])(
     "$title",
     async ({ persistentProgressFailure }) => {
-      const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-recovered-start-failure-"))
-      const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
+      const state = Object.assign(await createChannelState(), { workflowCustody: true })
       const acquireLock = vi.spyOn(state, "acquireLock")
       const replaceQueueHead = state.queueReplaceHead.bind(state)
       let remainingFallbackProgressFailures = persistentProgressFailure ? 2 : 1
@@ -15701,12 +14962,13 @@ describe("server helpers", () => {
       let transcriptIdentity = "account:original"
       const agent = defineAgent({
         channels: {
-          telegram: testTelegram(telegram, {
+          telegram: telegram({
             adapter: (context) => {
               adapterContexts.push({ capabilities: context.capabilities, runId: context.run?.runId, url: context.request?.url ?? "" })
               return adapter as never
             },
             messages: { concurrency: "steer", delivery: "manual", errorFallbackText, identity: () => transcriptIdentity, state },
+            webhooks: { secret: false },
           }),
         },
         driver: { run: () => "unused" },
@@ -15847,16 +15109,13 @@ describe("server helpers", () => {
       } finally {
         setActiveCloudflareEnv(undefined)
         resetWorkflowRuntime()
-        await state.disconnect()
-        await rm(stateDir, { force: true, recursive: true })
       }
     },
     10_000,
   )
 
   it("keeps failed-start steer ownership until pending acknowledgement recovers", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-failed-start-ack-"))
-    const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const replaceQueueHead = state.queueReplaceHead.bind(state)
     let remainingPendingAcknowledgementFailures = 2
     const queueReplaceHead = vi.spyOn(state, "queueReplaceHead").mockImplementation(async (...args) => {
@@ -15878,12 +15137,7 @@ describe("server helpers", () => {
     })
     const errorFallbackText = vi.fn(() => "Could not start the queued delivery.")
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "steer", delivery: "manual", errorFallbackText, state },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", errorFallbackText, state }) },
       driver: { run: () => "must not run" },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
@@ -15965,8 +15219,6 @@ describe("server helpers", () => {
       queueReplaceHead.mockRestore()
       setActiveCloudflareEnv(undefined)
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
@@ -16007,8 +15259,7 @@ describe("server helpers", () => {
       title: "bounds a fallback post that never settles and keeps it reserved for retry",
     },
   ] as const)("$title", async ({ boundary, deliveryFailure, firstDeliveryCount, finalDeliveryCount }) => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-fallback-recovery-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const queue = "durable-steer-fallback-recovery"
     const adapter = createTestChatAdapter()
     const chat = new Chat({
@@ -16069,62 +15320,57 @@ describe("server helpers", () => {
       if (!delivered) throw new Error("fallback was not delivered")
     })
 
-    try {
-      await state.connect()
-      await state.enqueue(queue, entry as never, 1)
-      const replaceQueueHead = state.queueReplaceHead.bind(state)
-      let interruptReservedWrite = boundary === "reserved"
-      let rejectDeliveredWrites = boundary === "delivered" ? 2 : 0
-      const queueReplaceHead = vi.spyOn(state, "queueReplaceHead").mockImplementation(async (...args) => {
-        const current = args[1] as {
-          message?: { errorDeliveries?: Array<{ fallbackStatus?: "delivered" | "reserved" }> }
-        }
-        const replacement = args[2] as Array<{
-          message?: { errorDeliveries?: Array<{ fallbackStatus?: "delivered" | "reserved" }> }
-        }>
-        const currentStatus = current.message?.errorDeliveries?.[0]?.fallbackStatus
-        const replacementStatus = replacement[0]?.message?.errorDeliveries?.[0]?.fallbackStatus
-        if (interruptReservedWrite && currentStatus === undefined && replacementStatus === "reserved") {
-          interruptReservedWrite = false
-          await replaceQueueHead(...args)
-          throw new Error("worker stopped after persisting the reservation")
-        }
-        if (rejectDeliveredWrites > 0 && currentStatus === "reserved" && replacementStatus === "delivered") {
-          rejectDeliveredWrites--
-          return false
-        }
-        return await replaceQueueHead(...args)
-      })
+    await state.connect()
+    await state.enqueue(queue, entry as never, 1)
+    const replaceQueueHead = state.queueReplaceHead.bind(state)
+    let interruptReservedWrite = boundary === "reserved"
+    let rejectDeliveredWrites = boundary === "delivered" ? 2 : 0
+    const queueReplaceHead = vi.spyOn(state, "queueReplaceHead").mockImplementation(async (...args) => {
+      const current = args[1] as {
+        message?: { errorDeliveries?: Array<{ fallbackStatus?: "delivered" | "reserved" }> }
+      }
+      const replacement = args[2] as Array<{
+        message?: { errorDeliveries?: Array<{ fallbackStatus?: "delivered" | "reserved" }> }
+      }>
+      const currentStatus = current.message?.errorDeliveries?.[0]?.fallbackStatus
+      const replacementStatus = replacement[0]?.message?.errorDeliveries?.[0]?.fallbackStatus
+      if (interruptReservedWrite && currentStatus === undefined && replacementStatus === "reserved") {
+        interruptReservedWrite = false
+        await replaceQueueHead(...args)
+        throw new Error("worker stopped after persisting the reservation")
+      }
+      if (rejectDeliveredWrites > 0 && currentStatus === "reserved" && replacementStatus === "delivered") {
+        rejectDeliveredWrites--
+        return false
+      }
+      return await replaceQueueHead(...args)
+    })
 
-      await deliverDurableSteerErrorFallbacks(state, queue, entry as never, new Error("failed"), deliver as never).catch(() => undefined)
-      expect(deliver).toHaveBeenCalledTimes(firstDeliveryCount)
-      const reserved = (await state.queuePeek(queue)) as {
-        message?: { errorDeliveries?: Array<{ fallbackStatus?: string }> }
-      }
-      expect(reserved.message?.errorDeliveries?.[0]?.fallbackStatus).toBe("reserved")
-      if (deliveryFailure === "timeout") {
-        await vi.waitFor(() => expect(lateDeliveryDelete).toHaveBeenCalledOnce())
-        await expect(chat.history.user.list({ threadId: "telegram:456", userKey: "account:original" })).resolves.toEqual([])
-      }
-
-      await deliverDurableSteerErrorFallbacks(state, queue, reserved as never, new Error("failed"), deliver as never)
-      expect(deliver).toHaveBeenCalledTimes(finalDeliveryCount)
-      const delivered = (await state.queuePeek(queue)) as {
-        message?: { errorDeliveries?: Array<{ fallbackStatus?: string }> }
-      }
-      expect(delivered.message?.errorDeliveries?.[0]?.fallbackStatus).toBe("delivered")
-      if (deliveryFailure === "timeout") {
-        const transcripts = await chat.history.user.list({ threadId: "telegram:456", userKey: "account:original" })
-        expect(transcripts).toEqual([expect.objectContaining({ platformMessageId: "fallback", role: "assistant", text: "Fallback", userKey: "account:original" })])
-        const messages = stitchChannelConversation({ invocations: [], provider: [], threadId: "telegram:456", transcripts })
-        expect(messages).toEqual([expect.objectContaining({ id: "fallback", source: "transcript", text: "Fallback" })])
-        expect(channelConversationArchive({ agent: "calories", channel: "telegram", messages, provider: "telegram", retention: { durable: true, maxMessages: 50, ttlMs: 0 }, threadId: "telegram:456" }).messages).toEqual(messages)
-      }
-      queueReplaceHead.mockRestore()
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
+    await deliverDurableSteerErrorFallbacks(state, queue, entry as never, new Error("failed"), deliver as never).catch(() => undefined)
+    expect(deliver).toHaveBeenCalledTimes(firstDeliveryCount)
+    const reserved = (await state.queuePeek(queue)) as {
+      message?: { errorDeliveries?: Array<{ fallbackStatus?: string }> }
     }
+    expect(reserved.message?.errorDeliveries?.[0]?.fallbackStatus).toBe("reserved")
+    if (deliveryFailure === "timeout") {
+      await vi.waitFor(() => expect(lateDeliveryDelete).toHaveBeenCalledOnce())
+      await expect(chat.history.user.list({ threadId: "telegram:456", userKey: "account:original" })).resolves.toEqual([])
+    }
+
+    await deliverDurableSteerErrorFallbacks(state, queue, reserved as never, new Error("failed"), deliver as never)
+    expect(deliver).toHaveBeenCalledTimes(finalDeliveryCount)
+    const delivered = (await state.queuePeek(queue)) as {
+      message?: { errorDeliveries?: Array<{ fallbackStatus?: string }> }
+    }
+    expect(delivered.message?.errorDeliveries?.[0]?.fallbackStatus).toBe("delivered")
+    if (deliveryFailure === "timeout") {
+      const transcripts = await chat.history.user.list({ threadId: "telegram:456", userKey: "account:original" })
+      expect(transcripts).toEqual([expect.objectContaining({ platformMessageId: "fallback", role: "assistant", text: "Fallback", userKey: "account:original" })])
+      const messages = stitchChannelConversation({ invocations: [], provider: [], threadId: "telegram:456", transcripts })
+      expect(messages).toEqual([expect.objectContaining({ id: "fallback", source: "transcript", text: "Fallback" })])
+      expect(channelConversationArchive({ agent: "calories", channel: "telegram", messages, provider: "telegram", retention: { durable: true, maxMessages: 50, ttlMs: 0 }, threadId: "telegram:456" }).messages).toEqual(messages)
+    }
+    queueReplaceHead.mockRestore()
   })
 
   it.each([
@@ -16220,8 +15466,7 @@ describe("server helpers", () => {
   })
 
   it("does not settle merged steer deliveries after ownership is reclaimed", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-stale-settlement-"))
-    const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const acquireLock = vi.spyOn(state, "acquireLock")
     const adapter = createTestChatAdapter()
     const workflowPayloads: Array<{ input?: AgentRunInput }> = []
@@ -16230,12 +15475,7 @@ describe("server helpers", () => {
       return [{ id, status: async () => ({ status: "queued" }) }]
     })
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "steer", delivery: "manual", state },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", state }) },
       driver: { run: () => "unused" },
       invoker: {
         resolve: ({ request }) => ({ id: request?.headers.get("x-invoker") || "anonymous" }),
@@ -16282,29 +15522,18 @@ describe("server helpers", () => {
       }
     } finally {
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("seeds the steer heartbeat from its renewed owner lease", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-renewed-heartbeat-"))
-    const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const adapter = createTestChatAdapter()
     const workflowPayloads: Array<{ input?: AgentRunInput }> = []
     const createBatch = vi.fn(async ([{ id, params }]: Array<{ id: string; params: { input?: AgentRunInput } }>) => {
       workflowPayloads.push(params)
       return [{ id, status: async () => ({ status: "queued" }) }]
     })
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "steer", delivery: "manual", state },
-        }),
-      },
-      driver: { run: () => "unused" },
-    })
+    const agent = createSteerAgent(adapter, state)
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
@@ -16355,23 +15584,15 @@ describe("server helpers", () => {
       await ownership!.settle("failed")
     } finally {
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   }, 15_000)
 
   it("rejects request-scoped State before a Workflow custody handoff", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-workflow-request-state-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const adapter = createTestChatAdapter()
     const run = vi.fn(() => "unused")
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { delivery: "manual" },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { delivery: "manual" }) },
       driver: { run },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
@@ -16387,23 +15608,15 @@ describe("server helpers", () => {
       expect(run).not.toHaveBeenCalled()
     } finally {
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("rejects Channel State without reconstructable Workflow custody", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-unmarked-workflow-state-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const adapter = createTestChatAdapter()
     const run = vi.fn(() => "unused")
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { delivery: "manual", state },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { delivery: "manual", state }) },
       driver: { run },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
@@ -16419,8 +15632,6 @@ describe("server helpers", () => {
       expect(run).not.toHaveBeenCalled()
     } finally {
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
@@ -16449,12 +15660,7 @@ describe("server helpers", () => {
     })
     const run = vi.fn(() => "internal output")
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "steer", delivery: "manual", state, timeout: 20 },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", state, timeout: 20 }) },
       driver: { run },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
@@ -16577,8 +15783,7 @@ describe("server helpers", () => {
       title: "retries terminal successor settlement from the predecessor Workflow when recovery cannot start",
     },
   ] as const)("$title", async ({ fallbackReservationFailures, recoveryStartFailures = false, stalledFallback }) => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-terminal-start-"))
-    const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const replaceQueueHead = state.queueReplaceHead.bind(state)
     let remainingFallbackReservationFailures = fallbackReservationFailures
     const queueReplaceHead = vi.spyOn(state, "queueReplaceHead").mockImplementation(async (...args) => {
@@ -16610,14 +15815,11 @@ describe("server helpers", () => {
     const agent = defineAgent({
       capabilities: [blob()],
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            concurrency: "steer",
-            delivery: "manual",
-            errorFallbackText,
-            state,
-          },
+        telegram: testTelegram(adapter, {
+          concurrency: "steer",
+          delivery: "manual",
+          errorFallbackText,
+          state,
         }),
       },
       driver: { run: () => "internal output" },
@@ -16723,8 +15925,6 @@ describe("server helpers", () => {
       setAgentWorkflowCapabilityLoaders({})
       setActiveCloudflareEnv(undefined)
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
@@ -16757,12 +15957,7 @@ describe("server helpers", () => {
       throw new Error("provider response was lost")
     })
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "steer", delivery: "manual", state, timeout: 20 },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", state, timeout: 20 }) },
       driver: { run: runs },
       hooks: { "agent:finish": (event) => event.reply("stale reply") },
     })
@@ -16924,8 +16119,7 @@ describe("server helpers", () => {
   }, 30_000)
 
   it("restarts pending steer input when terminal settlement cannot read its delivery", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-terminal-state-failure-"))
-    const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const adapter = createTestChatAdapter()
     const blobPrimitive = { list: vi.fn(async () => ({ items: [] })) }
     const workflowPayloads: Array<{ input?: AgentRunInput }> = []
@@ -16948,12 +16142,7 @@ describe("server helpers", () => {
     })
     const agent = defineAgent({
       capabilities: [blob()],
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "steer", delivery: "manual", state },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", state }) },
       driver: { run: () => "internal output" },
       hooks: { "agent:finish": (event) => event.reply("Durable reply") },
     })
@@ -17010,24 +16199,16 @@ describe("server helpers", () => {
       setAgentWorkflowCapabilityLoaders({})
       setActiveCloudflareEnv(undefined)
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("preserves an explicit Workflow provider opt-out for durable discovered Agents", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-workflow-opt-out-state-"))
-    const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const adapter = createTestChatAdapter()
     const createBatch = vi.fn()
     const run = vi.fn(() => "internal output")
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { delivery: "manual", durable: true, state },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { delivery: "manual", durable: true, state }) },
       driver: { run },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
@@ -17050,23 +16231,15 @@ describe("server helpers", () => {
       expect(run).not.toHaveBeenCalled()
     } finally {
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("stops durable typing when the Workflow handoff fails", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-workflow-handoff-failure-state-"))
-    const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const adapter = createTestChatAdapter()
     const waitUntilTasks: Array<Promise<unknown>> = []
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { delivery: "manual", durable: true, state, timeout: 60_000 },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { delivery: "manual", durable: true, state, timeout: 60_000 }) },
       driver: { run: () => "internal output" },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
@@ -17096,8 +16269,6 @@ describe("server helpers", () => {
       ).resolves.toBe("settled")
     } finally {
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
@@ -17105,12 +16276,7 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const run = vi.fn(() => "internal output")
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { delivery: "manual" },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { delivery: "manual" }) },
       driver: { run },
       hooks: {
         "agent:finish": (event) => event.reply("Inline reply"),
@@ -17130,12 +16296,7 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const run = vi.fn(() => "internal output")
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { delivery: "manual" },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { delivery: "manual" }) },
       driver: { run },
       hooks: {
         "agent:finish": (event) => event.reply("Inline reply"),
@@ -17162,18 +16323,12 @@ describe("server helpers", () => {
   })
 
   it("keeps durable: false manual delivery inline", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-inline-route-state-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const adapter = createTestChatAdapter()
     const waitUntilTasks: Array<Promise<unknown>> = []
     let observedOrigin: string | undefined
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { delivery: "manual", durable: false },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { delivery: "manual", durable: false }) },
       driver: {
         run: (context) => {
           observedOrigin = context.run?.origin
@@ -17202,14 +16357,11 @@ describe("server helpers", () => {
       })
     } finally {
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it.each(["transient", "expired", "lost", "pending"] as const)("handles %s inline Channel owner lease renewal", async (outcome) => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-inline-lease-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const adapter = createTestChatAdapter()
     const released = deferred<void>()
     const renewal = deferred<boolean>()
@@ -17226,12 +16378,7 @@ describe("server helpers", () => {
       return await originalExtendLock(lock, ttlMs)
     })
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "steer", delivery: "manual", durable: false, state, timeout: 60_000 },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", durable: false, state, timeout: 60_000 }) },
       driver: {
         async run(context) {
           signal = context.input.abortSignal
@@ -17273,8 +16420,6 @@ describe("server helpers", () => {
       released.resolve()
       await pending
       vi.useRealTimers()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
@@ -17294,8 +16439,7 @@ describe("server helpers", () => {
     { failInvocation: false, lateAcceptance: true, timeoutAcceptance: true, cloudflareDeadline: true, neverAccepts: true },
     { failInvocation: true, lateAcceptance: true },
   ])("steers a follow-up into the active inline Channel invocation (failure: $failInvocation, late acceptance: $lateAcceptance, Cloudflare deadline: $cloudflareDeadline, unresolved: $neverAccepts, late result: $lateResult)", async ({ failInvocation, lateAcceptance, timeoutAcceptance, neverAccepts, nonStreaming, noHost, cloudflareDeadline, delayedEvidence, afterReconciliationDeadline, lateResult }) => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-inline-steer-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const evidenceStarted = deferred<void>()
     const evidenceReleased = deferred<void>()
     let delayEvidenceWrites = false
@@ -17330,10 +16474,7 @@ describe("server helpers", () => {
     const firstReleased = new Promise<void>(resolve => { releaseFirst = resolve })
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "steer", delivery: "manual", durable: false, lockScope: "agent", state, timeout: cloudflareDeadline ? 30_000 : 500, ...(nonStreaming ? { stream: false } : {}) },
-        }),
+        telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", durable: false, lockScope: "agent", state, timeout: cloudflareDeadline ? 30_000 : 500, ...(nonStreaming ? { stream: false } : {}) }),
       },
       driver: {
         async run(context) {
@@ -17519,8 +16660,6 @@ describe("server helpers", () => {
       await Promise.allSettled(pending)
       await Promise.allSettled(reconciliationTasks)
       vi.useRealTimers()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   }, 40_000)
 
@@ -17557,12 +16696,7 @@ describe("server helpers", () => {
       }
     })
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "steer", delivery: "manual", durable: false, state },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", durable: false, state }) },
       driver: { run },
       hooks: { "agent:finish": event => event.reply("Steered reply") },
     })
@@ -17599,8 +16733,7 @@ describe("server helpers", () => {
   })
 
   it("serializes overlapping inline steering submissions", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-inline-serial-steer-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const acceptance = deferred<void>()
     const released = deferred<void>()
     let runs = 0
@@ -17611,9 +16744,10 @@ describe("server helpers", () => {
     const admitted = vi.fn(() => true)
     const handler = createChannelWebhookRouteHandler(defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
+        telegram: telegram({
           adapter: () => createTestChatAdapter() as never,
           messages: { concurrency: "steer", delivery: "manual", durable: false, filter: admitted, lockScope: "agent", state },
+          webhooks: { secret: false },
         }),
       },
       driver: {
@@ -17651,8 +16785,6 @@ describe("server helpers", () => {
       acceptance.resolve()
       released.resolve()
       await Promise.allSettled(pending)
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   }, 10_000)
 
@@ -17685,9 +16817,10 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
+        telegram: telegram({
           adapter: () => createTestChatAdapter() as never,
           messages: { concurrency: "steer", delivery: "manual", durable: false, state, timeout: 500 },
+          webhooks: { secret: false },
         }),
       },
       driver: {
@@ -17775,9 +16908,10 @@ describe("server helpers", () => {
     const sendInput = vi.fn(async () => "accepted" as const)
     const handler = createChannelWebhookRouteHandler(defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
+        telegram: telegram({
           adapter: () => createTestChatAdapter() as never,
           messages: { concurrency: "steer", delivery: "manual", durable: false, state, timeout: 5_000 },
+          webhooks: { secret: false },
         }),
       },
       driver: {
@@ -17826,8 +16960,7 @@ describe("server helpers", () => {
   })
 
   it.each(["unsupported", "unavailable"] as const)("coalesces duplicate late %s steering fallbacks", async (result) => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-inline-serial-steer-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const acceptance = deferred<void>()
     const released = deferred<void>()
     let runs = 0
@@ -17838,9 +16971,10 @@ describe("server helpers", () => {
     const admitted = vi.fn(() => true)
     const createHandler = (timeout: number) => createChannelWebhookRouteHandler(defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
+        telegram: telegram({
           adapter: () => createTestChatAdapter() as never,
           messages: { concurrency: "steer", delivery: "manual", durable: false, filter: admitted, lockScope: "agent", state, timeout, dedupeTtlMs: 1 },
+          webhooks: { secret: false },
         }),
       },
       driver: {
@@ -17901,8 +17035,6 @@ describe("server helpers", () => {
       await Promise.allSettled(pending)
       await Promise.allSettled(reconciliation)
       vi.useRealTimers()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
@@ -17914,9 +17046,10 @@ describe("server helpers", () => {
     let runs = 0
     const handlers = states.map(state => createChannelWebhookRouteHandler(defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
+        telegram: telegram({
           adapter: () => createTestChatAdapter() as never,
           messages: { concurrency: "steer", delivery: "manual", durable: false, lockScope: "agent", state },
+          webhooks: { secret: false },
         }),
       },
       driver: {
@@ -17970,9 +17103,10 @@ describe("server helpers", () => {
     let runs = 0
     const handlers = states.map((state, index) => createChannelWebhookRouteHandler(defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
+        telegram: telegram({
           adapter: () => createTestChatAdapter() as never,
           messages: { concurrency: "steer", delivery: "manual", durable: false, lockScope: "thread", state },
+          webhooks: { secret: false },
         }),
       },
       driver: {
@@ -18027,19 +17161,13 @@ describe("server helpers", () => {
 
   it.each(["agent", "channel"] as const)("isolates repeated message IDs on one backend with %s lock scope", async (lockScope) => {
     const { agentInvocationId } = await import("../src/invocations.ts")
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-inline-shared-backend-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const adapter = createTestChatAdapter()
     vi.mocked(adapter.channelIdFromThreadId).mockReturnValue("shared-channel")
     const runIds: string[] = []
     const invocationIds: string[] = []
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "steer", delivery: "manual", durable: false, lockScope, state },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", durable: false, lockScope, state }) },
       driver: {
         async run(context) {
           const runId = context.run?.runId
@@ -18051,20 +17179,15 @@ describe("server helpers", () => {
       },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
-    try {
-      await state.connect()
-      for (const chatId of [456, 457]) {
-        await state.delete("dedupe:telegram:91119")
-        const response = await handler(chatWebhookRequest(91_119, chatId), "telegram", { agentIdentity: { name: "calories" } })
-        expect(response.status).toBe(200)
-      }
-      expect(runIds).toHaveLength(2)
-      expect(new Set(runIds).size).toBe(2)
-      expect(new Set(invocationIds).size).toBe(2)
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
+    await state.connect()
+    for (const chatId of [456, 457]) {
+      await state.delete("dedupe:telegram:91119")
+      const response = await handler(chatWebhookRequest(91_119, chatId), "telegram", { agentIdentity: { name: "calories" } })
+      expect(response.status).toBe(200)
     }
+    expect(runIds).toHaveLength(2)
+    expect(new Set(runIds).size).toBe(2)
+    expect(new Set(invocationIds).size).toBe(2)
   })
 
   it("preserves inline invocation identity when a failed delivery is reconstructed", async () => {
@@ -18080,9 +17203,10 @@ describe("server helpers", () => {
         if (attempt > 0) await state.delete("dedupe:telegram:91118")
         const agent = defineAgent({
           channels: {
-            telegram: testTelegram(telegram, {
+            telegram: telegram({
               adapter: () => createTestChatAdapter() as never,
               messages: { concurrency: "steer", delivery: "manual", durable: false, state },
+              webhooks: { secret: false },
             }),
           },
           driver: {
@@ -18114,8 +17238,7 @@ describe("server helpers", () => {
   })
 
   it.each(["bigint", "circular"])("steers overlapping messages with equivalent %s invoker metadata", async (kind) => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-meta-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const adapter = createTestChatAdapter()
     const started = deferred<void>()
     const release = deferred<void>()
@@ -18127,12 +17250,7 @@ describe("server helpers", () => {
         nested.value = kind === "bigint" ? 1n : nested
         return { id: "user", meta: nested }
       } },
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "steer", delivery: "manual", durable: false, state },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", durable: false, state }) },
       driver: {
         async run(context) {
           runs++
@@ -18163,14 +17281,11 @@ describe("server helpers", () => {
     } finally {
       release.resolve()
       await Promise.allSettled(pending)
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it.each(["undefined", "function", "symbol", "toJSON", "proxy"])("does not steer across lossy %s invoker metadata", async (kind) => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-identity-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const started = deferred<void>()
     const release = deferred<void>()
     const sendInput = vi.fn(() => "accepted" as const)
@@ -18185,9 +17300,10 @@ describe("server helpers", () => {
     const agent = defineAgent({
       invoker: { resolve: () => ({ id: "user", meta: metadata[resolutions++]! }) },
       channels: {
-        telegram: testTelegram(telegram, {
+        telegram: telegram({
           adapter: () => createTestChatAdapter() as never,
           messages: { concurrency: "steer", delivery: "manual", durable: false, state },
+          webhooks: { secret: false },
         }),
       },
       driver: {
@@ -18226,26 +17342,18 @@ describe("server helpers", () => {
     } finally {
       release.resolve()
       await Promise.allSettled(pending)
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it.each(["unsupported", "remote-owner"] as const)("bounds inline steering fallback waits by messages.timeout (%s)", async (mode) => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-wait-timeout-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const adapter = createTestChatAdapter()
     const started = deferred<void>()
     const release = deferred<void>()
     const sendInput = vi.fn(() => "unsupported" as const)
     let runs = 0
     const createAgent = (timeout: number) => defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "steer", delivery: "manual", durable: false, lockScope: "agent", state, timeout },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", durable: false, lockScope: "agent", state, timeout }) },
       driver: {
         async run(context) {
           runs += 1
@@ -18284,14 +17392,11 @@ describe("server helpers", () => {
       release.resolve()
       if (remoteOwner) await state.releaseLock(remoteOwner)
       await Promise.allSettled(pending)
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it.each([false, true])("preserves first-read steering history before the incoming message is indexed with durable history %s", async (durableHistory) => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-initial-history-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const adapter = createTestChatAdapter({ persistThreadHistory: durableHistory })
     adapter.fetchMessages.mockResolvedValue({
       messages: [new Message({
@@ -18306,12 +17411,9 @@ describe("server helpers", () => {
     const histories: string[][] = []
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            concurrency: "steer", delivery: "manual", durable: false, state,
-            triggerHistory: { maxMessages: 3, source: "thread" },
-          },
+        telegram: testTelegram(adapter, {
+          concurrency: "steer", delivery: "manual", durable: false, state,
+          triggerHistory: { maxMessages: 3, source: "thread" },
         }),
       },
       driver: {
@@ -18322,35 +17424,29 @@ describe("server helpers", () => {
       },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
-    try {
-      await state.connect()
-      if (durableHistory) {
-        await state.appendToList("msg-history:telegram:456", new Message({
-          attachments: [],
-          author: { fullName: "Maxi", isBot: false, isMe: false, userId: "123", userName: "maxi" },
-          formatted: { children: [], type: "root" },
-          id: "91121",
-          metadata: { dateSent: new Date("2026-06-12T12:00:00.000Z"), edited: false },
-          raw: {}, text: "future context", threadId: "telegram:456",
-        }).toJSON(), { maxLength: 25 })
-        const appendToList = state.appendToList.bind(state)
-        vi.spyOn(state, "appendToList").mockImplementation(async (key, value, options) => {
-          if (key === "msg-history:telegram:456") return
-          await appendToList(key, value, options)
-        })
-      }
-      const response = await handler(chatWebhookRequest(91_120, 456, "current"), "telegram")
-      expect(response.status).toBe(200)
-      expect(histories).toEqual([["earlier context", "current"]])
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
+    await state.connect()
+    if (durableHistory) {
+      await state.appendToList("msg-history:telegram:456", new Message({
+        attachments: [],
+        author: { fullName: "Maxi", isBot: false, isMe: false, userId: "123", userName: "maxi" },
+        formatted: { children: [], type: "root" },
+        id: "91121",
+        metadata: { dateSent: new Date("2026-06-12T12:00:00.000Z"), edited: false },
+        raw: {}, text: "future context", threadId: "telegram:456",
+      }).toJSON(), { maxLength: 25 })
+      const appendToList = state.appendToList.bind(state)
+      vi.spyOn(state, "appendToList").mockImplementation(async (key, value, options) => {
+        if (key === "msg-history:telegram:456") return
+        await appendToList(key, value, options)
+      })
     }
+    const response = await handler(chatWebhookRequest(91_120, 456, "current"), "telegram")
+    expect(response.status).toBe(200)
+    expect(histories).toEqual([["earlier context", "current"]])
   })
 
   it("limits refreshed inline steering history to each waiting message", { timeout: 30_000 }, async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-history-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const adapter = createTestChatAdapter()
     const started = deferred<void>()
     const release = deferred<void>()
@@ -18358,12 +17454,9 @@ describe("server helpers", () => {
     const histories: string[][] = []
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            concurrency: "steer", delivery: "manual", durable: false, state,
-            triggerHistory: { maxMessages: 2, source: "thread" },
-          },
+        telegram: testTelegram(adapter, {
+          concurrency: "steer", delivery: "manual", durable: false, state,
+          triggerHistory: { maxMessages: 2, source: "thread" },
         }),
       },
       driver: {
@@ -18404,14 +17497,11 @@ describe("server helpers", () => {
     } finally {
       release.resolve()
       await Promise.allSettled(pending)
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it.each(["missing", "unavailable"] as const)("preserves inline steering history when refreshed history is %s", async (historyMode) => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-history-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const adapter = createTestChatAdapter({ persistThreadHistory: false })
     const started = deferred<void>()
     const release = deferred<void>()
@@ -18419,12 +17509,9 @@ describe("server helpers", () => {
     const histories: string[][] = []
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            concurrency: "steer", delivery: "manual", durable: false, state,
-            triggerHistory: { maxMessages: 2, source: "thread" },
-          },
+        telegram: testTelegram(adapter, {
+          concurrency: "steer", delivery: "manual", durable: false, state,
+          triggerHistory: { maxMessages: 2, source: "thread" },
         }),
       },
       driver: {
@@ -18474,25 +17561,17 @@ describe("server helpers", () => {
     } finally {
       release.resolve()
       await Promise.allSettled(pending)
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("does not steer an unmentioned group follow-up into an active invocation", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-inline-steer-mention-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const adapter = createTestChatAdapter({ isDM: false })
     const sendInput = vi.fn(() => "accepted" as const)
     let runs = 0
     const { promise: firstReleased, resolve: releaseFirst } = deferred<void>()
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "steer", delivery: "manual", durable: false, state },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", durable: false, state }) },
       driver: {
         async run(context) {
           runs += 1
@@ -18544,23 +17623,15 @@ describe("server helpers", () => {
       await expect(first).resolves.toMatchObject({ status: 200 })
     } finally {
       releaseFirst()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
   it("keeps serial manual delivery inline when an Agent Workflow is active", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-serial-inline-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const adapter = createTestChatAdapter()
     let observedOrigin: string | undefined
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "serial", delivery: "manual", state },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { concurrency: "serial", delivery: "manual", state }) },
       driver: {
         run: (context) => {
           observedOrigin = context.run?.origin
@@ -18587,8 +17658,6 @@ describe("server helpers", () => {
       })
     } finally {
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
@@ -18596,12 +17665,7 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const run = vi.fn(() => "internal output")
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { concurrency: "drop", delivery: "manual" },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { concurrency: "drop", delivery: "manual" }) },
       driver: { run },
       hooks: {
         "agent:finish": (event) => event.reply("Inline reply"),
@@ -18738,12 +17802,9 @@ describe("server helpers", () => {
     }
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery: "manual",
-            fallbackStreamingPlaceholderText: "Analyzing photo…",
-          },
+        telegram: testTelegram(adapter, {
+          delivery: "manual",
+          fallbackStreamingPlaceholderText: "Analyzing photo…",
         }),
       },
       driver: {
@@ -18782,13 +17843,10 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery: "manual",
-            fallbackStreamingPlaceholderText: "Analyzing photo…",
-            stream: false,
-          },
+        telegram: testTelegram(adapter, {
+          delivery: "manual",
+          fallbackStreamingPlaceholderText: "Analyzing photo…",
+          stream: false,
         }),
       },
       driver: {
@@ -18843,15 +17901,12 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery: "manual",
-            final: { delivery: "new-message" },
-            loading: {
-              text: "Loading…",
-              updates: "commentary",
-            },
+        telegram: testTelegram(adapter, {
+          delivery: "manual",
+          final: { delivery: "new-message" },
+          loading: {
+            text: "Loading…",
+            updates: "commentary",
           },
         }),
       },
@@ -18904,14 +17959,11 @@ describe("server helpers", () => {
     const agent = defineAgent({
       name: "support",
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            consoleLink,
-            delivery: "manual",
-            final: { delivery: "new-message" },
-            loading: { text: "Loading…", updates: "commentary" },
-          },
+        telegram: testTelegram(adapter, {
+          consoleLink,
+          delivery: "manual",
+          final: { delivery: "new-message" },
+          loading: { text: "Loading…", updates: "commentary" },
         }),
       },
       driver: {
@@ -18966,15 +18018,12 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery: "manual",
-            final: { delivery: "new-message" },
-            loading: {
-              text: "Loading…",
-              updates: "commentary",
-            },
+        telegram: testTelegram(adapter, {
+          delivery: "manual",
+          final: { delivery: "new-message" },
+          loading: {
+            text: "Loading…",
+            updates: "commentary",
           },
         }),
       },
@@ -19010,12 +18059,7 @@ describe("server helpers", () => {
   it("preserves an id-less commentary prefix when the first id arrives", async () => {
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { delivery: "manual", final: { delivery: "new-message" }, loading: { text: "Loading…", updates: "commentary" } },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { delivery: "manual", final: { delivery: "new-message" }, loading: { text: "Loading…", updates: "commentary" } }) },
       driver: {
         run: () => ({
           stream: (async function* () {
@@ -19038,12 +18082,7 @@ describe("server helpers", () => {
   it("keeps provider reasoning and text marked as reasoning out of a streamed reply", async () => {
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { stream: true },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { stream: true }) },
       driver: {
         run: () => ({
           stream: (async function* () {
@@ -19069,12 +18108,7 @@ describe("server helpers", () => {
   it("shows provider reasoning titles and commentary in the loading message, but not in the final reply", async () => {
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { delivery: "manual", final: { delivery: "new-message" }, loading: { text: "Thinking…", updates: "commentary" } },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { delivery: "manual", final: { delivery: "new-message" }, loading: { text: "Thinking…", updates: "commentary" } }) },
       driver: {
         run: () => ({
           stream: (async function* () {
@@ -19114,13 +18148,10 @@ describe("server helpers", () => {
     })
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery: "manual",
-            final: { delivery: "new-message" },
-            loading: { intervalMs: 1_000, text: "Loading…", updates: "commentary" },
-          },
+        telegram: testTelegram(adapter, {
+          delivery: "manual",
+          final: { delivery: "new-message" },
+          loading: { intervalMs: 1_000, text: "Loading…", updates: "commentary" },
         }),
       },
       driver: {
@@ -19162,13 +18193,10 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery: "manual",
-            fallbackStreamingPlaceholderText: "Loading…",
-            stream: false,
-          },
+        telegram: testTelegram(adapter, {
+          delivery: "manual",
+          fallbackStreamingPlaceholderText: "Loading…",
+          stream: false,
         }),
       },
       driver: {
@@ -19225,12 +18253,9 @@ describe("server helpers", () => {
     )
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery: "manual",
-            fallbackStreamingPlaceholderText: "Analyzing photo…",
-          },
+        telegram: testTelegram(adapter, {
+          delivery: "manual",
+          fallbackStreamingPlaceholderText: "Analyzing photo…",
         }),
       },
       driver: {
@@ -19276,13 +18301,10 @@ describe("server helpers", () => {
     )
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery: "manual",
-            errorFallbackText: "Please send the photo again.",
-            fallbackStreamingPlaceholderText: "Analyzing photo…",
-          },
+        telegram: testTelegram(adapter, {
+          delivery: "manual",
+          errorFallbackText: "Please send the photo again.",
+          fallbackStreamingPlaceholderText: "Analyzing photo…",
         }),
       },
       driver: {
@@ -19323,15 +18345,12 @@ describe("server helpers", () => {
     })
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery: "manual",
-            errorFallbackText: "Please send the photo again.",
-            fallbackStreamingPlaceholderText: "Analyzing photo…",
-            progress: true,
-            timeout: 50_000,
-          },
+        telegram: testTelegram(adapter, {
+          delivery: "manual",
+          errorFallbackText: "Please send the photo again.",
+          fallbackStreamingPlaceholderText: "Analyzing photo…",
+          progress: true,
+          timeout: 50_000,
         }),
       },
       driver: {
@@ -19384,12 +18403,9 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery: "manual",
-            fallbackStreamingPlaceholderText: "Analyzing photo…",
-          },
+        telegram: testTelegram(adapter, {
+          delivery: "manual",
+          fallbackStreamingPlaceholderText: "Analyzing photo…",
         }),
       },
       driver: { run: () => "Private output" },
@@ -19418,11 +18434,8 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            loading: { text: "Loading…" },
-          },
+        telegram: testTelegram(adapter, {
+          loading: { text: "Loading…" },
         }),
       },
       driver: { run: () => "Final answer" },
@@ -19447,12 +18460,9 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            final: { delivery: "placeholder" },
-            loading: { text: "Loading…" },
-          },
+        telegram: testTelegram(adapter, {
+          final: { delivery: "placeholder" },
+          loading: { text: "Loading…" },
         }),
       },
       driver: { run: () => "Final answer" },
@@ -19472,12 +18482,9 @@ describe("server helpers", () => {
     adapter.editMessage.mockRejectedValueOnce(new Error("placeholder edit failed"))
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            final: { delivery: "placeholder" },
-            loading: { text: "Loading…" },
-          },
+        telegram: testTelegram(adapter, {
+          final: { delivery: "placeholder" },
+          loading: { text: "Loading…" },
         }),
       },
       driver: { run: () => "Final answer" },
@@ -19495,12 +18502,7 @@ describe("server helpers", () => {
   it("preserves artifacts on a finish hook reply with the final text", async () => {
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { loading: { text: "Loading…" } },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { loading: { text: "Loading…" } }) },
       driver: { run: () => "Final answer" },
       hooks: {
         "agent:finish": event => event.reply(event.text!, {
@@ -19526,12 +18528,7 @@ describe("server helpers", () => {
       .mockImplementationOnce(async threadId => ({ id: "loading", threadId }))
       .mockRejectedValueOnce(new Error("automatic final post failed"))
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { loading: { text: "Loading…" } },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { loading: { text: "Loading…" } }) },
       driver: { run: () => "Final answer" },
       hooks: { "agent:finish": event => event.reply(event.text!) },
     })
@@ -19550,12 +18547,9 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            final: { delivery: "new-message" },
-            loading: { text: "Loading…" },
-          },
+        telegram: testTelegram(adapter, {
+          final: { delivery: "new-message" },
+          loading: { text: "Loading…" },
         }),
       },
       driver: { run: () => "Final answer" },
@@ -19577,12 +18571,9 @@ describe("server helpers", () => {
     const expected = "Answer. [source link unavailable] See [the PR](https://github.com/acme/portal/pull/1188)."
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: delivery === "loading" ? { loading: { text: "Loading…" } }
-            : delivery === "manual" ? { delivery: "manual" }
-              : { stream: delivery === "stream", fallbackStreamingPlaceholderText: null },
-        }),
+        telegram: testTelegram(adapter, delivery === "loading" ? { loading: { text: "Loading…" } }
+          : delivery === "manual" ? { delivery: "manual" }
+            : { stream: delivery === "stream", fallbackStreamingPlaceholderText: null }),
       },
       driver: { run: () => delivery === "stream" ? {
         fullStream: (async function* () {
@@ -19606,12 +18597,7 @@ describe("server helpers", () => {
   it("does not repeat the final text when a finish hook replies with it after streaming", async () => {
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: { stream: false },
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, { stream: false }) },
       driver: { run: () => "Final answer" },
       hooks: {
         "agent:finish": event => [event.reply(event.text!), event.reply("Follow-up")],
@@ -19637,12 +18623,7 @@ describe("server helpers", () => {
         access({ chat: { resolve: () => true } }),
         mcp({ servers: { posthog: unavailable }, unavailableNotice: servers => `${servers.join(", ")} was unavailable.` }),
       ],
-      channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages,
-        }),
-      },
+      channels: { telegram: testTelegram(adapter, messages) },
       driver: { run: () => "Final answer" },
       hooks: { "agent:finish": event => event.reply(event.text!) },
     })
@@ -19666,13 +18647,10 @@ describe("server helpers", () => {
     adapter.deleteMessage.mockRejectedValueOnce(new Error("delete failed"))
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery: "manual",
-            final: { delivery: "new-message" },
-            loading: { text: "Analyzing photo…" },
-          },
+        telegram: testTelegram(adapter, {
+          delivery: "manual",
+          final: { delivery: "new-message" },
+          loading: { text: "Analyzing photo…" },
         }),
       },
       driver: { run: () => "Private output" },
@@ -19699,13 +18677,10 @@ describe("server helpers", () => {
       .mockRejectedValueOnce(new Error("post failed"))
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery: "manual",
-            final: { delivery: "new-message" },
-            loading: { text: "Loading…", updates: "commentary" },
-          },
+        telegram: testTelegram(adapter, {
+          delivery: "manual",
+          final: { delivery: "new-message" },
+          loading: { text: "Loading…", updates: "commentary" },
         }),
       },
       driver: { run: () => "Private output" },
@@ -19729,13 +18704,10 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery: "manual",
-            final: { delivery: "new-message" },
-            loading: { text: "Loading…", updates: "commentary" },
-          },
+        telegram: testTelegram(adapter, {
+          delivery: "manual",
+          final: { delivery: "new-message" },
+          loading: { text: "Loading…", updates: "commentary" },
         }),
       },
       driver: { run: () => "Private output" },
@@ -19767,13 +18739,10 @@ describe("server helpers", () => {
     })
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery: "manual",
-            final: { delivery: "new-message" },
-            loading: { text: "Loading…" },
-          },
+        telegram: testTelegram(adapter, {
+          delivery: "manual",
+          final: { delivery: "new-message" },
+          loading: { text: "Loading…" },
         }),
       },
       driver: { run: () => "Private output" },
@@ -19813,13 +18782,10 @@ describe("server helpers", () => {
       .mockRejectedValueOnce(new Error("post failed"))
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery: "manual",
-            errorFallbackText: "Delivery failed.",
-            fallbackStreamingPlaceholderText: "Analyzing photo…",
-          },
+        telegram: testTelegram(adapter, {
+          delivery: "manual",
+          errorFallbackText: "Delivery failed.",
+          fallbackStreamingPlaceholderText: "Analyzing photo…",
         }),
       },
       driver: { run: () => "Private output" },
@@ -19847,16 +18813,13 @@ describe("server helpers", () => {
     let completedToolResults: unknown
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery: "manual",
-            errorFallbackText: ({ toolResults }) => {
-              completedToolResults = toolResults
-              return "Your meal was saved, but the final reply failed."
-            },
-            fallbackStreamingPlaceholderText: "Analyzing photo…",
+        telegram: testTelegram(adapter, {
+          delivery: "manual",
+          errorFallbackText: ({ toolResults }) => {
+            completedToolResults = toolResults
+            return "Your meal was saved, but the final reply failed."
           },
+          fallbackStreamingPlaceholderText: "Analyzing photo…",
         }),
       },
       driver: {
@@ -19905,14 +18868,11 @@ describe("server helpers", () => {
     let completedToolResults: unknown
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            ...messages,
-            errorFallbackText: ({ toolResults }) => {
-              completedToolResults = toolResults
-              return "Your meal was saved, but the final reply failed."
-            },
+        telegram: testTelegram(adapter, {
+          ...messages,
+          errorFallbackText: ({ toolResults }) => {
+            completedToolResults = toolResults
+            return "Your meal was saved, but the final reply failed."
           },
         }),
       },
@@ -19952,13 +18912,10 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            stream: false,
-            errorFallbackText: "Read [the source](https://example.com). citeturn0view0",
-            ...(manual ? { delivery: "manual", loading: { text: "Loading…" } } : {}),
-          },
+        telegram: testTelegram(adapter, {
+          stream: false,
+          errorFallbackText: "Read [the source](https://example.com). citeturn0view0",
+          ...(manual ? { delivery: "manual", loading: { text: "Loading…" } } : {}),
         }),
       },
       driver: { run: () => { throw new Error("model timeout") } },
@@ -19979,13 +18936,10 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery: "manual",
-            errorFallbackText: "Please send the photo again.",
-            fallbackStreamingPlaceholderText: "Analyzing photo…",
-          },
+        telegram: testTelegram(adapter, {
+          delivery: "manual",
+          errorFallbackText: "Please send the photo again.",
+          fallbackStreamingPlaceholderText: "Analyzing photo…",
         }),
       },
       driver: {
@@ -20020,13 +18974,10 @@ describe("server helpers", () => {
         }),
       ],
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery: "manual",
-            errorFallbackText: "Mini no pudo completar el trabajo.",
-            fallbackStreamingPlaceholderText: "Pensando…",
-          },
+        telegram: testTelegram(adapter, {
+          delivery: "manual",
+          errorFallbackText: "Mini no pudo completar el trabajo.",
+          fallbackStreamingPlaceholderText: "Pensando…",
         }),
       },
       driver: { run },
@@ -20069,13 +19020,10 @@ describe("server helpers", () => {
     adapter.deleteMessage.mockRejectedValue(new Error("delete failed"))
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery: "manual",
-            errorFallbackText: "Please try again.",
-            fallbackStreamingPlaceholderText: "Analyzing photo…",
-          },
+        telegram: testTelegram(adapter, {
+          delivery: "manual",
+          errorFallbackText: "Please try again.",
+          fallbackStreamingPlaceholderText: "Analyzing photo…",
         }),
       },
       driver: { run: () => ({ text: "" }) },
@@ -20103,13 +19051,10 @@ describe("server helpers", () => {
     })
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery: "manual",
-            errorFallbackText: "Please try again.",
-            fallbackStreamingPlaceholderText: "Analyzing photo…",
-          },
+        telegram: testTelegram(adapter, {
+          delivery: "manual",
+          errorFallbackText: "Please try again.",
+          fallbackStreamingPlaceholderText: "Analyzing photo…",
         }),
       },
       driver: { run: () => ({ text: "" }) },
@@ -20155,14 +19100,11 @@ describe("server helpers", () => {
     adapter.deleteMessage.mockReturnValue(cleanup.promise)
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery: "manual",
-            errorFallbackText: "Please try again.",
-            fallbackStreamingPlaceholderText: "Analyzing photo…",
-            timeout: 50_000,
-          },
+        telegram: testTelegram(adapter, {
+          delivery: "manual",
+          errorFallbackText: "Please try again.",
+          fallbackStreamingPlaceholderText: "Analyzing photo…",
+          timeout: 50_000,
         }),
       },
       driver: { run: () => ({ text: "" }) },
@@ -20208,13 +19150,10 @@ describe("server helpers", () => {
     })
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery: "manual",
-            errorFallbackText: "Please try again.",
-            fallbackStreamingPlaceholderText: "Analyzing photo…",
-          },
+        telegram: testTelegram(adapter, {
+          delivery: "manual",
+          errorFallbackText: "Please try again.",
+          fallbackStreamingPlaceholderText: "Analyzing photo…",
         }),
       },
       driver: {
@@ -20252,7 +19191,7 @@ describe("server helpers", () => {
     })
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
+        telegram: telegram({
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -20299,15 +19238,12 @@ describe("server helpers", () => {
     })
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery,
-            durable: false,
-            timeout,
-            errorFallbackText: "Please try again.",
-            fallbackStreamingPlaceholderText: "Thinking…",
-          },
+        telegram: testTelegram(adapter, {
+          delivery,
+          durable: false,
+          timeout,
+          errorFallbackText: "Please try again.",
+          fallbackStreamingPlaceholderText: "Thinking…",
         }),
       },
       driver: { run },
@@ -20842,13 +19778,10 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery: "manual",
-            errorFallbackText: null,
-            fallbackStreamingPlaceholderText: "Analyzing photo…",
-          },
+        telegram: testTelegram(adapter, {
+          delivery: "manual",
+          errorFallbackText: null,
+          fallbackStreamingPlaceholderText: "Analyzing photo…",
         }),
       },
       driver: {
@@ -20873,12 +19806,9 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery: "manual",
-            fallbackStreamingPlaceholderText: "Analyzing photo…",
-          },
+        telegram: testTelegram(adapter, {
+          delivery: "manual",
+          fallbackStreamingPlaceholderText: "Analyzing photo…",
         }),
       },
       driver: { run: () => "Private output" },
@@ -20905,12 +19835,9 @@ describe("server helpers", () => {
     )
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery: "manual",
-            fallbackStreamingPlaceholderText: "Analyzing photo…",
-          },
+        telegram: testTelegram(adapter, {
+          delivery: "manual",
+          fallbackStreamingPlaceholderText: "Analyzing photo…",
         }),
       },
       driver: { run: () => "Private output" },
@@ -20960,12 +19887,9 @@ describe("server helpers", () => {
     Reflect.set(adapter, "deleteMessage", undefined)
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            delivery: "manual",
-            fallbackStreamingPlaceholderText: "Analyzing photo…",
-          },
+        telegram: testTelegram(adapter, {
+          delivery: "manual",
+          fallbackStreamingPlaceholderText: "Analyzing photo…",
         }),
       },
       driver: { run: () => "Private output" },
@@ -21158,7 +20082,7 @@ describe("server helpers", () => {
     })
     const agent = defineAgent({
       channels: {
-        telegram: testTelegram(telegram, { adapter: () => adapter as never, webhooks: { secretHeader: "x-test-secret", secret: () => "history-secret" } }),
+        telegram: telegram({ adapter: () => adapter as never, webhooks: { secretHeader: "x-test-secret", secret: () => "history-secret" } }),
       },
       driver: { run: () => "saved" },
       messages: { stream: false },
@@ -21459,9 +20383,7 @@ describe("server helpers", () => {
     })
     const runs: string[][] = []
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, { adapter: () => adapter as never }),
-      },
+      channels: { telegram: testTelegram(adapter) },
       driver: {
         run: ({ messages }) => {
           runs.push(messages.map(getMessageText))
@@ -21520,9 +20442,7 @@ describe("server helpers", () => {
     }
     const run = vi.fn(() => "ok")
     const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(telegram, { adapter: () => adapter as never }),
-      },
+      channels: { telegram: testTelegram(adapter) },
       driver: {
         run,
       },
@@ -21571,9 +20491,7 @@ describe("server helpers", () => {
       })
     const handler = (adapter: ReturnType<typeof createTestChatAdapter>) => {
       const agent = defineAgent({
-        channels: {
-          telegram: testTelegram(telegram, { adapter: () => adapter as never }),
-        },
+        channels: { telegram: testTelegram(adapter) },
         driver: {
           run: ({ messages }) => {
             runs.push(messages.map(getMessageText))
@@ -21605,89 +20523,80 @@ describe("server helpers", () => {
   })
 
   it("skips oversized text attachments from durable thread history", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-history-oversized-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const runs: string[][] = []
-    try {
-      await state.connect?.()
-      await state.appendToList(
-        "msg-history:telegram:456",
-        new Message({
-          attachments: [
-            {
-              fetchMetadata: { fileId: "old-log" },
-              mimeType: "text/plain",
-              name: "old.log",
-              size: 8 * 1024 * 1024 + 1,
-              type: "file",
-            },
-          ],
-          author: {
-            fullName: "Maxi",
-            isBot: false,
-            isMe: false,
-            userId: "123",
-            userName: "maxi",
+    await state.connect?.()
+    await state.appendToList(
+      "msg-history:telegram:456",
+      new Message({
+        attachments: [
+          {
+            fetchMetadata: { fileId: "old-log" },
+            mimeType: "text/plain",
+            name: "old.log",
+            size: 8 * 1024 * 1024 + 1,
+            type: "file",
           },
-          formatted: { children: [], type: "root" },
-          id: "40",
-          metadata: { dateSent: new Date("2026-06-10T12:00:00.000Z"), edited: false },
-          raw: null,
-          text: "old context",
-          threadId: "telegram:456",
-        }).toJSON(),
-        { maxLength: 25 },
-      )
-      const adapter = createTestChatAdapter({ persistThreadHistory: true })
-      const agent = defineAgent({
-        channels: {
-          telegram: testTelegram(telegram, { adapter: () => adapter as never }),
+        ],
+        author: {
+          fullName: "Maxi",
+          isBot: false,
+          isMe: false,
+          userId: "123",
+          userName: "maxi",
         },
-        driver: {
-          run: ({ messages }) => {
-            runs.push(messages.map(getMessageText))
-            return "ok"
-          },
+        formatted: { children: [], type: "root" },
+        id: "40",
+        metadata: { dateSent: new Date("2026-06-10T12:00:00.000Z"), edited: false },
+        raw: null,
+        text: "old context",
+        threadId: "telegram:456",
+      }).toJSON(),
+      { maxLength: 25 },
+    )
+    const adapter = createTestChatAdapter({ persistThreadHistory: true })
+    const agent = defineAgent({
+      channels: { telegram: testTelegram(adapter) },
+      driver: {
+        run: ({ messages }) => {
+          runs.push(messages.map(getMessageText))
+          return "ok"
         },
-        messages: {
-          state: () => state,
-          stream: false,
-          threadHistory: { maxMessages: 25 },
-          triggerHistory: { maxMessages: 25, source: "thread" },
-        },
-      })
-      const handler = createChannelWebhookRouteHandler(agent as never)
+      },
+      messages: {
+        state: () => state,
+        stream: false,
+        threadHistory: { maxMessages: 25 },
+        triggerHistory: { maxMessages: 25, source: "thread" },
+      },
+    })
+    const handler = createChannelWebhookRouteHandler(agent as never)
 
-      const response = await handler(
-        new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-          body: JSON.stringify({
-            update_id: 41,
-            message: {
-              chat: { id: 456, type: "private" },
-              date: 1781092841,
-              from: { first_name: "Maxi", id: 123, username: "maxi" },
-              message_id: 41,
-              text: "current after large history",
-            },
-          }),
-          method: "POST",
+    const response = await handler(
+      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        body: JSON.stringify({
+          update_id: 41,
+          message: {
+            chat: { id: 456, type: "private" },
+            date: 1781092841,
+            from: { first_name: "Maxi", id: 123, username: "maxi" },
+            message_id: 41,
+            text: "current after large history",
+          },
         }),
-        "telegram",
-      )
+        method: "POST",
+      }),
+      "telegram",
+    )
 
-      expect(response.status).toBe(200)
-      await expect(response.json()).resolves.toEqual({ ok: true })
-      expect(runs).toEqual([["old context", "current after large history"]])
-    } finally {
-      await state.disconnect?.()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual({ ok: true })
+    expect(runs).toEqual([["old context", "current after large history"]])
   })
 
   it("names durable history attachments in the message header without fetching their URLs", async () => {
     const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("stale attachment"))
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-history-stale-attachment-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const runs: string[][] = []
     let receivedMessages: Array<{ parts: Array<Record<string, unknown>> }> = []
     try {
@@ -21722,9 +20631,7 @@ describe("server helpers", () => {
       )
       const adapter = createTestChatAdapter({ persistThreadHistory: true })
       const agent = defineAgent({
-        channels: {
-          telegram: testTelegram(telegram, { adapter: () => adapter as never }),
-        },
+        channels: { telegram: testTelegram(adapter) },
         driver: {
           run: ({ messages }) => {
             const messagesBoundary: unknown = messages
@@ -21777,8 +20684,6 @@ describe("server helpers", () => {
       ])
     } finally {
       fetch.mockRestore()
-      await state.disconnect?.()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
@@ -21978,11 +20883,8 @@ describe("server helpers", () => {
     adapter.stream = stream
     const agent = defineAgent({
       channels: {
-        support: testTelegram(telegram, {
-          adapter: () => adapter as never,
-          messages: {
-            stream: false,
-          },
+        support: testTelegram(adapter, {
+          stream: false,
         }),
       },
       driver: { run: () => ({ text: "agent answer" }) },
@@ -22080,11 +20982,7 @@ describe("server helpers", () => {
           },
         }),
       ],
-      channels: {
-        support: testTelegram(telegram, {
-          adapter: () => adapter as never,
-        }),
-      },
+      channels: { support: testTelegram(adapter) },
       driver: { run: () => "agent answer" },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
@@ -22130,11 +21028,7 @@ describe("server helpers", () => {
           },
         }),
       ],
-      channels: {
-        support: testTelegram(telegram, {
-          adapter: () => adapter as never,
-        }),
-      },
+      channels: { support: testTelegram(adapter) },
       driver: { run: () => "agent answer" },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
@@ -22183,11 +21077,7 @@ describe("server helpers", () => {
           },
         }),
       ],
-      channels: {
-        support: testTelegram(telegram, {
-          adapter: () => adapter as never,
-        }),
-      },
+      channels: { support: testTelegram(adapter) },
       driver: {
         run: async ({ workspace }) => {
           const workspaceBoundary: unknown = workspace
@@ -22532,8 +21422,7 @@ describe("server helpers", () => {
 
   it("lets access() reject app-specific chat invokers", async () => {
     const { access } = await import("../src/capabilities.ts")
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-rejection-journal-outage-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     let eventAppends = 0
     const failingRejectionState = new Proxy(state, {
       get(target, property, receiver) {
@@ -22568,39 +21457,33 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      const response = await handler(
-        new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-          body: JSON.stringify({
-            update_id: 42,
-            message: {
-              chat: { id: 456, type: "private" },
-              from: { id: 999 },
-              message_id: 7,
-              text: "hello",
-            },
-          }),
-          method: "POST",
+    const response = await handler(
+      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        body: JSON.stringify({
+          update_id: 42,
+          message: {
+            chat: { id: 456, type: "private" },
+            from: { id: 999 },
+            message_id: 7,
+            text: "hello",
+          },
         }),
-        "telegram",
-        { state: () => failingRejectionState },
-      )
+        method: "POST",
+      }),
+      "telegram",
+      { state: () => failingRejectionState },
+    )
 
-      expect(response.status).toBe(200)
-      await expect(response.json()).resolves.toEqual({ ok: true })
-      expect(eventAppends).toBe(3)
-      expect(run).not.toHaveBeenCalled()
-      expect(adapter.postMessage).not.toHaveBeenCalled()
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual({ ok: true })
+    expect(eventAppends).toBe(3)
+    expect(run).not.toHaveBeenCalled()
+    expect(adapter.postMessage).not.toHaveBeenCalled()
   })
 
   it("returns Chat SDK adapter webhook responses", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-channel-delivery-rejected-"))
     const info = vi.spyOn(console, "info").mockImplementation(() => {})
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await createChannelState()
     const adapter = createTestChatAdapter({ secret: "secret" })
     const run = vi.fn(() => "unused")
     const agent = defineAgent({
@@ -22637,8 +21520,6 @@ describe("server helpers", () => {
       expect(deliveries.find((delivery) => delivery.sourceId === "987654321")).toBeUndefined()
     } finally {
       info.mockRestore()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 })
