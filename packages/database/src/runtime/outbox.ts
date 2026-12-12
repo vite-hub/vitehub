@@ -252,7 +252,7 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
   }
 
   return {
-    async stage(tx, message, onCommit, { id = crypto.randomUUID(), requires } = {}) {
+    async stage(tx, message, onCommit, { id = crypto.randomUUID(), requires }: OutboxInsertOptions = {}) {
       const root = openTransactionRoot(tx)
       if (root !== transactionDatabase(db)) throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_WRONG_DATABASE()
       const executor = asDatabase(tx)
@@ -270,7 +270,7 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       afterCommit(tx, () => onCommit(id))
       return { duplicate: false, id }
     },
-    async statement(message, onCommit, { id = crypto.randomUUID(), requires } = {}) {
+    async statement(message, onCommit, { id = crypto.randomUUID(), requires }: OutboxInsertOptions = {}) {
       await createTable(db)
       const run: unknown = Reflect.get(db, isPostgres(db) ? "execute" : "run")
       if (typeof run !== "function") throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_NO_TRANSACTION()

@@ -6,6 +6,7 @@ interface RuntimeCodeParams {
   counter?: string
   limit?: string
   message?: unknown
+  name?: string
   option?: string
   reason?: string
   suggestion?: string

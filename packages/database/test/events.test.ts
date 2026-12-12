@@ -75,6 +75,11 @@ beforeEach(() => {
   installHubEventEmitter(undefined)
 })
 
+it("rejects listener names from the wrong namespace", () => {
+  expect(() => installEventListeners({ "@webhooks": on("forms.submit", () => {}) })).toThrow(expect.objectContaining({ code: "DATABASE_EVENT_LISTENER_NAME_INVALID" }))
+  expect(() => registerHubEventListener("@Bad", { matches: () => true, handler: () => {} })).toThrow(expect.objectContaining({ code: "RUNTIME_EVENT_LISTENER_NAME_INVALID" }))
+})
+
 describe.each(databases)("events on %s", (_, make) => {
   it("runs each listener after the commit, and saves nothing after a rollback", async () => {
     const { db, events, outbox } = await open(make)
