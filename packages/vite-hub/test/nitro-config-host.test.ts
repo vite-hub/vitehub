@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -73,6 +73,21 @@ describe("nitro.config preset as the host", () => {
     expect(config.plugins.some(plugin => plugin.name === "vite-hub/deployment-settings")).toBe(true)
     expect(await collectViteHubConfigInspection(config.plugins)).toMatchObject({ options: { host: "cloudflare" } })
     await expect(resolveProject(root, { host: "vercel" })).rejects.toMatchObject({ code: "VITE_HUB_HOST_PRESET_CONFLICT" })
+  })
+
+  it.each(["file", "package"])("adds the Cloudflare recovery wake for a %s Events listener", async (kind) => {
+    const root = await project("cloudflare-module")
+    const plugins = [vitehub({ console: false, database: true, schedule: true }), nitro()]
+    if (kind === "file") {
+      await mkdir(join(root, "server/events"), { recursive: true })
+      await writeFile(join(root, "server/events/audit.ts"), 'import { on } from "vite-hub/events"\nexport default on("forms.submit", () => {})\n')
+    } else {
+      const consumer = { name: "event-consumer", vitehub: { events: true } }
+      plugins.unshift(consumer)
+    }
+    const config = await resolveConfig({ configFile: false, logLevel: "silent", plugins, root }, "build")
+    expect(config.nitro?.cloudflare?.wrangler?.triggers?.crons).toContain("*/5 * * * *")
+    await expect(readFile(join(root, ".vitehub/nitro/database/events.mjs"), "utf8")).resolves.toContain("installEvents(")
   })
 
   it("uses the Nitro preset after layering the ViteHub config file and inline options", async () => {

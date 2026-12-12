@@ -92,9 +92,11 @@ if (lease) {
 
 `useOutbox()` from `@vite-hub/database` is the transactional outbox of the Default Database, in the table `vitehub_outbox`, which the first call creates. Queue uses it for `send(payload, { transaction: tx })` on drivers that keep jobs outside the Database. See the Queue README. You do not need to call it.
 
-`vite-hub/events` saves typed app events in this outbox, in the namespace `events`. Each file in `server/events/` is one listener, named by its file, and the default export is `on(eventName, handler)`. `emit(name, data, { transaction: tx })` saves one delivery per listener in the transaction, and `stageEvent()` gives the statements for `db.batch()` on D1. Each listener runs after the commit and retries alone. Declare app events on the `HubEvents` interface of `vite-hub/events`. See the Events docs page.
+`vite-hub/events` saves typed app events in this outbox. Each file in `server/events/` is one listener, named by its file, and the default export is `on(eventName, handler)`. `emit(name, data, { transaction: tx })` saves one delivery per listener in the transaction, and `stageEvent()` gives the statements for `db.batch()` on D1. Each listener runs after the commit and retries alone. Enable Schedule for automatic recovery. Declare app events on the `HubEvents` interface of `vite-hub/events`. See the Events docs page.
 
-Queue names cannot contain a colon. To share the outbox with Queue, give your topics a prefix such as `events:notify`. Pass `{ namespace: "events" }` to `claim()` and `list()`, or as the second argument to `retry()` and `prune()`. Without a namespace these methods see only topics without a colon. This also applies to a lookup by ID.
+Queue names cannot contain a colon. To share the outbox with Queue, give your topics a prefix such as `events:notify`. The namespace is the part before the first colon. Pass `{ namespace: "events" }` to `claim()` and `list()`, or as the second argument to `retry()` and `prune()`. Without a namespace these methods see only topics without a colon. This also applies to a lookup by ID.
+
+The `vitehub-events` and `vitehub-event-keys` outbox namespaces are reserved for Database events. Use another namespace for custom outbox topics.
 
 `joinTransaction(db, tx)` throws unless `tx` is an open transaction of `db`, or one nested in it: `DATABASE_AFTER_COMMIT_NO_TRANSACTION`, `DATABASE_TRANSACTION_ENDED`, or `DATABASE_AFTER_COMMIT_WRONG_DATABASE`. A primitive that writes in the transaction of the caller, such as Daemon state, calls it first.
 

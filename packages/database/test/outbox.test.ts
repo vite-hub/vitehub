@@ -134,6 +134,20 @@ describe("caught statement error on node-postgres", () => {
 })
 
 describe.each(databases)("outbox on %s", (_, open) => {
+  it.each([
+    ["events:billing:notify", "events", "events:billing"],
+    ["📬:notify", "📬", "events"],
+  ])("matches the first topic segment of %s", async (topic, namespace, otherNamespace) => {
+    const db = await open()
+    await reset(db)
+    const outbox = createOutbox(db as never)
+    const { id } = await db.transaction(tx => outbox.stage(tx, { payload: 1, topic }, () => {}))
+
+    expect(await outbox.claim({ id, namespace: otherNamespace })).toEqual([])
+    expect(await outbox.list({ namespace })).toMatchObject([{ id, topic }])
+    expect(await outbox.claim({ id, namespace })).toMatchObject([{ id, topic }])
+  })
+
   it("isolates claims, inspection, retries and cleanup by topic namespace", async () => {
     const db = await open()
     await reset(db)

@@ -1,6 +1,6 @@
 import { PGlite } from "@electric-sql/pglite"
 import { createClient } from "@libsql/client"
-import { sql } from "drizzle-orm"
+import { defineRelations, sql } from "drizzle-orm"
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite"
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js"
 import postgres from "postgres"
@@ -8,13 +8,15 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest"
 
 import { emitHubEvent, hasHubEventListeners, installHubEventEmitter, registerHubEventListener, stageHubEvent } from "@vite-hub/runtime/internal/hub-events"
 
+import { createCloudflareD1HttpResolver } from "../src/runtime/d1-http.ts"
 import { createDrizzleSqliteAdapter } from "../src/runtime/drizzle-adapter.ts"
-import { createEvents, installEventListeners, installEventsSeam, on } from "../src/runtime/events.ts"
+import { createEvents, eventsNamespace, installEventListeners, installEventsSeam, on } from "../src/runtime/events.ts"
 import { createLibsqlDrizzle } from "../src/runtime/libsql-drizzle.ts"
 import { createOutbox } from "../src/runtime/outbox.ts"
 import { trackPostgresTransactionScopes } from "../src/runtime/postgres-transaction.ts"
 
 import type { HubEvent } from "../src/runtime/events.ts"
+import type { IdempotencyDatabase } from "../src/runtime/idempotency.ts"
 import type { RuntimeDrizzleDatabaseConfig } from "../src/types.ts"
 
 declare module "../src/events.ts" {
@@ -23,10 +25,8 @@ declare module "../src/events.ts" {
   }
 }
 
-interface TestDatabase {
-  all?: (query: ReturnType<typeof sql>) => Promise<unknown>
+type TestDatabase = IdempotencyDatabase & {
   batch?: (statements: readonly unknown[]) => Promise<unknown>
-  execute?: (query: ReturnType<typeof sql>) => Promise<unknown>
   transaction: <T>(callback: (tx: object) => Promise<T>) => Promise<T>
 }
 
@@ -59,11 +59,11 @@ const databases: [string, () => TestDatabase][] = [
 
 async function open(make: () => TestDatabase) {
   const db = make()
-  const run = (query: ReturnType<typeof sql>) => db.execute ? db.execute(query) : db.all!(query)
+  const run = (query: ReturnType<typeof sql>) => db.execute ? db.execute(query) : db.all(query)
   await run(sql`DROP TABLE IF EXISTS vitehub_outbox`)
   await run(sql`DROP TABLE IF EXISTS notes`)
   await run(sql`CREATE TABLE notes (title TEXT NOT NULL)`)
-  const outbox = createOutbox(db as never)
+  const outbox = createOutbox(db)
   return { db, events: createEvents(db, outbox), outbox, run }
 }
 
@@ -73,6 +73,11 @@ beforeEach(() => {
   Reflect.deleteProperty(globalThis, Symbol.for("vitehub.runtime.hubEventListeners"))
   installEventListeners({})
   installHubEventEmitter(undefined)
+})
+
+it("rejects listener names from the wrong namespace", () => {
+  expect(() => installEventListeners({ "@webhooks": on("forms.submit", () => {}) })).toThrow(expect.objectContaining({ code: "DATABASE_EVENT_LISTENER_NAME_INVALID" }))
+  expect(() => registerHubEventListener("@Bad", { matches: () => true, handler: () => {} })).toThrow(expect.objectContaining({ code: "RUNTIME_EVENT_LISTENER_NAME_INVALID" }))
 })
 
 describe.each(databases)("events on %s", (_, make) => {
@@ -86,7 +91,7 @@ describe.each(databases)("events on %s", (_, make) => {
       throw new Error("abort")
     })).rejects.toThrow("abort")
     expect(seen).toEqual([])
-    expect(await outbox.list({ namespace: "events" })).toEqual([])
+    expect(await outbox.list({ namespace: eventsNamespace })).toEqual([])
 
     const emitted = await db.transaction(async (tx) => {
       const result = await events.emit("note.saved", { note: "n2" }, { transaction: tx })
@@ -102,10 +107,16 @@ describe.each(databases)("events on %s", (_, make) => {
     const seen: string[] = []
     installEventListeners({ audit: on("note.saved", ({ id }) => { seen.push(id) }) })
     const first = await db.transaction(async tx => await events.emit("note.saved", { note: "n1" }, { key: "n1", transaction: tx }))
-    const second = await db.transaction(async tx => await events.emit("note.saved", { note: "n1" }, { key: "n1", transaction: tx }))
-    expect(second).toEqual({ ...first, duplicate: true })
+    installEventListeners({ later: on("note.saved", ({ id }) => { seen.push(id) }) })
+    const second = await db.transaction(async tx => await events.emit("note.saved", { note: "different" }, { key: "n1", transaction: tx }))
+    expect(second).toMatchObject({ duplicate: true, id: first.id })
     expect(seen).toEqual([first.id])
     expect(await events.deliveries()).toHaveLength(1)
+    expect(await events.sweep({ now: Date.now() + 8 * 86_400_000 })).toMatchObject({ pruned: 1 })
+    const fresh = await events.emit("note.saved", { note: "different" }, { key: "n1" })
+    expect(fresh).toMatchObject({ duplicate: false, listeners: ["later"] })
+    expect(fresh.id).not.toBe(first.id)
+    expect(seen).toEqual([first.id, fresh.id])
   })
 
   it("retries a failed listener alone, and does not run the others again", async () => {
@@ -137,8 +148,8 @@ describe.each(databases)("events on %s", (_, make) => {
     const seen: number[] = []
     installEventListeners({ audit: on("note.saved", ({ attempt }) => { seen.push(attempt) }) })
     const event = { data: { note: "n1" }, emittedAt: Date.now(), id: "evt_crash", name: "note.saved" }
-    await db.transaction(async tx => await outbox.stage(tx, { idempotencyKey: event.id, payload: event, topic: "events:audit" }, () => {}))
-    expect(await outbox.claim({ namespace: "events", now: later })).toHaveLength(1)
+    await db.transaction(async tx => await outbox.stage(tx, { idempotencyKey: event.id, payload: event, topic: `${eventsNamespace}:audit` }, () => {}))
+    expect(await outbox.claim({ namespace: eventsNamespace, now: later })).toHaveLength(1)
 
     expect(await events.sweep({ now: later + 1 })).toMatchObject({ sent: 0 })
     expect(seen).toEqual([])
@@ -168,7 +179,7 @@ describe.each(databases)("events on %s", (_, make) => {
       first: on("note.saved", ({ id }) => { runs.push(["first", id]) }),
       second: on("note.saved", ({ id }) => { runs.push(["second", id]) }),
     })
-    const { id } = await db.transaction(async tx => await events.emit("note.saved", { note: "n1" }, { transaction: tx }))
+    const { id } = await db.transaction(async tx => await events.emit("note.saved", { note: "n1" }, { key: "replay", transaction: tx }))
     runs.length = 0
     const delivery = (await events.deliveries({ listener: "second" }))[0]!
     const replayed = await events.replay(delivery.id)
@@ -196,10 +207,24 @@ describe.each(databases)("events on %s", (_, make) => {
     })
     expect((await outbox.claim({ now: later })).map(entry => entry.topic)).toEqual(["send-receipt"])
     expect((await outbox.list()).map(entry => entry.topic)).toEqual(["send-receipt"])
-    const [delivery] = await outbox.list({ namespace: "events" })
+    const [delivery] = await outbox.list({ namespace: eventsNamespace })
     expect(await outbox.retry(delivery!.id)).toBe(false)
     expect(await outbox.prune(later)).toBe(0)
-    expect(await outbox.list({ namespace: "events" })).toHaveLength(1)
+    expect(await outbox.list({ namespace: eventsNamespace })).toHaveLength(1)
+  })
+
+  it("leaves app-owned outbox topics alone", async () => {
+    const { db, events, outbox } = await open(make)
+    const { id } = await db.transaction(async tx => await outbox.stage(tx, { payload: null, topic: "events:notify" }, () => {}))
+    expect(await events.deliveries()).toEqual([])
+    expect(await events.sweep({ now: later })).toMatchObject({ sent: 0 })
+    expect(await events.retry(id)).toBe(false)
+    const [row] = await outbox.claim({ id, namespace: "events" })
+    expect(row).toMatchObject({ attempts: 1 })
+    await outbox.settle(row!, { now: 0 })
+    expect(await events.replay(id)).toBeUndefined()
+    expect(await events.sweep({ now: later })).toMatchObject({ pruned: 0 })
+    expect(await outbox.list({ id, namespace: "events" })).toMatchObject([{ payload: null, state: "sent" }])
   })
 
   it("lets ViteHub packages emit through the seam only when a listener takes the event", async () => {
@@ -318,6 +343,17 @@ describe.each(databases)("event deliveries on %s", (_, make) => {
 })
 
 describe("events in a D1 batch", () => {
+  it("can stage after rowless D1 HTTP setup responses", async () => {
+    const request: typeof fetch = async () => Response.json({ success: true, result: [{ success: true }] })
+    const db = createCloudflareD1HttpResolver({
+      cloudflare: { databaseId: "notes-id", http: { authToken: "token", url: "https://d1.example.com/raw" } },
+      name: "default",
+    }, defineRelations({}), request)()
+    const events = createEvents(db, createOutbox(db))
+    installEventListeners({ audit: on("note.saved", () => {}) })
+    expect((await events.stage("note.saved", { note: "original" }, { key: "key" })).statements).toHaveLength(2)
+  })
+
   it("runs the listeners after the batch commits, and not after a failed batch", async () => {
     const { db, events, outbox, run } = await open(sqlite)
     const seen: string[] = []
@@ -327,12 +363,28 @@ describe("events in a D1 batch", () => {
     const failed = await events.stage("note.saved", { note: "n1" })
     await expect(db.batch!([raw.run(sql`INSERT INTO missing VALUES (1)`), ...failed.statements])).rejects.toThrow()
     expect(seen).toEqual([])
-    expect(await outbox.list({ namespace: "events" })).toEqual([])
+    expect(await outbox.list({ namespace: eventsNamespace })).toEqual([])
 
     const staged = await events.stage("note.saved", { note: "n2" })
     expect(staged.statements).toHaveLength(1)
     await db.batch!([raw.run(sql`INSERT INTO notes (title) VALUES ('n2')`), ...staged.statements])
     expect(seen).toEqual(["n2"])
     expect(await run(sql`SELECT title FROM notes`)).toEqual([{ title: "n2" }])
+  })
+
+  it("guards the whole listener set with a single key in the batch", async () => {
+    const { db, events } = await open(sqlite)
+    const seen: string[] = []
+    installEventListeners({ first: on("note.saved", ({ data }) => { seen.push(data.note) }) })
+    const first = await events.stage("note.saved", { note: "original" }, { key: "key" })
+    installEventListeners({
+      first: on("note.saved", ({ data }) => { seen.push(data.note) }),
+      second: on("note.saved", ({ data }) => { seen.push(data.note) }),
+    })
+    const second = await events.stage("note.saved", { note: "replacement" }, { key: "key" })
+    await db.batch!([...first.statements, ...second.statements])
+    expect(seen).toEqual(["original"])
+    expect(await events.deliveries()).toMatchObject([{ event: first.id, listener: "first" }])
+    expect(await events.emit("note.saved", { note: "duplicate" }, { key: "key" })).toMatchObject({ duplicate: true, id: first.id })
   })
 })

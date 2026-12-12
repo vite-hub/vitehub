@@ -9,6 +9,7 @@ import { writeFileIfChangedSync } from "@vite-hub/internal/definition-catalog"
 import { getHostingProvider, resolveHost, resolveHostPreset } from "@vite-hub/internal/hosting"
 import { contributeProviderRuntime, createProviderDeploymentOutputGenerationState, resetProviderOutputRuntime, shouldSkipViteProviderBuild, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
 import { contributeServerEnv, createNoExternalAddition, deferServerEnv, getDeploymentHost, getResolvedFeatureOptions, isServerEnvironment, markViteConfigPlugin, resolveNitroVercelFunctionName, resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { isRecord } from "@vite-hub/internal/object"
 import { normalize } from "pathe"
 import { computePackageDir, resolveRuntimeModule } from "@vite-hub/internal/build/paths"
 import { wasmSqliteTraceDeps } from "@vite-hub/internal/runtime/sqlite-wasm"
@@ -46,7 +47,7 @@ import type { DeploymentEnvContribution } from "@vite-hub/internal/build/deploym
 import type { DBProvider } from "./internal/vite-build.ts"
 import type { DatabaseBundleStartupRule } from "./internal/bundle-startup.ts"
 import type { ModuleNode, Plugin, ResolvedConfig, ViteDevServer } from "vite"
-import type { Contribution } from "@vite-hub/internal/contributions"
+import type { ContributionContext, ContributionFactory } from "@vite-hub/internal/contributions"
 import type { CollectedDatabaseContributions, DatabaseContributingPlugin } from "./contributions.ts"
 import type { DatabaseTableNameOptions } from "./internal/schema-tables.ts"
 import type { DatabaseOptions, NuxtDatabaseViteOptions, ResolvedDBViteConfig } from "./types.ts"
@@ -115,7 +116,7 @@ interface DBCliContributingPlugin {
     cli?: () => Promise<ViteHubCliContributor | undefined>
     inspect?: () => ViteHubInspectionContributor | undefined
     events?: boolean
-    schedules?: () => readonly Contribution[]
+    schedules?: ContributionFactory
   }
 }
 
@@ -556,13 +557,23 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     return findEventListeners(databaseServerDirs() ?? [resolve(databaseRoot(), "server")])
   }
 
-  function eventsEnabled() {
-    return eventListeners().length > 0 || (resolved?.plugins ?? []).some(plugin => Reflect.get(Reflect.get(plugin, "vitehub") ?? {}, "events") === true)
+  function hasPackageEvents(plugins: readonly unknown[] = []) {
+    return plugins.some(plugin => isRecord(plugin) && isRecord(plugin.vitehub) && plugin.vitehub.events === true)
+  }
+
+  async function discoverPackageEvents(context: ContributionContext) {
+    if (hasPackageEvents(context.plugins)) return true
+    for (const plugin of context.plugins ?? []) {
+      if (!isRecord(plugin) || !isRecord(plugin.vitehub) || typeof plugin.vitehub.discoverEvents !== "function") continue
+      if (await plugin.vitehub.discoverEvents(context)) return true
+    }
+    return false
   }
 
   function installNitroEvents() {
-    if (!nitroOptions || !runtimeConfig || !eventsEnabled()) return
+    if (!nitroOptions || !runtimeConfig) return
     const listeners = eventListeners()
+    if (!listeners.length && !hasPackageEvents(resolved?.plugins)) return
     const plugin = writeNitroModule(eventsPluginFile, renderEventsPlugin(listeners, resolveRuntimeModule(computePackageDir(import.meta.url), "events")))
     const plugins = nitroOptions.plugins ??= []
     if (!plugins.includes(plugin)) plugins.push(plugin)
@@ -643,9 +654,15 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
       },
     },
     vitehub: {
-      schedules: () => {
-        if (!runtimeConfig || !eventsEnabled()) return []
-        const module = resolve(databaseRoot(), eventsSweepScheduleFile)
+      schedules: async (context) => {
+        const database = resolvedOptions()
+        if (database === false) return []
+        const root = database && "projectRoot" in database && database.projectRoot !== undefined
+          ? databaseRoot(database, context.root)
+          : context.projectRoot
+        const directories = databaseServerDirs(database, root) ?? context.serverDirs ?? ["server"]
+        if (!findEventListeners(directories.map(directory => resolve(root, directory))).length && !await discoverPackageEvents(context)) return []
+        const module = resolve(root, eventsSweepScheduleFile)
         writeFileIfChangedSync(module, renderEventsSweepSchedule())
         return [{ definition: { module }, name: "events/sweep", reason: "Runs the due Events deliveries again, so a retry does not wait for the next emit." }]
       },

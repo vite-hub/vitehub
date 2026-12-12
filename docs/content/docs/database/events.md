@@ -12,7 +12,7 @@ icon: i-lucide-radio
 
 Each file in `server/events/` is one listener. Export `on(eventName, handler)` as the default.
 
-```ts [server/events/notify-team.ts]
+```ts [server/events/notify-team.ts] fragment
 import { on } from 'vite-hub/events'
 
 export default on('forms.submit', async ({ id, data }) => {
@@ -41,7 +41,7 @@ A listener that throws retries independently. A listener that runs longer than 3
 
 Pass the `tx` of `db.transaction()`. The event exists only when the transaction commits:
 
-```ts [server/api/orders.post.ts]
+```ts [server/api/orders.post.ts] fragment
 import { useDatabase } from 'vite-hub/database'
 import { emit } from 'vite-hub/events'
 
@@ -67,7 +67,7 @@ const { statements } = await stageEvent('order.paid', { order: orderId })
 await db.batch([db.insert(schema.orders).values({ id: orderId, status: 'paid' }), ...statements])
 ```
 
-The listeners run after the batch commits.
+The listeners run after the batch commits. The `id` from `stageEvent()` is provisional. If the key is already taken when the batch runs, no listeners run and the original event keeps its ID.
 
 ## Declare your events
 
@@ -103,7 +103,7 @@ Each listener has its own delivery for each event. A delivery is `pending` until
 
 - A listener that throws runs again after 30 seconds, then twice as long after each failure, at most one hour. After 10 runs, the delivery is `failed`.
 - A process that stops while a listener runs leaves the delivery claimed for five minutes. Then the next sweep runs it again. A listener can run more than once for one event: use the event `id` to skip work that is done.
-- An emit runs only its own deliveries. It never retries older ones. When the app has a listener, the build adds the Schedule `events/sweep` with Schedule's contribution route. It runs `useEvents().sweep()` every five minutes, so a retry does not wait for the next emit. The app needs a host that runs ViteHub Schedules. You can also call `useEvents().sweep()` yourself.
+- An emit runs only its own deliveries. It never retries older ones. For automatic recovery, install `@vite-hub/schedule` and enable [Schedule](/docs/schedule/get-started) in the app config. With Schedule enabled and a file or package listener present, the build adds `events/sweep` to run `useEvents().sweep()` every five minutes. Configure a wake for the deployment host as shown in the Schedule guide. Without Schedule, call `useEvents().sweep()` yourself to recover failed or interrupted deliveries.
 - The error that a listener threw is not saved in the delivery, because it can hold secrets. `lastError` names the error type. The server log has the full error.
 
 ### Retention
