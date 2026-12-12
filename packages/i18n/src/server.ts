@@ -73,8 +73,39 @@ interface ServerState {
   catalogs: Map<string, CachedCatalog>
 }
 
+interface RequestI18nState {
+  context?: Record<string, unknown>
+  create: (locale: string) => I18n
+  instance?: I18n
+  locale: string
+  used: boolean
+}
+
 const eventKey = "vitehubI18n"
 const stateKey = Symbol.for("vite-hub.i18n.server")
+const requestStates = new WeakMap<object, RequestI18nState>()
+
+function isI18nInstance(value: unknown): value is I18n {
+  return typeof value === "object"
+    && value !== null
+    && typeof Reflect.get(value, "_") === "function"
+    && typeof Reflect.get(value, "locale") === "string"
+}
+
+function readContextI18n(target: object): I18n | undefined {
+  const context: unknown = Reflect.get(target, "context")
+  if (typeof context !== "object" || context === null) return undefined
+  const value: unknown = Reflect.get(context, eventKey)
+  return isI18nInstance(value) ? value : undefined
+}
+
+function resolveRequestI18n(state: RequestI18nState): I18n {
+  if (!state.instance) {
+    state.instance = state.create(state.locale)
+    if (state.context) state.context[eventKey] = state.instance
+  }
+  return state.instance
+}
 
 function serverState(): ServerState | undefined {
   return (globalThis as typeof globalThis & { [stateKey]?: ServerState })[stateKey]
@@ -149,8 +180,6 @@ export function installI18nServer(nitroApp: NitroAppLike, options: I18nServerOpt
 
   const catalogs = Object.fromEntries(options.config.locales.map(locale => [locale, async () => ({ messages: messagesOf(locale) })]))
   configureI18n({ ...options.config, catalogs })
-  const byRequest = new WeakMap<object, I18n>()
-  const used = new WeakSet<I18n>()
   const compiled = new Map<string, ReturnType<typeof compileMessage>>()
   const compile = (message: string) => {
     let result = compiled.get(message)
@@ -165,16 +194,18 @@ export function installI18nServer(nitroApp: NitroAppLike, options: I18nServerOpt
 
   nitroApp.hooks.hook("request", (event) => {
     const locale = resolveRequestLocale(requestHeaders(event), options.config)
-    const instance = create(locale)
-    if (event.context) event.context[eventKey] = instance
-    if (event.req && typeof event.req === "object") byRequest.set(event.req, instance)
+    const state: RequestI18nState = { context: event.context, create, locale, used: false }
+    const originalReq = event.req
     setLocaleHeader(event, locale)
-    if (event.req && typeof event.req === "object") byRequest.set(event.req, instance)
-    byRequest.set(event, instance)
+    if (originalReq && typeof originalReq === "object") requestStates.set(originalReq, state)
+    if (event.req && typeof event.req === "object" && event.req !== originalReq) requestStates.set(event.req, state)
+    requestStates.set(event, state)
     if (!live) return
     const revision = live.revision
     return live.refresh().then(() => {
-      if (live.revision !== revision) instance.loadAndActivate({ locale: instance.locale, messages: messagesOf(instance.locale) })
+      if (live.revision !== revision && state.instance) {
+        state.instance.loadAndActivate({ locale: state.instance.locale, messages: messagesOf(state.instance.locale) })
+      }
     })
   })
 
@@ -182,23 +213,29 @@ export function installI18nServer(nitroApp: NitroAppLike, options: I18nServerOpt
   if (fetch) {
     nitroApp.fetch = async (request) => {
       const response = await fetch(request)
-      const instance = byRequest.get(request)
-      return varyOnLocale(response, instance !== undefined && used.has(instance))
+      const state = requestStates.get(request)
+      return varyOnLocale(response, state?.used === true)
     }
   }
 
   setI18nScope(() => {
     const current = options.current()
     if (!current || typeof current !== "object") return undefined
-    const instance = byRequest.get(current) ?? (current as RequestEvent).context?.[eventKey] as I18n | undefined
-    if (instance) used.add(instance)
-    return instance
+    const state = requestStates.get(current)
+    if (state) {
+      state.used = true
+      return resolveRequestI18n(state)
+    }
+    return readContextI18n(current)
   })
 }
 
 /** The i18n instance that the server created for a request event. */
 export function getRequestI18n(event: unknown): I18n | undefined {
-  return (event as RequestEvent | undefined)?.context?.[eventKey] as I18n | undefined
+  if (!event || typeof event !== "object") return undefined
+  const state = requestStates.get(event)
+  if (state) return resolveRequestI18n(state)
+  return readContextI18n(event)
 }
 
 /**
