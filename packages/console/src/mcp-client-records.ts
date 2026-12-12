@@ -7,7 +7,7 @@ import { openConsoleValue, sealConsoleValue } from "./token-box.ts"
 
 import type { OAuthDiscoveryState } from "@modelcontextprotocol/sdk/client/auth.js"
 import type { OAuthClientInformationMixed, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js"
-import type { ConsoleMcpAuth, ConsoleMcpIdentity, ConsoleMcpServerInfo, ConsoleMcpStatus } from "./mcp-client-types.ts"
+import type { ConsoleMcpAuth, ConsoleMcpIdentity, ConsoleMcpServerInfo, ConsoleMcpStatus } from "@vite-hub/internal/console-mcp"
 import type { ConsoleDatabase } from "./projects.ts"
 
 export interface PendingAuthorization {

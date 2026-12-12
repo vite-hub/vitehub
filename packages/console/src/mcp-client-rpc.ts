@@ -3,6 +3,7 @@ import { z } from "zod"
 
 import { callConsoleMcpTool, completeConsoleMcp, consoleMcpError, consoleMcpStateProject, connectConsoleMcp, disconnectConsoleMcp, getConsoleMcpPrompt, isConsoleMcpError, listConsoleMcp, listConsoleMcpItems, readConsoleMcpResource, reconnectConsoleMcp } from "./mcp-client.ts"
 
+import type { ConsoleMcpResults } from "@vite-hub/internal/console-mcp"
 import type { OperationRpcReply } from "@vite-hub/internal/operation-rpc"
 import type { ConsoleMcpScope } from "./mcp-client.ts"
 
@@ -42,9 +43,9 @@ const id = z.string().min(1).max(64)
 const optionalText = z.string().max(4_096).optional()
 const prompt = z.literal("login").optional()
 
-type McpOperation = (scope: ConsoleMcpScope, input: unknown) => Promise<unknown>
+type McpOperation<Result> = (scope: ConsoleMcpScope, input: unknown) => Promise<Result>
 
-function operation<Schema extends z.ZodType>(schema: Schema, run: (scope: ConsoleMcpScope, input: z.infer<Schema>) => Promise<unknown>): McpOperation {
+function operation<Schema extends z.ZodType, Result>(schema: Schema, run: (scope: ConsoleMcpScope, input: z.infer<Schema>) => Promise<Result>): McpOperation<Result> {
   return (scope, input) => {
     const parsed = schema.safeParse(input ?? {})
     if (!parsed.success) throw consoleMcpError(400, "CONSOLE_REQUEST_INVALID", `The input is not valid: ${parsed.error.issues.map(issue => `${issue.path.join(".") || "input"} ${issue.message}`).join("; ").slice(0, 300)}`)
@@ -52,7 +53,7 @@ function operation<Schema extends z.ZodType>(schema: Schema, run: (scope: Consol
   }
 }
 
-const operations: Readonly<Record<string, McpOperation>> = {
+const operations: { [Name in keyof ConsoleMcpResults]: McpOperation<ConsoleMcpResults[Name]> } = {
   "mcp-client.call": operation(z.strictObject({ arguments: z.record(z.string(), z.unknown()).optional(), id, tool: z.string().min(1).max(256) }), callConsoleMcpTool),
   "mcp-client.complete": operation(z.strictObject({ code: optionalText, error: z.string().max(200).optional(), errorDescription: optionalText, iss: optionalText, state: z.string().min(1).max(200) }), completeConsoleMcp),
   "mcp-client.connect": operation(z.strictObject({ label: z.string().max(80).optional(), prompt, server: z.string().min(1).max(2_048), token: optionalText }), connectConsoleMcp),
@@ -87,7 +88,7 @@ export function consoleMcpCompletionProject(body: unknown): string | undefined {
 export async function answerConsoleMcpCall(body: unknown, scope: ConsoleMcpScope): Promise<OperationRpcReply> {
   const call = readOperationRpcCall(body)
   if (!call) return operationRpcRefusal({ code: "CONSOLE_REQUEST_INVALID", message: "The request is not one operation call.", status: 400 })
-  return answerOperationRpc(call, {
+  return answerOperationRpc<McpOperation<unknown>>(call, {
     failure,
     operations,
     run: (selected, input) => selected(scope, input),

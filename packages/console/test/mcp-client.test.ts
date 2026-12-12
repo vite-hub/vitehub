@@ -26,10 +26,9 @@ const { default: mcpRoute } = await import("../server/routes/p/[id]/mcp-client.t
 
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
-import type * as AppWire from "../../vite-hub/src/console/runtime/mcp-client.ts"
+import type { ConsoleMcpResults } from "@vite-hub/internal/console-mcp"
 import type { ConsoleMcpScope, completeConsoleMcp, connectConsoleMcp, listConsoleMcp } from "../src/mcp-client.ts"
 import type { ConsoleMcpRecords } from "../src/mcp-client-records.ts"
-import type * as ConsoleWire from "../src/mcp-client-types.ts"
 
 const secret = "s".repeat(64)
 const redirectUrl = "https://console.example.com/mcp-client/callback"
@@ -672,15 +671,9 @@ describe("readConsoleMcpRequest", () => {
 
 describe("Console MCP wire types", () => {
   it("match the types that the MCP client section of the Console page reads", () => {
-    expectTypeOf<ConsoleWire.ConsoleMcpConnection>().toEqualTypeOf<AppWire.ConsoleMcpConnection>()
-    expectTypeOf<ConsoleWire.ConsoleMcpOverview>().toEqualTypeOf<AppWire.ConsoleMcpOverview>()
-    expectTypeOf<ConsoleWire.ConsoleMcpConnectResult>().toEqualTypeOf<AppWire.ConsoleMcpConnectResult>()
-    expectTypeOf<ConsoleWire.ConsoleMcpOutcome>().toEqualTypeOf<AppWire.ConsoleMcpOutcome>()
-    expectTypeOf<ConsoleWire.ConsoleMcpPage>().toEqualTypeOf<AppWire.ConsoleMcpPage>()
-    expectTypeOf<Awaited<ReturnType<typeof listConsoleMcp>>>().toEqualTypeOf<AppWire.ConsoleMcpOverview>()
-    expectTypeOf<Awaited<ReturnType<typeof connectConsoleMcp>>>().toEqualTypeOf<AppWire.ConsoleMcpConnectResult>()
-    expectTypeOf<ConsoleWire.ConsoleMcpCompletion>().toEqualTypeOf<AppWire.ConsoleMcpCompletion>()
-    expectTypeOf<Awaited<ReturnType<typeof completeConsoleMcp>>>().toEqualTypeOf<AppWire.ConsoleMcpCompletion>()
+    expectTypeOf<Awaited<ReturnType<typeof listConsoleMcp>>>().toEqualTypeOf<ConsoleMcpResults["mcp-client.list"]>()
+    expectTypeOf<Awaited<ReturnType<typeof connectConsoleMcp>>>().toEqualTypeOf<ConsoleMcpResults["mcp-client.connect"]>()
+    expectTypeOf<Awaited<ReturnType<typeof completeConsoleMcp>>>().toEqualTypeOf<ConsoleMcpResults["mcp-client.complete"]>()
   })
 })
 
