@@ -435,6 +435,8 @@ export type WorkflowCapabilities = Readonly<{
   retryMaxDelay: boolean
   sendEvent: boolean
   startBatch: boolean
+  /** `get()` includes per-step inspection data in `run.steps`. `false` when the driver cannot inspect individual steps. */
+  stepInspection: boolean
 }>
 
 /** Codes that the methods of `useWorkflow()` return in the `[error, data]` tuple. Config errors throw instead. */

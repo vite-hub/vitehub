@@ -23,8 +23,7 @@ const spec: RuleSpec = {
     {
       "path": "server/auth.ts",
       "lines": [
-        "emailAndPassword: { enabled: true },",
-        "routes: ['/api/admin/**'],"
+        "emailAndPassword: { enabled: true },"
       ]
     },
     {
@@ -44,6 +43,7 @@ const spec: RuleSpec = {
       "req": "GET /api/profile",
       "status": "401",
       "verdict": "deny",
+      "body": "SIGNED_OUT",
       "note": "withAuth() runs the handler only with a session."
     },
     {
@@ -65,7 +65,7 @@ const spec: RuleSpec = {
   ],
   "steps": [
     {
-      "line": 2,
+      "line": 1,
       "show": "out",
       "hot": "out"
     },
@@ -76,9 +76,9 @@ const spec: RuleSpec = {
     },
     {
       "line": [
+        1,
         2,
-        3,
-        4
+        3
       ],
       "show": "me",
       "hot": "me"

@@ -151,6 +151,25 @@ describe("Cloudflare docs artifact", () => {
     expect(await response.text()).toContain(`aria-label="Switch to dark mode"`);
   });
 
+  it("server-renders only the Content support row on the CMS landing page", async () => {
+    const response = await server.fetch("/docs/cms", { headers: { accept: "text/html" } });
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(Array.from(html.matchAll(/<tr[^>]*\bdata-row="([^"]+)"/g), (match) => match[1])).toEqual(["content"]);
+  });
+
+  it.each([
+    { path: "/docs/sandbox", filtered: true },
+    { path: "/docs/frameworks-hosts/support-matrix", filtered: false },
+  ])("renders the expected Sandbox matrix scope on $path", async ({ path, filtered }) => {
+    const response = await server.fetch(path, { headers: { accept: "text/html" } });
+    expect(response.status).toBe(200);
+    const rows = [...(await response.text()).matchAll(/<tr\b[^>]*\bdata-row="([^"]+)"/g)]
+      .map((match) => match[1]);
+    if (filtered) expect(rows).toEqual(["sandbox"]);
+    else expect(rows).toEqual(expect.arrayContaining(["sandbox", "kv", "blob"]));
+  });
+
   it.each([
     ["text/markdown", "text/markdown"],
     ["text/html, text/markdown;q=0.5", "text/html"],

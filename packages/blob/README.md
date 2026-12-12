@@ -377,7 +377,9 @@ blob: {
 | `signGet`, `signPut` | `sign()` with that method |
 | `signContentLength`, `signMaxSize`, `signCreateOnly` | `contentLength`, `maxSize`, and `createOnly` on a signed `PUT` |
 
-When a flag is `false`, the method returns `BLOB_OPERATION_UNSUPPORTED` with status `501` and does not throw. `error.data` has the `driver`, the `operation` (the flag name), and the `reason`. `@vite-hub/blob/capabilities` exports the flags of each driver, and `vitehub inspect capabilities blob` prints them.
+When a flag in the table is `false`, the method returns `BLOB_OPERATION_UNSUPPORTED` with status `501` and does not throw. `error.data` has the `driver`, the `operation` (the flag name), and the `reason`. `@vite-hub/blob/capabilities` exports the flags of each driver, and `vitehub inspect capabilities blob` prints them.
+
+`nativeRange` tells you if `stream(pathname, { range })` reads only the requested bytes from the provider. Range reads still work when it is `false`. Custom drivers must declare `capabilities.nativeRange: true` to report provider-side range reads. Implementing `getStream()` alone does not set the flag.
 
 ```ts
 import { blob } from "vite-hub/blob"
