@@ -267,10 +267,6 @@ function resolveCronOverrides(
   return overrides
 }
 
-function resolveStringAliases(config: ResolvedConfig): Record<string, string> {
-  return encodeProviderOutputAliases(config.resolve.alias)
-}
-
 function moduleImportSpecifier(fromFile: string, targetFile: string): string {
   const specifier = relative(dirname(fromFile), targetFile).replace(/\\/g, "/")
   return specifier.startsWith(".") ? specifier : `./${specifier}`
@@ -1231,7 +1227,7 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
           ? await collectViteHubProviderImportAliases((config.plugins ?? []) as Array<Plugin & ViteHubProviderImportContributor>)
           : {}
         const aliases = {
-          ...resolveStringAliases(config),
+          ...encodeProviderOutputAliases(config.resolve.alias),
           ...contributedAliases,
           ...internalOptions.providerImportAliases,
           ...workflow?.bundleAlias,
