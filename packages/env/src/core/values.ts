@@ -151,7 +151,9 @@ function parseUrl(input: unknown): EnvValueParseResult {
   if (typeof input === "string") {
     try {
       if (new URL(input).protocol) return { data: input, success: true };
-    } catch {}
+    } catch {
+      // Invalid URLs fall through to the validation error below.
+    }
   }
   return { message: "Expected an absolute URL.", success: false };
 }
