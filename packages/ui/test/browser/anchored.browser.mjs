@@ -42,7 +42,7 @@ const near = (actual, expected, label) => assert.ok(Math.abs(actual - expected) 
 const paste = (field, text, file = false) => field.evaluate((element, { text, file }) => {
   const data = new DataTransfer()
   data.setData("text/plain", text)
-  if (file) data.items.add(new File(["<svg xmlns='http://www.w3.org/2000/svg'/>"], "sample.svg", { type: "image/svg+xml" }))
+  if (file) data.items.add(new File(["<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><rect width='32' height='32'/></svg>"], "sample.svg", { type: "image/svg+xml" }))
   const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true })
   Object.defineProperty(event, "clipboardData", { value: data })
   element.dispatchEvent(event)
@@ -162,6 +162,44 @@ for (const [name, type] of [["chromium", chromium], ["firefox", firefox], ["webk
       assert.deepEqual(errors, [])
       await page.close()
     })
+
+    for (const [label, view, kind] of [
+      ["pinned draft", "attachment-pin", "composer"],
+      ["margin draft", "attachment-margin", "composer"],
+      ["thread reply", "attachment-pin", "thread"],
+    ]) {
+      test(`can preview and remove an image in a ${label}`, async (t) => {
+        const { page, errors } = await open(view)
+        t.after(() => page.close())
+        await page.emulateMedia({ reducedMotion: "reduce" })
+        await page.waitForFunction(() => window.comments)
+        if (kind === "thread") await openThread(page, 200, 350)
+        else await page.evaluate(() => {
+          const spot = document.querySelector("#spot")
+          Object.assign(spot.style, { left: "200px", top: "350px" })
+          window.comments.startDraft(spot, { point: { x: 200, y: 350 } })
+        })
+        const card = page.locator(`[data-slot=comment-card][data-kind=${kind}]:not([data-preview])`)
+        const form = card.locator("[data-slot=comment-composer]")
+        assert.equal(await form.getAttribute("data-size"), "md")
+        if (view !== "attachment-margin") await card.locator("xpath=self::*[@data-positioned]").waitFor()
+        assert.equal(await card.getAttribute("data-positioned") !== null, view !== "attachment-margin")
+        await paste(form.locator("textarea"), "", true)
+        const maxHeight = await card.evaluate(element => getComputedStyle(element).maxHeight)
+        assert.notEqual(maxHeight, "none")
+        await card.getByRole("button", { name: /Show .*picture/ }).hover()
+        const preview = card.getByRole("button", { name: "Preview sample.svg" })
+        await preview.click()
+        const dialog = page.getByRole("dialog", { name: "sample.svg", exact: true })
+        await dialog.waitFor()
+        assert.equal(await card.evaluate(element => getComputedStyle(element).maxHeight), maxHeight)
+        await page.keyboard.press("Escape")
+        await dialog.waitFor({ state: "detached" })
+        await card.getByRole("button", { name: "Remove sample.svg" }).click()
+        await card.locator("[data-slot=comment-image-stack]").waitFor({ state: "detached" })
+        assert.deepEqual(errors, [])
+      })
+    }
 
     test("keeps a tall thread within the vertical insets and scrolls messages", async () => {
       const { page, errors } = await open("tall-card", { width: 800, height: 600 })

@@ -4,21 +4,9 @@
  */
 import type { CommentUser } from "@vite-hub/comments/client";
 import { defineComponent, type ExtractPublicPropTypes, h, nextTick, type PropType, ref, type SlotsType } from "vue";
-import { commentPlaceholder, type PlaceholderContext } from "../headless/comment-card.ts";
+import { commentPasteText, commentPlaceholder, type PlaceholderContext } from "../headless/comment-card.ts";
 import { draftModel } from "../internal/comment-draft.ts";
-import { CommentComposer, type CommentComposerSlots, type CommentComposerSubmit } from "./comment-composer.ts";
-
-function afterPaste(field: HTMLTextAreaElement, pasted: string) {
-  const prefix = field.value.slice(0, field.selectionStart);
-  const suffix = field.value.slice(field.selectionEnd);
-  let inserted = pasted.replace(/\r\n?/g, "\n");
-  if (field.maxLength >= 0) {
-    let room = Math.max(0, field.maxLength - prefix.length - suffix.length);
-    if (room > 0 && (inserted.codePointAt(room - 1) ?? 0) > 0xffff) room--;
-    inserted = inserted.slice(0, room);
-  }
-  return inserted ? prefix + inserted + suffix : field.value;
-}
+import { CommentComposer, type CommentComposerSize, type CommentComposerSlots, type CommentComposerSubmit } from "./comment-composer.ts";
 
 function containsLink(text: string) {
   return /\b(?:[a-z][a-z\d+.-]*:\/\/|www\.|mailto:|tel:|sms:)\S/i.test(text)
@@ -47,6 +35,8 @@ const composerProps = {
   attachments: { default: undefined, type: Boolean },
   autofocus: Boolean,
   guard: Boolean,
+  // SAFETY: Vue's String constructor cannot express the CommentComposerSize literal union.
+  size: { default: "sm", type: String as PropType<CommentComposerSize> },
   busy: Boolean,
   error: String,
   // SAFETY: Only the optional fields read by commentPlaceholder are part of the context.
@@ -83,11 +73,11 @@ export const CommentCardComposer = defineComponent({
     function paste(event: ClipboardEvent) {
       const field = event.target;
       const data = event.clipboardData;
-      if (props.busy || !(field instanceof HTMLTextAreaElement) || field.closest("[data-suggestion]") || !data || data.files.length) return;
+      if (event.defaultPrevented || props.busy || !(field instanceof HTMLTextAreaElement) || field.closest("[data-suggestion]") || !data || data.files.length) return;
       const pasted = data.getData("text/plain");
       const form = field.form;
       if (!form || !pasted.trim() || containsLink(pasted)) return;
-      const text = afterPaste(field, pasted);
+      const text = commentPasteText(field, pasted);
       if (text === field.value) return;
       event.preventDefault();
       update(text);
@@ -127,7 +117,7 @@ export const CommentCardComposer = defineComponent({
           modelValue: body.value,
           people: props.people,
           placeholder: commentPlaceholder({ ...context, files: count }),
-          size: "sm",
+          size: props.size,
           user: props.user,
           users: props.users,
           onCancel: () => emit("cancel"),

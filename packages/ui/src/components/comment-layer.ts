@@ -283,11 +283,12 @@ export const CommentLayer = defineComponent({
           if (draft) draft.body = value;
         },
         people: user.value ? [user.value] : [],
+        size: props.size,
         user: user.value,
         users: state.users,
       };
       return island
-        ? h(CommentComposer, { ...bindings, frame: "none", layout: "row", size: props.size })
+        ? h(CommentComposer, { ...bindings, frame: "none", layout: "row" })
         : h(CommentCardComposer, bindings);
     };
 

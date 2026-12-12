@@ -696,9 +696,9 @@ Put a `CommentCardComposer` or `CommentThread` in the default slot. The card ope
 
 ### CommentCardComposer
 
-The compact box for a new comment. It starts without focus. Pasting plain text sends the draft up to the field limit. Pasting a link or a file leaves the draft open. If a send fails, call `fail(reason, text)` on the component to show the error and restore the text if the field is empty.
+The compact box for a new comment. By default it starts without focus. Pasting plain text sends the draft up to the field limit. Pasting a link or a file leaves the draft open. If a send fails, call `fail(reason, text)` on the component to show the error and restore the text if the field is empty.
 
-It forwards the slots of `CommentComposer`. The parent handles outside clicks and clears the draft after a send.
+It forwards the slots of `CommentComposer`. By default the parent handles outside clicks. The parent clears the draft after a send.
 
 #### Props
 
@@ -712,6 +712,10 @@ It forwards the slots of `CommentComposer`. The parent handles outside clicks an
 | `people` | `CommentUser[]` | | People the draft may mention. |
 | `users` | `(query: string) => Promise<CommentUser[]>` | | Looks up people for the mention menu. |
 | `accept` | `string` | | File types to take, like a file input's `accept`. |
+| `attachments` | `boolean` | | Allow file picking, pasting and dropping. When omitted, inherits `CommentComposer`'s default (`true`). |
+| `autofocus` | `boolean` | `false` | Focus the text field when the composer mounts. |
+| `guard` | `boolean` | `false` | Let `CommentComposer` handle outside clicks. |
+| `size` | `"sm"` or `"md"` | `"sm"` | Size of the composer controls. |
 | `busy` | `boolean` | `false` | A send is running. The draft cannot send again. |
 | `error` | `string` | | Why the last send failed. |
 | `defaultValue` | `string` | `""` | Initial text without `v-model`. |

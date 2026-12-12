@@ -22,9 +22,15 @@ const Comments = defineComponent({
   setup() {
     const client = createCommentsClient({ transport: createMemoryTransport({ threads: [], user: ana, users: [ana] }), user: ana });
     window.comments = useComments({ client, hotkey: false, subject: pricing });
+    const attachmentFixture = view === "attachment-pin" || view === "attachment-margin";
     return () => [
       h("main", [h("h1", "Pricing"), h("p", "Three plans for teams of every size."), h("div", { class: "spot", id: "spot" })]),
-      h(CommentLayer, { comments: window.comments }),
+      h(CommentLayer, {
+        comments: window.comments,
+        placement: view === "attachment-margin" ? "margin" : "pin",
+        size: attachmentFixture ? "md" : "sm",
+        upload: attachmentFixture ? async () => ["uploads/sample.svg"] : undefined,
+      }),
     ];
   },
 });
