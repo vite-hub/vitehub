@@ -25,7 +25,7 @@ catch (error) {
 }
 ```
 
-Each code has a fixed message and small details. Source details name the source: `git:branch`, `package.json`, `env`, `provider`, or `custom`. Raw variable names, provider keys, package paths, labels, and provider diagnostics stay in `cause`. Two messages name the declaration path and the variable, because neither is secret: `ENV_REQUIRED_MISSING`, and `ENV_DECLARATION_INVALID` when two declarations read the same canonical variable. When one of them is Server Env that ViteHub declares, such as `env.server.typesafe.apiKey` of the `typesafe()` gateway preset, the message says to remove your key and read that path when the built-in reads the value you need, to move your declaration to that path when it has its own source, or to rename your key when the values differ. `error.toJSON()` returns `code`, `message`, and `details`, never `cause`.
+Error codes have standard messages and minimal details. Source identifiers include `git:branch`, `package.json`, `env`, `provider`, and `custom`. Raw variable names, provider keys, package paths, and provider diagnostics usually stay in `cause`. `ENV_REQUIRED_MISSING` can name the non-secret declaration path and host variables, and `ENV_DECLARATION_INVALID` can name the paths and variable in a canonical-variable collision. If a collision involves a built-in Server Env key such as `env.server.typesafe.apiKey`, remove your duplicate, move your custom source to that path, or rename your key. `error.toJSON()` exposes `code`, `message`, and `details`, never `cause`.
 
 Wrong declaration helper calls and schema results use `ENV_R####` Nostics codes. Build integration bugs use `ENV_B####`.
 
@@ -64,4 +64,4 @@ Built client code can see Public Env and Vite define values. Put secrets only in
 > [!WARNING]
 > Secret Env adds type friction and hides values by default, but it does not stop every leak. Unseal late. Never return a secret in responses, logs, traces, or Agent output.
 
-A built server checks Server Env when it starts. When a required value has no value and no default, the server logs one [`ENV_SERVER_VALUES_MISSING`](/docs/env/diagnostics/env_server_values_missing) warning that names each value and its variables, and still serves. On Cloudflare, the first request of each isolate checks, because a Worker gets its bindings with each request. Run `vitehub env check --stage production` before you deploy to find the same values.
+A built server checks for missing required Server Env values that rely on host variables and have no default. It logs one [`ENV_SERVER_VALUES_MISSING`](/docs/env/diagnostics/env_server_values_missing) warning with the missing declarations and their variable names, then continues serving. This check does not validate values or query providers. On Cloudflare, it runs on the first request to each isolate because Workers receive bindings per request. Run `vitehub env check --stage production` before deploying to catch missing values early.

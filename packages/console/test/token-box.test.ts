@@ -19,6 +19,8 @@ describe("project key box", () => {
     ["a changed ciphertext", "flip"],
     ["a short iv", "v1.AAAA.AAAA"],
     ["an extra part", "extra"],
+    ["an iv of invalid base64url length", "v1.AAAAA.AAAA"],
+    ["a ciphertext of invalid base64url length", "v1.AAAAAAAAAAAAAAAA.A"],
   ])("refuses %s", async (_, kind) => {
     const sealed = await sealProjectKey(secret, "p", "t")
     const value = kind === "flip"

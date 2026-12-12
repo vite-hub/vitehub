@@ -51,7 +51,8 @@ The command runs only the named codemod. Run it with `--help` to list the codemo
 | `docus` | A Docus site to `@vite-hub/docs`: the module, the site options, and the page frontmatter |
 | `nuxt-content` | Nuxt Content collections in `content.config.ts` to ViteHub Content Sources through `vite-hub/nuxt` |
 | `owner-plugins` | Owner Vite plugins, such as `hubKV()` from `@vite-hub/kv/vite`, in `vite.config.ts` to the matching `vitehub()` option, such as `vitehub({ kv })` |
-| `nuxt-server-imports` | ViteHub server helpers, such as `kv` and `useAuth`, that Nuxt server files use as auto-imports, to explicit imports from `vite-hub/*`. The full migration runs it last. |
+| `primitives` | Renamed options and methods, and numeric durations in ViteHub calls. The report lists changes that need manual edits. |
+| `nuxt-server-imports` | ViteHub server helpers, such as `kv` and `useAuth`, that Nuxt server files use as auto-imports, to explicit imports from `vite-hub/*`. |
 | `vite-hub-server` | Imports from `h3` or `nitro/h3`, to `vite-hub/server`, in apps that depend on `vite-hub` |
 
 ## `nuxthub`
@@ -80,7 +81,7 @@ The `.env.example` migration requires `vite-hub` in the range `>=0.5.1 <1`. The 
 The codemod reads one of the two schema sources of the module:
 
 - `safeRuntimeConfig.envSchema` points at a `.env.example` with `@env-spec` annotations. The codemod replaces it with `envSchema(new URL("./.env.example", import.meta.url), { prefix: "NUXT_" })` from `vite-hub/env/vite`. With the `NUXT_` prefix, `NUXT_PUBLIC_*` keys become Public Env and other `NUXT_*` keys become Server Env, with the same names and variables. Server `paths` stay the same. Public Env is flat, so a nested public path falls back to its flat name.
-- `safeRuntimeConfig.$schema` is a Valibot, Zod 3, Zod 4, or ArkType schema, inline or in a module. For Zod 4 before 4.2, the codemod calls `toJSONSchema()` from the app's own Zod. The codemod converts it to JSON Schema and writes `env()`, `env.number()`, `env.boolean()`, and `env.enum()` declarations under `vitehub.env`. Each declaration reads its `NUXT_*` variable with `env.source()`. A `process.env.NAME || fallback` value reads `NAME` with `env.source()` and keeps `fallback` as the default. Env treats an empty variable as unset, as `||` did. Literal `runtimeConfig` values, including empty strings, become defaults. The codemod checks each default against its field schema, applying the source module’s input coercion for runtime validation. A rejected value, such as `""` for `v.minLength(16)`, is dropped when validation is fatal, so Env requires its variable. Nonfatal `onError` modes do not drop a default solely because validation rejects it. The checks follow the installed module version. Before 0.4.0, the module checked only at build unless `validateAtRuntime: true`. From 0.4.0, it also checks when the server starts unless `validateAtRuntime: false`, so `validateAtBuild: false` alone still rejects. When the codemod cannot read the version, it uses the 0.4.0 rules. Keys under `runtimeConfig.public` become Public Env. Credential-like server names become `secret: true`.
+- `safeRuntimeConfig.$schema` is a Valibot, Zod 3, Zod 4, or ArkType schema, inline or in a module. For Zod 4 before 4.2, the codemod calls `toJSONSchema()` from the app's own Zod. It converts the schema to JSON Schema and writes `env()`, `env.number()`, `env.boolean()`, and `env.enum()` declarations under `vitehub.env`. Each declaration reads its `NUXT_*` variable with `env.source()`. `process.env.NAME || fallback` reads `NAME` with `env.source()` and keeps `fallback` as default (Env treats empty variables as unset, matching `||`). Literal `runtimeConfig` values, including empty strings, become defaults. The codemod validates each default against its field schema using the source module's input coercion and drops rejected defaults when validation is fatal (so Env requires the variable); nonfatal `onError` modes keep them. Checks follow the installed module version (pre-0.4.0 checks at build unless `validateAtRuntime: true`; 0.4.0+ also checks at server startup unless `validateAtRuntime: false`). Keys under `runtimeConfig.public` become Public Env, and credential-like server names get `secret: true`.
 
 Env options cannot hold every schema rule, such as `v.minLength(16)`, `z.url()`, or `v.transform()`, or the shape of a JSON array. For these fields the codemod writes `server/env.schema.ts`, or `server/runtime-config.schema.ts` when the first file exists. The module exports the schema of each field: `.entries.x` for Valibot, `.shape.x` for Zod, and `.get("x")` for ArkType. It imports a `$schema` module. It moves an inline `$schema` and its imports into the module, unless the schema uses other `nuxt.config` bindings. The codemod runs each export on the loaded schema before it writes it. A server field reads its export with `env.schemaFrom()`: `env({ schema })` when the schema takes a string, and `env.json(schema)` when it takes a number, boolean, or array. A public field imports its export into `nuxt.config`, and Env runs it during the build. The codemod lists public ArkType rules as follow-ups. Env stops the app when a schema fails, so the codemod writes the module only when `nuxt-safe-runtime-config` did the same: `onError: 'throw'` with build or runtime validation on. With `onError: 'warn'` or `'ignore'`, the rules become follow-ups. Keep the `$schema` file and its schema library.
 
@@ -202,6 +203,16 @@ An app turns on a feature only through `vitehub()`. Doctor rule `VHUB0040` repor
 npx @vite-hub/codemods owner-plugins [dir] [--dry-run]
 ```
 
+## `primitives`
+
+Run this codemod in an app that depends on `vite-hub` or a package under `@vite-hub/*`. It updates known option and method names and converts numeric duration literals to strings with units. For example, it changes `handler` to `run` in `defineQueue()`.
+
+When an API has no automatic replacement, such as `createShellRuntime`, the codemod leaves the call in place and reports its file and line.
+
+```sh
+npx @vite-hub/codemods primitives [dir] [--dry-run]
+```
+
 ## `nuxt-server-imports`
 
 On Nuxt 5, `vite-hub/nuxt` auto-imports its server helpers only when the app sets `experimental.nitroAutoImports: true` or `nitroLegacy`. This codemod adds an explicit import to each Nuxt server file that uses a ViteHub helper without one.
@@ -224,7 +235,7 @@ The diff below starts with an explicit H3 import from `nitro/h3`. The codemod do
 - It leaves files alone when Nuxt still injects the ViteHub helpers. If it cannot resolve the effective config or an auto-import source statically, it reports what to check instead of guessing.
 - The report names the files that still use Nitro and H3 helpers, such as `defineEventHandler`, without an import. The Nuxt 5 build error lists their import paths.
 
-The full migration runs it last, so it imports the names that the other codemods write, such as `useAuth` from `nuxt-better-auth`.
+The full migration runs `nuxt-server-imports` just before `vite-hub-server`. If earlier codemods changed files, it scans them again for helpers that now need imports, such as `useAuth` from `nuxt-better-auth`.
 
 ## `vite-hub-server`
 

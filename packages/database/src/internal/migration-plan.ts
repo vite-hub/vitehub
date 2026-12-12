@@ -1,7 +1,6 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 
-import { createClient } from "@libsql/client"
 import { dirname, join, resolve } from "pathe"
 
 import { resolveConfigValue } from "../config-value.ts"
@@ -20,6 +19,7 @@ import { addStatementBreakpoints, migrationParts, withoutNewTableDataLoss } from
 import { postgresLedgerTable } from "./postgres-ledger.ts"
 import { matchSqliteRecordedHistory, quoteSqliteIdentifier, recordedLedgerTables, sqliteMigrationsTable } from "./sqlite-ledger.ts"
 
+import type { Client as LibsqlClient } from "@libsql/client"
 import type postgres from "postgres"
 import type { Result } from "@vite-hub/runtime"
 import type { ResolvedDrizzleDatabaseConfig } from "../types.ts"
@@ -157,7 +157,8 @@ interface SqliteLedgers {
   recorded: Array<{ names: string[], table: string }>
 }
 
-async function withSqliteClient<T>(target: Extract<MigrationTarget, { kind: "libsql" | "local" }>, run: (client: ReturnType<typeof createClient>) => Promise<T>): Promise<T> {
+async function withSqliteClient<T>(target: Extract<MigrationTarget, { kind: "libsql" | "local" }>, run: (client: LibsqlClient) => Promise<T>): Promise<T> {
+  const { createClient } = await import("@libsql/client")
   const client = createClient(target.kind === "local" ? { url: `file:${target.path}` } : { authToken: target.authToken, url: target.url })
   try {
     return await run(client)
@@ -167,7 +168,7 @@ async function withSqliteClient<T>(target: Extract<MigrationTarget, { kind: "lib
   }
 }
 
-async function readSqliteLedgers(client: ReturnType<typeof createClient>, recordedTables: readonly string[]): Promise<SqliteLedgers> {
+async function readSqliteLedgers(client: LibsqlClient, recordedTables: readonly string[]): Promise<SqliteLedgers> {
   const candidates = [sqliteMigrationsTable, hubMigrationIdentitiesTable, ...recordedTables]
   const existing = await client.execute({ args: candidates, sql: `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (${candidates.map(() => "?").join(", ")})` })
   const tables = new Set(existing.rows.map(row => String(row.name)))

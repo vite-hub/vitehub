@@ -24,6 +24,7 @@ import { forgeBuildCheckPlugin } from "./internal/forge-build-check.ts"
 import { drizzleBuildCheckPlugin } from "./internal/drizzle-build-check.ts"
 import { withPrintedDiagnostics } from "./hook-errors.ts"
 import { nitroCacheBypass } from "@vite-hub/internal/build/nitro-cache-bypass"
+import { createFileUrlPlugin } from "@vite-hub/internal/build/rolldown"
 import { hostFromNitroPreset, normalizeNitroPreset, resolveBuildHost, resolveDeploymentPlan } from "@vite-hub/internal/deployment"
 import { cloudflareExportConditions } from "./deployment.ts"
 import { isPlainObject as isRecord } from "@vite-hub/internal/object"
@@ -294,7 +295,7 @@ function normalizeGeneratedNitroPlugins(config: Record<string, unknown>, root: s
 function installNitroBuildPlugins(config: Record<string, unknown>, generatedRoots: string[], dev = false, sections: readonly string[] = [], build = false, documents?: () => boolean | undefined, development?: boolean): void {
   const rollupConfig = (config.rollupConfig ??= {}) as Record<string, unknown>
   const plugins = (rollupConfig.plugins ??= []) as Array<{ name?: string }>
-  for (const plugin of [nitroCacheBypass(), nitroViteHubH3(generatedRoots), nitroOptionalPeers(config), consoleOperationFeatures(sections, documents, development), ...dev ? [nitroCloudflareWorkersDev] : [], ...build ? [forgeBuildCheckPlugin(), withPrintedDiagnostics(drizzleBuildCheckPlugin())] : []]) {
+  for (const plugin of [nitroCacheBypass(), createFileUrlPlugin(), nitroViteHubH3(generatedRoots), nitroOptionalPeers(config), consoleOperationFeatures(sections, documents, development), ...dev ? [nitroCloudflareWorkersDev] : [], ...build ? [forgeBuildCheckPlugin(), withPrintedDiagnostics(drizzleBuildCheckPlugin())] : []]) {
     if (!plugins.some(candidate => candidate.name === plugin.name)) plugins.unshift(plugin)
   }
 }
@@ -313,8 +314,8 @@ function asReplayResolvedConfig(config: UserConfig): ResolvedConfig {
   if (config.resolve?.alias && !Array.isArray(config.resolve.alias)) {
     config.resolve = { ...config.resolve, alias: Object.entries(config.resolve.alias).map(([find, replacement]) => ({ find, replacement })) }
   }
-  // SAFETY: Nitro replay has applied every Vite config hook and normalized the fields used by ViteHub runtime owners.
   if (!("logger" in config)) Object.assign(config, { logger: createLogger("silent") })
+  // SAFETY: Nitro replay has applied every Vite config hook and normalized the fields used by ViteHub runtime owners.
   return config as unknown as ResolvedConfig
 }
 
@@ -428,11 +429,15 @@ export default defineNuxtPlugin({
   if (!plugins.some(plugin => (typeof plugin === "string" ? plugin : plugin.src) === src)) plugins.push({ src, mode: "client" })
 }
 
-function restartOnSyncDefinitions(nuxt: NuxtLike, projectRoot: string): void {
-  const folders = (resolveNuxtServerDirs(nuxt.options) ?? ["server"]).map(directory => resolve(projectRoot, directory, "sync"))
+function onNuxtBuilderWatch(nuxt: NuxtLike, callback: (event: string, path: string) => Promise<void>): void {
   // SAFETY: Nuxt's hook overload includes builder:watch with this callback contract.
   const hookBuilderWatch = nuxt.hook as unknown as ((name: "builder:watch", callback: (event: string, path: string) => Promise<void>) => void) | undefined
-  hookBuilderWatch?.("builder:watch", async (event, path) => {
+  hookBuilderWatch?.("builder:watch", callback)
+}
+
+function restartOnSyncDefinitions(nuxt: NuxtLike, projectRoot: string): void {
+  const folders = (resolveNuxtServerDirs(nuxt.options) ?? ["server"]).map(directory => resolve(projectRoot, directory, "sync"))
+  onNuxtBuilderWatch(nuxt, async (event, path) => {
     if (event !== "add" && event !== "unlink" && event !== "addDir" && event !== "unlinkDir") return
     const file = resolve(projectRoot, path)
     const definition = event.endsWith("Dir") ? folders.includes(file) : folders.includes(dirname(file)) && /\.m?[jt]s$/.test(file) && !file.endsWith(".d.ts")
@@ -524,9 +529,7 @@ async function installConsole({
   })
   if (writeGeneratedApp) await refreshAgentDefinitions()
   if (nuxt.options.dev && writeGeneratedApp) {
-    // SAFETY: Nuxt's hook overload includes builder:watch with this callback contract.
-    const hookBuilderWatch = nuxt.hook as unknown as ((name: "builder:watch", callback: (event: string, path: string) => Promise<void>) => void) | undefined
-    hookBuilderWatch?.("builder:watch", async (_event, _path) => {
+    onNuxtBuilderWatch(nuxt, async (_event, _path) => {
       await refreshAgentDefinitions()
     })
   }
@@ -1553,6 +1556,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   if (options.observability && options.observability !== true && options.observability.browserErrors) await installBrowserErrorsNuxt(nuxt, projectRoot)
   await installStaleChunkReloadNuxt(nuxt, projectRoot)
   if (isPackageInstalled("@vite-hub/choices")) addNuxtVueImports(nuxt, "vite-hub/choices/vue", ["useChoices"])
+  if (isPackageInstalled("@vite-hub/compress")) addNuxtVueImports(nuxt, "vite-hub/compress/vue", ["useUrlState"])
   if (isPackageInstalled("@vite-hub/forms")) {
     addNuxtVueImports(nuxt, "vite-hub/forms/vue", ["useFormAction"])
     if (isPackageInstalled("@formisch/vue")) addNuxtVueImports(nuxt, "vite-hub/forms/formisch", ["useFormSubmit"])

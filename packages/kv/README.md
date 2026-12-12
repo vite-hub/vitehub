@@ -64,7 +64,7 @@ Config types, such as `KVOptions` and `KVStoreConfig`, come from `@vite-hub/kv/c
 | `lock(key, { ttl, wait? })` | `run(fn)` or `acquire()`. `ttl` and `wait` are duration strings. |
 | `store(name, { mode? })` | A named store. `{ mode: "read" }` has no write methods. |
 
-A string value with a NUL character returns `KV_INVALID_VALUE` from `set()`, `setMany()`, and `setIfAbsent()` on drivers that support the operation. In `setMany()`, the rule applies only to the last entry for each normalized key.
+A normalized key longer than 512 UTF-8 bytes returns `KV_KEY_TOO_LONG` on every driver. A string value with a NUL character returns `KV_INVALID_VALUE` from `set()`, `setMany()`, and `setIfAbsent()` on drivers that support the operation. In `setMany()`, the rule applies only to the last entry for each normalized key.
 
 ## Capabilities
 

@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { afterEach, expect, it, vi } from "vitest"
 
 import { createDriver } from "../src/drivers/fs.ts"
+import { clearFolderWitnessCache } from "../src/internal/fs-folder-index.ts"
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>()
@@ -174,4 +175,25 @@ it("sorts keys by code unit so a folder stays next to its keys", async () => {
   } while (cursor)
 
   expect(keys).toEqual(["B.txt", "a-c.txt", "a.txt", "a/b.txt", "a0.txt"])
+})
+
+it("checks folded folders without reading child directories once indexed", async () => {
+  const base = await mkdtemp(join(tmpdir(), "vitehub-blob-fs-folded-index-"))
+  directories.push(base)
+  const driver = createDriver({ base, driver: "fs" })
+  for (let folder = 0; folder < 10; folder++) {
+    for (let file = 0; file < 5; file++) {
+      await driver.put(`f${folder}/${file}.txt`, "x")
+    }
+  }
+  const expected = Array.from({ length: 10 }, (_, folder) => `f${folder}/`)
+
+  vi.mocked(readdir).mockClear()
+  await expect(driver.list({ folded: true })).resolves.toMatchObject({ folders: expected, items: [] })
+  expect(blobDirectoryReads(base)).toEqual([base])
+
+  clearFolderWitnessCache(base)
+  vi.mocked(readdir).mockClear()
+  await expect(driver.list({ folded: true })).resolves.toMatchObject({ folders: expected, items: [] })
+  expect(blobDirectoryReads(base)).toEqual([base])
 })

@@ -28,7 +28,9 @@ function write(key: string, value: string | undefined): void {
     if (value === undefined) sessionStorage.removeItem(key)
     else sessionStorage.setItem(key, value)
   }
-  catch {}
+  catch {
+    // Storage may be disabled in sandboxed iframes; memory cache still holds the value.
+  }
 }
 
 function base64url(bytes: Uint8Array): string {

@@ -1,4 +1,5 @@
 import { clearDevice, openDevice, setDeviceAccount } from "@vite-hub/device"
+import * as v from "valibot"
 import { ref, shallowRef, watch } from "vue"
 
 import type { Ref, ShallowRef } from "vue"
@@ -35,7 +36,7 @@ export type ConsoleProjectGate =
   | { kind: "problem", problem: ConsoleProjectProblem, home?: boolean }
   /**
    * The sign-in page of an `account` Console, or the `/invite/<id>` page of an invitation to a team. `returnTo` is the
-   * `/open` link that the person followed, which the sign-in opens again when it completes.
+   * Console link to open after sign-in.
    */
   | { kind: "account", invitation?: string, returnTo?: string }
   /** An `account` Console linked the project, but the project does not have the public key of the link yet. */
@@ -498,6 +499,36 @@ export function consoleInvitationOf(pathname: string): string | undefined {
 /** The boot read of an `account` Console (`@vite-hub/console`, server/api/account.get.ts). */
 export const consoleAccountPath = "/api/account"
 
+const consoleAccountProjectSchema = v.object({
+  id: v.string(),
+  keyVariable: v.nullable(v.string()),
+  label: v.nullable(v.string()),
+  publicKey: v.nullable(v.string()),
+  url: v.string(),
+})
+
+const consoleAccountTeamSchema = v.object({
+  id: v.string(),
+  logo: v.optional(v.string()),
+  name: v.string(),
+  owner: v.optional(v.string()),
+  slug: v.string(),
+})
+
+const consoleAccountSchema = v.object({
+  hasEmail: v.boolean(),
+  projects: v.array(consoleAccountProjectSchema),
+  roles: v.array(v.string()),
+  teamId: v.optional(v.string()),
+  teams: v.array(consoleAccountTeamSchema),
+  user: v.object({
+    email: v.string(),
+    id: v.string(),
+    image: v.optional(v.nullable(v.string())),
+    name: v.string(),
+  }),
+})
+
 /**
  * The signed-in account, its teams, and the projects of its team, with one session check, or `undefined` before
  * sign-in. With a session cookie, the page HTML already started this request.
@@ -506,8 +537,10 @@ export async function loadConsoleAccount(): Promise<ConsoleAccount | undefined> 
   const response = await fetch(consoleAccountPath, { credentials: "same-origin" })
   if (response.status === 401 || response.status === 403) return undefined
   if (!response.ok) throw await consoleResponseError(response)
-  // SAFETY: The Console server owns this route and its answer.
-  return await response.json() as ConsoleAccount
+  const payload: unknown = await response.json()
+  const parsed = v.safeParse(consoleAccountSchema, payload)
+  if (!parsed.success) throw new ConsoleRequestError(response.status, "The Console account response was not valid.")
+  return parsed.output
 }
 
 function withSiteHash(search: string, hash: string): string {
@@ -593,9 +626,8 @@ function startAccountState(account: ConsoleAccount | undefined, options: Console
   const invitation = consoleInvitationOf(options.pathname)
   const page = accountPageOf(options.pathname)
   consoleInviteRequested.value = Boolean(account && page === "team" && new URLSearchParams(search).get("invite") === "1")
-  const returnTo = !account && !invitation && options.pathname.replace(/\/+$/, "") === `${options.home.replace(/\/+$/, "")}/open`
-    ? consoleOpenReturnPath(options.home, search)
-    : undefined
+  const returnTo = openPath ? consoleOpenReturnPath(options.home, search)
+    : page === "settings" && options.hash === "#connect-ai" ? "/settings#connect-ai" : undefined
   if (!account || invitation) started.gate.value = { kind: "account", ...(invitation ? { invitation } : {}), ...(returnTo ? { returnTo } : {}) }
   else if (mcpCallback) {
     started.gate.value = { kind: "mcp-callback", search: options.search ?? "" }
@@ -726,10 +758,11 @@ let showAccountPath: ((path: string) => void) | undefined
  * Show a page of an `account` Console outside the projects, such as `/team`. Before a project opens, the page changes in
  * place. In an open project, the Console loads again, because the router owns the path there.
  */
-export function showConsoleAccountPage(page: ConsoleAccountPage, action?: "invite"): void {
+export function showConsoleAccountPage(page: ConsoleAccountPage, action?: "invite" | "connect-ai"): void {
   const projects = useState()
   ++probeVersion
-  const path = `${projects.home.replace(/\/+$/, "")}/${page}`
+  const anchor = page === "settings" && action === "connect-ai" ? "#connect-ai" : ""
+  const path = `${projects.home.replace(/\/+$/, "")}/${page}${anchor}`
   const invite = page === "team" && action === "invite"
   if (projects.gate.value.kind === "ready") {
     projects.navigate(invite ? `${path}?invite=1` : path)
@@ -839,7 +872,7 @@ function stopConsoleReads(): void {
   projectRead = undefined
 }
 
-/** The page that a completed sign-in opens: the `/open` link that the person followed, else the Console home. */
+/** The page that a completed sign-in opens: the requested Console link or the Console home. */
 export function consoleSignInReturnPath(): string {
   const projects = useState()
   const gate = projects.gate.value

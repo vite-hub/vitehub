@@ -54,9 +54,8 @@ const baseAgentDriverKind = Symbol.for("vitehub.baseAgentDriverKind")
 
 export function getAgentChatOptions(agent: unknown): AgentChatOptions | undefined {
   if (!isRuntimeRecord(agent)) return undefined
-  // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+  // SAFETY: Agent definitions passed to the chat route may expose a normalized chat field alongside capabilities.
   const definition = agent as AgentDefinitionWithCapabilities
-  // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
   return getChatCapabilityOptions(getAgentCapabilities(agent)) || definition.chat
 }
 
@@ -326,7 +325,7 @@ function withChatStateScope(state: StateAdapter, channelPrefix: string, agentPre
     subscribe: (threadId) => state.subscribe(key(threadId)),
     unsubscribe: (threadId) => state.unsubscribe(key(threadId)),
   }
-  // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+  // SAFETY: Atomic queue methods are feature-detected on the runtime state adapter below.
   const atomic = state as Partial<ReturnType<typeof requireAtomicAgentStateQueue>>
   if (typeof atomic.queuePeek === "function" && typeof atomic.queueReplaceHead === "function") {
     Object.assign(scoped, {
@@ -377,10 +376,9 @@ export async function resolveChatState(
   const agentKeyPrefix = chatStateAgentPrefix(agentName)
   const stateKeyPrefix = chatStateChannelPrefix(agentName, origin)
   const state = await resolveMaybe(
-    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+    // SAFETY: Chat route state resolvers accept ViteAgentRouteRuntimeConfig at this boundary.
     (options?.state ?? handlerOptions.state) as AgentChatStateResolver<ViteAgentRouteRuntimeConfig> | undefined,
-    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-    // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
+    // SAFETY: The route augments context with chat scoping metadata for the state resolver.
     {
       ...context,
       chat: {

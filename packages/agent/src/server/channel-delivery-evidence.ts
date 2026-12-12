@@ -29,7 +29,9 @@ export function channelDeliveryError(error: unknown): string {
 export async function recordChannelDeliveryEvidence(delivery: AgentChannelDeliveryTracker, input: AgentChannelDeliveryEventInput): Promise<void> {
   try {
     await delivery.event(input)
-  } catch {}
+  } catch {
+    console.warn("[vitehub] Could not record Channel delivery evidence.")
+  }
 }
 
 export async function settleChannelDeliveryInvocation(

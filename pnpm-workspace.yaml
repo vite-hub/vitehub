@@ -9,16 +9,22 @@ packages:
   - "playground/docs"
   - "playground/logs"
   - "templates/nuxt/*"
+  - "templates/vite/*"
 catalog:
   "@cloudflare/vitest-plugin": ^1.9.0
   "@t3tools/provider-runtime": https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@1ee7ef6
   "@types/proper-lockfile": 4.1.4
   forges: 0.4.1
   proper-lockfile: 4.1.2
-  comark-chat: 0.12.2
+  comark-chat: 0.14.6
   vite-doctor: 0.3.3
   wrangler: 4.170.0
 
+# Rolldown's WASI binding is the one WebContainers run. A test in `vite-hub` builds with it.
+supportedArchitectures:
+  cpu:
+    - current
+    - wasm32
 catalogMode: prefer
 linkWorkspacePackages: true
 preferWorkspacePackages: true
@@ -46,32 +52,32 @@ catalogs:
   ai:
     # 0.8.0 and later require Node 26, and vite-hub supports Node 24.15. Move on when vite-hub drops Node 24.
     "@agntn/web": ^0.7.5
-    "@ai-sdk/anthropic": 4.0.107
-    "@ai-sdk/mcp": 2.0.103
-    "@ai-sdk/openai": 4.0.122
-    "@ai-sdk/openai-compatible": 3.0.94
+    "@ai-sdk/anthropic": 4.0.119
+    "@ai-sdk/mcp": 2.0.114
+    "@ai-sdk/openai": 4.0.133
+    "@ai-sdk/openai-compatible": 3.0.104
     # Keep at the version that `ai` pins, so an Agent app installs one copy (test/ai-sdk-single-copy.test.ts).
-    "@ai-sdk/provider": 4.0.39
-    "@ai-sdk/vue": 4.0.179
+    "@ai-sdk/provider": 4.0.40
+    "@ai-sdk/vue": 4.0.194
     "@modelcontextprotocol/sdk": ^1.32.2
     "@types/json-schema": ^7.0.15
     advocaat: ^0.0.6
-    agents: ^0.34.0
-    ai: 7.0.179
+    agents: ^0.36.0
+    ai: 7.1.4
     evalite: 1.0.0-beta.16
   ai-compat:
     ai: ^6.0.0 || ^7.0.0-0
   auth:
-    "@better-auth/api-key": ^1.7.29
-    "@better-auth/cimd": ^1.7.29
+    "@better-auth/api-key": ^1.7.30
+    "@better-auth/cimd": ^1.7.30
     # Keeps the range of better-auth so an app installs one copy.
-    "@better-auth/drizzle-adapter": ^1.7.29
-    "@better-auth/oauth-provider": ^1.7.29
-    "@better-auth/passkey": ^1.7.29
-    "@better-auth/stripe": ^1.7.29
-    "@noble/hashes": ^2.4.0
-    better-auth: ^1.7.29
-    jose: ^6.2.18
+    "@better-auth/drizzle-adapter": ^1.7.30
+    "@better-auth/oauth-provider": ^1.7.30
+    "@better-auth/passkey": ^1.7.30
+    "@better-auth/stripe": ^1.7.30
+    "@noble/hashes": ^2.5.0
+    better-auth: ^1.7.30
+    jose: ^6.3.1
   browser:
     "@cloudflare/playwright": ^1.4.0
     "@msgpack/msgpack": 3.1.3
@@ -112,25 +118,25 @@ catalogs:
     "@lingui/vue": 6.12.0
   markdown:
     "@comark/html": ^0.9.2
-    "@mdream/js": 2.2.0
+    "@mdream/js": 2.2.1
     "@types/mdast": ^4.0.4
     comark: ^0.9.2
   # Ranges, not pins: an app installs one copy of Comark and Comark UI that both it and ViteHub use.
   markdown-ui:
     "@comark/html": ^0.9.2
     comark: ^0.9.2
-    comark-content: 0.5.1
-    comark-ui: ^0.14.3
-    comark-zoom: ^0.14.3
+    comark-content: 0.5.2
+    comark-ui: ^0.14.6
+    comark-zoom: ^0.14.6
   # The Nitro versions that ViteHub supports as a peer: the workspace pin and the one that Nuxt 5 nightly uses.
   # A caret on an RC matches only that RC until Nitro 3 is stable, so each supported RC is listed.
   nitro-compat:
     nitro: 3.0.261102-rc || ^3.0.261103-rc
   nuxt:
-    "@nuxt/ui": ^4.13.0
+    "@nuxt/ui": ^4.13.2
     "@takumi-rs/core": 2.22.1
     nuxt: npm:nuxt-nightly@5.0.0-2611222336-0ed8910
-    nuxt-schema-org: ^7.0.1
+    nuxt-schema-org: ^7.2.0
   realtime:
     "@tiptap/core": ^3.35.0
     "@tiptap/extension-blockquote": ^3.35.0
@@ -212,14 +218,14 @@ catalogs:
     "@fontsource-variable/geist": ^5.3.0
     "@fontsource-variable/geist-mono": ^5.3.0
     "@formisch/vue": ^1.2.0
-    "@iconify-json/lucide": ^1.2.158
-    "@iconify-json/simple-icons": ^1.2.103
-    "@iconify-json/vscode-icons": ^1.2.100
-    "@iconify/vue": ^5.0.5
-    "@vueuse/core": ^15.0.0
+    "@iconify-json/lucide": ^1.2.165
+    "@iconify-json/simple-icons": ^1.2.106
+    "@iconify-json/vscode-icons": ^1.2.105
+    "@iconify/vue": ^5.0.6
+    "@vueuse/core": ^15.1.0
     reka-ui: ^2.11.0
     uqr: ^0.1.3
-    vue: 3.5.46
+    vue: 3.5.47
   unjs:
     defu: ^6.1.7
     exsolve: ^1.2.0
@@ -260,7 +266,7 @@ overrides:
   "mdast-util-from-markdown>micromark": 4.0.2
   "@vercel/blob>undici": ^6.29.1
   "@voidzero-dev/vite-plus-core": 8.3.8000
-  "ai@>=7.0.0 <8.0.0": 7.0.179
+  "ai@>=7.0.0 <8.0.0": 7.1.4
   "glob": ^14.0.6
   # git-up 8.1.1 still uses parse-url 9, which depends on the deprecated @types/parse-path stub.
   # Remove when git-up releases its parse-url update (https://github.com/IonicaBizau/git-up/pull/48).
@@ -271,16 +277,16 @@ overrides:
   workflow: catalog:workflow
 
 patchedDependencies:
+  "comark-ui@0.14.6": patches/comark-ui@0.14.6.patch
   # @netlify/blobs reads NODE_ENV when Deno imports it, so a Deno app without --allow-env throws.
   # Remove when @netlify/blobs releases a fix (https://github.com/netlify/primitives/issues/858).
   "@netlify/blobs@11.1.9": patches/@netlify__blobs@11.1.9.patch
-  # What 0.1.0-beta.20 still lacks. web.css: --ui-ring-width, --ui-ring-offset, --ui-radius-popup and the tree chevron
-  # rotation (the kit build inlines the patched web.css). Core: era years, written dates and Roman numeral months in
-  # date parsing (https://github.com/vercel-labs/ui/issues/727), ISO dates that the locale's own order can't read, Tab
-  # out of a popover through shadow roots (vercel-labs/ui#731), the iframe focus guards in shadow roots, and Escape in a
-  # trigger menu on a ProseMirror editor.
+  # What 0.1.0-beta.25 still lacks. web.css: --ui-ring-width, --ui-ring-offset, --ui-radius-popup and the tree chevron
+  # rotation (the kit build inlines the patched web.css). Core: localized short and written date parsing, padded era
+  # years, ISO fallback, Tab out of a popover through shadow roots (vercel-labs/ui#731), the iframe
+  # focus guards in shadow roots, and Escape in a trigger menu on a ProseMirror editor.
   # Remove each hunk when the kit moves to a release with its fix.
-  "@ui-sdk/core@0.1.0-beta.20": patches/@ui-sdk__core@0.1.0-beta.20.patch
+  "@ui-sdk/core@0.1.0-beta.25": patches/@ui-sdk__core@0.1.0-beta.25.patch
   "@vercel/blob@2.9.0": patches/@vercel__blob@2.9.0.patch
   # Cloudflare dev (Nitro 3 `miniflare` runner) served `require("*.json")` as CommonJS, so workerd failed to parse it
   # and @nuxt/icon's dev server bundle returned 500. The patch serves .json files as JSON modules. Remove it when an
@@ -289,13 +295,13 @@ patchedDependencies:
   env-runner@0.3.11: patches/env-runner@0.3.11.patch
   # On Cloudflare, the Worker runs first for prerendered pages, so Markdown negotiation works.
   # Remove when nuxt-agent-discovery releases https://github.com/benjamincanac/nuxt-agent-discovery/pull/65.
-  nuxt-agent-discovery@0.8.2: patches/nuxt-agent-discovery@0.8.2.patch
+  nuxt-agent-discovery@0.9.0: patches/nuxt-agent-discovery@0.9.0.patch
   # The Vercel node entry redefines `req.socket.remoteAddress` without `configurable`, so the second request on a
   # keep-alive socket throws "Cannot redefine property". Remove it when a Nitro release has
   # https://github.com/nitrojs/nitro/pull/5178.
   nitro@3.0.261103-rc: patches/nitro@3.0.261103-rc.patch
 minimumReleaseAgeExclude:
-  - "@ai-sdk/mcp@2.0.103"
+  - "@ai-sdk/mcp@2.0.103 || 2.0.114"
   - "@cloudflare/workers-types@5.20261123.1"
   - "@nuxt/kit-nightly@5.0.0-2611222336-0ed8910"
   - "@nuxt/nitro-server-nightly@5.0.0-2611222336-0ed8910"
@@ -303,8 +309,8 @@ minimumReleaseAgeExclude:
   - "@nuxt/vite-builder-nightly@5.0.0-2611222336-0ed8910"
   - "@nuxt/vite-server-nightly@5.0.0-2611222336-0ed8910"
   - "@pierre/diffs@1.7.1"
-  - "@ui-sdk/core@0.1.0-beta.20"
-  - "@ui-sdk/vue@0.1.0-beta.20"
+  - "@ui-sdk/core@0.1.0-beta.25"
+  - "@ui-sdk/vue@0.1.0-beta.25"
   - "@vercel/nft@1.11.12"
   - evlog@2.37.1
   - forges@0.4.1
@@ -314,3 +320,7 @@ minimumReleaseAgeExclude:
   - nuxt-nightly@5.0.0-2611222336-0ed8910
   - posthog-node@6.0.6
   - readerly@0.1.2
+  - "@ai-sdk/openai-compatible@3.0.104"
+  - agents@0.36.0
+  - "@nuxt/ui@4.13.2"
+  - nuxt-schema-org@7.2.0

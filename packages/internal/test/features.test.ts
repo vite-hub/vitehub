@@ -108,7 +108,7 @@ describe("feature catalog", () => {
       for (const host of featureHosts) {
         const support = featureSupport(id, host, "node")
         if (support.level === "explicit") {
-          if (id === "content") expect(support.option).toBe("database.connection")
+          if (id === "content" || id === "cms") expect(support.option).toBe("database.connection")
           else expect(support.option.startsWith(`${id}.`), `${id} on ${host}`).toBe(true)
         }
       }
@@ -133,10 +133,52 @@ describe("feature catalog", () => {
     }
   })
 
-  it("lists Content as the only feature without a vitehub() key", () => {
-    expect(featureIds.filter(id => !featureConfigKeys.includes(id))).toEqual(["content"])
-    expect(featureConfigKeys).toHaveLength(featureIds.length - 1)
+  it("lists features without a vitehub() key", () => {
+    expect(featureIds.filter(id => !featureConfigKeys.includes(id))).toEqual(["choices", "cms", "content", "device", "forge", "forms", "gateways", "shell", "source", "sync", "webhooks"])
+    expect(featureConfigKeys).toHaveLength(featureIds.length - 11)
     expect(features.content.enabledByDiscovery).toEqual(["content.ts", "content.mts", "content.js", "content.mjs", "content.cts", "content.cjs"])
+    expect(features.forms.enabledByDiscovery).toEqual(["forms"])
+    expect(features.source.enabledByDiscovery).toEqual(["sources"])
+    expect(features.sync.enabledByDiscovery).toEqual(["sync"])
+    expect(features.webhooks.enabledByDiscovery).toEqual(["webhooks"])
+  })
+
+  it("declares packages, implications, and starters for Forms, Webhooks, Sync, Device, Source, and CMS", () => {
+    expect(featurePackages("forms", undefined, "node")).toEqual(["@vite-hub/forms", "valibot"])
+    expect(impliedFeatures(["forms"])).toEqual(["database"])
+    expect(features.forms.definition?.defaultName).toBe("contact")
+    expect(features.forms.definition?.file("contact")).toBe("server/forms/contact.ts")
+
+    expect(featurePackages("webhooks", undefined, "node")).toEqual(["@vite-hub/webhooks"])
+    expect(impliedFeatures(["webhooks"])).toEqual(["database", "queue"])
+    expect(features.webhooks.definition?.defaultName).toBe("notify")
+    expect(features.webhooks.definition?.template("slack-alerts")).toContain("SLACK_ALERTS_WEBHOOK_URL")
+    expect(features.webhooks.definition?.template("slack-alerts")).toContain("SLACK_ALERTS_WEBHOOK_SECRET")
+
+    expect(featurePackages("sync", undefined, "node")).toEqual(["@vite-hub/sync"])
+    expect(impliedFeatures(["sync"])).toEqual(["database"])
+    expect(features.sync.definition?.defaultName).toBe("todos")
+    expect(features.sync.definition?.template("project-items")).toContain('export const projectItems = sqliteTable("project_items"')
+
+    expect(featurePackages("device", undefined, "node")).toEqual(["@vite-hub/device"])
+    expect(impliedFeatures(["device"])).toEqual([])
+    expect(features.device.definition).toBeUndefined()
+
+    expect(featurePackages("source", undefined, "node")).toEqual([])
+    expect(features.source.definition?.defaultName).toBe("docs")
+    expect(features.source.definition?.template("handbook")).toContain('export default glob({ include: "handbook/**/*.md" })')
+
+    expect(featurePackages("cms", undefined, "node")).toEqual(["@vite-hub/cms", "@vite-hub/content", "zod"])
+    expect(features.cms.definition?.named).toBe(false)
+    expect(features.cms.definition?.file("")).toBe("server/content.ts")
+  })
+
+  it("declares packages for Forge, Gateways, Choices, and Shell", () => {
+    expect(featurePackages("forge", undefined, "node")).toEqual(["@vite-hub/forge"])
+    expect(featurePackages("gateways", undefined, "node")).toEqual(["@vite-hub/gateways"])
+    expect(featurePackages("choices", undefined, "node")).toEqual(["@vite-hub/choices", "@vite-hub/gateways"])
+    expect(impliedFeatures(["choices"])).toEqual(["gateways"])
+    expect(featurePackages("shell", undefined, "node")).toEqual(["@vite-hub/shell"])
   })
 
   it("installs the CMS packages and turns on Database, Workspace, and Blob for Content", () => {
@@ -164,5 +206,14 @@ describe("feature catalog", () => {
       guarantee: "native",
       level: "native",
     })
+  })
+
+  it("registers Compress as an opt-in feature backed by @vite-hub/compress", () => {
+    expect(features.compress.enabledByDefault).toBe(false)
+    expect(features.compress.packages).toEqual(["@vite-hub/compress"])
+    expect(features.compress.service).toBeUndefined()
+    expect(featureSupport("compress", "node")).toMatchObject({ driver: "server", level: "native" })
+    expect(featureSupport("compress", "cloudflare")).toMatchObject({ driver: "host", level: "native" })
+    expect(featureSupport("compress", "dev", "cloudflare")).toMatchObject({ driver: "etag", level: "native" })
   })
 })

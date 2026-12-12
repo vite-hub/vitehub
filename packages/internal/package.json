@@ -98,6 +98,11 @@
       "import": "./dist/definition-catalog.js",
       "default": "./dist/definition-catalog.js"
     },
+    "./diagnostics": {
+      "types": "./dist/diagnostics.d.ts",
+      "import": "./dist/diagnostics.js",
+      "default": "./dist/diagnostics.js"
+    },
     "./source-files": {
       "types": "./dist/source-files.d.ts",
       "import": "./dist/source-files.js",
@@ -212,6 +217,11 @@
       "types": "./dist/provision-state.d.ts",
       "import": "./dist/provision-state.js",
       "default": "./dist/provision-state.js"
+    },
+    "./paths": {
+      "types": "./dist/paths.d.ts",
+      "import": "./dist/paths.js",
+      "default": "./dist/paths.js"
     },
     "./process-sweep": {
       "types": "./dist/process-sweep.d.ts",
@@ -518,6 +528,11 @@
     "./package-exports": {
       "types": "./src/package-exports.ts",
       "default": "./src/package-exports.ts"
+    },
+    "./playground": {
+      "types": "./dist/playground.d.ts",
+      "import": "./dist/playground.js",
+      "default": "./dist/playground.js"
     },
     "./presets": {
       "types": "./dist/presets.d.ts",

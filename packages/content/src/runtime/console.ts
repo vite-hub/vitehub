@@ -159,7 +159,7 @@ function translate(error: unknown): never {
     const holder = details.holder
     const user = isRecord(holder.user) ? holder.user : {}
     const name = String(user.name) === user.name && user.name ? user.name : String(user.id ?? "Someone")
-    const view: Record<string, unknown> = { user: { id: String(user.id ?? ""), name, ...(String(user.image) === user.image && user.image ? { image: user.image } : {}) }, since: holder.since ?? null }
+    const view = { user: { id: String(user.id ?? ""), name, ...(String(user.image) === user.image && user.image ? { image: user.image } : {}) }, since: holder.since ?? null } satisfies Record<string, unknown>
     throw failure(409, "CONTENT_LEASE_HELD", `${name} is editing this document.`, { holder: view })
   }
   if (String(code) === code && (/^(?:CONTENT|SOURCE)_R\d+$/.test(code) || contentInputErrorCodes.has(code) || contentDefinitionErrorCodes.has(code))) throw failure(400, code, message)

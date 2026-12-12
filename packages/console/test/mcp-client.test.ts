@@ -685,10 +685,11 @@ describe("Console MCP wire types", () => {
 })
 
 describe("Console MCP records", () => {
+  const base = { auth: "bearer" as const, bearer: "secret-token", createdAt: 1, label: "A", labelled: true, projectId: "project-1", sameOrigin: false, status: "connected" as const, url: "https://mcp.example.com/mcp", userId: "user-1" }
+
   it("open only with the same secret and in the row they were sealed for", async () => {
     const { client, db } = await database()
     const records = databaseConsoleMcpRecords(db, secret)
-    const base = { auth: "bearer" as const, bearer: "secret-token", createdAt: 1, label: "A", labelled: true, projectId: "project-1", sameOrigin: false, status: "connected" as const, url: "https://mcp.example.com/mcp", userId: "user-1" }
     await records.save({ ...base, id: "mcp_a" })
     await records.save({ ...base, id: "mcp_b" })
     await expect(records.connection("user-1", "project-1", "mcp_a")).resolves.toMatchObject({ bearer: "secret-token", id: "mcp_a" })
@@ -699,6 +700,19 @@ describe("Console MCP records", () => {
     await expect(records.client("issuer\nredirect\nserver")).resolves.toEqual({ client_id: "client-1" })
     const { rows } = await client.execute("SELECT id FROM console_mcp_clients")
     expect(String(rows[0]!.id)).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  it("read a malformed sealed value as missing", async () => {
+    const { client, db } = await database()
+    const records = databaseConsoleMcpRecords(db, secret)
+    await records.save({ ...base, id: "mcp_a" })
+    await records.save({ ...base, id: "mcp_b" })
+    await records.saveClient("server", { client_id: "client-1" })
+    await client.execute("UPDATE console_mcp_connections SET sealed = 'v1.AAAAAAAAAAAAAAAA.A' WHERE id = 'mcp_b'")
+    await client.execute("UPDATE console_mcp_clients SET sealed = 'v1.AAAAA.AAAA'")
+    await expect(records.connection("user-1", "project-1", "mcp_b")).resolves.toBeUndefined()
+    await expect(records.connections("user-1", "project-1")).resolves.toMatchObject([{ id: "mcp_a" }])
+    await expect(records.client("server")).resolves.toBeUndefined()
   })
 
   it("drop a stale save, and do not bring back a disconnected connection", async () => {

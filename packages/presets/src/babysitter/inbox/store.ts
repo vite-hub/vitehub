@@ -365,7 +365,12 @@ export class PullRequestInbox {
     const key = `${repository}#${number}:${error instanceof Error ? error.message : String(error)}`
     if (this.reportedRows.has(key)) return
     this.reportedRows.add(key)
-    try { this.invalidRow?.({ repository, number, error }) } catch {}
+    try {
+      this.invalidRow?.({ repository, number, error })
+    }
+    catch {
+      // Reporter failures must not abort inbox row scanning.
+    }
   }
   private get repositories(): readonly string[] {
     return this.repositoryList()

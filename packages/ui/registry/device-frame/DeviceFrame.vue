@@ -47,7 +47,9 @@ function update(next: Partial<DeviceFrameSize>) {
       try {
         localStorage.setItem(props.storageKey, JSON.stringify(value));
       }
-      catch {}
+      catch {
+        // Storage may be disabled or full; keep the frame size in memory.
+      }
     }
   }
   emit("update:modelValue", value);

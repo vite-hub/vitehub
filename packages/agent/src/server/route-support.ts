@@ -175,7 +175,6 @@ export async function resolveMaybe<T, TContext extends AgentRuntimeContext>(
   }
   // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
   return value as T
-  // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
 }
 
 export function parseWebhookPayload(body: string): unknown {

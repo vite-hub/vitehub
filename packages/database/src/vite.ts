@@ -679,6 +679,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
             definitions = resolveDBViteConfig(database, root, { implicitDefault, provisionState: {}, serverDirs: databaseServerDirs(database, root) })
           }
           catch {
+            // Defer database configuration errors until configResolved runs.
           }
           const nitro = (application as { nitro?: DatabaseNitroHost["options"] }).nitro
           contributeServerEnv(application, "database", databaseServerEnv(definitions, getDeploymentHost(application) ?? resolveHost({ nitro }), nitro?.cloudflare?.wrangler?.hyperdrive))

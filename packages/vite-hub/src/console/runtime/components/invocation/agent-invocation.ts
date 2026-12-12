@@ -285,6 +285,11 @@ function renderPayloadTree(
   ]);
 }
 
+function detailsToggleOpen(event: Event): boolean {
+  // SAFETY: DOM toggle events for details elements expose HTMLDetailsElement as currentTarget.
+  return (event.currentTarget as HTMLDetailsElement).open;
+}
+
 const InvocationPayload = defineComponent({
   name: "InvocationPayload",
   props: {
@@ -317,11 +322,9 @@ const InvocationPayload = defineComponent({
 
     const copyPayload = () => copy(text.value);
 
-    // SAFETY: DOM toggle events for this details element expose HTMLDetailsElement as currentTarget.
     return () => h("details", {
       class: "vh-invocation-event__payload",
-      // SAFETY: DOM toggle events for this details element expose HTMLDetailsElement as currentTarget.
-      onToggle: (event: Event) => { open.value = (event.currentTarget as HTMLDetailsElement).open; },
+      onToggle: (event: Event) => { open.value = detailsToggleOpen(event); },
       open: open.value,
     }, [
       h("summary", [
@@ -1500,8 +1503,7 @@ function renderWorkSummary(
   return h("li", { class: "vh-invocation-work", key: "invocation-work" }, [
     h("details", {
       class: "vh-invocation-work__details",
-      // SAFETY: DOM toggle events for this details element expose HTMLDetailsElement as currentTarget.
-      onToggle: (event: Event) => setOpen((event.currentTarget as HTMLDetailsElement).open),
+      onToggle: (event: Event) => setOpen(detailsToggleOpen(event)),
       open: detailsOpen,
     }, [
       h("summary", { class: "vh-invocation-work__summary" }, [
@@ -1624,7 +1626,6 @@ const agentInvocation = defineComponent({
     const mounted = useMounted();
     const now = useNow({ scheduler: (tick) => useIntervalFn(tick, 60_000) });
     const liveNow = ref<Date>();
-    let liveClock: ReturnType<typeof setInterval> | undefined;
     const workOpen = ref(false);
     const openActivities = ref<ReadonlySet<string>>(new Set());
     const clipboard = useCopy();
@@ -1713,15 +1714,14 @@ const agentInvocation = defineComponent({
       if ((previousStatus === "pending" || previousStatus === "running")
         && status !== "pending" && status !== "running") workOpen.value = false;
     });
-    watch([() => invocationInProgress(props.invocation), mounted], ([live, isMounted]) => {
-      if (liveClock) clearInterval(liveClock);
-      liveClock = undefined;
+    watch([() => invocationInProgress(props.invocation), mounted], ([live, isMounted], _previous, onCleanup) => {
       liveNow.value = live && isMounted ? new Date() : undefined;
-      if (live && isMounted) liveClock = setInterval(() => liveNow.value = new Date(), 1_000);
+      if (!live || !isMounted) return;
+      const liveClock = setInterval(() => liveNow.value = new Date(), 1_000);
+      onCleanup(() => clearInterval(liveClock));
     }, { immediate: true });
     onBeforeUnmount(() => {
       clearSelectedElement();
-      if (liveClock) clearInterval(liveClock);
     });
 
     return () => {

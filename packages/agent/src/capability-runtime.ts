@@ -12,7 +12,7 @@ import { agentStreamErrorSymbol } from "./agent-output.ts"
 import { hostObservability, isHostObservabilityCapability } from "./internal/observability-host.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { isSourceSkillsOf } from "./internal/source-skills.ts"
-import { ViteHubError } from "@vite-hub/runtime"
+import { getViteHubErrorShape, ViteHubError } from "@vite-hub/runtime"
 import { resolveRuntimeValue } from "@vite-hub/runtime/internal/context"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 
@@ -639,7 +639,9 @@ async function sourceConflictPaths(source: { key: string, mountPath: string, pro
       })
       if (keys.length) return keys.map(key => joinSourcePath(source.mountPath, key))
     }
-    catch {}
+    catch {
+      console.warn("[vitehub] Could not list Workspace Source keys. Checking its mount path instead.")
+    }
   }
   return [source.mountPath]
 }
@@ -656,7 +658,11 @@ async function workspaceSourcePathExists(
         const stat = await workspace.fs.stat(parent as never)
         if (stat?.type !== "directory") return true
       }
-      catch {}
+      catch (error) {
+        if (getViteHubErrorShape(error)?.code !== "WORKSPACE_NOT_FOUND") {
+          console.warn("[vitehub] Could not check a parent path of a Workspace Source mount.")
+        }
+      }
     }
     if (await workspacePathExists(workspace, path)) {
       const owner = retainedPaths.get(path)
@@ -1828,7 +1834,9 @@ export function withCapabilityCleanup<T extends AsyncIterable<unknown>>(
         try {
           await options.cancelOnAbort?.(cancelReason)
         }
-        catch {}
+        catch {
+          // Ignore abort hook failures so stream cleanup still finishes.
+        }
       }
       await closeCapabilityStreamIterator(iterator, completed, outcome, close)
     })()

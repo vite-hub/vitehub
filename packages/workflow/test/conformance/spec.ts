@@ -62,7 +62,7 @@ export function defineConformanceSuite(host: ConformanceHost): void {
 
     defineCapabilityConformance({
       capabilities,
-      facts: ["backoffs", "concurrency", "durable", "retryMaxDelay"],
+      facts: ["backoffs", "concurrency", "durable", "retryMaxDelay", "stepInspection"],
       operations: {
         cancel: async () => await onLongRun(async (handle, id) => await handle.cancel(id)),
         customId: async () => await onLongRun(async () => [undefined, undefined], { id: `conformance-flag-${Date.now().toString(36)}` }),

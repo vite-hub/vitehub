@@ -8,7 +8,7 @@ import { defineSchedule } from "../src/definition.ts"
 import { writeProviderEntries } from "../../workflow/src/internal/vite-build.ts"
 import { discoverScheduleDefinitions, discoverStartableScheduleDefinitions, scheduleTimerWorkflowContributions } from "../src/discovery.ts"
 import { getScheduleRunStore, resetScheduleRuntime, setProcessScheduleRuntimeInstallation } from "../src/runtime/state.ts"
-import { createStartedScheduleId, isStartedScheduleIdOf, startedScheduleNameOf } from "../src/runtime/started.ts"
+import { createStartedScheduleId, isStartedScheduleIdOf, scheduleTimerOccurrences, startedScheduleNameOf, windowOf } from "../src/runtime/started.ts"
 import { useSchedule } from "../src/schedule.ts"
 import { advanceTo, installInlineStartedSchedules } from "./started-runtime.ts"
 
@@ -279,5 +279,31 @@ describe("a cron Schedule across Workflow windows", () => {
     expect((await useSchedule("reminder").cancel(schedule!.id))[0]).toBeUndefined()
     await advanceTo("2026-07-14T06:05:00Z")
     expect(calls).toHaveLength(3)
+  })
+
+  it("parses the cron expression once across a full 6-hour timer window", () => {
+    const createdAt = "2026-07-14T00:00:00.000Z"
+    const timer = {
+      createdAt,
+      cron: "*/5 * * * *",
+      id: "sched_window_cache",
+      name: "reminder",
+      timeZone: "UTC",
+      window: windowOf(Date.parse(createdAt)) + 1,
+    }
+    const originalSet = WeakMap.prototype.set
+    let cacheWrites = 0
+    WeakMap.prototype.set = function (key, value) {
+      if (key && typeof key === "object" && "id" in key && key.id === timer.id) cacheWrites++
+      return originalSet.call(this, key, value)
+    }
+    try {
+      const occurrences = scheduleTimerOccurrences(timer)
+      expect(occurrences).toHaveLength(72)
+      expect(cacheWrites).toBe(1)
+    }
+    finally {
+      WeakMap.prototype.set = originalSet
+    }
   })
 })

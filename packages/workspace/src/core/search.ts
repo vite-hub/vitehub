@@ -7,7 +7,7 @@ function toSearchRegExp(query: WorkspaceSearchQuery): RegExp {
   return new RegExp(source, query.caseSensitive ? "g" : "gi")
 }
 
-export function searchText(path: string, content: string, query: WorkspaceSearchQuery): WorkspaceSearchHit[] {
+export function searchText(path: string, content: string, query: WorkspaceSearchQuery, seenHits?: Set<string>): WorkspaceSearchHit[] {
   const result: WorkspaceSearchHit[] = []
   const expression = toSearchRegExp(query)
   const limit = query.limit ?? 100
@@ -20,12 +20,22 @@ export function searchText(path: string, content: string, query: WorkspaceSearch
     expression.lastIndex = 0
     let match = expression.exec(line)
     while (match && result.length < limit) {
-      result.push({
+      const hit = {
         path: normalizeWorkspacePath(path),
         line: index + 1,
         column: match.index + 1,
         text: line,
-      })
+      }
+      if (seenHits) {
+        const key = JSON.stringify([hit.path, hit.line, hit.column, hit.text])
+        if (!seenHits.has(key)) {
+          seenHits.add(key)
+          result.push(hit)
+        }
+      }
+      else {
+        result.push(hit)
+      }
       if (!expression.global) break
       if (match[0] === "") expression.lastIndex += 1
       match = expression.exec(line)

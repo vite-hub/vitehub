@@ -8,7 +8,7 @@ icon: i-lucide-circle-alert
 
 ## Handle request errors
 
-`save()`, `history.checkpoint()`, and `refresh()` of `useRealtimeTiptap()` return `[error, data]`. When `error` is set, `error.code` names the failure, `error.why` says what went wrong, `error.fix` says what to do, and `error.docs` links to the code in [Realtime diagnostics](/docs/realtime/diagnostics).
+`save()`, `history.checkpoint()`, and `refresh()` on `useRealtimeTiptap()` return `[error, data]`. On failure, `error` includes `code`, `why`, `fix`, and `docs` ([Realtime diagnostics](/docs/realtime/diagnostics)).
 
 ```ts [app/components/PageEditor.vue] fragment
 const realtime = useRealtimeTiptap('pages', () => props.path)
@@ -33,7 +33,7 @@ async function publish() {
 }
 ```
 
-`error.code` has the type `RealtimeRequestErrorCode`. Check the code first to read the typed `error.data`. When the server names why it refused the request, such as a stored document that changed outside the room, a read-only room, or edits that still did not reach the room after 20 retries, `error.code` is that name. [Realtime diagnostics](/docs/realtime/diagnostics) explains each code. Other server and network errors are `REALTIME_REQUEST_FAILED`.
+`error.code` has type `RealtimeRequestErrorCode`. Narrow by `error.code` before reading `error.data`. When the server returns a specific refusal code (such as an out-of-room edit, a read-only room, or 20 failed sync retries), `error.code` carries that code ([Realtime diagnostics](/docs/realtime/diagnostics)). Other server and network errors return `REALTIME_REQUEST_FAILED`.
 
 Room errors happen after the WebSocket opens, so the server closes the connection with a close code. Configuration and build errors throw.
 
@@ -69,9 +69,9 @@ With the evlog Nitro module, added through `vitehub({ observability })` or by ha
 | `status` | The HTTP status that the browser got. |
 | `code` | The diagnostic code of the cause, such as `AUTH_R0007` when the Auth origin check refused the request. |
 
-For a connection refusal with status 500 or higher, the wide event gets a fixed error message and Realtime also logs the refusal to the console. The console includes the original error only for a known document room. An error message for a presence room can include its token.
+For `5xx` connection refusals, Realtime writes a fixed message to the wide event and logs to the console, including the original error only for known document rooms (presence room errors can contain tokens).
 
-Failures after the WebSocket opens have no request. Realtime logs each one as its own evlog event, `{ action: "realtime", message, realtime }`:
+Post-upgrade WebSocket failures have no HTTP request, so Realtime emits standalone `{ action: "realtime", message, realtime }` evlog events:
 
 | `realtime` field | Event |
 | --- | --- |
@@ -80,7 +80,7 @@ Failures after the WebSocket opens have no request. Realtime logs each one as it
 | `failed: "bus-publish"`, `"bus-receive"`, `"bus-repair"`, `"bus-reset"`, `"bus-lock"` | Node instances could not share a room through Redis or Postgres. Level `error`, except `bus-lock` (`warn`). |
 | `failed: "save"`, `"hold"`, `"release"`, `"refresh"` | The document adapter failed in a save, `hold()`, or `release()` that runs on its own, or a refresh failed. Refresh diagnostics hash the room id since the caller may not know the room kind. Level `warn`. |
 
-Realtime sends these events to evlog when the app installs evlog and registers its Nitro module. They also reach the app's `evlog:drain` hooks. Without evlog, or with evlog's `enabled: false`, Realtime prints the failures of instances and adapters to the console, and does not log closes or connection errors. For presence room sends and refresh failures, the console gets the redacted room fields instead of the original error.
+Realtime sends these events to evlog when its Nitro module is active, including `evlog:drain` hooks. Without evlog (or with `enabled: false`), Realtime logs instance and adapter failures to the console and skips close or connection error logs. For presence room sends and refresh failures, the console gets redacted room fields instead of the original error. A failed refresh uses a hashed room ID even for a document room.
 
 ## Request errors
 

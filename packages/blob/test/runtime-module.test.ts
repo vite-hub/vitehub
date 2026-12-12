@@ -439,6 +439,30 @@ describe("Blob Nitro runtime module", () => {
     expect(runtimeContents).not.toMatch(/assets-token|default-token/)
   })
 
+  it.each(["default", "assets"])("enforces bounded reads in the generated %s store", async (name) => {
+    const rootDir = await createWorkspaceTempDir("vitehub-blob-bounded-runtime-")
+    const resolved = normalizeBlobOptions({
+      stores: {
+        default: { base: join(rootDir, "default"), driver: "fs" },
+        assets: { base: join(rootDir, "assets"), driver: "fs" },
+      },
+    })
+    if (!resolved) throw new Error("Blob config must resolve to a store.")
+    const file = join(rootDir, "runtime.mjs")
+    await writeFile(file, renderBlobRuntimeModule(file, resolved), "utf8")
+    const { blob } = await import(pathToFileURL(file).href) as { blob: BlobStorage }
+    const storage = name === "default" ? blob : blob.store(name)
+    expect(await storage.put("proof.txt", "hello")).toMatchObject([undefined, { size: 5 }])
+
+    expect(await storage.get("proof.txt", { maxBytes: 4 })).toEqual([
+      expect.objectContaining({ code: "BLOB_READ_TOO_LARGE" }),
+      undefined,
+    ])
+    const [error, result] = await storage.get("proof.txt", { maxBytes: 5 })
+    expect(error).toBeUndefined()
+    expect(await result?.text()).toBe("hello")
+  })
+
   it.each(["lazy", "eager"] as const)("applies read mode to %s generated handles", { timeout: 30_000 }, async (kind) => {
     const rootDir = await createWorkspaceTempDir("vitehub-blob-read-mode-runtime-")
     Object.assign(process.env, testCredentialEnv)

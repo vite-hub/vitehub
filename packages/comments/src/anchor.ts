@@ -104,7 +104,9 @@ function findByLabel(label: string): Element | undefined {
       if (sameLabel(candidate, label)) return candidate
     }
   }
-  catch {}
+  catch {
+    // Non-selector tag prefixes from stored labels return no match.
+  }
 }
 
 export type PlacedAnchor =

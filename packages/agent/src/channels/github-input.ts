@@ -137,7 +137,6 @@ export function parseSlashCommand(body: string): { args: string, command: `/${st
   const text = body.trim()
   const match = /^(\/[a-z][a-z0-9_-]*)(?:\s+([\s\S]*))?$/i.exec(text)
   if (!match) return
-  // SAFETY: The command regex requires the first capture to begin with a slash.
   return {
     args: match[2]?.trim() || "",
     // SAFETY: The command regex requires the first capture to begin with a slash.

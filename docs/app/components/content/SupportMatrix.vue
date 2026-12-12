@@ -2,6 +2,7 @@
 import {
   supportLevels,
   supportMatrixGroups,
+  supportMatrixGroupsForRows,
   supportMatrixHosts,
   supportMatrixStatuses,
   type SupportMatrixCell,
@@ -10,7 +11,8 @@ import {
 
 type MatrixRow = SupportMatrixRow & { cells: SupportMatrixCell[]; group: string };
 
-const props = defineProps<{ rows?: string }>();
+const props = defineProps<{ feature?: "sync"; mode?: "static"; rows?: string }>();
+const scoped = computed(() => props.feature === "sync" || props.rows !== undefined);
 const hosts = supportMatrixHosts;
 const coverageGroup = "Server primitives";
 const NuxtLink = resolveComponent("NuxtLink");
@@ -20,29 +22,25 @@ const filter = ref("");
 const differing = ref(false);
 const hoveredColumn = ref<number>();
 const highlighted = computed(() => hosts.findIndex((host) => host.id === route.query.host));
-const selectedRows = computed(() =>
-  props.rows === undefined ? undefined : new Set(props.rows.split(",").map((id) => id.trim())),
-);
 const groups = computed(() =>
-  supportMatrixGroups.map((group) => ({
+  supportMatrixGroupsForRows(props.rows, props.feature).map((group) => ({
     ...group,
-    rows: group.rows
-      .filter((row) => !selectedRows.value || selectedRows.value.has(row.id))
-      .map(
-        (row): MatrixRow => ({
-          ...row,
-          group: group.label,
-          cells: hosts.map((host) => row.values[host.id]),
-        }),
-      ),
+    rows: group.rows.map(
+      (row): MatrixRow => ({
+        ...row,
+        group: group.label,
+        cells: hosts.map((host) => row.values[host.id]),
+      }),
+    ),
   })),
 );
 const rows = computed(
   () => new Map(groups.value.flatMap((group) => group.rows.map((row) => [row.id, row]))),
 );
-const total = computed(() => groups.value.reduce((count, group) => count + group.rows.length, 0));
+const total = computed(() => rows.value.size);
 
 const visible = computed(() => {
+  if (scoped.value) return groups.value;
   const needle = filter.value.trim().toLowerCase();
   return groups.value
     .map((group) => ({
@@ -66,6 +64,7 @@ const status = computed(
 const headerHeight = `calc(${Math.max(...hosts.map((host) => host.label.length))}ch * 0.71 + 3.5rem)`;
 
 const coverage = computed(() => {
+  if (scoped.value) return [];
   const group = supportMatrixGroups.find((item) => item.label === coverageGroup)!;
   return hosts.map((host) => {
     const counts = { available: 0, package: 0, local: 0 };
@@ -115,8 +114,9 @@ function describe(cell: SupportMatrixCell) {
 </script>
 
 <template>
-  <div class="not-prose my-8">
-    <div v-if="!selectedRows" class="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3">
+  <slot v-if="props.mode === 'static'" />
+  <div v-else class="not-prose my-8">
+    <div v-if="!scoped && total > 1" class="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3">
       <UInput
         v-model="filter"
         icon="i-lucide-search"
@@ -218,7 +218,7 @@ function describe(cell: SupportMatrixCell) {
         </thead>
 
         <tbody v-for="group of visible" :key="group.label">
-          <tr v-if="!selectedRows">
+          <tr v-if="!scoped">
             <th
               :id="group.anchor"
               :colspan="hosts.length + 1"
@@ -253,12 +253,18 @@ function describe(cell: SupportMatrixCell) {
         <tbody v-if="!visible.length">
           <tr>
             <td :colspan="hosts.length + 1" class="py-10 text-center text-sm text-muted">
-              No row matches “{{ filter }}”.
+              {{
+                scoped
+                  ? "No support rows selected."
+                  : filter.trim()
+                    ? `No row matches “${filter}”.`
+                    : "No matching rows."
+              }}
             </td>
           </tr>
         </tbody>
 
-        <tfoot v-if="!selectedRows">
+        <tfoot v-if="!scoped">
           <tr>
             <th
               scope="row"

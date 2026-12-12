@@ -36,7 +36,7 @@ describe("landing demos", () => {
       }
     });
     expect(named.sort()).toEqual([...keys].sort());
-    expect(keys).toHaveLength(33);
+    expect(keys).toHaveLength(35);
   });
 
   it.each(keys)("%s: is the demo of its own landing page", (key) => {
@@ -52,9 +52,87 @@ describe("landing demos", () => {
     expect(toRawMarkdown(expandLandingDemos(pageOf(key)))).not.toContain(":landing-demo");
   });
 
-  it("includes both Sync files in plain Markdown", () => {
-    const raw = toRawMarkdown(expandLandingDemos(pageOf("sync")));
-    for (const { code } of landingDemos.sync.files) expect(raw).toContain(code);
+  it("omits the i18n hero props but keeps the agent setup command", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("i18n")));
+    expect(raw).not.toContain("install: >-");
+    expect(raw).toContain(`vitehub add i18n --option 'i18n.locales=["en","es"]'`);
+  });
+
+  it.each(["sync", "rate-limit"] as const)("%s: keeps the demo files and setup in plain Markdown", (key) => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf(key)));
+    const { tabs } = demoTabs(landingDemos[key]);
+    for (const { path, code } of demoPanes(tabs)) {
+      expect(raw).toContain(`[${path}]\n${code}\n\`\`\``);
+    }
+  });
+
+  it.each(["gateways", "forge", "auth", "forms", "browser", "sandbox"] as const)("includes the %s demo files in plain Markdown", (key) => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf(key)));
+    for (const { path, code } of landingDemos[key].files) {
+      expect(raw).toContain(`[${path}]\n${code}\n\`\`\``);
+    }
+  });
+
+  it("keeps Forge host setup and the git/gh example link in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("forge")));
+    expect(raw).toContain("```sh [.env]");
+    expect(raw).toMatch(/^\| Cloudflare Workers \|[^\n]*`VITEHUB_GITHUB_PRIVATE_KEY`/m);
+    expect(raw).toContain("/docs/forge/server-api#give-a-token-to-git-or-gh");
+  });
+
+  it("labels the Sandbox Task manifest as JSON in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("sandbox")));
+    expect(raw).toContain("```json [server/sandbox-tasks/pixels/package.json]");
+  });
+
+  it("includes the Email route, template, and Resend configs in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("email")));
+    expect(raw).toContain("```ts [server/api/welcome.post.ts]");
+    expect(raw).toContain("```md [server/emails/welcome.md]");
+    for (const { code } of landingDemos.email.files) expect(raw).toContain(code);
+    expect(raw).toContain(`\`\`\`ts [vite.config.ts]\n${landingDemos.email.config?.vite}`);
+    expect(raw).toContain(`\`\`\`ts [nuxt.config.ts]\n${landingDemos.email.config?.nuxt}`);
+  });
+
+  it("includes the runnable Daemon example in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("daemon")));
+    expect(raw).toContain(`\`\`\`ts [server/daemons/stream-reader.ts]\n${landingDemos.daemon.files[0]!.code}\n\`\`\``);
+  });
+
+  it("includes the copyable Realtime example in the demo tabs and plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("realtime")));
+    const { tabs } = demoTabs(landingDemos.realtime);
+    expect(tabs.map((tab) => tab.kind === "file" ? tab.path : tab.kind)).toEqual([
+      "server/realtime/docs.ts",
+      "src/App.vue",
+      "server/workspaces/docs.ts",
+    ]);
+    expect(tabs[1]).toMatchObject({ kind: "file", code: expect.stringContaining('v-for="person in people"') });
+    for (const { path, code } of landingDemos.realtime.files) {
+      expect(raw).toContain(`[${path}]`);
+      expect(raw).toContain(code);
+    }
+  });
+
+  it("keeps Device setup, browser support, and demo files in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("device")));
+    expect(raw).toContain("/docs/device/get-started#name-the-account");
+    expect(raw).toContain("| Device | IndexedDB | Memory only | Any host |");
+    for (const { code } of landingDemos.device.files) expect(raw).toContain(code);
+    expect(raw).toContain(landingDemos.device.config!.nuxt);
+    expect(raw).toContain(landingDemos.device.config!.vite);
+  });
+
+  it("includes the Schedule definition and both framework configs in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("schedule")));
+    const { files, config } = landingDemos.schedule;
+    for (const { path, code } of [
+      ...files,
+      { path: "nuxt.config.ts", code: config!.nuxt },
+      { path: "vite.config.ts", code: config!.vite },
+    ]) {
+      expect(raw).toContain(`\`\`\`ts [${path}]\n${code}\n\`\`\``);
+    }
   });
 
   it("includes the Workflow definition and start route in plain Markdown", () => {
@@ -186,7 +264,8 @@ describe("landing demo final state", () => {
     for (const key of ["agents", "channels", "webhooks"] as const) {
       expect(demoHosts(key, landingDemos[key]).find((host) => host.host === "Node, Docker")?.status).toBe("needs configuration");
     }
-    expect(demoHosts("shell", landingDemos.shell).every((host) => host.status === undefined)).toBe(true);
+    expect(demoHosts("shell", landingDemos.shell).every((host) => host.status === "default")).toBe(true);
+    expect(demoHosts("docs-site", landingDemos["docs-site"]).every((host) => host.status === undefined)).toBe(true);
   });
 });
 

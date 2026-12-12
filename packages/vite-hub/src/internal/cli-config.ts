@@ -95,10 +95,13 @@ export async function loadViteHubCliConfig(
   const resolvedMode = mode ?? (command === "build" ? "production" : "development")
   const markers = dependencies.nodeTest ? { vitehubCliDiscovery: true, vitehubNodeTest: true } as const : { vitehubCliDiscovery: true } as const
   const envMetadata = dependencies.envMetadataOnly ? { vitehubEnvMetadataOnly: true } as const : {}
+  const asDiscoveryInlineConfig = (config: Record<string, unknown>): InlineConfig => {
+    // SAFETY: vitehubCliDiscovery is an internal marker consumed by ViteHub's plugin before Vite reads the config.
+    return config as InlineConfig
+  }
   const resolveViteConfig = dependencies.resolveViteConfig ?? defaultResolveViteConfig
   if (!hasConfig(rootDir, "nuxt")) {
-    // SAFETY: vitehubCliDiscovery is an internal marker consumed by ViteHub's plugin before Vite reads the config.
-    const config = await resolveViteConfig({ root: rootDir, ...markers, ...envMetadata } as InlineConfig, command, resolvedMode)
+    const config = await resolveViteConfig(asDiscoveryInlineConfig({ root: rootDir, ...markers, ...envMetadata }), command, resolvedMode)
     return { ...config, inputs: config.configFileDependencies ?? [], vitehubConfigResolved: true }
   }
 
@@ -127,14 +130,13 @@ export async function loadViteHubCliConfig(
     if (dependencies.prepareNuxtTypes) await (await resolveNuxtKit(rootDir)).writeTypes(nuxt)
     const nuxtRoot = nuxt.options.rootDir || rootDir
     const viteRoot = resolve(nuxtRoot, typeof nuxt.options.vite?.root === "string" ? nuxt.options.vite.root : nuxtRoot)
-    // SAFETY: vitehubCliDiscovery is an internal marker consumed by ViteHub's plugin before Vite reads the config.
-    const config = await resolveViteConfig({
+    const config = await resolveViteConfig(asDiscoveryInlineConfig({
       ...nuxt.options.vite,
       configFile: false,
       root: viteRoot,
       ...markers,
       ...envMetadata,
-    } as InlineConfig, command, resolvedMode)
+    }), command, resolvedMode)
     const layers = (nuxt.options._layers ?? []).flatMap(layer => layer.config.rootDir ? [layer.config.rootDir] : [])
     return { ...config, inputs: [...layers, ...config.configFileDependencies ?? [], ...importConfig?.files ?? []], vitehubConfigResolved: true }
   }

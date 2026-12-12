@@ -23,11 +23,12 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, posix, resolve } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import type { ExecutionAuthority } from "@vite-hub/runtime";
+import { isPathInside } from "@vite-hub/internal/paths";
 import { stopMarkedProcesses } from "@vite-hub/internal/process-sweep";
 import { isTrustedHostReservedCommandEnvironmentKey } from "./trusted-host-environment.ts";
 
@@ -397,8 +398,7 @@ async function reconcileProjections(state: PreparedState) {
   const persistent = await realpath(state.persistent);
   for (const path of state.projections) {
     const parent = await canonicalFuturePath(dirname(join(state.persistent, ...path.split("/"))));
-    const relativeParent = relative(persistent, parent);
-    if (relativeParent === ".." || relativeParent.startsWith(`..${sep}`) || isAbsolute(relativeParent)) {
+    if (!isPathInside(persistent, parent)) {
       throw sandboxErrorDiagnostics.SANDBOX_R0135({ message: `[vitehub] Sandbox projected path escapes writable state: ${state.path}/${path}` });
     }
   }
@@ -411,8 +411,7 @@ async function reconcileProjections(state: PreparedState) {
       throw error;
     });
     if (!parent) continue;
-    const relativeParent = relative(persistent, parent);
-    if (relativeParent === ".." || relativeParent.startsWith(`..${sep}`) || isAbsolute(relativeParent)) {
+    if (!isPathInside(persistent, parent)) {
       throw sandboxErrorDiagnostics.SANDBOX_R0136({ message: `[vitehub] Sandbox projected path escapes writable state: ${state.path}/${path}` });
     }
     await rm(target, { force: true, recursive: true });
@@ -860,11 +859,11 @@ function isWindowsCommandShim(path: string) {
 
 function resolveSessionPath(root: string, path = "") {
   const candidate = isRootedPath(path)
-    ? isAbsolute(path) && isInside(root, resolve(path))
+    ? isAbsolute(path) && isPathInside(root, resolve(path))
       ? resolve(path)
       : resolve(root, rootRelativeFragment(path))
     : resolve(root, path);
-  if (!isInside(root, candidate))
+  if (!isPathInside(root, candidate))
     throw sandboxErrorDiagnostics.SANDBOX_R0140({ message: `[vitehub] Trusted host Sandbox path escapes the session root: ${path}` });
   return candidate;
 }
@@ -873,13 +872,8 @@ async function physicalSessionPath(root: string, path = "") {
   return await realpath(resolveSessionPath(root, path));
 }
 
-function isInside(root: string, path: string) {
-  const next = relative(resolve(root), resolve(path));
-  return !next || (!next.startsWith("..") && !isAbsolute(next));
-}
-
 function pathsOverlap(first: string, second: string) {
-  return isInside(first, second) || isInside(second, first);
+  return isPathInside(first, second) || isPathInside(second, first);
 }
 
 function isRootedPath(path: string) {

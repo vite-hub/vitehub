@@ -297,11 +297,12 @@ function activeQueueCapabilities(): QueueCapabilities {
   const reasons = {
     ...inspectCapabilities(flags)?.reasons,
     ...(needsDatabase ? { idempotency: "Cloudflare idempotency requires a Default Database." } : {}),
-    ...(test ? { jobs: testReason, stats: testReason } : {}),
+    ...(test ? { jobClaims: testReason, jobs: testReason, stats: testReason } : {}),
   } as Record<Exclude<keyof QueueCapabilities, "delay">, string>
   return defineDriverCapabilities(driver, {
     ...flags,
     idempotency: flags.idempotency && !needsDatabase,
+    jobClaims: flags.jobClaims && !test,
     jobs: flags.jobs && !test,
     stats: flags.stats && !test,
     transaction: flags.transaction || outbox,
@@ -314,6 +315,7 @@ const unavailableQueueCapabilities: QueueCapabilities = unavailableCapabilities(
   deadLetter: false,
   delay: { max: false },
   idempotency: false,
+  jobClaims: false,
   jobs: false,
   region: false,
   retention: false,

@@ -1,6 +1,6 @@
 import { isWebContainer } from "@vite-hub/web-container/env"
 
-import { createFileBackedWasmJournalStore, createLibsqlAgentInvocationStore, createOwnedLibsqlClient } from "./sqlite.ts"
+import { createFileBackedWasmJournalStore, createLibsqlAgentInvocationStore, createOwnedLibsqlClientAsync } from "./sqlite.ts"
 import type { LibsqlAgentInvocationStoreOptions } from "./sqlite.ts"
 
 import type { Client } from "@libsql/client"
@@ -26,7 +26,7 @@ export async function openDefaultLibsqlJournal(location: DefaultAgentInvocations
   const { file, ...config } = location
   if (file) (await import("./default-file.ts")).createJournalDirectory(file)
   const wasm = file && isWebContainer() ? await openWasmClient(config.url) : undefined
-  const client = wasm?.client ?? createOwnedLibsqlClient(config)
+  const client = wasm?.client ?? await createOwnedLibsqlClientAsync(config)
   try {
     const options: LibsqlAgentInvocationStoreOptions & { client: Client } = {
       client,

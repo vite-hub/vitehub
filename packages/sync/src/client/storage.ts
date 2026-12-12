@@ -31,6 +31,8 @@ type SyncQueuedWrite = {
   id: string
   account: string | null
   key: SyncKey
+  /** Milliseconds since the epoch when the write was queued. */
+  createdAt?: number
   /** Set when the server refused the write. It then stays out of `rows` and is not sent. */
   error?: SyncWireError
 } & ({ op: "insert", value: SyncRow, unkeyed?: true } | { op: "update", patch: SyncRow, keySource?: SyncKeySource } | { op: "delete", keySource?: SyncKeySource } | { op: "action", name: string, args: unknown })

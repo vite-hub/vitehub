@@ -141,6 +141,11 @@ export const realtimeErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: ({ pathname }: { pathname: string }) => `The Blob store returned no \`etag\` for ${pathname}, so \`blobDocument()\` cannot save the file only if it is unchanged.`,
       fix: "Pass a ViteHub Blob store, such as `blob` from `vite-hub/blob`, whose `head()` returns `etag` on every driver. A store of your own must return `etag` from `head()` and accept `ifMatch` in `put()`.",
     },
+    REALTIME_BUS_OPTIONS_CONFLICT: {
+      why: ({ driver, field }: { driver: "auto" | "postgres" | "redis", field: "connection" | "namespace" | "shared" }) =>
+        `\`useRealtimeBus("${driver}")\` was already initialized with a different ${field}.`,
+      fix: "Pass the same `namespace`, connection environment, and `shared` option to every `useRealtimeBus()` call for the same driver, or call `closeRealtimeBuses()` first.",
+    },
     REALTIME_INVALID_PERSISTENCE: {
       why: ({ name, reason }: { name: "debounce" | "maxWait", reason: "below-debounce" | "not-milliseconds" }) => reason === "below-debounce"
         ? "Realtime `persistence.maxWait` must be at least `persistence.debounce`."

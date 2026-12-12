@@ -14,6 +14,8 @@ export interface RunnableTutorialSource {
   page: string
   /** The folder of the app after the last step, in the fixtures folder. */
   fixture: string
+  /** Packages of the fixture's `devDependencies` that the snapshot installs too. */
+  include?: readonly string[]
 }
 
 const ignoredEntries = new Set(["node_modules", ".output", ".vitehub", ".nitro", ".data", "dist"])
@@ -200,7 +202,7 @@ const isStringRecord = (value: unknown): value is Record<string, string> =>
 
 /**
  * Rewrites `catalog:` and `workspace:` specifiers to npm versions, so `npm install` works outside the pnpm workspace.
- * A workspace package resolves to the published range of its current version.
+ * A workspace package resolves to the published range of its current version, also when its specifier is `*`.
  */
 export function resolveDependencies(dependencies: Record<string, string>, versions: WorkspaceVersions): Record<string, string> {
   const resolved: Record<string, string> = {}
@@ -212,9 +214,12 @@ export function resolveDependencies(dependencies: Record<string, string>, versio
       resolved[name] = version
     }
     else if (specifier.startsWith("workspace:")) {
-      const version = versions.packages[name]
+      const version = Object.hasOwn(versions.packages, name) ? versions.packages[name] : undefined
       if (!version) throw docsErrorDiagnostics.DOCS_RUNNABLE_WORKSPACE_PACKAGE_MISSING({ name })
       resolved[name] = `^${version}`
+    }
+    else if (specifier === "*" && Object.hasOwn(versions.packages, name) && versions.packages[name]) {
+      resolved[name] = `^${versions.packages[name]}`
     }
     else {
       resolved[name] = specifier

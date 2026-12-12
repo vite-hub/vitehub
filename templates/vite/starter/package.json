@@ -1,0 +1,22 @@
+{
+  "name": "vitehub-template-starter",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 3000 --strictPort",
+    "build": "vite build",
+    "start": "node .output/server/index.mjs",
+    "typecheck": "vitehub types prepare && tsc --noEmit"
+  },
+  "dependencies": {
+    "@vite-hub/kv": "*",
+    "nitro": "^3.0.261103-rc",
+    "valibot": "^1.5.0",
+    "vite-hub": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "typescript": "^6.0.3",
+    "vite": "^8.0.0"
+  }
+}

@@ -1,8 +1,10 @@
+import { runInNewContext } from "node:vm"
+
 import fc from "fast-check"
 import { describe, expect, it } from "vitest"
 
 import { propertyRuns } from "../../internal/test-utils/property.ts"
-import { formatSqlResult } from "../src/internal/sql.ts"
+import { formatSqlJson, formatSqlResult } from "../src/internal/sql.ts"
 
 const rowCount = fc.oneof({ weight: 200, arbitrary: fc.nat({ max: 6 }) }, { weight: 1, arbitrary: fc.constant(130_000) })
 
@@ -28,4 +30,25 @@ describe("formatSqlResult (#5271)", () => {
     }
     fc.assert(fc.property(fc.tuple(rowCount, columns, fc.integer({ min: 1, max: 6 })), check), { ...propertyRuns(), examples: [[[200_000, ["id"], 3]]] })
   }, 120_000)
+})
+
+describe("BLOB values in vitehub database sql", () => {
+  it("prints an ArrayBuffer from another realm and the bytes of a view as hex in the table and in --json", () => {
+    const foreign = runInNewContext("({ buffer: new Uint8Array([0, 31, 255]).buffer, view: new Uint8Array([9, 0, 31, 255, 9]).subarray(1, 4) })")
+    const row = { buffer: foreign.buffer, count: 2n, local: new Uint8Array([0, 31, 255]).buffer, name: "Ada", nested: { ids: [1n] }, view: foreign.view }
+    const result = { columns: Object.keys(row), rows: [row], rowsAffected: null }
+
+    expect(formatSqlResult(result)).toBe([
+      "buffer    | count | local     | name | nested        | view",
+      "----------+-------+-----------+------+---------------+----------",
+      "x'001fff' | 2     | x'001fff' | Ada  | {\"ids\":[\"1\"]} | x'001fff'",
+      "(1 row)",
+      "",
+    ].join("\n"))
+    expect(JSON.parse(formatSqlJson([result]))).toEqual([{
+      columns: ["buffer", "count", "local", "name", "nested", "view"],
+      rows: [{ buffer: "001fff", count: "2", local: "001fff", name: "Ada", nested: { ids: ["1"] }, view: "001fff" }],
+      rowsAffected: null,
+    }])
+  })
 })

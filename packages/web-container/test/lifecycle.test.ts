@@ -399,4 +399,126 @@ describe("WebContainer lifecycle", () => {
       process.off("unhandledRejection", unhandled)
     }
   })
+
+  it("exposes per-run previewReady on dev runs only and resolves with that run's port", async () => {
+    const { container, events, process, exited } = fixture()
+    const app = await bootWebContainer()
+
+    const install = await app.run("install")
+    expect(install.previewReady).toBeUndefined()
+    exited.resolve(0)
+    await install.exit
+
+    const customExit = deferred<number>()
+    container.spawn.mockResolvedValueOnce({ ...process, output: new ReadableStream<string>({ start(controller) { controller.close() } }), exit: customExit.promise })
+    const custom = await app.run(["node", "worker.js"])
+    expect(custom.previewReady).toBeUndefined()
+    customExit.resolve(0)
+    await custom.exit
+
+    const firstExit = deferred<number>()
+    container.spawn.mockResolvedValueOnce({ ...process, output: new ReadableStream<string>({ start(controller) { controller.close() } }), exit: firstExit.promise })
+    const first = await app.run("dev")
+    expect(first.previewReady).toBeInstanceOf(Promise)
+    expect(first.previewReady).toBe(first.previewReady)
+
+    events.emit("server-ready", 51519, "https://worker.example")
+    events.emit("server-ready", 3000, "https://first.example")
+    await expect(first.previewReady).resolves.toEqual({ port: 3000, url: "https://first.example" })
+    await expect(app.preview.ready).resolves.toEqual({ port: 3000, url: "https://first.example" })
+    firstExit.resolve(0)
+    await first.exit
+
+    const secondExit = deferred<number>()
+    container.spawn.mockResolvedValueOnce({ ...process, output: new ReadableStream<string>({ start(controller) { controller.close() } }), exit: secondExit.promise })
+    const second = await app.run("dev", { env: { PORT: "4000" } })
+    events.emit("server-ready", 4000, "https://second.example")
+    await expect(second.previewReady).resolves.toEqual({ port: 4000, url: "https://second.example" })
+    await expect(app.preview.ready).resolves.toEqual({ port: 3000, url: "https://first.example" })
+    secondExit.resolve(0)
+    await second.exit
+  })
+
+  it("captures the matching preview event before spawn resolves", async () => {
+    const { container, events, process, exited } = fixture()
+    const spawn = deferred<typeof process>()
+    container.spawn.mockReturnValueOnce(spawn.promise)
+    const app = await bootWebContainer()
+
+    const starting = app.run("dev", { env: { PORT: "4100" } })
+    events.emit("server-ready", 3000, "https://worker.example")
+    events.emit("server-ready", 4100, "https://preview.example")
+    spawn.resolve(process)
+    const run = await starting
+    exited.resolve(0)
+    await run.exit
+    await expect(run.previewReady).resolves.toEqual({ port: 4100, url: "https://preview.example" })
+  })
+
+  it.each(["error", "teardown"])("keeps a container %s before spawn resolves", async (event) => {
+    const { container, events, process, exited } = fixture()
+    const spawn = deferred<typeof process>()
+    container.spawn.mockReturnValueOnce(spawn.promise)
+    const app = await bootWebContainer()
+
+    const starting = app.run("dev")
+    if (event === "error") events.emit("error", { message: "container failed" })
+    else app.teardown()
+    spawn.resolve(process)
+    const run = await starting
+    exited.resolve(1)
+    await run.exit
+    await expect(run.previewReady).rejects.toThrow(event === "error" ? "container failed" : /torn down/)
+  })
+
+  it("starts with fresh readiness after a failed spawn", async () => {
+    const { container, events, process, exited } = fixture()
+    const spawn = deferred<typeof process>()
+    container.spawn.mockReturnValueOnce(spawn.promise)
+    const app = await bootWebContainer()
+
+    const starting = app.run("dev")
+    events.emit("error", { message: "container failed" })
+    spawn.reject(new Error("spawn failed"))
+    await expect(starting).rejects.toThrow("spawn failed")
+
+    const retry = await app.run("dev")
+    events.emit("server-ready", 3000, "https://retry.example")
+    await expect(retry.previewReady).resolves.toEqual({ port: 3000, url: "https://retry.example" })
+    exited.resolve(0)
+    await retry.exit
+  })
+
+  it("rejects per-run previewReady cleanly on early exit, container error, and teardown", async () => {
+    const { container, events, process, exited } = fixture()
+    const app = await bootWebContainer()
+
+    const first = await app.run("dev")
+    events.emit("server-ready", 3000, "https://first.example")
+    await expect(first.previewReady).resolves.toEqual({ port: 3000, url: "https://first.example" })
+    exited.resolve(0)
+    await first.exit
+
+    const secondExit = deferred<number>()
+    container.spawn.mockResolvedValueOnce({ ...process, output: new ReadableStream<string>({ start(controller) { controller.close() } }), exit: secondExit.promise })
+    const second = await app.run("dev")
+    secondExit.resolve(1)
+    await second.exit
+    await expect(second.previewReady).rejects.toThrow("The dev server exited with code 1 before it was ready.")
+    await expect(app.preview.ready).resolves.toEqual({ port: 3000, url: "https://first.example" })
+
+    const thirdExit = deferred<number>()
+    container.spawn.mockResolvedValueOnce({ ...process, output: new ReadableStream<string>({ start(controller) { controller.close() } }), exit: thirdExit.promise })
+    const third = await app.run("dev")
+    events.emit("error", { message: "container failed" })
+    await expect(third.previewReady).rejects.toThrow("container failed")
+    thirdExit.resolve(1)
+    await third.exit
+
+    const fourthExit = deferred<number>()
+    container.spawn.mockResolvedValueOnce({ ...process, output: new ReadableStream<string>({ start(controller) { controller.close() } }), exit: fourthExit.promise })
+    const fourth = await app.run("dev")
+    app.teardown()
+    await expect(fourth.previewReady).rejects.toThrow(/torn down/)
+  })
 })

@@ -109,3 +109,4 @@ pnpm vitehub inspect output
 - Use [Provider output](/docs/reference/provider-output) for generated host artifacts.
 - Use [File conventions](/docs/reference/file-conventions) for discovery paths.
 - Use [Local development](/docs/development) for local checks.
+- See [Tidepool](https://github.com/vite-hub/tidepool) for one Nuxt app that runs on Cloudflare Workers, Vercel, and Docker.

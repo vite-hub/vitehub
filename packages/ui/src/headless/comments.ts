@@ -395,7 +395,9 @@ export function useComments(options: UseCommentsOptions): CommentsState {
         try {
           startDraft(selection, { point: { x: rect.left, y: rect.top } });
           selection.removeAllRanges();
-        } catch {}
+        } catch {
+          // Ignore unanchorable text selections when starting a draft.
+        }
       }
     }
   }
@@ -550,7 +552,9 @@ export function useComments(options: UseCommentsOptions): CommentsState {
       event.preventDefault();
       try {
         startDraft(origin);
-      } catch {}
+      } catch {
+        // Ignore unanchorable keyboard targets when starting a draft.
+      }
       return;
     }
     if (hotkey === false || event.key.toLowerCase() !== hotkey) return;

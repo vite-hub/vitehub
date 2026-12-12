@@ -125,7 +125,6 @@ export async function agentWebhookRegistrations(
       registration,
       // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
       trigger: trigger as ResolvedAgentTriggerDefinition<ViteAgentRouteRuntimeConfig>,
-      // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
     })),
   )
 }
