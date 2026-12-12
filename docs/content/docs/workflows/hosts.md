@@ -24,6 +24,7 @@ The same Workflow file and the same `useWorkflow()` calls run on every host. The
 | `resume` | Yes | No. Workflow DevKit has no paused run to resume. | No. OpenWorkflow has no paused run to resume. | Yes |
 | `restart` | Yes | No. Workflow DevKit has no call that runs a finished run again. | Yes | Yes |
 | `concurrency` | Yes | No. Workflow DevKit has no shared counter, so the build fails. | Yes | Yes |
+| `stepInspection` | No. The Workflows binding does not expose individual steps. | Yes | Yes | No. Inline runs do not populate `run.steps`. |
 
 ## What each host reports
 

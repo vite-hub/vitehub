@@ -4,7 +4,6 @@ import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import { setTimeout as sleep } from "node:timers/promises"
 
-import { createClient } from "@libsql/client"
 import { abortable } from "@vite-hub/internal/abort"
 import { isRecord } from "@vite-hub/internal/object"
 import { basename, dirname, join, resolve } from "pathe"
@@ -139,6 +138,7 @@ export async function exportDatabase(database: ResolvedDrizzleDatabaseConfig, op
 }
 
 async function dumpLibsql(config: { authToken?: string, url: string }, file: string, fail: ExportFailure) {
+  const { createClient } = await import("@libsql/client")
   const client = createClient(config)
   try {
     const transaction = await client.transaction("read")

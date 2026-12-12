@@ -1,0 +1,7 @@
+{
+  "title": "Starter",
+  "description": "A minimal Vite + Nitro app with KV storage and API routes.",
+  "primitives": [
+    "kv"
+  ]
+}

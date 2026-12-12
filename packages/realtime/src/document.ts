@@ -1,5 +1,3 @@
-import { getSchema } from "@tiptap/core"
-import { prosemirrorJSONToYXmlFragment, updateYFragment, yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap"
 import * as Y from "yjs"
 import { isRecord } from "@vite-hub/internal/object"
 
@@ -10,9 +8,34 @@ import type { Schema } from "@tiptap/pm/model"
 import { realtimeDocumentLayout } from "./layout.ts"
 import type { RealtimeDocumentSnapshot, RealtimeDocumentStatus, RealtimeEditor, RealtimeFieldValue } from "./types.ts"
 
+type DocumentEditorRuntime = {
+  getSchema: typeof import("@tiptap/core").getSchema
+  prosemirrorJSONToYXmlFragment: typeof import("@tiptap/y-tiptap").prosemirrorJSONToYXmlFragment
+  updateYFragment: typeof import("@tiptap/y-tiptap").updateYFragment
+  yXmlFragmentToProsemirrorJSON: typeof import("@tiptap/y-tiptap").yXmlFragmentToProsemirrorJSON
+}
+
+let documentEditorRuntime: Promise<DocumentEditorRuntime> | undefined
+
+function loadDocumentEditorRuntime(): Promise<DocumentEditorRuntime> {
+  documentEditorRuntime ??= Promise.all([
+    import("@tiptap/core"),
+    import("@tiptap/y-tiptap"),
+  ]).then(([{ getSchema }, { prosemirrorJSONToYXmlFragment, updateYFragment, yXmlFragmentToProsemirrorJSON }]) => ({
+    getSchema,
+    prosemirrorJSONToYXmlFragment,
+    updateYFragment,
+    yXmlFragmentToProsemirrorJSON,
+  }), (error: unknown) => {
+    documentEditorRuntime = undefined
+    throw error
+  })
+  return documentEditorRuntime
+}
+
 const schemas = new WeakMap<RealtimeEditor, Schema>()
 
-function realtimeEditorSchema(editor: RealtimeEditor): Schema {
+function realtimeEditorSchema(editor: RealtimeEditor, getSchema: DocumentEditorRuntime["getSchema"]): Schema {
   let schema = schemas.get(editor)
   if (!schema) {
     schema = getSchema(editor.extensions())
@@ -48,11 +71,14 @@ export function writeRealtimeFields(map: Y.Map<unknown>, fields: Record<string, 
 
 /** Builds a new room document from a stored snapshot. Only use it for rooms no client holds yet. */
 export async function createRealtimeYDoc(editor: RealtimeEditor, snapshot: RealtimeDocumentSnapshot): Promise<Y.Doc> {
-  const content = await editor.fromMarkdown(snapshot.body)
+  const [content, { getSchema, prosemirrorJSONToYXmlFragment }] = await Promise.all([
+    editor.fromMarkdown(snapshot.body),
+    loadDocumentEditorRuntime(),
+  ])
   const document = new Y.Doc()
   try {
     document.transact(() => {
-      prosemirrorJSONToYXmlFragment(realtimeEditorSchema(editor), content, document.getXmlFragment(realtimeDocumentLayout.body))
+      prosemirrorJSONToYXmlFragment(realtimeEditorSchema(editor, getSchema), content, document.getXmlFragment(realtimeDocumentLayout.body))
       writeRealtimeFields(document.getMap(realtimeDocumentLayout.fields), snapshot.fields)
     })
     return document
@@ -68,13 +94,14 @@ function readRealtimeFields(document: Y.Doc): Record<string, RealtimeFieldValue>
   return document.getMap(realtimeDocumentLayout.fields).toJSON() as Record<string, RealtimeFieldValue>
 }
 
-function readRealtimeBody(editor: RealtimeEditor, document: Y.Doc): JSONContent {
-  const content = yXmlFragmentToProsemirrorJSON(document.getXmlFragment(realtimeDocumentLayout.body))
-  return { ...content, type: realtimeEditorSchema(editor).topNodeType.name }
+function readRealtimeBody(editor: RealtimeEditor, document: Y.Doc, runtime: Pick<DocumentEditorRuntime, "getSchema" | "yXmlFragmentToProsemirrorJSON">): JSONContent {
+  const content = runtime.yXmlFragmentToProsemirrorJSON(document.getXmlFragment(realtimeDocumentLayout.body))
+  return { ...content, type: realtimeEditorSchema(editor, runtime.getSchema).topNodeType.name }
 }
 
 export async function readRealtimeYDoc(editor: RealtimeEditor, document: Y.Doc): Promise<Required<RealtimeDocumentSnapshot>> {
-  const content = readRealtimeBody(editor, document)
+  const runtime = await loadDocumentEditorRuntime()
+  const content = readRealtimeBody(editor, document, runtime)
   const fields = readRealtimeFields(document)
   return { body: await editor.toMarkdown(content), fields }
 }
@@ -83,15 +110,17 @@ export async function readRealtimeYDoc(editor: RealtimeEditor, document: Y.Doc):
  * Throws when the body of `document` does not fit the editor schema, such as a node type the schema does not know.
  * A codec that builds an editor from such JSON writes an empty or partial document.
  */
-export function checkRealtimeBody(editor: RealtimeEditor, document: Y.Doc): void {
-  realtimeEditorSchema(editor).nodeFromJSON(readRealtimeBody(editor, document)).check()
+export async function checkRealtimeBody(editor: RealtimeEditor, document: Y.Doc): Promise<void> {
+  const runtime = await loadDocumentEditorRuntime()
+  realtimeEditorSchema(editor, runtime.getSchema).nodeFromJSON(readRealtimeBody(editor, document, runtime)).check()
 }
 
 /** Whether `fromMarkdown(body)` gives back the body of `document`, where `body` is what `toMarkdown` wrote for it. */
 export async function realtimeCodecReadsBack(editor: RealtimeEditor, document: Y.Doc, body: string): Promise<boolean> {
-  const schema = realtimeEditorSchema(editor)
+  const runtime = await loadDocumentEditorRuntime()
+  const schema = realtimeEditorSchema(editor, runtime.getSchema)
   try {
-    const written = schema.nodeFromJSON(readRealtimeBody(editor, document))
+    const written = schema.nodeFromJSON(readRealtimeBody(editor, document, runtime))
     return written.eq(schema.nodeFromJSON(await editor.fromMarkdown(body)))
   }
   catch {
@@ -113,7 +142,10 @@ function sameBody(left: string, right: string): boolean {
  * room that has moved on since `base` keeps concurrent edits instead of duplicating content.
  */
 export async function diffRealtimeYDoc(editor: RealtimeEditor, base: Y.Doc, target: RealtimeDocumentSnapshot): Promise<Uint8Array> {
-  const current = await readRealtimeYDoc(editor, base)
+  const [current, runtime] = await Promise.all([
+    readRealtimeYDoc(editor, base),
+    loadDocumentEditorRuntime(),
+  ])
   const next = sameBody(target.body, current.body) ? undefined : await editor.fromMarkdown(target.body)
   const fieldsChanged = target.fields !== undefined && !realtimeJsonEqual(current.fields, target.fields)
   if (!next && !fieldsChanged) return new Uint8Array()
@@ -123,7 +155,7 @@ export async function diffRealtimeYDoc(editor: RealtimeEditor, base: Y.Doc, targ
     const state = Y.encodeStateVector(clone)
     clone.transact(() => {
       if (next) {
-        updateYFragment(clone, clone.getXmlFragment(realtimeDocumentLayout.body), realtimeEditorSchema(editor).nodeFromJSON(next), {
+        runtime.updateYFragment(clone, clone.getXmlFragment(realtimeDocumentLayout.body), realtimeEditorSchema(editor, runtime.getSchema).nodeFromJSON(next), {
           isOMark: new Map(),
           mapping: new Map(),
         })

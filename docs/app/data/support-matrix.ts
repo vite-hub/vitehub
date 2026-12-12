@@ -113,11 +113,12 @@ function catalogCell(feature: FeatureId, host: FeatureHost): SupportMatrixCell {
   const unsupported = requirements.some((entry) => entry.support.level === "unsupported");
   const details = requirements.map(({ id, support }) =>
     `Requires ${features[id].title}${support.level === "explicit" ? ` (${support.option})` : ""}: ${support.detail}`);
+  const displays = requirements.flatMap(({ id, support }) =>
+    support.level !== "explicit" ? [] : [(feature === "webhooks" || feature === "sync") && id === "database" ? "libSQL / D1" : support.display]);
   return cell(
     unsupported ? "none" : "package",
     [support.detail, ...details].join(" "),
-    unsupported ? "—" : [display, ...requirements.flatMap((entry) =>
-      entry.support.level === "explicit" ? [entry.support.display] : [])].join(" + "),
+    unsupported ? "—" : [feature === "sync" && displays.length ? undefined : display, ...displays].filter(Boolean).join(" + "),
   );
 }
 
@@ -159,6 +160,11 @@ const serverPrimitives: SupportMatrixGroup = {
       "Uses the Blob driver selected for the deployment host.",
       "Host driver",
     )),
+    featureRow("compress", "Response compression and weak body ETags", cell(
+      "package",
+      "Compresses with node:zlib on Node presets and delegates coding to the edge while running weak ETag and 304 validation on Cloudflare, Vercel, Netlify and Deno.",
+      "Node zlib / Host edge",
+    )),
     featureRow("cache", "Nitro cache storage", cell(
       "package",
       "Uses the cache driver selected for the deployment host.",
@@ -173,6 +179,11 @@ const serverPrimitives: SupportMatrixGroup = {
       "available",
       "Nuxt can wire one Cloudflare D1 host resource for Nuxt Content and Nitro.",
       "Nuxt D1",
+    )),
+    featureRow("device", "Stored browser reads in IndexedDB", cell(
+      "available",
+      "Runs in the browser using IndexedDB with an in-memory fallback. No Nitro host limit.",
+      "IndexedDB",
     )),
     featureRow("email", "Transactional email delivery", cell(
       "package",
@@ -206,8 +217,28 @@ const serverPrimitives: SupportMatrixGroup = {
     )),
     featureRow("schedule", "Static schedules and schedules that code starts", cell(
       "available",
-      "Nitro Provider Wake, or the process runtime on a long-lived host. `useSchedule(name).start()` needs KV.",
+      "Nitro Provider Wake, or the process runtime on a long-lived host. `useSchedule(name).start()` needs Workflow.",
       "Provider Wake",
+    )),
+    featureRow("shell", "Bounded server shell execution", cell(
+      "available",
+      "Just Bash runs in the server process on every Nitro host with no OS processes.",
+      "Just Bash / Sandbox",
+    )),
+    featureRow("source", "Read-only file, GitHub, and MCP Sources", cell(
+      "available",
+      "Local file and glob loaders bundle literal matches at build time; GitHub and MCP loaders read over the network.",
+      "Source",
+    )),
+    featureRow("sync", "Local-first synced SQLite tables", cell(
+      "package",
+      "Sync routes run through generated Nitro handlers backed by a SQLite, libSQL, or D1 Default Database.",
+      "SQLite / libSQL / D1",
+    )),
+    featureRow("webhooks", "Signed outgoing webhooks with retries", cell(
+      "package",
+      "Stores deliveries in a SQLite Default Database and sends them through the host Queue.",
+      "Queue + Database",
     )),
     featureRow("workflow", "Durable execution", cell(
       "package",
@@ -241,6 +272,16 @@ const applicationFeatures: SupportMatrixGroup = {
       "Channel webhooks run through the generated Agent routes.",
       "Agent routes",
     )),
+    featureRow("choices", "Validated selections from user text", cell(
+      "available",
+      "Runs on every Nitro host over fetch through an AI Gateway or AI SDK model.",
+      "AI Gateways",
+    )),
+    featureRow("cms", "Editable Content collections", cell(
+      "package",
+      "The editable starter uses a SQLite-compatible Database and the host's Blob store, or a GitHub repository.",
+      "SQLite-compatible Database + Blob",
+    )),
     featureRow("comments", "Comments on app pages", cell(
       "package",
       "Comments use the Database selected for the deployment host.",
@@ -266,6 +307,21 @@ const applicationFeatures: SupportMatrixGroup = {
       "Variables are validated at build and in the Nitro output of the selected host.",
       "Nitro runtime",
     )),
+    featureRow("forge", "GitHub, GitLab, Forgejo, and Gitea identities", cell(
+      "available",
+      "Runs on every Nitro host over HTTP using server environment credentials.",
+      "GitHub / GitLab / Forgejo / Gitea",
+    )),
+    featureRow("forms", "Validated forms with inbox storage", cell(
+      "package",
+      "Form routes and inbox storage run through the generated Nitro handlers and Database.",
+      "Host database",
+    )),
+    featureRow("gateways", "Shared AI gateway objects", cell(
+      "available",
+      "Runs on every Nitro host over fetch with no extra runtime requirement.",
+      "HTTP",
+    )),
     featureRow("i18n", "Source-text messages in the request locale", cell(
       "available",
       "Requires Nitro 3 with request async context, or Nuxt 5.",
@@ -282,6 +338,24 @@ const applicationFeatures: SupportMatrixGroup = {
       "Evlog",
     )),
   ],
+};
+
+const syncSupportGroup: SupportMatrixGroup = {
+  label: "Sync",
+  rows: [{
+    id: "sync",
+    label: "Sync",
+    description: "Offline edits for SQLite tables",
+    values: {
+      local: cell("available", "Uses the default local SQLite Database.", "SQLite"),
+      cloudflare: cell("available", "Uses a Cloudflare D1 binding.", "D1"),
+      vercel: cell("package", "Configure hosted libSQL or Cloudflare D1 over HTTP. Local SQLite is not supported in Vercel functions.", "libSQL / D1 HTTP"),
+      netlify: cell("package", "Configure hosted libSQL or Cloudflare D1 over HTTP.", "libSQL / D1 HTTP"),
+      deno: cell("none", "Sync does not support Deno.", "—"),
+      nitro: cell("package", "Uses the SQLite-compatible Database driver of the deployment host.", "Host driver"),
+      node: cell("available", "Use local SQLite or configure hosted libSQL.", "SQLite / libSQL"),
+    },
+  }],
 };
 
 export const supportMatrixGroups: SupportMatrixGroup[] = [
@@ -386,6 +460,15 @@ export const supportMatrixGroups: SupportMatrixGroup[] = [
     ],
   },
 ];
+
+export function supportMatrixGroupsForRows(rows?: string, feature?: "sync"): SupportMatrixGroup[] {
+  const groups = feature === "sync" ? [syncSupportGroup] : supportMatrixGroups;
+  if (rows === undefined) return groups;
+  const ids = new Set(rows.split(/[,\s]+/));
+  return groups
+    .map((group) => ({ ...group, rows: group.rows.filter((row) => ids.has(row.id)) }))
+    .filter((group) => group.rows.length > 0);
+}
 
 const markdownHostLabels: Record<SupportHost, string> = {
   local: "Local Vite",

@@ -32,6 +32,49 @@ async function enabled(root: string, id: string): Promise<string | undefined> {
 const buildPolicy = "allowBuilds:\n  esbuild: false\n  workerd: false\n"
 
 describe("vitehub remove", () => {
+  it.each([
+    ["forge", "@vite-hub/forge"],
+    ["gateways", "@vite-hub/gateways"],
+  ])("uninstalls %s without editing the config", async (id, name) => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig('{ host: "node" }') })
+    const original = await snapshot(root)
+    const pm = fakePackageManager(root)
+
+    const added = await add([id], root, pm.spawn)
+    expect(added.exitCode, added.stdout).toBe(0)
+    expect(await enabled(root, id)).toBe("on")
+
+    const removed = await remove([id, "--yes"], root, pm.spawn)
+    expect(removed.exitCode, removed.stdout).toBe(0)
+    expect(removed.json).toMatchObject({ changes: [], status: "applied", turnedOff: [id], uninstall: { packages: [name] } })
+    expect(pm.calls.at(-1)).toEqual(["pnpm", "remove", name])
+    expect(await snapshot(root)).toEqual(original)
+    expect(await enabled(root, id)).toBe("off")
+  })
+
+  it.each([
+    ["forge", "server/api/repo.ts", 'export { useForge } from "vite-hub/forge"'],
+    ["forge", "server/sources/repo.ts", 'import { github as repo } from "vite-hub/source"\nexport default repo({ repo: "example/docs" })'],
+    ["forge", "server/workspaces/repo.ts", 'import { defineWorkspace } from "vite-hub/workspace"\nexport default defineWorkspace({ store: { driver: "github", repo: "example/docs" } })'],
+    ["forge", "server/workspaces/typed.ts", 'import { defineWorkspace } from "vite-hub/workspace"\nexport default defineWorkspace({ store: { [`driver`]: `github` as const, repo: "example/docs" } } as const)'],
+    ["gateways", "server/api/chat.ts", 'export { openrouter } from "vite-hub/gateways"'],
+  ])("does not uninstall %s while %s uses it", async (id, file, source) => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig('{ host: "node" }'), [file]: source })
+    const pm = fakePackageManager(root)
+    expect((await add([id], root, pm.spawn)).exitCode).toBe(0)
+
+    const removed = await remove([id, "--yes"], root, pm.spawn)
+    expect(removed.exitCode).toBe(3)
+    expect(removed.json.references).toEqual([expect.objectContaining({ feature: id, file })])
+    expect(await enabled(root, id)).toBe("on")
+
+    const forced = await remove([id, "--yes", "--force"], root, pm.spawn)
+    expect(forced.exitCode).toBe(0)
+    expect(forced.json.turnedOff).not.toContain(id)
+    expect(forced.json.uninstall.packages).not.toContain(`@vite-hub/${id}`)
+    expect(await enabled(root, id)).toBe("on")
+  })
+
   it("gives back the original bytes after add with a starter and an install", async () => {
     const root = await createProject({ "package.json": pnpmManifest, "pnpm-workspace.yaml": buildPolicy, "vite.config.ts": viteConfig(`{ host: "cloudflare" }`) })
     const original = await snapshot(root)
@@ -50,6 +93,41 @@ describe("vitehub remove", () => {
     expect(pm.calls.at(-1)).toEqual(["pnpm", "remove", "@vite-hub/schedule"])
     expect(await snapshot(root)).toEqual(original)
     expect(existsSync(join(root, "server"))).toBe(false)
+  })
+
+  it.each(["choices", "shell"] as const)("removes the package-only %s starter without editing config", async (id) => {
+    const config = viteConfig('{ host: "node" }')
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": config })
+    const pm = fakePackageManager(root)
+
+    const added = await add([id], root, pm.spawn)
+    expect(added.exitCode, added.stdout).toBe(0)
+    expect(await enabled(root, id)).toBe("on")
+
+    const removed = await remove([id, "--yes"], root, pm.spawn)
+    expect(removed.exitCode, removed.stdout).toBe(0)
+    expect(removed.json).toMatchObject({ changes: [], status: "applied", turnedOff: [id], uninstall: { packages: [`@vite-hub/${id}`] } })
+    expect(pm.calls.at(-1)).toEqual(["pnpm", "remove", `@vite-hub/${id}`])
+    expect(await readFile(join(root, "vite.config.ts"), "utf8")).toBe(config)
+    expect(await enabled(root, id)).toBe("off")
+    if (id === "choices") expect(await enabled(root, "gateways")).toBe("on")
+  })
+
+  it("keeps Gateways when a source import prevents removal of Choices", async () => {
+    const root = await createProject({
+      "package.json": pnpmManifest,
+      "server/api/choices.ts": 'export { defineChoices } from "vite-hub/choices"\n',
+      "vite.config.ts": viteConfig('{ host: "node" }'),
+    })
+    const pm = fakePackageManager(root)
+    const added = await add(["choices"], root, pm.spawn)
+    expect(added.exitCode, added.stdout).toBe(0)
+
+    const removed = await remove(["choices", "gateways", "--yes", "--force"], root, pm.spawn)
+    expect(removed.exitCode, removed.stdout).toBe(0)
+    expect(removed.json).toMatchObject({ status: "unchanged", turnedOff: [], uninstall: { packages: [] } })
+    expect(await enabled(root, "choices")).toBe("on")
+    expect(await enabled(root, "gateways")).toBe("on")
   })
 
   it("removes only sandbox.tasks and keeps the package that Sandbox imports need", async () => {
@@ -305,6 +383,20 @@ describe("vitehub remove", () => {
 
     expect(exitCode, JSON.stringify(json.error)).toBe(0)
     expect(json.changes.map(change => [change.kind, change.path])).toEqual([["delete", "server/content.ts"]])
+    expect(await snapshot(root)).toEqual(original)
+  })
+
+  it.each(["cms", "content"])("removes both editable features and their unused packages via %s", async (id) => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "node" }`) })
+    const original = await snapshot(root)
+    const pm = fakePackageManager(root)
+    expect((await add([id], root, pm.spawn)).exitCode).toBe(0)
+
+    const { exitCode, json } = await remove([id, "--yes"], root, pm.spawn)
+    expect(exitCode, JSON.stringify(json.error)).toBe(0)
+    expect(json.changes.map(change => [change.kind, change.path])).toEqual([["delete", "server/content.ts"]])
+    expect(json.turnedOff).toEqual(["blob", "cms", "content", "database", "workspace"])
+    expect(json.uninstall.packages).toEqual(expect.arrayContaining(["@vite-hub/cms", "@vite-hub/content", "zod", "@vite-hub/database", "@vite-hub/workspace", "@vite-hub/blob"]))
     expect(await snapshot(root)).toEqual(original)
   })
 

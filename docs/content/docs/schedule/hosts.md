@@ -6,7 +6,7 @@ navigation.order: 6
 icon: i-lucide-cloud-cog
 ---
 
-The same Schedule file and the same `useSchedule(name)` calls run on every host. The conformance suite runs one set of tests on each host with a fake clock: the `run` context, `retries`, `timeout`, time zones, manual runs, and started Schedules. This page lists what still differs.
+The same Schedule file and `useSchedule(name)` calls run on every host. The conformance suite verifies the `run` context, `retries`, `timeout`, time zones, manual runs, and started Schedules against a fake clock on each host. This page lists the remaining differences.
 
 ## Capabilities
 
@@ -52,7 +52,7 @@ Netlify records no runs, and it does not send the scheduled time. ViteHub estima
 :::
 
 :::tabs-item{label="Process"}
-Node and Docker have no host cron. `vitehub({ host: 'node', schedule: true })` runs the Schedules in the server process with the Process Runtime. It checks once per minute and runs the due occurrences. Several server processes share leases in the Default Database, so one occurrence runs once. [Configure](/docs/schedule/configure#configure-the-vite-integration) lists its options.
+Node and Docker have no host cron. `vitehub({ host: 'node', schedule: true })` runs the Schedules in the server process with the Process Runtime. By default it checks once per minute for due occurrences. Server processes coordinate through shared leases in the Default Database, but an occurrence can run again after a crash. Make external effects idempotent. [Configure](/docs/schedule/configure#configure-the-vite-integration) lists its options.
 
 Run history goes to KV when it is configured, to the `vitehub_schedule_kv` table when there is a Default Database, and to memory otherwise.
 :::
@@ -60,9 +60,9 @@ Run history goes to KV when it is configured, to the `vitehub_schedule_kv` table
 
 ## Started Schedules
 
-When a Definition has no `cron`, the build adds the internal Workflow `vitehub/schedule-timers`. Each Schedule that code starts with [`useSchedule(name).start()`](/docs/schedule/server-api#start-a-schedule-from-code) is one Workflow instance. A one-time Schedule sleeps until `at` and then runs. A cron Schedule runs the occurrences of a 6-hour window, then starts the instance of the next window. The host adds no cron tick and no KV store for started Schedules.
+When a Definition omits `cron`, the build adds the internal `vitehub/schedule-timers` Workflow, and each [`useSchedule(name).start()`](/docs/schedule/server-api#start-a-schedule-from-code) call creates one Workflow instance. One-time Schedules sleep until `at`; cron Schedules run occurrences across 6-hour windows and chain the next window, without host cron ticks or KV.
 
-Started Schedules need [Workflow](/docs/workflows). Install `@vite-hub/workflow` and enable `workflow` in `vitehub()`. Without it, the build fails with [`SCHEDULE_WORKFLOW_MISSING`](/docs/schedule/diagnostics/schedule_workflow_missing). The `details` and `list` rows of the table above say what `get()` and `list()` return on each host. Check `useSchedule(name).capabilities` in code.
+Started Schedules require [Workflow](/docs/workflows): install `@vite-hub/workflow` and enable `workflow` in `vitehub()`, or the build fails with [`SCHEDULE_WORKFLOW_MISSING`](/docs/schedule/diagnostics/schedule_workflow_missing). Check `useSchedule(name).capabilities` for `details` and `list` support on your host.
 
 ## Provider output
 
@@ -107,5 +107,5 @@ The CLI and the Console hide credentials in URLs, bearer tokens, and secret assi
 | Deployed runtime | `vitehub schedule runs list` and `runs get` call the Console with `--url` and Console credentials. `schedule run --url` needs `console.invoke` and signs with `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>` when it is set. | Definitions, when the Console is on. |
 
 ::warning
-Memory stores lose run records on restart. On a Node server, the Process Runtime keeps run history in KV when configured, in the `vitehub_schedule_kv` table when there is a Default Database but no KV, and in memory otherwise. On Cloudflare and Vercel, Nitro-owned cron wakes record runs in `vitehub_schedule_kv` when the app has a default or only Database. `vitehub schedule` and the Console can list these runs. Standalone Schedule Workers and Nitro cron wakes without a Default Database do not record static cron runs. A Cloudflare build without the Process Runtime prints [`SCHEDULE_RUNS_IN_WORKER_MEMORY`](/docs/schedule/diagnostics/schedule_runs_in_worker_memory) when the schedules use standalone output or lack a Default Database. In that case, records for manual runs and runs of Schedules started with `useSchedule(name).start()` stay in the isolate that wrote them, even with KV.
+In-memory stores lose run history on restart. On Node, the Process Runtime stores run history in KV if configured, otherwise in the Default Database (`vitehub_schedule_kv`), and otherwise in memory. On Cloudflare and Vercel, Nitro-owned cron wakes store history in `vitehub_schedule_kv` when a default or single Database exists, making runs visible in `vitehub schedule` and the Console. Standalone Workers and Nitro cron wakes without a Default Database do not record static cron runs. For those cases, Cloudflare builds without the Process Runtime print [`SCHEDULE_RUNS_IN_WORKER_MEMORY`](/docs/schedule/diagnostics/schedule_runs_in_worker_memory). Records for manual and started Schedules stay in the isolate that wrote them, even with KV.
 ::

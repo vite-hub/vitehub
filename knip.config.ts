@@ -92,6 +92,7 @@ const bundledInternal: Record<string, string[]> = {
   bundle: ["@valibot/to-json-schema"],
   cli: ["@valibot/to-json-schema", "birpc"],
   comments: ["@valibot/to-json-schema", "birpc"],
+  compress: ["@valibot/to-json-schema"],
   connections: ["@valibot/to-json-schema"],
   content: ["@valibot/to-json-schema", "birpc"],
   daemon: ["@valibot/to-json-schema"],
@@ -126,6 +127,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
     ],
   },
   comments: { ignoreDependencies: ["@vite-hub/ui"] },
+  compress: { ignoreDependencies: ["nitro"] },
   console: {
     entry: viteHubAppEntries,
     vite: false,
@@ -287,6 +289,7 @@ const config: KnipConfiguration = {
       ],
     },
     "playground/logs": { entry: appEntries("playground/logs"), vite: false },
+    "templates/vite/starter": { entry: appEntries("templates/vite/starter"), ignoreBinaries: ["vite"] },
     "templates/nuxt/*": { ignoreDependencies: ["vue-tsc"] },
     "templates/nuxt/agent": { entry: matching("templates/nuxt/agent", ["app/components/*.vue", "app/composables/*.ts", ...viteHubAppEntries, "server/connections-actor.ts"]), ignoreDependencies: ["vue-tsc", "@chat-adapter/slack", "chat"], paths: { "@/*": ["app/*"], "~/*": ["app/*"] } },
     "templates/nuxt/dashboard": { entry: [...matching("templates/nuxt/dashboard", viteHubAppEntries), "app/components/**/*.vue", "app/composables/*.ts", "server/mcp.ts"], ignoreDependencies: ["vue-tsc"], paths: { "@/*": ["app/*"], "~~/*": ["./*"] } },

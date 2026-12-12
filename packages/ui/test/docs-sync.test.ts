@@ -64,6 +64,8 @@ const pages: Record<string, string> = {
   CodeBlockLine: "code-block",
   CodeBlockTitle: "code-block",
   CopyButton: "copy-button",
+  CommentCard: "comments",
+  CommentCardComposer: "comments",
   CommentComposer: "comments",
   CommentFilters: "comments",
   CommentLayer: "comments",

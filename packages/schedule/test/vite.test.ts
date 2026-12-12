@@ -1298,6 +1298,32 @@ describe("Vite schedule integration", () => {
       return plugin
     }
 
+    it.each([
+      { override: { cleanup: "0 0 * * *" }, expected: "2026-07-16T00:00:00.000Z" },
+      { override: undefined, expected: "2026-07-15T02:00:00.000Z" },
+    ])("previews $expected inside the generated Netlify wake", async ({ override, expected }) => {
+      const root = await createHourlyCleanup("vitehub-schedule-netlify-preview-")
+      await writeFile(join(root, "server", "schedules", "cleanup.ts"), [
+        "import { defineSchedule, useSchedule } from '@vite-hub/schedule'",
+        "export default defineSchedule({ cron: '0 4 * * *', timeZone: 'Europe/Madrid', async run() {",
+        "  const [error, dates] = await useSchedule('cleanup').nextOccurrences({ from: '2026-07-15T00:00:00Z', limit: 1 })",
+        "  globalThis.netlifySchedulePreview = error?.code ?? dates?.map(date => date.toISOString())",
+        "} })",
+      ].join("\n"), "utf8")
+      await buildStandalone(root, override ? { cron: override } : {})
+
+      const { default: handler } = await import(pathToFileURL(join(createDefaultNetlifyOutputRoot(root), "functions", "vitehub-schedule-cleanup.mjs")).href)
+      vi.setSystemTime(new Date("2026-07-15T02:01:00Z"))
+      try {
+        expect((await handler(new Request("https://example.test/"))).status).toBe(204)
+        expect(Reflect.get(globalThis, "netlifySchedulePreview")).toEqual([expected])
+      }
+      finally {
+        vi.useRealTimers()
+        Reflect.deleteProperty(globalThis, "netlifySchedulePreview")
+      }
+    })
+
     it("writes the build's cron in place of the declared one in standalone output", async () => {
       const root = await createHourlyCleanup("vitehub-schedule-cron-override-")
       const plugin = await buildStandalone(root, { cron: { cleanup: "0 0 * * *" } })

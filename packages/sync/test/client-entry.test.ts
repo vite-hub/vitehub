@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { clearSync, createSync, setSyncUser } from "../src/client.ts"
+import { clearSync, createSync, inspectSyncOutbox, setSyncUser } from "../src/client.ts"
 import * as indexeddb from "../src/client/indexeddb.ts"
 import { createMemoryStorage, type SyncMeta } from "../src/client/storage.ts"
 import { syncRoute } from "../src/protocol.ts"
@@ -333,6 +333,198 @@ describe("createSync in the browser", () => {
       vi.useRealTimers()
       jitter.mockRestore()
       indexedDBStorage.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("retains per-baseURL replay senders so opening /b does not overwrite /a's detached outbox sender", async () => {
+    const serverA = createFakeSyncServer()
+    const serverB = createFakeSyncServer()
+    const callsA: string[] = []
+    const callsB: string[] = []
+    const fetchA: typeof globalThis.fetch = async (input, init) => {
+      const url = String(input)
+      callsA.push(url)
+      return serverA.fetch(url.slice("/a".length), init)
+    }
+    const fetchB: typeof globalThis.fetch = async (input, init) => {
+      const url = String(input)
+      callsB.push(url)
+      return serverB.fetch(url.slice("/b".length), init)
+    }
+
+    const storeA = createSync("todos", { baseURL: "/a", fetch: fetchA, interval: false })
+    await storeA.refresh()
+    serverA.offline = true
+    const writeA = storeA.insert({ title: "Only for A" })
+    writeA.then(undefined, () => undefined)
+    await until(() => storeA.getState().status === "offline")
+    storeA.destroy()
+
+    const storeB = open(fetchB, "/b")
+    await storeB.refresh()
+    callsA.length = 0
+    callsB.length = 0
+
+    serverA.offline = false
+    window.dispatchEvent(new Event("online"))
+    await until(() => serverA.rows.has(writeA.key))
+
+    expect(serverA.rows.get(writeA.key)).toMatchObject({ title: "Only for A" })
+    expect(callsA.some(url => url.startsWith("/a/_vitehub/sync/todos"))).toBe(true)
+    expect(callsB.some(url => url.startsWith("/a/"))).toBe(false)
+    expect(serverB.rows.has(writeA.key)).toBe(false)
+  })
+
+  it("inspects account-scoped outbox entries with baseURL filtering, cursor pagination, error metadata, and no payloads", async () => {
+    const serverA = createFakeSyncServer()
+    const serverB = createFakeSyncServer()
+    let blockPosts = false
+    const fetchA: typeof globalThis.fetch = (input, init) => {
+      if (blockPosts && init?.method === "POST") {
+        return Promise.resolve(Response.json({ code: "SYNC_SERVER_ERROR", message: "PRIVATE_OPEN_ERROR" }, { status: 503 }))
+      }
+      return serverA.fetch(String(input).slice("/a".length), init)
+    }
+    const fetchB: typeof globalThis.fetch = (input, init) => serverB.fetch(String(input).slice("/b".length), init)
+
+    setSyncUser("ada")
+    const storeA = createSync("todos", { fetch: fetchA, baseURL: "/a", interval: false, where: { listId: "PRIVATE_SUBSET" } })
+    stores.push(storeA)
+    const storeB = open(fetchB, "/b")
+    await Promise.all([storeA.refresh(), storeB.refresh()])
+
+    serverA.actions.complete = (_context, args) => { throw new Error(`Refused: ${JSON.stringify(args)}`) }
+    const failedWrite = storeA.actions.complete({ id: "TOP_SECRET_REJECTED_PAYLOAD" })
+    await expect(failedWrite).rejects.toMatchObject({ code: "SYNC_ACTION_REFUSED", message: 'Refused: {"id":"TOP_SECRET_REJECTED_PAYLOAD"}' })
+
+    serverA.offline = true
+    const queuedWriteA = storeA.insert({ title: "TOP_SECRET_QUEUED_A" })
+    queuedWriteA.then(undefined, () => undefined)
+    await until(() => storeA.getState().status === "offline")
+
+    serverB.offline = true
+    const queuedWriteB = storeB.insert({ title: "TOP_SECRET_QUEUED_B" })
+    queuedWriteB.then(undefined, () => undefined)
+    await until(() => storeB.getState().status === "offline")
+
+    const now = Date.now() + 5_000
+    const page1 = await inspectSyncOutbox({ baseURL: "/a/", limit: 1, now })
+    expect(page1.entries).toHaveLength(1)
+    expect(page1.cursor).not.toBeNull()
+    expect(page1.cursor).not.toContain("PRIVATE_SUBSET")
+    expect(Object.keys(page1.entries[0]!).sort()).toEqual(["ageMs", "lastError", "route", "status", "writeId"])
+    expect(page1.entries[0]).toMatchObject({
+      route: "/a/_vitehub/sync/todos",
+      status: "failed",
+      lastError: { code: "SYNC_ACTION_REFUSED", message: "Sync write failed." },
+    })
+    expect(page1.entries[0]!.ageMs).toBeGreaterThanOrEqual(4_000)
+
+    const page2 = await inspectSyncOutbox({ baseURL: "/a", cursor: page1.cursor!, limit: 1, now })
+    expect(page2.entries).toHaveLength(1)
+    expect(page2.cursor).toBeNull()
+    expect(page2.entries[0]).toMatchObject({
+      route: "/a/_vitehub/sync/todos",
+      status: "queued",
+      lastError: { code: "SYNC_NETWORK" },
+    })
+    expect(page2.entries[0]!.writeId).not.toBe(page1.entries[0]!.writeId)
+
+    const onlyB = await inspectSyncOutbox({ baseURL: "/b", now })
+    expect(onlyB.entries).toHaveLength(1)
+    expect(onlyB.entries[0]).toMatchObject({ route: "/b/_vitehub/sync/todos", status: "queued" })
+    expect(onlyB.cursor).toBeNull()
+
+    const serialized = JSON.stringify([page1, page2, onlyB])
+    expect(serialized).not.toContain("TOP_SECRET_REJECTED_PAYLOAD")
+    expect(serialized).not.toContain("TOP_SECRET_QUEUED_A")
+    expect(serialized).not.toContain("TOP_SECRET_QUEUED_B")
+    expect(serialized).not.toContain("PRIVATE_SUBSET")
+
+    setSyncUser("bob")
+    expect(await inspectSyncOutbox({ now })).toEqual({ entries: [], cursor: null })
+    setSyncUser("ada")
+
+    await clearSync({ keepWrites: true })
+    setSyncUser(null)
+    expect(await inspectSyncOutbox({ now })).toEqual({ entries: [], cursor: null })
+
+    setSyncUser("bob")
+    expect(await inspectSyncOutbox({ now })).toEqual({ entries: [], cursor: null })
+
+    setSyncUser("ada")
+    expect(await inspectSyncOutbox({ now })).toEqual({ entries: [], cursor: null })
+    serverA.offline = false
+    blockPosts = true
+    await storeA.refresh()
+    const adaKept = await inspectSyncOutbox({ baseURL: "/a", now })
+    expect(adaKept.entries).toHaveLength(2)
+    expect(JSON.stringify(adaKept)).not.toContain("PRIVATE_OPEN_ERROR")
+  })
+
+  it("only uses a custom Sync account after a pull verifies the named Auth user", async () => {
+    const server = createFakeSyncServer()
+    server.user = "tenant-ada"
+    server.authUser = "ada"
+    setSyncUser("ada")
+    const store = open(server.fetch)
+    await store.refresh()
+    server.offline = true
+    store.insert({ title: "Pending" }).then(undefined, () => undefined)
+    await until(() => store.getState().status === "offline")
+    expect((await inspectSyncOutbox()).entries).toHaveLength(1)
+
+    setSyncUser("bob")
+    expect((await inspectSyncOutbox()).entries).toEqual([])
+    setSyncUser("ada")
+    expect((await inspectSyncOutbox()).entries).toEqual([])
+  })
+
+  it("does not inspect cached entries on a page that signs out before opening storage", async () => {
+    vi.resetModules()
+    const backend = await import("../src/client/indexeddb.ts")
+    const client = await import("../src/client.ts")
+    const server = createFakeSyncServer()
+    const storage = { ...createMemoryStorage(), persisted: true }
+    const meta: SyncMeta = await (await server.fetch(syncRoute("todos"))).json()
+    await storage.write("/api/_vitehub/sync/todos", {
+      meta,
+      add: [{ id: "queued", key: "queued", account: meta.account, op: "delete" }],
+    })
+    vi.stubGlobal("indexedDB", {})
+    const adapter = vi.spyOn(backend, "createIndexedDBStorage").mockReturnValue(storage)
+    try {
+      await client.clearSync({ keepWrites: true })
+      expect(await client.inspectSyncOutbox()).toEqual({ entries: [], cursor: null })
+      expect(adapter).not.toHaveBeenCalled()
+    }
+    finally {
+      adapter.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("counts IndexedDB's memory fallback once, and only as memory", async () => {
+    vi.resetModules()
+    const client = await import("../src/client.ts")
+    const server = createFakeSyncServer()
+    vi.stubGlobal("indexedDB", { open: () => { throw new Error("IndexedDB unavailable") } })
+    vi.stubGlobal("IDBDatabase", class {})
+    const store = client.createSync("todos", { fetch: server.fetch, interval: false })
+    try {
+      await store.refresh()
+      server.offline = true
+      store.insert({ title: "Pending" }).then(undefined, () => undefined)
+      await until(() => store.getState().status === "offline")
+      const memory = await client.inspectSyncOutbox({ persist: false })
+      expect(memory.entries).toHaveLength(1)
+      expect((await client.inspectSyncOutbox()).entries.map(entry => entry.writeId)).toEqual(memory.entries.map(entry => entry.writeId))
+      expect(await client.inspectSyncOutbox({ persist: true })).toEqual({ entries: [], cursor: null })
+    }
+    finally {
+      store.destroy()
+      await client.clearSync()
       vi.unstubAllGlobals()
     }
   })

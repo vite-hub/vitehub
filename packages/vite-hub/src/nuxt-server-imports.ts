@@ -16,6 +16,7 @@ interface ServerImportEntries {
   "vite-hub/browser": typeof import("./browser.ts")
   "vite-hub/cache": typeof import("./cache.ts")
   "vite-hub/channels": typeof import("./channels.ts")
+  "vite-hub/compress": typeof import("./compress.ts")
   "vite-hub/connections": typeof import("./connections.ts")
   "vite-hub/connections/server": typeof import("./connections/server.ts")
   "vite-hub/database": typeof import("./database.ts")

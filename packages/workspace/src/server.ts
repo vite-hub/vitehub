@@ -142,7 +142,9 @@ function headerValue(headers: WorkspaceDevHeaders, name: string, expectedToken?:
         const value = Reflect.apply(getter, headers, [name])
         return typeof value === "string" && value ? value : undefined
       }
-      catch {}
+      catch {
+        // Non-Headers objects throw when invoking the native Headers.prototype.get method.
+      }
     }
   }
   try {

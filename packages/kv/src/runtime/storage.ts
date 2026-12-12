@@ -11,12 +11,13 @@ import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { fsLiteCapabilities } from "../capabilities.ts"
 import { normalizeKVOptions } from "../store-options.ts"
 import { kvDriverCapabilities } from "../driver-capabilities.ts"
-import { kvClearOptionsError, kvExpiryOf, kvIncrementOptions, kvInvalidKeyError, kvKeyLimitCodes, kvListLimitInvalid, kvListPage, kvReadValue, kvReadValues, kvResult, kvSetCodes, kvWriteOptions } from "../errors.ts"
+import { kvClearOptionsError, kvExpiryOf, kvIncrementOptions, kvKeyError, kvKeyLimitCodes, kvListLimitInvalid, kvListPage, kvReadValue, kvReadValues, kvResult, kvSetCodes, kvWriteOptions } from "../errors.ts"
 import type { Result } from "@vite-hub/runtime"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import type { KVCapabilities } from "../capabilities.ts"
 import type { KVDriver, KVErrorCode, KVGetOptions, KVOperation, KVStorage, KVStoreName, KVStoreOptions, KVWriteOptions, ReadonlyKVStorage, ResolvedKVModuleOptions } from "../types.ts"
-import { createHostedKVStorage, resolveHostedKVStore, type RuntimeStorage } from "./hosted-storage.ts"
+import type { RuntimeStorage } from "./hosted-storage.ts"
+import { resolveHostedKVStore } from "./resolve-store.ts"
 import type { KVDatabasesLoader } from "./driver.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 import { kvStoreWithMode } from "../store-mode.ts"
@@ -78,20 +79,24 @@ function hostedCapabilities(name: string): KVCapabilities {
   return kvDriverCapabilities(resolveHostedKVStore(hostedConfig().kv, name).driver)
 }
 
+async function loadHostedStorageFactory() {
+  return (await import("./hosted-storage.ts")).createHostedKVStorage
+}
+
 async function resolveStorage(name = "default") {
   const test = getViteHubTestMode()
   if (test) {
     resolveHostedKVStore(hostedConfig().kv, name)
-    return await test.backend(`kv:${name}`, async () => createHostedKVStorage({
+    return await test.backend(`kv:${name}`, async () => (await loadHostedStorageFactory())({
       store: { base: await test.directory(`kv-${name}`), driver: "fs-lite" },
     }, "default"), storage => storage.dispose())
   }
   if (disposal) await disposal
   const existing = storagePromises.get(name)
   if (existing) return existing
-  const promise = Promise.resolve().then(() => {
+  const promise = Promise.resolve().then(async () => {
     const config = hostedConfig()
-    return createHostedKVStorage(config.kv, name, config.loadDatabases)
+    return (await loadHostedStorageFactory())(config.kv, name, config.loadDatabases)
   })
   storagePromises.set(name, promise)
   void promise.catch(() => {
@@ -132,8 +137,8 @@ export function createKVHandle(name: string, source: KVHandleSource): KVStorage 
     keys: unknown,
     task: (storage: RuntimeStorage) => Promise<TResult>,
     codes: readonly TCode[] = [],
-  ): Promise<Result<TResult, TCode | "KV_INVALID_KEY" | "KV_OPERATION_FAILED">> {
-    const error = kvInvalidKeyError(keys)
+  ): Promise<Result<TResult, TCode | "KV_INVALID_KEY" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED">> {
+    const error = kvKeyError(keys)
     if (error) return [error, undefined]
     return run(operation, task, codes)
   }
@@ -143,8 +148,8 @@ export function createKVHandle(name: string, source: KVHandleSource): KVStorage 
     key: unknown,
     task: (storage: RuntimeStorage) => Promise<TResult>,
     codes: readonly TCode[] = [],
-  ): Promise<Result<TResult, TCode | "KV_INVALID_KEY" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">> {
-    const error = kvInvalidKeyError([key])
+  ): Promise<Result<TResult, TCode | "KV_INVALID_KEY" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">> {
+    const error = kvKeyError([key])
     if (error) return [error, undefined]
     const storage = await source.storage(name)
     const capabilities = source.capabilities(name)
@@ -172,7 +177,7 @@ export function createKVHandle(name: string, source: KVHandleSource): KVStorage 
   }
 
   async function getAndDelete(key: string, options?: { type?: "text" }) {
-    return atomic("getAndDelete", key, async storage => driverMethod(storage.getAndDeleteItem, "getAndDelete")(key, options))
+    return atomic("getAndDelete", key, async storage => driverMethod(storage.getAndDeleteItem, "getAndDelete")(key, options), kvKeyLimitCodes)
   }
 
   const handle: KVStorage = {
@@ -186,7 +191,7 @@ export function createKVHandle(name: string, source: KVHandleSource): KVStorage 
     },
     async delete(key) { return keyed("delete", [key], async storage => storage.removeItem(key), kvKeyLimitCodes) },
     async deleteIfEquals(key, expected) {
-      return atomic("deleteIfEquals", key, async storage => driverMethod(storage.deleteIfEqualsItem, "deleteIfEquals")(key, expected), ["KV_INVALID_VALUE"])
+      return atomic("deleteIfEquals", key, async storage => driverMethod(storage.deleteIfEqualsItem, "deleteIfEquals")(key, expected), [...kvKeyLimitCodes, "KV_INVALID_VALUE"])
     },
     // SAFETY: get() returns the schema output or the read type that its options select, which the overloads of KVStorage["get"] state.
     get: get as KVStorage["get"],
@@ -199,7 +204,7 @@ export function createKVHandle(name: string, source: KVHandleSource): KVStorage 
       return atomic("increment", key, async (storage) => {
         const { by, ttl } = kvIncrementOptions(options)
         return driverMethod(storage.incrementItem, "increment")(key, ttl, by)
-      }, ["KV_INVALID_OPTION", "KV_INVALID_TTL"])
+      }, [...kvKeyLimitCodes, "KV_INVALID_OPTION", "KV_INVALID_TTL"])
     },
     lock(key, options) { return createKVLock(name, () => source.capabilities(name), () => source.storage(name), key, options) },
     async list(options = {}) {
@@ -207,26 +212,30 @@ export function createKVHandle(name: string, source: KVHandleSource): KVStorage 
       return run("list", storage => kvListPage(storage, options), ["KV_INVALID_CURSOR"])
     },
     async set(key, value, options) {
+      const error = kvKeyError([key])
+      if (error) return [error, undefined]
       const unsupported = metadataUnsupported(options)
       if (unsupported) return [unsupported, undefined]
-      return keyed("set", [key], async (storage) => {
+      return run("set", async (storage) => {
         const write = kvWriteOptions("set", options)
         return storage.setItem(key, value, Object.keys(write).length === 0 ? undefined : write)
       }, kvSetCodes)
     },
     async setMany(entries, options) {
+      const error = kvKeyError(Array.isArray(entries) ? entries.map(entry => Reflect.get(Object(entry), "key")) : entries)
+      if (error) return [error, undefined]
       const unsupported = metadataUnsupported(options)
       if (unsupported) return [unsupported, undefined]
-      return keyed("setMany", Array.isArray(entries) ? entries.map(entry => Reflect.get(Object(entry), "key")) : entries, async (storage) => {
+      return run("setMany", async (storage) => {
         const write = kvWriteOptions("setMany", options)
         return storage.setMany(entries, Object.keys(write).length === 0 ? undefined : write)
       }, kvSetCodes)
     },
     async setIfAbsent(key, value, options) {
-      return atomic("setIfAbsent", key, async storage => driverMethod(storage.setIfAbsentItem, "setIfAbsent")(key, value, kvWriteOptions("setIfAbsent", options).ttl), ["KV_INVALID_OPTION", "KV_INVALID_TTL", "KV_INVALID_VALUE"])
+      return atomic("setIfAbsent", key, async storage => driverMethod(storage.setIfAbsentItem, "setIfAbsent")(key, value, kvWriteOptions("setIfAbsent", options).ttl), [...kvKeyLimitCodes, "KV_INVALID_OPTION", "KV_INVALID_TTL", "KV_INVALID_VALUE"])
     },
     async ttl(key) {
-      const error = kvInvalidKeyError([key])
+      const error = kvKeyError([key])
       if (error) return [error, undefined]
       const storage = await source.storage(name)
       const capabilities = source.capabilities(name)

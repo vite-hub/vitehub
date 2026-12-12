@@ -6,6 +6,7 @@ import { agentInstructionSources, resolveAgentInstructions } from "./agent-instr
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { assertWorkspaceRules, listMaterializedWorkspaceEntries, listMaterializedWorkspaceSourceEntries, normalizeWorkspaceSourcesMetadata, readWorkspaceSourceMaterializationStatus, workspaceSourceGrantPaths, type WorkspaceSourceMetadata } from "@vite-hub/workspace/source-metadata"
 import {
+  getViteHubErrorShape,
   noExecutionAuthority,
   normalizeExecutionAuthority,
   unknownExecutionAuthority,
@@ -1575,7 +1576,10 @@ function readLocalWorkspaceInstructions<
       const content = fs.readFileSync(file, "utf8").trim()
       if (content) return content
     }
-    catch {}
+    catch (error) {
+      if (isRuntimeRecord(error) && (error.code === "ENOENT" || error.code === "ENOTDIR")) continue
+      console.warn("[vitehub] Could not read a local Workspace AGENTS.md file.")
+    }
   }
 }
 
@@ -1616,7 +1620,12 @@ export async function resolveWorkspaceAgentDefaultInstructions<
   try {
     content = (await workspace.fs.readFile(colocatedAgentInstructionsWorkspacePath as never)).trim()
   }
-  catch {}
+  catch (error) {
+    if (getViteHubErrorShape(error)?.code !== "WORKSPACE_NOT_FOUND") {
+      console.warn("[vitehub] Could not read colocated Workspace Agent instructions.")
+    }
+    return undefined
+  }
   if (!content) return undefined
 
   return content

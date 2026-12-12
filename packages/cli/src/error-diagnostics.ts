@@ -83,6 +83,10 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Check the network and the npm registry in `npm_config_registry`, then run `vitehub update` again.",
       why: ({ status, url }: { status?: unknown, url?: unknown }) => `The request to ${String(url)} failed (${String(status)}). Nothing was changed.`,
     },
+    SETUP_CMS_STORE_MANUAL: {
+      fix: ({ file }: { file: string }) => `Edit ${file} to select an editable store, or add an editable collection with \`collections\`. See https://vitehub.dev/docs/cms.`,
+      why: ({ file }: { file: string }) => `ViteHub could not detect an editable CMS store in the existing Content Definition at ${file}. ViteHub never overwrites it.`,
+    },
     SETUP_CONFIG_NOT_LITERAL: {
       fix: "Write the options as an object literal, such as `vitehub({ kv: true })`, or edit the config by hand.",
       why: ({ file, reason }: { file?: unknown, reason?: unknown }) => `The vitehub() options in ${String(file)} cannot be read without running the config (${String(reason)}).`,
@@ -136,6 +140,10 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SETUP_FEATURE_IN_USE: {
       fix: "Delete or move the files in `references`, then run the command again. Pass --force to turn the feature off and keep the files.",
       why: ({ features, references }: { features?: unknown, references?: unknown }) => `The app still uses ${String(features)}:\n${String(references)}`,
+    },
+    SETUP_INIT_FROM_INVALID: {
+      fix: "Check the link or the zip, then run the command again. Nothing was written. A link with a damaged #code is refused so that your edits are never dropped without notice.",
+      why: ({ from, reason }: { from?: unknown, reason?: unknown }) => `ViteHub cannot read the project in ${String(from)}. ${String(reason)}`,
     },
     SETUP_INIT_TEMPLATE_DIR: {
       fix: "Choose a new or empty folder for the template. To add ViteHub to the app that is there, run `vitehub init` without --template.",

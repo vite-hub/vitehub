@@ -1,6 +1,6 @@
 import { accountOf } from "../canonical.ts"
 
-let known: string | null = null
+let identity: { account: string | null | undefined } = { account: undefined }
 
 const provisionalPrefix = "user:"
 
@@ -14,14 +14,19 @@ function isProvisionalAccount(account: string | null): boolean {
 
 /** The account of the user that `setSyncUser()` named, or `null`. */
 function knownAccount(): string | null {
-  return known
+  return identity.account ? provisionalAccount(identity.account) : null
+}
+
+/** A new object for each identity transition, including a return to the same user. */
+function syncIdentity() {
+  return identity
 }
 
 function setKnownUser(userId: string | null): boolean {
-  const next = userId === null ? null : provisionalAccount(accountOf(userId))
-  if (known === next) return false
-  known = next
+  const account = userId === null ? null : accountOf(userId)
+  if (identity.account === account) return false
+  identity = { account }
   return true
 }
 
-export { isProvisionalAccount, knownAccount, provisionalAccount, setKnownUser }
+export { isProvisionalAccount, knownAccount, provisionalAccount, setKnownUser, syncIdentity }

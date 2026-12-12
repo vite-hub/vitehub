@@ -122,7 +122,9 @@ export function renderSummary(input: { title: string, threads: ReadonlyArray<{ t
   try {
     origin = site ? new URL(site) : undefined
   }
-  catch {}
+  catch {
+    // Malformed thread context URLs leave the summary without a base origin.
+  }
   const rows = threads.map(({ thread, url, failed }) => {
     const first = thread.messages[0]
     const text = cell(unlinked(headline(first?.body ?? "")))

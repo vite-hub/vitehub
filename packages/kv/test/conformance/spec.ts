@@ -117,6 +117,14 @@ export function defineKVConformance(host: KVConformanceHost): void {
       expect(error?.code).toBe("KV_INVALID_KEY")
     })
 
+    it("returns KV_KEY_TOO_LONG for a key above 512 UTF-8 bytes", async () => {
+      const key = "k".repeat(513)
+      const [setError] = await kv.set(key, "value")
+      expect(setError?.code).toBe("KV_KEY_TOO_LONG")
+      const [getError] = await kv.get(key)
+      expect(getError?.code).toBe("KV_KEY_TOO_LONG")
+    })
+
     it.runIf(host.expiry !== undefined)("expires a key after its ttl", async () => {
       const ttl = host.expiry ?? 1
       await kv.set("ttl:short", "a", { ttl: `${ttl}s` })

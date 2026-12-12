@@ -123,13 +123,11 @@ async function loadLog(): Promise<void> {
 watch([filter, ownerFilter, webhookFilter], () => void loadLog());
 
 const now = ref(Date.now());
-let clock: ReturnType<typeof setInterval> | undefined;
-let dueReload: ReturnType<typeof setTimeout> | undefined;
-watch(() => pending.value.length > 0, (waiting) => {
-  if (clock) clearInterval(clock);
-  clock = undefined;
+watch(() => pending.value.length > 0, (waiting, _previous, onCleanup) => {
   now.value = Date.now();
-  if (waiting) clock = setInterval(() => (now.value = Date.now()), 1_000);
+  if (!waiting) return;
+  const clock = setInterval(() => (now.value = Date.now()), 1_000);
+  onCleanup(() => clearInterval(clock));
 }, { immediate: true });
 
 const nextChange = computed(() => {
@@ -139,11 +137,10 @@ const nextChange = computed(() => {
     return soonest === undefined || at < soonest ? at : soonest;
   }, undefined);
 });
-watch([nextChange, loading, deliveriesLoading], ([at, listsLoading, logLoading]) => {
-  if (dueReload) clearTimeout(dueReload);
-  dueReload = undefined;
+watch([nextChange, loading, deliveriesLoading], ([at, listsLoading, logLoading], _previous, onCleanup) => {
   if (at === undefined || listsLoading || logLoading) return;
-  dueReload = setTimeout(() => void load(), Math.min(Math.max(0, at - Date.now()) + 3_000, 2 ** 31 - 1));
+  const dueReload = setTimeout(() => void load(), Math.min(Math.max(0, at - Date.now()) + 3_000, 2 ** 31 - 1));
+  onCleanup(() => clearTimeout(dueReload));
 });
 
 const filterItems = webhookLogFilters.map(value => ({ label: value === "all" ? "All" : webhookStateStatus(value).label, value }));
@@ -251,8 +248,6 @@ onBeforeUnmount(() => {
   request?.abort();
   logRequest?.abort();
   openRequest?.abort();
-  if (clock) clearInterval(clock);
-  if (dueReload) clearTimeout(dueReload);
 });
 </script>
 

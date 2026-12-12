@@ -20,6 +20,7 @@ const [
   channelsVite,
   cmsVite,
   commentsVite,
+  compressVite,
   connectionsVite,
   contentVite,
   daemonVite,
@@ -52,6 +53,7 @@ const [
   importOptionalOwner("@vite-hub/channels", () => import("@vite-hub/channels/vite")),
   importOptionalOwner("@vite-hub/cms", () => import("@vite-hub/cms/vite")),
   importOptionalOwner("@vite-hub/comments", () => import("@vite-hub/comments/vite")),
+  importOptionalOwner("@vite-hub/compress", () => import("@vite-hub/compress/vite")),
   importOptionalOwner("@vite-hub/connections", () => import("@vite-hub/connections/vite")),
   importOptionalOwner("@vite-hub/content", () => import("@vite-hub/content/vite")),
   importOptionalOwner("@vite-hub/daemon", () => import("@vite-hub/daemon/vite")),
@@ -86,6 +88,7 @@ export const ownerModules = {
   channelsVite,
   cmsVite,
   commentsVite,
+  compressVite,
   connectionsVite,
   contentVite,
   daemonVite,
@@ -135,6 +138,11 @@ export function hasWebhooksDirectory(projectRoot: string, serverDirs: readonly s
   return (serverDirs ?? ["server"]).some(directory => existsSync(resolve(projectRoot, directory, "webhooks")))
 }
 
+function asResolvedViteHubConfig<T extends object>(config: T): T & { [VITEHUB_PROJECT_ROOT]?: string, [VITEHUB_SERVER_DIRS]?: string[] } {
+  // SAFETY: The resolved config keeps ViteHub's shared keys from the config hook.
+  return config as T & { [VITEHUB_PROJECT_ROOT]?: string, [VITEHUB_SERVER_DIRS]?: string[] }
+}
+
 /**
  * Comments, Forms, Sync, Webhooks, and Content are on when the app has `server/comments.ts`, `server/forms/`,
  * `server/sync/`, `server/webhooks/`, or `server/content.ts`. A `server/content.ts` whose `defineContent()` has
@@ -145,8 +153,7 @@ export function optionalOwnerEntriesPlugin(options: { database?: boolean } = {})
   return {
     name: "vite-hub/optional-owner-entries",
     async configResolved(config) {
-      // SAFETY: The resolved config keeps ViteHub's shared keys from the config hook.
-      const viteConfig = config as typeof config & { [VITEHUB_PROJECT_ROOT]?: string, [VITEHUB_SERVER_DIRS]?: string[] }
+      const viteConfig = asResolvedViteHubConfig(config)
       const projectRoot = viteConfig[VITEHUB_PROJECT_ROOT] ? resolve(viteConfig[VITEHUB_PROJECT_ROOT]) : resolveViteHubProjectRoot(config.root)
       const serverDirs = viteConfig[VITEHUB_SERVER_DIRS]
       const content = await findContentEntry({ projectRoot, serverDirs: serverDirs?.slice() })
@@ -176,8 +183,7 @@ export function commentsOffPlugin(): Plugin {
   return {
     name: "vite-hub/comments-off",
     configResolved(config) {
-      // SAFETY: The resolved config keeps ViteHub's shared keys from the config hook.
-      const viteConfig = config as typeof config & { [VITEHUB_PROJECT_ROOT]?: string, [VITEHUB_SERVER_DIRS]?: string[] }
+      const viteConfig = asResolvedViteHubConfig(config)
       const projectRoot = viteConfig[VITEHUB_PROJECT_ROOT] ? resolve(viteConfig[VITEHUB_PROJECT_ROOT]) : resolveViteHubProjectRoot(config.root)
       const file = findServerEntry(projectRoot, viteConfig[VITEHUB_SERVER_DIRS], "comments")
       if (file) throw viteHubErrorDiagnostics.VITE_HUB_B0019({ message: `[vitehub] \`comments: false\` turns Comments off, but the app has ${file}. Remove the file, or remove \`comments: false\`.` })
@@ -189,6 +195,7 @@ const ownerFacadeFeatures = new Map<string, OptionalFeature>(Object.entries({
   "blob": "blob",
   "browser": "browser",
   "channels": "channels",
+  "compress": "compress",
   "connections": "connections",
   "console/ui": "console ui",
   "choices": "choices",

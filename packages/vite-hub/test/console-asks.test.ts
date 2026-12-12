@@ -81,6 +81,7 @@ const notAsks: NotAsk[] = [
   {
     file: "components/console-session-code-preview.vue",
     ask: "<pre>",
+    count: 2,
     reason: "Value viewer for code in an Agent session.",
   },
   {

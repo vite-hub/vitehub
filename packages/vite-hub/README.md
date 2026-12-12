@@ -40,6 +40,7 @@ To install by hand, add the packages in this table before you enable the feature
 | `browser` | `@vite-hub/browser` |
 | `channels` | `@vite-hub/channels`, and `@vite-hub/agent` for built-in adapters from `vite-hub/channels/adapters` |
 | `server/comments.ts` | `@vite-hub/comments` |
+| `compress` | `@vite-hub/compress` |
 | `connections` | `@vite-hub/connections @vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | Console with Agents | `@libsql/client drizzle-orm@1.0.0-rc.6` |
 | `vite-hub/console/ui` | `@vite-hub/ui @json-render/core @json-render/vue @vueuse/core` |
@@ -149,7 +150,7 @@ vitehub({
 
 See [Runtime and host support](https://vitehub.dev/docs/frameworks-hosts/support-matrix) for the providers, limitations, and proof available on each host.
 
-A Database Definition in `server/databases/` turns Database on when `database` is unset. `database: false` keeps it off. With Database off, importing `vite-hub/database` or `@vite-hub/database` fails the build, and `vitehub database` reports that Database is disabled. Pass Database options as `vitehub({ database: { ... } })`. A separate `hubDatabase()` in `plugins` fails the config with `VITE_HUB_DATABASE_PLUGIN_CONFLICT`. To turn Database on without options, set `database: true` to turn Database on explicitly, for example for a Definition in `src/database.ts`.
+A Database Definition in `server/databases/` enables Database automatically when `database` is unset; `database: false` disables it (imports of `vite-hub/database` or `@vite-hub/database` fail the build, and `vitehub database` reports it disabled). Configure options via `vitehub({ database: { ... } })`, or set `database: true` explicitly (for example for `src/database.ts`). Adding `hubDatabase()` manually to `plugins` fails with `VITE_HUB_DATABASE_PLUGIN_CONFLICT`.
 
 If a build reports `INTERNAL_R0002`, the fix names the hosts that provide the capability and tells you how to turn it off or which import to remove. It also lists a driver option when one is available, such as `sandbox: { tasks: { driver: "vercel" } }` on Node or `blob: { driver: "s3", bucket: "my-bucket" }` on Deno.
 

@@ -8,7 +8,7 @@ icon: i-lucide-circle-alert
 
 ## Definitions
 
-- A project has one Content file. A second `content.ts` (or `.js`, `.mjs`, `.cjs`, `.mts`, `.cts`) in any server directory fails route generation with `SOURCE_B0007`. The file must export `content`, else generation fails with `SOURCE_B0008`.
+- A project has one Content file. A second `content.ts` (or `.js`, `.mjs`, `.cjs`, `.mts`, `.cts`) in any server directory fails route generation with `SOURCE_B0007`. Use `export default defineContent({ ... })`; without a default export, route generation fails with `SOURCE_B0008`.
 - Define `source` or `sources`, not both.
 - `plugins` takes Comark Content plugins. A Comark parse plugin there throws an error. Pass it in `markdown.plugins`.
 - Each of these throws an error with its own code: `collections` without `workspace` when `@vite-hub/cms` is not installed, `store` with `workspace`, `extends` (`CONTENT_EXTENDS_REMOVED`), a collection not made by `documents()`, a collection named like a Source, a `route` other than `true` or `false` (`route: 'public'` names `access: 'public'` in its message), an `access` other than `'public'`, or a `github()` Source without `authorize` that `/api/content/**`, an SEO route other than `robots`, or `previews` would serve, unless `access` is `'public'`.

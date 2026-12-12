@@ -8,24 +8,24 @@ const spec: ChatSpec = {
   "files": [
     {
       "path": "server/agents/review.ts",
-      "code": "import { codexDriver, defineAgent } from \"vite-hub/agent\"\nimport { github } from \"vite-hub/channels/adapters\"\n\nexport default defineAgent({\n  description: \"Reviews pull requests.\",\n  channels: {\n    github: github({\n      app: true,\n      pullRequest: { reconcile: { events: [\"opened\"] } },\n    }),\n  },\n  driver: codexDriver(),\n  workspace: { mode: \"write\" },\n})"
+      "code": "import { codexDriver, defineAgent } from 'vite-hub/agent'\nimport { github } from 'vite-hub/channels/adapters'\n\nexport default defineAgent({\n  description: 'Reviews pull requests.',\n  channels: {\n    github: github({\n      app: true,\n      pullRequest: { reconcile: { events: ['opened'] } },\n    }),\n  },\n  driver: codexDriver(),\n  workspace: { mode: 'write' },\n})"
     }
   ],
   "config": {
     "nuxt": "export default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n})",
-    "vite": "import { defineConfig } from \"vite\"\nimport { vitehub } from \"vite-hub\"\n\nexport default defineConfig({\n  plugins: [vitehub()],\n})"
+    "vite": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig({\n  plugins: [vitehub()],\n})"
   },
   "code": [
     {
       "path": "server/agents/review.ts",
       "lines": [
         "export default defineAgent({",
-        "  description: \"Reviews pull requests.\",",
+        "  description: 'Reviews pull requests.',",
         "  channels: {",
         "      app: true,",
-        "      pullRequest: { reconcile: { events: [\"opened\"] } },",
+        "      pullRequest: { reconcile: { events: ['opened'] } },",
         "  driver: codexDriver(),",
-        "  workspace: { mode: \"write\" },",
+        "  workspace: { mode: 'write' },",
         "})"
       ]
     }

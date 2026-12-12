@@ -1246,7 +1246,9 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
           try {
             token = parseToken(secret.unseal(), input.name)
           }
-          catch {}
+          catch {
+            // Unparseable stored token still allows deleting the local connection record.
+          }
           const service = token?.bluesky?.service
           const endpoint = service ? `${service}/xrpc/com.atproto.server.deleteSession` : token?.bluesky ? undefined : revocationEndpoint
           if (token && endpoint) {
@@ -1329,7 +1331,9 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
           preserve = typeof why === "string" && typeof code === "string" && !why.includes(key) && !code.includes(key)
         }
       }
-      catch {}
+      catch {
+        // Error inspection failures fall back to the sanitized provider failure below.
+      }
       if (preserve) throw error
       throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ problem: "verify", provider: provider.id })
     }

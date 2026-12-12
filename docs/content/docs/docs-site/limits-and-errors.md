@@ -8,14 +8,14 @@ icon: i-lucide-circle-alert
 
 ## Limits
 
-- **Nuxt only.** `@vite-hub/docs` is a Nuxt module. A Vite app without Nuxt cannot use it.
-- **One design.** There are no themes. Change the design with `app.config.ts`, CSS variables, or your own components. See [Design](/docs/docs-site/configure#design).
-- **Only folders are watched.** In development, the module watches `dir` and the folders in `sources`. Restart the app to see a change in another Source, such as `github()`: it gives its branch as it was when the app started or built. Sections are the folders under `base`, and a page belongs to one section.
-- **Pages are read at build time.** The manifest, agent copies, and routes come from the files at build time, so a production site does not see files added later. In development, a body change shows on the next page load. A new page, title, or order restarts the app.
-- **No page at `/docs` by default.** Without `content/docs/index.md`, `/docs` is not found and the Docs links open the first section.
-- **Search runs in the browser.** Each production page loads the whole index once it is idle, or when the dialog opens with Save-Data on. Each `h2` and `h3` is one entry. Titles rank first, then headings, then text.
-- **Comments need `vite-hub/nuxt`.** Threads live in a ViteHub Database. See [Comments](/docs/docs-site/configure#comments).
-- **The docs assistant** runs Codex on Node.js and a model-backed Driver on Cloudflare Workers, both on the ChatGPT plan. See the [assistant limits](/docs/docs-site/assistant#limits) for plan use, shell access, and the rate limit.
+- **Nuxt only.** `@vite-hub/docs` requires Nuxt and does not run in plain Vite apps.
+- **One design.** Customize visuals via `app.config.ts`, CSS variables, or component overrides rather than themes. See [Design](/docs/docs-site/configure#design).
+- **Only local folders watch for changes.** Dev watches `dir` and folder `sources`; restart the server to refresh remote sources such as `github()`. Sections map to folders under `base`, and each page belongs to one section.
+- **Build-time pages.** Production builds bake the manifest, agent resources, and routes from build-time files. In dev, body edits show on reload; adding pages or changing titles/order restarts the server.
+- **No default `/docs` page.** Without `content/docs/index.md`, `/docs` returns 404 and nav links open the first section.
+- **Browser search.** Production pages load the search index on idle (or on dialog open with Save-Data enabled). Each `h2` and `h3` is one entry, ranked by title, headings, then text.
+- **Comments require `vite-hub/nuxt`.** Threads store in a ViteHub Database. See [Comments](/docs/docs-site/configure#comments).
+- **Docs assistant.** Runs Codex on Node.js and a model-backed Driver on Cloudflare Workers, both using the ChatGPT plan. See [assistant limits](/docs/docs-site/assistant#limits).
 
 ## Errors
 

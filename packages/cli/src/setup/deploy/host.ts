@@ -400,7 +400,9 @@ export function lastJsonObject(text: string): Record<string, unknown> | undefine
       const value: unknown = JSON.parse(text.slice(start))
       if (isRecord(value)) return value
     }
-    catch {}
+    catch {
+      // Earlier braces in command output may not start valid JSON; try the next one.
+    }
   }
 }
 

@@ -484,7 +484,9 @@ export function git(options: GitCapabilityOptions = {}): AgentCapabilityDefiniti
             try {
               await session.close()
             }
-            catch {}
+            catch {
+              // Keep the original error when cleanup session close also fails.
+            }
             throw error
           }
         }).catch((error) => {

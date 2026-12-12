@@ -93,7 +93,7 @@ afterEach(async () => {
 
 const testHostLogin = "repair-bot";
 
-async function fixture(autoMerge = false, discovered = false, preset: { number?: number; resolveAfterPush?: string; operationInputs?: Record<string, unknown>[]; expectedOperationErrorAt?: number; operationCount?: number; inboxPath?: string; activityBarrier?: Promise<void>; verifyHostIdentity?: boolean; allowOperationAfterAdmission?: boolean; remoteSandbox?: boolean; sandboxCheckout?: boolean; sandbox?: boolean; actionsDenied?: boolean; admission?: () => Promise<Pick<BabysitterAdmissionResult, "accepting" | "hostOnly" | "reason" | "retryAt" | "detail">>; agentName?: string; result?: Record<string, unknown>; merge?: unknown; driver?: string; mergeableState?: string; title?: string; draft?: boolean; authorAssociation?: string; baseBranchHead?: string; base?: string; parents?: unknown[]; postPushGraceMs?: number; providerRetryDelayMs?: number; mentionAllowlist?: string[]; options?: Record<string, unknown>; driverEnv?: Record<string, string>; gitWorkspace?: boolean; placement?: BabysitterPlacement; workspaces?: PullRequestWorkspaces; repositories?: BabysitterRepositories; hostCapacity?: Parameters<typeof createBabysitterRuntime>[0]["hostCapacity"]; concurrency?: number; workerCapacity?: AgentDriverCapacityOptions } = {}) {
+async function fixture(autoMerge = false, discovered = false, preset: { number?: number; resolveAfterPush?: string; operationInputs?: Record<string, unknown>[]; expectedOperationErrorAt?: number; operationCount?: number; inboxPath?: string; activityBarrier?: Promise<void>; verifyHostIdentity?: boolean; allowOperationAfterAdmission?: boolean; remoteSandbox?: boolean; sandboxCheckout?: boolean; sandbox?: boolean; actionsDenied?: boolean; admission?: () => Promise<Pick<BabysitterAdmissionResult, "accepting" | "hostOnly" | "reason" | "retryAt" | "detail">>; agentName?: string; result?: Record<string, unknown>; merge?: unknown; driver?: string; mergeableState?: string; title?: string; draft?: boolean; authorAssociation?: string; baseBranchHead?: string; base?: string; parents?: unknown[]; stack?: unknown; postPushGraceMs?: number; providerRetryDelayMs?: number; mentionAllowlist?: string[]; options?: Record<string, unknown>; driverEnv?: Record<string, string>; gitWorkspace?: boolean; placement?: BabysitterPlacement; workspaces?: PullRequestWorkspaces; repositories?: BabysitterRepositories; hostCapacity?: Parameters<typeof createBabysitterRuntime>[0]["hostCapacity"]; concurrency?: number; workerCapacity?: AgentDriverCapacityOptions } = {}) {
   const number = preset.number ?? 12;
   const others = new Map<number, string>();
   const root = await mkdtemp(join(tmpdir(), "vitehub-babysitter-preset-"));
@@ -148,6 +148,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
     base: { sha: baseHead, ref: preset.base ?? "main", repo: { full_name: "acme/app", default_branch: "main", owner: { login: "acme" } } },
     html_url: `https://github.com/acme/app/pull/${n}`,
     mergeable_state: others.get(n) ?? preset.mergeableState ?? "clean",
+    ...preset.stack ? { stack: preset.stack } : {},
   });
   const pageInfo = { hasNextPage: false, endCursor: null };
   const graphSnapshot = (n = number) => ({
@@ -364,7 +365,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
     })] as never,
     options: { filter: { labels: { allow: ["repair"] } }, merge: (preset.merge ?? (autoMerge ? "auto" : false)) as false, ...(preset.driver ? { driver: preset.driver as "codex" } : {}), ...(preset.mentionAllowlist ? { mentionAllowlist: preset.mentionAllowlist } : {}), ...(placement ? { placement } : {}), ...(preset.verifyHostIdentity ? { status: { comment: false, checkRun: false } } : {}), ...preset.options },
     ...(preset.sandbox ? { sandbox: { runtime: "trusted-host" as const, requires: ["sh"], ...(preset.sandboxCheckout ? { checkout: { remote: "https://github.com/acme/other.git", ref: "main", sha: "d".repeat(40) } } : {}) } } : {}),
-    driver: codexDriver({ ...(preset.sandbox || preset.placement ? { providerSettings: { binaryPath: "/bin/true" } } : {}), ...(preset.workerCapacity ? { capacity: preset.workerCapacity } : {}), env: { GH_TOKEN: "must-not-leak", OPENAI_API_KEY: "provider-only", ...preset.driverEnv } }),
+    driver: codexDriver({ model: "regular-model", ...(preset.sandbox || preset.placement ? { providerSettings: { binaryPath: "/bin/true" } } : {}), ...(preset.workerCapacity ? { capacity: preset.workerCapacity } : {}), env: { GH_TOKEN: "must-not-leak", OPENAI_API_KEY: "provider-only", ...preset.driverEnv } }),
   }), "Preserve the documented API contract.");
   const runtime = createBabysitterRuntime({
     agent: discovered ? await loadAgent("babysitter", { babysitter: async () => ({ default: agent }) }) : agent,
@@ -386,6 +387,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
   const passes: Array<{ tools: string[]; descriptions: Record<string, string | undefined>; schemas: Record<string, unknown>; prompt: string; session: string; instructions: string; runtimeMode: string | undefined; approvalPolicy: string | undefined; install?: string; environment?: NodeJS.ProcessEnv }> = [];
   const operationResults: unknown[] = [];
   const cwds: Array<string | undefined> = [];
+  const models: Array<string | undefined> = [];
   let operation: "refreshDependencies" | "checkDependencies" | "readFeedback" | "readRepairState" | "resolveReviewThread" | "commitRepair" | "pushRepair" | "requestAutoMerge" | "updatePullRequest" | "readBaseCheckEvidence" | "readBaseCheckLogs" | undefined;
   let operationArguments: Record<string, unknown> = {};
   createProviderRuntime.mockImplementation(async (options: { settings?: { launchArgs?: string }; environment?: NodeJS.ProcessEnv }) => {
@@ -405,8 +407,9 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
       close: async () => {},
       stopSession: async () => {},
       interruptTurn: async () => {},
-      startSession: async (input: { mcp?: typeof mcp, runtimeMode?: string, approvalPolicy?: string, threadId: string, cwd?: string }) => {
+      startSession: async (input: { mcp?: typeof mcp, runtimeMode?: string, approvalPolicy?: string, threadId: string, cwd?: string, model?: string }) => {
         cwds.push(input.cwd);
+        models.push(input.model);
         mcp = input.mcp ?? mcp;
         threadId = input.threadId;
         runtimeMode = input.runtimeMode;
@@ -511,6 +514,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
     reconcile,
     passes,
     cwds,
+    models,
     operationResults,
     errors,
     events,
@@ -1364,6 +1368,36 @@ describe("Babysitter preset runtime", () => {
       expect(childBase).toBe("main");
       expect(f.events).toHaveBeenCalledWith("babysitter.stack.children_retargeted", expect.objectContaining({ children: [13], base: "main" }));
       expect(f.command.mock.calls.some(([args]) => args.includes("repos/acme/app/pulls/12/merge-async"))).toBe(true);
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it.each(["same-stack", "external-trunk", "different-stack"])("handles branch cleanup for a native stack child: %s", async topology => {
+    const stack = { number: 3, size: 2, position: 1, base: { ref: "main", sha: "c".repeat(40) } };
+    const f = await fixture(false, false, { merge: "direct", stack: topology === "external-trunk" ? undefined : stack });
+    const command = f.command.getMockImplementation()!;
+    const headRef = f.pr().head.ref;
+    f.command.mockImplementation(async (args, request) => {
+      if (args.includes("repos/acme/app")) {
+        const repository = JSON.parse((await command(args, request)).stdout);
+        return { stdout: JSON.stringify({ ...repository, delete_branch_on_merge: true }), stderr: "" };
+      }
+      const path = args.find(arg => arg.startsWith("repos/")) ?? "";
+      if (path.includes("pulls?") && path.includes("state=open") && path.includes(`base=${encodeURIComponent(headRef)}`)) {
+        return { stdout: JSON.stringify({ number: 13, state: "open", base: { ref: headRef }, head: { ref: "child", repo: { full_name: "acme/app" } },
+          stack: topology === "same-stack" ? { ...stack, position: 2 } : { ...stack, number: 4, base: { ...stack.base, ref: headRef } } }), stderr: "" };
+      }
+      return command(args, request);
+    });
+    try {
+      await f.reconcile();
+      expect(f.command.mock.calls.some(([args]) => args.includes("-X") && args.includes("PATCH"))).toBe(false);
+      expect(f.events).not.toHaveBeenCalledWith("babysitter.stack.children_retargeted", expect.anything());
+      expect(f.command.mock.calls.some(([args]) => args.includes("repos/acme/app/pulls/12/merge-async"))).toBe(topology === "same-stack");
+      if (topology !== "same-stack") {
+        const snapshot = await f.runtime.inbox.get("acme/app", 12);
+        expect(snapshot?.wait).toMatchObject({ kind: "external", reason: "native-stack-trunk" });
+        expect(snapshot?.lastResult).toContain("rebase the stack for PR #13");
+      }
     } finally { await f.runtime.inbox.close(); }
   });
 
@@ -3032,21 +3066,42 @@ describe("Babysitter preset runtime", () => {
 
   describe("a failure on the Babysitter's own repair push", () => {
     const testedBase = "d".repeat(40);
+    const registerRepair = async (f: Awaited<ReturnType<typeof fixture>>) => {
+      await f.runtime.inbox.seed("acme/app", f.pr());
+      const [claim] = await f.runtime.inbox.claim(1);
+      await f.runtime.inbox.registerProspectivePush(claim!, f.pr().head.sha, { parent: "e".repeat(40), hostOnly: true });
+      await f.runtime.inbox.release(claim!);
+    };
     const ownRepairFixture = async (runs: Parameters<typeof headCheckRuns>[1], baseAhead = 1, ciRecovery = false) => {
       const f = await fixture(false, false, { merge: "direct", options: { ciRecovery } });
       headCheckRuns(f, runs, {
         "repos/acme/app/actions/runs/7": { id: 7, event: "pull_request", head_sha: "a".repeat(40), status: "in_progress", run_attempt: 1, run_started_at: new Date().toISOString(), created_at: new Date().toISOString(), pull_requests: [{ number: 12, base: { ref: "main", sha: testedBase } }] },
         [`repos/acme/app/compare/${testedBase}...main`]: { ahead_by: baseAhead, behind_by: 0 },
       });
-      await f.runtime.inbox.seed("acme/app", f.pr());
-      const [claim] = await f.runtime.inbox.claim(1);
-      await f.runtime.inbox.registerProspectivePush(claim!, f.pr().head.sha, { parent: "e".repeat(40), hostOnly: true });
-      await f.runtime.inbox.release(claim!);
+      await registerRepair(f);
       const startCheckout = vi.fn(() => { throw new DOMException("Stop before starting the worker", "AbortError"); });
       f.onCheckout(startCheckout);
       return { ...f, startCheckout };
     };
     const updates = (f: Awaited<ReturnType<typeof fixture>>) => f.command.mock.calls.filter(([args]) => args.includes("repos/acme/app/pulls/12/update-branch"));
+
+    it("uses failedRepairModel only for a failing repair pushed by this host", async () => {
+      for (const ownPush of [true, false]) {
+        const f = await fixture(false, false, { options: { ciRecovery: false, failedRepairModel: "retry-model" } });
+        headCheckRuns(f, [{ id: 1, name: "test", status: "completed", conclusion: "failure" }]);
+        try {
+          if (ownPush) await registerRepair(f);
+          await f.reconcile();
+          const model = ownPush ? "retry-model" : "regular-model";
+          expect(f.models).toEqual([model]);
+          expect(f.events).toHaveBeenCalledWith("babysitter.owner.finished", expect.objectContaining({ model }));
+        } finally { await f.runtime.inbox.close(); }
+      }
+    });
+
+    it("rejects a blank failedRepairModel", () => {
+      expect(() => defineAgent({ extends: babysitter, options: { failedRepairModel: " " } })).toThrow(/failedRepairModel must be/);
+    });
 
     it("repairs it at once instead of a retest on the newer base", async () => {
       const f = await ownRepairFixture([{ id: 1, name: "test", status: "completed", conclusion: "failure" }]);
@@ -3161,9 +3216,9 @@ describe("Babysitter preset runtime", () => {
 
   describe("merge.foldStacks", () => {
     const parent = { number: 7, state: "open", head: { ref: "feat/parent", sha: "d".repeat(40), repo: { full_name: "acme/app", owner: { login: "acme" } } }, base: { ref: "main" } };
-    const stackChild = async (options: { merge?: unknown; deleteBranchOnMerge?: boolean; parents?: unknown[] } = {}) => {
+    const stackChild = async (options: { merge?: unknown; deleteBranchOnMerge?: boolean; parents?: unknown[]; stack?: unknown } = {}) => {
       const parents = options.parents ?? [parent];
-      const f = await fixture(false, false, { merge: options.merge ?? "direct", base: "feat/parent", parents });
+      const f = await fixture(false, false, { merge: options.merge ?? "direct", base: "feat/parent", parents, stack: options.stack });
       const command = f.command.getMockImplementation()!;
       let grandchildBase = "fix";
       f.command.mockImplementation(async (args, request) => {
@@ -3211,6 +3266,15 @@ describe("Babysitter preset runtime", () => {
 
     it("does not fold into a branch that two open pull requests own", async () => {
       const f = await stackChild({ parents: [parent, { ...parent, number: 8, base: { ref: "release" } }] });
+      try {
+        await f.reconcile();
+        expect(mergeRequest(f)).toBeUndefined();
+        expect((await f.runtime.inbox.get("acme/app", 12))?.wait?.reason).toBe("stack-parent");
+      } finally { await f.runtime.inbox.close(); }
+    });
+
+    it("waits for the parent instead of folding a child that GitHub keeps in a stack", async () => {
+      const f = await stackChild({ stack: { number: 3, size: 2, position: 2, base: { ref: "main", sha: "c".repeat(40) } } });
       try {
         await f.reconcile();
         expect(mergeRequest(f)).toBeUndefined();
@@ -3583,6 +3647,29 @@ describe("Babysitter preset runtime", () => {
       const patch = f.command.mock.calls.find(([args]) => args.includes("PATCH"));
       expect(patch?.[0]).toEqual(expect.arrayContaining(["repos/acme/app/pulls/12", "base=main"]));
       expect(createProviderRuntime).not.toHaveBeenCalled();
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("leaves the base of a PR that GitHub keeps in a stack for GitHub to move after its parent merged", async () => {
+    const parents = [{ state: "closed", merged_at: "2026-10-01T00:00:00Z", head: { ref: "feat/parent", repo: { owner: { login: "acme" } } }, base: { ref: "main" } }];
+    const f = await fixture(false, false, { base: "feat/parent", parents, stack: { number: 3, size: 2, position: 2, base: { ref: "main", sha: "c".repeat(40) } } });
+    try {
+      await f.reconcile();
+      expect(f.command.mock.calls.some(([args]) => args.includes("PATCH"))).toBe(false);
+      expect(createProviderRuntime).not.toHaveBeenCalled();
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("parks a native stack whose external trunk was merged but retained", async () => {
+    const parents = [{ state: "closed", merged_at: "2026-10-01T00:00:00Z", head: { ref: "feat/parent", repo: { owner: { login: "acme" } } }, base: { ref: "main" } }];
+    const f = await fixture(false, false, { base: "feat/parent", parents, stack: { number: 3, size: 2, position: 1, base: { ref: "feat/parent", sha: "c".repeat(40) } } });
+    try {
+      await f.reconcile();
+      expect(f.command.mock.calls.some(([args]) => args.includes("PATCH"))).toBe(false);
+      expect(createProviderRuntime).not.toHaveBeenCalled();
+      const snapshot = await f.runtime.inbox.get("acme/app", 12);
+      expect(snapshot?.wait).toMatchObject({ kind: "external", reason: "native-stack-trunk" });
+      expect(snapshot?.lastResult).toContain("rebase this stack onto main");
     } finally { await f.runtime.inbox.close(); }
   });
 

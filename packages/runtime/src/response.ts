@@ -1,5 +1,5 @@
 import { isRuntimeDiagnostic } from "./diagnostics.ts"
-import { isNativeError } from "./internal/runtime-type.ts"
+import { isNativeError, isRuntimeArrayBuffer, isRuntimeObject } from "./internal/runtime-type.ts"
 import { runtimeErrorDiagnostics } from "./error-diagnostics.ts"
 import { getViteHubErrorShape } from "./errors.ts"
 
@@ -18,8 +18,6 @@ export interface SerializedResponse {
   readonly url?: string
   readonly type?: "error" | "opaque" | "opaqueredirect"
 }
-
-import { isRuntimeObject } from "./internal/runtime-type.ts"
 
 interface BlobMethods {
   readonly body: () => ReadableStream
@@ -87,21 +85,6 @@ function getBlobMethods(value: unknown): BlobMethods | undefined {
   }
 }
 
-
-const arrayBufferByteLengthGetter = /* @__PURE__ */ prototypeGetter(ArrayBuffer, "byteLength")
-
-function isArrayBufferValue(value: unknown): value is ArrayBuffer {
-  if (!isRuntimeObject(value)) return false
-  try {
-    if (typeof arrayBufferByteLengthGetter !== "function") return false
-    arrayBufferByteLengthGetter.call(value)
-    return true
-  }
-  catch {
-    return false
-  }
-}
-
 const jsonHeaders = { "content-type": "application/json; charset=utf-8" }
 
 function hasWebBody(response: Response): boolean {
@@ -161,7 +144,7 @@ export function toResponse(value: unknown): Response {
   if (isResponse(value)) return hasWebBody(value) ? value : copyForeignResponse(value)
   if (isNativeError(value)) return errorResponse(value)
   if (value === undefined) return new Response(null, { status: 204 })
-  if (typeof value === "string" || value instanceof Blob || isArrayBufferValue(value) || ArrayBuffer.isView(value)) {
+  if (typeof value === "string" || value instanceof Blob || isRuntimeArrayBuffer(value) || ArrayBuffer.isView(value)) {
     // SAFETY: The guards admit only strings, Blob, ArrayBuffer, and views accepted by Response.
     return new Response(value as ConstructorParameters<typeof Response>[0])
   }

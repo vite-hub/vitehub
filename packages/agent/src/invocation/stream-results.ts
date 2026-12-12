@@ -134,7 +134,7 @@ export function resultWithUsageRecord(result: unknown, usageRecord: Extract<Stre
   }
   if (Object.isExtensible(result)) {
     try {
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+      // SAFETY: The extensibility check above permits assigning optional usage fields on this object.
       const record = result as { usage?: unknown, usageRecord?: unknown }
       record.usageRecord ??= usageRecord
       if (usageRecord.usage !== undefined) record.usage ??= usageRecord.usage
@@ -496,10 +496,8 @@ export function withStreamedResult(
           })
         }
         const explicitlyPhasedTextChunk = chunk && typeof chunk === "object"
-          // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-          && "phase" in chunk && (chunk as { phase?: unknown }).phase !== undefined
-          // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-          && "type" in chunk && ["text", "text-delta", "text-end", "text-start"].includes(String((chunk as { type?: unknown }).type))
+          && "phase" in chunk && chunk.phase !== undefined
+          && "type" in chunk && ["text", "text-delta", "text-end", "text-start"].includes(String(chunk.type))
         if (explicitlyPhasedTextChunk || (event?.type === "text-delta" && event.phase !== undefined)) {
           explicitTextPhaseSeen = true
           unphasedText = ""
@@ -513,7 +511,7 @@ export function withStreamedResult(
           else if (!explicitTextPhaseSeen && event.phase === undefined) unphasedText += event.text
         }
         const attachedUsageRecord = chunk && typeof chunk === "object" && "usageRecord" in chunk
-          // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+          // SAFETY: Stream chunks carrying usageRecord use the internal AgentUsageRecord shape.
           ? (chunk as { usageRecord?: AgentUsageRecord }).usageRecord
           : undefined
         usageRecord = event?.type === "usage"

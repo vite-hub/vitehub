@@ -129,9 +129,10 @@ export function scheduleTimerOccurrences(timer: ScheduleTimer): string[] {
   const start = Math.max(timer.window * scheduleTimerWindowMs, firstMinute)
   const end = (timer.window + 1) * scheduleTimerWindowMs
   const due: string[] = []
+  const record = { cron: timer.cron, id: timer.id, timeZone: timer.timeZone }
   for (let minute = start; minute < end; minute += minuteMs) {
     const scheduledAt = new Date(minute)
-    if (isScheduleDue({ cron: timer.cron, id: timer.id, timeZone: timer.timeZone }, scheduledAt)) due.push(scheduledAt.toISOString())
+    if (isScheduleDue(record, scheduledAt)) due.push(scheduledAt.toISOString())
   }
   return due
 }
