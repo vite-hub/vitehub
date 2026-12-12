@@ -611,7 +611,9 @@ function parseManifest(text: string | undefined) {
     const value = runtimeRecord(JSON.parse(text));
     if (value) return value;
   }
-  catch {}
+  catch {
+    // Invalid package.json syntax falls through to the diagnostic error below.
+  }
   throw sandboxErrorDiagnostics.SANDBOX_R0148({ message: "[vitehub] Sandbox toolchain cannot parse package.json as a JSON object." });
 }
 
