@@ -8,6 +8,7 @@ import type { ESTree, Rolldown } from "vite"
 
 import { isPlainObject } from "../object.ts"
 import { encodedAliasExactMarker, encodedAliasPrefixMarker, type ViteAlias } from "./bundle-options.ts"
+import { markdownTemplateRuntimeSpecifier, parseMarkdownTemplateRequest, renderMarkdownTemplateModule } from "./markdown-template.ts"
 import { moduleLanguage, walk } from "./ast-walk.ts"
 import { parseViteRawRequest, resolveViteRawSpecifier } from "./vite-raw.ts"
 
@@ -52,12 +53,9 @@ export interface BundleEsmEntryOptions {
 
 const viteRawPrefix = "\0vitehub-vite-raw:"
 const markdownTemplatePrefix = "\0vitehub-markdown-template:"
-const markdownTemplateFileSuffix = ".template.md"
-const markdownTemplateModuleQuery = "markdown-template"
 const skipMarkdownTemplateResolve = "vitehubSkipMarkdownTemplateResolve"
 const skipResolvedAlias = "vitehubSkipResolvedAlias"
 const resolvingViteAlias = "vitehubResolvingAlias"
-const markdownTemplateRuntimeSpecifier = "@vite-hub/markdown-template"
 
 /**
  * Vite 8 bundles with Rolldown, so the app already has it. Load the copy next to `vite`, or `vite/rolldown` with
@@ -391,27 +389,6 @@ function createViteAliasPlugin(aliases: BundleEsmEntryOptions["alias"], workingD
       return resolved
     },
   }
-}
-
-function parseMarkdownTemplateRequest(id: string): { path: string } | undefined {
-  if (id.includes("#")) return
-  const queryIndex = id.indexOf("?")
-  const path = id.split("?", 1)[0]!
-  if (queryIndex === -1) return path.endsWith(markdownTemplateFileSuffix) ? { path } : undefined
-  const query = id.slice(queryIndex + 1)
-  if (query !== markdownTemplateModuleQuery) return
-  return { path }
-}
-
-function renderMarkdownTemplateModule(template: string): string {
-  return [
-    `import { renderMarkdownTemplate as vitehubRenderMarkdownTemplate } from ${JSON.stringify(markdownTemplateRuntimeSpecifier)}`,
-    `const vitehubMarkdownTemplate = ${JSON.stringify(template)}`,
-    "export default function render(data = {}) {",
-    "  return vitehubRenderMarkdownTemplate(vitehubMarkdownTemplate, { data })",
-    "}",
-    "",
-  ].join("\n")
 }
 
 function createViteRawPlugin(rootDir: string | undefined, frameworkRuntime: boolean, workingDir: string): Plugin {

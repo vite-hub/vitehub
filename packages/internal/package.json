@@ -453,6 +453,11 @@
       "import": "./dist/build/esbuild.js",
       "default": "./dist/build/esbuild.js"
     },
+    "./build/markdown-template": {
+      "types": "./dist/build/markdown-template.d.ts",
+      "import": "./dist/build/markdown-template.js",
+      "default": "./dist/build/markdown-template.js"
+    },
     "./build/rolldown": {
       "types": "./dist/build/rolldown.d.ts",
       "import": "./dist/build/rolldown.js",
