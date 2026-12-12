@@ -2,7 +2,7 @@ import { viteHubPageToolsQuery } from "@vite-hub/internal/runtime/page-tools-sha
 import { CommentLayer, CommentPanel, CommentSelectionBar } from "@vite-hub/ui/comments"
 import { useComments } from "@vite-hub/ui/headless"
 import { createMotionList, installMotion, rollNumber } from "@vite-hub/ui/motion"
-import { ViteHubButton, ViteHubIcon } from "@vite-hub/ui/standalone/parts"
+import { ViteHubButton } from "@vite-hub/ui/standalone/parts"
 import standaloneCss from "@vite-hub/ui/standalone/styles.css?inline"
 import uiCss from "@vite-hub/ui/styles/comments.css?inline"
 import { computed, createApp, defineComponent, h, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, shallowRef, Teleport, toRaw, watch } from "vue"
@@ -10,7 +10,7 @@ import { computed, createApp, defineComponent, h, nextTick, onBeforeUnmount, onM
 import { createAnchor, fieldAttribute, fieldElementOf, selectorOf } from "../anchor.ts"
 import { anchorRange, createCommentsClient } from "../client.ts"
 import { commentsApiCan } from "../api-can.ts"
-import { commentsAgentPrompt, commentsPagePrompt, commentsT3CodeLink } from "../agent-prompt.ts"
+import { commentsAgentPrompt } from "../agent-prompt.ts"
 import { commentNoticeRoom, commentRoom, commentsApiRoute, commentsNoticeDefinition, commentsRealtimeDefinition, commentsRoute, normalizeCommentPage } from "../page.ts"
 import { readCommentsGuest, saveCommentsGuest } from "../guest.ts"
 import { api, createOverlayTransport, onOverlayBackendChange, overlayOutboxNamespace } from "./api.ts"
@@ -198,7 +198,6 @@ function isTyping(event: KeyboardEvent): boolean {
 
 const highlightPath = "m9 11-6 6v3h9l3-3M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"
 const editPath = "M21.17 6.81a1 1 0 0 0-3.98-3.98L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5zM15 5l4 4"
-const eyePath = "M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0M9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0"
 const eyeOffPath = "M10.73 5.08A10.43 10.43 0 0 1 12 5c4.97 0 8.9 3.06 9.94 6.65a1 1 0 0 1 0 .7 10.8 10.8 0 0 1-1.44 2.49M14.08 14.16a3 3 0 0 1-4.24-4.24M17.48 17.5a10.75 10.75 0 0 1-15.42-5.15 1 1 0 0 1 0-.7 10.75 10.75 0 0 1 4.45-5.14M2 2l20 20"
 const listPath = "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"
 const signOutPath = "m16 17 5-5-5-5M21 12H9M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"
@@ -356,7 +355,6 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
   const me = computed<CommentUser | undefined>(() => account() ?? (guest.value ? { id: `guest:${guest.value.id}`, name: guest.value.name, guest: true } : undefined))
   const pageCan = shallowRef(session?.can)
   const pageAgent = shallowRef(session?.agent)
-  const pageRepository = shallowRef(session?.repository)
   const canComment = computed(() => Boolean(pageCan.value?.comment))
   const canAttach = computed(() => canComment.value && session?.attachments !== false)
   const needsName = computed(() => canComment.value && !me.value)
@@ -439,10 +437,12 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     threads: threads.map(promptThread),
     ...(pageAgent.value ? { agent: pageAgent.value } : {}),
   })
-  async function copyPrompt(threads: readonly CommentThread[]) {
-    const copied = await navigator.clipboard?.writeText(commentsAgentPrompt(promptInput(threads))).then(() => true, () => false)
+  const writePrompt = (threads: readonly CommentThread[]) => navigator.clipboard?.writeText(commentsAgentPrompt(promptInput(threads))).then(() => true, () => false)
+  async function copyThreadPrompt(thread: CommentThread) {
+    const copied = await writePrompt([thread])
     showToast(copied ? { text: "Prompt copied. Paste it in your agent.", kind: "info" } : { text: "Could not copy the prompt. Allow clipboard access and try again.", kind: "error" })
   }
+  const copyPromptTitle = "Copy a prompt with the open comments for your agent"
   const deliveredOpenThreads = computed(() => state.openThreads.value.filter(thread => !thread.delivery))
   const canCopyPagePrompt = computed(() => !resolving.value && deliveredOpenThreads.value.length > 0)
   const pageCopied = ref(false)
@@ -450,36 +450,18 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
   async function copyPagePrompt() {
     if (!canCopyPagePrompt.value) return
     const navigation = navigations
-    const copied = await navigator.clipboard?.writeText(commentsPagePrompt(promptInput(deliveredOpenThreads.value))).then(() => true, () => false)
+    const copied = await writePrompt(deliveredOpenThreads.value)
     if (navigation !== navigations) return
     if (!copied) return showToast({ text: "Could not copy the prompt. Allow clipboard access and try again.", kind: "error" })
     pageCopied.value = true
     clearTimeout(pageCopiedTimer)
     pageCopiedTimer = setTimeout(() => (pageCopied.value = false), 1500)
   }
-  const t3CodeAction = (threads: readonly CommentThread[]): VNode => {
-    const link = commentsT3CodeLink(promptInput(threads), pageRepository.value)
-    return link
-      ? h(ViteHubButton, {
-          "aria-label": "Open in T3 Code",
-          color: "neutral",
-          "data-action": "open-in-t3-code",
-          label: "Open in T3 Code",
-          rel: "noopener noreferrer",
-          size: "xs",
-          target: "_blank",
-          title: "Open in T3 Code",
-          to: link,
-          variant: "ghost",
-        }, () => h(ViteHubIcon, { name: "i-lucide-arrow-up-right" }))
-      : h("small", "Too long for T3 Code. Copy the prompt instead.")
-  }
   const threadActions = ({ thread }: { thread: CommentThread }): VNode[] =>
     thread.status === "open" && !thread.delivery
-      ? [t3CodeAction([thread]), h(ViteHubButton, { color: "neutral", "data-action": "copy-prompt", icon: "i-lucide-copy", label: "Copy", onClick: () => void copyPrompt([thread]), size: "xs", variant: "ghost" })]
+      ? [h(ViteHubButton, { color: "neutral", "data-action": "copy-prompt", icon: "i-lucide-copy", label: "Copy prompt", onClick: () => void copyThreadPrompt(thread), size: "xs", variant: "ghost" })]
       : []
   const listActions = (): VNode[] => {
-    const threads = deliveredOpenThreads.value
     return panelStatus.value === "open" && canCopyPagePrompt.value
       ? [
           h(ViteHubButton, {
@@ -490,14 +472,12 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
             label: pageCopied.value ? "Copied" : "Copy prompt",
             onClick: () => void copyPagePrompt(),
             size: "xs",
-            title: copyPromptTitle(),
+            title: copyPromptTitle,
             variant: "ghost",
           }),
-          t3CodeAction(threads),
         ]
       : []
   }
-  const copyPromptTitle = () => pageAgent.value ? "Copy a prompt that sends your agent to these comments in the ViteHub Console" : "Copy a prompt with the open comments for your agent"
   const delivery = ({ delivery: { status, error }, retry }: CommentStatusSlotScope): VNode[] => {
     const failed = status === "failed"
     const held = error?.status === 401 || error?.status === 402
@@ -1042,7 +1022,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
         ? h("button", {
             "data-action": "copy-page-prompt",
             onClick: () => void copyPagePrompt(),
-            title: copyPromptTitle(),
+            title: copyPromptTitle,
             type: "button",
           }, h("span", { class: "swap" }, [
             h("span", { "data-shown": String(!pageCopied.value) }, [copyIcon(), "Copy prompt"]),
@@ -1072,7 +1052,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       : { id: "comments", label: "Comments", icon: commentPath, group: "Comments", bar: true, named: true, pressed: panelOpen.value, count: open, title: "Show comments", press: () => (panelOpen.value ? pageWindow?.hide() : showPanel()) }
     return [
       comments,
-      canCopyPagePrompt.value ? { id: "prompt", label: pageCopied.value ? "Copied" : "Copy prompt", icon: pageCopied.value ? checkPath : copyPath, group: "Comments", bar: true, named: true, title: copyPromptTitle(), press: () => void copyPagePrompt() } : undefined,
+      canCopyPagePrompt.value ? { id: "prompt", label: pageCopied.value ? "Copied" : "Copy prompt", icon: pageCopied.value ? checkPath : copyPath, group: "Comments", bar: true, named: true, title: copyPromptTitle, press: () => void copyPagePrompt() } : undefined,
       canAttach.value ? { id: "highlight", label: "Highlight", icon: highlightPath, keys: "B", press: () => setMode("mark") } : undefined,
       session?.content && canComment.value ? { id: "edit", label: "Edit text", icon: editPath, keys: "E", named: true, pressed: editingText, title: editingText ? "Stop editing text (E)" : "Edit text (E)", press: () => setMode(editingText ? "view" : "edit") } : undefined,
       canComment.value && (hasComments || hidden) ? { id: "visibility", label: "Hide comments", icon: eyeOffPath, keys: "⇧C", pressed: hidden, title: hidden ? "Comments are hidden. Show comments (Shift+C)" : "Hide comments (Shift+C)", press: toggleVisibility } : undefined,
@@ -1173,7 +1153,6 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       clearRetry()
       pageCan.value = answer.can
       pageAgent.value = answer.agent
-      pageRepository.value = answer.repository
       revision = answer.revision
       const mapped = answer.subject ?? { kind: "page", id: next }
       if (mapped.kind !== subject.value.kind || mapped.id !== subject.value.id) subject.value = mapped

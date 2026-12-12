@@ -34,9 +34,9 @@ describe("Connect your AI in Account settings", () => {
   })
 
   it("lists every connected client alongside the setup instructions", async () => {
-    const connections = ["Claude Code", "T3 Code"].map(name => ({ clientId: name, name, connectedAt: 1, lastUsedAt: null }))
+    const connections = ["Claude Code", "Review Agent"].map(name => ({ clientId: name, name, connectedAt: 1, lastUsedAt: null }))
     const wrapper = await render(Response.json({ ok: true, value: { connections } }))
-    expect(wrapper.findAll("li").map(row => row.get("button").attributes("aria-label"))).toEqual(["Disconnect Claude Code", "Disconnect T3 Code"])
+    expect(wrapper.findAll("li").map(row => row.get("button").attributes("aria-label"))).toEqual(["Disconnect Claude Code", "Disconnect Review Agent"])
     wrapper.unmount()
   })
 

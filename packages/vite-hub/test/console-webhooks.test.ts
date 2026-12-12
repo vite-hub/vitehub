@@ -33,17 +33,17 @@ import Webhooks from "../src/console/runtime/components/console-webhooks.vue"
 
 const minute = 60_000
 
-const t3: ConsoleWebhook = { debounceMs: 30 * minute, host: "t3.example.com", name: "t3", secret: "T3_WEBHOOK_SECRET", secretSet: true, signature: "github", url: "T3_WEBHOOK_URL", urlSet: true }
+const review: ConsoleWebhook = { debounceMs: 30 * minute, host: "review.example.com", name: "review", secret: "REVIEW_WEBHOOK_SECRET", secretSet: true, signature: "github", url: "REVIEW_WEBHOOK_URL", urlSet: true }
 
 function member(fields: Partial<ConsoleMemberEndpoint> & Pick<ConsoleMemberEndpoint, "id" | "owner">): ConsoleMemberEndpoint {
-  return { address: null, agent: "t3", createdAt: 0, disabledAt: null, disabledBy: null, host: "relay.t3.codes", kind: "url", last: null, mine: false, name: "Launch plan thread", ownerName: null, updatedAt: 0, ...fields }
+  return { address: null, agent: "review-agent", createdAt: 0, disabledAt: null, disabledBy: null, host: "hooks.example.com", kind: "url", last: null, mine: false, name: "Launch plan thread", ownerName: null, updatedAt: 0, ...fields }
 }
 
 const ana = member({ id: "whe_ana", owner: "user_ana", ownerName: "Ana Ruiz", last: { at: 5, error: null, failures: 0, state: "sent", status: 202 } })
 const tom = member({ id: "whe_tom", mine: true, owner: "user_tom", ownerName: "Tom Becker", last: { at: 7, error: "HTTP 401", failures: 3, state: "dead", status: 401 } })
 
 function delivery(fields: Partial<ConsoleWebhookDelivery> & Pick<ConsoleWebhookDelivery, "id" | "state">): ConsoleWebhookDelivery {
-  return { attempts: 0, body: {}, count: 1, createdAt: 0, dueAt: 0, event: "comments.created", key: null, lastError: null, lastStatus: null, sentAt: null, updatedAt: 0, webhook: "t3", ...fields }
+  return { attempts: 0, body: {}, count: 1, createdAt: 0, dueAt: 0, event: "comments.created", key: null, lastError: null, lastStatus: null, sentAt: null, updatedAt: 0, webhook: "review", ...fields }
 }
 
 describe("Webhooks section helpers", () => {
@@ -67,7 +67,7 @@ describe("Webhooks section helpers", () => {
 
   it("shows the result of the last attempt", () => {
     expect(webhookLastResult({ attempts: 4, lastError: "The receiver answered 502.", lastStatus: 502 })).toBe("HTTP 502")
-    expect(webhookLastResult({ attempts: 1, lastError: "T3_WEBHOOK_SECRET is not set.", lastStatus: null })).toBe("T3_WEBHOOK_SECRET is not set.")
+    expect(webhookLastResult({ attempts: 1, lastError: "REVIEW_WEBHOOK_SECRET is not set.", lastStatus: null })).toBe("REVIEW_WEBHOOK_SECRET is not set.")
     expect(webhookLastResult({ attempts: 1, lastError: null, lastStatus: null })).toBe("No answer")
     expect(webhookLastResult({ attempts: 0, lastError: null, lastStatus: null })).toBe("No attempt")
   })
@@ -76,7 +76,7 @@ describe("Webhooks section helpers", () => {
     expect(["pending", "sending", "sent", "dead", "cancelled"].filter(state => canRedeliverWebhook(state as ConsoleWebhookDelivery["state"]))).toEqual(["sent", "dead", "cancelled"])
     expect(webhookStateStatus("dead")).toEqual({ label: "Dead", tone: "error" })
     expect(webhookStateStatus("sent")).toEqual({ label: "Sent", tone: "success" })
-    expect(missingWebhookVariables({ ...t3, secretSet: false })).toEqual(["T3_WEBHOOK_SECRET"])
+    expect(missingWebhookVariables({ ...review, secretSet: false })).toEqual(["REVIEW_WEBHOOK_SECRET"])
   })
 
   it("names the last result of a member endpoint", () => {
@@ -93,12 +93,12 @@ describe("Webhooks section helpers", () => {
     const toAna = delivery({ id: "whd_ana", state: "dead", webhook: "@whe_ana" })
     const toTom = delivery({ id: "whd_tom", state: "dead", webhook: "@whe_tom" })
     expect(deliveryMemberEndpoint(toTom, [ana, tom])).toBe(tom)
-    expect(deliveryMemberEndpoint(delivery({ id: "whd_t3", state: "dead" }), [ana, tom])).toBeUndefined()
+    expect(deliveryMemberEndpoint(delivery({ id: "whd_review", state: "dead" }), [ana, tom])).toBeUndefined()
     expect(canRedeliverDelivery(toAna, [ana, tom])).toBe(false)
     expect(canRedeliverDelivery(toTom, [ana, tom])).toBe(true)
     expect(canRedeliverDelivery({ ...toTom, state: "pending" }, [ana, tom])).toBe(false)
     expect(canRedeliverDelivery(delivery({ id: "whd_gone", state: "dead", webhook: "@whe_gone" }), [ana, tom])).toBe(false)
-    expect(canRedeliverDelivery(delivery({ id: "whd_t3", state: "sent" }), [])).toBe(true)
+    expect(canRedeliverDelivery(delivery({ id: "whd_review", state: "sent" }), [])).toBe(true)
   })
 })
 
@@ -125,7 +125,7 @@ describe("Webhooks Console section", () => {
     const discover = () => discoverConsoleBuildCatalog({ discoveryRoot: root, plugins: [], projectRoot: root, sections: ["env"] })
     expect(withConsoleDocumentEditorSections(["env"], await discover())).toEqual(["env"])
     await mkdir(join(root, "server", "webhooks"))
-    await writeFile(join(root, "server", "webhooks", "t3.ts"), "export default {}\n")
+    await writeFile(join(root, "server", "webhooks", "review.ts"), "export default {}\n")
     const catalog = await discover()
     expect(withConsoleDocumentEditorSections(["env"], catalog)).toContain("webhooks")
     expect(catalog.content.webhooks).toEqual({ kind: "webhooks" })
@@ -216,7 +216,7 @@ function answer(lists: { deliveries?: ConsoleWebhookDelivery[], members?: Consol
       }
       throw new ConsoleRequestError(409, { code: "WEBHOOKS_ENDPOINTS_OFF", message: "Member endpoints are not on in this server." })
     }
-    if (operation === "webhooks.list") return lists.webhooks ?? [t3]
+    if (operation === "webhooks.list") return lists.webhooks ?? [review]
     if (operation === "webhooks.pending") return lists.pending ?? []
     if (operation === "webhooks.deliveries") return (lists.deliveries ?? []).filter(entry => !input.state || entry.state === input.state)
     if (operation === "webhooks.get") return (lists.deliveries ?? []).find(entry => entry.id === input.id)
@@ -235,7 +235,7 @@ describe("Webhooks page", () => {
     answer({ deliveries: [dead, sent], pending: [pendingT3] })
     const { state } = await mountWebhooks()
     await vi.waitFor(() => expect(state.loading).toBe(false))
-    expect(state.webhooks).toEqual([t3])
+    expect(state.webhooks).toEqual([review])
     expect(state.pending.map(entry => entry.id)).toEqual(["whd_pending"])
     expect(state.deliveries.map(entry => entry.id)).toEqual(["whd_dead", "whd_sent"])
     expect(calls("webhooks.deliveries")).toEqual([{}])
@@ -274,8 +274,8 @@ describe("Webhooks page", () => {
     const lists = () => calls("webhooks.list").length
 
     let before = lists()
-    await state.sendTest(t3)
-    expect(calls("webhooks.test")).toEqual([{ name: "t3" }])
+    await state.sendTest(review)
+    expect(calls("webhooks.test")).toEqual([{ name: "review" }])
     expect(lists()).toBe(before + 1)
 
     before = lists()
@@ -294,11 +294,11 @@ describe("Webhooks page", () => {
   })
 
   it("shows the error of a failed action in a toast", async () => {
-    answer({ deliveries: [sent] }, { "webhooks.test": new Error("T3_WEBHOOK_SECRET is not set.") })
+    answer({ deliveries: [sent] }, { "webhooks.test": new Error("REVIEW_WEBHOOK_SECRET is not set.") })
     const { state } = await mountWebhooks()
     await vi.waitFor(() => expect(state.loading).toBe(false))
-    await state.sendTest(t3)
-    expect(mocks.toast).toHaveBeenCalledWith("T3_WEBHOOK_SECRET is not set.")
+    await state.sendTest(review)
+    expect(mocks.toast).toHaveBeenCalledWith("REVIEW_WEBHOOK_SECRET is not set.")
   })
 
   it("opens a delivery with its body through webhooks.get from the URL", async () => {
@@ -327,7 +327,7 @@ describe("Webhooks page", () => {
     const { state } = await mountWebhooks()
     await vi.waitFor(() => expect(state.loading).toBe(false))
     expect(state.memberEndpoints).toEqual([ana, tom])
-    expect(state.deliveryTarget(toTom)).toBe("Tom Becker · T3 Code")
+    expect(state.deliveryTarget(toTom)).toBe("Tom Becker · Review Agent")
     expect(state.deliveryTarget(delivery({ id: "whd_old", state: "sent", webhook: "@whe_gone" }))).toBe("A removed member endpoint")
     expect([toTom, toAna, sent].filter(entry => state.canRedeliver(entry)).map(entry => entry.id)).toEqual(["whd_tom", "whd_sent"])
     expect(state.canSendNow(retryAna)).toBe(false)
@@ -357,7 +357,7 @@ describe("Webhooks page", () => {
     const { state } = await mountWebhooks()
     await vi.waitFor(() => expect(state.loading).toBe(false))
     expect(state.memberEndpoints).toHaveLength(501)
-    expect(state.deliveryTarget(toTom)).toBe("Tom Becker · T3 Code")
+    expect(state.deliveryTarget(toTom)).toBe("Tom Becker · Review Agent")
     expect(state.canRedeliver(toTom)).toBe(true)
     expect(calls("webhooks.endpoints")).toEqual([{}, { after: { createdAt: 0, id: "whe_499" } }])
   })

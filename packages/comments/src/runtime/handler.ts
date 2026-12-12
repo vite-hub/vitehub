@@ -336,7 +336,6 @@ export function createCommentsHandler(options: CommentsHandlerOptions): { fetch(
     const signIn = !user && !comments.options.identify && github ? { provider: "github" as const, url: `${route}/auth/github` } : undefined
     const signOut = user && user.github && github ? `${route}/auth/sign-out` : undefined
     const agent = identity.commentsAgent && read ? { ...identity.commentsAgent, mcp: `${configuredConsoleOrigin()}/mcp/account` } : undefined
-    const repository = read ? comments.options.forge?.repository ?? options.build?.repository : undefined
     return json({
       data: {
         user: user ? authorOf(user) : null,
@@ -349,7 +348,6 @@ export function createCommentsHandler(options: CommentsHandlerOptions): { fetch(
         ...(options.presence === false ? { presence: false } : {}),
         content: Boolean(options.content),
         ...(agent ? { agent } : {}),
-        ...(repository ? { repository } : {}),
         ...(subject ? { subject } : {}),
         ...(revision === undefined ? {} : { revision }),
       },

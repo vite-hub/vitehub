@@ -82,11 +82,10 @@ To add the script manually:
 
 ```html
 <script type="module" src="https://console.vitehub.dev/hosted-comments.js"
-  data-vitehub-comments="PROJECT_ID"
-  data-vitehub-repo="OWNER/NAME"></script>
+  data-vitehub-comments="PROJECT_ID"></script>
 ```
 
-Use the project ID from the Console. `data-vitehub-repo` is optional: it is the GitHub repository that **Open in T3 Code** opens. If your site sets a Content Security Policy, allow the Console origin in `script-src`, `frame-src`, and `connect-src`, and allow inline styles in `style-src`: the embed adds its styles inside its shadow root.
+Use the project ID from the Console. If your site sets a Content Security Policy, allow the Console origin in `script-src`, `frame-src`, and `connect-src`, and allow inline styles in `style-src`: the embed adds its styles inside its shadow root.
 
 For automatic injection, also authorize the inline loader. ViteHub uses the page's script nonce when one is available. Without a nonce, add `'sha256-QN3vOPFNF4N34TjoyRt7mEGXSq1o76L7o2kIzzmWCUA='` to the directive that governs script elements (`script-src-elem` if set, otherwise `script-src`). If you cannot add a nonce or hash, use the explicit script tag above. That tag does not need the inline loader.
 
@@ -829,29 +828,20 @@ The Comments section of the [Console](/docs/console) lists the 500 threads with 
 
 ## Fix comments with an Agent
 
-Connect the Agent to the [ViteHub MCP](/docs/console/mcp) of the Console. It runs the Comments operations of your app, such as `comments.threads` and `comments.reply`: it lists open threads, reads their page context and source files, and changes the code. Then it resolves every thread that it handled with one `comments.resolve` call, each with a reply that says what changed, such as the commit or a link, so the threads leave the page. It acts as you, and `authorize` applies to each call. The `page` filter takes a path such as `/pricing` or a full URL of the page. When `authorize` hides threads, the list says how many and why, and `hidden` counts them.
-
-Each open thread has **Open in T3 Code** and **Copy** in its header. **All comments** opens the list in a window that follows the light or dark theme of the page. Under the window's title, one row holds the **Open** and **Resolved** filters, **Copy prompt**, and **Open in T3 Code**. In a narrow window, **Open in T3 Code** shows only its icon. **Copy** and **Open in T3 Code** give the same prompt: the page URL, the text and replies of each thread, the element, the version, and the URLs of its files. Every person who may read the comments gets them. When the person is a Console team member whose MCP access allows `comments.get`, the prompt also tells the Agent to check the linked app and team and read the threads through the ViteHub MCP. It asks the Agent to resolve them only if that access allows `comments.resolve`. For other people, it asks the Agent to report what it changed.
-
-**Copy prompt** in the pill and in the list copies the same text, for all the open threads of the page. For a Console team member with that MCP access, it copies a short prompt instead of the thread text:
-
-```txt
-I left 2 comments on https://docs.acme.dev/pricing
-In the ViteHub Console, open app "Acme Docs" (docs.acme.dev) through the ViteHub MCP (https://console.vitehub.dev/mcp/account): find it with list_apps (id: prj_1, team team_1; if it is missing, ask me to switch team), then call read_operation with the app id, operation "comments.get", and input { threadId } for each ID in ["thr_1","thr_2"].
-Fix each comment, then resolve it with run_operation, the app id, operation "comments.resolve", and input { threadId, reply }. Say what you changed in the reply.
-```
-
-The app name is the label of the app in the Console, else the name that the app reports. Without a name, the prompt uses the domain. Other people get the full text, as **Copy** gives for one thread. Build the text with `commentsPagePrompt({ url, threads, agent })` from `@vite-hub/comments/client`.
-
-**Open in T3 Code** opens `https://app.t3.codes/new` with the prompt, and with `repo=owner/name` when Comments knows the GitHub repository of the app: `forge.repository`, else the repository of the build. On a Hosted Comments site, add `data-vitehub-repo="owner/name"` to the script tag. A link is at most 8,000 characters. A long prompt keeps its steps: first its messages and anchors get shorter, then each thread keeps only its ID and a short title. With MCP access, the link can keep just the IDs and instructions. If the link still does not fit, use **Copy** or **Copy prompt**. Build the full text with `commentsAgentPrompt({ url, threads, agent })` and the link with `commentsT3CodeLink(input, repository)` from `vite-hub/comments/client`. The link function returns `undefined` when no link fits. `agent` is `{ mcp, project, resolve }`, where `project` is the linked app's `{ id, teamId, url, name? }`.
+Open a thread, choose **Copy prompt**, and paste the text into your coding agent. To copy all open threads on the page, choose **Copy prompt** in the pill or in **All comments**. The prompt includes the page URL, the comments and replies, where each thread starts, its version and links to attached files. You can use it without an MCP connection.
 
 ```txt [Prompt]
 Fix this comment on https://app.example.com/portal/pricing
 "The title wraps on a phone. Keep it on one line." — Max, on main > h1 (version 4)
 Files: https://app.example.com/_vitehub/comments/files/f_8k2
-In the ViteHub MCP (https://console.vitehub.dev/mcp/account), use list_apps to verify team team-1 and app https://app.example.com/portal (id: app-1). If the team is different, ask me to switch to that team in the Console; if the app is missing, ask me to check the link. Only after both match, call read_operation with the app id, operation "comments.get", and input { threadId } for thread thread-1.
-When the fix is live, use run_operation with the app id, operation "comments.resolve", and input { threadId, reply }. In the reply, say what you changed.
+When you are done, tell me what you changed.
 ```
+
+If your Console account can read threads through the [ViteHub MCP](/docs/console/mcp), the prompt also tells the Agent to verify the app and team before it calls `comments.get`. It asks the Agent to resolve each thread with a reply only if you have `comments.resolve` access. The Agent acts as you. Your app's `authorize` policy applies to each call.
+
+To build the same text, use `commentsAgentPrompt({ url, threads, agent })` from `@vite-hub/comments/client`. Pass the open threads you want to include. The optional `agent` comes from `/session` and contains `{ mcp, project, resolve }`. The client also exports this function as `commentsPagePrompt`.
+
+To list threads through the MCP, call `comments.threads`. Its `page` filter takes a path such as `/pricing` or the full URL. When `authorize` hides threads, `hidden` gives the count.
 
 Your own MCP server can register the same tools. `commentsMcpTools(comments)` from `vite-hub/comments/runtime` returns them, each with a JSON Schema and a `call(input, { user })` function. Pass the answer of a call to `mcpToolResult()` from the same import to get the MCP result. `comments_get_thread` sends the images attached to the thread as `image` blocks, so the Agent sees the screenshots, up to 4 MB in one answer.
 

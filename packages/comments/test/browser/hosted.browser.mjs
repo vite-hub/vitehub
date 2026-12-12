@@ -32,7 +32,7 @@ const token = "token-1"
 const sitePage = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Guide</title></head><body>
 <main><h1>Guide</h1><p id="first">Most of you will fly in on Friday and leave on Sunday.</p></main>
 <vitehub-pill>App tools</vitehub-pill>
-<script type="module" src="${consoleOrigin}/hosted-comments.js" data-vitehub-comments="p-1" data-vitehub-repo="acme/site"></script>
+<script type="module" src="${consoleOrigin}/hosted-comments.js" data-vitehub-comments="p-1"></script>
 </body></html>`
 
 const vueRouterHashHistoryPage = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>App</title>
@@ -274,18 +274,19 @@ test("hosted Comments sign in through a new tab and comment through the Console 
     assert.doesNotMatch(storage, new RegExp(token))
   })
 
-  await t.test("the mobile panel shows filters and bulk actions with the repository after sign-in", async () => {
+  await t.test("the mobile panel copies the open comments after sign-in", async () => {
     const viewport = page.viewportSize()
     await page.setViewportSize({ width: 375, height: 720 })
     try {
       await page.locator("vitehub-account button.who").click()
       await page.locator("vitehub-account").getByRole("menuitem", { name: "All comments" }).click()
       const panel = page.locator('[data-slot="comment-panel"]')
-      const open = panel.getByRole("link", { name: "Open in T3 Code" })
-      await open.waitFor()
-      assert.equal(new URL(await open.getAttribute("href")).searchParams.get("repo"), "acme/site")
-      await open.click({ trial: true })
-      await panel.getByRole("button", { name: "Copy prompt" }).click({ trial: true })
+      await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: siteOrigin })
+      await panel.getByRole("button", { name: "Copy prompt" }).click()
+      const prompt = await page.evaluate(() => navigator.clipboard.readText())
+      assert.ok(prompt.includes(`${siteOrigin}/guide`))
+      assert.match(prompt, /Say which airport/)
+      assert.equal(await panel.locator('[data-slot="comment-panel-actions"] a').count(), 0)
       await panel.getByRole("radio", { name: /Open/ }).click({ trial: true })
       await panel.getByRole("radio", { name: /Resolved/ }).click({ trial: true })
       assert.ok(await panel.evaluate(element => element.scrollWidth <= element.clientWidth))
@@ -412,7 +413,7 @@ test("lazy app sign-in waits for an unsent Hosted Comments draft", { timeout: 12
   const [callback] = await Promise.all([page.context().waitForEvent("page"), hostedOverlay.getByRole("link", { name: "Sign in to ViteHub" }).click()])
   await callback.waitForEvent("close", { timeout: 20_000 })
   await hostedPill.getByTitle("Comment on the page (C)").click({ timeout: 20_000 })
-  await hostedPill.getByTitle("Comment on the whole page").click()
+  await hostedOverlay.getByRole("button", { name: "Comment on the whole page" }).click()
   const composer = hostedOverlay.getByRole("textbox", { name: "Comment", exact: true })
   await composer.fill("Keep this hosted draft")
 
