@@ -15,6 +15,7 @@ import { consoleApiKeyOf, createConsoleApiKey, defaultApiKeyDays, maxApiKeyDays,
 import { bothProjectLists, consoleMemberApps, memberAppIds, memberAppsFor } from "../../src/member-apps.ts"
 import { createConsoleProjectStore, listConsoleProjects, moveConsoleProject, scopeConsoleProjectStore } from "../../src/projects.ts"
 import { allowPrivateVariable, parseProjectUrl } from "../../src/project-url.ts"
+import { readConsoleRuntimeEnv } from "../../src/runtime-env.ts"
 import { consoleSecretProblem, consoleSecretVariable } from "../../src/token-box.ts"
 
 import type { ConsoleCallerUser } from "@vite-hub/internal/console-signature"
@@ -224,14 +225,14 @@ export function projectIdOf(request: Request, prefix: "/api/projects/" | "/p/"):
 }
 
 export function useConsoleProjects(teamId: string): ConsoleProjectStore | Response {
-  const secret = process.env[consoleSecretVariable]
+  const secret = readConsoleRuntimeEnv(consoleSecretVariable)
   const problem = consoleSecretProblem(secret)
   if (problem || !secret) return consoleProblem(500, "CONSOLE_SECRET_NOT_CONFIGURED", problem ?? "")
   return createConsoleProjectStore(() => useDatabase("default").db, secret, teamId)
 }
 
 export function allowPrivateProjects(): boolean {
-  return process.env[allowPrivateVariable] === "true"
+  return readConsoleRuntimeEnv(allowPrivateVariable) === "true"
 }
 
 export const projectNotFound = (): Response => consoleProblem(404, "CONSOLE_PROJECT_NOT_FOUND", "There is no such project, or VITEHUB_CONSOLE_SECRET changed since it was linked.")

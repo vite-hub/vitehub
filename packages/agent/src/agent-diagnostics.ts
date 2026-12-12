@@ -2900,7 +2900,9 @@ const agentDiagnosticHandles = defineDiagnostics({
               if (typeof providerMessage === "string") return providerMessage;
             }
           }
-        } catch {}
+        } catch {
+          return reason;
+        }
         return reason;
       },
       fix: ({ message }: { message?: unknown }) => {
