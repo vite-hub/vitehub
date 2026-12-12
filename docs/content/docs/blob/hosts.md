@@ -27,11 +27,11 @@ Read `blob.capabilities` before a call that a host may not support. A call that 
 | `signMaxSize` | Yes | No. Bind the exact size with `contentLength`. | Yes | No. No signed URL. | No. A plain `PUT` URL cannot bind it. | No. A plain `PUT` URL cannot bind it. | No. A plain `PUT` URL cannot bind it. | No. A plain `PUT` URL cannot bind it. |
 | `signPut` | Yes | Yes | Yes | No. Use `handleUpload()`. | Yes | Yes | Yes | Yes |
 
-The matrix shows what a driver can do. A store reads its own flags: `blob.capabilities` turns signing off for an R2 binding without S3 credentials, a Vercel store without `BLOB_READ_WRITE_TOKEN`, and an Azure store configured with only a SAS token. It reports `fs` flags for the Cloudflare dev fallback. For credentials that the SDK discovers at runtime, the initial flags show what the driver supports. If Azure or GCS discovers that it has no signer, the store turns off `signGet` and `signPut`, and `sign()` returns `BLOB_OPERATION_UNSUPPORTED`.
+This matrix shows each driver's baseline capabilities. A store adjusts its own `blob.capabilities`: signing turns off for an R2 binding without S3 credentials, a Vercel store without `BLOB_READ_WRITE_TOKEN`, and an Azure store with only a SAS token. Cloudflare's local dev fallback reports `fs` flags. When Azure or GCS discovers at runtime that it has no signer, the store disables `signGet` and `signPut` and `sign()` returns `BLOB_OPERATION_UNSUPPORTED`.
 
-On S3, MinIO, GCS, Azure, and R2 over HTTP, `put()` returns the `cacheControl` that you set and the provider stores it. `head()`, `list()`, and `copy()` do not report it, because the provider SDK does not read it back.
+On S3, MinIO, GCS, Azure, and R2 over HTTP, `put()` stores and returns `cacheControl`, while `head()`, `list()`, and `copy()` omit it because the provider SDK does not read it back.
 
-The Cloudflare column is an R2 binding. A Cloudflare store without a binding uses the R2 HTTP API with `accountId`, `accessKeyId`, `secretAccessKey`, and `bucketName`. Then `createOnly` and `ifMatch` are `No`, and `multipart` is `Yes`. `S3` is AWS. An S3-compatible `endpoint` has no conditional write, so its `createOnly` and `ifMatch` are `No`. `vitehub inspect capabilities blob` prints the reason of each `No` for your store.
+The Cloudflare column covers R2 bindings. Without a binding, Cloudflare uses the R2 HTTP API (`accountId`, `accessKeyId`, `secretAccessKey`, `bucketName`), where `createOnly` and `ifMatch` are `No` and `multipart` is `Yes`. `S3` refers to AWS; custom S3-compatible `endpoint` stores have no conditional writes (`createOnly` and `ifMatch` are `No`). Run `vitehub inspect capabilities blob` to inspect your store's flags and reasons.
 
 Two reads work on every host and have no flag:
 
@@ -66,7 +66,7 @@ Each command runs a `blob.*` operation through the Console RPC, on the dev serve
 
 ## Cloudflare R2 bucket
 
-An R2 store uses its runtime binding when it exists. `binding` defaults to `BLOB`. With `bucketName`, ViteHub adds the R2 bucket binding to the generated `wrangler.json`. A store key that its driver does not read, such as `token` on an `fs` store, fails with `BLOB_UNKNOWN_STORE_OPTION`. Without `driver`, every store accepts `remote`, an inferred Cloudflare store also accepts `binding`, `bucketName`, and `jurisdiction`, and an inferred Netlify store also accepts `name`. If `S3_*` selects S3 instead of the host driver, set `driver` explicitly to use Cloudflare or Netlify options.
+An R2 store uses its runtime binding when available (`binding` defaults to `BLOB`). Setting `bucketName` adds the R2 binding to generated `wrangler.json`. Unknown driver options fail with `BLOB_UNKNOWN_STORE_OPTION`. Without `driver`, every store accepts `remote`, inferred Cloudflare stores accept `binding`, `bucketName`, and `jurisdiction`, and inferred Netlify stores accept `name`. If `S3_*` vars select S3 instead of the host driver, set `driver` explicitly to pass Cloudflare or Netlify options.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
