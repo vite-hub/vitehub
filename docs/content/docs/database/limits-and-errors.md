@@ -75,9 +75,9 @@ Before a query reaches D1, through the binding or D1 HTTP, ViteHub checks these 
 | SQL statement length, in UTF-8 bytes | 100,000 bytes | `DATABASE_D1_STATEMENT_TOO_LONG` |
 | One bound string or BLOB | 2,000,000 bytes | `DATABASE_D1_VALUE_TOO_LARGE` |
 
-Without a D1 binding, `vite dev` uses local SQLite, which accepts more than D1. So when the build targets Cloudflare (`vitehub({ host: 'cloudflare' })` or the Cloudflare Nitro preset), the dev server runs the same checks for each database with D1 options. A query that D1 rejects then fails in development with the same code. Other dev servers, and local SQLite in production, keep the SQLite limits.
+Without a D1 binding, `vite dev` runs local SQLite, which allows larger queries than D1. When targeting Cloudflare (`vitehub({ host: 'cloudflare' })` or the Cloudflare Nitro preset), `vite dev` enforces D1 limits on databases with D1 options so rejected queries fail in development with the same codes. Other dev servers and production local SQLite keep standard SQLite limits.
 
-D1 also limits a row to 2,000,000 bytes. ViteHub does not check it, because a row can be larger than its bound values. Migrations from `vitehub database migrate` are not checked.
+D1 also caps rows at 2,000,000 bytes. ViteHub does not pre-check row size, and skips these checks during `vitehub database migrate`.
 
 ## Runtime errors
 
@@ -95,7 +95,7 @@ One statement is longer than 100,000 bytes, the D1 limit. Bind values as paramet
 
 ### DATABASE_D1_TOO_MANY_PARAMETERS
 
-The query binds more than 100 parameters, the D1 limit, often from a long `inArray()` or a multi-row `insert().values()`. Split the values with [`chunkParameters()`](/docs/database/server-api#stay-under-the-bound-parameter-limit). Run reads as one query per chunk, and send the chunks of a write in one `db.batch()` so they commit together. ViteHub does not split a statement for you, because the parts would not be atomic.
+The query binds over 100 parameters (the D1 limit), often from a large `inArray()` or multi-row `insert().values()`. Split values with [`chunkParameters()`](/docs/database/server-api#stay-under-the-bound-parameter-limit): run reads per chunk, and wrap write chunks in `db.batch()` so they commit atomically. ViteHub does not split statements automatically because separate queries would lose atomicity.
 
 ### DATABASE_D1_VALUE_TOO_LARGE
 
@@ -135,7 +135,7 @@ A warning, printed once per database when it opens. The Database Definition has 
 
 ### DATABASE_NAME_REQUIRED
 
-`useDatabase()` was called without a name, and the app has several Named Databases and none is named `default`. `error.why` lists the names. Pass one, for example `useDatabase('analytics')`.
+You called `useDatabase()` without a name, and the app defines multiple Named Databases with no `default`. `error.why` lists the available names; pass one such as `useDatabase('analytics')`.
 
 ### DATABASE_NO_D1_BINDING
 
