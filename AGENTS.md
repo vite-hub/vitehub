@@ -62,7 +62,7 @@ Name a new catalog code `<PREFIX>_<WHAT_FAILED>`, such as `AUTH_FORWARD_AUTH_INC
 
 ## Library ownership
 
-Comark, comark-ui, Drop and ViteHub each own a layer, and a fix belongs in the library that owns it. Before you change shared behavior, read [the library-ownership skill](https://github.com/onmax/comark-ui/blob/main/skills/library-ownership/SKILL.md), or install it with `npx skills add onmax/comark-ui --skill library-ownership`. It says what each library owns, when to fix upstream, and when a sibling pull request is needed.
+When this repository hits a reproducible problem in a library that onmax, vite-hub or words-with-agents owns, fix the library: reproduce the failure without this app, add a regression test there, improve the owner's open pull request if one exists or open one, link both, then pin and verify it here. Keep app-specific code here, and keep fixes for libraries others own (Comark, Nuxt, Nitro, H3) local without contacting them. Read [the library-ownership skill](https://github.com/onmax/comark-ui/blob/main/skills/library-ownership/SKILL.md), or install it with `npx skills add onmax/comark-ui --skill library-ownership`.
 
 ## Before you push
 
@@ -85,7 +85,7 @@ Automated reviewers read this section. The Babysitter fixes P0 and P1 findings a
 - Report defects only: P0 (security hole, data loss, broken main path) and P1 (real bug on a supported path, broken documented contract). Do not post style, naming, wording or cleanup comments.
 - Post a P2 (edge case, missing test, docs gap) only when the fix is small and inside the PR's scope. Code that the PR did not change is "Pre-existing" and P2 at most.
 - A case that needs a forged or hostile runtime object is not a finding. Examples: a fake `Request`, a Proxy, a getter that throws, a patched prototype. Report such a case only when the value comes from outside the process (request body, webhook payload, file, model output, user configuration) and the code does not parse it at that boundary. Do not ask for a guard against input that no caller produces.
-- Report a library ownership finding only when it is concrete: name the right owner library, quote the evidence from the diff, and name the missing companion pull request, as the [library-ownership skill](https://github.com/onmax/comark-ui/blob/main/skills/library-ownership/SKILL.md) defines them. App-specific code is not a finding.
+- Report a library ownership finding only when the diff fixes a reproducible problem of a library that onmax, vite-hub or words-with-agents owns inside this repository, or leaves that library's change undone. Quote the diff, name the owning library, a failure you can reproduce without this app, and the missing owner PR. Never link a private repository or customer from a public PR. Leave app-specific code, Comark (`comarkdown/*`), Nuxt, Nitro and H3 alone, and suggest nothing for repositories others own. Guide: [library-ownership](https://github.com/onmax/comark-ui/blob/main/skills/library-ownership/SKILL.md).
 - Name the bug class and list every instance in the diff in one comment, so the author fixes the class once.
 - On a re-review, review only the commits since your last review. Do not repeat a finding that is already on the PR, and do not report a new case of a class that is already reported.
 - When the new commits only merge the base branch, report nothing unless the merge changed lines that the PR adds or changes.
