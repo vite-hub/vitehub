@@ -441,27 +441,18 @@ describe("pins and threads", () => {
       unobserve(element: Element) { observed.delete(element); }
       disconnect() { observed.clear(); }
     });
-    const computedStyle = window.getComputedStyle.bind(window);
-    vi.spyOn(window, "getComputedStyle").mockImplementation((element) => {
-      const style = computedStyle(element);
-      if (element.matches("[data-slot=comment-layer-popover]")) {
-        const getPropertyValue = style.getPropertyValue.bind(style);
-        vi.spyOn(style, "getPropertyValue").mockImplementation(name => name === "position-area" ? "bottom right" : getPropertyValue(name));
-      }
-      return style;
-    });
     try {
       const { wrapper } = await layer([thread(1)]);
       const pin = wrapper.get("[data-slot=comment-pin]");
       for (let cycle = 0; cycle < 3; cycle++) {
         (pin.element as HTMLElement).blur();
         await pin.trigger("pointerenter");
-        const preview = wrapper.get("[data-slot=comment-layer-popover][data-preview=true]").element;
+        const preview = wrapper.get("[data-slot=comment-card][data-preview=true]").element;
         expect(observed.has(preview)).toBe(true);
         await pin.trigger("pointerleave");
         expect(observed.has(preview)).toBe(false);
         await pin.trigger("click");
-        const card = wrapper.get("[data-slot=comment-layer-popover]:not([data-preview])").element;
+        const card = wrapper.get("[data-slot=comment-card]:not([data-preview])").element;
         expect(observed.has(card)).toBe(true);
         await wrapper.get("[aria-label=Close]").trigger("click");
         await flushPromises();
@@ -479,13 +470,13 @@ describe("pins and threads", () => {
     const pin = wrapper.get("[data-slot=comment-pin]");
 
     await pin.trigger("pointerenter");
-    const preview = wrapper.get("[data-slot=comment-layer-popover][data-preview=true]");
+    const preview = wrapper.get("[data-slot=comment-card][data-preview=true]");
     expect(preview.text()).toContain("Comment 1");
     expect(preview.text()).toContain("1 reply");
     expect(wrapper.find("[data-slot=comment-thread]:not([data-preview])").exists()).toBe(false);
 
     await pin.trigger("pointerleave");
-    expect(wrapper.find("[data-slot=comment-layer-popover]").exists()).toBe(false);
+    expect(wrapper.find("[data-slot=comment-card]").exists()).toBe(false);
 
     await pin.trigger("click");
     const open = wrapper.get("[data-slot=comment-thread]:not([data-preview])");
@@ -1732,6 +1723,7 @@ describe("margin placement", () => {
     await flushPromises();
     expect(wrapper.find("[data-slot=comment-margin-card]").exists()).toBe(false);
     const open = wrapper.get(inMargin);
+    expect(open.get("[data-slot=comment-card]").attributes()).toHaveProperty("data-docked");
     expect((open.element as HTMLElement).style.top).toBe(card.attributes("style")!.match(/top: ([\d.]+px)/)![1]);
 
     const field = open.get("[data-variant=reply] textarea");
@@ -1791,7 +1783,7 @@ describe("margin placement", () => {
     setWidth(1280);
     const { wrapper } = await layer([], { placement: "margin" });
     await drop(wrapper);
-    expect(wrapper.find(`${inMargin} [data-slot=comment-composer]`).exists()).toBe(true);
+    expect(wrapper.find(`${inMargin} [data-slot=comment-card][data-docked] [data-slot=comment-card-composer]`).exists()).toBe(true);
     expect(wrapper.find("[data-slot=comment-pin][data-draft=true]").exists()).toBe(true);
   });
 
@@ -1828,7 +1820,7 @@ describe("margin placement", () => {
     const { wrapper } = await layer([thread(1)], { placement: "margin" });
     expect(wrapper.find("[data-slot=comment-margin]").exists()).toBe(false);
     await wrapper.get("[data-slot=comment-pin]").trigger("click");
-    expect(wrapper.find("[data-slot=comment-layer-popover]:not([data-margin]) [data-slot=comment-thread]").exists()).toBe(true);
+    expect(wrapper.find("[data-slot=comment-card]:not([data-docked]) [data-slot=comment-thread]").exists()).toBe(true);
   });
 });
 

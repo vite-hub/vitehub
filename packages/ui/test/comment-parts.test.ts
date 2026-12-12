@@ -1348,14 +1348,7 @@ describe("agent messages and replies since resolved", () => {
 });
 
 describe("composer layout", () => {
-  afterEach(() => {
-    document.documentElement.style.fontSize = "";
-  });
-
-  async function draftLayer(width = 288) {
-    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
-      return this.getAttribute("data-slot") === "comment-layer-popover" ? width : 0;
-    });
+  async function draftLayer() {
     const comments = client();
     let state!: ReturnType<typeof useComments>;
     const wrapper = keep(mount(defineComponent({
@@ -1385,13 +1378,16 @@ describe("composer layout", () => {
     expect(box("row")).toBe("row");
   });
 
-  it("opens a new comment on the layer as a one-line bubble of the layer's size, framed by the bubble", async () => {
+  it("opens a new comment on the layer in the compact card composer", async () => {
     const { state, wrapper } = await draftLayer();
     const target = document.createElement("div");
     document.body.append(target);
     state.startDraft(target, { point: { x: 100, y: 100 } });
     await flushPromises();
-    expect(wrapper.get("[data-draft=true] > [data-slot=comment-layer-popover] > [data-slot=comment-composer]").attributes())
+    const card = wrapper.get("[data-slot=comment-card][data-kind=composer]");
+    expect(card.get("textarea").attributes("placeholder")).toBe("Comment, ↵ to send");
+    expect(card.find("input[type=file]").exists()).toBe(false);
+    expect(card.get("[data-slot=comment-card-composer] > [data-slot=comment-composer]").attributes())
       .toMatchObject({ "data-frame": "none", "data-layout": "row", "data-size": "sm" });
   });
 
@@ -1434,29 +1430,24 @@ describe("composer layout", () => {
   });
 
   it.each([
-    { viewport: 375, rem: 16, x: 50, left: 58, flipped: false },
-    { viewport: 375, rem: 16, x: 100, left: 79, flipped: false },
-    { viewport: 375, rem: 16, x: 250, left: 8, flipped: true },
-    { viewport: 375, rem: 16, x: 350, left: 54, flipped: true },
-    { viewport: 1024, rem: 16, x: 700, left: 708, flipped: false },
-    { viewport: 1024, rem: 16, x: 900, left: 604, flipped: true },
-    { viewport: 240, rem: 16, x: 100, left: 8, flipped: false },
-    { viewport: 400, rem: 20, x: 50, left: 30, flipped: false },
-    { viewport: 375, rem: 16, width: 300, x: 100, left: 67, flipped: false },
-    { viewport: 375, rem: 10, width: 300, x: 180, left: 70, flipped: false },
-  ])("keeps a draft at x=$x within a $viewport px viewport ($rem px root font)", async ({ viewport, rem, width = Math.min(18 * rem, viewport - rem), x, left, flipped }) => {
+    { viewport: 375, x: 40, left: 76, top: 72, width: 288 },
+    { viewport: 375, x: 100, left: 79, top: 108, width: 288 },
+    { viewport: 375, x: 350, left: 79, top: 108, width: 288 },
+    { viewport: 240, x: 100, left: 8, top: 108, width: 224 },
+  ])("fits a draft around the rendered pin at x=$x in a $viewport px viewport", async ({ viewport, x, left, top, width }) => {
     vi.spyOn(window, "innerWidth", "get").mockReturnValue(viewport);
-    document.documentElement.style.fontSize = `${rem}px`;
-    const { state, wrapper } = await draftLayer(width);
+    const { state, wrapper } = await draftLayer();
     const target = document.createElement("div");
     document.body.append(target);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.matches("[data-slot=comment-pin]") ? new DOMRect(x, 72, 28, 28) : new DOMRect();
+    });
     state.startDraft(target, { point: { x, y: 100 } });
     await flushPromises();
-    const item = wrapper.get<HTMLElement>("[data-draft=true]");
-    const popover = item.get<HTMLElement>("[data-slot=comment-layer-popover]");
-    expect(item.attributes("data-flip-x")).toBe(flipped ? "true" : undefined);
-    expect(Number.parseFloat(item.element.style.left)).toBe(x);
-    expect(x + Number.parseFloat(popover.element.style.getPropertyValue("--vh-comment-draft-left"))).toBe(left);
+    const card = wrapper.get<HTMLElement>("[data-slot=comment-card]").element;
+    expect(card.style.left).toBe(`${left}px`);
+    expect(card.style.top).toBe(`${top}px`);
+    expect(card.style.width).toBe(`${width}px`);
   });
 
   it("draws attach as a ghost icon in a row box and as an outlined button in a bordered one", () => {
@@ -1542,7 +1533,7 @@ describe("page island", () => {
     expect(box.attributes()).toMatchObject({ "data-frame": "none", "data-layout": "row" });
     await vi.waitFor(() => expect(document.activeElement).toBe(box.get("textarea").element));
     expect(wrapper.find("[data-slot=comment-pin]").exists()).toBe(false);
-    expect(wrapper.find("[data-slot=comment-layer-popover]").exists()).toBe(false);
+    expect(wrapper.find("[data-slot=comment-card]").exists()).toBe(false);
 
     await box.get("textarea").setValue("About the whole page");
     await box.get("form").trigger("submit");

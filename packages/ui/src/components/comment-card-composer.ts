@@ -44,6 +44,9 @@ const composerProps = {
   // SAFETY: Vue can check a function but cannot express the async mention lookup signature.
   users: Function as PropType<(query: string) => Promise<CommentUser[]>>,
   accept: String,
+  attachments: { default: undefined, type: Boolean },
+  autofocus: Boolean,
+  guard: Boolean,
   busy: Boolean,
   error: String,
   // SAFETY: Only the optional fields read by commentPlaceholder are part of the context.
@@ -112,12 +115,13 @@ export const CommentCardComposer = defineComponent({
         h(CommentComposer, {
           accept: props.accept,
           allowEmpty: true,
-          autofocus: false,
+          attachments: props.attachments,
+          autofocus: props.autofocus,
           busy: props.busy,
           error: failure.value ?? props.error,
           files: files.value,
           frame: "none",
-          guard: false,
+          guard: props.guard,
           layout: "row",
           mentions: mentions.value,
           modelValue: body.value,
