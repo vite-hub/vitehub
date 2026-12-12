@@ -18,6 +18,7 @@ catalog:
   proper-lockfile: 4.1.2
   comark-chat: 0.14.6
   vite-doctor: 0.3.3
+  whoasks: 0.1.0
   wrangler: 4.173.1
 
 # Rolldown's WASI binding is the one WebContainers run. A test in `vite-hub` builds with it.
@@ -301,6 +302,7 @@ patchedDependencies:
   # https://github.com/nitrojs/nitro/pull/5178.
   nitro@3.0.261103-rc: patches/nitro@3.0.261103-rc.patch
 minimumReleaseAgeExclude:
+  - whoasks@0.1.0
   - "@ai-sdk/mcp@2.0.103 || 2.0.114"
   - "@cloudflare/workers-types@5.20261123.1"
   - "@nuxt/kit-nightly@5.0.0-2611222336-0ed8910"
