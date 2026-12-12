@@ -73,7 +73,7 @@ async function check(): Promise<void> {
     </div>
   </div>
   <div v-else class="grid max-w-2xl gap-6">
-    <ConsoleCopyPrompt :prompt="prompt">
+    <ConsoleCopyPrompt :prompt by-hand="Show the environment variable and setup steps">
       <p v-if="!problem || problem.kind === 'missing'" class="text-sm text-pretty text-muted">
         Set <code>console: true</code> in the app's ViteHub config only if the Console is off. Keep existing Console options, including <code>authorize</code>.
       </p>

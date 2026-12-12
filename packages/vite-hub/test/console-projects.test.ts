@@ -300,6 +300,28 @@ describe("account Console", () => {
     expect(state.navigate).toHaveBeenCalledWith(`/?app=${linked.id}`)
   })
 
+  it("opens Connect your AI from an app, after sign-in and within the account", async () => {
+    const { module, state } = await account(async () => Response.json(projectGet))
+    state.gate.value = { kind: "ready" }
+    module.showConsoleAccountPage("settings", "connect-ai")
+    expect(state.navigate).toHaveBeenCalledWith("/settings#connect-ai")
+
+    const boot = { home: "/", navigate: vi.fn(), pageOrigin: "https://console.example.com", pathname: "/settings", hash: "#connect-ai", showPath: vi.fn() }
+    vi.stubGlobal("fetch", withAccount(() => undefined, async () => Response.json(projectGet)))
+    await module.startConsoleAccount(boot)
+    expect(module.consoleSignInReturnPath()).toBe("/settings#connect-ai")
+    module.finishConsoleSignIn()
+    expect(boot.navigate).toHaveBeenCalledWith("/settings#connect-ai")
+
+    vi.stubGlobal("fetch", withAccount(() => state.account.value, async () => Response.json(projectGet)))
+    await module.startConsoleAccount(boot)
+    module.showConsoleAccountPage("settings", "connect-ai")
+    expect(boot.showPath).toHaveBeenLastCalledWith("/settings#connect-ai")
+    expect(module.useConsoleProjects().gate.value).toEqual({ kind: "home", page: "settings" })
+    module.showConsoleAccountPage("settings")
+    expect(boot.showPath).toHaveBeenLastCalledWith("/settings")
+  })
+
   it("carries the Invite action through app navigation and consumes it on Members", async () => {
     const { module, state } = await account(async () => Response.json(projectGet))
     vi.stubGlobal("fetch", withAccount(() => state.account.value, async () => Response.json(projectGet)))

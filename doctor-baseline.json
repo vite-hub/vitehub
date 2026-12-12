@@ -60,11 +60,6 @@
     },
     {
       "ruleId": "design-system/no-arbitrary-values",
-      "file": "packages/vite-hub/src/console/runtime/components/console-account-t3-code.vue",
-      "fingerprint": "7e42380c586aa49147f79ebc0963e79ae0467131f9319ddba416fe264daed5f5"
-    },
-    {
-      "ruleId": "design-system/no-arbitrary-values",
       "file": "packages/vite-hub/src/console/runtime/components/console-account-unlink.vue",
       "fingerprint": "1844590050fc5a35a6ebe186db945fdc075aceed8db0d33955fa3f5533ccda1e"
     },
@@ -20472,11 +20467,6 @@
       "ruleId": "vue/template/prefer-same-name-prop-shorthand",
       "file": "packages/vite-hub/src/console/runtime/components/console-account-shell.vue",
       "fingerprint": "dbab47497e5d1359b1090d9410e48a6efc4959b4898d6f7460f5d12737db00cb"
-    },
-    {
-      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
-      "file": "packages/vite-hub/src/console/runtime/components/console-account-t3-code.vue",
-      "fingerprint": "e8bf4e15ace2fac5008947f486c8860adc3236f1527da92c50ab895e6e81c1bd"
     },
     {
       "ruleId": "vue/template/prefer-same-name-prop-shorthand",

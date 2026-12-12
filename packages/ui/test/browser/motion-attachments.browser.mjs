@@ -91,6 +91,28 @@ describe("the stack of a comment box", () => {
     }
   })
 
+  test("the fan clears both edges of a multiline comment box", async () => {
+    const { context, page } = await open()
+    try {
+      await page.evaluate(() => window.reduce(true))
+      await pick(page, 0, 1)
+      await page.locator(".controls").evaluate((controls) => controls.remove())
+      await page.locator("[data-test=composer] textarea").fill("First line\nSecond line")
+      for (const below of [false, true]) {
+        await page.locator(".page").evaluate((root, top) => { root.style.paddingTop = top }, below ? "0px" : "160px")
+        await page.locator("[data-slot=comment-image-stack-toggle]").hover()
+        const box = await page.locator("[data-test=composer] [data-slot=comment-composer]").boundingBox()
+        const card = await page.locator("[data-slot=comment-image-stack-card]").boundingBox()
+        const gap = below ? card.y - box.y - box.height : box.y - card.y - card.height
+        assert.ok(Math.abs(gap - 8) < 1, `gap: ${gap}`)
+        await page.mouse.move(0, 0)
+        await page.waitForSelector("[data-slot=comment-image-stack][data-fanned]", { state: "detached" })
+      }
+    } finally {
+      await context.close()
+    }
+  })
+
   test("Tab enters the fan, pointer exit keeps focus, and Escape returns to the toggle", async () => {
     const { context, page } = await open()
     try {
