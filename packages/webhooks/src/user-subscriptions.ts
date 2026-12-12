@@ -103,7 +103,10 @@ async function authorizeDelivery(policy: UserSubscriptionPolicy, request: Member
   const subject = await policy.subject?.({ name: request.event, data: eventData(request.body) })
   if (subscription.scope.subject && !sameSubject(subscription.scope.subject, subject)) return cancel("the event is outside the scope")
   const allowed = await policy.authorize({ owner: stored.owner, phase: request.phase === "create" ? "send" : request.phase, event: request.event, ...subject ? { subject } : {} })
-  return allowed === true ? { action: "allow" } : cancel("access was not confirmed")
+  if (allowed !== true) return cancel("access was not confirmed")
+  const current = await installed.endpoints?.find(stored.id)
+  if (current?.sealed !== stored.sealed || current.disabledAt !== null) return cancel("the subscription changed during authorization")
+  return { action: "allow", url: opened.url, secret: opened.secret }
 }
 
 async function subscriptionIds(policy: UserSubscriptionPolicy, event: HubPackageEvent): Promise<string[]> {

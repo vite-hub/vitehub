@@ -38,7 +38,7 @@ let receiver: "proof" | "no-proof" | "bad-proof" | "error"
 let statuses: number[] = []
 let secret = ""
 let checks: UserSubscriptionAccess[] = []
-let allowed: (access: UserSubscriptionAccess) => boolean
+let allowed: (access: UserSubscriptionAccess) => boolean | Promise<boolean>
 let hold: Promise<void> | undefined
 let clock = 1_700_000_000_000
 const outputs: unknown[] = []
@@ -252,6 +252,23 @@ describe("user subscriptions", () => {
     expect(history.some(row => row.state === "cancelled" || row.state === "pending")).toBe(true)
   })
 
+  it("cancels a retry when the destination changes during authorization", async () => {
+    const subscription = await activate()
+    statuses = [503]
+    await emit(comment("/guide"))
+    const attempts = () => posts.filter(post => post.headers.get("x-vitehub-event") === "comments.comment")
+    expect(attempts()).toHaveLength(1)
+    allowed = async (access) => {
+      if (access.phase === "retry") await value(ana, "webhooks.subscription-update", { id: subscription.id, url: `https://${host}/new` })
+      return true
+    }
+    vi.setSystemTime(Date.now() + 3_600_000)
+    await flush()
+    expect(checks.some(check => check.phase === "retry")).toBe(true)
+    expect(attempts()).toHaveLength(1)
+    expect(await value(ana, "webhooks.subscription-deliveries", { id: subscription.id })).toMatchObject([{ state: "cancelled" }])
+  })
+
   it("stops events when the subscription pauses, is deleted, or the app no longer exports the event", async () => {
     const subscription = await activate()
     await value(ana, "webhooks.subscription-pause", { id: subscription.id })
@@ -344,8 +361,8 @@ describe("user subscriptions", () => {
     const [, member] = await createMemberEndpoint({ owner: "user_ana", name: "Agent", address: "b", kind: "url", url: `https://${memberHost}/agent`, secret: "whsec_agent", hosts: [host, memberHost] })
     if (!user || !member) throw new Error("the endpoints were not created")
     const event = { id: "evt_hosts", name: "comments.comment", data: {}, emittedAt: clock }
-    expect((await sendMemberEvent("user_ana", user.id, event))[0]).toMatchObject({ code: "WEBHOOKS_URL_REFUSED" })
-    expect((await sendMemberEvent("user_ana", member.id, event))[0]).toBeUndefined()
+    expect((await sendMemberEvent("user_ana", user.id, event))[1]?.status).toBe("failed")
+    expect((await sendMemberEvent("user_ana", member.id, event))[1]?.status).toBe("sent")
     expect(posts.map(post => new URL(post.url).host)).toEqual([memberHost])
   })
 
