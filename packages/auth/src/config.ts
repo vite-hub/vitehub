@@ -25,7 +25,7 @@ import type {
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
 import { hasObjectProperty, objectLiteral, readAdditionalField, readAuthAdditionalFields, readObjectEntries, readObjectPropertyValue, readStaticBooleanLiteral } from "./config-fields.ts"
 import { assertAuthDatabaseIdStrategy, authDatabasePlacementError } from "./database-options.ts"
-import { resolveAuthTableSpecs } from "./table-specs.ts"
+import { authSqlName, resolveAuthTableSpecs } from "./table-specs.ts"
 
 import type { AuthSchemaOptions, AuthSchemaPlugin, AuthTableField } from "./table-specs.ts"
 
@@ -347,24 +347,28 @@ function readConfiguredPluginFields(
     if (!plugin) return
     const file = scope.module.file
     const unreadable = (detail: string) => authErrorDiagnostics.AUTH_PLUGIN_SCHEMA_UNREADABLE({ plugin, file: relative(scan.rootDir, file), detail })
-    const schema = objectAt(pluginObject.get("schema"), false, scan.ownsTables ? () => unreadable("`schema` must be an inline object literal or resolve to an object with static keys") : undefined)
+    const owned = scan.ownsTables
+    const schema = objectAt(pluginObject.get("schema"), false, owned ? () => unreadable("`schema` must be an inline object literal or resolve to an object with static keys") : undefined)
     const columns: PluginSchemaFields["fields"] = []
     for (const [model, entry] of schema ?? []) {
-      const core = scan.ownsTables && authCoreModels.some(core => core === model)
+      if (!owned && !authCoreModels.some(core => core === model)) continue
       const label = `schema.${model}.fields`
       const invalidFields = () => unreadable(`\`${label}\` must be an inline object literal or resolve to an object with static keys`)
-      const modelFields = objectAt(objectAt(entry, false, core ? invalidFields : undefined)?.get("fields"), !core, core ? invalidFields : undefined)
-      if (core && !modelFields) throw invalidFields()
+      const table = objectAt(entry, false, owned ? invalidFields : undefined)
+      const modelName = table?.get("modelName")
+      if (owned && modelName && staticString(modelName.value) !== model) throw unreadable(`schema.${model}.modelName cannot rename the table`)
+      const modelFields = objectAt(table?.get("fields"), !owned, owned ? invalidFields : undefined)
+      if (owned && !modelFields) throw invalidFields()
       for (const [field, { value, scope: fieldScope }] of modelFields ?? []) {
-        const declaration = authCoreModels.some(coreModel => coreModel === model) ? visit(value && unwrapExpression(value), fieldScope, node => {
+        const declaration = visit(value && unwrapExpression(value), fieldScope, node => {
           if (node.type !== "ObjectExpression") return
           if (readObjectEntries(node).some(entry => !entry.key)) {
-            if (core) throw unreadable(`${label}.${field} must have static attributes`)
+            if (owned) throw unreadable(`${label}.${field} must have static attributes`)
             return
           }
-          return { attributes: staticFieldAttributes(node), spec: core ? readAdditionalField(node, field, `${label}.${field}`, unreadable) : undefined }
-        }) : undefined
-        if (core && !declaration) throw unreadable(`${label}.${field} must be an inline object or resolve to one`)
+          return { attributes: staticFieldAttributes(node), spec: owned ? readAdditionalField(node, field, `${label}.${field}`, unreadable) : undefined }
+        })
+        if (owned && !declaration) throw unreadable(`${label}.${field} must be an inline object or resolve to one`)
         columns.push({ model, field, ...declaration })
       }
     }
@@ -753,34 +757,41 @@ function readAuthTablesConfig(definition: DefinitionObjectBody, extensions: read
   const sources: AuthExtensionParts[] = [{ ...definition, additionalFields: call ? readAuthAdditionalFields(body) : undefined }, ...extensions]
   const file = (source: { file: string }) => relative(rootDir, source.file)
   assertUniquePluginIds(sources.map(source => ({ file: file(source), ids: [...source.plugins.map(pluginIdOf), ...source.pluginFields.map(written => written.plugin)] })))
-  mergeFieldDeclarations(sources.flatMap(source => [
-    ...staticOptionFieldDeclarations(source, rootDir),
-    ...source.pluginFields.flatMap(written => written.fields.flatMap(({ model, field, attributes }) => attributes ? [{ model, field, file: file(written), attributes }] : [])),
-  ]), (left, right) => differentFieldAttributes(left, right).filter(key => left[key] !== dynamic && right[key] !== dynamic))
-  const mergedFields = mergeFieldDeclarations(sources.flatMap(source => [
-    ...Object.entries(source.additionalFields ?? {}).flatMap(([model, fields]) => Object.entries(fields).map(([field, attributes]) => ({ model, field, file: file(source), attributes }))),
-    ...source.pluginFields.flatMap(written => written.fields.flatMap(({ model, field, spec }) => spec ? [{ model, field, file: file(written), attributes: spec }] : [])),
-  ]))
+  const written = sources.flatMap(source => source.pluginFields.flatMap(plugin =>
+    plugin.fields.map(field => ({ ...field, file: file(plugin), plugin: plugin.plugin }))))
+  mergeFieldDeclarations([
+    ...sources.flatMap(source => staticOptionFieldDeclarations(source, rootDir)),
+    ...written.flatMap(({ model, field, attributes, plugin, file }) => attributes ? [{ model, field, file: `"${plugin}" in ${file}`, attributes }] : []),
+  ], (left, right) => differentFieldAttributes(left, right).filter(key => left[key] !== dynamic && right[key] !== dynamic))
   if (!call) return false
   const plugins = [...new Set(sources.flatMap(source => source.plugins))].sort()
   const existing = resolveAuthTableSpecs({ plugins })
-  for (const written of sources.flatMap(source => source.pluginFields)) {
-    for (const { model, field, spec } of written.fields) {
-      const column = existing[model]?.fields[field]
-      if (!spec || !column) continue
-      const attributes = differentFieldAttributes(spec, column).filter(key => Object.hasOwn(spec, key))
-      if (attributes.length) throw authErrorDiagnostics.AUTH_PLUGIN_SCHEMA_UNREADABLE({ plugin: written.plugin, file: file(written), detail: `${model}.${field} cannot change existing column attributes: ${attributes.join(", ")}` })
-    }
+  const manualFields = written.flatMap(({ model, field, plugin, file }) => Object.hasOwn(existing, model) ? [] : [{ model, field, plugin, file }])
+  const generated = written.flatMap(({ model, field, file, plugin, spec }) =>
+    spec && Object.hasOwn(existing, model) ? [{ model, field, file, plugin, attributes: spec }] : [])
+  const mergedFields = mergeFieldDeclarations([
+    ...sources.flatMap(source => Object.entries(source.additionalFields ?? {}).flatMap(([model, fields]) =>
+      Object.entries(fields).map(([field, attributes]) => ({ model, field, file: file(source), attributes })))),
+    ...generated,
+  ].sort((a, b) => a.model.localeCompare(b.model) || a.field.localeCompare(b.field)))
+  const columns = new Map(Object.entries(existing).map(([model, table]) =>
+    [model, new Set(["id", ...Object.keys(table.fields), ...Object.keys(mergedFields[model] ?? {})])]))
+  for (const { model, field, attributes: spec, plugin, file } of generated) {
+    const invalid = (detail: string) => authErrorDiagnostics.AUTH_PLUGIN_SCHEMA_UNREADABLE({ plugin, file, detail: `${model}.${field} ${detail}` })
+    const collision = [...columns.get(model)!].find(key => key !== field && authSqlName(key) === authSqlName(field))
+    if (field === "id" || collision) throw invalid(`conflicts with the SQL column of ${model}.${collision ?? "id"}`)
+    const target = spec.references
+    if (target && !columns.get(target.model)?.has(target.field)) throw invalid(`references a missing column ${target.model}.${target.field}`)
+    const column = existing[model]!.fields[field]
+    if (!column) continue
+    const attributes = differentFieldAttributes(spec, column).filter(key => key === "required" || Object.hasOwn(spec, key))
+    if (attributes.length) throw invalid(`cannot change existing column attributes: ${attributes.join(", ")}`)
   }
   const additionalFields = Object.keys(mergedFields).length ? mergedFields : undefined
   const uuidIds = readAuthGenerateId(body) === "uuid"
   const schema: AuthSchemaOptions = { ...(plugins.length ? { plugins } : {}), ...(additionalFields ? { additionalFields } : {}), ...(uuidIds ? { generateId: "uuid" } : {}) }
-  const specs = resolveAuthTableSpecs(schema)
-  for (const written of sources.flatMap(source => source.pluginFields)) {
-    const missing = written.fields.filter(({ model, field }) => Object.hasOwn(specs, model) && !Object.hasOwn(specs[model]!.fields, field)).map(({ model, field }) => `${model}.${field}`)
-    if (missing.length) throw authErrorDiagnostics.AUTH_PLUGIN_FIELD_NOT_IN_SCHEMA({ plugin: written.plugin, file: file(written), fields: missing })
-  }
-  return plugins.length || additionalFields || uuidIds ? { database: name, schema } : { database: name }
+  resolveAuthTableSpecs(schema)
+  return { database: name, ...(plugins.length || additionalFields || uuidIds ? { schema } : {}), ...(manualFields.length ? { manualFields } : {}) }
 }
 
 function assertAppKeepsLayerTables(app: { handler: string, tables: ResolvedAuthViteConfig["tables"] }, serverDirs: readonly string[] | undefined, scan: ScanContext): void {
@@ -803,7 +814,7 @@ function summarizeAuthSource(source: AuthSourceParts, rootDir: string): AuthSour
     const value = readObjectPropertyValue(objectLiteral(readObjectPropertyValue(source.body, model)), "additionalFields")
     return readObjectEntries(objectLiteral(value && unwrapExpression(value))).map(entry => `${model}.${entry.key}`)
   })
-  const written = source.pluginFields.flatMap(plugin => plugin.fields.flatMap(({ model, field }) => authCoreModels.some(core => core === model) ? [`${model}.${field}`] : []))
+  const written = source.pluginFields.flatMap(plugin => plugin.fields.map(({ model, field }) => `${model}.${field}`))
   return { file: source.file, name: relativeDefinitionFile(rootDir, source.file), plugins: source.pluginCalls, fields: [...new Set([...additional, ...written])] }
 }
 

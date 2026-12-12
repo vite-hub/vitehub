@@ -78,13 +78,13 @@ export interface AuthFieldDeclaration<TField extends object = object> {
 /** The fields of each model, with the first declaration of each. A later declaration must have the same attributes. */
 export function mergeFieldDeclarations<TField extends object>(declarations: readonly AuthFieldDeclaration<TField>[], compare: (left: TField, right: TField) => string[] = differentFieldAttributes): Record<string, Record<string, TField>> {
   const first = new Map<string, AuthFieldDeclaration<TField>>()
-  const merged: Record<string, Record<string, TField>> = {}
+  const merged: Record<string, Record<string, TField>> = Object.create(null)
   for (const declaration of declarations) {
     const key = `${declaration.model}.${declaration.field}`
     const existing = first.get(key)
     if (!existing) {
       first.set(key, declaration)
-      ;(merged[declaration.model] ??= {})[declaration.field] = declaration.attributes
+      ;(merged[declaration.model] ??= Object.create(null))[declaration.field] = declaration.attributes
       continue
     }
     const attributes = compare(existing.attributes, declaration.attributes)

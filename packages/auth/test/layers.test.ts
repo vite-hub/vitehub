@@ -173,7 +173,11 @@ describe("Auth Definitions of Nuxt layers", () => {
       "}) satisfies BetterAuthPlugin",
     ])
     const layer = write("layers/accounts/server/auth.ts", definition(["  plugins: [billing()],"], ["import { billing } from '../../billing/server/billing'"]))
-    const tables = { database: "default", schema: { additionalFields: { user: { customerId: { type: "string" } } } } }
+    const tables = {
+      database: "default",
+      manualFields: [{ model: "invoice", field: "total", plugin: "billing", file: "layers/billing/server/billing.ts" }],
+      schema: { additionalFields: { user: { customerId: { type: "string" } } } },
+    }
 
     expect(resolveAuthViteConfig(undefined, rootDir, { serverDirs })?.tables).toEqual(tables)
 
@@ -181,13 +185,30 @@ describe("Auth Definitions of Nuxt layers", () => {
     expect(resolveAuthViteConfig(undefined, rootDir, { serverDirs })?.tables).toEqual(tables)
   })
 
-  it("fails when a plugin written in the project adds a field to a table of another plugin", () => {
-    const { rootDir, serverDirs, write } = createLayeredProject([])
-    write("server/auth.ts", definition(["  plugins: [organization(), { id: 'tax', schema: { organization: { fields: { taxId: { type: 'string' } } } } }],"], ["import { organization } from 'better-auth/plugins'"]))
-
+  it("reports both plugins when they disagree on a generated field", () => {
+    const { rootDir, serverDirs, write } = createLayeredProject(["billing"])
+    write("server/auth.ts", definition(["  plugins: [{ id: 'tax', schema: { organization: { fields: { taxId: { type: 'string' } } } } }],"]))
+    write("layers/billing/server/auth.extend.ts", extension(["  plugins: [{ id: 'billing', schema: { organization: { fields: { taxId: { type: 'number' } } } } }],"]))
     expect(() => resolveAuthViteConfig(undefined, rootDir, { serverDirs })).toThrow(expect.objectContaining({
-      code: "AUTH_PLUGIN_FIELD_NOT_IN_SCHEMA",
-      why: expect.stringContaining("\"tax\" in server/auth.ts"),
+      code: "AUTH_FIELD_CONFLICT",
+      why: expect.stringMatching(/"tax" in server\/auth\.ts and "billing" in layers\/billing\/server\/auth\.extend\.ts declare organization\.taxId/),
+    }))
+  })
+
+  it.each([
+    ["taxId: { type: 'string' }, tax_id: { type: 'string' }", "tax_id"],
+    ["owner: { type: 'string', references: { model: 'user', field: 'absent' } }", "user.absent"],
+    ["name: { type: 'number' }", "name"],
+    ["taxId: getTaxField()", "taxId"],
+    ["taxId: { type: 'string', fieldName: 'tax' }", "taxId.fieldName"],
+    ["id: { type: 'string' }", "organization.id"],
+  ])("rejects invalid organization fields at generation: %s", (fields, detail) => {
+    const { rootDir, serverDirs, write } = createLayeredProject([])
+    write("server/auth.ts", definition([`  plugins: [{ id: 'tax', schema: { organization: { fields: { ${fields} } } } }],`]))
+    expect(() => resolveAuthViteConfig(undefined, rootDir, { serverDirs })).toThrow(expect.objectContaining({
+      code: "AUTH_PLUGIN_SCHEMA_UNREADABLE",
+      why: expect.stringContaining(`"tax" in server/auth.ts`),
+      message: expect.stringContaining(detail),
     }))
   })
 
