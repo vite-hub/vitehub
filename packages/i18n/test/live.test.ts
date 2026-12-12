@@ -17,7 +17,7 @@ import { resolveI18nLocaleConfig } from "../src/locales.ts"
 import { messageSegment, recordPath } from "../src/record-format.ts"
 import { messageId, readRecords } from "../src/records.ts"
 import { configureI18n, getI18n, setLocale, translate } from "../src/runtime.ts"
-import { i18nCatalogResponse, installI18nServer, useTranslations } from "../src/server.ts"
+import { getCatalogStatus, i18nCatalogResponse, installI18nServer, useTranslations } from "../src/server.ts"
 import { hubI18n } from "../src/vite.ts"
 import { useWorkspace } from "../../workspace/src/core/use-tools.ts"
 import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
@@ -569,7 +569,7 @@ describe("translations in a Workspace", () => {
     expect(unknown).toMatchObject({ code: "I18N_UNKNOWN_LOCALE" })
   })
 
-  it("sends the browser only browser messages, with the revision as ETag", async () => {
+  it("sends the browser only browser messages, with a revision and catalog fingerprint ETag", async () => {
     const { request } = setup()
     const translations = useTranslations()
     await translations.save({ locale: "es", source: "Deploy your agent", translation: "Publica tu agente" })
@@ -578,29 +578,96 @@ describe("translations in a Workspace", () => {
     expect(await request(() => translate(note))).toBe("Nota del servidor")
 
     const response = await i18nCatalogResponse(new Request("http://app.test/_vitehub/i18n/es.json"))
-    expect(response.headers.get("etag")).toBe(`"${revision}"`)
+    const etag = response.headers.get("etag")
+    expect(etag).toMatch(new RegExp(`^"${revision}-[0-9a-f]{32}"$`))
     expect(response.headers.get("cache-control")).toBe("no-cache")
     const body = await response.json() as { revision: string, messages: Record<string, unknown> }
     expect(body).toEqual({ revision, messages: { [deploy.id]: ["Publica tu agente"] } })
 
-    const cached = await i18nCatalogResponse(new Request("http://app.test/_vitehub/i18n/es.json", { headers: { "if-none-match": `"${revision}"` } }))
+    const cached = await i18nCatalogResponse(new Request("http://app.test/_vitehub/i18n/es.json", { headers: { "if-none-match": etag! } }))
     expect(cached.status).toBe(304)
     expect((await i18nCatalogResponse(new Request("http://app.test/_vitehub/i18n/fr.json"))).status).toBe(404)
   })
 
-  it("answers a catalog request with 304 for every If-None-Match form that names the revision", async () => {
+  it("answers a catalog request with 304 for every If-None-Match form that names the ETag", async () => {
     setup()
     const translations = useTranslations()
     await translations.save({ locale: "es", source: "Deploy your agent", translation: "Publica tu agente" })
-    const { revision } = await translations.publish()
+    await translations.publish()
+    const etag = (await i18nCatalogResponse(new Request("http://app.test/_vitehub/i18n/es.json"))).headers.get("etag")!
     const status = async (ifNoneMatch: string) =>
       (await i18nCatalogResponse(new Request("http://app.test/_vitehub/i18n/es.json", { headers: { "if-none-match": ifNoneMatch } }))).status
 
-    expect(await status(`W/"${revision}"`)).toBe(304)
-    expect(await status(`"old", "${revision}"`)).toBe(304)
+    expect(await status(`W/${etag}`)).toBe(304)
+    expect(await status(`"old", ${etag}`)).toBe(304)
     expect(await status("*")).toBe(304)
     expect(await status(`"old", W/"older"`)).toBe(200)
-    expect(await status(`${revision}`)).toBe(200)
+    expect(await status(etag.slice(1, -1))).toBe(200)
+  })
+
+  it.each(["published", "build"] as const)("changes the catalog ETag across builds with different clientIds at the same %s revision", async (mode) => {
+    const store = memoryWorkspace()
+    const snapshot = {
+      en: {},
+      es: {
+        [deploy.id]: compileMessage("Despliega tu agente"),
+        [note.id]: compileMessage("Nota del servidor"),
+      },
+    }
+    const installBuild = (clientIds: readonly string[] | null) => {
+      installI18nServer({ hooks: { hook: () => undefined } }, {
+        config,
+        messages: snapshot,
+        current: () => undefined,
+        workspace: { name: "translations", open: () => store.workspace, clientIds, interval: 0 },
+      })
+    }
+
+    let expectedRevision = "build"
+    if (mode === "published") {
+      installBuild([deploy.id])
+      const translations = useTranslations()
+      await translations.save({ locale: "es", source: deploy.message, translation: "Publica tu agente" })
+      await translations.save({ locale: "es", source: note.message, translation: "Nota publicada" })
+      expectedRevision = (await translations.publish()).revision!
+    }
+
+    installBuild([deploy.id])
+    const buildA = await i18nCatalogResponse(new Request("http://app.test/_vitehub/i18n/es.json"))
+    expect(buildA.status).toBe(200)
+    const etagA = buildA.headers.get("etag")
+    expect(etagA).toBeTruthy()
+    expect(await buildA.json()).toEqual({
+      revision: expectedRevision,
+      messages: { [deploy.id]: [mode === "published" ? "Publica tu agente" : "Despliega tu agente"] },
+    })
+
+    installBuild([deploy.id, note.id])
+    const buildBWithEtagA = await i18nCatalogResponse(new Request("http://app.test/_vitehub/i18n/es.json", {
+      headers: { "if-none-match": etagA! },
+    }))
+    expect(buildBWithEtagA.status).toBe(200)
+    const etagB = buildBWithEtagA.headers.get("etag")
+    expect(etagB).toBeTruthy()
+    expect(etagB).not.toBe(etagA)
+    expect(await buildBWithEtagA.json()).toEqual({
+      revision: expectedRevision,
+      messages: {
+        [deploy.id]: [mode === "published" ? "Publica tu agente" : "Despliega tu agente"],
+        [note.id]: [mode === "published" ? "Nota publicada" : "Nota del servidor"],
+      },
+    })
+
+    const buildBRevalidated = await i18nCatalogResponse(new Request("http://app.test/_vitehub/i18n/es.json", {
+      headers: { "if-none-match": etagB! },
+    }))
+    expect(buildBRevalidated.status).toBe(304)
+
+    installBuild([note.id, deploy.id])
+    const buildBReordered = await i18nCatalogResponse(new Request("http://app.test/_vitehub/i18n/es.json", {
+      headers: { "if-none-match": etagB! },
+    }))
+    expect(buildBReordered.status).toBe(304)
   })
 
   it("keeps its translations when the Workspace cannot be read", async () => {
@@ -993,5 +1060,133 @@ describe("missing translations for Agents", () => {
     expect(missingArgument).toMatchObject({ code: "I18N_INVALID_TRANSLATION", why: expect.stringContaining("{name}") })
     const [broken] = await translations.save({ locale: "es", source: plural, translation: "{count, plural, one {Artículo}" })
     expect(broken).toMatchObject({ code: "I18N_INVALID_TRANSLATION", why: expect.stringContaining("not valid ICU") })
+  })
+
+  it("bounds concurrent Workspace record reads across locales during refresh", async () => {
+    const locales = ["es", "fr", "de", "pt"]
+    const files: Record<string, string> = {}
+    for (const locale of locales) {
+      for (let index = 0; index < 25; index++) {
+        const source = `Message ${index}`
+        files[recordPath(locale, messageSegment(source).hash)] = JSON.stringify(record(source, `${locale}:${index}`))
+      }
+    }
+    let inFlight = 0
+    let maxInFlight = 0
+    const records = await readRevisionRecords({
+      list: async folder => [undefined, Object.keys(files).filter(path => path.startsWith(`${folder}/`)).map(path => ({ path, type: "file" }))],
+      readFile: async (path) => {
+        inFlight++
+        if (inFlight > maxInFlight) maxInFlight = inFlight
+        await new Promise(resolve => setTimeout(resolve, 1))
+        inFlight--
+        return [undefined, files[path]!]
+      },
+    }, locales)
+    expect(maxInFlight).toBeLessThanOrEqual(16)
+    expect(maxInFlight).toBeGreaterThan(1)
+    for (const locale of locales) {
+      expect(Object.keys(records[locale]!)).toHaveLength(25)
+    }
+  })
+})
+
+describe("live catalog runtime status", () => {
+  it("reports build source without a Workspace and transitions to workspace after a live refresh", async () => {
+    installI18nServer({ hooks: { hook: () => undefined } }, { config, messages: {}, current: () => undefined })
+    expect(getCatalogStatus()).toEqual({
+      source: "build",
+      revision: "build",
+      lastCheckedAt: null,
+      lastErrorCode: null,
+    })
+
+    const { store, request } = setup()
+    expect(getCatalogStatus()).toEqual({
+      source: "build",
+      revision: "build",
+      lastCheckedAt: null,
+      lastErrorCode: null,
+    })
+
+    await request(() => translate(deploy))
+    const emptyCheck = getCatalogStatus()
+    expect(emptyCheck.source).toBe("build")
+    expect(emptyCheck.revision).toBe("build")
+    expect(emptyCheck.lastCheckedAt).toBeInstanceOf(Date)
+    expect(emptyCheck.lastErrorCode).toBeNull()
+
+    const translations = useTranslations()
+    await translations.save({ locale: "es", source: deploy.message, translation: "Publica tu agente" })
+    const { revision } = await translations.publish()
+
+    const liveStatus = getCatalogStatus()
+    expect(liveStatus).toMatchObject({
+      source: "workspace",
+      revision,
+      lastErrorCode: null,
+    })
+    expect(liveStatus.lastCheckedAt).toBeInstanceOf(Date)
+    expect(await request(() => translate(deploy))).toBe("Publica tu agente")
+    expect(store.reads()).toBeGreaterThan(0)
+  })
+
+  it("retains the last catalog and records a sanitized lastErrorCode when refresh fails", async () => {
+    const store = memoryWorkspace()
+    const first = await store.raw.history.commit({
+      ref: "published",
+      ifHead: null,
+      changes: { put: { [recordPath("es", deploy.hash)]: JSON.stringify(record(deploy.message, "Primera")) } },
+    })
+    const onError = vi.fn()
+    const live = createLiveTranslations({
+      workspace: () => store.workspace,
+      locales: ["en", "es"],
+      sourceLocale: "en",
+      snapshot: { es: { [deploy.id]: compileMessage("Build") } },
+      clientIds: [deploy.id],
+      interval: 0,
+      onError,
+    })
+
+    expect(live.status()).toEqual({
+      source: "build",
+      revision: "build",
+      lastCheckedAt: null,
+      lastErrorCode: null,
+    })
+
+    await live.refresh()
+    expect(live.status()).toMatchObject({ source: "workspace", revision: first.id, lastErrorCode: null })
+    expect(live.messages("es")[deploy.id]).toEqual(compileMessage("Primera"))
+
+    const codedFailure = Object.assign(new Error("https://secret-token@git.example/repo failed"), { code: "WORKSPACE_UNAVAILABLE" })
+    const headSpy = vi.spyOn(store.raw.history, "head").mockRejectedValueOnce(codedFailure)
+    await live.refresh()
+    expect(live.messages("es")[deploy.id]).toEqual(compileMessage("Primera"))
+    expect(live.status()).toMatchObject({
+      source: "workspace",
+      revision: first.id,
+      lastErrorCode: "WORKSPACE_UNAVAILABLE",
+    })
+    expect(live.status().lastErrorCode).not.toContain("secret-token")
+    expect(onError).toHaveBeenCalledWith(codedFailure)
+
+    const unsafeCodeFailure = Object.assign(new Error("boom"), { code: "https://user:pass@secret.example/x" })
+    headSpy.mockRejectedValueOnce(unsafeCodeFailure)
+    await live.refresh()
+    expect(live.status()).toMatchObject({
+      source: "workspace",
+      revision: first.id,
+      lastErrorCode: "I18N_LIVE_REFRESH_FAILED",
+    })
+
+    headSpy.mockRestore()
+    await live.refresh()
+    expect(live.status()).toMatchObject({
+      source: "workspace",
+      revision: first.id,
+      lastErrorCode: null,
+    })
   })
 })

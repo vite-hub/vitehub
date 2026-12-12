@@ -7,7 +7,7 @@ import { VITEHUB_PREPARE } from "@vite-hub/internal/build/vite"
 import type { ViteHubHost } from "@vite-hub/internal/deployment"
 import { resolveDeploymentPlan } from "@vite-hub/internal/deployment"
 import type { FeatureId } from "@vite-hub/internal/features"
-import { featureIds, featureSupport } from "@vite-hub/internal/features"
+import { featureIds, features, featureSupport } from "@vite-hub/internal/features"
 import type { hubSource } from "@vite-hub/source/vite"
 import type { Plugin, PluginOption } from "vite"
 
@@ -122,14 +122,17 @@ describe("feature catalog host checks", () => {
     }
   })
 
-  it("rejects outbound Webhooks on Deno in the Webhooks plugin", async () => {
+  it("rejects discovered Webhooks on each host without a Queue driver", async () => {
     const root = await mkdtemp(join(tmpdir(), "webhooks-host-"))
     try {
       await mkdir(join(root, "server/webhooks"), { recursive: true })
-      await writeFile(join(root, "server/webhooks/notify.ts"), 'export default defineWebhook({ url: "NOTIFY_WEBHOOK_URL", secret: "NOTIFY_WEBHOOK_SECRET" })\n')
-      expect(featureSupport("webhooks", "deno").level).toBe("unsupported")
-      const webhooks = findPlugin(vitehub({ host: "deno", queue: true, database: true }), "@vite-hub/webhooks/vite")
-      await expect(runConfigHook(webhooks, { root })).rejects.toMatchObject({ code: "WEBHOOKS_QUEUE_OFF" })
+      await writeFile(join(root, "server/webhooks/notify.ts"), features.webhooks.definition!.template("notify"))
+      const unsupported = hosts.filter(host => featureSupport("webhooks", host).level === "unsupported")
+      expect(unsupported).toContain("deno")
+      for (const host of unsupported) {
+        const plugin = findPlugin(vitehub({ host, database: true, queue: true }), "@vite-hub/webhooks/vite")
+        await expect(runConfigHook(plugin, { root })).rejects.toMatchObject({ code: "WEBHOOKS_QUEUE_OFF" })
+      }
     }
     finally {
       await rm(root, { force: true, recursive: true })

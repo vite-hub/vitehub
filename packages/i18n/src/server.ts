@@ -15,13 +15,13 @@ import { configureI18n, resolveRequestLocale, setI18nScope } from "./runtime.ts"
 import type { ReviewTransition } from "@diglot/core"
 import type { I18n, Messages } from "@lingui/core"
 import type { Result, ResultError } from "@vite-hub/runtime"
-import type { LiveTranslations, TranslationsWorkspace, WritableTranslationsWorkspace } from "./live.ts"
+import type { LiveCatalogStatus, LiveTranslations, TranslationsWorkspace, WritableTranslationsWorkspace } from "./live.ts"
 import type { SourceMessages } from "./manifest.ts"
 import type { TranslationRecord, TranslationRecords } from "./record-format.ts"
 import type { I18nRuntimeConfig } from "./runtime.ts"
 
 export type { TranslationRecord, TranslationRecords } from "./record-format.ts"
-export type { TranslationsWorkspace, WritableTranslationsWorkspace } from "./live.ts"
+export type { LiveCatalogStatus, TranslationsWorkspace, WritableTranslationsWorkspace } from "./live.ts"
 export type { SourceMessage, SourceMessages } from "./manifest.ts"
 
 type HeaderBag = { get(name: string): string | null }
@@ -61,13 +61,51 @@ export interface I18nServerOptions {
   workspace?: I18nServerWorkspaceOptions
 }
 
+interface CachedCatalog {
+  revision: string
+  body: string
+  etag: string
+}
+
 interface ServerState {
   options: I18nServerOptions
   live?: LiveTranslations
+  catalogs: Map<string, CachedCatalog>
+}
+
+interface RequestI18nState {
+  context?: Record<string, unknown>
+  create: (locale: string) => I18n
+  instance?: I18n
+  locale: string
+  used: boolean
 }
 
 const eventKey = "vitehubI18n"
 const stateKey = Symbol.for("vite-hub.i18n.server")
+const requestStates = new WeakMap<object, RequestI18nState>()
+
+function isI18nInstance(value: unknown): value is I18n {
+  return typeof value === "object"
+    && value !== null
+    && typeof Reflect.get(value, "_") === "function"
+    && typeof Reflect.get(value, "locale") === "string"
+}
+
+function readContextI18n(target: object): I18n | undefined {
+  const context: unknown = Reflect.get(target, "context")
+  if (typeof context !== "object" || context === null) return undefined
+  const value: unknown = Reflect.get(context, eventKey)
+  return isI18nInstance(value) ? value : undefined
+}
+
+function resolveRequestI18n(state: RequestI18nState): I18n {
+  if (!state.instance) {
+    state.instance = state.create(state.locale)
+    if (state.context) state.context[eventKey] = state.instance
+  }
+  return state.instance
+}
 
 function serverState(): ServerState | undefined {
   return (globalThis as typeof globalThis & { [stateKey]?: ServerState })[stateKey]
@@ -135,13 +173,11 @@ export function installI18nServer(nitroApp: NitroAppLike, options: I18nServerOpt
         onError: error => console.error(`[vitehub] i18n could not read the Workspace ${JSON.stringify(workspace.name)}. The server keeps its translations.`, error),
       })
     : undefined
-  ;(globalThis as typeof globalThis & { [stateKey]?: ServerState })[stateKey] = { options, live }
+  ;(globalThis as typeof globalThis & { [stateKey]?: ServerState })[stateKey] = { options, live, catalogs: new Map() }
   const messagesOf = (locale: string): Messages => live ? live.messages(locale) : options.messages[locale] ?? {}
 
   const catalogs = Object.fromEntries(options.config.locales.map(locale => [locale, async () => ({ messages: messagesOf(locale) })]))
   configureI18n({ ...options.config, catalogs })
-  const byRequest = new WeakMap<object, I18n>()
-  const used = new WeakSet<I18n>()
   const compiled = new Map<string, ReturnType<typeof compileMessage>>()
   const compile = (message: string) => {
     let result = compiled.get(message)
@@ -156,16 +192,18 @@ export function installI18nServer(nitroApp: NitroAppLike, options: I18nServerOpt
 
   nitroApp.hooks.hook("request", (event) => {
     const locale = resolveRequestLocale(requestHeaders(event), options.config)
-    const instance = create(locale)
-    if (event.context) event.context[eventKey] = instance
-    if (event.req && typeof event.req === "object") byRequest.set(event.req, instance)
+    const state: RequestI18nState = { context: event.context, create, locale, used: false }
+    const originalReq = event.req
     setLocaleHeader(event, locale)
-    if (event.req && typeof event.req === "object") byRequest.set(event.req, instance)
-    byRequest.set(event, instance)
+    if (originalReq && typeof originalReq === "object") requestStates.set(originalReq, state)
+    if (event.req && typeof event.req === "object" && event.req !== originalReq) requestStates.set(event.req, state)
+    requestStates.set(event, state)
     if (!live) return
     const revision = live.revision
     return live.refresh().then(() => {
-      if (live.revision !== revision) instance.loadAndActivate({ locale: instance.locale, messages: messagesOf(instance.locale) })
+      if (live.revision !== revision && state.instance) {
+        state.instance.loadAndActivate({ locale: state.instance.locale, messages: messagesOf(state.instance.locale) })
+      }
     })
   })
 
@@ -173,26 +211,66 @@ export function installI18nServer(nitroApp: NitroAppLike, options: I18nServerOpt
   if (fetch) {
     nitroApp.fetch = async (request) => {
       const response = await fetch(request)
-      const instance = byRequest.get(request)
-      return varyOnLocale(response, instance !== undefined && used.has(instance))
+      const state = requestStates.get(request)
+      return varyOnLocale(response, state?.used === true)
     }
   }
 
   setI18nScope(() => {
     const current = options.current()
     if (!current || typeof current !== "object") return undefined
-    const instance = byRequest.get(current) ?? (current as RequestEvent).context?.[eventKey] as I18n | undefined
-    if (instance) used.add(instance)
-    return instance
+    const state = requestStates.get(current)
+    if (state) {
+      state.used = true
+      return resolveRequestI18n(state)
+    }
+    return readContextI18n(current)
   })
 }
 
 /** The i18n instance that the server created for a request event. */
 export function getRequestI18n(event: unknown): I18n | undefined {
-  return (event as RequestEvent | undefined)?.context?.[eventKey] as I18n | undefined
+  if (!event || typeof event !== "object") return undefined
+  const state = requestStates.get(event)
+  if (state) return resolveRequestI18n(state)
+  return readContextI18n(event)
+}
+
+/**
+ * Read-only runtime status of the server's active translation catalog. Reports the build snapshot when no Workspace
+ * is configured or before any published Workspace revision has loaded.
+ */
+export function getCatalogStatus(): LiveCatalogStatus {
+  const live = serverState()?.live
+  return live ? live.status() : { source: "build", revision: "build", lastCheckedAt: null, lastErrorCode: null }
 }
 
 const catalogHeaders = { "cache-control": "no-cache", "content-type": "application/json; charset=utf-8" }
+const utf8Encoder = new TextEncoder()
+
+function clientIdsKey(clientIds: readonly string[] | null | undefined): string {
+  return clientIds == null ? "all" : JSON.stringify([...new Set(clientIds)].sort())
+}
+
+function canonicalMessages(messages: Messages): Messages {
+  return Object.fromEntries(Object.entries(messages).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+}
+
+async function catalogEntry(state: ServerState, live: LiveTranslations, locale: string): Promise<CachedCatalog> {
+  const revision = live.revision
+  const cached = state.catalogs.get(locale)
+  if (cached && cached.revision === revision) return cached
+  const messages = canonicalMessages(live.clientMessages(locale))
+  const body = JSON.stringify({ revision, messages })
+  const digest = await globalThis.crypto.subtle.digest(
+    "SHA-256",
+    utf8Encoder.encode(`${clientIdsKey(state.options.workspace?.clientIds)}\n${body}`),
+  )
+  const hash = Array.from(new Uint8Array(digest).subarray(0, 16), byte => byte.toString(16).padStart(2, "0")).join("")
+  const entry: CachedCatalog = { revision, body, etag: `"${revision}-${hash}"` }
+  state.catalogs.set(locale, entry)
+  return entry
+}
 
 function ifNoneMatchNames(header: string | null, etag: string): boolean {
   if (!header) return false
@@ -201,8 +279,9 @@ function ifNoneMatchNames(header: string | null, etag: string): boolean {
 }
 
 /**
- * Response of `GET /_vitehub/i18n/<locale>.json`: the published translations of the browser messages. The ETag is the
- * Workspace revision, so a browser downloads a catalog again only after a publish.
+ * Response of `GET /_vitehub/i18n/<locale>.json`: the published translations of the browser messages. The ETag combines
+ * the Workspace revision with a fingerprint of the filtered browser catalog and `clientIds`, so a browser downloads a
+ * catalog again after a publish or a deploy that changes which messages ship to the browser.
  */
 export async function i18nCatalogResponse(request: Request): Promise<Response> {
   const state = serverState()
@@ -210,10 +289,9 @@ export async function i18nCatalogResponse(request: Request): Promise<Response> {
   const locale = state?.options.config.locales.find(entry => `${entry}.json` === file)
   if (!state?.live || !locale) return new Response("Not found", { status: 404 })
   await state.live.refresh()
-  const etag = `"${state.live.revision}"`
+  const { body, etag } = await catalogEntry(state, state.live, locale)
   if (ifNoneMatchNames(request.headers.get("if-none-match"), etag)) return new Response(null, { status: 304, headers: { ...catalogHeaders, etag } })
-  const body = { revision: state.live.revision, messages: state.live.clientMessages(locale) }
-  return new Response(JSON.stringify(body), { headers: { ...catalogHeaders, etag } })
+  return new Response(body, { headers: { ...catalogHeaders, etag } })
 }
 
 /** The review state accepted by `save()`. Machine translations use Diglot's `mt` origin and `none` review. */

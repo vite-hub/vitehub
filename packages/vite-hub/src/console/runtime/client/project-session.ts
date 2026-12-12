@@ -1,4 +1,5 @@
 import { clearDevice, openDevice, setDeviceAccount } from "@vite-hub/device"
+import * as v from "valibot"
 import { ref, shallowRef, watch } from "vue"
 
 import type { Ref, ShallowRef } from "vue"
@@ -371,7 +372,9 @@ function rememberAccountProject(teamId: string | undefined, projectId: string): 
   try {
     globalThis.localStorage?.setItem(key, projectId)
   }
-  catch {}
+  catch {
+    // Local storage may be disabled; session storage still tracks the active project.
+  }
   try {
     const tab = globalThis.sessionStorage
     if (!tab) return false
@@ -423,7 +426,9 @@ export function toggleFavoriteAccountProject(teamId: string | undefined, project
   try {
     globalThis.localStorage?.setItem(favoriteProjectsKey(teamId), JSON.stringify(next))
   }
-  catch {}
+  catch {
+    // Storage may be disabled or full; keep the updated favorites in memory.
+  }
   return next
 }
 
@@ -494,6 +499,36 @@ export function consoleInvitationOf(pathname: string): string | undefined {
 /** The boot read of an `account` Console (`@vite-hub/console`, server/api/account.get.ts). */
 export const consoleAccountPath = "/api/account"
 
+const consoleAccountProjectSchema = v.object({
+  id: v.string(),
+  keyVariable: v.nullable(v.string()),
+  label: v.nullable(v.string()),
+  publicKey: v.nullable(v.string()),
+  url: v.string(),
+})
+
+const consoleAccountTeamSchema = v.object({
+  id: v.string(),
+  logo: v.optional(v.string()),
+  name: v.string(),
+  owner: v.optional(v.string()),
+  slug: v.string(),
+})
+
+const consoleAccountSchema = v.object({
+  hasEmail: v.boolean(),
+  projects: v.array(consoleAccountProjectSchema),
+  roles: v.array(v.string()),
+  teamId: v.optional(v.string()),
+  teams: v.array(consoleAccountTeamSchema),
+  user: v.object({
+    email: v.string(),
+    id: v.string(),
+    image: v.optional(v.nullable(v.string())),
+    name: v.string(),
+  }),
+})
+
 /**
  * The signed-in account, its teams, and the projects of its team, with one session check, or `undefined` before
  * sign-in. With a session cookie, the page HTML already started this request.
@@ -502,8 +537,10 @@ export async function loadConsoleAccount(): Promise<ConsoleAccount | undefined> 
   const response = await fetch(consoleAccountPath, { credentials: "same-origin" })
   if (response.status === 401 || response.status === 403) return undefined
   if (!response.ok) throw await consoleResponseError(response)
-  // SAFETY: The Console server owns this route and its answer.
-  return await response.json() as ConsoleAccount
+  const payload: unknown = await response.json()
+  const parsed = v.safeParse(consoleAccountSchema, payload)
+  if (!parsed.success) throw new ConsoleRequestError(response.status, "The Console account response was not valid.")
+  return parsed.output
 }
 
 function withSiteHash(search: string, hash: string): string {

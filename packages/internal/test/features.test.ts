@@ -143,7 +143,7 @@ describe("feature catalog", () => {
     expect(features.webhooks.enabledByDiscovery).toEqual(["webhooks"])
   })
 
-  it("declares packages, implications, and starters for unkeyed features", () => {
+  it("declares packages, implications, and starters for Forms, Webhooks, Sync, Device, Source, and CMS", () => {
     expect(featurePackages("forms", undefined, "node")).toEqual(["@vite-hub/forms", "valibot"])
     expect(impliedFeatures(["forms"])).toEqual(["database"])
     expect(features.forms.definition?.defaultName).toBe("contact")
@@ -171,7 +171,9 @@ describe("feature catalog", () => {
     expect(featurePackages("cms", undefined, "node")).toEqual(["@vite-hub/cms", "@vite-hub/content", "zod"])
     expect(features.cms.definition?.named).toBe(false)
     expect(features.cms.definition?.file("")).toBe("server/content.ts")
+  })
 
+  it("declares packages for Forge and Gateways", () => {
     expect(featurePackages("forge", undefined, "node")).toEqual(["@vite-hub/forge"])
     expect(featurePackages("gateways", undefined, "node")).toEqual(["@vite-hub/gateways"])
     expect(featurePackages("choices", undefined, "node")).toEqual(["@vite-hub/choices", "@vite-hub/gateways"])

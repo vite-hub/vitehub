@@ -114,11 +114,11 @@ function catalogCell(feature: FeatureId, host: FeatureHost): SupportMatrixCell {
   const details = requirements.map(({ id, support }) =>
     `Requires ${features[id].title}${support.level === "explicit" ? ` (${support.option})` : ""}: ${support.detail}`);
   const displays = requirements.flatMap(({ id, support }) =>
-    support.level !== "explicit" ? [] : [feature === "webhooks" && id === "database" ? "libSQL / D1" : support.display]);
+    support.level !== "explicit" ? [] : [(feature === "webhooks" || feature === "sync") && id === "database" ? "libSQL / D1" : support.display]);
   return cell(
     unsupported ? "none" : "package",
     [support.detail, ...details].join(" "),
-    unsupported ? "—" : [display, ...displays].join(" + "),
+    unsupported ? "—" : [feature === "sync" && displays.length ? undefined : display, ...displays].filter(Boolean).join(" + "),
   );
 }
 
@@ -437,6 +437,14 @@ export const supportMatrixGroups: SupportMatrixGroup[] = [
     ],
   },
 ];
+
+export function supportMatrixGroupsForRows(rows?: string): SupportMatrixGroup[] {
+  if (rows === undefined) return supportMatrixGroups;
+  const ids = new Set(rows.split(/[,\s]+/));
+  return supportMatrixGroups
+    .map((group) => ({ ...group, rows: group.rows.filter((row) => ids.has(row.id)) }))
+    .filter((group) => group.rows.length > 0);
+}
 
 const markdownHostLabels: Record<SupportHost, string> = {
   local: "Local Vite",

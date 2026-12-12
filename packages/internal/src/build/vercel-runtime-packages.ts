@@ -274,8 +274,7 @@ async function resolvePackageTraceEntries(
       else if (candidateStat.isDirectory()) return undefined
     }
     catch (error) {
-      // SAFETY: Node filesystem failures expose their stable error code through ErrnoException.
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+      if (!(typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT")) throw error
     }
   }
 

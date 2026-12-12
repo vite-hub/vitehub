@@ -507,7 +507,10 @@ export default defineForm({
   gateways: feature({
     configKey: false,
     docs: "/docs/gateways",
-    hosts: everywhere("fetch", "HTTP", "Runs on every host over fetch with no Vite or Nitro runtime requirement."),
+    hosts: {
+      ...everywhere("fetch", "HTTP", "Calls the configured AI provider over fetch with server credentials. No Vite or Nitro runtime is required."),
+      cloudflare: native("fetch", "HTTP", "Calls the configured AI provider over fetch. Pass Worker binding credentials explicitly for direct calls."),
+    },
     id: "gateways",
     nextSteps: ["Set your provider API key in `.env` (such as `OPENROUTER_API_KEY` or `AI_GATEWAY_API_KEY`) and import a preset from `vite-hub/gateways`."],
     packages: ["@vite-hub/gateways"],

@@ -37,7 +37,7 @@ the same behavior.
 | `vite-hub/agent/cloudflare` | Cloudflare Agent state helpers. |
 | `vite-hub/agent/vue` | Vue Agent client handle and AI SDK chat composable. `useChat(agent, { page })` connects the page's ui-sdk bridge. |
 | `vite-hub/agent/page` | [`connectPage()`](/docs/agents/capabilities/page): lets an Agent with `page()` work this page through ui-sdk's agent bridge, in any framework. |
-| `vite-hub/agent/ui` | The contract for [UI that an Agent sends](/docs/agents/ui): the json-render catalog of layout and display parts, `validateSpec()`, `catalogPrompt()`, and `checkSpecForm()` for a Form of `@vite-hub/forms`. Needs `zod`, `@json-render/core`, and `@json-render/vue`. |
+| `vite-hub/agent/ui` | The contract for [UI that an Agent sends](/docs/ui/agent-ui): the json-render catalog of layout and display parts, `validateSpec()`, `catalogPrompt()`, and `checkSpecForm()` for a Form of `@vite-hub/forms`. Needs `zod`, `@json-render/core`, and `@json-render/vue`. |
 | `vite-hub/agent/ui/vue` | Default Vue components and `defineCatalogRegistry()` to render an Agent UI spec with `@json-render/vue`. |
 | `vite-hub/agent/server` | Manual server integration. |
 | `vite-hub/agent/state` | SQLite and libSQL-compatible durable Agent state. |
@@ -214,7 +214,7 @@ ViteHub adapters use `vite-hub/*` imports. You install their optional third-part
 
 ## Owner-package imports
 
-Each `vite-hub/<path>` above re-exports the owner path `@vite-hub/<path>`. Apps import the `vite-hub` path, and Doctor rule [`VHUB0036`](/docs/reference/doctor-rules#vhub0036) reports an owner path in an app. You can install each owner package on its own, for libraries and integrations that do not use `vite-hub`. The overview of [UI](/docs/ui/ai-components#use-without-vitehub), [Docs site](/docs/docs-site#use-without-vitehub), [Comments](/docs/comments#use-without-vitehub), and [WebContainer](/docs/web-container#use-without-vitehub) shows that setup.
+Each `vite-hub/<path>` above re-exports the owner path `@vite-hub/<path>`. Apps import the `vite-hub` path, and Doctor rule [`VHUB0036`](/docs/reference/doctor-rules#vhub0036) reports an owner path in an app. You can install each owner package on its own, for libraries and integrations that do not use `vite-hub`. The overview of [UI](/docs/ui/ai-components#use-without-vitehub), [Docs site](/docs/docs-site#use-without-vitehub), [Comments](/docs/comments/get-started#turn-on-comments), and [WebContainer](/docs/web-container#use-without-vitehub) shows that setup.
 
 These paths have no `vite-hub` path:
 

@@ -6,7 +6,7 @@ navigation.order: 6
 icon: i-lucide-cloud-cog
 ---
 
-A Daemon needs a process that stays on. That is a Node server, with or without Docker, a Durable Object on Cloudflare, or a Vercel Daemon.
+A Daemon requires a long-lived process: a Node server (with or without Docker), a Cloudflare Durable Object, or a Vercel Daemon.
 
 ## Host support
 
@@ -120,7 +120,7 @@ The Daemon starts and stays on like this:
 With `instances: 0`, the Worker skips `ensure()` for that Daemon. An alarm left by an earlier deployment does not start `run()` or schedule another alarm.
 
 ::warning
-A deploy or an eviction stops the object with no warning. `signal` does not abort and `onStop()` does not run. `vitehub daemon get` shows `gracefulStop: false` on Cloudflare. Write the cursor to `state` as the work goes, not only in `onStop()`. The alarm is scheduled for 30 seconds later, but can arrive late. The Daemon restarts when the next alarm or startup call reaches it.
+Deploys and evictions stop the Durable Object without warning: `signal` never aborts and `onStop()` never runs (`gracefulStop: false` in `vitehub daemon get`). Persist your cursor to `state` continuously, not only in `onStop()`. Alarms schedule every 30 seconds but can fire late; the Daemon restarts on the next alarm or startup call.
 ::
 
 An outbound WebSocket keeps the object in memory and the object does not hibernate. Cloudflare bills the object for the time that it stays on.
@@ -142,7 +142,7 @@ The image runs the Vercel bundle on Node.js 24. Set `engines.node` to `24.x` in 
 
 ViteHub declares Docker build arguments for environment-backed `env.public` and `env.define` values that are not marked secret. Set those values in Vercel's project environment. The Dockerfile records only the names, in the build stage, and does not forward server secrets as build arguments.
 
-Run the prepare command above again after you add, remove, or rename a Daemon, or change its `memory`, `shutdownTimeout`, or `instances`. After you remove the last Daemon, set `daemon: true` in `vitehub()` and run the same command to remove the entries, or remove them yourself. A production build compares the files with the Daemons of the app. When they differ, the build fails with [`DAEMON_VERCEL_CONFIG_STALE`](/docs/daemon/diagnostics/daemon_vercel_config_stale). The build does not write them, because Vercel reads `vercel.json` and builds the image from the repository before and apart from this build. The error names the missing files and the exact command to run. `vitehub inspect output` lists `vercel.json` and `Dockerfile.vitehub`.
+Re-run the prepare command whenever you add, remove, or rename a Daemon, or change `memory`, `shutdownTimeout`, or `instances`. After deleting the last Daemon, set `daemon: true` in `vitehub()` and re-run prepare (or remove the entries manually). Production builds check the committed files against your Daemons and fail with [`DAEMON_VERCEL_CONFIG_STALE`](/docs/daemon/diagnostics/daemon_vercel_config_stale) if they drift, because Vercel reads `vercel.json` and builds the image before the app build runs. Run `vitehub inspect output` to inspect `vercel.json` and `Dockerfile.vitehub`.
 
 Each entry in `daemons` looks like this:
 
@@ -212,3 +212,7 @@ pnpm vitehub daemon get stream-reader --url https://my-app.example.com --json
 ```
 
 With `--url`, the app needs the Console on. See [Run any operation](/docs/cli/inspect#run-any-operation). Look for `status` `running`, a recent `heartbeatAt`, and `restarts` that does not grow. A `status` of `stopped` with an old heartbeat means no server holds the Daemon. A `restarting` status with a `lastError` means `run()` fails and ViteHub waits before it tries again.
+
+## Example
+
+[Tidepool](https://github.com/vite-hub/tidepool) runs one firehose Daemon on Cloudflare, Vercel, and Docker from the same code.
