@@ -1,18 +1,15 @@
-import { consoleOutboundFetch } from "../../../../src/outbound-fetch.ts"
+import { consoleOutboundFetch } from "../../src/outbound-fetch.ts"
 import { resolvePublicUrl } from "@vite-hub/runtime"
 import { withAuthorization } from "vite-hub/auth/server"
 import { useDatabase } from "vite-hub/database"
 
-import { consoleApiKeyOf } from "../../../../src/api-keys.ts"
-import { databaseConsoleMcpRecords } from "../../../../src/mcp-client-records.ts"
-import { answerConsoleMcpCall, consoleMcpCompletionProject, consoleMcpReplyStatus, readConsoleMcpRequest } from "../../../../src/mcp-client-rpc.ts"
-import { consoleMcpCallbackPath } from "../../../../src/mcp-client-types.ts"
-import { memberConsoleProject } from "../../../../src/projects.ts"
-import { readConsoleRuntimeEnv } from "../../../../src/runtime-env.ts"
-import { consoleSecretProblem, consoleSecretVariable } from "../../../../src/token-box.ts"
-import { allowPrivateProjects, consoleActiveTeamOf, consoleCallerUser, consoleDiagnosticProblem, consoleProblem, consoleTeamCaller, projectIdOf, projectNotFound, spendForwardBudget } from "../../../utils/console.ts"
-
-import type { ConsoleProject } from "../../../../src/projects.ts"
+import { consoleApiKeyOf } from "../../src/api-keys.ts"
+import { databaseConsoleMcpRecords } from "../../src/mcp-client-records.ts"
+import { answerConsoleMcpCall, consoleMcpReplyStatus, readConsoleMcpRequest } from "../../src/mcp-client-rpc.ts"
+import { consoleMcpCallbackPath } from "../../src/mcp-client-types.ts"
+import { readConsoleRuntimeEnv } from "../../src/runtime-env.ts"
+import { consoleSecretProblem, consoleSecretVariable } from "../../src/token-box.ts"
+import { allowPrivateProjects, consoleActiveTeamOf, consoleCallerUser, consoleDiagnosticProblem, consoleProblem, consoleTeamCaller, spendForwardBudget } from "../utils/console.ts"
 
 const withSession = withAuthorization(true, async (request: Request, authorization) => {
   if (request.method !== "POST") return new Response(null, { headers: { allow: "POST" }, status: 405 })
@@ -31,28 +28,21 @@ const withSession = withAuthorization(true, async (request: Request, authorizati
   catch {
     return consoleProblem(400, "CONSOLE_REQUEST_INVALID", "The request body is not JSON.")
   }
-  const { db } = useDatabase("default")
   const user = consoleCallerUser(authorization.user)
-  const stateProject = consoleMcpCompletionProject(body)
-  let project: ConsoleProject | undefined
-  if (stateProject !== undefined) project = await memberConsoleProject(db, user.id, stateProject)
-  else {
-    const caller = await consoleTeamCaller(user, consoleActiveTeamOf(authorization.session))
-    if (caller instanceof Response) return caller
-    project = await caller.projects.get(projectIdOf(request, "/p/"))
-  }
-  if (!project) return projectNotFound()
-  const spent = await spendForwardBudget({ user }, project.id)
+  const spent = await spendForwardBudget({ user }, "mcp-client")
   if (spent) return consoleDiagnosticProblem(429, spent.diagnostic, { "retry-after": String(spent.retryAfter) })
+  const { db } = useDatabase("default")
   const allowPrivate = allowPrivateProjects()
   const reply = await answerConsoleMcpCall(body, {
     allowPrivate,
-    appOrigin: new URL(project.url).origin,
+    apps: async () => {
+      const caller = await consoleTeamCaller(user, consoleActiveTeamOf(authorization.session))
+      if (caller instanceof Response) return []
+      return (await caller.projects.list()).map(project => ({ label: project.label, url: project.url }))
+    },
     fetch: consoleOutboundFetch(allowPrivate),
-    projectId: project.id,
     records: databaseConsoleMcpRecords(db, secret),
     redirectUrl: `${resolvePublicUrl({ request }) ?? new URL(request.url).origin}${consoleMcpCallbackPath}`,
-    teamId: project.teamId,
     userId: user.id,
   })
   return Response.json(reply, { headers: { "cache-control": "no-store" }, status: consoleMcpReplyStatus(reply) })

@@ -240,13 +240,13 @@ Each Console action in the parity test's lists maps to an account operation or h
 | `site-open` | It runs in the browser only and changes no Console data. |
 | `site-open-as-app` | It runs in the browser only and changes no Console data. |
 | `site-token-visit` | It runs in the browser only and changes no Console data. |
-| `mcp-client-call` | The Console server runs the MCP client for the signed-in Console session at `/p/<project>/mcp-client`, not as an account operation. |
-| `mcp-client-connect` | The Console server runs the MCP client for the signed-in Console session at `/p/<project>/mcp-client`, not as an account operation. |
-| `mcp-client-disconnect` | The Console server runs the MCP client for the signed-in Console session at `/p/<project>/mcp-client`, not as an account operation. |
-| `mcp-client-items` | The Console server runs the MCP client for the signed-in Console session at `/p/<project>/mcp-client`, not as an account operation. |
-| `mcp-client-prompt` | The Console server runs the MCP client for the signed-in Console session at `/p/<project>/mcp-client`, not as an account operation. |
-| `mcp-client-read` | The Console server runs the MCP client for the signed-in Console session at `/p/<project>/mcp-client`, not as an account operation. |
-| `mcp-client-reconnect` | The Console server runs the MCP client for the signed-in Console session at `/p/<project>/mcp-client`, not as an account operation. |
+| `mcp-client-call` | The Console server runs the MCP client for the signed-in Console session at `/api/mcp-client`, not as an account operation. |
+| `mcp-client-connect` | The Console server runs the MCP client for the signed-in Console session at `/api/mcp-client`, not as an account operation. |
+| `mcp-client-disconnect` | The Console server runs the MCP client for the signed-in Console session at `/api/mcp-client`, not as an account operation. |
+| `mcp-client-items` | The Console server runs the MCP client for the signed-in Console session at `/api/mcp-client`, not as an account operation. |
+| `mcp-client-prompt` | The Console server runs the MCP client for the signed-in Console session at `/api/mcp-client`, not as an account operation. |
+| `mcp-client-read` | The Console server runs the MCP client for the signed-in Console session at `/api/mcp-client`, not as an account operation. |
+| `mcp-client-reconnect` | The Console server runs the MCP client for the signed-in Console session at `/api/mcp-client`, not as an account operation. |
 | `sign-in-not-now` | It is a sign-in step of the browser. The CLI signs in with `vitehub login`, and the MCP with OAuth. |
 | `sign-out` | It is a sign-in step of the browser. The CLI signs in with `vitehub login`, and the MCP with OAuth. |
 | `signin-github` | It is a sign-in step of the browser. The CLI signs in with `vitehub login`, and the MCP with OAuth. |

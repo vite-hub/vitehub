@@ -37,7 +37,7 @@ function server() {
     if (answers.hold || (answers.holdAccount && call === "account")) await new Promise<void>(resolve => held.push(resolve))
     if (init?.signal?.aborted) throw new DOMException("The operation was aborted.", "AbortError")
     if (call === "account") return account ? Response.json(account) : Response.json({ code: "UNAUTHORIZED", message: "Sign in." }, { status: 401 })
-    if (call === "mcp-client.complete /p/p-9/mcp-client") return Response.json({ ok: true, value: { connection: { id: "mcp_1", auth: "oauth", status: "connected" }, teamId: "t-1" } })
+    if (call === "mcp-client.complete /api/mcp-client") return Response.json({ ok: true, value: { id: "mcp_1", auth: "oauth", status: "connected" } })
     if (answers.projectStatus !== 200) return Response.json({ code: answers.projectCode, ok: false, status: answers.projectStatus }, { status: answers.projectStatus })
     return Response.json({ ok: true, value: { protocol: 1, name: "Shop", operations: [], sections: answers.sections, ...(answers.navigation ? { navigation: { sections: answers.sections } } : {}) } })
   }))
@@ -96,7 +96,7 @@ describe("account Console with stored reads", () => {
     void page.session.openConsoleProject()
     expect(projects.gate.value).toEqual({ kind: "ready" })
     expect(projects.info.value?.name).toBe("Shop")
-    expect((await page.sections.loadConsoleNavigation(page.sections.consoleSectionsPath))?.sections).toEqual(["kv", "mcp-client", "logs"])
+    expect((await page.sections.loadConsoleNavigation(page.sections.consoleSectionsPath))?.sections).toEqual(["kv", "logs"])
     await page.session.consoleProjectReady()
     expect(app.sent).toEqual(["account"])
     app.release()
@@ -117,11 +117,11 @@ describe("account Console with stored reads", () => {
     void page.session.openConsoleProject()
     const shown: string[][] = []
     page.sections.subscribeConsoleNavigation(page.sections.consoleSectionsPath, navigation => shown.push(navigation.sections))
-    expect(shown).toEqual([["kv", "mcp-client", "logs"]])
+    expect(shown).toEqual([["kv", "logs"]])
     app.release()
-    await vi.waitFor(() => expect(shown).toEqual([["kv", "mcp-client", "logs"], ["mcp-client", "logs"]]))
+    await vi.waitFor(() => expect(shown).toEqual([["kv", "logs"], ["logs"]]))
     const navigation = await page.sections.loadConsoleNavigation(page.sections.consoleSectionsPath)
-    expect(navigation?.sections).toEqual(["mcp-client", "logs"])
+    expect(navigation?.sections).toEqual(["logs"])
     expect(page.sections.isConsoleSectionRevoked("kv", navigation!)).toBe(true)
     expect(page.sections.isConsoleSectionRevoked("logs", navigation!)).toBe(false)
     await vi.waitFor(() => expect(JSON.parse(browser.disk.entry("console:project:p-1")!.json).info.navigation.sections).toEqual(["logs"]))
@@ -211,24 +211,24 @@ describe("account Console with stored reads", () => {
     expect(browser.disk.keys).toEqual([])
   })
 
-  it("finishes an MCP sign-in of another project when the fresh account no longer has the stored app", async () => {
+  it("finishes an MCP sign-in when the fresh account no longer has the stored app", async () => {
     const app = server()
     await firstVisit(app)
     app.answers.holdAccount = true
     app.answers.account = { ...ada, projects: [{ ...linked, id: "p-2", url: "https://other.example.com" }] }
-    const page = await openPage(app, { pathname: "/mcp-client/callback", search: "?code=abc&state=p-9.random" })
+    const page = await openPage(app, { pathname: "/mcp-client/callback", search: "?code=abc&state=random" })
     const starting = page.start()
     await vi.waitFor(() => expect(app.sent).toContain("account"))
     app.release()
     await starting
     app.answers.hold = true
     const finishing = page.session.finishConsoleMcpSignIn()
-    await vi.waitFor(() => expect(app.sent).toContain("mcp-client.complete /p/p-9/mcp-client"))
+    await vi.waitFor(() => expect(app.sent).toContain("mcp-client.complete /api/mcp-client"))
     app.release()
     await finishing
-    await vi.waitFor(() => expect(page.navigate).toHaveBeenCalledWith("/mcp-client?connection=mcp_1&app=p-9"))
+    await vi.waitFor(() => expect(page.navigate).toHaveBeenCalledWith("/mcp-client?connection=mcp_1"))
     await new Promise(resolve => setTimeout(resolve, 20))
-    expect(page.navigate.mock.calls).toEqual([["/mcp-client?connection=mcp_1&app=p-9"]])
+    expect(page.navigate.mock.calls).toEqual([["/mcp-client?connection=mcp_1"]])
     expect(app.sent.filter(call => call.startsWith("mcp-client.complete"))).toHaveLength(1)
   })
 
@@ -337,9 +337,9 @@ describe("account Console with stored reads", () => {
     const page = await openPage(app)
     await page.start()
     void page.session.openConsoleProject()
-    expect((await page.sections.loadConsoleNavigation(page.sections.consoleSectionsPath))?.sections).toEqual(["kv", "mcp-client", "logs"])
+    expect((await page.sections.loadConsoleNavigation(page.sections.consoleSectionsPath))?.sections).toEqual(["kv", "logs"])
     app.release()
-    await vi.waitFor(async () => expect((await page.sections.loadConsoleNavigation(page.sections.consoleSectionsPath))?.sections).toEqual(["mcp-client", "logs"]))
+    await vi.waitFor(async () => expect((await page.sections.loadConsoleNavigation(page.sections.consoleSectionsPath))?.sections).toEqual(["logs"]))
     expect(app.sent).toContain("sections.list /p/p-1/_vitehub/rpc")
   })
 

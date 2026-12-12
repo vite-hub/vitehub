@@ -1,13 +1,13 @@
 import { requestConsoleOperation } from "./request"
 
-import type { ConsoleMcpAuth, ConsoleMcpCandidate, ConsoleMcpCompletion, ConsoleMcpConnection, ConsoleMcpConnectResult, ConsoleMcpOutcome, ConsoleMcpOverview, ConsoleMcpPage, ConsoleMcpStatus } from "../mcp-client"
+import type { ConsoleMcpAuth, ConsoleMcpCandidate, ConsoleMcpConnection, ConsoleMcpConnectResult, ConsoleMcpOutcome, ConsoleMcpOverview, ConsoleMcpPage, ConsoleMcpStatus } from "../mcp-client"
 
 type ConsoleMcpAnswer = ConsoleMcpOutcome & { connection: ConsoleMcpConnection }
 
-/** What each operation of the MCP section returns. `@vite-hub/console` answers them. */
+/** What each operation of the MCP client returns. `@vite-hub/console` answers them. */
 export interface ConsoleMcpResults {
   "mcp-client.call": ConsoleMcpAnswer
-  "mcp-client.complete": ConsoleMcpCompletion
+  "mcp-client.complete": ConsoleMcpConnection
   "mcp-client.connect": ConsoleMcpConnectResult
   "mcp-client.disconnect": { revoked: boolean, sessionEnded: boolean }
   "mcp-client.items": ConsoleMcpPage & { connection: ConsoleMcpConnection }
@@ -18,12 +18,12 @@ export interface ConsoleMcpResults {
 }
 
 /**
- * Call one operation of the MCP client section. The Console server, such as console.vitehub.dev, runs the MCP client,
- * so the calls go to `/p/<project>/mcp-client` on that server and not to the app.
+ * Call one operation of the MCP client. The Console server, such as console.vitehub.dev, runs the MCP client for the
+ * person who signed in, so the calls go to `/api/mcp-client` on that server, whatever project is open.
  */
 export async function requestConsoleMcp<Operation extends keyof ConsoleMcpResults>(operation: Operation, input: Record<string, unknown> = {}, signal?: AbortSignal): Promise<ConsoleMcpResults[Operation]> {
   // SAFETY: The server operation of this name returns this shape. @vite-hub/console answers with these types.
-  return await requestConsoleOperation(operation, input, { path: "/mcp-client", ...(signal ? { signal } : {}) }) as ConsoleMcpResults[Operation]
+  return await requestConsoleOperation(operation, input, { account: true, path: "/api/mcp-client", ...(signal ? { signal } : {}) }) as ConsoleMcpResults[Operation]
 }
 
 /** Status words and colors. The word always comes with the color, so the status never depends on color alone. */
@@ -59,22 +59,21 @@ export function consoleMcpEndpoint(url: string): string {
 }
 
 export interface ConsoleMcpServerGroup {
-  /** The server that the app announces, when it has one at this URL. */
+  /** The server that an app announces, when it has one at this URL. */
   candidate?: ConsoleMcpCandidate
   connections: ConsoleMcpConnection[]
-  sameOrigin: boolean
   title: string
   url: string
 }
 
 /**
- * Connections grouped by their MCP endpoint, in the order they were made. A server that the app announces comes first,
+ * Connections grouped by their MCP endpoint, in the order they were made. A server that an app announces comes first,
  * also when no one has connected to it yet.
  */
-export function groupConsoleMcpConnections(overview: ConsoleMcpOverview, origin: string): ConsoleMcpServerGroup[] {
+export function groupConsoleMcpConnections(overview: ConsoleMcpOverview): ConsoleMcpServerGroup[] {
   const groups = new Map<string, ConsoleMcpServerGroup>()
   for (const candidate of overview.servers) {
-    groups.set(candidate.url, { candidate, connections: [], sameOrigin: new URL(candidate.url).origin === origin, title: candidate.label, url: candidate.url })
+    groups.set(candidate.url, { candidate, connections: [], title: candidate.label, url: candidate.url })
   }
   for (const connection of overview.connections) {
     const group = groups.get(connection.url)
@@ -85,7 +84,6 @@ export function groupConsoleMcpConnections(overview: ConsoleMcpOverview, origin:
     }
     groups.set(connection.url, {
       connections: [connection],
-      sameOrigin: connection.sameOrigin,
       title: connection.server?.title ?? connection.server?.name ?? consoleMcpEndpoint(connection.url),
       url: connection.url,
     })

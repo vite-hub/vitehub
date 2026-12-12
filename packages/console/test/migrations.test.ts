@@ -71,7 +71,7 @@ describe("Console migrations", () => {
       const options = selfHostedDatabase(root)
       const settings = resolveMigrateOnStart(options)!
       const migrations = readStartMigrations(folder, "sqlite")
-      expect(settings.allowDataLoss).toEqual([removal])
+      expect(settings.allowDataLoss).toEqual([removal, "20261212180000_mcp_client_per_user"])
       expect(migrations.map(migration => migration.name)).toContain(removal)
 
       const client = createClient(options.connection)

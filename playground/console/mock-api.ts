@@ -46,7 +46,6 @@ const sections = [
   "served-skills",
   "usage",
   "channels",
-  "mcp-client",
   "blob",
   "databases",
   "email",

@@ -237,7 +237,6 @@ it("serves the MCP client from a stateful fixture, with sign-in and Run as", asy
   type Answer = { ok: boolean, value: Record<string, unknown> & { connections?: Array<Record<string, unknown>> } }
   const call = async (operation: string, input: Record<string, unknown> = {}) => await callConsoleFixture(origin, { input, operation }) as Answer
   const overview = await call("mcp-client.list")
-  expect(overview.value.sharedSession).toBe(false)
   expect(overview.value.servers).toEqual([
     { authorizationServer: `${origin}/api/auth`, label: "Northwind Ledger", url: `${origin}/mcp` },
   ])
@@ -271,7 +270,7 @@ async function playgroundRpcRequest(headers: IncomingMessage["headers"], payload
   configure({ resolvedUrls: { local: ["http://localhost:5173/_vitehub/"] }, middlewares: { use: middleware => { handler = middleware } } })
   const request = Readable.from([operationRpcBody(payload.operation, payload.input)]) as IncomingMessage
   request.method = "POST"
-  request.url = payload.operation.startsWith("mcp-client.") ? "/mcp-client" : "/_vitehub/rpc"
+  request.url = payload.operation.startsWith("mcp-client.") ? "/api/mcp-client" : "/_vitehub/rpc"
   request.headers = headers
   const middleware = handler
   if (!middleware) throw new Error("Expected playground RPC middleware")
@@ -303,7 +302,7 @@ it.each([
   const reconnected = await playgroundRpcRequest(headers, { operation: "mcp-client.reconnect", input: { id: started.value.connection.id, prompt: "login" } }) as { value: { authorizationUrl: string } }
   expect(new URL(reconnected.value.authorizationUrl).origin).toBe(origin)
 
-  const fetch = vi.fn(async () => Response.json({ sections: ["mcp-client"] }))
+  const fetch = vi.fn(async () => Response.json({ sections: ["kv"] }))
   vi.stubGlobal("fetch", operationRpcFetch(fetch))
   await playgroundRpcRequest(headers, { operation: "sections.list" })
   expect(fetch).toHaveBeenCalledWith(new URL("http://localhost:5173/_vitehub/api/sections"), expect.any(Object))

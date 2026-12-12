@@ -19,8 +19,6 @@ const ConsoleHome = () => import("../components/console-home.vue");
 const ConsoleLogs = () => import("../components/console-logs.vue");
 const ConsoleKv = () => import("../components/console-kv.vue");
 const ConsoleSite = () => import("../components/console-site.vue");
-const ConsoleMcpClient = () => import("../components/console-mcp-client.vue");
-const ConsoleMcpCallback = () => import("../components/console-mcp-callback.vue");
 const ConsoleSkills = () => import("../components/console-skills.vue");
 const ConsoleSetup = () => import("../components/console-setup.vue");
 const ConsoleWebhooks = () => import("../components/console-webhooks.vue");
@@ -66,6 +64,7 @@ if (account) {
         ...(/^\/team\/?$/.test(window.location.pathname) ? [view("team", () => import("../components/console-account-team.vue")), import("./account").then(module => module.earlyConsoleTeam.start(), () => undefined)] : []),
         ...(/^\/team-settings\/?$/.test(window.location.pathname) ? [view("teamSettings", () => import("../components/console-account-team-settings.vue"))] : []),
         ...(/^\/env-values\/?$/.test(window.location.pathname) ? [view("envValues", () => import("../components/console-account-env.vue"))] : []),
+        ...(/^\/mcp-client\/?$/.test(window.location.pathname) ? [view("mcpClient", () => import("../components/console-account-mcp-client.vue"))] : []),
         ...(/^\/settings\/?$/.test(window.location.pathname) ? [view("settings", () => import("../components/console-account-settings.vue")), import("./account").then(module => module.earlyConsoleSignInState.start(), () => undefined)] : []),
       ]
     : boot === "sign-in" || boot === "invite"
@@ -118,32 +117,6 @@ const router = createRouter({
     consolePendingSectionRoute,
     { component: ConsoleLogs, name: "vitehub-console-logs", path: "/logs", meta: { consoleSection: "logs", title: "Logs · ViteHub Console" }, props: { logsBase: "/_vitehub/api/logs", sectionsBase } },
     { component: ConsoleEnv, name: "vitehub-console-env", path: "/env", meta: { consoleSection: "env", title: "Env · ViteHub Console" }, props: { agentsBase: "/_vitehub/api/agents", definitionsBase: "/_vitehub/api/definitions", kvBase: "/_vitehub/api/kv", envBase: "/_vitehub/api/env", searchBase: "/_vitehub/api/search", sectionsBase } },
-    {
-      component: ConsoleMcpClient,
-      name: "vitehub-console-mcp-client",
-      path: "/mcp-client",
-      meta: { consoleSection: "mcp-client", title: "MCP client · ViteHub Console" },
-      props: {
-        agentsBase: "/_vitehub/api/agents",
-        definitionsBase: "/_vitehub/api/definitions",
-        kvBase: "/_vitehub/api/kv",
-        searchBase: "/_vitehub/api/search",
-        sectionsBase,
-      },
-    },
-    {
-      component: ConsoleMcpCallback,
-      name: "vitehub-console-mcp-client-callback",
-      path: "/mcp-client/callback",
-      meta: { consoleSection: "mcp-client", title: "MCP client · ViteHub Console" },
-      props: {
-        agentsBase: "/_vitehub/api/agents",
-        definitionsBase: "/_vitehub/api/definitions",
-        kvBase: "/_vitehub/api/kv",
-        searchBase: "/_vitehub/api/search",
-        sectionsBase,
-      },
-    },
     {
       component: ConsoleHome,
       name: "vitehub-console",

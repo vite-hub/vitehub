@@ -117,13 +117,4 @@ describe("apps.move", () => {
     await run("apps.move", { confirm: true, id: app.id, team: "t-new", to: "t-old" })
     expect(await bobApps()).toEqual([])
   })
-
-  it("drops the Console connections of people who are not in the target team", async () => {
-    const { app, client, rows, run } = await setup()
-    for (const [id, user] of [["c-ada", "u-ada"], ["c-bob", "u-bob"]]) {
-      await client.execute({ sql: "insert into console_mcp_connections (id, user_id, project_id, sealed, created_at, updated_at) values (?, ?, ?, 's', 1, 1)", args: [id!, user!, app.id] })
-    }
-    await run("apps.move", { confirm: true, id: app.id, to: "t-new" })
-    expect((await rows("select id from console_mcp_connections")).map(row => row.id)).toEqual(["c-ada"])
-  })
 })
