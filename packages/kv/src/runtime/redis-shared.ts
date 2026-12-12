@@ -88,20 +88,28 @@ function encodePortableCursor(cursor: PortableCursor): string {
  */
 export function createPortableRedisKeyLister(provider: string, scan: (cursor: string, match: string, count: number) => Promise<[string, string[]]>) {
   return async function listKeys({ cursor, limit, prefix = "" }: KVPageOptions): Promise<KVDriverPage> {
-    const state = cursor ? decodePortableCursor(cursor) : { cursor: "0", keys: [] }
-    let next = state.cursor
-    let batch = state.keys
-    if (batch.length === 0) {
-      const found = new Set<string>()
+    const state = cursor ? decodePortableCursor(cursor) : undefined
+    let next = state?.cursor ?? "0"
+    const seen = new Set<string>(state?.keys)
+    const batch = [...seen]
+    if (!state || (batch.length < limit && next !== "0")) {
+      const added = new Set<string>()
       do {
         const [position, keys] = await scan(next, `${escapeRedisGlob(prefix)}*`, Math.min(limit, maximumScanCount))
         if (position === next && position !== "0") {
           throw kvErrorDiagnostics.KV_PROVIDER_INVALID_RESPONSE({ problem: `${provider} scan returned a repeated pagination cursor.` })
         }
         next = position
-        for (const key of keys) found.add(key)
-      } while (found.size < limit && next !== "0")
-      batch = [...found].sort()
+        for (const key of keys) {
+          if (!seen.has(key)) {
+            seen.add(key)
+            added.add(key)
+          }
+        }
+      } while (seen.size < limit && next !== "0")
+      for (const key of [...added].sort()) {
+        batch.push(key)
+      }
     }
     const keys = batch.slice(0, limit)
     const overflow = batch.slice(limit)
