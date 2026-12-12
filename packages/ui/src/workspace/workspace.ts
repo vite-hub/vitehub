@@ -24,7 +24,7 @@ import { Status } from "../components/status.ts";
 import { uiErrorDiagnostics } from "../error-diagnostics.ts";
 import { ring } from "../motion/helpers/ring.ts";
 import { decodePlaygroundLink, encodePlaygroundLink, playgroundLinkLimit, playgroundUrl, readPlaygroundHash } from "../playground/share.ts";
-import { downloadZip } from "../playground/zip.ts";
+import { downloadZip } from "../playground/download-zip.ts";
 import { BrowserSupportNotice } from "./browser-support-notice.ts";
 import { WorkspaceBar } from "./workspace-bar.ts";
 import { WorkspaceEditor } from "./workspace-editor.ts";
