@@ -47,7 +47,7 @@ const spec: ChatSpec = {
       "id": "in",
       "role": "tool",
       "name": "webhook · slack",
-      "input": "signature checked · delivery stored",
+      "input": "signature checked · delivery ev_9f2a stored",
       "status": "ok",
       "tone": "ok"
     },
@@ -55,7 +55,7 @@ const spec: ChatSpec = {
       "id": "dup",
       "role": "tool",
       "name": "webhook · slack",
-      "input": "same delivery ID, sent again",
+      "input": "delivery ev_9f2a sent again",
       "status": "dropped",
       "tone": "err",
       "output": "duplicate, not run twice"
