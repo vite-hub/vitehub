@@ -24,6 +24,12 @@ describe("patched ui-sdk date parsing", () => {
   it("still accepts localized short-date order", () => {
     expect(parseDate("1/5/26", "zu-ZA", options)).toBe("2026-01-05");
     expect(parseDate("5/1/26", "ky-KG", options)).toBe("2026-01-05");
+    expect(parseDate("5/1/26", "ak", options)).toBe("2026-01-05");
+    expect(parseDate("5/1/2026", "ak", options)).toBe("2026-01-05");
+  });
+
+  it("parses localized full dates with weekday names and literals", () => {
+    expect(parseDate("segunda-feira, 5 de janeiro de 2026", "pt-PT", options)).toBe("2026-01-05");
   });
 
   it("expands a padded short era year but preserves literal numeric era years", () => {
