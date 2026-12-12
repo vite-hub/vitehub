@@ -616,6 +616,9 @@ async function reply(body: string, ids: string[], list: File[]) {
 | `onReply` | `(body: string, mentions: string[], files: File[]) => void \| Promise<unknown>` | | Sends a reply. |
 | `onEdit` | `(messageId: string, body: string, mentions: string[]) => void \| Promise<unknown>` | | Saves an edited message. |
 | `onDelete` | `(messageId: string) => void \| Promise<unknown>` | | Deletes a message. Deleting the first message deletes the thread, after a confirmation. |
+| `onCopyLink` | `() => void \| Promise<void>` | | Adds Copy link at the start of More actions. |
+| `menu` | `CommentThreadMenuItem[]` | | Adds app actions in order after Copy link. Each item has a `label`, an optional `icon`, and an `onSelect` handler. |
+| `onDeleteThread` | `() => void \| Promise<void>` | | Adds Delete thread last if the user can delete the first message. Runs only after confirmation. |
 | `onResolve` | `() => void \| Promise<unknown>` | | Resolve was pressed. |
 | `onReopen` | `() => void \| Promise<unknown>` | | Reopen was pressed. |
 

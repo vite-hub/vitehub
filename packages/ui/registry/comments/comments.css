@@ -686,6 +686,89 @@
 }
 
 @layer components {
+  .vh-comment-menu[popover="auto"] {
+    background: var(--vh-bg);
+    border: 0;
+    border-radius: calc(var(--vh-radius) * 1.5);
+    box-shadow: var(--vh-shadow-floating, 0 0 0 1px var(--vh-border), 0 4px 8px #0002);
+    color: var(--vh-text);
+    inset: auto;
+    margin: 0;
+    max-height: calc(100dvh - 1rem);
+    max-width: calc(100vw - 1rem);
+    min-width: min(9.25rem, 100vw - 1rem);
+    padding: 0.25rem;
+    position: fixed;
+
+    & [role="group"] + [role="group"] {
+      border-top: 1px solid var(--vh-border);
+    }
+
+    & [role="menuitem"] {
+      align-items: center;
+      background: transparent;
+      border: 0;
+      border-radius: var(--vh-radius);
+      color: inherit;
+      cursor: pointer;
+      display: flex;
+      font: inherit;
+      gap: 0.5rem;
+      min-height: 2.5rem;
+      overflow-wrap: anywhere;
+      padding: 0.5rem 0.75rem;
+      text-align: start;
+      width: 100%;
+
+      &:is(:hover, :focus-visible) {
+        background: var(--vh-bg-elevated);
+      }
+    }
+  }
+
+  .vh-comment-menu-delete [role="group"]:last-child [role="menuitem"],
+  .vh-comment-confirm [data-color="error"] {
+    --vh-error: var(--vh-ui-error, var(--ui-error, light-dark(oklch(0.577 0.245 27.325), oklch(0.704 0.191 22.216))));
+  }
+
+  .vh-comment-menu-delete [role="group"]:last-child [role="menuitem"] {
+    color: var(--vh-error);
+  }
+
+  .vh-comment-confirm:is([role="dialog"], [data-slot="standalone-modal-content"]) {
+    padding: 0;
+    width: min(32rem, 100vw - 2rem);
+
+    & header {
+      padding: 1rem 3.5rem 1rem 1.5rem;
+      position: relative;
+    }
+
+    & header button {
+      position: absolute;
+      right: 1.25rem;
+      top: 1.25rem;
+    }
+
+    & strong {
+      font-size: 1rem;
+    }
+
+    & p {
+      color: var(--vh-muted);
+      font-size: 0.875rem;
+      margin: 0.25rem 0 0;
+    }
+
+    & footer {
+      border-top: 1px solid var(--vh-border);
+      display: flex;
+      gap: 0.5rem;
+      justify-content: flex-end;
+      padding: 1rem 1.5rem;
+    }
+  }
+
   [data-slot="comment-reply-confirm"] {
     align-items: center;
     display: flex;

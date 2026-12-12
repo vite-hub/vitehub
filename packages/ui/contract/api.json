@@ -2709,6 +2709,11 @@
           "required": false
         },
         {
+          "name": "menu",
+          "type": "CommentThreadMenuItem[] | undefined",
+          "required": false
+        },
+        {
           "name": "navigation",
           "type": "\"close\" | \"back\" | undefined",
           "required": false,
@@ -2719,8 +2724,18 @@
           "default": "\"close\""
         },
         {
+          "name": "onCopyLink",
+          "type": "(() => void | Promise<void>) | undefined",
+          "required": false
+        },
+        {
           "name": "onDelete",
           "type": "((messageId: string) => Done) | undefined",
+          "required": false
+        },
+        {
+          "name": "onDeleteThread",
+          "type": "(() => void | Promise<void>) | undefined",
           "required": false
         },
         {
