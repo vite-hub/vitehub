@@ -1,5 +1,6 @@
+import { draftModel } from "../internal/comment-draft.ts";
 import type { CommentDelivery, CommentMessage, CommentThread as CommentThreadModel, CommentUser } from "@vite-hub/comments/client";
-import { type Component, computed, defineComponent, h, inject, nextTick, type PropType, provide, ref, type Ref, shallowRef, type SlotsType, type VNode } from "vue";
+import { type Component, computed, defineComponent, h, inject, nextTick, type PropType, provide, ref, type Ref, type SlotsType, type VNode } from "vue";
 import { RollNumber } from "./motion.ts";
 import {
   commentThreadPortals,
@@ -347,17 +348,6 @@ const resolvedMarker = (thread: CommentThreadModel) =>
   );
 
 export { messagesSinceResolved } from "../../registry/comments/status.ts";
-
-function draftModel<T>(bound: () => T | undefined, start: T, update: (value: T) => void) {
-  const local = shallowRef(start);
-  return computed({
-    get: () => bound() ?? local.value,
-    set: (value: T) => {
-      local.value = value;
-      update(value);
-    },
-  });
-}
 
 export const CommentThread = defineComponent({
   name: "CommentThread",
