@@ -36,7 +36,7 @@ describe("landing demos", () => {
       }
     });
     expect(named.sort()).toEqual([...keys].sort());
-    expect(keys).toHaveLength(34);
+    expect(keys).toHaveLength(35);
   });
 
   it.each(keys)("%s: is the demo of its own landing page", (key) => {
@@ -52,9 +52,48 @@ describe("landing demos", () => {
     expect(toRawMarkdown(expandLandingDemos(pageOf(key)))).not.toContain(":landing-demo");
   });
 
-  it("includes both Sync files in plain Markdown", () => {
-    const raw = toRawMarkdown(expandLandingDemos(pageOf("sync")));
-    for (const { code } of landingDemos.sync.files) expect(raw).toContain(code);
+  it.each(["gateways", "sync"] as const)("includes the %s demo files in plain Markdown", (key) => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf(key)));
+    for (const { path, code } of landingDemos[key].files) {
+      expect(raw).toContain(`[${path}]`);
+      expect(raw).toContain(code);
+    }
+  });
+
+  it("includes the Email route, template, and Resend configs in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("email")));
+    expect(raw).toContain("```ts [server/api/welcome.post.ts]");
+    expect(raw).toContain("```md [server/emails/welcome.md]");
+    for (const { code } of landingDemos.email.files) expect(raw).toContain(code);
+    expect(raw).toContain(`\`\`\`ts [vite.config.ts]\n${landingDemos.email.config?.vite}`);
+    expect(raw).toContain(`\`\`\`ts [nuxt.config.ts]\n${landingDemos.email.config?.nuxt}`);
+  });
+
+  it("includes the runnable Daemon example in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("daemon")));
+    expect(raw).toContain(`\`\`\`ts [server/daemons/stream-reader.ts]\n${landingDemos.daemon.files[0]!.code}\n\`\`\``);
+  });
+
+  it("includes the copyable Realtime example in the demo tabs and plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("realtime")));
+    const { tabs } = demoTabs(landingDemos.realtime);
+    expect(tabs.map((tab) => tab.kind === "file" ? tab.path : tab.kind)).toEqual([
+      "server/realtime/docs.ts",
+      "src/App.vue",
+      "server/workspaces/docs.ts",
+    ]);
+    expect(tabs[1]).toMatchObject({ kind: "file", code: expect.stringContaining('v-for="person in people"') });
+    for (const { path, code } of landingDemos.realtime.files) {
+      expect(raw).toContain(`[${path}]`);
+      expect(raw).toContain(code);
+    }
+  });
+
+  it("includes the Workflow definition and start route in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("workflows")));
+    for (const { path, code } of landingDemos.workflows.files) {
+      expect(raw).toContain(`\`\`\`ts [${path}]\n${code}\n\`\`\``);
+    }
   });
 
   it("shows the delayed reminder as its own step, with the line that delays it", () => {

@@ -41,7 +41,7 @@ describe("compress.plan operation", () => {
   })
 
   it("reports static precompression on Node", async () => {
-    const result = await call(createCompressOperations(true), { host: "node" })
+    const result = await call(createCompressOperations({ static: true }), { host: "node" })
     expect(result).toMatchObject({ ok: true, value: { compressor: "server", staticPrecompress: { brotli: true, gzip: true, zstd: true } } })
   })
 

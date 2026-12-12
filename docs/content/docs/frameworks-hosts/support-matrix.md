@@ -42,6 +42,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | Realtime | memory | Durable Objects | Redis or Postgres | — | — | Host driver | Postgres or Redis |
 | Sandbox | Docker | CF Sandbox | Vercel Sandbox | Vercel Sandbox | — | Cloudflare / Vercel / Docker | Docker |
 | Schedule | Local / process | Cron triggers | Vercel Cron | Scheduled fn | Deno.cron | Provider Wake | process |
+| Webhooks | Queue + Database | Queue + Database | Queue + Database + libSQL / D1 | Queue + Database + libSQL / D1 | — | Queue + Database | Queue + Database |
 | Workflow | OpenWorkflow | CF Workflows | Vercel Workflow | OpenWorkflow | OpenWorkflow | Host provider | OpenWorkflow |
 | Workspace | local / memory | Artifacts / GitHub | memory / Blob / GitHub | GitHub | GitHub | Host store | local / GitHub |
 <!-- support-matrix:server-primitives:end -->
@@ -59,6 +60,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | Console | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro routes | Nitro |
 | Content | SQLite + filesystem | D1 + R2 | libSQL / D1 + Vercel Blob | libSQL / D1 + Netlify Blobs | libSQL / D1 + S3 | SQLite-compatible Database + Blob | SQLite / libSQL + Blob |
 | Env | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro runtime | Nitro |
+| Forms | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
 | I18n | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 |
 | MCP server | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro route | Nitro |
 | Observability | Evlog | Evlog | Evlog | Evlog | Evlog | Evlog | Evlog |

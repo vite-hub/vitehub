@@ -13,6 +13,12 @@ The tables list the state on 2026-12-10.
 
 The upstream issue or pull request is still open.
 
+### Vue Router
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/compress/src/vue.ts` | `replaceEncodedRoute` | [Vue Router's navigation implementation](https://github.com/vuejs/router/blob/v5.5.1/packages/router/src/router.ts) | `router.replace(string)` keeps the encoded fragment in `fullPath` and browser history, as `router.push(string)` does. |
+
 ### stackblitz/webcontainer-core
 
 | File | Symbol | Upstream | Remove when |
@@ -37,6 +43,7 @@ The upstream issue or pull request is still open.
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
 | `packages/blob/src/drivers/netlify-blobs.ts` | `createListPageFetcher` | [primitives#859](https://github.com/netlify/primitives/issues/859) | `store.list()` returns `size` and `last_modified`. Then the driver does not need to read the list endpoint and fetch metadata for each key. |
+| `packages/blob/src/drivers/netlify-blobs.ts` | `createDriver` (`responseTypes`) | SDK stream results expose the body and object metadata, but not the HTTP content type. | `store.getWithMetadata()` exposes the response content type in stream mode. |
 
 ### netlify/async-workloads
 

@@ -22,7 +22,7 @@ export default defineNuxtConfig({
       encodings: ['zstd', 'br', 'gzip'],
       threshold: 1024,
       exclude: ['/api/stream'],
-      static: true,
+      static: false,
     },
   },
 })
@@ -43,7 +43,7 @@ export default defineConfig({
         encodings: ['zstd', 'br', 'gzip'],
         threshold: 1024,
         exclude: ['/api/stream'],
-        static: true,
+        static: false,
       },
     }),
   ],
@@ -59,14 +59,14 @@ export default defineConfig({
 | `encodings` | `["zstd", "br", "gzip"]` | The codings that ViteHub may pick, in order of preference. |
 | `threshold` | `1024` | The smallest body size in bytes to compress. Use `0` to compress every body. |
 | `exclude` | `[]` | Path prefixes that start with `/`. A request under one of them is not compressed. |
-| `static` | `true` | On Node, precompress static files at build time through `nitro.compressPublicAssets`. |
+| `static` | `false` | On Node, opt in to precompress static files at build time through `nitro.compressPublicAssets`. |
 
 `compress: false` and a missing `compress` option turn Compress off. An unknown key, or a value of the wrong type, fails with [`COMPRESS_OPTION_INVALID`](/docs/compress/diagnostics/compress_option_invalid).
 
 ## Modes
 
 - `auto`: Node compresses in the server. Cloudflare, Vercel, Netlify, and Deno leave compression to the host. In dev, ViteHub does not compress.
-- `always`: ViteHub compresses in the server on every host, also in dev. Only Node runs zstd. Cloudflare runs only gzip. Vercel, Netlify, and Deno run brotli and gzip.
+- `always`: ViteHub compresses in the server on every host, also in dev. Only Node runs zstd. Cloudflare and Deno run only gzip. Vercel and Netlify run brotli and gzip.
 - `off`: ViteHub does not compress, even when other options are set.
 
 In every mode, ViteHub still adds the weak ETag and 304 wrapper while `etag` is `true`. Set `etag: false` to remove it, or set `compress: false` to turn Compress off completely.

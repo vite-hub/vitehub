@@ -13,7 +13,7 @@ icon: i-lucide-circle-alert
 - A body under `threshold` (1,024 bytes by default) stays as it is.
 - ETags apply to settled bodies up to 1 MiB. A larger body streams with no ETag.
 - On Web hosts, `CompressionStream` cannot flush each chunk. A live stream passes through as identity.
-- Only Node runs zstd in the server. Cloudflare runs only gzip in `always` mode. Vercel, Netlify, and Deno run brotli and gzip.
+- Only Node runs zstd in the server. Cloudflare and Deno run only gzip in `always` mode. Vercel and Netlify run brotli and gzip.
 - A response with `Cache-Control: no-transform` skips the coding. It keeps its weak ETag and 304 handling.
 - Static precompression with `static: true` runs on the `node` host only.
 

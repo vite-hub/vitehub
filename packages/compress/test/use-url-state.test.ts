@@ -169,6 +169,39 @@ describe("useUrlState", () => {
     }
   })
 
+  it("serializes legacy rewrites for two bindings on the same route", async () => {
+    const { calls, currentRoute, router } = createFakeRouter({ path: "/items", query: { first: "old", second: "old" } })
+    const replace = router.replace
+    let finish!: () => void
+    const gate = new Promise<void>((resolve) => { finish = resolve })
+    const replaceSpy = vi.spyOn(router, "replace").mockImplementationOnce(async (to) => {
+      await gate
+      return replace(to)
+    })
+    const Host = defineComponent({
+      setup() {
+        useUrlState("first", "default", { migrate: () => "first" })
+        useUrlState("second", "default", { migrate: () => "second" })
+        return () => h("div")
+      },
+    })
+    const app = createApp(Host)
+    app.config.globalProperties.$router = router
+    app.mount(document.createElement("div"))
+    try {
+      await vi.advanceTimersByTimeAsync(0)
+      expect(replaceSpy).toHaveBeenCalledTimes(1)
+      finish()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(calls).toHaveLength(2)
+      expect(currentRoute.value.query).toEqual({ first: encodeUrlState("first"), second: encodeUrlState("second") })
+    }
+    finally {
+      finish()
+      app.unmount()
+    }
+  })
+
   it("coalesces a burst of 10 mutations into 1 write and removes param when returning to initial", async () => {
     history.replaceState({ kept: 42 }, "", "/items?tab=all#section")
     const replaceSpy = vi.spyOn(history, "replaceState")

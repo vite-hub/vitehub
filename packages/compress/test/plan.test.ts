@@ -19,17 +19,17 @@ interface MatrixRow {
 }
 
 const MATRIX: readonly MatrixRow[] = [
-  { host: "node", mode: "auto", dev: false, compressor: "server", encodings: ["zstd", "br", "gzip"], staticPrecompress: STATIC_ALL },
+  { host: "node", mode: "auto", dev: false, compressor: "server", encodings: ["zstd", "br", "gzip"], staticPrecompress: false },
   { host: "cloudflare", mode: "auto", dev: false, compressor: "host", encodings: [], staticPrecompress: false },
   { host: "vercel", mode: "auto", dev: false, compressor: "host", encodings: [], staticPrecompress: false },
   { host: "netlify", mode: "auto", dev: false, compressor: "host", encodings: [], staticPrecompress: false },
   { host: "deno", mode: "auto", dev: false, compressor: "host", encodings: [], staticPrecompress: false },
 
-  { host: "node", mode: "always", dev: false, compressor: "server", encodings: ["zstd", "br", "gzip"], staticPrecompress: STATIC_ALL },
+  { host: "node", mode: "always", dev: false, compressor: "server", encodings: ["zstd", "br", "gzip"], staticPrecompress: false },
   { host: "cloudflare", mode: "always", dev: false, compressor: "server", encodings: ["gzip"], staticPrecompress: false },
   { host: "vercel", mode: "always", dev: false, compressor: "server", encodings: ["br", "gzip"], staticPrecompress: false },
   { host: "netlify", mode: "always", dev: false, compressor: "server", encodings: ["br", "gzip"], staticPrecompress: false },
-  { host: "deno", mode: "always", dev: false, compressor: "server", encodings: ["br", "gzip"], staticPrecompress: false },
+  { host: "deno", mode: "always", dev: false, compressor: "server", encodings: ["gzip"], staticPrecompress: false },
 
   { host: "node", mode: "off", dev: false, compressor: "off", encodings: [], staticPrecompress: false },
   { host: "cloudflare", mode: "off", dev: false, compressor: "off", encodings: [], staticPrecompress: false },
@@ -47,7 +47,7 @@ const MATRIX: readonly MatrixRow[] = [
   { host: "cloudflare", mode: "always", dev: true, compressor: "server", encodings: ["gzip"], staticPrecompress: false },
   { host: "vercel", mode: "always", dev: true, compressor: "server", encodings: ["br", "gzip"], staticPrecompress: false },
   { host: "netlify", mode: "always", dev: true, compressor: "server", encodings: ["br", "gzip"], staticPrecompress: false },
-  { host: "deno", mode: "always", dev: true, compressor: "server", encodings: ["br", "gzip"], staticPrecompress: false },
+  { host: "deno", mode: "always", dev: true, compressor: "server", encodings: ["gzip"], staticPrecompress: false },
 
   { host: "node", mode: "off", dev: true, compressor: "off", encodings: [], staticPrecompress: false },
   { host: "cloudflare", mode: "off", dev: true, compressor: "off", encodings: [], staticPrecompress: false },
@@ -86,6 +86,10 @@ describe("resolveCompressPlan", () => {
       expect(resolveCompressPlan({ mode, static: false }, "node")?.staticPrecompress).toBe(false)
       expect(resolveCompressPlan({ mode, static: true }, "node")?.staticPrecompress).toEqual(STATIC_ALL)
     }
+  })
+
+  it("rejects Brotli as the only origin encoding on Deno", () => {
+    expect(() => resolveCompressPlan({ mode: "always", encodings: ["br"] }, "deno")).toThrow()
   })
 
   it("preserves custom encodings, etag, exclude, and threshold while capping per-host encodings", () => {

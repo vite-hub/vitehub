@@ -133,10 +133,25 @@ describe("feature catalog", () => {
     }
   })
 
-  it("lists Content as the only feature without a vitehub() key", () => {
-    expect(featureIds.filter(id => !featureConfigKeys.includes(id))).toEqual(["content"])
-    expect(featureConfigKeys).toHaveLength(featureIds.length - 1)
+  it("lists features without a vitehub() key", () => {
+    expect(featureIds.filter(id => !featureConfigKeys.includes(id))).toEqual(["content", "forms", "webhooks"])
+    expect(featureConfigKeys).toHaveLength(featureIds.length - 3)
     expect(features.content.enabledByDiscovery).toEqual(["content.ts", "content.mts", "content.js", "content.mjs", "content.cts", "content.cjs"])
+    expect(features.forms.enabledByDiscovery).toEqual(["forms"])
+    expect(features.webhooks.enabledByDiscovery).toEqual(["webhooks"])
+  })
+
+  it("declares packages, implications, and starters for Forms and Webhooks", () => {
+    expect(featurePackages("forms", undefined, "node")).toEqual(["@vite-hub/forms", "valibot"])
+    expect(impliedFeatures(["forms"])).toEqual(["database"])
+    expect(features.forms.definition?.defaultName).toBe("contact")
+    expect(features.forms.definition?.file("contact")).toBe("server/forms/contact.ts")
+
+    expect(featurePackages("webhooks", undefined, "node")).toEqual(["@vite-hub/webhooks"])
+    expect(impliedFeatures(["webhooks"])).toEqual(["database", "queue"])
+    expect(features.webhooks.definition?.defaultName).toBe("notify")
+    expect(features.webhooks.definition?.template("slack-alerts")).toContain("SLACK_ALERTS_WEBHOOK_URL")
+    expect(features.webhooks.definition?.template("slack-alerts")).toContain("SLACK_ALERTS_WEBHOOK_SECRET")
   })
 
   it("installs the CMS packages and turns on Database, Workspace, and Blob for Content", () => {

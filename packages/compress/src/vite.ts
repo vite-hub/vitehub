@@ -28,8 +28,8 @@ import {
 
 import { createCompressOperations } from "./operations.ts"
 
-import type { OperationContributionEntry } from "@vite-hub/internal/operations"
-import type { Plugin, ResolvedConfig, UserConfig } from "vite"
+import type { OperationContributingPlugin } from "@vite-hub/internal/operations"
+import type { Plugin, PluginOption, UserConfig } from "vite"
 import type { CompressMode, CompressOption, CompressOptions, CompressPolicy, Encoding } from "./types.ts"
 
 const packageName = "@vite-hub/compress"
@@ -79,29 +79,50 @@ function isCloudflarePlugin(value: unknown): boolean {
   return typeof name === "string" && (name === "vite-plugin-cloudflare" || name.startsWith("vite-plugin-cloudflare:"))
 }
 
-function hasWorkerdCondition(config: UserConfig | ResolvedConfig): boolean {
-  const environments: unknown = Reflect.get(config, "environments")
-  if (!environments || typeof environments !== "object") return false
-  for (const name of ["nitro", "ssr"]) {
-    const env: unknown = Reflect.get(environments, name)
-    if (!env || typeof env !== "object") continue
-    const resolveConfig: unknown = Reflect.get(env, "resolve")
-    if (!resolveConfig || typeof resolveConfig !== "object") continue
-    const conditions: unknown = Reflect.get(resolveConfig, "conditions")
-    if (Array.isArray(conditions) && conditions.some(condition => condition === "workerd" || condition === "worker")) {
-      return true
-    }
-  }
-  return false
+type CompressViteConfig = Pick<UserConfig, "root" | "environments"> & {
+  nitro?: unknown
+  plugins?: readonly PluginOption[]
 }
 
-function resolveCompressHost(config: UserConfig | ResolvedConfig, explicitHost?: CompressHost): CompressHost {
+function resolveCompressHost(config: CompressViteConfig, explicitHost?: CompressHost): CompressHost {
   if (explicitHost !== undefined) return explicitHost
-  const nitro = Reflect.get(config, "nitro")
-  const resolved = resolveHost({ hosting: getDeploymentHost(config), nitro }) ?? detectHost()
+  const resolved = resolveHost({ hosting: getDeploymentHost(config), nitro: config.nitro }) ?? detectHost()
   if (resolved) return resolved
-  if (isCloudflarePlugin(Reflect.get(config, "plugins")) || hasWorkerdCondition(config)) return "cloudflare"
+  const workerd = ["nitro", "ssr"].some(name =>
+    config.environments?.[name]?.resolve?.conditions?.some(condition => condition === "workerd" || condition === "worker"),
+  )
+  if (isCloudflarePlugin(config.plugins) || workerd) return "cloudflare"
   return "node"
+}
+
+/** Registers the app's Compress plan without installing a second response wrapper. */
+export function compressOperationsPlugin(options: CompressOption, explicitHost?: CompressHost): Plugin & OperationContributingPlugin {
+  let host = explicitHost
+  let file: string | undefined
+  async function configure(config: CompressViteConfig) {
+    host = resolveCompressHost(config, explicitHost)
+    file = resolve(resolveViteHubProjectRoot(config.root || process.cwd()), ".vitehub/nitro/compress/operations.mjs")
+    await writeFileIfChanged(file, [
+      `import { createCompressOperations } from ${JSON.stringify(operationsModule)}`,
+      `export { createStandaloneOperationHandler } from ${JSON.stringify(operationsModule)}`,
+      `export const compressOperations = createCompressOperations(${JSON.stringify(options)}, ${JSON.stringify(host)})`,
+      "",
+    ].join("\n"))
+  }
+  return {
+    name: "vite-hub/compress-operations",
+    vitehub: {
+      operations: () => file ? [{
+        export: "compressOperations",
+        load: async () => createCompressOperations(options, host),
+        module: file,
+      }] : [],
+    },
+    config: { order: "pre", handler: configure },
+    async configResolved(config) {
+      if (resolveCompressHost(config, explicitHost) !== host) await configure(config)
+    },
+  }
 }
 
 function renderCompressNitroPlugin(
@@ -141,16 +162,9 @@ export function hubCompress(options: CompressOption = true, context?: HubCompres
   let writtenHost: CompressHost | undefined
   let setStaticPrecompress = false
 
-  const plugin: Plugin & { vitehub: { operations: readonly OperationContributionEntry[] } } = {
+  const plugin: Plugin = {
     name: pluginName,
     enforce: "pre",
-    vitehub: {
-      operations: [{
-        export: "compressOperations",
-        load: async () => createCompressOperations(options, explicitHost),
-        module: operationsModule,
-      }],
-    },
     config: {
       order: "pre",
       async handler(config, env) {
@@ -201,5 +215,5 @@ export function hubCompress(options: CompressOption = true, context?: HubCompres
     },
   }
 
-  return [plugin]
+  return [plugin, compressOperationsPlugin(normalized, explicitHost)]
 }

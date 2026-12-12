@@ -9,6 +9,47 @@ import { decodeUrlState, encodeUrlState, useUrlState } from "../../compress/src/
 const { document, history, location } = globalThis as unknown as Pick<Window, "document" | "history" | "location">
 
 describe("useUrlState with Vue Router", () => {
+  it.each([false, true])("composes independent writes and preserves escaped fragments (hash: %s)", async (hash) => {
+    history.replaceState(null, "", "/items?tab=open#other=a%26b%3Dc&literal=a%2Bb")
+    const routerHistory = createWebHistory()
+    const router = createRouter({ history: routerHistory, routes: [{ path: "/items", component: { render: () => null } }] })
+    let first!: ReturnType<typeof useUrlState<number>>
+    let second!: ReturnType<typeof useUrlState<number>>
+    const app = createApp({
+      setup() {
+        first = useUrlState("first", 0, { debounce: 0, hash })
+        second = useUrlState("second", 0, { debounce: 0, hash })
+        return () => null
+      },
+    })
+    try {
+      app.use(router).mount(document.createElement("div"))
+      await router.isReady()
+      const historyLength = history.length
+      first.value = 1
+      second.value = 2
+      await vi.waitFor(() => {
+        const url = new URL(location.href)
+        const fragment = new URLSearchParams(url.hash.slice(1))
+        const params = hash ? fragment : url.searchParams
+        expect(decodeUrlState(params.get("first"))).toBe(1)
+        expect(decodeUrlState(params.get("second"))).toBe(2)
+        expect(first.value).toBe(1)
+        expect(second.value).toBe(2)
+        expect(fragment.get("other")).toBe("a&b=c")
+        expect(fragment.get("literal")).toBe("a+b")
+        expect(fragment.has("b")).toBe(false)
+        expect(url.searchParams.get("tab")).toBe("open")
+        expect(history.length).toBe(historyLength)
+      })
+    }
+    finally {
+      app.unmount()
+      routerHistory.destroy()
+      history.replaceState(null, "", "/")
+    }
+  })
+
   it("waits for pending initial navigation, writes through router, and syncs on back and forward", async () => {
     const initialEncoded = encodeUrlState({ page: 2, tag: "vue" })
     history.replaceState(null, "", `/items?tab=open&f=${initialEncoded}#top`)

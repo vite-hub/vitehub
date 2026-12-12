@@ -22,6 +22,7 @@ export const featureIds = [
   "database",
   "email",
   "env",
+  "forms",
   "i18n",
   "kv",
   "mcp",
@@ -31,12 +32,13 @@ export const featureIds = [
   "realtime",
   "sandbox",
   "schedule",
+  "webhooks",
   "workflow",
   "workspace",
 ] as const
 export type FeatureId = (typeof featureIds)[number]
-/** A feature that is a key of `vitehub({...})`. The test of `featureConfigKeys` checks that Content is the only other feature. */
-export type FeatureConfigKey = Exclude<FeatureId, "content">
+/** A feature that is a key of `vitehub({...})`. */
+export type FeatureConfigKey = Exclude<FeatureId, "content" | "forms" | "webhooks">
 
 /** `dev` stores default Node development support. Use `featureSupport()` with the configured host for development lookups. */
 export const featureHosts = ["dev", "cloudflare", "vercel", "netlify", "deno", "node"] as const
@@ -83,6 +85,8 @@ export interface FeatureStarter {
    * `name` that `file`, `template`, and `conflicts` receive, and leaves an existing Definition file as it is.
    */
   named?: false
+  /** Default Definition name written when `vitehub add <feature>` runs without `--name` and the feature is off. */
+  defaultName?: string
   /** The folder of the Definitions, relative to the project root, such as `server/queues`. */
   dir: string
   /** The path of the Definition `name`, relative to the project root. */
@@ -162,13 +166,14 @@ function sourceFiles(base: string): string[] {
   return sourceExtensions.map(extension => `${base}.${extension}`)
 }
 
-function starter(dir: string, template: (name: string) => string, options: { suffix?: string, folder?: string } = {}): FeatureStarter {
+function starter(dir: string, template: (name: string) => string, options: { defaultName?: string, suffix?: string, folder?: string } = {}): FeatureStarter {
   return {
     conflicts: name => [
       ...sourceFiles(`${dir}/${name}`).slice(1),
       ...(options.folder ? sourceFiles(`${dir}/${name}/${options.folder}`) : []),
       ...(options.suffix ? [...sourceFiles(`src/${name}.${options.suffix}`), ...sourceFiles(`${name}.${options.suffix}`)] : []),
     ],
+    ...(options.defaultName ? { defaultName: options.defaultName } : {}),
     dir,
     file: name => `${dir}/${name}.ts`,
     template,
@@ -435,6 +440,28 @@ ${name === "default" ? "" : `  name: ${JSON.stringify(name)},\n`}  schema: {
     summary: "Typed environment variables and secrets, validated at build and at runtime.",
     title: "Env",
   }),
+  forms: feature({
+    configKey: false,
+    definition: starter("server/forms", () => `import * as v from "valibot"
+import { defineForm } from "vite-hub/forms"
+
+export default defineForm({
+  schema: v.object({
+    email: v.pipe(v.string(), v.email()),
+    message: v.pipe(v.string(), v.trim(), v.minLength(1)),
+  }),
+})
+`, { defaultName: "contact" }),
+    docs: "/docs/forms",
+    enabledByDiscovery: ["forms"],
+    hosts: everywhere("database", "Database", "Runs on every host with a ViteHub Database."),
+    id: "forms",
+    implies: [{ feature: "database" }],
+    nextSteps: ["Run `vitehub database generate` to write the migration for the Forms table. The dev server applies it on start."],
+    packages: ["@vite-hub/forms", "valibot"],
+    summary: "Validated forms in `server/forms/` with spam protection, inbox storage, and email notifications.",
+    title: "Forms",
+  }),
   i18n: feature({
     docs: "/docs/i18n",
     hosts: everywhere("nitro", "Nitro 3", "Requires Nitro 3 with request async context: Nuxt 4.7 or newer with the nitro package, Nuxt 5, or Vite with Nitro 3. On Nuxt 4, use i18n without i18n.workspace. Nitro 2 and Nuxt before 4.7 are unsupported."),
@@ -588,6 +615,31 @@ export default defineSchedule({
     packages: ["@vite-hub/schedule"],
     summary: "Cron Schedules in `server/schedules/` that run on the host's scheduler.",
     title: "Schedule",
+  }),
+  webhooks: feature({
+    configKey: false,
+    definition: starter("server/webhooks", (name) => {
+      const envPrefix = `${/^\d/u.test(name) ? "_" : ""}${name.replaceAll("-", "_").toUpperCase()}`
+      return `import { defineWebhook } from "vite-hub/webhooks"
+
+export default defineWebhook({
+  url: "${envPrefix}_WEBHOOK_URL",
+  secret: "${envPrefix}_WEBHOOK_SECRET",
+})
+`
+    }, { defaultName: "notify" }),
+    docs: "/docs/webhooks",
+    enabledByDiscovery: ["webhooks"],
+    hosts: {
+      ...everywhere("queue", "Queue + Database", "Stores deliveries in a SQLite Default Database and sends them through Queue."),
+      deno: unsupported("Webhooks requires Queue. No Deno Queue driver is provided."),
+    },
+    id: "webhooks",
+    implies: [{ feature: "database" }, { feature: "queue" }],
+    nextSteps: ["Run `vitehub database generate` to write the migration for the Webhooks tables. The dev server applies it on start."],
+    packages: ["@vite-hub/webhooks"],
+    summary: "Signed outgoing webhooks in `server/webhooks/` with retries and durable debounce.",
+    title: "Webhooks",
   }),
   workflow: feature({
     definition: starter("server/workflows", () => `import { defineWorkflow } from "vite-hub/workflow"

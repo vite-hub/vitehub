@@ -16,13 +16,13 @@ This table shows who compresses, for each host and `mode`, in a built app. "Serv
 | `cloudflare` | Host | Server: gzip | None |
 | `vercel` | Host | Server: brotli, gzip | None |
 | `netlify` | Host | Server: brotli, gzip | None |
-| `deno` | Host | Server: brotli, gzip | None |
+| `deno` | Host | Server: gzip | None |
 
 In `always` mode, ViteHub removes the codings that the host cannot run from `encodings`:
 
 - Only Node runs `zstd`. Cloudflare, Vercel, Netlify, and Deno do not.
-- Cloudflare Workers `CompressionStream` supports `gzip` only. ViteHub also removes `br` on Cloudflare.
-- Vercel, Netlify, and Deno run `br` and `gzip`.
+- Cloudflare Workers and Deno Deploy use `gzip` only. ViteHub removes `br` on both hosts.
+- Vercel and Netlify run `br` and `gzip`.
 
 If no coding is left, the build fails with [`COMPRESS_ENCODINGS_UNSUPPORTED`](/docs/compress/diagnostics/compress_encodings_unsupported). For example, `encodings: ["zstd"]` fails on every host except Node.
 
@@ -45,7 +45,7 @@ ViteHub adds no code in these cases:
 | `cloudflare` | None | Server: gzip | None |
 | `vercel` | None | Server: brotli, gzip | None |
 | `netlify` | None | Server: brotli, gzip | None |
-| `deno` | None | Server: brotli, gzip | None |
+| `deno` | None | Server: gzip | None |
 
 In dev, `auto` does not compress on any host, because the host edge does not exist. The ETag and 304 wrapper still runs when `etag` is `true`. Static precompression is off in dev.
 
@@ -56,6 +56,8 @@ In dev, every response with a status of 200 or more has a `Server-Timing: vitehu
 ## Deploy to Node
 
 On Node, `auto` compresses in your server with `node:zlib`. Live streams flush after each chunk.
+
+Static precompression is off by default. Nitro can omit `Vary: Accept-Encoding` on the uncompressed variant and `ETag` on a 304 for an encoded variant. Check your cache behavior before you turn this on.
 
 With `static: true`, ViteHub sets `nitro.compressPublicAssets` to `{ gzip: true, brotli: true, zstd: true }`. Nitro writes `.gz`, `.br`, and `.zst` files next to each static file at build time, and serves them without compressing again.
 
