@@ -7,6 +7,9 @@
  *
  * `stage()` creates the table inside the transaction, so it does not wait for a second connection that waits for the
  * transaction, as on PGlite or a local SQLite file. On Postgres, an advisory lock lets one creator run at once.
+ *
+ * A topic `<namespace>:<name>` belongs to the owner of that namespace, such as Events. `claim()`, `list()`, `retry()`,
+ * and `prune()` without `namespace` see only topics without one, so a sender never takes the messages of another owner.
  */
 import { sql } from "drizzle-orm"
 
@@ -55,7 +58,13 @@ export interface OutboxEntry {
   lastError?: string
 }
 
-export interface OutboxClaimOptions {
+/** Selects the topics `<namespace>:<name>`. Without it, a call sees only topics that have no namespace. */
+export interface OutboxNamespaceOption {
+  /** The exact prefix before the colon, such as `"events"`. */
+  namespace?: string
+}
+
+export interface OutboxClaimOptions extends OutboxNamespaceOption {
   /** Takes this message only. */
   id?: string
   /** Default 50. */
@@ -63,7 +72,9 @@ export interface OutboxClaimOptions {
   now?: number
 }
 
-export interface OutboxListFilter {
+export interface OutboxListFilter extends OutboxNamespaceOption {
+  /** Lists this message only. */
+  id?: string
   /** Default 100. */
   limit?: number
   state?: OutboxEntry["state"]
@@ -100,9 +111,9 @@ export interface Outbox {
   /** Messages, newest first. */
   list: (filter?: OutboxListFilter) => Promise<OutboxEntry[]>
   /** Makes a `failed` message pending again with new attempts. Returns `false` when no failed message has the id. */
-  retry: (id: string) => Promise<boolean>
+  retry: (id: string, options?: OutboxNamespaceOption) => Promise<boolean>
   /** Deletes `sent` messages sent before `before`, except those with a `dedupeUntil` that has not passed. Returns how many. */
-  prune: (before: number) => Promise<number>
+  prune: (before: number, options?: OutboxNamespaceOption) => Promise<number>
 }
 
 export const outboxTable = "vitehub_outbox"
@@ -180,6 +191,12 @@ function dedupeDeadline(options: unknown): number | undefined {
   if (typeof until === "number" && Number.isFinite(until)) return until
 }
 
+function inNamespace(namespace: string | undefined): SQL {
+  if (namespace === undefined) return sql`topic NOT LIKE '%:%'`
+  const prefix = `${namespace}:`
+  return sql`substr(topic, 1, ${prefix.length}) = ${prefix}`
+}
+
 function backoff(attempts: number): number {
   return Math.min(retryBaseMs * 2 ** Math.max(0, attempts - 1), retryMaxMs)
 }
@@ -235,8 +252,8 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       if (statement === null || typeof statement !== "object") throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_NO_TRANSACTION()
       return { id, statement: afterBatchCommit(statement, () => onCommit(id)) }
     },
-    async claim({ id, limit = 50, now = Date.now() }: OutboxClaimOptions = {}) {
-      const free = sql`state = 'pending' AND (claimed_until IS NULL OR claimed_until <= ${now})`
+    async claim({ id, limit = 50, namespace, now = Date.now() }: OutboxClaimOptions = {}) {
+      const free = sql`state = 'pending' AND (claimed_until IS NULL OR claimed_until <= ${now}) AND ${inNamespace(namespace)}`
       const pick = id === undefined
         ? sql`SELECT id FROM ${table} WHERE ${free} AND next_attempt_at <= ${now} ORDER BY created_at, id LIMIT ${limit}`
         : sql`SELECT id FROM ${table} WHERE ${free} AND id = ${id}`
@@ -255,23 +272,25 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       const rows = await query(sql`UPDATE ${table} SET state = ${state}, last_error = ${error}, claimed_until = NULL, next_attempt_at = ${now + backoff(entry.attempts)} WHERE ${claim} RETURNING id`)
       return rows.length ? state : undefined
     },
-    async list({ limit = 100, state, topic }: OutboxListFilter = {}) {
+    async list({ id, limit = 100, namespace, state, topic }: OutboxListFilter = {}) {
       const filters = [
+        inNamespace(namespace),
+        ...(id === undefined ? [] : [sql`id = ${id}`]),
         ...(state ? [sql`state = ${state}`] : []),
         ...(topic ? [sql`topic = ${topic}`] : []),
       ]
-      const where = filters.length ? sql` WHERE ${sql.join(filters, sql` AND `)}` : sql``
-      return (await query(sql`SELECT * FROM ${table}${where} ORDER BY created_at DESC, id DESC LIMIT ${limit}`)).map(toEntry)
+      return (await query(sql`SELECT * FROM ${table} WHERE ${sql.join(filters, sql` AND `)} ORDER BY created_at DESC, id DESC LIMIT ${limit}`)).map(toEntry)
     },
-    async retry(id) {
+    async retry(id, { namespace }: OutboxNamespaceOption = {}) {
       const rows = await query(sql`UPDATE ${table} SET state = 'pending', attempts = 0, next_attempt_at = ${Date.now()}, claimed_until = NULL, last_error = NULL
-        WHERE id = ${id} AND state = 'failed' RETURNING id`)
+        WHERE id = ${id} AND state = 'failed' AND ${inNamespace(namespace)} RETURNING id`)
       return rows.length > 0
     },
-    async prune(before) {
+    async prune(before, { namespace }: OutboxNamespaceOption = {}) {
       const holds = sql.raw(`options LIKE '%"${dedupeUntilKey}"%'`)
-      const plain = await query(sql`DELETE FROM ${table} WHERE state = 'sent' AND sent_at < ${before} AND (options IS NULL OR NOT ${holds}) RETURNING id`)
-      const held = await query(sql`SELECT id, options FROM ${table} WHERE state = 'sent' AND sent_at < ${before} AND ${holds}`)
+      const sentBefore = sql`state = 'sent' AND sent_at < ${before} AND ${inNamespace(namespace)}`
+      const plain = await query(sql`DELETE FROM ${table} WHERE ${sentBefore} AND (options IS NULL OR NOT ${holds}) RETURNING id`)
+      const held = await query(sql`SELECT id, options FROM ${table} WHERE ${sentBefore} AND ${holds}`)
       const now = Date.now()
       let pruned = plain.length
       for (const row of held) {
