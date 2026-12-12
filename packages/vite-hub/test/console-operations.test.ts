@@ -163,8 +163,9 @@ describe("operations that run app code", () => {
     const { queueOperations } = await import("../../queue/src/operations.ts")
     const { scheduleOperations } = await import("../../schedule/dist/operations.js")
     const { taskOperations } = await import("../src/task/operations.ts")
-    const invoking = [...workflowOperations, ...queueOperations, ...scheduleOperations, ...taskOperations].filter(operation => operation.invoke).map(operation => operation.name).sort()
-    expect(invoking).toEqual(["queue.jobs-retry", "queue.outbox-retry", "queue.outbox-sweep", "queue.send", "schedule.run", "schedule.start", "task.run", "workflow.restart", "workflow.resume", "workflow.send-event", "workflow.start", "workflow.start-batch"])
+    const { databaseConsoleOperations } = await import("../src/database/console/operations.ts")
+    const invoking = [...workflowOperations, ...queueOperations, ...scheduleOperations, ...taskOperations, ...databaseConsoleOperations].filter(operation => operation.invoke).map(operation => operation.name).sort()
+    expect(invoking).toEqual(["events.replay", "events.retry", "queue.jobs-retry", "queue.outbox-retry", "queue.outbox-sweep", "queue.send", "schedule.run", "schedule.start", "task.run", "workflow.restart", "workflow.resume", "workflow.send-event", "workflow.start", "workflow.start-batch"])
   })
 })
 
