@@ -192,6 +192,10 @@ the same behavior.
 | `vite-hub/sync/runtime` | `createSyncHandler()`, which the generated Sync route calls, and `installedSync()`. Apps do not import it. Re-exports `@vite-hub/sync/runtime`. |
 | `vite-hub/sync/vue` | `useSync()`: the reactive rows and writes of a Sync table. Re-exports `@vite-hub/sync/vue`; auto-imported in Nuxt. |
 | `vite-hub/ui`, `vite-hub/ui/headless`, and `vite-hub/ui/styles.css` | Every AI interface component, headless message scrolling, and default styles. |
+| `vite-hub/ui/styles/chat.css` | Styles for chat sessions, messages, the prompt input, and traces. |
+| `vite-hub/ui/styles/comments.css` | Styles for the Comments overlay. |
+| `vite-hub/ui/styles/core.css` | Shared tokens and styles for common parts such as status, copy buttons, code views, and Markdown. |
+| `vite-hub/ui/styles/workspace.css` | Styles for Workspace parts, including the file tree, code view, and terminal. |
 | `vite-hub/ui/markdown-editor` | `MarkdownEditor` with uploads to Blob. Kept out of the root import, so it loads Tiptap only where you use it. |
 | `vite-hub/ui/workspace` | The workspace parts, `Workspace`, and the `webContainer()` and `render()` runners, outside the root so a chat page never loads CodeMirror or xterm. |
 | `vite-hub/ui/motion` | The motion layer without Vue: `installMotion()` for a page or a shadow root, the spring engine, reduced motion, and `defineMotionEffect()`. |
@@ -217,7 +221,7 @@ ViteHub adapters use `vite-hub/*` imports. You install their optional third-part
 
 ## Owner-package imports
 
-Each `vite-hub/<path>` above re-exports the owner path `@vite-hub/<path>`. Apps import the `vite-hub` path, and Doctor rule [`VHUB0036`](/docs/reference/doctor-rules#vhub0036) reports an owner path in an app. You can install each owner package on its own, for libraries and integrations that do not use `vite-hub`. The overview of [UI](/docs/ui/ai-components#use-without-vitehub), [Docs site](/docs/docs-site#use-without-vitehub), [Comments](/docs/comments/get-started#turn-on-comments), and [WebContainer](/docs/web-container#use-without-vitehub) shows that setup.
+Each `vite-hub/<path>` above re-exports the owner path `@vite-hub/<path>`. Apps import the `vite-hub` path, and Doctor rule [`VHUB0036`](/docs/reference/doctor-rules#vhub0036) reports an owner path in an app. You can install each owner package on its own, for libraries and integrations that do not use `vite-hub`. See the standalone setup for [UI](/docs/ui/ai-components#use-without-vitehub), [Docs site](/docs/docs-site/nuxt-app#use-without-vitehub), [Comments](/docs/comments/get-started#turn-on-comments), and [WebContainer](/docs/web-container#use-without-vitehub).
 
 These paths have no `vite-hub` path:
 

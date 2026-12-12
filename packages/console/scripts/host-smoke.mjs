@@ -344,7 +344,9 @@ function stop() {
       if (child.pid) process.kill(-child.pid, "SIGTERM")
       else child.kill()
     }
-    catch {}
+    catch {
+      // Child process may have already exited before smoke cleanup.
+    }
   }
   rmSync(temp, { force: true, recursive: true })
 }

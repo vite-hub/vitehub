@@ -7110,31 +7110,6 @@
     },
     {
       "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/vite-hub/src/console/runtime/client/project-session.ts",
-      "fingerprint": "4a0c85377c3a95eed594889c5e9aab5b59eef202dea3f23f9c510e0b13e29c2c"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/vite-hub/src/console/runtime/client/setup.ts",
-      "fingerprint": "593fb728a14fd67d2163e8e5cd69feafd81f5d206c49758ec90e32de1d3d649f"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/vite-hub/src/internal/test-loader.ts",
-      "fingerprint": "f710994f27ad59420e5dba96a76538a894f957cc991589f46207cdbd1b65ba4f"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/vite-hub/src/security-vite.ts",
-      "fingerprint": "f78df7e84f0a474b0af73be0eac4f6aef450460b851704a5f71cbb67f7df94e5"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/vite-hub/src/version.ts",
-      "fingerprint": "85ebc77fe733c4f595cee9ec9c0b75c98f4fea28a2c164195f54d9b91339b28d"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
       "file": "packages/web-container/src/lockfile.ts",
       "fingerprint": "d79ee93c8ef84c61237d9a2df4085ffee7608fc7f03fe6ba962203194d55842e"
     },
@@ -7827,46 +7802,6 @@
       "ruleId": "typescript/evidence/no-chained-type-assertions",
       "file": "packages/workspace/src/ai.ts",
       "fingerprint": "ecac58cac521710ba5badd4320c77a941ca9ee156a152151ce79c9c13d0f3309"
-    },
-    {
-      "ruleId": "typescript/evidence/no-known-value-widening",
-      "file": "packages/agent/src/invocation/finish-delivery.ts",
-      "fingerprint": "fbf81fc9f1575f8118a0d5a808e3bb0996668c4a986893744faaf199d5cbe5b5"
-    },
-    {
-      "ruleId": "typescript/evidence/no-known-value-widening",
-      "file": "packages/codemods/src/docus/index.ts",
-      "fingerprint": "caa80d9e01681b8559c81e8b8a1dc79aade78e76647c56b4feb74f39541f862f"
-    },
-    {
-      "ruleId": "typescript/evidence/no-known-value-widening",
-      "file": "packages/connections/src/vite.ts",
-      "fingerprint": "d5520bc19dae010c9225b03ada358b4fb6bdb3b0022eaefe1fcbf64f58fb5af8"
-    },
-    {
-      "ruleId": "typescript/evidence/no-known-value-widening",
-      "file": "packages/content/src/runtime/console.ts",
-      "fingerprint": "9dcdcbcc2cbec5dc65cfb78c5d4d0c061a872e0e275da0c39eb6f347a28960fc"
-    },
-    {
-      "ruleId": "typescript/evidence/no-known-value-widening",
-      "file": "packages/docs/runtime/app/components/DocsMarkdown.vue",
-      "fingerprint": "2d1c695e8d97d94bfe73ae12e76767cbb8042451881a3a6247b9a7cd9487cc1d"
-    },
-    {
-      "ruleId": "typescript/evidence/no-known-value-widening",
-      "file": "packages/sandbox/src/internal/container.ts",
-      "fingerprint": "0f00b01fe38d6f7afc667faa8718494e872ff612fbd851d3401f5718c6e9e416"
-    },
-    {
-      "ruleId": "typescript/evidence/no-known-value-widening",
-      "file": "packages/ui/src/workspace/workspace.ts",
-      "fingerprint": "b6b87b440beb2f4c6c967dcb142beb39c8f29093073d33fe0545a2ae7c12e51a"
-    },
-    {
-      "ruleId": "typescript/evidence/no-known-value-widening",
-      "file": "packages/vite-hub/src/console/vite.ts",
-      "fingerprint": "c18b1f70f8d30455da412680676e77e2f16e9da9800e378b1ee4c1899c56ac29"
     },
     {
       "ruleId": "typescript/evidence/no-object-parameters",

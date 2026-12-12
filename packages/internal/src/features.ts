@@ -13,6 +13,7 @@ export const featureIds = [
   "browser",
   "cache",
   "channels",
+  "cms",
   "comments",
   "compress",
   "connections",
@@ -20,9 +21,12 @@ export const featureIds = [
   "content",
   "daemon",
   "database",
+  "device",
   "email",
   "env",
+  "forge",
   "forms",
+  "gateways",
   "i18n",
   "kv",
   "mcp",
@@ -32,13 +36,15 @@ export const featureIds = [
   "realtime",
   "sandbox",
   "schedule",
+  "source",
+  "sync",
   "webhooks",
   "workflow",
   "workspace",
 ] as const
 export type FeatureId = (typeof featureIds)[number]
 /** A feature that is a key of `vitehub({...})`. */
-export type FeatureConfigKey = Exclude<FeatureId, "content" | "forms" | "webhooks">
+export type FeatureConfigKey = Exclude<FeatureId, "cms" | "content" | "device" | "forge" | "forms" | "gateways" | "source" | "sync" | "webhooks">
 
 /** `dev` stores default Node development support. Use `featureSupport()` with the configured host for development lookups. */
 export const featureHosts = ["dev", "cloudflare", "vercel", "netlify", "deno", "node"] as const
@@ -166,6 +172,29 @@ function sourceFiles(base: string): string[] {
   return sourceExtensions.map(extension => `${base}.${extension}`)
 }
 
+const editableContentStarter: FeatureStarter = {
+  conflicts: () => sourceFiles("server/content"),
+  dir: "server",
+  file: () => "server/content.ts",
+  named: false,
+  template: () => `import { defineContent } from "vite-hub/content"
+import { documents } from "vite-hub/content/collections"
+import { z } from "zod"
+
+export default defineContent({
+  collections: {
+    posts: documents({
+      path: "posts/**/*.md",
+      fields: {
+        title: z.string(),
+        date: z.coerce.date(),
+      },
+    }),
+  },
+})
+`,
+}
+
 function starter(dir: string, template: (name: string) => string, options: { defaultName?: string, suffix?: string, folder?: string } = {}): FeatureStarter {
   return {
     conflicts: name => [
@@ -268,6 +297,24 @@ export default defineAgent({
     summary: "Chat channels such as Slack, Discord, and GitHub that deliver messages to Agents.",
     title: "Channels",
   }),
+  cms: feature({
+    configKey: false,
+    definition: editableContentStarter,
+    docs: "/docs/cms",
+    hosts: {
+      cloudflare: native("cloudflare", "D1 + R2", "The editable starter keeps files in R2 and refs in D1."),
+      deno: explicit("database.connection", "libSQL / D1 + S3", "Use hosted libSQL or authenticated D1 HTTP and an S3-compatible Blob store."),
+      dev: native("sqlite", "SQLite + filesystem", "The editable starter uses local SQLite and filesystem Blob storage.", "single-host"),
+      netlify: explicit("database.connection", "libSQL / D1 + Netlify Blobs", "Use hosted libSQL or authenticated D1 HTTP with Netlify Blobs."),
+      node: native("sqlite", "SQLite / libSQL + Blob", "Use SQLite or hosted libSQL with a Blob store.", "single-host"),
+      vercel: explicit("database.connection", "libSQL / D1 + Vercel Blob", "Use hosted libSQL or authenticated D1 HTTP with Vercel Blob."),
+    },
+    id: "cms",
+    nextSteps: ["Run `vitehub database generate` to write the migration for the CMS tables. The dev server applies it on start."],
+    packages: ["@vite-hub/cms", "@vite-hub/content", "zod"],
+    summary: "Editable Content collections backed by Blob and Database or a GitHub repository.",
+    title: "CMS",
+  }),
   comments: feature({
     docs: "/docs/comments",
     enabledByDiscovery: ["comments.ts", "comments.mts", "comments.js", "comments.mjs"],
@@ -339,28 +386,7 @@ export default defineDaemon({
   }),
   content: feature({
     configKey: false,
-    definition: {
-      conflicts: () => sourceFiles("server/content"),
-      dir: "server",
-      file: () => "server/content.ts",
-      named: false,
-      template: () => `import { defineContent } from "vite-hub/content"
-import { documents } from "vite-hub/content/collections"
-import { z } from "zod"
-
-export default defineContent({
-  collections: {
-    posts: documents({
-      path: "posts/**/*.md",
-      fields: {
-        title: z.string(),
-        date: z.coerce.date(),
-      },
-    }),
-  },
-})
-`,
-    },
+    definition: editableContentStarter,
     docs: "/docs/content/get-started",
     enabledByDiscovery: sourceFiles("content"),
     hosts: {
@@ -416,6 +442,16 @@ ${name === "default" ? "" : `  name: ${JSON.stringify(name)},\n`}  schema: {
     summary: "Drizzle Databases in `server/databases/` with migrations and a local SQLite in development.",
     title: "Database",
   }),
+  device: feature({
+    configKey: false,
+    docs: "/docs/device",
+    hosts: everywhere("browser", "IndexedDB", "Runs in the browser using IndexedDB with an in-memory fallback. No server host limit."),
+    id: "device",
+    nextSteps: ["In Nuxt, set `device: { version: \"1\" }` in `vitehub` options. In Vite, call `await openDevice({ version: \"1\" })` from `vite-hub/device` before mounting the app."],
+    packages: ["@vite-hub/device"],
+    summary: "Stored browser reads in IndexedDB that show the last server answer immediately on reload.",
+    title: "Device",
+  }),
   email: feature({
     docs: "/docs/email",
     hosts: {
@@ -440,6 +476,16 @@ ${name === "default" ? "" : `  name: ${JSON.stringify(name)},\n`}  schema: {
     summary: "Typed environment variables and secrets, validated at build and at runtime.",
     title: "Env",
   }),
+  forge: feature({
+    configKey: false,
+    docs: "/docs/forge",
+    hosts: everywhere("forge", "GitHub / GitLab / Forgejo / Gitea", "Runs on every host over HTTP. Set VITEHUB_GITHUB_APP_ID and VITEHUB_GITHUB_PRIVATE_KEY (or VITEHUB_GITHUB_TOKEN) for GitHub."),
+    id: "forge",
+    nextSteps: ["Set `VITEHUB_GITHUB_APP_ID` and `VITEHUB_GITHUB_PRIVATE_KEY` (or `VITEHUB_GITHUB_TOKEN`) in `.env`, then call `useForge()` from `vite-hub/forge` in server code."],
+    packages: ["@vite-hub/forge"],
+    summary: "One Forge identity for GitHub Apps, GitHub, GitLab, Forgejo, and Gitea providers from server env.",
+    title: "Forge",
+  }),
   forms: feature({
     configKey: false,
     definition: starter("server/forms", () => `import * as v from "valibot"
@@ -461,6 +507,19 @@ export default defineForm({
     packages: ["@vite-hub/forms", "valibot"],
     summary: "Validated forms in `server/forms/` with spam protection, inbox storage, and email notifications.",
     title: "Forms",
+  }),
+  gateways: feature({
+    configKey: false,
+    docs: "/docs/gateways",
+    hosts: {
+      ...everywhere("fetch", "HTTP", "Calls the configured AI provider over fetch with server credentials. No Vite or Nitro runtime is required."),
+      cloudflare: native("fetch", "HTTP", "Calls the configured AI provider over fetch. Pass Worker binding credentials explicitly for direct calls."),
+    },
+    id: "gateways",
+    nextSteps: ["Set your provider API key in `.env` (such as `OPENROUTER_API_KEY` or `AI_GATEWAY_API_KEY`) and import a preset from `vite-hub/gateways`."],
+    packages: ["@vite-hub/gateways"],
+    summary: "Shared AI gateway objects for Agents, AI SDK models, and typed `ask()` calls.",
+    title: "AI Gateways",
   }),
   i18n: feature({
     docs: "/docs/i18n",
@@ -615,6 +674,52 @@ export default defineSchedule({
     packages: ["@vite-hub/schedule"],
     summary: "Cron Schedules in `server/schedules/` that run on the host's scheduler.",
     title: "Schedule",
+  }),
+  source: feature({
+    configKey: false,
+    definition: starter("server/sources", name => `import { glob } from "vite-hub/source"
+
+export default glob({ include: ${JSON.stringify(`${name}/**/*.md`)} })
+`, { defaultName: "docs" }),
+    docs: "/docs/source",
+    enabledByDiscovery: ["sources"],
+    hosts: everywhere("source", "Source", "Runs on every host. Local file and glob loaders bundle literal matches at build time; GitHub and MCP loaders read over the network."),
+    id: "source",
+    packages: [],
+    summary: "Read-only file, GitHub, and MCP Sources in `server/sources/` with typed retrieval.",
+    title: "Source",
+  }),
+  sync: feature({
+    configKey: false,
+    definition: starter("server/sync", (name) => {
+      const camelName = name.replace(/-+([a-z0-9])?/gu, (_, char?: string) => char?.toUpperCase() ?? "")
+      const varName = /^(?:\d|(?:arguments|await|break|case|catch|class|const|continue|debugger|default|defineSync|delete|do|else|enum|eval|export|extends|false|finally|for|function|if|implements|import|in|instanceof|interface|let|new|null|package|private|protected|public|return|sqliteTable|static|super|switch|text|this|throw|true|try|typeof|var|void|while|with|yield)$)/u.test(camelName)
+        ? `_${camelName}`
+        : camelName
+      const tableName = name.replaceAll("-", "_")
+      return `import { sqliteTable, text } from "drizzle-orm/sqlite-core"
+import { defineSync } from "vite-hub/sync"
+
+export const ${varName} = sqliteTable("${tableName}", {
+  id: text("id").primaryKey(),
+  title: text("title").notNull(),
+})
+
+export default defineSync({
+  table: ${varName},
+  where: ({ user }) => user ? {} : false,
+})
+`
+    }, { defaultName: "todos" }),
+    docs: "/docs/sync",
+    enabledByDiscovery: ["sync"],
+    hosts: everywhere("database", "SQLite / libSQL / D1", "Requires a SQLite, libSQL, or D1 Default Database. Postgres tables are not supported."),
+    id: "sync",
+    implies: [{ feature: "database" }],
+    nextSteps: ["Run `vitehub database generate` to write the migration, then `vitehub database migrate` to apply it."],
+    packages: ["@vite-hub/sync"],
+    summary: "Local-first synced SQLite tables in `server/sync/` with offline writes and server-enforced row scope.",
+    title: "Sync",
   }),
   webhooks: feature({
     configKey: false,

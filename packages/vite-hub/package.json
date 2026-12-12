@@ -38,7 +38,11 @@
   "type": "module",
   "sideEffects": [
     "./dist/bin.js",
-    "./dist/ui/styles.css"
+    "./dist/ui/styles.css",
+    "./dist/ui/styles/chat.css",
+    "./dist/ui/styles/comments.css",
+    "./dist/ui/styles/core.css",
+    "./dist/ui/styles/workspace.css"
   ],
   "types": "./dist/index.d.ts",
   "exports": {
@@ -1067,6 +1071,10 @@
       "default": "./dist/page/pill.iife.js"
     },
     "./ui/styles.css": "./dist/ui/styles.css",
+    "./ui/styles/chat.css": "./dist/ui/styles/chat.css",
+    "./ui/styles/comments.css": "./dist/ui/styles/comments.css",
+    "./ui/styles/core.css": "./dist/ui/styles/core.css",
+    "./ui/styles/workspace.css": "./dist/ui/styles/workspace.css",
     "./tsconfig": "./tsconfig.json",
     "./console/ui": {
       "types": "./dist/console/ui.d.ts",

@@ -108,6 +108,12 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | --- | --- | --- | --- |
 | `packages/database/src/nuxt.ts` | `hubDatabase` | [`defineVitestProject` config discovery](https://github.com/nuxt/test-utils/blob/v4.4.0/src/config.ts) | Nuxt Test Utils stops calling `nitro:config` for config discovery, or provides a public flag to tell discovery from a build. |
 
+### onmax/comark-ui
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/docs/src/nuxt.ts` | `optionalKatexPlugin` | Not reported (`comark-mathml` 0.14.6 minifies `const KATEX = "katex"` into `` import(/* @vite-ignore */ `katex`) ``, so Rolldown fails when `katex` is not installed). | The lowest supported `comark-ui` depends on a `comark-mathml` release that keeps the optional `katex` import opaque to Rolldown. |
+
 ## Upstream closed, remove after the fix is in the lowest supported version
 
 The upstream work is finished or replaced. Check the lowest supported version of the dependency, as the rules above say.
@@ -144,6 +150,12 @@ The latest Nitro release is `v3.0.261103-rc` (2026-11-03). It is older than ever
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
 | `packages/vite-hub/src/nuxt.ts` | `viteHubNuxtModule` (the `nitro:config` hook that deletes `alias.h3`) | [mcp-toolkit#416](https://github.com/nuxt-modules/mcp-toolkit/pull/416) was closed as a duplicate, not merged. [mcp-toolkit#418](https://github.com/nuxt-modules/mcp-toolkit/pull/418) fixed the same bug (merged 2026-11-19). | The lowest supported `@nuxtjs/mcp-toolkit` is 0.24.4 (2026-11-25) or newer. ViteHub declares no range for this module, so older versions can still be installed. Set a range first, or keep the hook. |
+
+### electric-sql/pglite
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/kv/src/runtime/database.ts` | `queryText` | `@electric-sql/pglite` 0.6.3 (fixes `TextDecoder("utf-8")` stripping leading UTF-8 BOMs in PGlite 0.5) | The lowest supported `@electric-sql/pglite` is 0.6.3 or newer. Staying on `^0.5.17` keeps existing file-backed PGlite 0.5 databases readable. |
 
 ## Kept on purpose
 
