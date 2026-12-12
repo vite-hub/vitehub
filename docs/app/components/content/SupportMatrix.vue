@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import {
-  selectSupportMatrixGroups,
   supportLevels,
   supportMatrixGroups,
+  supportMatrixGroupsForRows,
   supportMatrixHosts,
   supportMatrixStatuses,
   type SupportMatrixCell,
@@ -12,6 +12,7 @@ import {
 type MatrixRow = SupportMatrixRow & { cells: SupportMatrixCell[]; group: string };
 
 const props = defineProps<{ rows?: string }>();
+const scoped = computed(() => props.rows !== undefined);
 const hosts = supportMatrixHosts;
 const coverageGroup = "Server primitives";
 const NuxtLink = resolveComponent("NuxtLink");
@@ -21,9 +22,8 @@ const filter = ref("");
 const differing = ref(false);
 const hoveredColumn = ref<number>();
 const highlighted = computed(() => hosts.findIndex((host) => host.id === route.query.host));
-const scoped = computed(() => props.rows !== undefined);
 const groups = computed(() =>
-  selectSupportMatrixGroups(props.rows).map((group) => ({
+  supportMatrixGroupsForRows(props.rows).map((group) => ({
     ...group,
     rows: group.rows.map(
       (row): MatrixRow => ({
@@ -40,6 +40,7 @@ const rows = computed(
 const total = computed(() => groups.value.reduce((count, group) => count + group.rows.length, 0));
 
 const visible = computed(() => {
+  if (scoped.value) return groups.value;
   const needle = filter.value.trim().toLowerCase();
   return groups.value
     .map((group) => ({

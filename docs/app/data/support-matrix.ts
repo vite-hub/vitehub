@@ -41,14 +41,6 @@ export type SupportMatrixGroup = {
   rows: SupportMatrixRow[];
 };
 
-export function selectSupportMatrixGroups(rows?: string): SupportMatrixGroup[] {
-  if (rows === undefined) return supportMatrixGroups;
-  const ids = new Set(rows.split(",").map((id) => id.trim()));
-  return supportMatrixGroups
-    .map((group) => ({ ...group, rows: group.rows.filter((row) => ids.has(row.id)) }))
-    .filter((group) => group.rows.length > 0);
-}
-
 export const supportMatrixHosts: SupportMatrixHost[] = [
   { id: "local", label: "Local Vite", icon: "i-simple-icons-vite" },
   {
@@ -121,11 +113,12 @@ function catalogCell(feature: FeatureId, host: FeatureHost): SupportMatrixCell {
   const unsupported = requirements.some((entry) => entry.support.level === "unsupported");
   const details = requirements.map(({ id, support }) =>
     `Requires ${features[id].title}${support.level === "explicit" ? ` (${support.option})` : ""}: ${support.detail}`);
+  const displays = requirements.flatMap(({ id, support }) =>
+    support.level !== "explicit" ? [] : [feature === "webhooks" && id === "database" ? "libSQL / D1" : support.display]);
   return cell(
     unsupported ? "none" : "package",
     [support.detail, ...details].join(" "),
-    unsupported ? "—" : [display, ...requirements.flatMap((entry) =>
-      entry.support.level === "explicit" ? [entry.support.display] : [])].join(" + "),
+    unsupported ? "—" : [display, ...displays].join(" + "),
   );
 }
 
@@ -217,6 +210,11 @@ const serverPrimitives: SupportMatrixGroup = {
       "Nitro Provider Wake, or the process runtime on a long-lived host. `useSchedule(name).start()` needs KV.",
       "Provider Wake",
     )),
+    featureRow("webhooks", "Signed outgoing webhooks with retries", cell(
+      "package",
+      "Stores deliveries in a SQLite Default Database and sends them through the host Queue.",
+      "Queue + Database",
+    )),
     featureRow("workflow", "Durable execution", cell(
       "package",
       "Uses the Workflow provider selected for the deployment host.",
@@ -274,6 +272,11 @@ const applicationFeatures: SupportMatrixGroup = {
       "Variables are validated at build and in the Nitro output of the selected host.",
       "Nitro runtime",
     )),
+    featureRow("forms", "Validated forms with inbox storage", cell(
+      "package",
+      "Form routes and inbox storage run through the generated Nitro handlers and Database.",
+      "Host database",
+    )),
     featureRow("i18n", "Source-text messages in the request locale", cell(
       "available",
       "Requires Nitro 3 with request async context, or Nuxt 5.",
@@ -291,6 +294,8 @@ const applicationFeatures: SupportMatrixGroup = {
     )),
   ],
 };
+
+const gatewayFetch = cell("package", "Calls the configured AI provider over fetch with server credentials.", "HTTP API");
 
 export const supportMatrixGroups: SupportMatrixGroup[] = [
   {
@@ -363,6 +368,20 @@ export const supportMatrixGroups: SupportMatrixGroup[] = [
           ),
         },
       },
+      {
+        id: "gateways",
+        label: "AI Gateways",
+        description: "Server-side model requests and typed questions",
+        values: {
+          local: gatewayFetch,
+          cloudflare: cell("package", "Calls the configured AI provider over fetch. Pass Worker binding credentials explicitly for direct calls.", "HTTP API"),
+          vercel: gatewayFetch,
+          netlify: gatewayFetch,
+          deno: gatewayFetch,
+          nitro: gatewayFetch,
+          node: gatewayFetch,
+        },
+      },
     ],
   },
   serverPrimitives,
@@ -394,6 +413,14 @@ export const supportMatrixGroups: SupportMatrixGroup[] = [
     ],
   },
 ];
+
+export function supportMatrixGroupsForRows(rows?: string): SupportMatrixGroup[] {
+  if (rows === undefined) return supportMatrixGroups;
+  const ids = new Set(rows.split(/[,\s]+/));
+  return supportMatrixGroups
+    .map((group) => ({ ...group, rows: group.rows.filter((row) => ids.has(row.id)) }))
+    .filter((group) => group.rows.length > 0);
+}
 
 const markdownHostLabels: Record<SupportHost, string> = {
   local: "Local Vite",

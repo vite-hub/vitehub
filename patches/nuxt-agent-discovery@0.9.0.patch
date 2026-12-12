@@ -1,8 +1,8 @@
 diff --git a/dist/module.mjs b/dist/module.mjs
-index 29c82ee..1fc5d91 100644
+index b7907cbbf2..ad9cb92ede 100644
 --- a/dist/module.mjs
 +++ b/dist/module.mjs
-@@ -541,6 +541,38 @@ function setupVercelPreset(nitro, config, collectCachedRoutes) {
+@@ -638,6 +638,38 @@ function setupVercelPreset(nitro, config, collectCachedRoutes) {
    });
  }
  
@@ -41,7 +41,7 @@ index 29c82ee..1fc5d91 100644
  function hasActiveNuxtModule(nuxt, name, configKey) {
    if (!hasNuxtModule(name, nuxt)) {
      return false;
-@@ -1140,6 +1172,7 @@ export {}
+@@ -1276,6 +1308,7 @@ export {}
        });
        nuxt.hook("nitro:init", (nitro) => {
          setupVercelPreset(nitro, config, collectCachedRoutes);
