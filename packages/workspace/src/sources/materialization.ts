@@ -6,7 +6,7 @@ import { contentStreamChunks, contentStreamToBytes, decodeFile, isWorkspaceBytes
 import { createSourceContext, normalizeWorkspaceSources, sourceMountContainsPath, sourceMountIntersectsPath } from "./config.ts"
 import { prepareWorkspaceSource } from "./preparation.ts"
 import { normalizeMetadataValue, normalizeSourceFileMetadata } from "./file-metadata.ts"
-import { normalizeSourceItemPath, normalizeWorkspaceSourceItemPath } from "./source-items.ts"
+import { normalizeSourceItemPath, normalizeWorkspaceSourceItemPath, sourceItemContent } from "./source-items.ts"
 import { searchText } from "../core/search.ts"
 import { withWorkspaceStoreMutation } from "../storage/mutation.ts"
 import { workspaceStoreIdentity } from "../storage/identity.ts"
@@ -781,16 +781,6 @@ function createMaterializationEntry(
     path,
     ...sourceItemContent(item),
   }
-}
-
-function sourceItemContent(item: WorkspaceSourceItem): Pick<MaterializationEntry, "content" | "contentStream"> {
-  if (item.contentStream) {
-    if (item.content !== undefined || item.data !== undefined) {
-      throw workspaceError("[vitehub] Workspace source items cannot define contentStream with content or data.")
-    }
-    return { contentStream: item.contentStream }
-  }
-  return { content: item.content ?? (item.data === undefined ? "" : JSON.stringify(item.data, null, 2)) }
 }
 
 async function* iterateMaterializationEntries(

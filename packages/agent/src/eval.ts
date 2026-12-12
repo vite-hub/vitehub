@@ -19,7 +19,6 @@ import {
   type AgentToolStep,
   type CodexReasoningEffort,
   type MaybePromise,
-  type WorkspaceAgentDefinition,
   type WorkspaceAgentOptions,
 } from "./index.ts"
 import {
@@ -36,6 +35,7 @@ import type { WorkspaceName } from "@vite-hub/workspace"
 import type { TraceRunView } from "@vite-hub/runtime"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
 import { getRunMessages } from "./capability-runtime.ts"
+import { isWorkspaceAgentDefinition } from "./internal/agent-definition-options.ts"
 import { isProviderHarness } from "./internal/provider-profiles.ts"
 import { materializeAgentModel } from "./internal/agent-model.ts"
 import { loadAiSdk } from "./internal/ai-sdk-runtime.ts"
@@ -164,13 +164,6 @@ interface AgentObservationWithScores extends AgentObservation {
 }
 
 const baselineVariant: AgentEvalVariant = { name: "baseline" }
-
-function isWorkspaceAgentDefinition(value: unknown): value is WorkspaceAgentDefinition {
-  return typeof value === "object"
-    && value !== null
-    && "__vitehubWorkspaceAgent" in value
-    && (value as { __vitehubWorkspaceAgent?: unknown }).__vitehubWorkspaceAgent === true
-}
 
 function changesDriver(variant: AgentEvalVariant): boolean {
   return variant.instructions !== undefined || variant.model !== undefined || variant.reasoningEffort !== undefined

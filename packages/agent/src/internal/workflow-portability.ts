@@ -2,14 +2,6 @@ import { invariant } from "@vite-hub/internal/invariant"
 import { isPortableAgentWorkflowCapability } from "./final-channel-output.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 
-export function workflowBytesToBase64(data: Uint8Array): string {
-  let binary = ""
-  for (let offset = 0; offset < data.length; offset += 0x8000) {
-    binary += String.fromCharCode(...data.subarray(offset, offset + 0x8000))
-  }
-  return btoa(binary)
-}
-
 export function portableWorkflowCapabilityMask(capabilities: Record<string, unknown> | undefined): Record<string, boolean> {
   return Object.fromEntries(
     Object.entries(capabilities || {})

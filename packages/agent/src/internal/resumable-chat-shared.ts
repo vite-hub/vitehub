@@ -1,6 +1,7 @@
 import { invariant } from "@vite-hub/internal/invariant"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { bytesToBase64 } from "./base64.ts"
 import { chatStreamSqlSource } from "./chat-stream-sql.ts"
 import { agentChatSubmissionIdHeader } from "./routes.ts"
 
@@ -93,14 +94,6 @@ function streamRow(row: Record<string, unknown>): StreamRow {
     status: Number(row.status),
     statusText: text(row.status_text),
   }
-}
-
-function toBase64(bytes: Uint8Array): string {
-  let binary = ""
-  for (let start = 0; start < bytes.length; start += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(start, start + 0x8000))
-  }
-  return btoa(binary)
 }
 
 function fromBase64(value: string): Uint8Array {
@@ -263,7 +256,7 @@ export function createSharedChatStreams(options: SharedChatStreamsOptions): { se
         size += part.length
       }
       position++
-      const rows = await query(`INSERT INTO ${chunks} (stream, position, data) SELECT sequence, ?, ? FROM ${streams} WHERE sequence = ? AND state = 'open'${dialect === "postgres" ? " FOR UPDATE" : ""} RETURNING position`, [position, toBase64(concat(batch)), sequence])
+      const rows = await query(`INSERT INTO ${chunks} (stream, position, data) SELECT sequence, ?, ? FROM ${streams} WHERE sequence = ? AND state = 'open'${dialect === "postgres" ? " FOR UPDATE" : ""} RETURNING position`, [position, bytesToBase64(concat(batch)), sequence])
       if (!rows.length) await checkOwnership()
     }
 
