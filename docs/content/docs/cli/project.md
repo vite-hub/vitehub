@@ -40,7 +40,7 @@ At the end, `init` prints the `Stack:` command, which creates the same app witho
 - `--option feature.key=value`: an option of a feature, such as `email.driver=resend`. Repeat it for more options.
 - `--framework vite|nuxt`: the default is `vite`. For `nuxt`, `init` runs the pinned `nuxi init` with a pinned starter, then adds the `vite-hub/nuxt` module. The new app gets Nuxt 4.7 (`nuxt@^4.7.0`) with `nitro@^3.0.261103-rc`. A new or existing Nuxt app must declare a Nuxt range from 4.7 to 5, such as `^4.7.0`, `^5.0.0`, or a Nuxt 5 nightly, before any installation or config edit. When the range allows Nuxt 4.7, `init` adds `nitro@^3.0.261103-rc` if Nitro is missing from both `dependencies` and `devDependencies`. It keeps compatible declarations and stops before adoption if a declaration does not guarantee a compatible version. A Nuxt tag other than the `5x` tag of `nuxt-nightly`, or an unsupported Nuxt version, also stops adoption and leaves existing files for manual setup.
 - `--nuxt-nightly`: a new Nuxt app gets the latest Nuxt 5 nightly instead of Nuxt 4.7, and no `nitro` package. nuxi writes it as `npm:nuxt-nightly@<version>`. It implies `--framework nuxt`. An existing app keeps its Nuxt version. `stack.command` includes the flag when the app allows only Nuxt 5.
-- `--template dashboard|agent|jobs`: start a new app from a [template](https://github.com/vite-hub/vitehub/tree/main/templates) instead of an empty app. Each template is a full Nuxt app that sets its own config and features, so `--template` does not go with `--framework`, `--host`, `--features`, `--option`, or `--nuxt-nightly`. `init` downloads the template of its own release with the pinned `giget`, names the package after the folder, and installs. The folder must be new or empty. Then follow the template's `README.md` for its setup, such as database migrations and the owner claim.
+- `--template starter|dashboard|agent|jobs`: start a new app from a [template](https://github.com/vite-hub/vitehub/tree/main/templates) instead of an empty app. `starter` uses Vite and Nitro 3. `dashboard`, `agent`, and `jobs` use Nuxt. Each template sets its own config and features, so `--template` does not go with `--framework`, `--host`, `--features`, `--option`, or `--nuxt-nightly`. `init` downloads the template of its own release with the pinned `giget`, names the package after the folder, and installs. The folder must be new or empty. Then follow the template's `README.md` for its setup, such as database migrations and the owner claim.
 - `--pm pnpm|npm|yarn|bun`: the package manager. The default is the one that the folder uses, else the one that runs the command, else pnpm.
 - `--no-install` skips the install. `nextSteps` gives the install command. `--dry-run` prints the plan and writes nothing.
 - `--yes` applies the plan without the confirm question. Without a terminal, a missing input fails and names the flag, for example `Pass --host (cloudflare, vercel, netlify, deno, node) when running without an interactive terminal.` The command exits with `2` and gives `missing` and `rerun`.
@@ -185,6 +185,10 @@ The folder has no `package.json`, no `vite.config.*`, and no `nuxt.config.*`. Ru
 ### `SETUP_CONFIG_NOT_LITERAL`
 
 The `vitehub()` options are not an object literal, for example a variable, a function call, or `mergeConfig()`. ViteHub does not run the config to read them. Write the options as an object literal, such as `vitehub({ kv: true })`, or edit the config by hand. `vitehub status` reports this case as `config.manual` and exits with `0`.
+
+### `SETUP_CMS_STORE_MANUAL`
+
+`vitehub add cms` found a Content Definition but could not detect an editable CMS store in it. The command leaves the file and packages unchanged. Edit the existing Definition to select a store or add an editable collection, then rerun the command.
 
 ## Remove a feature
 

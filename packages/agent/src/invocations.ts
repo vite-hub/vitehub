@@ -1979,7 +1979,9 @@ function captureMetadataContentValues(event: TraceEvent, keys: ReadonlySet<strin
         if (snapshot !== undefined) values.set(key, snapshot)
       }
     }
-    catch {}
+    catch {
+      continue
+    }
   }
   return values
 }
@@ -2037,7 +2039,9 @@ function journalTraceLog(
         if (content === "metadata" && !auxiliaryTitle) restoreMetadataContentValues(safeEntry, metadataContentValues)
         observations.append(safeEntry)
       }
-      catch {}
+      catch {
+        console.warn("[vitehub] Could not buffer an Agent Invocation observation. The trace append is not affected.")
+      }
       return entry
     },
     entries() {
@@ -2462,7 +2466,9 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       const write = async (operation: () => MaybePromise<unknown>): Promise<void> => {
         writes = writes.then(async () => {
           try { await operation() }
-          catch {}
+          catch {
+            warnUnconfirmed("journal write")
+          }
         })
         await writes
       }
@@ -3206,18 +3212,22 @@ function evlogHostRequest(request: Request | undefined): unknown {
   return request && "~standard" in request ? request["~standard"] : request
 }
 
+function asBoundAgentInvocations(invocations: AgentInvocations): Partial<BoundAgentInvocations> {
+  // SAFETY: defineAgentInvocations attaches private binding and recovery symbols on the returned AgentInvocations instance.
+  return invocations as Partial<BoundAgentInvocations>
+}
+
 export async function bindAgentInvocations<TRuntimeConfig extends AgentRuntimeConfig>(
   invocations: AgentInvocations | undefined,
   context: AgentRuntimeContext<TRuntimeConfig>,
   options?: AgentInvocationBindOptions,
 ): Promise<AgentInvocationJournal<TRuntimeConfig> | undefined> {
   if (!invocations) return
-  // SAFETY: Invocation event normalization establishes the asserted invocation contract.
-  const bind = (invocations as Partial<BoundAgentInvocations>)[bindAgentInvocationsSymbol]
+  const bind = asBoundAgentInvocations(invocations)[bindAgentInvocationsSymbol]
   if (typeof bind !== "function") {
     throw agentDiagnostics.AGENT_R0627({ message: "[vitehub] defineAgent({ invocations }) requires a definition created by defineAgentInvocations()." })
   }
-  // SAFETY: Invocation event normalization establishes the asserted invocation contract.
+  // SAFETY: bindAgentInvocationsSymbol returns a journal parameterized by the caller runtime config.
   const journal = await bind.call(invocations, context, options) as AgentInvocationJournal<TRuntimeConfig>
   if (journal) logStartedWork(evlogHostRequest(context.request), "agent", { count: "invocations", ids: "invocationIds" }, [journal.id])
   return journal
@@ -3228,8 +3238,7 @@ export async function bindAgentInvocations<TRuntimeConfig extends AgentRuntimeCo
  * interrupted record from a record that another process runs. The test takes the claim and releases it at once.
  */
 export async function agentInvocationClaimState(invocations: AgentInvocations, id: string): Promise<AgentInvocationClaimState> {
-  // SAFETY: Invocation event normalization establishes the asserted invocation contract.
-  const read = (invocations as Partial<BoundAgentInvocations>)[agentInvocationClaimStateSymbol]
+  const read = asBoundAgentInvocations(invocations)[agentInvocationClaimStateSymbol]
   if (typeof read !== "function") {
     throw agentDiagnostics.AGENT_R0627({ message: "[vitehub] defineAgent({ invocations }) requires a definition created by defineAgentInvocations()." })
   }
@@ -3241,8 +3250,7 @@ export async function recoverInterruptedAgentInvocations(
   invocations: AgentInvocations,
   options: Parameters<typeof failInterruptedAgentInvocations>[1],
 ): Promise<number> {
-  // SAFETY: Invocation event normalization establishes the asserted invocation contract.
-  const recover = (invocations as Partial<BoundAgentInvocations>)[recoverInterruptedAgentInvocationsSymbol]
+  const recover = asBoundAgentInvocations(invocations)[recoverInterruptedAgentInvocationsSymbol]
   if (typeof recover !== "function") {
     throw agentDiagnostics.AGENT_R0627({ message: "[vitehub] defineAgent({ invocations }) requires a definition created by defineAgentInvocations()." })
   }

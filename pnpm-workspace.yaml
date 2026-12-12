@@ -9,6 +9,7 @@ packages:
   - "playground/docs"
   - "playground/logs"
   - "templates/nuxt/*"
+  - "templates/vite/*"
 catalog:
   "@cloudflare/vitest-plugin": ^1.11.3
   "@t3tools/provider-runtime": https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@1ee7ef6
@@ -127,10 +128,10 @@ catalogs:
   nitro-compat:
     nitro: 3.0.261102-rc || ^3.0.261103-rc
   nuxt:
-    "@nuxt/ui": ^4.13.0
+    "@nuxt/ui": ^4.13.2
     "@takumi-rs/core": 2.22.1
     nuxt: npm:nuxt-nightly@5.0.0-2611222336-0ed8910
-    nuxt-schema-org: ^7.0.1
+    nuxt-schema-org: ^7.2.0
   realtime:
     "@tiptap/core": ^3.35.0
     "@tiptap/extension-blockquote": ^3.35.0
@@ -212,14 +213,14 @@ catalogs:
     "@fontsource-variable/geist": ^5.3.0
     "@fontsource-variable/geist-mono": ^5.3.0
     "@formisch/vue": ^1.2.0
-    "@iconify-json/lucide": ^1.2.158
-    "@iconify-json/simple-icons": ^1.2.103
-    "@iconify-json/vscode-icons": ^1.2.100
-    "@iconify/vue": ^5.0.5
-    "@vueuse/core": ^15.0.0
+    "@iconify-json/lucide": ^1.2.165
+    "@iconify-json/simple-icons": ^1.2.106
+    "@iconify-json/vscode-icons": ^1.2.105
+    "@iconify/vue": ^5.0.6
+    "@vueuse/core": ^15.1.0
     reka-ui: ^2.11.0
     uqr: ^0.1.3
-    vue: 3.5.46
+    vue: 3.5.47
   unjs:
     defu: ^6.1.7
     exsolve: ^1.2.0
@@ -274,13 +275,12 @@ patchedDependencies:
   # @netlify/blobs reads NODE_ENV when Deno imports it, so a Deno app without --allow-env throws.
   # Remove when @netlify/blobs releases a fix (https://github.com/netlify/primitives/issues/858).
   "@netlify/blobs@11.1.13": patches/@netlify__blobs@11.1.13.patch
-  # What 0.1.0-beta.20 still lacks. web.css: --ui-ring-width, --ui-ring-offset, --ui-radius-popup and the tree chevron
-  # rotation (the kit build inlines the patched web.css). Core: era years, written dates and Roman numeral months in
-  # date parsing (https://github.com/vercel-labs/ui/issues/727), ISO dates that the locale's own order can't read, Tab
-  # out of a popover through shadow roots (vercel-labs/ui#731), the iframe focus guards in shadow roots, and Escape in a
-  # trigger menu on a ProseMirror editor.
+  # What 0.1.0-beta.25 still lacks. web.css: --ui-ring-width, --ui-ring-offset, --ui-radius-popup and the tree chevron
+  # rotation (the kit build inlines the patched web.css). Core: localized short and written date parsing, padded era
+  # years, ISO fallback, Tab out of a popover through shadow roots (vercel-labs/ui#731), the iframe
+  # focus guards in shadow roots, and Escape in a trigger menu on a ProseMirror editor.
   # Remove each hunk when the kit moves to a release with its fix.
-  "@ui-sdk/core@0.1.0-beta.20": patches/@ui-sdk__core@0.1.0-beta.20.patch
+  "@ui-sdk/core@0.1.0-beta.25": patches/@ui-sdk__core@0.1.0-beta.25.patch
   "@vercel/blob@2.9.0": patches/@vercel__blob@2.9.0.patch
   # Cloudflare dev (Nitro 3 `miniflare` runner) served `require("*.json")` as CommonJS, so workerd failed to parse it
   # and @nuxt/icon's dev server bundle returned 500. The patch serves .json files as JSON modules. Remove it when an
@@ -289,7 +289,7 @@ patchedDependencies:
   env-runner@0.3.11: patches/env-runner@0.3.11.patch
   # On Cloudflare, the Worker runs first for prerendered pages, so Markdown negotiation works.
   # Remove when nuxt-agent-discovery releases https://github.com/benjamincanac/nuxt-agent-discovery/pull/65.
-  nuxt-agent-discovery@0.8.2: patches/nuxt-agent-discovery@0.8.2.patch
+  nuxt-agent-discovery@0.9.0: patches/nuxt-agent-discovery@0.9.0.patch
   # The Vercel node entry redefines `req.socket.remoteAddress` without `configurable`, so the second request on a
   # keep-alive socket throws "Cannot redefine property". Remove it when a Nitro release has
   # https://github.com/nitrojs/nitro/pull/5178.
@@ -303,8 +303,8 @@ minimumReleaseAgeExclude:
   - "@nuxt/vite-builder-nightly@5.0.0-2611222336-0ed8910"
   - "@nuxt/vite-server-nightly@5.0.0-2611222336-0ed8910"
   - "@pierre/diffs@1.7.1"
-  - "@ui-sdk/core@0.1.0-beta.20"
-  - "@ui-sdk/vue@0.1.0-beta.20"
+  - "@ui-sdk/core@0.1.0-beta.25"
+  - "@ui-sdk/vue@0.1.0-beta.25"
   - "@vercel/nft@1.11.12"
   - evlog@2.37.1 || 2.40.1
   - forges@0.4.1
@@ -331,3 +331,5 @@ minimumReleaseAgeExclude:
   - miniflare@5.20261208.1
   - playwright-core@1.66.0
   - wrangler@4.173.1
+  - "@nuxt/ui@4.13.2"
+  - nuxt-schema-org@7.2.0
