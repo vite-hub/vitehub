@@ -161,6 +161,31 @@ describe("kv runtime", () => {
       .toThrow(expect.objectContaining({ code: "KV_STORE_NOT_FOUND", message: "The KV store \"constructor\" is not configured." }))
   })
 
+  it("rejects oversized keys before resolving storage or checking capabilities", async () => {
+    const { createKVHandle } = await import("../src/runtime/storage.ts")
+    const storage = vi.fn(async () => { throw new Error("storage should not open") })
+    const capabilities = vi.fn(() => { throw new Error("capabilities should not be read") })
+    const kv = createKVHandle("default", { storage, capabilities })
+    const key = "é".repeat(257)
+    const entry = { key, value: 1 }
+    const expected = [expect.objectContaining({ code: "KV_KEY_TOO_LONG" }), undefined]
+
+    await expect(kv.get(key)).resolves.toEqual(expected)
+    await expect(kv.getMany(["short", key])).resolves.toEqual(expected)
+    await expect(kv.set(key, 1, { metadata: {} })).resolves.toEqual(expected)
+    await expect(kv.setMany([entry], { metadata: {} })).resolves.toEqual(expected)
+    await expect(kv.has(key)).resolves.toEqual(expected)
+    await expect(kv.delete(key)).resolves.toEqual(expected)
+    await expect(kv.ttl(key)).resolves.toEqual(expected)
+    await expect(kv.setIfAbsent(key, 1)).resolves.toEqual(expected)
+    await expect(kv.getAndDelete(key)).resolves.toEqual(expected)
+    await expect(kv.deleteIfEquals(key, 1)).resolves.toEqual(expected)
+    await expect(kv.increment(key)).resolves.toEqual(expected)
+    await expect(kv.lock(key, { ttl: "30s" }).acquire()).resolves.toEqual(expected)
+    expect(storage).not.toHaveBeenCalled()
+    expect(capabilities).not.toHaveBeenCalled()
+  })
+
   it("returns provider failures as KV results", async () => {
     process.env.VITEHUB_HOST = "local"
     const cause = new Error("provider unavailable")
@@ -837,10 +862,11 @@ describe("kv runtime", () => {
 
     const first = await driver.listKeys({ limit: 2 })
     await expect(driver.listKeys({ cursor: first.cursor, limit: 2 })).resolves.toEqual({
-      keys: ["c"],
-      cursor: expect.any(String),
+      keys: ["c", "changed"],
     })
-    expect(upstashScan).toHaveBeenCalledOnce()
+    expect(upstashScan).toHaveBeenCalledTimes(2)
+    expect(upstashScan).toHaveBeenNthCalledWith(1, "0", { count: 2, match: "app:*" })
+    expect(upstashScan).toHaveBeenNthCalledWith(2, "7", { count: 2, match: "app:*" })
   })
 
   it("rejects a malformed Upstash cursor", async () => {

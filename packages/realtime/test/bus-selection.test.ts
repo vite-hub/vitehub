@@ -284,4 +284,76 @@ describe("sanitized runtime bus inspection", () => {
     retryDb.reject(new Error("still unavailable"))
     await expect(retry).rejects.toThrow("still unavailable")
   })
+
+  it("records invalid initial configuration without replacing a cached bus's status", async () => {
+    await expect(useRealtimeBus("auto", { env: {}, shared: true }))
+      .rejects.toMatchObject({ code: "REALTIME_MISSING_SHARED_BUS" })
+    expect(inspectRealtimeBus()).toMatchObject({ status: "error", errorCode: "REALTIME_MISSING_SHARED_BUS" })
+
+    await expect(useRealtimeBus("auto", { env: {}, namespace: "active" })).resolves.toBeUndefined()
+    const active = inspectRealtimeBus()
+    expect(active).toMatchObject({ driver: "memory", namespace: "active", status: "in-process" })
+    await expect(useRealtimeBus("auto", { env: {}, namespace: "other" }))
+      .rejects.toMatchObject({ code: "REALTIME_BUS_OPTIONS_CONFLICT" })
+    await expect(useRealtimeBus("auto", { env: {}, shared: true }))
+      .rejects.toMatchObject({ code: "REALTIME_MISSING_SHARED_BUS" })
+    expect(inspectRealtimeBus()).toEqual(active)
+  })
+})
+
+describe("useRealtimeBus() singleton options", () => {
+  afterEach(async () => {
+    await closeRealtimeBuses()
+    resetTrackedRealtimeBusStatus()
+  })
+
+  it("reuses the cached bus when normalized options match and rejects conflicting options", async () => {
+    const first = useRealtimeBus("auto", { env: {}, namespace: "app-a" })
+    const second = useRealtimeBus("auto", { env: {}, namespace: " app-a " })
+    const third = useRealtimeBus("auto", { env: { REALTIME_NAMESPACE: "app-a" }, namespace: "ignored" })
+
+    expect(second).toBe(first)
+    expect(third).toBe(first)
+    await expect(first).resolves.toBeUndefined()
+
+    await expect(useRealtimeBus("auto", { env: {}, namespace: "app-b" }))
+      .rejects.toMatchObject({ code: "REALTIME_BUS_OPTIONS_CONFLICT" })
+    await expect(useRealtimeBus("auto", { env: { REDIS_URL: "redis://cache" }, namespace: "app-a" }))
+      .rejects.toMatchObject({ code: "REALTIME_BUS_OPTIONS_CONFLICT" })
+
+    await closeRealtimeBuses()
+    await expect(useRealtimeBus("auto", { env: {}, namespace: "app-b" })).resolves.toBeUndefined()
+  })
+
+  it("reuses the cached bus for the same borrowed Postgres client and rejects a different one", async () => {
+    const createClient = () => {
+      const query = async () => Object.assign([], { count: 0 })
+      return Object.assign(query, {
+        begin: async <T>(task: (transaction: unknown) => Promise<T>) => await task(query),
+        end: async () => {},
+        listen: async () => ({ unlisten: async () => {} }),
+        options: {},
+      })
+    }
+    const firstClient = createClient()
+    const secondClient = createClient()
+
+    const first = await useRealtimeBus("postgres", {
+      databases: async () => ({ default: { db: { $client: firstClient } } }),
+      env: {},
+      namespace: "app-a",
+    })
+    const sameClient = await useRealtimeBus("postgres", {
+      databases: async () => ({ default: { db: { $client: firstClient } } }),
+      env: {},
+      namespace: "app-a",
+    })
+    expect(sameClient).toBe(first)
+
+    await expect(useRealtimeBus("postgres", {
+      databases: async () => ({ default: { db: { $client: secondClient } } }),
+      env: {},
+      namespace: "app-a",
+    })).rejects.toMatchObject({ code: "REALTIME_BUS_OPTIONS_CONFLICT" })
+  })
 })
