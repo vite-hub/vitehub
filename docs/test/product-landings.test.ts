@@ -176,6 +176,7 @@ describe("landing template v2", () => {
     const page = v2Fixture.replace('::support-matrix{features="kv"}\n::', `## Hosts\n\n${table}`);
     expect(landingContract(page)).toEqual([]);
     expect(landingContract(page.replace("## Hosts\n\n", ""))).toEqual(["the page has ::support-matrix or a Hosts table"]);
+    expect(landingContract(page.replace("## Hosts", "## Setup"))).toEqual(["the page has ::support-matrix or a Hosts table"]);
   });
 
   it("names each part that a page leaves out", () => {
