@@ -50,6 +50,14 @@ describe("support matrix and feature catalog", () => {
     expect(rows[0]?.description).toContain("Postgres is not supported");
   });
 
+  it("limits the Forms host matrix without changing the full catalog", () => {
+    const forms = readFileSync(resolve(import.meta.dirname, "../content/docs/forms/index.md"), "utf8");
+    const rows = /^::support-matrix\{rows="([^"]+)"\}$/m.exec(forms)?.[1];
+    const selected = supportMatrixGroupsForRows(rows).flatMap((group) => group.rows);
+    expect(selected.map((row) => row.id)).toEqual(["database", "email"]);
+    expect(supportMatrixGroupsForRows()).toBe(supportMatrixGroups);
+  });
+
   it("shows only Observability on the Logs landing and all rows on the standalone page", () => {
     const logsPage = readFileSync(
       resolve(import.meta.dirname, "../content/docs/logs/index.md"),
