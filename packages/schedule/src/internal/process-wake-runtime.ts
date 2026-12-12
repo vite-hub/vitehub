@@ -96,7 +96,9 @@ export function createProcessWakeDriver(options: ProcessWakeDriverOptions, conte
     try {
       context.reportError(error)
     }
-    catch {}
+    catch {
+      // Error reporter failures must not crash the process wake loop.
+    }
   }
 
   function take(): ProcessScheduleWake | undefined {
