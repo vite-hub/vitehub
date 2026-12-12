@@ -237,6 +237,7 @@ export type ScheduleTimeZoneCrons = Readonly<Record<string, string>>
  */
 export function readTimeZoneCrons(definitions: DiscoveredScheduleDefinition[], overrides?: ScheduleCronOverrides): ScheduleTimeZoneCrons {
   const crons: Record<string, string> = {}
+  const from = new Date()
   for (const definition of definitions) {
     if (overrides && Object.hasOwn(overrides, definition.name)) continue
     const timeZone = readStaticScheduleTimeZone(definition.handler)
@@ -249,7 +250,7 @@ export function readTimeZoneCrons(definitions: DiscoveredScheduleDefinition[], o
     }
     const cron = readStaticScheduleCron(definition.handler, definition.name)
     validateDefinitionProviderCron(cron, definition)
-    const utcCron = utcCronForTimeZone(cron, timeZone)
+    const utcCron = utcCronForTimeZone(cron, timeZone, from)
     if (utcCron !== undefined) crons[definition.name] = utcCron
   }
   return crons

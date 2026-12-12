@@ -303,7 +303,6 @@ export function resolveAgentLayerOptions(input: unknown, ownsWorkspace: (setting
     invariant(isPlainRecord(resolved), "merge() of record defaults and record overrides returns a record")
     // SAFETY: Resolved settings merge a registered definition with its overrides.
     rememberLayerMetadata(resolved, { options: resolved as AgentSettings, configured: { ...configured, options, overrides: inheritedOverrides }, defaults: inherited.defaults, parent })
-    // SAFETY: resolved is the freshly merged Agent definition settings object.
     copyDefinitionDecorations(asMetadataTarget(definition), asMetadataTarget(resolved))
     const skills = Object.getOwnPropertyDescriptor(definition, colocatedSkills)
     const inheritedSkills = Object.getOwnPropertyDescriptor(parent, colocatedSkills)
@@ -316,7 +315,7 @@ export function resolveAgentLayerOptions(input: unknown, ownsWorkspace: (setting
   const resolved = resolveDriverExtensions(merge(defaults, overrides, ""))
   invariant(isPlainRecord(resolved), "merge() of record defaults and record overrides returns a record")
   inheritColocatedSkills(asMetadataTarget(parent), asMetadataTarget(resolved))
-  // SAFETY: Resolved settings merge a registered definition with its overrides.
+  // SAFETY: Merging parent layer defaults with overrides produces an AgentSettings record.
   rememberLayerMetadata(resolved, { options: resolved as AgentSettings, defaults: inherited.defaults, parent })
   return resolved
 }
@@ -345,7 +344,6 @@ export function copyDefinitionDecorations(source: DefinitionDecorationCarrier, t
 
 export function rememberAgentLayerOptions<T extends LayerAgentDefinition>(definition: T, options: AgentSettings, source: AgentSettings = options): T {
   const inherited = layerMetadata(source)
-  // SAFETY: Agent definitions are mutable metadata carriers owned by this package.
   const metadataTarget = asMetadataTarget(definition)
   rememberLayerMetadata(metadataTarget, { options: { ...options }, configured: inherited?.configured, defaults: inherited?.defaults, parent: inherited?.parent })
   copyDefinitionDecorations(asMetadataTarget(source), metadataTarget)
@@ -391,9 +389,7 @@ function mergePresetOptionsWithMemo(parent: Record<string, unknown>, child: Reco
     const descriptor = overridden ? childDescriptor : parentDescriptor
     if (!descriptor) continue
     if ("value" in descriptor) {
-      // SAFETY: Data descriptors contain arbitrary option values.
       const value: unknown = descriptor.value
-      // SAFETY: Only data descriptors participate in recursive option merging.
       const parentValue: unknown = parentDescriptor?.value
       descriptor.value = overridden && isPlainRecord(value) && isPlainRecord(parentValue)
         ? mergePresetOptionsWithMemo(parentValue, value, localMemo, pairMemo, active, childMemo)
@@ -413,8 +409,8 @@ function clonePresetDescriptors(source: object, target: object, memo: WeakMap<ob
     const descriptor = Object.getOwnPropertyDescriptor(source, key)
     if (!descriptor) continue
     if ("value" in descriptor) {
-      // SAFETY: Data descriptors contain arbitrary option values.
-      descriptor.value = clonePresetOption(descriptor.value as unknown, memo, active)
+      const descriptorValue: unknown = descriptor.value
+      descriptor.value = clonePresetOption(descriptorValue, memo, active)
     }
     Object.defineProperty(target, key, descriptor)
   }
@@ -594,7 +590,6 @@ export function asMetadataTarget(value: unknown): Record<string, unknown> {
 }
 
 function rememberConfiguredLayer(definition: LayerAgentDefinition, configured: ConfiguredLayer): void {
-  // SAFETY: Agent definitions are mutable metadata carriers owned by this package.
   const metadataTarget = asMetadataTarget(definition)
   rememberLayerMetadata(metadataTarget, { ...layerMetadata(definition)!, configured })
   if (configured.configKey) Object.defineProperty(definition, "configKey", { value: configured.configKey, enumerable: true, configurable: true })

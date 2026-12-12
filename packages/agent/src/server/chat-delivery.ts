@@ -441,7 +441,6 @@ export function streamAgentOutputToChatReplies(
         output instanceof Response
           ? (async function* () {
               for await (const text of streamAgentOutputToChatText(Promise.resolve(output))) {
-                // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
                 yield { phase: undefined, text, type: "text-delta" as const }
               }
             })()
@@ -541,8 +540,8 @@ function discordContentParts(content: string): string[] {
 }
 
 function hasChatFiles(postable: AdapterPostableMessage): boolean {
-  if (typeof postable !== "object" || postable === null || postable === null) return false
-  // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
+  if (typeof postable !== "object" || postable === null) return false
+  // SAFETY: Postable objects may carry optional attachments or files arrays at runtime.
   const value = postable as { attachments?: unknown[]; files?: unknown[] }
   return (Array.isArray(value.attachments) && value.attachments.length > 0) || (Array.isArray(value.files) && value.files.length > 0)
 }
@@ -702,11 +701,7 @@ export async function postChatStream(
         }
       },
     }
-    // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
-    const chatThread = thread as Thread & {
-      _adapter?: Adapter
-      _fallbackStreamingPlaceholderText?: string | null
-    }
+    const chatThread = internalChatThread(thread)
     const previousAdapter = chatThread._adapter
     const previousFallback = chatThread._fallbackStreamingPlaceholderText
     chatThread._adapter = new Proxy(adapter, {
@@ -735,9 +730,7 @@ export async function postChatStream(
     })
     chatThread._fallbackStreamingPlaceholderText = fallback
     try {
-      // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-      sent = await thread.post(chatStreamPostable(thread, nativeResponse) as never)
-      // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+      sent = await postChatStreamPostable(thread, nativeResponse)
       await removeAbortedChatDelivery(sent, abortSignal)
       await finishDiscordSplitStream(thread, sent, response.getText() || sentMessageText(sent), abortSignal)
       await removeAbortedChatDelivery(sent, abortSignal)
@@ -764,12 +757,7 @@ export async function postChatStream(
     )
   }
   abortSignal?.addEventListener("abort", clearPlaceholder, { once: true })
-  // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-  const chatThread = thread as Thread & {
-    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-    _adapter?: Adapter
-    _fallbackStreamingPlaceholderText?: string | null
-  }
+  const chatThread = internalChatThread(thread)
   const previousAdapter = chatThread._adapter
   const previous = chatThread._fallbackStreamingPlaceholderText
   chatThread._adapter = new Proxy(adapter, {
@@ -788,8 +776,7 @@ export async function postChatStream(
   })
   chatThread._fallbackStreamingPlaceholderText = fallback
   try {
-    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-    sent = await thread.post(chatStreamPostable(thread, response) as never)
+    sent = await postChatStreamPostable(thread, response)
     await removeAbortedChatDelivery(sent, abortSignal)
     await finishDiscordSplitStream(thread, sent, response.getText() || sentMessageText(sent), abortSignal)
     await removeAbortedChatDelivery(sent, abortSignal)
@@ -813,7 +800,7 @@ export function chatErrorHookArgs(
   consoleLink = false,
 ): AgentChatErrorHookArgs<ViteAgentRouteRuntimeConfig> {
   const inputMessage = input?.messages.at(-1)
-  // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
+  // SAFETY: Message metadata is guarded as a non-null object before treating it as a record.
   const metadata = inputMessage?.metadata && typeof inputMessage.metadata === "object" && inputMessage.metadata !== null ? (inputMessage.metadata as Record<string, unknown>) : undefined
   return {
     error,
@@ -837,21 +824,33 @@ export function chatErrorHookArgs(
           : consoleUrl && isTextChatMessage(posted) && !posted.text.includes(consoleUrl)
             ? { ...posted, text: `${posted.text}\n\nDetails: ${consoleUrl}` }
             : postedMessage
-        // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+        // SAFETY: Fallback messages are strings or text chat messages, both valid AgentChatMessage values.
         await postChatMessage(thread, message as AgentChatMessage, abortSignal)
-        // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
         onPost?.()
       },
     },
   }
 }
 
+type InternalChatThread = Thread & {
+  _adapter?: Adapter
+  _fallbackStreamingPlaceholderText?: string | null
+}
+
+function internalChatThread(thread: Thread): InternalChatThread {
+  // SAFETY: Chat SDK threads expose private _adapter and _fallbackStreamingPlaceholderText fields patched during streaming.
+  return thread as InternalChatThread
+}
+
+function postChatStreamPostable(thread: Thread, response: Parameters<typeof chatStreamPostable>[1]): Promise<unknown> {
+  // SAFETY: chatStreamPostable returns a Chat SDK stream postable whose union is broader than thread.post's overload signature.
+  return thread.post(chatStreamPostable(thread, response) as never)
+}
+
 function chatMessageDeliveryArtifacts(message: AgentChatMessage): readonly PublishedAgentDeliveryArtifact[] {
-  // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
-  const artifacts = (message as { artifacts?: unknown }).artifacts
-  // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+  const artifacts = isRuntimeRecord(message) && "artifacts" in message ? message.artifacts : undefined
+  // SAFETY: Delivery artifact arrays attached to chat messages contain PublishedAgentDeliveryArtifact entries.
   return Array.isArray(artifacts) ? (artifacts as readonly PublishedAgentDeliveryArtifact[]) : []
-  // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
 }
 
 function chatReplyTargetId(thread: Thread): string | undefined {
@@ -891,7 +890,7 @@ export async function postChatMessage(thread: Thread, message: AgentChatMessage,
 
   const attachments = deliveryArtifactAttachments(chatMessageDeliveryArtifacts(message))
   if (!attachments.length) {
-    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+    // SAFETY: Non-text object chat messages already conform to AdapterPostableMessage.
     const postable = isTextChatMessage(message) ? message.text : (message as AdapterPostableMessage)
     if (await postDiscordSplitContent(thread, postable, abortSignal)) return
     await removeAbortedChatDelivery(await postChatReply(thread, postable), abortSignal)
@@ -903,28 +902,22 @@ export async function postChatMessage(thread: Thread, message: AgentChatMessage,
     return
   }
 
-  // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+  // SAFETY: Object chat messages outside string and text shapes carry optional artifacts and attachments fields.
   const { artifacts: _artifacts, ...postable } = message as Exclude<AgentChatMessage, string | { text: string }> & {
-    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
     artifacts?: readonly PublishedAgentDeliveryArtifact[]
     attachments?: unknown
   }
-  await removeAbortedChatDelivery(
-    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-    await postChatReply(thread, {
-      ...postable,
-      // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-      attachments: [...(Array.isArray(postable.attachments) ? (postable.attachments as Attachment[]) : []), ...attachments],
-      // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-    } as AdapterPostableMessage),
-    abortSignal,
-  )
+  // SAFETY: Existing postable.attachments entries conform to Attachment when present as an array.
+  const existingAttachments = Array.isArray(postable.attachments) ? (postable.attachments as Attachment[]) : []
+  // SAFETY: Recombining stripped postable fields with merged attachments produces a valid AdapterPostableMessage.
+  const mergedPostable = { ...postable, attachments: [...existingAttachments, ...attachments] } as AdapterPostableMessage
+  await removeAbortedChatDelivery(await postChatReply(thread, mergedPostable), abortSignal)
 }
 
 async function replaceManualDeliveryPlaceholder(placeholder: unknown, message: AgentChatMessage): Promise<boolean> {
   message = formatChannelCitationMessage(message)
   if (!placeholder || typeof placeholder !== "object" || !("edit" in placeholder) || typeof placeholder.edit !== "function") return false
-  // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
+  // SAFETY: Checking typeof placeholder.edit === "function" establishes the editable placeholder shape.
   const target = placeholder as { edit: (message: unknown) => Promise<unknown> }
   if (isAsyncIterable(message)) {
     let markdown = ""
@@ -947,9 +940,8 @@ export async function deleteManualDeliveryPlaceholder(placeholder: unknown): Pro
     throw agentDiagnostics.AGENT_R0818({ message: message })
   }
   try {
-    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+    // SAFETY: Checking typeof placeholder.delete === "function" establishes the deletable placeholder shape.
     await (placeholder as { delete: () => Promise<unknown> }).delete()
-    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
   } catch (cause) {
     throw agentDiagnostics.AGENT_R0819({ message: message, cause })
   }
