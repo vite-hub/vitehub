@@ -175,11 +175,11 @@ describe("Highlight in the Comments segment", () => {
     await vi.waitFor(() => expect(button(bar, "Done")?.disabled).toBe(false))
     button(bar, "Done")!.click()
     await vi.waitFor(() => expect(commentBox(shadow)).not.toBeNull())
-    const picker = shadow.querySelector<HTMLInputElement>('[data-slot="comment-layer-popover"] input[type="file"]')!
+    const picker = shadow.querySelector<HTMLInputElement>('[data-slot="comment-card"] input[type="file"]')!
     Object.defineProperty(picker, "files", { configurable: true, value: [new File(["png bytes"], "shot.png", { type: "image/png" })] })
     picker.dispatchEvent(new Event("change", { bubbles: true }))
     await type(commentBox(shadow)!, "Both pictures")
-    await vi.waitFor(() => expect(shadow.querySelector('[data-slot="comment-layer-popover"] [data-slot="comment-image-stack"] img[alt="shot.png"]')).not.toBeNull())
+    await vi.waitFor(() => expect(shadow.querySelector('[data-slot="comment-card"] [data-slot="comment-image-stack"] img[alt="shot.png"]')).not.toBeNull())
     press(commentBox(shadow)!, "Enter")
     await vi.waitFor(() => expect(commentBox(shadow)).toBeNull())
 

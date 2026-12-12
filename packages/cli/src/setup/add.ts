@@ -9,6 +9,7 @@ import { createTwoFilesPatch } from "diff"
 import { dirname, join, relative, resolve } from "pathe"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
+import { interactiveTerminal } from "../interactive.ts"
 import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { declinedBuilds, installPackages, planPnpmBuilds, writePnpmBuilds } from "./install.ts"
 import { editSetupConfig, readSetupProject } from "./project.ts"
@@ -750,7 +751,7 @@ async function runAdd(args: string[], context: ViteHubCliContext): Promise<numbe
       return setupExitCodes.done
     }
     if (!parsed.yes) {
-      const interactive = !parsed.json && !!process.stdin.isTTY && !!process.stderr.isTTY
+      const interactive = !parsed.json && interactiveTerminal(context.env)
       if (!interactive) {
         if (!parsed.json) writePlan(plan, context)
         throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] `vitehub add` changes files and was not confirmed. Without a terminal, pass --yes." }), setupExitCodes.inputNeeded, {

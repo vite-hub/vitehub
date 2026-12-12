@@ -33,7 +33,7 @@ export function distributionEntriesFromManifest(value: unknown): string[] {
     ...new Set(
       v
         .parse(manifestStringLeavesSchema, value)
-        .filter((target) => target.startsWith("./dist/") && target.endsWith(".js") && !target.endsWith(".iife.js"))
+        .filter((target) => target.startsWith("./dist/") && target.endsWith(".js") && !target.endsWith(".iife.js") && target !== "./dist/comments/card.js")
         .map((target) => target.replace(/^\.\/dist\//, "src/").replace(/\.js$/, ".ts")),
     ),
   ].sort();
@@ -194,6 +194,7 @@ export default defineConfig({
     {
       ...packDefaults,
       copy: [
+        { from: "../comments/dist/card.*", to: "dist/comments" },
         { from: "src/cloudflare-prerender.mjs", to: "dist" },
         { from: "../internal/src/diagnostics.ts", to: "dist", rename: "diagnostic-format.ts" },
         { from: "src/console/runtime/diagnostics.ts", to: "dist/console/runtime" },

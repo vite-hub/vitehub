@@ -26,12 +26,9 @@ it("gives the thread header and message buttons 44px targets on a touch screen o
 });
 
 it("keeps a long thread in the margin inside the screen, its messages scrolling above the reply box", () => {
-  const card = [...stylesheet.matchAll(/\[data-slot="comment-layer-popover"\]\[data-margin="true"\]\[data-margin-key\] \{([^}]*)\}/g)].map(([, body]) => body).join("");
-  expect(card).toContain("max-height: calc(100dvh - 2rem);");
-  expect(card).toContain("flex-direction: column;");
-  const messages = /\[data-slot="comment-layer-popover"\]\[data-margin="true"\] \[data-slot="comment-thread-messages"\] \{([^}]*)\}/.exec(stylesheet);
-  expect(messages?.[1]).toContain("min-height: 0;");
-  expect(messages?.[1]).toContain("max-height: none;");
+  expect(stylesheet).toMatch(/\[data-slot="comment-layer-popover"\]\[data-margin\] > \[data-slot="comment-card"\] \{\s*max-height: calc\(100dvh - 2rem\);/);
+  const card = stylesheet.split('[data-slot="comment-card"] {').at(-1);
+  expect(card).toMatch(/\[data-slot="comment-thread-messages"\] \{[^}]*min-height: 0;[^}]*max-height: none;/);
 });
 
 it("stacks the pictures of a comment box, and fans them out as 3.5rem cards with a round Remove badge", () => {
@@ -77,19 +74,11 @@ it("keeps the shape of a comment's only image, up to 10rem tall, and crops the t
   expect(mosaic).toMatch(/&\[data-count="4"\] \{[^}]*grid-template-columns: 1fr 1fr;/);
 });
 
-it("opens an sm thread beside its pin in Drop's 340px card, pointing at the pin, with its messages filling the card", () => {
-  const card = /\[data-slot="comment-layer-popover"\]:not\(\[data-margin\], \[data-preview\]\):has\(> \[data-slot="comment-thread"\]\[data-size="sm"\]\) \{([\s\S]*?)\n  \}\n/.exec(stylesheet)?.[1];
-  expect(card).toContain("--vh-comment-card-width: 21.25rem;");
-  expect(card).toMatch(/\[data-slot="comment-thread-messages"\] \{[^}]*max-height: none;[^}]*min-height: 0;/);
-  const corners = [...stylesheet.matchAll(/\[data-slot="comment-layer-item"\]([^ ]*) > \[data-slot="comment-layer-popover"\]:not\(\[data-margin\], \[data-floating\], \[data-preview\]\):has\(> \[data-slot="comment-thread"\]\[data-size="sm"\]\) \{\s*border-radius: ([^;]+);/g)]
-    .map(([, flip, radius]) => [flip, radius]);
-  expect(corners).toEqual([
-    ["", "0.375rem var(--vh-comment-card-radius) var(--vh-comment-card-radius)"],
-    ['[data-flip-x="true"]', "var(--vh-comment-card-radius) 0.375rem var(--vh-comment-card-radius) var(--vh-comment-card-radius)"],
-    ['[data-flip-y="true"]', "var(--vh-comment-card-radius) var(--vh-comment-card-radius) var(--vh-comment-card-radius) 0.375rem"],
-    ['[data-flip-x="true"][data-flip-y="true"]', "var(--vh-comment-card-radius) var(--vh-comment-card-radius) 0.375rem"],
-  ]);
-  expect(stylesheet).toContain("min(var(--vh-comment-card-width), 100vw - 1rem)");
+it("lets the shared card point at the pin after placement", () => {
+  expect(stylesheet).not.toContain("--vh-comment-spot");
+  for (const corner of ["top-left", "top-right", "bottom-left", "bottom-right"]) {
+    expect(stylesheet).toContain(`&[data-corner="${corner}"] { border-${corner}-radius: 6px; }`);
+  }
 });
 
 it("centers one line of a small row box on its 28px buttons, and gives a wrapped box the full width", () => {
@@ -110,12 +99,7 @@ it("draws one frame around the box of a new comment: the bubble's, with a firmer
   expect(none?.[1]).toContain("box-shadow: none;");
   expect(focusRing.indexOf(none![0])).toBeGreaterThan(focusRing.indexOf('[data-slot="comment-composer"][data-layout="row"] {'));
   expect(focusRing).not.toContain('[data-draft="true"]');
-  const focused = /\[data-slot="comment-layer-popover"\]:has\(\[data-slot="comment-composer"\]\[data-frame="none"\] \[data-slot="prompt-input-textarea"\]:focus-visible\) \{([^}]*)\}/.exec(stylesheet);
-  expect(focused?.[1]).toContain("--vh-bubble-edge: color-mix(in oklab, var(--vh-highlighted) 22%, transparent);");
-  expect(stylesheet).toContain("0 0 0 1px var(--vh-bubble-edge),");
-  const bubble = /\[data-slot="comment-layer-item"\]\[data-draft="true"\] > \[data-slot="comment-layer-popover"\] \{([^}]*)\}/.exec(stylesheet)?.[1];
-  expect(bubble).toContain("--vh-bubble-edge: var(--vh-border);");
-  expect(bubble).toMatch(/box-shadow:[^;]*var\(--vh-comment-shadow\)[^;]*var\(--vh-comment-shadow\)/);
-  const small = /> \[data-slot="comment-layer-popover"\]:has\(> \[data-slot="comment-composer"\]\[data-size="sm"\]\) \{([^}]*)\}/.exec(stylesheet);
-  expect(small?.[1]).toContain("--vh-bubble-radius: 1.125rem;");
+  const card = stylesheet.split('[data-slot="comment-card"] {').at(-1);
+  expect(card).toContain("0 0 0 1px var(--vh-card-edge),");
+  expect(card).toMatch(/&:has\(textarea:focus-visible\) \{\s*--vh-card-edge: light-dark\(rgb\(0 0 0 \/ 22%\), rgb\(255 255 255 \/ 22%\)\);/);
 });

@@ -11,8 +11,10 @@ import {
 
 type MatrixRow = SupportMatrixRow & { cells: SupportMatrixCell[]; group: string };
 
-const props = defineProps<{ feature?: "sync"; mode?: "static"; rows?: string }>();
-const scoped = computed(() => props.feature === "sync" || props.rows !== undefined);
+const props = defineProps<{ feature?: "sync"; mode?: "static"; rows?: string; scope?: "webhooks" }>();
+const scoped = computed(() =>
+  props.feature === "sync" || props.rows !== undefined || props.scope !== undefined,
+);
 const hosts = supportMatrixHosts;
 const coverageGroup = "Server primitives";
 const NuxtLink = resolveComponent("NuxtLink");
@@ -23,7 +25,7 @@ const differing = ref(false);
 const hoveredColumn = ref<number>();
 const highlighted = computed(() => hosts.findIndex((host) => host.id === route.query.host));
 const groups = computed(() =>
-  supportMatrixGroupsForRows(props.rows, props.feature).map((group) => ({
+  supportMatrixGroupsForRows(props.rows, props.scope ?? props.feature).map((group) => ({
     ...group,
     rows: group.rows.map(
       (row): MatrixRow => ({
