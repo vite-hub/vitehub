@@ -6994,26 +6994,6 @@
       "fingerprint": "52420e8f2b8154b6c0b5dd974e7e0727364485f7373fcc89469ccf1a2478c3ff"
     },
     {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/agent/src/invocations/d1.ts",
-      "fingerprint": "2b4a505d21a2738cdc2f8e2bb1ec18dc7781091f6c4c1d503ea0cef4e3108d1a"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/agent/src/invocations/d1.ts",
-      "fingerprint": "88070d05070f4633fd921c352fa633428e20bc747adf94be57d15faad610156e"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/agent/src/invocations/postgres-store.ts",
-      "fingerprint": "0dc366de38490fca388b44cca10c2f53ac68c5e59c1301f0f40c0eb00faa3e48"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
-      "file": "packages/agent/src/invocations/postgres-store.ts",
-      "fingerprint": "475ec700b0419f7356a331a87f4d81c6f72609e20d772263a779cc401d370556"
-    },
-    {
       "ruleId": "typescript/evidence/no-caller-chosen-result-type",
       "file": "packages/agent/src/capabilities/storage/shared.ts",
       "fingerprint": "98ffcfe63f3b8ebcf1b39ba143af1cafde0cfc31e4ce28d6f05e0c3b9b6b8dd9"

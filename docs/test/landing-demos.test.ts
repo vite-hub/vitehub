@@ -106,6 +106,15 @@ describe("landing demos", () => {
     }
   });
 
+  it("keeps Device setup, browser support, and demo files in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("device")));
+    expect(raw).toContain("/docs/device/get-started#name-the-account");
+    expect(raw).toContain("| Device | IndexedDB | Memory only | Any host |");
+    for (const { code } of landingDemos.device.files) expect(raw).toContain(code);
+    expect(raw).toContain(landingDemos.device.config!.nuxt);
+    expect(raw).toContain(landingDemos.device.config!.vite);
+  });
+
   it("includes the Schedule definition and both framework configs in plain Markdown", () => {
     const raw = toRawMarkdown(expandLandingDemos(pageOf("schedule")));
     const { files, config } = landingDemos.schedule;
