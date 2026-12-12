@@ -195,10 +195,12 @@ With the evlog Nitro module registered, a refused connection, save, checkpoint, 
 | `@vite-hub/realtime/client` | `connectRealtimeRoom()` to share presence without an editor, in any framework. |
 | `@vite-hub/realtime/client/notices` | `connectRealtimeNotices()` to receive server `notify()` notices over a plain WebSocket without Yjs. The server accepts these subscriptions only for presence rooms with `document: false` and without `requests: true`. |
 | `@vite-hub/realtime/client/browser.js` | The same client as one prebuilt ES module with no imports, for a script that another site loads from your app without a bundler. |
-| `@vite-hub/realtime/server` | `isRealtimeAvailable()`, `workspaceDocument()`, and `blobDocument()`. ViteHub generates the Realtime route. |
+| `@vite-hub/realtime/server` | `isRealtimeAvailable()`, `inspectRealtimeBus()`, `workspaceDocument()`, and `blobDocument()`. ViteHub generates the Realtime route. |
 | `@vite-hub/realtime/bus` | `useRealtimeBus()` and `closeRealtimeBuses()`, the Postgres and Redis buses that the generated Node handler uses, and the `RealtimeBus` types. |
 
 Generated files under `.vitehub/nitro/realtime` are inspectable build output, not application imports.
+
+`inspectRealtimeBus()` reports the recorded Node bus status without connection URLs or raw driver errors. When no Node bus is registered, such as in Vite dev or an explicit memory build, `driver` is `null`. A shared bus reports `connected` only after its first room subscription succeeds. Pass a driver or options to preview configuration instead of reading live state.
 
 ## Learn more
 
