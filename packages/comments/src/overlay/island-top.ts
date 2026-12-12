@@ -1,24 +1,22 @@
 import { onBeforeUnmount, onMounted, ref } from "vue"
 
-import type { Ref } from "vue"
-
 const gap = 8
 
-/**
- * The top of the whole-page island while the pill docks to the top edge: 8px under the pill. Else `undefined`, and the
- * island keeps its own top. `toolbar` is the overlay's element in the tool's segment of the pill.
- */
-export function usePillClearance(toolbar: HTMLElement | undefined): Ref<string | undefined> {
-  const top = ref<string>()
+export function usePillClearance(toolbar: HTMLElement | undefined) {
+  const style = ref<Record<string, string>>()
   const root = toolbar?.getRootNode()
   const segment = root instanceof ShadowRoot && root.host instanceof HTMLElement ? root.host : toolbar
   const pill = segment?.parentElement
-  if (!pill) return top
+  if (!pill) return style
   let frame = 0
   const read = () => {
     cancelAnimationFrame(frame)
     frame = requestAnimationFrame(() => {
-      top.value = pill.getAttribute("edge") === "top" && !pill.hidden ? `${Math.round(pill.getBoundingClientRect().bottom) + gap}px` : undefined
+      const rect = pill.getBoundingClientRect()
+      const edge = pill.getAttribute("edge")
+      if (!pill.hidden && edge === "top") style.value = { "--vh-comment-island-top": `${Math.round(rect.bottom) + gap}px` }
+      else if (!pill.hidden && (!edge || edge === "bottom")) style.value = { "--vh-comment-composer-bottom": `${Math.round(innerHeight - rect.top) + gap}px` }
+      else style.value = undefined
     })
   }
   const attributes = new MutationObserver(read)
@@ -37,5 +35,5 @@ export function usePillClearance(toolbar: HTMLElement | undefined): Ref<string |
     removeEventListener("resize", read)
     cancelAnimationFrame(frame)
   })
-  return top
+  return style
 }

@@ -108,7 +108,7 @@ it("leaves the letter keys to the page while the pill is folded, in any mode, an
     await vi.waitFor(() => expect(tool(bar, "Comments are hidden")).toBeNull())
     press(document.body, "c")
     await vi.waitFor(() => expect(commentMode()).toBe(true))
-    expect(tool(bar, "Stop commenting (C)")).not.toBeNull()
+    expect(tool(bar, "Stop commenting (Esc)")).not.toBeNull()
     expect(pageKeys).toBe(1)
 
     pill.setAttribute("collapsed", "")

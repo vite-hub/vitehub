@@ -151,6 +151,12 @@ export function viteHubPageSvgIcon(viewBox: string, path: string, attributes: Re
   return svg
 }
 
+export function pageActionIcon(icon: string | { fill: string }): SVGSVGElement {
+  return typeof icon === "string"
+    ? viteHubPageSvgIcon("0 0 24 24", icon, { fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round" })
+    : viteHubPageSvgIcon("0 0 24 24", icon.fill, { fill: "currentColor" })
+}
+
 function createPillHexagon(): SVGSVGElement {
   const svg = viteHubPageSvgIcon("0 0 20 18", viteHubPageMarkPath, { class: "pill-hexagon" })
   const path = svg.querySelector("path")!

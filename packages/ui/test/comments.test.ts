@@ -111,22 +111,45 @@ async function drop(wrapper: Page) {
 
 const composer = (wrapper: Page) => wrapper.get("[data-slot=comment-composer]");
 const textarea = (wrapper: Page) => wrapper.get("textarea");
+const pinComposer = (wrapper: Page) => wrapper.find("[data-slot=comment-layer-popover] [data-slot=comment-composer]");
 
 describe("comment mode", () => {
-  it("toggles with C and shows the comment cursor layer", async () => {
+  it("enters with C and returns focus on Escape from the composer", async () => {
     const { wrapper } = await layer();
     const root = wrapper.get("[data-slot=comment-layer]");
     expect(wrapper.find("[data-slot=comment-layer-overlay]").exists()).toBe(false);
 
-    press("c");
+    target.focus();
+    press("c", {}, target);
     await flushPromises();
     expect(root.attributes("data-active")).toBe("true");
     expect(wrapper.find("[data-slot=comment-layer-overlay]").exists()).toBe(true);
     expect(wrapper.get("[data-slot=comment-toolbar-mode]").attributes("aria-pressed")).toBe("true");
 
-    press("c");
+    expect(document.activeElement).toBe(textarea(wrapper).element);
+    press("Escape", {}, textarea(wrapper).element);
     await flushPromises();
     expect(root.attributes("data-active")).toBeUndefined();
+    expect(document.activeElement).toBe(target);
+  });
+
+  it("only switches from a pin thread to the page composer when the reply is clean", async () => {
+    const { wrapper } = await layer([thread(1)]);
+    await wrapper.get("[data-slot=comment-pin]").trigger("click");
+    const reply = wrapper.get("[data-slot=comment-thread] textarea");
+    const toolbar = wrapper.get("[data-slot=comment-toolbar-mode]");
+    await reply.setValue("Unsent reply");
+    press("c", {}, toolbar.element);
+    await flushPromises();
+    expect(toolbar.attributes("aria-pressed")).toBe("false");
+    expect((reply.element as HTMLTextAreaElement).value).toBe("Unsent reply");
+
+    await reply.setValue("");
+    press("c", {}, toolbar.element);
+    await flushPromises();
+    expect(toolbar.attributes("aria-pressed")).toBe("true");
+    expect(wrapper.find("[data-slot=comment-thread]:not([data-preview])").exists()).toBe(false);
+    expect(document.activeElement).toBe(wrapper.get("[data-state=compose] textarea").element);
   });
 
   it("toggles with the toolbar button", async () => {
@@ -218,7 +241,7 @@ describe("comment mode", () => {
       n: 1,
       subject: pricing,
     });
-    expect(wrapper.find("[data-slot=comment-composer]").exists()).toBe(false);
+    expect(pinComposer(wrapper).exists()).toBe(false);
     expect(wrapper.find("[data-slot=comment-pin][aria-label^='Comment 1 by Ana Ruiz: Make this bigger']").exists()).toBe(true);
     expect(wrapper.get("[data-slot=comment-layer]").attributes("data-active")).toBe("true");
   });
@@ -239,7 +262,7 @@ describe("comment mode", () => {
 
     await textarea(wrapper).trigger("keydown", { key: "Escape" });
     await flushPromises();
-    expect(wrapper.find("[data-slot=comment-composer]").exists()).toBe(false);
+    expect(pinComposer(wrapper).exists()).toBe(false);
     expect(wrapper.get("[data-slot=comment-layer]").attributes("data-active")).toBe("true");
   });
 
@@ -288,7 +311,7 @@ describe("comment mode", () => {
 
     document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true }));
     await flushPromises();
-    expect(wrapper.find("[data-slot=comment-composer]").exists()).toBe(false);
+    expect(pinComposer(wrapper).exists()).toBe(false);
   });
 
   it("leaves comment mode on Esc outside a composer", async () => {
@@ -833,21 +856,21 @@ describe("placing a pin", () => {
     const overlay = wrapper.get("[data-slot=comment-layer-overlay]");
 
     await overlay.trigger("pointerdown", { button: 0, clientX: 150, clientY: 120 });
-    expect(wrapper.find("[data-slot=comment-composer]").exists()).toBe(false);
+    expect(pinComposer(wrapper).exists()).toBe(false);
     await overlay.trigger("pointerup", { button: 0, clientX: 150, clientY: 190 });
     await flushPromises();
-    expect(wrapper.find("[data-slot=comment-composer]").exists()).toBe(false);
+    expect(pinComposer(wrapper).exists()).toBe(false);
 
     await overlay.trigger("pointerdown", { button: 0, clientX: 150, clientY: 120 });
     await overlay.trigger("pointercancel");
     await overlay.trigger("pointerup", { button: 0, clientX: 150, clientY: 120 });
     await flushPromises();
-    expect(wrapper.find("[data-slot=comment-composer]").exists()).toBe(false);
+    expect(pinComposer(wrapper).exists()).toBe(false);
 
     await overlay.trigger("pointerdown", { button: 0, clientX: 150, clientY: 120 });
     await overlay.trigger("pointerup", { button: 0, clientX: 152, clientY: 121 });
     await flushPromises();
-    expect(wrapper.find("[data-slot=comment-composer]").exists()).toBe(true);
+    expect(pinComposer(wrapper).exists()).toBe(true);
   });
 
   it("starts a comment on the focused element with Enter in comment mode", async () => {
@@ -869,7 +892,8 @@ describe("placing a pin", () => {
 
   it("comments on the whole page from the toolbar", async () => {
     const { client, wrapper } = await layer();
-    await wrapper.get("[data-slot=comment-toolbar-page]").trigger("click");
+    expect(wrapper.find("[data-slot=comment-toolbar-page]").exists()).toBe(false);
+    await wrapper.get("[data-slot=comment-toolbar-mode]").trigger("click");
     await flushPromises();
     expect(wrapper.find("[data-slot=comment-pin-number]").exists()).toBe(false);
     await textarea(wrapper).setValue("About the whole page");
@@ -914,11 +938,11 @@ describe("draft state", () => {
     mounted.push(wrapper);
     await vi.waitFor(() => expect(client.status).toBe("ready"));
     await drop(wrapper);
-    expect(wrapper.find("[data-slot=comment-composer]").exists()).toBe(true);
+    expect(pinComposer(wrapper).exists()).toBe(true);
 
     page.value = "/about";
     await flushPromises();
-    expect(wrapper.find("[data-slot=comment-composer]").exists()).toBe(false);
+    expect(pinComposer(wrapper).exists()).toBe(false);
   });
 });
 

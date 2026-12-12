@@ -109,7 +109,7 @@ describe("a server write", () => {
     room.notice!({ type: "comments" })
     room.notice!({ type: "comments" })
     await vi.waitFor(() => expect(reads()).toBe(before + 1))
-    await vi.waitFor(() => expect(commentsButton(tools.bar)?.getAttribute("aria-label")).toBe("Comments, 1"))
+    await vi.waitFor(() => expect(commentsButton(tools.bar)?.getAttribute("aria-label")).toBe("Comments, 1 open"))
   })
 
   it("catches up on writes before the notice socket first connects", async () => {
@@ -126,7 +126,7 @@ describe("a server write", () => {
     room.noticeStatus = "connected"
     room.noticeUpdate!()
 
-    await vi.waitFor(() => expect(commentsButton(tools.bar)?.getAttribute("aria-label")).toBe("Comments, 1"))
+    await vi.waitFor(() => expect(commentsButton(tools.bar)?.getAttribute("aria-label")).toBe("Comments, 1 open"))
   })
 
   it("skips 30s HTTP polling while Realtime WebSocket is connected and refreshes on reconnect", async () => {

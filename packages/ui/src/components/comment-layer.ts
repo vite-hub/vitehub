@@ -545,7 +545,7 @@ export const CommentLayer = defineComponent({
           }),
           margin?.node,
           slots.default?.({ comments: state }) ?? [
-            h(CommentToolbar, { comments: state, people: props.people }),
+            h(CommentToolbar, { comments: state, hidePageAction: true, people: props.people }),
             state.listOpen.value ? h(CommentList, { comments: state, navigate: props.navigate }) : null,
           ],
         ],

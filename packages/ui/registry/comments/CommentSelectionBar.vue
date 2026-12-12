@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import "../core/vitehub.css";
 import "./comments.css";
-import { MessageCircle, Pencil } from "@lucide/vue";
+import { Pencil } from "@lucide/vue";
 import { type Component, computed, type FunctionalComponent } from "vue";
+import { CommentIcon } from "./comment-icon.ts";
 import type { CommentSelectionBarEmits, CommentSelectionBarProps, CommentSelectionBarSlots } from "./types.ts";
 
 defineOptions({ name: "CommentSelectionBar" });
@@ -12,7 +13,7 @@ defineSlots<CommentSelectionBarSlots>();
 const NativeHint: FunctionalComponent = (_props, { slots }) => slots.default?.();
 
 const actions = computed(() => [
-  { name: "comment" as const, label: "Comment", hint: "Comment on the selected text", key: "C", icon: MessageCircle },
+  { name: "comment" as const, label: "Comment", hint: "Comment on the selected text", key: "C", icon: CommentIcon },
   ...(suggest ? [{ name: "suggest" as const, label: "Suggest", hint: "Suggest new words", key: "E", icon: Pencil }] : []),
 ]);
 

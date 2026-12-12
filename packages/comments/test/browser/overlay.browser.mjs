@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { readFile, writeFile } from "node:fs/promises"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { chromium } from "playwright-core"
@@ -58,12 +58,6 @@ async function sentPicture(api, body) {
 
 const highlights = page => page.evaluate(() => Object.fromEntries([...CSS.highlights].map(([name, highlight]) => [name, highlight.size])))
 
-async function menuItem(page, name) {
-  const more = page.locator("vitehub-account button.who")
-  if (await more.getAttribute("aria-expanded") !== "true") await more.click()
-  return page.locator("vitehub-account").getByRole("menuitem", { name })
-}
-
 async function drag(page, from, to) {
   await page.mouse.move(from.x, from.y)
   await page.mouse.down()
@@ -91,7 +85,7 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
   page.on("pageerror", error => errors.push(error.message))
   await page.goto(`http://127.0.0.1:${port}/`)
   await page.locator("vitehub-comments [data-slot='comment-layer']").waitFor({ state: "attached" })
-  const composer = page.locator("vitehub-comments textarea[aria-label='Comment']")
+  const composer = page.locator("vitehub-comments [data-slot='comment-layer-popover'] textarea[aria-label='Comment']")
 
   await t.test("document highlights follow CSS-only themes with a light system preference", async (t) => {
     t.after(() => page.evaluate(() => document.documentElement.removeAttribute("style")))
@@ -196,7 +190,7 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
     await page.mouse.click(900, 650)
     await page.keyboard.press("Escape")
     if (!await page.evaluate(() => document.documentElement.classList.contains("vitehub-comment-mode"))) await page.keyboard.press("c")
-    await page.locator("vitehub-tool").getByRole("button", { name: "Comments: click anywhere on the page" }).waitFor({ timeout: 5000 })
+    await page.locator("vitehub-tool").getByRole("button", { name: /^Comments/, pressed: true }).waitFor({ timeout: 5000 })
     try {
       const centers = await page.evaluate(() => [...document.querySelector("vitehub-tool").shadowRoot.querySelectorAll(".toolbar button, .toolbar .people")]
         .map(item => { const box = item.getBoundingClientRect(); return [item.className || item.textContent, box.top + box.height / 2] }))
@@ -328,7 +322,7 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
           const button = await send.boundingBox()
           assert.ok(button.x >= 0 && button.x + button.width <= width, `Send is at ${button.x}..${button.x + button.width}`)
           const pin = await page.locator("vitehub-comments [data-slot='comment-pin'][data-draft='true']").boundingBox()
-          assert.ok(Math.abs(pin.x - x) < 1 && Math.abs(pin.y + pin.height - y) < 1, `the pin stays on its anchor at (${x}, ${y})`)
+          assert.ok(Math.abs(pin.x - x) < 1 && Math.abs(pin.y + pin.height - y) < 1, `the pin stays on its anchor at (${x}, ${y}), got (${pin.x}, ${pin.y + pin.height}) in ${width}px, ${rootSize}px root`)
           assert.ok(Math.max(card.x - pin.x - pin.width, pin.x - card.x - card.width, card.y - pin.y - pin.height, pin.y - card.y - card.height) >= 7.5,
             `the card clears the pin at (${x}, ${y}) in ${width}px (${rootSize}px root)`)
           await composer.fill("")
@@ -341,7 +335,7 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
     await page.setViewportSize({ width: 1024, height: 720 })
   })
 
-  await t.test("the island at the top centre comments on the whole page, with no pin", async () => {
+  await t.test("comment mode focuses the whole-page composer above the pill, with no pin", async () => {
     const island = page.locator("vitehub-comments [data-slot='comment-page-island']")
     const trigger = island.locator("[data-slot='comment-page-island-trigger']")
     const commentMode = () => page.evaluate(() => document.documentElement.classList.contains("vitehub-comment-mode"))
@@ -352,47 +346,46 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
       await page.keyboard.press("Escape")
       await composer.waitFor({ state: "detached", timeout: 5000 })
     } else await page.keyboard.press("Escape")
-    if (await commentMode()) await page.keyboard.press("c")
+    if (await commentMode()) await page.keyboard.press("Escape")
     await page.waitForFunction(() => document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island']").dataset.state === "none", undefined, { timeout: 2000 })
     await page.waitForFunction(() => !document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island-card']"), undefined, { timeout: 2000 })
 
+    await page.locator(".menu-button").focus()
     await page.keyboard.press("c")
-    await page.waitForFunction(() => document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island']").dataset.state === "hint")
-    await page.waitForFunction(() => document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island-card']").style.translate, undefined, { timeout: 2000 })
-    await page.waitForFunction(() => {
-      const card = document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island-card']")
-      return !card.style.translate && !card.style.clipPath && !card.style.opacity
-    }, undefined, { timeout: 3000 })
-    assert.match(await trigger.innerText(), /Comment on the whole page/)
-    const hint = await trigger.boundingBox()
-    assert.ok(Math.abs(hint.x + hint.width / 2 - 512) < 1, `the island centers at ${hint.x + hint.width / 2}`)
-    assert.ok(hint.y >= 11.5 && hint.y < 13, `the island sits ${hint.y}px from the top`)
-    assert.equal(Math.round(hint.height), 32)
-
-    await trigger.click()
-    await page.waitForFunction(() => document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island']").dataset.state === "open")
+    await page.waitForFunction(() => document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island']").dataset.state === "compose")
+    assert.equal(await trigger.count(), 0)
     const field = island.locator("textarea[aria-label='Comment']")
-    await page.waitForFunction(() => document.querySelector("vitehub-comments").shadowRoot.activeElement?.closest("[data-slot='comment-page-island']"), undefined, { timeout: 2000 })
+    await field.waitFor({ timeout: 5000 })
+    assert.ok(await field.evaluate(node => node.getRootNode().activeElement === node))
+    await page.keyboard.press("c")
+    await page.keyboard.press("Shift+c")
+    assert.equal(await field.inputValue(), "cC")
+    await field.fill("")
+    await page.keyboard.press("Escape")
+    await page.waitForFunction(() => document.activeElement?.classList.contains("menu-button"))
+    assert.equal(await commentMode(), false)
+    await page.keyboard.press("c")
+    await field.waitFor({ timeout: 5000 })
     assert.equal(await page.locator("vitehub-comments [data-slot='comment-layer-item'][data-kind='page']").count(), 0, "no pin for the whole-page draft")
     await page.waitForFunction(() => !document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island-card']").style.width, undefined, { timeout: 5000 })
-    const card = await island.locator("[data-slot='comment-page-island-card']").boundingBox()
-    assert.ok(Math.abs(card.width - 340) < 1 && Math.abs(card.x + card.width / 2 - 512) < 1, `the open card is ${card.width}px at ${card.x}`)
+    const surface = island.locator("[data-slot='comment-page-island-card']")
+    assert.equal(await surface.evaluate(node => getComputedStyle(node).borderRadius), "18px")
+    const card = await surface.boundingBox()
+    const pill = await page.locator("vitehub-pill").boundingBox()
+    assert.ok(Math.abs(pill.y - card.y - card.height - 8) < 1, "the composer sits 8px above the pill")
+    assert.ok(Math.abs(card.width - 448) < 1 && Math.abs(card.x + card.width / 2 - 512) < 1, `the open card is ${card.width}px at ${card.x}`)
     if (evidence) await page.screenshot({ path: `${evidence}/island-open.png` })
 
     await field.fill("About the whole page")
     await field.press("Enter")
     const threads = await api.stored(threads => threads.some(item => item.messages[0].body === "About the whole page"))
     assert.equal(threads.find(item => item.messages[0].body === "About the whole page").anchor.kind, "page")
-    await page.waitForFunction(() => document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island']").dataset.state === "hint", undefined, { timeout: 5000 })
+    await page.waitForFunction(() => document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island']").dataset.state === "compose", undefined, { timeout: 5000 })
     assert.equal(await page.locator("vitehub-comments [data-slot='comment-layer-item'][data-kind='page']").count(), 0, "no pin for the whole-page thread")
 
-    await page.keyboard.press("c")
+    await field.press("Escape")
     await page.waitForFunction(() => document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island']").dataset.state === "count")
-    await page.waitForFunction(() => document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island-label']").style.width, undefined, { timeout: 2000 })
-    await page.waitForFunction(() => {
-      const label = document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island-label']")
-      return !label.style.width && label.textContent === "1"
-    }, undefined, { timeout: 5000 })
+    assert.equal(await island.locator("[data-slot='comment-page-island-label']").textContent(), "1")
     assert.equal(await island.locator("[data-slot='comment-page-island-faces'] [data-slot='avatar-stack-item']").count(), 1)
     assert.equal(await trigger.getAttribute("aria-label"), "1 comment on the whole page")
 
@@ -401,6 +394,10 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
     await island.locator("[data-slot='comment-page-island-item']").first().click()
     await island.locator("[data-slot='comment-thread']").waitFor({ timeout: 5000 })
     assert.match(await island.locator("[data-slot='comment-thread']").innerText(), /About the whole page/)
+    await page.locator(".menu-button").focus()
+    await page.keyboard.press("c")
+    await field.waitFor({ timeout: 5000 })
+    assert.ok(await field.evaluate(node => node.getRootNode().activeElement === node))
     await page.keyboard.press("Escape")
     await page.mouse.click(900, 650)
     await page.waitForFunction(() => document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island']").dataset.state === "count", undefined, { timeout: 5000 })
@@ -436,7 +433,7 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
     }
   })
 
-  await t.test("the top island previews attachments and keeps removal in reach at 375px", async (t) => {
+  await t.test("the page composer previews attachments and keeps removal in reach at 375px", async (t) => {
     t.after(async () => {
       await page.evaluate(() => document.documentElement.style.removeProperty("font-size"))
       await page.setViewportSize({ width: 1024, height: 720 })
@@ -445,7 +442,6 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
     await page.evaluate(() => { document.documentElement.style.fontSize = "20px" })
     await page.keyboard.press("c")
     const island = page.locator("vitehub-comments [data-slot='comment-page-island']")
-    await island.locator("[data-slot='comment-page-island-trigger']").click()
     await island.locator("input[type='file']").setInputFiles({
       name: "preview.png", mimeType: "image/png",
       buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64"),
@@ -462,7 +458,6 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
     await remove.click({ timeout: 5000 })
     await remove.waitFor({ state: "detached" })
     await page.keyboard.press("Escape")
-    await page.keyboard.press("c")
   })
 
   await t.test("two quotes of one paragraph get two pins that each take a click", async () => {
@@ -484,15 +479,11 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
     await composer.waitFor({ state: "detached", timeout: 5000 })
     const pins = page.locator("vitehub-comments [data-slot='comment-pin'][aria-label*='quote'], vitehub-comments [data-slot='comment-pin'][aria-label*='airport']")
     await page.waitForFunction(() => document.querySelector("vitehub-comments").shadowRoot.querySelectorAll("[data-slot='comment-pin'][aria-label*='Second quote']").length === 1)
-    const boxes = await pins.evaluateAll(elements => elements.map((pin) => {
-      const box = pin.getBoundingClientRect()
-      const hit = pin.getRootNode().elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
-      return { label: pin.getAttribute("aria-label"), y: box.y, hit: hit?.closest("[data-slot='comment-pin']") === pin }
-    }))
+    const boxes = await pins.evaluateAll(elements => elements.map(pin => pin.getBoundingClientRect().y))
     assert.equal(boxes.length, 2)
-    assert.ok(Math.abs(boxes[0].y - boxes[1].y) >= 28, JSON.stringify(boxes))
-    assert.ok(boxes.every(box => box.hit), JSON.stringify(boxes))
-    const height = Math.ceil(Math.max(...boxes.map(box => box.y))) + 20
+    assert.ok(Math.abs(boxes[0] - boxes[1]) >= 28, JSON.stringify(boxes))
+    for (const pin of await pins.all()) await pin.click({ trial: true, timeout: 5000 })
+    const height = Math.ceil(Math.max(...boxes)) + 20
     await page.setViewportSize({ width: 1024, height })
     await page.waitForTimeout(200)
     const low = await pins.evaluateAll(elements => elements.map(pin => pin.getBoundingClientRect().bottom))
@@ -654,7 +645,7 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
         const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
         const context = canvas.getContext("2d")
         context.drawImage(bitmap, 0, 0)
-        const pixel = (x, y) => [...context.getImageData(x, y, 1, 1).data.slice(0, 3)]
+        const pixel = (x, y) => Array.from(context.getImageData(x, y, 1, 1).data.subarray(0, 3))
         return { header: pixel(500, 20), menu: pixel(30, 680), size: [bitmap.width, bitmap.height] }
       }, bytes)
       if (evidence) await scrolled.screenshot({ path: `${evidence}/highlight-scrolled.png` })
@@ -779,7 +770,7 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
     if (evidence) await page.screenshot({ path: `${evidence}/hidden-0-all.png` })
     const eye = page.locator("vitehub-tool button.eye")
     assert.equal(await eye.count(), 0)
-    await (await menuItem(page, "Hide comments")).click()
+    await page.keyboard.press("Shift+c")
     assert.equal(await eye.getAttribute("aria-label"), "Show comments")
     assert.equal(await eye.getAttribute("title"), "Comments are hidden. Show comments (Shift+C)")
     await page.waitForFunction(() => document.querySelectorAll("vitehub-comments").length && !document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-layer-item']"), undefined, { timeout: 5000 })
@@ -792,10 +783,10 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
 
     await page.keyboard.press("c")
     await page.locator("vitehub-comments [data-slot='comment-layer-overlay']").waitFor()
-    assert.equal(await island.getAttribute("data-state"), "hint", "comment mode still offers the whole page while comments are hidden")
+    assert.equal(await island.getAttribute("data-state"), "compose", "comment mode still offers the whole page while comments are hidden")
     const liveCard = island.locator("[data-slot='comment-page-island-card']:not([data-motion=none])")
     assert.equal(await liveCard.locator("[data-slot='comment-page-island-faces']").count(), 0)
-    assert.equal(await liveCard.locator("[data-slot='comment-page-island-trigger']").getAttribute("aria-label"), "Comment on the whole page")
+    assert.equal(await liveCard.getByRole("textbox", { name: "Comment" }).isVisible(), true)
     const box = await page.locator("#second").boundingBox()
     await page.mouse.click(box.x + box.width - 40, box.y + 8)
     await composer.waitFor({ timeout: 5000 })
@@ -858,7 +849,7 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
       })
       await held.goto(`http://127.0.0.1:${port}/held`)
       await held.locator("vitehub-comments [data-slot='comment-layer']").waitFor({ state: "attached" })
-      const box = held.locator("vitehub-comments textarea[aria-label='Comment']")
+      const box = held.locator("vitehub-comments [data-slot='comment-layer-popover'] textarea[aria-label='Comment']")
       const pending = held.locator("vitehub-comments [data-slot='comment-pin'][data-pending='true']")
       const spot = await held.locator("#second").boundingBox()
       await held.mouse.click(900, 650)

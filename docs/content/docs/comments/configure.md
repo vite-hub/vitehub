@@ -647,7 +647,7 @@ By default the bar shows **Comments** and **Copy prompt**. **Copy prompt** shows
 
 **Customize pill…** at the end of the menu lists every action of the pill in one list. A checked action shows in the bar, and an action that is not checked goes in the menu. Drag a row, or press <kbd>↑</kbd> or <kbd>↓</kbd> on its handle, to change the order. **Aa** shows the name of the action next to its icon. **Comments** and **Copy prompt** are one group: they move together, and each has its own checkbox. **Reset** goes back to the defaults. The browser keeps your choices in `localStorage`, under `vitehub-pill-layout`.
 
-Comments on the page itself live in the island at the top center of the screen, not in the pill. It shows how many whole-page threads are open. In comment mode it also says **Comment on the whole page**, and a click opens a box for one. When the pill sits at the top edge, the island moves under it. **Hide comments** hides the island with the pins.
+Select **Comments** or press <kbd>C</kbd> to start typing a comment about the whole page. You can also click a spot or drag over an area to leave a pin. When you exit comment mode, the count at the top of the page opens the whole-page threads. **Hide comments** hides the count and the pins.
 
 With [presence](/docs/comments/hosts#in-a-vitehub-app), the segment also shows the faces of the other people on the page. Each person shows once. When a person has the page open in several tabs, their face says so, such as "Grace Hopper · 2 tabs". You never see your own face. When your app shows its own list of people, turn the faces and cursors off. Threads still update live:
 
@@ -680,12 +680,12 @@ export default defineConfig({
 
 | Key | Action |
 | --- | --- |
-| <kbd>C</kbd> | Turn comment mode on or off, as **Comments** does. While it is on, a click anywhere starts a thread, the island at the top offers a comment on the whole page, and the segment shows **All comments**. |
-| <kbd>Shift</kbd> <kbd>C</kbd> | Hide or show the pins and the island, as **Hide comments** in the menu does. When the key hides them, a note says **Comments hidden. Press Shift+C to show them.** |
+| <kbd>C</kbd> | Outside a text field, toggle comment mode. Entering the mode focuses the whole-page composer. Click a spot or drag over an area to place a pin instead. |
+| <kbd>Shift</kbd> <kbd>C</kbd> | Outside a text field, hide or show the pins and page threads. While writing, use the toolbar menu's **Hide comments** or **Show comments** action instead, or press <kbd>Esc</kbd> from an empty composer before using the shortcut. |
 | <kbd>B</kbd> | Turn **Highlight** on or off. While it is on, a drag draws with the marker. With another tip in hand, <kbd>B</kbd> takes the marker. |
 | <kbd>P</kbd>, <kbd>A</kbd>, <kbd>T</kbd> | With **Highlight** on, take the pen, the arrow, or the text tip. |
 | <kbd>E</kbd> | Turn **Edit** on or off, when the app has Content. |
-| <kbd>Esc</kbd> | Close the open thread, or turn comment mode, **Highlight**, and **Edit** off. In a label, put the label down. |
+| <kbd>Esc</kbd> | Leave the empty whole-page composer and return focus to the previous control when it is still available. A draft with content asks for a second press before discarding it. Elsewhere, close the open thread or turn comment mode, **Highlight**, and **Edit** off. In a label, put the label down. |
 | <kbd>Enter</kbd> | Send the comment. <kbd>Shift</kbd> <kbd>Enter</kbd> starts a new line. With **Highlight** on, comment on the ink. In a label, put the label down. |
 
 With the pill open, letter shortcuts that Comments handles do not reach the page's `window` bubble listeners. When you fold the pill to its mark, the letter keys such as <kbd>C</kbd>, <kbd>B</kbd>, and <kbd>E</kbd> go to the page, also while a mode is on, so a page with its own <kbd>C</kbd> keeps it. <kbd>Esc</kbd> still turns the mode off, and <kbd>Shift</kbd> <kbd>C</kbd> works in both states.
@@ -699,7 +699,7 @@ With the pill open, letter shortcuts that Comments handles do not reach the page
 | Arrow | An arrow from where the drag starts to where it ends. Its shaft bows a little, and <kbd>Shift</kbd> draws it straight. |
 | Text | A click types a label there. A click on a label edits it, a drag moves it, and a label with no words goes. <kbd>Cmd</kbd> <kbd>Enter</kbd> or <kbd>Ctrl</kbd> <kbd>Enter</kbd> puts the label down and comments on the ink. |
 
-When Comments is on, every HTML page gets the page tools bootstrap, a short inline script before `</body>`. It is the same for every visitor, so the page keeps its cache headers. It loads the loader only with a hint: the `?vitehub` query, `vitehub-tools=1`, or the [Auth session marker](/docs/auth/configure#session-marker-cookie) of someone who just signed in. Without a hint, the page makes no request. With the hint, the server instead adds `<script type="module" src="/_vitehub/page/assets/loader.js?v=29">` and sends `cache-control: private, no-store`. The loader imports the overlay only for people the session route allows. With an application base such as `/portal/`, the loader and session URLs start with `/portal/_vitehub/page/`. Paths under `/_vitehub` and `/api` never get the page tools.
+When Comments is on, every HTML page gets the page tools bootstrap, a short inline script before `</body>`. It is the same for every visitor, so the page keeps its cache headers. It loads the loader only with a hint: the `?vitehub` query, `vitehub-tools=1`, or the [Auth session marker](/docs/auth/configure#session-marker-cookie) of someone who just signed in. Without a hint, the page makes no request. With the hint, the server instead adds `<script type="module" src="/_vitehub/page/assets/loader.js?v=30">` and sends `cache-control: private, no-store`. The loader imports the overlay only for people the session route allows. With an application base such as `/portal/`, the loader and session URLs start with `/portal/_vitehub/page/`. Paths under `/_vitehub` and `/api` never get the page tools.
 
 On Nitro, `defineComments({ pageToolsSessionHandoff: true })` lets the server ask the session route while it renders the page. If a complete answer is ready in time, the page passes it to the loader with its CSP nonce and the loader skips the request. Enable this only if every installed page tool and the account reader make the same decision from either request, and the host and CDN respect the page's private cache policy. Leave it off if, for example, a session cookie is scoped to the tools route, or an identity callback relies on credentials sent only by the browser's session request. The option defaults to `false`.
 

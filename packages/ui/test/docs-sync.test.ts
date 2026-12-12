@@ -76,6 +76,7 @@ const pages: Record<string, string> = {
   CommentSelectionBar: "comments",
   CommentThread: "comments",
   CommentToolbar: "comments",
+  CommentTrigger: "comments",
   Marker: "marker",
   MarkerContent: "marker",
   MarkerIcon: "marker",

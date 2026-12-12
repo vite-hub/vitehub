@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import "../core/vitehub.css";
 import "./comments.css";
-import { List, MessageCircle, SquarePen } from "@lucide/vue";
+import { List, SquarePen } from "@lucide/vue";
 import { useCommentsContext } from "@vite-hub/ui/headless";
 import { computed } from "vue";
 import { AvatarStack } from "../avatar-stack/index.ts";
+import CommentTrigger from "./CommentTrigger.vue";
 import type { CommentToolbarProps, CommentToolbarSlots } from "./types.ts";
 
 defineOptions({ name: "CommentToolbar" });
@@ -16,21 +17,21 @@ const open = computed(() => comments.pageThreads.value.length);
 
 <template>
   <div data-slot="comment-toolbar" data-comments-ui="" role="toolbar" aria-label="Comments">
-    <button
-      type="button"
+    <CommentTrigger
+      icon-only
+      :active="comments.active.value"
       data-slot="comment-toolbar-mode"
       data-comment-button=""
       data-size="sm"
       data-square=""
-      :data-variant="comments.active.value ? 'solid' : 'ghost'"
+      :data-variant="comments.active.value ? 'soft' : 'ghost'"
       aria-keyshortcuts="C"
       aria-label="Comment mode"
-      :aria-pressed="comments.active.value"
-      title="Comment (C)"
+      :title="comments.active.value ? 'Stop commenting (Esc)' : 'Comment (C)'"
       @click="comments.toggle()"
     >
-      <slot name="mode-icon"><MessageCircle data-slot="comment-icon" aria-hidden="true" /></slot>
-    </button>
+      <template v-if="$slots['mode-icon']" #icon><slot name="mode-icon" /></template>
+    </CommentTrigger>
     <button
       type="button"
       data-slot="comment-toolbar-list"
@@ -44,6 +45,7 @@ const open = computed(() => comments.pageThreads.value.length);
       <slot name="list-icon"><List data-slot="comment-icon" aria-hidden="true" /></slot><span>{{ open }}</span>
     </button>
     <button
+      v-if="!props.hidePageAction"
       type="button"
       data-slot="comment-toolbar-page"
       data-comment-button=""

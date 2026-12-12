@@ -1,5 +1,30 @@
 /* Comments: CommentLayer and the parts it is built from. Figma's comment mode, with the shadcn/ui data-slot convention. */
 @layer components {
+  [data-comment-trigger] {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+
+    & [data-slot="comment-count"] {
+      background: var(--vh-bg-elevated);
+      border-radius: 4px;
+      padding-inline: 4px;
+      font: inherit;
+      font-size: 10px;
+      line-height: 17px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    &[data-chosen] [data-slot="comment-count"] {
+      background: color-mix(in oklab, currentColor 12%, transparent);
+    }
+
+    & [data-unseen] {
+      background: var(--vh-primary);
+      color: var(--vh-inverted);
+    }
+  }
+
   [data-slot="comment-layer"] {
     inset: 0;
     pointer-events: none;
@@ -214,13 +239,6 @@
     width: min(21.25rem, 100vw - 2rem);
   }
 
-  /* The whole-page island: a 32px capsule at the top center of the screen with the card's surface, so it follows the
-     page's theme. `data-state` is "none", "count", "hint", or "open"; with "none" it renders no card. The motion layer
-     moves it: the card comes down from the top edge (`data-motion-appear`, `data-side="bottom"`), the label morphs with
-     the width following, and the trigger squashes. Open, the card is wider at once, with the 12px corners of a floating
-     card. `--vh-comment-island-top` puts it
-     under a pill that docks to the top edge. A card that leaves goes up as a copy in the same grid cell, so a card
-     that shows again meanwhile stays centered. */
   [data-slot="comment-layer"] > [data-slot="comment-page-island"] {
     align-items: start;
     display: grid;
@@ -233,6 +251,31 @@
 
     & > * {
       grid-area: 1 / 1;
+    }
+  }
+
+  [data-slot="comment-layer"] > [data-slot="comment-page-island"][data-state="compose"] {
+    bottom: var(--vh-comment-composer-bottom, calc(4rem + env(safe-area-inset-bottom)));
+    top: auto;
+
+    & [data-slot="comment-page-island-card"] {
+      --vh-card-focus-edge: light-dark(rgb(0 0 0 / 12%), rgb(255 255 255 / 16%));
+      width: min(28rem, 100vw - 1.5rem);
+    }
+
+    & [data-slot="comment-page-island-composer"] {
+      border: 0;
+
+      @media (pointer: coarse) {
+        & [data-slot="prompt-input-textarea"] {
+          align-self: center;
+        }
+
+        & [data-slot="prompt-input-toolbar"] > button {
+          height: 2.25rem;
+          min-width: 2.25rem;
+        }
+      }
     }
   }
 
@@ -1424,10 +1467,23 @@
     width: 1.1em;
   }
 
+  [data-slot="comment-card"][data-kind="composer"],
+  [data-slot="comment-page-island"][data-state="compose"] > [data-slot="comment-page-island-card"] {
+    --vh-card-edge: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 10%));
+    border-radius: 18px;
+    box-shadow:
+      0 0 0 1px var(--vh-card-edge),
+      0 2px 4px light-dark(rgb(0 0 0 / 6%), transparent),
+      0 10px 24px -6px light-dark(rgb(0 0 0 / 18%), transparent);
+
+    &:has(textarea:focus-visible) {
+      --vh-card-edge: var(--vh-card-focus-edge, light-dark(rgb(0 0 0 / 22%), rgb(255 255 255 / 22%)));
+    }
+  }
+
   [data-slot="comment-card"] {
-    --vh-card-radius: 16px;
     background: var(--vh-bg);
-    border-radius: var(--vh-card-radius);
+    border-radius: 16px;
     box-sizing: border-box;
     color: var(--vh-text);
     display: flex;
@@ -1436,17 +1492,6 @@
     overscroll-behavior: contain;
 
     &[data-kind="composer"] {
-      --vh-card-radius: 18px;
-      --vh-card-edge: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 10%));
-      box-shadow:
-        0 0 0 1px var(--vh-card-edge),
-        0 2px 4px light-dark(rgb(0 0 0 / 6%), transparent),
-        0 10px 24px -6px light-dark(rgb(0 0 0 / 18%), transparent);
-
-      &:has(textarea:focus-visible) {
-        --vh-card-edge: light-dark(rgb(0 0 0 / 22%), rgb(255 255 255 / 22%));
-      }
-
       &[data-positioned] {
         max-height: var(--vh-card-available-height);
         overflow-y: auto;

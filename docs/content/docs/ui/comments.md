@@ -539,7 +539,7 @@ Renders a `button` with `data-slot="comment-pin"`, with the author's avatar and 
 
 ### CommentSelectionBar
 
-The bar over selected text. Renders a `div` with `data-slot="comment-selection-bar"`. Each button has `data-slot="comment-selection-bar-action"` and `data-action="comment"` or `data-action="suggest"`. The package component shows each hint and key in a ui-sdk tooltip. The registry item and standalone overlay use a native `title`. The `comment-icon` and `suggest-icon` slots replace the Lucide icons.
+The bar over selected text. Renders a `div` with `data-slot="comment-selection-bar"`. Each button has `data-slot="comment-selection-bar-action"` and `data-action="comment"` or `data-action="suggest"`. The package component shows each hint and key in a ui-sdk tooltip. The registry item and standalone overlay use a native `title`. The `comment-icon` and `suggest-icon` slots replace the icons.
 
 #### Props
 
@@ -834,9 +834,23 @@ Every slot of [CommentThread](#commentthread). `extra`, `mention-item`, and `men
 | `group-header` | `{ group, threads }` | A row group heading. Replaces the text `group` returned. |
 | `list-actions` | | Buttons at the end of the list's top row, such as Close. |
 
+### CommentTrigger
+
+Use this control in a review toolbar or as a link to a page with comments on. The default bubble uses [MingCute](https://github.com/Richard9394/MingCute) `chat-1-line` and `chat-1-fill` (Apache-2.0). The default slot replaces the label. The `icon` and `count` slots replace the bubble and the open count. Pass an accessible name with `aria-label` when the action has a different name. A list toggle uses `aria-expanded`.
+
+#### Props
+
+| Prop | Type | Default | Description |
+| --- | --- | --- | --- |
+| `active` | `boolean` | | Pass the mode state to make this a toggle. The bubble fills when active. |
+| `count` | `number` | | Show how many comments are open. |
+| `unseen` | `number` | | Show new comments outside comment mode. |
+| `iconOnly` | `boolean` | `false` | Hide the label and keep the accessible name. |
+| `href` | `string` | | Open this URL as a link. Without a URL the control is a button. |
+
 ### CommentToolbar
 
-The comment, "Comment on page", and list buttons, and the people on the page. Its default slot adds your tools after them, such as an Edit link. The `mode-icon`, `list-icon`, and `page-icon` slots replace the Lucide icons. Renders a `div` with `data-slot="comment-toolbar"`.
+The comment, "Comment on page", and list buttons, and the people on the page. Set `hide-page-action` if your layer already offers a whole-page composer on mode entry. Its default slot adds your tools after them, such as an Edit link. The `mode-icon`, `list-icon`, and `page-icon` slots replace the icons. Renders a `div` with `data-slot="comment-toolbar"`.
 
 #### Props
 

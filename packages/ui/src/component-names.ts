@@ -33,6 +33,7 @@ const partFamilies = {
     "CommentSelectionBar",
     "CommentThread",
     "CommentToolbar",
+    "CommentTrigger",
   ],
   "connection-status": ["ConnectionStatus", "ConnectionStatusIndicator", "ConnectionStatusLabel"],
   marker: ["Marker", "MarkerContent", "MarkerIcon", "MarkerSeparator"],

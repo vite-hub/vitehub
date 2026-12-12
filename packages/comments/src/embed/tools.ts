@@ -11,7 +11,7 @@ import type { RestTransport } from "../rest-transport.ts"
 import type { CommentThread } from "../types.ts"
 import type { EmbedFrame } from "./protocol.ts"
 
-const commentsTool = { id: "comments", label: "Comments", icon: "i-lucide-message-square-text", script: "comments", param: "comment" }
+const commentsTool = { id: "comments", label: "Comments", icon: "i-vitehub-comments", script: "comments", param: "comment" }
 const consoleTool = { id: "console", label: "Console", icon: "i-lucide-layout-dashboard", script: "console" }
 const projectTool = { id: "projects", label: "Choose a team for Comments", icon: "", script: "projects" }
 const pill = {

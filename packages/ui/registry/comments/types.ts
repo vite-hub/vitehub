@@ -72,6 +72,7 @@ export type CommentListSlots = CommentRowSlots;
 
 export interface CommentToolbarProps {
   comments?: CommentsState;
+  hidePageAction?: boolean;
   people?: AvatarStackPerson[];
 }
 
@@ -80,4 +81,18 @@ export interface CommentToolbarSlots {
   "mode-icon"?: () => unknown;
   "list-icon"?: () => unknown;
   "page-icon"?: () => unknown;
+}
+
+export interface CommentTriggerProps {
+  active?: boolean;
+  count?: number;
+  unseen?: number;
+  iconOnly?: boolean;
+  href?: string;
+}
+
+export interface CommentTriggerSlots {
+  default?: () => unknown;
+  icon?: () => unknown;
+  count?: (scope: { count: number }) => unknown;
 }

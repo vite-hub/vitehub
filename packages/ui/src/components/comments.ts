@@ -1,3 +1,4 @@
+export { commentIconPath } from "../../registry/comments/comment-icon.ts";
 export * from "./comment-card.ts";
 export * from "./comment-card-composer.ts";
 export * from "./comment-composer.ts";

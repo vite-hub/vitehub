@@ -19,7 +19,7 @@
  */
 import { installMotion } from "@vite-hub/ui/motion/core"
 
-import { viteHubPageSvgIcon, viteHubPillMotion } from "./page-pill.ts"
+import { pageActionIcon, viteHubPillMotion } from "./page-pill.ts"
 import { viteHubPageToolsLinkParams, viteHubPageToolsQuery, viteHubPillButtonStyles } from "./page-tools-shared.ts"
 
 import type { ViteHubPageAccount } from "./page-tools-shared.ts"
@@ -30,8 +30,8 @@ export interface ViteHubPageMenuItem {
   id: string
   /** The text of the item, such as `Highlight`. */
   label: string
-  /** The path data of an icon in a 24 by 24 box that a 2px stroke draws, such as the `d` of a Lucide icon. */
-  icon?: string
+  /** A 24px SVG path drawn with a 2px stroke, or a solid path filled with the text color. */
+  icon?: string | { fill: string }
   /** The key that does the same, as the menu shows it, such as `B`. */
   keys?: string
   /**
@@ -89,8 +89,6 @@ ${menuStyles}
 .me b{color:var(--vitehub-pill-strong);font-weight:500}
 .me small{margin-top:2px;color:var(--vitehub-pill-muted);font-size:inherit}
 `
-
-const strokeIcon = (path: string) => viteHubPageSvgIcon("0 0 24 24", path, { fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round" })
 
 const morePath = "M5 12h.01M12 12h.01M19 12h.01"
 const checkPath = "M20 6 9 17l-5-5"
@@ -171,7 +169,7 @@ export function mountViteHubPageMenu(options: ViteHubPageAccountOptions): ViteHu
   button.setAttribute("aria-expanded", "false")
   button.setAttribute("aria-controls", menu.id)
   button.setAttribute("popovertarget", menu.id)
-  button.append(strokeIcon(morePath))
+  button.append(pageActionIcon(morePath))
 
   const fixed: Node[] = []
   if (account) {
@@ -223,7 +221,7 @@ export function mountViteHubPageMenu(options: ViteHubPageAccountOptions): ViteHu
       if (index > 0) nodes.push(Object.assign(document.createElement("hr"), { role: "separator" }))
       for (const { key, entry } of group) {
         const { item } = menuItem("", entry.label)
-        if (entry.icon) item.prepend(strokeIcon(entry.icon))
+        if (entry.icon) item.prepend(pageActionIcon(entry.icon))
         item.dataset.item = entry.id
         setDisabled(item, entry)
         buttons.set(item, key)
@@ -235,7 +233,7 @@ export function mountViteHubPageMenu(options: ViteHubPageAccountOptions): ViteHu
         if (entry.checked || entry.keys) {
           const end = document.createElement("span")
           end.className = "end"
-          if (entry.checked) end.append(strokeIcon(checkPath))
+          if (entry.checked) end.append(pageActionIcon(checkPath))
           if (entry.keys) end.append(Object.assign(document.createElement("kbd"), { textContent: entry.keys }))
           item.append(end)
         }
