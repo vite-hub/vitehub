@@ -20,6 +20,11 @@ catalog:
   vite-doctor: 0.3.3
   wrangler: 4.170.0
 
+# Rolldown's WASI binding is the one WebContainers run. A test in `vite-hub` builds with it.
+supportedArchitectures:
+  cpu:
+    - current
+    - wasm32
 catalogMode: prefer
 linkWorkspacePackages: true
 preferWorkspacePackages: true
