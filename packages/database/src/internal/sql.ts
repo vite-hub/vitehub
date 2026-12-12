@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs"
 import { createRequire } from "node:module"
 
-import { createClient } from "@libsql/client"
 import { join } from "pathe"
 
 import { createD1Query } from "./d1-migrations.ts"
@@ -62,9 +61,9 @@ export async function openSqlConnection(database: ResolvedDrizzleDatabaseConfig,
     case "local":
       if (target.path === ":memory:") return { problem: "It uses an in-memory SQLite URL, which a separate process cannot reach. Use a file-backed SQLite URL." }
       if (!existsSync(target.path)) return { missing: description }
-      return { connection: openLibsql({ url: `file:${target.path}` }, description) }
+      return { connection: await openLibsql({ url: `file:${target.path}` }, description) }
     case "libsql":
-      return { connection: openLibsql({ authToken: target.authToken, url: target.url }, description) }
+      return { connection: await openLibsql({ authToken: target.authToken, url: target.url }, description) }
     case "d1-proxy":
       return { connection: openD1(createD1Query({ proxy: { token: target.token, url: target.url } }, problem => new Error(problem), options.fetch), description) }
     case "d1": {
@@ -84,7 +83,8 @@ function toObjectRows(columns: readonly string[], rows: ArrayLike<unknown>[]): A
   return rows.map(row => Object.fromEntries(columns.map((column, index) => [column, row[index]])))
 }
 
-function openLibsql(config: { authToken?: string, url: string }, target: string): SqlConnection {
+async function openLibsql(config: { authToken?: string, url: string }, target: string): Promise<SqlConnection> {
+  const { createClient } = await import("@libsql/client")
   const client = createClient(config)
   return {
     close: async () => client.close(),

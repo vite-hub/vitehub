@@ -10,6 +10,8 @@ import {
   supportLevel,
   supportMatrixCatalogHosts,
   supportMatrixGroups,
+  supportMatrixGroupsForRows,
+  supportMatrixHosts,
 } from "../app/data/support-matrix";
 
 const catalogGroups = ["server-primitives", "application-features"] as const;
@@ -31,6 +33,35 @@ function generatedTable(page: string, anchor: string): string | undefined {
 }
 
 describe("support matrix and feature catalog", () => {
+  it("scopes the Agents landing to the Agent row", () => {
+    const landing = readFileSync(resolve(import.meta.dirname, "../content/docs/agents/index.md"), "utf8");
+    const rows = /^::support-matrix\{rows="([^"]+)"\}$/m.exec(landing)?.[1];
+    expect(rows).toBe("agent");
+    const selected = supportMatrixGroupsForRows(rows).flatMap((group) => group.rows);
+    expect(selected.map((row) => row.id)).toEqual(["agent"]);
+  });
+
+  it("scopes the Gateways landing to Gateway support on every host", () => {
+    const landing = readFileSync(resolve(import.meta.dirname, "../content/docs/gateways/index.md"), "utf8");
+    const rows = /^::support-matrix\{rows="([^"]+)"\}$/m.exec(landing)?.[1];
+    expect(rows).toBe("gateways");
+    const selected = supportMatrixGroupsForRows(rows).flatMap((group) => group.rows);
+    expect(selected.map((row) => row.id)).toEqual(["gateways"]);
+    for (const { id } of supportMatrixHosts) {
+      expect(selected[0]?.values[id]).toMatchObject({ status: "package", display: "HTTP API" });
+    }
+    expect(selected[0]?.values.cloudflare.detail).toContain("Worker binding credentials");
+    expect(supportMatrixGroupsForRows()).toBe(supportMatrixGroups);
+  });
+
+  it.each(["gateways, kv,queue", "gateways kv queue"])(
+    "scopes the matrix to multiple rows: %s",
+    (rows) => {
+      const selected = supportMatrixGroupsForRows(rows).flatMap((group) => group.rows);
+      expect(selected.map((row) => row.id).sort()).toEqual(["gateways", "kv", "queue"]);
+    },
+  );
+
   it("has one row for every catalog feature", () => {
     const ids = catalogRows().map((row) => rowFeatures[row.id] ?? row.id);
     expect(ids.sort()).toEqual([...featureIds].sort());
