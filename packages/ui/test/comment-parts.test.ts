@@ -187,11 +187,16 @@ describe("composer mentions", () => {
     expect(wrapper.findComponent(CommentComposer).emitted("update:mentions")?.at(-1)).toEqual([["sofia"]]);
   });
 
-  it.each(["F.P. Silva", "F. P. Silva"])("completes @fp as %s and submits the selected id", async (name) => {
+  it.each([
+    ["@fp", "F.P. Silva"],
+    ["@fp", "F. P. Silva"],
+    ["@p.", "F. P. Silva"],
+    ["@fp", "Dr. F. P. Silva"],
+  ])("completes %s as %s and submits the selected id", async (query, name) => {
     const reviewer = { id: "reviewer", name };
     const wrapper = keep(mount(CommentCardComposer, { attachTo: document.body, global, props: { users: async () => [reviewer] } }));
     const field = wrapper.get("textarea");
-    await field.setValue("@fp");
+    await field.setValue(query);
     await flushPromises();
     expect(wrapper.get("[role=option]").text()).toContain(name);
     await field.trigger("keydown", { key: "Enter" });
