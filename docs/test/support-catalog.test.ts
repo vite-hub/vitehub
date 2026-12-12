@@ -42,7 +42,18 @@ describe("support matrix and feature catalog", () => {
     const groups = supportMatrixGroupsForRows(rows);
     expect(groups.flatMap((group) => group.rows.map((row) => row.id))).toEqual(["observability"]);
     expect(groups).toHaveLength(1);
+    expect(readFileSync(supportPage, "utf8")).toMatch(/^::support-matrix\r?$/m);
     expect(supportMatrixGroupsForRows()).toEqual(supportMatrixGroups);
+  });
+
+  it("scopes the Content landing to the Content row", () => {
+    const landing = readFileSync(
+      resolve(import.meta.dirname, "../content/docs/content/index.md"),
+      "utf8",
+    );
+    const rows = /^::support-matrix\{rows="([^"]+)"\}$/m.exec(landing)?.[1];
+    const selected = supportMatrixGroupsForRows(rows).flatMap((group) => group.rows);
+    expect(selected.map((row) => row.id)).toEqual(["content"]);
   });
 
   it("scopes the Agents landing to the Agent row", () => {
