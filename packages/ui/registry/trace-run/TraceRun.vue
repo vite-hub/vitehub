@@ -14,7 +14,8 @@ import {
   TraceLine,
   TraceTitle,
 } from "../trace/index.ts";
-import { attributesOf, describeStatus, lineStatus, payloadText } from "./format.ts";
+import { payloadText } from "../../../internal/src/payload-text.ts";
+import { attributesOf, describeStatus, lineStatus } from "./format.ts";
 import type { TraceRunData, TraceRunSlots } from "./types.ts";
 
 defineOptions({ name: "TraceRun" });

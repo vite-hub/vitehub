@@ -1,4 +1,4 @@
-import { consoleDuration } from "../../client/format.ts";
+import { consoleDuration } from "../../client/format.js";
 import { computed, defineComponent, h, type PropType } from "vue";
 import type { AgentInvocationView } from "./types.ts";
 import {

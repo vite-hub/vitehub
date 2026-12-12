@@ -52,6 +52,7 @@ export default defineConfig({
       "src/provision.ts",
       "src/provision-state.ts",
       "src/paths.ts",
+      "src/payload-text.ts",
       "src/playground.ts",
       "src/presets.ts",
       "src/process-sweep.ts",

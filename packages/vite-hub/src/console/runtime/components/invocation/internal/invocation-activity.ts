@@ -1,7 +1,7 @@
+import { payloadText } from "../../../client/format.js";
 import type { TraceEventLogEntry } from "@vite-hub/runtime";
 import type { AgentInvocationView, AgentToolInspection } from "../types.ts";
 import { inputAttachmentsBody, inputAttachmentsObservation, inputAttachmentsTitle } from "./input-attachments.ts";
-import { payloadText } from "./payload-text.ts";
 
 type InvocationActivityKind =
   | "action"
@@ -119,7 +119,7 @@ function messageText(value: unknown): string | undefined {
     const item = record(part);
     if (typeof item?.text === "string") return [item.text];
     if (item?.type === "image" && typeof item.url === "string" && /^(https?:\/\/|\/(?!\/))/.test(item.url)) {
-      const name = typeof item.name === "string" ? item.name.replace(/[\[\]\r\n]/g, "") : "Attachment";
+      const name = typeof item.name === "string" ? item.name.replace(/[[\]\r\n]/g, "") : "Attachment";
       const url = item.url.replace(/[<>\r\n]/g, "");
       return [`\n\n![${name}](<${url}>)\n\n`];
     }

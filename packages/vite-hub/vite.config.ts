@@ -566,7 +566,6 @@ export default defineConfig({
         { from: "src/console/runtime/components/console-sidebar-item.vue", to: "dist/console/runtime/components" },
         { from: "src/console/runtime/components/console-app-logo.vue", to: "dist/console/runtime/components" },
         { from: "src/console/runtime/components/console-app-crumb.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/client/format.ts", to: "dist/console/runtime/client" },
         { from: "src/console/runtime/client/markdown-fields.ts", to: "dist/console/runtime/client" },
         { from: "src/console/runtime/client/references.ts", to: "dist/console/runtime/client" },
         { from: "src/console/runtime/components/console-reference-field.vue", to: "dist/console/runtime/components" },

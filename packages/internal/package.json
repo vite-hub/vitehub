@@ -218,6 +218,11 @@
       "import": "./dist/paths.js",
       "default": "./dist/paths.js"
     },
+    "./payload-text": {
+      "types": "./dist/payload-text.d.ts",
+      "import": "./dist/payload-text.js",
+      "default": "./dist/payload-text.js"
+    },
     "./process-sweep": {
       "types": "./dist/process-sweep.d.ts",
       "import": "./dist/process-sweep.js",

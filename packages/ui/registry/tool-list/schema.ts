@@ -1,4 +1,4 @@
-import { payloadText } from "../../src/internal/payload-text.ts";
+import { payloadText } from "../../../internal/src/payload-text.ts";
 
 export interface SchemaField {
   name: string;
