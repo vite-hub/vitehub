@@ -66,6 +66,8 @@ export interface SendToMemberEndpointOptions {
   hosts?: readonly string[]
   /** Seal the body at rest and omit it from delivery inspection. */
   sealBody?: boolean
+  /** Keep a cancelled or exhausted delivery as the result for this key, as Events does. */
+  keepTerminal?: boolean
   /** A preallocated unique delivery ID, for correlating a durable record before sending. */
   deliveryId?: string
 }
@@ -306,9 +308,11 @@ export async function sendToMemberEndpoint(owner: string, body: unknown, options
     }
     const now = Date.now()
     await pruneWebhookDeliveries(installed, now)
-    const recorded = await store.recordOnce({ id: options.deliveryId ?? createDeliveryId(), webhook, owner: endpoint.owner, key: options.key, event: options.event, body: json, dueAt: now, now })
+    const recorded = await store.recordOnce({ id: options.deliveryId ?? createDeliveryId(), webhook, owner: endpoint.owner, key: options.key, event: options.event, body: json, dueAt: now, now, keepTerminal: options.keepTerminal })
     const done = target ? "sent" : "inbox"
     if (recorded.state === "sent") return [undefined, { id: recorded.id, status: done }]
+    if (recorded.state === "dead") return [undefined, { id: recorded.id, status: "failed" }]
+    if (recorded.state === "cancelled") return [undefined, { id: recorded.id, status: "cancelled" }]
     if (!recorded.created && recorded.state !== "sending") return [undefined, { id: recorded.id, status: "pending" }]
     return await deliverMemberDelivery(installed, { ...recorded, webhook }, target, { takeOver: !recorded.created })
   }

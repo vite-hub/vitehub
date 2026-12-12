@@ -77,9 +77,13 @@ Each send is a delivery in `vitehub_webhook_deliveries`, with `webhook` set to `
 
 ## Member subscriptions
 
+HTTP 410 stops delivery. On HTTP 429 or 503, Webhooks respects a `Retry-After` delay in seconds or an HTTP date. An early Queue job waits for the due time without spending an attempt.
+
 An app can send its events to members, and keep the decision of who may receive what. Webhooks is only the ledger of the attempts: it stores, signs, queues, retries, and shows each one. The app owns the subscriptions, the quotas, and the permissions.
 
-```ts [server/plugins/subscriptions.ts]
+In this example, the app’s `canRead` checks the current user’s access to the resource and `endpointIdsFor` looks up matching subscriptions.
+
+```ts [server/plugins/subscriptions.ts] fragment
 import { configureMemberSubscriptions } from 'vite-hub/webhooks'
 
 export default () => configureMemberSubscriptions({
@@ -101,7 +105,7 @@ export default () => configureMemberSubscriptions({
 | `trustedHosts` | The exact hosts that a member post may use. A host matches itself only. With `authorize` on Cloudflare Workers, which cannot resolve names, no host passes without it. Posts never follow redirects. |
 | `events` | `matches(name)` says which events the app takes, and `endpoints(event)` returns the endpoint ids that get one now. |
 
-`authorize` answers `{ action: "allow" }`, which may add the current `url` with its `secret`, or a new `body`. It can answer `{ action: "cancel", reason }`, which ends the delivery as `cancelled` and posts nothing. It can also answer `{ action: "defer", delayMs }`, which keeps it pending with no attempt spent. A callback that throws counts as `defer`. A request has `phase`, `endpoint` with no URL or secret, `event`, `delivery`, and the opened `body`.
+`authorize` answers `{ action: "allow" }`, which may add the current `url` with its `secret`, or a new `body`. It can answer `{ action: "cancel", reason }`, which ends the delivery as `cancelled` and posts nothing. It can also answer `{ action: "defer", delayMs }`, which keeps it pending with no attempt spent. A callback that throws counts as `defer`. Deferral requires Queue. Without Queue or if scheduling fails, the delivery is cancelled without posting. A request has `phase`, `endpoint` with no URL or secret, `event`, `delivery`, and the opened `body`.
 
 Each event is one delivery per endpoint and event id, with the body sealed at rest. `sendMemberEvent(owner, endpointId, event)` sends one by hand with the same key. A plugin that subscribes members adds `events: true` next to `memberEndpoints: true` in `vitehub.webhooks`, so the build turns Events on. Without `configureMemberSubscriptions()`, member endpoints work as before.
 

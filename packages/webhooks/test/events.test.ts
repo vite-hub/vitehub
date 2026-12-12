@@ -21,6 +21,7 @@ let client: Client
 let wakes: WebhookWake[] = []
 let posts: Array<{ url: string, headers: Headers, body: string }> = []
 let statuses: number[] = []
+let retryAfter: string | undefined
 let checks: MemberAuthorizeRequest[] = []
 let answer: (request: MemberAuthorizeRequest) => MemberAuthorization
 
@@ -80,6 +81,7 @@ beforeEach(async () => {
   wakes = []
   posts = []
   statuses = []
+  retryAfter = undefined
   checks = []
   answer = () => ({ action: "allow" })
   process.env.VITEHUB_WEBHOOKS_KEY = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
@@ -90,11 +92,12 @@ beforeEach(async () => {
   vi.stubGlobal("fetch", async (input: string | URL, init: RequestInit) => {
     const request = new Request(input, init)
     posts.push({ url: request.url, headers: request.headers, body: await request.text() })
-    return new Response("ok", { status: statuses.shift() ?? 202 })
+    return new Response("ok", { status: statuses.shift() ?? 202, headers: retryAfter ? { "retry-after": retryAfter } : {} })
   })
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   configureMemberSubscriptions(undefined)
   vi.unstubAllGlobals()
   delete process.env.VITEHUB_WEBHOOKS_KEY
@@ -172,6 +175,35 @@ describe("member subscriptions", () => {
     expect((await listWebhookDeliveries())[1]).toEqual([expect.objectContaining({ state: "cancelled", lastError: "not authorized: not your document" })])
   })
 
+  it.each([429, 503])("honors Retry-After after HTTP %i without spending an early retry", async (status) => {
+    install()
+    await subscribe()
+    vi.useFakeTimers({ toFake: ["Date"] })
+    const start = Date.UTC(2026, 0, 1)
+    vi.setSystemTime(start)
+    statuses = [status]
+    retryAfter = status === 429 ? "600" : new Date(start + 600_000).toUTCString()
+    await emit(event({ name: "review.approved" }))
+    vi.setSystemTime(start + 10_000)
+    await deliverWebhookWake(wakes[0])
+    expect(posts).toHaveLength(1)
+    expect((await listWebhookDeliveries())[1]).toMatchObject([{ state: "pending", attempts: 1, dueAt: start + 600_000 }])
+    vi.setSystemTime(start + 600_000)
+    await deliverWebhookWake(wakes.at(-1))
+    expect(posts).toHaveLength(2)
+    expect((await listWebhookDeliveries())[1]).toMatchObject([{ state: "sent", attempts: 2 }])
+  })
+
+  it("stops after HTTP 410 even if the recovery job runs", async () => {
+    install()
+    await subscribe()
+    statuses = [410]
+    await emit(event({ name: "review.approved" }))
+    await deliverWebhookWake(wakes[0])
+    expect(posts).toHaveLength(1)
+    expect((await listWebhookDeliveries())[1]).toMatchObject([{ state: "dead", lastStatus: 410, attempts: 1 }])
+  })
+
   it("stops a queued retry when the member lost access", async () => {
     install()
     await subscribe()
@@ -212,13 +244,85 @@ describe("member subscriptions", () => {
   it("defers without spending an attempt, then posts when access is back", async () => {
     install()
     await subscribe()
-    answer = () => ({ action: "defer", delayMs: 5000 })
+    vi.useFakeTimers({ toFake: ["Date"] })
+    const start = Date.now()
+    answer = () => ({ action: "defer", delayMs: 60_000 })
     await emit(event({ name: "review.approved" }))
     expect(posts).toHaveLength(0)
     const [, [deferred]] = await listWebhookDeliveries() as [undefined, Array<{ id: string, state: string, attempts: number }>]
     expect(deferred).toMatchObject({ state: "pending", attempts: 0 })
     answer = () => ({ action: "allow" })
+    vi.setSystemTime(start + 10_000)
+    await deliverWebhookWake(wakes[0])
+    expect(posts).toHaveLength(0)
+    expect((await getWebhookDelivery(deferred!.id))[1]).toMatchObject({ state: "pending", attempts: 0 })
+    vi.setSystemTime(start + 60_000)
     for (const wake of wakes.slice()) await deliverWebhookWake(wake)
+    expect(posts).toHaveLength(1)
+  })
+
+  it("cancels a deferral when there is no Queue", async () => {
+    const db = drizzle({ client })
+    installWebhooks({ webhooks: {}, store: createDrizzleWebhookStore(db), endpoints: createDrizzleWebhookEndpointStore(db) })
+    await subscribe()
+    answer = () => ({ action: "defer" })
+    await emit(event({ name: "review.approved" }))
+    expect((await listWebhookDeliveries())[1]).toMatchObject([{ state: "cancelled", lastError: expect.stringContaining("Queue") }])
+    expect(posts).toHaveLength(0)
+  })
+
+  it("applies delay, target and body on the actual flush attempt", async () => {
+    install()
+    const endpoint = await subscribe()
+    vi.useFakeTimers({ toFake: ["Date"] })
+    const caller = { caller: { id: endpoint.owner } }
+    statuses = [503]
+    const [, sent] = await sendMemberEvent(endpoint.owner, endpoint.id, event({ name: "review.approved" }))
+    answer = () => ({ action: "defer", delayMs: 60_000 })
+    expect((await flushWebhookDelivery(sent!.id, caller))[1]).toMatchObject({ state: "pending", dueAt: Date.now() + 60_000 })
+    answer = ({ phase }) => phase === "flush" ? { action: "allow", url: `https://${host}/flush`, secret: "moved", body: { redacted: true } } : { action: "cancel" }
+    expect((await flushWebhookDelivery(sent!.id, caller))[1]).toMatchObject({ state: "sent" })
+    for (const wake of wakes.slice()) await deliverWebhookWake(wake)
+    expect(posts).toHaveLength(2)
+    expect(posts[1]).toMatchObject({ url: `https://${host}/flush`, body: '{"redacted":true}' })
+    expect(await verified(posts[1]!, "moved")).toBe(true)
+  })
+
+  it("keeps terminal member and app deliveries after a partial fan-out error", async () => {
+    const store = install(["review.approved"])
+    const endpoint = await subscribe()
+    const record = store.recordOnce
+    let broken = true
+    store.recordOnce = async (send) => {
+      if (broken && send.webhook === "invoices") throw new Error("temporarily unavailable")
+      return await record(send)
+    }
+    const input = event({ name: "review.approved" })
+    answer = () => ({ action: "cancel" })
+    await expect(emit(input)).rejects.toThrow("temporarily unavailable")
+    answer = () => ({ action: "allow" })
+    broken = false
+    await emit(input)
+    const [invoice] = await store.list({ webhook: "invoices" })
+    const claim = await store.claim(invoice!.id, invoice!.revision, Date.now(), 0)
+    await store.failed(claim!, { status: 503, error: "down" }, Date.now(), true)
+    await emit(input)
+    for (const wake of wakes.slice()) await deliverWebhookWake(wake)
+    expect(await store.list({ webhook: `@${endpoint.id}` })).toMatchObject([{ state: "cancelled" }])
+    expect(await store.list({ webhook: "invoices" })).toMatchObject([{ state: "dead" }])
+    expect(posts).toHaveLength(0)
+  })
+
+  it("checks the effective host after the policy replaces a retired destination", async () => {
+    install()
+    const endpoint = await subscribe()
+    const migrated = "203.0.113.11"
+    configureMemberSubscriptions({ trustedHosts: [migrated], authorize: () => ({ action: "allow", url: `https://${migrated}/moved`, secret: "changed" }) })
+    await sendMemberEvent(endpoint.owner, endpoint.id, event({ name: "review.approved" }))
+    expect(posts[0]?.url).toBe(`https://${migrated}/moved`)
+    configureMemberSubscriptions({ trustedHosts: [migrated], authorize: () => ({ action: "allow" }) })
+    const [, refused] = await sendMemberEvent(endpoint.owner, endpoint.id, event({ name: "review.approved", id: "evt_2" }))
+    expect(refused?.status).toBe("failed")
     expect(posts).toHaveLength(1)
   })
 

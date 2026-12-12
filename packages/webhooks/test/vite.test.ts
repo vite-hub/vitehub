@@ -63,6 +63,12 @@ describe("Events at build time", () => {
     expect(unreadable.plugin.vitehub.events).toBe(true)
   })
 
+  it.each(["defineWebhook(options)", "defineWebhook({ events: ['forms.submit'], ...defaults })", "defineWebhook({ ...defaults })", "makeWebhook()"])("keeps Events on when the definition is opaque: %s", async (definition) => {
+    const root = await project({ "server/webhooks/a.ts": `export default ${definition}` })
+    const plugin = hubWebhooks({ database: true, queue: true })
+    expect(await plugin.vitehub.discoverEvents({ projectRoot: root, root })).toBe(true)
+  })
+
   it("turns Events on for a plugin that subscribes members, with no files", async () => {
     const root = await project()
     const subscriber = { name: "fixture-subscribe", vitehub: { webhooks: { memberEndpoints: true, events: true, reason: "Sends activity to members." } } }

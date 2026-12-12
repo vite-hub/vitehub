@@ -87,8 +87,10 @@ export function readWebhookVariableNames(source: string, file?: string): { url?:
  */
 export function readWebhookEventNames(source: string, file?: string): string[] {
   const options = findDefaultExportCall(scanModule(source, file), ["defineWebhook"])?.options
-  const property = options && objectProperties(options).findLast(property => property.key === "events" || property.key === undefined)
-  if (!property || property.key !== "events") return []
+  if (!options) return ["<dynamic>"]
+  const property = objectProperties(options).findLast(property => property.key === "events" || property.key === undefined)
+  if (!property) return []
+  if (property.key === undefined) return ["<dynamic>"]
   const value = property.value ? staticValue(property.value) : dynamic
   if (value === dynamic || !Array.isArray(value)) return ["<dynamic>"]
   return value.filter((name): name is string => typeof name === "string")
@@ -351,6 +353,7 @@ export function hubWebhooks(options: HubWebhooksOptions = {}): Plugin & {
     operations: OperationContributions
     /** Turns on Events when a webhook or a subscription takes one, with no file in `server/events/`. */
     readonly events: boolean
+    discoverEvents: (context: ContributionContext) => Promise<boolean>
   }
 } {
   const imports: WebhooksImports = { ...defaultImports, ...options.imports }
@@ -379,6 +382,7 @@ export function hubWebhooks(options: HubWebhooksOptions = {}): Plugin & {
         : [],
     },
     vitehub: {
+      discoverEvents: async context => (await usage(context)).events,
       get events() {
         return eventsOn
       },

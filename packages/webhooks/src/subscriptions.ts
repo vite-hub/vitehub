@@ -37,7 +37,7 @@ export interface MemberAuthorizeRequest {
 /**
  * The answer of `authorize`. `allow` may replace the target (`url` with `secret`) or the `body` with their current
  * values. `cancel` ends the delivery as `cancelled`. `defer` keeps it pending and tries `delayMs` later, 60 seconds by
- * default, with no attempt spent. A callback that throws counts as `defer`.
+ * default, with no attempt spent. A callback that throws counts as `defer`. Without Queue a deferral cancels.
  */
 export type MemberAuthorization =
   | { action: "allow", url?: string, secret?: string, body?: unknown }
@@ -93,7 +93,7 @@ async function decide(policy: MemberSubscriptionPolicy, request: MemberAuthorize
     return await policy.authorize?.(request) ?? { action: "cancel", reason: "the app gave no answer" }
   }
   catch (error) {
-    console.error("[vitehub] The member authorization failed. Webhooks keeps the delivery for later.", error)
+    console.error("[vitehub] The member authorization failed.", error)
     return { action: "defer" }
   }
 }
@@ -109,7 +109,7 @@ export type MemberGate =
  */
 export async function gateMemberClaim(installed: InstalledWebhooks, claim: WebhookDelivery, phase: MemberAuthorizePhase): Promise<MemberGate> {
   const policy = memberSubscriptionPolicy()
-  if (!policy?.authorize) return { go: true }
+  if (!policy?.authorize) return { go: true, hosts: policy?.trustedHosts }
   const { store } = installed
   const cancel = async (reason: string): Promise<MemberGate> => {
     await store.cancelClaimed(claim, reason, Date.now())
@@ -128,9 +128,14 @@ export async function gateMemberClaim(installed: InstalledWebhooks, claim: Webho
   if (decision.action === "cancel") return await cancel(`not authorized: ${reasonText(decision.reason)}`)
   if (decision.action === "defer") {
     const delayMs = Math.min(maxDeferMs, Math.max(1000, decision.delayMs ?? defaultDeferMs))
-    await store.release(claim, Date.now() + delayMs, Date.now())
+    if (!installed.wake) return await cancel("deferred authorization requires Queue")
     const wakeError = await wake(installed, claim, delayMs)
-    return { go: false, status: "pending", ...wakeError ? { wakeError } : {} }
+    if (wakeError) {
+      await store.cancelClaimed(claim, "Queue could not schedule the deferred authorization", Date.now())
+      return { go: false, status: "cancelled", wakeError }
+    }
+    await store.release(claim, Date.now() + delayMs, Date.now())
+    return { go: false, status: "pending" }
   }
   const hosts = policy.trustedHosts ?? (isWorkers() ? [] : undefined)
   const replaced = decision.url !== undefined || decision.secret !== undefined
@@ -157,21 +162,6 @@ export async function authorizeMemberCreate(endpoint: MemberEndpoint): Promise<R
   return webhooksErrors.WEBHOOKS_MEMBER_DENIED({ reason: decision.action === "cancel" ? reasonText(decision.reason) : "the app could not confirm access now" })
 }
 
-/** Asks the app before a flush makes a pending member delivery due. `"hold"` leaves it as it is. */
-export async function authorizeMemberFlush(installed: InstalledWebhooks, delivery: WebhookDelivery, endpoint: MemberEndpoint): Promise<"go" | "cancel" | "hold"> {
-  const policy = memberSubscriptionPolicy()
-  if (!policy?.authorize) return "go"
-  let body: unknown = delivery.body
-  const sealed = sealedMemberBody(delivery)
-  if (sealed !== undefined) {
-    const [error, opened] = await unsealWebhooksText(memberBodyLabel(delivery.webhook, delivery.event), sealed, installed.developmentKey)
-    if (error) return "cancel"
-    body = JSON.parse(opened)
-  }
-  const decision = await decide(policy, { phase: "flush", endpoint, event: delivery.event, delivery: { id: delivery.id, key: delivery.key }, body })
-  return decision.action === "allow" ? "go" : decision.action === "cancel" ? "cancel" : "hold"
-}
-
 function eventBody(event: Pick<HubPackageEvent, "id" | "name" | "data" | "emittedAt">): { id: string, event: string, occurredAt: number, data: unknown } {
   return { id: event.id, event: event.name, occurredAt: event.emittedAt, data: event.data }
 }
@@ -182,8 +172,8 @@ async function deliverToWebhooks(installed: InstalledWebhooks, event: HubPackage
     if (!definition.events.includes(event.name)) continue
     try {
       const now = Date.now()
-      const recorded = await installed.store.recordOnce({ id: createDeliveryId(), webhook: name, key: event.id, event: event.name, body: text, dueAt: now, now })
-      if (recorded.state === "sent") continue
+      const recorded = await installed.store.recordOnce({ id: createDeliveryId(), webhook: name, key: event.id, keepTerminal: true, event: event.name, body: text, dueAt: now, now })
+      if (recorded.state !== "pending") continue
       const wakeError = await wake(installed, { ...recorded, webhook: name }, 0)
       if (wakeError) errors.push(wakeError)
     }
@@ -209,8 +199,7 @@ async function deliverToMembers(installed: InstalledWebhooks, policy: MemberSubs
  * the same event returns the delivery of the first. It asks `authorize` before the post, as every member send does.
  */
 export function sendMemberEvent(owner: string, endpointId: string, event: Pick<HubPackageEvent, "id" | "name" | "data" | "emittedAt">): ReturnType<typeof sendToMemberEndpoint> {
-  const hosts = memberSubscriptionPolicy()?.trustedHosts
-  return sendToMemberEndpoint(owner, eventBody(event), { event: event.name, key: event.id, endpointId, sealBody: true, ...hosts ? { hosts } : {} })
+  return sendToMemberEndpoint(owner, eventBody(event), { event: event.name, key: event.id, endpointId, sealBody: true, keepTerminal: true })
 }
 
 async function handleHubEvent(event: HubPackageEvent): Promise<void> {
