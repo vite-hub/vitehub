@@ -2,6 +2,7 @@ import { createError } from "nitro/h3"
 
 import { isPlainObject } from "@vite-hub/internal/object"
 
+import { emitBlobUpload } from "./internal/upload-event.ts"
 import { ensureBlob, ensureBlobSize, ensureBlobType, ensureMaxBytes } from "./ensure.ts"
 import { blobErrorDiagnostics } from "./error-diagnostics.ts"
 import { eventRequest } from "./internal/event-request.ts"
@@ -411,6 +412,7 @@ async function completeDirectUpload(
       throw error
     }
   }
+  await emitBlobUpload(object, error => console.warn(`[vitehub] Blob stored ${object.pathname} but could not save its upload event: ${error instanceof Error ? error.message : String(error)}`))
   await options.onCompleted?.(object, request)
   return [undefined, [object]]
 }

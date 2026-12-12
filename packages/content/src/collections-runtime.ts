@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { randomUUID } from "node:crypto"
 import { titleCase } from "./title-case.ts"
-
+import { publishedDocuments } from "./publish-event.ts"
 import { array, defineCollection } from "@vite-hub/source"
 import { ViteHubError } from "@vite-hub/runtime"
 import { isWorkspaceConflict, registerWorkspaceKV, registerWorkspacePlugin, resolveWorkspaceStoreTarget, openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
@@ -2365,7 +2365,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
             metadata: commitMetadata,
           }))
           const affected = [...new Set(documents.map(document => document.collection))]
-          for (const listener of publishListeners) await listener(affected)
+          await publishedDocuments(publishListeners, affected, documents.map(({ collection, id, locale }) => requireCollection(collection).pathFor(id, locale)), revision.id)
           return { revision, documents }
         }
         if (!retained.openPullRequest) {

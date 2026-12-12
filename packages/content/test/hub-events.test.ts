@@ -1,0 +1,62 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { createClient } from "@libsql/client"
+import { sql } from "drizzle-orm"
+import { drizzle } from "drizzle-orm/libsql"
+import * as v from "valibot"
+import { afterEach, expect, it } from "vitest"
+
+import { installHubEventEmitter } from "@vite-hub/runtime/internal/hub-events"
+import { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
+import { registerWorkspace } from "@vite-hub/workspace/test"
+
+import { createDriver } from "../../blob/src/drivers/fs.ts"
+import { createBlobStorage } from "../../blob/src/storage.ts"
+import { documents } from "../src/collections.ts"
+import { defineContent } from "../src/index.ts"
+
+const migration = await readFile(new URL("../../workspace/test/fixtures/history.sql", import.meta.url), "utf8")
+const cleanup: Array<() => Promise<void> | void> = []
+const emitted: { name: string, data: unknown }[] = []
+
+afterEach(async () => {
+  installHubEventEmitter(undefined)
+  emitted.length = 0
+  for (const dispose of cleanup.splice(0).reverse()) await dispose()
+})
+
+async function setup() {
+  installHubEventEmitter({
+    listens: () => true,
+    emit: async (name, data) => { emitted.push({ name, data }) },
+    stage: async () => ({ statements: [] }),
+  })
+  const root = await mkdtemp(join(tmpdir(), "vitehub-content-events-"))
+  cleanup.push(() => rm(root, { recursive: true, force: true }))
+  const client = createClient({ url: `file:${join(root, "history.sqlite")}` })
+  cleanup.push(() => client.close())
+  const database = drizzle({ client })
+  for (const statement of migration.split(";").filter(statement => statement.trim())) await database.run(sql.raw(statement))
+  const blob = createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") }))
+  registerWorkspace("events-site", { store: createBlobDatabaseWorkspaceStore({ blob, database, workspace: "events-site" }) })
+  const content = defineContent({ workspace: "events-site", collections: { posts: documents({ path: "posts/**/*.md", fields: { title: v.string() } }) }, logger: false })
+  cleanup.push(() => content.dispose())
+  return content
+}
+
+it("emits content.publish once for each published document and nothing for a draft or an empty publish", async () => {
+  const content = await setup()
+  await content.collection("posts").save("first", { data: { title: "Private title" }, body: "Secret draft.\n" })
+  expect(emitted).toEqual([])
+  await content.publish()
+  await content.publish()
+  expect(emitted).toEqual([{ name: "content.publish", data: { path: "posts/first.md" } }])
+})
+
+it("emits nothing for a publish that conflicts", async () => {
+  const content = await setup()
+  await content.collection("posts").save("first", { data: { title: "A" }, body: "x\n" })
+  await expect(content.publish({ ifHead: "0".repeat(64) })).rejects.toThrow()
+  expect(emitted).toEqual([])
+})

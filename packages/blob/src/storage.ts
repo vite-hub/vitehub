@@ -28,6 +28,7 @@ import { edgeCacheKey, keepInEdgeCache, matchEdgeCache } from "./internal/edge-c
 import isBlob from "./internal/is-blob.ts"
 import { readDerivedHeader } from "./internal/derived-header.ts"
 import { withHostPathnameLimits } from "./internal/host-limits.ts"
+import { emitBlobUpload } from "./internal/upload-event.ts"
 import { assertValidPathname, checkBlobPath, checkPathname, decodePathname, isInternalPath, isReservedPath, pathnameIssue, resolvedParts } from "./internal/pathname.ts"
 import { blobSizeToBytes } from "./internal/size.ts"
 import { createBlobMedia } from "./media/records.ts"
@@ -62,7 +63,10 @@ export function toBlobMultipartUpload(upload: BlobDriverMultipartUpload, store: 
     abort: () => blobResult("multipart", store, () => upload.abort()),
     complete: parts => {
       validateMultipartParts(parts)
-      return blobResult("multipart", store, () => upload.complete(parts))
+      return blobResult("multipart", store, () => upload.complete(parts)).then(async (result) => {
+        if (!result[0]) await emitBlobUpload(result[1], error => console.warn(`[vitehub] Blob stored ${result[1].pathname} but could not save its upload event: ${error instanceof Error ? error.message : String(error)}`))
+        return result
+      })
     },
     uploadPart(partNumber, body) {
       if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > maxPartNumber) {
@@ -414,7 +418,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     async put(pathname, body, options = {}) {
       const accessError = putAccessError(options)
       if (accessError) return [accessError, undefined]
-      const { ifMatch, overwrite, ...putOptions } = options
+      const { ifMatch, overwrite, events, ...putOptions } = options
       const condition: BlobDriverPutCondition | undefined = overwrite === false
         ? { type: "create" }
         : ifMatch === undefined ? undefined : { etag: ifMatch, type: "replace" }
@@ -437,6 +441,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
             : `Blob ${normalizedPath} in the "${store}" store does not have the \`ifMatch\` ETag of the put(). Another writer changed or deleted it.`,
         }), undefined]
       }
+      if (events !== false) await emitBlobUpload(object, error => logCacheFailure("put", "Blob stored an object but could not save its upload event.", error, () => console.warn(`[vitehub] Blob stored ${normalizedPath} but could not save its upload event.`)))
       return [undefined, object]
     },
     async sign(pathname, options) {

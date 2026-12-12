@@ -65,6 +65,8 @@ export interface BlobPutOptions {
   contentType?: string
   metadata?: Record<string, string>
   prefix?: string
+  /** @internal Workspace history writes pass `false`, so internal objects emit no `blob.upload` event. */
+  events?: false
 }
 
 /**
