@@ -158,6 +158,13 @@ describe("Cloudflare docs artifact", () => {
     expect(await response.text()).toContain(`aria-label="Switch to dark mode"`);
   });
 
+  it("server-renders only the Content support row on the CMS landing page", async () => {
+    const response = await server.fetch("/docs/cms", { headers: { accept: "text/html" } });
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(Array.from(html.matchAll(/<tr[^>]*\bdata-row="([^"]+)"/g), (match) => match[1])).toEqual(["content"]);
+  });
+
   it.each([
     ["text/markdown", "text/markdown"],
     ["text/html, text/markdown;q=0.5", "text/html"],
