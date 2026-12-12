@@ -1,14 +1,13 @@
 import type { FeatureId } from "@vite-hub/internal/features"
 
 /** Sections that the Console UI in `vite-hub` renders with its own components. Owner packages contribute the others. */
-export const consoleBuiltinSectionIds = ["env", "agents", "skills", "usage", "channels", "mcp-client", "logs", "blob", "databases", "kv", "cache", "site", "setup"] as const
+export const consoleBuiltinSectionIds = ["env", "agents", "skills", "usage", "channels", "logs", "blob", "databases", "kv", "cache", "site", "setup"] as const
 
 /**
  * Sections that are tools, not primitives, so the Overview and App settings do not list them as primitives: Setup, which
- * only a development server has, Site access, which comes with the page tools, and MCP client, which the Console server
- * gives to each person who opens the app from a remote Console.
+ * only a development server has, and Site access, which comes with the page tools.
  */
-export const consoleToolSectionIds: readonly ConsoleBuiltinSectionId[] = ["setup", "site", "mcp-client"]
+export const consoleToolSectionIds: readonly ConsoleBuiltinSectionId[] = ["setup", "site"]
 
 /** Returns true for a section that is a Console tool, not a primitive of the app. */
 export function isConsoleToolSection(section: ConsoleSectionId): boolean {
@@ -49,12 +48,6 @@ export const consoleSectionDetails: Readonly<Record<ConsoleBuiltinSectionId, Con
     icon: "i-vitehub-channels",
     label: "Channels",
     routeName: "vitehub-console-channels",
-  },
-  "mcp-client": {
-    description: "Connect to MCP servers as yourself, then call their tools, resources, and prompts.",
-    icon: "i-vitehub-connections",
-    label: "MCP client",
-    routeName: "vitehub-console-mcp-client",
   },
   blob: {
     description: "Inspect configured Blob stores and object metadata without downloading contents.",
@@ -116,7 +109,6 @@ const consoleSectionGroupBySection: Readonly<Record<string, ConsoleSectionGroupI
   "served-skills": "ai",
   channels: "ai",
   usage: "ai",
-  "mcp-client": "ai",
   webhooks: "runtime",
   workflows: "runtime",
   queues: "runtime",
@@ -248,7 +240,6 @@ export const consoleSectionShortcutKeys: Readonly<Record<string, string>> = {
   comments: "n",
   usage: "u",
   channels: "v",
-  "mcp-client": "p",
   logs: "l",
   databases: "d",
   kv: "k",

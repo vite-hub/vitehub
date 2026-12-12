@@ -9,7 +9,7 @@ import { allowPrivateVariable, isPrivateHost } from "./project-url.ts"
 import type { OAuthClientProvider, OAuthDiscoveryState } from "@modelcontextprotocol/sdk/client/auth.js"
 import type { OAuthClientMetadata } from "@modelcontextprotocol/sdk/shared/auth.js"
 import type { ConsoleMcpRecords, PendingAuthorization, StoredConnection } from "./mcp-client-records.ts"
-import type { ConsoleMcpCandidate, ConsoleMcpCompletion, ConsoleMcpConnection, ConsoleMcpConnectResult, ConsoleMcpIdentity, ConsoleMcpListKind, ConsoleMcpOutcome, ConsoleMcpOverview, ConsoleMcpPage, ConsoleMcpServerInfo } from "./mcp-client-types.ts"
+import type { ConsoleMcpCandidate, ConsoleMcpConnection, ConsoleMcpConnectResult, ConsoleMcpIdentity, ConsoleMcpListKind, ConsoleMcpOutcome, ConsoleMcpOverview, ConsoleMcpPage, ConsoleMcpServerInfo } from "./mcp-client-types.ts"
 
 const consoleMcpErrorCodes = ["CONSOLE_CONFLICT", "CONSOLE_MCP_AUTHORIZATION_FAILED", "CONSOLE_MCP_LIST_TOO_LONG", "CONSOLE_MCP_SIGN_IN_NOT_SAVED", "CONSOLE_MCP_SIGNED_OUT", "CONSOLE_MCP_UNREACHABLE", "CONSOLE_NOT_FOUND", "CONSOLE_REQUEST_INVALID"] as const
 
@@ -29,14 +29,17 @@ export function isConsoleMcpError(error: unknown): error is ConsoleMcpError {
   return consoleErrorDiagnostics.is(error) && consoleMcpErrorCodes.some(code => code === error.code)
 }
 
-/** Who calls, on which project, and where the records live. The Console route builds it for each request. */
+/** An app whose MCP server the overview can suggest: a project of the active team of the person. */
+export interface ConsoleMcpApp {
+  label: string | null
+  url: string
+}
+
+/** Who calls, and where the records live. The Console route builds it for each request. */
 export interface ConsoleMcpScope {
   userId: string
-  projectId: string
-  /** The team of the project. A finished sign-in returns it, so the page can open the project in its team. */
-  teamId: string
-  /** The origin of the project's app. A path such as `/mcp` resolves against it, and its servers are "this app". */
-  appOrigin: string
+  /** The apps of the person's active team. The overview probes each one for an MCP server. */
+  apps: () => Promise<readonly ConsoleMcpApp[]>
   /** Where authorization servers send the browser back, `<Console origin>/mcp-client/callback`. */
   redirectUrl: string
   /** Allow private and loopback hosts, and plain HTTP to them, as `VITEHUB_CONSOLE_ALLOW_PRIVATE=true` does. */
@@ -48,7 +51,6 @@ export interface ConsoleMcpScope {
 
 interface UrlPolicy {
   allowPrivate: boolean
-  appOrigin: string
   fetch: typeof fetch
 }
 
@@ -59,7 +61,13 @@ interface ConnectionRuntime {
   operation?: Promise<void>
 }
 
-const discovered = new Map<string, { at: number, servers: ConsoleMcpCandidate[] }>()
+interface AppResource {
+  authorizationServer?: string
+  name?: string
+  url: string
+}
+
+const discovered = new Map<string, { at: number, resource: AppResource | undefined }>()
 const connectionRuntimes = new Map<string, ConnectionRuntime>()
 const completingAuthorizations = new Set<string>()
 
@@ -68,6 +76,7 @@ const discoveryLifetimeMs = 60_000
 const requestTimeoutMs = 30_000
 const callTimeoutMs = 120_000
 const maximumConnections = 20
+const maximumApps = 20
 const maximumPages = 20
 const clientInfo = { name: "vitehub-console", title: "ViteHub Console", version: "1.0.0" }
 
@@ -78,10 +87,10 @@ function isObjectInstance(value: unknown): value is Record<string, unknown> {
 function consoleMcpServerUrl(value: string, policy: UrlPolicy): URL {
   let url: URL
   try {
-    url = new URL(value.trim(), policy.appOrigin)
+    url = new URL(value.trim())
   }
   catch {
-    throw consoleMcpError(400, "CONSOLE_REQUEST_INVALID", "Enter the URL of an MCP endpoint, such as https://example.com/mcp, or a path on the app, such as /mcp.")
+    throw consoleMcpError(400, "CONSOLE_REQUEST_INVALID", "Enter the full URL of an MCP endpoint, such as https://example.com/mcp.")
   }
   if (url.username || url.password || url.hash) throw consoleMcpError(400, "CONSOLE_REQUEST_INVALID", "The MCP URL cannot contain credentials or a fragment.")
   const local = isPrivateHost(url.hostname)
@@ -136,16 +145,6 @@ function randomId(bytes = 16): string {
   return btoa(String.fromCharCode(...values)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")
 }
 
-function newState(connection: StoredConnection): string {
-  return `${connection.projectId}.${randomId()}`
-}
-
-/** The project that started an MCP sign-in, read from the OAuth `state` that the Console gave it. */
-export function consoleMcpStateProject(state: string): string | undefined {
-  const end = state.indexOf(".")
-  return end > 0 ? state.slice(0, end) : undefined
-}
-
 function text(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined
 }
@@ -198,7 +197,7 @@ function clientKey(connection: StoredConnection, oauth: NonNullable<StoredConnec
 
 function oauthProvider(scope: ConsoleMcpScope, connection: StoredConnection, onAuthorize?: () => void): OAuthClientProvider {
   const oauth = connection.oauth!
-  const pending = (): PendingAuthorization => oauth.pending ??= { expiresAt: Date.now() + pendingLifetimeMs, state: newState(connection) }
+  const pending = (): PendingAuthorization => oauth.pending ??= { expiresAt: Date.now() + pendingLifetimeMs, state: randomId() }
   const metadata: OAuthClientMetadata = {
     client_name: "ViteHub Console",
     client_uri: "https://vitehub.dev/docs/console/mcp-client",
@@ -391,7 +390,6 @@ function describe(connection: StoredConnection): ConsoleMcpConnection {
     createdAt: new Date(connection.createdAt).toISOString(),
     id: connection.id,
     label: connection.label,
-    sameOrigin: connection.sameOrigin,
     status: connection.status,
     url: connection.url,
   }
@@ -433,7 +431,7 @@ async function saveKeepingRotatedTokens(scope: ConsoleMcpScope, connection: Stor
   if (!oauth?.tokens || oauth.revision === revisionWhenRead) return false
   for (let attempt = 0; attempt < 5; attempt++) {
     if (connectionRuntimes.get(connection.id)?.closing) return false
-    const current = await scope.records.connection(connection.userId, connection.projectId, connection.id)
+    const current = await scope.records.connection(connection.userId, connection.id)
     const stored = current?.oauth
     if (!current || !stored || stored.pending || stored.revision !== revisionWhenRead) return false
     if (!stored.tokens) {
@@ -450,13 +448,13 @@ async function saveKeepingRotatedTokens(scope: ConsoleMcpScope, connection: Stor
 }
 
 async function owned(scope: ConsoleMcpScope): Promise<StoredConnection[]> {
-  const connections = await scope.records.connections(scope.userId, scope.projectId)
+  const connections = await scope.records.connections(scope.userId)
   await Promise.all(connections.filter(connection => prune(connection)).map(connection => save(scope, connection)))
   return connections.sort((left, right) => left.createdAt - right.createdAt)
 }
 
 async function connectionOf(scope: ConsoleMcpScope, id: string): Promise<StoredConnection> {
-  const connection = await scope.records.connection(scope.userId, scope.projectId, id)
+  const connection = await scope.records.connection(scope.userId, id)
   if (!connection) throw consoleMcpError(404, "CONSOLE_NOT_FOUND", "This MCP connection does not exist. It was disconnected.")
   assertOpen(connectionRuntimes.get(connection.id))
   if (prune(connection)) await save(scope, connection)
@@ -484,32 +482,42 @@ async function withConnection<T>(scope: ConsoleMcpScope, id: string, change: (co
   })
 }
 
-async function discoverAppServers(scope: ConsoleMcpScope): Promise<ConsoleMcpCandidate[]> {
-  const origin = scope.appOrigin
+async function discoverAppResource(origin: string, scope: ConsoleMcpScope): Promise<AppResource | undefined> {
   const cached = discovered.get(origin)
-  if (cached && Date.now() - cached.at < discoveryLifetimeMs) return cached.servers
-  const servers: ConsoleMcpCandidate[] = []
+  if (cached && Date.now() - cached.at < discoveryLifetimeMs) return cached.resource
+  let resource: AppResource | undefined
   const response = await withTimeout(5_000, scope)(`${origin}/.well-known/oauth-protected-resource`, { headers: { accept: "application/json" } }).catch(() => undefined)
   const metadata: unknown = response?.ok ? await response.json().catch(() => undefined) : undefined
   if (isObjectInstance(metadata)) {
-    const resource = text(metadata.resource)
-    const url = resource && URL.canParse(resource) ? new URL(resource) : undefined
+    const announced = text(metadata.resource)
+    const url = announced && URL.canParse(announced) ? new URL(announced) : undefined
     if (url && url.origin === origin) {
       const authorizationServers = Array.isArray(metadata.authorization_servers) ? metadata.authorization_servers : []
       const authorizationServer = text(authorizationServers[0])
-      servers.push({ label: text(metadata.resource_name) ?? "This app", url: url.href, ...(authorizationServer ? { authorizationServer } : {}) })
+      const name = text(metadata.resource_name)
+      resource = { url: url.href, ...(authorizationServer ? { authorizationServer } : {}), ...(name ? { name } : {}) }
     }
   }
-  discovered.set(origin, { at: Date.now(), servers })
-  return servers
+  discovered.set(origin, { at: Date.now(), resource })
+  return resource
 }
 
-/** The connections of the caller on the project, and the MCP servers that the project's app announces. */
+async function discoverAppServers(scope: ConsoleMcpScope): Promise<ConsoleMcpCandidate[]> {
+  const apps = (await scope.apps()).slice(0, maximumApps)
+  const resources = await Promise.all(apps.map(app => discoverAppResource(new URL(app.url).origin, scope)))
+  const servers = new Map<string, ConsoleMcpCandidate>()
+  resources.forEach((resource, index) => {
+    if (!resource || servers.has(resource.url)) return
+    servers.set(resource.url, { label: resource.name ?? apps[index]!.label ?? new URL(apps[index]!.url).host, url: resource.url, ...(resource.authorizationServer ? { authorizationServer: resource.authorizationServer } : {}) })
+  })
+  return [...servers.values()]
+}
+
+/** The connections of the caller, and the MCP servers that the apps of the caller's active team announce. */
 export async function listConsoleMcp(scope: ConsoleMcpScope): Promise<ConsoleMcpOverview> {
   return {
     connections: (await owned(scope)).map(describe),
     servers: await discoverAppServers(scope),
-    sharedSession: false,
   }
 }
 
@@ -525,7 +533,7 @@ function startAuthorization(scope: ConsoleMcpScope, connection: StoredConnection
 
 async function authorize(scope: ConsoleMcpScope, connection: StoredConnection, prompt: "login" | undefined, challenge?: ConsoleMcpChallenge): Promise<string> {
   const oauth = connection.oauth!
-  oauth.pending = { expiresAt: Date.now() + pendingLifetimeMs, state: newState(connection), ...(prompt ? { prompt } : {}) }
+  oauth.pending = { expiresAt: Date.now() + pendingLifetimeMs, state: randomId(), ...(prompt ? { prompt } : {}) }
   oauth.tokens = undefined
   oauth.revision = randomId(12)
   const fetchFn = withTimeout(requestTimeoutMs, scope)
@@ -558,7 +566,7 @@ async function authorize(scope: ConsoleMcpScope, connection: StoredConnection, p
 export async function connectConsoleMcp(scope: ConsoleMcpScope, input: { label?: string | undefined, prompt?: "login" | undefined, server: string, token?: string | undefined }): Promise<ConsoleMcpConnectResult> {
   const url = consoleMcpServerUrl(input.server, scope)
   const token = text(input.token)
-  if ((await owned(scope)).length >= maximumConnections) throw consoleMcpError(409, "CONSOLE_CONFLICT", `The Console keeps ${maximumConnections} MCP connections per person and project. Disconnect one first.`)
+  if ((await owned(scope)).length >= maximumConnections) throw consoleMcpError(409, "CONSOLE_CONFLICT", `The Console keeps ${maximumConnections} MCP connections per person. Disconnect one first.`)
   const connection: StoredConnection = {
     auth: token ? "bearer" : "none",
     ...(token ? { bearer: token } : {}),
@@ -566,8 +574,6 @@ export async function connectConsoleMcp(scope: ConsoleMcpScope, input: { label?:
     id: `mcp_${randomId(12)}`,
     label: text(input.label)?.slice(0, 80) ?? url.host + (url.pathname === "/" ? "" : url.pathname),
     labelled: Boolean(text(input.label)),
-    projectId: scope.projectId,
-    sameOrigin: url.origin === scope.appOrigin,
     status: "failed",
     url: url.href,
     userId: scope.userId,
@@ -598,15 +604,15 @@ interface CompleteInput {
   state: string
 }
 
-/** Finish the sign-in that the authorization server sent the browser back from, and name the team of its project. */
-export async function completeConsoleMcp(scope: ConsoleMcpScope, input: CompleteInput): Promise<ConsoleMcpCompletion> {
+/** Finish the sign-in that the authorization server sent the browser back from, and return its connection. */
+export async function completeConsoleMcp(scope: ConsoleMcpScope, input: CompleteInput): Promise<ConsoleMcpConnection> {
   const connection = (await owned(scope)).find(candidate => candidate.oauth?.pending?.state === input.state)
-  if (!connection?.oauth?.pending || completingAuthorizations.has(input.state)) throw consoleMcpError(404, "CONSOLE_MCP_AUTHORIZATION_FAILED", "This sign-in is not known. It expired, finished already, was started by someone else, or on another project. Start it again.")
+  if (!connection?.oauth?.pending || completingAuthorizations.has(input.state)) throw consoleMcpError(404, "CONSOLE_MCP_AUTHORIZATION_FAILED", "This sign-in is not known. It expired, finished already, or was started by someone else. Start it again.")
   completingAuthorizations.add(input.state)
   try {
     return await withConnection(scope, connection.id, async (current) => {
       if (current.oauth?.pending?.state !== input.state) throw consoleMcpError(404, "CONSOLE_MCP_AUTHORIZATION_FAILED", "This sign-in is not known. Start it again.")
-      return { connection: await finishSignIn(scope, current, input), teamId: scope.teamId }
+      return finishSignIn(scope, current, input)
     })
   }
   finally {

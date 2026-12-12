@@ -37,10 +37,11 @@ const pageCode = {
   "team": () => import("./console-account-team.vue"),
   "team-settings": () => import("./console-account-team-settings.vue"),
   "env-values": () => import("./console-account-env.vue"),
+  "mcp-client": () => import("./console-account-mcp-client.vue"),
   "settings": () => import("./console-account-settings.vue"),
 };
 type LazyPage = keyof typeof pageCode;
-const loadedPages = shallowReactive<Partial<Record<LazyPage, Component>>>({ "team": views.team, "team-settings": views.teamSettings, "env-values": views.envValues, "settings": views.settings });
+const loadedPages = shallowReactive<Partial<Record<LazyPage, Component>>>({ "team": views.team, "team-settings": views.teamSettings, "env-values": views.envValues, "mcp-client": views.mcpClient, "settings": views.settings });
 const pageCodeHost = browserConsoleChunkHost(window, path => window.location.assign(path));
 const pageCodeRecovery = createConsoleChunkRecovery(pageCodeHost);
 const currentPagePath = () => `${window.location.pathname}${window.location.search}${window.location.hash}`;
@@ -64,6 +65,7 @@ function lazyPage(target: LazyPage): Component {
 const ConsoleAccountTeam = computed(() => loadedPages.team ?? lazyPage("team"));
 const ConsoleAccountTeamSettings = computed(() => loadedPages["team-settings"] ?? lazyPage("team-settings"));
 const ConsoleAccountEnv = computed(() => loadedPages["env-values"] ?? lazyPage("env-values"));
+const ConsoleAccountMcpClient = computed(() => loadedPages["mcp-client"] ?? lazyPage("mcp-client"));
 const ConsoleAccountSettings = computed(() => loadedPages.settings ?? lazyPage("settings"));
 
 const projects = useConsoleProjects();
@@ -94,6 +96,7 @@ const title = computed(() => {
   if (page.value === "team") return "Members";
   if (page.value === "team-settings") return "Team settings";
   if (page.value === "env-values") return "Env values";
+  if (page.value === "mcp-client") return "MCP client";
   if (page.value === "settings") return "Account settings";
   if (page.value === "home") return "Apps";
   if (gate.value.kind === "setup") return gate.value.project.publicKey === null ? appName(gate.value.project) : `Connect ${appName(gate.value.project)}`;
@@ -167,6 +170,7 @@ onMounted(() => {
     preparePage("team");
     preparePage("team-settings");
     preparePage("env-values");
+    preparePage("mcp-client");
     preparePage("settings");
   });
 });
@@ -223,6 +227,16 @@ async function retry(): Promise<void> {
         @click="follow($event, () => showConsoleAccountPage('env-values'))"
       />
 
+      <ConsoleSidebarItem
+        label="MCP client"
+        icon="i-lucide-plug"
+        :href="pagePath('mcp-client')"
+        :current="page === 'mcp-client'"
+        @pointerenter="intent('mcp-client')"
+        @focus="intent('mcp-client')"
+        @click="follow($event, () => showConsoleAccountPage('mcp-client'))"
+      />
+
       <template #footer>
         <ConsoleAccountMenu :current="page === 'settings'" />
       </template>
@@ -257,6 +271,7 @@ async function retry(): Promise<void> {
           <component :is="ConsoleAccountTeam" v-else-if="page === 'team'" />
           <component :is="ConsoleAccountTeamSettings" v-else-if="page === 'team-settings'" />
           <component :is="ConsoleAccountEnv" v-else-if="page === 'env-values'" />
+          <component :is="ConsoleAccountMcpClient" v-else-if="page === 'mcp-client'" />
           <component :is="ConsoleAccountSettings" v-else-if="page === 'settings'" />
           <ConsoleAccountSetup v-else-if="gate.kind === 'setup'" :key="gate.project.id" :project="gate.project" :problem="gate.problem" @checked="(value) => { status[gate.project.id] = value; }" />
           <p v-else-if="gate.kind === 'opening'" role="status" class="flex max-w-2xl items-center gap-2 text-sm text-muted">

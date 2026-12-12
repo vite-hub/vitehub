@@ -134,7 +134,7 @@ export function consoleMockRPC(): Plugin {
     configureServer(server) {
       server.middlewares.use((request, response, next) => {
         const path = request.url?.split("?")[0] ?? ""
-        const mcpPath = path === "/mcp-client" || path.endsWith("/mcp-client")
+        const mcpPath = path === "/api/mcp-client"
         if (request.method !== "POST" || (path !== operationRpcPath && !mcpPath)) {
           next()
           return

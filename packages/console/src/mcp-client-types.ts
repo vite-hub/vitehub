@@ -59,8 +59,6 @@ export interface ConsoleMcpConnection {
   id: string
   identity?: ConsoleMcpIdentity
   label: string
-  /** The server is on the origin of the project's app, such as the app's own `/mcp`. */
-  sameOrigin: boolean
   server?: ConsoleMcpServerInfo
   /** The end of the MCP session id. Stateless servers have no session. */
   session?: string
@@ -70,7 +68,7 @@ export interface ConsoleMcpConnection {
   usedAt?: string
 }
 
-/** An MCP server on the app's origin that the app announces in its RFC 9728 metadata. */
+/** An MCP server that an app of the person's active team announces in its RFC 9728 metadata, on the origin of the app. */
 export interface ConsoleMcpCandidate {
   /** `console`: ViteHub MCP, which the Console connects to with the session of the person. */
   auth?: "console"
@@ -83,23 +81,12 @@ export interface ConsoleMcpCandidate {
 export interface ConsoleMcpOverview {
   connections: ConsoleMcpConnection[]
   servers: ConsoleMcpCandidate[]
-  /**
-   * The Console uses the app's own sign-in. Signing in as someone else at an authorization server on this origin would
-   * also sign the Console in as them.
-   */
-  sharedSession: boolean
 }
 
 export interface ConsoleMcpConnectResult {
   /** Open this URL to sign in. Absent when the connection did not need OAuth. */
   authorizationUrl?: string
   connection: ConsoleMcpConnection
-}
-
-/** A finished OAuth sign-in: the connection, and the team of its project, so the page can open that project. */
-export interface ConsoleMcpCompletion {
-  connection: ConsoleMcpConnection
-  teamId: string
 }
 
 /** All items of a list that an MCP server returns, from all its pages. The items are as the server sent them. */

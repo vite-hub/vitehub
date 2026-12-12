@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull, notInArray } from "drizzle-orm"
+import { and, asc, eq, isNotNull } from "drizzle-orm"
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 
 import { createConsoleKeyPair } from "@vite-hub/internal/console-signature"
@@ -34,17 +34,16 @@ export const consoleProjects = sqliteTable("console_projects", {
 ])
 
 /**
- * The MCP connections that a person made from the Console page of a project. `sealed` is the whole connection, with its
- * tokens, encrypted with `VITEHUB_CONSOLE_SECRET`. Unlinking the project or deleting the person deletes them.
+ * The MCP connections of a person. They belong to the person, not to a project. `sealed` is the whole connection, with
+ * its tokens, encrypted with `VITEHUB_CONSOLE_SECRET`. Deleting the person deletes them.
  */
 export const consoleMcpConnections = sqliteTable("console_mcp_connections", {
   id: text("id").primaryKey(),
   userId: text("user_id").notNull().references(() => authSqliteSchema.user.id, { onDelete: "cascade" }),
-  projectId: text("project_id").notNull().references(() => consoleProjects.id, { onDelete: "cascade" }),
   sealed: text("sealed").notNull(),
   createdAt: integer("created_at").notNull(),
   updatedAt: integer("updated_at").notNull(),
-}, table => [index("console_mcp_connections_owner_idx").on(table.userId, table.projectId)])
+}, table => [index("console_mcp_connections_owner_idx").on(table.userId)])
 
 /**
  * The OAuth clients that the Console registered with authorization servers, one for each server, callback, and MCP
@@ -196,9 +195,8 @@ export interface ConsoleProjectMove {
 /**
  * Move a project to another team. It keeps its id, key pair, and hosted comments. The API keys of the old team lose the
  * project from `project_ids`, and a key left with no project is deleted, because an empty list means every project. The
- * app lists of the old team's members lose the project too, and a list left empty stays, so its member reaches no app. The
- * Console connections of people who are not in the new team go too. Returns `"exists"` when the new team linked the same
- * URL, and `undefined` when the old team has no such project.
+ * app lists of the old team's members lose the project too, and a list left empty stays, so its member reaches no app.
+ * Returns `"exists"` when the new team linked the same URL, and `undefined` when the old team has no such project.
  */
 export async function moveConsoleProject(db: ConsoleDatabase, id: string, fromTeamId: string, toTeamId: string): Promise<ConsoleProjectMove | "exists" | undefined> {
   const [found] = await db.select().from(consoleProjects).where(and(eq(consoleProjects.teamId, fromTeamId), eq(consoleProjects.id, id))).limit(1)
@@ -219,8 +217,5 @@ export async function moveConsoleProject(db: ConsoleDatabase, id: string, fromTe
     }
   }
   await removeMemberApp(db, fromTeamId, id)
-  const { member } = authSqliteSchema
-  const stay = db.select({ userId: member.userId }).from(member).where(eq(member.organizationId, toTeamId))
-  await db.delete(consoleMcpConnections).where(and(eq(consoleMcpConnections.projectId, id), notInArray(consoleMcpConnections.userId, stay)))
   return { project: toProject(moved), revokedKeys }
 }

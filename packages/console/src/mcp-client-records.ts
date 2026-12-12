@@ -32,7 +32,7 @@ export interface StoredOAuth {
   tokens?: OAuthTokens
 }
 
-/** One MCP connection of one person on one project, with its credentials. Only the Console server reads it. */
+/** One MCP connection of one person, with its credentials. Only the Console server reads it. */
 export interface StoredConnection {
   auth: Exclude<ConsoleMcpAuth, "console">
   bearer?: string
@@ -44,9 +44,7 @@ export interface StoredConnection {
   /** The person named the connection. Otherwise a sign-in names it after its account. */
   labelled: boolean
   oauth?: StoredOAuth
-  projectId: string
   protocolVersion?: string
-  sameOrigin: boolean
   server?: ConsoleMcpServerInfo
   status: ConsoleMcpStatus
   url: string
@@ -57,8 +55,8 @@ export interface StoredConnection {
 /** Where the MCP client of the Console keeps connections and OAuth client registrations. */
 export interface ConsoleMcpRecords {
   client: (key: string) => Promise<OAuthClientInformationMixed | undefined>
-  connection: (userId: string, projectId: string, id: string) => Promise<StoredConnection | undefined>
-  connections: (userId: string, projectId: string) => Promise<StoredConnection[]>
+  connection: (userId: string, id: string) => Promise<StoredConnection | undefined>
+  connections: (userId: string) => Promise<StoredConnection[]>
   remove: (connection: StoredConnection) => Promise<void>
   removeClient: (key: string) => Promise<void>
   /** Insert a new connection, or change a read one. `false` when another request changed or removed the row since. */
@@ -86,9 +84,7 @@ const connectionSchema = z.object({
     redirectUrl: z.string(),
     tokens: z.custom<OAuthTokens>(value => OAuthTokensSchema.safeParse(value).success).optional(),
   }).optional(),
-  projectId: z.string(),
   protocolVersion: optionalText,
-  sameOrigin: z.boolean(),
   server: z.custom<ConsoleMcpServerInfo>(value => value instanceof Object && typeof Reflect.get(value, "name") === "string" && Reflect.get(value, "capabilities") instanceof Object).optional(),
   status: z.enum(["authorizing", "connected", "failed", "signed-out"]),
   url: z.string(),
@@ -101,12 +97,12 @@ async function sha256(value: string): Promise<string> {
   return Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("")
 }
 
-const connectionContext = (connection: Pick<StoredConnection, "id" | "projectId" | "userId">) => `mcp connection\n${connection.userId}\n${connection.projectId}\n${connection.id}`
+const connectionContext = (connection: Pick<StoredConnection, "id" | "userId">) => `mcp connection\n${connection.userId}\n${connection.id}`
 const clientContext = (id: string) => `mcp client\n${id}`
 
 /**
- * Records in the Console database. Each row holds one value sealed with `VITEHUB_CONSOLE_SECRET`, bound to its person,
- * project, and id, so a value copied to another row does not open. A value that does not open, such as one sealed
+ * Records in the Console database. Each row holds one value sealed with `VITEHUB_CONSOLE_SECRET`, bound to its person
+ * and id, so a value copied to another row does not open. A value that does not open, such as one sealed
  * before the secret changed, reads as missing. A save inserts a new connection, and changes a read one only while its
  * row is the version that was read: a stale save, or a save after a disconnect, changes nothing.
  */
@@ -127,7 +123,7 @@ export function databaseConsoleMcpRecords(db: ConsoleDatabase, secret: string): 
   const versions = new WeakMap<StoredConnection, number>()
   const read = async (row: typeof consoleMcpConnections.$inferSelect): Promise<StoredConnection | undefined> => {
     const connection = await open(connectionContext(row), row.sealed, connectionSchema)
-    if (connection?.id !== row.id || connection.userId !== row.userId || connection.projectId !== row.projectId) return undefined
+    if (connection?.id !== row.id || connection.userId !== row.userId) return undefined
     versions.set(connection, row.updatedAt)
     return connection
   }
@@ -137,14 +133,14 @@ export function databaseConsoleMcpRecords(db: ConsoleDatabase, secret: string): 
       const [row] = await db.select().from(consoleMcpClients).where(eq(consoleMcpClients.id, id)).limit(1)
       return row ? open(clientContext(id), row.sealed, clientSchema) : undefined
     },
-    connection: async (userId, projectId, id) => {
+    connection: async (userId, id) => {
       const [row] = await db.select().from(consoleMcpConnections)
-        .where(and(eq(consoleMcpConnections.id, id), eq(consoleMcpConnections.userId, userId), eq(consoleMcpConnections.projectId, projectId))).limit(1)
+        .where(and(eq(consoleMcpConnections.id, id), eq(consoleMcpConnections.userId, userId))).limit(1)
       return row ? read(row) : undefined
     },
-    connections: async (userId, projectId) => {
+    connections: async (userId) => {
       const rows = await db.select().from(consoleMcpConnections)
-        .where(and(eq(consoleMcpConnections.userId, userId), eq(consoleMcpConnections.projectId, projectId)))
+        .where(eq(consoleMcpConnections.userId, userId))
         .orderBy(asc(consoleMcpConnections.createdAt), asc(consoleMcpConnections.id))
       return (await Promise.all(rows.map(read))).filter(connection => connection !== undefined)
     },
@@ -159,7 +155,7 @@ export function databaseConsoleMcpRecords(db: ConsoleDatabase, secret: string): 
       const version = versions.get(connection)
       if (version === undefined) {
         const updatedAt = Date.now()
-        await db.insert(consoleMcpConnections).values({ createdAt: connection.createdAt, id: connection.id, projectId: connection.projectId, sealed, updatedAt, userId: connection.userId })
+        await db.insert(consoleMcpConnections).values({ createdAt: connection.createdAt, id: connection.id, sealed, updatedAt, userId: connection.userId })
         versions.set(connection, updatedAt)
         return true
       }
