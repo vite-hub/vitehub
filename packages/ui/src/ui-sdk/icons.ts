@@ -23,7 +23,7 @@ export const uiSdkIcons: Readonly<Record<string, IconShapes>> = {
   "i-lucide-heading-3": [["path",{"d":"M4 12h8m-8 6V6m8 12V6m5.5 4.5c1.7-1 3.5 0 3.5 1.5a2 2 0 0 1-2 2m-2 3.5c2 1.5 4 .3 4-1.5a2 2 0 0 0-2-2"}]],
   "i-lucide-image": [["rect",{"width":"18","height":"18","x":"3","y":"3","rx":"2","ry":"2"}],["circle",{"cx":"9","cy":"9","r":"2"}],["path",{"d":"m21 15l-3.086-3.086a2 2 0 0 0-2.828 0L6 21"}]],
   "i-lucide-italic": [["path",{"d":"M19 4h-9m4 16H5M15 4L9 20"}]],
-  "i-lucide-link": [["path",{"d":"M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"}],["path",{"d":"M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"}]],
+  "i-lucide-link": [["path",{"d":"m11 6l1.5-1.5a5 5 0 0 1 8.415 3.51A5 5 0 0 1 19.5 11.5L18 13m-5 5l-1.5 1.5a5 5 0 0 1-8.415-3.51A5 5 0 0 1 4.5 12.5L6 11m3 4l6-6"}]],
   "i-lucide-list": [["path",{"d":"M3 5h.01M3 12h.01M3 19h.01M8 5h13M8 12h13M8 19h13"}]],
   "i-lucide-list-ordered": [["path",{"d":"M11 5h10m-10 7h10m-10 7h10M4 4h1v5M4 9h2m.5 11H3.4c0-1 2.6-1.925 2.6-3.5a1.5 1.5 0 0 0-2.6-1.02"}]],
   "i-lucide-loader-circle": [["path",{"d":"M21 12a9 9 0 1 1-6.219-8.56"}]],
