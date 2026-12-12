@@ -173,7 +173,7 @@ describe("feature catalog", () => {
     expect(features.cms.definition?.file("")).toBe("server/content.ts")
   })
 
-  it("declares packages for Forge and Gateways", () => {
+  it("declares packages for Forge, Gateways, Choices, and Shell", () => {
     expect(featurePackages("forge", undefined, "node")).toEqual(["@vite-hub/forge"])
     expect(featurePackages("gateways", undefined, "node")).toEqual(["@vite-hub/gateways"])
     expect(featurePackages("choices", undefined, "node")).toEqual(["@vite-hub/choices", "@vite-hub/gateways"])
@@ -206,5 +206,14 @@ describe("feature catalog", () => {
       guarantee: "native",
       level: "native",
     })
+  })
+
+  it("registers Compress as an opt-in feature backed by @vite-hub/compress", () => {
+    expect(features.compress.enabledByDefault).toBe(false)
+    expect(features.compress.packages).toEqual(["@vite-hub/compress"])
+    expect(features.compress.service).toBeUndefined()
+    expect(featureSupport("compress", "node")).toMatchObject({ driver: "server", level: "native" })
+    expect(featureSupport("compress", "cloudflare")).toMatchObject({ driver: "host", level: "native" })
+    expect(featureSupport("compress", "dev", "cloudflare")).toMatchObject({ driver: "etag", level: "native" })
   })
 })

@@ -9,7 +9,7 @@ import type { BlobErrorCode, BlobStorage } from "../../src/types.ts"
 
 const path = (name: string) => `conformance/${name}`
 
-function operations(storage: () => BlobStorage): Record<keyof BlobCapabilities, CapabilityCall> {
+function operations(storage: () => BlobStorage): Omit<Record<keyof BlobCapabilities, CapabilityCall>, "nativeRange"> {
   return {
     cacheControl: () => storage().put(path("cache-control.txt"), "a", { cacheControl: "no-store" }),
     createOnly: () => storage().put(path("create-only.txt"), "a", { overwrite: false }),
@@ -32,7 +32,7 @@ export function defineBlobConformance(capabilities: BlobCapabilities, storage: (
   it("exposes the declared capabilities on the store", () => {
     expect(storage().capabilities).toBe(capabilities)
   })
-  defineCapabilityConformance({ capabilities, operations: operations(storage), primitive: "BLOB" })
+  defineCapabilityConformance({ capabilities, facts: ["nativeRange"], operations: operations(storage), primitive: "BLOB" })
 }
 
 const partSize = 5 * 1024 * 1024

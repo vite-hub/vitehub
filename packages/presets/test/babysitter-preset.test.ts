@@ -365,7 +365,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
     })] as never,
     options: { filter: { labels: { allow: ["repair"] } }, merge: (preset.merge ?? (autoMerge ? "auto" : false)) as false, ...(preset.driver ? { driver: preset.driver as "codex" } : {}), ...(preset.mentionAllowlist ? { mentionAllowlist: preset.mentionAllowlist } : {}), ...(placement ? { placement } : {}), ...(preset.verifyHostIdentity ? { status: { comment: false, checkRun: false } } : {}), ...preset.options },
     ...(preset.sandbox ? { sandbox: { runtime: "trusted-host" as const, requires: ["sh"], ...(preset.sandboxCheckout ? { checkout: { remote: "https://github.com/acme/other.git", ref: "main", sha: "d".repeat(40) } } : {}) } } : {}),
-    driver: codexDriver({ ...(preset.sandbox || preset.placement ? { providerSettings: { binaryPath: "/bin/true" } } : {}), ...(preset.workerCapacity ? { capacity: preset.workerCapacity } : {}), env: { GH_TOKEN: "must-not-leak", OPENAI_API_KEY: "provider-only", ...preset.driverEnv } }),
+    driver: codexDriver({ model: "regular-model", ...(preset.sandbox || preset.placement ? { providerSettings: { binaryPath: "/bin/true" } } : {}), ...(preset.workerCapacity ? { capacity: preset.workerCapacity } : {}), env: { GH_TOKEN: "must-not-leak", OPENAI_API_KEY: "provider-only", ...preset.driverEnv } }),
   }), "Preserve the documented API contract.");
   const runtime = createBabysitterRuntime({
     agent: discovered ? await loadAgent("babysitter", { babysitter: async () => ({ default: agent }) }) : agent,
@@ -387,6 +387,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
   const passes: Array<{ tools: string[]; descriptions: Record<string, string | undefined>; schemas: Record<string, unknown>; prompt: string; session: string; instructions: string; runtimeMode: string | undefined; approvalPolicy: string | undefined; install?: string; environment?: NodeJS.ProcessEnv }> = [];
   const operationResults: unknown[] = [];
   const cwds: Array<string | undefined> = [];
+  const models: Array<string | undefined> = [];
   let operation: "refreshDependencies" | "checkDependencies" | "readFeedback" | "readRepairState" | "resolveReviewThread" | "commitRepair" | "pushRepair" | "requestAutoMerge" | "updatePullRequest" | "readBaseCheckEvidence" | "readBaseCheckLogs" | undefined;
   let operationArguments: Record<string, unknown> = {};
   createProviderRuntime.mockImplementation(async (options: { settings?: { launchArgs?: string }; environment?: NodeJS.ProcessEnv }) => {
@@ -406,8 +407,9 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
       close: async () => {},
       stopSession: async () => {},
       interruptTurn: async () => {},
-      startSession: async (input: { mcp?: typeof mcp, runtimeMode?: string, approvalPolicy?: string, threadId: string, cwd?: string }) => {
+      startSession: async (input: { mcp?: typeof mcp, runtimeMode?: string, approvalPolicy?: string, threadId: string, cwd?: string, model?: string }) => {
         cwds.push(input.cwd);
+        models.push(input.model);
         mcp = input.mcp ?? mcp;
         threadId = input.threadId;
         runtimeMode = input.runtimeMode;
@@ -512,6 +514,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
     reconcile,
     passes,
     cwds,
+    models,
     operationResults,
     errors,
     events,
@@ -3063,21 +3066,42 @@ describe("Babysitter preset runtime", () => {
 
   describe("a failure on the Babysitter's own repair push", () => {
     const testedBase = "d".repeat(40);
+    const registerRepair = async (f: Awaited<ReturnType<typeof fixture>>) => {
+      await f.runtime.inbox.seed("acme/app", f.pr());
+      const [claim] = await f.runtime.inbox.claim(1);
+      await f.runtime.inbox.registerProspectivePush(claim!, f.pr().head.sha, { parent: "e".repeat(40), hostOnly: true });
+      await f.runtime.inbox.release(claim!);
+    };
     const ownRepairFixture = async (runs: Parameters<typeof headCheckRuns>[1], baseAhead = 1, ciRecovery = false) => {
       const f = await fixture(false, false, { merge: "direct", options: { ciRecovery } });
       headCheckRuns(f, runs, {
         "repos/acme/app/actions/runs/7": { id: 7, event: "pull_request", head_sha: "a".repeat(40), status: "in_progress", run_attempt: 1, run_started_at: new Date().toISOString(), created_at: new Date().toISOString(), pull_requests: [{ number: 12, base: { ref: "main", sha: testedBase } }] },
         [`repos/acme/app/compare/${testedBase}...main`]: { ahead_by: baseAhead, behind_by: 0 },
       });
-      await f.runtime.inbox.seed("acme/app", f.pr());
-      const [claim] = await f.runtime.inbox.claim(1);
-      await f.runtime.inbox.registerProspectivePush(claim!, f.pr().head.sha, { parent: "e".repeat(40), hostOnly: true });
-      await f.runtime.inbox.release(claim!);
+      await registerRepair(f);
       const startCheckout = vi.fn(() => { throw new DOMException("Stop before starting the worker", "AbortError"); });
       f.onCheckout(startCheckout);
       return { ...f, startCheckout };
     };
     const updates = (f: Awaited<ReturnType<typeof fixture>>) => f.command.mock.calls.filter(([args]) => args.includes("repos/acme/app/pulls/12/update-branch"));
+
+    it("uses failedRepairModel only for a failing repair pushed by this host", async () => {
+      for (const ownPush of [true, false]) {
+        const f = await fixture(false, false, { options: { ciRecovery: false, failedRepairModel: "retry-model" } });
+        headCheckRuns(f, [{ id: 1, name: "test", status: "completed", conclusion: "failure" }]);
+        try {
+          if (ownPush) await registerRepair(f);
+          await f.reconcile();
+          const model = ownPush ? "retry-model" : "regular-model";
+          expect(f.models).toEqual([model]);
+          expect(f.events).toHaveBeenCalledWith("babysitter.owner.finished", expect.objectContaining({ model }));
+        } finally { await f.runtime.inbox.close(); }
+      }
+    });
+
+    it("rejects a blank failedRepairModel", () => {
+      expect(() => defineAgent({ extends: babysitter, options: { failedRepairModel: " " } })).toThrow(/failedRepairModel must be/);
+    });
 
     it("repairs it at once instead of a retest on the newer base", async () => {
       const f = await ownRepairFixture([{ id: 1, name: "test", status: "completed", conclusion: "failure" }]);

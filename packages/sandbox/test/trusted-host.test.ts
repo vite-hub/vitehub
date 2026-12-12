@@ -38,6 +38,20 @@ describe("createTrustedHostRuntime", () => {
     }
   });
 
+  it("keeps a path whose first name starts with .. inside the session", async () => {
+    const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
+    const session = await sandbox.open();
+
+    try {
+      await session.fs.writeFile("..notes/today.txt", new TextEncoder().encode("inside"));
+
+      await expect(session.fs.readFile("..notes/today.txt")).resolves.toEqual(new TextEncoder().encode("inside"));
+      await expect(session.fs.exists("../notes")).rejects.toThrow("escapes the session root");
+    } finally {
+      await session.close();
+    }
+  });
+
   it("reports dangling symlinks as existing files", async () => {
     const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
     const session = await sandbox.open();

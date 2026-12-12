@@ -18,6 +18,7 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["test/**/*.test.ts"],
+    maxWorkers: 2,
     typecheck: {
       enabled: true,
       include: ["test/**/*.test-d.ts"],
