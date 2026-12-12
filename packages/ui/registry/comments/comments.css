@@ -383,13 +383,6 @@
     border-radius: var(--vh-bubble-radius) var(--vh-bubble-radius) 0.375rem;
   }
 
-  /* The whole-page island: a 32px capsule at the top center of the screen with the card's surface, so it follows the
-     page's theme. `data-state` is "none", "count", "hint", or "open"; with "none" it renders no card. The motion layer
-     moves it: the card comes down from the top edge (`data-motion-appear`, `data-side="bottom"`), the label morphs with
-     the width following, and the trigger squashes. Open, the card is wider at once, with the 12px corners of a floating
-     card. `--vh-comment-island-top` puts it
-     under a pill that docks to the top edge. A card that leaves goes up as a copy in the same grid cell, so a card
-     that shows again meanwhile stays centered. */
   [data-slot="comment-layer"] > [data-slot="comment-page-island"] {
     align-items: start;
     display: grid;
@@ -402,6 +395,19 @@
 
     & > * {
       grid-area: 1 / 1;
+    }
+  }
+
+  [data-slot="comment-layer"] > [data-slot="comment-page-island"][data-state="compose"] {
+    bottom: var(--vh-comment-composer-bottom, calc(4rem + env(safe-area-inset-bottom)));
+    top: auto;
+
+    & [data-slot="comment-page-island-card"] {
+      width: min(28rem, 100vw - 1.5rem);
+    }
+
+    & [data-slot="comment-page-island-composer"] {
+      border: 0;
     }
   }
 

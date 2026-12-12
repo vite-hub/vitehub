@@ -412,7 +412,6 @@ test("lazy app sign-in waits for an unsent Hosted Comments draft", { timeout: 12
   const [callback] = await Promise.all([page.context().waitForEvent("page"), hostedOverlay.getByRole("link", { name: "Sign in to ViteHub" }).click()])
   await callback.waitForEvent("close", { timeout: 20_000 })
   await hostedPill.getByTitle("Comment on the page (C)").click({ timeout: 20_000 })
-  await hostedPill.getByTitle("Comment on the whole page").click()
   const composer = hostedOverlay.getByRole("textbox", { name: "Comment", exact: true })
   await composer.fill("Keep this hosted draft")
 

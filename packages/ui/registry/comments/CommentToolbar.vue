@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import "../core/vitehub.css";
 import "./comments.css";
-import { List, MessageCircle, SquarePen } from "@lucide/vue";
+import { List, MessageCircle } from "@lucide/vue";
 import { useCommentsContext } from "@vite-hub/ui/headless";
 import { computed } from "vue";
 import { AvatarStack } from "../avatar-stack/index.ts";
@@ -44,6 +44,7 @@ const open = computed(() => comments.pageThreads.value.length);
       <slot name="list-icon"><List data-slot="comment-icon" aria-hidden="true" /></slot><span>{{ open }}</span>
     </button>
     <button
+      v-if="$slots['page-icon']"
       type="button"
       data-slot="comment-toolbar-page"
       data-comment-button=""
@@ -54,7 +55,7 @@ const open = computed(() => comments.pageThreads.value.length);
       title="Comment on the whole page"
       @click="comments.startDraft('page')"
     >
-      <slot name="page-icon"><SquarePen data-slot="comment-icon" aria-hidden="true" /></slot>
+      <slot name="page-icon" />
     </button>
     <AvatarStack v-if="props.people.length > 0" :people="props.people" size="sm" variant="outline" />
     <slot />

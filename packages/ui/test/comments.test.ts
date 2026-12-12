@@ -111,6 +111,7 @@ async function drop(wrapper: Page) {
 
 const composer = (wrapper: Page) => wrapper.get("[data-slot=comment-composer]");
 const textarea = (wrapper: Page) => wrapper.get("textarea");
+const pinComposer = (wrapper: Page) => wrapper.find("[data-slot=comment-layer-popover] [data-slot=comment-composer]");
 
 describe("comment mode", () => {
   it("toggles with C and shows the comment cursor layer", async () => {
@@ -218,7 +219,7 @@ describe("comment mode", () => {
       n: 1,
       subject: pricing,
     });
-    expect(wrapper.find("[data-slot=comment-composer]").exists()).toBe(false);
+    expect(pinComposer(wrapper).exists()).toBe(false);
     expect(wrapper.find("[data-slot=comment-pin][aria-label^='Comment 1 by Ana Ruiz: Make this bigger']").exists()).toBe(true);
     expect(wrapper.get("[data-slot=comment-layer]").attributes("data-active")).toBe("true");
   });
@@ -239,7 +240,7 @@ describe("comment mode", () => {
 
     await textarea(wrapper).trigger("keydown", { key: "Escape" });
     await flushPromises();
-    expect(wrapper.find("[data-slot=comment-composer]").exists()).toBe(false);
+    expect(pinComposer(wrapper).exists()).toBe(false);
     expect(wrapper.get("[data-slot=comment-layer]").attributes("data-active")).toBe("true");
   });
 
@@ -288,7 +289,7 @@ describe("comment mode", () => {
 
     document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true }));
     await flushPromises();
-    expect(wrapper.find("[data-slot=comment-composer]").exists()).toBe(false);
+    expect(pinComposer(wrapper).exists()).toBe(false);
   });
 
   it("leaves comment mode on Esc outside a composer", async () => {
@@ -842,21 +843,21 @@ describe("placing a pin", () => {
     const overlay = wrapper.get("[data-slot=comment-layer-overlay]");
 
     await overlay.trigger("pointerdown", { button: 0, clientX: 150, clientY: 120 });
-    expect(wrapper.find("[data-slot=comment-composer]").exists()).toBe(false);
+    expect(pinComposer(wrapper).exists()).toBe(false);
     await overlay.trigger("pointerup", { button: 0, clientX: 150, clientY: 190 });
     await flushPromises();
-    expect(wrapper.find("[data-slot=comment-composer]").exists()).toBe(false);
+    expect(pinComposer(wrapper).exists()).toBe(false);
 
     await overlay.trigger("pointerdown", { button: 0, clientX: 150, clientY: 120 });
     await overlay.trigger("pointercancel");
     await overlay.trigger("pointerup", { button: 0, clientX: 150, clientY: 120 });
     await flushPromises();
-    expect(wrapper.find("[data-slot=comment-composer]").exists()).toBe(false);
+    expect(pinComposer(wrapper).exists()).toBe(false);
 
     await overlay.trigger("pointerdown", { button: 0, clientX: 150, clientY: 120 });
     await overlay.trigger("pointerup", { button: 0, clientX: 152, clientY: 121 });
     await flushPromises();
-    expect(wrapper.find("[data-slot=comment-composer]").exists()).toBe(true);
+    expect(pinComposer(wrapper).exists()).toBe(true);
   });
 
   it("starts a comment on the focused element with Enter in comment mode", async () => {
@@ -878,7 +879,8 @@ describe("placing a pin", () => {
 
   it("comments on the whole page from the toolbar", async () => {
     const { client, wrapper } = await layer();
-    await wrapper.get("[data-slot=comment-toolbar-page]").trigger("click");
+    expect(wrapper.find("[data-slot=comment-toolbar-page]").exists()).toBe(false);
+    await wrapper.get("[data-slot=comment-toolbar-mode]").trigger("click");
     await flushPromises();
     expect(wrapper.find("[data-slot=comment-pin-number]").exists()).toBe(false);
     await textarea(wrapper).setValue("About the whole page");
@@ -923,11 +925,11 @@ describe("draft state", () => {
     mounted.push(wrapper);
     await vi.waitFor(() => expect(client.status).toBe("ready"));
     await drop(wrapper);
-    expect(wrapper.find("[data-slot=comment-composer]").exists()).toBe(true);
+    expect(pinComposer(wrapper).exists()).toBe(true);
 
     page.value = "/about";
     await flushPromises();
-    expect(wrapper.find("[data-slot=comment-composer]").exists()).toBe(false);
+    expect(pinComposer(wrapper).exists()).toBe(false);
   });
 });
 

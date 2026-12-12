@@ -125,10 +125,8 @@ export async function openList(bar: HTMLElement) {
 }
 
 export async function wholePage(bar: HTMLElement, root: ParentNode = document.querySelector("vitehub-comments")!.shadowRoot!) {
-  const trigger = () => root.querySelector<HTMLButtonElement>('[data-slot="comment-page-island-trigger"]')
   if (!tool(bar, "Stop commenting (C)")) tool(bar, "Comment on the page (C)")!.click()
-  await vi.waitFor(() => expect(trigger()).not.toBeNull())
-  trigger()!.click()
+  await vi.waitFor(() => expect(root.querySelector('[data-slot="comment-page-island"] textarea')).not.toBeNull())
 }
 
 export async function type(input: HTMLTextAreaElement | HTMLInputElement, text: string) {

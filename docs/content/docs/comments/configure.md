@@ -647,7 +647,7 @@ By default the bar shows **Comments** and **Copy prompt**. **Copy prompt** shows
 
 **Customize pill…** at the end of the menu lists every action of the pill in one list. A checked action shows in the bar, and an action that is not checked goes in the menu. Drag a row, or press <kbd>↑</kbd> or <kbd>↓</kbd> on its handle, to change the order. **Aa** shows the name of the action next to its icon. **Comments** and **Copy prompt** are one group: they move together, and each has its own checkbox. **Reset** goes back to the defaults. The browser keeps your choices in `localStorage`, under `vitehub-pill-layout`.
 
-Comments on the page itself live in the island at the top center of the screen, not in the pill. It shows how many whole-page threads are open. In comment mode it also says **Comment on the whole page**, and a click opens a box for one. When the pill sits at the top edge, the island moves under it. **Hide comments** hides the island with the pins.
+Select **Comments** or press <kbd>C</kbd> to start typing a comment about the whole page. You can also click a spot or drag over an area to leave a pin. When you exit comment mode, the count at the top of the page opens the whole-page threads. **Hide comments** hides the count and the pins.
 
 With [presence](/docs/comments/hosts#in-a-vitehub-app), the segment also shows the faces of the other people on the page. Each person shows once. When a person has the page open in several tabs, their face says so, such as "Grace Hopper · 2 tabs". You never see your own face. When your app shows its own list of people, turn the faces and cursors off. Threads still update live:
 

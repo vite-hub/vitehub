@@ -10,8 +10,7 @@ import { writerPerson } from "../../registry/comments/person.ts";
 import CommentRow from "../../registry/comments/CommentRow.vue";
 import { ViteHubIcon } from "../ui-sdk/components.ts";
 
-/** What the whole-page island shows: nothing, the open whole-page threads, those and a call to comment, or its card. */
-export type CommentPageIslandState = "none" | "count" | "hint" | "open";
+export type CommentPageIslandState = "none" | "count" | "compose" | "open";
 
 /** The scope of the island's `composer` slot. */
 export interface CommentPageIslandComposerScope {
@@ -32,16 +31,7 @@ export function isPageIslandThread(state: CommentsState, thread: CommentThread):
 const avatarCount = 3;
 const hintText = "Comment on the whole page";
 
-/**
- * The island at the top center of the screen for comments on the whole page. It shows the count of open whole-page
- * threads, and in comment mode a call to comment on the whole page. A click opens it as a card with those threads and a
- * box for a new one. `CommentLayer` renders it.
- *
- * Motion, from the shared layer (docs/design/motion.md): the card comes down from the top edge with the appear effect
- * when it shows after the threads loaded, and a copy of it goes back up when it hides. When the island stays and its
- * label changes, the label morphs and the card's width follows the letters. The card opens at once, because the person
- * reads it, and the trigger squashes when pressed.
- */
+/** Show a page composer in comment mode and a count that opens the page threads in view mode. */
 export const CommentPageIsland = defineComponent({
   name: "CommentPageIsland",
   props: {
@@ -63,6 +53,7 @@ export const CommentPageIsland = defineComponent({
     const draft = computed(() => (state.draft.value?.anchor.kind === "page" ? state.draft.value : null));
     const opened = computed(() => (state.opened.value && isPageIslandThread(state, state.opened.value) ? state.opened.value : null));
     const mayComment = computed(() => props.canComment && Boolean(state.user.value));
+    const commentMode = computed(() => state.active.value && mayComment.value);
     const expanded = ref(false);
     const hidden = computed(() => state.visibility.value === "hidden");
     const listed = computed(() => (hidden.value ? threads.value.filter((thread) => state.isShown(thread.id)) : threads.value));
@@ -72,16 +63,20 @@ export const CommentPageIsland = defineComponent({
     };
 
     const status = computed<CommentPageIslandState>(() => {
-      if (draft.value || opened.value) return "open";
+      if (opened.value) return "open";
+      if (commentMode.value) {
+        if (state.opened.value || (state.draft.value && !draft.value)) return "none";
+        return "compose";
+      }
+      if (draft.value) return "open";
       if (expanded.value && (listed.value.length > 0 || mayComment.value)) return "open";
-      if (state.active.value && mayComment.value) return "hint";
       if (hidden.value) return "none";
       return openThreads.value.length > 0 ? "count" : "none";
     });
 
     const label = ref<HTMLElement>();
     const count = computed(() => (hidden.value ? 0 : openThreads.value.length));
-    const labelled = computed(() => status.value === "hint" || (status.value === "open" && mayComment.value));
+    const labelled = computed(() => status.value === "open" && mayComment.value);
     const labelText = computed(() => (labelled.value ? hintText : String(count.value)));
     watch([label, labelText], ([element, text], previous) => {
       if (!element) return;
@@ -94,6 +89,11 @@ export const CommentPageIsland = defineComponent({
     watch(hidden, (value) => {
       if (value) expanded.value = false;
     });
+    watch(commentMode, (active) => {
+      if (!active) return;
+      expanded.value = false;
+      void nextTick(() => root.value?.querySelector<HTMLTextAreaElement>("[data-slot='comment-page-island-composer'] textarea")?.focus({ preventScroll: true }));
+    }, { immediate: true });
     watch(opened, (thread, previous) => {
       if (thread) {
         expanded.value = true;
@@ -151,14 +151,6 @@ export const CommentPageIsland = defineComponent({
         tryCollapse();
         return;
       }
-      if (status.value === "hint") {
-        try {
-          state.startDraft("page");
-        } catch {
-          // Ignore blocked page drafts when clicking the island hint.
-        }
-        return;
-      }
       expanded.value = true;
     };
 
@@ -189,12 +181,12 @@ export const CommentPageIsland = defineComponent({
       const showing = opened.value;
       if (showing && slots.thread) return slots.thread({ thread: showing });
       return [
-        listed.value.length > 0 ? rows() : null,
+        status.value !== "compose" && listed.value.length > 0 ? rows() : null,
         mayComment.value && slots.composer
           ? h("div", { "data-draft": "true", "data-slot": "comment-page-island-composer", key: "composer" }, slots.composer({
               autofocus: Boolean(draft.value),
               draft: draft.value,
-              onCancel: collapse,
+              onCancel: status.value === "compose" ? () => state.exit() : collapse,
             }))
           : null,
       ];
@@ -202,7 +194,8 @@ export const CommentPageIsland = defineComponent({
 
     return () => {
       const current = status.value;
-      const isOpen = current === "open";
+      const composing = current === "compose";
+      const isOpen = current === "open" || composing;
       const total = count.value;
       const name = labelled.value ? hintText : `${total} ${total === 1 ? "comment" : "comments"} on the whole page`;
       if (current === "none") appears = undefined;
@@ -218,7 +211,7 @@ export const CommentPageIsland = defineComponent({
         "data-side": "bottom",
         "data-slot": "comment-page-island-card",
       }, [
-        h("button", {
+        composing ? null : h("button", {
           "aria-expanded": String(isOpen),
           "aria-label": labelled.value && total > 0 ? `${name}, ${total} open` : name,
           "data-motion-press": "",

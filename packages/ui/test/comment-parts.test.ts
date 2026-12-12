@@ -1484,15 +1484,15 @@ describe("page island", () => {
     return { comments, island, state, wrapper };
   }
 
-  it("shows nothing without whole-page threads, the open count in view mode, and a call to comment in comment mode", async () => {
+  it("opens a focused page composer on entry and restores the thread count on exit", async () => {
     const empty = await islandLayer();
     expect(empty.island().attributes("data-state")).toBe("none");
     empty.state.enter();
     await flushPromises();
-    expect(empty.island().attributes("data-state")).toBe("hint");
-    expect(empty.island().get("[data-slot=comment-page-island-trigger]").attributes("aria-label")).toBe("Comment on the whole page");
-    expect(empty.island().get("[data-slot=comment-page-island-label]").text()).toBe("Comment on the whole page");
-    expect(empty.island().get("[data-slot=comment-page-island-card]").attributes("data-motion-appear"), "it comes down when comment mode turns on").toBe("");
+    expect(empty.island().attributes("data-state")).toBe("compose");
+    expect(empty.island().find("button[data-slot=comment-page-island-trigger]").exists()).toBe(false);
+    expect(document.activeElement).toBe(empty.island().get("textarea").element);
+    expect(empty.state.draft.value).toBeNull();
     empty.state.exit();
     await flushPromises();
     expect(empty.island().find("[data-slot=comment-page-island-card]").exists()).toBe(false);
@@ -1506,10 +1506,14 @@ describe("page island", () => {
     expect(island().get("[data-slot=comment-page-island-card]").attributes("data-motion-appear"), "it does not play on page load").toBeUndefined();
     state.enter();
     await flushPromises();
-    expect(island().get("[data-slot=comment-page-island-label]").text()).toBe("Comment on the whole page");
+    expect(island().find("[data-slot=comment-page-island-trigger]").exists()).toBe(false);
+    expect(island().find("[data-slot=comment-page-island-item]").exists()).toBe(false);
+    state.exit();
+    await flushPromises();
+    expect(island().get("[data-slot=comment-page-island-label]").text()).toBe("2");
   });
 
-  it("shows no call to comment to a reader, and only the call to comment while comments are hidden", async () => {
+  it("hides the composer for readers and keeps it available when pins are hidden", async () => {
     const reader = await islandLayer([], { readOnly: true });
     reader.state.enter();
     await flushPromises();
@@ -1521,11 +1525,9 @@ describe("page island", () => {
     expect(island().attributes("data-state")).toBe("none");
     state.enter();
     await flushPromises();
-    expect(island().attributes("data-state")).toBe("hint");
+    expect(island().attributes("data-state")).toBe("compose");
     expect(island().find("[data-slot=comment-page-island-faces]").exists()).toBe(false);
-    await island().get("[data-slot=comment-page-island-trigger]").trigger("click");
-    await flushPromises();
-    expect(state.draft.value?.anchor.kind).toBe("page");
+    expect(state.draft.value).toBeNull();
     expect(island().find("[data-slot=comment-page-island-item]").exists()).toBe(false);
   });
 
@@ -1533,11 +1535,8 @@ describe("page island", () => {
     const { island, state, wrapper } = await islandLayer();
     state.enter();
     await flushPromises();
-    await island().get("[data-slot=comment-page-island-trigger]").trigger("click");
-    await flushPromises();
-    expect(state.draft.value?.anchor.kind).toBe("page");
-    expect(island().attributes("data-state")).toBe("open");
-    expect(island().get("[data-slot=comment-page-island-trigger]").attributes("aria-expanded")).toBe("true");
+    expect(state.draft.value).toBeNull();
+    expect(island().attributes("data-state")).toBe("compose");
     const box = island().get("[data-slot=comment-page-island-composer] > [data-slot=comment-composer]");
     expect(box.attributes()).toMatchObject({ "data-frame": "none", "data-layout": "row" });
     await vi.waitFor(() => expect(document.activeElement).toBe(box.get("textarea").element));
@@ -1545,6 +1544,7 @@ describe("page island", () => {
     expect(wrapper.find("[data-slot=comment-layer-popover]").exists()).toBe(false);
 
     await box.get("textarea").setValue("About the whole page");
+    expect(state.draft.value?.anchor.kind).toBe("page");
     await box.get("form").trigger("submit");
     await vi.waitFor(() => expect(state.pageThreads.value).toHaveLength(1));
     expect(state.pageThreads.value[0]).toMatchObject({ anchor: { kind: "page" }, messages: [{ body: "About the whole page" }] });
@@ -1578,20 +1578,18 @@ describe("page island", () => {
     const { island, state } = await islandLayer();
     state.enter();
     await flushPromises();
-    await island().get("[data-slot=comment-page-island-trigger]").trigger("click");
-    await flushPromises();
     await island().get("textarea").setValue("Draft");
-    document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Escape" }));
+    await island().get("textarea").trigger("keydown", { key: "Escape" });
     await flushPromises();
-    expect(island().attributes("data-state")).toBe("open");
+    expect(island().attributes("data-state")).toBe("compose");
     document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
     await flushPromises();
-    expect(island().attributes("data-state")).toBe("open");
+    expect(island().attributes("data-state")).toBe("compose");
 
     await island().get("textarea").setValue("");
-    document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Escape" }));
+    await island().get("textarea").trigger("keydown", { key: "Escape" });
     await flushPromises();
     expect(state.draft.value).toBeNull();
-    expect(island().attributes("data-state")).toBe("hint");
+    expect(island().attributes("data-state")).toBe("none");
   });
 });
