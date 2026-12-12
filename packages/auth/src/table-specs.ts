@@ -286,8 +286,8 @@ export type AuthCoreTableSpecs = typeof coreTableSpecs
  */
 export const authTableSpecs: Readonly<Record<AuthTableName, AuthTableSpec>> = coreTableSpecs
 
-/** The Better Auth plugins whose tables and columns `authDatabase()` adds when the Auth Definition imports them. */
-export type AuthSchemaPlugin = "admin" | "anonymous" | "apiKey" | "lastLoginMethod" | "phoneNumber" | "stripe" | "twoFactor" | "username"
+/** Each key selects the tables and columns of a plugin or one of its options. */
+export type AuthSchemaPlugin = keyof AuthPluginSchemas
 
 /** The core Better Auth models. Each one takes `additionalFields`. */
 export type AuthCoreModel = "user" | "session" | "account" | "verification"
@@ -335,6 +335,44 @@ const pluginSchemas = {
     },
   },
   lastLoginMethod: { fields: { user: { lastLoginMethod: { type: "string" } } } },
+  "organization.teams": {
+    fields: {
+      session: { activeTeamId: { type: "string" } },
+      invitation: { teamId: { type: "string" } },
+    },
+    tables: {
+      team: {
+        fields: {
+          name: { type: "string", required: true },
+          memberCount: { type: "number", required: true, defaultValue: 0 },
+          organizationId: { type: "string", required: true, index: true, references: { model: "organization", field: "id", onDelete: "cascade" } },
+          createdAt: { type: "date", required: true },
+          updatedAt: { type: "date", onUpdate: true },
+        },
+      },
+      teamMember: {
+        fields: {
+          teamId: { type: "string", required: true, index: true, references: { model: "team", field: "id", onDelete: "cascade" } },
+          userId: { type: "string", required: true, index: true, references: { model: "user", field: "id", onDelete: "cascade" } },
+          membershipKey: { type: "string", unique: true },
+          createdAt: { type: "date" },
+        },
+      },
+    },
+  },
+  "organization.dynamicAccessControl": {
+    tables: {
+      organizationRole: {
+        fields: {
+          organizationId: { type: "string", required: true, index: true, references: { model: "organization", field: "id", onDelete: "cascade" } },
+          role: { type: "string", required: true, index: true },
+          permission: { type: "string", required: true },
+          createdAt: { type: "date", required: true, defaultValue: "now" },
+          updatedAt: { type: "date", onUpdate: true },
+        },
+      },
+    },
+  },
   phoneNumber: { fields: { user: { phoneNumber: { type: "string", unique: true }, phoneNumberVerified: { type: "boolean" } } } },
   stripe: {
     fields: { user: { stripeCustomerId: { type: "string" } }, organization: { stripeCustomerId: { type: "string" } } },

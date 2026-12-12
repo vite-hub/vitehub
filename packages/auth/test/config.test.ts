@@ -9,6 +9,7 @@ import { resolveAuthViteConfig } from "../src/config.ts"
 import { defineAuth } from "../src/definition.ts"
 import { checkBuiltAuthPages } from "../src/runtime/server.ts"
 import { resolveAuthOptions } from "../src/runtime-options.ts"
+import { resolveAuthTableSpecs } from "../src/table-specs.ts"
 import { writeNuxtAuthDefinition } from "../src/vite.ts"
 
 const tempDirs: string[] = []
@@ -665,6 +666,30 @@ describe("resolveAuthViteConfig", () => {
       "export default defineAuth({ database: otherAdapter, database: authDatabase('content') })",
     ])
     expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toEqual({ database: "content" })
+  })
+
+  it("adds only the tables and columns that the organization options need", async () => {
+    const rootDir = await createTempProject()
+    for (const [options, teams, roles] of [
+      ["{ teams: { enabled: process.env.TEAMS !== 'off' } }", true, false],
+      ["{ teams: { enabled: false }, dynamicAccessControl: { enabled: true } }", false, true],
+      ["{ teams: { enabled: true }, dynamicAccessControl: { enabled: true } }", true, true],
+      ["", false, false],
+    ] as const) {
+      await writeAuthSource(rootDir, "server/auth.ts", [
+        "import { organization } from 'better-auth/plugins'",
+        "import { defineAuth } from 'vite-hub/auth'",
+        "import { authDatabase } from 'vite-hub/auth/database'",
+        `export default defineAuth({ database: authDatabase(), plugins: [organization(${options})] })`,
+      ])
+      const tables = resolveAuthViteConfig(undefined, rootDir)?.tables
+      const specs = resolveAuthTableSpecs(tables ? tables.schema : undefined)
+      expect(Object.hasOwn(specs.session!.fields, "activeTeamId")).toBe(teams)
+      expect(Object.hasOwn(specs.invitation!.fields, "teamId")).toBe(teams)
+      expect(Object.hasOwn(specs, "team")).toBe(teams)
+      expect(Object.hasOwn(specs, "teamMember")).toBe(teams)
+      expect(Object.hasOwn(specs, "organizationRole")).toBe(roles)
+    }
   })
 
   it("reads the additional fields and the plugins that add Auth tables", async () => {
