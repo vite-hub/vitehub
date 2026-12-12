@@ -6,6 +6,7 @@ import type { ConsoleSignInMethods } from "../client/account";
 import { acceptConsoleInvitation, linkConsoleGitHub, loadConsoleSignInMethods, signInWithGitHub, signInWithPasskey, signUpWithPasskey } from "../client/account";
 import { consoleSignInReturnPath, consoleSiteLink, finishConsoleSignIn, reloadConsoleAccount, useConsoleProjects } from "../client/project-session";
 import { consoleProjectHost } from "../client/projects";
+import ConsoleAccountAgentSetup from "./console-account-agent-setup.vue";
 import ConsoleField from "./console-field.vue";
 import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
@@ -92,6 +93,7 @@ const invitationPath = computed(() => props.invitation ? `/invite/${encodeURICom
         <template v-else-if="methods">If you do not have a matching account, ask the person who runs this Console for help.</template>
       </p>
       <p v-else-if="siteHost && !creating" class="vitehub-project-gate__text">Then you go back to {{ siteHost }}, signed in with your tools.</p>
+      <p v-else-if="!creating" class="vitehub-project-gate__text">Sign in to link your app or open your team’s apps.</p>
     </div>
 
     <div v-if="!creating" class="grid min-h-[8.5rem] content-start gap-2" :aria-busy="!methods">
@@ -136,6 +138,10 @@ const invitationPath = computed(() => props.invitation ? `/invite/${encodeURICom
   </template>
 
   <p v-if="problem" role="alert" class="text-sm text-error">{{ problem }}</p>
+  <section v-if="!creating && !invitation && !siteHost" class="grid gap-1.5 border-t border-default pt-5">
+    <h2 class="text-sm font-medium text-highlighted">Connect your AI</h2>
+    <ConsoleAccountAgentSetup />
+  </section>
 </template>
 
 <style>

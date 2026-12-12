@@ -1,6 +1,6 @@
 {
   "name": "vitehub-workspace",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "private": true,
   "description": "ViteHub monorepo workspace.",
   "license": "Apache-2.0",
@@ -44,7 +44,7 @@
     "@vite-hub/workspace": "workspace:*",
     "@workflow/builders": "catalog:workflow",
     "drizzle-orm": "catalog:database",
-    "emulate": "0.14.0",
+    "emulate": "0.15.0",
     "h3": "catalog:unjs",
     "knip": "catalog:tooling",
     "nitro": "catalog:unjs",

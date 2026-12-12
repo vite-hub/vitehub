@@ -58,10 +58,25 @@ describe("landing demos", () => {
     expect(raw).toContain(`vitehub add i18n --option 'i18n.locales=["en","es"]'`);
   });
 
-  it.each(["gateways", "sync", "forge", "auth", "forms", "browser", "sandbox"] as const)("includes the %s demo files in plain Markdown", (key) => {
+  it.each(["sync", "rate-limit"] as const)("%s: keeps the demo files and setup in plain Markdown", (key) => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf(key)));
+    const { tabs } = demoTabs(landingDemos[key]);
+    for (const { path, code } of demoPanes(tabs)) {
+      expect(raw).toContain(`[${path}]\n${code}\n\`\`\``);
+    }
+  });
+
+  it.each(["gateways", "forge", "auth", "forms", "browser", "sandbox"] as const)("includes the %s demo files in plain Markdown", (key) => {
     const raw = toRawMarkdown(expandLandingDemos(pageOf(key)));
     for (const { path, code } of landingDemos[key].files) {
       expect(raw).toContain(`[${path}]\n${code}\n\`\`\``);
+    }
+  });
+
+  it("includes the Shell demo files in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("shell")));
+    for (const { path, code } of landingDemos.shell.files) {
+      expect(raw).toContain(`[${path}]\n${code}`);
     }
   });
 
@@ -256,7 +271,8 @@ describe("landing demo final state", () => {
     for (const key of ["agents", "channels", "webhooks"] as const) {
       expect(demoHosts(key, landingDemos[key]).find((host) => host.host === "Node, Docker")?.status).toBe("needs configuration");
     }
-    expect(demoHosts("shell", landingDemos.shell).every((host) => host.status === undefined)).toBe(true);
+    expect(demoHosts("shell", landingDemos.shell).every((host) => host.status === "default")).toBe(true);
+    expect(demoHosts("docs-site", landingDemos["docs-site"]).every((host) => host.status === undefined)).toBe(true);
   });
 });
 

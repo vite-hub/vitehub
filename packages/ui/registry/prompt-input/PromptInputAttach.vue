@@ -13,6 +13,13 @@ const input = useTemplateRef<HTMLInputElement>("input");
 if (context) onScopeDispose(context.addAttach(() => disabled));
 const locked = () => disabled || (context?.disabled.value ?? true);
 
+function openPicker(event: MouseEvent) {
+  const field = input.value;
+  if (!field || locked()) return;
+  if (event.isTrusted && typeof field.showPicker === "function") field.showPicker();
+  else field.click();
+}
+
 async function onChange(event: Event) {
   const target = event.currentTarget;
   if (!(target instanceof HTMLInputElement) || !context) return;
@@ -41,7 +48,7 @@ async function onChange(event: Event) {
       :data-variant="variant"
       :aria-label="label"
       :disabled="locked()"
-      @click="input?.click()"
+      @click="openPicker"
     >
       <slot><Plus data-slot="prompt-input-attach-icon" aria-hidden="true" /></slot>
     </button>
