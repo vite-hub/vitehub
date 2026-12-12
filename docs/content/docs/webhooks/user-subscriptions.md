@@ -44,6 +44,8 @@ const plugin = { name: 'my-app', vitehub: { webhooks: { memberEndpoints: true, e
 
 `authorize` runs on every change and **before each post**, including each retry and each redelivery. When the answer is no, the post is cancelled. A user who loses access stops getting events at once, with no cleanup job.
 
+A subscription never posts without this policy: when the app stops calling `configureUserSubscriptions()`, every waiting post and retry is cancelled. `trustedHosts` applies only to subscriptions. Pass `members` for the other member endpoints of the app: its `trustedHosts` stay separate and never widen the hosts of a subscription. Create quotas, edits, and tests are atomic: two requests at once cannot pass the quota, and a test that finishes after the URL changed or the subscription was deleted is refused.
+
 ## What a user does
 
 The Console page **Webhooks** has two tabs. **Application** lists the webhooks of the code, read-only, with their triggers and deliveries. **Personal** is where a signed-in user manages their own subscriptions. The Console MCP offers the same operations.

@@ -13,10 +13,11 @@
  */
 import { signWebhook } from "@vite-hub/env"
 
+import { subscriptionAgent } from "./database.ts"
 import { webhooksErrors } from "./errors.ts"
 import { listMemberDeliveries } from "./members.ts"
 import { sealEndpoint, unsealSubscription } from "./sealing.ts"
-import { configureMemberSubscriptions } from "./subscriptions.ts"
+import { configureMemberSubscriptions, userSubscriptionPolicyKey } from "./subscriptions.ts"
 import { checkWebhookUrl, outsideHosts, resolveWebhookUrl } from "./url-guard.ts"
 import { installedWebhooks, memberWebhookPrefix, ownsMemberEndpoint, postOnce, requireMemberEndpoints, webhookProofHeader, webhookTimeoutMs } from "./runtime.ts"
 
@@ -26,8 +27,7 @@ import type { MemberCaller } from "./runtime.ts"
 import type { SubscriptionMeta } from "./sealing.ts"
 import type { MemberAuthorization, MemberAuthorizeRequest, MemberSubscriptionPolicy } from "./subscriptions.ts"
 
-/** The `agent` of a member endpoint that is a user subscription. */
-export const subscriptionAgent = "subscription"
+export { subscriptionAgent }
 
 /** The resource that an event is about, such as `{ kind: "page", id: "/guide" }` for a comment. */
 export interface UserSubscriptionSubject {
@@ -63,11 +63,11 @@ export interface UserSubscriptionPolicy {
    * the whole app.
    */
   authorize: (access: UserSubscriptionAccess) => boolean | Promise<boolean>
-  /** The policy for the other member endpoints of the app, such as paired agents. Its trusted hosts join the list. */
+  /** The policy for the other member endpoints of the app, such as paired agents. Its trusted hosts stay apart from `trustedHosts`. */
   members?: MemberSubscriptionPolicy
 }
 
-const policyKey = Symbol.for("vitehub.webhooks.userSubscriptions")
+const policyKey = userSubscriptionPolicyKey
 const defaultLimit = 5
 const maxLimit = 50
 const challengeGapMs = 10_000
@@ -140,12 +140,12 @@ export function configureUserSubscriptions(policy: UserSubscriptionPolicy | unde
     configureMemberSubscriptions(undefined)
     return
   }
-  if (!policy.events.length || policy.events.some(name => !name || name.endsWith(".failed"))) throw new TypeError("[vitehub] configureUserSubscriptions() needs `events` with exact names, and no `*.failed` event.")
-  if (policy.trustedHosts.some(host => !/^[a-z0-9.-]+$/i.test(host))) throw new TypeError("[vitehub] configureUserSubscriptions() takes `trustedHosts` as bare host names, such as `hooks.example.com`.")
+  if (!policy.events.length || policy.events.some(name => !name || name.endsWith(".failed"))) throw webhooksErrors.WEBHOOKS_SUBSCRIPTIONS_CONFIG_INVALID({ problem: "`events` needs exact names and no `*.failed` event" })
+  if (policy.trustedHosts.some(host => !/^[a-z0-9.-]+$/i.test(host))) throw webhooksErrors.WEBHOOKS_SUBSCRIPTIONS_CONFIG_INVALID({ problem: "`trustedHosts` needs bare host names" })
   Reflect.set(globalThis, policyKey, policy)
   const { members } = policy
   configureMemberSubscriptions({
-    trustedHosts: [...new Set([...policy.trustedHosts, ...members?.trustedHosts ?? []])],
+    ...members?.trustedHosts ? { trustedHosts: members.trustedHosts } : {},
     authorize: async request => request.endpoint.agent === subscriptionAgent ? await authorizeDelivery(policy, request) : await members?.authorize?.(request) ?? { action: "allow" },
     events: {
       matches: name => policy.events.includes(name) || members?.events?.matches(name) === true,
@@ -262,14 +262,27 @@ function notDisabled(opened: Opened): void {
   if (opened.stored.disabledAt !== null) throw webhooksErrors.WEBHOOKS_ENDPOINT_DISABLED({ id: opened.stored.id })
 }
 
-async function save(opened: Opened, change: { name?: string, url?: string, secret?: string, meta: SubscriptionMeta }): Promise<UserSubscription> {
+async function write(opened: Opened, change: { name?: string, url?: string, secret?: string, meta: SubscriptionMeta }): Promise<Opened> {
   const installed = requireMemberEndpoints()
   const url = change.url ?? opened.url
-  const [error, sealed] = await sealEndpoint(opened.stored, { url, secret: change.secret ?? opened.secret }, installed.developmentKey, change.meta)
+  const secret = change.secret ?? opened.secret
+  const [error, sealed] = await sealEndpoint(opened.stored, { url, secret }, installed.developmentKey, change.meta)
   if (error) throw error
-  const stored: StoredMemberEndpoint = { ...opened.stored, name: change.name ?? opened.stored.name, host: new URL(url).host, sealed, updatedAt: Date.now() }
-  await installed.endpoints.put(stored)
-  return view(stored, change.meta, null)
+  const stored = await installed.endpoints.replace(opened.stored.id, opened.stored.sealed, { name: change.name ?? opened.stored.name, host: new URL(url).host, sealed, updatedAt: Date.now() })
+  if (!stored) return await lost(opened)
+  return { stored: { ...stored, sealed }, url, secret, meta: change.meta }
+}
+
+async function save(opened: Opened, change: { name?: string, url?: string, secret?: string, meta: SubscriptionMeta }): Promise<UserSubscription> {
+  const written = await write(opened, change)
+  return view(written.stored, written.meta, null)
+}
+
+async function lost(opened: Opened): Promise<never> {
+  const now = await requireMemberEndpoints().endpoints.find(opened.stored.id)
+  if (!now) throw webhooksErrors.WEBHOOKS_ENDPOINT_NOT_FOUND({ match: `the id ${JSON.stringify(opened.stored.id)} among your subscriptions` })
+  if (now.disabledAt !== null) throw webhooksErrors.WEBHOOKS_ENDPOINT_DISABLED({ id: now.id })
+  return invalid("the subscription changed while you worked on it, so read it again and retry")
 }
 
 function view(stored: StoredMemberEndpoint, meta: SubscriptionMeta, last: MemberLastDelivery | null): UserSubscription {
@@ -325,7 +338,6 @@ export async function createUserSubscription(caller: MemberCaller | undefined, i
   const url = await checkUrl(policy, fields.url)
   await permitted(policy, { owner: owner.id, phase: "create", ...fields.scope.subject ? { subject: fields.scope.subject } : {} })
   const limit = userSubscriptionOptions().limit
-  if ((await ownerRows(owner)).length >= limit) invalid(`you can have ${limit} subscriptions`)
   const installed = requireMemberEndpoints()
   const now = Date.now()
   const id = `whe_${crypto.randomUUID()}`
@@ -337,7 +349,7 @@ export async function createUserSubscription(caller: MemberCaller | undefined, i
     id, owner: owner.id, ownerName: who.name?.trim() || null, ownerEmail: owner.verifiedConsoleEmail ?? null, name: fields.name,
     address: `subscription:${crypto.randomUUID()}`, kind: "url", agent: subscriptionAgent, host: url.host, sealed, disabledAt: null, disabledBy: null, createdAt: now, updatedAt: now,
   }
-  await installed.endpoints.put(stored)
+  if (!await installed.endpoints.insertWithin(stored, limit)) invalid(`you can have ${limit} subscriptions`)
   return { subscription: view(stored, meta, null), secret }
 }
 
@@ -399,6 +411,7 @@ export async function testUserSubscription(caller: MemberCaller | undefined, id:
   const now = Date.now()
   if (opened.meta.testedAt !== undefined && now - opened.meta.testedAt < challengeGapMs) invalid("wait a few seconds between tests")
   await permitted(policy, { owner: opened.stored.owner, phase: "test", ...opened.meta.scope.subject ? { subject: opened.meta.scope.subject } : {} })
+  const claimed = await write(opened, { meta: { ...opened.meta, testedAt: now } })
   const challenge = randomToken(24)
   const body = JSON.stringify({ type: "webhooks.verification", challenge, expiresAt: now + webhookTimeoutMs })
   const [refused, resolved] = await resolveWebhookUrl(opened.url, { hosts: policy.trustedHosts })
@@ -418,9 +431,8 @@ export async function testUserSubscription(caller: MemberCaller | undefined, id:
       reason = "the receiver did not answer in time"
     }
   }
-  const state = verified && opened.meta.state === "unverified" ? "verified" : opened.meta.state
-  const meta: SubscriptionMeta = { ...opened.meta, state, testedAt: now, ...verified ? { verifiedAt: now } : {} }
-  return { verified, ...reason ? { reason } : {}, subscription: await save(opened, { meta }) }
+  const state = verified && claimed.meta.state === "unverified" ? "verified" : claimed.meta.state
+  return { verified, ...reason ? { reason } : {}, subscription: await save(claimed, { meta: { ...claimed.meta, state, ...verified ? { verifiedAt: now } : {} } }) }
 }
 
 async function move(caller: MemberCaller | undefined, id: string, from: SubscriptionMeta["state"], to: SubscriptionMeta["state"], phase: UserSubscriptionPhase | undefined, problem: string): Promise<UserSubscription> {

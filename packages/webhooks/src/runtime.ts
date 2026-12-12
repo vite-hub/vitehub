@@ -5,6 +5,7 @@ import { isWebhookDefinition, resolveWebhooksRetention } from "./define.ts"
 import { webhooksErrors } from "./errors.ts"
 import { memberBodyLabel, sealedMemberBodyPrefix, unsealEndpoint, unsealWebhooksText } from "./sealing.ts"
 import { readTrimmedString, serverEnv } from "./server-env.ts"
+import { subscriptionAgent } from "./database.ts"
 import { gateMemberClaim, memberSubscriptionPolicy, registerWebhooksEventListener } from "./subscriptions.ts"
 import { resolveWebhookUrl } from "./url-guard.ts"
 
@@ -635,7 +636,7 @@ export function flushWebhookDelivery(id: string, options: WebhookDeliveryActionO
     if (current.webhook.startsWith(memberWebhookPrefix)) {
       const endpoint = await ownedMemberEndpoint(installed, current, options)
       if (endpoint.disabledAt !== null) throw webhooksErrors.WEBHOOKS_ENDPOINT_DISABLED({ id: endpoint.id })
-      if (memberSubscriptionPolicy()?.authorize) {
+      if (endpoint.agent === subscriptionAgent || memberSubscriptionPolicy()?.authorize) {
         const target = await openMemberTarget(installed, endpoint)
         const claim = await installed.store.claim(id, current.revision, Date.now(), 0, "flush")
         if (!claim) throw webhooksErrors.WEBHOOKS_DELIVERY_NOT_PENDING({ id: JSON.stringify(id), state: (await findDelivery(installed, id)).state })

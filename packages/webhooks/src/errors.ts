@@ -114,6 +114,10 @@ export const webhooksErrors = /*#__PURE__*/ defineErrors({
       why: "No verified app user is behind this call, so there is no owner for a subscription.",
       fix: "Sign in to the Console with the verified email of your app account. The CLI and request input never name an owner.",
     },
+    WEBHOOKS_SUBSCRIPTIONS_CONFIG_INVALID: {
+      why: ({ problem }: { problem: string }) => `\`configureUserSubscriptions()\` cannot use this policy: ${problem}.`,
+      fix: "Pass `events` as exact names without `*.failed`, and `trustedHosts` as bare host names such as `hooks.example.com`.",
+    },
     WEBHOOKS_SUBSCRIPTIONS_OFF: {
       why: "This app does not let users subscribe to events.",
       fix: "Call `configureUserSubscriptions({ events, trustedHosts, authorize })` from a server plugin, and set `vitehub.webhooks: { memberEndpoints: true, events: true, reason }` on its Vite plugin.",

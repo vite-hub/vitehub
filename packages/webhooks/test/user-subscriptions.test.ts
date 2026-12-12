@@ -9,7 +9,7 @@ import { createOperationRegistry, runOperation } from "@vite-hub/internal/operat
 import { hubEventListener } from "@vite-hub/runtime/internal/hub-events"
 
 import { createDrizzleWebhookEndpointStore, createDrizzleWebhookStore, webhooksTables } from "../src/database.ts"
-import { configureUserSubscriptions } from "../src/index.ts"
+import { configureUserSubscriptions, createMemberEndpoint, getMemberEndpoint, sendMemberEvent } from "../src/index.ts"
 import { webhooksOperations } from "../src/operations.ts"
 import { deliverWebhookWake, installWebhooks } from "../src/runtime.ts"
 
@@ -39,6 +39,7 @@ let statuses: number[] = []
 let secret = ""
 let checks: UserSubscriptionAccess[] = []
 let allowed: (access: UserSubscriptionAccess) => boolean
+let hold: Promise<void> | undefined
 let clock = 1_700_000_000_000
 const outputs: unknown[] = []
 
@@ -94,6 +95,7 @@ beforeEach(async () => {
   wakes = []
   posts = []
   statuses = []
+  hold = undefined
   checks = []
   receiver = "proof"
   allowed = () => true
@@ -108,6 +110,7 @@ beforeEach(async () => {
     posts.push({ url: request.url, headers: request.headers, body })
     const verification = request.headers.get("x-vitehub-event") === "webhooks.verification"
     if (!verification) return new Response("ok", { status: statuses.shift() ?? 202 })
+    await hold
     if (receiver === "error") return new Response("no", { status: 500 })
     if (receiver === "no-proof") return new Response("ok", { status: 200 })
     const challenge = (JSON.parse(body) as { challenge: string }).challenge
@@ -279,5 +282,75 @@ describe("user subscriptions", () => {
     configureUserSubscriptions(undefined)
     expect(await call(ana, "webhooks.subscription-create", { name: "x", url, events: ["comments.comment"] })).toMatchObject({ ok: false, code: "WEBHOOKS_SUBSCRIPTIONS_OFF" })
     expect(await value(ana, "webhooks.subscriptions")).toMatchObject({ options: { enabled: false }, subscriptions: [] })
+  })
+
+  it("keeps the quota when creates run at the same time", async () => {
+    const results = await Promise.all(Array.from({ length: 5 }, () => call(ana, "webhooks.subscription-create", { name: "x", url, events: ["comments.comment"] })))
+    expect(results.filter(result => result.ok)).toHaveLength(2)
+    expect(results.filter(result => !result.ok)).toEqual(Array.from({ length: 3 }, () => expect.objectContaining({ code: "WEBHOOKS_SUBSCRIPTION_INVALID" })))
+    expect((await client.execute("SELECT count(*) AS n FROM vitehub_webhook_endpoints")).rows[0]?.n).toBe(2)
+  })
+
+  it("refuses a late proof after the subscription changed or was deleted, and a second test while one runs", async () => {
+    const subscription = await create()
+    let release = () => {}
+    hold = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const slow = call(ana, "webhooks.subscription-test", { id: subscription.id })
+    await vi.waitFor(() => expect(posts).toHaveLength(1))
+    expect(await call(ana, "webhooks.subscription-test", { id: subscription.id })).toMatchObject({ ok: false, code: "WEBHOOKS_SUBSCRIPTION_INVALID" })
+    const changed = await value<{ subscription: Sub }>(ana, "webhooks.subscription-update", { id: subscription.id, name: "Renamed", rotateSecret: true })
+    release()
+    expect(await slow).toMatchObject({ ok: false, code: "WEBHOOKS_SUBSCRIPTION_INVALID" })
+    expect(await value<{ subscriptions: Sub[] }>(ana, "webhooks.subscriptions")).toMatchObject({ subscriptions: [{ id: changed.subscription.id, state: "unverified" }] })
+
+    hold = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    vi.setSystemTime(Date.now() + 11_000)
+    const doomed = call(ana, "webhooks.subscription-test", { id: subscription.id })
+    await vi.waitFor(() => expect(posts).toHaveLength(2))
+    await value(ana, "webhooks.subscription-delete", { id: subscription.id })
+    release()
+    expect(await doomed).toMatchObject({ ok: false, code: "WEBHOOKS_ENDPOINT_NOT_FOUND" })
+    expect((await client.execute("SELECT count(*) AS n FROM vitehub_webhook_endpoints")).rows[0]?.n).toBe(0)
+  })
+
+  it("never lets a generic member lookup pick a personal subscription", async () => {
+    await create()
+    expect(await getMemberEndpoint("user_ana")).toEqual([undefined, null])
+  })
+
+  it("stops a subscription delivery, also on a retry, once the subscription policy is removed", async () => {
+    const subscription = await activate()
+    statuses = [500, 500, 500, 500, 500, 500]
+    await emit(comment("/guide"))
+    const sent = () => posts.filter(post => post.headers.get("x-vitehub-event") === "comments.comment").length
+    const before = sent()
+    expect(before).toBeGreaterThan(0)
+    configureUserSubscriptions(undefined)
+    vi.setSystemTime(Date.now() + 3_600_000)
+    await flush()
+    expect(sent()).toBe(before)
+    const [row] = (await client.execute({ sql: "SELECT state FROM vitehub_webhook_deliveries WHERE webhook = ?", args: [`@${subscription.id}`] })).rows
+    expect(row?.state).toBe("cancelled")
+  })
+
+  it("keeps the trusted hosts of members and of users apart", async () => {
+    const memberHost = "203.0.113.20"
+    configureUserSubscriptions({ events: ["comments.comment"], trustedHosts: [host], authorize: () => true, members: { trustedHosts: [memberHost], authorize: () => ({ action: "allow" }) } })
+    const [, user] = await createMemberEndpoint({ owner: "user_ana", name: "Agent", address: "a", kind: "url", url: `https://${host}/agent`, secret: "whsec_agent", hosts: [host, memberHost] })
+    const [, member] = await createMemberEndpoint({ owner: "user_ana", name: "Agent", address: "b", kind: "url", url: `https://${memberHost}/agent`, secret: "whsec_agent", hosts: [host, memberHost] })
+    if (!user || !member) throw new Error("the endpoints were not created")
+    const event = { id: "evt_hosts", name: "comments.comment", data: {}, emittedAt: clock }
+    expect((await sendMemberEvent("user_ana", user.id, event))[0]).toMatchObject({ code: "WEBHOOKS_URL_REFUSED" })
+    expect((await sendMemberEvent("user_ana", member.id, event))[0]).toBeUndefined()
+    expect(posts.map(post => new URL(post.url).host)).toEqual([memberHost])
+  })
+
+  it("explains a policy it cannot use with an owner diagnostic", () => {
+    expect(() => configureUserSubscriptions({ events: ["workflow.failed"], trustedHosts: [host], authorize: () => true })).toThrow(expect.objectContaining({ code: "WEBHOOKS_SUBSCRIPTIONS_CONFIG_INVALID" }))
+    expect(() => configureUserSubscriptions({ events: ["comments.comment"], trustedHosts: ["https://x.example"], authorize: () => true })).toThrow(expect.objectContaining({ code: "WEBHOOKS_SUBSCRIPTIONS_CONFIG_INVALID" }))
   })
 })

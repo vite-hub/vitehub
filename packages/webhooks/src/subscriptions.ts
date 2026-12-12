@@ -11,6 +11,7 @@
  */
 import { registerHubEventListener } from "@vite-hub/runtime/internal/hub-events"
 
+import { subscriptionAgent } from "./database.ts"
 import { isRunFailedEvent } from "./define.ts"
 import { webhooksErrors } from "./errors.ts"
 import { sendToMemberEndpoint, toMemberEndpoint } from "./members.ts"
@@ -63,6 +64,16 @@ export interface MemberSubscriptionPolicy {
 
 const policyKey = Symbol.for("vitehub.webhooks.memberPolicy")
 
+/** The process slot of `configureUserSubscriptions()`. Without a policy there, no user subscription gets a post. */
+export const userSubscriptionPolicyKey = Symbol.for("vitehub.webhooks.userSubscriptions")
+
+function userSubscriptionHosts(): readonly string[] | undefined {
+  const value: unknown = Reflect.get(globalThis, userSubscriptionPolicyKey)
+  const hosts = typeof value === "object" && value !== null ? Reflect.get(value, "trustedHosts") : undefined
+  // SAFETY: only configureUserSubscriptions() writes this slot, with `trustedHosts` as a list of names.
+  return Array.isArray(hosts) ? hosts as readonly string[] : undefined
+}
+
 /**
  * Sets the member subscription policy of this process, or clears it with `undefined`. Call it from a server plugin. A
  * plugin that needs the events adds `vitehub: { webhooks: { memberEndpoints: true, events: true, reason } }`.
@@ -105,18 +116,21 @@ export type MemberGate =
 
 /**
  * Asks the app before Webhooks posts a claimed member delivery. It reads the endpoint again, so a removed or disabled
- * one cancels. Without a configured `authorize`, it lets the post go on unchanged.
+ * one cancels. Without a configured `authorize`, it lets the post go on unchanged, except for a user subscription, which
+ * is cancelled when the app no longer configures user subscriptions.
  */
 export async function gateMemberClaim(installed: InstalledWebhooks, claim: WebhookDelivery, phase: MemberAuthorizePhase): Promise<MemberGate> {
   const policy = memberSubscriptionPolicy()
-  if (!policy?.authorize) return { go: true, hosts: policy?.trustedHosts }
   const { store } = installed
   const cancel = async (reason: string): Promise<MemberGate> => {
     await store.cancelClaimed(claim, reason, Date.now())
     return { go: false, status: "cancelled" }
   }
   const endpoint = await installed.endpoints?.find(claim.webhook.slice(memberWebhookPrefix.length))
+  if (endpoint?.agent === subscriptionAgent && (!policy?.authorize || !userSubscriptionHosts())) return await cancel("user subscriptions are off")
   if (!endpoint || endpoint.disabledAt !== null) return await cancel("the endpoint is removed or disabled")
+  if (!policy?.authorize) return { go: true, hosts: policy?.trustedHosts }
+  const userHosts = userSubscriptionHosts()
   let body: unknown = claim.body
   const sealed = sealedMemberBody(claim)
   if (sealed !== undefined) {
@@ -137,7 +151,7 @@ export async function gateMemberClaim(installed: InstalledWebhooks, claim: Webho
     await store.release(claim, Date.now() + delayMs, Date.now())
     return { go: false, status: "pending" }
   }
-  const hosts = policy.trustedHosts ?? (isWorkers() ? [] : undefined)
+  const hosts = endpoint.agent === subscriptionAgent ? userHosts : policy.trustedHosts ?? (isWorkers() ? [] : undefined)
   const replaced = decision.url !== undefined || decision.secret !== undefined
   if (replaced && (typeof decision.url !== "string" || typeof decision.secret !== "string")) return await cancel("the app gave a target without both a URL and a secret")
   let json: string | undefined
