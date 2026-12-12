@@ -1,0 +1,131 @@
+// @vitest-environment happy-dom
+import { mount } from "@vue/test-utils"
+import { createMemoryHistory, createRouter } from "vue-router"
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+import type { ConsoleContributedSection, ConsoleSpecDetail } from "../src/console/runtime/definitions.ts"
+import { parseConsoleContributedSection } from "../src/console/runtime/definitions.ts"
+import { fitsConsoleView } from "../src/console/runtime/components/console-view-spec.ts"
+import { operationRpcFetch, operationRpcRequest } from "../../internal/test-utils/operation-rpc.ts"
+import OperationDetail from "../src/console/runtime/components/console-operation-detail.vue"
+import OperationView from "../src/console/runtime/components/console-operation-view.vue"
+
+const request = vi.fn()
+
+const detail: ConsoleSpecDetail = {
+  kind: "spec", version: 1, operation: "reports.get",
+  spec: {
+    root: "body",
+    elements: {
+      body: { type: "Section", props: { title: { $state: "/summary" } }, children: ["values"] },
+      values: { type: "Stack", props: {}, children: ["amount"], repeat: { statePath: "/metrics" } },
+      amount: { type: "KeyValue", props: { label: { $item: "/name" }, value: { $item: "/count" } } },
+    },
+  },
+}
+const details: ConsoleContributedSection = {
+  id: "reports", description: "Published reports.", icon: "i-vitehub-bundle", label: "Reports",
+  view: { kind: "operation-view", operation: "reports.list", columns: [{ label: "Title", key: "title" }], notice: "Published reports.", detail },
+}
+const rows = [{ id: "week", title: "Weekly sales" }]
+const weekly = { summary: "Last week", metrics: [{ name: "Sales", count: 42 }] }
+
+let unmount: (() => void) | undefined
+afterEach(() => {
+  unmount?.()
+  unmount = undefined
+  request.mockReset()
+  vi.unstubAllGlobals()
+})
+
+async function openReports(query = "") {
+  vi.stubGlobal("fetch", operationRpcFetch(async (_url: string, init: RequestInit) => {
+    const { operation, input } = operationRpcRequest(init.body)
+    const value: unknown = await request(operation, input, init.signal)
+    return value instanceof Response ? value : Response.json({ ok: true, value })
+  }))
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/reports", component: OperationView }] })
+  await router.push("/reports" + query)
+  const wrapper = mount(OperationView, {
+    attachTo: document.body,
+    props: { details, definitionsBase: "/definitions", sectionsBase: "/sections" },
+    global: { plugins: [router], stubs: { ConsolePageHeader: true, ConsolePageToolbar: true, ConsoleSearch: true, Icon: true } },
+  })
+  unmount = () => wrapper.unmount()
+  await expect.poll(() => wrapper.find("tbody").exists()).toBe(true)
+  return { wrapper, router }
+}
+
+const dialog = () => document.querySelector('[role="dialog"]')
+
+describe("a plugin section", () => {
+  it("keeps the table when the detail is unknown, refers to another section or needs inspector tools", () => {
+    expect(parseConsoleContributedSection(details)).toEqual(details)
+    for (const invalid of [
+      { ...detail, version: 2 },
+      { ...detail, operation: "other.get" },
+      { ...detail, spec: { root: "tools", elements: { tools: { type: "Tools", props: {} } } } },
+    ]) {
+      const parsed = parseConsoleContributedSection({ ...details, view: { ...details.view, detail: invalid } })
+      expect(parsed?.view).toMatchObject({ operation: "reports.list" })
+      expect(parsed?.view).not.toHaveProperty("detail")
+    }
+  })
+
+  it("counts children across nested repeats before rendering", () => {
+    const spec = structuredClone(detail.spec)
+    spec.elements.body!.repeat = { statePath: "/metrics" }
+    expect(fitsConsoleView(spec, { metrics: Array(22).fill(0) })).toBe(true)
+    expect(fitsConsoleView(spec, { metrics: Array(23).fill(0) })).toBe(false)
+  })
+
+  it("opens a row with item, shows the read result, and restores it with Back", async () => {
+    request.mockResolvedValueOnce(rows).mockResolvedValue(weekly)
+    const { router, wrapper } = await openReports("?thread=unrelated")
+    expect(request).toHaveBeenCalledTimes(1)
+    await wrapper.get("tbody button").trigger("click")
+    await expect.poll(() => dialog()?.querySelector("dd")?.textContent).toBe("42")
+    expect(wrapper.findComponent(OperationDetail).exists()).toBe(true)
+    expect(dialog()?.textContent).toContain("Last week")
+    expect(dialog()?.querySelector("dt")?.textContent).toBe("Sales")
+    expect(router.currentRoute.value.query).toEqual({ item: "week", thread: "unrelated" })
+    expect(request).toHaveBeenLastCalledWith("reports.get", { id: "week" }, expect.anything())
+    dialog()!.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click()
+    await expect.poll(() => router.currentRoute.value.query).toEqual({ thread: "unrelated" })
+    router.back()
+    await expect.poll(() => dialog()?.textContent).toContain("Last week")
+    expect(request).toHaveBeenCalledTimes(3)
+  })
+
+  it("aborts a stale read when the route changes, even when the response arrives late", async () => {
+    let resolve!: (value: typeof weekly) => void
+    const stale = new Promise<typeof weekly>(done => { resolve = done })
+    request.mockResolvedValueOnce(rows).mockReturnValueOnce(stale).mockResolvedValue({ ...weekly, summary: "This month" })
+    const { router } = await openReports("?item=week")
+    await expect.poll(() => dialog()?.textContent).toContain("Loading details")
+    const signal: AbortSignal = request.mock.calls[1]![2]
+    await router.push("/reports?item=month")
+    await expect.poll(() => dialog()?.textContent).toContain("This month")
+    expect(signal.aborted).toBe(true)
+    resolve(weekly)
+    await stale
+    expect(dialog()?.textContent).not.toContain("Last week")
+  })
+
+  it("leaves the table intact on a detail error and retries the same row", async () => {
+    request.mockResolvedValueOnce(rows).mockResolvedValueOnce(Response.json({ ok: false, code: "CONSOLE_UNAVAILABLE", message: "Temporary failure", status: 503 }, { status: 503 })).mockResolvedValue(weekly)
+    const { wrapper } = await openReports("?item=week")
+    await expect.poll(() => dialog()?.textContent).toContain("Couldn't load details")
+    expect(wrapper.get("tbody").text()).toContain("Weekly sales")
+    const retry = Array.from(dialog()!.querySelectorAll("button")).find(button => button.textContent.includes("Try again"))
+    retry!.click()
+    await expect.poll(() => dialog()?.textContent).toContain("Last week")
+    expect(request).toHaveBeenLastCalledWith("reports.get", { id: "week" }, expect.anything())
+  })
+
+  it("refuses a response over 256 KiB measured in UTF-8 bytes", async () => {
+    request.mockResolvedValueOnce(rows).mockResolvedValue({ summary: "é".repeat(132_000) })
+    await openReports("?item=week")
+    await expect.poll(() => dialog()?.textContent).toContain("Detail view unavailable")
+  })
+})

@@ -1,4 +1,4 @@
-import type { ConsoleViewSpec } from "@vite-hub/internal/console-view-spec"
+import { parseConsoleViewSpec, type ConsoleViewSpec } from "@vite-hub/internal/console-view-spec"
 
 export interface ConsoleDefinitionField {
   label: string
@@ -255,7 +255,15 @@ export function parseConsoleDefinitionFields(value: unknown): ConsoleDefinitionF
 
 const operationTones: ReadonlySet<string> = new Set<ConsoleOperationTone>(["error", "info", "neutral", "success", "warning"])
 
-function parseConsoleOperationView(view: Record<string, unknown>): ConsoleOperationView | undefined {
+function parseOperationDetail(value: unknown, section: string): ConsoleOperationView["detail"] {
+  const detail = record(value)
+  if (detail?.kind === "comment-thread") return { kind: "comment-thread" }
+  if (detail?.kind !== "spec" || detail.version !== 1 || !text(detail.operation) || !detail.operation.startsWith(`${section}.`)) return
+  const spec = parseConsoleViewSpec(detail.spec)
+  if (spec) return { kind: "spec", operation: detail.operation, spec, version: 1 }
+}
+
+function parseConsoleOperationView(view: Record<string, unknown>, section: string): ConsoleOperationView | undefined {
   if (!text(view.operation) || !Array.isArray(view.columns) || !text(view.notice)) return undefined
   const columns = view.columns.flatMap((entry): ConsoleOperationColumn[] => {
     const column = record(entry)
@@ -294,6 +302,7 @@ function parseConsoleOperationView(view: Record<string, unknown>): ConsoleOperat
         }]
       })
     : []
+  const detail = parseOperationDetail(view.detail, section)
   const link = record(view.link)
   const when = record(link?.when)
   const pagination = record(view.pagination)
@@ -309,12 +318,12 @@ function parseConsoleOperationView(view: Record<string, unknown>): ConsoleOperat
       : {}),
     ...(filters.length ? { filters } : {}),
     ...(actions.length ? { actions } : {}),
-    ...(record(view.detail)?.kind === "comment-thread" ? { detail: { kind: "comment-thread" as const } } : {}),
+    ...(detail ? { detail } : {}),
     ...(text(link?.template) ? { link: { template: link.template, ...(text(link.label) ? { label: link.label } : {}), ...(text(when?.path) && text(when.equals) ? { when: { equals: when.equals, path: when.path } } : {}) } } : {}),
   }
 }
 
-function parseConsoleSectionView(value: unknown): ConsoleSectionView | undefined {
+function parseConsoleSectionView(value: unknown, section: string): ConsoleSectionView | undefined {
   const view = record(value)
   if (!text(view?.notice)) return undefined
   if (
@@ -325,7 +334,7 @@ function parseConsoleSectionView(value: unknown): ConsoleSectionView | undefined
     view.kind === "workspace-browser"
   )
     return { kind: view.kind, notice: view.notice }
-  if (view.kind === "operation-view") return parseConsoleOperationView(view)
+  if (view.kind === "operation-view") return parseConsoleOperationView(view, section)
   if (view.kind !== "record-table" || !Array.isArray(view.columns)) return undefined
   const columns = view.columns.flatMap((entry) => {
     const column = record(entry)
@@ -358,8 +367,9 @@ function parseConsoleSectionPages(value: unknown): ConsoleSectionPage[] {
 /** Reads a contributed section descriptor from untrusted JSON. */
 export function parseConsoleContributedSection(value: unknown): ConsoleContributedSection | undefined {
   const section = record(value)
-  const view = parseConsoleSectionView(section?.view)
-  if (!section || !view || !text(section.id) || !text(section.label) || !text(section.icon) || !text(section.description)) return undefined
+  if (!section || !text(section.id)) return undefined
+  const view = parseConsoleSectionView(section.view, section.id)
+  if (!view || !text(section.label) || !text(section.icon) || !text(section.description)) return undefined
   const parsed: ConsoleContributedSection = { description: section.description, icon: section.icon, id: section.id, label: section.label, view }
   const pages = parseConsoleSectionPages(section.pages)
   if (pages.length) parsed.pages = pages

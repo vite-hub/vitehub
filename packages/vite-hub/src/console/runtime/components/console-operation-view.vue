@@ -25,6 +25,7 @@ import ConsoleTooltip from "./console-tooltip.vue";
 import ConsoleTabs from "./console-tabs.vue";
 import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 
+const ConsoleOperationDetail = defineAsyncComponent(() => import("./console-operation-detail.vue"));
 const ConsoleCommentThread = defineAsyncComponent(() => import("./console-comment-thread.vue"));
 const ConsoleCommentOnSite = defineAsyncComponent(() => import("./console-comment-on-site.vue"));
 
@@ -36,7 +37,7 @@ const props = defineProps<{
 
 const apiBase = props.sectionsBase.replace(/\/sections$/, "");
 const view = computed(() => props.details.view as ConsoleOperationView);
-const { filter: filterId, q: search, thread: selectedId } = useConsoleQuery({ filter: querySelection({ history: "replace" }), q: queryText(), thread: querySelection() });
+const { filter: filterId, item: selectedItemId, q: search, thread: selectedId } = useConsoleQuery({ filter: querySelection({ history: "replace" }), item: querySelection(), q: queryText(), thread: querySelection() });
 const items = ref<Array<Record<string, unknown>>>([]);
 const loading = ref(true);
 const error = ref<unknown>();
@@ -139,10 +140,15 @@ async function act(item: Record<string, unknown>, action: ConsoleOperationAction
 const detail = computed(() => view.value.detail);
 const openColumn = computed(() => view.value.columns.find(column => column.format === "excerpt") ?? view.value.columns[0]);
 const itemId = (item: Record<string, unknown>) => String(operationValue(item, "id"));
+const detailPanel = ref<{ refresh: () => void } | null>(null);
 const threadPanel = ref<{ canClose: () => boolean } | null>(null);
-const selectedItem = computed(() => items.value.find(item => itemId(item) === selectedId.value));
+const selectedItem = computed(() => items.value.find(item => itemId(item) === (detail.value?.kind === "spec" ? selectedItemId.value : selectedId.value)));
 
-function selectThread(id: string): void {
+function selectRow(id: string): void {
+  if (detail.value?.kind === "spec") {
+    selectedItemId.value = id;
+    return;
+  }
   if (id === selectedId.value || threadPanel.value?.canClose() === false) return;
   selectedId.value = id;
 }
@@ -152,6 +158,7 @@ const threadPages = computed(() => detail.value?.kind === "comment-thread"
   : []);
 
 function refreshItems(): void {
+  detailPanel.value?.refresh();
   void load();
 }
 
@@ -174,7 +181,7 @@ onBeforeUnmount(() => controller?.abort());
         <ConsolePageHeader :title="details.label" :toggle="false">
           <template #right>
             <ConsoleTooltip text="Refresh">
-              <Button aria-label="Refresh" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="load"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
+              <Button aria-label="Refresh" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="refreshItems"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
             </ConsoleTooltip>
             <ConsoleCommentOnSite v-if="detail?.kind === 'comment-thread'" :pages="threadPages" size="xs" />
           </template>
@@ -243,7 +250,7 @@ onBeforeUnmount(() => controller?.abort());
                       v-if="detail && column === openColumn"
                       type="button"
                       class="rounded-md text-left after:absolute after:inset-0"
-                      @click="selectThread(itemId(item))"
+                      @click="selectRow(itemId(item))"
                     >{{ operationCell(item, column) }}</button>
                     <!-- Above the row button, so a flip does not open the item. The first column names the row. -->
                     <ConsoleSwitch
@@ -311,6 +318,14 @@ onBeforeUnmount(() => controller?.abort());
       :confirm-label="asking?.action.label ?? ''"
       destructive
       @confirm="asking && act(asking.item, asking.action)"
+    />
+    <ConsoleOperationDetail
+      v-if="detail?.kind === 'spec' && selectedItemId"
+      ref="detailPanel"
+      :id="selectedItemId"
+      :detail="detail"
+      :title="selectedItem && openColumn ? operationCell(selectedItem, openColumn) : ''"
+      @close="selectedItemId = undefined"
     />
     <ConsoleCommentThread
       ref="threadPanel"

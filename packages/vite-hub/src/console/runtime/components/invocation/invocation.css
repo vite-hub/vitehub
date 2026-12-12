@@ -2523,35 +2523,8 @@ summary.vh-invocation-inspector__group-heading::-webkit-details-marker,
   padding: 0.75rem 0.75rem 1rem;
 }
 
-.vh-capability-inspector__stack {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  margin-top: 0.75rem;
-}
-
-.vh-capability-inspector__section + .vh-capability-inspector__section {
-  border-block-start: 1px solid var(--vh-border);
-  margin-top: 0.75rem;
-  padding-top: 0.75rem;
-}
-
-.vh-capability-inspector__value {
-  display: grid;
-  gap: 0.25rem 0.75rem;
-  grid-template-columns: minmax(5rem, 1fr) minmax(0, 2fr);
-  margin: 0 0 0.375rem;
-}
-
-.vh-capability-inspector__value dt,
 .vh-capability-inspector__empty {
   color: var(--vh-muted);
-}
-
-.vh-capability-inspector__value dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
 }
 
 .vh-capability-inspector__content > code {
