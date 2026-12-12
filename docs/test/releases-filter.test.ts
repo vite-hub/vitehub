@@ -21,13 +21,13 @@ describe("releases filter helpers", () => {
   });
 
   it("filters release entries by primitive and breaking-only mode", () => {
-    const latest = releases[0]!;
-    const dbOnly = filterRelease(latest, { primitives: ["database"], breakingOnly: false });
+    const databaseRelease = releases.find(release => release.version === "v0.11.0")!;
+    const dbOnly = filterRelease(databaseRelease, { primitives: ["database"], breakingOnly: false });
     expect(dbOnly.breaking.every(entry => entry.primitive === "database")).toBe(true);
     expect(dbOnly.sections.enhancements.every(entry => entry.scope === "database")).toBe(true);
     expect(dbOnly.totalVisible).toBeGreaterThan(0);
 
-    const dbBreaking = filterRelease(latest, { primitives: ["database"], breakingOnly: true });
+    const dbBreaking = filterRelease(databaseRelease, { primitives: ["database"], breakingOnly: true });
     expect(dbBreaking.counts.enhancements).toBe(0);
     expect(dbBreaking.counts.fixes).toBe(0);
     expect(dbBreaking.counts.performance).toBe(0);

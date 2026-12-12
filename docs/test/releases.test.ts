@@ -116,9 +116,60 @@ describe("docs/releases", () => {
     })
 
     const body = formatGitHubReleaseBody(parsed)
-    expect(body).toContain("## Breaking Changes")
-    expect(body).toContain("## Enhancements")
-    expect(body).toContain("## Performance")
-    expect(body).not.toContain("https://vitehub.dev/releases")
+    expect(body).toContain("[Migration details](https://vitehub.dev/releases?breaking=1#v0.12.0)")
+    expect(body).not.toContain("## Enhancements")
+    expect(body).not.toContain("## Performance")
+    expect(body).not.toContain("#7002")
+  })
+
+  it("uses the same short summary on both surfaces and keeps migration data separate", () => {
+    const summary = {
+      title: "Send smaller responses",
+      highlights: ["Let the browser reuse a cached response."],
+      upgrade: "Shorten keys over 512 bytes.",
+      example: { language: "ts", code: "vitehub({ compress: true })" },
+    }
+    const markdown = generateReleaseNotes({
+      version: "v0.12.0", date: "2026-12-12", pullRequest: 6812, summary,
+      commits: ["feat(compress): add compression (#6808)", "fix(kv)!: limit keys (#6644)"],
+    })
+    const parsed = parseReleaseFile(markdown)
+    expect(validateRelease(parsed)).toEqual([])
+    expect(parsed).toMatchObject(summary)
+    expect(parsed.breaking[0].summary).toContain("#6644")
+    expect(parsed.sections.enhancements[0].pr).toBe(6808)
+
+    const body = formatGitHubReleaseBody(parsed)
+    expect(body).toContain("```ts\nvitehub({ compress: true })\n```")
+    expect(body).toContain(summary.upgrade)
+    expect(body).toContain("https://github.com/vite-hub/vitehub/pull/6812")
+    expect(body).not.toContain("#6644")
+  })
+
+  it("keeps a docs-only release readable without inventing features or migrations", () => {
+    const markdown = generateReleaseNotes({
+      version: "v0.12.1", date: "2026-12-18", pullRequest: 6850,
+      commits: ["docs(kv): explain key limits (#7002)"],
+      summary: { title: "Check key limits", highlights: ["Check key sizes before migration."], example: null, upgrade: null },
+    })
+    const parsed = parseReleaseFile(markdown)
+    expect(validateRelease(parsed)).toEqual([])
+    expect(formatGitHubReleaseBody(parsed)).toBe([
+      "### Check key limits", "", "- Check key sizes before migration.", "",
+      "[Full changelog in #6850](https://github.com/vite-hub/vitehub/pull/6850)", "",
+    ].join("\n"))
+  })
+
+  it("rejects long summaries, invalid links and code that escapes the example", () => {
+    const [release] = loadReleases(releasesDir)
+    const errors = validateRelease({
+      ...release, highlights: Array(5).fill("Change"), pullRequest: -1,
+      example: { language: "ts", code: "value\n```\n## Fake heading" },
+    })
+    expect(errors).toEqual([
+      expect.stringContaining("four highlights"),
+      expect.stringContaining("without fences"),
+      expect.stringContaining("pullRequest"),
+    ])
   })
 })
