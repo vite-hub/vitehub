@@ -72,6 +72,24 @@ describe("support matrix and feature catalog", () => {
     expect(selected.map((row) => row.id)).toEqual(["agent"]);
   });
 
+  it("shows only Sync's supported host and driver combinations on its landing", () => {
+    const rows = supportMatrixGroupsForRows(undefined, "sync").flatMap((group) => group.rows);
+    expect(rows.map((row) => row.id)).toEqual(["sync"]);
+    const values = rows[0]!.values;
+    expect(values.deno.status).toBe("none");
+    expect(values.cloudflare.display).toBe("D1");
+    expect(values.node.display).toBe("SQLite / libSQL");
+    for (const host of ["vercel", "netlify"] as const) {
+      expect(values[host].status).toBe("package");
+      expect(values[host].display).toBe("libSQL / D1 HTTP");
+    }
+  });
+
+  it("filters rows within the Sync matrix without selecting general rows", () => {
+    expect(supportMatrixGroupsForRows("sync, gateways", "sync").flatMap((group) => group.rows.map((row) => row.id))).toEqual(["sync"]);
+    expect(supportMatrixGroupsForRows("gateways", "sync")).toEqual([]);
+  });
+
   it("scopes the Gateways landing to Gateway support on every host", () => {
     const landing = readFileSync(resolve(import.meta.dirname, "../content/docs/gateways/index.md"), "utf8");
     const rows = /^::support-matrix\{rows="([^"]+)"\}$/m.exec(landing)?.[1];
