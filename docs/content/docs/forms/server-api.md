@@ -51,7 +51,7 @@ export default defineForm({
 
 ### `authorize` context
 
-Signed-in callers get the full [Auth](/docs/auth) user and session. The stored submission keeps only the user’s `id`, `name`, and `email`.
+Signed-in callers get the full [Auth](/docs/auth) user and session. The stored submission keeps only the user's `id`, `name`, and `email`.
 
 | Property | Type | When signed out |
 | --- | --- | --- |
@@ -86,9 +86,9 @@ Signed-in callers get the full [Auth](/docs/auth) user and session. The stored s
 Each file at `server/forms/<name>.ts` mounts `POST <base>_vitehub/forms/<name>`.
 
 - Accepted content types: `application/json`, `application/x-www-form-urlencoded`, and `multipart/form-data`.
-- Multipart bodies accept text fields only; a file upload answers `400`.
-- For URL-encoded and multipart bodies, Forms decodes text fields for fields read by `formFields()` before validation: numbers, booleans, and numeric choices. JSON keeps its input types.
-- Two reserved fields are stripped before validation: `_page` (defaults to same-origin `Referer`, capped at 2,000 characters) and `_anchor` (`{ selector, exact, prefix, suffix }` as an object in JSON or a JSON string in form data).
+- Multipart bodies accept text fields only; file uploads return `400`.
+- For URL-encoded and multipart bodies, Forms coerces text fields discovered by `formFields()` (numbers, booleans, numeric choices) before validation. JSON keeps its native types.
+- Forms strips two reserved fields before validation: `_page` (defaults to same-origin `Referer`, max 2,000 characters) and `_anchor` (`{ selector, exact, prefix, suffix }` as a JSON object or JSON string).
 
 ### Responses
 

@@ -1,0 +1,7 @@
+node_modules
+.output
+.vitehub
+.wrangler
+.vercel
+.env*
+!.env.example

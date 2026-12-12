@@ -2,6 +2,7 @@ import { useDatabase } from "vite-hub/database"
 
 import { consoleEnvValues, envNamePattern, envStagePattern, envValuesOffMessage, maxEnvValueLength, readConsoleEnvConfig, rotateConsoleEnvValues } from "../../src/env-values.ts"
 import { consoleErrorDiagnostics } from "../../src/error-diagnostics.ts"
+import { consoleRuntimeEnv } from "../../src/runtime-env.ts"
 import { consoleDiagnosticProblem, consoleJson, consoleProblem, projectIdOf, projectNotFound } from "./console.ts"
 
 import type { EnvActivity, EnvActor } from "vite-hub/env/bridge"
@@ -49,8 +50,8 @@ function field(body: unknown, name: string): unknown {
   return body instanceof Object ? Reflect.get(body, name) : undefined
 }
 
-export async function consoleEnvRoute(request: Request, caller: ConsoleTeamCaller, env: Record<string, string | undefined> = process.env): Promise<Response> {
-  const config = readConsoleEnvConfig(env)
+export async function consoleEnvRoute(request: Request, caller: ConsoleTeamCaller, env?: Record<string, string | undefined>): Promise<Response> {
+  const config = readConsoleEnvConfig(env ?? consoleRuntimeEnv(request))
   if (config.state === "off") return consoleProblem(404, "CONSOLE_ENV_VALUES_OFF", envValuesOffMessage)
   if (config.state === "misconfigured") return consoleProblem(500, "CONSOLE_ENV_KEY_INVALID", config.problem)
   const projectId = projectIdOf(request, "/api/projects/")
