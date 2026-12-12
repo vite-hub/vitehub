@@ -384,21 +384,42 @@ async function hasCachedPart(cache: SnapshotCache, url: string): Promise<boolean
   }
 }
 
+async function readCacheKeys(cache: SnapshotCache): Promise<readonly Request[] | undefined> {
+  try {
+    return await cache.keys()
+  }
+  catch {
+    return undefined
+  }
+}
+
 async function replaceCachedPartsAfterLoad(name: string, cache: SnapshotCache, parts: ReadonlyArray<{ url: string, blob: Blob, downloaded: boolean }>): Promise<void> {
   await withSnapshotCacheLock(name, async () => {
+    const normalized = parts.map(part => ({ ...part, requestUrl: new Request(part.url).url }))
+    const keep = new Set(normalized.map(part => part.requestUrl))
+    const hasCacheHit = normalized.some(part => !part.downloaded)
+    const existingKeys = hasCacheHit ? await readCacheKeys(cache) : undefined
+    const existingUrls = existingKeys ? new Set(existingKeys.map(request => request.url)) : undefined
+    if (existingUrls && normalized.every(part => !part.downloaded && existingUrls.has(part.requestUrl))) {
+      const stale = existingKeys!.filter(request => !keep.has(request.url))
+      if (stale.length) await Promise.all(stale.map(async request => await cache.delete(request).catch(() => false)))
+      return
+    }
     let stored = true
-    for (const part of parts) {
-      if (!part.downloaded && await hasCachedPart(cache, part.url)) continue
+    let wrote = false
+    for (const part of normalized) {
+      if (!part.downloaded && (existingUrls ? existingUrls.has(part.requestUrl) : await hasCachedPart(cache, part.url))) continue
       try {
         await cache.put(part.url, new Response(part.blob))
+        wrote = true
       }
       catch {
         stored = false
       }
     }
     if (!stored) return
-    const keep = new Set(parts.map(part => new Request(part.url).url))
-    const stale = (await cache.keys()).filter(request => !keep.has(request.url))
+    const keys = wrote || !existingKeys ? await cache.keys() : existingKeys
+    const stale = keys.filter(request => !keep.has(request.url))
     await Promise.all(stale.map(async request => await cache.delete(request).catch(() => false)))
   })
 }

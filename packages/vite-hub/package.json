@@ -351,6 +351,21 @@
       "import": "./dist/comments/testing.js",
       "default": "./dist/comments/testing.js"
     },
+    "./compress": {
+      "types": "./dist/compress.d.ts",
+      "import": "./dist/compress.js",
+      "default": "./dist/compress.js"
+    },
+    "./compress/url": {
+      "types": "./dist/compress/url.d.ts",
+      "import": "./dist/compress/url.js",
+      "default": "./dist/compress/url.js"
+    },
+    "./compress/vue": {
+      "types": "./dist/compress/vue.d.ts",
+      "import": "./dist/compress/vue.js",
+      "default": "./dist/compress/vue.js"
+    },
     "./connections": {
       "types": "./dist/connections.d.ts",
       "import": "./dist/connections.js",
@@ -1202,6 +1217,7 @@
     "@vite-hub/choices": "workspace:*",
     "@vite-hub/cms": "workspace:*",
     "@vite-hub/comments": "workspace:*",
+    "@vite-hub/compress": "workspace:*",
     "@vite-hub/connections": "workspace:*",
     "@vite-hub/content": "workspace:*",
     "@vite-hub/daemon": "workspace:*",
@@ -1293,6 +1309,7 @@
     "@vite-hub/choices": "workspace:*",
     "@vite-hub/cms": "workspace:*",
     "@vite-hub/comments": "workspace:*",
+    "@vite-hub/compress": "workspace:*",
     "@vite-hub/connections": "workspace:*",
     "@vite-hub/content": "workspace:*",
     "@vite-hub/daemon": "workspace:*",
@@ -1410,6 +1427,9 @@
       "optional": true
     },
     "@vite-hub/comments": {
+      "optional": true
+    },
+    "@vite-hub/compress": {
       "optional": true
     },
     "@vite-hub/connections": {
