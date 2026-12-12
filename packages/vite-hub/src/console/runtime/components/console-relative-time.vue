@@ -37,21 +37,15 @@ const label = computed(() => {
 });
 const exact = computed(() => exactTimestamps(props.value));
 
-let fast: ReturnType<typeof setInterval> | undefined;
-function stopFast(): void {
-  if (fast) clearInterval(fast);
-  fast = undefined;
-}
-watch(() => [props.value, props.seconds] as const, ([value, seconds]) => {
-  stopFast();
+watch(() => [props.value, props.seconds] as const, ([value, seconds], _previous, onCleanup) => {
   if (!seconds) return;
   clock.value = Date.now();
-  fast = setInterval(() => {
+  const fast = setInterval(() => {
     clock.value = Date.now();
-    if (Date.now() - Date.parse(value) >= 60_000) stopFast();
+    if (Date.now() - Date.parse(value) >= 60_000) clearInterval(fast);
   }, 1_000);
+  onCleanup(() => clearInterval(fast));
 }, { immediate: true });
-onBeforeUnmount(stopFast);
 </script>
 
 <template>

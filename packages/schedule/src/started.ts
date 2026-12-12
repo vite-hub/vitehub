@@ -10,6 +10,7 @@ import { getStartedScheduleRuntime, waitForProcessScheduleRuntime } from "./runt
 import { startedScheduleErrors } from "./started-errors.ts"
 
 import type { Result } from "@vite-hub/runtime"
+import type { Page, PageOptions } from "@vite-hub/runtime/grammar"
 import type { WorkflowClient, WorkflowRun } from "@vite-hub/workflow"
 import type { StartedScheduleRuntime } from "./runtime/state.ts"
 import type { StartedScheduleErrorCode } from "./started-errors.ts"
@@ -202,35 +203,106 @@ export async function getStartedSchedule(id: string, name?: string): Promise<Res
   return run ? [undefined, toStartedSchedule(run, id, owner)] : [startedScheduleErrors.SCHEDULE_NOT_FOUND({ id }), undefined]
 }
 
+const defaultListLimit = 20
+const maxListLimit = 100
+const listGetBatchSize = 16
+
+interface StartedScheduleCandidate {
+  createdAt: number
+  id: string
+  instanceId: string
+}
+
+function compareCandidates(left: StartedScheduleCandidate, right: StartedScheduleCandidate): number {
+  return left.createdAt - right.createdAt || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
+}
+
+function cursorOf(schedule: StartedSchedule): string {
+  return `${schedule.createdAt.getTime()}.${schedule.id}`
+}
+
+async function collectAliveCandidates(
+  client: WorkflowClient,
+  options: { after?: { id: string, time: number }, name?: string },
+): Promise<Result<StartedScheduleCandidate[], string>> {
+  const alive = new Map<string, StartedScheduleCandidate>()
+  let cursor: string | undefined
+  do {
+    const [listError, page] = await client.list({ limit: 100, ...(cursor ? { cursor } : {}) })
+    if (listError) return [listError, undefined]
+    for (const item of page.items) {
+      const id = startedScheduleIdOfInstance(item.id)
+      const createdAt = startedScheduleIdTime(id)
+      if (!aliveStatuses.has(item.status) || createdAt === undefined) continue
+      if (options.name !== undefined && !isStartedScheduleIdOf(id, options.name)) continue
+      if (options.after && !(createdAt > options.after.time || (createdAt === options.after.time && id > options.after.id))) continue
+      if (!alive.has(id)) alive.set(id, { createdAt, id, instanceId: item.id })
+    }
+    cursor = page.cursor ?? undefined
+  } while (cursor)
+  return [undefined, [...alive.values()].sort(compareCandidates)]
+}
+
+async function materializeCandidates(
+  client: WorkflowClient,
+  candidates: readonly StartedScheduleCandidate[],
+  name: string | undefined,
+  maxItems?: number,
+): Promise<Result<StartedSchedule[], string>> {
+  const found: StartedSchedule[] = []
+  let offset = 0
+  while (offset < candidates.length && (maxItems === undefined || found.length < maxItems)) {
+    const remaining = maxItems === undefined ? listGetBatchSize : maxItems - found.length
+    const batch = candidates.slice(offset, offset + Math.min(listGetBatchSize, remaining))
+    offset += batch.length
+    const results = await Promise.all(batch.map(candidate => client.get(candidate.instanceId)))
+    for (let index = 0; index < batch.length; index++) {
+      const [getError, run] = results[index]!
+      if (getError) return [getError, undefined]
+      const candidate = batch[index]!
+      const owner = nameOf(candidate.id, name)
+      if (owner === undefined || !aliveStatuses.has(run.status)) continue
+      const schedule = toStartedSchedule(run, candidate.id, owner)
+      if (name !== undefined && schedule.name !== name) continue
+      found.push(schedule)
+    }
+  }
+  return [undefined, found]
+}
+
+/** Lists one page of started Schedules, oldest first, reading details only for the requested page. */
+export async function listStartedSchedulesPage(
+  options: PageOptions & { name?: string } = {},
+): Promise<Result<Page<StartedSchedule>, StartedScheduleErrorCode>> {
+  const { cursor, limit = defaultListLimit, name } = options
+  if (!Number.isInteger(limit) || limit < 1 || limit > maxListLimit) return invalid(`\`limit\` must be a whole number from 1 to ${maxListLimit}.`)
+  let after: { id: string, time: number } | undefined
+  if (cursor !== undefined) {
+    const match = typeof cursor === "string" ? /^(\d+)\.(.+)$/.exec(cursor) : null
+    if (!match) return invalid("`cursor` must be the `cursor` of the previous page.")
+    after = { id: match[2]!, time: Number(match[1]) }
+  }
+  const [error, page] = await fromWorkflow<Page<StartedSchedule>>(async (client) => {
+    const [listError, candidates] = await collectAliveCandidates(client, { after, name })
+    if (listError) return [listError, undefined]
+    const [getError, found] = await materializeCandidates(client, candidates, name, limit + 1)
+    if (getError) return [getError, undefined]
+    const hasMore = found.length > limit
+    const items = hasMore ? found.slice(0, limit) : found
+    const last = items.at(-1)
+    return [undefined, { cursor: hasMore && last ? cursorOf(last) : null, items }]
+  })
+  return error ? [error, undefined] : [undefined, page]
+}
+
 /** Lists the started Schedules, oldest first. `name` keeps the Schedules of one Definition. */
 export async function listStartedSchedules(options: { name?: string } = {}): Promise<Result<StartedSchedule[], StartedScheduleErrorCode>> {
   const [error, schedules] = await fromWorkflow<StartedSchedule[]>(async (client) => {
-    const alive = new Map<string, string>()
-    let cursor: string | undefined
-    do {
-      const [listError, page] = await client.list({ limit: 100, ...(cursor ? { cursor } : {}) })
-      if (listError) return [listError, undefined]
-      for (const item of page.items) {
-        const id = startedScheduleIdOfInstance(item.id)
-        if (!aliveStatuses.has(item.status) || startedScheduleIdTime(id) === undefined) continue
-        if (options.name !== undefined && !isStartedScheduleIdOf(id, options.name)) continue
-        if (!alive.has(id)) alive.set(id, item.id)
-      }
-      cursor = page.cursor ?? undefined
-    } while (cursor)
-    const found: StartedSchedule[] = []
-    for (const [id, instanceId] of alive) {
-      const [getError, run] = await client.get(instanceId)
-      if (getError) return [getError, undefined]
-      const owner = nameOf(id, options.name)
-      if (owner !== undefined && aliveStatuses.has(run.status)) found.push(toStartedSchedule(run, id, owner))
-    }
-    return [undefined, found]
+    const [listError, candidates] = await collectAliveCandidates(client, options)
+    if (listError) return [listError, undefined]
+    return await materializeCandidates(client, candidates, options.name)
   })
-  if (error) return [error, undefined]
-  return [undefined, schedules
-    .filter(schedule => options.name === undefined || schedule.name === options.name)
-    .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime())]
+  return error ? [error, undefined] : [undefined, schedules]
 }
 
 /** Stops a started Schedule, so it does not run again. A run that already started finishes. */

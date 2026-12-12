@@ -112,6 +112,21 @@ describe("bundleSandboxTaskDefinition", () => {
 })
 
 describe("resolveSandboxTaskProject", () => {
+  it("loads a project from a folder whose name starts with ..", async () => {
+    const root = await createRoot()
+    const projectRoot = join(root, "..notes")
+    const entry = join(projectRoot, "run.sandbox-task.ts")
+    await mkdir(projectRoot)
+    await writeFile(join(projectRoot, "package.json"), JSON.stringify({ packageManager: "npm@11.4.0", private: true }))
+    await writeFile(join(projectRoot, "package-lock.json"), "{}")
+    await writeFile(entry, "export default { run: async () => 'ok' }\n")
+
+    const project = await resolveSandboxTaskProject(entry, root)
+
+    expect(project.install.command).toBe("npm")
+    expect(project.files).toHaveProperty("run.sandbox-task.ts")
+  })
+
   it("rejects pnpm patches outside a package install root", async () => {
     const root = await createRoot()
     const sandbox = join(root, "sandbox")

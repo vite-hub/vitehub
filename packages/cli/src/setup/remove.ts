@@ -2,7 +2,8 @@ import { existsSync } from "node:fs"
 import { readdir, readFile, rm, rmdir } from "node:fs/promises"
 import process from "node:process"
 
-import { hasDefinitionFiles, listMatchingFiles } from "@vite-hub/internal/definition-catalog"
+import { keyName, parseProgram } from "@vite-hub/internal/ast"
+import { hasDefinitionFiles, isDefinitionSourceFile, listMatchingFiles } from "@vite-hub/internal/definition-catalog"
 import { featureIds, features, featureSupport } from "@vite-hub/internal/features"
 import { dirname, join, relative } from "pathe"
 
@@ -13,6 +14,7 @@ import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from ".
 import { editSetupConfig, readSetupProject } from "./project.ts"
 import { rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupFeaturePackages, setupImpliedFeatures, setupStatus, uninstallArgs } from "./status.ts"
 
+import type { Node } from "@vite-hub/internal/ast"
 import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
 import type { ConfigEdit, JsonValue } from "@vite-hub/internal/config-edit"
 import type { FeatureId, FeatureStarter } from "@vite-hub/internal/features"
@@ -116,6 +118,49 @@ function importsModule(specifier: string, module: string): boolean {
 const specifierPattern = /(?:\b(?:from|import|require|declare\s+module)(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\r\n]*)*(?:\((?:\s|\/\*[\s\S]*?\*\/|\/\/[^\r\n]*)*)?|\/\/\/\s*<reference\s+types\s*=\s*)(?:(["'])([^"'\r\n]+)\1|`((?:[^`$\r\n]|\$(?!\{))+)`)/gu
 const sourceFile = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|mdx?|html?)$/iu
 
+const forgePeerModule = /^(?:vite-hub\/|@vite-hub\/)(source|workspace|channels\/adapters|agent\/capabilities)$/u
+
+function unwrap(node: Node | undefined): Node | undefined {
+  while (node?.type === "TSAsExpression" || node?.type === "TSSatisfiesExpression"
+    || node?.type === "TSNonNullExpression" || node?.type === "TSTypeAssertion") node = node.expression
+  return node
+}
+
+function staticString(node: Node | undefined): string | undefined {
+  node = unwrap(node)
+  if (node?.type === "StringLiteral") return node.value
+  if (node?.type === "TemplateLiteral" && !node.expressions.length) return node.quasis[0]?.value.cooked ?? undefined
+}
+
+function lastProperty(node: Node | undefined, name: string) {
+  if (node?.type !== "ObjectExpression") return
+  const property = node.properties.findLast(property => property.type !== "SpreadElement"
+    && (keyName(property.key, property.computed) ?? staticString(property.key)) === name)
+  if (property?.type === "ObjectProperty") return unwrap(property.value)
+}
+
+function usesForgePeer(file: string, content: string, workspaceDefinition: boolean): boolean {
+  if (!workspaceDefinition && !/(?:vite-hub\/|@vite-hub\/)(?:source|workspace|channels\/adapters|agent\/capabilities)/u.test(content)) return false
+  let program: ReturnType<typeof parseProgram>["program"]
+  try {
+    program = parseProgram(content, { typescript: !/\.(?:c|m)?jsx?$/iu.test(file), jsx: /\.(?:c|m)?[jt]sx$/iu.test(file) }).program
+  }
+  catch {
+    return false
+  }
+  for (const statement of program.body) {
+    if (statement.type !== "ImportDeclaration" || statement.importKind === "type") continue
+    const entry = forgePeerModule.exec(statement.source.value)?.[1]
+    if (!entry) continue
+    const names = entry === "agent/capabilities" ? ["forge"] : entry === "channels/adapters" ? ["github", "gitlab", "forgejo"] : ["github"]
+    if (statement.specifiers.some(specifier => specifier.type === "ImportSpecifier" && specifier.importKind !== "type" && names.includes(specifier.imported.type === "Identifier" ? specifier.imported.name : specifier.imported.value))) return true
+  }
+  if (!workspaceDefinition) return false
+  const definition = unwrap(program.body.find(statement => statement.type === "ExportDefaultDeclaration")?.declaration)
+  const options = definition?.type === "CallExpression" ? unwrap(definition.arguments[0]) : definition
+  return staticString(lastProperty(lastProperty(options, "store"), "driver")) === "github"
+}
+
 function lineAt(content: string, index: number): number {
   let line = 1
   for (let cursor = content.indexOf("\n"); cursor !== -1 && cursor < index; cursor = content.indexOf("\n", cursor + 1)) line++
@@ -159,12 +204,12 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
   if (host === "unknown") throw manual(project.config && !project.config.ok ? project.config.reason : "dynamic-options")
 
   const keys = project.config?.ok ? project.config.site.keys : {}
-  const simulate = (edits: readonly ConfigEdit[], withoutDefinitions?: ReadonlySet<FeatureId>): { patches: SetupConfigPatch[], config: SetupProject["config"], status: SetupStatus } => {
-    if (!edits.length) return { config: project.config, patches: [], status: withoutDefinitions ? setupStatus(project, env, withoutDefinitions) : status }
+  const simulate = (edits: readonly ConfigEdit[], suppressedDefaults?: ReadonlySet<FeatureId>): { patches: SetupConfigPatch[], config: SetupProject["config"], status: SetupStatus } => {
+    if (!edits.length) return { config: project.config, patches: [], status: suppressedDefaults?.size ? setupStatus(project, env, suppressedDefaults) : status }
     if (!project.config?.ok) throw manual(project.config ? project.config.reason : "no-vitehub")
     const result = editSetupConfig(project, edits)
     if (!result.ok) throw manual(result.reason, result.file)
-    return { config: result.config, patches: result.patches, status: setupStatus({ ...project, config: result.config }, env, withoutDefinitions) }
+    return { config: result.config, patches: result.patches, status: setupStatus({ ...project, config: result.config }, env, suppressedDefaults) }
   }
   const enabled = (state: SetupStatus, id: FeatureId) => state.features.find(item => item.id === id)!
   const contentStore = setupContentStore(project)
@@ -265,10 +310,22 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     for (const name of packagesOf(id, project.config)) if (!assumedNeeded.has(name) && !modules.has(name)) modules.set(name, id)
   }
   const imported = new Set<string>(args.features.includes("sandbox") && withoutTasks("sandbox") !== false ? features.sandbox.packages : [])
+  const retainForge = (file: string) => {
+    for (const name of features.forge.packages) imported.add(name)
+    blocking.push({ feature: "forge", file })
+  }
+  const checkForge = candidates.includes("forge")
+  const workspaceFolders = checkForge ? directories.map(directory => `${join(directory, "workspaces")}/`) : []
+  if (checkForge && remaining.includes("workspace")) {
+    const workspace = valueOf(afterKeys, "workspace")
+    if (isRecord(workspace) && isRecord(workspace.store) && workspace.store.driver === "github" && project.configFile) retainForge(project.vitehubConfig?.file ?? project.configFile)
+  }
   for (const file of listMatchingFiles(project.root, name => sourceFile.test(name))) {
     const path = relative(project.root, file)
     if (starters.has(path) && !args.keepFiles) continue
     const content = await readFile(file, "utf8")
+    const workspaceDefinition = workspaceFolders.some(folder => file.startsWith(folder)) && isDefinitionSourceFile(file)
+    if (checkForge && usesForgePeer(file, content, workspaceDefinition)) retainForge(path)
     for (const match of content.matchAll(specifierPattern)) {
       const specifier = (match[2] ?? match[3])!
       imported.add(packageName(specifier))
@@ -292,17 +349,19 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     emptied.add("cms")
     emptied.add("content")
   }
+  const withoutPackages = [...unkeyed].filter(id => !features[id].definition && !features[id].enabledByDiscovery && !blocking.some(item => item.feature === id))
+  const withoutDefaults = new Set([...emptied, ...withoutPackages])
   const withoutKeys = (omit: ReadonlySet<FeatureId>) => [...edits].flatMap(([id, edit]) => !omit.has(id) ? [edit] : keys[id] ? [{ key: id, op: "delete" as const }] : [])
-  let written = simulate([...edits.values()], emptied)
+  let written = simulate([...edits.values()], withoutDefaults)
   if (emptied.size) {
-    const projected = simulate(withoutKeys(emptied), emptied)
+    const projected = simulate(withoutKeys(emptied), withoutDefaults)
     const redundant = new Set<FeatureId>()
     for (const id of emptied) {
       const state = enabled(projected.status, id)
       if (state.reason === "implied" && !args.force) throw impliedRemoval(projected.status, id)
       if (state.enabled === "off") redundant.add(id)
     }
-    written = simulate(withoutKeys(redundant), emptied)
+    written = simulate(withoutKeys(redundant), withoutDefaults)
   }
   const turnedOff = unkeyed.size ? offIn(written.status) : candidates
   if (enabled(written.status, "content").enabled === "on" || enabled(written.status, "cms").enabled === "on") {

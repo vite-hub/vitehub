@@ -51,6 +51,8 @@ export default defineConfig({
       "src/provider-failure.ts",
       "src/provision.ts",
       "src/provision-state.ts",
+      "src/paths.ts",
+      "src/playground.ts",
       "src/presets.ts",
       "src/process-sweep.ts",
       "src/secret.ts",

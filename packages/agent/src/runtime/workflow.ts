@@ -276,7 +276,7 @@ async function portableWorkflowResult(result: unknown): Promise<unknown> {
     const agentResultKeys = ["artifacts", "finishReason", "raw", "text", "usage", "usageRecord", "warnings"]
     const providerResultMarkerKeys = ["_output", "content", "output", "provider", "steps", "totalUsage"]
     const aiSdkTextResultMarkerKeys = ["_output", "steps", "totalUsage"]
-    const providerResultKeys = [...providerResultMarkerKeys, "initialResponseMessages"]
+    const providerResultKeys = [...providerResultMarkerKeys, "initialResponseMessages", "stoppedBy"]
     const normalizedAgentResultKeys = ["finishReason", "raw", "text", "usage", "usageRecord", "warnings"]
     const isAiSdkTextResult = typeof result === "object" && result !== null
       && Object.hasOwn(result, "initialResponseMessages")

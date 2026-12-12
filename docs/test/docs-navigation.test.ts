@@ -59,13 +59,13 @@ describe("docs product navigation", () => {
       Messaging: ["email", "channels", "webhooks", "realtime"],
       "App and UI": ["ui", "docs-site", "comments", "forms", "i18n"],
       "Content and files": ["workspace", "source", "content", "cms", "markdown-template"],
-      "Develop and deploy": ["frameworks", "frameworks-hosts", "development", "cli", "console", "logs", "guides", "bundle", "codemods", "web-container"],
+      "Develop and deploy": ["frameworks", "frameworks-hosts", "development", "cli", "console", "logs", "guides", "bundle", "compress", "codemods", "web-container"],
       Reference: ["reference", "runtime", "compare"],
     });
   });
 
   it("orders every Server Primitive section by the product page template", () => {
-    const template = ["Overview", "Get started", "Commands", "Files", "Ports", "Configure", "Server API", "Tasks", "Browser API", "Agent capability", "Hosts", "Limits and errors"];
+    const template = ["Overview", "Get started", "Commands", "Files", "Ports", "Configure", "Server API", "Tasks", "Browser API", "URL state", "Agent capability", "Hosts", "Limits and errors"];
 
     for (const sectionId of serverPrimitiveSections) {
       const product = section(sectionId);

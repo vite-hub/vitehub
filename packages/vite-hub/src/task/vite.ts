@@ -1,9 +1,8 @@
 import { ownModule } from "@vite-hub/internal/build/paths"
-import { existsSync } from "node:fs"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
-import { dirname, resolve } from "node:path"
+import { resolve } from "node:path"
 
 import { resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { summarizeDefinitions } from "@vite-hub/internal/inspect"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
@@ -42,8 +41,7 @@ function addNitroTasks(value: unknown, definitions: ReturnType<typeof discoverTa
 async function addNitroTaskRegistry(value: unknown, projectRoot: string): Promise<Record<string, unknown>> {
   const plugin = resolve(projectRoot, generatedNitroRegistryPlugin)
   const contents = renderTaskRegistryPlugin()
-  await mkdir(dirname(plugin), { recursive: true })
-  if (!existsSync(plugin) || await readFile(plugin, "utf8") !== contents) await writeFile(plugin, contents, "utf8")
+  await writeFileIfChanged(plugin, contents)
   const kit = createNitroServerKit(value)
   kit.addPlugin(plugin)
   return kit.config
