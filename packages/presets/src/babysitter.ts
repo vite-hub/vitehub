@@ -108,7 +108,7 @@ export interface BabysitterOptions {
   lifecycle: BabysitterLifecycleOptions;
   /** Provider Driver that repairs each PR in its checkout. Defaults to `"codex"`. Set the model with `driver.model`. */
   driver: BuiltInAgentDriverName;
-  /** Override `driver.model` when checks fail on a repair the Babysitter pushed. */
+  /** Override `driver.model` for attributable CI failures on the Babysitter's repair, excluding `reviewChecks`. */
   failedRepairModel?: string;
   /**
    * Merge policy. Defaults to `"direct"`. `false` never merges, and `"auto"` lets the worker request
@@ -463,39 +463,39 @@ export function resolveBabysitterLifecycleFilter(
   return Object.keys(rules).length ? { ...filter, labels: rules } : filter;
 }
 
-export const babysitter: BabysitterAgent = defineAgent({
+export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, BabysitterDefinition>({
   options: {
-    filter: {} as GitHubPullRequestFilter,
-    driver: "codex" as BuiltInAgentDriverName,
-    failedRepairModel: undefined as string | undefined,
-    merge: "direct" as BabysitterMerge,
-    reviewChecks: [] as string[],
-    noFindingsReviews: [] as string[],
+    filter: {},
+    driver: "codex",
+    failedRepairModel: undefined,
+    merge: "direct",
+    reviewChecks: [],
+    noFindingsReviews: [],
     ignoreFeedbackAuthors: previewBots,
-    noProgressBudget: 3 as number | false,
-    reviewPushBudget: 3 as number | false,
-    minorReviewRounds: false as number | false,
-    reviewConvergencePushes: false as number | false,
+    noProgressBudget: 3,
+    reviewPushBudget: 3,
+    minorReviewRounds: false,
+    reviewConvergencePushes: false,
     ignoreAssessedBotThreads: false,
-    dailyPassBudget: 16 as number | false,
-    dailyPushBudget: false as number | false,
-    priorityLabels: [] as string[],
-    mainRepairBranchPrefix: undefined as string | undefined,
-    mainRepair: false as BabysitterMainRepair | false,
+    dailyPassBudget: 16,
+    dailyPushBudget: false,
+    priorityLabels: [],
+    mainRepairBranchPrefix: undefined,
+    mainRepair: false,
     deferWhilePending: true,
-    install: true as BabysitterInstall,
-    mentionAllowlist: [] as string[],
+    install: true,
+    mentionAllowlist: [],
     concurrency: 1,
-    admission: {} as BabysitterAdmissionOptions,
-    lifecycle: {} as BabysitterLifecycleOptions,
-    placement: undefined as BabysitterPlacement | undefined,
+    admission: {},
+    lifecycle: {},
+    placement: undefined,
     ciRecovery: true,
-    warmWorkspaces: false as boolean | BabysitterWarmWorkspaces,
+    warmWorkspaces: false,
     repairStackChildren: false,
-    modelConcurrency: undefined as number | undefined,
+    modelConcurrency: undefined,
     providerRetries: 3,
     providerCooldownMs: 5 * 60_000,
-    status: {} as BabysitterStatusOptions,
+    status: {},
   },
   configure: ({ filter, lifecycle, driver, failedRepairModel, merge, reviewChecks, noFindingsReviews, mentionAllowlist, ignoreFeedbackAuthors, noProgressBudget, reviewPushBudget, minorReviewRounds, reviewConvergencePushes, ignoreAssessedBotThreads, dailyPassBudget, dailyPushBudget, priorityLabels, mainRepairBranchPrefix, mainRepair, providerRetries, deferWhilePending, install, concurrency, admission, placement, ciRecovery, warmWorkspaces, repairStackChildren, status, modelConcurrency, providerCooldownMs }) => {
     if (!Number.isSafeInteger(concurrency) || concurrency < 1) {

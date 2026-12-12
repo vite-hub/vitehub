@@ -183,8 +183,9 @@ when its own GitHub identity closed the PR.
 PRs whose head branch starts with `mainRepairBranchPrefix` still get a repair pass when their failure repeats the base.
 
 Set `failedRepairModel` to use a different model when a GitHub Actions job or a
-required check fails on a repair the Babysitter pushed. The host keeps the other
-Driver settings and uses `driver.model` for all other passes.
+required check fails because of a repair the Babysitter pushed. Checks listed in
+`reviewChecks` do not trigger the override, even if required. The host keeps the
+other Driver settings and uses `driver.model` for all other passes.
 
 Before a model pass, the host compares the logs of failing GitHub Actions jobs
 with the same jobs on the base branch tip. A failing required check whose step
