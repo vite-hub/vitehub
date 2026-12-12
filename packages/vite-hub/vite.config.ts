@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { defineConfig } from "vite-plus";
@@ -186,8 +187,7 @@ export default defineConfig({
       ...packDefaults,
       copy: [
         { from: "src/cloudflare-prerender.mjs", to: "dist" },
-        { from: "src/console-client-diagnostics.ts", to: "dist" },
-        { from: "src/error-diagnostics.ts", to: "dist" },
+        { from: "../internal/src/diagnostics.ts", to: "dist", rename: "diagnostic-format.ts" },
         { from: "src/console/runtime/diagnostics.ts", to: "dist/console/runtime" },
         {
           from: "src/console/runtime/components/console-lazy-views.ts",
@@ -641,6 +641,16 @@ export default defineConfig({
       },
       dts: { entry: runtimeEntries.filter(entry => !["src/index.ts", "src/nuxt.ts"].includes(entry)) },
       plugins: [
+        {
+          name: "vite-hub-console-diagnostic-sources",
+          generateBundle() {
+            for (const file of ["console-client-diagnostics.ts", "error-diagnostics.ts"]) {
+              const source = readFileSync(resolve(import.meta.dirname, "src", file), "utf8")
+                .replaceAll("@vite-hub/internal/diagnostics", "./diagnostic-format.ts");
+              this.emitFile({ type: "asset", fileName: file, source });
+            }
+          },
+        },
         {
           name: "vite-hub-env-config-declarations",
           generateBundle(_options, bundle) {
