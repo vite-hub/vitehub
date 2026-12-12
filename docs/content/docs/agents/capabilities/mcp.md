@@ -187,7 +187,7 @@ A pull request Invocation from `github` gets only the `airtable` tools. ViteHub 
 
 ## Extend the parent's servers
 
-In an Agent that [`extends`](/docs/agents/agent-presets#extend-an-agent) another, `mcp()` adds to the parent's `mcp()`. `servers`, `integrity`, and `toolOverrides` merge by server name. A child entry replaces the parent's whole entry for that server, with per-server options such as `optional`. Unset options, such as `unavailableNotice`, are inherited.
+In an Agent that [`extends`](/docs/presets/inheritance#extend-an-agent) another, `mcp()` adds to the parent's `mcp()`. `servers`, `integrity`, and `toolOverrides` merge by server name. A child entry replaces the parent's whole entry for that server, with per-server options such as `optional`. Unset options, such as `unavailableNotice`, are inherited.
 
 ```ts [server/agents/bot-dev/agent.ts] fragment
 export default defineAgent({
