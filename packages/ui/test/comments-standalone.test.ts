@@ -98,7 +98,18 @@ it("navigates More actions in a shadow root and confirms deletion there", async 
   key("ArrowUp");
   shadow.activeElement!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   await flushPromises();
-  const dialog = shadow.querySelector('[aria-label="Delete this thread?"]')!;
+  const nativeDialog = () => shadow.querySelector<HTMLDialogElement>('dialog[open][aria-label="Delete this thread?"]');
+  const cancel = new Event("cancel", { cancelable: true });
+  nativeDialog()!.dispatchEvent(cancel);
+  await flushPromises();
+  expect(cancel.defaultPrevented).toBe(true);
+  expect(nativeDialog()).toBeNull();
+  expect(onDeleteThread).not.toHaveBeenCalled();
+  key("ArrowDown");
+  key("ArrowUp");
+  shadow.activeElement!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  await flushPromises();
+  const dialog = nativeDialog()!;
   expect(onDeleteThread).not.toHaveBeenCalled();
   const confirm = [...dialog.querySelectorAll("button")].find(button => button.textContent === "Delete thread")!;
   confirm.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
@@ -106,6 +117,7 @@ it("navigates More actions in a shadow root and confirms deletion there", async 
   await flushPromises();
   expect(onDeleteThread).toHaveBeenCalledOnce();
   expect(wrapper.emitted("close")).toBeUndefined();
+  expect(dialog.open).toBe(false);
   expect(shadow.activeElement).toBe(more.element);
   wrapper.unmount();
 });

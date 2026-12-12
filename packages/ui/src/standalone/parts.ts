@@ -1,4 +1,4 @@
-import { cloneVNode, computed, defineComponent, h, type PropType, ref, Teleport, useId, watch } from "vue";
+import { cloneVNode, computed, defineComponent, h, onBeforeUnmount, type PropType, ref, Teleport, useId, watch } from "vue";
 import type { CommentThreadMenuItem } from "../components/comment-thread.ts";
 import { icons } from "virtual:vitehub-ui-icons";
 
@@ -152,38 +152,40 @@ export const ViteHubModal = defineComponent({
     const inner = ref(false);
     const open = computed(() => props.open ?? inner.value);
     const anchor = ref<HTMLElement | null>(null);
-    const dialog = ref<HTMLElement | null>(null);
-    let returnFocus: HTMLElement | undefined;
+    const dialog = ref<HTMLDialogElement | null>(null);
     const setOpen = (value: boolean) => {
       inner.value = value;
       emit("update:open", value);
     };
     const close = () => setOpen(false);
-    const onKeydown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || !open.value) return;
+    const onCancel = (event: Event) => {
       event.preventDefault();
-      event.stopPropagation();
       close();
     };
+    const closeDialog = () => { if (dialog.value?.open) dialog.value.close(); };
     watch(dialog, (element) => {
-      if (element) {
-        const root = element.getRootNode();
-        const active = root instanceof ShadowRoot ? root.activeElement : element.ownerDocument.activeElement;
-        returnFocus = anchor.value?.querySelector<HTMLElement>("button, a") ?? (active instanceof HTMLElement ? active : undefined);
-        (element.querySelector<HTMLElement>("a[href], button:not([disabled])") ?? element).focus();
-      } else {
-        returnFocus?.focus({ preventScroll: true });
-        returnFocus = undefined;
-      }
+      if (element && open.value && !element.open) element.showModal();
     }, { flush: "post" });
+    watch(open, value => { if (!value) closeDialog(); }, { flush: "sync" });
+    onBeforeUnmount(closeDialog);
     return () => {
       const ui = props.ui;
       return [
         h("span", { "data-slot": slots.default ? "standalone-modal-trigger" : undefined, hidden: !slots.default, onClick: () => setOpen(true), ref: anchor }, slots.default?.()),
         open.value && anchor.value
           ? h(Teleport, { to: modalRoot(anchor.value) },
-              h("div", { class: ui.overlay, "data-slot": "standalone-modal", onClick: (event: MouseEvent) => event.target === event.currentTarget && close() },
-                h("div", { "aria-label": props.title, "aria-modal": "true", class: ui.content, onKeydown, ref: dialog, role: "dialog", tabindex: -1 }, slots.content?.({ close }))))
+              h("dialog", {
+                "aria-label": props.title,
+                class: ui.overlay,
+                "data-slot": "standalone-modal",
+                onCancel,
+                onClick: (event: MouseEvent) => event.target === event.currentTarget && close(),
+                onKeydown: (event: KeyboardEvent) => {
+                  if (event.key !== "Escape") return;
+                  event.stopPropagation();
+                },
+                ref: dialog,
+              }, h("div", { class: ui.content, "data-slot": "standalone-modal-content" }, slots.content?.({ close }))))
           : null,
       ];
     };

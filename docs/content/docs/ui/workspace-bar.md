@@ -134,6 +134,7 @@ The start screen is a section named by its heading. Each card is a button. Under
 | --- | --- | --- |
 | `reset` | | The reader pressed Reset. |
 | `download` | | The reader pressed Download. |
+| `run-locally` | | The reader pressed Run locally. |
 | `copy-link` | | The reader pressed Copy link. |
 
 #### Slots

@@ -20,6 +20,11 @@ catalog:
   vite-doctor: 0.3.3
   wrangler: 4.170.0
 
+# Rolldown's WASI binding is the one WebContainers run. A test in `vite-hub` builds with it.
+supportedArchitectures:
+  cpu:
+    - current
+    - wasm32
 catalogMode: prefer
 linkWorkspacePackages: true
 preferWorkspacePackages: true
@@ -272,6 +277,7 @@ overrides:
   workflow: catalog:workflow
 
 patchedDependencies:
+  "comark-ui@0.14.6": patches/comark-ui@0.14.6.patch
   # @netlify/blobs reads NODE_ENV when Deno imports it, so a Deno app without --allow-env throws.
   # Remove when @netlify/blobs releases a fix (https://github.com/netlify/primitives/issues/858).
   "@netlify/blobs@11.1.9": patches/@netlify__blobs@11.1.9.patch

@@ -1,8 +1,8 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises"
-import { dirname, resolve } from "node:path"
+import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { resolveHost } from "@vite-hub/internal/hosting"
+import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { getDeploymentHost, resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT } from "@vite-hub/internal/build/vite"
 
@@ -120,12 +120,6 @@ function renderObservabilityNitroPlugin(options: ObservabilityTelemetryOptions):
   ].join("\n")
 }
 
-async function writeIfChanged(file: string, contents: string): Promise<void> {
-  if (await readFile(file, "utf8").catch(() => undefined) === contents) return
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, contents, "utf8")
-}
-
 /**
  * Register the evlog Nitro module. With a service name, also register a generated plugin that installs
  * `useObservability()`. `logsVitePlugin()` installs the log source of `vitehub({ logs })`.
@@ -168,7 +162,7 @@ export function observabilityVitePlugin(options: Omit<ObservabilityOptions, "bro
           ? resolve(viteConfig[VITEHUB_PROJECT_ROOT])
           : resolveViteHubProjectRoot(config.root || process.cwd())
         const plugin = resolve(projectRoot, generatedObservabilityPlugin)
-        await writeIfChanged(plugin, renderObservabilityNitroPlugin(telemetry))
+        await writeFileIfChanged(plugin, renderObservabilityNitroPlugin(telemetry))
         kit.addPlugin(plugin)
       }
       const modules = Array.isArray(kit.config.modules) ? kit.config.modules : []

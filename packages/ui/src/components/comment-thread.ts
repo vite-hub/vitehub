@@ -488,13 +488,21 @@ export const CommentThread = defineComponent({
       }
     }
     async function act(task: (() => Done) | undefined) {
-      if (root.value && shakeDirtyComposers(root.value)) return;
       failure.value = undefined;
       try {
         await task?.();
       } catch (cause) {
         failure.value = reason(cause);
       }
+    }
+
+    function askToDelete(thread: CommentThreadModel) {
+      if (root.value && shakeDirtyComposers(root.value)) {
+        failure.value = "Send or clear your draft before deleting this thread.";
+        return;
+      }
+      failure.value = undefined;
+      confirmingThread.value = thread.id;
     }
 
     function deleteDialog(thread: CommentThreadModel) {
@@ -562,7 +570,7 @@ export const CommentThread = defineComponent({
       if (props.onCopyLink) actions.unshift({ icon: "i-lucide-link", label: "Copy link", onSelect: () => props.onCopyLink?.() });
       const items = actions.length ? [actions] : [];
       const deletable = props.onDeleteThread && first && allowed("delete", first);
-      if (deletable) items.push([{ icon: icons.value.delete, label: "Delete thread", onSelect: () => { confirmingThread.value = thread.id; } }]);
+      if (deletable) items.push([{ icon: icons.value.delete, label: "Delete thread", onSelect: () => askToDelete(thread) }]);
       const back = props.navigation === "back";
       const anchor = slots.anchor ? slots.anchor({ thread }) : quote ? h("blockquote", { "data-slot": "comment-thread-quote" }, quote) : null;
       return h(
@@ -594,7 +602,9 @@ export const CommentThread = defineComponent({
               "aria-label": resolved ? "Reopen" : "Resolve",
               color: "neutral",
               icon: resolved ? icons.value.reopen : icons.value.check,
-              onClick: () => void act(resolved ? props.onReopen : props.onResolve),
+              onClick: () => {
+                if (!root.value || !shakeDirtyComposers(root.value)) void act(resolved ? props.onReopen : props.onResolve);
+              },
               size: "xs",
               variant: "ghost",
             }),

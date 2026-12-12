@@ -5980,6 +5980,12 @@
           "default": "\"workspace\""
         },
         {
+          "name": "local",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
           "name": "name",
           "type": "string | undefined",
           "required": false,
@@ -6637,6 +6643,10 @@
         },
         {
           "name": "reset",
+          "type": "[]"
+        },
+        {
+          "name": "run-locally",
           "type": "[]"
         },
         {
