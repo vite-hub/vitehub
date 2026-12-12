@@ -100,7 +100,7 @@
     "vitest": "catalog:tooling"
   },
   "peerDependencies": {
-    "@vercel/functions": "catalog:vercel",
+    "@vercel/functions": "^3.11.3 || ^4.0.0",
     "@vite-hub/database": "workspace:*",
     "@workflow/builders": "catalog:workflow",
     "vite": "catalog:vite-compat",
