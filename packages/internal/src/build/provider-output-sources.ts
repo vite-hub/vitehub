@@ -11,6 +11,7 @@ import { createImportPath } from "./paths.ts"
 import { createResolvedAliasPlugin, importRolldown } from "./rolldown.ts"
 import { copyRetainedSourceTree, isPublishedPackagePath, publishedPackagePaths, unlessGone } from "./runtime-package-files.ts"
 import { maskLiterals, scanModule, walk } from "./scan-module.ts"
+import { isPathInside } from "../paths.ts"
 
 export { removeProviderOutputArtifactDir, replaceProviderOutputDir } from "./provider-output-directory.ts"
 
@@ -84,7 +85,7 @@ export async function rebasePublishedProviderSourceLinks(
       if (!entry.isSymbolicLink()) return
       const link = await readlink(path)
       const retainedTarget = resolve(dirname(path), link)
-      if (!pathContains(retainedSourcesDir, retainedTarget)) return
+      if (!isPathInside(retainedSourcesDir, retainedTarget)) return
       const target = resolve(publishedSourcesDir, relative(retainedSourcesDir, retainedTarget))
       const publishedLink = resolve(publishedSourcesDir, relative(stagedSourcesDir, path))
       const targetType = await stat(retainedTarget).catch((error: NodeJS.ErrnoException) => {
@@ -121,11 +122,11 @@ function referencedProviderSourcePaths(contents: string, publishedSourcesDir: st
         const suffix = literal.slice(index + prefix.length)
         if (suffix && !/^[\\/]/.test(suffix)) continue
         const reference = resolve(publishedSourcesDir, ...decode(suffix).split(/[\\/]+/).filter(Boolean))
-        if (pathContains(publishedSourcesDir, reference) && existsSync(reference)) references.add(reference)
+        if (isPathInside(publishedSourcesDir, reference) && existsSync(reference)) references.add(reference)
       }
     }
   }
-  return [...references].filter(reference => ![...references].some(parent => parent !== reference && pathContains(parent, reference)))
+  return [...references].filter(reference => ![...references].some(parent => parent !== reference && isPathInside(parent, reference)))
 }
 
 const localSecretFile = /^(?:\.env|\.dev\.vars)(?:\..*)?$|^\.(?:netrc|npmrc|wrangler)$/
@@ -181,7 +182,7 @@ async function rebaseCapturedAbsoluteSourceLinks(
       }
       if (!entry.isSymbolicLink()) return
       const link = await readlink(path)
-      if (!isAbsolute(link) || !pathContains(sourceRoot, link)) return
+      if (!isAbsolute(link) || !isPathInside(sourceRoot, link)) return
       const target = resolve(stagedSourcesDir, relative(sourceRoot, link))
       const publishedTarget = resolve(publishedSourcesDir, relative(sourceRoot, link))
       const targetType = await stat(target).catch((error: NodeJS.ErrnoException) => {
@@ -239,11 +240,6 @@ function isTransientSourceDirectory(path: string): boolean {
   return basename(path).startsWith(".drizzle-generate-")
 }
 
-function pathContains(parent: string, child: string): boolean {
-  const nested = relative(parent, child)
-  return !nested || (!nested.startsWith(`..${sep}`) && nested !== ".." && !isAbsolute(nested))
-}
-
 function createDependencySourceCheck(roots: readonly string[]): (path: string) => boolean {
   const namedPackages = new Map<string, boolean>()
   const isNamedPackage = (directory: string): boolean => {
@@ -267,9 +263,9 @@ function createDependencySourceCheck(roots: readonly string[]): (path: string) =
       if (parent === directory) return false
       directory = parent
     }
-    const root = roots.find(root => pathContains(root, directory))
+    const root = roots.find(root => isPathInside(root, directory))
     if (root) return relative(root, directory).split(sep).includes("node_modules")
-    return !roots.some(root => pathContains(directory, root))
+    return !roots.some(root => isPathInside(directory, root))
   }
 }
 
@@ -295,7 +291,7 @@ function packageRoot(file: string): string {
 }
 
 function boundSourceRootOutsideTemporaryStaging(root: string, source: string): string {
-  if (!pathContains(root, resolve(tmpdir()))) return root
+  if (!isPathInside(root, resolve(tmpdir()))) return root
   return statSync(source).isDirectory() ? source : dirname(source)
 }
 
@@ -353,7 +349,7 @@ function sourceClosureRoot(root: string): string {
 function commonSourceRoot(root: string, paths: Iterable<string>): string {
   let common = root
   for (const path of paths) {
-    while (!pathContains(common, path)) {
+    while (!isPathInside(common, path)) {
       const parent = dirname(common)
       if (parent === common) return common
       common = parent
@@ -647,9 +643,9 @@ async function traceImportedSources(paths: string[], root: string, configuredRoo
       const queriedResourceSources = new Set<string>()
       const importedSourceHints = new Set<string>()
       const results: Array<Set<string>> = []
-      const toRootSource = (path: string) => pathContains(root, path)
+      const toRootSource = (path: string) => isPathInside(root, path)
         ? path
-        : pathContains(physicalRoot, path)
+        : isPathInside(physicalRoot, path)
           ? resolve(root, relative(physicalRoot, path))
           : undefined
       const isProjectSource = (path: string | undefined): path is string => Boolean(path && existsSync(path)
@@ -688,7 +684,7 @@ async function traceImportedSources(paths: string[], root: string, configuredRoo
             }
             else if (resourcePath.startsWith("/")) {
               const projectRoot = configuredRoots
-                .filter(configuredRoot => pathContains(configuredRoot, resolveDir))
+                .filter(configuredRoot => isPathInside(configuredRoot, resolveDir))
                 .sort((left, right) => right.length - left.length)[0] ?? root
               const rootRelativePath = resourcePath.slice(1)
               const publicSource = resolve(projectRoot, "public", rootRelativePath)
@@ -782,7 +778,7 @@ async function traceImportedSources(paths: string[], root: string, configuredRoo
 function symlinkSourcesForRequestedPath(root: string, path: string): string[] {
   const sources: string[] = []
   let current = path
-  while (pathContains(root, current)) {
+  while (isPathInside(root, current)) {
     if (lstatSync(current).isSymbolicLink()) sources.push(current)
     if (current === root) break
     current = dirname(current)
@@ -793,7 +789,7 @@ function symlinkSourcesForRequestedPath(root: string, path: string): string[] {
 function packageMetadataSourcesForPath(root: string, path: string): string[] {
   const sources: string[] = []
   let current = statSync(path).isDirectory() ? path : dirname(path)
-  while (pathContains(root, current)) {
+  while (isPathInside(root, current)) {
     const packageJson = resolve(current, "package.json")
     if (existsSync(packageJson)) sources.push(packageJson)
     if (current === root) break
@@ -904,7 +900,7 @@ async function tsconfigSourcesForPaths(root: string, paths: string[]): Promise<s
   const pending: string[] = []
   for (const path of paths) {
     let current = statSync(path).isDirectory() ? path : dirname(path)
-    while (pathContains(root, current)) {
+    while (isPathInside(root, current)) {
       const config = resolve(current, "tsconfig.json")
       if (existsSync(config)) {
         pending.push(config)
@@ -950,7 +946,7 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
   const packageRoots = new Set<string>()
   for (const path of paths) {
     const configuredRoot = configuredRoots
-      .filter(root => pathContains(root, path))
+      .filter(root => isPathInside(root, path))
       .sort((left, right) => right.length - left.length)[0]
     const pathSegments = configuredRoot ? relative(configuredRoot, path).split(sep) : []
     const nestedInRetainedOutput = pathSegments.includes(".vitehub") || pathSegments.includes("node_modules")
@@ -975,8 +971,8 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
     const next = pendingRoots.next()
     if (next.done) return
     const [index, root] = next.value
-    const requested = paths.filter(path => path !== root && pathContains(root, path))
-    const nestedConfiguredRoots = configuredRoots.filter(path => pathContains(root, path))
+    const requested = paths.filter(path => path !== root && isPathInside(root, path))
+    const nestedConfiguredRoots = configuredRoots.filter(path => isPathInside(root, path))
     const importedSources = await traceImportedSources(requested, root, nestedConfiguredRoots, options.aliases)
     const materializedSourcePaths = [...requested, ...importedSources]
     const tsconfigSources = await tsconfigSourcesForPaths(root, materializedSourcePaths)
@@ -992,7 +988,7 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
       ...governingPackageMetadata,
       ...materializedSourcePaths.flatMap(path => packageMetadataSourcesForPath(captureRoot, path)),
     ])]
-    for (const source of materializedSources.filter(source => !pathContains(root, source))) {
+    for (const source of materializedSources.filter(source => !isPathInside(root, source))) {
       retainedPaths.set(source, resolve(retainedContainer, relative(captureRoot, source)))
     }
     const requestedSymlinks = [...new Set([root, ...materializedSources].flatMap(path => symlinkSourcesForRequestedPath(root, path)))]
@@ -1000,9 +996,9 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
     const physicalRoot = realpathSync(root)
     materializedSources.push(...requestedSymlinks.flatMap((link) => {
       const physicalTarget = realpathSync(link)
-      const target = pathContains(physicalRoot, physicalTarget) ? resolve(root, relative(physicalRoot, physicalTarget)) : physicalTarget
+      const target = isPathInside(physicalRoot, physicalTarget) ? resolve(root, relative(physicalRoot, physicalTarget)) : physicalTarget
       return materializedSources
-        .filter(source => source !== target && pathContains(target, source))
+        .filter(source => source !== target && isPathInside(target, source))
         .map(source => resolve(link, relative(target, source)))
     }))
     const configuredOutputClosures = nestedConfiguredRoots.flatMap((configuredRoot) => {
@@ -1013,7 +1009,7 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
     })
     const requestedOutputRoots = requested.flatMap((path) => {
       const configuredRoot = nestedConfiguredRoots
-        .filter(root => pathContains(root, path))
+        .filter(root => isPathInside(root, path))
         .sort((left, right) => right.length - left.length)[0]
       const scopedRoot = configuredRoot ?? root
       const segments = relative(scopedRoot, path).split(sep)
@@ -1036,14 +1032,14 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
           : generatedOutputIndex
       return [resolve(scopedRoot, ...segments.slice(0, outputRootIndex + 1))]
     })
-    const outsideConfiguredRoots = (path: string): boolean => !nestedConfiguredRoots.some(configuredRoot => pathContains(configuredRoot, path))
+    const outsideConfiguredRoots = (path: string): boolean => !nestedConfiguredRoots.some(configuredRoot => isPathInside(configuredRoot, path))
     const referencedSources = nestedConfiguredRoots.length ? materializedSources.filter(outsideConfiguredRoots) : []
     const referencedPackages = new Set(referencedSources.map(source => packageRoot(source))
-      .filter(sourcePackage => sourcePackage !== root && pathContains(root, sourcePackage)))
+      .filter(sourcePackage => sourcePackage !== root && isPathInside(root, sourcePackage)))
     const referencedTrees = new Set([...referencedPackages, ...referencedSources])
     const referencedAncestors = new Set<string>()
     for (const tree of [...nestedConfiguredRoots, ...referencedTrees]) {
-      for (let directory = tree; pathContains(root, directory) && !referencedAncestors.has(directory); directory = dirname(directory)) {
+      for (let directory = tree; isPathInside(root, directory) && !referencedAncestors.has(directory); directory = dirname(directory)) {
         referencedAncestors.add(directory)
         if (directory === root) break
       }
@@ -1052,7 +1048,7 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
     const publishedPaths = new Map([...referencedPackages].map(sourcePackage => [sourcePackage, publishedPackagePaths(sourcePackage)]))
     const isReferencedSource = (path: string): boolean => {
       if (referencedAncestors.has(path)) return true
-      for (let directory = path; pathContains(root, directory); directory = dirname(directory)) {
+      for (let directory = path; isPathInside(root, directory); directory = dirname(directory)) {
         if (referencedSourceSet.has(directory)) return true
         if (publishedPaths.has(directory)) return isPublishedPackagePath(directory, publishedPaths.get(directory), path)
         if (directory === root) break
@@ -1068,15 +1064,15 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
     const stagedRoot = resolve(stagedContainer, relative(captureRoot, root))
     try {
       const shouldCopySource = (resolvedSource: string): boolean => {
-        if (pathContains(artifactDir, resolvedSource) || isLocalSecretFile(resolvedSource)) return false
+        if (isPathInside(artifactDir, resolvedSource) || isLocalSecretFile(resolvedSource)) return false
         if (isTransientSourceDirectory(resolvedSource)
-          && !requested.some(path => pathContains(resolvedSource, path) || pathContains(path, resolvedSource))) return false
+          && !requested.some(path => isPathInside(resolvedSource, path) || isPathInside(path, resolvedSource))) return false
         if (resolvedSource !== root
           && existsSync(resolve(resolvedSource, ".git"))
-          && !requested.some(path => pathContains(resolvedSource, path) || pathContains(path, resolvedSource))
-          && ![...importedSources].some(path => pathContains(resolvedSource, path))
-          && !nestedConfiguredRoots.some(configuredRoot => pathContains(resolvedSource, configuredRoot))
-          && !configuredOutputClosures.some(outputRoot => pathContains(outputRoot, resolvedSource))) return false
+          && !requested.some(path => isPathInside(resolvedSource, path) || isPathInside(path, resolvedSource))
+          && ![...importedSources].some(path => isPathInside(resolvedSource, path))
+          && !nestedConfiguredRoots.some(configuredRoot => isPathInside(resolvedSource, configuredRoot))
+          && !configuredOutputClosures.some(outputRoot => isPathInside(outputRoot, resolvedSource))) return false
         const nested = relative(root, resolvedSource)
         if (!nested) return true
         if (nestedConfiguredRoots.length && outsideConfiguredRoots(resolvedSource) && !isReferencedSource(resolvedSource)) return false
@@ -1090,12 +1086,12 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
         }
         const first = segments[0]!
         const containingConfiguredRoot = nestedConfiguredRoots
-          .filter(configuredRoot => pathContains(configuredRoot, resolvedSource))
+          .filter(configuredRoot => isPathInside(configuredRoot, resolvedSource))
           .sort((left, right) => right.length - left.length)[0]
         const scopedSegments = relative(containingConfiguredRoot ?? root, resolvedSource).split(sep)
         const scopedFirst = containingConfiguredRoot ? scopedSegments[0] : first
         if (scopedFirst === ".nuxt") {
-          return requested.some(path => pathContains(resolvedSource, path) || pathContains(path, resolvedSource))
+          return requested.some(path => isPathInside(resolvedSource, path) || isPathInside(path, resolvedSource))
             || scopedSegments.length === 1
             || (scopedSegments.length === 2 && /^tsconfig(?:\.[^.]+)?\.json$/i.test(scopedSegments[1]!))
         }
@@ -1105,21 +1101,21 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
         const packageOutput = scopedSegments[ignoredIndex] === "dist" && !containingConfiguredRoot
           && (ignoredIndex === 0 ? packageRoots.has(root) : referencedPackages.has(resolve(root, ...scopedSegments.slice(0, ignoredIndex))))
         if (nestedGeneratedOutput || (ignoredIndex !== -1 && !packageOutput)) {
-          return requested.some(path => pathContains(resolvedSource, path) || (pathContains(path, resolvedSource) && !crossesIgnoredDirectory(path, resolvedSource)))
-            || [...importedSources].some(path => pathContains(resolvedSource, path) || pathContains(path, resolvedSource))
-            || requestedOutputRoots.some(outputRoot => pathContains(outputRoot, resolvedSource))
-            || configuredOutputClosures.some(outputRoot => pathContains(outputRoot, resolvedSource)
+          return requested.some(path => isPathInside(resolvedSource, path) || (isPathInside(path, resolvedSource) && !crossesIgnoredDirectory(path, resolvedSource)))
+            || [...importedSources].some(path => isPathInside(resolvedSource, path) || isPathInside(path, resolvedSource))
+            || requestedOutputRoots.some(outputRoot => isPathInside(outputRoot, resolvedSource))
+            || configuredOutputClosures.some(outputRoot => isPathInside(outputRoot, resolvedSource)
               && !relative(outputRoot, resolvedSource).split(sep).some(segment => ignoredSourceDirectories.has(segment)))
-              && !nestedConfiguredRoots.some(configuredRoot => pathContains(configuredRoot, resolvedSource))
-            || nestedConfiguredRoots.some(configuredRoot => pathContains(resolvedSource, configuredRoot))
+              && !nestedConfiguredRoots.some(configuredRoot => isPathInside(configuredRoot, resolvedSource))
+            || nestedConfiguredRoots.some(configuredRoot => isPathInside(resolvedSource, configuredRoot))
         }
         return true
       }
       await copyRetainedSourceTree(root, stagedRoot, source => shouldCopySource(resolve(source)))
       const escapedMaterializedSources = materializedSources
-        .filter(source => !pathContains(root, source))
+        .filter(source => !isPathInside(root, source))
         .filter((source, _, sources) => !sources.some(parent => parent !== source
-          && pathContains(parent, source)
+          && isPathInside(parent, source)
           && statSync(parent, { throwIfNoEntry: false })?.isDirectory()))
       for (const source of escapedMaterializedSources) {
         const retainedSource = resolve(stagedContainer, relative(captureRoot, source))
@@ -1135,10 +1131,10 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
         await copyRetainedSourceTree(sourceTarget, retainedSource, candidate => {
           const physicalCandidate = resolve(candidate)
           const logicalCandidate = resolve(source, relative(sourceTarget, physicalCandidate))
-          const retained = materializedSources.some(path => pathContains(logicalCandidate, path)
-            || pathContains(path, logicalCandidate)
-            || pathContains(physicalCandidate, path)
-            || pathContains(path, physicalCandidate))
+          const retained = materializedSources.some(path => isPathInside(logicalCandidate, path)
+            || isPathInside(path, logicalCandidate)
+            || isPathInside(physicalCandidate, path)
+            || isPathInside(path, physicalCandidate))
           return retained && shouldCopySource(logicalCandidate)
         })
       }
@@ -1153,7 +1149,7 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
         await cp(stagedContainer, retainedContainer, { recursive: true })
       }
       const resolveRetainedDependencyTarget = (source: string): string => {
-        if (!pathContains(root, source)) {
+        if (!isPathInside(root, source)) {
           const packageRoot = pnpmStorePackageRoot(captureRoot, source)
           const capturedSource = packageRoot && resolve(retainedContainer, relative(captureRoot, source))
           return capturedSource && existsSync(capturedSource) ? capturedSource : source
@@ -1168,14 +1164,14 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
       const retainedPnpmPackages = new Set<string>()
       for (const source of materializedSources) {
         const packageRoot = pnpmStorePackageRoot(root, source)
-        if (packageRoot && pathContains(root, packageRoot) && existsSync(packageRoot)) {
+        if (packageRoot && isPathInside(root, packageRoot) && existsSync(packageRoot)) {
           retainedPnpmPackages.add(packageRoot)
         }
       }
       await Promise.all([...retainedPnpmPackages].map(async (source) => {
         const target = resolve(retainedRoot, relative(root, source))
         let directory = dirname(target)
-        while (pathContains(retainedRoot, directory)) {
+        while (isPathInside(retainedRoot, directory)) {
           try {
             if (lstatSync(directory).isSymbolicLink()) await rm(directory, { force: true, recursive: true })
           }
@@ -1198,7 +1194,7 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
       for (const source of escapedMaterializedSources) {
         const sourceDirectory = statSync(source).isDirectory() ? source : dirname(source)
         for (const dependencies of dependencyRoots(sourceDirectory)) {
-          const target = pathContains(captureRoot, dependencies)
+          const target = isPathInside(captureRoot, dependencies)
             ? resolve(retainedContainer, relative(captureRoot, dependencies))
             : resolve(retainedContainer, "node_modules")
           await linkDependencies(dependencies, target, resolveRetainedDependencyTarget)
@@ -1228,7 +1224,7 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
     resolve(path) {
       if (!isAbsolute(path)) return path
       const resolvedPath = resolve(path)
-      const requestedDirectory = requestedDirectories.find(directory => pathContains(directory, resolvedPath)
+      const requestedDirectory = requestedDirectories.find(directory => isPathInside(directory, resolvedPath)
         && (isDependencySource(directory) || !isDependencySource(resolvedPath)))
       const requestedRoot = sourceRootByPath.get(resolvedPath)
         ?? (requestedDirectory ? sourceRootByPath.get(requestedDirectory) : undefined)
@@ -1236,7 +1232,7 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
       const retainedPath = retainedPaths.get(resolvedPath)
       if (retainedPath) return retainedPath
       if (isDependencySource(resolvedPath)) return path
-      const root = roots.filter(candidate => pathContains(candidate, resolvedPath)).sort((left, right) => right.length - left.length)[0]
+      const root = roots.filter(candidate => isPathInside(candidate, resolvedPath)).sort((left, right) => right.length - left.length)[0]
       return root ? resolve(retainedRoots.get(root)!, relative(root, resolvedPath)) : path
     },
   }
