@@ -11,6 +11,8 @@ The Console shows a section for each primitive that your app installs and that [
 
 [Agents in the Console](/docs/console/agents) covers Agents, Skills and Usage, and [MCP client](/docs/console/mcp-client) covers its section.
 
+A [Vite plugin](/docs/console/plugin-sections) can also add a read-only table and a detail panel under **More**.
+
 ## Data sections
 
 | Section | Shows | Changes |
