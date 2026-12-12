@@ -2,9 +2,11 @@
 
 import { createCommentsClient, type CommentUser } from "@vite-hub/comments/client";
 import { createMemoryTransport } from "@vite-hub/comments/testing";
-import { mount } from "@vue/test-utils";
-import { afterEach, describe, expect, it } from "vitest";
+import { flushPromises, mount } from "@vue/test-utils";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, shallowRef } from "vue";
+import { CommentThread } from "../src/components/comment-thread.ts";
+import { ViteHubButton, ViteHubDropdownMenu, ViteHubModal } from "../src/standalone/parts.ts";
 import { useComments, type CommentsState } from "../src/headless/comments.ts";
 import { mentionPlugin, splitMentions } from "../src/internal/comment-mentions.ts";
 import { Markdown } from "../src/standalone/markdown.ts";
@@ -51,6 +53,73 @@ describe("the standalone Markdown", () => {
     expect(wrapper.find("a").attributes()).toMatchObject({ href: "https://vitehub.dev", rel: "noopener noreferrer" });
     expect(wrapper.findAll("p")).toHaveLength(2);
   });
+});
+
+it("navigates More actions in a shadow root and confirms deletion there", async () => {
+  const shadow = document.body.appendChild(document.createElement("div")).attachShadow({ mode: "open" });
+  const onSelect = vi.fn();
+  const onDeleteThread = vi.fn();
+  const wrapper = mount(CommentThread, {
+    attachTo: shadow.appendChild(document.createElement("div")),
+    global: { stubs: { Markdown, ViteHubButton, ViteHubDropdownMenu, ViteHubModal } },
+    props: {
+      menu: [{ label: "Open in app", onSelect }],
+      onCopyLink: vi.fn(),
+      onDeleteThread,
+      thread: {
+        anchor: { kind: "page" }, author: ana, createdAt: 1, id: "a", n: 1, scope: "site", status: "open", subject: pricing, updatedAt: 1,
+        messages: [{ attachments: [], author: ana, body: "Hello", createdAt: 1, id: "m", mentions: [], threadId: "a" }],
+      },
+      user: ana,
+    },
+  });
+  const more = wrapper.get<HTMLButtonElement>('[aria-label="More actions"]');
+  const menu = wrapper.get<HTMLElement>('[role="menu"][popover="auto"]').element;
+  expect(more.attributes("popovertarget")).toBe(menu.id);
+  const toggle = (newState: string) => menu.dispatchEvent(Object.assign(new Event("toggle"), { newState }));
+  menu.showPopover = () => { toggle("open"); };
+  menu.hidePopover = () => { toggle("closed"); };
+  const key = (key: string) => shadow.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key }));
+  more.element.focus();
+  key("ArrowDown");
+  expect(shadow.activeElement?.textContent).toBe("Copy link");
+  key("End");
+  expect(shadow.activeElement?.textContent).toBe("Delete thread");
+  key("Home");
+  key("ArrowDown");
+  expect(shadow.activeElement?.textContent).toBe("Open in app");
+  shadow.activeElement!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  expect(onSelect).toHaveBeenCalledOnce();
+  expect(shadow.activeElement).toBe(more.element);
+  key("ArrowUp");
+  key("Escape");
+  expect(shadow.activeElement).toBe(more.element);
+  key("ArrowDown");
+  key("ArrowUp");
+  shadow.activeElement!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  await flushPromises();
+  const nativeDialog = () => shadow.querySelector<HTMLDialogElement>('dialog[open][aria-label="Delete this thread?"]');
+  const cancel = new Event("cancel", { cancelable: true });
+  nativeDialog()!.dispatchEvent(cancel);
+  await flushPromises();
+  expect(cancel.defaultPrevented).toBe(true);
+  expect(nativeDialog()).toBeNull();
+  expect(onDeleteThread).not.toHaveBeenCalled();
+  key("ArrowDown");
+  key("ArrowUp");
+  shadow.activeElement!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  await flushPromises();
+  const dialog = nativeDialog()!;
+  expect(onDeleteThread).not.toHaveBeenCalled();
+  const confirm = [...dialog.querySelectorAll("button")].find(button => button.textContent === "Delete thread")!;
+  confirm.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+  confirm.click();
+  await flushPromises();
+  expect(onDeleteThread).toHaveBeenCalledOnce();
+  expect(wrapper.emitted("close")).toBeUndefined();
+  expect(dialog.open).toBe(false);
+  expect(shadow.activeElement).toBe(more.element);
+  wrapper.unmount();
 });
 
 describe("useComments", () => {

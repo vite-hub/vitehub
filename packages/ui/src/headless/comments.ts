@@ -385,6 +385,7 @@ export function useComments(options: UseCommentsOptions): CommentsState {
   };
 
   function enter(): void {
+    if (active.value || !close()) return;
     active.value = true;
     const selection = typeof window === "undefined" ? undefined : window.getSelection();
     if (selection && !selection.isCollapsed && selection.rangeCount > 0) {

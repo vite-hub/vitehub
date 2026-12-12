@@ -114,20 +114,42 @@ const textarea = (wrapper: Page) => wrapper.get("textarea");
 const pinComposer = (wrapper: Page) => wrapper.find("[data-slot=comment-layer-popover] [data-slot=comment-composer]");
 
 describe("comment mode", () => {
-  it("toggles with C and shows the comment cursor layer", async () => {
+  it("enters with C and returns focus on Escape from the composer", async () => {
     const { wrapper } = await layer();
     const root = wrapper.get("[data-slot=comment-layer]");
     expect(wrapper.find("[data-slot=comment-layer-overlay]").exists()).toBe(false);
 
-    press("c");
+    target.focus();
+    press("c", {}, target);
     await flushPromises();
     expect(root.attributes("data-active")).toBe("true");
     expect(wrapper.find("[data-slot=comment-layer-overlay]").exists()).toBe(true);
     expect(wrapper.get("[data-slot=comment-toolbar-mode]").attributes("aria-pressed")).toBe("true");
 
-    press("c");
+    expect(document.activeElement).toBe(textarea(wrapper).element);
+    press("Escape", {}, textarea(wrapper).element);
     await flushPromises();
     expect(root.attributes("data-active")).toBeUndefined();
+    expect(document.activeElement).toBe(target);
+  });
+
+  it("only switches from a pin thread to the page composer when the reply is clean", async () => {
+    const { wrapper } = await layer([thread(1)]);
+    await wrapper.get("[data-slot=comment-pin]").trigger("click");
+    const reply = wrapper.get("[data-slot=comment-thread] textarea");
+    const toolbar = wrapper.get("[data-slot=comment-toolbar-mode]");
+    await reply.setValue("Unsent reply");
+    press("c", {}, toolbar.element);
+    await flushPromises();
+    expect(toolbar.attributes("aria-pressed")).toBe("false");
+    expect((reply.element as HTMLTextAreaElement).value).toBe("Unsent reply");
+
+    await reply.setValue("");
+    press("c", {}, toolbar.element);
+    await flushPromises();
+    expect(toolbar.attributes("aria-pressed")).toBe("true");
+    expect(wrapper.find("[data-slot=comment-thread]:not([data-preview])").exists()).toBe(false);
+    expect(document.activeElement).toBe(wrapper.get("[data-state=compose] textarea").element);
   });
 
   it("toggles with the toolbar button", async () => {
@@ -442,27 +464,18 @@ describe("pins and threads", () => {
       unobserve(element: Element) { observed.delete(element); }
       disconnect() { observed.clear(); }
     });
-    const computedStyle = window.getComputedStyle.bind(window);
-    vi.spyOn(window, "getComputedStyle").mockImplementation((element) => {
-      const style = computedStyle(element);
-      if (element.matches("[data-slot=comment-layer-popover]")) {
-        const getPropertyValue = style.getPropertyValue.bind(style);
-        vi.spyOn(style, "getPropertyValue").mockImplementation(name => name === "position-area" ? "bottom right" : getPropertyValue(name));
-      }
-      return style;
-    });
     try {
       const { wrapper } = await layer([thread(1)]);
       const pin = wrapper.get("[data-slot=comment-pin]");
       for (let cycle = 0; cycle < 3; cycle++) {
         (pin.element as HTMLElement).blur();
         await pin.trigger("pointerenter");
-        const preview = wrapper.get("[data-slot=comment-layer-popover][data-preview=true]").element;
+        const preview = wrapper.get("[data-slot=comment-card][data-preview=true]").element;
         expect(observed.has(preview)).toBe(true);
         await pin.trigger("pointerleave");
         expect(observed.has(preview)).toBe(false);
         await pin.trigger("click");
-        const card = wrapper.get("[data-slot=comment-layer-popover]:not([data-preview])").element;
+        const card = wrapper.get("[data-slot=comment-card]:not([data-preview])").element;
         expect(observed.has(card)).toBe(true);
         await wrapper.get("[aria-label=Close]").trigger("click");
         await flushPromises();
@@ -480,13 +493,13 @@ describe("pins and threads", () => {
     const pin = wrapper.get("[data-slot=comment-pin]");
 
     await pin.trigger("pointerenter");
-    const preview = wrapper.get("[data-slot=comment-layer-popover][data-preview=true]");
+    const preview = wrapper.get("[data-slot=comment-card][data-preview=true]");
     expect(preview.text()).toContain("Comment 1");
     expect(preview.text()).toContain("1 reply");
     expect(wrapper.find("[data-slot=comment-thread]:not([data-preview])").exists()).toBe(false);
 
     await pin.trigger("pointerleave");
-    expect(wrapper.find("[data-slot=comment-layer-popover]").exists()).toBe(false);
+    expect(wrapper.find("[data-slot=comment-card]").exists()).toBe(false);
 
     await pin.trigger("click");
     const open = wrapper.get("[data-slot=comment-thread]:not([data-preview])");
@@ -1157,6 +1170,71 @@ describe("thread actions", () => {
     expect(wrapper.find("textarea").exists()).toBe(false);
   });
 
+  it("puts host actions between Copy link and Delete thread and asks before deleting", async () => {
+    const onCopyLink = vi.fn();
+    const onDeleteThread = vi.fn();
+    const onSelect = vi.fn();
+    const wrapper = mount(CommentThread, {
+      attachTo: document.body,
+      props: { menu: [{ label: "Open in app", onSelect }], onCopyLink, onDeleteThread, thread: thread(1), user: ana },
+      slots: { actions: () => h("button", "Accept") },
+    });
+    mounted.push(wrapper);
+    const more = wrapper.get('[aria-label="More actions"]');
+    expect(wrapper.get("[data-slot=comment-thread-actions]").text()).toBe("Accept");
+    async function select(index: number) {
+      await more.trigger("keydown", { key: "ArrowDown" });
+      await flushPromises();
+      const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+      expect(items.map(item => item.textContent)).toEqual(["Copy link", "Open in app", "Delete thread"]);
+      items[index]!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      items[index]!.click();
+      await flushPromises();
+    }
+    await select(0);
+    expect(onCopyLink).toHaveBeenCalledOnce();
+    await select(1);
+    expect(onSelect).toHaveBeenCalledOnce();
+    const draft = wrapper.get("textarea");
+    await draft.setValue("Keep this draft");
+    await select(2);
+    expect(document.querySelector('[aria-label="Delete this thread?"]')).toBeNull();
+    expect(onDeleteThread).not.toHaveBeenCalled();
+    expect(draft.element.value).toBe("Keep this draft");
+    expect(wrapper.get('[role="alert"]').text()).toBe("Send or clear your draft before deleting this thread.");
+    await draft.setValue("");
+    await select(2);
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Delete this thread?"]')!;
+    expect(dialog.textContent).toContain("The comment and every reply to it go away for everyone.");
+    expect(onDeleteThread).not.toHaveBeenCalled();
+    const confirm = [...dialog.querySelectorAll("button")].find(button => button.textContent === "Delete thread")!;
+    confirm.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    confirm.click();
+    confirm.click();
+    await flushPromises();
+    expect(onDeleteThread).toHaveBeenCalledOnce();
+    expect(wrapper.emitted("close")).toBeUndefined();
+  });
+
+  it("shows More actions only for available actions and checks deletion against the first message", async () => {
+    const item = thread(1);
+    item.messages.push(thread(2).messages[0]!);
+    const wrapper = mount(CommentThread, { attachTo: document.body, props: { thread: item, user: ana } });
+    mounted.push(wrapper);
+    const more = () => wrapper.find('[aria-label="More actions"]').exists();
+    expect(more()).toBe(false);
+    await wrapper.setProps({ onDeleteThread: vi.fn(), can: (action, { message }) => action === "delete" && message?.id === "message-2" });
+    expect(more()).toBe(false);
+    await wrapper.setProps({ can: (action, { message }) => action === "delete" && message?.id === "message-1" });
+    expect(more()).toBe(true);
+    await wrapper.setProps({ readOnly: true });
+    expect(more()).toBe(false);
+    await wrapper.setProps({ menu: [{ label: "Open in app", onSelect: vi.fn() }] });
+    expect(more()).toBe(true);
+    await wrapper.setProps({ preview: true });
+    expect(more()).toBe(false);
+  });
+
   it("asks before it deletes the first message, which deletes the thread", async () => {
     const onDelete = vi.fn().mockResolvedValue(undefined);
     const wrapper = mount(CommentThread, { attachTo: document.body, global, props: { onDelete, thread: thread(1), user: ana } });
@@ -1734,6 +1812,7 @@ describe("margin placement", () => {
     await flushPromises();
     expect(wrapper.find("[data-slot=comment-margin-card]").exists()).toBe(false);
     const open = wrapper.get(inMargin);
+    expect(open.get("[data-slot=comment-card]").attributes()).toHaveProperty("data-docked");
     expect((open.element as HTMLElement).style.top).toBe(card.attributes("style")!.match(/top: ([\d.]+px)/)![1]);
 
     const field = open.get("[data-variant=reply] textarea");
@@ -1793,7 +1872,7 @@ describe("margin placement", () => {
     setWidth(1280);
     const { wrapper } = await layer([], { placement: "margin" });
     await drop(wrapper);
-    expect(wrapper.find(`${inMargin} [data-slot=comment-composer]`).exists()).toBe(true);
+    expect(wrapper.find(`${inMargin} [data-slot=comment-card][data-docked] [data-slot=comment-card-composer]`).exists()).toBe(true);
     expect(wrapper.find("[data-slot=comment-pin][data-draft=true]").exists()).toBe(true);
   });
 
@@ -1830,7 +1909,7 @@ describe("margin placement", () => {
     const { wrapper } = await layer([thread(1)], { placement: "margin" });
     expect(wrapper.find("[data-slot=comment-margin]").exists()).toBe(false);
     await wrapper.get("[data-slot=comment-pin]").trigger("click");
-    expect(wrapper.find("[data-slot=comment-layer-popover]:not([data-margin]) [data-slot=comment-thread]").exists()).toBe(true);
+    expect(wrapper.find("[data-slot=comment-card]:not([data-docked]) [data-slot=comment-thread]").exists()).toBe(true);
   });
 });
 

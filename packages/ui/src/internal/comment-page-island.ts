@@ -86,15 +86,32 @@ export const CommentPageIsland = defineComponent({
     }, { flush: "post", immediate: true });
     let loaded = false;
     let appears: boolean | undefined;
+    let returnFocus: HTMLElement | undefined;
 
     watch(hidden, (value) => {
       if (value) expanded.value = false;
     });
     watch(commentMode, (active) => {
-      if (!active) return;
+      if (!active) {
+        const origin = returnFocus;
+        returnFocus = undefined;
+        if (root.value?.contains(uiRoot().activeElement)) {
+          void nextTick(() => {
+            if (commentMode.value) return;
+            const fallback = root.value?.closest("[data-slot='comment-layer']")?.querySelector<HTMLElement>("[data-slot='comment-toolbar-mode']");
+            (origin?.isConnected && origin !== document.body ? origin : fallback)?.focus({ preventScroll: true });
+          });
+        }
+        return;
+      }
+      let focused = document.activeElement;
+      while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
+      returnFocus = focused instanceof HTMLElement ? focused : undefined;
       expanded.value = false;
-      void nextTick(() => root.value?.querySelector<HTMLTextAreaElement>("[data-slot='comment-page-island-composer'] textarea")?.focus({ preventScroll: true }));
-    }, { immediate: true });
+      void nextTick(() => {
+        if (status.value === "compose") root.value?.querySelector<HTMLTextAreaElement>("[data-slot='comment-page-island-composer'] textarea")?.focus({ preventScroll: true });
+      });
+    }, { immediate: true, flush: "sync" });
     watch(opened, (thread, previous) => {
       if (thread) {
         expanded.value = true;

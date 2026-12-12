@@ -3,7 +3,7 @@ import { Button } from "@ui-sdk/vue/button";
 import { useMediaQuery } from "@vueuse/core";
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
 
-import { CommentTrigger, useCopy } from "@vite-hub/ui";
+import { useCopy } from "@vite-hub/ui";
 
 import type { ConsoleAccountAppStatus, ConsoleAccountCheck, ConsoleAccountProject } from "../client/account";
 import { accountAppStatusLabels, loadConsoleTeam } from "../client/account";
@@ -115,7 +115,7 @@ function appActions(row: AppRow): ConsoleMenuItem[][] {
   const open: ConsoleMenuItem[] = phone.value
     ? [
         { icon: "i-lucide-external-link", label: "Visit", to: siteEntry(app), target: "_blank" },
-        ...(comments ? [{ icon: "i-vitehub-comments", label: comments.open ? `Comment (${comments.open} open)` : "Comment", to: comments.url, target: "_blank" }] : []),
+        ...(comments ? [{ icon: "i-lucide-message-square-plus", label: comments.open ? `Comment (${comments.open} open)` : "Comment", to: comments.url, target: "_blank" }] : []),
       ]
     : [];
   return [[...open, copy], ...(manage.value ? [[{ icon: "i-lucide-pencil", label: "Rename app", onSelect: () => askRename(app) }], [{ icon: "i-lucide-unlink", label: "Unlink app", color: "error" as const, onSelect: () => askUnlink(app) }]] : [])];
@@ -256,9 +256,10 @@ async function link(): Promise<void> {
                 <span class="vitehub-apps__actions">
                   <span v-if="!phone" class="vitehub-apps__hover">
                     <ConsoleTooltip v-if="commentsOf(row)" :text="commentLabel(row)">
-                      <CommentTrigger data-slot="button" data-size="sm" data-variant="ghost" :href="commentsOf(row)?.url" target="_blank" rel="noreferrer" :aria-label="commentLabel(row)" icon-only :count="commentsOf(row)?.open">
-                        <template #count="{ count }"><span class="vitehub-apps__count">{{ count }}</span></template>
-                      </CommentTrigger>
+                      <a data-slot="button" data-size="sm" data-variant="ghost" :href="commentsOf(row)?.url" target="_blank" rel="noreferrer" :aria-label="commentLabel(row)">
+                        <Icon name="i-lucide-message-square-plus" data-slot="leadingIcon" />
+                        <span v-if="commentsOf(row)?.open" class="vitehub-apps__count">{{ commentsOf(row)?.open }}</span>
+                      </a>
                     </ConsoleTooltip>
                     <a data-slot="button" data-size="sm" data-variant="ghost" :href="siteEntry(row.app)" target="_blank" rel="noopener" :aria-label="`Visit ${row.identity.host}`"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Visit</span></a>
                   </span>

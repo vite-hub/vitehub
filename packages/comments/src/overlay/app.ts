@@ -471,9 +471,17 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
         }, () => h(ViteHubIcon, { name: "i-lucide-arrow-up-right" }))
       : h("small", "Too long for T3 Code. Copy the prompt instead.")
   }
-  const threadActions = ({ thread }: { thread: CommentThread }): VNode[] =>
+  const threadActions = (surface: "layer" | "panel") => ({ thread }: { thread: CommentThread }): VNode[] =>
     thread.status === "open" && !thread.delivery
-      ? [t3CodeAction([thread]), h(ViteHubButton, { color: "neutral", "data-action": "copy-prompt", icon: "i-lucide-copy", label: "Copy", onClick: () => void copyPrompt([thread]), size: "xs", variant: "ghost" })]
+      ? [t3CodeAction([thread]), h(ViteHubButton, {
+          ...(surface === "layer" && thread.anchor.kind !== "page" ? { "aria-label": "Copy", title: "Copy prompt" } : { label: "Copy" }),
+          color: "neutral",
+          "data-action": "copy-prompt",
+          icon: "i-lucide-copy",
+          onClick: () => void copyPrompt([thread]),
+          size: "xs",
+          variant: "ghost",
+        })]
       : []
   const listActions = (): VNode[] => {
     const threads = deliveredOpenThreads.value
@@ -904,7 +912,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       return () => {
         const nodes: Array<VNode | null> = []
         if (pageCan.value?.read && !resolving.value) {
-          nodes.push(h(CommentLayer, { comments: state, readOnly: !me.value, canComment: canComment.value, queueFiles: canAttach.value, attachmentUrl: transport.attachmentUrl, style: clearance.value }, { default: () => [], status: delivery, actions: threadActions }))
+          nodes.push(h(CommentLayer, { comments: state, readOnly: !me.value, canComment: canComment.value, queueFiles: canAttach.value, attachmentUrl: transport.attachmentUrl, style: clearance.value }, { default: () => [], status: delivery, actions: threadActions("layer") }))
           nodes.push(h("div", { class: "cursors", ref: cursorLayer }, cursors()))
           nodes.push(h("div", { class: "outlines" }, outlines()))
           nodes.push(options.areas ? h(Teleport, { to: options.areas }, areas()) : h("div", { class: "areas" }, areas()))
@@ -946,7 +954,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
                 const position = state.positions.value.get(thread.id)
                 if (position && !position.detached) position.element?.scrollIntoView({ block: "center", behavior: "smooth" })
               },
-            }, { status: delivery, actions: threadActions, "list-actions": listActions })))
+            }, { status: delivery, actions: threadActions("panel"), "list-actions": listActions })))
           }
         }
         if (pageCan.value?.read && options.toolbar) nodes.push(h(Teleport, { to: options.toolbar }, toolbar()))
@@ -1010,7 +1018,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
 
   function commentTitle() {
     if (!canComment.value) return "Show comments"
-    return commentOn.value ? "Stop commenting (C)" : "Comment on the page (C)"
+    return commentOn.value ? "Stop commenting (Esc)" : "Comment on the page (C)"
   }
 
   function commentTrigger() {

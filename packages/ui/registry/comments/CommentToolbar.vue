@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import "../core/vitehub.css";
 import "./comments.css";
-import { List } from "@lucide/vue";
+import { List, SquarePen } from "@lucide/vue";
 import { useCommentsContext } from "@vite-hub/ui/headless";
 import { computed } from "vue";
 import { AvatarStack } from "../avatar-stack/index.ts";
@@ -27,7 +27,7 @@ const open = computed(() => comments.pageThreads.value.length);
       :data-variant="comments.active.value ? 'soft' : 'ghost'"
       aria-keyshortcuts="C"
       aria-label="Comment mode"
-      title="Comment (C)"
+      :title="comments.active.value ? 'Stop commenting (Esc)' : 'Comment (C)'"
       @click="comments.toggle()"
     >
       <template v-if="$slots['mode-icon']" #icon><slot name="mode-icon" /></template>
@@ -45,7 +45,7 @@ const open = computed(() => comments.pageThreads.value.length);
       <slot name="list-icon"><List data-slot="comment-icon" aria-hidden="true" /></slot><span>{{ open }}</span>
     </button>
     <button
-      v-if="$slots['page-icon']"
+      v-if="!props.hidePageAction"
       type="button"
       data-slot="comment-toolbar-page"
       data-comment-button=""
@@ -56,7 +56,7 @@ const open = computed(() => comments.pageThreads.value.length);
       title="Comment on the whole page"
       @click="comments.startDraft('page')"
     >
-      <slot name="page-icon" />
+      <slot name="page-icon"><SquarePen data-slot="comment-icon" aria-hidden="true" /></slot>
     </button>
     <AvatarStack v-if="props.people.length > 0" :people="props.people" size="sm" variant="outline" />
     <slot />

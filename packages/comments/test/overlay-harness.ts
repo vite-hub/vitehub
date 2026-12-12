@@ -125,7 +125,7 @@ export async function openList(bar: HTMLElement) {
 }
 
 export async function wholePage(bar: HTMLElement, root: ParentNode = document.querySelector("vitehub-comments")!.shadowRoot!) {
-  if (!tool(bar, "Stop commenting (C)")) tool(bar, "Comment on the page (C)")!.click()
+  if (!tool(bar, "Stop commenting (Esc)")) tool(bar, "Comment on the page (C)")!.click()
   await vi.waitFor(() => expect(root.querySelector('[data-slot="comment-page-island"] textarea')).not.toBeNull())
 }
 

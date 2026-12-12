@@ -1,6 +1,5 @@
 import { addCollection, setCustomIconsLoader } from "@iconify/vue";
 import { icons } from "@vite-hub/icons";
-import { consolePrimitiveIconBody } from "../primitive-icons";
 import lucideIcons from "virtual:vitehub-console-icons";
 
 let routeIconsPromise: Promise<typeof lucideIcons> | undefined;
@@ -25,6 +24,6 @@ export function deferLucideIcons(): void {
 }
 
 export function addConsoleIcons(): void {
-  addCollection({ ...icons, icons: { ...icons.icons, comments: { body: consolePrimitiveIconBody("comments") } } });
+  addCollection(icons);
   addCollection(lucideIcons);
 }

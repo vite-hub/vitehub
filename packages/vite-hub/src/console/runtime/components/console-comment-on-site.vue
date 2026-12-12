@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { Button } from "@ui-sdk/vue/button";
-import { CommentTrigger } from "@vite-hub/ui";
 import { computed } from "vue";
 
 import { commentOnSiteUrl } from "../client/comment-on-site";
@@ -20,9 +19,7 @@ const pageItems = computed(() => [...new Set(props.pages)].sort().flatMap((page)
 <template>
   <div class="relative inline-flex -space-x-px" data-orientation="horizontal">
     <ConsoleTooltip text="Opens the site in a new tab with Comments on">
-      <CommentTrigger data-slot="button" class="not-only:first:rounded-e-none not-only:last:rounded-s-none not-last:not-first:rounded-none focus-visible:z-[1]" aria-label="Comment on site" data-variant="solid" :data-size="size" :href="home" target="_blank" rel="noopener">
-        <span data-slot="label" class="hidden sm:inline">Comment on site</span>
-      </CommentTrigger>
+      <a data-slot="button" class="not-only:first:rounded-e-none not-only:last:rounded-s-none not-last:not-first:rounded-none focus-visible:z-[1]" aria-label="Comment on site" data-variant="solid" :data-size="size" :href="home" target="_blank" rel="noopener"><Icon name="i-lucide-message-square-plus" data-slot="leadingIcon" /><span data-slot="label" class="hidden sm:inline">Comment on site</span></a>
     </ConsoleTooltip>
     <ConsoleMenu v-if="pageItems.length" :items="pageItems" :content="{ align: 'end' }" :ui="{ content: 'max-h-80 max-w-80', itemLabel: 'font-mono text-xs truncate' }">
       <Button class="border-s border-(--ui-bg)/25 not-only:first:rounded-e-none not-only:last:rounded-s-none not-last:not-first:rounded-none focus-visible:z-[1]" aria-label="Comment on another page" data-variant="solid" :data-size="size" data-square><Icon name="i-lucide-chevron-down" data-slot="leadingIcon" /></Button>

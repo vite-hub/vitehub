@@ -72,6 +72,7 @@ export type CommentListSlots = CommentRowSlots;
 
 export interface CommentToolbarProps {
   comments?: CommentsState;
+  hidePageAction?: boolean;
   people?: AvatarStackPerson[];
 }
 

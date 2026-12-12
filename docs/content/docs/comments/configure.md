@@ -680,12 +680,12 @@ export default defineConfig({
 
 | Key | Action |
 | --- | --- |
-| <kbd>C</kbd> | Turn comment mode on or off, as **Comments** does. While it is on, a click anywhere starts a thread, the island at the top offers a comment on the whole page, and the segment shows **All comments**. |
-| <kbd>Shift</kbd> <kbd>C</kbd> | Hide or show the pins and the island, as **Hide comments** in the menu does. When the key hides them, a note says **Comments hidden. Press Shift+C to show them.** |
+| <kbd>C</kbd> | Outside a text field, toggle comment mode. Entering the mode focuses the whole-page composer. Click a spot or drag over an area to place a pin instead. |
+| <kbd>Shift</kbd> <kbd>C</kbd> | Outside a text field, hide or show the pins and page threads. While writing, use the toolbar menu's **Hide comments** or **Show comments** action instead, or press <kbd>Esc</kbd> from an empty composer before using the shortcut. |
 | <kbd>B</kbd> | Turn **Highlight** on or off. While it is on, a drag draws with the marker. With another tip in hand, <kbd>B</kbd> takes the marker. |
 | <kbd>P</kbd>, <kbd>A</kbd>, <kbd>T</kbd> | With **Highlight** on, take the pen, the arrow, or the text tip. |
 | <kbd>E</kbd> | Turn **Edit** on or off, when the app has Content. |
-| <kbd>Esc</kbd> | Close the open thread, or turn comment mode, **Highlight**, and **Edit** off. In a label, put the label down. |
+| <kbd>Esc</kbd> | Leave the empty whole-page composer and return focus to the previous control when it is still available. A draft with content asks for a second press before discarding it. Elsewhere, close the open thread or turn comment mode, **Highlight**, and **Edit** off. In a label, put the label down. |
 | <kbd>Enter</kbd> | Send the comment. <kbd>Shift</kbd> <kbd>Enter</kbd> starts a new line. With **Highlight** on, comment on the ink. In a label, put the label down. |
 
 With the pill open, letter shortcuts that Comments handles do not reach the page's `window` bubble listeners. When you fold the pill to its mark, the letter keys such as <kbd>C</kbd>, <kbd>B</kbd>, and <kbd>E</kbd> go to the page, also while a mode is on, so a page with its own <kbd>C</kbd> keeps it. <kbd>Esc</kbd> still turns the mode off, and <kbd>Shift</kbd> <kbd>C</kbd> works in both states.
