@@ -195,13 +195,25 @@ describe("blob operations", () => {
     })
   })
 
-  it("refuses to return a blob over the limit", async () => {
-    await run({ data: Buffer.from("x").toString("base64"), operation: "put", pathname: "big.bin" })
-    const head = vi.spyOn(blob, "head").mockResolvedValue([undefined, { contentType: "application/octet-stream", metadata: {}, etag: "\"etag\"", pathname: "big.bin", size: blobDevMaximumUploadBytes + 1, uploadedAt: new Date() }])
+  it("uses bounded get without a separate head round-trip and refuses blobs over the limit", async () => {
+    await blob.put("small.bin", new Uint8Array([1, 2, 3]))
+    await blob.put("big.bin", new Uint8Array(blobDevMaximumUploadBytes + 1))
+    const head = vi.spyOn(blob, "head")
+    const get = vi.spyOn(blob, "get")
     try {
+      await expect(run({ operation: "get", pathname: "small.bin" })).resolves.toMatchObject({
+        body: { data: Buffer.from([1, 2, 3]).toString("base64"), size: 3 },
+        status: 200,
+      })
+      expect(head).not.toHaveBeenCalled()
+      expect(get).toHaveBeenCalledWith("small.bin", { maxBytes: blobDevMaximumUploadBytes })
       await expect(run({ operation: "get", pathname: "big.bin" })).resolves.toMatchObject({ body: { error: { code: "BLOB_DOWNLOAD_TOO_LARGE" } }, status: 413 })
+      expect(head).not.toHaveBeenCalled()
     }
-    finally { head.mockRestore() }
+    finally {
+      head.mockRestore()
+      get.mockRestore()
+    }
   })
 
   it("replaces a blob by default and refuses to when overwrite is false", async () => {
@@ -212,16 +224,16 @@ describe("blob operations", () => {
     await expect(run({ data, operation: "put", overwrite: false, pathname: "fresh.txt" })).resolves.toMatchObject({ body: { created: true } })
   })
 
-  it.each([undefined, 1])("rejects an oversized Blob before buffering when head size is %s", async size => {
+  it("rejects an oversized Blob before buffering when storage returns one past maxBytes", async () => {
     await run({ data: Buffer.from("x").toString("base64"), operation: "put", pathname: "grown.bin" })
-    const [error, object] = await blob.head("grown.bin")
-    expect(error).toBeUndefined()
     const file = new File([new Uint8Array(blobDevMaximumUploadBytes + 1)], "grown.bin")
     const arrayBuffer = vi.spyOn(file, "arrayBuffer")
-    const head = vi.spyOn(blob, "head").mockResolvedValue([undefined, { ...object!, size }])
+    const head = vi.spyOn(blob, "head")
     const get = vi.spyOn(blob, "get").mockResolvedValue([undefined, file])
     try {
       await expect(run({ operation: "get", pathname: "grown.bin" })).resolves.toMatchObject({ body: { error: { code: "BLOB_DOWNLOAD_TOO_LARGE" } }, status: 413 })
+      expect(head).not.toHaveBeenCalled()
+      expect(get).toHaveBeenCalledWith("grown.bin", { maxBytes: blobDevMaximumUploadBytes })
       expect(arrayBuffer).not.toHaveBeenCalled()
     }
     finally {

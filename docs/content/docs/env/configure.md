@@ -88,12 +88,12 @@ To support `deriveSecret()`, `seal()`, and `unseal()` through a custom runtime f
 
 ### Public Env is fixed at build
 
-The build reads the Public Env values and writes them into the bundle. A value that you change on the host after the build has no effect until you build again. This is different from Nuxt `runtimeConfig.public`, which reads `NUXT_PUBLIC_*` when the server starts.
+The build inlines Public Env values into the bundle, so changing host variables after building has no effect until you rebuild (unlike Nuxt `runtimeConfig.public`, which reads `NUXT_PUBLIC_*` at server start).
 
-When you build once and deploy the same output to several targets (staging and production, or one per customer), do one of these:
+When deploying to multiple environments or tenants:
 
-- Build once for each target, with the values of that target.
-- Declare the value in `env.server`, read it with `useServerEnv()`, and send it to the page from a server route or from server-rendered data.
+- Build separately per target with its own values, or
+- Declare the value in `env.server`, read it with `useServerEnv()`, and send it from a server route or SSR payload.
 
 ## Env Declaration options
 
