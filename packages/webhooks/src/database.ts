@@ -467,6 +467,10 @@ export interface StoredMemberEndpoint extends Omit<MemberEndpoint, "address"> {
 }
 
 export interface ListMemberEndpointsOptions {
+  /** Only the endpoints of this owner. */
+  owner?: string
+  /** Only the endpoints of this agent. */
+  agent?: string
   limit?: number
   after?: { createdAt: number, id: string }
 }
@@ -542,7 +546,8 @@ export function createDrizzleWebhookEndpointStore(database: WebhooksDatabase | (
     removeAll: owner => guarded("remove the member endpoints of an owner", async () => await db().delete(t).where(eq(t.owner, owner)).returning()),
     list: (options = {}) => guarded("list the member endpoints", async () => {
       const { after } = options
-      const where = after && or(gt(t.createdAt, after.createdAt), and(eq(t.createdAt, after.createdAt), gt(t.id, after.id)))
+      const afterRow = after && or(gt(t.createdAt, after.createdAt), and(eq(t.createdAt, after.createdAt), gt(t.id, after.id)))
+      const where = and(afterRow, options.owner === undefined ? undefined : eq(t.owner, options.owner), options.agent === undefined ? undefined : eq(t.agent, options.agent))
       return await db().select().from(t).where(where).orderBy(asc(t.createdAt), asc(t.id)).limit(Math.min(Math.max(options.limit ?? 500, 1), 500))
     }),
     disable: (id, now, by) => guarded("disable a member endpoint", async () => {

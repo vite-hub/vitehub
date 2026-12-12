@@ -1,0 +1,87 @@
+---
+title: User subscriptions
+description: Let each signed-in user subscribe their own https URL to events of the app, from the Console or the Console MCP, with a verified URL and a recheck of their access before each post.
+navigation.title: User subscriptions
+navigation.order: 11
+icon: i-lucide-bell-ring
+---
+
+A **user subscription** lets a signed-in user send chosen events of the app to their own URL. It is a [member endpoint](/docs/webhooks/member-endpoints) with a state, so it reuses the same sealed URL and secret, the same signed delivery, and the same history. There is no second ledger.
+
+Subscriptions are **off** until the app turns them on. The app decides which events leave, to which hosts, how many a user may have, and who may read what.
+
+## Turn subscriptions on
+
+Call `configureUserSubscriptions()` once from a server plugin, and let the Vite plugin that owns the feature turn on member endpoints and events:
+
+```ts [server/plugins/subscriptions.ts]
+import { configureUserSubscriptions } from 'vite-hub/webhooks'
+
+export default () =>
+  configureUserSubscriptions({
+    events: ['comments.comment'],
+    trustedHosts: ['hooks.example.com'],
+    maxPerUser: 5,
+    subject: ({ data }) => {
+      const thread = (data as { thread?: { page?: string } }).thread
+      return thread?.page ? { kind: 'page', id: thread.page } : undefined
+    },
+    authorize: ({ owner, subject }) => canRead(owner, subject),
+  })
+```
+
+```ts [vite.config.ts]
+const plugin = { name: 'my-app', vitehub: { webhooks: { memberEndpoints: true, events: true, reason: 'Users subscribe to comments.' } } }
+```
+
+| Option | What it does |
+| --- | --- |
+| `events` | The events a user may choose, by exact name. Nothing else is exported. `*.failed` events never are. |
+| `trustedHosts` | The exact hosts a URL may use, such as `hooks.example.com`. Always https. No redirect is followed. An empty list turns subscriptions off. |
+| `maxPerUser` | The quota of one user. Default 5, at most 50. |
+| `subject` | Finds the resource an event is about, with the real lookup of your app. An event with no resource only reaches a subscription with no scope. |
+| `authorize` | Whether `owner` may read `subject` now. A throw defers a post and denies a change. |
+
+`authorize` runs on every change and **before each post**, including each retry and each redelivery. When the answer is no, the post is cancelled. A user who loses access stops getting events at once, with no cleanup job.
+
+## What a user does
+
+The Console page **Webhooks** has two tabs. **Application** lists the webhooks of the code, read-only, with their triggers and deliveries. **Personal** is where a signed-in user manages their own subscriptions. The Console MCP offers the same operations.
+
+| Step | Operation | Notes |
+| --- | --- | --- |
+| List | `webhooks.subscriptions` | Shows the options and the user's own rows. Never a URL path, a secret, or event data. |
+| Add | `webhooks.subscription-create` | Name, URL, events, and an optional scope `{ subject: { kind, id } }`. Returns the secret **once**. |
+| Test | `webhooks.subscription-test` | Sends a challenge. At most one test every 10 seconds. |
+| Activate | `webhooks.subscription-activate` | Needs a valid proof first. |
+| Pause, resume | `webhooks.subscription-pause`, `webhooks.subscription-resume` | Resume checks the access again. |
+| Edit | `webhooks.subscription-update` | A new URL, or `rotateSecret`, sends it back to `unverified`. |
+| History | `webhooks.subscription-deliveries` | State, attempts, and last status. Never the body. Redeliver with `webhooks.redeliver`. |
+| Delete | `webhooks.subscription-delete` | Waiting deliveries are cancelled. |
+
+A subscription is `unverified`, then `verified` after a good test, then `active`. Only an `active` one gets events. An admin can still disable an endpoint from the Members table, and a user cannot undo that.
+
+## Verify the URL
+
+A test posts a short-lived JSON challenge, signed like each delivery:
+
+```json
+{ "type": "webhooks.verification", "challenge": "…", "expiresAt": 1760000000000 }
+```
+
+The receiver answers `2xx` with the header `x-vitehub-proof`, set to the hex HMAC-SHA256 of the `challenge` text, keyed with the secret:
+
+```ts
+import { createHmac } from 'node:crypto'
+
+const proof = createHmac('sha256', secret).update(challenge).digest('hex')
+```
+
+Without a valid proof the subscription stays `unverified`. Check `x-hub-signature-256` first, as for any delivery.
+
+## Who can do what
+
+- A user sees and changes only their own subscriptions. Another user's id answers `WEBHOOKS_ENDPOINT_NOT_FOUND`.
+- The Console needs a verified email that maps to an app user. The CLI has no owner and is refused.
+- A read-only grant of the `webhooks` section can list and read the history, and cannot change anything.
+- The MCP runs each change through `run_destructive_operation` with `confirm: true`.

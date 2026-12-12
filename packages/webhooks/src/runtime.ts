@@ -451,7 +451,16 @@ function postResult(status: number, retryAfter: string | null | undefined): Post
   return { ...failure, retryAt }
 }
 
-async function postWithCheckedAddresses(url: URL, addresses: LookupAddress[], body: string, headers: Record<string, string>, signal: AbortSignal): Promise<PostResult> {
+/** The proof that a receiver signs with the subscription secret. */
+export const webhookProofHeader = "x-vitehub-proof"
+
+interface WebhookResponse {
+  status: number
+  proof?: string
+  retryAfter?: string
+}
+
+async function postWithCheckedAddresses(url: URL, addresses: LookupAddress[], body: string, headers: Record<string, string>, signal: AbortSignal): Promise<WebhookResponse> {
   const { request } = await import("node:https")
   return new Promise((resolve, reject) => {
     const outgoing = request(url, {
@@ -468,12 +477,21 @@ async function postWithCheckedAddresses(url: URL, addresses: LookupAddress[], bo
       },
     }, (response) => {
       const status = response.statusCode ?? 0
+      const proof = response.headers[webhookProofHeader]
       response.destroy()
-      resolve(postResult(status, response.headers["retry-after"]))
+      resolve({ status, retryAfter: response.headers["retry-after"], proof: typeof proof === "string" ? proof : undefined })
     })
     outgoing.on("error", reject)
     outgoing.end(body)
   })
+}
+
+/** Posts `body` once to a URL that the guard checked, with no redirect, and reads the status, proof and retry delay. */
+export async function postOnce(checked: ResolvedWebhookUrl, body: string, headers: Record<string, string>, signal: AbortSignal): Promise<WebhookResponse> {
+  if (checked.addresses) return await postWithCheckedAddresses(checked.url, checked.addresses, body, headers, signal)
+  const response = await fetch(checked.url, { method: "POST", body, headers, redirect: "manual", signal })
+  await response.body?.cancel().catch(() => {})
+  return { status: response.status, retryAfter: response.headers.get("retry-after") ?? undefined, proof: response.headers.get(webhookProofHeader) ?? undefined }
 }
 
 /** Posts a claimed delivery once, signed, with a 10 second timeout and no redirects. */
@@ -502,10 +520,8 @@ export async function postDelivery(claim: WebhookDelivery, target: Target, devel
       "x-vitehub-events": String(claim.count),
     }
     const signal = AbortSignal.timeout(webhookTimeoutMs)
-    if (checked?.addresses) return await postWithCheckedAddresses(checked.url, checked.addresses, body, headers, signal)
-    const response = await fetch(checked?.url ?? target.url, { method: "POST", body, headers, redirect: "manual", signal })
-    await response.body?.cancel().catch(() => {})
-    return postResult(response.status, response.headers.get("retry-after"))
+    const { status, retryAfter } = await postOnce(checked ?? { url: new URL(target.url) }, body, headers, signal)
+    return postResult(status, retryAfter)
   }
   catch (error) {
     return { ok: false, status: null, failure: describeFailure(error), final: false }

@@ -16,6 +16,18 @@ export interface EndpointTarget {
   secret: string
 }
 
+/** What a user subscription keeps next to its URL and secret, sealed with them: never in a readable column. */
+export interface SubscriptionMeta {
+  events: string[]
+  /** `subject` limits the subscription to one resource of the app, such as a comments page. */
+  scope: { subject?: { kind: string, id: string } }
+  /** `unverified` until a challenge proof, then `verified`. Only `active` gets events. `paused` keeps its proof. */
+  state: "unverified" | "verified" | "active" | "paused"
+  verifiedAt?: number
+  /** When the last challenge went out, so a user cannot use the test as a request cannon. */
+  testedAt?: number
+}
+
 type KeyError = ReturnType<typeof webhooksErrors.WEBHOOKS_KEY_UNSET | typeof webhooksErrors.WEBHOOKS_KEY_INVALID>
 
 let cached: { value: string, key: Promise<SealKey> } | undefined
@@ -39,10 +51,27 @@ function additionalData(endpoint: { id: string, owner: string }): Uint8Array<Arr
   return new TextEncoder().encode(`vitehub:webhooks:endpoint:${JSON.stringify([endpoint.id, endpoint.owner])}`)
 }
 
-export async function sealEndpoint(endpoint: { id: string, owner: string }, target: EndpointTarget, developmentKey: string | undefined): Promise<[KeyError, undefined] | [undefined, string]> {
+export async function sealEndpoint(endpoint: { id: string, owner: string }, target: EndpointTarget, developmentKey: string | undefined, subscription?: SubscriptionMeta): Promise<[KeyError, undefined] | [undefined, string]> {
   const [error, key] = await endpointKey(developmentKey)
   if (error) return [error, undefined]
-  return [undefined, await sealWithKey(key, additionalData(endpoint), JSON.stringify({ url: target.url, secret: target.secret }))]
+  return [undefined, await sealWithKey(key, additionalData(endpoint), JSON.stringify({ url: target.url, secret: target.secret, ...subscription ? { subscription } : {} }))]
+}
+
+/** Opens the sealed URL, secret, and subscription meta of a user subscription. */
+export async function unsealSubscription(endpoint: { id: string, owner: string, sealed: string }, developmentKey: string | undefined): Promise<[KeyError, undefined] | [undefined, EndpointTarget & { subscription: SubscriptionMeta }]> {
+  const [error, key] = await endpointKey(developmentKey)
+  if (error) return [error, undefined]
+  let value: unknown
+  try {
+    value = JSON.parse(await unsealWithKey(key, additionalData(endpoint), endpoint.sealed))
+  }
+  catch {
+    return [webhooksErrors.WEBHOOKS_KEY_INVALID({ problem: "it is not the key that sealed this endpoint" }), undefined]
+  }
+  const { url, secret, subscription } = typeof value === "object" && value !== null ? value as Record<string, unknown> : {}
+  if (typeof url !== "string" || typeof secret !== "string" || typeof subscription !== "object" || subscription === null) return [webhooksErrors.WEBHOOKS_KEY_INVALID({ problem: "the sealed endpoint is not a subscription" }), undefined]
+  // SAFETY: only sealEndpoint() writes this sealed text, with a SubscriptionMeta.
+  return [undefined, { url, secret, subscription: subscription as SubscriptionMeta }]
 }
 
 export async function unsealEndpoint(endpoint: { id: string, owner: string, sealed: string }, developmentKey: string | undefined): Promise<[KeyError, undefined] | [undefined, EndpointTarget]> {

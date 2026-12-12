@@ -29,11 +29,13 @@ import {
   webhookEventCount,
   webhookLogFilters,
   webhookStateStatus,
+  webhookTabs,
 } from "../client/webhooks";
 import type { ConsoleMemberEndpoint, ConsoleWebhook, ConsoleWebhookDelivery, ConsoleWebhookLogFilter } from "../client/webhooks";
 import { consoleEmptyDocs, consoleEmptyPrompt } from "../client/prompts/empty";
 import { invocationBrand, invocationBrandMark } from "./invocation/internal/invocation-brand";
 import ConsoleCodeText from "./console-code-text.vue";
+import ConsoleWebhookSubscriptions from "./console-webhook-subscriptions.vue";
 import ConsoleConfirm from "./console-confirm.vue";
 import Icon from "./console-icon.vue";
 import ConsolePageHeader from "./console-page-header.vue";
@@ -54,10 +56,11 @@ const props = defineProps<{
 }>();
 
 const apiBase = props.sectionsBase.replace(/\/sections$/, "");
-const { delivery: openId, owner: ownerFilter, state: filter, webhook: webhookFilter } = useConsoleQuery({
+const { delivery: openId, owner: ownerFilter, state: filter, tab, webhook: webhookFilter } = useConsoleQuery({
   delivery: querySelection(),
   owner: querySelection({ history: "replace" }),
   state: queryChoice(webhookLogFilters, "all", { history: "replace" }),
+  tab: queryChoice(webhookTabs, "application", { history: "replace" }),
   webhook: querySelection({ history: "replace" }),
 });
 
@@ -142,6 +145,12 @@ watch([nextChange, loading, deliveriesLoading], ([at, listsLoading, logLoading],
   const dueReload = setTimeout(() => void load(), Math.min(Math.max(0, at - Date.now()) + 3_000, 2 ** 31 - 1));
   onCleanup(() => clearTimeout(dueReload));
 });
+
+const tabItems = [{ label: "Application", value: "application" }, { label: "Personal", value: "personal" }];
+function chooseTab(value: string | number): void {
+  const next = webhookTabs.find(entry => entry === value);
+  if (next) tab.value = next;
+}
 
 const filterItems = webhookLogFilters.map(value => ({ label: value === "all" ? "All" : webhookStateStatus(value).label, value }));
 const filterLabel = computed(() => filterItems.find(item => item.value === filter.value)?.label.toLowerCase() ?? "");
@@ -265,7 +274,13 @@ onBeforeUnmount(() => {
     </template>
     <template #body>
       <div class="flex flex-1 flex-col">
-        <ConsoleState v-if="error" :error="error" title="Couldn't load the webhooks" :retry="load" />
+        <div class="vitehub-console-page pb-0">
+          <ConsoleTabs :model-value="tab" :items="tabItems" size="xs" class="w-max" aria-label="Webhooks" @update:model-value="chooseTab" />
+        </div>
+        <div v-if="tab === 'personal'" class="vitehub-console-page grid gap-8">
+          <ConsoleWebhookSubscriptions :read-only="readOnly" />
+        </div>
+        <ConsoleState v-else-if="error" :error="error" title="Couldn't load the webhooks" :retry="load" />
         <div v-else-if="loading" class="vitehub-console-page grid gap-3" aria-busy="true">
           <div data-slot="skeleton" aria-hidden="true" class="h-5 w-40" />
           <div v-for="index in 3" :key="index" data-slot="skeleton" aria-hidden="true" class="h-14 w-full" />
@@ -339,6 +354,7 @@ onBeforeUnmount(() => {
                     <span :class="webhook.host ? 'font-mono text-muted' : 'text-warning'">{{ webhook.host ?? "No URL" }}</span>
                     · {{ signatureLabels[webhook.signature] }} · {{ webhookDebounceLabel(webhook.debounceMs) }}
                   </span>
+                  <span class="truncate text-xs text-dimmed">Triggers: <span class="font-mono text-muted">{{ webhook.events.length ? webhook.events.join(", ") : "none" }}</span></span>
                   <span class="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-xs">
                     <span v-for="variable in variables(webhook)" :key="variable.label" class="inline-flex min-w-0 items-center gap-1.5">
                       <span class="text-dimmed">{{ variable.label }}</span>

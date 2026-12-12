@@ -12,6 +12,6 @@ export const webhooksConsoleSection: ViteHubConsoleWebhooksSection = {
   label: "Webhooks",
   view: {
     kind: "webhooks",
-    notice: "The list comes from the webhooks.* operations. The Console shows the names of the URL and secret variables and the host of each URL, never the full URL or the secret. Admins see member endpoints read-only and can disable one. Only the member who owns an endpoint can redeliver to it. `vitehub webhooks` and the webhooks MCP tools do the same.",
+    notice: "The list comes from the webhooks.* operations. The Console shows the names of the URL and secret variables and the host of each URL, never the full URL or the secret. Admins see member endpoints read-only and can disable one. Only the member who owns an endpoint can redeliver to it. The Personal tab lets a signed-in user manage their own event subscriptions, when the app turned them on. `vitehub webhooks` and the webhooks MCP tools do the same.",
   },
 }

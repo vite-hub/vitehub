@@ -234,6 +234,15 @@ describe("webhooks operations through the RPC", () => {
       "webhooks.endpoints": "read",
       "webhooks.disable-endpoint": "write",
       "webhooks.enable-endpoint": "write",
+      "webhooks.subscriptions": "read",
+      "webhooks.subscription-create": "write",
+      "webhooks.subscription-update": "write",
+      "webhooks.subscription-test": "write",
+      "webhooks.subscription-activate": "write",
+      "webhooks.subscription-pause": "write",
+      "webhooks.subscription-resume": "write",
+      "webhooks.subscription-delete": "destructive",
+      "webhooks.subscription-deliveries": "read",
     })
     expect(await runOperation(registry, "webhooks.list", {}, context)).toMatchObject({ ok: true })
     expect(await runOperation(registry, "webhooks.pending", {}, context)).toMatchObject({ ok: true })
