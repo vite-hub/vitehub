@@ -144,10 +144,6 @@ function workflowProjectRoot(config: Pick<UserConfig, "root">): string {
   return resolveViteHubProjectRoot(config.root || process.cwd(), { projectRoot: typeof configured === "string" ? configured : undefined })
 }
 
-function resolveStringAliases(config: ResolvedConfig): Record<string, string> {
-  return encodeProviderOutputAliases(config.resolve.alias)
-}
-
 function readPostgresDefaultDatabase(plugin: DatabaseVitePlugin | undefined): boolean | undefined {
   if (!plugin) return false
   const config = plugin.api?.getConfig?.()
@@ -244,7 +240,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
     if (!config) return { ...internalOptions?.providerImportAliases }
     const contributedAliases = await collectViteHubProviderImportAliases(config.plugins as Array<Plugin & ViteHubProviderImportContributor>)
     return {
-      ...resolveStringAliases(config),
+      ...encodeProviderOutputAliases(config.resolve.alias),
       ...contributedAliases,
       ...internalOptions?.providerImportAliases,
     }

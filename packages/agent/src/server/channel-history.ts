@@ -27,6 +27,7 @@ import { attachmentStringBytes, isAttachmentBlob, isUint8ArrayValue } from "../m
 import type { ViteAgentRouteRuntimeContext } from "./route-runtime.ts"
 import type { AgentChannelHistory, AgentChannelHistoryQuery, AgentChatOptions, AgentHostIdentity, AgentInput } from "../types.ts"
 import { type ChannelConversationInvocation, type ChannelConversationMessage, type ChannelTranscriptEntry, stripChannelModelHeader } from "../internal/channel-conversation.ts"
+import { bytesToBase64 } from "../internal/base64.ts"
 import { isoDate, objectWithoutUndefined } from "./chat-messages.ts"
 
 export function createJsonErrorResponse(status: number, message: string): Response {
@@ -60,14 +61,6 @@ export function effectiveTranscripts(options: AgentChatOptions | undefined, stat
 /** The name that identifies this Agent's Invocations. It matches the name of the Invocation journal. */
 export function routeAgentInvocationName(agent: AgentInput<ViteAgentRouteRuntimeContext>, identity: AgentHostIdentity | undefined): string | undefined {
   return (isRuntimeRecord(agent) && typeof agent.name === "string" && agent.name) || identity?.name
-}
-
-function historyBytesToBase64(data: Uint8Array): string {
-  let binary = ""
-  for (let offset = 0; offset < data.length; offset += 0x8000) {
-    binary += String.fromCharCode(...data.subarray(offset, offset + 0x8000))
-  }
-  return btoa(binary)
 }
 
 export const channelHistoryAttachmentMaxBytes: number = 25 * 1024 * 1024
@@ -220,7 +213,7 @@ async function channelHistoryAttachment(
   const boundedBytes = bytes && bytes.byteLength <= maxBytes ? bytes : undefined
   if (boundedBytes) budget.remaining -= boundedBytes.byteLength
   return objectWithoutUndefined({
-    data: boundedBytes ? historyBytesToBase64(boundedBytes) : undefined,
+    data: boundedBytes ? bytesToBase64(boundedBytes) : undefined,
     fetchMetadata: resolved.fetchMetadata,
     height: resolved.height,
     mimeType: resolved.mimeType,

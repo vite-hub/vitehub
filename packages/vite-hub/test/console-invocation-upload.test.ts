@@ -17,13 +17,6 @@ vi.mock("@vite-hub/agent", () => ({
   deserializeMessages: mocks.history,
   isAttachmentPart: () => false,
 }))
-vi.mock("@vite-hub/runtime", async importOriginal => ({
-  resolvePublicUrl: (await importOriginal<typeof import("@vite-hub/runtime")>()).resolvePublicUrl,
-  createExecutionContext: (context: unknown) => context,
-}))
-vi.mock("@vite-hub/runtime/internal/context", () => ({
-  createRuntimeWaitUntilController: () => ({ waitUntil: () => {} }),
-}))
 vi.mock("@vite-hub/runtime/internal/console", () => ({
   encodeRouteSegment: (value: string) => value,
 }))
