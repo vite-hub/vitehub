@@ -599,7 +599,7 @@ async function askInputs(args: SetupInitArgs, prompts: InitPrompts, context: Pic
     options: [
       { hint: "an empty app", label: "Vite", value: "vite" },
       { hint: "an empty app", label: "Nuxt", value: "nuxt" },
-      ...(offerTemplates ? initTemplates.map(value => ({ hint: initTemplateInfo[value].description, label: `${initTemplateInfo[value].title} (Nuxt)`, value })) : []),
+      ...(offerTemplates ? initTemplates.map(value => ({ hint: initTemplateInfo[value].description, label: `${initTemplateInfo[value].title} (${initTemplateInfo[value].framework === "vite" ? "Vite" : "Nuxt"})`, value })) : []),
     ],
   }))
   if (start !== "vite" && start !== "nuxt") return { ...args, dir, template: start }
@@ -693,18 +693,21 @@ async function checkTemplateDir(root: string): Promise<void> {
 function planTemplate(args: TemplateInputs, root: string, context: Pick<ViteHubCliContext, "env" | "rootDir">, version: string): SetupInitTemplatePlan {
   const detected = detectPackageManager(root, undefined, context.env)
   const packageManager = args.pm ?? (detected.packageManagerSource === "default" ? "pnpm" : detected.packageManager)
+  const info = initTemplateInfo[args.template]
   const source = templateSource(args.template, version)
   const [command, commandArgs] = dlx(packageManager, gigetPackage, [source, args.dir])
   const install = `${packageManager} install`
   return {
     download: { command: [command, ...commandArgs.map(shellQuote)].join(" ") },
-    framework: "nuxt",
+    framework: info.framework,
     install: { command: install },
     mode: "create",
     nextSteps: [
       ...(root === resolve(context.rootDir) ? [] : [`cd ${shellQuote(args.dir)}`]),
       ...(args.install ? [] : [`Install the packages: ${install}`]),
-      "Read README.md for the rest of the setup, such as database migrations and the owner claim.",
+      info.framework === "vite"
+        ? "Read README.md for the rest of the setup."
+        : "Read README.md for the rest of the setup, such as database migrations and the owner claim.",
       `Start the dev server: ${runScript(packageManager, "dev")}`,
     ],
     packageManager,
