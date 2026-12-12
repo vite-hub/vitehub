@@ -13,15 +13,15 @@ import { createDrizzleFormsStore, formsPostgresTables, formsTables } from "../sr
 import { formsDiagnostics } from "../src/errors.ts"
 import { createFormsInbox, createMemoryFormsStore, defineForm, handleFormRequest } from "../src/index.ts"
 
-import type { FormsStore, FormSubmission } from "../src/index.ts"
+import type { FormSubmission } from "../src/index.ts"
 
-async function drizzleStore(): Promise<FormsStore> {
+async function drizzleStore() {
   const client = createClient({ url: ":memory:" })
   await client.executeMultiple(`${formsTables.join(";\n")};`)
   return createDrizzleFormsStore(drizzle({ client }))
 }
 
-async function postgresStore(): Promise<FormsStore> {
+async function postgresStore() {
   const client = new PGlite()
   await client.exec(`${formsPostgresTables.join(";\n")};`)
   return createDrizzleFormsStore(drizzlePostgres({ client }))
@@ -307,12 +307,13 @@ describe("stuck pending reservation recovery", () => {
           { id: releaseKey, data: { message: "retry-me" }, user: null, createdAt: 1_000 },
           { id: commitKey, data: { message: "already-charged" }, user: { id: "u-1", email: "a@example.com" }, createdAt: 2_000 },
         ]) {
-          const reserved = Promise.withResolvers<void>()
+          let signalReserved!: () => void
+          const reserved = new Promise<void>(resolve => { signalReserved = resolve })
           const inserting = firstStore.insertWith(
             { ...submission, form: "contact", page: "/checkout", anchor: null, status: "open", updatedAt: submission.createdAt },
-            () => new Promise<boolean>(() => { reserved.resolve() }),
+            () => new Promise<boolean>(() => { signalReserved() }),
           )
-          await Promise.race([reserved.promise, inserting.then(() => {
+          await Promise.race([reserved, inserting.then(() => {
             throw new Error("Insert finished without reaching the reservation hook.")
           })])
         }
