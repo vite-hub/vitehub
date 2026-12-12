@@ -66,10 +66,10 @@ function landingContract(source: string): string[] {
   for (const heading of ["## Use it when", "## Limits", "## Next"]) {
     if (!new RegExp(`^${heading}\\s*$`, "m").test(readerBody)) problems.push(`the page has ${heading}`);
   }
-  const hosts = readerBody.split(/^## /m).find((section) => section.startsWith("Hosts\n"));
-  const hasHostTable = /^\| Host \| [^|\n]+ \|\n\| --- \| --- \|\n\| [^|\n]+ \| [^|\n]+ \|$/m.test(hosts ?? "");
+  const hosts = readerBody.split(/^## Hosts[ \t]*$/m)[1]?.split(/^#{1,2} /m)[0] ?? "";
+  const hasHostTable = /^\| Host \|[^\n]+\|[ \t]*\n\|(?:[ \t]*:?-+:?[ \t]*\|){2,}[ \t]*\n\|[^|\n]+\|[^\n]+\|[ \t]*$/m.test(hosts);
   if (!/^::support-matrix\b/m.test(readerBody) && !hasHostTable) {
-    problems.push("the page has ::support-matrix or a host table under ## Hosts");
+    problems.push("the page has ::support-matrix or a Hosts table");
   }
   if (!/^::agent-only\b/m.test(markdown)) problems.push("the page has ::agent-only");
   const words = proseWords(readerBody);
@@ -164,23 +164,19 @@ describe("landing template v2", () => {
       .replace("## Limits", "~~~md\n## Limits\n~~~")
       .replace('::support-matrix{features="kv"}\n::\n', "")
       .replace("::agent-only\n", '::agent-only\n::support-matrix{features="kv"}\n');
-    expect(landingContract(hidden)).toEqual([
-      "the page has ## Limits",
-      "the page has ::support-matrix or a host table under ## Hosts",
-    ]);
+    expect(landingContract(hidden)).toEqual(["the page has ## Limits", "the page has ::support-matrix or a Hosts table"]);
   });
 
   it("accepts a page that follows the template", () => {
     expect(landingContract(v2Fixture)).toEqual([]);
   });
 
-  it("accepts a primitive-specific host table in the Hosts section", () => {
-    const table = "| Host | Setup |\n| --- | --- |\n| Node.js | Set the credentials in the environment. |";
+  it("accepts a dedicated Hosts table in place of the shared matrix", () => {
+    const table = "| Host | Coverage |\n| --- | --- |\n| Node.js | Tested |";
     const page = v2Fixture.replace('::support-matrix{features="kv"}\n::', `## Hosts\n\n${table}`);
     expect(landingContract(page)).toEqual([]);
-    expect(landingContract(page.replace("## Hosts", "## Setup"))).toEqual([
-      "the page has ::support-matrix or a host table under ## Hosts",
-    ]);
+    expect(landingContract(page.replace("## Hosts\n\n", ""))).toEqual(["the page has ::support-matrix or a Hosts table"]);
+    expect(landingContract(page.replace("## Hosts", "## Setup"))).toEqual(["the page has ::support-matrix or a Hosts table"]);
   });
 
   it("names each part that a page leaves out", () => {
@@ -194,7 +190,7 @@ describe("landing template v2", () => {
       "the hero sets install",
       "no ::code-tree repeats the demo code",
       "the page has ## Limits",
-      "the page has ::support-matrix or a host table under ## Hosts",
+      "the page has ::support-matrix or a Hosts table",
       "the page has ::agent-only",
     ]);
   });

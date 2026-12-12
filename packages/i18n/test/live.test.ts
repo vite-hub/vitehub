@@ -17,7 +17,7 @@ import { resolveI18nLocaleConfig } from "../src/locales.ts"
 import { messageSegment, recordPath } from "../src/record-format.ts"
 import { messageId, readRecords } from "../src/records.ts"
 import { configureI18n, getI18n, setLocale, translate } from "../src/runtime.ts"
-import { i18nCatalogResponse, installI18nServer, useTranslations } from "../src/server.ts"
+import { getCatalogStatus, i18nCatalogResponse, installI18nServer, useTranslations } from "../src/server.ts"
 import { hubI18n } from "../src/vite.ts"
 import { useWorkspace } from "../../workspace/src/core/use-tools.ts"
 import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
@@ -1060,5 +1060,105 @@ describe("missing translations for Agents", () => {
     expect(missingArgument).toMatchObject({ code: "I18N_INVALID_TRANSLATION", why: expect.stringContaining("{name}") })
     const [broken] = await translations.save({ locale: "es", source: plural, translation: "{count, plural, one {Artículo}" })
     expect(broken).toMatchObject({ code: "I18N_INVALID_TRANSLATION", why: expect.stringContaining("not valid ICU") })
+  })
+})
+
+describe("live catalog runtime status", () => {
+  it("reports build source without a Workspace and transitions to workspace after a live refresh", async () => {
+    installI18nServer({ hooks: { hook: () => undefined } }, { config, messages: {}, current: () => undefined })
+    expect(getCatalogStatus()).toEqual({
+      source: "build",
+      revision: "build",
+      lastCheckedAt: null,
+      lastErrorCode: null,
+    })
+
+    const { store, request } = setup()
+    expect(getCatalogStatus()).toEqual({
+      source: "build",
+      revision: "build",
+      lastCheckedAt: null,
+      lastErrorCode: null,
+    })
+
+    await request(() => translate(deploy))
+    const emptyCheck = getCatalogStatus()
+    expect(emptyCheck.source).toBe("build")
+    expect(emptyCheck.revision).toBe("build")
+    expect(emptyCheck.lastCheckedAt).toBeInstanceOf(Date)
+    expect(emptyCheck.lastErrorCode).toBeNull()
+
+    const translations = useTranslations()
+    await translations.save({ locale: "es", source: deploy.message, translation: "Publica tu agente" })
+    const { revision } = await translations.publish()
+
+    const liveStatus = getCatalogStatus()
+    expect(liveStatus).toMatchObject({
+      source: "workspace",
+      revision,
+      lastErrorCode: null,
+    })
+    expect(liveStatus.lastCheckedAt).toBeInstanceOf(Date)
+    expect(await request(() => translate(deploy))).toBe("Publica tu agente")
+    expect(store.reads()).toBeGreaterThan(0)
+  })
+
+  it("retains the last catalog and records a sanitized lastErrorCode when refresh fails", async () => {
+    const store = memoryWorkspace()
+    const first = await store.raw.history.commit({
+      ref: "published",
+      ifHead: null,
+      changes: { put: { [recordPath("es", deploy.hash)]: JSON.stringify(record(deploy.message, "Primera")) } },
+    })
+    const onError = vi.fn()
+    const live = createLiveTranslations({
+      workspace: () => store.workspace,
+      locales: ["en", "es"],
+      sourceLocale: "en",
+      snapshot: { es: { [deploy.id]: compileMessage("Build") } },
+      clientIds: [deploy.id],
+      interval: 0,
+      onError,
+    })
+
+    expect(live.status()).toEqual({
+      source: "build",
+      revision: "build",
+      lastCheckedAt: null,
+      lastErrorCode: null,
+    })
+
+    await live.refresh()
+    expect(live.status()).toMatchObject({ source: "workspace", revision: first.id, lastErrorCode: null })
+    expect(live.messages("es")[deploy.id]).toEqual(compileMessage("Primera"))
+
+    const codedFailure = Object.assign(new Error("https://secret-token@git.example/repo failed"), { code: "WORKSPACE_UNAVAILABLE" })
+    const headSpy = vi.spyOn(store.raw.history, "head").mockRejectedValueOnce(codedFailure)
+    await live.refresh()
+    expect(live.messages("es")[deploy.id]).toEqual(compileMessage("Primera"))
+    expect(live.status()).toMatchObject({
+      source: "workspace",
+      revision: first.id,
+      lastErrorCode: "WORKSPACE_UNAVAILABLE",
+    })
+    expect(live.status().lastErrorCode).not.toContain("secret-token")
+    expect(onError).toHaveBeenCalledWith(codedFailure)
+
+    const unsafeCodeFailure = Object.assign(new Error("boom"), { code: "https://user:pass@secret.example/x" })
+    headSpy.mockRejectedValueOnce(unsafeCodeFailure)
+    await live.refresh()
+    expect(live.status()).toMatchObject({
+      source: "workspace",
+      revision: first.id,
+      lastErrorCode: "I18N_LIVE_REFRESH_FAILED",
+    })
+
+    headSpy.mockRestore()
+    await live.refresh()
+    expect(live.status()).toMatchObject({
+      source: "workspace",
+      revision: first.id,
+      lastErrorCode: null,
+    })
   })
 })
