@@ -2,8 +2,11 @@ import { Buffer } from "node:buffer"
 import { existsSync, lstatSync, readFileSync } from "node:fs"
 import { isAbsolute, resolve } from "node:path"
 
+import { workspacePageSlug } from "@vite-hub/internal/playground"
+
 import { docsErrorDiagnostics } from "../error-diagnostics.ts"
 import { decodeText, isIgnoredEntry, isPrivateFile, readTree } from "./build.ts"
+import { readManifest, snapshotDependencies } from "./snapshots.ts"
 
 import type { DocsLayout, DocsPageWorkspace } from "../types.ts"
 import type { RunnableTutorialSource } from "./build.ts"
@@ -33,13 +36,7 @@ export function webContainerRoutes(pages: readonly WorkspaceContentPage[]): stri
   return workspacePages(pages).filter(page => page.layout === "learn" || !page.workspace.render).map(page => page.path)
 }
 
-/**
- * The id of a page in file names, snapshot names, and zip names: `/learn/first-kv` is `learn-first-kv`. It has no
- * `--`, so the ids of a page's examples, `<page id>--<example id>`, never start with the id of another page.
- */
-export function workspacePageSlug(path: string): string {
-  return path.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "index"
-}
+export { workspacePageSlug }
 
 /** Fails the build when two pages get one id, such as `/docs/a/b` and `/docs/a-b`. */
 export function checkWorkspacePageIds(pages: readonly WorkspacePage[]): void {
@@ -91,6 +88,7 @@ export function playgroundExampleSources(page: WorkspacePage, rootDir: string): 
     open: example.open,
     preview: example.preview,
     readonly: example.readonly,
+    include: example.include,
   }))
 }
 
@@ -103,8 +101,9 @@ function isTextFileOf(dir: string, path: string): boolean {
 }
 
 /**
- * Fails the build for a folder, a `render` module, or a tab component that a page names and that does not exist, and
- * for a `readonly` path that is not a text file of its example.
+ * Fails the build for a folder, a `render` module, or a tab component that a page names and that does not exist, for
+ * a `readonly` path that is not a text file of its example, and for an `include` name that is not in the
+ * `devDependencies` of its example.
  */
 export function checkWorkspacePage(page: WorkspacePage, input: { rootDir: string, srcDir: string, fixturesDir: string }): void {
   const { workspace } = page
@@ -117,6 +116,7 @@ export function checkWorkspacePage(page: WorkspacePage, input: { rootDir: string
     for (const path of example.readonly ?? []) {
       if (!isTextFileOf(dir, path)) throw docsErrorDiagnostics.DOCS_WORKSPACE_READONLY_MISSING({ page: page.path, example: example.id, path, dir: example.dir })
     }
+    if (example.include?.length) snapshotDependencies(readManifest(readFileSync(resolve(dir, "package.json"), "utf8")), { fixture: example.dir, include: example.include })
   }
   if (workspace.render && !existsSync(resolve(input.rootDir, workspace.render))) {
     throw docsErrorDiagnostics.DOCS_WORKSPACE_RENDER_MISSING({ page: page.path, file: workspace.render })

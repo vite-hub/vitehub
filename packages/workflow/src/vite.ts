@@ -30,7 +30,7 @@ import { addVercelWorkflowNitroRoutes, assertVercelWorkflowsRunNatively, createC
 import type { CollectedWorkflowContribution } from "./contributions.ts"
 import type { WorkflowVercelNitroRegistry } from "./internal/dev-registry.ts"
 import type { AgentWorkflowModules, VercelWorkflowModuleTransform } from "./internal/vite-build.ts"
-import type { ResolvedWorkflowOptions, WorkflowOptions } from "./types.ts"
+import type { DiscoveredWorkflowDefinition, ResolvedWorkflowOptions, WorkflowOptions } from "./types.ts"
 import type { ProviderDeploymentOutputGeneration, ProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
 import type { ProviderOutputEnvironmentOwner, ViteHubGeneratedOwner, ViteHubProviderImportContributor } from "@vite-hub/internal/build/vite"
 import type { ViteHubInspectionPluginMetadata } from "@vite-hub/internal/inspect"
@@ -345,9 +345,9 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
   let databasePlugin: DatabaseVitePlugin | undefined
   let postgresDatabaseImport: string | undefined
 
-  function startupWorkflow(): false | ResolvedWorkflowOptions | undefined {
+  function startupWorkflow(vercel?: WorkflowVercelNitroRegistry): false | ResolvedWorkflowOptions | undefined {
     return startupBuild
-      ? devWorkflow && buildNeedsStartupRegistry() ? devWorkflow : undefined
+      ? devWorkflow && (buildNeedsStartupRegistry() || vercel) ? devWorkflow : undefined
       : devWorkflow ?? false
   }
 
@@ -383,19 +383,28 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
   let configPlugins: unknown
   let generatedOwner: ViteHubGeneratedOwner = "app"
 
-  async function writeDevRegistry(rootDir: string, workflow: false | ResolvedWorkflowOptions | undefined, vercel?: WorkflowVercelNitroRegistry) {
-    return await writeWorkflowDevRegistryFiles({
+  function devDefinitions(rootDir: string, config: ResolvedWorkflowOptions | undefined) {
+    return workflow === false ? [] : discoverWorkflowDevDefinitions(rootDir, serverDirs, registersAgentWorkflows(config), contributions)
+  }
+
+  function writeDevRegistry(
+    rootDir: string,
+    config: false | ResolvedWorkflowOptions | undefined,
+    definitions?: DiscoveredWorkflowDefinition[],
+    vercel?: WorkflowVercelNitroRegistry,
+  ) {
+    return writeWorkflowDevRegistryFiles({
       agentModules: agentWorkflowModules(configPlugins),
       transformRegistry: agentWorkflowRegistryTransform(configPlugins),
       databaseImport: postgresDatabaseImport,
-      definitions: workflow ? discoverWorkflowDevDefinitions(rootDir, serverDirs, registersAgentWorkflows(workflow), contributions) : [],
+      definitions: config ? definitions ?? devDefinitions(rootDir, config) : [],
       dev: !startupBuild,
       importBase: internalOptions.importBase,
       projectRoot: rootDir,
       pluginPath: devStartupPlugin,
       owner: generatedOwner,
       vercel,
-      workflow,
+      workflow: config,
     })
   }
 
@@ -486,8 +495,9 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
         }
         const definitionFile = /\.(?:c|m)?[jt]s$/i.test(file) && /(?:\/workflows\/|\.workflow\.|\/agents\/|\.agent\.)/i.test(file)
         if (!definitionFile && !registryDependency) return
-        const { changed } = await writeDevRegistry(rootDir, workflowConfig)
-        await writeWorkflowTypes(rootDir, discoverWorkflowDevDefinitions(rootDir, serverDirs, registersAgentWorkflows(workflowConfig), contributions), internalOptions.importBase)
+        const definitions = devDefinitions(rootDir, workflowConfig)
+        const { changed } = await writeDevRegistry(rootDir, workflowConfig, definitions)
+        await writeWorkflowTypes(rootDir, definitions, internalOptions.importBase)
         const filesToInvalidate = new Set([
           ...changed,
           resolve(workflowDevGeneratedDirectory(rootDir, generatedOwner), "dev-registry.mjs"),
@@ -544,9 +554,11 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
       const configs = (scheduledBuildConfigsByRoot.get(config.root) ?? []).filter(previous => previous.config !== config)
       configs.push(scheduled)
       scheduledBuildConfigsByRoot.set(config.root, configs)
+      const configWorkflow = resolveDevWorkflow()
+      const definitions = devDefinitions(projectRoot, configWorkflow)
       if (devRootDir) {
         devRootDir = projectRoot
-        devWorkflow = resolveDevWorkflow()
+        devWorkflow = configWorkflow
         databasePlugin = findDatabasePlugin(config.plugins)
         postgresDatabaseImport = postgresDatabaseImportFor(readPostgresDefaultDatabase(databasePlugin))
         const vercel = startupBuild && devWorkflow && nitroOwnsVercelServer(config, workflow)
@@ -554,13 +566,9 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
           : undefined
         vercelNativeEntry = vercel?.native === true
         addVercelWorkflowWebhookRoute()
-        await writeDevRegistry(devRootDir, startupBuild
-          ? devWorkflow && (buildNeedsStartupRegistry() || vercel) ? devWorkflow : undefined
-          : devWorkflow ?? false, vercel)
+        await writeDevRegistry(devRootDir, startupWorkflow(vercel), definitions, vercel)
       }
-      const typesRoot = devRootDir ?? projectRoot
-      const typesWorkflow = devRootDir ? devWorkflow : resolveDevWorkflow()
-      await writeWorkflowTypes(typesRoot, workflow === false ? [] : discoverWorkflowDevDefinitions(typesRoot, buildServerDirs, registersAgentWorkflows(typesWorkflow), contributions), internalOptions.importBase)
+      await writeWorkflowTypes(projectRoot, definitions, internalOptions.importBase)
     },
     configEnvironment(name, config) {
       if (!isServerEnvironment(name, config)) {

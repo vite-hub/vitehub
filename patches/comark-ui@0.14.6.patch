@@ -1,0 +1,80 @@
+diff --git a/dist/vue-plugins.d.mts b/dist/vue-plugins.d.mts
+new file mode 100644
+index 0000000..7dfc9fb
+--- /dev/null
++++ b/dist/vue-plugins.d.mts
+@@ -0,0 +1,3 @@
++import type { AnyPlugin, PresetOptions } from "./index.mjs";
++
++export declare const vuePlugins: (options?: PresetOptions) => AnyPlugin[];
+diff --git a/dist/vue-plugins.mjs b/dist/vue-plugins.mjs
+new file mode 100644
+index 0000000..b48fb82
+--- /dev/null
++++ b/dist/vue-plugins.mjs
+@@ -0,0 +1,53 @@
++import { preset } from "./index.mjs";
++import badge from "comark-badge";
++import bundle from "comark-bundle";
++import cards from "comark-cards";
++import carousel from "comark-carousel";
++import cast from "comark-cast";
++import charts from "comark-charts";
++import chips from "comark-chips";
++import code from "comark-code";
++import codeNotes from "comark-code-notes";
++import colors from "comark-colors";
++import details from "comark-details";
++import diagrams from "comark-diagrams";
++import embed from "comark-embed";
++import fields from "comark-fields";
++import fileTree from "comark-file-tree";
++import { callouts, html, references } from "comark-github";
++import gitGraph from "comark-git-graph";
++import icon from "comark-icon";
++import { anchors, external } from "comark-links";
++import magicMove from "comark-magic-move";
++import mark from "comark-mark";
++import math from "comark-mathml";
++import media from "comark-media";
++import { t as mermaid } from "./dist-CNa4wRw_.mjs";
++import metrics from "comark-metrics";
++import motion from "comark-motion";
++import outline from "comark-outline";
++import properties from "comark-properties";
++import qr from "comark-qr";
++import social from "comark-social";
++import sources from "comark-sources";
++import steps from "comark-steps";
++import table from "comark-table";
++import tabs from "comark-tabs";
++import tests from "comark-tests";
++import time from "comark-time";
++import zoom from "comark-zoom";
++
++const parts = {
++	badge, bundle, cards, carousel, cast, charts, chips, code, codeNotes, colors,
++	details, diagrams, embed, fields, fileTree, gitGraph, icon, magicMove, mark,
++	math, media, mermaid, metrics, motion, outline, properties, qr, sources,
++	social, steps, table, tabs, tests, time, zoom
++};
++const parser = {
++	...Object.fromEntries(Object.entries(parts).map(([name, plugin]) => [name, { default: plugin }])),
++	github: { callouts, html, references },
++	links: { anchors, external },
++	typesetCaretFallback: true
++};
++
++export const vuePlugins = (options) => preset(parser, options).plugins;
+diff --git a/package.json b/package.json
+index a8b480a..312167a 100644
+--- a/package.json
++++ b/package.json
+@@ -43,6 +43,7 @@
+     },
+     "./vue": "./dist/vue.mjs",
+     "./vue/lazy": "./dist/vue-lazy.mjs",
++    "./vue/plugins": "./dist/vue-plugins.mjs",
+     "./package.json": "./package.json",
+     "./pele": "./dist/pele.mjs",
+     "./shiki": "./dist/highlighter.mjs",

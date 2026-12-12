@@ -86,11 +86,16 @@ describe("built-in host integration", () => {
     onTestFinished(() => rm(root, { force: true, maxRetries: 5, recursive: true }))
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "labeller.ts"), "export default {}\n")
+    const generate = vi.fn()
     await expect(resolveConfig({
       configFile: false,
       root,
-      plugins: [vitehub({ host: "node", blob: false, env: false, queue: false, rateLimit: false, workflow: false })],
+      plugins: [
+        { name: "generate-types", enforce: "pre", configResolved: generate },
+        vitehub({ host: "node", blob: false, env: false, queue: false, rateLimit: false, workflow: false }),
+      ],
     }, "build")).rejects.toMatchObject({ code: "VITE_HUB_DEFINITION_ROOT_MISMATCH" })
+    expect(generate).not.toHaveBeenCalled()
   })
 
   it("reports a root mismatch before validating a Browser Definition from the working directory", async () => {

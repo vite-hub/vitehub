@@ -1,6 +1,6 @@
 {
   "name": "vite-hub",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "The cohesive ViteHub framework distribution for Vite applications and agents.",
   "keywords": [
     "agent",
@@ -354,6 +354,21 @@
       "types": "./dist/comments/testing.d.ts",
       "import": "./dist/comments/testing.js",
       "default": "./dist/comments/testing.js"
+    },
+    "./compress": {
+      "types": "./dist/compress.d.ts",
+      "import": "./dist/compress.js",
+      "default": "./dist/compress.js"
+    },
+    "./compress/url": {
+      "types": "./dist/compress/url.d.ts",
+      "import": "./dist/compress/url.js",
+      "default": "./dist/compress/url.js"
+    },
+    "./compress/vue": {
+      "types": "./dist/compress/vue.d.ts",
+      "import": "./dist/compress/vue.js",
+      "default": "./dist/compress/vue.js"
     },
     "./connections": {
       "types": "./dist/connections.d.ts",
@@ -1206,6 +1221,7 @@
     "@vite-hub/choices": "workspace:*",
     "@vite-hub/cms": "workspace:*",
     "@vite-hub/comments": "workspace:*",
+    "@vite-hub/compress": "workspace:*",
     "@vite-hub/connections": "workspace:*",
     "@vite-hub/content": "workspace:*",
     "@vite-hub/daemon": "workspace:*",
@@ -1297,6 +1313,7 @@
     "@vite-hub/choices": "workspace:*",
     "@vite-hub/cms": "workspace:*",
     "@vite-hub/comments": "workspace:*",
+    "@vite-hub/compress": "workspace:*",
     "@vite-hub/connections": "workspace:*",
     "@vite-hub/content": "workspace:*",
     "@vite-hub/daemon": "workspace:*",
@@ -1414,6 +1431,9 @@
       "optional": true
     },
     "@vite-hub/comments": {
+      "optional": true
+    },
+    "@vite-hub/compress": {
       "optional": true
     },
     "@vite-hub/connections": {
