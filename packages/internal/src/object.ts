@@ -15,13 +15,26 @@ export function isRecordOrFunction(value: unknown): value is Record<string, unkn
 
 export { isRecord as isPlainObject }
 
+function isIntrinsicPrototype(prototype: object, intrinsic: ArrayConstructor | ObjectConstructor): boolean {
+  if (prototype === intrinsic.prototype) return true
+  const constructor: unknown = Object.getOwnPropertyDescriptor(prototype, "constructor")?.value
+  return typeof constructor === "function"
+    && Object.getOwnPropertyDescriptor(constructor, "prototype")?.value === prototype
+    && Function.prototype.toString.call(constructor) === Function.prototype.toString.call(intrinsic)
+}
+
+/** An object literal from any realm or a null-prototype object. */
 export function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (!isRecord(value)) return false
   const prototype = Object.getPrototypeOf(value)
-  if (prototype === null) return true
-  return Object.getPrototypeOf(prototype) === null
-    && Object.hasOwn(prototype, "constructor")
-    && prototype.constructor?.name === "Object"
+  return prototype === null || (Object.getPrototypeOf(prototype) === null && isIntrinsicPrototype(prototype, Object))
+}
+
+/** A plain array from any realm. Array subclasses do not pass. */
+export function isPlainArray(value: unknown): value is unknown[] {
+  if (!Array.isArray(value)) return false
+  const prototype = Object.getPrototypeOf(value)
+  return Array.isArray(prototype) && isIntrinsicPrototype(prototype, Array)
 }
 
 /** A shallow copy of a non-array object, or an empty object for any other value. */

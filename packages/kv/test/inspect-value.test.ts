@@ -43,6 +43,10 @@ describe("KV inspection values", () => {
     expect(inspectKVValue(value)).toEqual({ encoding: "base64", type: "bytes", value: "AH//" })
   })
 
+  it("inspects JSON objects and arrays from another JavaScript realm", () => {
+    expect(inspectKVValue(vm.runInNewContext("({ tags: [\"a\"], count: 1 })"))).toEqual({ type: "object", value: { tags: ["a"], count: 1 } })
+  })
+
   it("encodes bytes without running a custom iterator", () => {
     const value = new Uint8Array([0, 127, 255])
     const iterator = vi.fn(() => { throw new Error("hostile iterator") })

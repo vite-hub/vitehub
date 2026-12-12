@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { runInNewContext } from "node:vm"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -165,6 +166,13 @@ describe("useSchedule(name).start()", () => {
     const cycle: Record<string, unknown> = {}
     cycle.self = cycle
     expect((await useSchedule("reminder").start({ at: new Date(), payload: cycle }))[0]?.code).toBe("SCHEDULE_INVALID_OPTIONS")
+  })
+
+  it("accepts a JSON payload from another JavaScript realm", async () => {
+    installReminder()
+    const [error, schedule] = await useSchedule("reminder").start({ at: new Date(), payload: runInNewContext('({ rows: [{ count: 3 }], empty: null })') })
+    expect(error).toBeUndefined()
+    expect(schedule?.payload).toEqual({ rows: [{ count: 3 }], empty: null })
   })
 
   it("skips one occurrence when the Definition fails to load, and keeps the Schedule", async () => {

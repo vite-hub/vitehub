@@ -1,3 +1,5 @@
+import { isPlainRecord } from "@vite-hub/internal/object"
+
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 
 const unsupported = () => kvErrorDiagnostics.KV_VALUE_UNSUPPORTED()
@@ -37,8 +39,7 @@ function inspectValue(value: unknown, seen = new WeakSet<object>()): unknown {
       if (keys.length !== value.length || keys.some((key, index) => key !== String(index))) throw unsupported()
       return value.map(item => inspectValue(item, seen))
     }
-    const prototype: unknown = Object.getPrototypeOf(value)
-    if (prototype !== Object.prototype && prototype !== null) throw unsupported()
+    if (!isPlainRecord(value)) throw unsupported()
     return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, inspectValue(item, seen)]))
   }
   finally { seen.delete(value) }

@@ -1,3 +1,5 @@
+import { isPlainArray, isPlainRecord } from "@vite-hub/internal/object"
+
 import { isUint8Array, kvValueType } from "./inspect-value.ts"
 
 const maximumValueBytes = 256 * 1_024
@@ -79,8 +81,7 @@ function boundedJSONStringify(value: unknown): { editable: boolean; truncated: b
     }
 
     const object = Object(input)
-    const prototype: unknown = Object.getPrototypeOf(object)
-    if (Array.isArray(object) ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null) editable = false
+    if (Array.isArray(object) ? !isPlainArray(object) : !isPlainRecord(object)) editable = false
     const keys = Object.keys(object)
     if (Object.getOwnPropertySymbols(object).length || Object.getOwnPropertyNames(object).length !== keys.length + (Array.isArray(object) ? 1 : 0)) editable = false
     if (Array.isArray(object) && keys.length !== object.length) editable = false

@@ -1,5 +1,5 @@
 import { isIanaTimeZone } from "@vite-hub/internal/runtime/time-zone"
-import { isRecordOrFunction as isPlainObject } from "@vite-hub/internal/object"
+import { isPlainRecord, isRecordOrFunction as isPlainObject } from "@vite-hub/internal/object"
 import { parseCronExpression } from "cron-schedule"
 
 import { parseScheduledAt } from "./runtime/date.ts"
@@ -29,8 +29,7 @@ function isJsonValue(value: unknown, ancestors = new Set<object>()): boolean {
     case "object": {
       if (value === null) return true
       if (ancestors.has(value)) return false
-      const prototype = Object.getPrototypeOf(value)
-      if (!Array.isArray(value) && prototype !== Object.prototype && prototype !== null) return false
+      if (!Array.isArray(value) && !isPlainRecord(value)) return false
       if (Object.getOwnPropertySymbols(value).length) return false
       ancestors.add(value)
       try {

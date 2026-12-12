@@ -1,3 +1,5 @@
+import { runInNewContext } from "node:vm"
+
 import * as v from "valibot"
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
@@ -22,6 +24,13 @@ describe("a schema with no JSON Schema", () => {
   it("throws FORMS_FIELD_NOT_DRAWABLE when a surface draws it", () => {
     expect(() => formFields(Custom)).toThrow(expect.objectContaining({ code: "FORMS_FIELD_NOT_DRAWABLE" }))
     expect(() => toChatModal(Custom, { callbackId: "custom", title: "Custom" })).toThrow(expect.objectContaining({ code: "FORMS_FIELD_NOT_DRAWABLE" }))
+  })
+})
+
+describe("checkForm", () => {
+  it("accepts JSON values from another JavaScript realm", async () => {
+    const Form = v.object({ tags: v.array(v.unknown()) })
+    expect(await checkForm(Form, runInNewContext('({ tags: [{ name: "a" }] })'))).toEqual([undefined, { tags: [{ name: "a" }] }])
   })
 })
 

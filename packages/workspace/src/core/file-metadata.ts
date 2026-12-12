@@ -1,3 +1,5 @@
+import { isPlainRecord } from "@vite-hub/internal/object"
+
 import { workspaceError } from "./errors.ts"
 
 export function assertPublicFileMetadata(path: string, metadata: Record<string, unknown> | undefined) {
@@ -17,11 +19,10 @@ function copyJsonValue(path: string, value: unknown, ancestors: Set<object>, nor
   if (typeof value === "number" && Number.isFinite(value) && !Object.is(value, -0)) return value
   if (typeof value !== "object" || ancestors.has(value)) throw invalidMetadata(path)
   const array = Array.isArray(value)
-  const prototype = Object.getPrototypeOf(value)
-  if (!array && prototype !== Object.prototype && prototype !== null) throw invalidMetadata(path)
+  if (!array && !isPlainRecord(value)) throw invalidMetadata(path)
   ancestors.add(value)
   try {
-    const descriptors = Object.getOwnPropertyDescriptors(value)
+    const descriptors = Object.getOwnPropertyDescriptors<object>(value)
     const keys = Reflect.ownKeys(descriptors).filter(key => !array || key !== "length")
     if (array && !normalizeOptional && keys.length !== descriptors.length?.value) throw invalidMetadata(path)
     const copy = array ? [] : {}
