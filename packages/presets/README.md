@@ -182,6 +182,11 @@ when its own GitHub identity closed the PR.
 
 PRs whose head branch starts with `mainRepairBranchPrefix` still get a repair pass when their failure repeats the base.
 
+Set `failedRepairModel` to use a different model when a GitHub Actions job or a
+required check fails because of a repair the Babysitter pushed. Checks listed in
+`reviewChecks` do not trigger the override, even if required. The host keeps the
+other Driver settings and uses `driver.model` for all other passes.
+
 Before a model pass, the host compares the logs of failing GitHub Actions jobs
 with the same jobs on the base branch tip. A failing required check whose step
 fails there too, and whose output names no failure the base lacks, is the
@@ -307,8 +312,8 @@ checks the head out again. The host clone is fetched instead of cloned. Entries
 go when the PR closes, after `idleDays` (7) without a pass, and least recently
 used first above `budgetGb` (60) or below `minFreePercent` (15) free disk.
 `warmWorkspaces: { resumeThreads: true }` also continues the previous pass's
-provider thread when that pass pushed or recorded a wait on the same base and
-release. The host stores only that session in `provider-sessions.sqlite`: it
+provider thread when that pass pushed or recorded a wait on the same base,
+release and model. The host stores only that session in `provider-sessions.sqlite`: it
 deletes the session of every pass that cannot be resumed, and the last one when
 the PR's workspace goes. Without `resumeThreads`, it stores no provider session.
 While the built-in resource guard pauses model passes for a spent token budget, low temporary space or exhausted proxy accounts, host work continues. A token budget of `0` stops every claim.

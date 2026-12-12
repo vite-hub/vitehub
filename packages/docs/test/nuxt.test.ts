@@ -107,7 +107,7 @@ async function setupDocs(docs: DocsModuleOptions, appBase = "/", dev = false, la
     rootDir: resolve(import.meta.dirname, "fixtures"), buildDir, serverDir: "/missing-server",
     srcDir: "/app", appDir: "/node_modules/nuxt-nightly/dist/app", dev, build: { transpile: [] }, appConfig: {}, extensions: [".js", ".ts", ".vue"], _layers: layers,
     experimental: { defaults: { nuxtLink: { prefetchOn: { visibility: true } as Record<string, boolean> } }, nitroViteEnvironment: true },
-    app: { baseURL: appBase, head: {} }, runtimeConfig: { public: {} }, alias: {}, css: [],
+    app: { baseURL: appBase, head: {} }, runtimeConfig: { public: {} }, alias: {} as Record<string, string>, css: [],
     imports: { dirs: [] }, watch: [] as string[], docs, ...iconOptions,
   }
   const nuxt = {
@@ -1562,5 +1562,22 @@ describe("docs Comments", () => {
       pages(nuxt.options.rootDir)
       await expect(moduleDependencies(nuxt)).rejects.toMatchObject({ code: "DOCS_WORKSPACE_VITEHUB_MISSING", fix: expect.stringContaining("vite-hub/nuxt") })
     })
+  })
+
+  it("resolves missing optional katex to a rejecting virtual module without touching subpath imports", async () => {
+    await setupDocs({})
+    const viteConfig: { plugins?: Array<{ name?: string, resolveId?: (this: { resolve: () => Promise<{ id: string } | null> }, source: string) => Promise<unknown>, load?: (id: string) => string | null }> } = {}
+    await callHook("vite:extend", { config: viteConfig })
+    const vitePlugin = viteConfig.plugins?.find(plugin => plugin.name === "vite-hub:docs-optional-katex")
+    expect(vitePlugin).toBeDefined()
+    expect(await vitePlugin!.resolveId!.call({ resolve: async () => null }, "katex/dist/katex.min.css")).toBeNull()
+    expect(await vitePlugin!.resolveId!.call({ resolve: async () => ({ id: "/installed/katex" }) }, "katex")).toEqual({ id: "/installed/katex" })
+    const virtualId = await vitePlugin!.resolveId!.call({ resolve: async () => null }, "katex")
+    expect(typeof virtualId).toBe("string")
+    expect(vitePlugin!.load!(virtualId as string)).toContain("throw new Error")
+
+    const nitro: { rollupConfig?: { plugins?: Array<{ name?: string }> } } = {}
+    await callHook("nitro:config", nitro)
+    expect(nitro.rollupConfig?.plugins?.some(plugin => plugin.name === "vite-hub:docs-optional-katex")).toBe(true)
   })
 })

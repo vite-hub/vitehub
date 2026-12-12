@@ -160,6 +160,11 @@ const serverPrimitives: SupportMatrixGroup = {
       "Uses the Blob driver selected for the deployment host.",
       "Host driver",
     )),
+    featureRow("compress", "Response compression and weak body ETags", cell(
+      "package",
+      "Compresses with node:zlib on Node presets and delegates coding to the edge while running weak ETag and 304 validation on Cloudflare, Vercel, Netlify and Deno.",
+      "Node zlib / Host edge",
+    )),
     featureRow("cache", "Nitro cache storage", cell(
       "package",
       "Uses the cache driver selected for the deployment host.",
@@ -292,10 +297,20 @@ const applicationFeatures: SupportMatrixGroup = {
       "Variables are validated at build and in the Nitro output of the selected host.",
       "Nitro runtime",
     )),
+    featureRow("forge", "GitHub, GitLab, Forgejo, and Gitea identities", cell(
+      "available",
+      "Runs on every Nitro host over HTTP using server environment credentials.",
+      "GitHub / GitLab / Forgejo / Gitea",
+    )),
     featureRow("forms", "Validated forms with inbox storage", cell(
       "package",
       "Form routes and inbox storage run through the generated Nitro handlers and Database.",
       "Host database",
+    )),
+    featureRow("gateways", "Shared AI gateway objects", cell(
+      "available",
+      "Runs on every Nitro host over fetch with no extra runtime requirement.",
+      "HTTP",
     )),
     featureRow("i18n", "Source-text messages in the request locale", cell(
       "available",
@@ -314,8 +329,6 @@ const applicationFeatures: SupportMatrixGroup = {
     )),
   ],
 };
-
-const gatewayFetch = cell("package", "Calls the configured AI provider over fetch with server credentials.", "HTTP API");
 
 export const supportMatrixGroups: SupportMatrixGroup[] = [
   {
@@ -386,20 +399,6 @@ export const supportMatrixGroups: SupportMatrixGroup[] = [
             "local",
             "Blob fs, KV fs-lite, Rate Limit memory, and Workspace local or memory are single-process development providers.",
           ),
-        },
-      },
-      {
-        id: "gateways",
-        label: "AI Gateways",
-        description: "Server-side model requests and typed questions",
-        values: {
-          local: gatewayFetch,
-          cloudflare: cell("package", "Calls the configured AI provider over fetch. Pass Worker binding credentials explicitly for direct calls.", "HTTP API"),
-          vercel: gatewayFetch,
-          netlify: gatewayFetch,
-          deno: gatewayFetch,
-          nitro: gatewayFetch,
-          node: gatewayFetch,
         },
       },
     ],

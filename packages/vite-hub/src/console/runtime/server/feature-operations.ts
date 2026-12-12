@@ -66,7 +66,7 @@ export const consoleFeatureOperations = {
   },
   formsOperations: {
     fix: "Add a Form Definition in `server/forms/`.",
-    operations: { forms: ["get", "list", "mark"] },
+    operations: { forms: ["get", "list", "mark", "reservations-list", "reservations-resolve"] },
   },
   kvOperations: {
     fix: setFeature("kv"),

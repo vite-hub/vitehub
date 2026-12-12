@@ -178,7 +178,7 @@ const runtimeEntries = [
   "src/console/runtime/server/site.ts",
 ];
 
-const configurationOwners = /^@vite-hub\/(?:agent|auth|blob|browser|channels|comments|connections|database|email|i18n|kv|mcp|queue|rate-limit|realtime|sandbox|schedule|web-container|workflow|workspace)(?:\/|$)/;
+const configurationOwners = /^@vite-hub\/(?:agent|auth|blob|browser|channels|comments|compress|connections|database|email|i18n|kv|mcp|queue|rate-limit|realtime|sandbox|schedule|web-container|workflow|workspace)(?:\/|$)/;
 const agentDeclarationRoot = `${resolve(import.meta.dirname, "../agent/dist").replaceAll("\\", "/")}/`;
 
 export default defineConfig({
@@ -630,6 +630,7 @@ export default defineConfig({
         { from: "src/console/runtime/components/console-blob-detail.vue", to: "dist/console/runtime/components" },
         { from: "src/console/runtime/components/console-toaster.vue", to: "dist/console/runtime/components" },
         { from: "src/ui/styles.css", to: "dist/ui" },
+        { from: "src/ui/styles/*.css", to: "dist/ui/styles" },
         { from: "templates/cloudflare-types.d.ts", to: "dist" },
         { from: "templates/cloudflare-app-types.d.ts", to: "dist" },
         { from: "templates/cloudflare-workers.d.ts", to: "dist" },
@@ -750,6 +751,10 @@ export default defineConfig({
             ...exports,
             "./page/pill.js": { default: "./dist/page/pill.iife.js" },
             "./ui/styles.css": "./dist/ui/styles.css",
+            "./ui/styles/chat.css": "./dist/ui/styles/chat.css",
+            "./ui/styles/comments.css": "./dist/ui/styles/comments.css",
+            "./ui/styles/core.css": "./dist/ui/styles/core.css",
+            "./ui/styles/workspace.css": "./dist/ui/styles/workspace.css",
             "./tsconfig": "./tsconfig.json",
           });
         },
