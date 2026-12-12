@@ -108,6 +108,8 @@ export interface BabysitterOptions {
   lifecycle: BabysitterLifecycleOptions;
   /** Provider Driver that repairs each PR in its checkout. Defaults to `"codex"`. Set the model with `driver.model`. */
   driver: BuiltInAgentDriverName;
+  /** Override `driver.model` when checks fail on a repair the Babysitter pushed. */
+  failedRepairModel?: string;
   /**
    * Merge policy. Defaults to `"direct"`. `false` never merges, and `"auto"` lets the worker request
    * GitHub native auto-merge. `"direct"` merges a ready PR into its default branch before any model
@@ -465,6 +467,7 @@ export const babysitter: BabysitterAgent = defineAgent({
   options: {
     filter: {} as GitHubPullRequestFilter,
     driver: "codex" as BuiltInAgentDriverName,
+    failedRepairModel: undefined as string | undefined,
     merge: "direct" as BabysitterMerge,
     reviewChecks: [] as string[],
     noFindingsReviews: [] as string[],
@@ -494,12 +497,15 @@ export const babysitter: BabysitterAgent = defineAgent({
     providerCooldownMs: 5 * 60_000,
     status: {} as BabysitterStatusOptions,
   },
-  configure: ({ filter, lifecycle, driver, merge, reviewChecks, noFindingsReviews, mentionAllowlist, ignoreFeedbackAuthors, noProgressBudget, reviewPushBudget, minorReviewRounds, reviewConvergencePushes, ignoreAssessedBotThreads, dailyPassBudget, dailyPushBudget, priorityLabels, mainRepairBranchPrefix, mainRepair, providerRetries, deferWhilePending, install, concurrency, admission, placement, ciRecovery, warmWorkspaces, repairStackChildren, status, modelConcurrency, providerCooldownMs }) => {
+  configure: ({ filter, lifecycle, driver, failedRepairModel, merge, reviewChecks, noFindingsReviews, mentionAllowlist, ignoreFeedbackAuthors, noProgressBudget, reviewPushBudget, minorReviewRounds, reviewConvergencePushes, ignoreAssessedBotThreads, dailyPassBudget, dailyPushBudget, priorityLabels, mainRepairBranchPrefix, mainRepair, providerRetries, deferWhilePending, install, concurrency, admission, placement, ciRecovery, warmWorkspaces, repairStackChildren, status, modelConcurrency, providerCooldownMs }) => {
     if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "concurrency", expected: "a positive integer" });
     }
     if (driver !== "codex" && driver !== "claude-code") {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "driver", expected: '"codex" or "claude-code"' });
+    }
+    if (failedRepairModel !== undefined && !(hasRuntimeType(failedRepairModel, "string") && failedRepairModel.trim())) {
+      throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "failedRepairModel", expected: "a non-empty model name" });
     }
     if (noFindingsReviews.some((prefix) => prefix.length === 0)) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_NO_FINDINGS_PREFIX_EMPTY();
