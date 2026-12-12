@@ -51,7 +51,8 @@ The command runs only the named codemod. Run it with `--help` to list the codemo
 | `docus` | A Docus site to `@vite-hub/docs`: the module, the site options, and the page frontmatter |
 | `nuxt-content` | Nuxt Content collections in `content.config.ts` to ViteHub Content Sources through `vite-hub/nuxt` |
 | `owner-plugins` | Owner Vite plugins, such as `hubKV()` from `@vite-hub/kv/vite`, in `vite.config.ts` to the matching `vitehub()` option, such as `vitehub({ kv })` |
-| `nuxt-server-imports` | ViteHub server helpers, such as `kv` and `useAuth`, that Nuxt server files use as auto-imports, to explicit imports from `vite-hub/*`. The full migration runs it last. |
+| `primitives` | Renamed options and methods, and numeric durations in ViteHub calls. The report lists changes that need manual edits. |
+| `nuxt-server-imports` | ViteHub server helpers, such as `kv` and `useAuth`, that Nuxt server files use as auto-imports, to explicit imports from `vite-hub/*`. |
 | `vite-hub-server` | Imports from `h3` or `nitro/h3`, to `vite-hub/server`, in apps that depend on `vite-hub` |
 
 ## `nuxthub`
@@ -202,6 +203,16 @@ An app turns on a feature only through `vitehub()`. Doctor rule `VHUB0040` repor
 npx @vite-hub/codemods owner-plugins [dir] [--dry-run]
 ```
 
+## `primitives`
+
+Run this codemod in an app that depends on `vite-hub` or a package under `@vite-hub/*`. It updates known option and method names and converts numeric duration literals to strings with units. For example, it changes `handler` to `run` in `defineQueue()`.
+
+When an API has no automatic replacement, such as `createShellRuntime`, the codemod leaves the call in place and reports its file and line.
+
+```sh
+npx @vite-hub/codemods primitives [dir] [--dry-run]
+```
+
 ## `nuxt-server-imports`
 
 On Nuxt 5, `vite-hub/nuxt` auto-imports its server helpers only when the app sets `experimental.nitroAutoImports: true` or `nitroLegacy`. This codemod adds an explicit import to each Nuxt server file that uses a ViteHub helper without one.
@@ -224,7 +235,7 @@ The diff below starts with an explicit H3 import from `nitro/h3`. The codemod do
 - It leaves files alone when Nuxt still injects the ViteHub helpers. If it cannot resolve the effective config or an auto-import source statically, it reports what to check instead of guessing.
 - The report names the files that still use Nitro and H3 helpers, such as `defineEventHandler`, without an import. The Nuxt 5 build error lists their import paths.
 
-The full migration runs it last, so it imports the names that the other codemods write, such as `useAuth` from `nuxt-better-auth`.
+The full migration runs `nuxt-server-imports` just before `vite-hub-server`. If earlier codemods changed files, it scans them again for helpers that now need imports, such as `useAuth` from `nuxt-better-auth`.
 
 ## `vite-hub-server`
 

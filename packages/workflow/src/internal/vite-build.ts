@@ -21,7 +21,6 @@ import { publishProviderSourcesToDeploymentOutputs, rebasePublishedProviderSourc
 import { resolveUserAppEntry } from "@vite-hub/internal/build/user-entry"
 import { getHostingProvider } from "@vite-hub/internal/hosting"
 import type { WorkflowManifest } from "@workflow/builders"
-import { build, transform } from "esbuild"
 import type { Plugin as EsbuildPlugin } from "esbuild"
 
 import { normalizeWorkflowOptions } from "../config.ts"
@@ -578,7 +577,9 @@ async function readVercelNativeWorkflowState(rootDir: string): Promise<VercelNat
     const config = parseJsonRecord(await readFile(resolve(outputRoot, "config.json"), "utf8"), "Vercel output config")
     routes = Array.isArray(config.routes) ? config.routes : []
   }
-  catch {}
+  catch {
+    // Missing or unreadable Vercel config.json leaves the routes array empty.
+  }
   return {
     files: existsSync(workflowRoot) ? await collectVercelNativeWorkflowFiles(workflowRoot) : {},
     ownership: await readVercelNativeWorkflowOwnership(resolve(workflowRoot, vercelNativeWorkflowOwnershipMarker)),
@@ -665,6 +666,7 @@ export async function buildVercelNativeWorkflowOutput(rootDir: string, aliases: 
         const tsconfigOptions = tsconfigPath && (await lstat(tsconfigPath)).isSymbolicLink()
           ? { tsconfigRaw: await readFile(tsconfigPath, "utf8") }
           : { tsconfig: tsconfigPath }
+        const { build } = await import("esbuild")
         await bundleEsbuildEntry(build, entryFile, options.outfile, {
           ...tsconfigOptions,
           define: bundleDefines,
@@ -699,6 +701,7 @@ export async function buildVercelNativeWorkflowOutput(rootDir: string, aliases: 
     protected override async createWorkflowsBundle(options: { inputFiles: string[], outfile: string }) {
       const result = await super.createWorkflowsBundle(options)
       if (result.interimBundleText && Object.keys(bundleDefines).length) {
+        const { transform } = await import("esbuild")
         const output = await transform(result.interimBundleText, { define: bundleDefines, sourcefile: options.outfile, sourcemap: "inline" })
         result.interimBundleText = output.code
       }
@@ -1345,6 +1348,7 @@ async function resolveContributedWorkflowImports(source: string, handler: string
   }))
   const paths = new Map<string, string>()
   if (!imports.size) return paths
+  const { build } = await import("esbuild")
   await build({
     bundle: true,
     platform: "node",
