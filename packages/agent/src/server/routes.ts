@@ -128,7 +128,7 @@ import type { AgentInvocations } from "../invocations.ts"
 import type { AgentChannelDeliveryTracker, AgentChannelDeliveryWorkflowBinding } from "../internal/channel-delivery.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { channelConversationArchive, channelConversationPeople, stitchChannelConversation, type ChannelTranscriptEntry } from "../internal/channel-conversation.ts"
-import { acquireRequiredStateLock, mergeDurableSteerInput, type DurableSteerQueueMessage, type DurableSteerErrorDelivery, type DurableSteerQueueEntry, restoreDurableSteerRuntimeContext, durableSteerQueueMaximum, durableSteerRecoveryStartMaximumAttempts, durableSteerPendingQueue, claimDurableSteerPending, acknowledgeDurableSteerPending, durableSteerInvokerKey, durableSteerDeliveryIds, durableSteerMergedDeliveryIds, mergeDurableSteerErrorDeliveries, recordDurableSteerTerminalFailure, failDurableSteerQueue, restoreDurableSteerQueue } from "./durable-steer.ts"
+import { acquireRequiredStateLock, mergeDurableSteerInput, type DurableSteerQueueMessage, type DurableSteerErrorDelivery, type DurableSteerQueueEntry, restoreDurableSteerRuntimeContext, durableSteerRecoveryStartMaximumAttempts, durableSteerPendingQueue, peekDurableSteerEntry, replaceDurableSteerQueueHead, enqueueDurableSteerEntry, claimDurableSteerPending, acknowledgeDurableSteerPending, durableSteerInvokerKey, durableSteerDeliveryIds, durableSteerMergedDeliveryIds, mergeDurableSteerErrorDeliveries, recordDurableSteerTerminalFailure, failDurableSteerQueue, restoreDurableSteerQueue } from "./durable-steer.ts"
 import { type InlineChatInvocation, type InterruptedChatRecord, hostRestartedError, interruptedChatIndexKey, updateInterruptedChatIndex, interruptedChatRetryAttempt, registerInlineChatInvocation, resumeInterruptedChatInvocation, isInterruptedChatRecord } from "./interrupted-chat.ts"
 export { createChannelChatRouteHandler } from "./chat-http-route.ts"
 export { drainInlineChatInvocations } from "./interrupted-chat.ts"
@@ -392,9 +392,38 @@ function observeChatThread(thread: Thread, delivery: AgentChannelDeliveryTracker
   })
 }
 
+function asRouteAgent(agent: unknown): AgentInput<ViteAgentRouteRuntimeContext> {
+  // SAFETY: Workflow and route hooks receive the AgentInput registered for this route boundary.
+  return agent as AgentInput<ViteAgentRouteRuntimeContext>
+}
+
+function asRouteContext(context: unknown): ViteAgentRouteRuntimeContext {
+  // SAFETY: Workflow and route hooks receive the ViteAgentRouteRuntimeContext created by this route.
+  return context as ViteAgentRouteRuntimeContext
+}
+
+function resolveRouteAgentTriggers(agent: unknown, context: unknown) {
+  // SAFETY: resolveAgentTriggers erases the route agent and context runtime-config generics.
+  return resolveAgentTriggers(agent as never, context as never)
+}
+
+function startRouteAgentInvocation(agent: unknown, context: unknown, input: unknown) {
+  // SAFETY: startAgentInvocation erases the route agent, recovered context, and persisted input generics.
+  return startAgentInvocation(agent as never, context as never, input as never)
+}
+
+function runRouteAgentWithContext(agent: unknown, context: unknown, input: unknown) {
+  // SAFETY: runAgentWithContext erases the route agent, workflow context, and invocation input generics.
+  return runAgentWithContext(agent as never, context as never, input as never)
+}
+
+function streamRouteAgentInline(agent: unknown, context: unknown, input: unknown, options: { output: "events" }) {
+  // SAFETY: streamAgentInline erases the route agent, inline context, and invocation input generics.
+  return streamAgentInline(agent as never, context as never, input as never, options)
+}
+
 function resolveDiscordAdapters(adapters: Record<string, Adapter>): [string, Adapter][] {
-  // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
-  return Object.entries(adapters).filter(([name, adapter]) => name === "discord" || (adapter as { name?: unknown }).name === "discord")
+  return Object.entries(adapters).filter(([name, adapter]) => name === "discord" || ("name" in adapter && adapter.name === "discord"))
 }
 
 async function resolveDiscordWebhookRegistration(
@@ -403,8 +432,7 @@ async function resolveDiscordWebhookRegistration(
   adapters: Record<string, Adapter>,
   adapterName: string,
 ): Promise<AgentWebhookRegistrationDefinition | undefined> {
-  // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-  const triggers = await resolveAgentTriggers(agent as never, context as never)
+  const triggers = await resolveRouteAgentTriggers(agent, context)
   const matches = Object.values(triggers).flatMap((trigger) =>
     (trigger.webhooks || []).filter((registration) => registration.provider === "discord" && resolveChatAdapterName(adapters, registration) === adapterName),
   )
@@ -416,7 +444,7 @@ function fallbackWebhookFromRequest(request: Request): string | undefined {
 }
 
 function stateResolverSupportsWorkflowCustody(state: unknown): boolean {
-  // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
+  // SAFETY: State resolver functions and records may carry an internal workflowCustody marker flag.
   return (typeof state === "function" || isRuntimeRecord(state)) && (state as { workflowCustody?: unknown }).workflowCustody === true
 }
 
@@ -441,29 +469,21 @@ async function resolveWorkflowAgentChannelDelivery(
 
 /** The Channel delivery resolvers of Agent workflows. This module installs them when it loads. */
 export const agentChannelDeliveryWorkflowResolver: Parameters<typeof setAgentChannelDeliveryWorkflowResolver>[0] = async (agent, context, binding) =>
-  // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-  await resolveWorkflowAgentChannelDelivery(agent as AgentInput<ViteAgentRouteRuntimeContext>, context as ViteAgentRouteRuntimeContext, binding)
+  await resolveWorkflowAgentChannelDelivery(asRouteAgent(agent), asRouteContext(context), binding)
 
 export const agentChannelDeliveryWorkflowOwnershipResolver: Parameters<typeof setAgentChannelDeliveryWorkflowOwnershipResolver>[0] = async (agent, context, binding) => {
   if (!binding.steer) return
+  const routeAgent = asRouteAgent(agent)
+  const routeContext = asRouteContext(context)
   const registration = {
     channelId: binding.channelId,
     id: binding.channelId,
     provider: binding.provider,
   }
-  // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-  const handlerOptions = (await agentChannelDeliveryWorkflowStateResolver()?.(context as ViteAgentRouteRuntimeContext, binding)) || {}
+  const handlerOptions = (await agentChannelDeliveryWorkflowStateResolver()?.(routeContext, binding)) || {}
   const resolved = await resolveChatState(
-    getChannelChatOptions(
-      // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-      agent as AgentInput<ViteAgentRouteRuntimeContext>,
-      binding.channelId,
-      // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-      getAgentChatOptions(agent as AgentInput<ViteAgentRouteRuntimeContext>),
-      // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-    ),
-    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-    context as ViteAgentRouteRuntimeContext,
+    getChannelChatOptions(routeAgent, binding.channelId, getAgentChatOptions(routeAgent)),
+    routeContext,
     registration,
     handlerOptions,
   )
@@ -500,10 +520,8 @@ export const agentChannelDeliveryWorkflowOwnershipResolver: Parameters<typeof se
               agentDiagnostics.AGENT_R0789({ message: pending.message.settlementError }),
               async (delivery, failure) =>
                 await postDurableSteerErrorFallback(
-                  // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-                  agent as AgentInput<ViteAgentRouteRuntimeContext>,
-                  // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-                  context as ViteAgentRouteRuntimeContext,
+                  routeAgent,
+                  routeContext,
                   registration,
                   { state: resolved.state, keyPrefix: resolved.titleKeyPrefix },
                   delivery,
@@ -527,9 +545,7 @@ export const agentChannelDeliveryWorkflowOwnershipResolver: Parameters<typeof se
             }
           }
           await restoreDurableSteerQueue(resolved.state, queue, pending.message)
-          const atomicQueue = requireAtomicAgentStateQueue(resolved.state)
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-          const restored = (await atomicQueue.queuePeek(queue)) as DurableSteerQueueEntry | null
+          const restored = await peekDurableSteerEntry(resolved.state, queue)
           if (restored?.message?.input) {
             const restoredMessage = restored.message
             const recoveredLock = await acquireRequiredStateLock(resolved.state, lock.threadId, ttlMs)
@@ -565,14 +581,12 @@ export const agentChannelDeliveryWorkflowOwnershipResolver: Parameters<typeof se
                 ownerToken: recoveredLock.token,
               },
             }
-            // SAFETY: Both entries are normalized durable queue data owned by this route boundary.
-            if (!(await atomicQueue.queueReplaceHead(ownedPendingQueue, pending as never, [recoveredPending] as never, 1))) {
+            if (!(await replaceDurableSteerQueueHead(resolved.state, ownedPendingQueue, pending, [recoveredPending], 1))) {
               stopRecoveredHeartbeat()
               await resolved.state.releaseLock(recoveredLock).catch(() => undefined)
               throw agentDiagnostics.AGENT_R0791({ message: "[vitehub] Durable steered Channel delivery pending ownership changed during recovery." })
             }
-            // SAFETY: restored was read from this atomic queue and retains its internal entry representation.
-            if (!(await atomicQueue.queueReplaceHead(queue, restored as never, [], durableSteerQueueMaximum))) {
+            if (!(await replaceDurableSteerQueueHead(resolved.state, queue, restored, []))) {
               stopRecoveredHeartbeat()
               await acknowledgeDurableSteerPending(resolved.state, ownedPendingQueue, recoveredPending)
               await resolved.state.releaseLock(recoveredLock).catch(() => undefined)
@@ -600,14 +614,10 @@ export const agentChannelDeliveryWorkflowOwnershipResolver: Parameters<typeof se
               if (recoveryOwnershipLost || recoveredOwnershipLost) {
                 throw agentDiagnostics.AGENT_R0793({ message: "[vitehub] Durable steered Channel delivery lost recovered startup ownership." })
               }
-              // SAFETY: The owning route supplies normalized Agent and runtime values to the internal startup boundary.
-              await startAgentInvocation(
-                // SAFETY: The route resolver receives the internal Agent representation expected by startup.
-                agent as never,
-                // SAFETY: The recovered context preserves the owning route context and portable provider fields.
-                await restoreDurableSteerRuntimeContext(context as ViteAgentRouteRuntimeContext, restoredMessage) as never,
-                // SAFETY: recoveredWorkflowInput is reconstructed from persisted, normalized Agent input.
-                recoveredWorkflowInput as never,
+              await startRouteAgentInvocation(
+                agent,
+                await restoreDurableSteerRuntimeContext(routeContext, restoredMessage),
+                recoveredWorkflowInput,
               )
               recoveredWorkflowAccepted = true
               if (!recoveryOwnershipLost && !(await resolved.state.extendLock(recoveryLock, ttlMs))) recoveryOwnershipLost = true
@@ -624,13 +634,10 @@ export const agentChannelDeliveryWorkflowOwnershipResolver: Parameters<typeof se
                     if (recoveryOwnershipLost || recoveredOwnershipLost) {
                       throw agentDiagnostics.AGENT_R0795({ message: "[vitehub] Durable steered Channel delivery lost recovered retry ownership." })
                     }
-                    await startAgentInvocation(
-                      // SAFETY: The route resolver receives the internal Agent representation expected by startup.
-                      agent as never,
-                      // SAFETY: The recovered context preserves the owning route context and portable provider fields.
-                      await restoreDurableSteerRuntimeContext(context as ViteAgentRouteRuntimeContext, restoredMessage) as never,
-                      // SAFETY: recoveredWorkflowInput is reconstructed from persisted, normalized Agent input.
-                      recoveredWorkflowInput as never,
+                    await startRouteAgentInvocation(
+                      agent,
+                      await restoreDurableSteerRuntimeContext(routeContext, restoredMessage),
+                      recoveredWorkflowInput,
                     )
                     if (!recoveredOwnershipLost && !(await resolved.state.extendLock(recoveredLock, ttlMs))) {
                       recoveredOwnershipLost = true
@@ -642,8 +649,7 @@ export const agentChannelDeliveryWorkflowOwnershipResolver: Parameters<typeof se
                 )
               }
               if (!recoveredWorkflowAccepted && !isAmbiguousAgentWorkflowStartFailure(error)) {
-                // SAFETY: Both entries came from this queue's normalized durable delivery payloads.
-                if (!(await atomicQueue.queueReplaceHead(ownedPendingQueue, recoveredPending as never, [pending] as never, 1))) {
+                if (!(await replaceDurableSteerQueueHead(resolved.state, ownedPendingQueue, recoveredPending, [pending], 1))) {
                   stopRecoveredHeartbeat()
                   throw agentDiagnostics.AGENT_R0797({ message: "[vitehub] Durable steered Channel delivery pending ownership changed during failed-start restoration." })
                 }
@@ -684,7 +690,7 @@ export const agentChannelDeliveryWorkflowOwnershipResolver: Parameters<typeof se
     await resolved.state.releaseLock(executionLock).catch(() => undefined)
     throw error
   }
-  // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
+  // SAFETY: The guard above verified pending.message.input is defined before claiming ownership.
   let claimedPending = pending as DurableSteerQueueEntry & { message: DurableSteerQueueMessage & { input: AgentRunInput } }
   const stopHeartbeat = startWebhookLockHeartbeat(resolved.state, lock, ttlMs, loseOwnership)
   const verify = async () => {
@@ -726,10 +732,7 @@ export const agentChannelDeliveryWorkflowOwnershipResolver: Parameters<typeof se
       ...claimedPending,
       message: { ...claimedPending.message, settlementStatus: status },
     }
-    if (
-      // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
-      !(await requireAtomicAgentStateQueue(resolved.state).queueReplaceHead(ownedPendingQueue, claimedPending as never, [settlementPending as never], 1))
-    ) {
+    if (!(await replaceDurableSteerQueueHead(resolved.state, ownedPendingQueue, claimedPending, [settlementPending], 1))) {
       loseOwnership()
       executionAbort.signal.throwIfAborted()
     }
@@ -762,10 +765,8 @@ export const agentChannelDeliveryWorkflowOwnershipResolver: Parameters<typeof se
           agentDiagnostics.AGENT_R0800({ message: activePending.message.settlementError }),
           async (delivery, failure) =>
             await postDurableSteerErrorFallback(
-              // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-              agent as AgentInput<ViteAgentRouteRuntimeContext>,
-              // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-              context as ViteAgentRouteRuntimeContext,
+              routeAgent,
+              routeContext,
               registration,
               { state: resolved.state, keyPrefix: resolved.titleKeyPrefix },
               delivery,
@@ -794,16 +795,13 @@ export const agentChannelDeliveryWorkflowOwnershipResolver: Parameters<typeof se
             settledDeliveryIds: [...new Set([...(activePending.message?.settledDeliveryIds ?? []), deliveryId])],
           },
         }
-        // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
-        if (!(await requireAtomicAgentStateQueue(resolved.state).queueReplaceHead(ownedPendingQueue, activePending as never, [settledPending as never], 1))) {
+        if (!(await replaceDurableSteerQueueHead(resolved.state, ownedPendingQueue, activePending, [settledPending], 1))) {
           loseOwnership()
           return
         }
         activePending = settledPending
       }
-      const atomicQueue = requireAtomicAgentStateQueue(resolved.state)
-      // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-      queued = (await atomicQueue.queuePeek(queue)) as DurableSteerQueueEntry | null
+      queued = await peekDurableSteerEntry(resolved.state, queue)
       if (!queued?.message?.input) {
         await resolved.state.releaseLock(lock)
         ownerReleased = true
@@ -842,25 +840,19 @@ export const agentChannelDeliveryWorkflowOwnershipResolver: Parameters<typeof se
         expiresAt: Number.MAX_SAFE_INTEGER,
         message: { ...queued.message, claimId: successorClaimId, input: successorInput, ownerToken: lock.token },
       }
-      // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
-      if (!(await atomicQueue.queueReplaceHead(pendingQueue, activePending as never, [successorPending as never], 1))) {
+      if (!(await replaceDurableSteerQueueHead(resolved.state, pendingQueue, activePending, [successorPending], 1))) {
         throw agentDiagnostics.AGENT_R0801({ message: "[vitehub] Durable steered Channel delivery pending ownership changed during successor handoff." })
       }
       pendingPersisted = true
-      // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-      if (!(await atomicQueue.queueReplaceHead(queue, queued as never, [], durableSteerQueueMaximum))) {
-        // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+      if (!(await replaceDurableSteerQueueHead(resolved.state, queue, queued, []))) {
         throw agentDiagnostics.AGENT_R0802({ message: "[vitehub] Durable steered Channel delivery queue changed while its successor was being claimed." })
       }
       queuedAcknowledged = true
       successorStartAttempted = true
-      await runAgentWithContext(
-        // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-        agent as never,
-        // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-        await restoreDurableSteerRuntimeContext(context as ViteAgentRouteRuntimeContext, queued.message) as never,
-        // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-        successorInput as never,
+      await runRouteAgentWithContext(
+        agent,
+        await restoreDurableSteerRuntimeContext(routeContext, queued.message),
+        successorInput,
       )
     } catch (error) {
       if (ownerReleased) return
@@ -879,13 +871,10 @@ export const agentChannelDeliveryWorkflowOwnershipResolver: Parameters<typeof se
           context,
           new Promise<void>((resolve) => setTimeout(resolve, 10))
             .then(async () =>
-              await startAgentInvocation(
-                // SAFETY: The route normalized this value for the internal startup boundary.
-                agent as never,
-                // SAFETY: The successor retains the persisted capabilities, request, and logical run context.
-                await restoreDurableSteerRuntimeContext(context as ViteAgentRouteRuntimeContext, retryMessage) as never,
-                // SAFETY: The successor input was cloned and JSON-validated before State persistence.
-                retryInput as never,
+              await startRouteAgentInvocation(
+                agent,
+                await restoreDurableSteerRuntimeContext(routeContext, retryMessage),
+                retryInput,
               ),
             ),
         )
@@ -916,10 +905,8 @@ export const agentChannelDeliveryWorkflowOwnershipResolver: Parameters<typeof se
             error,
             async (delivery, failure) =>
               await postDurableSteerErrorFallback(
-                // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-                agent as AgentInput<ViteAgentRouteRuntimeContext>,
-                // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-                context as ViteAgentRouteRuntimeContext,
+                routeAgent,
+                routeContext,
                 registration,
                 { state: resolved.state, keyPrefix: resolved.titleKeyPrefix },
                 delivery,
@@ -939,13 +926,10 @@ export const agentChannelDeliveryWorkflowOwnershipResolver: Parameters<typeof se
             if (retryInvoker) retryInput = withResolvedAgentInvokerInput(retryInput, retryInvoker)
           }
           try {
-            await startAgentInvocation(
-              // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
-              agent as never,
-              // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-              await restoreDurableSteerRuntimeContext(context as ViteAgentRouteRuntimeContext, successorPending.message) as never,
-              // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-              retryInput as never,
+            await startRouteAgentInvocation(
+              agent,
+              await restoreDurableSteerRuntimeContext(routeContext, successorPending.message),
+              retryInput,
             )
           } catch (retryError) {
             if (isAmbiguousAgentWorkflowStartFailure(retryError)) return
@@ -960,8 +944,7 @@ export const agentChannelDeliveryWorkflowOwnershipResolver: Parameters<typeof se
         return
       }
       if (pendingQueue && successorPending) {
-        // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-        if (!(await requireAtomicAgentStateQueue(resolved.state).queueReplaceHead(pendingQueue, successorPending as never, [activePending as never], 1))) {
+        if (!(await replaceDurableSteerQueueHead(resolved.state, pendingQueue, successorPending, [activePending], 1))) {
           throw agentDiagnostics.AGENT_R0804({ message: "[vitehub] Durable steered Channel delivery pending ownership changed during settlement retry." })
         }
       }
@@ -978,13 +961,10 @@ export const agentChannelDeliveryWorkflowOwnershipResolver: Parameters<typeof se
         if (retryInvoker) retryInput = withResolvedAgentInvokerInput(retryInput, retryInvoker)
       }
       try {
-        await startAgentInvocation(
-          // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
-          agent as never,
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-          await restoreDurableSteerRuntimeContext(context as ViteAgentRouteRuntimeContext, claimedPending.message) as never,
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-          retryInput as never,
+        await startRouteAgentInvocation(
+          agent,
+          await restoreDurableSteerRuntimeContext(routeContext, claimedPending.message),
+          retryInput,
         )
       } catch (retryError) {
         if (isAmbiguousAgentWorkflowStartFailure(retryError)) return
@@ -1052,12 +1032,11 @@ async function postDurableSteerErrorFallback(
   const delivered = await postChatErrorFallback(
     error,
     recorder ? recordTranscriptsOfThread(thread, recorder, delivery.message.userKey ?? null) : thread,
-    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+    // SAFETY: Durable steer error deliveries persist the subset of ChatSdkMessage read by postChatErrorFallback.
     delivery.message as ChatSdkMessage,
     options,
-    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+    // SAFETY: Durable steer error deliveries persist the chat trigger input captured on admission.
     delivery.input as AgentChatMessageTriggerInput,
-    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
     delivery.run,
     [],
     undefined,
@@ -1191,7 +1170,7 @@ function createChatSdkConfig(adapterName: string, adapter: Adapter, state: State
     options?.identity ?? (options?.transcripts ? ({ author }) => (author.isBot === true ? null : `${adapterName}:${author.userId}`) : undefined)
   const concurrency = chatSdkOption<ChatConfig["concurrency"] | "parallel" | "serial" | "steer">(options, "concurrency")
   const debounceMs = chatSteerBurst(options)
-  // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+  // SAFETY: Stripping undefined fields from ChatConfig options preserves a valid ChatConfig object.
   return objectWithoutUndefined({
     adapters: { [adapterName]: adapter },
     concurrency: debounceMs !== undefined
@@ -1239,7 +1218,7 @@ async function isChatMessageAuthorized(
   const invocationContext = createAgentInvocationContextStore(input.context)
   const derivedInvoker = derivedChatTriggerInvoker(invocationContext.get("invoker"))
   const invoker = await resolveAgentInvoker(
-    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+    // SAFETY: Chat route agents conform to AgentDefinition<ViteAgentRouteRuntimeConfig> when defined.
     (agent as AgentDefinition<ViteAgentRouteRuntimeConfig> | undefined)?.invoker,
     context,
     invocationContext,
@@ -1743,9 +1722,8 @@ async function handleChatSdkMessage(
         ? { abortSignal: input.abortSignal ? AbortSignal.any([input.abortSignal, inlineOwnershipAbort.signal]) : inlineOwnershipAbort.signal }
         : {}),
     }
-    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+    // SAFETY: resolveAgentTriggerInvocation erases the route agent and context runtime-config generics.
     const invocation = await resolveAgentTriggerInvocation(agent as never, context as never, "chat.message", input)
-    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
     if (isResolvedAgentTriggerHandledInvocation(invocation)) {
       await recordChannelDeliveryEvidence(delivery, { type: "accepted" })
       await recordChannelDeliveryEvidence(delivery, { type: "completed" })
@@ -1775,9 +1753,9 @@ async function handleChatSdkMessage(
       options?.durable !== false &&
       (options?.durable === true ||
         ((options?.concurrency === undefined || options.concurrency === "parallel" || options.concurrency === "steer") &&
-          // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
+          // SAFETY: hasActiveWorkflowRuntime erases the route agent and runContext runtime-config generics.
           (await hasActiveWorkflowRuntime(agent as never, runContext as never, true))))
-    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+    // SAFETY: Resolved chat trigger invocations provide normalized AgentRunInput payloads.
     const resolvedInvocationInput = invocation.input as AgentRunInput
     if (durableDelivery) {
       if (state.workflowCustodySupported === false) {
@@ -1791,7 +1769,6 @@ async function handleChatSdkMessage(
         channelId: registration.channelId,
         deliveryId: delivery.delivery.id,
         provider: chatRegistrationOrigin(registration),
-        // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
         state: "chat" as const,
       }
       const workflowContext = {
@@ -1801,7 +1778,7 @@ async function handleChatSdkMessage(
         [requireAgentWorkflowContextKey]: true,
       }
       if (!manualDelivery) Object.assign(workflowContext, { [chatFinalReplyContextKey]: "pending" satisfies ChatFinalReplyMode })
-      // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+      // SAFETY: Adding workflow context keys and invoker metadata preserves AgentRunInput.
       let workflowInput = withResolvedAgentInvokerInput(
         {
           ...resolvedInvocationInput,
@@ -1859,9 +1836,7 @@ async function handleChatSdkMessage(
           }
         }
         if (steerKey && steerQueue && !steerLock) {
-          const atomicQueue = requireAtomicAgentStateQueue(state.state)
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-          const previous = (await atomicQueue.queuePeek(steerQueue)) as DurableSteerQueueEntry | null
+          const previous = await peekDurableSteerEntry(state.state, steerQueue)
           const deliveryIds = durableSteerDeliveryIds(previous?.message)
           const sameInvoker =
             !previous?.message?.input || (previous.message.settlementStatus === undefined && durableSteerInvokerKey(previous.message) === workflowInvokerKey)
@@ -1885,13 +1860,11 @@ async function handleChatSdkMessage(
             },
           }
           if (coalesceHead) {
-            // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-            if (!(await atomicQueue.queueReplaceHead(steerQueue, previous as never, [queued as never], durableSteerQueueMaximum))) {
+            if (!(await replaceDurableSteerQueueHead(state.state, steerQueue, previous, [queued]))) {
               throw agentDiagnostics.AGENT_R0822({ message: "[vitehub] Durable steered Channel delivery queue changed while its matching invocation was being coalesced." })
             }
           } else {
-            // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-            await state.state.enqueue(steerQueue, queued as never, durableSteerQueueMaximum)
+            await enqueueDurableSteerEntry(state.state, steerQueue, queued)
           }
           durableHandoff = true
           detachAgentChannelDelivery(delivery)
@@ -1900,20 +1873,15 @@ async function handleChatSdkMessage(
           return
         }
         if (steerLock && steerQueue) {
-          const atomicQueue = requireAtomicAgentStateQueue(state.state)
           const pendingQueue = durableSteerPendingQueue(steerQueue)
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-          const pending = (await atomicQueue.queuePeek(pendingQueue)) as DurableSteerQueueEntry | null
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+          const pending = await peekDurableSteerEntry(state.state, pendingQueue)
           if (pending?.message?.input) {
             await restoreDurableSteerQueue(state.state, steerQueue, pending.message)
             if (!(await acknowledgeDurableSteerPending(state.state, pendingQueue, pending))) {
               throw agentDiagnostics.AGENT_R0823({ message: "[vitehub] Durable steered Channel delivery pending ownership changed during recovery." })
             }
           }
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-          const previous = (await atomicQueue.queuePeek(steerQueue)) as DurableSteerQueueEntry | null
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+          const previous = await peekDurableSteerEntry(state.state, steerQueue)
           const deliveryIds = durableSteerDeliveryIds(previous?.message)
           const sameInvoker =
             !previous?.message?.input || (previous.message.settlementStatus === undefined && durableSteerInvokerKey(previous.message) === workflowInvokerKey)
@@ -1924,26 +1892,21 @@ async function handleChatSdkMessage(
             workflowErrorDeliveries = mergeDurableSteerErrorDeliveries(previous?.message?.errorDeliveries, [currentErrorDelivery])
             reclaimedEntry = previous
           } else if (previous?.message?.input) {
-            await state.state.enqueue(
-              steerQueue,
-              // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
-              {
-                enqueuedAt: Date.now(),
-                expiresAt: Number.MAX_SAFE_INTEGER,
-                message: {
-                  capabilities: workflowCapabilities,
-                  deliveryIds: batchDeliveryIds,
-                  errorDeliveries: [currentErrorDelivery],
-                  input: workflowInput,
-                  invokerKey: workflowInvokerKey,
-                  parsedMessageMeta: workflowInputHasParsedMessageMeta,
-                  requestUrl: workflowRequestUrl,
-                  resolvedInvoker: workflowInputHasResolvedInvoker,
-                  run: workflowRun,
-                },
-              } as never,
-              durableSteerQueueMaximum,
-            )
+            await enqueueDurableSteerEntry(state.state, steerQueue, {
+              enqueuedAt: Date.now(),
+              expiresAt: Number.MAX_SAFE_INTEGER,
+              message: {
+                capabilities: workflowCapabilities,
+                deliveryIds: batchDeliveryIds,
+                errorDeliveries: [currentErrorDelivery],
+                input: workflowInput,
+                invokerKey: workflowInvokerKey,
+                parsedMessageMeta: workflowInputHasParsedMessageMeta,
+                requestUrl: workflowRequestUrl,
+                resolvedInvoker: workflowInputHasResolvedInvoker,
+                run: workflowRun,
+              },
+            })
             reclaimingDeliveryQueued = true
             reclaimedMessage = previous.message
             reclaimedEntry = previous
@@ -2014,7 +1977,7 @@ async function handleChatSdkMessage(
             message: {
               capabilities: workflowCapabilities,
               claimId: workflowClaimId,
-              // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
+              // SAFETY: workflowSteer.deliveryIds is populated from string delivery IDs on the steer binding.
               deliveryIds: Array.isArray(workflowSteer?.deliveryIds) ? (workflowSteer.deliveryIds as string[]) : [],
               errorDeliveries: workflowErrorDeliveries,
               input: workflowInput,
@@ -2028,15 +1991,9 @@ async function handleChatSdkMessage(
               ...(workflowSettlementStatus ? { settlementStatus: workflowSettlementStatus } : {}),
             },
           }
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-          await state.state.enqueue(durableSteerPendingQueue(steerQueue), steerPending as never, 1)
+          await enqueueDurableSteerEntry(state.state, durableSteerPendingQueue(steerQueue), steerPending, 1)
           steerPendingPersisted = true
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-          if (
-            reclaimedEntry &&
-            // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-            !(await requireAtomicAgentStateQueue(state.state).queueReplaceHead(steerQueue, reclaimedEntry as never, [], durableSteerQueueMaximum))
-          ) {
+          if (reclaimedEntry && !(await replaceDurableSteerQueueHead(state.state, steerQueue, reclaimedEntry, []))) {
             throw agentDiagnostics.AGENT_R0825({ message: "[vitehub] Durable steered Channel delivery queue changed while ownership was being reclaimed." })
           }
         }
@@ -2047,8 +2004,7 @@ async function handleChatSdkMessage(
         const workflowStartInput = workflowInputHasParsedMessageMeta
           ? restoreParsedAgentMessageMeta(agent, workflowInput, workflowRun, workflowInputHasParsedMessageMeta)
           : workflowInput
-        // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-        await runAgentWithContext(agent as never, workflowRunContext as never, workflowStartInput as never)
+        await runRouteAgentWithContext(agent, workflowRunContext, workflowStartInput)
         durableHandoff = true
         if (steerStartOwnershipLost && steerLock && !(await state.state.extendLock(steerLock, steerTtlMs))) {
           throw agentDiagnostics.AGENT_R0827({ message: "[vitehub] Durable steered Channel delivery lost ownership while its Agent Workflow was starting." })
@@ -2154,12 +2110,10 @@ async function handleChatSdkMessage(
                     const stopRecoveryHeartbeat = startWebhookLockHeartbeat(state.state, recoveredLock, steerTtlMs, () => undefined)
                     try {
                       recoveryStartAttempts++
-                      // SAFETY: The owning Agent runtime boundary creates these values with the internal startup contract.
                       const recoveryStartInput = workflowInputHasParsedMessageMeta
                         ? restoreParsedAgentMessageMeta(agent, recoveryInput, workflowRun, workflowInputHasParsedMessageMeta)
                         : recoveryInput
-                      // SAFETY: recovery reuses the input and context accepted by this Agent's initial run.
-                      await runAgentWithContext(agent as never, workflowRunContext as never, recoveryStartInput as never)
+                      await runRouteAgentWithContext(agent, workflowRunContext, recoveryStartInput)
                       return
                     } catch (recoveryError) {
                       if (isAmbiguousAgentWorkflowStartFailure(recoveryError)) return
@@ -2191,12 +2145,10 @@ async function handleChatSdkMessage(
           if (recoveredScopeOwnership) {
             steerStartOwnershipLost = false
             try {
-              // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
               const recoveredWorkflowInput = workflowInputHasParsedMessageMeta
                 ? restoreParsedAgentMessageMeta(agent, workflowInput, workflowRun, workflowInputHasParsedMessageMeta)
                 : workflowInput
-              // SAFETY: ownership recovery reuses the input and context accepted by this Agent's initial run.
-              await runAgentWithContext(agent as never, workflowRunContext as never, recoveredWorkflowInput as never)
+              await runRouteAgentWithContext(agent, workflowRunContext, recoveredWorkflowInput)
               durableHandoff = true
             } catch (retryError) {
               if (isAmbiguousAgentWorkflowStartFailure(retryError)) {
@@ -2263,12 +2215,10 @@ async function handleChatSdkMessage(
                 retainSteerStartOwnership = true
                 durableHandoff = true
                 try {
-                  // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
                   const settlementRetryInput = workflowInputHasParsedMessageMeta
                     ? restoreParsedAgentMessageMeta(agent, workflowInput, workflowRun, workflowInputHasParsedMessageMeta)
                     : workflowInput
-                  // SAFETY: settlement retry reuses the input and context accepted by this Agent's initial run.
-                  await runAgentWithContext(agent as never, workflowRunContext as never, settlementRetryInput as never)
+                  await runRouteAgentWithContext(agent, workflowRunContext, settlementRetryInput)
                 } catch (retryError) {
                   if (!isAmbiguousAgentWorkflowStartFailure(retryError)) {
                     detachAgentChannelDelivery(delivery)
@@ -2293,12 +2243,10 @@ async function handleChatSdkMessage(
                 }
                 steerPending = failedPending
                 try {
-                  // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
                   const settlementRetryInput = workflowInputHasParsedMessageMeta
                     ? restoreParsedAgentMessageMeta(agent, workflowInput, workflowRun, workflowInputHasParsedMessageMeta)
                     : workflowInput
-                  // SAFETY: this terminal settlement path reuses the input and context accepted by the initial run.
-                  await runAgentWithContext(agent as never, workflowRunContext as never, settlementRetryInput as never)
+                  await runRouteAgentWithContext(agent, workflowRunContext, settlementRetryInput)
                 } catch (retryError) {
                   if (!isAmbiguousAgentWorkflowStartFailure(retryError)) {
                     detachAgentChannelDelivery(delivery)
@@ -2413,13 +2361,11 @@ async function handleChatSdkMessage(
       await enforceChatInvocationTimeout(
         (async () => {
           const result = bufferedDelivery
-            ? // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
-              await streamAgentInline(agent as never, inlineRunContext as never, invocationInput as never, {
+            ? await streamRouteAgentInline(agent, inlineRunContext, invocationInput, {
                 output: "events",
               })
-            : // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-              await runAgentInline(agent as never, inlineRunContext as never, invocationInput as never)
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+            // SAFETY: runAgentInline erases the route agent, inline context, and invocation input generics.
+            : await runAgentInline(agent as never, inlineRunContext as never, invocationInput as never)
           const text = formatChannelCitationText(stripEchoedChatMessageMetadata(await collectAgentOutput(result, progress?.update, (toolResult) => toolResults.push(toolResult))))
           if (!bufferedDelivery && text) {
             await deliverPrimaryChatReply(chatFinish, async () => {
@@ -2458,8 +2404,7 @@ async function handleChatSdkMessage(
     } else {
       await enforceChatInvocationTimeout(
         (async () => {
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-          const result = streamAgentInline(agent as never, inlineRunContext as never, invocationInput as never, {
+          const result = streamRouteAgentInline(agent, inlineRunContext, invocationInput, {
             output: "events",
           })
           try {
@@ -2620,7 +2565,7 @@ function createChatSdkMessageThread(
     logger: chat.getLogger(),
     stateAdapter: state,
     streamingUpdateIntervalMs: options?.loading?.intervalMs ?? chatSdkOption<number>(options, "streamingUpdateIntervalMs"),
-    // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
+    // SAFETY: chatThreadHistoryCache returns the private Chat SDK thread history adapter expected by ThreadImpl.
     threadHistory: chatThreadHistoryCache(source) as never,
   })
   return recorder ? recordTranscriptsOfThread(created, recorder, message.userKey ?? null) : created
@@ -3074,7 +3019,7 @@ async function readChannelConversation(
     while (true) {
       const next = await boundedChannelHistoryOperation(() => historyIterator.next(), input.signal)
       if (!next || typeof next !== "object" || !("done" in next)) throw agentDiagnostics.AGENT_R0837({ message: "Channel history provider returned an invalid result." })
-      // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+      // SAFETY: historyIterator yields ChatSdkMessage iterator results once validated for the done property.
       const result = next as IteratorResult<ChatSdkMessage>
       if (result.done) {
         completed = true
@@ -3141,7 +3086,7 @@ async function createChannelHistoryResponse(
   const channelId = registration.channelId || registration.id || registration.provider
   const channel = agentChannelOptions(agent)[channelId]
   if (channel?.history) return createCollectionChannelHistoryResponse(agent, context, channelId, channel.history, request)
-  // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
+  // SAFETY: Parsed JSON request body is validated for a string threadId on the next line.
   const body = (await request.json().catch(() => undefined)) as { threadId?: unknown } | undefined
   if (!body || typeof body.threadId !== "string" || !body.threadId.trim()) {
     return createBadRequest("Channel history export requires threadId.")
@@ -3264,7 +3209,7 @@ async function channelTaskTarget(
       ? agentDiagnostics.AGENT_CHANNEL_TASK_TRIGGER_AMBIGUOUS({ channel, task, triggers: declaring.map(trigger => trigger.id).join(", ") })
       : agentDiagnostics.AGENT_CHANNEL_TASK_UNDECLARED({ channel, task, ...(triggerName === undefined ? {} : { trigger: triggerName }) })
   }
-  // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+  // SAFETY: Exactly one declaring trigger matched above and came from this route's resolved triggers.
   const trigger = declaring[0] as ResolvedAgentTriggerDefinition<ViteAgentRouteRuntimeConfig>
   const registrations = (await agentWebhookRegistrations(agent, context)).filter(match => match.registration.channelId === channel)
   const match = registrations.find(candidate => candidate.trigger.id === trigger.id) ?? registrations[0]
@@ -3354,8 +3299,7 @@ function createChannelTaskQueue(
       return { deliveryId, notBefore: options.notBefore, runId }
     }),
     trigger: (channel, triggerName, input) => withContext(async (context) => {
-      // SAFETY: The owning Agent runtime boundary creates these values with the asserted route contract.
-      const triggers = await resolveAgentTriggers(agent as never, context as never)
+      const triggers = await resolveRouteAgentTriggers(agent, context)
       const handlerEvent = !Object.hasOwn(triggers, `${channel}.${triggerName}`) && Object.hasOwn(triggers, `${channel}.${channelHandlerTriggerName}`)
         && Object.hasOwn(triggers[`${channel}.${channelHandlerTriggerName}`]!.tasks ?? {}, triggerName)
       const triggerId = `${channel}.${handlerEvent ? channelHandlerTriggerName : triggerName}`
@@ -3621,9 +3565,9 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
         try {
           const input = createAgentWebhookTriggerInput(request, registration, rawBody)
           const invocation = await resolveAgentTriggerInvocationWithResolvedContext(
-            // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+            // SAFETY: Webhook trigger invocation resolution erases the route agent generic boundary.
             agent as never,
-            // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+            // SAFETY: createExecutionContext produces the resolved runtime context expected by trigger resolution.
             createExecutionContext(context as never) as never,
             trigger.id,
             input,
@@ -3910,12 +3854,9 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
               let durableHandoff = false
               await runWithRuntimeCloudflareEnv(runContext, async () => {
                 try {
-                  const result = await runAgentWithContext(
-                    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-                    executionAgent as never,
-                    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-                    runContext as never,
-                    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+                  const result = await runRouteAgentWithContext(
+                    executionAgent,
+                    runContext,
                     {
                       ...runInput,
                       context: {
@@ -3935,7 +3876,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
                               : ownershipAbort.signal,
                           }
                         : {}),
-                    } as never,
+                    },
                   )
                   if (!isWorkflowRun(result) || result.status === "completed") {
                     ran = true
@@ -4458,13 +4399,12 @@ export function createTelegramPollingRouteHandler(
         return createJsonErrorResponse(500, "Telegram polling route requires a polling Telegram Channel.")
       }
 
-      // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-      let chats = telegramPollingChats.get(agent as object)
+      // SAFETY: AgentInput is an object or function used as a WeakMap key for polling chat instances.
+      const pollingKey = agent as object
+      let chats = telegramPollingChats.get(pollingKey)
       if (!chats) {
         chats = new Map()
-        // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-        telegramPollingChats.set(agent as object, chats)
-        // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+        telegramPollingChats.set(pollingKey, chats)
       }
       const chatOptions = getAgentChatOptions(agent)
       await Promise.all(
@@ -4489,7 +4429,7 @@ export function createTelegramPollingRouteHandler(
                   context,
                   registration,
                   channelId,
-                  // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+                  // SAFETY: Telegram polling channels resolve to a Chat SDK Adapter instance.
                   adapter as Adapter,
                   getChannelChatOptions(agent, channelId, chatOptions),
                   handlerOptions,
@@ -4566,7 +4506,7 @@ export function createDiscordGatewayHandler(
             getChannelChatOptions(agent, registration.channelId, chatOptions),
             handlerOptions,
           )
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+          // SAFETY: Chat instances expose an optional initialize() hook on adapters that need gateway startup.
           await (chat as { initialize?: () => Promise<void> }).initialize?.()
           chats.push(chat)
           const webhookId = registration.id || adapterName

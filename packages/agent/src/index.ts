@@ -713,6 +713,50 @@ async function startAgentWorkflowRecovery<TPayload, TResult>(
   throw failure
 }
 
+function asAgentObjectKey(value: unknown): object {
+  // SAFETY: AgentInput values are objects or functions usable as WeakMap keys and property descriptor sources.
+  return value as object
+}
+
+function asAgentSettingsCarrier(value: unknown): { __vitehubAgentSettings?: AgentSettings, __vitehubWorkspaceAgentOptions?: AgentSettings } | undefined {
+  // SAFETY: Agent definitions store normalized settings under private __vitehubAgentSettings and __vitehubWorkspaceAgentOptions properties.
+  return value as { __vitehubAgentSettings?: AgentSettings, __vitehubWorkspaceAgentOptions?: AgentSettings } | undefined
+}
+
+function asAgentDefinitionBoundary<TRuntimeConfig extends AgentRuntimeConfig, CALL_OPTIONS, TOutput>(
+  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput, CALL_OPTIONS>,
+): AgentDefinition<TRuntimeConfig, CALL_OPTIONS, any, any, TOutput> {
+  // SAFETY: hasAgentDefinition checks establish that agent conforms to AgentDefinition for this invocation.
+  return asUnknownBoundary(agent) as AgentDefinition<TRuntimeConfig, CALL_OPTIONS, any, any, TOutput>
+}
+
+function asObservedHooks(hooks: unknown): AgentHookObserverHooks | undefined {
+  // SAFETY: Agent hook maps conform to AgentHookObserverHooks at the invocation boundary.
+  return hooks as AgentHookObserverHooks | undefined
+}
+
+function asUIMessageStreamMethod(result: { toUIMessageStream: () => ReadableStream<unknown> }): (...args: unknown[]) => ReadableStream<unknown> {
+  // SAFETY: isUIMessageStreamResult guarantees toUIMessageStream accepts forwarded stream options.
+  return result.toUIMessageStream as (...args: unknown[]) => ReadableStream<unknown>
+}
+
+function maybeTraceUnknownStream<TRuntimeConfig extends AgentRuntimeConfig, CALL_OPTIONS>(
+  stream: AsyncIterable<unknown>,
+  invocation: InvocationRunContext<TRuntimeConfig, CALL_OPTIONS>,
+) {
+  // SAFETY: Runtime agent stream iterables yield normalized StreamEvent chunks.
+  return maybeTraceAgentStream(stream as AsyncIterable<StreamEvent>, invocation)
+}
+
+function isExclusiveAgentRuntimeContext(context: AgentRuntimeContext): boolean {
+  // SAFETY: Replay sets this private boolean marker on its runtime; other runtimes may omit it.
+  return (context as AgentRuntimeContext & { [exclusiveAgentInvocation]?: boolean })[exclusiveAgentInvocation] === true
+}
+
+function isReadableStreamWithReader(value: unknown): boolean {
+  return typeof value === "object" && value !== null && "getReader" in value && typeof value.getReader === "function"
+}
+
 async function getAgentWorkflowClient<
   TRuntimeConfig extends AgentRuntimeConfig,
   CALL_OPTIONS,
@@ -723,11 +767,11 @@ async function getAgentWorkflowClient<
   reuseRegistry: boolean,
   recovery = false,
 ): Promise<WorkflowClient<AgentWorkflowInvocationPayload<CALL_OPTIONS>, AgentWorkflowOutput<TOutput>>> {
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-  const handles = agentWorkflowHandles.get(agent as object) || new Map<string, WorkflowClient<AgentWorkflowInvocationPayload, unknown>>()
+  const agentKey = asAgentObjectKey(agent)
+  const handles = agentWorkflowHandles.get(agentKey) || new Map<string, WorkflowClient<AgentWorkflowInvocationPayload, unknown>>()
   const cacheKey = `${reuseRegistry ? "registry" : "inline"}:${name}`
   const existing = handles.get(cacheKey)
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+  // SAFETY: Cached handles are keyed by agent and name so their payload and output generics match this call.
   if (existing) return existing as WorkflowClient<AgentWorkflowInvocationPayload<CALL_OPTIONS>, AgentWorkflowOutput<TOutput>>
 
   const { useWorkflow } = await loadAgentWorkflowModule()
@@ -749,7 +793,7 @@ async function getAgentWorkflowClient<
       ...(recovery ? { internalAgentInvocationRecovery: true } : { internalAgentWorkflow: true }),
       async run(event, step) {
         const { runAgentWorkflowDefinition } = await import("./runtime/workflow.ts")
-        // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+        // SAFETY: Workflow execution erases the Agent and inline runner generics across the workflow registry boundary.
         return await runAgentWorkflowDefinition(agent as never, { ...event, step }, runAgentInlineWithContext as never)
       },
     }
@@ -759,10 +803,9 @@ async function getAgentWorkflowClient<
   // SAFETY: The Agent Workflow registry and the registration above own this exact payload and output contract.
   const handle = useWorkflow(name) as WorkflowClient<AgentWorkflowInvocationPayload<CALL_OPTIONS>, AgentWorkflowOutput<TOutput>>
   agentWorkflowNames.add(name)
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+  // SAFETY: Workflow handle cache stores handles with erased CALL_OPTIONS and TOutput parameters.
   handles.set(cacheKey, handle as WorkflowClient<AgentWorkflowInvocationPayload, unknown>)
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-  agentWorkflowHandles.set(agent as object, handles)
+  agentWorkflowHandles.set(agentKey, handles)
   return handle
 }
 
@@ -844,8 +887,7 @@ async function runAgentAsWorkflow<
   const binding = resolveAgentWorkflowRuntimeBinding<TRuntimeConfig>(agent)
   const cloudflareEnv = context.cloudflare?.env || getActiveCloudflareEnv()
   if (!canDispatchAgentWorkflow(binding, context)) return undefined
-  // SAFETY: Replay sets this private boolean marker on its runtime; other runtimes may omit it.
-  const exclusive = (context as AgentRuntimeContext & { [exclusiveAgentInvocation]?: boolean })[exclusiveAgentInvocation] === true
+  const exclusive = isExclusiveAgentRuntimeContext(context)
   let activity = exclusive ? undefined : hasAgentDefinition(agent) ? createActiveAgentActivity(agent, context) : undefined
   let replayReserved = false
   let replayJournal: AgentInvocationJournal<TRuntimeConfig> | undefined
@@ -920,7 +962,7 @@ async function runAgentAsWorkflow<
     workflowRuntimeState.setWorkflowRuntimeConfig(workflowConfig)
   }
   if ("discoveryDefault" in binding && context.agentIdentity) {
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+    // SAFETY: withAgentIdentityOwner attaches the owning agent under agentIdentityOwner on the runtime context.
     const owner = (context as AgentRuntimeContext & { [agentIdentityOwner]?: object })[agentIdentityOwner]
     if (owner && owner !== agent) return undefined
   }
@@ -975,7 +1017,7 @@ async function runAgentAsWorkflow<
     ...(context.agentIdentity ? { agentIdentity: context.agentIdentity } : {}),
     ...(invocationName ? { journalAgentName: invocationName } : {}),
     ...(Object.keys(workflowCapabilities).length ? { capabilities: workflowCapabilities } : {}),
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+    // SAFETY: cloneWorkflowJsonValue preserves the normalized AgentRunInput shape for CALL_OPTIONS.
     input: cloneWorkflowJsonValue(workflowInput) as AgentRunInput<CALL_OPTIONS>,
     callerAbortSignal: agentInvocationCallerAbortSignal(input),
     ...(context.request ? { requestUrl: context.request.url } : {}),
@@ -1067,7 +1109,7 @@ async function runAgentAsWorkflow<
       workflowRunId ? { id: workflowRunId } : {},
     ))
     if (error) throw error
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+    // SAFETY: The started workflow run produces AgentWorkflowOutput<TOutput> for this handle.
     run = started as AgentWorkflowRun<AgentWorkflowOutput<TOutput>>
   }
   catch (error) {
@@ -1185,20 +1227,17 @@ function createSyntheticWorkspaceRun<
     try {
       context = { ...context, input: invocationInput }
       release = await acquireAgentCapacity(definition, invocationInput.abortSignal)
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+      // SAFETY: resolveAgentForRun accepts the synthetic workspace agent definition across erased generics.
       const adapter = await resolveAgentForRun<TRuntimeConfig, CALL_OPTIONS>(definition as never, context)
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+      // SAFETY: createAgentInvocationContext accepts the synthetic workspace definition and context across erased generics.
       const invocationContext = await createAgentInvocationContext(definition as never, context as never, context.input, "run", undefined, undefined, undefined, executionBudget)
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+      // SAFETY: adapter.generate accepts the normalized adapter run context for this synthetic workspace run.
       const result = await adapter.generate(toAgentAdapterRunContext(invocationContext) as never)
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-      const textOutput = typeof result === "object" && result && "text" in result && typeof (result as { text?: unknown }).text === "string"
-        // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-        ? (result as { text: string }).text
+      const textOutput = typeof result === "object" && result && "text" in result && typeof result.text === "string"
+        ? result.text
         : undefined
       if (textOutput !== undefined && result && typeof result === "object") {
         const eagerStreams: AsyncIterable<unknown>[] = []
-        // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
         for (const property of ["stream", "fullStream", "textStream"] as const) {
           let descriptor: PropertyDescriptor | undefined
           for (let owner: object | null = result; owner && !descriptor; owner = Object.getPrototypeOf(owner))
@@ -1225,8 +1264,7 @@ function createSyntheticWorkspaceRun<
         })
         budgetDeferred = true
         release = undefined
-        // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-        return typeof (output as ReadableStream<unknown>).getReader === "function"
+        return isReadableStreamWithReader(output)
           ? toReadableAsyncIterableStream(streamed)
           : streamed
       }
@@ -1254,8 +1292,7 @@ function createSyntheticWorkspaceRun<
             abortSignal: context.input.abortSignal,
             cancelOnAbort: source.cancel,
           })
-          // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-          const preserved = typeof (stream as ReadableStream<unknown>).getReader === "function"
+          const preserved = isReadableStreamWithReader(stream)
             ? toReadableAsyncIterableStream(wrapped)
             : wrapped
           preservedStreams.set(stream, preserved)
@@ -1265,7 +1302,6 @@ function createSyntheticWorkspaceRun<
         let hasStreamSurface = false
         let unresolvedLazyStreamSurfaces = 0
         try {
-          // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
           for (const property of ["stream", "fullStream", "textStream"] as const) {
             let descriptor: PropertyDescriptor | undefined
             for (let owner: object | null = output; owner && !descriptor; owner = Object.getPrototypeOf(owner))
@@ -1313,8 +1349,7 @@ function createSyntheticWorkspaceRun<
           if (isUIMessageStreamResult(output)) {
             hasStreamSurface = true
             unresolvedLazyStreamSurfaces++
-            // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-            const toUIMessageStream = output.toUIMessageStream as (...args: unknown[]) => ReadableStream<unknown>
+            const toUIMessageStream = asUIMessageStreamMethod(output)
             let uiMessageStreamResolved = false
             descriptors.toUIMessageStream = {
               configurable: true,
@@ -1370,17 +1405,17 @@ function createWorkspaceAgentDefinition<
   options: WorkspaceAgentOptions<TRuntimeConfig, Name, CALL_OPTIONS, TInvokerProfile, AgentInvocationContextValues, AgentCapabilitiesInput<TRuntimeConfig, Name, CALL_OPTIONS> | undefined, TOutput>,
   validatedChannels?: AgentChannels<TRuntimeConfig>,
 ): WorkspaceAgentDefinition<TRuntimeConfig, Name, CALL_OPTIONS, TInvokerProfile, AgentInvocationContextValues, AgentCapabilitiesInput<TRuntimeConfig, Name, CALL_OPTIONS> | undefined, TOutput> {
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-  const workspaceDefinition = workspaceDefinitionFromOptions(asUnknownBoundary(options) as WorkspaceAgentOptions<AgentRuntimeConfig, Name>)
+  // SAFETY: Workspace agent options widen TRuntimeConfig to AgentRuntimeConfig for workspace definition extraction.
+  const workspaceOptions = asUnknownBoundary(options) as WorkspaceAgentOptions<AgentRuntimeConfig, Name>
+  const workspaceDefinition = workspaceDefinitionFromOptions(workspaceOptions)
   if (Array.isArray(options.capabilities)) {
     validateAgentCapabilityComposition(options.capabilities, {
       driverKind: normalizeAgentDriver(options).kind,
       hasWorkspace: true,
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-      workspaceMode: workspaceModeFromOptions(asUnknownBoundary(options) as WorkspaceAgentOptions<AgentRuntimeConfig, Name>),
+      workspaceMode: workspaceModeFromOptions(workspaceOptions),
     })
   }
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+  // SAFETY: defineBaseAgent constructs the base Agent definition that is augmented with workspace properties below.
   const definition = defineBaseAgent<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, TOutput>({
     ...options,
     description: options.description,
@@ -1401,7 +1436,7 @@ function createWorkspaceAgentDefinition<
   return definition
 }
 
-// SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+// SAFETY: defineAgentDefinition implements all overloads of DefineAgent via runtime option dispatch.
 const defineAgentDefinition: DefineAgent = ((options: unknown) => {
   // SAFETY: The layer owner only supplies settings from an existing Agent Definition.
   const configured = createConfiguredAgentDefinition(options, settings => defineAgentDefinition(settings as never))
@@ -1409,7 +1444,7 @@ const defineAgentDefinition: DefineAgent = ((options: unknown) => {
   if (isRuntimeRecord(options) && Array.isArray(options.channels)) {
     options = { ...options, channels: normalizeAgentChannels(options.channels) }
   }
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+  // SAFETY: resolveAgentLayerOptions returns merged plain AgentSettings for this definition.
   const agentOptions = resolveAgentLayerOptions(options, settings => {
     const channels = normalizeAgentChannels(settings.channels)
     settings.channels = channels
@@ -1444,7 +1479,7 @@ const defineAgentDefinition: DefineAgent = ((options: unknown) => {
             : "read",
         },
       })
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+    // SAFETY: Normalized non-workspace AgentSettings satisfy defineBaseAgent's options contract.
     : defineBaseAgent(normalizedOptions as never)
   return rememberAgentLayerOptions(definition, normalizedOptions, agentOptions)
 }) as DefineAgent
@@ -1497,8 +1532,7 @@ export const defineAgent: DefineAgent = ((options: Parameters<DefineAgent>[0]) =
 
 export function agentWithColocatedInstructions<Agent>(agent: Agent, instructions?: string): Agent {
   if (instructions === undefined || !hasAgentDefinition(agent)) return agent
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-  const settings = (agent as AgentDefinition & { __vitehubAgentSettings?: AgentSettings }).__vitehubAgentSettings
+  const settings = asAgentSettingsCarrier(agent)?.__vitehubAgentSettings
   if (!settings) return agent
   const driver = normalizeAgentDriver(settings)
   if (driver.kind === "run" || driver.kind === "ask" || driver.kind === "external") return agent
@@ -1523,7 +1557,7 @@ export function agentWithColocatedInstructions<Agent>(agent: Agent, instructions
     : undefined
   if (template ? template.content !== undefined : configured !== undefined || (settings.workspace && driver.kind !== "provider")) return agent
   const resolvedInstructions = template ? { ...template, content: instructions } : instructions
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+  // SAFETY: Extending agent with default instructions preserves its Agent type contract.
   const definition = defineAgent({
     extends: agent,
     name: settings.name,
@@ -1533,8 +1567,9 @@ export function agentWithColocatedInstructions<Agent>(agent: Agent, instructions
 }
 
 function withAgentDefinitionDecorations<Agent>(agent: Agent, definition: Agent, options: { ownDriver?: boolean } = {}): Agent {
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-  const decorations = Object.getOwnPropertyDescriptors(agent as object)
+  const agentObject = asAgentObjectKey(agent)
+  const definitionObject = asAgentObjectKey(definition)
+  const decorations = Object.getOwnPropertyDescriptors(agentObject)
   Reflect.deleteProperty(decorations, agentLayerMetadata)
   delete decorations.__vitehubAgentSettings
   delete decorations.__vitehubWorkspaceAgentOptions
@@ -1558,18 +1593,13 @@ function withAgentDefinitionDecorations<Agent>(agent: Agent, definition: Agent, 
   Reflect.deleteProperty(decorations, baseAgentDriver)
   Reflect.deleteProperty(decorations, channelDriverSourceSymbol)
   Reflect.deleteProperty(decorations, baseAgentDefinitionResolve)
-  if (
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-    (agent as AgentDefinition & { [baseAgentDefinitionResolve]?: unknown }).resolve
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-    === (agent as AgentDefinition & { [baseAgentDefinitionResolve]?: unknown })[baseAgentDefinitionResolve]
-  ) {
+  // SAFETY: Base definitions store their original resolve reference under baseAgentDefinitionResolve.
+  const baseResolveHolder = agent as AgentDefinition & { [baseAgentDefinitionResolve]?: unknown }
+  if (baseResolveHolder.resolve === baseResolveHolder[baseAgentDefinitionResolve]) {
     delete decorations.resolve
   }
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-  Object.setPrototypeOf(definition as object, Object.getPrototypeOf(agent as object))
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-  Object.defineProperties(definition as object, decorations)
+  Object.setPrototypeOf(definitionObject, Object.getPrototypeOf(agentObject))
+  Object.defineProperties(definitionObject, decorations)
   Object.defineProperty(definition, agentDefinitionSourceSymbol, { configurable: true, value: agent })
   return definition
 }
@@ -1580,7 +1610,7 @@ function agentForInvocationChannel<Agent extends { channels?: unknown }>(
   input: Pick<AgentRunInput, "context">,
 ): Agent {
   if (!agent.channels) return agent
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+  // SAFETY: Normalized Agent definitions expose channels as AgentChannels<AgentRuntimeConfig>.
   const channelDriver = activeAgentChannel(agent.channels as AgentChannels<AgentRuntimeConfig>, createAgentInvocationContextStore(input.context), context.run)?.channel.driver
   return channelDriver ? agentForChannelDriver(agent, channelDriver) : agent
 }
@@ -1589,20 +1619,19 @@ const channelDriverAgents = new WeakMap<object, WeakMap<object, unknown>>()
 setChannelDriverAgentDeriver(agentForChannelDriver)
 
 function agentForChannelDriver<Agent>(agent: Agent, channelDriver: AgentDriver): Agent {
-  const source = agent as object
+  const source = asAgentObjectKey(agent)
   let derivedByDriver = channelDriverAgents.get(source)
   if (!derivedByDriver) channelDriverAgents.set(source, derivedByDriver = new WeakMap())
   const cached = derivedByDriver.get(channelDriver)
   if (cached) return cached as Agent
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-  const workspaceOptions = (agent as { __vitehubWorkspaceAgentOptions?: AgentSettings }).__vitehubWorkspaceAgentOptions
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-  const settings = workspaceOptions ?? (agent as { __vitehubAgentSettings?: AgentSettings }).__vitehubAgentSettings
+  const settingsCarrier = asAgentSettingsCarrier(agent)
+  const workspaceOptions = settingsCarrier?.__vitehubWorkspaceAgentOptions
+  const settings = workspaceOptions ?? settingsCarrier?.__vitehubAgentSettings
   if (!settings) return agent
   const driver = mergeAgentChannelDriver(settings.driver, channelDriver)
   const channels = normalizeAgentChannels(settings.channels)
   const options = { ...settings, channels, driver }
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+  // SAFETY: Rebuilding the definition with a merged channel driver preserves the Agent type contract.
   const definition = (workspaceOptions ? createWorkspaceAgentDefinition(options as never, channels) : defineBaseAgent(options as never, channels)) as Agent
   const derived = withAgentDefinitionDecorations(agent, definition, { ownDriver: true })
   Object.defineProperty(derived, channelDriverSourceSymbol, { value: agent })
@@ -1615,7 +1644,7 @@ async function resolveAgent<TContext extends AgentRuntimeContext>(
   context: TContext,
 ): Promise<AgentAdapter> {
   if (hasAgentDefinition(agent)) {
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+    // SAFETY: agent.resolve accepts the caller's TContext across erased runtime-config generics.
     return await agent.resolve(context as never)
   }
 
@@ -1630,18 +1659,18 @@ async function resolveAgentForRun<
   context: AgentRuntimeContext<TRuntimeConfig>,
 ): Promise<AgentAdapter<CALL_OPTIONS>> {
   if (hasAgentDefinition(agent)) {
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+    // SAFETY: Base Agent definitions expose the internal baseAgentResolve hook before capability tool wrapping.
     const resolver = (agent as AgentDefinitionWithBaseResolve<TRuntimeConfig, CALL_OPTIONS>)[baseAgentResolve]
     if (resolver) return await resolver(context)
   }
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+  // SAFETY: Fallback resolveAgent produces an adapter matching this run's CALL_OPTIONS.
   return await resolveAgent(agent, context) as AgentAdapter<CALL_OPTIONS>
 }
 
 /** Load an Agent Definition from the generated registry by its discovered name. */
 export async function loadAgent<TContext extends AgentRuntimeContext>(
   name: string,
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+  // SAFETY: The default generated agentRegistry stores modules compatible with the requested TContext.
   registry: AgentRegistry<TContext> = agentRegistry as AgentRegistry<TContext>,
 ): Promise<AgentInput<TContext>> {
   const loader = Object.hasOwn(registry, name) ? registry[name] : undefined
@@ -1836,7 +1865,7 @@ async function createAgentInvocationContext<
         trace: resolvedContext.trace || { id: createTraceId(context.run) },
         traceLog: resolvedContext.traceLog || createTraceEventLog(),
   }
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+  // SAFETY: Agent definitions carry internal baseAgent symbols from defineBaseAgent.
   const internalDefinition = definition as AgentDefinitionWithBaseResolve<TRuntimeConfig, CALL_OPTIONS> | undefined
   const capabilitiesResolver = internalDefinition?.[baseAgentCapabilitiesResolver]
   const activeChannelContext = activeAgentChannel(definition?.channels, invocationContext, context.run)
@@ -1883,8 +1912,7 @@ async function createAgentInvocationContext<
       invocationContext,
       activeChannel,
     )
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-    const colocatedSkills = (definition as AgentDefinitionWithBaseResolve<TRuntimeConfig, CALL_OPTIONS> | undefined)?.[colocatedAgentSkillsSymbol]
+    const colocatedSkills = internalDefinition?.[colocatedAgentSkillsSymbol]
     invocationContext.set(colocatedAgentSkillsContextKey, colocatedSkills, { overwrite: true })
     invoker = await resolveAgentInvoker(
       definition?.invoker,
@@ -1898,9 +1926,9 @@ async function createAgentInvocationContext<
       await invocationJournal?.setAnnotations(run.annotations)
       context = { ...context, run }
     }
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+    // SAFETY: Workspace Agent definitions expose __vitehubWorkspaceAgentOptions alongside AgentDefinition fields.
     const workspaceDefinition = definition as Partial<WorkspaceAgentDefinition<TRuntimeConfig>> | undefined
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+    // SAFETY: __vitehubWorkspaceAgentOptions widens TRuntimeConfig to AgentRuntimeConfig for workspace resolution.
     const workspaceOptions = workspaceDefinition?.__vitehubWorkspaceAgentOptions as WorkspaceAgentOptions<AgentRuntimeConfig> | undefined
     const driverKind = internalDefinition?.[baseAgentDriverKind] || "model"
     if (driverKind === "provider" && input.timeout !== undefined) {
@@ -1949,7 +1977,7 @@ async function createAgentInvocationContext<
     const agentCapabilities = definition?.capabilities || []
     const accessSource = agentCapabilities[0]?.id === "access" ? agentCapabilities : channelCapabilities
     const leadingAccess = accessSource[0]?.id === "access" ? accessSource.slice(0, 1) : []
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+    // SAFETY: Normalized capability definitions preserve this Agent's TRuntimeConfig parameter.
     const resolvedCapabilityDefinitions = normalizeCapabilities([
       ...leadingAccess,
       ...invocationResolvedCapabilities,
@@ -2026,10 +2054,10 @@ async function createAgentInvocationContext<
       : undefined
     const workspace = baseWorkspace
     const capabilityOptions = resolvedCapabilityDefinitions.length
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+      // SAFETY: Capability resolution accepts Agent hooks across erased generic parameters.
       ? { capabilities: resolvedCapabilityDefinitions, hooks: definition?.hooks as never }
       : undefined
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+    // SAFETY: baseAgentModel stores the model resolver parameterized by this Agent's TRuntimeConfig.
     const agentModel = internalDefinition?.[baseAgentModel] as AgentModelResolver<TRuntimeConfig> | undefined
     const agentDriver = internalDefinition?.[baseAgentDriver]
     // SAFETY: agentForChannelDriver stores the Agent Definition that a Channel Driver copy derives from.
@@ -2085,7 +2113,7 @@ async function createAgentInvocationContext<
     if (readiness?.readiness === "unavailable" && !readiness.stale) {
       throw readProviderStatusError(readiness) ?? agentDiagnostics.AGENT_R0726({ message: readiness.reason || "The provider is unavailable." })
     }
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+    // SAFETY: resolveAgentCapabilities erases workspace facade generics at the capability runtime boundary.
     const preparingCapabilities = resolveAgentCapabilities(capabilityOptions, runtimeContext, input, workspace as never, workspaceMode, {
       context: invocationContext,
       executionBudget,
@@ -2096,7 +2124,7 @@ async function createAgentInvocationContext<
       definitionModel: channelSource?.[baseAgentModel],
       invocationKind,
       invoker,
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+      // SAFETY: Capability resolution accepts agentModel across erased runtime-config generics.
       model: agentModel as never,
       resolveCapabilityCli,
       trackInputData: internalDefinition?.[baseAgentData] !== undefined,
@@ -2135,12 +2163,11 @@ async function createAgentInvocationContext<
     const inputHook = definition?.hooks?.["agent:input"]
     let intercepted: { value: unknown } | undefined
     if ((inputHook || intercept) && !capabilities.response) {
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-      const observedHooks = definition?.hooks as AgentHookObserverHooks | undefined
+      const observedHooks = asObservedHooks(definition?.hooks)
       const hookContext = () => ({
         ...callbackContext,
         context: invocationContext,
-        // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+        // SAFETY: Input hook receives the capability-resolved input with the caller's CALL_OPTIONS generic.
         input: capabilities.input as AgentRunInput<CALL_OPTIONS>,
         invoker,
         run: context.run,
@@ -2239,13 +2266,13 @@ async function createAgentInvocationContext<
       ? configuredWorkspace.commit
       : undefined
     const workspaceInstructions = workspaceOptions && activeWorkspace
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+      // SAFETY: activeWorkspace is defined when resolving workspace default instructions.
       ? await resolveWorkspaceAgentDefaultInstructions(workspaceOptions, activeWorkspace as ReadonlyWorkspaceFacade)
       : undefined
     const channelInstructions = resolveChatMessageContextInstructions(invocationContext, invoker, capabilities.messages)
     const instructions = [workspaceInstructions, channelInstructions].filter(value => value !== undefined).join("\n\n") || undefined
     const workspaceInstructionBindings = activeWorkspaceDefinition
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+      // SAFETY: activeWorkspace conforms to ReadonlyWorkspaceFacade when present for instruction bindings.
       ? await resolveWorkspaceInstructionBindings(activeWorkspaceDefinition, activeWorkspace as ReadonlyWorkspaceFacade | undefined)
       : undefined
 
@@ -2262,8 +2289,7 @@ async function createAgentInvocationContext<
     for (const contribution of capabilities.registries.telemetryMetadata) {
       addCapabilityTelemetryMetadata(contribution.capabilityId, contribution.metadata)
     }
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-    const settings = (definition as AgentDefinition & { __vitehubAgentSettings?: AgentSettings } | undefined)?.__vitehubAgentSettings
+    const settings = asAgentSettingsCarrier(definition)?.__vitehubAgentSettings
     const configuredDriver = settings ? normalizeAgentDriver(settings) : undefined
     const toolOwners = new Map(capabilities.driverContributions
       .filter(contribution => contribution.kind === "Capability tools")
@@ -2341,16 +2367,15 @@ async function createAgentInvocationContext<
       finishDeliveryEffectProviders: capabilities.registries.finishDeliveryEffectProviders,
       finishDeliveryReminderProviders: capabilities.registries.finishDeliveryReminderProviders,
       finishExtensionProviders: capabilities.registries.finishExtensionProviders,
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+      // SAFETY: agent:error hook is type-erased across generic runtime config and call options.
       errorHook: definition?.hooks?.["agent:error"] as never,
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+      // SAFETY: agent:finish hook is type-erased across generic runtime config and call options.
       finishHook: definition?.hooks?.["agent:finish"] as never,
       hasCapabilityCleanup: capabilities.hasCloseCallbacks,
       handledResponse: capabilities.response,
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-      hooks: definition?.hooks as AgentHookObserverHooks | undefined,
+      hooks: asObservedHooks(definition?.hooks),
       intercepted,
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+      // SAFETY: Invocation context stores the capability-resolved input with the caller's CALL_OPTIONS generic.
       input: capabilities.input as AgentRunInput<CALL_OPTIONS>,
       instructions,
       invoker,
@@ -2364,7 +2389,7 @@ async function createAgentInvocationContext<
       providerTools: capabilities.registries.providerTools,
       run: context.run,
       runtimeContext,
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+      // SAFETY: startTask is assigned a Promise<void> once the invocation starts running.
       startTask: undefined as Promise<void> | undefined,
       startedAt,
       telemetry: capabilities.registries.telemetry,
@@ -2478,8 +2503,7 @@ async function executeAgentInvocationWithCapacityLease<
 ): Promise<Response | AsyncIterable<StreamEvent> | unknown> {
   const customRun = hasCustomRun<TRuntimeConfig, CALL_OPTIONS>(agent)
   const definition = hasAgentDefinition(agent)
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-    ? asUnknownBoundary(agent) as AgentDefinition<TRuntimeConfig, CALL_OPTIONS, any, any, TOutput>
+    ? asAgentDefinitionBoundary<TRuntimeConfig, CALL_OPTIONS, TOutput>(agent)
     : undefined
   const invocation = preparedInvocation
     ?? await createAgentInvocationContextWithWorkflowFailureDelivery(definition, context, input, options.kind, invocationJournal, options.tools, options.capabilities, executionBudget)
@@ -2543,12 +2567,12 @@ async function executeAgentInvocationWithCapacityLease<
         || invocation.context.get(progressSummaryOutputContextKey) === true
       )) {
       const stream = adapter.stream.bind(adapter)
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+      // SAFETY: adapter.stream accepts the normalized adapter run context across erased generics.
       result = await runInAgentInvocationScope(scope, () => stream(adapterContext as never))
     }
     else {
       const generate = adapter!.generate.bind(adapter)
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+      // SAFETY: adapter.generate accepts the normalized adapter run context across erased generics.
       result = await runInAgentInvocationScope(scope, () => generate(adapterContext as never))
     }
   }
@@ -2737,7 +2761,7 @@ async function executeAgentInvocationWithCapacityLease<
       : isAsyncIterable(result) && !invocation.finalOutputRenderers.length
     if (shouldRenderStream) {
       rendererSource = shouldHoldInvocationOutput() && invocation.outputRenderers.length && !isUIMessageStreamResult(result)
-        // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+        // SAFETY: The enclosing branch guarantees result is an AsyncIterable before buffering for renderers.
         ? nonBlockingPendingAsyncIterableSource(result as AsyncIterable<unknown>)
         : undefined
       result = await applyOutputRenderers(rendererSource?.stream ?? result, invocation.outputRenderers, invocation.outputExtensionProviders, outputExtensions)
@@ -2777,33 +2801,30 @@ async function executeAgentInvocationWithCapacityLease<
             && rendered === rawDriverResult)
           || invocation.finishExtensionProviders.some(provider => provider.eager))
         && shouldHoldInvocationOutput()
+      const renderedObject = typeof rendered === "object" && rendered !== null ? rendered : undefined
       if (shouldPreserveStreamResult || (options.renderOutput
         && !invocation.output
         && invocation.context.get(responseTitleFallbackContextKey) === true
         && rendered !== result
-        // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-        && (isAsyncIterable((rendered as { stream?: unknown }).stream)
-          // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-          || isAsyncIterable((rendered as { fullStream?: unknown }).fullStream)
+        && renderedObject !== undefined
+        && (("stream" in renderedObject && isAsyncIterable(renderedObject.stream))
+          || ("fullStream" in renderedObject && isAsyncIterable(renderedObject.fullStream))
           || isUIMessageStreamResult(rendered))
         && shouldHoldInvocationOutput())) {
+        const renderedTarget = asAgentObjectKey(rendered)
         let textStreamDescriptor: PropertyDescriptor | undefined
-        // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-        for (let owner: object | null = rendered as object; owner && !textStreamDescriptor; owner = Object.getPrototypeOf(owner))
+        for (let owner: object | null = renderedTarget; owner && !textStreamDescriptor; owner = Object.getPrototypeOf(owner))
           textStreamDescriptor = Object.getOwnPropertyDescriptor(owner, "textStream")
-        // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
         const hasPrimaryStreamProperty = (["stream", "fullStream"] as const).some((property) => {
           let descriptor: PropertyDescriptor | undefined
-          // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-          for (let owner: object | null = rendered as object; owner && !descriptor; owner = Object.getPrototypeOf(owner))
+          for (let owner: object | null = renderedTarget; owner && !descriptor; owner = Object.getPrototypeOf(owner))
             descriptor = Object.getOwnPropertyDescriptor(owner, property)
           return descriptor !== undefined && ("get" in descriptor || isAsyncIterable(descriptor.value))
         })
         if (isUIMessageStreamResult(rendered)
           && !hasPrimaryStreamProperty
           && !textStreamDescriptor) {
-          // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-          const toUIMessageStream = rendered.toUIMessageStream as (...args: unknown[]) => ReadableStream<unknown>
+          const toUIMessageStream = asUIMessageStreamMethod(rendered)
           let finishTask: Promise<void> | undefined
           let streamedText = ""
           let streamedUsageRecord: Extract<StreamEvent, { type: "usage" }>["usageRecord"] | undefined
@@ -2820,7 +2841,7 @@ async function executeAgentInvocationWithCapacityLease<
                 : driverUsageFallback
               const finishResult = await resultWithStreamedTextAndUsage(preserved, streamedText, streamedUsageRecord, resolvedDriverUsageRecord, resolveUsage)
               const finishUsageRecord = finishResult && typeof finishResult === "object"
-                // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+                // SAFETY: Stream finish results attach normalized usage metadata under usageRecord.
                 ? (finishResult as { usageRecord?: AgentUsageRecord }).usageRecord
                 : undefined
               if (!outcome.failed && !outcome.completed) {
@@ -2932,11 +2953,9 @@ async function executeAgentInvocationWithCapacityLease<
         const resolvedPrimaryProperties = new Map<"fullStream" | "stream", unknown>()
         const preservedSources = new Map<AsyncIterable<unknown>, ReturnType<typeof cancellableAsyncIterableSource> | undefined>()
         try {
-          // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
           for (const property of ["stream", "fullStream"] as const) {
             let descriptor: PropertyDescriptor | undefined
-            // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-            for (let owner: object | null = rendered as object; owner && !descriptor; owner = Object.getPrototypeOf(owner))
+            for (let owner: object | null = renderedTarget; owner && !descriptor; owner = Object.getPrototypeOf(owner))
               descriptor = Object.getOwnPropertyDescriptor(owner, property)
             if (!descriptor) continue
             if ("get" in descriptor) {
@@ -3007,8 +3026,7 @@ async function executeAgentInvocationWithCapacityLease<
           const source = preservedSource(renderedStream)
           const enrichedStream = withEagerStreamUsageExtensions(source.stream, invocation, rendered)
           const streamed = withStreamedResult(enrichedStream, rendered, driverUsageFallback, invocation.toolResults, invocation.tools)
-          // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-          const tracedStream = maybeTraceAgentStream(streamed.stream as AsyncIterable<StreamEvent>, invocation)
+          const tracedStream = maybeTraceUnknownStream(streamed.stream, invocation)
           const value = withCapabilityCleanup(tracedStream, async (outcome) => {
             invocation.input.abortSignal?.removeEventListener("abort", onAbort)
             finishing = true
@@ -3037,8 +3055,7 @@ async function executeAgentInvocationWithCapacityLease<
             })()
             return await finishTask
           }, { abortSignal: invocation.input.abortSignal, cancelOnAbort: source.cancel })
-          // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-          const preservedStream = typeof (renderedStream as ReadableStream<unknown>).pipeThrough === "function"
+          const preservedStream = typeof renderedStream === "object" && renderedStream !== null && "pipeThrough" in renderedStream && typeof renderedStream.pipeThrough === "function"
             ? toReadableAsyncIterableStream(value)
             : value
           preservedStreams.set(renderedStream, preservedStream)
@@ -3122,8 +3139,7 @@ async function executeAgentInvocationWithCapacityLease<
           }
         }
         if (isUIMessageStreamResult(rendered)) {
-          // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-          const toUIMessageStream = rendered.toUIMessageStream as (...args: unknown[]) => ReadableStream<unknown>
+          const toUIMessageStream = asUIMessageStreamMethod(rendered)
           let uiMessageStreamResolved = false
           descriptors.toUIMessageStream = {
             configurable: true,
@@ -3254,8 +3270,7 @@ async function executeAgentInvocationWithCapacityLease<
             },
           }
         }
-        // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-        preserved = resultWithPreservedProperties(rendered as object, descriptors)
+        preserved = resultWithPreservedProperties(renderedTarget, descriptors)
         if (!streamProperties.length && !textStreamDescriptor && !isUIMessageStreamResult(rendered)) {
           return {
             finishResult: preserved,
@@ -3312,8 +3327,7 @@ async function executeAgentInvocationWithCapacityLease<
       fallbackUsageRecord: rawDriverUsageObserved ? resolveRawDriverUsageRecord : undefined,
       ...(customRun
         ? {
-            // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-            wrapStream: (stream: AsyncIterable<unknown>) => maybeTraceAgentStream(stream as AsyncIterable<StreamEvent>, invocation),
+            wrapStream: (stream: AsyncIterable<unknown>) => maybeTraceUnknownStream(stream, invocation),
           }
         : {}),
     })
@@ -3336,10 +3350,8 @@ async function executeAgentInvocationWithCapacityLease<
       let capacityRendered = rendered
       if (options.holdCapacity === true) {
         if (isUIMessageStreamResult(rendered)) {
-          // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-          const toUIMessageStream = rendered.toUIMessageStream as (...args: unknown[]) => ReadableStream<unknown>
+          const toUIMessageStream = asUIMessageStreamMethod(rendered)
           try {
-            // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
             for (const property of ["stream", "fullStream", "textStream"] as const) {
               let descriptor: PropertyDescriptor | undefined
               for (let owner: object | null = rendered; owner && !descriptor; owner = Object.getPrototypeOf(owner))
@@ -3482,7 +3494,6 @@ async function executeAgentInvocationWithCapacityLease<
       const descriptors: PropertyDescriptorMap = {}
       let selectedStream = false
       try {
-        // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
         for (const property of ["stream", "fullStream", "textStream"] as const) {
           let descriptor: PropertyDescriptor | undefined
           for (let owner: object | null = rendered; owner && !descriptor; owner = Object.getPrototypeOf(owner))
@@ -3523,15 +3534,14 @@ async function executeAgentInvocationWithCapacityLease<
     }
     const stream = isStreamResult
       ? streamAgentOutputToEvents(streamResult)
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+      // SAFETY: Custom driver.run stream outputs yield normalized StreamEvent values directly.
       : customRun ? rendered as AsyncIterable<StreamEvent> : streamAgentOutputToEvents(rendered)
     const shouldWrapOutput = shouldHoldInvocationOutput()
     const source = shouldWrapOutput ? cancellableAsyncIterableSource(stream) : undefined
     const streamed = withStreamedResult(withEagerStreamUsageExtensions(source?.stream ?? stream, invocation, rendered), rendered, driverUsageFallback, invocation.toolResults, invocation.tools)
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-    const tracedStream = maybeTraceAgentStream(streamed.stream as AsyncIterable<StreamEvent>, invocation)
+    const tracedStream = maybeTraceUnknownStream(streamed.stream, invocation)
     const value = shouldWrapOutput
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+      // SAFETY: withCapabilityCleanup preserves the AsyncIterable<StreamEvent> element type of tracedStream.
       ? withCapabilityCleanup(tracedStream, async (outcome) => {
           const cancellations = await Promise.allSettled([...eagerStreamSources.values()].map(({ cancel }) => cancel(outcome.failed ? outcome.error : undefined)))
           const rejected = cancellations.find((result): result is PromiseRejectedResult => result.status === "rejected")
@@ -3642,8 +3652,7 @@ async function executeAgentInvocationWithCapacityLease<
     outputExtensions,
     fallbackUsageRecord: rawDriverUsageObserved ? resolveRawDriverUsageRecord : undefined,
     ...(customRun
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-      ? { wrapStream: (stream: AsyncIterable<unknown>) => maybeTraceAgentStream(stream as AsyncIterable<StreamEvent>, invocation) }
+      ? { wrapStream: (stream: AsyncIterable<unknown>) => maybeTraceUnknownStream(stream, invocation) }
       : {}),
   })
 }
@@ -3673,10 +3682,8 @@ async function executeAgentInvocation<
   assertAgentRunsInApp(agent, context)
   await loadAgentHost()
   context = withForgeAccess(agent.channels, context)
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-  const definition = hasAgentDefinition(agent) ? agent as object : undefined
-  // SAFETY: Replay sets this private boolean marker on its runtime; other runtimes may omit it.
-  const exclusive = (context as AgentRuntimeContext & { [exclusiveAgentInvocation]?: boolean })[exclusiveAgentInvocation] === true
+  const definition = hasAgentDefinition(agent) ? asAgentObjectKey(agent) : undefined
+  const exclusive = isExclusiveAgentRuntimeContext(context)
   // SAFETY: Only the trusted Workflow worker installs this private claim token.
   const inheritedClaim = (context as AgentRuntimeContext & { [inheritedAgentInvocationClaim]?: string })[inheritedAgentInvocationClaim]
   // SAFETY: The webhook queue installs this private attempt metadata on its runtime context.
@@ -3685,31 +3692,21 @@ async function executeAgentInvocation<
   // SAFETY: Only the Agent Workflow handler installs this private boolean marker.
   const workflowAttempt = (context as AgentRuntimeContext & { [agentWorkflowExecutionContextKey]?: boolean })[agentWorkflowExecutionContextKey] === true
   // SAFETY: hasAgentDefinition validated the object before this internal contract assertion.
-  let activity = exclusive || inheritedClaim ? undefined : createActiveAgentActivity(definition as AgentDefinition<TRuntimeConfig> | undefined, context)
+  const typedDefinition = definition as AgentDefinition<TRuntimeConfig> | undefined
+  let activity = exclusive || inheritedClaim ? undefined : createActiveAgentActivity(typedDefinition, context)
   await activity?.update("queued")
   let invocationJournal: AgentInvocationJournal<TRuntimeConfig> | undefined
+  // SAFETY: Workflow replay attaches the reserved runId string under agentInvocationRunId on context.
+  const boundRunId = (context as AgentRuntimeContext & { [agentInvocationRunId]?: string })[agentInvocationRunId]
   try {
-    invocationJournal = definition
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-      ? await bindAgentInvocations((definition as AgentDefinition).invocations, {
+    invocationJournal = typedDefinition
+      ? await bindAgentInvocations(typedDefinition.invocations, {
         ...context,
         ...(exclusive ? { run: { ...context.run, runId: context.run?.runId || createTraceId(), annotations: pendingAgentInvocationAnnotations(context.run?.annotations) } } : {}),
-        // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-        ...((context as AgentRuntimeContext & { [agentInvocationRunId]?: string })[agentInvocationRunId]
-          // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-          ? {
-            run: {
-              ...context.run,
-              // SAFETY: The preceding truthy lookup proves this optional runtime marker is a string.
-              runId: (context as AgentRuntimeContext & { [agentInvocationRunId]: string })[agentInvocationRunId],
-            },
-          }
-          : {}),
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+        ...(boundRunId ? { run: { ...context.run, runId: boundRunId } } : {}),
       }, {
-        // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-        agentName: agentInvocationName(definition as AgentDefinition, context),
-        cancellationDriver: invocationCancellationDriver(definition),
+        agentName: agentInvocationName(typedDefinition, context),
+        cancellationDriver: invocationCancellationDriver(typedDefinition),
         executionMode: workflowAttempt ? "workflow" : "inline",
         ...(workflowAttempt ? { driverAtMostOnce: true } : {}),
         ...(exclusive || inheritedClaim ? { enforcement: "strict" } : {}),
@@ -3772,8 +3769,7 @@ async function executeAgentInvocation<
     input.abortSignal?.throwIfAborted()
     if (definition && inspectAgentCapacity(definition)) {
       preparedInvocation = await createAgentInvocationContextWithWorkflowFailureDelivery(
-        // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-        asUnknownBoundary(agent) as AgentDefinition<TRuntimeConfig, CALL_OPTIONS, any, any, TOutput>,
+        asAgentDefinitionBoundary<TRuntimeConfig, CALL_OPTIONS, TOutput>(agent),
         context,
         input,
         options.kind,
@@ -3797,9 +3793,7 @@ async function executeAgentInvocation<
   catch (error) {
     try {
       if (preparedInvocation) {
-        // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-        const workflowExecution = Boolean((context as AgentRuntimeContext & { [agentWorkflowExecutionContextKey]?: boolean })[agentWorkflowExecutionContextKey])
-        await finishPreparedInvocationFailure(preparedInvocation, error, workflowExecution)
+        await finishPreparedInvocationFailure(preparedInvocation, error, workflowAttempt)
       }
       const status = invocationFailureWasCancelled(error, input.abortSignal) ? "cancelled" : "failed"
       await invocationJournal?.finish(status, error)
@@ -3882,7 +3876,7 @@ async function runAgentInlineWithContext<
   input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
   options: RunAgentInlineOptions = {},
 ): Promise<TOutput | Response> {
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+  // SAFETY: executeAgentInvocation returns the validated TOutput (or handled Response) in run mode.
   return await executeAgentInvocation(agent, withAgentIdentityOwner(agent, withAgentRuntimeMemo(context)), input, {
     kind: "run",
     renderOutput: options.output !== "raw",
@@ -3958,7 +3952,7 @@ function createInlineAgentInvocationController<
           onFinish(outcome.status === "cancelled"
             ? { status: "cancelled" }
             : outcome.status === "success"
-            // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+              // SAFETY: Completed inline invocations carry their resolved TOutput or Response result.
               ? { ...(outcome.result !== undefined ? { output: outcome.result as TOutput | Response } : {}), status: "completed" }
               : { error: outcome.error, status: "failed" })
         },
