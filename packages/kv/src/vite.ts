@@ -199,8 +199,8 @@ function isKVOptionalDriverImport(driver: string, id: string, importer: string |
   if (id !== driver || !importer) return false
   const normalizedImporter = importer.replace(/\\/g, "/").split("?", 1)[0]!
   return normalizedImporter.endsWith("/packages/kv/src/runtime/driver.ts")
-    || normalizedImporter.endsWith("/packages/kv/dist/index.js")
-    || normalizedImporter.includes("/@vite-hub/kv/dist/index.js")
+    || normalizedImporter.includes("/packages/kv/dist/")
+    || normalizedImporter.includes("/@vite-hub/kv/dist/")
 }
 
 function isUnstorageCloudflareWorkersImport(id: string, importer: string | undefined): boolean {
