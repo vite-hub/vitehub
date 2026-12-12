@@ -9,7 +9,7 @@ import type { AgentInvocationStatus } from "./invocation";
 import type { ConsoleSectionId } from "../sections";
 import { encodeAgentRouteParam, resolveConsoleRouteName } from "../console-route";
 import type { ConsoleNavigation } from "../client/sections";
-import { consoleSectionDetails, groupConsoleSections } from "../sections";
+import { consoleSectionDetails, groupConsoleSections, isConsoleToolSection } from "../sections";
 import { consoleAddablePrimitives, openConsoleAddPrimitive } from "../client/add-primitive";
 import { isConsoleSignInRequired, requestConsole } from "../client/request";
 import { consoleNavigationError, loadConsoleNavigation, resolveConsoleSectionDetails } from "../client/sections";
@@ -75,7 +75,7 @@ const availableSections = computed(() =>
   }),
 );
 const primitiveRows = computed(() =>
-  groupConsoleSections(availableSections.value).flat().map((section) => {
+  groupConsoleSections(availableSections.value.filter(section => !isConsoleToolSection(section.id))).flat().map((section) => {
     const metric = section.id === "comments" && projects.info.value?.comments
       ? `${projects.info.value.comments.open} open`
       : undefined;
@@ -367,7 +367,7 @@ onBeforeUnmount(() => {
               <div v-if="loading" class="vitehub-overview__primitives" aria-hidden="true">
                 <div v-for="index in skeletonRows" :key="index" data-slot="skeleton" aria-hidden="true" class="my-2 h-6" />
               </div>
-              <section v-else-if="!availableSections.length" class="grid justify-items-start gap-1 rounded-lg border border-default p-4" aria-labelledby="console-home-start">
+              <section v-else-if="!primitiveRows.length" class="grid justify-items-start gap-1 rounded-lg border border-default p-4" aria-labelledby="console-home-start">
                 <h2 id="console-home-start" class="text-sm font-medium text-highlighted">Add your first primitive</h2>
                 <p class="max-w-md text-sm text-pretty text-muted">No primitive in this app has a Console page yet.</p>
                 <Button class="mt-3" data-variant="solid" data-size="sm" @click="openConsoleAddPrimitive()"><Icon name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">Add primitive</span></Button>

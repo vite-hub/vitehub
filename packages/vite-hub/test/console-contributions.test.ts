@@ -9,7 +9,7 @@ import { describeViteHubConsoleSection } from "@vite-hub/internal/console"
 
 import { consoleContributedSections, describeConsoleContributedSections, describeConsoleRuntimeReaders, isConsoleContributedSectionId } from "../src/console/contributions.ts"
 import { parseConsoleContributedSection, parseConsoleSectionContent } from "../src/console/runtime/definitions.ts"
-import { consoleBuiltinSectionIds, consolePrimitives, consoleToolSectionIds, consoleSectionRouteName, isConsoleBuiltinSectionId, isConsoleSectionId, resolveConsoleSectionIds } from "../src/console/runtime/sections.ts"
+import { consoleBuiltinSectionIds, consolePrimitives, consoleToolSectionIds, consoleSectionRouteName, isConsoleBuiltinSectionId, isConsoleSectionId, isConsoleToolSection, resolveConsoleSectionIds } from "../src/console/runtime/sections.ts"
 
 import { generatedModules } from "../src/internal/generated-modules.ts"
 
@@ -137,6 +137,13 @@ describe("Console primitive catalog", () => {
       expect(entry?.label).toBe(section.descriptor.label)
       expect(entry?.icon).toBe(section.descriptor.icon)
     }
+  })
+
+  it("treats the MCP client as a Console tool, not a primitive of the app", () => {
+    expect(isConsoleToolSection("mcp-client")).toBe(true)
+    expect(isConsoleToolSection("setup")).toBe(true)
+    expect(isConsoleToolSection("env")).toBe(false)
+    expect(consolePrimitives.map(entry => entry.id)).not.toContain("mcp-client")
   })
 
   it("links each primitive to its documentation and setup guide", () => {

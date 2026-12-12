@@ -4,10 +4,16 @@ import type { FeatureId } from "@vite-hub/internal/features"
 export const consoleBuiltinSectionIds = ["env", "agents", "skills", "usage", "channels", "mcp-client", "logs", "blob", "databases", "kv", "cache", "site", "setup"] as const
 
 /**
- * Sections that are tools, not primitives, so the Overview does not offer them: Setup, which only a development server
- * has, and Site access, which comes with the page tools.
+ * Sections that are tools, not primitives, so the Overview and App settings do not list them as primitives: Setup, which
+ * only a development server has, Site access, which comes with the page tools, and MCP client, which the Console server
+ * gives to each person who opens the app from a remote Console.
  */
-export const consoleToolSectionIds: readonly ConsoleBuiltinSectionId[] = ["setup", "site"]
+export const consoleToolSectionIds: readonly ConsoleBuiltinSectionId[] = ["setup", "site", "mcp-client"]
+
+/** Returns true for a section that is a Console tool, not a primitive of the app. */
+export function isConsoleToolSection(section: ConsoleSectionId): boolean {
+  return consoleToolSectionIds.some(id => id === section)
+}
 
 export type ConsoleBuiltinSectionId = (typeof consoleBuiltinSectionIds)[number]
 
@@ -196,7 +202,6 @@ export const consolePrimitives: readonly ConsolePrimitive[] = [
   primitive("logs", "Logs", consoleSectionDetails.logs.icon, "logs", "Read structured logs from local capture or an existing backend.", { setup: "logs/configure" }),
   primitive("usage", "Usage", consoleSectionDetails.usage.icon, "console/agents", "Review the token use and cost that Agent Invocations record.", { setup: "agents" }),
   primitive("channels", "Channels", consoleSectionDetails.channels.icon, "channels/conversations", "Read and export the conversations that Agents have in Telegram, Slack, and other Channels.", { setup: "channels/agent-channels" }),
-  primitive("mcp-client", "MCP client", consoleSectionDetails["mcp-client"].icon, "console/mcp-client", "Connect to MCP servers as one or more accounts, and call their tools, resources, and prompts.", { setup: "console/mcp-client" }),
   primitive("content", "Content", "i-vitehub-content", "content", "Edit Markdown documents with validated fields, drafts, publishing, and revision history."),
   primitive("comments", "Comments", "i-vitehub-comments", "comments", "Pin comments to any page of the site, reply, resolve, and edit Content text in place.", { feature: "comments" }),
   primitive("blob", "Blob", consoleSectionDetails.blob.icon, "blob", "Store uploads, generated files, binary objects, and metadata with one object-storage API.", { feature: "blob" }),
