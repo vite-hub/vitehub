@@ -12,7 +12,8 @@ import { withForgeAccess } from "../internal/forge-access.ts"
 import { readDiscoveredAgentIdentity, readDiscoveredAgentName } from "../internal/discovered-agent-name.ts"
 import { agentParentNames } from "../internal/agent-definition-identity.ts"
 import { isRuntimeObject } from "../internal/runtime-type.ts"
-import { cloneWorkflowJsonValue, workflowBytesToBase64 } from "../internal/workflow-portability.ts"
+import { bytesToBase64 } from "../internal/base64.ts"
+import { cloneWorkflowJsonValue } from "../internal/workflow-portability.ts"
 import { agentChannelDeliveryWorkflowContextKey, isAgentChannelDeliveryWorkflowBinding } from "../internal/channel-delivery.ts"
 import type { AgentInvocationSnapshot, AgentInvocationStatus } from "../agent-invocation.ts"
 import type { ParsedAgentMessageMetaState } from "../internal/message-meta.ts"
@@ -168,7 +169,7 @@ async function portableWorkflowMessages(messages: Message[], optionalImage?: (me
       if (isAttachmentBlob(data)) data = new Uint8Array(await data.arrayBuffer())
       if (isArrayBufferValue(data)) data = new Uint8Array(data)
       const portable = isUint8ArrayValue(data)
-        ? { ...part, data: `data:${part.mediaType};base64,${workflowBytesToBase64(data)}` }
+        ? { ...part, data: `data:${part.mediaType};base64,${bytesToBase64(data)}` }
         : part
       return cloneWorkflowMessagePart(portable)
     })),
