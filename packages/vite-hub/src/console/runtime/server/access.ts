@@ -237,7 +237,7 @@ export function consoleOperationGranted(access: ConsoleAccess, operation: AnyOpe
 }
 
 export function allowedConsoleSections(access: ConsoleAccess, available: readonly ConsoleSectionId[]): ConsoleSectionId[] {
-  return available.filter(section => consoleAccessAllows(access, section))
+  return available.filter(section => consoleAccessAllows(access, section) || (section === "webhooks" && consoleAccessAllows(access, "webhooks:personal")))
 }
 
 /** Map the verified Console user to the Agent Invoker used by invocations and replay. */

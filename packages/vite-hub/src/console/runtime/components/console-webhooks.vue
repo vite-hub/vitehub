@@ -65,7 +65,10 @@ const { delivery: openId, owner: ownerFilter, state: filter, tab, webhook: webho
 });
 
 const toast = useConsoleToast();
-const readOnly = ref(false);
+const readOnly = ref(true);
+const personalOnly = computed(() => props.details.view.kind === "webhooks" && props.details.view.personalOnly);
+const personalReadOnly = computed(() => props.details.view.kind === "webhooks" ? props.details.view.personalReadOnly ?? readOnly.value : true);
+const personal = computed(() => personalOnly.value || tab.value === "personal");
 
 const webhooks = ref<ConsoleWebhook[]>([]);
 const memberEndpoints = ref<ConsoleMemberEndpoint[]>();
@@ -123,10 +126,10 @@ async function loadLog(): Promise<void> {
   }
 }
 
-watch([filter, ownerFilter, webhookFilter], () => void loadLog());
+watch([filter, ownerFilter, webhookFilter], () => { if (!personal.value) void loadLog(); });
 
 const now = ref(Date.now());
-watch(() => pending.value.length > 0, (waiting, _previous, onCleanup) => {
+watch(() => !personal.value && pending.value.length > 0, (waiting, _previous, onCleanup) => {
   now.value = Date.now();
   if (!waiting) return;
   const clock = setInterval(() => (now.value = Date.now()), 1_000);
@@ -140,8 +143,8 @@ const nextChange = computed(() => {
     return soonest === undefined || at < soonest ? at : soonest;
   }, undefined);
 });
-watch([nextChange, loading, deliveriesLoading], ([at, listsLoading, logLoading], _previous, onCleanup) => {
-  if (at === undefined || listsLoading || logLoading) return;
+watch([nextChange, loading, deliveriesLoading, personal], ([at, listsLoading, logLoading, showPersonal], _previous, onCleanup) => {
+  if (at === undefined || listsLoading || logLoading || showPersonal) return;
   const dueReload = setTimeout(() => void load(), Math.min(Math.max(0, at - Date.now()) + 3_000, 2 ** 31 - 1));
   onCleanup(() => clearTimeout(dueReload));
 });
@@ -176,7 +179,7 @@ const chooseEndpoint = (value: unknown) => { webhookFilter.value = typeof value 
 const logFiltered = computed(() => filter.value !== "all" || Boolean(ownerFilter.value || webhookFilter.value));
 
 function agentLabel(agent: string | null): string {
-  return invocationBrand(agent ?? undefined)?.label ?? "Agent";
+  return agent === "subscription" ? "Subscription" : invocationBrand(agent ?? undefined)?.label ?? "Agent";
 }
 const agentMark = (agent: string | null) => () => invocationBrandMark(invocationBrand(agent ?? undefined), "size-3.5");
 
@@ -245,12 +248,22 @@ async function loadOpened(): Promise<void> {
     if (!controller.signal.aborted) openedError.value = cause;
   }
 }
-watch(openId, () => void loadOpened(), { immediate: true });
-const detailOpen = computed({ get: () => Boolean(openId.value), set: (open) => { if (!open) openId.value = undefined; } });
+watch([openId, personal], () => { if (!personal.value) void loadOpened(); }, { immediate: true });
+const detailOpen = computed({ get: () => !personal.value && Boolean(openId.value), set: (open) => { if (!open) openId.value = undefined; } });
 const openedBody = computed(() => opened.value === undefined ? "" : JSON.stringify(opened.value.body, null, 2));
 
+watch(personal, (showPersonal) => {
+  if (showPersonal) {
+    request?.abort();
+    logRequest?.abort();
+    openRequest?.abort();
+    loading.value = false;
+  } else {
+    loading.value = true;
+    void load();
+  }
+}, { immediate: true });
 onMounted(() => {
-  void load();
   void isConsoleSectionReadOnly(props.sectionsBase, props.details.id).then((value) => { readOnly.value = value; });
 });
 onBeforeUnmount(() => {
@@ -266,7 +279,7 @@ onBeforeUnmount(() => {
     <template #header>
       <ConsolePageHeader :title="details.label" :toggle="false">
         <template #right>
-          <ConsoleTooltip text="Refresh">
+          <ConsoleTooltip v-if="!personal" text="Refresh">
             <Button aria-label="Refresh" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="load"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
           </ConsoleTooltip>
         </template>
@@ -274,11 +287,11 @@ onBeforeUnmount(() => {
     </template>
     <template #body>
       <div class="flex flex-1 flex-col">
-        <div class="vitehub-console-page pb-0">
+        <div v-if="!personalOnly" class="vitehub-console-page pb-0">
           <ConsoleTabs :model-value="tab" :items="tabItems" size="xs" class="w-max" aria-label="Webhooks" @update:model-value="chooseTab" />
         </div>
-        <div v-if="tab === 'personal'" class="vitehub-console-page grid gap-8">
-          <ConsoleWebhookSubscriptions :read-only="readOnly" />
+        <div v-if="personal" class="vitehub-console-page grid gap-8">
+          <ConsoleWebhookSubscriptions :read-only="personalReadOnly" />
         </div>
         <ConsoleState v-else-if="error" :error="error" title="Couldn't load the webhooks" :retry="load" />
         <div v-else-if="loading" class="vitehub-console-page grid gap-3" aria-busy="true">
@@ -354,7 +367,7 @@ onBeforeUnmount(() => {
                     <span :class="webhook.host ? 'font-mono text-muted' : 'text-warning'">{{ webhook.host ?? "No URL" }}</span>
                     · {{ signatureLabels[webhook.signature] }} · {{ webhookDebounceLabel(webhook.debounceMs) }}
                   </span>
-                  <span class="truncate text-xs text-dimmed">Triggers: <span class="font-mono text-muted">{{ webhook.events.length ? webhook.events.join(", ") : "none" }}</span></span>
+                  <span v-if="webhook.events" class="truncate text-xs text-dimmed">Triggers: <span class="font-mono text-muted">{{ webhook.events.length ? webhook.events.join(", ") : "none" }}</span></span>
                   <span class="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-xs">
                     <span v-for="variable in variables(webhook)" :key="variable.label" class="inline-flex min-w-0 items-center gap-1.5">
                       <span class="text-dimmed">{{ variable.label }}</span>

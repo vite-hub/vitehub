@@ -7,9 +7,9 @@ const minute = 60_000
 const start = Date.now()
 
 const webhooks: WebhookInfo[] = [
-  { debounceMs: 30 * minute, host: "t3.example.com", name: "t3", secret: "T3_WEBHOOK_SECRET", secretSet: true, signature: "github", url: "T3_WEBHOOK_URL", urlSet: true },
-  { debounceMs: 0, host: "hooks.slack.com", name: "slack-alerts", secret: "SLACK_ALERTS_SECRET", secretSet: false, signature: "github", url: "SLACK_ALERTS_URL", urlSet: true },
-  { debounceMs: 5 * minute, host: null, name: "billing", secret: "BILLING_WEBHOOK_SECRET", secretSet: false, signature: "stripe", url: "BILLING_WEBHOOK_URL", urlSet: false },
+  { debounceMs: 30 * minute, events: ["comments.comment"], host: "t3.example.com", name: "t3", secret: "T3_WEBHOOK_SECRET", secretSet: true, signature: "github", url: "T3_WEBHOOK_URL", urlSet: true },
+  { debounceMs: 0, events: ["forms.submit"], host: "hooks.slack.com", name: "slack-alerts", secret: "SLACK_ALERTS_SECRET", secretSet: false, signature: "github", url: "SLACK_ALERTS_URL", urlSet: true },
+  { debounceMs: 5 * minute, events: ["invoice.paid"], host: null, name: "billing", secret: "BILLING_WEBHOOK_SECRET", secretSet: false, signature: "stripe", url: "BILLING_WEBHOOK_URL", urlSet: false },
 ]
 
 let sequence = 0
@@ -83,6 +83,8 @@ export function webhooksFixture(operation: string, input: Record<string, unknown
   if (!operation.startsWith("webhooks.")) return undefined
   const found = typeof input.id === "string" ? deliveries.find(entry => entry.id === input.id) : undefined
   switch (operation) {
+    case "webhooks.subscriptions":
+      return { ok: true, value: { options: { enabled: false, events: [], hosts: [], limit: 5 }, subscriptions: [] } }
     case "webhooks.list":
       return { ok: true, value: structuredClone(webhooks) }
     case "webhooks.pending":

@@ -1,4 +1,5 @@
 import { importSealKey, sealWithKey, unsealWithKey } from "@vite-hub/env/seal"
+import { isPlainObject } from "@vite-hub/internal/object"
 import { decodeViteHubBase64Key } from "@vite-hub/internal/secret"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
@@ -24,6 +25,8 @@ export interface SubscriptionMeta {
   /** `unverified` until a challenge proof, then `verified`. Only `active` gets events. `paused` keeps its proof. */
   state: "unverified" | "verified" | "active" | "paused"
   verifiedAt?: number
+  /** Only events emitted after this activation or change of scope may reach this URL. */
+  activeSince?: number
   /** When the last challenge went out, so a user cannot use the test as a request cannon. */
   testedAt?: number
 }
@@ -68,7 +71,7 @@ export async function unsealSubscription(endpoint: { id: string, owner: string, 
   catch {
     return [webhooksErrors.WEBHOOKS_KEY_INVALID({ problem: "it is not the key that sealed this endpoint" }), undefined]
   }
-  const { url, secret, subscription } = typeof value === "object" && value !== null ? value as Record<string, unknown> : {}
+  const { url, secret, subscription } = isPlainObject(value) ? value : {}
   if (typeof url !== "string" || typeof secret !== "string" || typeof subscription !== "object" || subscription === null) return [webhooksErrors.WEBHOOKS_KEY_INVALID({ problem: "the sealed endpoint is not a subscription" }), undefined]
   // SAFETY: only sealEndpoint() writes this sealed text, with a SubscriptionMeta.
   return [undefined, { url, secret, subscription: subscription as SubscriptionMeta }]
@@ -85,8 +88,7 @@ export async function unsealEndpoint(endpoint: { id: string, owner: string, seal
     return [webhooksErrors.WEBHOOKS_KEY_INVALID({ problem: "it is not the key that sealed this endpoint" }), undefined]
   }
   const value: unknown = JSON.parse(text)
-  const url: unknown = typeof value === "object" && value !== null ? Reflect.get(value, "url") : undefined
-  const secret: unknown = typeof value === "object" && value !== null ? Reflect.get(value, "secret") : undefined
+  const { url, secret } = isPlainObject(value) ? value : {}
   if (typeof url !== "string" || typeof secret !== "string") return [webhooksErrors.WEBHOOKS_KEY_INVALID({ problem: "the sealed endpoint has no URL or secret" }), undefined]
   return [undefined, { url, secret }]
 }

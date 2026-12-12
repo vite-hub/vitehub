@@ -14,7 +14,7 @@ import { parseConsoleContributedSection, parseConsoleSectionContent } from "../s
 import { installConsoleDefinitions } from "../src/console/runtime/server/definitions.ts"
 import { resolveConsoleSectionGroup } from "../src/console/runtime/sections.ts"
 import { ConsoleRequestError } from "../src/console/runtime/client/request.ts"
-import { canRedeliverDelivery, changeSubscription, createSubscription, readSubscriptionDeliveries, readSubscriptions, subscriptionNextStep, subscriptionScopeLabel, subscriptionStatus, testSubscription, updateSubscription, canRedeliverWebhook, deliveryMemberEndpoint, memberEndpointOwner, memberEndpointResult, missingWebhookVariables, webhookCountdown, webhookDebounceLabel, webhookLastResult, webhookStateStatus } from "../src/console/runtime/client/webhooks.ts"
+import { canRedeliverDelivery, changeSubscription, createSubscription, editableSubscriptionEvents, readSubscriptionDeliveries, readSubscriptions, redeliverSubscription, subscriptionNextStep, subscriptionScopeLabel, subscriptionStatus, testSubscription, updateSubscription, canRedeliverWebhook, deliveryMemberEndpoint, memberEndpointOwner, memberEndpointResult, missingWebhookVariables, webhookCountdown, webhookDebounceLabel, webhookLastResult, webhookStateStatus } from "../src/console/runtime/client/webhooks.ts"
 
 import type { Component } from "vue"
 import type { ConsoleMemberEndpoint, ConsoleWebhook, ConsoleWebhookDelivery } from "../src/console/runtime/client/webhooks.ts"
@@ -171,6 +171,8 @@ interface WebhooksState {
   deliveriesError: unknown
   error: unknown
   tab: string
+  personal: boolean
+  personalReadOnly: boolean
   filter: string
   loading: boolean
   now: number
@@ -194,10 +196,10 @@ afterEach(() => {
 
 const details = parseConsoleContributedSection(JSON.parse(JSON.stringify(describeViteHubConsoleSection(webhooksConsoleSection))))
 
-async function mountWebhooks(path = "/webhooks") {
+async function mountWebhooks(path = "/webhooks", section = details) {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ component: {}, name: "vitehub-console-webhooks", path: "/webhooks" }] })
   await router.push(path)
-  const app = renderer.createApp({ ...(Webhooks as Component), render: () => null }, { definitionsBase: "/definitions", details, sectionsBase: "/_vitehub/api/sections" })
+  const app = renderer.createApp({ ...(Webhooks as Component), render: () => null }, { definitionsBase: "/definitions", details: section, sectionsBase: "/_vitehub/api/sections" })
   app.use(router)
   app.provide(ssrContextKey, {})
   const instance = app.mount({})
@@ -228,6 +230,13 @@ function answer(lists: { deliveries?: ConsoleWebhookDelivery[], members?: Consol
 const calls = (operation: string) => mocks.operation.mock.calls.filter(([name]) => name === operation).map(([, input]) => input)
 
 describe("Personal subscriptions client", () => {
+  it("only preselects exported events and identifies those withdrawn by the app", () => {
+    expect(editableSubscriptionEvents(["comments.comment", "retired"], ["comments.comment", "forms.submit"])).toEqual({
+      selected: new Set(["comments.comment"]),
+      removed: ["retired"],
+    })
+  })
+
   it("names the status, the next step, and the scope of a subscription", () => {
     expect(subscriptionStatus({ disabled: false, state: "active" })).toEqual({ label: "Active", tone: "success" })
     expect(subscriptionStatus({ disabled: true, state: "active" })).toEqual({ label: "Disabled by an admin", tone: "error" })
@@ -248,6 +257,7 @@ describe("Personal subscriptions client", () => {
     await testSubscription("whe_1")
     for (const action of ["activate", "pause", "resume", "delete"] as const) await changeSubscription(action, "whe_1")
     await readSubscriptionDeliveries("whe_1")
+    await redeliverSubscription("whe_1", "whd_1")
     expect(mocks.operation.mock.calls.map(([name, input]) => [name, input])).toEqual([
       ["webhooks.subscriptions", {}],
       ["webhooks.subscription-create", { events: ["comments.comment"], name: "Guide", url: "https://hooks.example.com/a" }],
@@ -258,6 +268,7 @@ describe("Personal subscriptions client", () => {
       ["webhooks.subscription-resume", { id: "whe_1" }],
       ["webhooks.subscription-delete", { id: "whe_1" }],
       ["webhooks.subscription-deliveries", { id: "whe_1", limit: 100 }],
+      ["webhooks.redeliver", { id: "whd_1", subscriptionId: "whe_1" }],
     ])
   })
 })
@@ -266,6 +277,14 @@ describe("Webhooks page", () => {
   const pendingT3 = delivery({ count: 4, dueAt: Date.now() + 21 * minute, id: "whd_pending", key: "page:/pricing", state: "pending" })
   const dead = delivery({ attempts: 4, id: "whd_dead", lastStatus: 502, state: "dead" })
   const sent = delivery({ attempts: 1, body: { thread: "thr_1" }, id: "whd_sent", lastStatus: 200, state: "sent" })
+
+  it.each([true, false])("does not fetch application data from a personal-only link (read-only %s)", async (personalReadOnly) => {
+    const section = parseConsoleContributedSection({ ...details, view: { ...details?.view, personalOnly: true, personalReadOnly } })
+    const { state } = await mountWebhooks("/webhooks?tab=application&delivery=whd_private", section)
+    expect(state.personal).toBe(true)
+    expect(state.personalReadOnly).toBe(personalReadOnly)
+    expect(mocks.operation).not.toHaveBeenCalled()
+  })
 
   it("loads the webhooks, the pending timers, and the log", async () => {
     answer({ deliveries: [dead, sent], pending: [pendingT3] })

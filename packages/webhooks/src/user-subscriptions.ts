@@ -82,8 +82,9 @@ function sameSubject(left: UserSubscriptionSubject | undefined, right: UserSubsc
   return left !== undefined && right !== undefined && left.kind === right.kind && left.id === right.id
 }
 
-function eventData(body: unknown): unknown {
-  return typeof body === "object" && body !== null ? Reflect.get(body, "data") : undefined
+function acceptsEvent(subscription: SubscriptionMeta, event: string, emittedAt: unknown): boolean {
+  return subscription.state === "active" && subscription.events.includes(event)
+    && subscription.activeSince !== undefined && typeof emittedAt === "number" && emittedAt > subscription.activeSince
 }
 
 function cancel(reason: string): MemberAuthorization {
@@ -97,10 +98,11 @@ async function authorizeDelivery(policy: UserSubscriptionPolicy, request: Member
   const [error, opened] = await unsealSubscription({ ...stored, sealed: stored.sealed }, installed.developmentKey)
   if (error) return cancel("the subscription cannot be opened")
   const { subscription } = opened
-  if (subscription.state !== "active") return cancel("the subscription is not active")
-  if (!policy.events.includes(request.event) || !subscription.events.includes(request.event)) return cancel("the event is not exported to this subscription")
+  const { body } = request
+  if (!body || typeof body !== "object" || !("occurredAt" in body) || !("data" in body)) return cancel("the delivery is missing its event")
+  if (!policy.events.includes(request.event) || !acceptsEvent(subscription, request.event, body.occurredAt)) return cancel("the event is outside the active subscription")
   if (!URL.canParse(opened.url) || outsideHosts(new URL(opened.url), policy.trustedHosts)) return cancel("the host is not trusted now")
-  const subject = await policy.subject?.({ name: request.event, data: eventData(request.body) })
+  const subject = await policy.subject?.({ name: request.event, data: body.data })
   if (subscription.scope.subject && !sameSubject(subscription.scope.subject, subject)) return cancel("the event is outside the scope")
   const allowed = await policy.authorize({ owner: stored.owner, phase: request.phase === "create" ? "send" : request.phase, event: request.event, ...subject ? { subject } : {} })
   if (allowed !== true) return cancel("access was not confirmed")
@@ -122,7 +124,7 @@ async function subscriptionIds(policy: UserSubscriptionPolicy, event: HubPackage
       const [error, opened] = await unsealSubscription({ ...row, sealed: row.sealed }, installed.developmentKey)
       if (error) continue
       const { subscription } = opened
-      if (subscription.state !== "active" || !subscription.events.includes(event.name)) continue
+      if (!acceptsEvent(subscription, event.name, event.emittedAt)) continue
       if (subscription.scope.subject && !sameSubject(subscription.scope.subject, subject)) continue
       ids.push(row.id)
     }
@@ -138,9 +140,9 @@ async function subscriptionIds(policy: UserSubscriptionPolicy, event: HubPackage
  * pass the old policy as `members`.
  */
 export function configureUserSubscriptions(policy: UserSubscriptionPolicy | undefined): void {
-  if (!policy) {
+  if (!policy?.trustedHosts.length) {
     Reflect.set(globalThis, policyKey, undefined)
-    configureMemberSubscriptions(undefined)
+    configureMemberSubscriptions(policy?.members)
     return
   }
   if (!policy.events.length || policy.events.some(name => !name || name.endsWith(".failed"))) throw webhooksErrors.WEBHOOKS_SUBSCRIPTIONS_CONFIG_INVALID({ problem: "`events` needs exact names and no `*.failed` event" })
@@ -376,7 +378,16 @@ export async function updateUserSubscription(caller: MemberCaller | undefined, i
   await permitted(policy, { owner: opened.stored.owner, phase: "update", ...fields.scope.subject ? { subject: fields.scope.subject } : {} })
   const reverify = url.href !== opened.url || input.rotateSecret === true
   const secret = input.rotateSecret ? `whsec_${randomToken(32)}` : undefined
-  const meta: SubscriptionMeta = { events: fields.events, scope: fields.scope, state: reverify ? "unverified" : opened.meta.state, ...reverify || opened.meta.verifiedAt === undefined ? {} : { verifiedAt: opened.meta.verifiedAt }, ...opened.meta.testedAt === undefined ? {} : { testedAt: opened.meta.testedAt } }
+  const meta: SubscriptionMeta = { ...opened.meta, events: fields.events, scope: fields.scope }
+  const subjectChanged = (meta.scope.subject || opened.meta.scope.subject) && !sameSubject(meta.scope.subject, opened.meta.scope.subject)
+  if (reverify) {
+    meta.state = "unverified"
+    delete meta.verifiedAt
+    delete meta.activeSince
+  }
+  else if (meta.state === "active" && (subjectChanged || meta.events.some(name => !opened.meta.events.includes(name)))) {
+    meta.activeSince = Date.now()
+  }
   const subscription = await save(opened, { name: fields.name, url: url.href, ...secret ? { secret } : {}, meta })
   return { subscription, ...secret ? { secret } : {} }
 }
@@ -444,7 +455,7 @@ async function move(caller: MemberCaller | undefined, id: string, from: Subscrip
   notDisabled(opened)
   if (opened.meta.state !== from) invalid(problem)
   if (phase) await permitted(policy, { owner: opened.stored.owner, phase, ...opened.meta.scope.subject ? { subject: opened.meta.scope.subject } : {} })
-  return await save(opened, { meta: { ...opened.meta, state: to } })
+  return await save(opened, { meta: { ...opened.meta, state: to, ...to === "active" ? { activeSince: Date.now() } : {} } })
 }
 
 /** Makes a verified subscription active, so it gets events. The app checks the access again. */

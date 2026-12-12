@@ -12,16 +12,44 @@ Subscriptions are **off** until the app turns them on. The app decides which eve
 
 ## Turn subscriptions on
 
-Enable member endpoints and Events in the app. Register the plugin with Vite alongside ViteHub.
+Enable member endpoints and Events with a Vite plugin.
 
-```ts [vite.config.ts] fragment
-const subscriptions = {
+```ts [subscriptions.ts]
+export const subscriptions = {
   name: 'my-app:subscriptions',
   vitehub: {
     webhooks: { memberEndpoints: true, events: true, reason: 'Users subscribe to comments.' },
   },
 }
 ```
+
+Register the plugin alongside ViteHub. Database stores subscriptions and deliveries. Queue handles retries.
+
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts] fragment
+import { subscriptions } from './subscriptions'
+
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: { database: true, queue: true },
+  vite: { plugins: [subscriptions] },
+})
+```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts] fragment
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+import { subscriptions } from './subscriptions'
+
+export default defineConfig({
+  plugins: [vitehub({ database: true, queue: true }), subscriptions],
+})
+```
+:::
+::
 
 In a server plugin, call `configureUserSubscriptions()` once. The `comments.comment` event contains the IDs of a thread and a message. The app looks up the thread to find the resource and checks the user's current permissions. Here, `readThreadSubject` and `canRead` are functions in the app.
 
@@ -68,10 +96,10 @@ The Console page **Webhooks** has two tabs. **Application** lists the webhooks o
 | Activate | `webhooks.subscription-activate` | Needs a valid proof first. |
 | Pause, resume | `webhooks.subscription-pause`, `webhooks.subscription-resume` | Resume checks the access again. |
 | Edit | `webhooks.subscription-update` | A new URL, or `rotateSecret`, sends it back to `unverified`. |
-| History | `webhooks.subscription-deliveries` | State, attempts, and last status. Never the body. Redeliver with `webhooks.redeliver`. |
+| History | `webhooks.subscription-deliveries` | State, attempts, and last status. Never the body. Redeliver with `webhooks.redeliver` and both `id` (delivery) and `subscriptionId`. |
 | Delete | `webhooks.subscription-delete` | Waiting deliveries are cancelled. |
 
-A subscription is `unverified`, then `verified` after a good test, then `active`. Only an `active` one gets events. An admin can still disable an endpoint from the Members table, and a user cannot undo that.
+A subscription is `unverified`, then `verified` after a good test, then `active`. Only events emitted after activation or resume can reach the URL. Changing the resource or adding events starts a fresh window. Queued retries and redeliveries from an earlier window are cancelled. An admin can still disable an endpoint from the Members table, and a user cannot undo that.
 
 ## Verify the URL
 
@@ -97,5 +125,6 @@ Without a valid proof the subscription stays `unverified`. Check `x-hub-signatur
 
 - A user sees and changes only their own subscriptions. Another user's id answers `WEBHOOKS_ENDPOINT_NOT_FOUND`.
 - The Console needs a verified email that maps to an app user. The CLI has no owner and is refused.
-- A read-only grant of the `webhooks` section can list and read the history, and cannot change anything.
+- In `console.authorize`, return `{ sections: ['webhooks:personal'] }` for people who manage only their own subscriptions. Use `webhooks:personal:read` for their list and history alone.
+- Reserve `webhooks` for administrators. It includes the Application tab, member endpoint controls and the ability to cancel pending deliveries. Combine `webhooks:read` with `webhooks:personal` to allow application-wide inspection and personal changes.
 - The MCP runs each change through `run_destructive_operation` with `confirm: true`.

@@ -110,7 +110,7 @@ export const consoleFeatureOperations = {
   },
   webhooksOperations: {
     fix: "Add a Webhook Definition in `server/webhooks/` and enable Queue and Database.",
-    operations: { webhooks: ["cancel", "deliveries", "disable-endpoint", "enable-endpoint", "endpoints", "flush", "get", "list", "pending", "redeliver", "test"] },
+    operations: { webhooks: ["cancel", "deliveries", "disable-endpoint", "enable-endpoint", "endpoints", "flush", "get", "list", "pending", "redeliver", "subscription-activate", "subscription-create", "subscription-delete", "subscription-deliveries", "subscription-pause", "subscription-resume", "subscription-test", "subscription-update", "subscriptions", "test"] },
   },
   workflowOperations: {
     fix: setFeature("workflow"),

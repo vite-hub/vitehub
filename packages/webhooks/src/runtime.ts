@@ -675,10 +675,13 @@ export function cancelWebhookDelivery(id: string): Promise<Result<WebhookDeliver
  * A delivery to a member endpoint goes out again only for the owner of the endpoint, so pass `caller`. Anyone else gets
  * `WEBHOOKS_DELIVERY_NOT_OWNER`. It posts in the request, as `sendToMemberEndpoint()` does, and returns its status.
  */
-export function redeliverWebhookDelivery(id: string, options: WebhookDeliveryActionOptions = {}): Promise<Result<SendWebhookResult | SendToMemberEndpointResult, WebhookDeliveryErrorCode>> {
+export function redeliverWebhookDelivery(id: string, options: WebhookDeliveryActionOptions & { subscriptionId?: string } = {}): Promise<Result<SendWebhookResult | SendToMemberEndpointResult, WebhookDeliveryErrorCode>> {
   return attempt(async (installed): Promise<SendWebhookResult | SendToMemberEndpointResult> => {
     const source = await findDelivery(installed, id)
     const endpoint = source.webhook.startsWith(memberWebhookPrefix) ? await ownedMemberEndpoint(installed, source, options) : undefined
+    if (options.subscriptionId !== undefined && (endpoint?.agent !== subscriptionAgent || endpoint.id !== options.subscriptionId)) {
+      throw webhooksErrors.WEBHOOKS_DELIVERY_NOT_FOUND({ id: JSON.stringify(id) })
+    }
     if (source.state === "pending" || source.state === "sending") throw webhooksErrors.WEBHOOKS_DELIVERY_ACTIVE({ id: JSON.stringify(id), state: source.state })
     if (endpoint) return await redeliverToMember(installed, source, endpoint)
     if (!installed.webhooks.has(source.webhook)) throw webhooksErrors.WEBHOOKS_NOT_FOUND({ name: JSON.stringify(source.webhook) })

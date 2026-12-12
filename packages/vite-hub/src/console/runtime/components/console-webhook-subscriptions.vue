@@ -7,7 +7,8 @@ import { consoleDateTime } from "../client/format";
 import {
   canRedeliverWebhook,
   changeSubscription,
-  changeWebhookDelivery,
+  editableSubscriptionEvents,
+  redeliverSubscription,
   createSubscription,
   deliveryLastResult,
   readSubscriptionDeliveries,
@@ -81,13 +82,12 @@ async function run(key: string, label: string, action: () => Promise<unknown>): 
 
 const stepLabels = { activate: "Activate", pause: "Pause", resume: "Resume", test: "Test" } as const;
 
-async function step(subscription: ConsoleSubscription): Promise<void> {
-  const next = subscriptionNextStep(subscription);
+async function step(subscription: ConsoleSubscription, next = subscriptionNextStep(subscription)): Promise<void> {
   if (!next) return;
   if (next === "test") {
     await run(subscription.id, "test the URL", async () => {
       const result = await testSubscription(subscription.id);
-      if (result.verified) toast.show({ title: "The URL answered the challenge. Activate it to get events." });
+      if (result.verified) toast.show({ title: "The URL answered the challenge." });
       else toast.error(result.reason ?? "The URL did not answer the challenge.");
     });
     return;
@@ -98,6 +98,7 @@ async function step(subscription: ConsoleSubscription): Promise<void> {
 const editing = ref<ConsoleSubscription | "new">();
 const form = ref({ name: "", url: "", events: new Set<string>(), kind: "", id: "", rotate: false });
 const formError = ref<string>();
+const withdrawn = ref<string[]>([]);
 const formOpen = computed({ get: () => editing.value !== undefined, set: (open) => { if (!open) editing.value = undefined; } });
 const issued = ref<string>();
 const issuedOpen = computed({ get: () => issued.value !== undefined, set: (open) => { if (!open) issued.value = undefined; } });
@@ -105,10 +106,12 @@ const issuedOpen = computed({ get: () => issued.value !== undefined, set: (open)
 function openForm(subscription?: ConsoleSubscription): void {
   formError.value = undefined;
   editing.value = subscription ?? "new";
+  const { selected, removed } = editableSubscriptionEvents(subscription?.events ?? [], options.value?.events ?? []);
+  withdrawn.value = removed;
   form.value = {
     name: subscription?.name ?? "",
     url: "",
-    events: new Set(subscription?.events ?? []),
+    events: selected,
     kind: subscription?.scope.subject?.kind ?? "",
     id: subscription?.scope.subject?.id ?? "",
     rotate: false,
@@ -128,7 +131,7 @@ async function save(): Promise<void> {
   const { name, url, events, kind, id, rotate } = form.value;
   const scope = kind.trim() && id.trim() ? { subject: { kind: kind.trim(), id: id.trim() } } : {};
   if (!name.trim()) return void (formError.value = "Give it a name.");
-  if (current === "new" && !url.trim()) return void (formError.value = "Add the https URL that gets the events.");
+  if (current === "new" && !url.trim()) return void (formError.value = "Add the HTTPS URL that gets the events.");
   if (!events.size) return void (formError.value = "Choose at least one event.");
   if (Boolean(kind.trim()) !== Boolean(id.trim())) return void (formError.value = "Give both the kind and the id of the resource, or neither.");
   const chosen = [...events];
@@ -180,8 +183,10 @@ function openHistory(subscription: ConsoleSubscription): void {
 }
 
 async function redeliver(entry: ConsoleWebhookDelivery): Promise<void> {
+  const subscription = history.value;
+  if (!subscription) return;
   await run(entry.id, "redeliver", async () => {
-    await changeWebhookDelivery("redeliver", entry.id);
+    await redeliverSubscription(subscription.id, entry.id);
     await loadHistory();
   });
 }
@@ -211,7 +216,7 @@ onBeforeUnmount(() => {
     v-else
     title="Your subscriptions"
     :count="subscriptions.length"
-    :description="`Signed events for the resources you may read, sent to an https URL on ${options?.hosts.join(', ') || 'a trusted host'}. Test a URL, then activate it.`"
+    :description="`Signed events for the resources you may read, sent to an HTTPS URL on ${options?.hosts.join(', ') || 'a trusted host'}. Test a URL, then activate it.`"
   >
     <template v-if="canAdd" #actions>
       <Button data-variant="outline" data-size="xs" @click="openForm()"><Icon name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">Add subscription</span></Button>
@@ -220,7 +225,7 @@ onBeforeUnmount(() => {
       <li v-for="subscription in subscriptions" :key="subscription.id" class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2.5">
         <Status class="w-36 shrink-0" :tone="subscriptionStatus(subscription).tone" :label="subscriptionStatus(subscription).label" />
         <span class="grid min-w-0 flex-1 basis-56 gap-0.5">
-          <span class="truncate text-[13px] font-medium text-highlighted">{{ subscription.name }}</span>
+          <span class="truncate text-sm font-medium text-highlighted">{{ subscription.name }}</span>
           <span class="truncate text-xs text-dimmed"><span class="font-mono text-muted">{{ subscription.host }}</span> · {{ subscription.events.join(", ") }} · {{ subscriptionScopeLabel(subscription.scope) }}</span>
         </span>
         <template v-if="!readOnly">
@@ -228,13 +233,14 @@ onBeforeUnmount(() => {
             <Icon v-if="busy.has(subscription.id)" name="i-lucide-loader-circle" data-slot="spinner" />
             <span data-slot="label">{{ stepLabels[subscriptionNextStep(subscription)!] }}</span>
           </Button>
+          <Button v-if="!subscription.disabled && subscription.state !== 'unverified'" :aria-label="`Test ${subscription.name}`" data-variant="ghost" data-size="xs" :disabled="busy.has(subscription.id)" @click="step(subscription, 'test')"><span data-slot="label">Test</span></Button>
           <Button :aria-label="`Edit ${subscription.name}`" data-variant="ghost" data-size="xs" :disabled="busy.has(subscription.id) || subscription.disabled" @click="openForm(subscription)"><span data-slot="label">Edit</span></Button>
         </template>
         <Button :aria-label="`History of ${subscription.name}`" data-variant="ghost" data-size="xs" @click="openHistory(subscription)"><span data-slot="label">History</span></Button>
         <Button v-if="!readOnly" :aria-label="`Delete ${subscription.name}`" data-variant="ghost" data-size="xs" :disabled="busy.has(subscription.id)" @click="removing = subscription"><span data-slot="label">Delete</span></Button>
       </li>
     </ul>
-    <p v-else class="rounded-lg border border-dashed border-default px-3 py-4 text-center text-xs text-dimmed">You have no subscriptions. Add one to get signed events at a URL.</p>
+    <p v-else class="rounded-lg border border-dashed border-default px-3 py-4 text-center text-xs text-dimmed">You have no subscriptions.<template v-if="canAdd"> Add one to get signed events at a URL.</template></p>
   </ConsoleSection>
 
   <ConsoleDialog v-model:open="formOpen" :title="editing === 'new' ? 'Add a subscription' : 'Edit the subscription'" description="A new URL, or a new secret, needs a new test before it gets events.">
@@ -246,6 +252,7 @@ onBeforeUnmount(() => {
         </ConsoleField>
         <fieldset class="grid gap-2">
           <legend class="text-xs font-medium text-highlighted">Events</legend>
+          <p v-if="withdrawn.length" class="text-xs text-warning" role="status">Saving will remove {{ withdrawn.join(", ") }} because the app no longer offers these events.</p>
           <ConsoleCheckbox v-for="event in options?.events" :key="event" :label="event" :model-value="form.events.has(event)" @update:model-value="toggleEvent(event, Boolean($event))" />
         </fieldset>
         <div class="grid grid-cols-2 gap-3">
@@ -294,7 +301,7 @@ onBeforeUnmount(() => {
         <li v-for="entry in historyRows" :key="entry.id" class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2.5">
           <Status class="w-20 shrink-0" :tone="webhookStateStatus(entry.state).tone" :label="webhookStateStatus(entry.state).label" />
           <span class="grid min-w-0 flex-1 basis-40 gap-0.5">
-            <span class="truncate text-[13px] font-medium text-highlighted">{{ entry.event }}</span>
+            <span class="truncate text-sm font-medium text-highlighted">{{ entry.event }}</span>
             <span class="truncate text-xs text-dimmed">{{ webhookAttempts(entry.attempts) }} · {{ deliveryLastResult(entry, []) }} · <ConsoleRelativeTime :value="isoTime(entry.createdAt)" :title="consoleDateTime(entry.createdAt)" /></span>
           </span>
           <Button v-if="!readOnly && canRedeliverWebhook(entry.state)" :aria-label="`Redeliver ${entry.event}`" data-variant="ghost" data-size="xs" :disabled="busy.has(entry.id)" @click="redeliver(entry)"><span data-slot="label">Redeliver</span></Button>

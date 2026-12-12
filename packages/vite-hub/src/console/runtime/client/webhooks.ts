@@ -11,8 +11,8 @@ export interface ConsoleWebhook {
   secret: string
   signature: "github" | "stripe"
   debounceMs: number
-  /** The events that ViteHub sends to this webhook by itself: its triggers. */
-  events: string[]
+  /** The events that ViteHub sends to this webhook. Apps on older versions omit this field. */
+  events?: string[]
   urlSet: boolean
   secretSet: boolean
   /** The host of the URL. Never the path or the query. */
@@ -176,6 +176,17 @@ export async function readSubscriptionDeliveries(id: string, signal?: AbortSigna
 
 const subscriptionTones: Readonly<Record<ConsoleSubscriptionState, ConsoleOperationTone>> = { active: "success", paused: "neutral", unverified: "warning", verified: "info" }
 
+/** Keep only the events that the app still offers and name the ones that saving will remove. */
+export function editableSubscriptionEvents(events: readonly string[], available: readonly string[]): { selected: Set<string>, removed: string[] } {
+  const offered = new Set(available)
+  return { selected: new Set(events.filter(event => offered.has(event))), removed: events.filter(event => !offered.has(event)) }
+}
+
+/** Redeliver one of the caller's own events with a personal grant. */
+export async function redeliverSubscription(subscriptionId: string, id: string): Promise<void> {
+  await requestConsoleOperation(webhooksOperations.redeliver, { id, subscriptionId })
+}
+
 /** The status of a subscription, such as `Active` in green, or `Disabled by an admin`. */
 export function subscriptionStatus(subscription: Pick<ConsoleSubscription, "disabled" | "state">): { label: string, tone: ConsoleOperationTone } {
   if (subscription.disabled) return { label: "Disabled by an admin", tone: "error" }
@@ -186,7 +197,12 @@ export function subscriptionStatus(subscription: Pick<ConsoleSubscription, "disa
 /** The next step of a subscription: test the URL, activate it, pause it, or resume it. `undefined` when an admin disabled it. */
 export function subscriptionNextStep(subscription: Pick<ConsoleSubscription, "disabled" | "state">): "test" | "activate" | "pause" | "resume" | undefined {
   if (subscription.disabled) return undefined
-  return { unverified: "test", verified: "activate", active: "pause", paused: "resume" }[subscription.state] as "test" | "activate" | "pause" | "resume"
+  switch (subscription.state) {
+    case "unverified": return "test"
+    case "verified": return "activate"
+    case "active": return "pause"
+    case "paused": return "resume"
+  }
 }
 
 /** The scope in words, such as `page /guide`, or `Every resource you can read`. */

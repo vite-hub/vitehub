@@ -81,7 +81,7 @@ export interface ConsoleOperationView {
 export type ConsoleSectionView =
   | ConsoleOperationView
   | { kind: "auth-management"; notice: string }
-  | { kind: "webhooks", notice: string }
+  | { kind: "webhooks", notice: string, personalOnly?: boolean, personalReadOnly?: boolean }
   | { kind: "definition-catalog", notice: string }
   | { kind: "workspace-browser", notice: string }
   | { columns: readonly ConsoleRecordColumn[], kind: "record-table", notice: string }
@@ -307,9 +307,16 @@ function parseConsoleOperationView(view: Record<string, unknown>): ConsoleOperat
 function parseConsoleSectionView(value: unknown): ConsoleSectionView | undefined {
   const view = record(value)
   if (!text(view?.notice)) return undefined
+  if (view.kind === "webhooks") {
+    return {
+      kind: view.kind,
+      notice: view.notice,
+      ...view.personalOnly === true ? { personalOnly: true } : {},
+      ...typeof view.personalReadOnly === "boolean" ? { personalReadOnly: view.personalReadOnly } : {},
+    }
+  }
   if (
     view.kind === "auth-management" ||
-    view.kind === "webhooks" ||
     view.kind === "definition-catalog" ||
     view.kind === "document-editor" ||
     view.kind === "workspace-browser"

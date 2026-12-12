@@ -22,10 +22,10 @@ import type { WebhookWake } from "../src/runtime.ts"
 const host = "203.0.113.10"
 const url = `https://${host}/hooks/private-path?token=private-token`
 const registry = createOperationRegistry([{ operations: webhooksOperations }])
-const access = { mode: "token", sections: ["webhooks"] }
+const access = { mode: "token", sections: ["webhooks:personal"] }
 const ana: OperationContext = { access, surface: "mcp", user: { id: "user_ana", name: "Ana" } }
 const tom: OperationContext = { access, surface: "mcp", user: { id: "user_tom", name: "Tom" } }
-const anaReadOnly: OperationContext = { access: { mode: "token", sections: ["webhooks:read"] }, surface: "mcp", user: { id: "user_ana", name: "Ana" } }
+const anaReadOnly: OperationContext = { access: { mode: "token", sections: ["webhooks:personal:read"] }, surface: "mcp", user: { id: "user_ana", name: "Ana" } }
 const anaInConsole: OperationContext = { access: { ...access, via: "console" }, surface: "console", request: new Request("https://app.example.com/_vitehub/rpc"), user: { id: "console_ana", email: "ana@example.com", emailVerified: true } }
 const cli: OperationContext = { access: { ...access, via: "cli" }, surface: "cli", user: null }
 
@@ -63,11 +63,13 @@ async function create(context = ana, events = ["comments.comment"], scope: unkno
 async function activate(context = ana) {
   const subscription = await create(context)
   await value(context, "webhooks.subscription-test", { id: subscription.id })
-  return await value<Sub>(context, "webhooks.subscription-activate", { id: subscription.id })
+  const active = await value<Sub>(context, "webhooks.subscription-activate", { id: subscription.id })
+  vi.setSystemTime(Date.now() + 1)
+  return active
 }
 
 function comment(page: string, id = "evt_1"): HubPackageEvent {
-  return { id, name: "comments.comment", data: { thread: { id: "thr_1", page }, message: { id: "msg_1", body: "launch plan text" } }, emittedAt: 1_700_000_000_000, attempt: 1, listener: "@webhooks" }
+  return { id, name: "comments.comment", data: { thread: { id: "thr_1", page }, message: { id: "msg_1", body: "launch plan text" } }, emittedAt: Date.now(), attempt: 1, listener: "@webhooks" }
 }
 
 async function emit(input: HubPackageEvent) {
@@ -221,6 +223,33 @@ describe("user subscriptions", () => {
     expect((await value<{ subscriptions: Sub[] }>(ana, "webhooks.subscriptions")).subscriptions.map(row => row.id)).toEqual([subscription.id, own.id].sort())
   })
 
+  it.each([ana, anaInConsole])("keeps personal grants separate from webhook administration over $surface", async (owner) => {
+    const { id } = await activate(owner)
+    statuses = [503]
+    await emit(comment("/guide"))
+    const [delivery] = await value<Array<{ id: string }>>(owner, "webhooks.subscription-deliveries", { id })
+    const pending = { id: delivery!.id }
+    for (const context of [owner, tom]) {
+      for (const operation of ["list", "endpoints", "pending", "deliveries"]) {
+        expect(await call(context, `webhooks.${operation}`)).toMatchObject({ ok: false, status: 403 })
+      }
+      for (const operation of ["disable-endpoint", "enable-endpoint"]) {
+        expect(await call(context, `webhooks.${operation}`, { id })).toMatchObject({ ok: false, status: 403 })
+      }
+      for (const operation of ["cancel", "flush", "redeliver", "get"]) {
+        expect(await call(context, `webhooks.${operation}`, pending)).toMatchObject({ ok: false, status: 403 })
+      }
+    }
+    const admin = { ...tom, access: { ...access, sections: ["webhooks"] } }
+    await value(admin, "webhooks.disable-endpoint", { id })
+    await value(admin, "webhooks.enable-endpoint", { id })
+    await value(admin, "webhooks.cancel", pending)
+    const replay = { ...pending, subscriptionId: id }
+    expect(await call(tom, "webhooks.redeliver", replay)).toMatchObject({ ok: false, status: 403 })
+    expect(await call(owner, "webhooks.redeliver", { ...pending, subscriptionId: "whe_other" })).toMatchObject({ ok: false, status: 404 })
+    expect(await value(owner, "webhooks.redeliver", replay)).toMatchObject({ status: "sent" })
+  })
+
   it("sends a signed comment only for the resource in scope, from a real event", async () => {
     const subscription = await activate()
     await emit(comment("/other", "evt_other"))
@@ -235,6 +264,36 @@ describe("user subscriptions", () => {
     expect(history[0]!.state).toBe("sent")
     expect(history[0]).toMatchObject({ body: null })
     expect(checks.some(check => check.phase === "send" && check.subject?.id === "/guide")).toBe(true)
+  })
+
+  it("does not fan out delayed events from before activation or a pause", async () => {
+    const before = comment("/guide", "evt_before")
+    const { id } = await activate()
+    await emit(before)
+    await value(ana, "webhooks.subscription-pause", { id })
+    const paused = comment("/guide", "evt_paused")
+    vi.setSystemTime(Date.now() + 1)
+    await value(ana, "webhooks.subscription-resume", { id })
+    await emit(paused)
+    vi.setSystemTime(Date.now() + 1)
+    await emit(comment("/guide", "evt_after"))
+    await flush()
+    expect(await value(ana, "webhooks.subscription-deliveries", { id })).toMatchObject([{ state: "sent", key: "evt_after" }])
+  })
+
+  it("never retries an event to a replacement URL after it has been verified and activated", async () => {
+    const { id } = await activate()
+    statuses = [503]
+    await emit(comment("/guide"))
+    expect(await value(ana, "webhooks.subscription-deliveries", { id })).toMatchObject([{ state: "pending" }])
+    vi.setSystemTime(Date.now() + 10_000)
+    await value(ana, "webhooks.subscription-update", { id, url: `https://${host}/replacement` })
+    await value(ana, "webhooks.subscription-test", { id })
+    await value(ana, "webhooks.subscription-activate", { id })
+    vi.setSystemTime(Date.now() + 3_600_000)
+    await flush()
+    expect(await value(ana, "webhooks.subscription-deliveries", { id })).toMatchObject([{ state: "cancelled" }])
+    expect(posts.filter(post => post.headers.get("x-vitehub-event") === "comments.comment").map(post => post.url)).toEqual([url])
   })
 
   it("rechecks the access before each post and cancels when it is gone, even on a retry", async () => {
@@ -295,8 +354,8 @@ describe("user subscriptions", () => {
     expect(posts.filter(post => post.headers.get("x-vitehub-event") === "comments.comment")).toHaveLength(0)
   })
 
-  it("answers that subscriptions are off until the app sets them up", async () => {
-    configureUserSubscriptions(undefined)
+  it.each([undefined, { events: ["comments.comment"], trustedHosts: [], authorize: () => true }])("disables subscriptions without any trusted hosts (%j)", async (policy) => {
+    configureUserSubscriptions(policy)
     expect(await call(ana, "webhooks.subscription-create", { name: "x", url, events: ["comments.comment"] })).toMatchObject({ ok: false, code: "WEBHOOKS_SUBSCRIPTIONS_OFF" })
     expect(await value(ana, "webhooks.subscriptions")).toMatchObject({ options: { enabled: false }, subscriptions: [] })
   })
