@@ -1475,6 +1475,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
             ? replayedDatabaseDiscoveryRoot
             : configuredDatabaseDiscoveryRoot,
           discoveryRoot: viteRoot,
+          operationResolution: { alias: nuxt.options.alias, root: viteRoot },
           plugins: nuxt.options.vite?.plugins,
           projectRoot,
           queueDiscoveryRoot: rootDir,
@@ -1617,6 +1618,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
         contentImportBase: "vite-hub/content",
         databaseDiscoveryRoot: configuredDatabaseDiscoveryRoot,
         discoveryRoot: viteRoot,
+        operationResolution: { alias: nuxt.options.alias, root: viteRoot },
         plugins: nuxt.options.vite?.plugins,
         queueDiscoveryRoot: rootDir,
         get rateLimitConfig() { return consoleRateLimitConfig },

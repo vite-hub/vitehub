@@ -1,3 +1,5 @@
+import type { ConsoleViewSpec } from "@vite-hub/internal/console-view-spec"
+
 export interface ConsoleDefinitionField {
   label: string
   value: string
@@ -65,11 +67,19 @@ export interface ConsoleOperationAction {
   when?: Readonly<Record<string, readonly string[]>>
 }
 
+/** Mirrors `ViteHubConsoleSpecDetail`. */
+export interface ConsoleSpecDetail {
+  kind: "spec"
+  version: 1
+  operation: string
+  spec: ConsoleViewSpec
+}
+
 /** Mirrors `ViteHubConsoleOperationView`. */
 export interface ConsoleOperationView {
   actions?: readonly ConsoleOperationAction[]
   columns: readonly ConsoleOperationColumn[]
-  detail?: { kind: "comment-thread" }
+  detail?: { kind: "comment-thread" } | ConsoleSpecDetail
   filters?: readonly ConsoleOperationFilter[]
   kind: "operation-view"
   link?: { label?: string, template: string, when?: { equals: string, path: string } }

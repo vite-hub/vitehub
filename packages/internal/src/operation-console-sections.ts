@@ -1,0 +1,193 @@
+/*
+ * Console sections that Vite plugins declare in `vitehub.consoleSections`, next to `vitehub.operations`.
+ *
+ * - The build collects them with `collectOperationConsoleSections`, which checks their shape, refuses reserved and
+ *   repeated ids, and checks the detail spec. It throws `INTERNAL_CONSOLE_SECTION_INVALID` instead of dropping one.
+ * - `consoleSectionOperationProblem` checks the operations of a section against the operations of the app: the build
+ *   runs it with the modules it could load, and the server runs it before it installs the operations.
+ * - A section only reads: no actions, filters, links, switches, pagination, or comment threads.
+ *
+ * This module imports nothing from Node, so the Nitro runtime can run it.
+ */
+import { checkConsoleViewSpec } from "./console-view-spec.ts"
+import { internalErrorDiagnostics } from "./error-diagnostics.ts"
+import { isRecordOrFunction } from "./object.ts"
+
+import type { ViteHubConsoleOperationColumn, ViteHubConsoleOperationSection } from "./console.ts"
+import type { AnyOperation } from "./operation-definition.ts"
+
+/** A section that a plugin declares, checked and copied. */
+export interface CollectedConsoleSection {
+  plugin: string
+  section: ViteHubConsoleOperationSection
+}
+
+/** Operations of one plugin, or of the app without `plugin`, as the operation registry takes them. */
+export interface ConsoleSectionOperationSource {
+  operations: readonly Pick<AnyOperation, "invoke" | "kind" | "name" | "section">[]
+  plugin?: string
+}
+
+const sectionIdPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
+const verbPattern = /^[a-z][a-z0-9-]*$/
+const columnFormats: ReadonlySet<unknown> = new Set(["datetime", "excerpt", "status"])
+const tones: ReadonlySet<unknown> = new Set(["error", "info", "neutral", "success", "warning"])
+
+function pluginName(plugin: object): string {
+  const name: unknown = Reflect.get(plugin, "name")
+  return String(name) === name && name ? name : "unnamed plugin"
+}
+
+function fields(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : undefined
+}
+
+function text(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== ""
+}
+
+function extraKey(value: Record<string, unknown>, allowed: readonly string[]): string | undefined {
+  return Object.keys(value).find(key => !allowed.includes(key))
+}
+
+function sectionOperation(id: string, value: unknown, place: string): string {
+  if (typeof value !== "string" || !value.startsWith(`${id}.`) || !verbPattern.test(value.slice(id.length + 1))) {
+    throw new SectionProblem(`${place} must be an operation named "${id}.<verb>", such as "${id}.list"; received ${JSON.stringify(value)}.`)
+  }
+  return value
+}
+
+class SectionProblem extends Error {}
+
+function checkColumn(value: unknown, index: number): ViteHubConsoleOperationColumn {
+  const column = fields(value)
+  if (!column || !text(column.key) || !text(column.label)) throw new SectionProblem(`column ${index} needs a \`key\` and a \`label\`.`)
+  const extra = extraKey(column, ["format", "key", "label", "tones"])
+  if (extra) throw new SectionProblem(`column ${JSON.stringify(column.key)} sets \`${extra}\`, which a plugin section does not support. A plugin section only reads.`)
+  if (column.format !== undefined && !columnFormats.has(column.format)) {
+    throw new SectionProblem(`column ${JSON.stringify(column.key)} has the format ${JSON.stringify(column.format)}. Use "datetime", "excerpt", or "status".`)
+  }
+  const toneMap = fields(column.tones)
+  if (column.tones !== undefined && (!toneMap || !Object.values(toneMap).every(tone => tones.has(tone)))) {
+    throw new SectionProblem(`column ${JSON.stringify(column.key)} needs \`tones\` that map values to "error", "info", "neutral", "success", or "warning".`)
+  }
+  return {
+    key: column.key,
+    label: column.label,
+    ...(column.format === "datetime" || column.format === "excerpt" || column.format === "status" ? { format: column.format } : {}),
+    ...(toneMap ? { tones: Object.fromEntries(Object.entries(toneMap).flatMap(([key, tone]) => tone === "error" || tone === "info" || tone === "neutral" || tone === "success" || tone === "warning" ? [[key, tone]] : [])) } : {}),
+  }
+}
+
+function checkSection(value: unknown, reserved: (id: string) => boolean): ViteHubConsoleOperationSection {
+  const section = fields(value)
+  if (!section) throw new SectionProblem("a section must be an object.")
+  const id = section.id
+  if (typeof id !== "string" || !sectionIdPattern.test(id)) throw new SectionProblem(`the id must be a lowercase route segment, such as "reports"; received ${JSON.stringify(id)}.`)
+  if (reserved(id)) throw new SectionProblem(`the id "${id}" belongs to ViteHub. Choose another id.`)
+  const extra = extraKey(section, ["description", "icon", "id", "label", "view"])
+  if (extra) throw new SectionProblem(`it sets \`${extra}\`. A plugin section has id, label, description, icon, and view.`)
+  if (!text(section.label) || !text(section.description)) throw new SectionProblem("it needs a `label` and a `description`.")
+  if (typeof section.icon !== "string" || !/^i-[a-z0-9]+(?:-[a-z0-9]+)+$/.test(section.icon)) {
+    throw new SectionProblem(`the icon must be an Iconify class name, such as "i-lucide-file-text"; received ${JSON.stringify(section.icon)}.`)
+  }
+  const view = fields(section.view)
+  if (view?.kind !== "operation-view") throw new SectionProblem("its view must be `{ kind: \"operation-view\", columns, notice, operation }`.")
+  const viewExtra = extraKey(view, ["columns", "detail", "kind", "notice", "operation"])
+  if (viewExtra) throw new SectionProblem(`its view sets \`${viewExtra}\`, which a plugin section does not support. A plugin section only reads.`)
+  if (!text(view.notice)) throw new SectionProblem("its view needs a `notice`.")
+  if (!Array.isArray(view.columns) || !view.columns.length) throw new SectionProblem("its view needs at least one column.")
+  const columns = view.columns.map(checkColumn)
+  const operation = sectionOperation(id, view.operation, "`view.operation`")
+  const described: ViteHubConsoleOperationSection = {
+    description: section.description,
+    icon: section.icon,
+    id,
+    label: section.label,
+    view: { columns, kind: "operation-view", notice: view.notice, operation },
+  }
+  if (view.detail === undefined) return described
+  const detail = fields(view.detail)
+  if (detail?.kind !== "spec") throw new SectionProblem(`its detail has the kind ${JSON.stringify(detail?.kind)}. A plugin section shows \`{ kind: "spec", version: 1, operation, spec }\`.`)
+  const detailExtra = extraKey(detail, ["kind", "operation", "spec", "version"])
+  if (detailExtra) throw new SectionProblem(`its detail sets \`${detailExtra}\`. A detail has kind, version, operation, and spec.`)
+  if (detail.version !== 1) throw new SectionProblem(`its detail has the version ${JSON.stringify(detail.version)}. This ViteHub knows version 1.`)
+  const spec = checkConsoleViewSpec(detail.spec)
+  if (!spec.ok) throw new SectionProblem(`its detail spec is invalid: ${spec.reason}`)
+  described.view.detail = { kind: "spec", operation: sectionOperation(id, detail.operation, "`view.detail.operation`"), spec: spec.spec, version: 1 }
+  return described
+}
+
+function invalid(plugin: string, section: unknown, problem: string): Error {
+  return internalErrorDiagnostics.INTERNAL_CONSOLE_SECTION_INVALID({ plugin, problem, section: String(section) })
+}
+
+/**
+ * Reads `plugin.vitehub.consoleSections` from resolved Vite plugins, sorted by id. `reserved` tells the ids that ViteHub
+ * routes or sections use. The same section from two instances of one plugin counts once.
+ */
+export async function collectOperationConsoleSections(plugins: readonly unknown[], reserved: (id: string) => boolean): Promise<CollectedConsoleSection[]> {
+  const collected = new Map<string, CollectedConsoleSection>()
+  for (const plugin of plugins) {
+    if (!isRecordOrFunction(plugin) || !Object.hasOwn(plugin, "vitehub")) continue
+    const declared: unknown = Reflect.get(Object(Reflect.get(plugin, "vitehub")), "consoleSections")
+    if (declared === undefined) continue
+    const owner = pluginName(plugin)
+    const entries: unknown = declared instanceof Function ? await declared() : declared
+    if (entries === undefined) continue
+    if (!Array.isArray(entries)) throw invalid(owner, "", "`vitehub.consoleSections` must be a list of sections or a function that returns one.")
+    for (const entry of entries as unknown[]) {
+      const id: unknown = fields(entry)?.id
+      let section: ViteHubConsoleOperationSection
+      try {
+        section = checkSection(entry, reserved)
+      }
+      catch (error) {
+        if (error instanceof SectionProblem) throw invalid(owner, id, error.message)
+        throw error
+      }
+      const previous = collected.get(section.id)
+      if (previous && (previous.plugin !== owner || JSON.stringify(previous.section) !== JSON.stringify(section))) {
+        throw invalid(owner, section.id, previous.plugin === owner ? "the plugin declares it twice." : `the plugin "${previous.plugin}" declares it too.`)
+      }
+      collected.set(section.id, { plugin: owner, section })
+    }
+  }
+  return [...collected.values()].sort((left, right) => left.section.id.localeCompare(right.section.id))
+}
+
+/**
+ * Why the operations of a section do not fit it, or `undefined` when they do. Each operation that the section calls must
+ * be a `read` operation of the same plugin with `section: <id>` and no `invoke`, and no other source may have an
+ * operation of that section or namespace. `complete: false` means some modules did not load: a missing operation is then
+ * not a problem yet, and the server checks the section again.
+ */
+export function consoleSectionOperationProblem(entry: CollectedConsoleSection, sources: readonly ConsoleSectionOperationSource[], complete = true): string | undefined {
+  const { id, view } = entry.section
+  const names = [view.operation, ...(view.detail?.kind === "spec" ? [view.detail.operation] : [])]
+  for (const name of names) {
+    const source = sources.find(candidate => candidate.operations.some(operation => operation.name === name))
+    const operation = source?.operations.find(candidate => candidate.name === name)
+    if (!source || !operation) {
+      if (complete) return `it calls "${name}", which no operation of the plugin defines. Add it to \`vitehub.operations\`.`
+      continue
+    }
+    if (source.plugin !== entry.plugin) return `it calls "${name}", which ${source.plugin ? `the plugin "${source.plugin}"` : "the app"} defines. A section calls operations of its own plugin.`
+    if (operation.kind !== "read") return `it calls "${name}", which is a \`${operation.kind}\` operation. A section calls \`read\` operations.`
+    if (operation.section !== id) return `it calls "${name}", which needs \`section: "${id}"\` so that access to the section grants it.`
+    if (operation.invoke) return `it calls "${name}", which runs app code with \`invoke\`. A section calls operations without it.`
+  }
+  for (const source of sources) {
+    if (source.plugin === entry.plugin) continue
+    const foreign = source.operations.find(operation => operation.section === id || operation.name.startsWith(`${id}.`))
+    if (foreign) return `${source.plugin ? `the plugin "${source.plugin}"` : "the app"} has the operation "${foreign.name}" in the same section, so access to the section would grant it.`
+  }
+}
+
+/** Throws `INTERNAL_CONSOLE_SECTION_INVALID` for the first section whose operations do not fit it. */
+export function assertConsoleSectionOperations(entries: readonly CollectedConsoleSection[], sources: readonly ConsoleSectionOperationSource[], complete = true): void {
+  for (const entry of entries) {
+    const problem = consoleSectionOperationProblem(entry, sources, complete)
+    if (problem) throw invalid(entry.plugin, entry.section.id, problem)
+  }
+}

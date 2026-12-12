@@ -305,9 +305,72 @@ export interface OperationContributionEntry {
 /** The contribution of a plugin: a list, or a function that returns it, for a plugin that reads the project first. */
 export type OperationContributions = readonly OperationContributionEntry[] | (() => readonly OperationContributionEntry[] | Promise<readonly OperationContributionEntry[]>)
 
+/** A column of a Console section that a Vite plugin declares. */
+export interface OperationConsoleColumn {
+  /** Dot path into each item of the list result, such as `author.name`. */
+  key: string
+  label: string
+  /** `datetime` shows milliseconds since the epoch as a relative date. `excerpt` cuts a long text. `status` shows a colored dot. */
+  format?: "datetime" | "excerpt" | "status"
+  /** The color of each value of a `status` column, such as `{ failed: "error" }`. Other values are neutral. */
+  tones?: Readonly<Record<string, "error" | "info" | "neutral" | "success" | "warning">>
+}
+
+/** One element of a row detail spec. */
+export interface OperationConsoleDetailElement {
+  type: "KeyValue" | "Section" | "Stack" | "Text"
+  /** `Section` reads `title`, `Text` reads `text`, `KeyValue` reads `label` and `value`. A value can be `{ $state: "/path" }` or `{ $item: "/path" }`. */
+  props: Readonly<Record<string, unknown>>
+  children?: readonly string[]
+  /** Renders the children once per item of the array at `statePath`. */
+  repeat?: { statePath: string, key?: string }
+}
+
+/**
+ * The panel that opens when a person selects a row. The Console calls `operation` with `{ id }` of the row and renders
+ * `spec` with the result as its state. The spec is the read-only JSON Render subset: `Stack`, `Section`, `Text`, and
+ * `KeyValue`, with `$state`, `$item`, and `repeat`.
+ */
+export interface OperationConsoleDetail {
+  kind: "spec"
+  /** The version of the spec format. The Console shows a notice instead of a spec of a version it does not know. */
+  version: 1
+  /** A `read` operation of the same plugin, such as `reports.get`. */
+  operation: string
+  spec: { root: string, elements: Readonly<Record<string, OperationConsoleDetailElement>> }
+}
+
+/**
+ * A read-only Console section that a Vite plugin declares next to its operations. The section lists the items that
+ * `view.operation` returns, called with the signed-in Console user, and opens `view.detail` for a row.
+ *
+ * - `id` is a new lowercase route segment, such as `reports`. It cannot be the id of a ViteHub section.
+ * - `view.operation` and `view.detail.operation` are `read` operations of the same plugin, named `<id>.<verb>`, with
+ *   `section: <id>`. So `console.authorize` grants the section and its operations together.
+ */
+export interface OperationConsoleSection {
+  id: string
+  label: string
+  description: string
+  /** Iconify class name, such as `i-lucide-file-text`. */
+  icon: string
+  view: {
+    kind: "operation-view"
+    columns: readonly OperationConsoleColumn[]
+    /** States the source and limits of the items. */
+    notice: string
+    /** A `read` operation that returns an array of objects with an `id`, such as `reports.list`. */
+    operation: string
+    detail?: OperationConsoleDetail
+  }
+}
+
+/** The Console sections of a plugin: a list, or a function that returns it, for a plugin that reads the project first. */
+export type OperationConsoleSections = readonly OperationConsoleSection[] | (() => readonly OperationConsoleSection[] | undefined | Promise<readonly OperationConsoleSection[] | undefined>)
+
 export interface OperationContributingPlugin {
   name?: string
-  vitehub?: { operations?: OperationContributions }
+  vitehub?: { operations?: OperationContributions, consoleSections?: OperationConsoleSections }
 }
 
 

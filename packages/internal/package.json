@@ -48,6 +48,11 @@
       "import": "./dist/console.js",
       "default": "./dist/console.js"
     },
+    "./console-view-spec": {
+      "types": "./dist/console-view-spec.d.ts",
+      "import": "./dist/console-view-spec.js",
+      "default": "./dist/console-view-spec.js"
+    },
     "./contributions": {
       "types": "./dist/contributions.d.ts",
       "import": "./dist/contributions.js",
@@ -177,6 +182,11 @@
       "types": "./dist/operation-definition.d.ts",
       "import": "./dist/operation-definition.js",
       "default": "./dist/operation-definition.js"
+    },
+    "./operation-console-sections": {
+      "types": "./dist/operation-console-sections.d.ts",
+      "import": "./dist/operation-console-sections.js",
+      "default": "./dist/operation-console-sections.js"
     },
     "./operation-registry": {
       "types": "./dist/operation-registry.d.ts",
