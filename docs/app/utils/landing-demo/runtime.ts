@@ -18,6 +18,7 @@ const landingDemoLoaders = {
   compress: () => import("./specs/compress"),
   connections: () => import("./specs/connections"),
   content: () => import("./specs/content"),
+  daemon: () => import("./specs/daemon"),
   database: () => import("./specs/database"),
   device: () => import("./specs/device"),
   "docs-site": () => import("./specs/docs-site"),
