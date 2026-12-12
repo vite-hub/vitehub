@@ -17,9 +17,15 @@ export function payloadText(value: unknown): string {
       const raw = candidate?.message;
       if (typeof raw === "string") message = raw;
       else if (raw !== undefined) {
-        try { message = String(raw); } catch {}
+        try {
+          message = String(raw);
+        } catch {
+          // Non-stringifiable error message falls back to the generic placeholder.
+        }
       }
-    } catch {}
+    } catch {
+      // Hostile error getters fall back to the generic placeholder.
+    }
     if (message === undefined) return "[Unable to display payload]";
     try { return `[Unable to display payload: ${message}]`; }
     catch { return "[Unable to display payload]"; }
