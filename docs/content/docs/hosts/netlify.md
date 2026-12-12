@@ -96,10 +96,10 @@ In Nuxt, inspect the wrapper with `find .nuxt/vitehub/agent -maxdepth 2 -type f 
 
 ## Production proof
 
-Netlify is [Experimental](/docs/frameworks-hosts/support-matrix#test-status). CI on `main` builds one Agent app and sends one chat request to it through Netlify CLI. No CI run calls a primitive on Netlify, and there is no live Netlify test. Check the generated functions on your Netlify site before you call your setup production-ready.
+Netlify is [Experimental](/docs/hosts/support-matrix#test-status). CI on `main` builds one Agent app and sends one chat request to it through Netlify CLI. No CI run calls a primitive on Netlify, and there is no live Netlify test. Check the generated functions on your Netlify site before you call your setup production-ready.
 
 ## Next steps
 
-- [Runtime and host support](/docs/frameworks-hosts/support-matrix)
+- [Runtime and host support](/docs/hosts/support-matrix)
 - [Provider output](/docs/reference/provider-output)
 - [Import paths](/docs/reference/import-paths)

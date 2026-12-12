@@ -561,5 +561,5 @@ Use `<path>.sandbox-task.ts` with `defineSandboxTask()` for a free-form Definiti
 
 - [Sandbox Task guide](https://vitehub.dev/docs/sandbox)
 - [Sandbox execution and security model](https://vitehub.dev/docs/agents/sandboxes)
-- [Runtime and host support](https://vitehub.dev/docs/frameworks-hosts/support-matrix)
+- [Runtime and host support](https://vitehub.dev/docs/hosts/support-matrix)
 - [ViteHub security policy](https://github.com/vite-hub/vitehub/blob/main/SECURITY.md)

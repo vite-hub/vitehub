@@ -56,5 +56,5 @@ only the returned ID.
 Start with [Queue](/docs/queue/get-started),
 [Workflow](/docs/workflow/get-started), or
 [Schedule](/docs/schedule/get-started). The
-[support matrix](/docs/frameworks-hosts/support-matrix) shows which checks ran
+[support matrix](/docs/hosts/support-matrix) shows which checks ran
 on a live provider.

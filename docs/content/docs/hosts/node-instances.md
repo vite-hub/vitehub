@@ -506,12 +506,12 @@ When it is greater than 1 and a primitive keeps its state on one host or in one
 process, the server stops at boot with `RUNTIME_R0017`. The error names each
 primitive and how to share it. So a store that would split fails the deploy,
 and does not lose jobs later. You can also set `node: { instances: 3 }` in the
-config. `VITEHUB_INSTANCES` wins over it. See [Node and self-hosted](/docs/frameworks-hosts/node-self-hosted)
+config. `VITEHUB_INSTANCES` wins over it. See [Node and self-hosted](/docs/hosts/node-self-hosted)
 for how to read the report from the CLI.
 
 ## Next steps
 
-- Read [Node and self-hosted](/docs/frameworks-hosts/node-self-hosted) for the
+- Read [Node and self-hosted](/docs/hosts/node-self-hosted) for the
   `node` host on one instance.
-- Read [Production deployment](/docs/frameworks-hosts/production) before you
+- Read [Production deployment](/docs/hosts/production) before you
   serve traffic.

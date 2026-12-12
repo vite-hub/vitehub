@@ -108,25 +108,28 @@ export function checkDefinitionPackages(found: ReadonlyMap<DefinitionFeature, st
  * root only later. This plugin fails the build when the Vite root is another project with other Definition files, so a
  * feature is never on or off by mistake.
  */
-export function definitionFeaturesRootPlugin(options: DefinitionFeatureOptions, project: DefinitionProject, validate?: () => void): Plugin {
+export function definitionFeaturesRootPlugin(options: DefinitionFeatureOptions, project: DefinitionProject, validate?: () => void) {
   const guessed = [...discoverDefinitionFeatures(options, project).keys()]
   return {
     name: "vite-hub/definition-features-root",
-    configResolved(config) {
-      // SAFETY: The resolved config keeps ViteHub's shared keys from the config hook.
-      const viteConfig = config as typeof config & { [VITEHUB_PROJECT_ROOT]?: string, [VITEHUB_SERVER_DIRS]?: string[] }
-      const projectRoot = viteConfig[VITEHUB_PROJECT_ROOT] ? resolve(viteConfig[VITEHUB_PROJECT_ROOT]) : resolveViteHubProjectRoot(config.root)
-      const serverDirs = viteConfig[VITEHUB_SERVER_DIRS]
-      if (projectRoot !== project.projectRoot || serverDirs || resolve(config.root) !== (project.viteRoot ?? project.projectRoot)) {
-        const found = discoverDefinitionFeatures(options, { projectRoot, serverDirs, viteRoot: config.root })
-        const changed = definitionFeatureIds.filter(id => found.has(id) !== guessed.includes(id))
-        if (changed.length) throw viteHubErrorDiagnostics.VITE_HUB_DEFINITION_ROOT_MISMATCH({
-          keys: changed.map(id => `\`${id}\``).join(", "),
-          projectRoot,
-          workingDirectory: project.projectRoot,
-        })
-      }
-      validate?.()
+    configResolved: {
+      order: "pre",
+      handler(this: void, config) {
+        // SAFETY: The resolved config keeps ViteHub's shared keys from the config hook.
+        const viteConfig = config as typeof config & { [VITEHUB_PROJECT_ROOT]?: string, [VITEHUB_SERVER_DIRS]?: string[] }
+        const projectRoot = viteConfig[VITEHUB_PROJECT_ROOT] ? resolve(viteConfig[VITEHUB_PROJECT_ROOT]) : resolveViteHubProjectRoot(config.root)
+        const serverDirs = viteConfig[VITEHUB_SERVER_DIRS]
+        if (projectRoot !== project.projectRoot || serverDirs || resolve(config.root) !== (project.viteRoot ?? project.projectRoot)) {
+          const found = discoverDefinitionFeatures(options, { projectRoot, serverDirs, viteRoot: config.root })
+          const changed = definitionFeatureIds.filter(id => found.has(id) !== guessed.includes(id))
+          if (changed.length) throw viteHubErrorDiagnostics.VITE_HUB_DEFINITION_ROOT_MISMATCH({
+            keys: changed.map(id => `\`${id}\``).join(", "),
+            projectRoot,
+            workingDirectory: project.projectRoot,
+          })
+        }
+        validate?.()
+      },
     },
-  }
+  } satisfies Plugin
 }

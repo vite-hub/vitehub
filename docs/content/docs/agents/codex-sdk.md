@@ -189,7 +189,7 @@ pnpm build
 OPENAI_API_KEY=sk-... PORT=3000 node .output/server/index.mjs
 ```
 
-Copy the whole `.output` folder to the server, container, or VM. [Node and self-hosted](/docs/frameworks-hosts/node-self-hosted) explains `dataDir` and storage that survives a restart.
+Copy the whole `.output` folder to the server, container, or VM. [Node and self-hosted](/docs/hosts/node-self-hosted) explains `dataDir` and storage that survives a restart.
 
 For a long-lived server:
 

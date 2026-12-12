@@ -48,7 +48,7 @@ A deployment smoke exercises the same application behavior as the local checks. 
 
 ## Next steps
 
-- Use [Production deployment](/docs/frameworks-hosts/production) to verify application access, persistence, retries, and recovery before rollout.
+- Use [Production deployment](/docs/hosts/production) to verify application access, persistence, retries, and recovery before rollout.
 - Use [Provider output](/docs/reference/provider-output) for generated artifact families.
 - Use [Generated files](/docs/development/generated-files) to inspect local output.
 - Use [Troubleshooting](/docs/development/troubleshooting) when a proof fails.

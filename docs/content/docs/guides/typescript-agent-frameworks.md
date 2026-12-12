@@ -36,7 +36,7 @@ the real host.
 
 Not every driver and feature works on every supported host. For ViteHub, see
 the
-[support matrix](/docs/frameworks-hosts/support-matrix). For other tools, use
+[support matrix](/docs/hosts/support-matrix). For other tools, use
 the deployment guides linked from the comparisons.
 
 ## Decide what state must survive

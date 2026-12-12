@@ -84,7 +84,7 @@ To install by hand, add the packages in this table before you turn on the featur
 If you use Database, including for Connections, Comments, Forms, Sync, or Webhooks, run `pnpm add -D drizzle-kit@1.0.0-rc.6` to generate migrations. With npm, pass `--save-exact` for pinned Drizzle RC packages so `package.json` keeps the exact version instead of a `^` range. For example, run `npm install --save-exact drizzle-orm@1.0.0-rc.6` and `npm install -D --save-exact drizzle-kit@1.0.0-rc.6`.
 <!-- install-table:end -->
 
-Env is on by default. If the host cannot run a feature you turned on, the build fails. See [Hosts](/docs/frameworks-hosts).
+Env is on by default. If the host cannot run a feature you turned on, the build fails. See [Hosts](/docs/hosts).
 
 Some hosts and providers add an SDK, and the build names it in the same error. On Vercel, [Workflow](/docs/workflow/hosts) needs `@vercel/functions`, and Queue needs `@vercel/queue` and `@vercel/functions`. A Sandbox Task needs `@vercel/sandbox` on Vercel or `@cloudflare/sandbox` on Cloudflare, and also `typescript`. `queue: { driver: "postgres" }` needs `postgres`. A [native Vercel Workflow](/docs/workflow/configure#configure-the-host), such as a Workflow folder, also needs `workflow` and `@workflow/builders`. When they are missing, the build stops with `WORKFLOW_R0006` and prints the install command.
 

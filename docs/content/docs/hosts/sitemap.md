@@ -47,7 +47,7 @@ The sitemap gets its pages from:
 
 ViteHub never lists a Nuxt page or prerender route that starts with `/api/` or `/_`, or that has a file extension, such as `/feed.xml`. You can still supply those URLs through Content or `server/sitemap.ts`.
 
-In Node, Deno, and Cloudflare builds, [`redirects: { trailingSlash }`](/docs/frameworks-hosts/redirects) also sets the slash form of your site's page URLs in the sitemap. With `'add'`, `/about` is listed as `/about/` to avoid a redirect from the trailing-slash rule. Other redirect rules still apply. In Netlify and Vercel builds, ViteHub leaves the slash form unchanged because the host can serve pages without running this rule.
+In Node, Deno, and Cloudflare builds, [`redirects: { trailingSlash }`](/docs/hosts/redirects) also sets the slash form of your site's page URLs in the sitemap. With `'add'`, `/about` is listed as `/about/` to avoid a redirect from the trailing-slash rule. Other redirect rules still apply. In Netlify and Vercel builds, ViteHub leaves the slash form unchanged because the host can serve pages without running this rule.
 
 ## Add pages from your data
 

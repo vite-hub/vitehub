@@ -121,7 +121,7 @@ Names need non-empty path segments, and no `.` or `..` segments, query strings, 
 
 ## Cloudflare Worker exports
 
-On Cloudflare, the named exports of `server/cloudflare.ts` become exports of the Worker entry, so a Durable Object, Workflow, or `WorkerEntrypoint` class in your app can run. Bindings and migrations stay in your project Wrangler config. Other hosts ignore the file. Read [Your own Worker classes](/docs/frameworks-hosts/cloudflare#your-own-worker-classes).
+On Cloudflare, the named exports of `server/cloudflare.ts` become exports of the Worker entry, so a Durable Object, Workflow, or `WorkerEntrypoint` class in your app can run. Bindings and migrations stay in your project Wrangler config. Other hosts ignore the file. Read [Your own Worker classes](/docs/hosts/cloudflare#your-own-worker-classes).
 
 ## Generated files
 

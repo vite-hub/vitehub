@@ -123,7 +123,7 @@ Import generated files only in this entrypoint. Agent Definitions and other app 
 
 ## Next steps
 
-- See [Runtime and host support](/docs/frameworks-hosts/support-matrix) for host limits.
+- See [Runtime and host support](/docs/hosts/support-matrix) for host limits.
 - See [Provider output](/docs/reference/provider-output) for generated files.
 - See [Generated files](/docs/development/generated-files) to inspect `.vitehub/**`.
 - See [Config options](/docs/reference/config-options) for Agent `runtime` and KV `driver`.

@@ -152,7 +152,7 @@ An in-memory trace does not survive a restart. Keep records with [Invocation sto
 
 ViteHub builds Agents for Node, Docker, Cloudflare, Vercel, Netlify, and Deno. Model and `run` Drivers skip the Node-only provider code, so they also run in a Cloudflare Worker.
 
-Provider Drivers start local processes, so they need a Node.js host. Provider Workspaces and Sandboxes also need POSIX, not Windows. A Worker build that selects a provider Driver fails with `AGENT_B0019`. The [support matrix](/docs/frameworks-hosts/support-matrix) lists what each host supports.
+Provider Drivers start local processes, so they need a Node.js host. Provider Workspaces and Sandboxes also need POSIX, not Windows. A Worker build that selects a provider Driver fails with `AGENT_B0019`. The [support matrix](/docs/hosts/support-matrix) lists what each host supports.
 
 ## Start building
 

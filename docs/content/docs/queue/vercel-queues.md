@@ -10,7 +10,7 @@ navigation.kind: Guide
 Install `@vercel/queue`, set `host: 'vercel'` in `vitehub()`, and add one file per queue in `server/queues/`. The files turn Queue on. A route calls `useQueue(name).send()` to send a job and replies at once. The build writes one private Vercel Function per queue with a `queue/v2beta` trigger, and Vercel calls it for each job.
 
 ::warning
-ViteHub's nightly Vercel smoke currently misses both Queue completion markers. Verify that the handler runs on your deployment before relying on it. See the [host support matrix](/docs/frameworks-hosts/support-matrix#test-status).
+ViteHub's nightly Vercel smoke currently misses both Queue completion markers. Verify that the handler runs on your deployment before relying on it. See the [host support matrix](/docs/hosts/support-matrix#test-status).
 ::
 
 ## What Vercel Queues is
@@ -250,4 +250,4 @@ The queue file and route stay the same. To move to Cloudflare Queues:
 3. Replace `callbackOptions` with `onError`, which returns `'ack'`, `'retry'`, or `{ retry: { delay: '30s' } }`.
 4. Create the queues with `vitehub provision run --host cloudflare`.
 
-See [Cloudflare Queues](/docs/queue/cloudflare-queues) for all steps. Self-hosted Node uses the local driver. Deno has no Queue Provider. Check the [runtime and host support matrix](/docs/frameworks-hosts/support-matrix) before you choose a host.
+See [Cloudflare Queues](/docs/queue/cloudflare-queues) for all steps. Self-hosted Node uses the local driver. Deno has no Queue Provider. Check the [runtime and host support matrix](/docs/hosts/support-matrix) before you choose a host.

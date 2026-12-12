@@ -8,4 +8,4 @@ A CI build cannot add tags to `vitehub.lock.json`. The next clean checkout would
 
 If the Worker is already deployed and has no lock file, copy the tags from the last successful deploy's Wrangler config. Preserve the order for the top-level list and each named environment. Then run the Cloudflare build locally and commit the updated lock file before you deploy.
 
-For a new Worker, run the Cloudflare build locally and commit the generated lock file. See [Durable Object migration order](/docs/frameworks-hosts/cloudflare#durable-object-migration-order).
+For a new Worker, run the Cloudflare build locally and commit the generated lock file. See [Durable Object migration order](/docs/hosts/cloudflare#durable-object-migration-order).

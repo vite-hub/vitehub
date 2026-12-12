@@ -188,7 +188,7 @@ A quick tunnel gets a new URL on each start. Run `channels sync` again after a r
 
 ## Deploy the bot
 
-This example deploys the `node` host to your own server, behind an HTTPS reverse proxy. See [Node and self-hosted](/docs/frameworks-hosts/node-self-hosted) for the build output.
+This example deploys the `node` host to your own server, behind an HTTPS reverse proxy. See [Node and self-hosted](/docs/hosts/node-self-hosted) for the build output.
 
 ```bash [Terminal]
 pnpm build

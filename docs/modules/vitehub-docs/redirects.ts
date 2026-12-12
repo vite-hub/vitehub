@@ -200,6 +200,11 @@ const movedAgentGuidePages = {
   "/docs/agents/web-chat": "/docs/ui/web-chat",
 };
 
+const movedHostPages = Object.fromEntries(
+  ["", "/cloudflare", "/deno", "/netlify", "/node-instances", "/node-self-hosted", "/production", "/redirects", "/sitemap", "/support-matrix", "/vercel"]
+    .map(page => [`/docs/frameworks-hosts${page}`, `/docs/hosts${page}`]),
+);
+
 const movedRuntimePages = {
   "/docs/runtime": "/docs/reference/runtime",
   "/docs/reference/runtime-context": "/docs/reference/context",
@@ -280,6 +285,7 @@ export const docsPageRedirects = {
   ...Object.fromEntries(movedLearningPages),
   ...Object.fromEntries(["", "/get-started", "/concepts", "/client", "/recipes", "/server-api", "/limits-and-errors", "/diagnostics"].map(page => [`/docs/decisions${page}`, `/docs/choices${page}`])),
   ...Object.fromEntries(["", "/get-started", "/configure", "/server-api", "/steps", "/sleep-and-events", "/durable-execution", "/hosts", "/limits-and-errors", "/diagnostics"].map(page => [`/docs/workflows${page}`, `/docs/workflow${page}`])),
+  ...movedHostPages,
   ...Object.fromEntries(Object.entries(movedDiagnostics).flatMap(([section, { from, codes }]) => codes.map(code => [`/docs/${from}/diagnostics/${code}`, `/docs/${section}/diagnostics/${code}`]))),
 } satisfies Record<string, string>;
 
@@ -330,7 +336,7 @@ export function createDocsRedirectRouteRules(redirects: Record<string, string> =
     if (Object.hasOwn(movedAgentGuidePages, from)) {
       routeRules[`${from}.md`] = { redirect: { status: 301, to: rawMarkdownPath(to) } };
     }
-    if (Object.hasOwn(movedAgentChannelPages, from)) {
+    if (Object.hasOwn(movedAgentChannelPages, from) || Object.hasOwn(movedHostPages, from)) {
       routeRules[`${from}.md`] = { redirect: { status: 301, to: rawMarkdownPath(to) } };
     }
     if (Object.hasOwn(movedRuntimePages, from)) {

@@ -533,7 +533,7 @@ To open the Worker in the Console, set `console: true`, link the Worker URL in t
 
 ## Next steps
 
-- Use [Runtime and host support](/docs/frameworks-hosts/support-matrix) for exact package and proof coverage.
+- Use [Runtime and host support](/docs/hosts/support-matrix) for exact package and proof coverage.
 - Use [Provisioning](/docs/development/provisioning) for resource creation.
 - Use [Provider output](/docs/reference/provider-output) for generated artifact families.
 - Use [Verification](/docs/development/verification) for Cloudflare proof tiers.
