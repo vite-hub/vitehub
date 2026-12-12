@@ -3067,7 +3067,9 @@ async function executeAgentInvocationWithCapacityLease<
               try {
                 await cancellableAsyncIterableSource(stream).cancel(error)
               }
-              catch {}
+              catch {
+                // Stream may already be closed or locked during error cleanup.
+              }
             }),
           ])
           throw finalOutcome.failed ? finalOutcome.error : error

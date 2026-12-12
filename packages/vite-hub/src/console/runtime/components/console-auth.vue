@@ -406,6 +406,7 @@ onBeforeUnmount(() => {
                     <td>
                       <!-- The button overlay makes the whole row open the user. The theme rings the button itself. -->
                       <button
+                        type="button"
                         class="flex max-w-72 items-center gap-2 rounded-md text-left after:absolute after:inset-0"
                         @click="selectedUser = user.id"
                       >
@@ -437,6 +438,7 @@ onBeforeUnmount(() => {
                   <tr v-for="session in sessions" :key="session.id">
                     <td>
                       <button
+                        type="button"
                         class="rounded-md text-left"
                         @click="selectedUser = session.user.id"
                       >
@@ -468,6 +470,7 @@ onBeforeUnmount(() => {
                   <tr v-for="org in organizations" :key="org.id" class="relative hover:bg-elevated">
                     <td>
                       <button
+                        type="button"
                         class="rounded-md text-left font-medium text-highlighted after:absolute after:inset-0"
                         @click="selectedOrgId = org.id"
                       >
@@ -486,6 +489,7 @@ onBeforeUnmount(() => {
                     </td>
                     <td>
                       <button
+                        type="button"
                         class="rounded-md text-left"
                         @click="selectedUser = client.user.id"
                       >
