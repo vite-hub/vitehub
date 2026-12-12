@@ -23,7 +23,7 @@ icon: i-lucide-package-minus
 
 ## Hosts
 
-::support-matrix{features="compress"}
+::support-matrix{rows="compress"}
 ::
 
 On Node, ViteHub compresses in your server. On Cloudflare, Vercel, Netlify, and Deno, the host compresses by default. Read [Compress hosts](/docs/compress/hosts) for each mode.
