@@ -201,7 +201,9 @@ async function channelHistoryAttachment(
   if (!data && resolved.fetchData && boundedLazySize) {
     try {
       data = await boundedChannelHistoryOperation(() => resolved.fetchData!(), signal)
-    } catch {}
+    } catch {
+      data = undefined
+    }
   }
   if (isAttachmentBlob(data)) {
     const blob = isAttachmentBlob(data) ? data : undefined
@@ -221,7 +223,9 @@ async function channelHistoryAttachment(
       const byteLength = channelHistoryStringByteLength(data, mediaType)
       bytes = byteLength !== undefined && byteLength <= maxBytes ? attachmentStringBytes(data, mediaType) : undefined
     } else bytes = channelHistoryAttachmentBytes(data)
-  } catch {}
+  } catch {
+    bytes = undefined
+  }
   const boundedBytes = bytes && bytes.byteLength <= maxBytes ? bytes : undefined
   if (boundedBytes) budget.remaining -= boundedBytes.byteLength
   return objectWithoutUndefined({
@@ -446,13 +450,17 @@ export async function createCollectionChannelHistoryResponse(
       const value = history.key(item)
       if (typeof value === "string") key = value
     }
-    catch {}
+    catch {
+      console.warn("[vitehub] Could not extract a key from a Channel history item.")
+    }
     if (history.thread) {
       try {
         const value = history.thread(item)
         if (typeof value === "string") thread = value
       }
-      catch {}
+      catch {
+        console.warn("[vitehub] Could not extract a thread from a Channel history item.")
+      }
     }
     if (threadId && thread !== threadId) continue
     items.push({ key, ...(thread !== undefined ? { thread } : {}), item })
