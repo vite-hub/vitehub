@@ -340,6 +340,24 @@ const applicationFeatures: SupportMatrixGroup = {
   ],
 };
 
+const syncSupportGroup: SupportMatrixGroup = {
+  label: "Sync",
+  rows: [{
+    id: "sync",
+    label: "Sync",
+    description: "Offline edits for SQLite tables",
+    values: {
+      local: cell("available", "Uses the default local SQLite Database.", "SQLite"),
+      cloudflare: cell("available", "Uses a Cloudflare D1 binding.", "D1"),
+      vercel: cell("package", "Configure hosted libSQL or Cloudflare D1 over HTTP. Local SQLite is not supported in Vercel functions.", "libSQL / D1 HTTP"),
+      netlify: cell("package", "Configure hosted libSQL or Cloudflare D1 over HTTP.", "libSQL / D1 HTTP"),
+      deno: cell("none", "Sync does not support Deno.", "—"),
+      nitro: cell("package", "Uses the SQLite-compatible Database driver of the deployment host.", "Host driver"),
+      node: cell("available", "Use local SQLite or configure hosted libSQL.", "SQLite / libSQL"),
+    },
+  }],
+};
+
 export const supportMatrixGroups: SupportMatrixGroup[] = [
   {
     label: "Runtime",
@@ -443,10 +461,11 @@ export const supportMatrixGroups: SupportMatrixGroup[] = [
   },
 ];
 
-export function supportMatrixGroupsForRows(rows?: string): SupportMatrixGroup[] {
-  if (rows === undefined) return supportMatrixGroups;
+export function supportMatrixGroupsForRows(rows?: string, feature?: "sync"): SupportMatrixGroup[] {
+  const groups = feature === "sync" ? [syncSupportGroup] : supportMatrixGroups;
+  if (rows === undefined) return groups;
   const ids = new Set(rows.split(/[,\s]+/));
-  return supportMatrixGroups
+  return groups
     .map((group) => ({ ...group, rows: group.rows.filter((row) => ids.has(row.id)) }))
     .filter((group) => group.rows.length > 0);
 }
