@@ -240,7 +240,9 @@ pnpm vitehub task run db:seed '{"title":"First note"}' --yes
 
 ## Configure TypeScript
 
-Extend `vite-hub/tsconfig` to load ViteHub's generated declarations without adding `.vitehub` to your application `include`. This config requires TypeScript 5.5 or newer.
+In Nuxt, `nuxt prepare` registers request types in the server project even with `database: false`. Use the Node project for scripts that run outside Nitro.
+
+In Vite, extend `vite-hub/tsconfig` to load ViteHub's generated declarations without adding `.vitehub` to your application `include`. This config requires TypeScript 5.5 or newer.
 
 ```json
 {
