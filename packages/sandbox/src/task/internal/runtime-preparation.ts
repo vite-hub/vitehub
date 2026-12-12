@@ -8,7 +8,9 @@ import { getResolvedFeatureOptions, VITEHUB_PREPARE, VITEHUB_PROJECT_ROOT } from
 import { writeFileIfChanged } from '@vite-hub/internal/definition-catalog'
 import { normalizeHosting, resolveHostPreset } from '@vite-hub/internal/hosting'
 import { isPlainObject } from '@vite-hub/internal/object'
+import { jsonRecord } from '@vite-hub/internal/valibot'
 import { basename, dirname, resolve } from 'pathe'
+import * as v from 'valibot'
 
 import { discoverSandboxTaskDefinitions } from '../discovery'
 import { createSandboxTaskFeaturePlan, resolveSandboxTaskFeatureConfig, sandboxTaskEntryFilename, sandboxTaskRuntimeLocalProviderSpecifier, sandboxTaskRuntimeSpecifier, sandboxTaskRuntimeStateSpecifier } from '../feature'
@@ -82,11 +84,14 @@ function createSandboxTaskRuntimeConfig(config: SandboxTaskConfig | false, hosti
   }
 }
 
+const workspaceDepsManifestSchema = v.object({
+  dependencies: v.optional(jsonRecord(v.string())),
+  devDependencies: v.optional(jsonRecord(v.string())),
+})
+
 async function readSandboxTaskWorkspaceDeps(rootDir: string) {
-  const packageJson = JSON.parse(await readFile(resolve(rootDir, 'package.json'), 'utf8')) as {
-    dependencies?: Record<string, string>
-    devDependencies?: Record<string, string>
-  }
+  const raw: unknown = JSON.parse(await readFile(resolve(rootDir, 'package.json'), 'utf8'))
+  const packageJson = v.parse(workspaceDepsManifestSchema, raw)
   return {
     ...packageJson.dependencies,
     ...packageJson.devDependencies,

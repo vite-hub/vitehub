@@ -114,6 +114,7 @@
     "diff": "catalog:runtime",
     "nostics": "catalog:runtime",
     "slugify": "1.6.9",
+    "valibot": "catalog:runtime",
     "yaml": "catalog:tooling"
   },
   "devDependencies": {
@@ -137,7 +138,6 @@
     "postgres": "catalog:database",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",
-    "valibot": "catalog:runtime",
     "vite": "catalog:vite",
     "vite-plus": "catalog:tooling",
     "vitest": "catalog:tooling",

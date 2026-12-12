@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { readFile } from "node:fs/promises"
 
 import { join } from "pathe"
+import * as v from "valibot"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 import { applySetupAdd, planSetupAdd, readAddArgs, shellQuote } from "./add.ts"
@@ -148,12 +149,16 @@ function sameChange(left: SetupAddPlan | SetupRemovePlan, right: SetupAddPlan | 
   return JSON.stringify([left.changes, install(left)]) === JSON.stringify([right.changes, install(right)])
 }
 
+const setupSessionBodySchema = v.looseObject({
+  schemaVersion: v.literal(1),
+})
+
 function failureResult(error: unknown): SetupSessionResult {
   let output = ""
   const sink = { write: (chunk: string | Uint8Array) => { output += String(chunk) } }
   const exitCode = writeSetupError({ stderr: sink, stdout: sink }, true, error)
-  // SAFETY: `writeSetupError` with `json` writes one `{ schemaVersion: 1, ... }` document.
-  return { body: JSON.parse(output) as SetupSessionResult["body"], exitCode }
+  const raw: unknown = JSON.parse(output)
+  return { body: v.parse(setupSessionBodySchema, raw), exitCode }
 }
 
 /**
@@ -240,7 +245,8 @@ export function createSetupSession(options: SetupSessionOptions): SetupSession {
     },
     catalog: () => {
       const catalog: SetupCatalog = setupCatalog()
-      return { body: JSON.parse(JSON.stringify(catalog)) as SetupSessionResult["body"], exitCode: setupExitCodes.done }
+      const raw: unknown = JSON.parse(JSON.stringify(catalog))
+      return { body: v.parse(setupSessionBodySchema, raw), exitCode: setupExitCodes.done }
     },
     plan,
     status: async () => {

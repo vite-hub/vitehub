@@ -1,4 +1,5 @@
 import { isPlainObject } from "@vite-hub/internal/object"
+import * as v from "valibot"
 
 import {
   discoverViteHubDevServer,
@@ -74,11 +75,6 @@ interface WorkspaceDevProgressEvent {
   status: "started" | "updating" | "completed" | "failed"
 }
 
-type WorkspaceDevStreamLine =
-  | { event?: WorkspaceDevProgressEvent, type?: "progress" }
-  | { result?: WorkspaceDevCommandResult, type?: "result" }
-  | { error?: string, type?: "error" }
-
 interface WorkspaceDevCommandResult {
   exitCode?: unknown
   stderr?: unknown
@@ -148,17 +144,40 @@ function isWorkspaceDevStream(response: Response): boolean {
   return response.headers.get("content-type")?.toLowerCase().includes("application/x-ndjson") === true
 }
 
+const workspaceDevProgressEventSchema = v.object({
+  data: v.optional(v.record(v.string(), v.unknown())),
+  durationMs: v.optional(v.number()),
+  error: v.optional(v.string()),
+  id: v.string(),
+  label: v.string(),
+  status: v.picklist(["started", "updating", "completed", "failed"]),
+})
+
+const workspaceDevCommandResultSchema = v.object({
+  exitCode: v.optional(v.unknown()),
+  stderr: v.optional(v.unknown()),
+  stdout: v.optional(v.unknown()),
+})
+
+const workspaceDevStreamLineSchema = v.union([
+  v.object({ event: v.optional(workspaceDevProgressEventSchema), type: v.literal("progress") }),
+  v.object({ result: v.optional(workspaceDevCommandResultSchema), type: v.literal("result") }),
+  v.object({ error: v.optional(v.string()), type: v.literal("error") }),
+])
+
 function handleWorkspaceDevStreamLine(line: string, context: WorkspaceCliContext): WorkspaceDevCommandResult | undefined {
-  const parsed = JSON.parse(line) as WorkspaceDevStreamLine
-  if (parsed.type === "progress" && parsed.event) {
-    writeWorkspaceDevProgress(context, parsed.event)
+  const raw: unknown = JSON.parse(line)
+  const parsed = v.safeParse(workspaceDevStreamLineSchema, raw)
+  if (!parsed.success) return
+  if (parsed.output.type === "progress" && parsed.output.event) {
+    writeWorkspaceDevProgress(context, parsed.output.event)
     return
   }
-  if (parsed.type === "error") {
-    context.stderr.write(`${parsed.error || "Workspace Dev command failed."}\n`)
+  if (parsed.output.type === "error") {
+    context.stderr.write(`${parsed.output.error || "Workspace Dev command failed."}\n`)
     return { exitCode: 1, stderr: "", stdout: "" }
   }
-  if (parsed.type === "result") return parsed.result || {}
+  if (parsed.output.type === "result") return parsed.output.result || {}
 }
 
 async function readWorkspaceDevStream(response: Response, context: WorkspaceCliContext): Promise<WorkspaceDevCommandResult> {
@@ -315,9 +334,15 @@ async function sendWorkspaceCommand(
       return 1
     }
     if (isWorkspaceDevStream(response)) stopFeedback()
-    const result = isWorkspaceDevStream(response)
-      ? await readWorkspaceDevStream(response, context)
-      : await response.json().catch(() => ({})) as WorkspaceDevCommandResult
+    let result: WorkspaceDevCommandResult
+    if (isWorkspaceDevStream(response)) {
+      result = await readWorkspaceDevStream(response, context)
+    }
+    else {
+      const raw: unknown = await response.json().catch(() => ({}))
+      const parsedResult = v.safeParse(workspaceDevCommandResultSchema, raw)
+      result = parsedResult.success ? parsedResult.output : {}
+    }
     if (typeof result.stdout === "string") context.stdout.write(result.stdout)
     if (typeof result.stderr === "string" && result.stderr) context.stderr.write(result.stderr)
     context.stderr.write(`[workspace] command completed (${formatDurationMs(Date.now() - startedAt)})\n`)

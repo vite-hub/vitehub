@@ -5,6 +5,8 @@ import { promisify } from "node:util"
 import { gzipSync } from "node:zlib"
 import { encode } from "@msgpack/msgpack"
 import { invariant } from "@vite-hub/internal/invariant"
+import { jsonRecord, openJsonObject } from "@vite-hub/internal/valibot"
+import * as v from "valibot"
 
 import { webContainerErrorDiagnostics } from "./error-diagnostics.ts"
 import { snapshotLinksFile, type SnapshotLinks } from "./links.ts"
@@ -14,14 +16,17 @@ import { readTree } from "./tree.ts"
 const run = promisify(execFile)
 const npmFlags = ["--ignore-scripts", "--no-audit", "--no-fund", "--no-progress"]
 
-const wasmBuilds: Record<string, string> = {
-  "esbuild": "esbuild-wasm",
-  "lightningcss": "lightningcss-wasm",
-  "@libsql/client": "@libsql/client-wasm",
-}
-const wasmBindings: Record<string, string> = {
-  rolldown: "@rolldown/binding-wasm32-wasi",
-}
+const wasmBuilds = new Map([
+  ["esbuild", "esbuild-wasm"],
+  ["lightningcss", "lightningcss-wasm"],
+  ["@libsql/client", "@libsql/client-wasm"],
+])
+const wasmBindings = new Map([["rolldown", "@rolldown/binding-wasm32-wasi"]])
+
+const manifestSchema = openJsonObject({
+  dependencies: v.optional(jsonRecord(v.string())),
+  optionalDependencies: v.optional(jsonRecord(v.string())),
+})
 
 export interface CreateNodeModulesSnapshotOptions {
   /** A folder with the `package.json` (and `.npmrc`) of the app. The install writes `node_modules` here and preserves `package.json`. */
@@ -65,7 +70,8 @@ export async function createNodeModulesSnapshot(options: CreateNodeModulesSnapsh
   const manifestPath = join(dir, "package.json")
   const lockPath = join(dir, "package-lock.json")
   const originalManifest = await readFile(manifestPath)
-  const manifest: Manifest = JSON.parse(originalManifest.toString("utf8"))
+  const rawManifest: unknown = JSON.parse(originalManifest.toString("utf8"))
+  const manifest: Manifest = v.parse(manifestSchema, rawManifest)
   const frozen = options.lockfile !== undefined && options.frozenLockfile !== false
   let aliases = options.lockfile === undefined ? {} : lockedAliases(options.lockfile)
   if (frozen && options.lockfile !== undefined) {
@@ -100,8 +106,8 @@ export async function createNodeModulesSnapshot(options: CreateNodeModulesSnapsh
     }
 
     for (const { name, path } of await packageDirs(modules)) {
-      const wasm = wasmBuilds[name]
-      const target = wasm ?? wasmBindings[name]
+      const wasm = wasmBuilds.get(name)
+      const target = wasm ?? wasmBindings.get(name)
       if (!target) continue
       const alias = join(modules, aliasName(target, await packageVersion(path)))
       const destination = wasm ? path : join(path, "node_modules", target)
@@ -131,7 +137,7 @@ interface Manifest {
 async function neededAliases(modules: string): Promise<Record<string, string>> {
   const needed: Record<string, string> = {}
   for (const { name, path } of await packageDirs(modules)) {
-    const target = wasmBuilds[name] ?? wasmBindings[name]
+    const target = wasmBuilds.get(name) ?? wasmBindings.get(name)
     if (!target) continue
     const version = await packageVersion(path)
     needed[aliasName(target, version)] = `npm:${target}@${version}`
