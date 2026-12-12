@@ -103,6 +103,18 @@ describe("landing demos", () => {
     }
   });
 
+  it("includes the Schedule definition and both framework configs in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("schedule")));
+    const { files, config } = landingDemos.schedule;
+    for (const { path, code } of [
+      ...files,
+      { path: "nuxt.config.ts", code: config!.nuxt },
+      { path: "vite.config.ts", code: config!.vite },
+    ]) {
+      expect(raw).toContain(`\`\`\`ts [${path}]\n${code}\n\`\`\``);
+    }
+  });
+
   it("includes the Workflow definition and start route in plain Markdown", () => {
     const raw = toRawMarkdown(expandLandingDemos(pageOf("workflows")));
     for (const { path, code } of landingDemos.workflows.files) {
