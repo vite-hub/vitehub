@@ -8,7 +8,7 @@ import { dirname, join, relative, sep } from "node:path"
 import { afterEach, expect, it, vi } from "vitest"
 
 import { bundleEsmEntry } from "../src/build/rolldown.ts"
-import { providerOutputAliasSources, publishProviderSourcesToDeploymentOutputs, rebasePublishedProviderSourceLinks, retainProviderOutputAliases, retainProviderOutputSources, rewriteRetainedProviderSourcePaths } from "../src/build/provider-output-sources.ts"
+import { providerOutputAliasSources, publishProviderSourcesToDeploymentOutputs, rebasePublishedProviderSourceLinks, replaceProviderOutputDir, retainProviderOutputAliases, retainProviderOutputSources, rewriteRetainedProviderSourcePaths } from "../src/build/provider-output-sources.ts"
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>()
@@ -2722,4 +2722,54 @@ it("preserves pnpm dependencies when the package entry uses its top-level symlin
   })
 
   await expect(import(pathToFileURL(retained.resolve(entry)).href)).resolves.toMatchObject({ value: "retained" })
+})
+
+it("replaces a generated directory and leaves the old tree on failure, abort, or rollback", async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-replace-output-"))
+  tempDirs.push(rootDir)
+  const generatedDir = join(rootDir, "generated")
+  const sourceDir = join(rootDir, "source")
+  await mkdir(join(generatedDir, "sub"), { recursive: true })
+  await writeFile(join(generatedDir, "sub", "registry.mjs"), "old", "utf8")
+  await mkdir(sourceDir)
+  await writeFile(join(sourceDir, "registry.mjs"), "source", "utf8")
+  const write = (value: string) => async (nextDir: string) => await writeFile(join(nextDir, "registry.mjs"), value, "utf8")
+  const tree = async (dir: string) => (await readdir(dir, { recursive: true })).sort()
+  const oldTree = await tree(generatedDir)
+
+  await expect(replaceProviderOutputDir(generatedDir, generatedDir, async () => { throw new Error("stage failed") })).rejects.toThrow("stage failed")
+  await expect(replaceProviderOutputDir(generatedDir, generatedDir, write("aborted"), AbortSignal.abort())).rejects.toThrow()
+  await expect(replaceProviderOutputDir(generatedDir, sourceDir, next => rm(next, { recursive: true }))).rejects.toMatchObject({ code: "ENOENT" })
+  expect(await tree(generatedDir)).toEqual(oldTree)
+  expect((await readdir(rootDir)).sort()).toEqual(["generated", "source"])
+
+  const rolledBack = await replaceProviderOutputDir(generatedDir, sourceDir, write("new"))
+  expect(await tree(generatedDir)).toEqual(["registry.mjs"])
+  await rolledBack.rollback()
+  expect(await tree(generatedDir)).toEqual(oldTree)
+  await expect(readFile(join(generatedDir, "sub", "registry.mjs"), "utf8")).resolves.toBe("old")
+
+  const committed = await replaceProviderOutputDir(generatedDir, sourceDir, write("new"))
+  await committed.commit()
+  await committed.rollback()
+  await expect(readFile(join(generatedDir, "registry.mjs"), "utf8")).resolves.toBe("new")
+  expect((await readdir(rootDir)).sort()).toEqual(["generated", "source"])
+})
+
+it("leaves no generated directory when the first publication fails, aborts, or rolls back", async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-replace-output-"))
+  tempDirs.push(rootDir)
+  const generatedDir = join(rootDir, "generated")
+  const sourceDir = join(rootDir, "source")
+  await mkdir(sourceDir)
+  await writeFile(join(sourceDir, "registry.mjs"), "source", "utf8")
+  const controller = new AbortController()
+
+  await expect(replaceProviderOutputDir(generatedDir, sourceDir, async () => { throw new Error("stage failed") })).rejects.toThrow("stage failed")
+  await expect(replaceProviderOutputDir(generatedDir, sourceDir, async () => controller.abort(), controller.signal)).rejects.toThrow()
+  expect(await readdir(rootDir)).toEqual(["source"])
+
+  const published = await replaceProviderOutputDir(generatedDir, sourceDir, async () => {})
+  await published.rollback()
+  expect(await readdir(rootDir)).toEqual(["source"])
 })
