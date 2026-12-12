@@ -133,7 +133,9 @@ function createErrorReporter(onError: ProcessScheduleRuntimeOptions["onError"]):
     try {
       void Promise.resolve(onError(error)).catch(() => {})
     }
-    catch {}
+    catch {
+      // Synchronous onError failures must not crash the scheduled process runner.
+    }
   }
 }
 
