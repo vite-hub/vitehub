@@ -245,7 +245,7 @@ async function listenerTimeout(work: unknown, ms: number, name: string): Promise
 type EventDatabase = IdempotencyDatabase & { batch?: unknown, transaction?: unknown }
 
 export function createEvents(db: EventDatabase, outbox: Outbox, { listenerTimeoutMs = defaultListenerTimeoutMs }: CreateEventsOptions = {}): Events {
-  async function run(entry: OutboxEntry): Promise<OutboxEntry["state"] | undefined> {
+  async function run(entry: OutboxEntry, clock = Date.now): Promise<OutboxEntry["state"] | undefined> {
     const event = readEvent(entry)
     const name = entry.topic.slice(eventsNamespace.length + 1)
     const fileListener = state().listeners.get(name)
@@ -253,7 +253,7 @@ export function createEvents(db: EventDatabase, outbox: Outbox, { listenerTimeou
     let error: string | undefined
     try {
       const takes = fileListener ? fileListener.event === event.name : packageListener?.matches(event.name) === true
-      if (!takes) return outbox.settle(entry, { error: `The app has no listener "${name}" for "${event.name}".` })
+      if (!takes) return outbox.settle(entry, { error: `The app has no listener "${name}" for "${event.name}".`, now: clock() })
       // SAFETY: `emit()` saved `event.data` for `event.name`, and the listener takes that name.
       const delivered = { attempt: entry.attempts, data: event.data, emittedAt: event.emittedAt, id: event.id, listener: name, name: event.name } as HubEvent
       const handler = fileListener ? fileListener.handler(delivered) : packageListener?.handler(delivered)
@@ -265,16 +265,17 @@ export function createEvents(db: EventDatabase, outbox: Outbox, { listenerTimeou
         console.error(`[vitehub] The event listener "${name}" failed on ${event.name}. It runs again later.`, cause)
       })
     }
-    return await outbox.settle(entry, error === undefined ? {} : { error })
+    return await outbox.settle(entry, { now: clock(), ...(error === undefined ? {} : { error }) })
   }
 
   async function sweep({ limit = 50, now = Date.now() }: { limit?: number, now?: number } = {}): Promise<EventSweepResult> {
     const result: EventSweepResult = { failed: 0, pending: 0, pruned: 0, sent: 0 }
     const started = Date.now()
+    const clock = () => now + (Date.now() - started)
     for (let count = 0; count < limit; count++) {
-      const [entry] = await outbox.claim({ dueBy: now, limit: 1, namespace: eventsNamespace, now: now + Date.now() - started })
+      const [entry] = await outbox.claim({ dueBy: now, limit: 1, namespace: eventsNamespace, now: clock() })
       if (!entry) break
-      const settled = await run(entry)
+      const settled = await run(entry, clock)
       if (settled) result[settled]++
     }
     result.pruned = await outbox.prune(now - sentRetentionMs, { namespace: eventsNamespace })
