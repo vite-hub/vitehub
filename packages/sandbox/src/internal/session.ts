@@ -130,6 +130,10 @@ interface RuntimeCommandOptions {
   workingDirectory?: string;
 }
 
+export function failureMessage(error: unknown): string {
+  return error instanceof Error ? error.message || error.name : String(error);
+}
+
 export function createSandboxSession(
   runtime: RuntimeSession,
   openOptions: SandboxRuntimeOpenOptions,
