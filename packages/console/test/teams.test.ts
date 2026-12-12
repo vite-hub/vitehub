@@ -82,8 +82,8 @@ describe("GET /api/project-team", () => {
   it("finds one accessible team by app URL and respects an explicit project id", async () => {
     const { client, db } = await setup()
     const url = "https://shop.example.com/portal"
-    const lookup = async (headers: Record<string, string>, app?: string) => {
-      const query = new URLSearchParams({ project: url, ...(app ? { app } : {}) })
+    const lookup = async (headers: Record<string, string>, options: { app?: string, kind?: string } = {}) => {
+      const query = new URLSearchParams({ project: url, ...options })
       const response = await projectTeam.fetch(new Request(`https://console.test/api/project-team?${query}`, { headers }))
       return { status: response.status, body: await response.json() }
     }
@@ -94,10 +94,24 @@ describe("GET /api/project-team", () => {
     expect((await lookup(asUser("outside"))).body).toEqual({ teamId: null })
     await createConsoleProjectStore(db, consoleSecret, "t1").create({ createdBy: "u-owner", url })
     expect((await lookup(owner)).body).toEqual({ teamId: null })
-    expect((await lookup(owner, shop.id)).body).toEqual({ teamId: "t2" })
+    expect((await lookup(owner, { app: shop.id })).body).toEqual({ teamId: "t2" })
     await client.execute("insert into console_member_apps (member_id, project_ids) values ('m4', '[]')")
-    expect((await lookup(owner, shop.id)).body).toEqual({ teamId: null })
+    expect((await lookup(owner, { app: shop.id })).body).toEqual({ teamId: null })
     expect((await lookup(owner)).body).toEqual({ teamId: "t1" })
+  })
+
+  it("counts only apps for invocation links without removing explicit Comments links", async () => {
+    const { db } = await setup()
+    const url = "https://docs.example.com"
+    const site = (await createConsoleProjectStore(db, consoleSecret, "t1").registerSite({ createdBy: "u-owner", url }))!
+    await createConsoleProjectStore(db, consoleSecret, "t2").create({ createdBy: "u-owner2", url })
+    const lookup = async (options: Record<string, string>) => {
+      const query = new URLSearchParams({ project: url, ...options })
+      return (await projectTeam.fetch(new Request(`https://console.test/api/project-team?${query}`, { headers: asUser("owner") }))).json()
+    }
+    expect(await lookup({ kind: "app" })).toEqual({ teamId: "t2" })
+    expect(await lookup({ kind: "app", app: site.id })).toEqual({ teamId: null })
+    expect(await lookup({ app: site.id })).toEqual({ teamId: "t1" })
   })
 })
 

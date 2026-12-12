@@ -443,14 +443,17 @@ function comparableProjectUrl(value: string): string | undefined {
   }
 }
 
-function consoleOpenTarget(search: string, projects: readonly { id: string, url: string }[]) {
+type ConsoleOpenProject = Pick<ConsoleAccountProject, "id" | "url"> & Partial<Pick<ConsoleAccountProject, "publicKey">>
+
+function consoleOpenTarget(search: string, projects: readonly ConsoleOpenProject[]) {
   const query = new URLSearchParams(search)
   const project = comparableProjectUrl(query.get("project") ?? "")
   const path = normalizeConsolePath(query.get("path") ?? "/")
   if (!project || !path) return undefined
   const app = query.get("app")
-  const match = projects.find(candidate => comparableProjectUrl(candidate.url) === project && (!app || candidate.id === app))
-  return { project, path, app, id: match?.id }
+  const appOnly = /^\/agents\/[^/?#]+\/invocations\/[^/?#]+\/?(?:[?#]|$)/.test(path) && !consoleSiteLink(search)
+  const match = projects.find(candidate => comparableProjectUrl(candidate.url) === project && (!app || candidate.id === app) && (!appOnly || candidate.publicKey !== null))
+  return { project, path, app, appOnly, id: match?.id }
 }
 
 /**
@@ -458,7 +461,7 @@ function consoleOpenTarget(search: string, projects: readonly { id: string, url:
  * projects of the team. An `app=<id>` parameter picks the project when two teams link the same URL, as the Console's
  * `/visit` sends it. `undefined` when the link names no project of the team, or a path that is not a Console page.
  */
-export function consoleOpenLink(search: string, projects: readonly { id: string, url: string }[]): { id: string, path: string } | undefined {
+export function consoleOpenLink(search: string, projects: readonly ConsoleOpenProject[]): { id: string, path: string } | undefined {
   const target = consoleOpenTarget(search, projects)
   return target?.id ? { id: target.id, path: target.path } : undefined
 }
@@ -584,7 +587,11 @@ export async function startConsoleAccount(options: ConsoleAccountBoot): Promise<
   showAccountPath = options.showPath
   await openDevice({ version: consoleDeviceVersion })
   const signedIn = options.boot === "app" || options.boot === "shell"
-  const read = readStored(consoleAccountKey, loadConsoleAccount, { account: account => account?.user.id ?? null })
+  let accountLoads = 0
+  const read = readStored(consoleAccountKey, () => {
+    accountLoads++
+    return loadConsoleAccount()
+  }, { account: account => account?.user.id ?? null })
   accountRead = read
   const stored = signedIn && read.stored && opensFromStored(read.stored, options) ? read.stored : undefined
   const search = options.search ?? ""
@@ -597,24 +604,19 @@ export async function startConsoleAccount(options: ConsoleAccountBoot): Promise<
   let account = active
   if (target && !target.id) {
     const { switchToConsoleProjectTeam } = await import("./account")
-    if (await switchToConsoleProjectTeam(target.project, target.app).catch(() => false)) {
+    if (await switchToConsoleProjectTeam(target.project, target.app, target.appOnly).catch(() => false)) {
       await clearDevice()
       account = await read.answer().catch(() => undefined)
     }
   }
   const address = startAccountState(account, options)
-  followConsoleAccount(read, options)
-  return address
-}
-
-function followConsoleAccount(read: ConsoleStoredRead<ConsoleAccount | undefined>, options: ConsoleAccountBoot): void {
-  let checkingStored = openedFromDevice
   watch(read.read.status, (status) => {
     if (status !== "success" || accountRead !== read) return
-    const consumed = !checkingStored && isOpenPath(options) && useState().account.value
-    checkingStored = false
+    const checkingStored = stored && accountLoads === 1
+    const consumed = !checkingStored && open && useState().account.value
     refreshConsoleAccount(read.read.data.value, consumed ? options.home : `${options.pathname}${options.search ?? ""}`)
   })
+  return address
 }
 
 function startAccountState(account: ConsoleAccount | undefined, options: ConsoleAccountBoot): string | undefined {

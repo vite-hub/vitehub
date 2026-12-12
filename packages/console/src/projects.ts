@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull, notInArray } from "drizzle-orm"
+import { and, asc, eq, isNotNull, ne, notInArray } from "drizzle-orm"
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 
 import { createConsoleKeyPair } from "@vite-hub/internal/console-signature"
@@ -105,10 +105,10 @@ function projectMembership(userId: string) {
 }
 
 /** The one team through which the person can open this link. An app id can distinguish links to the same URL. */
-export async function consoleProjectTeam(db: ConsoleDatabase, userId: string, url: string, app: string | null): Promise<string | null> {
+export async function consoleProjectTeam(db: ConsoleDatabase, userId: string, url: string, app: string | null, appOnly: boolean): Promise<string | null> {
   const matches = await db.select({ teamId: consoleProjects.teamId }).from(consoleProjects)
     .innerJoin(authSqliteSchema.member, projectMembership(userId))
-    .where(and(eq(consoleProjects.url, url), app ? eq(consoleProjects.id, app) : undefined)).limit(2)
+    .where(and(eq(consoleProjects.url, url), app ? eq(consoleProjects.id, app) : undefined, appOnly ? ne(consoleProjects.publicKey, "") : undefined)).limit(2)
   return matches.length === 1 ? matches[0]!.teamId : null
 }
 
