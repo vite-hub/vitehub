@@ -75,6 +75,19 @@ describe("feature catalog host checks", () => {
     }
   })
 
+  it("rejects outgoing Webhooks on Deno in the Webhooks config hook", async () => {
+    const root = await mkdtemp(join(tmpdir(), "webhooks-host-"))
+    try {
+      await mkdir(join(root, "server/webhooks"), { recursive: true })
+      await writeFile(join(root, "server/webhooks/notify.ts"), 'import { defineWebhook } from "vite-hub/webhooks"\nexport default defineWebhook({ url: "NOTIFY_WEBHOOK_URL", secret: "NOTIFY_WEBHOOK_SECRET" })\n')
+      const webhooks = findPlugin(vitehub({ host: "deno", queue: true }), "@vite-hub/webhooks/vite")
+      await expect(runConfigHook(webhooks, { root })).rejects.toMatchObject({ code: "WEBHOOKS_QUEUE_OFF" })
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
   it.each(["node", "cloudflare", "vercel"] as const)("generates the Content prewarm integration for %s", async (host) => {
     const projectRoot = await mkdtemp(join(tmpdir(), "content-prewarm-host-"))
     try {
