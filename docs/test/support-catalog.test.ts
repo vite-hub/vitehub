@@ -10,7 +10,8 @@ import {
   supportLevel,
   supportMatrixCatalogHosts,
   supportMatrixGroups,
-  supportMatrixGroupsFor,
+  supportMatrixGroupsForRows,
+  supportMatrixHosts,
 } from "../app/data/support-matrix";
 
 const catalogGroups = ["server-primitives", "application-features"] as const;
@@ -33,8 +34,7 @@ function generatedTable(page: string, anchor: string): string | undefined {
 
 describe("support matrix and feature catalog", () => {
   it("shows only Sync's supported host and driver combinations on its landing", () => {
-    expect(supportMatrixGroupsFor()).toBe(supportMatrixGroups);
-    const rows = supportMatrixGroupsFor("sync").flatMap((group) => group.rows);
+    const rows = supportMatrixGroupsForRows(undefined, "sync").flatMap((group) => group.rows);
     expect(rows.map((row) => row.id)).toEqual(["sync"]);
     const values = rows[0]!.values;
     expect(values.deno.status).toBe("none");
@@ -45,6 +45,32 @@ describe("support matrix and feature catalog", () => {
       expect(values[host].display).toBe("libSQL / D1 HTTP");
     }
   });
+
+  it("filters rows within the Sync matrix without selecting general rows", () => {
+    expect(supportMatrixGroupsForRows("sync, gateways", "sync").flatMap((group) => group.rows.map((row) => row.id))).toEqual(["sync"]);
+    expect(supportMatrixGroupsForRows("gateways", "sync")).toEqual([]);
+  });
+
+  it("scopes the Gateways landing to Gateway support on every host", () => {
+    const landing = readFileSync(resolve(import.meta.dirname, "../content/docs/gateways/index.md"), "utf8");
+    const rows = /^::support-matrix\{rows="([^"]+)"\}$/m.exec(landing)?.[1];
+    expect(rows).toBe("gateways");
+    const selected = supportMatrixGroupsForRows(rows).flatMap((group) => group.rows);
+    expect(selected.map((row) => row.id)).toEqual(["gateways"]);
+    for (const { id } of supportMatrixHosts) {
+      expect(selected[0]?.values[id]).toMatchObject({ status: "package", display: "HTTP API" });
+    }
+    expect(selected[0]?.values.cloudflare.detail).toContain("Worker binding credentials");
+    expect(supportMatrixGroupsForRows()).toBe(supportMatrixGroups);
+  });
+
+  it.each(["gateways, kv,queue", "gateways kv queue"])(
+    "scopes the matrix to multiple rows: %s",
+    (rows) => {
+      const selected = supportMatrixGroupsForRows(rows).flatMap((group) => group.rows);
+      expect(selected.map((row) => row.id).sort()).toEqual(["gateways", "kv", "queue"]);
+    },
+  );
 
   it("has one row for every catalog feature", () => {
     const ids = catalogRows().map((row) => rowFeatures[row.id] ?? row.id);
