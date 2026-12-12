@@ -2135,7 +2135,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         };
         let placementLease: BabysitterPlacementLease | undefined;
         let workspaceEntry: PullRequestWorkspaceEntry | undefined;
-        const workspaceRun: { prepared: boolean; ok: boolean; head?: string; base?: string; reason?: string; durationMs?: number; session?: { resume: boolean; reason: string }; thread?: string } = { prepared: false, ok: false };
+        const workspaceRun: { prepared: boolean; ok: boolean; model?: string; head?: string; base?: string; reason?: string; durationMs?: number; session?: { resume: boolean; reason: string }; thread?: string } = { prepared: false, ok: false };
         let dependencyRefreshes = 0;
         const hostInstall = () => presetOptions.install !== false && !placementLease?.sandbox;
         let modelWorkParked = false;
@@ -3033,12 +3033,10 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 const registeredWorkspace = workspaceName
                   ? await resolveRegisteredWorkspaceDefinition(workspaceName)
                   : undefined;
-                baseWorkspace = {
-                  ...(registeredWorkspace ?? {}),
-                  ...configuredWorkspace,
-                };
+                baseWorkspace = { ...registeredWorkspace, ...configuredWorkspace };
               }
               Reflect.deleteProperty(baseWorkspace, "name");
+              workspaceRun.model = repairOwnPush && presetOptions.failedRepairModel ? presetOptions.failedRepairModel : workerDriver.model;
               const workerOptions = {
                 ...workerSettings,
                 name: workerName,
@@ -3050,6 +3048,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 capabilities: workerCapabilities as never,
                 driver: {
                   ...(placementLease?.sandbox ? withoutCapacity(workerDriver) : workerDriver),
+                  model: workspaceRun.model,
                   output: { ...workerDriver.output, schema: passResultSchema },
                   permissions: "allow-edits-unattended" as const,
                   ...(providerWork ? { cwd: providerWork } : {}),
@@ -3110,7 +3109,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                   : pushWindow.spaced ? `\n\n<push-window>\nThis PR already has ${pushWindow.count} repair pushes in the last 24 hours. Its required checks fail, so this pass may push one commit, and the next push opens two hours later. Make that commit fix the failing required checks (setup, lockfile, lint, typecheck, build or tests) first. Leave review findings below P0 for a later pass.\n</push-window>`
                     : requiredChecksNow === "failed" ? `\n\n<required-checks-failing>\nRequired checks fail on this head. Fix them before review findings, and push the fix in this pass even when review findings remain: the PR cannot merge until they pass.\n</required-checks-failing>` : "";
               if (workspaceEntry && keptWork && workspaces?.resumeThreads) {
-                workspaceRun.session = providerSessionDecision(workspaceEntry.previous, workspaceRun.reason, { base: pullRequest.baseRefOid, release });
+                workspaceRun.session = providerSessionDecision(workspaceEntry.previous, workspaceRun.reason, { base: pullRequest.baseRefOid, release, model: workspaceRun.model });
               }
               const resumeContext = workspaceRun.session?.resume ? `\n\n<resumed-pass>\nThis pass continues your previous session on this PR. The checkout is the one your last pass left at HEAD ${pullRequest.headRefOid}, with its dependencies installed. The snapshot below is the current state; where it differs from what you saw before, it wins. Assess its new comments, reviews and checks before you act.\n</resumed-pass>` : "";
               const settled = reviewPushBudgetSpent(inboxClaim.snapshot, waitPolicy);
@@ -3318,7 +3317,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           if (workspaceEntry) {
             try {
               if (workspaceRun.prepared && workspaceRun.head) {
-                await workspaceEntry.record({ head: pushedHead ?? workspaceRun.head, base: workspaceRun.base, ok: workspaceRun.ok, resumable: workspaceRun.ok && outcome === "waiting", release, session: workspaceRun.thread, outcome });
+                await workspaceEntry.record({ head: pushedHead ?? workspaceRun.head, base: workspaceRun.base, ok: workspaceRun.ok, resumable: workspaceRun.ok && outcome === "waiting", release, model: workspaceRun.model, session: workspaceRun.thread, outcome });
               }
               else if (workspaceEntry.previous) await workspaceEntry.record(workspaceEntry.previous);
             } catch (error) {
@@ -3343,6 +3342,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             schedulerEvent("babysitter.owner.finished", {
               durationMs: Date.now() - startedAt,
               outcome,
+              ...(modelDispatched && workspaceRun.model ? { model: workspaceRun.model } : {}),
               ...(workspaceRun.reason ? { workspace: workspaceRun.reason === "warm" ? "warm" : "reset", workspace_reason: workspaceRun.reason, workspace_ms: workspaceRun.durationMs } : {}),
               ...(workspaceRun.session ? { resumed: workspaceRun.session.resume, session_reason: workspaceRun.session.reason } : {}),
               ...owner,

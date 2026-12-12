@@ -41,7 +41,7 @@ const spec: CodeResultSpec = {
       "req": "console.log(github.token)",
       "status": "hidden",
       "body": "<redacted>",
-      "note": "Read from VITEHUB_GITHUB_TOKEN."
+      "note": "Read from GITHUB_TOKEN."
     },
     {
       "id": "unseal",

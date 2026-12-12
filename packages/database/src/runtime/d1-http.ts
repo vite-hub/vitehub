@@ -55,7 +55,9 @@ function validateD1HttpUrl(value: string, name: string) {
     const url = new URL(value)
     if (url.protocol === "http:" || url.protocol === "https:") return value
   }
-  catch {}
+  catch {
+    // Malformed URL falls through to the diagnostic error below.
+  }
   throw databaseErrorDiagnostics.DATABASE_INVALID_D1_HTTP_URL({ database: name })
 }
 

@@ -85,7 +85,9 @@ function zod3ToJsonSchema(schema: unknown): JsonObject {
         const value: unknown = typeof definition.defaultValue === "function" ? Reflect.apply(definition.defaultValue, undefined, []) : undefined
         if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") node.default = value
       }
-      catch {}
+      catch {
+        // Skip defaultValue callbacks that require runtime state to run.
+      }
       return node
     }
     case "ZodEffects": return zod3ToJsonSchema(definition.schema)

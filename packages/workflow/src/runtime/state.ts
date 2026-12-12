@@ -100,7 +100,9 @@ function enterStorage(storage: AsyncLocalStorage<unknown>, event: unknown): void
   try {
     storage.enterWith(event)
   }
-  catch {}
+  catch {
+    // AsyncLocalStorage.enterWith is unsupported on some edge runtimes.
+  }
 }
 
 export function enterWorkflowRuntimeEvent(event: unknown): void {

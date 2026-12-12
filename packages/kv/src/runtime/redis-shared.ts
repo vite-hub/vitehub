@@ -71,7 +71,9 @@ function decodePortableCursor(cursor: string): PortableCursor {
       }
     }
   }
-  catch {}
+  catch {
+    // Malformed cursor payloads fall through to the invalid cursor error below.
+  }
   throw kvErrorDiagnostics.KV_INVALID_CURSOR({ problem: "invalid" })
 }
 

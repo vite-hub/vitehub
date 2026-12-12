@@ -359,7 +359,9 @@ export default function resendEmailDriver(options: ResendEmailDriverOptions): Em
       try {
         const parsed: unknown = text ? JSON.parse(text) : {};
         responseBody = isRecord(parsed) ? parsed : {};
-      } catch {}
+      } catch {
+        // Non-JSON provider responses leave responseBody empty for status handling below.
+      }
       if (!response.ok) {
         return [responseError(response, idempotencyKey, responseBody, responseBody.message), undefined];
       }

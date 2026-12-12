@@ -686,7 +686,9 @@ export function runViteHubCliEntrypoint(options: RunViteHubCliEntrypointOptions 
       try {
         stderr.stream.write(`${(await import("@vite-hub/runtime")).formatRuntimeDiagnosticError(error)}\n`)
       }
-      catch {}
+      catch {
+        // Formatting or writing to stderr must not prevent setting exitCode = 1.
+      }
       exitCode = 1
     }
     const flushes = await Promise.allSettled([stdout.flush(), stderr.flush()])
