@@ -4,6 +4,7 @@ import type { KVDriverPage, KVItemDetails, KVMetadata, KVPageOptions, ResolvedDa
 import type { KVRuntimeDriver } from "./driver.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 import { chunks } from "./batch.ts"
+import { requireTtlMilliseconds } from "./ttl.ts"
 
 /** The table that keeps the keys of every `database` store. Each store has its rows under its own `namespace`. */
 export const kvTable = "vitehub_kv"
@@ -116,13 +117,6 @@ export function kvSqlClientFromDatabase(db: DatabaseAdapter, database: string): 
 const sweepIntervalMs = 60_000
 const sweepBatchSize = 1000
 const batchRows = 200
-
-function ttlMilliseconds(ttl: number): number {
-  if (!Number.isFinite(ttl) || ttl <= 0) throw kvErrorDiagnostics.KV_INVALID_TTL()
-  const ms = Math.ceil(ttl * 1000)
-  if (!Number.isSafeInteger(ms)) throw kvErrorDiagnostics.KV_INVALID_TTL()
-  return ms
-}
 
 function decodeMetadata(text: string): KVMetadata | undefined {
   try {
@@ -255,8 +249,7 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
   async function upsert(items: readonly { key: string, value: string }[], setOptions: { ttl?: unknown, metadata?: unknown } | undefined): Promise<void> {
     void sweep()
     const ttl = setOptions?.ttl
-    if (ttl !== undefined && ttl !== null && ttl !== 0 && typeof ttl !== "number") throw kvErrorDiagnostics.KV_INVALID_TTL()
-    const ms = typeof ttl === "number" && ttl !== 0 ? ttlMilliseconds(ttl) : undefined
+    const ms = ttl === undefined || ttl === null || ttl === 0 ? undefined : requireTtlMilliseconds(ttl)
     const metadata = setOptions?.metadata === undefined ? null : JSON.stringify(setOptions.metadata)
     const row = `(?, ?, ?, ${ms === undefined ? "null" : "{now} + cast(? as bigint)"}, ?)`
     const { maxParams } = await ready()
@@ -332,7 +325,7 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
     },
     async setIfAbsentItem(key, value, ttl) {
       void sweep()
-      const ms = ttl === undefined ? undefined : ttlMilliseconds(ttl)
+      const ms = ttl === undefined ? undefined : requireTtlMilliseconds(ttl)
       const rows = await query(
         `insert into ${table} (namespace, "key", value, expires_at) values (?, ?, ?, ${ms === undefined ? "null" : "{now} + cast(? as bigint)"})
          on conflict (namespace, "key") do update set value = excluded.value, expires_at = excluded.expires_at, metadata = null
@@ -348,7 +341,7 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
       return String(row.value)
     },
     async incrementItem(key, ttl, by = 1) {
-      const ms = ttl === undefined ? undefined : ttlMilliseconds(ttl)
+      const ms = ttl === undefined ? undefined : requireTtlMilliseconds(ttl)
       void sweep()
       const { dialect } = await ready()
       const value = `${table}.value`

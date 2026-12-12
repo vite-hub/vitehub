@@ -134,6 +134,49 @@ describe("caught statement error on node-postgres", () => {
 })
 
 describe.each(databases)("outbox on %s", (_, open) => {
+  it.each([
+    ["events:billing:notify", "events", "events:billing"],
+    ["📬:notify", "📬", "events"],
+  ])("matches the first topic segment of %s", async (topic, namespace, otherNamespace) => {
+    const db = await open()
+    await reset(db)
+    const outbox = createOutbox(db as never)
+    const { id } = await db.transaction(tx => outbox.stage(tx, { payload: 1, topic }, () => {}))
+
+    expect(await outbox.claim({ id, namespace: otherNamespace })).toEqual([])
+    expect(await outbox.list({ namespace })).toMatchObject([{ id, topic }])
+    expect(await outbox.claim({ id, namespace })).toMatchObject([{ id, topic }])
+  })
+
+  it("isolates claims, inspection, retries and cleanup by topic namespace", async () => {
+    const db = await open()
+    await reset(db)
+    const outbox = createOutbox(db as never)
+    const stage = (topic: string) => db.transaction(tx => outbox.stage(tx, { idempotencyKey: "same", payload: 1, topic }, () => {}))
+    const queue = await stage("mail")
+    const event = await stage("events:mail")
+    await stage("events-extra:mail")
+    const events = { namespace: "events" }
+
+    expect(await outbox.list({ id: event.id })).toEqual([])
+    expect(await outbox.claim({ id: event.id })).toEqual([])
+    expect(await outbox.claim()).toMatchObject([{ id: queue.id }])
+    expect(await outbox.claim({ namespace: "event_" })).toEqual([])
+    const [claimed] = await outbox.claim(events)
+    expect(claimed?.id).toBe(event.id)
+    await outbox.settle(claimed!, { error: "timeout", maxAttempts: 1 })
+    expect(await outbox.retry(event.id)).toBe(false)
+    expect(await outbox.retry(event.id, events)).toBe(true)
+    const [retry] = await outbox.claim({ ...events, id: event.id })
+    await outbox.settle(retry!)
+    const before = Date.now() + 1
+    expect(await outbox.prune(before)).toBe(0)
+    expect(await outbox.list({ ...events, id: event.id })).toMatchObject([{ id: event.id, state: "sent" }])
+    expect(await outbox.prune(before, events)).toBe(1)
+    expect(await outbox.list(events)).toEqual([])
+    expect(await outbox.list({ namespace: "events-extra" })).toHaveLength(1)
+  })
+
   it("keeps a staged message only when the transaction commits", async () => {
     const db = await open()
     await reset(db)

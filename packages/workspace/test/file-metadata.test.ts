@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { runInNewContext } from "node:vm"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -45,6 +46,10 @@ describe("portable file metadata", () => {
     const saved = await store.readFile("file")
     expect(saved?.metadata).toEqual({ owner: "original" })
     expect(typeof saved?.content === "string" ? saved.content : new TextDecoder().decode(saved?.content as Uint8Array)).toBe("original")
+  })
+
+  it("copies metadata from another JavaScript realm", () => {
+    expect(copyJsonFileMetadata("file", runInNewContext('({ owner: "a", tags: [{ name: "x" }] })'))).toEqual({ owner: "a", tags: [{ name: "x" }] })
   })
 
   it("rejects streamed metadata before consuming the stream", async () => {

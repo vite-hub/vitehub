@@ -7,6 +7,7 @@ import { parseArgs } from "node:util"
 import { consoleTeamHeader } from "@vite-hub/internal/operations"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
+import { interactiveTerminal } from "../interactive.ts"
 import { setupExitCodes, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { readSetupProject } from "./project.ts"
 
@@ -241,7 +242,7 @@ export const loginCommand: ViteHubCliCommand = {
         return setupExitCodes.done
       }
       const origin = consoleOrigin(values.console ?? context.env[consoleUrlVariable] ?? await appConsole(context) ?? defaultConsoleUrl)
-      const interactive = !json && !values["no-open"] && !!process.stdin.isTTY && !!process.stderr.isTTY
+      const interactive = !json && !values["no-open"] && interactiveTerminal(context.env)
       const answer = await deviceLogin(origin, context, json ? context.stderr : context.stdout, interactive)
       const file = consoleCredentialsFile(context.env)
       const saved = await readCredentials(file)

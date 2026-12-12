@@ -4,7 +4,7 @@ import { isWorkspaceConflict, workspaceError, workspaceSourceReadOnlyError } fro
 import { defaultWorkspaceHistoryRef, historyConflict, normalizeHistoryRef, rejectHistoryHead } from "../core/history.ts"
 import { assertPublicFileMetadata } from "../core/file-metadata.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
-import { contentStreamToBytes, contentToBytes, decodeFile, isExcludedWorkspacePath, normalizeWorkspacePath, sha256 } from "../core/path.ts"
+import { contentToBytes, decodeFile, isExcludedWorkspacePath, normalizeWorkspacePath, sha256 } from "../core/path.ts"
 import { createWorkspaceWritePolicy } from "../core/rules.ts"
 import { searchText } from "../core/search.ts"
 import { appendCondition, type AppendWriteOptions } from "../fs-ops.ts"
@@ -24,6 +24,7 @@ import {
   statVirtualSourcePath,
 } from "./materialization.ts"
 import { resolveWorkspacePath } from "./resolver.ts"
+import { readSourceItemContent } from "./source-items.ts"
 import type { SourceSnapshotScope } from "./snapshot-scope.ts"
 import { readWorkspaceSourceSyncState, sourceSyncMetaKey } from "./sync-state.ts"
 import { withWorkspaceStoreMutation } from "../storage/mutation.ts"
@@ -46,7 +47,6 @@ import type {
   WorkspaceMaterializeSourcesProgressEvent,
   WorkspaceMaterializeSourcesResult,
   WorkspaceRebaseOptions,
-  WorkspaceSourceItem,
   WorkspaceStat,
   WorkspaceStore,
   WorkspaceStoreHistory,
@@ -658,7 +658,7 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
           const sourcePath = source.livePaths![entry.path]
           if (typeof sourcePath !== "string") continue
           const item = await source.source.getItem(sourcePath, getSourceContext(source))
-          const content = await sourceItemContent(item)
+          const content = await readSourceItemContent(item)
           const text = typeof content === "string" ? content : new TextDecoder().decode(content)
           results.push(...searchText(entry.path, text, { ...query, limit: limit - results.length }, seenHits))
           if (results.length >= limit) break
@@ -935,7 +935,7 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
         await ensurePrepared(resolution.sourceKey, resolution.workspacePath)
         if (isLiveSource(resolution.sourceKey)) {
           const item = await resolution.source.source.getItem(resolution.sourcePath, getSourceContext(resolution.source))
-          return decodeFile(await sourceItemContent(item), options)
+          return decodeFile(await readSourceItemContent(item), options)
         }
         if (resolution.source.materialize === "startup") {
           await ensureMaterialized(resolution.sourceKey, true, resolution.workspacePath)
@@ -1155,16 +1155,6 @@ function liveSourceEntries(source: ReturnType<typeof normalizeWorkspaceSources>[
     entries.set(path, { path, type: "file" })
   }
   return [...entries.values()]
-}
-
-async function sourceItemContent(item: WorkspaceSourceItem): Promise<WorkspaceContent> {
-  if (item.contentStream) {
-    if (typeof item.content !== "undefined" || typeof item.data !== "undefined") {
-      throw workspaceError("[vitehub] Workspace source items cannot define contentStream with content or data.")
-    }
-    return await contentStreamToBytes(item.contentStream)
-  }
-  return item.content ?? (typeof item.data === "undefined" ? "" : JSON.stringify(item.data, null, 2))
 }
 
 function addLiveSourceEntries(

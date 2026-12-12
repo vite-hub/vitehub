@@ -34,9 +34,20 @@ export default defineConfig({
       ],
       exports: {
         exclude: ["operations", "runtime/client-request-plugin", "runtime/console"],
-        customExports: normalizePackageExports,
+        customExports: exports => ({
+          ...normalizePackageExports(exports),
+          "./card.js": { types: "./dist/card.d.ts", default: "./dist/card.js" },
+        }),
         inlinedDependencies: false,
       },
+    },
+    {
+      entry: { card: "src/card/index.ts" },
+      dts: { emitDtsOnly: true },
+      outExtensions: packDefaults.outExtensions,
+      deps: { neverBundle: true },
+      treeshake: { moduleSideEffects: false },
+      tsconfig: "tsconfig.json",
     },
     {
       alias: { "@vite-hub/ui/motion/core": motionCore },

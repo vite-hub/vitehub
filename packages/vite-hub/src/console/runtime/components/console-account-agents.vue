@@ -33,16 +33,19 @@ const revokeOpen = computed({
 });
 
 const dateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
+let latestLoad = 0;
 
 async function load(): Promise<void> {
+  const request = ++latestLoad;
   try {
     const list = await listConsoleMcpConnections();
+    if (request !== latestLoad) return;
     if (list.length !== connections.value?.length) adding.value = false;
     connections.value = list;
     loadProblem.value = false;
   }
   catch {
-    loadProblem.value = true;
+    if (request === latestLoad) loadProblem.value = true;
   }
 }
 

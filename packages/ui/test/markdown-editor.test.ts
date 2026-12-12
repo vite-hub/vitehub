@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Editor, EditorContent } from "@tiptap/vue-3";
 import StarterKit from "@tiptap/starter-kit";
 import { blobUpload, MarkdownEditor } from "../src/markdown-editor.ts";
-import { useMarkdownEditor } from "../src/editor.ts";
+import { EditorToolbar, useMarkdownEditor } from "../src/editor.ts";
 
 interface Handler { execute: (editor: Editor) => { run: () => unknown }, isDisabled?: () => boolean }
 interface Item { kind?: string, label?: string }
@@ -51,6 +51,29 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   document.body.innerHTML = "";
+});
+
+it("renders icons on toolbar actions and menu triggers alongside formatting toggles", async () => {
+  const editor = new Editor({ extensions: [StarterKit] });
+  const link = vi.fn();
+  const toolbar = mount(EditorToolbar, {
+    props: {
+      editor,
+      items: [
+        { "aria-label": "Bold", icon: "i-lucide-bold", kind: "mark", mark: "bold" },
+        { "aria-label": "Link", icon: "i-lucide-link", onClick: link },
+        { "aria-label": "Blocks", icon: "i-lucide-type", items: [{ label: "Text", kind: "paragraph" }] },
+      ],
+    },
+  });
+  try {
+    for (const label of ["Bold", "Link", "Blocks"]) expect(toolbar.find(`[aria-label="${label}"] svg`).exists()).toBe(true);
+    await toolbar.get('[aria-label="Link"]').trigger("click");
+    expect(link).toHaveBeenCalledOnce();
+  } finally {
+    toolbar.unmount();
+    editor.destroy();
+  }
 });
 
 it.each(["direct", "ref"])("calls %s upload and accept callbacks only with a selected file", async (mode) => {

@@ -60,6 +60,32 @@ describe("Connect your AI in Account settings", () => {
     wrapper.unmount()
   })
 
+  it.each([200, 503])("ignores a superseded focus refresh (status %s)", async (status) => {
+    const empty = () => Response.json({ ok: true, value: { connections: [] } })
+    const connections = [{ clientId: "t3", name: "T3 Code", connectedAt: 1, lastUsedAt: null }]
+    const connected = () => Response.json({ ok: true, value: { connections } })
+    const wrapper = await render(empty())
+    try {
+      const stale = Promise.withResolvers<Response>()
+      const fetch = vi.fn<() => Promise<Response>>().mockReturnValueOnce(stale.promise).mockImplementationOnce(async () => connected())
+      vi.stubGlobal("fetch", fetch)
+      const window: EventTarget = Reflect.get(globalThis, "window")
+      window.dispatchEvent(new Event("focus"))
+      window.dispatchEvent(new Event("focus"))
+      await flushPromises()
+      expect(fetch).toHaveBeenCalledTimes(2)
+      expect(wrapper.get("li").text()).toContain("T3 Code")
+
+      stale.resolve(status === 200 ? empty() : new Response(null, { status }))
+      await flushPromises()
+      expect(wrapper.get("li").text()).toContain("T3 Code")
+      expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    }
+    finally {
+      wrapper.unmount()
+    }
+  })
+
   it("keeps setup available when the connection list fails", async () => {
     const wrapper = await render(new Response(null, { status: 503 }))
     expect(wrapper.get('[role="alert"]').text()).toContain("Retry")
