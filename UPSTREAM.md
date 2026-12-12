@@ -102,6 +102,12 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | --- | --- | --- | --- |
 | `packages/database/src/nuxt.ts` | `hubDatabase` | [`defineVitestProject` config discovery](https://github.com/nuxt/test-utils/blob/v4.4.0/src/config.ts) | Nuxt Test Utils stops calling `nitro:config` for config discovery, or provides a public flag to tell discovery from a build. |
 
+### onmax/comark-ui
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/docs/src/nuxt.ts` | `optionalKatexPlugin` | Not reported (`comark-mathml` 0.14.6 minifies `const KATEX = "katex"` into `` import(/* @vite-ignore */ `katex`) ``, so Rolldown fails when `katex` is not installed). | The lowest supported `comark-ui` depends on a `comark-mathml` release that keeps the optional `katex` import opaque to Rolldown. |
+
 ## Upstream closed, remove after the fix is in the lowest supported version
 
 The upstream work is finished or replaced. Check the lowest supported version of the dependency, as the rules above say.
