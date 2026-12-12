@@ -52,10 +52,16 @@ describe("landing demos", () => {
     expect(toRawMarkdown(expandLandingDemos(pageOf(key)))).not.toContain(":landing-demo");
   });
 
-  it.each(["gateways", "sync", "forge", "browser"] as const)("includes the %s demo files in plain Markdown", (key) => {
+  it("omits the i18n hero props but keeps the agent setup command", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("i18n")));
+    expect(raw).not.toContain("install: >-");
+    expect(raw).toContain(`vitehub add i18n --option 'i18n.locales=["en","es"]'`);
+  });
+
+  it.each(["gateways", "sync", "forge", "auth", "browser"] as const)("includes the %s demo files in plain Markdown", (key) => {
     const raw = toRawMarkdown(expandLandingDemos(pageOf(key)));
     for (const { path, code } of landingDemos[key].files) {
-      expect(raw).toContain(`[${path}]\n${code}`);
+      expect(raw).toContain(`[${path}]\n${code}\n\`\`\``);
     }
   });
 

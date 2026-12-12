@@ -675,6 +675,61 @@ Edit and Delete show when you give their handlers. An unchanged edit keeps its m
 | `mention-item` | `{ person, active }` | Passed on to the edit box. |
 | `mention-empty` | `{ query, failed }` | Passed on to the edit box. |
 
+### CommentCard
+
+Put a `CommentCardComposer` or `CommentThread` in the default slot. The card opens beside a pin or below selected text. If there is no room beside a pin, the card tries below it. If there is no room below, it tries above. The small corner points to the anchor. Wrap the card in a Vue `Transition` to animate a thread as it closes.
+
+#### Props
+
+| Prop | Type | Default | Description |
+| --- | --- | --- | --- |
+| `kind` | `"composer" \| "thread"` | Required | A 288 px composer or a 340 px thread. |
+| `anchor` | `CommentCardAnchor` | | Pass a viewport `rect` and set `attach` to `"pin"` or `"text"`. Set `rail: { left, width }` to dock the card. Omit the anchor to let the parent place it. |
+| `inset` | `CommentCardInset` | | Set `top`, `right`, `bottom` or `left` to keep space at that edge of the viewport. Each omitted edge reserves 8 px. Tall cards scroll within the available height. |
+| `label` | `string` | | The accessible name. Defaults to “New comment” or “Comment thread”. |
+
+#### Events
+
+| Event | Description |
+| --- | --- |
+| `close` | The user pressed Escape and the content did not handle it. |
+
+### CommentCardComposer
+
+The compact box for a new comment. It starts without focus. Pasting plain text sends the draft up to the field limit. Pasting a link or a file leaves the draft open. If a send fails, call `fail(reason, text)` on the component to show the error and restore the text if the field is empty.
+
+It forwards the slots of `CommentComposer`. The parent handles outside clicks and clears the draft after a send.
+
+#### Props
+
+| Prop | Type | Default | Description |
+| --- | --- | --- | --- |
+| `context` | `PlaceholderContext` | | Select the prompt with `pin`, `quote` or `area`. Without a context, use the pin prompt. A file count or `suggesting: true` makes the note optional. |
+| `modelValue` | `string` | | The text. Use `v-model`. |
+| `files` | `File[]` | | The attached files. Use `v-model:files`. |
+| `mentions` | `string[]` | | The selected user IDs. Use `v-model:mentions`. |
+| `user` | `CommentUser` | | Who writes. They are not in the mention menu. |
+| `people` | `CommentUser[]` | | People the draft may mention. |
+| `users` | `(query: string) => Promise<CommentUser[]>` | | Looks up people for the mention menu. |
+| `accept` | `string` | | File types to take, like a file input's `accept`. |
+| `busy` | `boolean` | `false` | A send is running. The draft cannot send again. |
+| `error` | `string` | | Why the last send failed. |
+| `defaultValue` | `string` | `""` | Initial text without `v-model`. |
+| `defaultFiles` | `File[]` | `[]` | Initial files without `v-model:files`. |
+| `defaultMentions` | `string[]` | `[]` | Initial user IDs without `v-model:mentions`. |
+
+#### Events
+
+| Event | Description |
+| --- | --- |
+| `update:modelValue` | Text changed. Gets the text. |
+| `update:mentions` | Mentions changed. Gets their IDs. |
+| `update:files` | Files changed. Gets the files. |
+| `submit` | The draft is ready to send. Gets `{ body, mentions, files }`. |
+| `cancel` | The user closed the draft with Escape. |
+
+For a custom layout, import `placeCommentCard` and `commentPlaceholder` from `vite-hub/ui/headless`. They return the card position and the prompt for the same anchor and context. Apply the returned `maxHeight` as the card's height limit.
+
 ### CommentComposer
 
 The box for a new comment, a reply, or an edit. It wraps [Prompt Input](/docs/ui/prompt-input). With `layout="row"` it is one row under a divider: attach, the text, and send. The reply box of a thread and the box at the bottom of a panel use it. When the text of a row box wraps, the text takes the full width and attach and send move to a row under it. The box goes back to one row when the text fits beside the buttons again.

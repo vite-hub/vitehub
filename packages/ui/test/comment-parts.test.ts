@@ -14,6 +14,7 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { defineComponent, h, ref, Teleport, type Component } from "vue";
 import {
+  CommentCardComposer,
   CommentComposer,
   CommentLayer,
   CommentPanel,
@@ -85,6 +86,32 @@ function keep<T extends VueWrapper>(wrapper: T): T {
   mounted.push(wrapper);
   return wrapper;
 }
+
+describe("CommentCardComposer paste", () => {
+  it("leaves links in the draft and submits replacement text without stale mentions", async () => {
+    const wrapper = keep(mount(CommentCardComposer, {
+      attachTo: document.body,
+      global,
+      props: { defaultValue: "@Ana Ruiz", defaultMentions: [ana.id], people: [ana] },
+    }));
+    const field = wrapper.get("textarea").element;
+    field.select();
+    const paste = (text: string) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", text);
+      const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data });
+      field.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    expect(paste("mailto:help@example.org")).toBe(false);
+    expect(paste("[See the guide](/docs/guide)")).toBe(false);
+    expect(wrapper.emitted("submit")).toBeUndefined();
+    expect(paste(" Replacement ")).toBe(true);
+    await flushPromises();
+    expect(wrapper.emitted("submit")).toEqual([[{ body: "Replacement", files: [], mentions: [] }]]);
+  });
+});
 
 function withState(child: () => ReturnType<typeof h>, comments = client()) {
   return defineComponent({
@@ -331,7 +358,7 @@ describe("composer attachments", () => {
   const shot = new File(["png"], "shot.png", { type: "image/png" });
   const notes = new File(["text"], "notes.txt", { type: "text/plain" });
 
-  it("revokes previews a moment after a controlled file list is cleared or mutated, and at once on unmount", async () => {
+  it("keeps each removed preview for its own grace period and clears pending previews on unmount", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     onTestFinished(() => { vi.useRealTimers(); });
     const files = ref([shot, notes]);
@@ -341,16 +368,18 @@ describe("composer attachments", () => {
     files.value.splice(0, 1);
     await flushPromises();
     expect(URL.revokeObjectURL).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1000);
-    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(500);
     files.value = [];
     await flushPromises();
-    vi.advanceTimersByTime(1000);
-    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(500);
+    expect(vi.mocked(URL.revokeObjectURL).mock.calls).toEqual([["blob:test/1"]]);
     files.value = [shot];
     await flushPromises();
     expect(URL.createObjectURL).toHaveBeenCalledTimes(3);
     wrapper.unmount();
+    expect(vi.mocked(URL.revokeObjectURL).mock.calls).toEqual([["blob:test/1"], ["blob:test/2"], ["blob:test/3"]]);
+    vi.advanceTimersByTime(1000);
     expect(URL.revokeObjectURL).toHaveBeenCalledTimes(3);
   });
 

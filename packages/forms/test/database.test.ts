@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
 import { createClient } from "@libsql/client"
 import { PGlite } from "@electric-sql/pglite"
 import { drizzle } from "drizzle-orm/libsql"
@@ -9,15 +13,15 @@ import { createDrizzleFormsStore, formsPostgresTables, formsTables } from "../sr
 import { formsDiagnostics } from "../src/errors.ts"
 import { createFormsInbox, createMemoryFormsStore, defineForm, handleFormRequest } from "../src/index.ts"
 
-import type { FormsStore, FormSubmission } from "../src/index.ts"
+import type { FormSubmission } from "../src/index.ts"
 
-async function drizzleStore(): Promise<FormsStore> {
+async function drizzleStore() {
   const client = createClient({ url: ":memory:" })
   await client.executeMultiple(`${formsTables.join(";\n")};`)
   return createDrizzleFormsStore(drizzle({ client }))
 }
 
-async function postgresStore(): Promise<FormsStore> {
+async function postgresStore() {
   const client = new PGlite()
   await client.exec(`${formsPostgresTables.join(";\n")};`)
   return createDrizzleFormsStore(drizzlePostgres({ client }))
@@ -276,4 +280,172 @@ it("keeps FORMS_R0001 for other Database errors", async () => {
   await client.execute("CREATE TABLE `vitehub_form_submissions` (`id` text PRIMARY KEY NOT NULL)")
   const [error] = await createFormsInbox(createDrizzleFormsStore(drizzle({ client }))).list()
   expect(error).toMatchObject({ code: "FORMS_R0001", why: "[vitehub] Forms could not list submissions." })
+})
+
+describe("stuck pending reservation recovery", () => {
+  it("recovers a stuck SQLite reservation across process restart via release or commit without repeating uncertain effects", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "vitehub-forms-recovery-"))
+    const url = `file:${join(dir, "forms.db")}`
+    const releaseKey = crypto.randomUUID()
+    const commitKey = crypto.randomUUID()
+    const form = defineForm({
+      schema: v.object({ message: v.string() }),
+      onSubmit: async () => {},
+    })
+    const makeRequest = (key: string, message: string) => new Request("https://site.test/form", {
+      method: "POST",
+      headers: { "content-type": "application/json", "idempotency-key": key },
+      body: JSON.stringify({ message, _page: "/checkout" }),
+    })
+
+    try {
+      const firstClient = createClient({ url })
+      try {
+        await firstClient.executeMultiple(`${formsTables.join(";\n")};`)
+        const firstStore = createDrizzleFormsStore(drizzle({ client: firstClient }))
+        for (const submission of [
+          { id: releaseKey, data: { message: "retry-me" }, user: null, createdAt: 1_000 },
+          { id: commitKey, data: { message: "already-charged" }, user: { id: "u-1", email: "a@example.com" }, createdAt: 2_000 },
+        ]) {
+          let signalReserved!: () => void
+          const reserved = new Promise<void>(resolve => { signalReserved = resolve })
+          const inserting = firstStore.insertWith(
+            { ...submission, form: "contact", page: "/checkout", anchor: null, status: "open", updatedAt: submission.createdAt },
+            () => new Promise<boolean>(() => { signalReserved() }),
+          )
+          await Promise.race([reserved, inserting.then(() => {
+            throw new Error("Insert finished without reaching the reservation hook.")
+          })])
+        }
+      }
+      finally {
+        firstClient.close()
+      }
+
+      const restartedClient = createClient({ url })
+      try {
+        const restartedStore = createDrizzleFormsStore(drizzle({ client: restartedClient }))
+        const inbox = createFormsInbox(restartedStore, () => 62_000)
+
+        const retryHook = vi.fn(async () => {})
+        const guardedForm = defineForm({ schema: v.object({ message: v.string() }), onSubmit: retryHook })
+        expect((await handleFormRequest("contact", guardedForm, makeRequest(releaseKey, "retry-me"), { store: restartedStore, now: () => 62_000 })).status).toBe(409)
+        expect((await handleFormRequest("contact", guardedForm, makeRequest(commitKey, "already-charged"), { store: restartedStore, now: () => 62_000 })).status).toBe(409)
+        expect(retryHook).not.toHaveBeenCalled()
+        expect(await restartedStore.list()).toEqual([])
+
+        const [listError, listed] = await inbox.reservations.list({ minAgeMs: 60_000 })
+        expect(listError).toBeUndefined()
+        expect(listed).toMatchObject([
+          { id: releaseKey, form: "contact", phase: "reserved", ageMs: 61_000, createdAt: 1_000, updatedAt: 1_000 },
+          { id: commitKey, form: "contact", phase: "reserved", ageMs: 60_000, createdAt: 2_000, updatedAt: 2_000 },
+        ])
+        expect(listed?.every(item => item.revision.length > 0)).toBe(true)
+
+        const [staleError, staleResult] = await inbox.reservations.resolve(releaseKey, { expectedRevision: "wrong-revision", action: "release" })
+        expect(staleError).toBeUndefined()
+        expect(staleResult).toEqual({ resolved: false, reason: "revision_mismatch" })
+
+        const [releaseError, released] = await inbox.reservations.resolve(releaseKey, { expectedRevision: listed![0]!.revision, action: "release" })
+        expect(releaseError).toBeUndefined()
+        expect(released).toEqual({ resolved: true, action: "release", id: releaseKey })
+
+        const afterRelease = await handleFormRequest("contact", guardedForm, makeRequest(releaseKey, "retry-me"), { store: restartedStore, now: () => 63_000 })
+        expect(afterRelease.status).toBe(201)
+        expect(retryHook).toHaveBeenCalledOnce()
+
+        const [commitError, committed] = await inbox.reservations.resolve(commitKey, { expectedRevision: listed![1]!.revision, action: "commit" })
+        expect(commitError).toBeUndefined()
+        expect(committed).toMatchObject({
+          resolved: true,
+          action: "commit",
+          id: commitKey,
+          submission: { id: commitKey, form: "contact", status: "open", data: { message: "already-charged" }, page: "/checkout", user: { id: "u-1", email: "a@example.com" }, updatedAt: 62_000 },
+        })
+
+        const replayAfterCommit = await handleFormRequest("contact", guardedForm, makeRequest(commitKey, "already-charged"), { store: restartedStore, now: () => 64_000 })
+        expect(replayAfterCommit.status).toBe(201)
+        expect(await replayAfterCommit.json()).toEqual({ id: commitKey })
+        expect(retryHook).toHaveBeenCalledOnce()
+
+        const conflictPayload = await handleFormRequest("contact", form, makeRequest(commitKey, "different"), { store: restartedStore, now: () => 64_000 })
+        expect(conflictPayload.status).toBe(422)
+
+        const [, remaining] = await inbox.reservations.list()
+        expect(remaining).toEqual([])
+      }
+      finally {
+        restartedClient.close()
+      }
+    }
+    finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 20_000)
+
+  it("handles legacy payload-less pending rows by allowing release and rejecting commit with payload_missing", async () => {
+    const client = createClient({ url: ":memory:" })
+    try {
+      await client.executeMultiple(`${formsTables.join(";\n")};`)
+      const legacyId = crypto.randomUUID()
+      await client.execute({
+        sql: "INSERT INTO vitehub_form_submissions (id, form, data, page, anchor, user, status, created_at, updated_at) VALUES (?, ?, ?, NULL, NULL, NULL, 'pending', ?, ?)",
+        args: [legacyId, "contact", "null", 5_000, 5_000],
+      })
+      const store = createDrizzleFormsStore(drizzle({ client }))
+      const listed = await store.reservations.list({ now: 15_000 })
+      expect(listed).toEqual([{ id: legacyId, form: "contact", phase: "reserved", ageMs: 10_000, revision: "legacy:5000", createdAt: 5_000, updatedAt: 5_000 }])
+      expect(await store.reservations.resolve(legacyId, { expectedRevision: "legacy:5000", action: "commit", now: 15_000 })).toEqual({ resolved: false, reason: "payload_missing" })
+      expect(await store.reservations.resolve(legacyId, { expectedRevision: "legacy:5000", action: "release", now: 15_000 })).toEqual({ resolved: true, action: "release", id: legacyId })
+      expect(await store.reservations.resolve(legacyId, { expectedRevision: "legacy:5000", action: "release", now: 15_000 })).toEqual({ resolved: false, reason: "not_found" })
+    }
+    finally {
+      client.close()
+    }
+  })
+
+  it.each([
+    ["Drizzle SQLite", drizzleStore],
+    ["Drizzle Postgres", postgresStore],
+    ["memory", async () => createMemoryFormsStore()],
+  ])("prevents a late-failing worker from clobbering a replacement reservation in %s store", async (_, create) => {
+    const store = await create()
+    const key = crypto.randomUUID()
+    let startedFirst!: () => void
+    const firstRunning = new Promise<void>(resolve => { startedFirst = resolve })
+    let rejectFirst!: (error: Error) => void
+    const firstHook = new Promise<boolean>((_, reject) => { rejectFirst = reject })
+
+    const firstAttempt = store.insertWith(submission(key, "contact", 1_000), async () => {
+      startedFirst()
+      return await firstHook
+    })
+    await firstRunning
+
+    const [firstReservation] = await store.reservations.list({ now: 11_000 })
+    expect(firstReservation).toMatchObject({ id: key, phase: "reserved", ageMs: 10_000 })
+    expect(await store.reservations.resolve(key, { expectedRevision: firstReservation!.revision, action: "release" })).toEqual({ resolved: true, action: "release", id: key })
+
+    let startedSecond!: () => void
+    const secondRunning = new Promise<void>(resolve => { startedSecond = resolve })
+    let finishSecond!: (ok: boolean) => void
+    const secondHook = new Promise<boolean>(resolve => { finishSecond = resolve })
+
+    const secondAttempt = store.insertWith(submission(key, "contact", 12_000), async () => {
+      startedSecond()
+      return await secondHook
+    })
+    await secondRunning
+
+    rejectFirst(new Error("timed out"))
+    await expect(firstAttempt).rejects.toThrow("timed out")
+
+    const active = await store.reservations.list({ now: 13_000 })
+    expect(active).toHaveLength(1)
+    expect(active[0]?.revision).not.toBe(firstReservation?.revision)
+
+    finishSecond(true)
+    expect(await secondAttempt).toBe(true)
+    expect(await store.get(key)).toMatchObject({ id: key, status: "open", createdAt: 12_000 })
+  })
 })

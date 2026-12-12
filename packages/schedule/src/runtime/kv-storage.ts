@@ -8,6 +8,7 @@ export interface ScheduleKVSetOptions {
 export interface ScheduleKVStorage {
   delete(key: string): boolean | Promise<boolean> | Promise<void> | void
   get<T = unknown>(key: string): Promise<T | null | undefined> | T | null | undefined
+  getMany?(keys: readonly string[]): Promise<readonly unknown[]> | readonly unknown[]
   has(key: string): boolean | Promise<boolean>
   keys(base?: string): Promise<string[]> | string[]
   set<T = unknown>(key: string, value: T, options?: ScheduleKVSetOptions): Promise<void> | void
@@ -16,6 +17,7 @@ export interface ScheduleKVStorage {
 interface ViteHubKVStorage {
   delete(key: string): Promise<readonly [unknown, unknown]>
   get<T = unknown>(key: string): Promise<readonly [unknown, T | null | undefined]>
+  getMany?(keys: readonly string[]): Promise<readonly [unknown, readonly unknown[] | undefined]>
   has(key: string): Promise<readonly [unknown, boolean | undefined]>
   list(options: { prefix?: string }): Promise<readonly [unknown, { items: Array<{ key: string }> } | undefined]>
   set<T = unknown>(key: string, value: T, options?: { ttl?: Duration }): Promise<readonly [unknown, unknown]>
@@ -32,6 +34,11 @@ export function createScheduleKVStorage(kvStore: ViteHubKVStorage): ScheduleKVSt
       if (error) throw error
       return value
     },
+    ...(kvStore.getMany && { async getMany(keys: readonly string[]) {
+      const [error, values] = await kvStore.getMany!(keys)
+      if (error) throw error
+      return values ?? []
+    } }),
     async has(key) {
       const [error, value] = await kvStore.has(key)
       if (error) throw error

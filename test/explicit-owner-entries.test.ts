@@ -101,7 +101,7 @@ const pinnedOwnerEntries: Record<string, readonly string[]> = {
   "@vite-hub/comments": ["commentRoom", "commentsRoleAllows", "defaultPolicy", "defineCommentSubject", "defineComments", "describeCommentContext", "normalizeCommentPage"],
   "@vite-hub/forms": ["chatModalErrors", "checkForm", "createFormsInbox", "createMemoryFormsStore", "defineForm", "fieldErrors", "formFields", "handleFormRequest", "readChatModal", "readElicitation", "toChatModal", "toElicitation"],
   "@vite-hub/realtime": ["RealtimeDocumentConflict", "defineRealtime", "isRealtimeDocumentConflict", "useRealtime"],
-  "@vite-hub/realtime/server": ["blobDocument", "isRealtimeAvailable", "useRealtime", "workspaceDocument"],
+  "@vite-hub/realtime/server": ["blobDocument", "inspectRealtimeBus", "isRealtimeAvailable", "useRealtime", "workspaceDocument"],
   "@vite-hub/runtime": [
     "ViteHubError",
     "createExecutionContext",

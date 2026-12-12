@@ -1,0 +1,2 @@
+/* `vite-hub/ui/styles/workspace.css` is the workspace stylesheet of the installed `@vite-hub/ui`, so the two cannot differ. */
+@import "@vite-hub/ui/styles/workspace.css";
