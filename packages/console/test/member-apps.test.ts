@@ -18,7 +18,8 @@ vi.mock("vite-hub/database", () => ({ useDatabase: () => ({ db: state.db }) }))
 
 const { createConsoleApiKey, verifyConsoleApiKey } = await import("../src/api-keys.ts")
 const { readConsoleAccount } = await import("../src/accounts.ts")
-const { createConsoleProjectStore, memberConsoleProject } = await import("../src/projects.ts")
+const { createConsoleProjectStore, memberConsoleProject, moveConsoleProject } = await import("../src/projects.ts")
+const { consoleCallerOf } = await import("../src/caller.ts")
 const { siteMember } = await import("../src/site-access.ts")
 const { consoleOperationMember } = await import("../server/console-operations/context.ts")
 const { runConsoleOperation } = await import("../server/console-operations/index.ts")
@@ -210,5 +211,116 @@ describe("cleanup of member app lists", () => {
     expect(await rows("select project_ids from console_member_apps")).toMatchObject([{ project_ids: JSON.stringify([docs.id]) }])
     await store.remove(docs.id)
     expect(await rows("select project_ids from console_member_apps")).toMatchObject([{ project_ids: "[]" }])
+  })
+})
+
+describe("members.update with projectSections", () => {
+  const limit = async (projectIds: string[] | null | undefined, projectSections: Record<string, string[]> | undefined, run: (name: string, input: Record<string, unknown>) => Promise<unknown>) =>
+    (await run("members.update", { id: "m2", projectIds, projectSections }) as { member: { projectIds: string[] | null, projectSections?: Record<string, string[]> } }).member
+
+  it("stores the sections, lists them, and signs them into calls to that app only", async () => {
+    const { database, docs, keyOf, run, shop } = await setup()
+    const updated = await limit([docs.id, shop.id], { [docs.id]: ["comments:read", "site", "site"] }, run)
+    expect(updated).toMatchObject({ projectIds: [docs.id, shop.id], projectSections: { [docs.id]: ["comments:read", "site"] } })
+    const { members } = await run("members.list", {}) as { members: { id: string, projectSections?: Record<string, string[]> }[] }
+    expect(members.find(entry => entry.id === "m2")?.projectSections).toEqual({ [docs.id]: ["comments:read", "site"] })
+    expect(members.find(entry => entry.id === "m1")).not.toHaveProperty("projectSections")
+
+    const bob = await consoleOperationMember({ team: "t-old", user: { id: "u-bob" } })
+    expect(bob.projectSections).toEqual({ [docs.id]: ["comments:read", "site"] })
+    expect(consoleCallerOf(bob, {}, docs.id)).toMatchObject({ sections: ["comments:read", "site"], via: "console" })
+    expect(consoleCallerOf(bob, {}, shop.id)).not.toHaveProperty("sections")
+    expect(consoleCallerOf(bob)).not.toHaveProperty("sections")
+    await expect(run("account.whoami", {}, "u-bob")).resolves.toMatchObject({ projectSections: { [docs.id]: ["comments:read", "site"] } })
+
+    const wide = await keyOf("u-bob", { accountWide: true })
+    const named = await keyOf("u-bob", { projectIds: [shop.id] })
+    await expect(wide("account.whoami", { team: "t-old" })).resolves.toMatchObject({ projectSections: { [docs.id]: ["comments:read", "site"] } })
+    expect(await named("account.whoami")).not.toHaveProperty("projectSections")
+    const { key } = (await createConsoleApiKey(database, { accountWide: true, name: "CLI", teamId: "t-old", userId: "u-bob" }))!
+    const keyCaller = await consoleOperationMember({ key: (await verifyConsoleApiKey(database, key))! }, "t-old")
+    expect(consoleCallerOf(keyCaller, {}, docs.id)).toMatchObject({ sections: ["comments:read", "site"] })
+  })
+
+  it("keeps the sections of apps that stay when projectIds changes, drops the others, and clears them with an empty object", async () => {
+    const { docs, rows, run, shop } = await setup()
+    await limit([docs.id, shop.id], { [docs.id]: ["site"], [shop.id]: ["comments:read"] }, run)
+    expect(await limit([docs.id], undefined, run)).toMatchObject({ projectIds: [docs.id], projectSections: { [docs.id]: ["site"] } })
+    expect(await limit(undefined, { [docs.id]: ["comments"] }, run)).toMatchObject({ projectIds: [docs.id], projectSections: { [docs.id]: ["comments"] } })
+    expect(await limit(undefined, {}, run)).not.toHaveProperty("projectSections")
+    expect(await rows("select project_ids, project_sections from console_member_apps")).toMatchObject([{ project_ids: JSON.stringify([docs.id]), project_sections: null }])
+    await limit([docs.id], { [docs.id]: ["site"] }, run)
+    expect(await limit(null, undefined, run)).toMatchObject({ projectIds: null })
+    expect(await rows("select * from console_member_apps")).toEqual([])
+  })
+
+  it("refuses sections outside projectIds, for owners and admins, and outside the signed bounds", async () => {
+    const { docs, rows, run, shop } = await setup()
+    await expect(limit(undefined, { [docs.id]: ["site"] }, run)).rejects.toMatchObject({ code: "CONSOLE_MEMBER_SECTIONS_APP_INVALID", status: 400 })
+    await expect(limit([docs.id], { [shop.id]: ["site"] }, run)).rejects.toMatchObject({ code: "CONSOLE_MEMBER_SECTIONS_APP_INVALID", status: 400 })
+    await expect(run("members.update", { id: "m3", projectSections: { [docs.id]: ["site"] } })).rejects.toMatchObject({ code: "CONSOLE_MEMBER_SECTIONS_ROLE_INVALID", status: 400 })
+    for (const sections of [[], ["Comments"], ["comments:write"], Array.from({ length: 65 }, (_, index) => `s${index}`)]) {
+      await expect(limit([docs.id], { [docs.id]: sections }, run), JSON.stringify(sections)).rejects.toMatchObject({ status: 400 })
+    }
+    await expect(run("members.update", { id: "m2", projectIds: [docs.id], projectSections: { [docs.id]: ["site"] } }, "u-bob")).rejects.toMatchObject({ code: "CONSOLE_MEMBER_FORBIDDEN", status: 403 })
+    expect(await rows("select * from console_member_apps")).toEqual([])
+  })
+
+  it("drops the sections when the member becomes an admin, and when an app is unlinked or moved", async () => {
+    const { database, docs, rows, run, shop, store } = await setup()
+    await limit([docs.id, shop.id], { [docs.id]: ["site"], [shop.id]: ["comments:read"] }, run)
+    await store.remove(shop.id)
+    expect(await rows("select project_sections from console_member_apps")).toMatchObject([{ project_sections: JSON.stringify({ [docs.id]: ["site"] }) }])
+    await moveConsoleProject(database, docs.id, "t-old", "t-new")
+    expect(await rows("select project_ids, project_sections from console_member_apps")).toMatchObject([{ project_ids: "[]", project_sections: null }])
+
+    const other = (await store.create({ createdBy: "u-ada", url: "https://other.example.com" }))!
+    await limit([other.id], { [other.id]: ["site"] }, run)
+    await expect(run("members.update", { id: "m2", role: "admin" })).resolves.toMatchObject({ member: { projectIds: null, role: "admin" } })
+    expect(await rows("select * from console_member_apps")).toEqual([])
+    await run("members.update", { id: "m2", role: "member" })
+    expect((await consoleOperationMember({ team: "t-old", user: { id: "u-bob" } })).projectSections).toBeNull()
+  })
+})
+
+describe("Console-owned paths of a member with section limits", () => {
+  const denied = { ok: false, status: 403, error: { code: "CONSOLE_ACCESS_DENIED" } }
+
+  it("runs the Hosted Comments of a site only for a member whose sections include comments, and only reads with comments:read", async () => {
+    const { docs, run, store } = await setup()
+    const blog = (await store.registerSite({ createdBy: "u-ada", label: "Blog", url: "https://blog.example.com" }))!
+    const bobWith = async (sections: string[]) => {
+      await run("members.update", { id: "m2", projectIds: [docs.id, blog.id], projectSections: { [blog.id]: sections } })
+      return consoleOperationMember({ team: "t-old", user: { id: "u-bob" } })
+    }
+    const reply = { threadId: "missing", body: "Hi" }
+
+    const outsider = await bobWith(["site"])
+    for (const operation of ["project.get", "comments.threads"]) await expect(callProjectOperation(outsider, blog.id, operation, {})).resolves.toMatchObject(denied)
+    await expect(run("access.comments-list", { id: blog.id }, "u-bob")).rejects.toMatchObject({ code: "CONSOLE_SITE_FORBIDDEN", status: 403 })
+
+    const reader = await bobWith(["comments", "comments:read"])
+    await expect(callProjectOperation(reader, blog.id, "project.get", {}, { surface: "mcp" })).resolves.toMatchObject({
+      ok: true,
+      value: { operations: ["comments.threads", "comments.get"], reference: [{ name: "comments.threads" }, { name: "comments.get" }] },
+    })
+    await expect(callProjectOperation(reader, blog.id, "comments.threads", {})).resolves.toMatchObject({ ok: true })
+    await expect(callProjectOperation(reader, blog.id, "comments.reply", reply)).resolves.toMatchObject(denied)
+    await expect(run("access.comments-list", { id: blog.id }, "u-bob")).resolves.toMatchObject({ invites: [] })
+
+    const writer = await bobWith(["comments"])
+    await expect(callProjectOperation(writer, blog.id, "comments.reply", reply)).resolves.toMatchObject({ ok: false, status: 404 })
+    const owner = await consoleOperationMember({ team: "t-old", user: { id: "u-ada" } })
+    await expect(callProjectOperation(owner, blog.id, "comments.reply", reply)).resolves.toMatchObject({ ok: false, status: 404 })
+    await expect(callProjectOperation(owner, blog.id, "project.get", {})).resolves.toMatchObject({ value: { operations: ["comments.threads", "comments.get", "comments.reply", "comments.resolve", "comments.reopen"] } })
+  })
+
+  it("lists env names only for a member whose sections of the app include env", async () => {
+    vi.stubEnv("VITEHUB_CONSOLE_ENV_VALUES", "1")
+    vi.stubEnv("VITEHUB_CONSOLE_ENV_KEY", "e".repeat(64))
+    const { docs, run, shop } = await setup()
+    await run("members.update", { id: "m2", projectIds: [docs.id, shop.id], projectSections: { [docs.id]: ["site"], [shop.id]: ["env:read"] } })
+    await expect(run("app-env.list", { id: docs.id, stage: "production" }, "u-bob")).rejects.toMatchObject({ code: "CONSOLE_ENV_FORBIDDEN", status: 403 })
+    await expect(run("app-env.list", { id: shop.id, stage: "production" }, "u-bob")).resolves.toMatchObject({ canReveal: false, variables: [] })
   })
 })

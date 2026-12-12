@@ -37,6 +37,14 @@ Hosted Comments guests belong to the Console, not to the app. Every member lists
 
 A destructive operation refuses the call until `confirm` is `true`. The CLI sets it when you confirm at the prompt or pass `--yes`.
 
+## Members and these grants
+
+Guest grants and page roles are separate from the [section limits](/docs/console/account/members#section-limits) of a team member. A limit on a member changes what the member does in the Console, not what a guest or the member can do on the site itself.
+
+A member with section limits on an app needs the `comments` section to open its Comments in the Console, and `comments:read` only reads them.
+
+The **Mine** filter of Comments shows the threads that you started. It is a filter, not a permission: `comments.list` checks each thread for the person who asks, with or without it, and a thread that you only replied to is not in **Mine**.
+
 ## Browser only
 
 Opening a site, opening it as the app, a token visit, copying an invite link, and opening a comments page need a browser, so they have no operation.

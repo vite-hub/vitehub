@@ -1,4 +1,5 @@
 import { installOperationSectionResolver } from "@vite-hub/internal/operation-registry"
+import { readOnlySectionSuffix } from "@vite-hub/internal/operations"
 import { invariant, invariantError } from "@vite-hub/internal/invariant"
 import { isRuntimeResponse } from "@vite-hub/runtime/internal/runtime-type"
 
@@ -69,4 +70,28 @@ export function consoleAuthorizedGrants(result: unknown): readonly string[] | un
   const grants: unknown[] = value
   if (!grants.every((grant): grant is string => typeof grant === "string" && grant.length > 0)) return false
   return Object.freeze([...new Set(grants)])
+}
+
+/**
+ * The sections of `console.authorize` (`allowed`) inside the sections that a signed caller asks for (`requested`). A
+ * grant stays only when the caller names its section, and becomes `"<grant>:read"` when either side only reads. A
+ * scoped grant, such as `"blob:media"`, follows the caller's `"blob"` or `"blob:read"`. The caller never adds a
+ * section or a scope that the app does not grant.
+ */
+export function narrowConsoleSections(allowed: "all" | readonly string[], requested: readonly string[]): readonly string[] {
+  const modes = new Map<string, "read" | "write">()
+  for (const entry of requested) {
+    const read = entry.endsWith(readOnlySectionSuffix)
+    const section = read ? entry.slice(0, -readOnlySectionSuffix.length) : entry
+    if (read || !modes.has(section)) modes.set(section, read ? "read" : "write")
+  }
+  const grants: readonly string[] = allowed === "all" ? [...modes.keys()] : allowed
+  return Object.freeze([...new Set(grants.flatMap((grant) => {
+    const read = grant.endsWith(readOnlySectionSuffix)
+    const base = read ? grant.slice(0, -readOnlySectionSuffix.length) : grant
+    const separator = base.indexOf(":")
+    const mode = modes.get(separator === -1 ? base : base.slice(0, separator))
+    if (!mode) return []
+    return [read || mode === "read" ? `${base}${readOnlySectionSuffix}` : base]
+  }))])
 }

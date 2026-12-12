@@ -4,7 +4,7 @@ import { and, asc, eq, ne, sql } from "drizzle-orm"
 import { alias } from "drizzle-orm/sqlite-core"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 
-import { consoleMemberApps, memberAppsFor } from "./member-apps.ts"
+import { consoleMemberApps, memberAppsFor, memberSectionsFor } from "./member-apps.ts"
 import { listConsoleProjects } from "./projects.ts"
 
 import type { GenericEndpointContext } from "better-auth"
@@ -51,8 +51,11 @@ export interface ConsoleAccountAnswer {
   teamId?: string
   /** The roles of the person in that team, such as `owner`. */
   roles: string[]
-  /** The linked projects of that team that the person may reach. */
-  projects: ConsoleProject[]
+  /**
+   * The linked projects of that team that the person may reach. `memberSections` is the section list that an owner or
+   * admin gave a member in the project, such as `["kv", "mcp-client:read"]`. Not set: the sections that the app gives.
+   */
+  projects: (ConsoleProject & { memberSections?: string[] })[]
 }
 
 /**
@@ -76,7 +79,7 @@ export async function readConsoleAccount(
     ))
     .limit(1)
   const [memberships, projects] = await Promise.all([
-    db.select({ id: organization.id, name: organization.name, slug: organization.slug, logo: organization.logo, role: member.role, owner: sql<string | null>`(${ownerName})`, projectIds: consoleMemberApps.projectIds })
+    db.select({ id: organization.id, name: organization.name, slug: organization.slug, logo: organization.logo, role: member.role, owner: sql<string | null>`(${ownerName})`, projectIds: consoleMemberApps.projectIds, projectSections: consoleMemberApps.projectSections })
       .from(member)
       .innerJoin(organization, eq(organization.id, member.organizationId))
       .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, member.id))
@@ -87,6 +90,7 @@ export async function readConsoleAccount(
   const active = memberships.find(team => team.id === sessionTeam)
   const roles = active ? active.role.split(",").map(role => role.trim()).filter(Boolean) : []
   const reached = active ? memberAppsFor(roles, active.projectIds) : null
+  const sections = active ? memberSectionsFor(roles, active.projectIds, active.projectSections) : null
   const email = String(user.email ?? "")
   return {
     user: { id: user.id, name: String(user.name ?? ""), email, image: typeof user.image === "string" ? user.image : null },
@@ -94,7 +98,12 @@ export async function readConsoleAccount(
     teams: memberships.map(({ id, name, slug, logo, owner }) => ({ id, name, slug, ...(logo ? { logo } : {}), ...(owner !== null ? { owner } : {}) })),
     ...(active ? { teamId: active.id } : {}),
     roles,
-    projects: active ? projects.filter(project => !reached || reached.includes(project.id)) : [],
+    projects: active
+      ? projects.filter(project => !reached || reached.includes(project.id)).map((project) => {
+        const memberSections = sections?.[project.id]
+        return memberSections ? { ...project, memberSections } : project
+      })
+      : [],
   }
 }
 

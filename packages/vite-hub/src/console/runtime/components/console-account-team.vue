@@ -3,9 +3,12 @@ import { Button } from "@ui-sdk/vue/button";
 import { computed, nextTick, onMounted, ref, shallowRef, watch, watchPostEffect } from "vue";
 
 import type { ConsoleSignInMethods, ConsoleTeamDetails, ConsoleTeamInvitation, ConsoleTeamMember } from "../client/account";
-import { cancelConsoleInvitation, earlyConsoleTeam, inviteConsoleMember, loadConsoleSignInMethods, loadConsoleTeam, removeConsoleMember, resendConsoleInvitation, updateConsoleMemberRole } from "../client/account";
-import { canManageConsoleProjects, consoleInviteRequested, reloadConsoleAccount, useConsoleProjects } from "../client/project-session";
+import { accountAppStatusLabels, cancelConsoleInvitation, checkConsoleAccountProject, earlyConsoleTeam, inviteConsoleMember, loadConsoleSignInMethods, loadConsoleTeam, removeConsoleMember, resendConsoleInvitation, updateConsoleMemberAccess, updateConsoleMemberRole } from "../client/account";
+import type { ConsoleAccessApp, ConsoleMemberAccess } from "../client/member-access";
+import { accessApps, accessProblem, accessSummary, everyApp, sameAccess } from "../client/member-access";
+import { canManageConsoleProjects, consoleInviteRequested, consoleProjectDisplayName, reloadConsoleAccount, useConsoleProjects } from "../client/project-session";
 import { useConsoleToast } from "../client/toast";
+import ConsoleMemberAccessEditor from "./console-member-access.vue";
 import ConsoleSettings from "./console-settings.vue";
 import Icon from "./console-icon.vue";
 import ConsoleDialog from "./console-dialog.vue";
@@ -36,6 +39,75 @@ const removing = ref<ConsoleTeamMember>();
 const removeBusy = ref(false);
 const removeProblem = ref<string>();
 
+const apps = computed<ConsoleAccessApp[]>(() => (account.value?.projects ?? []).map(project => ({ id: project.id, name: consoleProjectDisplayName(project), hosted: project.keyVariable === null })));
+const sectionAnswers = new Map<string, Promise<string[]>>();
+const inviteAccess = shallowRef<ConsoleMemberAccess>();
+const editing = shallowRef<{ member?: ConsoleTeamMember }>();
+const draft = shallowRef<ConsoleMemberAccess>(everyApp());
+const accessBusy = ref(false);
+const accessError = ref<string>();
+const draftProblem = computed(() => accessProblem(draft.value, accessApps(apps.value, draft.value)));
+const draftUnchanged = computed(() => editing.value?.member ? sameAccess(draft.value, editing.value.member.access) : false);
+const roleChange = shallowRef<{ member: ConsoleTeamMember, role: "owner" | "admin" }>();
+const roleBusy = ref(false);
+const pendingInvite = computed(() => {
+  const address = email.value.trim().toLowerCase();
+  return address ? details.value?.invitations.find(item => item.email.toLowerCase() === address && !isExpired(item.expiresAt)) : undefined;
+});
+
+function summary(access: ConsoleMemberAccess): string {
+  return accessSummary(access, apps.value);
+}
+
+function loadSections(projectId: string): Promise<string[]> {
+  const key = `${account.value?.teamId ?? ""}:${projectId}`;
+  let answer = sectionAnswers.get(key);
+  if (!answer) {
+    answer = checkConsoleAccountProject(projectId).then((check) => {
+      if (check.status !== "connected") throw new Error(`The app did not list its sections: ${accountAppStatusLabels[check.status]}.`);
+      return check.sections ?? [];
+    });
+    answer.catch(() => sectionAnswers.delete(key));
+    sectionAnswers.set(key, answer);
+  }
+  return answer;
+}
+
+function editAccess(member?: ConsoleTeamMember): void {
+  draft.value = member ? member.access : inviteAccess.value ?? pendingInvite.value?.access ?? everyApp();
+  accessError.value = undefined;
+  editing.value = member ? { member } : {};
+}
+
+function closeAccess(): void {
+  if (accessBusy.value) return;
+  editing.value = undefined;
+  accessError.value = undefined;
+}
+
+async function saveAccess(): Promise<void> {
+  const member = editing.value?.member;
+  if (draftProblem.value || accessBusy.value) return;
+  if (!member) {
+    inviteAccess.value = draft.value;
+    editing.value = undefined;
+    return;
+  }
+  accessBusy.value = true;
+  accessError.value = undefined;
+  try {
+    const stored = await updateConsoleMemberAccess(member.id, draft.value);
+    toast.show({ title: `${member.user.name} now reaches ${summary(stored)}` });
+    accessBusy.value = false;
+    editing.value = undefined;
+    await load();
+  }
+  catch (error) {
+    accessError.value = error instanceof Error ? error.message : "The access was not saved. Try again.";
+    accessBusy.value = false;
+  }
+}
+
 const roleItems = computed(() => [
   { label: "Member", value: "member" },
   { label: "Admin", value: "admin" },
@@ -49,6 +121,23 @@ function canChangeRole(member: ConsoleTeamMember): boolean {
 async function changeRole(member: ConsoleTeamMember, value: string | number | (string | number)[] | null | undefined): Promise<void> {
   if (value !== "owner" && value !== "admin" && value !== "member") return;
   if (value === member.role) return;
+  if (value !== "member" && member.role === "member" && member.access.projectIds) {
+    roleChange.value = { member, role: value };
+    return;
+  }
+  await applyRole(member, value);
+}
+
+async function confirmRole(): Promise<void> {
+  const change = roleChange.value;
+  if (!change || roleBusy.value) return;
+  roleBusy.value = true;
+  await applyRole(change.member, change.role);
+  roleBusy.value = false;
+  roleChange.value = undefined;
+}
+
+async function applyRole(member: ConsoleTeamMember, value: "owner" | "admin" | "member"): Promise<void> {
   const changingSelf = member.user.id === account.value?.user.id;
   try {
     await updateConsoleMemberRole(member.id, value);
@@ -83,11 +172,15 @@ function focusHeading(id: string): void {
 const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 
 async function load(answer = loadConsoleTeam()): Promise<void> {
+  const teamId = account.value?.teamId;
   try {
-    details.value = await answer;
+    const result = await answer;
+    if (teamId !== account.value?.teamId) return;
+    details.value = result;
     loadProblem.value = undefined;
   }
   catch (error) {
+    if (teamId !== account.value?.teamId) return;
     loadProblem.value = error instanceof Error ? error.message : "The team did not load.";
   }
 }
@@ -95,6 +188,21 @@ async function load(answer = loadConsoleTeam()): Promise<void> {
 onMounted(() => {
   void load(earlyConsoleTeam.take());
   void loadConsoleSignInMethods().then((value) => { methods.value = value; });
+});
+
+watch(() => account.value?.teamId, (next, previous) => {
+  if (previous === undefined || next === previous) return;
+  details.value = undefined;
+  loadProblem.value = undefined;
+  sectionAnswers.clear();
+  email.value = "";
+  role.value = "member";
+  inviteAccess.value = undefined;
+  editing.value = undefined;
+  roleChange.value = undefined;
+  removing.value = undefined;
+  accessBusy.value = false;
+  void load();
 });
 
 watchPostEffect(() => {
@@ -123,7 +231,7 @@ function expires(value: string): string {
   return `Expires ${hours < 24 ? relative.format(hours, "hour") : relative.format(Math.round(hours / 24), "day")}`;
 }
 
-watch(email, () => { inviteProblem.value = undefined; });
+watch([email, role], () => { inviteProblem.value = undefined; });
 
 async function invite(): Promise<void> {
   if (inviting.value) return;
@@ -134,13 +242,24 @@ async function invite(): Promise<void> {
     field?.focus();
     return;
   }
+  if (pendingInvite.value && pendingInvite.value.role !== role.value) {
+    inviteProblem.value = `The pending invite is for the ${pendingInvite.value.role} role. Cancel it before inviting this person with a different role.`;
+    return;
+  }
   inviting.value = true;
   inviteProblem.value = undefined;
   try {
-    const link = await inviteConsoleMember(invitee, role.value);
-    const copied = await navigator.clipboard.writeText(link).then(() => true, () => false);
-    toast.show({ title: copied ? `Invite link copied. Send it to ${invitee}.` : "Invite created. Copy its link below.", duration: 8_000 });
-    if (email.value.trim() === invitee) email.value = "";
+    const answer = await inviteConsoleMember(invitee, role.value, inviteAccess.value);
+    const copied = await navigator.clipboard.writeText(answer.link).then(() => true, () => false);
+    const reach = role.value === "member" ? ` It gives ${summary(answer.access)}.` : "";
+    const title = answer.created
+      ? copied ? `Invite link copied. Send it to ${invitee}.` : "Invite created. Copy its link below."
+      : copied ? `Invite renewed and link copied. Send it to ${invitee}.` : "Invite renewed. Copy its link below.";
+    toast.show({ title: `${title}${reach}`, duration: 8_000 });
+    if (email.value.trim() === invitee) {
+      email.value = "";
+      inviteAccess.value = undefined;
+    }
     await load();
   }
   catch (error) {
@@ -207,13 +326,20 @@ async function copy(invitation: ConsoleTeamInvitation): Promise<void> {
             <span class="vitehub-account-label">Role</span>
             <ConsoleSelect v-model="role" :items="roles" size="md" class="w-full" content-class="min-w-72" content-align="start" />
           </label>
-          <Button class="justify-center max-sm:flex-1" data-variant="solid" data-size="md" type="submit" :disabled="inviting" :aria-busy="inviting || undefined"><Icon v-if="inviting" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-user-plus" data-slot="leadingIcon" /><span data-slot="label">Create link</span></Button>
+          <div v-if="role === 'member'" class="grid min-w-0 basis-44 gap-1.5 max-sm:flex-1">
+            <span id="vitehub-team-invite-access" class="vitehub-account-label">Access</span>
+            <Button class="min-w-0 justify-between" data-variant="outline" data-size="md" type="button" aria-haspopup="dialog" aria-labelledby="vitehub-team-invite-access vitehub-team-invite-access-value" @click="editAccess()"><span id="vitehub-team-invite-access-value" data-slot="label" class="truncate">{{ inviteAccess ? summary(inviteAccess) : pendingInvite ? 'Keep current' : 'All apps' }}</span><Icon name="i-lucide-sliders-horizontal" data-slot="trailingIcon" /></Button>
+          </div>
+          <Button class="justify-center max-sm:w-full" data-variant="solid" data-size="md" type="submit" :disabled="inviting" :aria-busy="inviting || undefined"><Icon v-if="inviting" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-user-plus" data-slot="leadingIcon" /><span data-slot="label">Create link</span></Button>
         </div>
         <p v-if="inviteProblem" id="vitehub-team-invite-help" role="alert" class="text-xs text-error">{{ inviteProblem }}</p>
         <p v-else id="vitehub-team-invite-help" class="text-xs text-muted">
           <template v-if="methods?.github">Use their GitHub email.</template>
           <template v-else-if="methods">Use the email on their existing Console account. A new passkey account has no email and cannot accept this invitation.</template>
           Send the link to the invitee.
+        </p>
+        <p v-if="pendingInvite?.role === 'member' && role === 'member'" class="text-xs text-muted">
+          {{ pendingInvite.email }} has a pending invite with {{ summary(pendingInvite.access) }}. Create link renews it{{ inviteAccess ? ` and gives ${summary(inviteAccess)}` : ' and keeps that access' }}.
         </p>
       </form>
     </section>
@@ -238,8 +364,12 @@ async function copy(invitation: ConsoleTeamInvitation): Promise<void> {
               {{ member.user.name }}<span v-if="member.user.id === account?.user.id" class="font-normal text-muted"> (you)</span>
             </span>
             <span class="text-xs break-all text-muted sm:truncate"><span :class="canChangeRole(member) ? 'max-sm:hidden' : undefined"><span class="capitalize">{{ member.role }}</span><template v-if="visibleEmail(member.user.email)"> · </template></span>{{ visibleEmail(member.user.email) }}</span>
+            <span v-if="member.role === 'member'" class="text-xs text-muted sm:truncate">{{ summary(member.access) }}</span>
           </span>
           <div class="ms-auto flex items-center gap-3 empty:hidden max-sm:w-full max-sm:justify-end">
+            <ConsoleTooltip v-if="manage && member.role === 'member'" text="Edit apps and sections">
+              <Button class="vitehub-account-row-action" :aria-label="`Edit the apps and sections of ${member.user.name}`" aria-haspopup="dialog" data-variant="ghost" data-size="xs" data-square @click="editAccess(member)"><Icon name="i-lucide-sliders-horizontal" data-slot="leadingIcon" /></Button>
+            </ConsoleTooltip>
             <ConsoleSelect v-if="canChangeRole(member)" :model-value="member.role" :items="roleItems" :aria-label="`Role of ${member.user.name}`" size="sm" class="w-28" content-align="end" @update:model-value="changeRole(member, $event)" />
             <ConsoleTooltip v-if="manage && member.role !== 'owner' && member.user.id !== account?.user.id" text="Remove from team">
               <Button class="vitehub-account-row-action" :aria-label="`Remove ${member.user.name}`" data-variant="ghost" data-size="xs" data-square @click="removing = member"><Icon name="i-lucide-user-minus" data-slot="leadingIcon" /></Button>
@@ -258,7 +388,7 @@ async function copy(invitation: ConsoleTeamInvitation): Promise<void> {
           <span class="grid size-7 shrink-0 place-items-center rounded-full border border-dashed border-accented text-muted" aria-hidden="true"><Icon name="i-lucide-mail" class="size-3.5" /></span>
           <span class="grid min-w-0 flex-1 basis-40">
             <span class="text-sm break-all text-highlighted">{{ invitation.email }}</span>
-            <span class="text-xs text-muted"><span class="capitalize">{{ invitation.role }}</span> · {{ expires(invitation.expiresAt) }}</span>
+            <span class="text-xs text-muted"><span class="capitalize">{{ invitation.role }}</span><template v-if="invitation.role === 'member'"> · {{ summary(invitation.access) }}</template> · {{ expires(invitation.expiresAt) }}</span>
           </span>
           <div class="ms-auto flex items-center gap-3 empty:hidden max-sm:w-full max-sm:justify-end">
             <ConsoleTooltip v-if="!isExpired(invitation.expiresAt)" text="Copy link">
@@ -274,6 +404,44 @@ async function copy(invitation: ConsoleTeamInvitation): Promise<void> {
         </li>
       </ul>
     </section>
+
+    <ConsoleDialog
+      :open="editing !== undefined"
+      :title="editing?.member ? `Apps and sections of ${editing.member.user.name}` : 'Apps and sections of the invite'"
+      :description="editing?.member ? `Choose what ${editing.member.user.name} reaches in ${team?.name ?? 'the team'}. Owners and admins always reach every app.` : 'The person gets this access when they accept. Owners and admins always reach every app.'"
+      :dismissible="!accessBusy"
+      :close="{ disabled: accessBusy }"
+      @update:open="(value: boolean) => { if (!value) closeAccess(); }"
+    >
+      <template #body>
+        <form id="vitehub-member-access" class="grid gap-3" @submit.prevent="saveAccess">
+          <ConsoleMemberAccessEditor v-if="editing" v-model="draft" :apps="apps" :load-sections="loadSections" :disabled="accessBusy" />
+          <p v-if="accessError" role="alert" class="text-sm text-error">{{ accessError }}</p>
+        </form>
+      </template>
+      <template #footer>
+        <div class="flex w-full justify-end gap-2">
+          <Button data-variant="outline" data-size="sm" :disabled="accessBusy" @click="closeAccess"><span data-slot="label">Cancel</span></Button>
+          <Button form="vitehub-member-access" data-variant="solid" data-size="sm" type="submit" :disabled="accessBusy || Boolean(draftProblem) || draftUnchanged" :aria-busy="accessBusy || undefined"><Icon v-if="accessBusy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">{{ editing?.member ? 'Save access' : 'Use this access' }}</span></Button>
+        </div>
+      </template>
+    </ConsoleDialog>
+
+    <ConsoleDialog
+      :open="roleChange !== undefined"
+      :title="`Make ${roleChange?.member.user.name ?? ''} ${roleChange?.role ?? ''}?`"
+      :description="`${roleChange?.member.user.name ?? 'This person'} now reaches ${roleChange ? summary(roleChange.member.access) : ''}. As ${roleChange?.role === 'owner' ? 'an owner' : 'an admin'}, they reach every app and section, and the Console removes these limits. Making them a member again gives every app.`"
+      :dismissible="!roleBusy"
+      :close="{ disabled: roleBusy }"
+      @update:open="(value: boolean) => { if (!value && !roleBusy) roleChange = undefined; }"
+    >
+      <template #footer>
+        <div class="flex w-full justify-end gap-2">
+          <Button data-variant="outline" data-size="sm" :disabled="roleBusy" @click="roleChange = undefined"><span data-slot="label">Cancel</span></Button>
+          <Button data-variant="solid" data-size="sm" :disabled="roleBusy" :aria-busy="roleBusy || undefined" @click="confirmRole"><Icon v-if="roleBusy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">{{ `Make ${roleChange?.role ?? ''}` }}</span></Button>
+        </div>
+      </template>
+    </ConsoleDialog>
 
     <ConsoleDialog
       :open="removing !== undefined"

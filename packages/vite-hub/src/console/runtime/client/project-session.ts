@@ -123,8 +123,10 @@ function targetOf(projects: Pick<ConsoleProjectsState, "mode">, project: Pick<Co
 function applyTransport(target: Pick<ConsoleProjectTarget, "base" | "origin">): void {
   const projects = useState()
   if (projects.mode === "account") {
-    const app = projects.current.value ? consoleProjectTarget(projects.current.value) : undefined
-    setConsoleProject({ ...target, ...(app ? { app: { origin: app.origin, base: app.base } } : {}), remote: true })
+    const current = projects.current.value
+    const app = current ? consoleProjectTarget(current) : undefined
+    const memberSections = current && projects.account.value?.projects.find(project => project.id === current.id)?.memberSections
+    setConsoleProject({ ...target, ...(app ? { app: { origin: app.origin, base: app.base } } : {}), ...(memberSections ? { memberSections } : {}), remote: true })
     return
   }
   setConsoleProject(target)
@@ -132,6 +134,7 @@ function applyTransport(target: Pick<ConsoleProjectTarget, "base" | "origin">): 
 
 /** Start the project state. Embedded mode opens the app of the page, at `base`. Account mode opens the active project. */
 export function startConsoleProjects(options: {
+  account?: ConsoleAccount | undefined
   base: string
   home: string
   mode: ConsoleProjectsMode
@@ -153,7 +156,7 @@ export function startConsoleProjects(options: {
   const started: ConsoleProjectsState = {
     current: shallowRef(current),
     gate: shallowRef(options.mode !== "embedded" && !current ? { kind: "empty" } : { kind: "opening" }),
-    account: shallowRef(),
+    account: shallowRef(options.account),
     openingView: "app",
     home: options.home,
     info: shallowRef(),
@@ -503,6 +506,7 @@ const consoleAccountProjectSchema = v.object({
   id: v.string(),
   keyVariable: v.nullable(v.string()),
   label: v.nullable(v.string()),
+  memberSections: v.optional(v.array(v.string())),
   publicKey: v.nullable(v.string()),
   url: v.string(),
 })
@@ -620,8 +624,7 @@ function startAccountState(account: ConsoleAccount | undefined, options: Console
     if (site && opened) siteGate = { kind: "site", page: site.page, state: site.state, ...(site.visit ? { visit: site.visit } : {}) }
     storage = accountProjectStorage(account, linked?.id ?? rememberedAccountProject(account) ?? account.projects[0]?.id)
   }
-  const started = startConsoleProjects({ base: "", home: options.home, mode: "account", navigate: options.navigate, pageOrigin: options.pageOrigin, storage })
-  started.account.value = account
+  const started = startConsoleProjects({ account, base: "", home: options.home, mode: "account", navigate: options.navigate, pageOrigin: options.pageOrigin, storage })
   if (options.boot === "shell") started.openingView = "shell"
   const invitation = consoleInvitationOf(options.pathname)
   const page = accountPageOf(options.pathname)
@@ -660,6 +663,7 @@ async function refreshConsoleAccount(fresh: ConsoleAccount | undefined, options:
     return
   }
   projects.account.value = fresh
+  if (current) applyTransport(targetOf(projects, current))
   projects.store = store
   projects.projects.value = store.list()
 }

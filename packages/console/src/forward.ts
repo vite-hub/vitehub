@@ -38,6 +38,12 @@ function redirectProblem(response: Response, upstream: URL): Response {
   return problem(502, "CONSOLE_FORWARD_REDIRECT", `${upstream.host} answered with a redirect${target}.`, "Link the project with the URL that serves it, such as the address after the redirect.")
 }
 
+async function refusedSignature(response: Response): Promise<boolean> {
+  if (response.status < 400 || !response.headers.get("content-type")?.includes("json")) return false
+  const body: unknown = await response.clone().json().catch(() => undefined)
+  return body instanceof Object && Reflect.get(body, "code") === "CONSOLE_SIGNATURE_INVALID"
+}
+
 /**
  * Send one Console call to a project. `path` is the app path after the project prefix, with its query, such as
  * `/_vitehub/rpc`. Only that route goes through. The project's answer comes back with its status and body,
@@ -74,6 +80,9 @@ export async function forwardProjectRequest(request: Request, target: ForwardTar
     return problem(502, "CONSOLE_FORWARD_UNREACHABLE", `The Console could not reach ${base.host}.`)
   }
   if (response.status >= 300 && response.status < 400 && response.status !== 304) return redirectProblem(response, upstream)
+  if (target.caller.via === "console" && target.caller.sections && await refusedSignature(response)) {
+    return problem(502, "CONSOLE_FORWARD_SECTIONS_UNSUPPORTED", `${base.host} refused the call: its vite-hub version does not know the section limits of members.`, "Upgrade vite-hub in the app, or remove this member's section limits for the app in Members.")
+  }
 
   const type = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase()
   const out = new Headers({

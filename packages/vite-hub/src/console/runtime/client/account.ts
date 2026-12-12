@@ -9,11 +9,13 @@ import { organizationClient } from "better-auth/client/plugins"
 
 import { consoleDiagnostic, consoleStatusDiagnosticCode } from "../diagnostics.ts"
 import { consoleProjectBuildOf, consoleProjectCommentsOf, consoleProjectFailure, consoleProjectNeedsKey } from "./project-link.ts"
+import { accessInput, memberAccessOf } from "./member-access.ts"
 import { consoleOperation } from "./operations.ts"
 import { useConsoleProjects } from "./project-session.ts"
 import { ConsoleRequestError, consoleErrorFields } from "./request.ts"
 
 import type { ConsoleProjectBuild, ConsoleProjectProbe } from "./project-link.ts"
+import type { ConsoleMemberAccess } from "./member-access.ts"
 
 /** A project of the active team, as `GET /api/projects` returns it. The page never sees the private key. */
 export interface ConsoleAccountProject {
@@ -24,6 +26,11 @@ export interface ConsoleAccountProject {
   publicKey: string | null
   /** The variable of the app that keeps `publicKey`, such as `VITEHUB_CONSOLE_KEY_CONSOLE_3F9A12BC`. */
   keyVariable: string | null
+  /**
+   * The sections that an owner or admin gave the member in this project, such as `["kv", "mcp-client:read"]`. Not set:
+   * the sections that the app gives. Sections of the Console, such as the MCP client, follow this list too.
+   */
+  memberSections?: string[]
 }
 
 export interface ConsoleAccountTeam {
@@ -152,10 +159,13 @@ export async function createConsoleTeam(name: string): Promise<void> {
   await switchConsoleTeam(team.id)
 }
 
-/** Invite a person by the email address of their GitHub account. They accept on `/invite/<id>`. */
-export async function inviteConsoleMember(email: string, role: "admin" | "member"): Promise<string> {
-  const { invitation } = await consoleOperation("invitations.create", { team: shownTeam(), email: email.trim(), role })
-  return invitation.link
+/**
+ * Invite a person by the email address of their GitHub account. They accept on `/invite/<id>`. Without `access`, a
+ * renewed invitation keeps its apps, so the answer says which access the invitation has.
+ */
+export async function inviteConsoleMember(email: string, role: "admin" | "member", access?: ConsoleMemberAccess): Promise<{ link: string, created: boolean, access: ConsoleMemberAccess }> {
+  const { created, invitation } = await consoleOperation("invitations.create", { team: shownTeam(), email: email.trim(), role, ...(access && role === "member" ? accessInput(access) : {}) })
+  return { access: memberAccessOf(invitation), created, link: invitation.link }
 }
 
 export async function acceptConsoleInvitation(invitationId: string): Promise<void> {
@@ -163,12 +173,13 @@ export async function acceptConsoleInvitation(invitationId: string): Promise<voi
   await switchConsoleTeam(team.id)
 }
 
-/** A person in the active team. */
+/** A person in the active team. `access` only limits a person with the role `member`. */
 export interface ConsoleTeamMember {
   id: string
   role: string
   createdAt: string
   user: { id: string, name: string, email: string, image?: string | null }
+  access: ConsoleMemberAccess
 }
 
 /** An invitation of the active team that nobody accepted yet. */
@@ -178,6 +189,7 @@ export interface ConsoleTeamInvitation {
   role: string
   expiresAt: string
   link: string
+  access: ConsoleMemberAccess
 }
 
 export interface ConsoleTeamDetails {
@@ -204,10 +216,11 @@ export async function loadConsoleTeam(): Promise<ConsoleTeamDetails> {
       role: member.role,
       createdAt: member.createdAt,
       user: { id: member.userId, name: member.name, email: member.email ?? "", image: member.image },
+      access: memberAccessOf(member),
     })),
     invitations: invitations
       .filter(invitation => invitation.status === "pending")
-      .map(invitation => ({ id: invitation.id, email: invitation.invitee, role: invitation.role, expiresAt: invitation.expiresAt, link: invitation.link })),
+      .map(invitation => ({ id: invitation.id, email: invitation.invitee, role: invitation.role, expiresAt: invitation.expiresAt, link: invitation.link, access: memberAccessOf(invitation) })),
   }
 }
 
@@ -245,6 +258,12 @@ export async function deleteConsoleTeam(teamId: string, next?: string): Promise<
 
 export async function updateConsoleMemberRole(memberId: string, role: "owner" | "admin" | "member"): Promise<void> {
   await consoleOperation("members.update", { team: shownTeam(), id: memberId, role })
+}
+
+/** Replace the apps and the section limits of a member with the role `member`. Returns the access that the Console stored. */
+export async function updateConsoleMemberAccess(memberId: string, access: ConsoleMemberAccess): Promise<ConsoleMemberAccess> {
+  const { member } = await consoleOperation("members.update", { team: shownTeam(), id: memberId, ...accessInput(access) })
+  return memberAccessOf(member)
 }
 
 /** Give a pending invitation a new expiry. The answer has the link to send again. */
@@ -374,6 +393,8 @@ export interface ConsoleAccountCheck {
   build?: ConsoleProjectBuild
   /** Whether the connected app allows Comments, with its open thread count when available. */
   comments?: { open?: number }
+  /** The Console sections that the app gives the caller, from its `project.get` answer. */
+  sections?: string[]
 }
 
 /** Whether the app keeps the public key of the link: the Console server calls the app with a signed request. */
@@ -385,7 +406,8 @@ export async function checkConsoleAccountProject(id: string): Promise<ConsoleAcc
     const build = consoleProjectBuildOf(Reflect.get(answer, "build"))
     const sections: unknown = Reflect.get(answer, "sections")
     const comments = consoleProjectCommentsOf(Reflect.get(answer, "comments")) ?? (Array.isArray(sections) && sections.includes("comments") ? {} : undefined)
-    return { status: "connected", code: result.status, ...(String(name) === name && name.trim() ? { name: name.trim() } : {}), ...(build ? { build } : {}), ...(comments ? { comments } : {}) }
+    const ids = Array.isArray(sections) ? sections.filter((section): section is string => typeof section === "string") : undefined
+    return { status: "connected", code: result.status, ...(String(name) === name && name.trim() ? { name: name.trim() } : {}), ...(build ? { build } : {}), ...(comments ? { comments } : {}), ...(ids ? { sections: ids } : {}) }
   }
   const fields = consoleErrorFields(result.answer)
   const probe = consoleProjectFailure(result.status, fields)

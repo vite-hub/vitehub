@@ -129,6 +129,20 @@ describe("readConsoleAccount", () => {
     await expect(readConsoleAccount(db, { id: "u2", name: "Bob", email: "u2@passkey.invalid" }, undefined)).resolves.toMatchObject({ projects: [], roles: [] })
   })
 
+  it("answers the section list of a member in each project that has one, and none for an admin", async () => {
+    const db = await consoleDatabase()
+    const store = createConsoleProjectStore(db, secret, "t2")
+    const shop = await store.create({ createdBy: "u1", url: "https://shop.example.com" })
+    const docs = await store.create({ createdBy: "u1", url: "https://docs.example.com" })
+    const sections = JSON.stringify({ [shop!.id]: ["kv", "mcp-client:read"] })
+    const ids = JSON.stringify([shop!.id, docs!.id])
+    await db.run(sql`INSERT INTO console_member_apps (member_id, project_ids, project_sections) VALUES ('m3', ${ids}, ${sections}), ('m2', ${ids}, ${sections})`)
+    const { projects } = await readConsoleAccount(db, { id: "u2", name: "Bob" }, "t2")
+    expect(Object.fromEntries(projects.map(project => [project.id, project.memberSections]))).toEqual({ [shop!.id]: ["kv", "mcp-client:read"], [docs!.id]: undefined })
+    const admin = await readConsoleAccount(db, { id: "u1", name: "Ada" }, "t2")
+    expect(admin.projects.map(project => project.memberSections)).toEqual([undefined, undefined])
+  })
+
   it("answers the logo of a team that has one", async () => {
     const db = await consoleDatabase()
     await db.run(sql`UPDATE organization SET logo = 'https://logos.example.com/shop.svg' WHERE id = 't2'`)

@@ -2,8 +2,19 @@ import { failure, ok } from "./context.ts"
 
 import type { FakeGroup } from "./context.ts"
 
-interface FakeMember { id: string, userId: string, name: string, email: string | null, role: string, projectIds: string[] | null, createdAt: string }
-interface FakeInvitation { id: string, teamId: string, invitee: string, role: string, status: string, expiresAt: string, link: string, projectIds: string[] | null }
+type Sections = Record<string, string[]>
+interface FakeMember { id: string, userId: string, name: string, email: string | null, role: string, projectIds: string[] | null, projectSections?: Sections, createdAt: string }
+interface FakeInvitation { id: string, teamId: string, invitee: string, role: string, status: string, expiresAt: string, link: string, projectIds: string[] | null, projectSections?: Sections }
+
+function sectionsIn(value: unknown, projectIds: string[] | null): Sections | undefined {
+  if (!projectIds || !(value instanceof Object)) return undefined
+  const kept: Array<[string, string[]]> = []
+  for (const id of projectIds) {
+    const list: unknown = Reflect.get(value, id)
+    if (Array.isArray(list)) kept.push([id, list.map(String)])
+  }
+  return kept.length ? Object.fromEntries(kept) : undefined
+}
 
 export function fakeMembers(): FakeGroup<{ invitations: FakeInvitation[], members: FakeMember[] }> {
   const members: FakeMember[] = [
@@ -23,7 +34,11 @@ export function fakeMembers(): FakeGroup<{ invitations: FakeInvitation[], member
         if (body.role !== undefined) found.role = String(body.role)
         const projectIds: unknown = body.projectIds
         if (projectIds !== undefined) found.projectIds = Array.isArray(projectIds) ? projectIds.map(String) : null
+        if (body.projectSections !== undefined && found.role !== "member") return failure(400, "CONSOLE_MEMBER_SECTIONS_ROLE_INVALID", "Only a member with the role member can have section limits.")
+        const sections = sectionsIn(body.projectSections === undefined ? found.projectSections : body.projectSections, found.role === "member" ? found.projectIds : null)
         if (found.role !== "member") found.projectIds = null
+        if (sections) found.projectSections = sections
+        else delete found.projectSections
         return ok({ member: found })
       },
       "members.remove": ({ body, role }) => {
@@ -41,6 +56,8 @@ export function fakeMembers(): FakeGroup<{ invitations: FakeInvitation[], member
         const invitee = body.github === "octocat" ? "@octocat" : String(body.email)
         const projectIds: unknown = body.projectIds
         const created = invite(origin, invitee, String(body.role ?? "member"), Array.isArray(projectIds) ? projectIds.map(String) : null)
+        const sections = sectionsIn(body.projectSections, created.projectIds)
+        if (sections) created.projectSections = sections
         invitations.push(created)
         return ok({ created: true, invitation: created, next: `Send ${invitee} the link ${created.link}. The Console sends no email.` })
       },

@@ -92,6 +92,8 @@
     "test/console-invocation-views",
     // Browser tests for the comments overlay, dialogs, and form controls, checked by tsconfig.console.json.
     "test/console-comment-thread-dismissal.test.ts",
+    "test/console-account-team-access.test.ts",
+    "test/console-member-access.test.ts",
     "test/console-dialog.test.ts",
     "test/console-form-controls.test.ts",
     // Runs the IndexedDB device of `@vite-hub/device`, also checked by tsconfig.console.json.

@@ -122,6 +122,7 @@ const runtimeEntries = [
   "src/console/runtime/client/preview.ts",
   "src/console/runtime/client/publish.ts",
   "src/console/runtime/client/mcp-client.ts",
+  "src/console/runtime/client/member-access.ts",
   "src/console/runtime/client/operation-view.ts",
   "src/console/runtime/client/problem.ts",
   "src/console/runtime/client/project.ts",
@@ -340,6 +341,10 @@ export default defineConfig({
         },
         {
           from: "src/console/runtime/components/console-account-agents.vue",
+          to: "dist/console/runtime/components",
+        },
+        {
+          from: "src/console/runtime/components/console-member-access.vue",
           to: "dist/console/runtime/components",
         },
         {
@@ -694,6 +699,7 @@ export default defineConfig({
           delete exports["./console/runtime/client/format"];
           delete exports["./console/runtime/client/live"];
           delete exports["./console/runtime/client/mcp-client"];
+          delete exports["./console/runtime/client/member-access"];
           delete exports["./console/runtime/client/operation-view"];
           delete exports["./console/runtime/client/media"];
           delete exports["./console/runtime/client/media-library"];

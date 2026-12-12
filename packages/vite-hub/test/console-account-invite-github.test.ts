@@ -31,6 +31,7 @@ vi.mock("../src/console/runtime/client/project-session", async () => {
   return {
     canManageConsoleProjects: () => true,
     consoleInviteRequested: shallowRef(false),
+    consoleProjectDisplayName: (project: { id: string }) => project.id,
     consoleSignInReturnPath: () => "/home",
     consoleSiteLink: () => undefined,
     finishConsoleSignIn: vi.fn(),

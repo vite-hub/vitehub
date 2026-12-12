@@ -6,12 +6,24 @@ import type { ConsoleNamespaceDescriptions, ConsolePresenters } from "./call.ts"
 
 export const descriptions: ConsoleNamespaceDescriptions = {
   invitations: "List, create, resend, cancel, and accept the invitations of a team in the ViteHub Console. The Console sends no email: give the invited person the link. Needs `vitehub login`.",
-  members: "List the members of a team in the ViteHub Console, change their role or apps, and remove them. Needs `vitehub login`.",
+  members: "List the members of a team in the ViteHub Console, change their role, apps, and Console sections, and remove them. Needs `vitehub login`.",
 }
 
-function appsOf(member: Pick<ConsoleMemberEntry, "projectIds">): string {
+type Access = Pick<ConsoleMemberEntry, "projectIds" | "projectSections">
+
+function appsOf(member: Access): string {
   if (!member.projectIds) return "all"
-  return `${member.projectIds.length} app${member.projectIds.length === 1 ? "" : "s"}`
+  if (!member.projectIds.length) return "none"
+  return member.projectIds.map((id) => {
+    const sections = member.projectSections?.[id]
+    return sections ? `${id} [${sections.join(" ")}]` : id
+  }).join(", ")
+}
+
+function reachOf(member: Access): string {
+  if (!member.projectIds) return "every app of the team"
+  const count = member.projectIds.length
+  return count ? `${count} app${count === 1 ? "" : "s"} of the team: ${appsOf(member)}` : "no app of the team"
 }
 
 function invitationRows(invitations: readonly ConsoleInvitation[]): string {
@@ -21,7 +33,7 @@ function invitationRows(invitations: readonly ConsoleInvitation[]): string {
 export const presenters: ConsolePresenters = {
   "invitations.accept": async (call) => {
     const result = await callConsole(call, "invitations.accept")
-    return write(call, result, `Joined ${result.team.name} as ${result.member.role}${result.member.projectIds ? `, with access to ${appsOf(result.member)} of the team` : ""}.\n`)
+    return write(call, result, `Joined ${result.team.name} as ${result.member.role}${result.member.projectIds ? `, with access to ${reachOf(result.member)}` : ""}.\n`)
   },
   "invitations.cancel": async (call) => {
     const result = await callConsole(call, "invitations.cancel")
@@ -29,7 +41,7 @@ export const presenters: ConsolePresenters = {
   },
   "invitations.create": async (call) => {
     const result = await callConsole(call, "invitations.create")
-    return write(call, result, `${result.created ? "Invited" : "Renewed the invitation of"} ${result.invitation.invitee} as ${result.invitation.role}${result.invitation.projectIds ? ` for ${appsOf(result.invitation)} of the team` : ""}.\n${result.next}\n`)
+    return write(call, result, `${result.created ? "Invited" : "Renewed the invitation of"} ${result.invitation.invitee} as ${result.invitation.role}${result.invitation.projectIds ? ` for ${reachOf(result.invitation)}` : ""}.\n${result.next}\n`)
   },
   "invitations.list": async (call) => {
     const { invitations, team } = await callConsole(call, "invitations.list")
@@ -43,7 +55,7 @@ export const presenters: ConsolePresenters = {
   },
   "invitations.resend": async (call) => {
     const result = await callConsole(call, "invitations.resend")
-    return write(call, result, `Renewed the invitation of ${result.invitation.invitee}.\n${result.next}\n`)
+    return write(call, result, `Renewed the invitation of ${result.invitation.invitee}${result.invitation.projectIds ? `, for ${reachOf(result.invitation)}` : ""}.\n${result.next}\n`)
   },
   "members.list": async (call) => {
     const { members, team } = await callConsole(call, "members.list")
@@ -55,6 +67,6 @@ export const presenters: ConsolePresenters = {
   },
   "members.update": async (call) => {
     const { member } = await callConsole(call, "members.update")
-    return write(call, { member }, `${member.name} is now ${member.role}${member.projectIds ? ` and reaches ${appsOf(member)} of the team` : ""}.\n`)
+    return write(call, { member }, `${member.name} is now ${member.role}${member.projectIds ? ` and reaches ${reachOf(member)}` : ""}.\n`)
   },
 }
