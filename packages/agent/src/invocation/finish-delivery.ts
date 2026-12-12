@@ -61,11 +61,11 @@ async function createChannelMessageHandle<
   if (!active) return
   const data = await channelMessageData(active.channel, active.channelId, context.context)
   const delivery = createFinishDeliveryEffectContext(finish, context)
-  const builtIn: Record<string, (input: never) => AgentChannelDeliveryEffectIntent> = {
+  const builtIn = {
     reaction: delivery.reaction,
     reply: delivery.reply,
     status: delivery.status,
-  }
+  } satisfies Record<string, (input: never) => AgentChannelDeliveryEffectIntent>
   const calls: Record<string, (...args: unknown[]) => Promise<unknown>> = Object.create(null)
   for (const [name, create] of Object.entries(builtIn)) {
     if (!active.channel[channelDeliveryHandlers]?.[name]) continue

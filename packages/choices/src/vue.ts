@@ -120,17 +120,19 @@ export function useChoices<TSelection>(options: UseChoicesOptions<TSelection>): 
 
   if (options.debounce !== undefined) {
     const delay = options.debounce
-    watch(text, (value) => {
+    watch(text, (value, _previous, onCleanup) => {
       cancel()
       if (status.value === "thinking") status.value = "idle"
-      if (value.trim().length < minLength) {
-        return
-      }
-      timer = setTimeout(() => void submit(), delay)
+      if (value.trim().length < minLength) return
+      const nextTimer = setTimeout(() => void submit(), delay)
+      timer = nextTimer
+      onCleanup(() => { clearTimeout(nextTimer); if (timer === nextTimer) timer = undefined })
     }, { flush: "sync" })
   }
 
   onScopeDispose(cancel)
 
-  return { abort, clear, error: readonly(error), selection: readonly(selection) as Readonly<Ref<TSelection | undefined>>, status: readonly(status), submit, text }
+  // SAFETY: Vue's readonly wrapper preserves the selection's value shape but maps its type through DeepReadonly, which cannot reduce an unconstrained TSelection.
+  const readonlySelection = readonly(selection) as Readonly<Ref<TSelection | undefined>>
+  return { abort, clear, error: readonly(error), selection: readonlySelection, status: readonly(status), submit, text }
 }
