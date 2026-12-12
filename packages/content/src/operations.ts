@@ -14,7 +14,8 @@ import { redactRenameRevision } from "./renames.ts"
 import { schemaOperation } from "./operations-schema.ts"
 import { siteOrigin } from "./sitemap.ts"
 import { contentSourceHeadsRuntime } from "./source-heads.ts"
-import { attempt, contentModuleKey, contentRuntime, digest, documentId, errorCode, expectation, guard, invalid, leaseOption, limit, metadata, notFound, optionalText, readableCollections, readableRename, ref, selected, statusesOf, text, titleOf, withStatus, write } from "./operation-helpers.ts"
+import { attempt, contentModuleKey, contentRuntime, digest, documentId, errorCode, expectation, guard, invalid, leaseOption, limit, metadata, notFound, optionalText, readableCollections, readableRename, ref, selected, statusesOf, text, withStatus, write } from "./operation-helpers.ts"
+import { titleOf } from "./title-case.ts"
 
 import type { AnyOperation } from "@vite-hub/internal/operations"
 import type {

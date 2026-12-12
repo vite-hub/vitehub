@@ -5,7 +5,7 @@ import { resolveRuntimeValue } from "@vite-hub/runtime/internal/context"
 import { safeAgentTelemetryMetadata } from "../internal/agent-telemetry.ts"
 import { codexLaunchArgs } from "../internal/codex-launch-args.ts"
 import { isRuntimeObject } from "../internal/runtime-type.ts"
-import { capabilityInvocationStartSymbol, defineCapability } from "../capability-runtime.ts"
+import { capabilityInvocationStartSymbol, defineCapability, promptRunInput } from "../capability-runtime.ts"
 import { resolveAgentUsageRecord, streamAgentOutputToEvents, toAgentRunResult, toAgentStreamEvent } from "../agent-output.ts"
 import { messageChannelTitleSupportContextKey } from "../channels.ts"
 import {
@@ -344,11 +344,6 @@ async function resolveTitleModel(context: AgentCapabilityRuntimeContext, options
   }
 }
 
-function titleDriverInput(input: TitleExecuteInput, prompt: string): AgentRunInput {
-  const { message: _message, messages: _messages, prompt: _prompt, ...base } = input.input
-  return { ...base, prompt }
-}
-
 function titleAdapterRunContext(
   context: AgentCapabilityRuntimeContext,
   input: TitleExecuteInput,
@@ -360,7 +355,7 @@ function titleAdapterRunContext(
   return withProviderCallbackMetadata(markAuxiliaryMessageChannelInstructionContext({
     context: context.context,
     toolStepReporter: context.runtimeContext.toolStepReporter,
-    input: titleDriverInput(input, prompt),
+    input: promptRunInput(input.input, prompt),
     invoker: context.invoker,
     messages: [],
     prompt,
@@ -380,7 +375,7 @@ function titleRunContext(
   return {
     ...runtime,
     context: context.context,
-    input: titleDriverInput(input, prompt),
+    input: promptRunInput(input.input, prompt),
     invoker: context.invoker,
     messages: [],
     prompt,
