@@ -252,7 +252,7 @@ function describe(cell: SupportMatrixCell) {
         <tbody v-if="!visible.length">
           <tr>
             <td :colspan="hosts.length + 1" class="py-10 text-center text-sm text-muted">
-              No row matches “{{ filter }}”.
+              {{ scoped ? "No support rows selected." : `No row matches “${filter}”.` }}
             </td>
           </tr>
         </tbody>
