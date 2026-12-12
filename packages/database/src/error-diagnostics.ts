@@ -470,6 +470,14 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: ({ database, first, kind, name, second }: { database: string, first: string, kind: "schema key" | "table", name: string, second: string }) => `The database "${database}" has two ${kind}s named "${name}":${fileList([first, second])}`,
       fix: "Rename one of them, or remove the contribution. If the Definition already lists the contributed tables, remove them from its schema.",
     },
+    DATABASE_EVENT_LISTENER_DUPLICATE: {
+      why: ({ files, name }: { files: readonly string[], name: string }) => `Two event listener files have the name "${name}":${fileList(files)}`,
+      fix: "Rename one of the files. The file name is the identity of a listener, so each name must be unique across server directories.",
+    },
+    DATABASE_EVENT_LISTENER_NAME_INVALID: {
+      why: ({ file }: { file: string }) => `The event listener file ${file} has a name that is not lowercase letters, digits, and dashes.`,
+      fix: "Rename the file, such as `server/events/notify-team.ts`. Keep the name stable after the first deploy, because its deliveries use it.",
+    },
     DATABASE_INVALID_CONTRIBUTION: {
       why: ({ problem }: { problem: string }) => problem,
       fix: "Fix the `vitehub.databases` entry of the plugin. Each entry needs a unique `name` and `definition: { module, export? }` that points to an object of Drizzle tables.",

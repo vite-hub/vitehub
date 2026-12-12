@@ -59,6 +59,23 @@ describe("SMTP Email driver", () => {
     expect(close).toHaveBeenCalledOnce()
   })
 
+  it("leaves omitted recipient fields undefined and escapes quoted display names", async () => {
+    sendMail.mockResolvedValueOnce({ messageId: "<3@example.com>" })
+
+    await smtp({ host: "smtp.example.com" }).send({
+      from: "hello@example.com",
+      subject: "Hi",
+      text: "Hi",
+      to: { email: "ada@example.com", name: "Ada \"the\" Lovelace" },
+    }, context)
+
+    const mail = sendMail.mock.calls[0]?.[0]
+    expect(mail.to).toEqual(["\"Ada \\\"the\\\" Lovelace\" <ada@example.com>"])
+    expect(mail.cc).toBeUndefined()
+    expect(mail.bcc).toBeUndefined()
+    expect(mail.replyTo).toBeUndefined()
+  })
+
   it("reads secure and the default port from string options", async () => {
     sendMail.mockResolvedValue({ messageId: "<2@example.com>" })
 
