@@ -200,6 +200,23 @@ const movedAgentGuidePages = {
   "/docs/agents/web-chat": "/docs/ui/web-chat",
 };
 
+const movedRuntimePages = {
+  "/docs/runtime": "/docs/reference/runtime",
+  "/docs/reference/runtime-context": "/docs/reference/context",
+  "/docs/runtime/context": "/docs/reference/context",
+  "/docs/runtime/diagnostics": `/${diagnosticDirectory("runtime")}`,
+  "/docs/runtime/errors": "/docs/reference/errors-diagnostics",
+  "/docs/reference/runtime-events": "/docs/reference/events",
+  "/docs/runtime/events": "/docs/reference/events",
+  "/docs/runtime/grammar": "/docs/reference/grammar",
+  "/docs/reference/runtime-helpers": "/docs/reference/helpers",
+  "/docs/runtime/helpers": "/docs/reference/helpers",
+  "/docs/runtime/hosts": "/docs/reference/hosts",
+  "/docs/runtime/public-fetch": "/docs/reference/public-fetch",
+  "/docs/runtime/server-api": "/docs/reference/runtime-server-api",
+  ...Object.fromEntries(["development", "runtime"].flatMap(section => movedRuntimeDiagnosticCodes.map(code => [`/docs/${section}/diagnostics/${code}`, diagnosticPath("runtime", code)]))),
+};
+
 export const docsPageRedirects = {
   "/blog/agents": "/docs/getting-started/first-agent",
   "/blog/build-ai-chatbot": "/docs/agents/build-a-chat-app",
@@ -234,19 +251,7 @@ export const docsPageRedirects = {
   "/docs/development/skills": "/docs/console/skills",
   "/docs/development/app-mcp": "/docs/mcp",
   "/docs/development/cli": "/docs/cli",
-  "/docs/runtime": "/docs/reference/runtime",
-  "/docs/reference/runtime-context": "/docs/reference/context",
-  "/docs/runtime/context": "/docs/reference/context",
-  "/docs/runtime/diagnostics": `/${diagnosticDirectory("runtime")}`,
-  "/docs/runtime/errors": "/docs/reference/errors-diagnostics",
-  "/docs/reference/runtime-events": "/docs/reference/events",
-  "/docs/runtime/events": "/docs/reference/events",
-  "/docs/runtime/grammar": "/docs/reference/grammar",
-  "/docs/reference/runtime-helpers": "/docs/reference/helpers",
-  "/docs/runtime/helpers": "/docs/reference/helpers",
-  "/docs/runtime/hosts": "/docs/reference/hosts",
-  "/docs/runtime/public-fetch": "/docs/reference/public-fetch",
-  "/docs/runtime/server-api": "/docs/reference/runtime-server-api",
+  ...movedRuntimePages,
   "/docs/reference/markdown-template-tutorial": "/docs/markdown-template/get-started",
   "/docs/reference/markdown-templates": "/docs/markdown-template",
   "/docs/agents/presets": "/docs/presets",
@@ -275,7 +280,6 @@ export const docsPageRedirects = {
   ...Object.fromEntries(movedLearningPages),
   ...Object.fromEntries(["", "/get-started", "/concepts", "/client", "/recipes", "/server-api", "/limits-and-errors", "/diagnostics"].map(page => [`/docs/decisions${page}`, `/docs/choices${page}`])),
   ...Object.fromEntries(["", "/get-started", "/configure", "/server-api", "/steps", "/sleep-and-events", "/durable-execution", "/hosts", "/limits-and-errors", "/diagnostics"].map(page => [`/docs/workflows${page}`, `/docs/workflow${page}`])),
-  ...Object.fromEntries(["development", "runtime"].flatMap(section => movedRuntimeDiagnosticCodes.map(code => [`/docs/${section}/diagnostics/${code}`, diagnosticPath("runtime", code)]))),
   ...Object.fromEntries(Object.entries(movedDiagnostics).flatMap(([section, { from, codes }]) => codes.map(code => [`/docs/${from}/diagnostics/${code}`, `/docs/${section}/diagnostics/${code}`]))),
 } satisfies Record<string, string>;
 
@@ -327,6 +331,9 @@ export function createDocsRedirectRouteRules(redirects: Record<string, string> =
       routeRules[`${from}.md`] = { redirect: { status: 301, to: rawMarkdownPath(to) } };
     }
     if (Object.hasOwn(movedAgentChannelPages, from)) {
+      routeRules[`${from}.md`] = { redirect: { status: 301, to: rawMarkdownPath(to) } };
+    }
+    if (Object.hasOwn(movedRuntimePages, from)) {
       routeRules[`${from}.md`] = { redirect: { status: 301, to: rawMarkdownPath(to) } };
     }
     if (Object.hasOwn(movedPrimitiveGuideRedirects, from) || to === "/docs/workflow" || to.startsWith("/docs/workflow/")) {
