@@ -1,6 +1,5 @@
 import { invariant } from "@vite-hub/internal/invariant"
 import { normalizeKey } from "unstorage"
-import createDriver from "unstorage/drivers/upstash"
 
 import type { ResolvedUpstashKVStoreConfig } from "../types.ts"
 import type { KVRuntimeDriver } from "./driver.ts"
@@ -24,43 +23,68 @@ const keyBatchSize = 1000
 export default function createUpstashKVDriver(options: ResolvedUpstashKVStoreConfig): KVRuntimeDriver {
   const base = normalizeKey(options.base)
   invariant(base, "resolveUpstashStore() gives an Upstash KV store a non-empty `base`, which keeps clear() inside the store")
-  // SAFETY: The unstorage Upstash driver exposes getInstance and this adapter installs listKeys before returning.
-  const driver = createDriver({ lib: () => import("@upstash/redis"), ...options, base, automaticDeserialization: false }) as KVRuntimeDriver & { getInstance: () => Promise<UpstashClient> }
-  const client = () => driver.getInstance()
+  type BaseUpstashDriver = KVRuntimeDriver & { getInstance: () => Promise<UpstashClient> }
+  let driverPromise: Promise<BaseUpstashDriver> | undefined
+  const getDriver = (): Promise<BaseUpstashDriver> => {
+    if (!driverPromise) {
+      driverPromise = import("unstorage/drivers/upstash").then(({ default: createDriver }) => {
+        // SAFETY: The unstorage Upstash driver exposes getInstance and this adapter installs listKeys before returning.
+        return createDriver({ lib: () => import("@upstash/redis"), ...options, base, automaticDeserialization: false }) as BaseUpstashDriver
+      }).catch((error: unknown) => {
+        driverPromise = undefined
+        throw error
+      })
+    }
+    return driverPromise
+  }
+  const client = async () => await (await getDriver()).getInstance()
   const prefixed = (key: string) => `${base}:${key}`
   const unprefixed = (key: string) => key.startsWith(`${base}:`) ? key.slice(base.length + 1) : key
 
-  driver.setItem = async (key, value, setOptions?: { ttl?: unknown }) => {
-    const ttl = setOptions?.ttl
-    if (ttl !== undefined && ttl !== null && ttl !== 0 && typeof ttl !== "number") throw kvErrorDiagnostics.KV_INVALID_TTL()
-    await (await client()).set(prefixed(key), value, typeof ttl === "number" && ttl !== 0 ? { ex: redisTTLSeconds(ttl) } : undefined)
-  }
-  driver.getItems = async (items) => {
-    const values: (string | null)[] = []
-    for (const batch of chunks(items, keyBatchSize)) values.push(...await (await client()).mget(...batch.map(item => prefixed(item.key))))
-    return items.map((item, index) => ({ key: item.key, value: values[index] ?? null }))
-  }
-  driver.clear = async (prefix) => {
-    const keys: string[] = []
-    let cursor = "0"
-    do {
-      const [next, page] = await (await client()).scan(cursor, { count: keyBatchSize, match: `${escapeRedisGlob(prefixed(prefix ?? ""))}*` })
-      cursor = String(next)
-      keys.push(...page)
-    } while (cursor !== "0")
-    for (const batch of chunks(keys, keyBatchSize)) await (await client()).del(...batch)
-  }
-  driver.expiryItem = async key => redisExpiry(await (await client()).pttl(prefixed(key)))
-  driver.getAndDeleteItem = async key => (await client()).getdel(prefixed(key))
-  driver.incrementItem = async (key, ttl, by = 1) => redisIncrementResult(await (await client()).eval(redisIncrementScript, [prefixed(key)], [String(by), ttl === undefined ? "" : String(redisTTLSeconds(ttl))]))
-  driver.deleteIfEqualsItem = async (key, expected) => Number(await (await client()).eval(redisDeleteIfEqualsScript, [prefixed(key)], [expected])) === 1
-  driver.setIfAbsentItem = async (key, value, ttl) => {
-    const setOptions = ttl === undefined ? { nx: true as const } : { ex: redisTTLSeconds(ttl), nx: true as const }
-    return await (await client()).set(prefixed(key), value, setOptions) === "OK"
-  }
-  driver.listKeys = createPortableRedisKeyLister("Upstash KV", async (cursor, match, count) => {
+  const listKeys = createPortableRedisKeyLister("Upstash KV", async (cursor, match, count) => {
     const [next, keys] = await (await client()).scan(cursor, { count, match: `${escapeRedisGlob(base)}:${match}` })
     return [String(next), keys.map(unprefixed)]
   })
-  return driver
+
+  return {
+    name: "upstash",
+    options: { ...options, base, automaticDeserialization: false },
+    async dispose() {
+      const driver = await driverPromise?.catch(() => undefined)
+      await driver?.dispose?.()
+    },
+    hasItem: async (key, opts) => await (await getDriver()).hasItem(key, opts),
+    getItem: async (key, opts) => await (await getDriver()).getItem(key, opts),
+    getKeys: async (prefix, opts) => await (await getDriver()).getKeys(prefix, opts),
+    removeItem: async (key, opts) => await (await getDriver()).removeItem?.(key, opts),
+    setItem: async (key, value, setOptions?: { ttl?: unknown }) => {
+      const ttl = setOptions?.ttl
+      if (ttl !== undefined && ttl !== null && ttl !== 0 && typeof ttl !== "number") throw kvErrorDiagnostics.KV_INVALID_TTL()
+      await (await client()).set(prefixed(key), value, typeof ttl === "number" && ttl !== 0 ? { ex: redisTTLSeconds(ttl) } : undefined)
+    },
+    getItems: async (items) => {
+      const values: (string | null)[] = []
+      for (const batch of chunks(items, keyBatchSize)) values.push(...await (await client()).mget(...batch.map(item => prefixed(item.key))))
+      return items.map((item, index) => ({ key: item.key, value: values[index] ?? null }))
+    },
+    clear: async (prefix) => {
+      const keys: string[] = []
+      let cursor = "0"
+      do {
+        const [next, page] = await (await client()).scan(cursor, { count: keyBatchSize, match: `${escapeRedisGlob(prefixed(prefix ?? ""))}*` })
+        cursor = String(next)
+        keys.push(...page)
+      } while (cursor !== "0")
+      for (const batch of chunks(keys, keyBatchSize)) await (await client()).del(...batch)
+    },
+    expiryItem: async key => redisExpiry(await (await client()).pttl(prefixed(key))),
+    getAndDeleteItem: async key => (await client()).getdel(prefixed(key)),
+    incrementItem: async (key, ttl, by = 1) => redisIncrementResult(await (await client()).eval(redisIncrementScript, [prefixed(key)], [String(by), ttl === undefined ? "" : String(redisTTLSeconds(ttl))])),
+    deleteIfEqualsItem: async (key, expected) => Number(await (await client()).eval(redisDeleteIfEqualsScript, [prefixed(key)], [expected])) === 1,
+    setIfAbsentItem: async (key, value, ttl) => {
+      const setOptions = ttl === undefined ? { nx: true as const } : { ex: redisTTLSeconds(ttl), nx: true as const }
+      return await (await client()).set(prefixed(key), value, setOptions) === "OK"
+    },
+    listKeys,
+  }
 }
