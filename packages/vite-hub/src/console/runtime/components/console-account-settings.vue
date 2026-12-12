@@ -59,13 +59,23 @@ async function load(answer = loadConsoleSignInState()): Promise<void> {
 
 onMounted(() => load(earlyConsoleSignInState.take()));
 
-watch(projects.gate, async (gate) => {
-  if (gate.kind !== "home" || window.location.hash !== "#connect-ai") return;
-  await nextTick();
-  const heading = document.getElementById("connect-ai");
-  heading?.focus({ preventScroll: true });
-  heading?.scrollIntoView({ block: "start" });
-}, { immediate: true, flush: "post" });
+const sections = [
+  { id: "profile", label: "Profile", href: window.location.pathname },
+  { id: "connect-ai", label: "AI tools", href: "#connect-ai" },
+  { id: "api-keys", label: "API keys", href: "#vitehub-settings-api-keys" },
+];
+
+function currentSection(): string {
+  return sections.find(item => item.href === window.location.hash)?.id ?? "profile";
+}
+
+const section = ref(currentSection());
+watch(projects.gate, () => { section.value = currentSection(); });
+
+function select(id: string): void {
+  section.value = id;
+  window.history.replaceState(window.history.state, "", sections.find(item => item.id === id)?.href);
+}
 
 async function run(id: string, action: () => Promise<void>, done?: string): Promise<void> {
   if (busy.value) return;
@@ -134,8 +144,8 @@ function added(value: string | undefined): string {
 </script>
 
 <template>
-  <ConsoleSettings label="Account settings">
-    <ConsoleSettingsCard title="Name">
+  <ConsoleSettings label="Account settings" :sections :current="section" @select="select">
+    <ConsoleSettingsCard v-if="section === 'profile'" title="Name">
       <form id="vitehub-settings-name" novalidate @submit.prevent="save" @reset.prevent="discard">
         <ConsoleField :error="nameProblem">
           <ConsoleInput v-model="name" autocomplete="name" aria-label="Name" maxlength="100" size="md" class="w-full max-w-105" input-class="pointer-coarse:min-h-11" @input="nameProblem = undefined" />
@@ -152,7 +162,7 @@ function added(value: string | undefined): string {
       </template>
     </ConsoleSettingsCard>
 
-    <ConsoleSettingsCard title="Sign-in methods" heading-id="vitehub-settings-sign-in">
+    <ConsoleSettingsCard v-if="section === 'profile'" title="Sign-in methods" heading-id="vitehub-settings-sign-in">
       <ul v-if="!passkeys || passkeys.length || githubAvailable || github" class="vitehub-account-list">
         <li v-if="githubAvailable || github" class="vitehub-account-list__row">
           <Icon name="i-lucide-github" class="vitehub-account-icon shrink-0 text-muted" aria-hidden="true" />
@@ -211,7 +221,7 @@ function added(value: string | undefined): string {
       </template>
     </ConsoleSettingsCard>
 
-    <ConsoleAccountAgents />
-    <ConsoleAccountApiKeys />
+    <ConsoleAccountAgents v-else-if="section === 'connect-ai'" />
+    <ConsoleAccountApiKeys v-else />
   </ConsoleSettings>
 </template>

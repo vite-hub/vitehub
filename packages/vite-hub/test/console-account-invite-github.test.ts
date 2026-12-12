@@ -105,12 +105,11 @@ describe("Invitations on a Console without GitHub sign-in", () => {
     wrapper.unmount()
   })
 
-  it("offers the public MCP URL before sign-in without showing account connections", async () => {
+  it("keeps the setup guide off the sign-in page", async () => {
     state.signedIn = false
     const wrapper = await render(SignIn)
-    expect(wrapper.text()).toContain("http://localhost/mcp/account")
-    expect(wrapper.find('button[aria-label="Copy mcp server url"]').exists()).toBe(true)
-    expect(wrapper.text()).not.toContain("Connected agents")
+    expect(wrapper.text()).not.toContain("/mcp/account")
+    expect(wrapper.text()).not.toContain("Connect your AI")
     wrapper.unmount()
   })
 

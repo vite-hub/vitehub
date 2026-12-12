@@ -1,21 +1,30 @@
 <script setup lang="ts">
 import { Button } from "@ui-sdk/vue/button";
 import { Dialog, DialogBackdrop, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/vue/dialog";
+import { useEventListener } from "@vueuse/core";
 import { computed, onMounted, ref, shallowRef } from "vue";
 
 import type { ConsoleMcpConnection } from "../client/account";
 import { listConsoleMcpConnections, revokeConsoleMcpConnection } from "../client/account";
+import { useConsoleProjects } from "../client/project-session";
 import { useConsoleToast } from "../client/toast";
-import ConsoleAccountAgentSetup from "./console-account-agent-setup.vue";
+import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
+import ConsoleSettingsValue from "./console-settings-value.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 import Icon from "./console-icon.vue";
 
 const toast = useConsoleToast();
+const mcpUrl = `${useConsoleProjects().pageOrigin}/mcp/account`;
+const prompt = `Add the vitehub HTTP MCP server at ${mcpUrl}. Let me sign in with OAuth, then run whoami.`;
+const adding = ref(false);
 const connections = shallowRef<ConsoleMcpConnection[]>();
 const loadProblem = ref(false);
 const revoking = ref<ConsoleMcpConnection>();
 const revokeBusy = ref(false);
+const loading = computed(() => !connections.value && !loadProblem.value);
 const connected = computed(() => Boolean(connections.value?.length));
+const showSetup = computed(() => !loading.value && (!connected.value || adding.value));
 const revokeOpen = computed({
   get: () => revoking.value !== undefined,
   set: (value: boolean) => {
@@ -27,7 +36,9 @@ const dateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "sh
 
 async function load(): Promise<void> {
   try {
-    connections.value = await listConsoleMcpConnections();
+    const list = await listConsoleMcpConnections();
+    if (list.length !== connections.value?.length) adding.value = false;
+    connections.value = list;
     loadProblem.value = false;
   }
   catch {
@@ -36,14 +47,17 @@ async function load(): Promise<void> {
 }
 
 onMounted(load);
+useEventListener(window, "focus", () => {
+  if (showSetup.value && !revokeBusy.value) void load();
+});
 
 function label(connection: ConsoleMcpConnection | undefined): string {
   return connection?.name || "MCP client";
 }
 
 function detail(connection: ConsoleMcpConnection): string {
-  const used = connection.lastUsedAt ?? connection.connectedAt;
-  return used ? `Connected · Last used ${dateFormat.format(new Date(used))}` : "Connected";
+  if (connection.lastUsedAt) return `Last used ${dateFormat.format(connection.lastUsedAt)}`;
+  return connection.connectedAt ? `Connected ${dateFormat.format(connection.connectedAt)}` : "Connected";
 }
 
 async function revoke(): Promise<void> {
@@ -64,10 +78,8 @@ async function revoke(): Promise<void> {
 </script>
 
 <template>
-  <ConsoleSettingsCard title="Connect your AI" heading-id="connect-ai" description="Paste this prompt into your coding agent, then sign in with your Console account.">
-    <ConsoleAccountAgentSetup />
-    <h3 class="mt-5 text-sm font-medium text-highlighted">Connected agents</h3>
-    <ul v-if="!connections && !loadProblem" class="vitehub-account-list" aria-hidden="true">
+  <ConsoleSettingsCard :title="connected ? 'Connected AI tools' : 'Connect your AI'">
+    <ul v-if="loading" class="vitehub-account-list" aria-hidden="true">
       <li class="vitehub-account-list__row">
         <span class="vitehub-account-icon block shrink-0 rounded-md bg-elevated" />
         <span class="grid min-w-0 flex-1 gap-1.5 py-0.5">
@@ -83,25 +95,30 @@ async function revoke(): Promise<void> {
           <span class="text-sm font-medium text-highlighted">{{ label(connection) }}</span>
           <span class="text-xs text-muted">{{ detail(connection) }}</span>
         </span>
-        <span class="ui-sdk contents">
-          <Button data-variant="ghost" data-size="sm" class="ml-auto pointer-coarse:min-h-11" :aria-label="`Disconnect ${label(connection)}`" @click="revoking = connection">Disconnect</Button>
-        </span>
+        <ConsoleTooltip text="Disconnect">
+          <Button class="vitehub-account-row-action" :aria-label="`Disconnect ${label(connection)}`" data-variant="ghost" data-size="xs" data-square @click="revoking = connection"><Icon name="i-lucide-unplug" data-slot="leadingIcon" /></Button>
+        </ConsoleTooltip>
       </li>
     </ul>
-    <p v-else-if="!loadProblem" class="mt-1 text-sm text-muted">No agents connected yet.</p>
-    <div v-if="loadProblem" role="alert" class="flex items-center gap-2 text-sm text-error">
-      The MCP connections did not load.
-      <span class="ui-sdk contents">
-        <Button data-variant="ghost" data-size="sm" @click="load()">Retry</Button>
-      </span>
+    <div v-if="loadProblem" role="alert" class="flex items-center gap-2 text-sm text-error" :class="{ 'mt-3': connected }">
+      The connections did not load.
+      <Button data-variant="ghost" data-size="xs" @click="load()"><span data-slot="label">Retry</span></Button>
     </div>
+    <Button v-if="connected" class="mt-3" data-variant="outline" data-size="sm" :aria-expanded="adding" @click="adding = !adding">
+      <Icon :name="adding ? 'i-lucide-minus' : 'i-lucide-plus'" data-slot="leadingIcon" />
+      <span data-slot="label">{{ adding ? "Hide setup" : "Connect another" }}</span>
+    </Button>
+    <ConsoleCopyPrompt v-if="showSetup" :class="{ 'mt-4': connected || loadProblem }" :prompt by-hand="Add the URL by hand">
+      <p class="text-sm text-pretty text-muted">Add this HTTP server in your agent’s MCP settings, then sign in.</p>
+      <ConsoleSettingsValue label="MCP server URL" :value="mcpUrl" mono wrap copy />
+    </ConsoleCopyPrompt>
 
     <div class="ui-sdk contents">
       <Dialog v-model:open="revokeOpen">
         <DialogBackdrop class="bg-black/40 dark:bg-black/60" />
         <DialogContent class="bg-default text-sm text-default">
           <DialogTitle>Disconnect {{ label(revoking) }}?</DialogTitle>
-          <DialogDescription>This agent will lose access to the ViteHub MCP. You can connect it again with the prompt.</DialogDescription>
+          <DialogDescription>It will lose access to your ViteHub account. You can connect it again later.</DialogDescription>
           <div data-slot="dialog-footer">
             <Button data-variant="outline" :disabled="revokeBusy" @click="revoking = undefined">Cancel</Button>
             <Button data-variant="destructive" :disabled="revokeBusy" @click="revoke">
@@ -114,9 +131,3 @@ async function revoke(): Promise<void> {
     </div>
   </ConsoleSettingsCard>
 </template>
-
-<style>
-#connect-ai {
-  scroll-margin-top: 2rem;
-}
-</style>
