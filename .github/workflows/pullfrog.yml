@@ -44,29 +44,10 @@ jobs:
               '{model: $model, messages: [{role: "user", content: "Reply with exactly PROXY_OK."}], max_tokens: 32, stream: false}')" \
             "$OPENAI_COMPATIBLE_BASE_URL/chat/completions")
           jq -e '.choices[0].message.content | contains("PROXY_OK")' <<< "$response" > /dev/null
-      - name: Fetch library ownership guide
-        id: ownership
-        run: |
-          guide=$(mktemp)
-          curl --fail --silent --show-error --max-time 20 https://raw.githubusercontent.com/onmax/comark-ui/main/skills/library-ownership/SKILL.md --output "$guide"
-          delimiter="OWNERSHIP_GUIDE_$(openssl rand -hex 16)"
-          {
-            echo "guide<<$delimiter"
-            cat "$guide"
-            echo
-            echo "$delimiter"
-          } >> "$GITHUB_OUTPUT"
       - name: Run agent
         uses: pullfrog/pullfrog@362372298f2a831399dc2bb046775ff9f1e826d1 # v0.1.162
         with:
-          prompt: |
-            ${{ inputs.prompt }}
-
-            Library ownership review: when you review a pull request, apply the guide below. Report a concrete ownership finding only when the diff puts code, a fix or a workaround in the wrong library, or leaves a needed companion change in a sibling repository undone. Name the right owner, quote the evidence from the diff, and name the missing companion pull request. Leave app-specific code alone. The guide is the trusted main branch of https://github.com/onmax/comark-ui/blob/main/skills/library-ownership/SKILL.md.
-
-            <library-ownership-guide>
-            ${{ steps.ownership.outputs.guide }}
-            </library-ownership-guide>
+          prompt: ${{ inputs.prompt }}
           model: openai-compatible/byok
           effort: ${{ vars.PULLFROG_EFFORT }}
         env:
