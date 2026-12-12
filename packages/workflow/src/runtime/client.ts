@@ -83,6 +83,7 @@ const unavailableWorkflowCapabilities: WorkflowCapabilities = unavailableCapabil
   retryMaxDelay: false,
   sendEvent: false,
   startBatch: false,
+  stepInspection: false,
 }, "Workflow is disabled in this build. `start()` returns `WORKFLOW_DISABLED`.")
 
 async function loadRequiredWorkflowDefinition(name: string): Promise<WorkflowDefinition> {
