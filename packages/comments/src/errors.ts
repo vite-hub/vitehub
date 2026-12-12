@@ -51,5 +51,9 @@ export const commentsErrors = /*#__PURE__*/ defineErrors({
       why: ({ holder }: { holder: string }) => `${holder} holds the edit lease of this document in the Console.`,
       fix: "Wait until they close the document, or edit it together with them in the Console.",
     },
+    COMMENTS_THREAD_CHANGED: {
+      why: "The thread changed since the `ifUpdatedAt` you passed to `comments.resolve()`. The call did not change its status.",
+      fix: "Read the thread again with `comments.get(id)`. Review the messages and pass the new `updatedAt` as `ifUpdatedAt` if you still want to close it.",
+    },
   },
 })
