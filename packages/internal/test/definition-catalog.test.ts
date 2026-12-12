@@ -9,6 +9,7 @@ import {
   createRuntimeRegistryContents,
   createSuffixDefinitionSource,
   discoverDefinitions,
+  findDefinitionActivations,
   listSourceFiles,
   mergeDefinitions,
   normalizePathDefinitionName,
@@ -20,6 +21,7 @@ import {
   writeRuntimeRegistryFile,
   writeRuntimeRegistryFiles,
 } from "../src/definition-catalog.ts"
+import { featureDiscovery } from "../src/features.ts"
 
 const dirs: string[] = []
 
@@ -245,5 +247,36 @@ describe("sanitizeDefinitionFilename", () => {
     const inputs = ["a/b", "a:b", "a_b", "a b", "a__b", "a_sb"]
     const outputs = new Set(inputs.map(sanitizeDefinitionFilename))
     expect(outputs.size).toBe(inputs.length)
+  })
+})
+
+describe("findDefinitionActivations", () => {
+  it.each([
+    ["daemon", "src/poller.daemon.ts", ["src/poller.daemon.ts"]],
+    ["daemon", "server/daemons/poller.ts", ["server/daemons/poller.ts"]],
+    ["daemon", "src/poller.daemon.test.ts", []],
+    ["forms", "server/forms/contact.ts", ["server/forms"]],
+    ["forms", "server/forms/contact.cts", []],
+    ["forms", "server/forms/contact.test.ts", []],
+    ["forms", "server/forms/nested/contact.ts", []],
+    ["sync", "server/sync/todos.mjs", ["server/sync"]],
+    ["sync", "server/sync/todos.d.ts", []],
+    ["webhooks", "server/webhooks/stripe.js", ["server/webhooks"]],
+    ["webhooks", "server/webhooks/nested/stripe.ts", []],
+    ["comments", "server/comments.mts", ["server/comments.mts"]],
+    ["comments", "server/comments.cts", []],
+    ["queue", "server/queues/nested/welcome.ts", ["server/queues"]],
+    ["database", "server/databases/default/seed.ts", []],
+  ] as const)("finds the %s activation of %s as the owner does", async (id, file, expected) => {
+    const root = await createTempDir("vitehub-activations-")
+    await mkdir(join(root, file, ".."), { recursive: true })
+    await writeFile(join(root, file), "export default {}\n")
+    expect(findDefinitionActivations(featureDiscovery(id), root, ["server"]).map(path => path.slice(root.length + 1))).toEqual(expected)
+  })
+
+  it("finds nothing in empty Forms, Sync, and Webhooks folders", async () => {
+    const root = await createTempDir("vitehub-activations-")
+    for (const folder of ["forms", "sync", "webhooks"]) await mkdir(join(root, "server", folder), { recursive: true })
+    for (const id of ["forms", "sync", "webhooks"] as const) expect(findDefinitionActivations(featureDiscovery(id), root, ["server"])).toEqual([])
   })
 })

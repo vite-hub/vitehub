@@ -2,7 +2,7 @@ import { existsSync } from "node:fs"
 import { readdir, readFile, rm, rmdir } from "node:fs/promises"
 
 import { keyName, parseProgram } from "@vite-hub/internal/ast"
-import { hasDefinitionFiles, isDefinitionSourceFile, listMatchingFiles } from "@vite-hub/internal/definition-catalog"
+import { isDefinitionSourceFile, listMatchingFiles } from "@vite-hub/internal/definition-catalog"
 import { featureIds, features, featureSupport } from "@vite-hub/internal/features"
 import { dirname, join, relative } from "pathe"
 
@@ -12,7 +12,7 @@ import { assertConfigFilesUnchanged, confirmSetupChange, readFeatureId, setupDif
 import { isRecord } from "@vite-hub/internal/object"
 import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { editSetupConfig, readSetupProject } from "./project.ts"
-import { rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupFeaturePackages, setupImpliedFeatures, setupStatus, uninstallArgs } from "./status.ts"
+import { rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupDefinitionActivations, setupFeaturePackages, setupImpliedFeatures, setupStatus, uninstallArgs } from "./status.ts"
 
 import type { Node } from "@vite-hub/internal/ast"
 import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
@@ -242,11 +242,7 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     if (state.reason === "default" && !features[id].enabledByDefault && state.enabled === "on") {
       if (features[id].definition) discovered.add(id)
       else {
-        for (const directory of directories) {
-          for (const name of features[id].enabledByDiscovery ?? []) {
-            if (hasDefinitionFiles(join(directory, name))) blocking.push({ feature: id, file: relative(project.root, join(directory, name)) })
-          }
-        }
+        for (const file of setupDefinitionActivations(project, id, directories)) blocking.push({ feature: id, file: relative(project.root, file) })
       }
     }
     if (features[id].configKey !== false) edits.set(id, { key: id, op: "set", value: withoutTasks(id) })
@@ -284,8 +280,14 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
   for (const id of candidates) {
     const starter = features[id].definition
     if (!starter) continue
-    for (const directory of directories) {
-      const folder = join(directory, relative("server", starter.dir))
+    const folders = directories.map(directory => ({ directory, folder: join(directory, relative("server", starter.dir)) }))
+    for (const file of setupDefinitionActivations(project, id, directories)) {
+      if (folders.some(({ folder }) => file === folder || file.startsWith(`${folder}/`))) continue
+      const path = relative(project.root, file)
+      blocking.push({ feature: id, file: path })
+      edited.push(path)
+    }
+    for (const { directory, folder } of folders) {
       if (!existsSync(folder)) continue
       const found = starter.named === false
         ? starter.conflicts("").map(other => join(directory, relative("server", other))).filter(existsSync)

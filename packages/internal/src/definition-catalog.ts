@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 
 import { basename, dirname, relative, resolve } from "pathe"
@@ -6,6 +6,8 @@ import { basename, dirname, relative, resolve } from "pathe"
 import { generatedDirSegments } from "./build/paths.ts"
 import { internalErrorDiagnostics } from "./error-diagnostics.ts"
 import { fileErrorCode, listSourceTreeFiles } from "./source-files.ts"
+
+import type { FeatureDiscovery } from "./features.ts"
 
 const sourceFilePattern = /\.(?:c|m)?[jt]sx?$/i
 const declarationFilePattern = /\.d\.(?:c|m)?[jt]sx?$/i
@@ -114,6 +116,30 @@ export function discoverDaemons(options: { rootDir: string, serverDirs?: readonl
     createSuffixDefinitionSource("vite-suffix", [options.rootDir], daemonSuffixPattern, (root, file) => normalizeSuffixDefinitionName(root, file, daemonSuffixPattern, { stripPrefix: "src/" })),
     createDirectoryDefinitionSource("server-daemons", serverDirs, "daemons"),
   ])
+}
+
+/** The module names that Forms, Sync, and Webhooks accept directly in their server folder. */
+export function isFlatDefinitionSourceFile(name: string): boolean {
+  return /\.m?[jt]s$/.test(name) && isDefinitionSourceFile(name)
+}
+
+export function listFlatDefinitions(folder: string): Array<{ file: string, name: string }> {
+  if (!existsSync(folder) || !statSync(folder).isDirectory()) return []
+  return readdirSync(folder, { withFileTypes: true })
+    .filter(entry => entry.isFile() && isFlatDefinitionSourceFile(entry.name))
+    .map(({ name }) => ({ file: resolve(folder, name), name: name.slice(0, name.lastIndexOf(".")) }))
+}
+
+function hasFlatDefinitionFiles(folder: string): boolean {
+  return listFlatDefinitions(folder).length > 0
+}
+
+/** Files or folders that enable a feature, even when its optional package is absent. */
+export function findDefinitionActivations(discovery: FeatureDiscovery | undefined, rootDir: string, serverDirs: readonly string[]): string[] {
+  if (!discovery) return []
+  if (discovery.layout === "daemon") return discoverDaemons({ rootDir, serverDirs }).map(daemon => daemon.handler)
+  const has = discovery.layout === "database" ? hasServerDatabaseDefinitions : discovery.layout === "flat" ? hasFlatDefinitionFiles : hasDefinitionFiles
+  return serverDirs.flatMap(directory => discovery.entries.map(name => resolve(rootDir, directory, name))).filter(has)
 }
 
 const databaseExtension = /\.(?:c|m)?[jt]s$/i

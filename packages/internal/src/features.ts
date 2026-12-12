@@ -1,33 +1,22 @@
 import type { ViteHubHost, DeploymentService } from "./deployment.ts"
 import { invariant } from "./invariant.ts"
 
-/**
- * The features of the catalog. Most of them are keys of `vitehub({...})`, but a feature with `configKey: false` is not:
- * use `featureConfigKeys` for the keys of `vitehub({...})`. `vitehub add <feature>` and `vitehub status` read this list
- * before the owner package of a feature is installed, so the catalog is plain data with no owner imports.
- */
-export const featureIds = [
+/** The catalog keys that an app can set in `vitehub({...})`. */
+export const featureConfigKeys = [
   "agent",
   "auth",
   "blob",
   "browser",
   "cache",
   "channels",
-  "choices",
-  "cms",
   "comments",
   "compress",
   "connections",
   "console",
-  "content",
   "daemon",
   "database",
-  "device",
   "email",
   "env",
-  "forge",
-  "forms",
-  "gateways",
   "i18n",
   "kv",
   "mcp",
@@ -37,16 +26,28 @@ export const featureIds = [
   "realtime",
   "sandbox",
   "schedule",
+  "workflow",
+  "workspace",
+] as const
+export type FeatureConfigKey = (typeof featureConfigKeys)[number]
+
+const unkeyedFeatures = [
+  "choices",
+  "cms",
+  "content",
+  "device",
+  "forge",
+  "forms",
+  "gateways",
   "shell",
   "source",
   "sync",
   "webhooks",
-  "workflow",
-  "workspace",
 ] as const
-export type FeatureId = (typeof featureIds)[number]
-/** A feature that is a key of `vitehub({...})`. */
-export type FeatureConfigKey = Exclude<FeatureId, "choices" | "cms" | "content" | "device" | "forge" | "forms" | "gateways" | "shell" | "source" | "sync" | "webhooks">
+export type FeatureId = FeatureConfigKey | (typeof unkeyedFeatures)[number]
+
+/** The CLI lists all features in alphabetical order, including ones enabled by files or imports. */
+export const featureIds: readonly FeatureId[] = [...featureConfigKeys, ...unkeyedFeatures].sort()
 
 /** `dev` stores default Node development support. Use `featureSupport()` with the configured host for development lookups. */
 export const featureHosts = ["dev", "cloudflare", "vercel", "netlify", "deno", "node"] as const
@@ -164,8 +165,14 @@ function everywhere(driver: string, display: string, detail = noHostLimit): Reco
   return { cloudflare: support, deno: support, dev: support, netlify: support, node: support, vercel: support }
 }
 
-function feature<TId extends FeatureId>(definition: Omit<FeatureDefinition<TId>, "devPackages" | "enabledByDefault" | "implies" | "packages"> & Partial<Pick<FeatureDefinition<TId>, "devPackages" | "enabledByDefault" | "implies" | "packages">>): FeatureDefinition<TId> {
-  return { devPackages: [], enabledByDefault: false, implies: [], packages: [], ...definition }
+type DefaultFields = "devPackages" | "enabledByDefault" | "implies" | "packages"
+export interface FeatureDiscovery {
+  entries: readonly string[]
+  layout?: "flat" | "database" | "daemon"
+}
+
+type FeatureInput<K extends FeatureId> = Omit<FeatureDefinition<K>, DefaultFields | "id" | "configKey" | "enabledByDiscovery"> & Partial<Pick<FeatureDefinition<K>, DefaultFields>> & {
+  discovery?: FeatureDiscovery
 }
 
 const sourceExtensions = ["ts", "mts", "js", "mjs", "cts", "cjs"] as const
@@ -211,8 +218,8 @@ function starter(dir: string, template: (name: string) => string, options: { def
   }
 }
 
-export const features: { readonly [K in FeatureId]: FeatureDefinition<K> } = {
-  agent: feature({
+const definitions: { [K in FeatureId]: FeatureInput<K> } = {
+  agent: {
     definition: starter("server/agents", name => `import { defineAgent } from "vite-hub/agent"
 
 export default defineAgent({
@@ -220,27 +227,25 @@ export default defineAgent({
 })
 `, { folder: "agent", suffix: "agent" }),
     docs: "/docs/agents",
-    enabledByDiscovery: ["agents"],
+    discovery: { entries: ["agents"] },
     hosts: {
       ...everywhere("nitro", "Nitro"),
       deno: native("nitro", "Nitro", "Agent routes run in the Nitro output. The Agent Deno runtime is not supported on this host."),
       netlify: native("nitro", "Nitro", "Agent HTTP routes run in generated functions. `agent.invocations` is not supported, so `agent: true` fails the build. Set `agent: { invocations: false }` and configure invocations on each Agent Definition."),
     },
-    id: "agent",
     packages: ["@vite-hub/agent"],
     summary: "Agents in `server/agents/` with tools, Capabilities, channels, and invocations.",
     title: "Agent",
-  }),
-  auth: feature({
+  },
+  auth: {
     docs: "/docs/auth",
-    enabledByDiscovery: sourceFiles("auth"),
+    discovery: { entries: sourceFiles("auth") },
     hosts: everywhere("better-auth", "Better Auth"),
-    id: "auth",
     packages: ["@vite-hub/auth", "better-auth", "@better-auth/drizzle-adapter", "drizzle-orm"],
     summary: "Better Auth sign-in, sessions, and organizations, with tables that ViteHub owns.",
     title: "Auth",
-  }),
-  blob: feature({
+  },
+  blob: {
     docs: "/docs/blob",
     hosts: {
       cloudflare: native("cloudflare", "R2", "Cloudflare R2 binding or S3-compatible HTTP access."),
@@ -250,17 +255,16 @@ export default defineAgent({
       node: native("fs", "fs / S3", "Filesystem, S3-compatible, MinIO, or files-sdk drivers.", "single-host"),
       vercel: native("vercel", "Vercel Blob", "Vercel Blob through the vercel driver."),
     },
-    id: "blob",
     packages: ["@vite-hub/blob"],
     providerPackages: { driver: { s3: ["@aws-sdk/client-s3", "@aws-sdk/lib-storage", "@aws-sdk/s3-presigned-post", "@aws-sdk/s3-request-presigner"] } },
     service: "blob",
     summary: "Object storage for files and uploads, with one API on every host.",
     title: "Blob",
-  }),
-  browser: feature({
+  },
+  browser: {
     developmentOverrides: ["cloudflare", "vercel"],
     docs: "/docs/browser",
-    enabledByDiscovery: ["browsers"],
+    discovery: { entries: ["browsers"] },
     hosts: {
       cloudflare: native("cloudflare", "Browser Run", "Cloudflare Browser Run binding and provider output."),
       deno: unsupported("Browser Definitions can connect to `BROWSER_CDP_URL`, which is not tested on Deno yet."),
@@ -269,13 +273,12 @@ export default defineAgent({
       node: native("local", "Local Chromium", "Starts a Chromium on the server, from `BROWSER_EXECUTABLE_PATH`, Playwright, or the system. Install Chromium in the Docker image. `BROWSER_CDP_URL` connects to a remote Chromium.", "single-host"),
       vercel: native("cdp", "Remote CDP", "Connects to the Chromium at `BROWSER_CDP_URL`, such as Browserless or Browserbase."),
     },
-    id: "browser",
     packages: ["@vite-hub/browser"],
     service: "browser",
     summary: "Headless browser sessions for Agents and server code.",
     title: "Browser",
-  }),
-  cache: feature({
+  },
+  cache: {
     developmentOverrides: ["cloudflare", "deno", "vercel"],
     docs: "/docs/reference/config-options",
     hosts: {
@@ -286,32 +289,27 @@ export default defineAgent({
       node: native("fs-lite", "fs-lite", "`.vitehub/data/cache` on the server disk.", "single-host"),
       vercel: native("vercel", "Runtime Cache", "Vercel Runtime Cache."),
     },
-    id: "cache",
     summary: "Storage for Nitro's cache mount, used by defineCachedFunction() and defineCachedEventHandler().",
     title: "Cache",
-  }),
-  channels: feature({
+  },
+  channels: {
     docs: "/docs/channels",
-    enabledByDiscovery: ["channels"],
+    discovery: { entries: ["channels"] },
     hosts: everywhere("nitro", "Nitro"),
-    id: "channels",
     packages: ["@vite-hub/channels"],
     summary: "Chat channels such as Slack, Discord, and GitHub that deliver messages to Agents.",
     title: "Channels",
-  }),
-  choices: feature({
-    configKey: false,
+  },
+  choices: {
     docs: "/docs/choices",
     hosts: everywhere("gateways", "AI Gateways", "Runs on every host over fetch through an AI Gateway or AI SDK model."),
-    id: "choices",
     implies: [{ feature: "gateways" }],
     nextSteps: ["Call `defineChoices()` from `vite-hub/choices` with a gateway from `vite-hub/gateways` (or `wordGateway()` from `vite-hub/choices/testing` offline)."],
     packages: ["@vite-hub/choices", "@vite-hub/gateways"],
     summary: "Turn user text into validated selections over declared options for filters, facets, and command palettes.",
     title: "Choices",
-  }),
-  cms: feature({
-    configKey: false,
+  },
+  cms: {
     definition: editableContentStarter,
     docs: "/docs/cms",
     hosts: {
@@ -322,23 +320,21 @@ export default defineAgent({
       node: native("sqlite", "SQLite / libSQL + Blob", "Use SQLite or hosted libSQL with a Blob store.", "single-host"),
       vercel: explicit("database.connection", "libSQL / D1 + Vercel Blob", "Use hosted libSQL or authenticated D1 HTTP with Vercel Blob."),
     },
-    id: "cms",
     nextSteps: ["Run `vitehub database generate` to write the migration for the CMS tables. The dev server applies it on start."],
     packages: ["@vite-hub/cms", "@vite-hub/content", "zod"],
     summary: "Editable Content collections backed by Blob and Database or a GitHub repository.",
     title: "CMS",
-  }),
-  comments: feature({
+  },
+  comments: {
     docs: "/docs/comments",
-    enabledByDiscovery: ["comments.ts", "comments.mts", "comments.js", "comments.mjs"],
+    discovery: { entries: ["comments.ts", "comments.mts", "comments.js", "comments.mjs"] },
     hosts: everywhere("database", "Database"),
-    id: "comments",
     implies: [{ feature: "database" }],
     packages: ["@vite-hub/comments"],
     summary: "Comments on the app's pages, stored in a ViteHub Database.",
     title: "Comments",
-  }),
-  compress: feature({
+  },
+  compress: {
     developmentOverrides: ["cloudflare", "deno", "netlify", "vercel"],
     docs: "/docs/compress",
     hosts: {
@@ -349,30 +345,27 @@ export default defineAgent({
       node: native("server", "zstd / br / gzip", "Compresses dynamic responses on the Node server with zstd, Brotli, or gzip, handles ETag validation, and precompresses static assets during build."),
       vercel: native("host", "Edge + ETag", "Vercel compresses responses at the edge while ViteHub handles ETag validation. Set `compress: { mode: \"always\" }` to compress in the function with Brotli or gzip."),
     },
-    id: "compress",
     packages: ["@vite-hub/compress"],
     summary: "Response compression (zstd, Brotli, gzip) and ETag handling on every host.",
     title: "Compress",
-  }),
-  connections: feature({
+  },
+  connections: {
     docs: "/docs/connections",
-    enabledByDiscovery: ["connections"],
+    discovery: { entries: ["connections"] },
     hosts: everywhere("database", "Database"),
-    id: "connections",
     implies: [{ feature: "database" }],
     packages: ["@vite-hub/connections", "@vite-hub/database", "drizzle-orm"],
     summary: "OAuth and API key Connections in `server/connections/`, with grants stored in a Database.",
     title: "Connections",
-  }),
-  console: feature({
+  },
+  console: {
     docs: "/docs/console",
     hosts: everywhere("nitro", "Nitro"),
-    id: "console",
     packages: [],
     summary: "The Operations endpoint and MCP at `/_vitehub`, which the hosted Console at console.vitehub.dev and the CLI call.",
     title: "Console",
-  }),
-  daemon: feature({
+  },
+  daemon: {
     definition: starter("server/daemons", name => `import { setInterval } from "node:timers/promises"
 import { defineDaemon } from "vite-hub/daemon"
 
@@ -383,7 +376,7 @@ export default defineDaemon({
 })
 `, { suffix: "daemon" }),
     docs: "/docs/daemon",
-    enabledByDiscovery: ["daemons"],
+    discovery: { entries: ["daemons"], layout: "daemon" },
     hosts: {
       cloudflare: native("durable-object", "Durable Object", "One SQLite Durable Object `ViteHubDaemon` per Daemon runs it. Each Worker isolate calls `ensure()` once, and an alarm every 30 s starts `run()` again after a deploy or an eviction. A deploy or an eviction stops it without `onStop()`."),
       deno: unsupported("The build fails with `DAEMON_HOST_UNSUPPORTED`."),
@@ -392,16 +385,14 @@ export default defineDaemon({
       node: native("process", "process", "A Nitro plugin runs each Daemon on one server. With a Default Database, servers share the Lease `daemon:<name>` in `vitehub_leases`, so one server runs it and another takes over within about 30 s. Without one, run one server. `DAEMONS=false` keeps a server from running Daemons."),
       vercel: native("vercel-daemon", "Vercel Daemon", "A Vercel Daemon runs each Daemon in its own container on production deployments. `vitehub prepare` writes the `daemons` of `vercel.json` and `Dockerfile.vitehub`. A Database is required. Preview deployments run no Daemon."),
     },
-    id: "daemon",
     packages: ["@vite-hub/daemon"],
     summary: "Long-running server processes in `server/daemons/`, such as a stream reader, that one server runs at a time.",
     title: "Daemon",
-  }),
-  content: feature({
-    configKey: false,
+  },
+  content: {
     definition: editableContentStarter,
     docs: "/docs/content/get-started",
-    enabledByDiscovery: sourceFiles("content"),
+    discovery: { entries: sourceFiles("content") },
     hosts: {
       cloudflare: native("cloudflare", "D1 + R2", "The editable starter keeps files in R2 and refs in D1."),
       deno: explicit("database.connection", "libSQL / D1 + S3", "Use hosted libSQL or authenticated D1 HTTP and an S3-compatible Blob store."),
@@ -410,13 +401,12 @@ export default defineDaemon({
       node: native("sqlite", "SQLite / libSQL + Blob", "Use SQLite or hosted libSQL with a Blob store.", "single-host"),
       vercel: explicit("database.connection", "libSQL / D1 + Vercel Blob", "Use hosted libSQL or authenticated D1 HTTP with Vercel Blob."),
     },
-    id: "content",
     nextSteps: ["Run `vitehub database generate` to write the migration for the Content tables. The dev server applies it on start."],
     packages: ["@vite-hub/content", "@vite-hub/cms", "zod"],
     summary: "Editable Markdown documents in `server/content.ts`, with drafts and publishing.",
     title: "Content",
-  }),
-  database: feature({
+  },
+  database: {
     definition: {
       conflicts: name => [
         ...sourceFiles(`server/databases/${name}`).slice(1),
@@ -441,7 +431,7 @@ ${name === "default" ? "" : `  name: ${JSON.stringify(name)},\n`}  schema: {
     developmentOverrides: ["deno", "netlify", "vercel"],
     devPackages: ["drizzle-kit"],
     docs: "/docs/database",
-    enabledByDiscovery: ["databases"],
+    discovery: { entries: ["databases"], layout: "database" },
     hosts: {
       cloudflare: native("cloudflare", "D1", "Cloudflare D1 binding, with authenticated HTTP available for development. A PostgreSQL Database Definition connects through Hyperdrive or `connection.url`."),
       deno: explicit("database.connection", "libSQL / D1 / Postgres", "Configure hosted libSQL, D1 over authenticated HTTP, or a PostgreSQL Database Definition. No Deno-native database driver is provided."),
@@ -450,22 +440,19 @@ ${name === "default" ? "" : `  name: ${JSON.stringify(name)},\n`}  schema: {
       node: native("sqlite", "SQLite / libSQL / Postgres", "SQLite or hosted libSQL through the selected Database connection, or a PostgreSQL Database Definition. Several servers can share Postgres and migrate on start under one advisory lock.", "single-host"),
       vercel: explicit("database.connection", "libSQL / D1 / Postgres", "Configure hosted libSQL, D1 over authenticated HTTP, or a PostgreSQL Database Definition. The default local SQLite file is not supported in Vercel functions."),
     },
-    id: "database",
     packages: ["@vite-hub/database", "drizzle-orm"],
     summary: "Drizzle Databases in `server/databases/` with migrations and a local SQLite in development.",
     title: "Database",
-  }),
-  device: feature({
-    configKey: false,
+  },
+  device: {
     docs: "/docs/device",
     hosts: everywhere("browser", "IndexedDB", "Runs in the browser using IndexedDB with an in-memory fallback. No server host limit."),
-    id: "device",
     nextSteps: ["In Nuxt, set `device: { version: \"1\" }` in `vitehub` options. In Vite, call `await openDevice({ version: \"1\" })` from `vite-hub/device` before mounting the app."],
     packages: ["@vite-hub/device"],
     summary: "Stored browser reads in IndexedDB that show the last server answer immediately on reload.",
     title: "Device",
-  }),
-  email: feature({
+  },
+  email: {
     docs: "/docs/email",
     hosts: {
       cloudflare: native("cloudflare", "Cloudflare Email", "The Cloudflare Email driver is the default. Resend is also supported."),
@@ -476,31 +463,26 @@ ${name === "default" ? "" : `  name: ${JSON.stringify(name)},\n`}  schema: {
       vercel: explicit("email.driver", "Resend", "Configure the built-in Resend driver."),
     },
     developmentOverrides: ["deno", "netlify", "vercel"],
-    id: "email",
     packages: ["@vite-hub/email"],
     summary: "Send email from server code and Agents, with a development outbox.",
     title: "Email",
-  }),
-  env: feature({
+  },
+  env: {
     docs: "/docs/env",
     enabledByDefault: true,
     hosts: everywhere("nitro", "Nitro"),
-    id: "env",
     summary: "Typed environment variables and secrets, validated at build and at runtime.",
     title: "Env",
-  }),
-  forge: feature({
-    configKey: false,
+  },
+  forge: {
     docs: "/docs/forge",
     hosts: everywhere("forge", "GitHub / GitLab / Forgejo / Gitea", "Runs on every host over HTTP. Set VITEHUB_GITHUB_APP_ID and VITEHUB_GITHUB_PRIVATE_KEY (or VITEHUB_GITHUB_TOKEN) for GitHub."),
-    id: "forge",
     nextSteps: ["Set `VITEHUB_GITHUB_APP_ID` and `VITEHUB_GITHUB_PRIVATE_KEY` (or `VITEHUB_GITHUB_TOKEN`) in `.env`, then call `useForge()` from `vite-hub/forge` in server code."],
     packages: ["@vite-hub/forge"],
     summary: "One Forge identity for GitHub Apps, GitHub, GitLab, Forgejo, and Gitea providers from server env.",
     title: "Forge",
-  }),
-  forms: feature({
-    configKey: false,
+  },
+  forms: {
     definition: starter("server/forms", () => `import * as v from "valibot"
 import { defineForm } from "vite-hub/forms"
 
@@ -512,38 +494,34 @@ export default defineForm({
 })
 `, { defaultName: "contact" }),
     docs: "/docs/forms",
-    enabledByDiscovery: ["forms"],
+    discovery: { entries: ["forms"], layout: "flat" },
     hosts: everywhere("database", "Database", "Runs on every host with a ViteHub Database."),
-    id: "forms",
     implies: [{ feature: "database" }],
     nextSteps: ["Run `vitehub database generate` to write the migration for the Forms table. The dev server applies it on start."],
     packages: ["@vite-hub/forms", "valibot"],
     summary: "Validated forms in `server/forms/` with spam protection, inbox storage, and email notifications.",
     title: "Forms",
-  }),
-  gateways: feature({
-    configKey: false,
+  },
+  gateways: {
     docs: "/docs/gateways",
     hosts: {
       ...everywhere("fetch", "HTTP", "Calls the configured AI provider over fetch with server credentials. No Vite or Nitro runtime is required."),
       cloudflare: native("fetch", "HTTP", "Calls the configured AI provider over fetch. Pass Worker binding credentials explicitly for direct calls."),
     },
-    id: "gateways",
     nextSteps: ["Set your provider API key in `.env` (such as `OPENROUTER_API_KEY` or `AI_GATEWAY_API_KEY`) and import a preset from `vite-hub/gateways`."],
     packages: ["@vite-hub/gateways"],
     summary: "Shared AI gateway objects for Agents, AI SDK models, and typed `ask()` calls.",
     title: "AI Gateways",
-  }),
-  i18n: feature({
+  },
+  i18n: {
     docs: "/docs/i18n",
     hosts: everywhere("nitro", "Nitro 3", "Requires Nitro 3 with request async context: Nuxt 4.7 or newer with the nitro package, Nuxt 5, or Vite with Nitro 3. On Nuxt 4, use i18n without i18n.workspace. Nitro 2 and Nuxt before 4.7 are unsupported."),
-    id: "i18n",
     packages: ["@vite-hub/i18n"],
     requiredOptions: [{ option: "i18n.locales", detail: "Pass a nonempty JSON array of locale names or set locales in your I18n config." }],
     summary: "Messages with translation records for each locale and a locale for each request.",
     title: "I18n",
-  }),
-  kv: feature({
+  },
+  kv: {
     developmentOverrides: ["netlify"],
     docs: "/docs/kv",
     hosts: {
@@ -554,30 +532,27 @@ export default defineForm({
       node: native("fs-lite", "Redis / Postgres / fs-lite", "A table in a Postgres Default Database, else local files. Redis requires kv: { driver: 'redis' }; REDIS_URL supplies its URL on every server. Upstash with REST credentials at build time.", "single-host"),
       vercel: native("upstash", "Upstash", "Upstash Redis with KV REST credentials."),
     },
-    id: "kv",
     packages: ["@vite-hub/kv"],
     providerPackages: { driver: { upstash: ["@upstash/redis"] } },
     summary: "Key-value storage with one API on every host.",
     title: "KV",
-  }),
-  mcp: feature({
+  },
+  mcp: {
     docs: "/docs/mcp",
     hosts: everywhere("nitro", "Nitro"),
-    id: "mcp",
     packages: ["@vite-hub/mcp"],
     requiredOptions: [{ option: "mcp.auth", detail: "Choose an access mode when Auth is disabled. With Auth enabled, MCP requires sign-in by default. The optional mode requires Auth and lets anyone call public tools. Set false only when anyone may call every tool." }],
     summary: "The app's own MCP server, with one tool per file in `server/mcp/tools/`.",
     title: "MCP server",
-  }),
-  observability: feature({
+  },
+  observability: {
     docs: "/docs/agents/observability",
     hosts: everywhere("evlog", "Evlog"),
-    id: "observability",
     packages: ["evlog"],
     summary: "Request logs through Evlog, the logs that the Console reads, and Agent telemetry with a service name.",
     title: "Observability",
-  }),
-  queue: feature({
+  },
+  queue: {
     definition: starter("server/queues", name => `import { defineQueue } from "vite-hub/queue"
 
 export default defineQueue<{ id: string }>({
@@ -587,7 +562,7 @@ export default defineQueue<{ id: string }>({
 })
 `, { suffix: "queue" }),
     docs: "/docs/queue",
-    enabledByDiscovery: ["queues"],
+    discovery: { entries: ["queues"] },
     hosts: {
       cloudflare: native("cloudflare", "Queues", "Cloudflare Queues bindings and consumers."),
       deno: unsupported("No Deno Queue driver is provided."),
@@ -596,14 +571,13 @@ export default defineQueue<{ id: string }>({
       node: native("local", "Postgres / local driver", "With a Postgres Default Database, the postgres driver keeps jobs in Postgres and every instance runs them. Else the local driver keeps jobs on the disk of one host.", "single-host"),
       vercel: native("vercel", "Vercel Queues", "Vercel Queues callbacks and runtime client."),
     },
-    id: "queue",
     packages: ["@vite-hub/queue"],
     providerPackages: { driver: { postgres: ["postgres"] } },
     service: "queue",
     summary: "Background jobs in `server/queues/` with retries and delivery on every supported host.",
     title: "Queue",
-  }),
-  rateLimit: feature({
+  },
+  rateLimit: {
     developmentOverrides: ["cloudflare"],
     docs: "/docs/rate-limit",
     hosts: {
@@ -614,13 +588,12 @@ export default defineQueue<{ id: string }>({
       node: native("memory", "memory, or KV", "Without KV, each process counts alone. With KV on, ViteHub selects the kv provider, which shares the counts when KV uses Redis or a Postgres Database.", "process-local"),
       vercel: native("kv", "KV (Upstash)", "Counts in the default KV store, which is Upstash Redis on Vercel, with one atomic increment for each request. Every function instance shares the counts. `rateLimit: true` turns KV on, which reads `KV_REST_API_URL` and `KV_REST_API_TOKEN`."),
     },
-    id: "rateLimit",
     packages: ["@vite-hub/rate-limit"],
     service: "rateLimit",
     summary: "Rate limits in `server/rate-limits/` that protect routes and Agent tools.",
     title: "Rate Limit",
-  }),
-  realtime: feature({
+  },
+  realtime: {
     definition: starter("server/realtime", name => `import { defineRealtime } from "vite-hub/realtime"
 
 export default defineRealtime({
@@ -630,7 +603,7 @@ export default defineRealtime({
 `),
     developmentOverrides: ["cloudflare", "deno", "netlify", "vercel"],
     docs: "/docs/realtime",
-    enabledByDiscovery: ["realtime"],
+    discovery: { entries: ["realtime"] },
     hosts: {
       cloudflare: native("cloudflare", "Durable Objects", "Cloudflare Durable Objects run the production rooms."),
       deno: unsupported("Realtime has no distributed Deno driver, and process memory is rejected for the Deno host."),
@@ -639,13 +612,12 @@ export default defineRealtime({
       node: native("node", "Postgres or Redis", "Each instance keeps its rooms in memory and shares them through Redis with REDIS_URL or a Redis KV_URL, else Postgres on a Postgres Default Database. Without either, rooms stay in one process."),
       vercel: native("node", "Redis or Postgres", "Vercel Functions serve the WebSockets, and each function instance shares its rooms through Redis with REDIS_URL or the Redis KV_URL of Upstash, else Postgres with REALTIME_POSTGRES_URL or a Postgres Default Database. Without either, the server fails instead of keeping rooms in one instance. A connection closes at the maximum duration of the function, and the client reconnects."),
     },
-    id: "realtime",
     packages: ["@vite-hub/realtime"],
     service: "realtime",
     summary: "Shared rooms with presence and Yjs documents.",
     title: "Realtime",
-  }),
-  sandbox: feature({
+  },
+  sandbox: {
     developmentOverrides: ["cloudflare", "vercel"],
     docs: "/docs/sandbox",
     hosts: {
@@ -656,13 +628,12 @@ export default defineRealtime({
       node: native("container", "Docker", "Each run starts a Docker container on the daemon that the `docker` CLI reaches. In the generated Docker image, mount `/var/run/docker.sock` or set `DOCKER_HOST`. `sandbox: { tasks: { driver: \"vercel\" } }` uses Vercel Sandbox instead.", "single-host"),
       vercel: native("vercel", "Vercel Sandbox", "Vercel Sandbox execution provider."),
     },
-    id: "sandbox",
     packages: ["@vite-hub/sandbox"],
     service: "sandbox",
     summary: "Sandbox Tasks in `server/sandbox-tasks/`. Each run starts an isolated Cloudflare Sandbox, Vercel Sandbox, or Docker container.",
     title: "Sandbox",
-  }),
-  schedule: feature({
+  },
+  schedule: {
     definition: starter("server/schedules", name => `import { defineSchedule } from "vite-hub/schedule"
 
 export default defineSchedule({
@@ -674,7 +645,7 @@ export default defineSchedule({
 `, { suffix: "schedule" }),
     developmentOverrides: ["cloudflare", "netlify", "vercel"],
     docs: "/docs/schedule",
-    enabledByDiscovery: ["schedules"],
+    discovery: { entries: ["schedules"] },
     hosts: {
       cloudflare: native("cloudflare", "Cron triggers", "Cloudflare scheduled events and Nitro Provider Wake."),
       deno: native("deno", "Deno.cron", "`Deno.cron` output that the generated `.output/main.ts` loads before the Nitro server."),
@@ -683,37 +654,31 @@ export default defineSchedule({
       node: native("process", "process", "Process runtime in the server process. `schedule: true` uses it. Set `providerOutput: false` to wake Schedules yourself. With a Postgres or remote libSQL Default Database, servers claim occurrences in `vitehub_leases`. A run can repeat if its lease expires. Without a shared lease store, run one server.", "single-host"),
       vercel: native("vercel", "Vercel Cron", "Vercel Cron Jobs provider output."),
     },
-    id: "schedule",
     packages: ["@vite-hub/schedule"],
     summary: "Cron Schedules in `server/schedules/` that run on the host's scheduler.",
     title: "Schedule",
-  }),
-  shell: feature({
-    configKey: false,
+  },
+  shell: {
     docs: "/docs/shell",
     hosts: everywhere("just-bash", "Just Bash / Sandbox", "Just Bash runs in the server process on every host with no OS processes. Pass a Sandbox to `sandboxShell()` on hosts that support Sandbox."),
-    id: "shell",
     nextSteps: ["Call `useShell({ workspace, commands })` from `vite-hub/shell` with an explicit command allowlist and limits."],
     packages: ["@vite-hub/shell"],
     summary: "Bounded server shell execution over Workspaces with explicit command, output, and timeout limits.",
     title: "Shell",
-  }),
-  source: feature({
-    configKey: false,
+  },
+  source: {
     definition: starter("server/sources", name => `import { glob } from "vite-hub/source"
 
 export default glob({ include: ${JSON.stringify(`${name}/**/*.md`)} })
 `, { defaultName: "docs" }),
     docs: "/docs/source",
-    enabledByDiscovery: ["sources"],
+    discovery: { entries: ["sources"] },
     hosts: everywhere("source", "Source", "Runs on every host. Local file and glob loaders bundle literal matches at build time; GitHub and MCP loaders read over the network."),
-    id: "source",
     packages: [],
     summary: "Read-only file, GitHub, and MCP Sources in `server/sources/` with typed retrieval.",
     title: "Source",
-  }),
-  sync: feature({
-    configKey: false,
+  },
+  sync: {
     definition: starter("server/sync", (name) => {
       const camelName = name.replace(/-+([a-z0-9])?/gu, (_, char?: string) => char?.toUpperCase() ?? "")
       const varName = /^(?:\d|(?:arguments|await|break|case|catch|class|const|continue|debugger|default|defineSync|delete|do|else|enum|eval|export|extends|false|finally|for|function|if|implements|import|in|instanceof|interface|let|new|null|package|private|protected|public|return|sqliteTable|static|super|switch|text|this|throw|true|try|typeof|var|void|while|with|yield)$)/u.test(camelName)
@@ -735,17 +700,15 @@ export default defineSync({
 `
     }, { defaultName: "todos" }),
     docs: "/docs/sync",
-    enabledByDiscovery: ["sync"],
+    discovery: { entries: ["sync"], layout: "flat" },
     hosts: everywhere("database", "SQLite / libSQL / D1", "Requires a SQLite, libSQL, or D1 Default Database. Postgres tables are not supported."),
-    id: "sync",
     implies: [{ feature: "database" }],
     nextSteps: ["Run `vitehub database generate` to write the migration, then `vitehub database migrate` to apply it."],
     packages: ["@vite-hub/sync"],
     summary: "Local-first synced SQLite tables in `server/sync/` with offline writes and server-enforced row scope.",
     title: "Sync",
-  }),
-  webhooks: feature({
-    configKey: false,
+  },
+  webhooks: {
     definition: starter("server/webhooks", (name) => {
       const envPrefix = `${/^\d/u.test(name) ? "_" : ""}${name.replaceAll("-", "_").toUpperCase()}`
       return `import { defineWebhook } from "vite-hub/webhooks"
@@ -757,19 +720,18 @@ export default defineWebhook({
 `
     }, { defaultName: "notify" }),
     docs: "/docs/webhooks",
-    enabledByDiscovery: ["webhooks"],
+    discovery: { entries: ["webhooks"], layout: "flat" },
     hosts: {
       ...everywhere("queue", "Queue + Database", "Stores deliveries in a SQLite Default Database and sends them through Queue."),
       deno: unsupported("Webhooks requires Queue. No Deno Queue driver is provided."),
     },
-    id: "webhooks",
     implies: [{ feature: "database" }, { feature: "queue" }],
     nextSteps: ["Run `vitehub database generate` to write the migration for the Webhooks tables. The dev server applies it on start."],
     packages: ["@vite-hub/webhooks"],
     summary: "Signed outgoing webhooks in `server/webhooks/` with retries and durable debounce.",
     title: "Webhooks",
-  }),
-  workflow: feature({
+  },
+  workflow: {
     definition: starter("server/workflows", () => `import { defineWorkflow } from "vite-hub/workflow"
 
 export default defineWorkflow<{ id: string }>({
@@ -779,7 +741,7 @@ export default defineWorkflow<{ id: string }>({
 })
 `, { folder: "index", suffix: "workflow" }),
     docs: "/docs/workflows",
-    enabledByDiscovery: ["workflows"],
+    discovery: { entries: ["workflows"] },
     hosts: {
       cloudflare: native("cloudflare", "CF Workflows", "Cloudflare Workflows provider."),
       deno: explicit("workflow.driver", "OpenWorkflow", "Set `workflow.driver` to \"openworkflow\" with `workflow.postgres.url`, and start its worker. A build without a driver fails."),
@@ -794,15 +756,14 @@ export default defineWorkflow<{ id: string }>({
       },
       vercel: native("vercel", "Vercel Workflow", "Vercel Workflow provider and Workflow DevKit output."),
     },
-    id: "workflow",
     packages: ["@vite-hub/workflow"],
     summary: "Durable Workflows in `server/workflows/` with steps and driver retries.",
     title: "Workflow",
-  }),
-  workspace: feature({
+  },
+  workspace: {
     developmentOverrides: ["cloudflare", "deno", "netlify", "vercel"],
     docs: "/docs/workspace",
-    enabledByDiscovery: ["workspaces"],
+    discovery: { entries: ["workspaces"] },
     hosts: {
       cloudflare: native("memory", "Artifacts / GitHub", "Memory by default, or Cloudflare Artifacts beta and GitHub for durable state.", "process-local"),
       deno: explicit("workspace.store", "GitHub", "Select the GitHub Workspace Store explicitly for durable state."),
@@ -817,15 +778,32 @@ export default defineWorkflow<{ id: string }>({
         }],
       },
     },
-    id: "workspace",
     packages: ["@vite-hub/workspace"],
     summary: "File workspaces that Agents read and edit, backed by local, Blob, or GitHub stores.",
     title: "Workspace",
-  }),
+  },
 }
 
-/** The features that are keys of `vitehub({...})`: every feature except the ones with `configKey: false`. */
-export const featureConfigKeys: readonly FeatureConfigKey[] = featureIds.filter((id): id is FeatureConfigKey => features[id].configKey !== false)
+type FeatureCatalog = { readonly [K in FeatureId]: FeatureDefinition<K> }
+
+export function featureDiscovery(id: FeatureId): FeatureDiscovery | undefined {
+  return definitions[id].discovery
+}
+
+// SAFETY: Each feature ID is paired with the definition at the same key, and the defaults fill its optional fields.
+export const features: FeatureCatalog = Object.fromEntries(featureIds.map((id) => {
+  const { discovery, ...definition } = definitions[id]
+  return [id, {
+    devPackages: [],
+    enabledByDefault: false,
+    implies: [],
+    packages: [],
+    ...definition,
+    id,
+    ...(discovery && { enabledByDiscovery: discovery.entries }),
+    ...(unkeyedFeatures.some(key => key === id) && { configKey: false }),
+  }]
+})) as FeatureCatalog
 
 /** Packages needed by a feature, its provider, and its enabled feature integrations. */
 export function featurePackages(id: FeatureId, value: unknown, host: ViteHubHost | "unknown", enabled: readonly FeatureId[] = []): string[] {

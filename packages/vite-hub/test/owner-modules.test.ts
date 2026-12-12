@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { beforeEach, expect, it, vi } from "vitest"
 import { resolveConfig } from "vite"
 
-import { optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin } from "../src/internal/owner-modules.ts"
+import { commentsOffPlugin, optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin } from "../src/internal/owner-modules.ts"
 import { assertFeaturePackages } from "../src/internal/optional-owners.ts"
 
 vi.mock("../src/internal/optional-owners.ts", async importOriginal => ({
@@ -105,8 +105,29 @@ it("checks Sync and Webhooks together with their Database owner", async () => {
   try {
     await mkdir(join(root, "server/sync"), { recursive: true })
     await mkdir(join(root, "server/webhooks"), { recursive: true })
+    await writeFile(join(root, "server/sync/todos.ts"), "export default {}\n")
+    await writeFile(join(root, "server/webhooks/stripe.mjs"), "export default {}\n")
     await resolveConfig({ configFile: false, root, plugins: [optionalOwnerEntriesPlugin()] }, "build")
     expect(assertFeaturePackages).toHaveBeenLastCalledWith(["sync", "database", "webhooks"], {}, false)
+  }
+  finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it("checks no package for folders and files that the Forms, Sync, Webhooks, and Comments owners ignore", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vitehub-optional-ignored-"))
+  try {
+    await mkdir(join(root, "server/forms/nested"), { recursive: true })
+    await mkdir(join(root, "server/sync"), { recursive: true })
+    await mkdir(join(root, "server/webhooks"), { recursive: true })
+    await writeFile(join(root, "server/forms/nested/contact.ts"), "export default {}\n")
+    await writeFile(join(root, "server/forms/contact.cts"), "export default {}\n")
+    await writeFile(join(root, "server/sync/todos.test.ts"), "export default {}\n")
+    await writeFile(join(root, "server/webhooks/stripe.d.ts"), "export {}\n")
+    await writeFile(join(root, "server/comments.cjs"), "export default {}\n")
+    await resolveConfig({ configFile: false, root, plugins: [optionalOwnerEntriesPlugin(), commentsOffPlugin()] }, "build")
+    expect(assertFeaturePackages).toHaveBeenLastCalledWith([], {}, false)
   }
   finally {
     await rm(root, { recursive: true, force: true })

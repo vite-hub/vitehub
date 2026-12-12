@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs"
-import { readdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { join, relative } from "node:path"
 
 import { describe, expect, it } from "vitest"
@@ -784,6 +784,25 @@ describe("vitehub remove", () => {
     expect(forced.exitCode, JSON.stringify(forced.json.error)).toBe(0)
     expect(forced.json.kept).toEqual([])
     expect(await readFile(join(root, "vite.config.ts"), "utf8")).toBe(viteConfig(`{ host: "node", comments: false }`))
+  })
+
+  it("keeps a suffix Daemon file, and writes false only with --force", async () => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "node" }`) })
+    expect((await add(["daemon", "--name", "poller", "--no-install"], root)).exitCode).toBe(0)
+    await mkdir(join(root, "src"))
+    await writeFile(join(root, "src/mirror.daemon.ts"), "export default {}\n")
+
+    const refused = await remove(["daemon", "--dry-run"], root)
+    expect(refused.exitCode, JSON.stringify(refused.json.error)).toBe(3)
+    expect(refused.json.references).toEqual([{ feature: "daemon", file: "src/mirror.daemon.ts" }])
+
+    const forced = await remove(["daemon", "--yes", "--force", "--no-uninstall"], root)
+    expect(forced.exitCode, JSON.stringify(forced.json.error)).toBe(0)
+    expect(forced.json.kept).toEqual([{ path: "src/mirror.daemon.ts", reason: "edited" }])
+    expect(existsSync(join(root, "src/mirror.daemon.ts"))).toBe(true)
+    expect(existsSync(join(root, "server/daemons/poller.ts"))).toBe(false)
+    expect(await readFile(join(root, "vite.config.ts"), "utf8")).toBe(viteConfig(`{ host: "node", daemon: false }`))
+    expect(await enabled(root, "daemon")).toBe("off")
   })
 
   it.each([

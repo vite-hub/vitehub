@@ -205,6 +205,30 @@ describe("vitehub status", () => {
     }
   })
 
+  it("finds a Daemon suffix below a custom Vite root without evaluating it", async () => {
+    const root = await createProject({
+      "app/src/poller.daemon.ts": 'throw new Error("must not load discovery files")',
+      "package.json": pnpmManifest,
+      "vite.config.ts": 'import { vitehub } from "vite-hub"; export default { root: "app", plugins: [vitehub()] }',
+    })
+    const { json } = await runSetup<SetupStatus>(["status", "--json"], root)
+    expect(feature(json, "daemon")).toMatchObject({ enabled: "on", reason: "default" })
+  })
+
+  it.each([
+    ["site/src/poller.daemon.ts", "on"],
+    ["src/poller.daemon.ts", "off"],
+  ])("scans only the Nuxt root for Daemon suffixes in %s", async (file, enabled) => {
+    const root = await createProject({
+      [file]: 'throw new Error("must not load discovery files")',
+      "nuxt.config.ts": 'export default defineNuxtConfig({ modules: ["vite-hub/nuxt"], rootDir: "site" })',
+      "site/package.json": pnpmManifest,
+      "package.json": pnpmManifest,
+    })
+    const { json } = await runSetup<SetupStatus>(["status", "--json"], root)
+    expect(feature(json, "daemon")).toMatchObject({ enabled, reason: "default" })
+  })
+
   it.each([
     [`srcDir: "src"`, "server/comments.ts", "on"],
     [`srcDir: "src"`, "src/server/comments.ts", "off"],
