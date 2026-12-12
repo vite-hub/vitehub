@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs"
 import { glob, readFile, writeFile } from "node:fs/promises"
 
+import { isRecord } from "@vite-hub/internal/object"
 import { dirname, join, relative } from "pathe"
 import semver from "semver"
 
@@ -8,16 +9,18 @@ import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 import { setupDiff } from "./add.ts"
 import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { detectPackageManager, setupLockfiles } from "./project.ts"
+import { noteUpdate, updateImpact } from "./update-impact.ts"
 
 import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
 import type { SetupChange } from "./add.ts"
 import type { SetupPackageManager } from "./project.ts"
-import { isRecord } from "@vite-hub/internal/object"
+import type { AffectedPackages, UpdateImpact } from "./update-impact.ts"
 
-const usage = "vitehub update [--preview <commit>] [--dry-run] [--no-install] [--json]"
+const usage = "vitehub update [--preview <commit>] [--dry-run] [--fix] [--no-install] [--json]"
 
 export interface SetupUpdateArgs {
   dryRun: boolean
+  fix?: boolean
   help: boolean
   install: boolean
   json: boolean
@@ -34,6 +37,7 @@ export interface SetupUpdatePlan {
   root: string
   /** Each ViteHub package that the project names, with the specifier it now uses. */
   packages: Readonly<Record<string, string>>
+  breakingChanges: readonly UpdateImpact[]
   changes: readonly Pick<SetupChange, "diff" | "kind" | "path">[]
   install: { command: string }
 }
@@ -284,6 +288,7 @@ export function readUpdateArgs(args: readonly string[]): SetupUpdateArgs {
     const arg = args[index]!
     if (arg === "--json") parsed.json = true
     else if (arg === "--dry-run") parsed.dryRun = true
+    else if (arg === "--fix") parsed.fix = true
     else if (arg === "--no-install") parsed.install = false
     else if (arg === "-h" || arg === "--help") parsed.help = true
     else if (arg === "--preview" || arg.startsWith("--preview=")) {
@@ -333,7 +338,7 @@ interface PlannedUpdate {
 }
 
 /** Plans the update: finds every ViteHub specifier, resolves the target, and computes the new files. Writes nothing. */
-export async function planSetupUpdate(rootDir: string, args: Pick<SetupUpdateArgs, "preview">, context: Pick<ViteHubCliContext, "env" | "fetch">): Promise<PlannedUpdate> {
+export async function planSetupUpdate(rootDir: string, args: Pick<SetupUpdateArgs, "preview" | "fix">, context: Pick<ViteHubCliContext, "env" | "fetch">): Promise<PlannedUpdate> {
   const root = await workspaceRoot(rootDir)
   const rootManifestFile = join(root, "package.json")
   if (!existsSync(rootManifestFile)) throw cliErrorDiagnostics.SETUP_NOT_A_PROJECT({ root })
@@ -373,13 +378,17 @@ export async function planSetupUpdate(rootDir: string, args: Pick<SetupUpdateArg
     return specifier
   }
   const files: WorkspaceFile[] = []
+  const affected: AffectedPackages = new Map()
   for (const manifest of manifests) {
+    const directory = dirname(manifest.path)
     const direct = new Map<string, string>()
     for (const field of dependencyFields) {
       const dependencies = manifest.value[field]
       if (!isRecord(dependencies)) continue
       for (const [name, value] of Object.entries(dependencies)) {
-        if (isViteHubPackage(name) && typeof value === "string" && isReplaceable(value) && !missing.includes(name)) direct.set(name, nextSpecifier(name, value, "dependency", resolved))
+        if (!isViteHubPackage(name) || typeof value !== "string" || missing.includes(name)) continue
+        await noteUpdate(affected, directory, name, value, resolved.versions.get(name))
+        if (isReplaceable(value)) direct.set(name, nextSpecifier(name, value, "dependency", resolved))
       }
     }
     let edited = false
@@ -397,9 +406,12 @@ export async function planSetupUpdate(rootDir: string, args: Pick<SetupUpdateArg
     const after = updateWorkspaceYaml(yamlBefore ?? "", next, { preview: !!args.preview })
     files.push({ after, before: yamlBefore ?? "", path: yamlFile })
   }
+  const { impacts, edits } = await updateImpact(root, affected, !!args.fix)
+  files.push(...edits)
   const changed = files.filter(file => file.after !== file.before)
   const installArgs = updateInstallArgs(packageManager, folders.length > 1)
   const plan: SetupUpdatePlan = {
+    breakingChanges: impacts,
     changes: changed.map((file) => {
       const path = relative(root, file.path)
       return { diff: setupDiff(path, file.before, file.after), kind: file.before ? "patch" : "create", path }
@@ -426,6 +438,12 @@ async function runUpdate(args: string[], context: ViteHubCliContext): Promise<nu
       return setupExitCodes.done
     }
     const { files, installArgs, packageManager, plan } = await planSetupUpdate(context.rootDir, parsed, context)
+    if (!parsed.json) {
+      for (const change of plan.breakingChanges) {
+        const action = !change.fixable ? "Review manually." : parsed.fix ? "Included in the update." : parsed.dryRun ? "Use --fix to apply." : "Source unchanged."
+        context.stdout.write(`${change.path}:${change.line} ${change.message} ${action}\n`)
+      }
+    }
     if (parsed.dryRun || plan.status === "unchanged") {
       if (parsed.json) writeSetupJson(context, plan)
       else if (plan.status === "unchanged") context.stdout.write(`ViteHub packages already use ${targetLabel(plan.target)}. Nothing to change.\n`)
@@ -457,7 +475,7 @@ async function runUpdate(args: string[], context: ViteHubCliContext): Promise<nu
 }
 
 export const updateCommand: ViteHubCliCommand = {
-  description: "Move vite-hub and every @vite-hub/* package to the latest npm release, or to one pkg.pr.new build with --preview <commit>. Edits dependencies, overrides, and catalogs in every package of the workspace, then installs. Does not load the project config.",
+  description: "Move vite-hub and every @vite-hub/* package to the latest npm release, or to one pkg.pr.new build with --preview <commit>. Edits dependencies, overrides, and catalogs in every package of the workspace, then installs. Use --fix to include safe source edits. Does not load the project config.",
   name: "update",
   run: runUpdate,
   usage,
