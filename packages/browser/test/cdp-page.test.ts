@@ -1129,4 +1129,71 @@ describe("CDP page", () => {
     await expect(runInNewContext(evaluations[0]?.[1]?.expression ?? "")).resolves.toBe(20)
     await expect(runInNewContext(evaluations[1]?.[1]?.expression ?? "")).resolves.toBe(30)
   })
+
+  it("serializes quoted and numeric shorthand methods alongside identifier methods and arrow functions", async () => {
+    const fake = fakeClient()
+    const { page } = await attachCDPPage(fake.client)
+    const scripts = {
+      "a b"(value: number) { return value + 1 },
+      async "c d"(value: number) { return value + 2 },
+      0(value: number) { return value + 3 },
+      async 1.5(value: number) { return value + 4 },
+      plain(value: number) { return value + 5 },
+    }
+    const arrow = (value: number) => value + 6
+
+    await page.evaluate(scripts["a b"], 10)
+    await page.evaluate(scripts["c d"], 10)
+    await page.evaluate(scripts[0], 10)
+    await page.evaluate(scripts[1.5], 10)
+    await page.evaluate(scripts.plain, 10)
+    await page.evaluate(arrow, 10)
+
+    const expressions = fake.send.mock.calls
+      .filter(([method]) => method === "Runtime.evaluate")
+      .map(([, params]) => params?.expression ?? "")
+
+    expect(runInNewContext(expressions[0]!)).toBe(11)
+    await expect(runInNewContext(expressions[1]!)).resolves.toBe(12)
+    expect(runInNewContext(expressions[2]!)).toBe(13)
+    await expect(runInNewContext(expressions[3]!)).resolves.toBe(14)
+    expect(runInNewContext(expressions[4]!)).toBe(15)
+    expect(runInNewContext(expressions[5]!)).toBe(16)
+  })
+
+  it("keeps the shorthand method receiver for evaluation and init scripts", async () => {
+    const fake = fakeClient()
+    const { page } = await attachCDPPage(fake.client)
+    const scripts = {
+      factorial(value: number): number {
+        return value <= 1 ? 1 : value * this.factorial(value - 1)
+      },
+      "a b"(value: number): number {
+        return value <= 1 ? 1 : value * this["a b"](value - 1)
+      },
+    }
+
+    await page.evaluate(scripts.factorial, 5)
+    await page.addInitScript(scripts["a b"], 5)
+
+    const evaluation = fake.send.mock.calls.find(([method]) => method === "Runtime.evaluate")
+    const init = fake.send.mock.calls.find(([method]) => method === "Page.addScriptToEvaluateOnNewDocument")
+    expect(runInNewContext(evaluation?.[1]?.expression ?? "")).toBe(120)
+    expect(runInNewContext(init?.[1]?.source ?? "")).toBe(120)
+  })
+
+  it.each([
+    ['"a b" /* label */ (value) { return value + 1 }', '"a b"'],
+    ["async /* label */ 0 // parameters\n (value) { return value + 1 }", "0"],
+    ["plain /* label */ (value) { return value + 1 }", '"plain"'],
+  ])("serializes shorthand methods with comments: %s", async (source, key) => {
+    const fake = fakeClient()
+    const { page } = await attachCDPPage(fake.client)
+    const script = runInNewContext(`({${source}})[${key}]`) as (value: number) => number | Promise<number>
+
+    await page.evaluate(script, 10)
+
+    const evaluation = fake.send.mock.calls.find(([method]) => method === "Runtime.evaluate")
+    expect(await runInNewContext(evaluation?.[1]?.expression ?? "")).toBe(11)
+  })
 })

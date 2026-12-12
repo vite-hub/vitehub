@@ -1466,11 +1466,12 @@ export async function statVirtualSourcePath(
   }
 }
 
-export async function searchMaterializedStore(store: WorkspaceStore, query: WorkspaceSearchQuery): Promise<WorkspaceSearchHit[]> {
+export async function searchMaterializedStore(store: WorkspaceStore, query: WorkspaceSearchQuery, seenHits: Set<string>): Promise<WorkspaceSearchHit[]> {
   const limit = query.limit ?? 100
   const result: WorkspaceSearchHit[] = []
-  const entries = query.paths?.length
-    ? (await Promise.all(query.paths.map(async (path) => {
+  const normalizedPaths = query.paths?.map(path => normalizeWorkspacePath(path))
+  const entries = normalizedPaths?.length && !normalizedPaths.includes("")
+    ? (await Promise.all([...new Set(normalizedPaths)].map(async (path) => {
         const [stat, nested] = await Promise.all([
           store.stat(path),
           store.glob(`${path}/**/*`),
@@ -1482,12 +1483,14 @@ export async function searchMaterializedStore(store: WorkspaceStore, query: Work
       }))).flat()
     : await store.glob("**/*")
 
+  const seen = new Set<string>()
   for (const entry of entries) {
-    if (entry.type !== "file") continue
+    if (entry.type !== "file" || seen.has(entry.path)) continue
+    seen.add(entry.path)
     const file = await store.readFile(entry.path)
     if (!file) continue
     const text = isWorkspaceBytes(file.content) ? new TextDecoder().decode(file.content) : file.content
-    result.push(...searchText(entry.path, text, { ...query, limit: limit - result.length }))
+    result.push(...searchText(entry.path, text, { ...query, limit: limit - result.length }, seenHits))
     if (result.length >= limit) break
   }
 
