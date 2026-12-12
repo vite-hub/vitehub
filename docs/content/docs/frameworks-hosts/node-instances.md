@@ -254,21 +254,19 @@ Each instance opens its own connections:
 | One `LISTEN` connection on the Database client | 1 | Queue wake-ups and Realtime messages share it. With `driver: 'node-postgres'`, Queue wake-ups use a connection of their own |
 | The Realtime room lock pool, when using Postgres | Up to 3 | Locks held while rooms open and save |
 | The OpenWorkflow pool | Up to 10 | Workflow runs |
-| At start | Up to 2 more, for a short time | The OpenWorkflow schema setup |
 
 Budget for up to 24 connections per instance with all stores on the Default
-Database, plus the temporary setup connections. `REALTIME_POSTGRES_URL` adds a
+Database. `REALTIME_POSTGRES_URL` adds a
 pool of 6 and a dedicated `LISTEN` connection, and `QUEUE_POSTGRES_URL` adds a
 pool of 10 and a dedicated `LISTEN` connection. Leave room for other clients
 and for Postgres's reserved connections. Do not add `max` to the URL to size
 the postgres.js pool: postgres.js reads it as text and opens only one connection.
 
 A pooler in transaction mode, such as PgBouncer, does not keep a `LISTEN`
-connection. Use Redis for Realtime behind it. The OpenWorkflow schema setup
-needs two connections at once. If the second connection is unavailable, the
-server reports the setup failure and retries before starting the worker. Raise
-the pool size, or set up the schema once through a direct connection and then
-set `workflow: { postgres: { runMigrations: false } }`.
+connection. Use Redis for Realtime behind it. OpenWorkflow schema setup needs
+a direct or session-pooled connection. If the app uses a transaction pooler,
+[set up or upgrade the schema separately](/docs/workflows/configure#upgrade-openworkflow-storage)
+and set `workflow: { postgres: { runMigrations: false } }` on the app.
 
 ## Redis is optional
 

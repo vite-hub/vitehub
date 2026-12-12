@@ -147,3 +147,41 @@ Without `driver`, ViteHub picks the driver of the host:
 | `remote` | OpenWorkflow | `false` | Lets `vite dev` use the configured Postgres instead of the local SQLite file. |
 
 [Hosts](/docs/workflows/hosts) tells how each driver works, and how OpenWorkflow picks its storage.
+
+## Upgrade OpenWorkflow storage
+
+OpenWorkflow 0.12 changes the schema for existing Postgres and SQLite stores.
+If you set `runMigrations: false`, apply the migrations before starting any
+app or worker that uses 0.12. Stop the old app instances and workers and back
+up the database first.
+
+From a Node project with `openworkflow@0.12.0` installed, run the snippet for
+your store once with `node migrate.mjs`. Use the same database, Postgres
+schema, and namespace as your app. For Postgres, use a direct or session-pooled
+URL: the migrator holds an advisory lock on one session, so a transaction
+pooler is not safe for setup.
+
+```js [migrate.mjs (Postgres)]
+import { BackendPostgres } from 'openworkflow/postgres'
+
+const backend = await BackendPostgres.connect(process.env.OPENWORKFLOW_POSTGRES_URL, {
+  schema: process.env.OPENWORKFLOW_SCHEMA || 'openworkflow',
+  namespaceId: process.env.OPENWORKFLOW_NAMESPACE_ID || 'production',
+  runMigrations: true,
+})
+await backend.stop()
+```
+
+```js [migrate.mjs (SQLite)]
+import { BackendSqlite } from 'openworkflow/sqlite'
+
+const backend = BackendSqlite.connect(process.env.OPENWORKFLOW_SQLITE_PATH, {
+  namespaceId: process.env.OPENWORKFLOW_NAMESPACE_ID || 'production',
+  runMigrations: true,
+})
+await backend.stop()
+```
+
+Set the URL or file path before running the script. After it exits successfully,
+start the updated app instances and workers with their usual configuration,
+including `runMigrations: false` if you manage migrations separately.

@@ -199,6 +199,8 @@ const worker = await startOpenWorkflowWorker();
 
 `startOpenWorkflowWorker()` installs `SIGINT` and `SIGTERM` handlers. If the host owns shutdown, await `worker.stop()` there. The worker runs the Workflows of the build registry, so give it the same storage as the servers. `installWorkflowRuntime()` is your own file that calls `setWorkflowRuntimeConfig()` and `setWorkflowRuntimeRegistry()` from `@vite-hub/workflow/runtime/state` with the same driver config and registry as the build.
 
+If you disabled automatic migrations, [upgrade the OpenWorkflow storage schema](https://vitehub.dev/docs/workflows/configure#upgrade-openworkflow-storage) before starting app instances or workers that use OpenWorkflow 0.12. Use a direct or session-pooled Postgres URL for setup.
+
 ## Add a Workflow from another plugin
 
 A package can add a Workflow Definition from its Vite plugin, so the app needs no file in `server/workflows/`. Put the entry in `vitehub.workflows`:

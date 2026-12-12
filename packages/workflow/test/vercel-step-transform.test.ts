@@ -368,8 +368,9 @@ describe("a compiled Workflow on the Workflow DevKit local world", { timeout: 12
 
   it("retries with backoff past the default limit, memoizes steps, sleeps, and buffers events", async () => {
     const run = await start(workflowId("main"), [{ payload: { email: "ada@example.com" } }])
-    await wakeNextSleep(run.runId)
+    await until(async () => (await openSleeps(run.runId)).length ? true : undefined, "the cool down sleep")
     await resumeHook(vercelEventToken(run.runId), { payload: { by: "grace" }, timestamp: new Date(), type: "approved" })
+    await wakeNextSleep(run.runId)
     await finish(run.runId)
     expect(await run.returnValue).toEqual({
       approval: { payload: { by: "grace" }, type: "approved" },
