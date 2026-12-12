@@ -28,15 +28,15 @@ export async function send(message: EmailMessage) {
 > [!WARNING]
 > Log `cause` only on the server. Provider errors can contain addresses, credentials, response text, or infrastructure details.
 
-`JSON.stringify(error)` includes only `name`, `code`, `why`, `fix`, and `docs`, so you can return the error from a route or an Agent tool.
+`JSON.stringify(error)` includes `name`, `code`, `why`, `fix`, `docs`, and `retryable`, so you can return the error from a route or an Agent tool.
 
 | Code | Driver code | Retry guidance |
 | --- | --- | --- |
 | `EMAIL_INVALID_MESSAGE` | `INVALID_OPTIONS` | Correct the message. Do not retry it unchanged. |
 | `EMAIL_AUTHENTICATION` | `AUTH` | Fix the credentials before you retry. |
-| `EMAIL_RATE_LIMITED` | `RATE_LIMIT` | Retry later with backoff. |
-| `EMAIL_TIMEOUT` | `TIMEOUT` | The outcome is not certain. Check the provider logs before you retry. |
-| `EMAIL_NETWORK` | `NETWORK` | The outcome is not certain. Check the provider logs before you retry. |
+| `EMAIL_RATE_LIMITED` | `RATE_LIMIT` | Check `retryable`. A quota needs a reset or a higher limit. |
+| `EMAIL_TIMEOUT` | `TIMEOUT` | Check the delivery logs if `retryable` is false. |
+| `EMAIL_NETWORK` | `NETWORK` | Check the delivery logs if `retryable` is false. |
 | `EMAIL_PROVIDER_FAILED` | `PROVIDER`, `UNSUPPORTED`, `CANCELLED`, an invalid message id, or any other failure | Read `cause` and the provider logs. |
 
 Configuration errors throw instead, because the config must change before a send can work:
@@ -64,15 +64,15 @@ The provider rejected the credentials or the sender. Check the API key or bindin
 
 ### EMAIL_RATE_LIMITED
 
-The provider rate limited the request. Retry later with backoff, for example from a Queue.
+If `retryable` is true, retry later with backoff. When Resend reports a daily or monthly quota, `retryable` is false. Wait for the quota to reset or raise the sending limit.
 
 ### EMAIL_TIMEOUT
 
-Delivery did not finish before the transport timeout. The provider may have accepted the message. Check its delivery logs, or retry with the same `idempotencyKey`.
+Delivery did not finish before the transport timeout. The provider may have accepted the message. Check its delivery logs. If `retryable` is true, reuse the same message and `idempotencyKey`.
 
 ### EMAIL_NETWORK
 
-The driver could not reach its provider. Check DNS and outbound network access from the server.
+The connection failed or the provider returned a server error. Check the delivery logs for an accepted message. On a connection failure, check DNS and outbound network access from the server.
 
 ### EMAIL_PROVIDER_FAILED
 

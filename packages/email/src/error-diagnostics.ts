@@ -1,5 +1,14 @@
 import { defineErrors } from "@vite-hub/runtime"
 
+interface DeliveryFailure {
+  driver: string
+  providerStatus?: number
+  quota?: "daily" | "monthly"
+  canRetry?: boolean
+}
+
+const checkDelivery = "The provider may have accepted the message. Check its delivery logs before sending again."
+
 const driverProblems = {
   "definition": "`createEmail()` expects an object with a `driver`.",
   "name": "The Email driver name must be a non-empty string.",
@@ -27,31 +36,41 @@ export const emailErrorDiagnostics = /*#__PURE__*/ defineErrors({
     // Runtime errors.
     EMAIL_AUTHENTICATION: {
       why: ({ driver }: { driver: string }) => `The ${driver} Email provider rejected the credentials.`,
-      fix: "Check the API key or binding of the driver, and check that the provider authorizes the sender.",
+      fix: ({ driver }: { driver: string }) => driver === "smtp"
+        ? "Check the SMTP user and password, and confirm the relay allows this sender."
+        : driver === "resend"
+          ? "Check that the Resend API key allows sending from this verified domain."
+          : "Check the API key or binding of the driver, and check that the provider authorizes the sender.",
     },
     EMAIL_INVALID_MESSAGE: {
       why: ({ driver }: { driver: string }) => `The ${driver} Email driver rejected the message.`,
       fix: "Read `error.cause` for the field that is not valid, and correct the message. Do not retry the same message.",
     },
     EMAIL_NETWORK: {
-      why: ({ driver }: { driver: string }) => `The ${driver} Email driver could not reach its provider.`,
-      fix: "Check DNS and outbound network access. The provider can have accepted the message, so check its delivery logs before you retry.",
+      why: ({ driver, providerStatus }: DeliveryFailure) => driver === "resend" && typeof providerStatus === "number" && providerStatus >= 500 && providerStatus < 600
+        ? `Resend returned HTTP ${providerStatus} during delivery.`
+        : `The ${driver} Email driver lost contact with its provider.`,
+      fix: ({ canRetry }: DeliveryFailure) => canRetry ? "Retry with backoff. Reuse the same idempotency key if set." : checkDelivery,
     },
     EMAIL_PROVIDER_FAILED: {
       why: ({ driver }: { driver: string }) => `Email delivery through ${driver} failed.`,
       fix: "Read `error.cause` in server logs, and check the delivery logs of the provider.",
     },
     EMAIL_RATE_LIMITED: {
-      why: ({ driver }: { driver: string }) => `The ${driver} Email provider rate limited the request.`,
-      fix: "Retry later with backoff, for example from a Queue.",
+      why: ({ driver, quota }: DeliveryFailure) => quota === "daily" || quota === "monthly"
+        ? `The ${driver} Email account reached its ${quota} quota.`
+        : `The ${driver} Email provider rate limited the request.`,
+      fix: ({ quota, canRetry }: DeliveryFailure) => quota
+        ? "Wait for the quota to reset or increase the sending limit on the account."
+        : canRetry ? "Retry later with backoff, for example from a Queue." : "Check the sending limits and delivery logs of the provider.",
     },
     EMAIL_TEMPLATE_RENDER_FAILED: {
       why: ({ template }: { template: string }) => `Email template "${template}" could not render with the \`data\` of this message.`,
       fix: "Read `error.cause` for the binding that failed. Pass a string, number, or boolean for each `{{ data.* }}` binding, and a string for each `:insert` binding.",
     },
     EMAIL_TIMEOUT: {
-      why: ({ driver }: { driver: string }) => `Email delivery through ${driver} timed out.`,
-      fix: "The provider can have accepted the message. Check its delivery logs, or retry with the same `idempotencyKey`.",
+      why: ({ driver }: DeliveryFailure) => `Email delivery through ${driver} timed out.`,
+      fix: ({ canRetry }: DeliveryFailure) => canRetry ? "Retry with the same message and the same idempotency key if set." : checkDelivery,
     },
 
     // Operation errors.
