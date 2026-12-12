@@ -40,7 +40,7 @@ describe("support matrix and feature catalog", () => {
     const selected = supportMatrixGroupsForRows(rows).flatMap((group) => group.rows);
     expect(selected.map((row) => row.id)).toEqual(["gateways"]);
     for (const { id } of supportMatrixHosts) {
-      expect(selected[0]?.values[id]).toMatchObject({ status: "package", display: "HTTP API" });
+      expect(selected[0]?.values[id]).toMatchObject({ status: "available", display: "HTTP" });
     }
     expect(selected[0]?.values.cloudflare.detail).toContain("Worker binding credentials");
     expect(supportMatrixGroupsForRows()).toBe(supportMatrixGroups);

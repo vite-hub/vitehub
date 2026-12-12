@@ -325,8 +325,6 @@ const applicationFeatures: SupportMatrixGroup = {
   ],
 };
 
-const gatewayFetch = cell("package", "Calls the configured AI provider over fetch with server credentials.", "HTTP API");
-
 export const supportMatrixGroups: SupportMatrixGroup[] = [
   {
     label: "Runtime",
@@ -396,20 +394,6 @@ export const supportMatrixGroups: SupportMatrixGroup[] = [
             "local",
             "Blob fs, KV fs-lite, Rate Limit memory, and Workspace local or memory are single-process development providers.",
           ),
-        },
-      },
-      {
-        id: "gateways",
-        label: "AI Gateways",
-        description: "Server-side model requests and typed questions",
-        values: {
-          local: gatewayFetch,
-          cloudflare: cell("package", "Calls the configured AI provider over fetch. Pass Worker binding credentials explicitly for direct calls.", "HTTP API"),
-          vercel: gatewayFetch,
-          netlify: gatewayFetch,
-          deno: gatewayFetch,
-          nitro: gatewayFetch,
-          node: gatewayFetch,
         },
       },
     ],
