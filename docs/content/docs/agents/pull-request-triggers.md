@@ -3,7 +3,7 @@ title: Pull request triggers
 navigation.title: Pull request triggers
 description: Run code on GitHub pull request comments and reviews, start pull request triggers from server code, and publish Agent activity to a pull request.
 navigation.order: 40.9
-navigation.group: Channels
+navigation.group: Channels and triggers
 icon: i-lucide-clipboard-check
 navigation.kind: Guide
 ---

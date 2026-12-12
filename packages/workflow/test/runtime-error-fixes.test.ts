@@ -18,7 +18,7 @@ describe("Workflow runtime error fixes", () => {
   it.each(runtimeCodes)("gives %s a fix and its own docs page", (code) => {
     const error = workflowErrorDiagnostics[code]({ message: "m" })
     expect(error.fix).toMatch(/\S/)
-    expect(error.docs).toBe(`https://vitehub.dev/docs/workflows/diagnostics/${code.toLowerCase()}`)
+    expect(error.docs).toBe(`https://vitehub.dev/docs/workflow/diagnostics/${code.toLowerCase()}`)
   })
 
   it("shows how to call useWorkflow() without a name", () => {

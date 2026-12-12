@@ -24,8 +24,8 @@ icon: i-lucide-library
 
 | Host | Docs site support |
 | --- | --- |
-| [Node](/docs/frameworks-hosts/node-self-hosted) | Nuxt, with or without `vite-hub` |
-| [Cloudflare](/docs/frameworks-hosts/cloudflare) | Nuxt, with or without `vite-hub` |
+| [Node](/docs/hosts/node-self-hosted) | Nuxt, with or without `vite-hub` |
+| [Cloudflare](/docs/hosts/cloudflare) | Nuxt, with or without `vite-hub` |
 
 ## What you get
 

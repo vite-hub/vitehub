@@ -2,7 +2,7 @@
 title: Troubleshooting
 description: Find and fix common ViteHub failures, from the symptom to the check that proves the fix.
 navigation.order: 37
-navigation.group: Proof and recovery
+navigation.group: Deploy and operate
 icon: i-lucide-stethoscope
 ---
 
@@ -59,7 +59,7 @@ A build also fails when the host cannot give a feature you turned on. For
 example, `queue: true` fails on `netlify` and `deno`, and
 `rateLimit: true` fails on `netlify` and `deno`. Turn the feature off
 or set a provider in its package. The
-[support matrix](/docs/frameworks-hosts/support-matrix) lists providers per host.
+[support matrix](/docs/hosts/support-matrix) lists providers per host.
 
 ## Agent failures
 

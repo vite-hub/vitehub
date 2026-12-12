@@ -93,7 +93,7 @@ Each Sandbox Task runs in a Docker container next to the app, so the app needs a
 
 The server applies pending migrations to the SQLite file in `.vitehub/data` when it starts.
 
-Behind a reverse proxy that ends TLS, such as Caddy or nginx, set `VITEHUB_PUBLIC_URL` to the https URL, so Auth accepts the browser's `Origin`. Also add `trustProxy: true` to `vitehub` in `nuxt.config.ts` and build again: the server then reads `X-Forwarded-Proto` and takes the client address from `X-Forwarded-For`, so each visitor gets an Auth rate limit of their own. Set it only when your proxy sets these headers, because a client could forge them otherwise. See [Run behind a reverse proxy](https://vitehub.dev/docs/frameworks-hosts/node-self-hosted#run-behind-a-reverse-proxy).
+Behind a reverse proxy that ends TLS, such as Caddy or nginx, set `VITEHUB_PUBLIC_URL` to the https URL, so Auth accepts the browser's `Origin`. Also add `trustProxy: true` to `vitehub` in `nuxt.config.ts` and build again: the server then reads `X-Forwarded-Proto` and takes the client address from `X-Forwarded-For`, so each visitor gets an Auth rate limit of their own. Set it only when your proxy sets these headers, because a client could forge them otherwise. See [Run behind a reverse proxy](https://vitehub.dev/docs/hosts/node-self-hosted#run-behind-a-reverse-proxy).
 
 ### Cloudflare
 

@@ -2,7 +2,7 @@
 title: Generated files
 description: Find and inspect the files ViteHub generates, without importing them in your app.
 navigation.order: 36
-navigation.group: Build state
+navigation.group: Build
 icon: i-lucide-file-cog
 ---
 
@@ -141,5 +141,5 @@ pnpm dev
 
 - [Import paths](/docs/reference/import-paths): public imports.
 - [Provider output](/docs/reference/provider-output): host files.
-- [Runtime and host support](/docs/frameworks-hosts/support-matrix): tested hosts.
+- [Runtime and host support](/docs/hosts/support-matrix): tested hosts.
 - [File conventions](/docs/reference/file-conventions): discovery rules.

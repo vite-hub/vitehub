@@ -2,7 +2,7 @@
 title: Project commands
 description: Create a ViteHub app, turn features on and off, link the app to its host, and deploy it from your machine with the vitehub CLI.
 navigation.order: 2
-navigation.group: Start
+navigation.group: Learn
 icon: i-lucide-folder-cog
 ---
 
@@ -548,7 +548,7 @@ Deploy reads the deployment that serves production before it uploads, with the c
 
 ### Tell search engines about new pages
 
-`deploy: { indexNow: true }` sends the URLs of your sitemap to [IndexNow](https://www.indexnow.org) after each production deploy that passes its checks. Bing, Yandex, Seznam, Naver, and Yep then crawl the pages again. It needs a string `publicUrl`, and a `/sitemap.xml` on that site: [`seo: { sitemap: true }`](/docs/frameworks-hosts/sitemap) serves one.
+`deploy: { indexNow: true }` sends the URLs of your sitemap to [IndexNow](https://www.indexnow.org) after each production deploy that passes its checks. Bing, Yandex, Seznam, Naver, and Yep then crawl the pages again. It needs a string `publicUrl`, and a `/sitemap.xml` on that site: [`seo: { sitemap: true }`](/docs/hosts/sitemap) serves one.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}

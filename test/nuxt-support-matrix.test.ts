@@ -6,7 +6,7 @@ import { expect, it } from "vitest"
 import { nuxtSupport } from "./consumer/nuxt-primitives.test.ts"
 import { modes, type Mode } from "./consumer/nuxt-primitives/row.ts"
 
-const pagePath = join(import.meta.dirname, "../docs/content/docs/frameworks-hosts/support-matrix.md")
+const pagePath = join(import.meta.dirname, "../docs/content/docs/hosts/support-matrix.md")
 const marked = /(<!-- support-matrix:nuxt:start -->\n)([\s\S]*?)(\n<!-- support-matrix:nuxt:end -->)/
 
 const modeNames: Record<Mode, string> = {

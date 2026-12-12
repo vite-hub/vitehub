@@ -1,5 +1,6 @@
 import { H3 } from "h3";
 import { describe, expect, it } from "vitest";
+import { createDocsRedirectRouteRules } from "../modules/vitehub-docs/redirects";
 import canonicalUrl, { getCanonicalRedirect } from "../server/middleware/canonical-url";
 
 function redirect(url: string, method = "GET") {
@@ -22,6 +23,17 @@ describe("canonical page URLs", () => {
     expect(redirect("https://vitehub.dev/")).toBeUndefined();
     expect(redirect("https://vitehub.dev/docs/queue")).toBeUndefined();
     expect(redirect("https://vitehub.dev/mcp/", "POST")).toBeUndefined();
+  });
+
+  it.each(["context", "events", "helpers"])("keeps cached redirects to the old Runtime %s guide working", (page) => {
+    const rules = createDocsRedirectRouteRules();
+    const target = `/docs/reference/${page}`;
+    for (const from of [`/docs/reference/runtime-${page}`, `/docs/runtime/${page}`]) {
+      expect(rules[from]?.redirect.to).toBe(target);
+      expect(redirect(`https://vitehub.dev/raw${from}.md`)).toBe(`/raw${target}.md`);
+    }
+    expect(rules[target]).toBeUndefined();
+    expect(redirect(`https://vitehub.dev/raw${target}.md`)).toBeUndefined();
   });
 
   it.each([

@@ -1,0 +1,69 @@
+---
+title: Give your coding agent ViteHub context
+description: Choose the MCP server, page action, or index that gives a coding agent current ViteHub documentation.
+navigation.title: Coding agents
+navigation.order: 9
+icon: i-lucide-file-text
+---
+
+Use these resources when a coding agent writes or changes your app. You do not need them when you code by hand. An agent can use more than one. The MCP server gives it live lookups, and raw pages give it one feature at a time.
+
+## Choose by task
+
+| Task | Resource | Setup |
+| --- | --- | --- |
+| Let the agent search and read the docs, or work on your apps | ViteHub MCP | [Connect the ViteHub MCP](/docs/console/mcp) |
+| Ask a chat tool about one page | Page actions and raw Markdown | [Copy a page for an LLM](/docs/getting-started/markdown-pages) |
+| Give a tool without MCP a documentation map | `llms.txt` indexes | [Load a documentation index](#load-a-documentation-index) |
+
+## Start in Claude Code
+
+Run the command from the project root:
+
+```bash [Terminal]
+claude mcp add --transport http vitehub https://vitehub.dev/mcp
+```
+
+Then ask for the result you want, not a package recipe:
+
+```txt [Prompt]
+Add durable rate limiting to this server route with ViteHub and prove it locally.
+```
+
+The [MCP page](/docs/console/mcp) has a snippet for Cursor, VS Code, Windsurf, and Codex.
+
+## Load a documentation index
+
+Each index links every docs page to its raw Markdown version. Raw pages, `llms-full.txt`, and the MCP server include all site text, plus agent-only notes that the site hides: routing hints, exact commands, and common agent mistakes.
+
+| URL | Content |
+| --- | --- |
+| `https://vitehub.dev/llms.txt` | Every docs page, plus trust and developer resources. Start here. |
+| `https://vitehub.dev/llms-full.txt` | The complete documentation in one file. |
+
+Give the agent `llms.txt` and let it load only the pages the task needs. An app using KV and Queue without Agents only needs those two pages:
+
+```txt [Agent flow]
+1. Read https://vitehub.dev/llms.txt.
+2. Choose the smallest raw Markdown page for the task.
+3. Inspect the application's installed ViteHub exports and types.
+4. Keep the source URL with any copied context.
+```
+
+::tip
+Use `llms-full.txt` for a broad audit, not routine work. One raw page usually gives a better signal.
+::
+
+## Find other machine-readable resources
+
+| Resource | Use |
+| --- | --- |
+| [ViteHub OpenAPI document](https://vitehub.dev/openapi.json) | Describes the resources `vitehub.dev` serves. |
+| [ViteHub MCP server](/docs/console/mcp) | `https://vitehub.dev/mcp`, the Streamable HTTP endpoint for MCP clients. |
+| [ViteHub CLI on npm](https://www.npmjs.com/package/vite-hub) | The `vite-hub` package includes the official `vitehub` command. |
+
+The OpenAPI spec describes `vitehub.dev`, not a hosted runtime API. ViteHub runs inside your app, so your endpoints come from the Agent Definitions, Channels, and server routes you define.
+
+::note
+The docs describe the current published release. If an example and your installed package differ, follow the installed exports and types and have the agent report the difference.
+::

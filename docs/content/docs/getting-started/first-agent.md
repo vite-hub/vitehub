@@ -5,7 +5,6 @@ description: Add an offline greeting Agent to your app, call it from a server ro
 layout: tutorial
 codePanel: true
 navigation.order: 4
-navigation.group: Get started
 icon: i-lucide-bot
 ---
 
@@ -103,7 +102,7 @@ export default defineEventHandler(async (event) => {
 
 `runAgent()` creates a memo cache, waits for background work to finish, and returns `[undefined, result]` on success or `[error, undefined]` on failure. Check `error` before reading `result.text`.
 
-When a run needs request metadata or host bindings, pass the public [`getRuntimeContext(event)` adapter](/docs/runtime/context) as `runAgent(agent, input, { runtimeContext: getRuntimeContext(event) })`. This greeting needs only `prompt`.
+When a run needs request metadata or host bindings, pass the public [`getRuntimeContext(event)` adapter](/docs/reference/context) as `runAgent(agent, input, { runtimeContext: getRuntimeContext(event) })`. This greeting needs only `prompt`.
 
 ::
 
@@ -143,7 +142,7 @@ In Nuxt, run `pnpm build` and `node .output/server/index.mjs` instead.
 
 On Vercel, a function has no persistent filesystem. Before you deploy, set `VITEHUB_AGENT_STATE_URL` for Agent State and `VITEHUB_AGENT_INVOCATIONS_DATABASE_URL` for the [Invocation journal](/docs/agents/invocation-storage#use-the-default-journal) to remote libSQL URLs. Authenticated endpoints also need `VITEHUB_AGENT_STATE_AUTH_TOKEN` and `VITEHUB_AGENT_INVOCATIONS_DATABASE_AUTH_TOKEN`. [Deploy an Agent on Cloudflare and Vercel](/docs/guides/deploy-agent-cloudflare-vercel#build-for-vercel) shows the steps.
 
-On [Netlify](/docs/frameworks-hosts/netlify#configure-the-host), set `agent.invocations: false`. To keep Invocation records, configure `invocations` on each Agent Definition instead.
+On [Netlify](/docs/hosts/netlify#configure-the-host), set `agent.invocations: false`. To keep Invocation records, configure `invocations` on each Agent Definition instead.
 
 ::
 

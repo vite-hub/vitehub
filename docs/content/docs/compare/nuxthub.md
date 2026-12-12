@@ -3,7 +3,6 @@ title: ViteHub vs NuxtHub
 description: Compare ViteHub and NuxtHub by framework, host, Server Primitives, and Agents, or migrate a NuxtHub app with one codemod.
 seo.title: "NuxtHub alternative: ViteHub vs NuxtHub compared"
 navigation.order: 7
-navigation.group: Server frameworks
 icon: i-simple-icons-nuxt
 navigation.title: NuxtHub
 ---
@@ -32,7 +31,7 @@ Neither has a 1.0 release yet, and ViteHub's public API still changes between re
 
 Missing something you need, such as MySQL or another KV driver? Those are not hard limits, just features I have not needed yet. Open an issue or pull request on [GitHub](https://github.com/vite-hub/vitehub) if one is blocking you.
 
-See the [support matrix](/docs/frameworks-hosts/support-matrix) for host providers and [Nuxt](/docs/frameworks/nuxt) for how `vite-hub/nuxt` works on Nuxt 4.7 and Nuxt 5.
+See the [support matrix](/docs/hosts/support-matrix) for host providers and [Nuxt](/docs/frameworks/nuxt) for how `vite-hub/nuxt` works on Nuxt 4.7 and Nuxt 5.
 
 ## Migrate from NuxtHub
 

@@ -77,7 +77,7 @@ The Agent integration contributes `get`, `dev`, and `invocations`, plus `channel
 
 `--url <origin>` points a command at a running or deployed app. It works in any position: `vitehub schedule --url https://app.example.com runs list` is the same as `vitehub schedule runs list --url https://app.example.com`. After `--`, the CLI leaves the arguments as they are.
 
-See the [complete command index](https://vitehub.dev/docs/cli#commands) for command availability and the task each command performs.
+See the [complete command index](https://vitehub.dev/docs/cli/commands) for command availability and the task each command performs.
 
 ## Update ViteHub packages
 

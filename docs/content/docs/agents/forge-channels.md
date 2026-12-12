@@ -2,7 +2,7 @@
 title: Forge Channels
 description: Run an Agent on GitLab, Forgejo, and Codeberg pull requests, and set up env and webhooks for each forge.
 navigation.order: 41
-navigation.group: Channels
+navigation.group: Channels and triggers
 icon: i-lucide-git-pull-request
 navigation.kind: Guide
 ---

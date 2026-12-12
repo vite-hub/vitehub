@@ -114,8 +114,8 @@ describe("landing demos", () => {
   });
 
   it("includes the Workflow definition and start route in plain Markdown", () => {
-    const raw = toRawMarkdown(expandLandingDemos(pageOf("workflows")));
-    for (const { path, code } of landingDemos.workflows.files) {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("workflow")));
+    for (const { path, code } of landingDemos.workflow.files) {
       expect(raw).toContain(`\`\`\`ts [${path}]\n${code}\n\`\`\``);
     }
   });
@@ -238,7 +238,7 @@ describe("landing demo final state", () => {
     ]);
     expect(demoHosts("rate-limit", landingDemos["rate-limit"]).find((host) => host.host === "Cloudflare")?.status).toBe("default");
     expect(demoHosts("schedule", landingDemos.schedule).find((host) => host.host === "Cloudflare")?.status).toBe("default");
-    expect(demoHosts("workflows", landingDemos.workflows).find((host) => host.host === "Node, Docker")?.status).toBe("default");
+    expect(demoHosts("workflow", landingDemos.workflow).find((host) => host.host === "Node, Docker")?.status).toBe("default");
     for (const key of ["agents", "channels", "webhooks"] as const) {
       expect(demoHosts(key, landingDemos[key]).find((host) => host.host === "Node, Docker")?.status).toBe("needs configuration");
     }

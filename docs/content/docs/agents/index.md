@@ -13,13 +13,15 @@ icon: i-lucide-bot
   :landing-demo{name="agents"}
 ::
 
+Demo: [Codex](/docs/agents/codex-sdk) and [GitHub App](/docs/agents/github-pull-requests).
+
 ## Use it when
 
 | You need | Use |
 | --- | --- |
 | Multi-turn runs with tools, files, or channels | Agents |
 | One model call without tools or state | [AI Gateways](/docs/gateways) |
-| Durable multi-step server jobs | [Workflows](/docs/workflows) |
+| Durable multi-step server jobs | [Workflows](/docs/workflow) |
 
 ## Hosts
 

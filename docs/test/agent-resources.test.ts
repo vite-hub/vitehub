@@ -1,23 +1,17 @@
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const docsRoot = resolve(import.meta.dirname, "..");
 const contentRoot = resolve(docsRoot, "content/docs");
-const aiResourcesRoot = resolve(contentRoot, "getting-started", "ai-resources");
+const aiResourcePages = [
+  resolve(contentRoot, "getting-started", "coding-agents.md"),
+  resolve(contentRoot, "getting-started", "markdown-pages.md"),
+];
 const skillsCapabilityPage = resolve(contentRoot, "agents", "capabilities", "skills.md");
 
-function listFiles(root: string): string[] {
-  return readdirSync(root)
-    .flatMap((entry) => {
-      const path = resolve(root, entry);
-      return statSync(path).isDirectory() ? listFiles(path) : [path];
-    })
-    .sort();
-}
-
-function readFiles(root: string) {
-  return listFiles(root).map(path => ({
+function readFiles(paths: string[]) {
+  return paths.map(path => ({
     path,
     source: readFileSync(path, "utf8"),
   }));
@@ -25,7 +19,7 @@ function readFiles(root: string) {
 
 describe("AI resource pages", () => {
   it("keeps published agent resources free of private filesystem paths", () => {
-    const files = readFiles(aiResourcesRoot);
+    const files = readFiles(aiResourcePages);
 
     for (const file of files) {
       expect(file.source, relative(docsRoot, file.path)).not.toMatch(/(?:\/Users\/|\/home\/[^/]+\/|file:\/\/|[A-Za-z]:\\Users\\)/);
@@ -33,7 +27,7 @@ describe("AI resource pages", () => {
   });
 
   it("keeps raw docs links aligned with current content routes", () => {
-    const files = readFiles(aiResourcesRoot);
+    const files = readFiles(aiResourcePages);
     const urls = files.flatMap(({ source }) => [...source.matchAll(/https:\/\/vitehub\.dev\/raw\/docs(?:\/([^\s`)]+))?/g)]
       .map(match => match[1])
       .filter((path): path is string => Boolean(path?.endsWith(".md"))));

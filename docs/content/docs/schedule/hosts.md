@@ -36,7 +36,7 @@ Runs are recorded in the `vitehub_schedule_kv` table when the app has a Default 
 :::tabs-item{label="Vercel"}
 The build writes one cron entry for each Schedule in the Vercel output. With Nitro, the cron route runs in Nitro's server function, so `run` has the same plugins and Database as a request.
 
-Set `CRON_SECRET` in the Vercel project. Without it, the cron route returns `401` and no Schedule runs. See [Vercel Cron Jobs](/docs/guides/vercel-cron-jobs#set-cron_secret). Vercel Hobby runs a cron at most once a day.
+Set `CRON_SECRET` in the Vercel project. Without it, the cron route returns `401` and no Schedule runs. See [Vercel Cron Jobs](/docs/schedule/vercel-cron-jobs#set-cron_secret). Vercel Hobby runs a cron at most once a day.
 
 Vercel does not send the scheduled time. ViteHub estimates `scheduledAt` as the latest cron match in the previous day, so a late retry can get another `id`. Use a business key for work that must happen once.
 :::
@@ -62,7 +62,7 @@ Run history goes to KV when it is configured, to the `vitehub_schedule_kv` table
 
 When a Definition omits `cron`, the build adds the internal `vitehub/schedule-timers` Workflow, and each [`useSchedule(name).start()`](/docs/schedule/server-api#start-a-schedule-from-code) call creates one Workflow instance. One-time Schedules sleep until `at`; cron Schedules run occurrences across 6-hour windows and chain the next window, without host cron ticks or KV.
 
-Started Schedules require [Workflow](/docs/workflows): install `@vite-hub/workflow` and enable `workflow` in `vitehub()`, or the build fails with [`SCHEDULE_WORKFLOW_MISSING`](/docs/schedule/diagnostics/schedule_workflow_missing). Check `useSchedule(name).capabilities` for `details` and `list` support on your host.
+Started Schedules require [Workflow](/docs/workflow): install `@vite-hub/workflow` and enable `workflow` in `vitehub()`, or the build fails with [`SCHEDULE_WORKFLOW_MISSING`](/docs/schedule/diagnostics/schedule_workflow_missing). Check `useSchedule(name).capabilities` for `details` and `list` support on your host.
 
 ## Provider output
 

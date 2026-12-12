@@ -122,7 +122,7 @@ if (completion.status === 'failed') {
 
 For private Blob objects, use a signed HTTPS URL that outlives the provider's fetch.
 
-Build the rest with the [Workflows primitive](/docs/workflows): authenticate the callback before `receive()`, store operation state durably, handle repeated callbacks and timeouts, and continue the workflow.
+Build the rest with the [Workflows primitive](/docs/workflow): authenticate the callback before `receive()`, store operation state durably, handle repeated callbacks and timeouts, and continue the workflow.
 
 > [!WARNING]
 > Do not trust correlation metadata until it matches the stored workflow attempt.
@@ -208,6 +208,6 @@ Each `TranscriptionResult` has `createdAt`, `date`, `messageId`, `stem`, and `tr
 
 - [AI Gateway streaming transcription](https://vercel.com/changelog/ai-gateway-now-supports-streaming-transcription)
 - [Workspace primitive](/docs/workspace)
-- [Workflows primitive](/docs/workflows)
+- [Workflows primitive](/docs/workflow)
 - [Agent invocations](/docs/agents/invocations)
 - [Official capabilities](/docs/agents/capabilities/official)

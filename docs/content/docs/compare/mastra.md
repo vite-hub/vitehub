@@ -3,7 +3,6 @@ title: ViteHub vs Mastra
 description: Compare Mastra, a TypeScript agent framework with its own server, workflows, memory, and evals, with ViteHub Agents and Server Primitives in a Vite app.
 seo.title: "Mastra alternative: ViteHub vs Mastra compared"
 navigation.order: 2
-navigation.group: Agent frameworks
 icon: i-lucide-bot
 navigation.title: Mastra
 ---
@@ -92,7 +91,7 @@ Sources: [workflows](https://mastra.ai/docs/workflows/overview),
   HTTP, Slack, Discord, Telegram, Teams, GitHub, GitLab, Forgejo, and Gmail.
 - **Host output.** The host writes the host's files and bindings. On
   Cloudflare and Vercel, Agent runs use the host's Workflow product
-  ([Hosts](/docs/frameworks-hosts)).
+  ([Hosts](/docs/hosts)).
 
 ## Define an Agent in ViteHub
 

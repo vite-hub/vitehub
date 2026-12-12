@@ -3,7 +3,6 @@ title: Introduction
 description: "Add Server Primitives and Agents to a Vite or Nuxt app. Install ViteHub, save your first KV value, and call your first Agent without credentials."
 navigation.title: Introduction
 navigation.order: 1
-navigation.group: Get started
 icon: i-lucide-rocket
 ---
 
@@ -30,8 +29,8 @@ Agents use these APIs through [Capabilities](/docs/agents/capabilities). Give an
 
 ## Work with a coding agent
 
-[AI resources](/docs/getting-started/ai-resources) covers the docs MCP server and Markdown pages. Point your coding agent at a feature's tutorial so it uses current imports and commands.
+[Coding agents](/docs/getting-started/coding-agents) covers the docs MCP server and Markdown pages. Point your coding agent at a feature's tutorial so it uses current imports and commands.
 
 ## Understand or deploy the app
 
-Read [How ViteHub works](/docs/getting-started/concepts) for shared terms and [Build and deploy](/docs/getting-started/build-and-deploy) for host setup. For a NuxtHub app, use [Migrate from NuxtHub](/docs/compare/nuxthub#migrate-from-nuxthub).
+Read [How ViteHub works](/docs/getting-started/how-vitehub-works) for shared terms and [Build and deploy](/docs/getting-started/build-and-deploy) for host setup. For a NuxtHub app, use [Migrate from NuxtHub](/docs/compare/nuxthub#migrate-from-nuxthub).

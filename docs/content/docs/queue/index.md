@@ -18,7 +18,7 @@ icon: i-lucide-list-ordered
 | --- | --- |
 | Background jobs that the route does not wait to finish | Queue |
 | Work that starts on a cron schedule | [Schedule](/docs/schedule) |
-| Durable multi-step runs with status checks | [Workflows](/docs/workflows) |
+| Durable multi-step runs with status checks | [Workflows](/docs/workflow) |
 
 `send()` waits for the queue to accept a job, not for the job to finish. The job can start before the route replies.
 

@@ -37,7 +37,7 @@ export async function testRun() {
 | `cwd` | The folder where the command runs. |
 | `env` | Variables that the command gets. |
 | `stdin` | Text or bytes for the input of the command. Needs `capabilities.execStdin`. |
-| `timeout` | A [duration](/docs/runtime/grammar), such as `'30s'`. A number is not one. |
+| `timeout` | A [duration](/docs/reference/grammar), such as `'30s'`. A number is not one. |
 | `signal` | An `AbortSignal` that stops the command. |
 
 The result is `{ exitCode, stdout, stderr }`. A command that exits with `1` is a result. `error` is set when the command did not run or did not end: a timeout, an abort, or a failed driver. Its code is `SANDBOX_COMMAND_FAILED`.

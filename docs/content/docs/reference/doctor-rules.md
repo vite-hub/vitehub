@@ -2,7 +2,7 @@
 title: Doctor rules
 description: Find ViteHub mistakes in your code with Vite Doctor, and learn what each VHUB rule reports.
 navigation.order: 59
-navigation.group: Runtime and output
+navigation.group: Deploy and operate
 icon: i-lucide-stethoscope
 ---
 

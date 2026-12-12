@@ -71,7 +71,7 @@ describe("agent-ready HTTP contracts", () => {
   });
 
   it("documents only the llms indexes that the docs host serves", () => {
-    const resources = readFileSync(resolve(docsRoot, "content/docs/getting-started/ai-resources/index.md"), "utf8");
+    const resources = readFileSync(resolve(docsRoot, "content/docs/getting-started/coding-agents.md"), "utf8");
     const documented = [...new Set([...resources.matchAll(/https:\/\/vitehub\.dev(\/llms[^\s)`]*\.txt)/g)].map(match => match[1]))];
 
     expect(documented.sort()).toEqual(["/llms-full.txt", "/llms.txt"]);

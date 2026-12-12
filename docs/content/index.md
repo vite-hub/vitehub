@@ -20,12 +20,12 @@ The route stays the same on each host. Some hosts pick a default provider; other
 - **Blob:** Cloudflare defaults to R2, Vercel to Vercel Blob, Node to fs, and Netlify to Netlify Blobs. To use S3 on Node or Deno, configure an S3 store. Deno has no built-in Blob provider.
 - **Queue:** Cloudflare defaults to Queues and Vercel to Vercel Queues. Node uses an existing Postgres Database or falls back to the local driver. Queue is not supported on Netlify or Deno.
 
-Netlify and Deno are experimental. Check the [support matrix](/docs/frameworks-hosts/support-matrix).
+Netlify and Deno are experimental. Check the [support matrix](/docs/hosts/support-matrix).
 
 ## Primitives
 
 - Data: [KV](/docs/kv), [Database](/docs/database), [Blob](/docs/blob), [Sync](/docs/sync), [Device](/docs/device), [Workspace](/docs/workspace)
-- Background work: [Queue](/docs/queue), [Workflow](/docs/workflows), [Schedule](/docs/schedule), [Daemon](/docs/daemon), [Webhooks](/docs/webhooks), [Email](/docs/email)
+- Background work: [Queue](/docs/queue), [Workflow](/docs/workflow), [Schedule](/docs/schedule), [Daemon](/docs/daemon), [Webhooks](/docs/webhooks), [Email](/docs/email)
 - Users and access: [Auth](/docs/auth), [Connections](/docs/connections), [Rate Limit](/docs/rate-limit), [Forms](/docs/forms)
 - Agents: [Agent](/docs/agents), [Channels](/docs/channels), [AI Gateways](/docs/gateways), [Choices](/docs/choices), [MCP server](/docs/mcp), [UI](/docs/ui)
 - Content: [Content](/docs/content), [Source](/docs/source), [CMS](/docs/cms), [i18n](/docs/i18n), [Comments](/docs/comments), [Realtime](/docs/realtime)
@@ -43,7 +43,7 @@ An Agent is one server file that uses the same primitives as your routes.
 
 ## Start with one route or one Agent.
 
-0.x, APIs can change · Apache-2.0 · [Support matrix](/docs/frameworks-hosts/support-matrix)
+0.x, APIs can change · Apache-2.0 · [Support matrix](/docs/hosts/support-matrix)
 
 - [Save your first KV value](/docs/getting-started/first-server-primitive)
 - [Build your first Agent](/docs/getting-started/first-agent)

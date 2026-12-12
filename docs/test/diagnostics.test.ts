@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import { docsSeoLimits } from "../../packages/docs/src/seo-audit"
 import { readDiagnosticCodes } from "../modules/diagnostics/catalog"
 import { diagnosticGroup, diagnosticPages, diagnosticPath, diagnosticSection, limitsSections, markdownText } from "../modules/diagnostics/pages"
+import { createDocsRedirectRouteRules, workerRawMarkdownRedirects } from "../modules/vitehub-docs/redirects"
 
 import type { DiagnosticCode } from "../modules/diagnostics/catalog"
 
@@ -161,6 +162,19 @@ describe("diagnostic pages", () => {
     limits: { queue: "## Configuration errors\n\n### QUEUE_DISABLED\n\nThe Vite config sets `queue: false`. See [QUEUE_MISSING_REGION](#queue_missing_region) and [delivery](#local-delivery).\n\n### QUEUE_MISSING_REGION\n\nSet a region.\n" },
     guides: { QUEUE_MISSING_REGION: { frontmatter: "description: Set the region of a Vercel queue.\nseo.title: \"QUEUE_MISSING_REGION: set the Vercel queue region\"", body: "## Fix it\n\nSet `queue.region`.\n" } },
     repository: "https://github.com/vite-hub/vitehub",
+  })
+
+  it("keeps cached redirects to Runtime diagnostics working", () => {
+    const rules = createDocsRedirectRouteRules()
+    const target = "/docs/development/runtime-diagnostics/runtime_duration_invalid"
+    expect(pages.get(`${target.slice(1)}.md`)).toContain("title: RUNTIME_DURATION_INVALID")
+    for (const section of ["development", "runtime"]) {
+      const from = `/docs/${section}/diagnostics/runtime_duration_invalid`
+      expect(rules[from]?.redirect.to, from).toBe(target)
+      expect(workerRawMarkdownRedirects.get(`/raw${from}.md`), from).toBe(`/raw${target}.md`)
+    }
+    expect(rules[target]).toBeUndefined()
+    expect(workerRawMarkdownRedirects.has(`/raw${target}.md`)).toBe(false)
   })
 
   it("writes an indexed Overview that opens a panel and lists every code with a link", () => {

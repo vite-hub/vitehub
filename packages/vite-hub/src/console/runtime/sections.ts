@@ -207,7 +207,7 @@ export const consolePrimitives: readonly ConsolePrimitive[] = [
   primitive("rate-limits", "Rate limits", "i-vitehub-rate-limit", "rate-limit", "Require request budgets through an H3 guard and atomic drivers.", { feature: "rateLimit" }),
   primitive("sandbox-tasks", "Sandbox tasks", "i-vitehub-sandbox", "sandbox", "Run named package projects as Sandbox Tasks in an isolated Cloudflare or Vercel Sandbox.", { feature: "sandbox", setup: "sandbox/tasks#define-a-task" }),
   primitive("workspaces", "Workspaces", "i-vitehub-workspace", "workspace", "Build persistent file-tree state with rules, Source Bindings, snapshots, and diffs.", { feature: "workspace" }),
-  primitive("workflows", "Workflows", "i-vitehub-workflow", "workflows", "Start provider-tracked long-running work with run ids, durable state, and steps.", { feature: "workflow" }),
+  primitive("workflows", "Workflows", "i-vitehub-workflow", "workflow", "Start provider-tracked long-running work with run ids, durable state, and steps.", { feature: "workflow" }),
   primitive("queues", "Queues", "i-vitehub-queue", "queue", "Define Queue Definitions, enqueue jobs, and choose a Cloudflare or Vercel driver.", { feature: "queue", setup: "queue/configure#define-a-queue" }),
   primitive("schedules", "Schedules", "i-vitehub-schedule", "schedule", "Declare cron schedules and inspect the schedules that code starts.", { feature: "schedule", setup: "schedule/get-started#write-the-schedule" }),
 ]

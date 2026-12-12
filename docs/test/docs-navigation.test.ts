@@ -26,14 +26,14 @@ describe("docs product navigation", () => {
     const rail = docsRailGroups(docsManifest, categories, railExclude);
     expect(railExclude).toEqual(["Develop and deploy", "Reference"]);
     expect(catalog.find(group => group.category === "Develop and deploy")?.sections.map(candidate => candidate.id))
-      .toEqual(expect.arrayContaining(["console", "development", "frameworks", "frameworks-hosts", "guides"]));
+      .toEqual(expect.arrayContaining(["console", "development", "frameworks", "hosts", "guides"]));
     expect(catalog.find(group => group.category === "Reference")?.sections.map(candidate => candidate.id))
       .toEqual(expect.arrayContaining(["reference", "compare"]));
     const railSectionIds = rail.flat().map(candidate => candidate.id);
     const excludedSectionIds = catalog
       .filter(group => railExclude.includes(group.category))
       .flatMap(group => group.sections.map(candidate => candidate.id));
-    expect(excludedSectionIds).toEqual(expect.arrayContaining(["development", "frameworks", "frameworks-hosts", "guides", "reference", "compare"]));
+    expect(excludedSectionIds).toEqual(expect.arrayContaining(["development", "frameworks", "hosts", "guides", "reference", "compare"]));
     for (const sectionId of excludedSectionIds) {
       expect(railSectionIds).not.toContain(sectionId);
     }
@@ -54,13 +54,13 @@ describe("docs product navigation", () => {
       Start: ["getting-started"],
       Agents: ["agents", "presets", "gateways", "choices", "mcp"],
       Data: ["kv", "database", "blob", "sync", "device"],
-      Compute: ["queue", "schedule", "workflows", "daemon", "sandbox", "shell", "browser"],
+      Compute: ["queue", "schedule", "workflow", "daemon", "sandbox", "shell", "browser"],
       Access: ["auth", "env", "connections", "forge", "rate-limit"],
       Messaging: ["email", "channels", "webhooks", "realtime"],
       "App and UI": ["ui", "docs-site", "comments", "forms", "i18n"],
       "Content and files": ["workspace", "source", "content", "cms", "markdown-template"],
-      "Develop and deploy": ["frameworks", "frameworks-hosts", "development", "cli", "console", "logs", "guides", "bundle", "codemods", "web-container"],
-      Reference: ["reference", "runtime", "compare"],
+      "Develop and deploy": ["frameworks", "hosts", "development", "cli", "console", "logs", "guides", "bundle", "codemods", "web-container"],
+      Reference: ["reference", "compare"],
     });
   });
 
@@ -101,9 +101,18 @@ describe("docs product navigation", () => {
 
     expect(capabilities.map(page => page.path)).toContain("/docs/agents/capabilities");
     expect(capabilities.map(page => page.path)).toContain("/docs/agents/capabilities/mcp");
-    expect(capabilities.find(page => page.id === "capabilities")?.group).toBe("Instructions and tools");
-    expect(capabilities.find(page => page.id === "capabilities/custom")?.group).toBe("Advanced");
-    expect(capabilities.filter(page => !["capabilities", "capabilities/official", "capabilities/custom"].includes(page.id)).every(page => page.group === "Capabilities")).toBe(true);
+    expect(capabilities.every(page => page.group === "Capabilities")).toBe(true);
+  });
+
+  it("uses the standard Agents sidebar groups", () => {
+    const agentsSidebarGroups = [
+      "Start",
+      "Define",
+      "Capabilities",
+      "Channels and triggers",
+      "Operate",
+    ];
+    expect(docsSidebarGroups(section("agents")).map(group => group.label)).toEqual(agentsSidebarGroups);
   });
 
   it("resolves the sidebar section from the route", () => {
@@ -129,8 +138,29 @@ describe("docs product navigation", () => {
       .toEqual(["Chat App", "Code Review", "Collaborative Editor"]);
   });
 
+  it("enforces the standard sidebar group vocabulary across all sections", () => {
+    const standardGroups = new Set(["Learn", "Build", "Deploy and operate"]);
+    const sectionAllowlists: Record<string, ReadonlySet<string>> = {
+      agents: new Set(["Start", "Define", "Capabilities", "Channels and triggers", "Operate"]),
+      ui: new Set(["Start", "AI components", "Blocks", "Parts", "Chat", "Collaboration", "Agent work", "Utilities"]),
+      console: new Set(["Start", "Use the Console", "Secure it", "Agents and tools", "Reference"]),
+      guides: new Set(["Agents", "Chat bots", "Architecture"]),
+    };
+
+    const invalid: string[] = [];
+    for (const candidate of docsManifest.sections) {
+      const allowed = sectionAllowlists[candidate.id] ?? standardGroups;
+      for (const page of docsPanelPages(candidate, null)) {
+        if (page.group !== null && !allowed.has(page.group)) {
+          invalid.push(`${candidate.id}:${page.path} (${page.group})`);
+        }
+      }
+    }
+    expect(invalid).toEqual([]);
+  });
+
   it("groups every navigable page of a large section", () => {
-    for (const sectionId of ["agents", "cli", "console", "development", "frameworks", "frameworks-hosts", "reference", "runtime", "ui"]) {
+    for (const sectionId of ["agents", "cli", "console", "development", "frameworks", "hosts", "reference", "ui"]) {
       const groups = docsSidebarGroups(section(sectionId));
 
       expect(groups.length, sectionId).toBeGreaterThan(0);
@@ -194,10 +224,11 @@ describe("docs product navigation", () => {
       .toBe("/docs/console/site-access#how-the-app-checks-a-visit");
   });
 
-  it("redirects the old framework bookmark without redirecting the Hosts page", () => {
-    expect(docsLegacyFragmentRedirects["/docs/frameworks-hosts"]["choose-a-framework"])
+  it("redirects the old framework bookmark and renames the Hosts path", () => {
+    expect(createDocsRedirectRouteRules()["/docs/frameworks-hosts"]?.redirect.to).toBe("/docs/hosts");
+    expect(docsLegacyFragmentRedirects["/docs/hosts"]["choose-a-framework"])
       .toBe("/docs/frameworks#pick-your-framework");
-    expect(createDocsRedirectRouteRules()["/docs/frameworks-hosts"]).toBeUndefined();
+    expect(createDocsRedirectRouteRules()["/docs/hosts"]).toBeUndefined();
   });
 
   it("redirects the old Nitro guide and its raw Markdown", () => {
@@ -237,6 +268,9 @@ describe("docs product navigation", () => {
       expect(routeRules[`${from}/`]).toBeUndefined();
       expect(routeRules[`/raw${from}.md`]).toBeUndefined();
       expect(workerRawMarkdownRedirects.get(`/raw${from}.md`)).toBe(`/raw${to}.md`);
+      if (to === "/docs/workflow" || to.startsWith("/docs/workflow/")) {
+        expect(routeRules[`${from}.md`]).toEqual({ redirect: { status: 301, to: `/raw${to}.md` } });
+      }
     }
   });
 

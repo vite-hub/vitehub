@@ -16,9 +16,9 @@ export const docsIcons: Partial<DocsIcons> = {
   pages: {
     "/docs/agents": "i-lucide-activity",
     "/docs/agents/capabilities": "i-lucide-sliders-horizontal",
-    "/docs/getting-started/concepts": "i-lucide-book-marked",
+    "/docs/getting-started/how-vitehub-works": "i-lucide-book-marked",
     "/docs/frameworks": "i-lucide-layout-grid",
-    "/docs/frameworks-hosts": "i-lucide-zap",
+    "/docs/hosts": "i-lucide-zap",
     "/docs/getting-started": "i-lucide-book-open",
     "/docs/getting-started/server-primitives": "i-lucide-box",
     "/docs/reference": "i-lucide-package",

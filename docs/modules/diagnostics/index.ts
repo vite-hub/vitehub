@@ -5,7 +5,7 @@ import { defineNuxtModule, useLogger } from "nuxt/kit"
 import { parse as parseYaml } from "yaml"
 
 import { readDiagnosticCodes } from "./catalog.ts"
-import { diagnosticPages, diagnosticsFolder } from "./pages.ts"
+import { diagnosticDirectory, diagnosticPages, diagnosticsFolder } from "./pages.ts"
 
 import type { DiagnosticGuide } from "./pages.ts"
 
@@ -55,11 +55,11 @@ export function writeDiagnosticPages(options: WriteDiagnosticPagesOptions): { pa
     writeFileSync(target, source)
     changed++
   }
-  for (const section of sections) {
-    const folder = join(docs, section, diagnosticsFolder)
+  for (const directory of [...sections.map(section => `docs/${section}/${diagnosticsFolder}`), diagnosticDirectory("runtime")]) {
+    const folder = join(options.content, directory)
     if (!existsSync(folder)) continue
     for (const entry of readdirSync(folder)) {
-      if (pages.has(`docs/${section}/${diagnosticsFolder}/${entry}`)) continue
+      if (pages.has(`${directory}/${entry}`)) continue
       rmSync(join(folder, entry), { force: true, recursive: true })
       changed++
     }

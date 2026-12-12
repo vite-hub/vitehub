@@ -25,7 +25,7 @@ describe("Cloudflare docs artifact", () => {
   it.each([
     { path: "/docs/comments", rows: ["comments"] },
     {
-      path: "/docs/frameworks-hosts/support-matrix",
+      path: "/docs/hosts/support-matrix",
       rows: supportMatrixGroups.flatMap(group => group.rows.map(row => row.id)),
     },
   ])("renders the expected support matrix rows on $path", async ({ path, rows }) => {
@@ -79,8 +79,8 @@ describe("Cloudflare docs artifact", () => {
     }
 
     expect(await matrixRows("/docs/daemon")).toEqual(["daemon"]);
-    expect(await matrixRows("/docs/workflows")).toEqual(["workflow"]);
-    expect(await matrixRows("/docs/frameworks-hosts/support-matrix")).toEqual(expect.arrayContaining(["workflow", "schedule", "workspace"]));
+    expect(await matrixRows("/docs/workflow")).toEqual(["workflow"]);
+    expect(await matrixRows("/docs/hosts/support-matrix")).toEqual(expect.arrayContaining(["workflow", "schedule", "workspace"]));
   });
 
   it("writes one _redirects rule for each path, as Cloudflare rejects a second one", () => {
@@ -126,17 +126,37 @@ describe("Cloudflare docs artifact", () => {
     expect(new URL(response.headers.get("location") ?? "", "http://localhost").pathname).toBe(to);
   });
 
-  it("redirects a removed primitive landing's Markdown URL to Markdown in one hop", async () => {
+  it.each([
+    ["/forms.md", "/raw/docs/forms.md", "# Forms"],
+    ["/docs/guides/codex-sdk.md", "/raw/docs/agents/codex-sdk.md", "# Run the Codex SDK in production with ViteHub"],
+    ["/docs/workflows.md", "/raw/docs/workflow.md", "# Workflows"],
+    ["/docs/workflows/get-started.md", "/raw/docs/workflow/get-started.md", "# Start your first Workflow"],
+    ["/docs/workflows/diagnostics.md", "/raw/docs/workflow/diagnostics.md", " diagnostics"],
+    ["/docs/workflows/diagnostics/workflow_r0001.md", "/raw/docs/workflow/diagnostics/workflow_r0001.md", "# WORKFLOW_R0001"],
+    ...[
+      ["", "Hosts"],
+      ["/cloudflare", "Cloudflare"],
+      ["/deno", "Deno"],
+      ["/netlify", "Netlify"],
+      ["/node-instances", "Several Node instances"],
+      ["/node-self-hosted", "Node and self-hosted"],
+      ["/production", "Prepare a production deployment"],
+      ["/redirects", "Redirect to one canonical address"],
+      ["/sitemap", "Serve a sitemap and robots.txt"],
+      ["/support-matrix", "Runtime and host support"],
+      ["/vercel", "Vercel"],
+    ].map(([page, title]) => [`/docs/frameworks-hosts${page}.md`, `/raw/docs/hosts${page}.md`, `# ${title}`] as const),
+  ])("redirects %s to Markdown in one hop", async (path, expectedTarget, heading) => {
     const options = { headers: { accept: "*/*" }, redirect: "manual" } as const;
-    const redirect = await server.fetch("/forms.md", options);
+    const redirect = await server.fetch(path, options);
     expect(redirect.status).toBe(301);
     const target = new URL(redirect.headers.get("location") ?? "", "http://localhost").pathname;
-    expect(target).toBe("/raw/docs/forms.md");
+    expect(target).toBe(expectedTarget);
 
     const markdown = await server.fetch(target, options);
     expect(markdown.status).toBe(200);
     expect(markdown.headers.get("content-type")).toContain("text/markdown");
-    expect(await markdown.text()).toContain("# Forms");
+    expect(await markdown.text()).toContain(heading);
   });
 
   it("serves the OpenAPI document", async () => {
@@ -178,7 +198,7 @@ describe("Cloudflare docs artifact", () => {
 
   it.each([
     ["/docs/blob", ["blob"]],
-    ["/docs/frameworks-hosts/support-matrix", expect.arrayContaining(["blob", "kv", "agent"])],
+    ["/docs/hosts/support-matrix", expect.arrayContaining(["blob", "kv", "agent"])],
   ])("server-renders the intended support matrix rows on %s", async (path, rows) => {
     const response = await server.fetch(path, { headers: { accept: "text/html" } });
     expect(response.status).toBe(200);

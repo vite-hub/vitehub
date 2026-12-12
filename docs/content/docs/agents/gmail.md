@@ -2,7 +2,7 @@
 title: Gmail Channel
 description: Run an Agent on each new Gmail message and let hooks label, archive, or trash it.
 navigation.order: 42
-navigation.group: Channels
+navigation.group: Channels and triggers
 icon: i-lucide-mail
 navigation.kind: Guide
 ---

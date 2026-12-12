@@ -12,7 +12,7 @@ export function consoleAddPrompt(primitive: Pick<ConsolePrimitive, "feature" | "
   })
 }
 
-export const consoleHostDocs = "https://vitehub.dev/docs/frameworks-hosts#choose-a-host"
+export const consoleHostDocs = "https://vitehub.dev/docs/hosts#choose-a-host"
 
 export function consoleHostPrompt(feature: string): string {
   return agentPrompt({ task: `Set \`host\` in the ViteHub config of this app to a host that runs ${feature}.`, docs: consoleHostDocs })

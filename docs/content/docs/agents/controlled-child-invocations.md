@@ -2,7 +2,7 @@
 title: Child invocations
 description: Start, inspect, respond to, and cancel child Agent work from trusted code.
 navigation.order: 74
-navigation.group: Advanced
+navigation.group: Operate
 icon: i-lucide-workflow
 navigation.kind: Guide
 ---

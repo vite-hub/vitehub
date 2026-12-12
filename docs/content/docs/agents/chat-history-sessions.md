@@ -2,7 +2,7 @@
 title: Chat History and sessions
 description: Choose which earlier chat messages an Agent sees, and how this differs from Memory.
 navigation.order: 30
-navigation.group: History and context
+navigation.group: Define
 icon: i-lucide-messages-square
 navigation.kind: Guide
 ---

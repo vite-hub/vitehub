@@ -3,7 +3,6 @@ title: ViteHub and Nitro
 description: Learn what Nitro does as a server runtime and deploy tool, and what ViteHub adds on top of it.
 navigation.title: Nitro
 navigation.order: 8
-navigation.group: Server frameworks
 icon: i-lucide-server
 ---
 

@@ -26,6 +26,19 @@ beforeEach(() => {
 
 describe("docs redirects registration", () => {
   it.each([
+    ["/docs/runtime", "/docs/reference/runtime"],
+    ["/docs/runtime/context", "/docs/reference/context"],
+    ["/docs/reference/runtime-context", "/docs/reference/context"],
+    ["/docs/runtime/diagnostics", "/docs/development/runtime-diagnostics"],
+    ["/docs/runtime/diagnostics/runtime_duration_invalid", "/docs/development/runtime-diagnostics/runtime_duration_invalid"],
+    ["/docs/development/diagnostics/runtime_duration_invalid", "/docs/development/runtime-diagnostics/runtime_duration_invalid"],
+  ])("keeps the Markdown twin for %s in Markdown", (from, to) => {
+    expect(createDocsRedirectRouteRules()[`${from}.md`]).toEqual({
+      redirect: { status: 301, to: `/raw${to}.md` },
+    });
+  });
+
+  it.each([
     ["channels", "agent-channels"],
     ["channel-attachments-forms", "attachments-and-forms"],
     ["channel-conversations", "conversations"],
@@ -154,5 +167,13 @@ describe("docs legacy fragment middleware", () => {
     navigateToMock.mockClear();
     expect(await legacyFragmentMiddleware({ path: "/docs/console", hash: "#unknown-heading" })).toBeUndefined();
     expect(navigateToMock).not.toHaveBeenCalled();
+  });
+
+  it("redirects the old Markdown Templates migration bookmark to the syntax changes heading", async () => {
+    await legacyFragmentMiddleware({ path: "/docs/markdown-template", hash: "#migrate-existing-templates" });
+    expect(navigateToMock).toHaveBeenLastCalledWith(
+      { path: "/docs/markdown-template/migrate", hash: "#syntax-changes" },
+      { replace: true },
+    );
   });
 });

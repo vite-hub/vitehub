@@ -38,7 +38,7 @@ Use each primitive alone, or use them together in one app.
   </tr>
   <tr>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/queue"><img src=".github/assets/primitives/queue.svg" alt="" height="24"><br><b>Queue</b></a><br>Background jobs</td>
-    <td width="25%" valign="top"><a href="https://vitehub.dev/docs/workflows"><img src=".github/assets/primitives/workflow.svg" alt="" height="24"><br><b>Workflow</b></a><br>Durable orchestration</td>
+    <td width="25%" valign="top"><a href="https://vitehub.dev/docs/workflow"><img src=".github/assets/primitives/workflow.svg" alt="" height="24"><br><b>Workflow</b></a><br>Durable orchestration</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/auth"><img src=".github/assets/primitives/auth.svg" alt="" height="24"><br><b>Auth</b></a><br>Users and sessions</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/schedule"><img src=".github/assets/primitives/schedule.svg" alt="" height="24"><br><b>Schedule</b></a><br>Recurring work</td>
   </tr>
@@ -109,7 +109,7 @@ This route does not change between hosts. The host selects the provider:
 | Deno       | Deno KV                                                                     | S3-compatible         | libSQL                      |
 | Node       | Postgres table, `fs-lite`, Upstash, or Redis with `kv: { driver: 'redis' }` | `fs` or S3-compatible | SQLite, libSQL, or Postgres |
 
-Support is different for each primitive. Read the [support matrix](https://vitehub.dev/docs/frameworks-hosts/support-matrix) before you select a host.
+Support is different for each primitive. Read the [support matrix](https://vitehub.dev/docs/hosts/support-matrix) before you select a host.
 
 ## Get started
 
@@ -130,7 +130,7 @@ export default defineConfig({
 
 Nitro serves the routes in `server/` and builds the output for your host. For a complete app, follow the [First Server Primitive](https://vitehub.dev/docs/getting-started/first-server-primitive) tutorial. It runs offline and needs no account.
 
-If a coding agent writes your app, give it the docs through [AI resources](https://vitehub.dev/docs/getting-started/ai-resources).
+If a coding agent writes your app, give it the docs through [Coding agents](https://vitehub.dev/docs/getting-started/coding-agents).
 
 Requirements: Node.js 24.15 or newer, and Vite 8 or newer. Nuxt 5 does not install on Node.js 25, so with Nuxt use 24.15 or newer on 24.x, or 26 or newer. Hosts: `cloudflare`, `netlify`, `vercel`, `deno`, and `node`.
 
@@ -140,7 +140,7 @@ Agents are one more primitive. Their Capabilities wrap the same primitives that 
 
 ## Status
 
-ViteHub is in active development and has not reached 1.0. Interfaces can change between 0.x releases, and security fixes land on `main` only. Pin your versions, and read [Prepare a production deployment](https://vitehub.dev/docs/frameworks-hosts/production) before you serve traffic.
+ViteHub is in active development and has not reached 1.0. Interfaces can change between 0.x releases, and security fixes land on `main` only. Pin your versions, and read [Prepare a production deployment](https://vitehub.dev/docs/hosts/production) before you serve traffic.
 
 ## Contributing
 

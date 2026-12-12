@@ -53,7 +53,7 @@ ViteHub checks these host limits before the provider sees the request:
 
 A `cloudflare` store checks the key in `put()`, `get()`, `head()`, `delete()`, `serve()`, `sign()`, and multipart uploads, in production and `vite dev`. `serve()` answers such a key with a `400` response. Other drivers keep their own limits.
 
-On Vercel, request bodies over 4.5 MB return `413 FUNCTION_PAYLOAD_TOO_LARGE` before your function runs. When targeting Vercel (`vitehub({ host: 'vercel' })` or the Vercel Nitro preset), `vite dev` mirrors this limit: `blob.handleUpload()` and the `upload` action of `blob.handleMultipartUpload()` throw an H3 `413` above 4,500,000 bytes. For larger files, use [direct uploads](/docs/blob/server-api#direct-uploads). See the [Vercel Blob guide](/docs/guides/vercel-blob#vercel-blob-limits).
+On Vercel, request bodies over 4.5 MB return `413 FUNCTION_PAYLOAD_TOO_LARGE` before your function runs. When targeting Vercel (`vitehub({ host: 'vercel' })` or the Vercel Nitro preset), `vite dev` mirrors this limit: `blob.handleUpload()` and the `upload` action of `blob.handleMultipartUpload()` throw an H3 `413` above 4,500,000 bytes. For larger files, use [direct uploads](/docs/blob/server-api#direct-uploads). See the [Vercel Blob guide](/docs/blob/vercel-blob#vercel-blob-limits).
 
 ## Codes
 

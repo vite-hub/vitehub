@@ -23,7 +23,7 @@ With the evlog Nitro module, ViteHub primitives add their own fields to the wide
 | `user` | A guard such as `requireAuth()` finds a signed-in user, or `requireCaller()` accepts an Agent's MCP access token: `id`, and `role` when the user has one | [Auth](/docs/auth/server-api#see-auth-outcomes-on-each-request) |
 | `session` | The same read, during an impersonation: `impersonatedBy` | [Auth](/docs/auth/server-api#see-auth-outcomes-on-each-request) |
 | `queue` | Each request that enqueues jobs | [Queue](/docs/queue/server-api#see-enqueued-jobs-on-each-request) |
-| `workflow` | Each request that starts Workflow runs | [Workflow](/docs/workflows/server-api#see-started-runs-on-each-request) |
+| `workflow` | Each request that starts Workflow runs | [Workflow](/docs/workflow/server-api#see-started-runs-on-each-request) |
 | `agent` | Each request that starts or resumes Agent Invocations | [Agents](/docs/agents/invocations#see-invocations-on-each-request) |
 | `rateLimit` | A request that a Rate Limit refuses, or that it cannot check | [Rate Limit](/docs/rate-limit/server-api#see-refusals-on-each-request) |
 | `realtime` | A Realtime connection or document request that Realtime refuses | [Realtime](/docs/realtime/limits-and-errors#see-refusals-and-failures-in-logs) |

@@ -3,7 +3,7 @@ title: Custom capabilities
 description: Write your own Capability when your Agent needs an ability that the built-in ones do not give.
 navigation.title: Custom capabilities
 navigation.order: 73
-navigation.group: Advanced
+navigation.group: Capabilities
 icon: i-lucide-wrench
 navigation.kind: Guide
 ---

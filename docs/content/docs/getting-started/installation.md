@@ -3,7 +3,6 @@ title: Installation
 navigation.title: Installation
 description: Set up a Nuxt or Vite app with ViteHub and check that it serves a route.
 navigation.order: 2
-navigation.group: Get started
 icon: i-lucide-download
 ---
 

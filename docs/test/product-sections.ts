@@ -29,6 +29,6 @@ export const serverPrimitiveSections = [
   "source",
   "sync",
   "webhooks",
-  "workflows",
+  "workflow",
   "workspace",
 ];
