@@ -108,7 +108,7 @@ describe("feature catalog", () => {
       for (const host of featureHosts) {
         const support = featureSupport(id, host, "node")
         if (support.level === "explicit") {
-          if (id === "content") expect(support.option).toBe("database.connection")
+          if (id === "content" || id === "cms") expect(support.option).toBe("database.connection")
           else expect(support.option.startsWith(`${id}.`), `${id} on ${host}`).toBe(true)
         }
       }
@@ -134,14 +134,16 @@ describe("feature catalog", () => {
   })
 
   it("lists features without a vitehub() key", () => {
-    expect(featureIds.filter(id => !featureConfigKeys.includes(id))).toEqual(["content", "forms", "webhooks"])
-    expect(featureConfigKeys).toHaveLength(featureIds.length - 3)
+    expect(featureIds.filter(id => !featureConfigKeys.includes(id))).toEqual(["cms", "content", "device", "forge", "forms", "gateways", "source", "sync", "webhooks"])
+    expect(featureConfigKeys).toHaveLength(featureIds.length - 9)
     expect(features.content.enabledByDiscovery).toEqual(["content.ts", "content.mts", "content.js", "content.mjs", "content.cts", "content.cjs"])
     expect(features.forms.enabledByDiscovery).toEqual(["forms"])
+    expect(features.source.enabledByDiscovery).toEqual(["sources"])
+    expect(features.sync.enabledByDiscovery).toEqual(["sync"])
     expect(features.webhooks.enabledByDiscovery).toEqual(["webhooks"])
   })
 
-  it("declares packages, implications, and starters for Forms and Webhooks", () => {
+  it("declares packages, implications, and starters for Forms, Webhooks, Sync, Device, Source, and CMS", () => {
     expect(featurePackages("forms", undefined, "node")).toEqual(["@vite-hub/forms", "valibot"])
     expect(impliedFeatures(["forms"])).toEqual(["database"])
     expect(features.forms.definition?.defaultName).toBe("contact")
@@ -152,6 +154,28 @@ describe("feature catalog", () => {
     expect(features.webhooks.definition?.defaultName).toBe("notify")
     expect(features.webhooks.definition?.template("slack-alerts")).toContain("SLACK_ALERTS_WEBHOOK_URL")
     expect(features.webhooks.definition?.template("slack-alerts")).toContain("SLACK_ALERTS_WEBHOOK_SECRET")
+
+    expect(featurePackages("sync", undefined, "node")).toEqual(["@vite-hub/sync"])
+    expect(impliedFeatures(["sync"])).toEqual(["database"])
+    expect(features.sync.definition?.defaultName).toBe("todos")
+    expect(features.sync.definition?.template("project-items")).toContain('export const projectItems = sqliteTable("project_items"')
+
+    expect(featurePackages("device", undefined, "node")).toEqual(["@vite-hub/device"])
+    expect(impliedFeatures(["device"])).toEqual([])
+    expect(features.device.definition).toBeUndefined()
+
+    expect(featurePackages("source", undefined, "node")).toEqual([])
+    expect(features.source.definition?.defaultName).toBe("docs")
+    expect(features.source.definition?.template("handbook")).toContain('export default glob({ include: "handbook/**/*.md" })')
+
+    expect(featurePackages("cms", undefined, "node")).toEqual(["@vite-hub/cms", "@vite-hub/content", "zod"])
+    expect(features.cms.definition?.named).toBe(false)
+    expect(features.cms.definition?.file("")).toBe("server/content.ts")
+  })
+
+  it("declares packages for Forge and Gateways", () => {
+    expect(featurePackages("forge", undefined, "node")).toEqual(["@vite-hub/forge"])
+    expect(featurePackages("gateways", undefined, "node")).toEqual(["@vite-hub/gateways"])
   })
 
   it("installs the CMS packages and turns on Database, Workspace, and Blob for Content", () => {

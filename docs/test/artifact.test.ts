@@ -92,6 +92,20 @@ describe("Cloudflare docs artifact", () => {
     expect(sources.filter((source, index) => sources.indexOf(source) !== index)).toEqual([]);
   });
 
+  it("scopes the Workspace landing matrix without changing the site-wide matrix", async () => {
+    async function matrixRows(path: string) {
+      const response = await server.fetch(path, { headers: { accept: "text/html" } });
+      expect(response.status).toBe(200);
+      const html = await response.text();
+      return [...html.matchAll(/<tr\b[^>]*\bdata-row="([^"]+)"/g)].map((match) => match[1]);
+    }
+
+    expect(await matrixRows("/docs/workspace")).toEqual(["workspace"]);
+    expect(await matrixRows("/docs/frameworks-hosts/support-matrix")).toEqual(
+      expect.arrayContaining(["runtime-helpers", "workspace", "blob"]),
+    );
+  });
+
   it.each(["/docs/server-primitives/kv", "/docs/server-primitives/kv/"])("redirects the removed page %s to its new page", async (path) => {
     let location = path;
     for (let hop = 0; hop < 3 && location.startsWith("/docs/server-primitives/"); hop++) {
@@ -135,6 +149,13 @@ describe("Cloudflare docs artifact", () => {
   it("server-renders the color mode button", async () => {
     const response = await server.fetch("/docs/getting-started", { headers: { accept: "text/html" } });
     expect(await response.text()).toContain(`aria-label="Switch to dark mode"`);
+  });
+
+  it("server-renders only the Content support row on the CMS landing page", async () => {
+    const response = await server.fetch("/docs/cms", { headers: { accept: "text/html" } });
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(Array.from(html.matchAll(/<tr[^>]*\bdata-row="([^"]+)"/g), (match) => match[1])).toEqual(["content"]);
   });
 
   it.each([

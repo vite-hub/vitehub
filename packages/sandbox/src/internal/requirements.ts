@@ -131,7 +131,9 @@ function diagnosticText(value: unknown, secrets: readonly string[]) {
         typeof nested === "string" ? redactDiagnosticString(nested, patterns) : nested
       );
       text = redactDiagnosticJson(text, patterns);
-    } catch {}
+    } catch {
+      // Circular or unserializable values fall back to String(value) below.
+    }
   }
   text ||= String(value);
   text = redactDiagnosticString(text, patterns);
