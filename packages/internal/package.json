@@ -28,6 +28,11 @@
       "import": "./dist/cli.js",
       "default": "./dist/cli.js"
     },
+    "./console-mcp": {
+      "types": "./dist/console-mcp.d.ts",
+      "import": "./dist/console-mcp.js",
+      "default": "./dist/console-mcp.js"
+    },
     "./console-operations": {
       "types": "./dist/console-operations/index.d.ts",
       "import": "./dist/console-operations/index.js",

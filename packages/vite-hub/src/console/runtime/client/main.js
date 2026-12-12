@@ -38,7 +38,7 @@ import { browserConsoleChunkHost, consoleProjectChunkHref, installConsoleRouterC
 import { consoleAppearanceKey, consoleDarkSchemeQuery, startConsoleAppearance } from "./appearance";
 import { addConsoleIcons, deferLucideIcons } from "./icons";
 import { loadConsolePageTools } from "./page-tools";
-import { consoleProjectReady, openConsoleProject, openConsoleSite, startConsoleAccount, startConsoleProjects, useConsoleProjects } from "./project-session";
+import { consoleMcpCallbackPath, consoleProjectReady, openConsoleProject, openConsoleSite, startConsoleAccount, startConsoleProjects, useConsoleProjects } from "./project-session";
 import { memoryProjectStorage } from "./projects";
 import { consolePendingSectionRoute, consoleSectionsPath, createConsoleSectionLoader, isConsoleSectionRevoked, loadConsoleNavigation, resolveConsoleSectionDeepLink, subscribeConsoleNavigation } from "./sections";
 
@@ -134,7 +134,7 @@ const router = createRouter({
     {
       component: ConsoleMcpCallback,
       name: "vitehub-console-mcp-client-callback",
-      path: "/mcp-client/callback",
+      path: consoleMcpCallbackPath,
       meta: { consoleSection: "mcp-client", title: "MCP client · ViteHub Console" },
       props: {
         agentsBase: "/_vitehub/api/agents",

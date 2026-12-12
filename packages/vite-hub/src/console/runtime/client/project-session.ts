@@ -1,4 +1,5 @@
 import { clearDevice, openDevice, setDeviceAccount } from "@vite-hub/device"
+import { consoleMcpCallbackPath } from "../mcp-client"
 import * as v from "valibot"
 import { ref, shallowRef, watch } from "vue"
 
@@ -782,8 +783,7 @@ function rememberAccountProjectPath(projects: ConsoleProjectsState, id: string):
   return rememberAccountProject(projects.account.value?.teamId, id) ? projects.home : accountProjectPath(id)
 }
 
-/** The OAuth callback page of the MCP client, as authorization servers send the browser back to it. */
-export const consoleMcpCallbackPath = "/mcp-client/callback"
+export { consoleMcpCallbackPath }
 
 /**
  * Finish the MCP sign-in of the callback page of an `account` Console. The Console server finishes it on the project in
