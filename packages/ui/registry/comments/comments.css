@@ -1,5 +1,30 @@
 /* Comments: CommentLayer and the parts it is built from. Figma's comment mode, with the shadcn/ui data-slot convention. */
 @layer components {
+  [data-comment-trigger] {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+
+    & [data-slot="comment-count"] {
+      background: var(--vh-bg-elevated);
+      border-radius: 4px;
+      padding-inline: 4px;
+      font: inherit;
+      font-size: 10px;
+      line-height: 17px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    &[data-chosen] [data-slot="comment-count"] {
+      background: color-mix(in oklab, currentColor 12%, transparent);
+    }
+
+    & [data-unseen] {
+      background: var(--vh-primary);
+      color: var(--vh-inverted);
+    }
+  }
+
   [data-slot="comment-layer"] {
     inset: 0;
     pointer-events: none;

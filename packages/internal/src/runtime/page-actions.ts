@@ -18,7 +18,7 @@
 import { createSpring, installMotion, springs, writeMotionStyle } from "@vite-hub/ui/motion/core"
 
 import { mountViteHubPageMenu, wireViteHubPageMenu } from "./page-account.ts"
-import { viteHubPageSvgIcon, viteHubPillMotion } from "./page-pill.ts"
+import { pageActionIcon, viteHubPillMotion } from "./page-pill.ts"
 import { viteHubPillButtonStyles } from "./page-tools-shared.ts"
 
 import type { Spring } from "@vite-hub/ui/motion/core"
@@ -31,8 +31,8 @@ export interface ViteHubPageAction {
   id: string
   /** The name of the action, such as `Comments`. */
   label: string
-  /** The path data of an icon in a 24 by 24 box that a 2px stroke draws, such as the `d` of a Lucide icon. */
-  icon?: string
+  /** A 24px SVG path drawn with a 2px stroke, or a solid path filled with the text color. */
+  icon?: ViteHubPageMenuItem["icon"]
   /** The key that does the same, as the pill shows it, such as `C` or `⇧C`. */
   keys?: string
   /** The name of the group: the actions of one group, such as Comments and Copy prompt, move as one row. */
@@ -49,6 +49,8 @@ export interface ViteHubPageAction {
   bar?: boolean
   /** Whether the bar shows the name next to the icon by default. Default: the icon only. */
   named?: boolean
+  /** A control owned by the tool. In the bar the pill places this slot and sets data-icon-only when the label is hidden. */
+  slot?: HTMLElement
   press: () => void
 }
 
@@ -143,8 +145,6 @@ export function arrangeViteHubPageActions(actions: readonly ViteHubPageAction[],
   return arranged
 }
 
-const strokeIcon = (path: string) => viteHubPageSvgIcon("0 0 24 24", path, { fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round" })
-
 const customizePath = "M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"
 const gripPath = "M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01"
 const closePath = "M18 6 6 18M6 6l12 12"
@@ -153,7 +153,9 @@ const barStyles = `${viteHubPillButtonStyles}
 .units,.unit{display:flex;flex-direction:inherit;align-items:inherit}
 .units{gap:8px}
 .unit{gap:2px}
-button.icon{padding:0 7px}
+[data-action-slot]{display:contents}
+[data-icon-only] [data-slot=label]{display:none}
+button.icon,[data-icon-only] button{padding:0 7px}
 button:disabled{opacity:.35;cursor:default}
 .count{min-width:16px;padding:0 4px;border-radius:4px;background:var(--vitehub-pill-hover);font-size:10px;line-height:17px;text-align:center;font-variant-numeric:tabular-nums}`
 
@@ -226,6 +228,11 @@ export function mountViteHubPageActions(options: ViteHubPageActionsOptions): Vit
   const buttons = new Map<string, HTMLButtonElement>()
   const presses = new Map<string, () => void>()
   const drawButton = ({ action, named }: ViteHubPageActionRow["actions"][number]) => {
+    if (action.slot) {
+      action.slot.setAttribute("data-action-slot", action.id)
+      action.slot.toggleAttribute("data-icon-only", !named && Boolean(action.icon))
+      return action.slot
+    }
     let button = buttons.get(action.id)
     if (!button) {
       const id = action.id
@@ -235,7 +242,7 @@ export function mountViteHubPageActions(options: ViteHubPageActionsOptions): Vit
     }
     const withName = named || !action.icon
     const count = action.count && !action.pressed ? action.count : 0
-    button.replaceChildren(...action.icon ? [strokeIcon(action.icon)] : [], ...withName ? [action.label] : [], ...count ? [element("span", { className: "count", textContent: String(count) })] : [])
+    button.replaceChildren(...action.icon ? [pageActionIcon(action.icon)] : [], ...withName ? [action.label] : [], ...count ? [element("span", { className: "count", textContent: String(count) })] : [])
     button.classList.toggle("icon", !withName)
     button.title = action.title ?? (action.keys ? `${action.label} (${action.keys})` : action.label)
     if (withName && !count) button.removeAttribute("aria-label")
@@ -401,14 +408,14 @@ function mountCustomize(options: CustomizeOptions): { panel: HTMLElement, draw: 
     ...grip ? [grip] : [],
     element("label", {}, {},
       element("input", { type: "checkbox", checked: item.bar }, { "data-check": item.action.id }),
-      ...item.action.icon ? [strokeIcon(item.action.icon)] : [],
+      ...item.action.icon ? [pageActionIcon(item.action.icon)] : [],
       element("span", { textContent: item.action.label })),
     ...item.action.keys ? [element("kbd", { textContent: item.action.keys })] : [],
     nameToggle(item))
 
   const list = element("ul", { className: "rows" })
   const foot = element("div", { className: "foot" })
-  const close = element("button", { type: "button" }, { "aria-label": "Close", "data-close": "" }, strokeIcon(closePath))
+  const close = element("button", { type: "button" }, { "aria-label": "Close", "data-close": "" }, pageActionIcon(closePath))
   close.title = "Close"
   panel.append(
     element("div", { className: "head" }, {}, element("b", { textContent: "Customize pill" }), close),
@@ -425,7 +432,7 @@ function mountCustomize(options: CustomizeOptions): { panel: HTMLElement, draw: 
         "data-grip": row.key,
         "aria-label": `Move ${row.label}, position ${index + 1} of ${rows.length}`,
         title: "Drag, or press the up and down arrows",
-      }, strokeIcon(gripPath))
+      }, pageActionIcon(gripPath))
       const item = element("li", { className: "row" }, { "data-row": row.key })
       if (row.actions.length === 1) item.append(line(row.actions[0]!, grip))
       else {

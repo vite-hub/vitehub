@@ -760,7 +760,7 @@ describe("the Comments overlay on the comment parts", () => {
     await server.comments.resolve(done!.id, { by: ada })
     const tools = pageTools()
     const { shadow } = await startOverlay(tools)
-    await vi.waitFor(() => expect(commentsButton(tools.bar)?.getAttribute("aria-label")).toBe("Comments, 1"))
+    await vi.waitFor(() => expect(commentsButton(tools.bar)?.getAttribute("aria-label")).toBe("Comments, 1 open"))
     await openList(tools.bar)
     const panel = tools.panel()!
     await vi.waitFor(() => expect(panel.querySelectorAll('[data-slot="comment-panel-item"]')).toHaveLength(1))
@@ -801,13 +801,14 @@ describe("the Comments segment, as in Drop", () => {
 
   it("turns comment mode on, keeps the Comments label, shows the whole-page island, and leaves it from Comments", async () => {
     const { bar, shadow } = await site(ada, {}, comments => comments.create({ page: "/pricing", anchor, body: "Open one", author: ada }))
-    await vi.waitFor(() => expect(commentsButton(bar)?.getAttribute("aria-label")).toBe("Comments, 1"))
+    await vi.waitFor(() => expect(commentsButton(bar)?.getAttribute("aria-label")).toBe("Comments, 1 open"))
     expect(commentsButton(bar)!.textContent).toBe("Comments1")
     expect(island(shadow)?.dataset.state).toBe("none")
 
     commentsButton(bar)!.click()
     await vi.waitFor(() => expect(commentsButton(bar)!.getAttribute("aria-pressed")).toBe("true"))
-    expect(commentsButton(bar)!.textContent).toBe("Comments")
+    expect(commentsButton(bar)!.querySelector("[data-slot=label]")?.textContent).toBe("Comments")
+    expect(commentsButton(bar)!.querySelector(".count")?.textContent).toBe("1")
     expect(document.documentElement.classList.contains("vitehub-comment-mode")).toBe(true)
     expect(tool(bar, "Comment on the whole page")).toBeNull()
     await vi.waitFor(() => expect(island(shadow)?.dataset.state).toBe("compose"))
@@ -874,12 +875,12 @@ describe("the Comments segment, as in Drop", () => {
   it("keeps Comments and Copy prompt on the bar and puts the other actions in the pill's menu", async () => {
     const { bar } = await site(ada, {}, comments => comments.create({ page: "/pricing", anchor, body: "Open one", author: ada }))
     const menu = ["HighlightB", "Hide comments⇧C", "All comments", "Customize pill…"]
-    await vi.waitFor(() => expect(barActions(bar)).toEqual(["Comments, 1", "Copy prompt"]))
+    await vi.waitFor(() => expect(barActions(bar)).toEqual(["Comments, 1 open", "Copy prompt"]))
     await vi.waitFor(() => expect(menuItems(bar)).toEqual(menu))
 
     commentsButton(bar)!.click()
     await vi.waitFor(() => expect(commentsButton(bar)!.getAttribute("aria-pressed")).toBe("true"))
-    expect(barActions(bar)).toEqual(["Comments", "Copy prompt"])
+    expect(barActions(bar)).toEqual(["Comments, 1 open", "Copy prompt"])
     expect(menuItems(bar)).toEqual(menu)
   })
 
@@ -894,6 +895,6 @@ describe("the Comments segment, as in Drop", () => {
     await vi.waitFor(() => expect(tool(bar, "Show comments")).not.toBeNull())
     expect(tool(bar, "Comment on the page (C)")).toBeNull()
     expect(menuItem(bar, "Highlight")).toBeNull()
-    expect(commentsButton(bar)!.getAttribute("aria-pressed")).toBe("false")
+    expect(commentsButton(bar)!.getAttribute("aria-expanded")).toBe("false")
   })
 })

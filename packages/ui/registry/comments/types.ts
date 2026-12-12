@@ -81,3 +81,17 @@ export interface CommentToolbarSlots {
   "list-icon"?: () => unknown;
   "page-icon"?: () => unknown;
 }
+
+export interface CommentTriggerProps {
+  active?: boolean;
+  count?: number;
+  unseen?: number;
+  iconOnly?: boolean;
+  href?: string;
+}
+
+export interface CommentTriggerSlots {
+  default?: () => unknown;
+  icon?: () => unknown;
+  count?: (scope: { count: number }) => unknown;
+}

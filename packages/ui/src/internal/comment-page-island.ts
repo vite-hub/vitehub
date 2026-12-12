@@ -7,6 +7,7 @@ import type { CommentDraft, CommentsState } from "../headless/comments.ts";
 import { morphText } from "../motion/helpers/text.ts";
 import { commentThreadPortals, consumedPointerEvents, hasDirtyComposer, pathOf, shakeDirtyComposers, swallowNextClick, useDocumentPointerDown } from "./comment-outside.ts";
 import { writerPerson } from "../../registry/comments/person.ts";
+import CommentTrigger from "../../registry/comments/CommentTrigger.vue";
 import CommentRow from "../../registry/comments/CommentRow.vue";
 import { ViteHubIcon } from "../ui-sdk/components.ts";
 
@@ -44,7 +45,7 @@ export const CommentPageIsland = defineComponent({
     const icons = useViteHubUIIcons();
     const state = props.comments;
     const root = ref<HTMLElement>();
-    const trigger = ref<HTMLElement>();
+    const trigger = ref<{ focus: (options?: FocusOptions) => void }>();
     const portals = new Set<Ref<HTMLElement | undefined>>();
     provide(commentThreadPortals, portals);
 
@@ -211,20 +212,19 @@ export const CommentPageIsland = defineComponent({
         "data-side": "bottom",
         "data-slot": "comment-page-island-card",
       }, [
-        composing ? null : h("button", {
+        composing ? null : h(CommentTrigger, {
           "aria-expanded": String(isOpen),
           "aria-label": labelled.value && total > 0 ? `${name}, ${total} open` : name,
           "data-motion-press": "",
           "data-slot": "comment-page-island-trigger",
           onClick: press,
           ref: trigger,
-          type: "button",
-        }, [
-          total > 0
-            ? h("span", { "data-slot": "comment-page-island-faces" }, h(AvatarStack, { "aria-hidden": "true", max: null, people: people(), size: "sm" }))
-            : h(ViteHubIcon, { "aria-hidden": "true", name: icons.value.commentPage }),
-          h("span", { "data-slot": "comment-page-island-label", ref: label }),
-        ]),
+        }, {
+          icon: total > 0
+            ? () => h("span", { "data-slot": "comment-page-island-faces" }, h(AvatarStack, { "aria-hidden": "true", max: null, people: people(), size: "sm" }))
+            : icons.value.commentPage ? () => h(ViteHubIcon, { "aria-hidden": "true", name: icons.value.commentPage }) : undefined,
+          default: () => h("span", { "data-slot": "comment-page-island-label", ref: label }),
+        }),
         isOpen ? h("div", { "data-slot": "comment-page-island-content" }, content()) : null,
       ])]);
     };

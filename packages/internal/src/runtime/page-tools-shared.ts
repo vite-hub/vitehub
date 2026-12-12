@@ -75,7 +75,7 @@ export const viteHubPageSessionPath = "/_vitehub/page/tools"
  * The URL of the loader script, below the app base. Its version query changes when the loader changes, so caches keep
  * it 5 minutes.
  */
-export const viteHubPageToolsLoader = "/_vitehub/page/assets/loader.js?v=29"
+export const viteHubPageToolsLoader = "/_vitehub/page/assets/loader.js?v=30"
 
 /**
  * The orange of a notice: the dot that marks a state of the page that the person must not miss, such as a draft view.
@@ -83,8 +83,6 @@ export const viteHubPageToolsLoader = "/_vitehub/page/assets/loader.js?v=29"
  * chosen button, on a light and on a dark page.
  */
 export const viteHubPillNoticeColor = "oklch(0.769 0.188 70.08)"
-
-const commentButton = 'button:where([data-action="comments.comments"],[aria-keyshortcuts=C])'
 
 /**
  * The buttons of the pill and of each tool's segment. The pill is always the dark review toolbar of Drop, so it reads
@@ -94,15 +92,15 @@ const commentButton = 'button:where([data-action="comments.comments"],[aria-keys
  * loading shows the click at once. A button with `data-chosen` reports the current state of a switch, such as Draft.
  * The pill installs the press effect from `@vite-hub/ui/motion`.
  */
-export const viteHubPillButtonStyles: string = `button{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:var(--vitehub-pill-justify,center);gap:4px;min-width:28px;height:28px;padding:0 8px;border-radius:8px;font:inherit;white-space:nowrap;color:var(--vitehub-pill-text);cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition-property:background-color,color;transition-duration:150ms;transition-timing-function:cubic-bezier(.23,1,.32,1)}
+export const viteHubPillButtonStyles = `button{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:var(--vitehub-pill-justify,center);gap:4px;min-width:28px;height:28px;padding:0 8px;border-radius:8px;font:inherit;white-space:nowrap;color:var(--vitehub-pill-text);cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition-property:background-color,color;transition-duration:150ms;transition-timing-function:cubic-bezier(.23,1,.32,1)}
 @media(hover:hover){button:where(:not(:disabled):hover){background:var(--vitehub-pill-hover);color:var(--vitehub-pill-strong)}}
 button[aria-pressed=true],button[aria-expanded=true]{background:var(--vitehub-pill-on);color:var(--vitehub-pill-on-text)}
-button[data-chosen],${commentButton}[aria-pressed=true]{background:rgb(255 255 255/14%);color:var(--vitehub-pill-strong)}
-${commentButton}[aria-pressed=true] svg{fill:currentColor}
+button[data-chosen]{background:rgb(255 255 255/14%);color:var(--vitehub-pill-strong)}
 :host([aria-busy=true]) button,button[aria-busy=true]{background:var(--vitehub-pill-on);color:var(--vitehub-pill-on-text);cursor:progress}
 button:focus-visible{outline:2px solid var(--vitehub-pill-on);outline-offset:1px}
-${commentButton}:focus-visible{outline:1px solid rgb(255 255 255/50%);outline-offset:-1px}
+button[data-comment-trigger]:focus-visible{outline:1px solid rgb(255 255 255/45%);outline-offset:-1px}
 button svg{width:14px;height:14px;flex:none}
+button[data-comment-trigger] svg{width:15px;height:15px}
 @media(any-pointer:coarse){button{min-width:44px;height:44px}}
 @media(prefers-reduced-motion:reduce){button{transition:none}}`
 

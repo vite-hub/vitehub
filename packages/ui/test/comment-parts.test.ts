@@ -21,6 +21,8 @@ import {
   CommentReply,
   CommentThread,
   CommentToolbar,
+  CommentTrigger,
+  commentIconPath,
   createViteHubUI,
   provideComments,
   useComments,
@@ -1121,6 +1123,38 @@ describe("icons", () => {
     names.value = { ...names.value, edit: "i-ph-pencil-simple" };
     await flushPromises();
     expect(icons(wrapper)).toContain("Edit: i-ph-pencil-simple");
+  });
+
+  it("uses the same bubble for links, page tabs and mode buttons and keeps each action accessible", async () => {
+    const active = ref(false);
+    const trigger = keep(mount(() => h(CommentTrigger, {
+      active: active.value,
+      count: 3,
+      unseen: 2,
+      onClick: () => { active.value = !active.value; },
+    })));
+    const path = () => trigger.get("svg path").attributes("d");
+    expect(path()).toBe(commentIconPath());
+    expect(trigger.attributes("aria-label")).toBe("Comments, 3 open, 2 new since you last looked");
+    expect(trigger.get("[data-unseen]").text()).toBe("2 new");
+    await trigger.trigger("click");
+    expect(trigger.attributes("aria-pressed")).toBe("true");
+    expect(path()).toBe(commentIconPath(true));
+    expect(trigger.find("[data-unseen]").exists()).toBe(false);
+    expect(trigger.get("[data-slot=comment-count]").text()).toBe("3");
+
+    const link = keep(mount(CommentTrigger, { props: { href: "/?vitehub=comments", iconOnly: true }, attrs: { "aria-label": "Comment on site" } }));
+    expect(link.element.tagName).toBe("A");
+    expect(link.attributes("aria-label")).toBe("Comment on site");
+    expect(link.attributes("aria-pressed")).toBeUndefined();
+    expect(link.text()).toBe("");
+    expect(link.get("svg path").attributes("d")).toBe(commentIconPath());
+
+    const tab = keep(mount(CommentTrigger, { attrs: { "aria-expanded": false }, slots: { default: () => "Page" } }));
+    expect(tab.attributes("aria-expanded")).toBe("false");
+    expect(tab.attributes("aria-pressed")).toBeUndefined();
+    expect(tab.text()).toBe("Page");
+    expect(tab.get("svg path").attributes("d")).toBe(commentIconPath());
   });
 
   it("replaces the toolbar icons through slots", () => {

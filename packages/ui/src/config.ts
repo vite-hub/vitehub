@@ -47,11 +47,11 @@ export interface ViteHubUIIconOptions {
   reload?: string;
   /** The stop button of a prompt while it streams. */
   stop?: string;
-  /** No part. `CommentToolbar` draws a Lucide icon; its `mode-icon` slot replaces it. */
+  /** `CommentToolbar` takes its mode icon from the `mode-icon` slot. */
   comment?: string;
   /** No part. `CommentToolbar` draws a Lucide icon; its `list-icon` slot replaces it. */
   commentList?: string;
-  /** The page comment button of the page island. `CommentToolbar` draws a Lucide icon; its `page-icon` slot replaces it. */
+  /** Override the page tab bubble when there are no authors to show. */
   commentPage?: string;
   /** Delete a comment. */
   delete?: string;
@@ -105,9 +105,9 @@ const defaultIcons: Required<ViteHubUIIconOptions> = {
   plus: "i-lucide-plus",
   reload: "i-lucide-refresh-cw",
   stop: "i-lucide-square",
-  comment: "i-lucide-message-circle",
+  comment: "i-mingcute-chat-1-line",
   commentList: "i-lucide-list",
-  commentPage: "i-lucide-square-pen",
+  commentPage: "",
   delete: "i-lucide-trash-2",
   edit: "i-lucide-pencil",
   reopen: "i-lucide-rotate-ccw",

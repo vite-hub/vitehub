@@ -2874,6 +2874,63 @@
       ]
     },
     {
+      "name": "CommentTrigger",
+      "entries": [
+        "."
+      ],
+      "source": "registry/comments/CommentTrigger.vue",
+      "props": [
+        {
+          "name": "active",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "count",
+          "type": "number | undefined",
+          "required": false
+        },
+        {
+          "name": "href",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "iconOnly",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "unseen",
+          "type": "number | undefined",
+          "required": false
+        }
+      ],
+      "events": [],
+      "slots": [
+        "count",
+        "default",
+        "icon"
+      ],
+      "dataSlots": [
+        "comment-count",
+        "comment-trigger",
+        "label"
+      ],
+      "rootDataSlots": [
+        "comment-trigger"
+      ],
+      "dataAttributes": [
+        "data-chosen",
+        "data-comment-trigger",
+        "data-unseen"
+      ],
+      "types": [
+        "CommentTriggerProps",
+        "CommentTriggerSlots"
+      ]
+    },
+    {
       "name": "ConnectPanel",
       "entries": [
         "./workspace"

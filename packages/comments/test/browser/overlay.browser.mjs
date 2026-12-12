@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { readFile, writeFile } from "node:fs/promises"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { chromium } from "playwright-core"
@@ -184,7 +184,7 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
     await page.mouse.click(900, 650)
     await page.keyboard.press("Escape")
     if (!await page.evaluate(() => document.documentElement.classList.contains("vitehub-comment-mode"))) await page.keyboard.press("c")
-    await page.locator("vitehub-tool").getByRole("button", { name: "Comments: click anywhere on the page" }).waitFor({ timeout: 5000 })
+    await page.locator("vitehub-tool").getByRole("button", { name: /^Comments/, pressed: true }).waitFor({ timeout: 5000 })
     try {
       const centers = await page.evaluate(() => [...document.querySelector("vitehub-tool").shadowRoot.querySelectorAll(".toolbar button, .toolbar .people")]
         .map(item => { const box = item.getBoundingClientRect(); return [item.className || item.textContent, box.top + box.height / 2] }))
@@ -624,7 +624,7 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
         const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
         const context = canvas.getContext("2d")
         context.drawImage(bitmap, 0, 0)
-        const pixel = (x, y) => [...context.getImageData(x, y, 1, 1).data.slice(0, 3)]
+        const pixel = (x, y) => Array.from(context.getImageData(x, y, 1, 1).data.subarray(0, 3))
         return { header: pixel(500, 20), menu: pixel(30, 680), size: [bitmap.width, bitmap.height] }
       }, bytes)
       if (evidence) await scrolled.screenshot({ path: `${evidence}/highlight-scrolled.png` })

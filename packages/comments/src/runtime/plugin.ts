@@ -113,7 +113,7 @@ export function defineCommentsPlugin(options: CommentsPluginOptions): (nitroApp:
     registerViteHubPageTool(nitroApp, {
       id: "comments",
       label: "Comments",
-      icon: "i-lucide-message-square-text",
+      icon: "i-vitehub-comments",
       script,
       param: "comment",
       grants: commentsRoleGrants,

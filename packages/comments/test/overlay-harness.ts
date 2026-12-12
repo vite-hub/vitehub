@@ -114,7 +114,7 @@ export function menuItems(bar: HTMLElement): string[] {
 }
 
 export function commentsButton(bar: HTMLElement): HTMLButtonElement | null {
-  return actionButton(bar, "comments") ?? bar.shadowRoot?.querySelector<HTMLButtonElement>('button[aria-label^="Comments"]') ?? null
+  return actionButton(bar, "comments") ?? bar.shadowRoot?.querySelector<HTMLButtonElement>('button[data-comment-trigger]:not(:disabled)') ?? null
 }
 
 export async function openList(bar: HTMLElement) {
