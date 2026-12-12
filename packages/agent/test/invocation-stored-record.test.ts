@@ -24,7 +24,7 @@ describe("stored Agent Invocation record parser", () => {
     const input = {
       ...summary,
       annotations: fields,
-      error: { cause: new Error("inner"), details: fields, message: "outer" },
+      error: { cause: Object.assign(new Error("inner"), { cause: undefined }), details: fields, message: "outer" },
       observations: [{ ...observation, attributes: fields, payload: { value: undefined, visibility: "public" as const } }],
     }
     const parsed = parseStoredAgentInvocationRecord(serializeStoredAgentInvocation(input), 1, "Postgres")

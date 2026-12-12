@@ -552,10 +552,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       ...dynamicError,
       fix: "Shorten list({ search }) to the length that the message names.",
     },
-    AGENT_R0922: {
-      ...dynamicError,
-      fix: "Restore the affected Agent Invocation row from a valid backup or remove the invalid row if it is no longer needed.",
-    },
     AGENT_R0923: {
       why: ({ names }: { names: string[] }) => `[vitehub] A tool transform removed MCP tools and introduced ${names.map(name => JSON.stringify(name)).join(", ")} without MCP provenance.`,
       fix: "Preserve metadata.mcpServer and metadata.originalName when renaming MCP tools. Use context.tools.add() to contribute unrelated tools and a transform to remove MCP tools.",
@@ -4438,6 +4434,10 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_INVOCATION_POSTGRES_TABLES_MISSING: {
       why: ({ database, tables }: { database: string, tables: string[] }) => `[vitehub] The Postgres Database "${database}" has no Agent Invocation table or column ${tables.map(table => JSON.stringify(table)).join(" or ")}. The journal does not create its tables, because a Database user can lack the CREATE privilege.`,
       fix: "Run `vitehub database generate` and `vitehub database migrate`. ViteHub adds the journal tables to the target Database of `invocations: 'database'`. For another Database or tablePrefix, add `postgresAgentInvocationTables()` from `vite-hub/agent/invocations/postgres` to its schema.",
+    },
+    AGENT_INVOCATION_STORED_ROW_INVALID: {
+      why: ({ store, field, problem }: { store: string, field: string, problem: string }) => `[vitehub] ${store} Agent Invocation ${field} ${problem}.`,
+      fix: "Restore the affected Agent Invocation row from a valid backup or remove the invalid row if it is no longer needed.",
     },
     AGENT_INVOCATION_STORE_OPEN_FAILED: {
       why: "[vitehub] The Agent Invocation store could not open, so the Invocation did not start.",

@@ -68,7 +68,7 @@ describe("D1 Agent Invocation store", () => {
   it("round-trips an undefined public payload and a native diagnostic error", async () => {
     const journal = store()
     await journal.create(invocation("native-error", {
-      error: new Error("failed"),
+      error: Object.assign(new Error("failed"), { cause: undefined }),
       observations: [{ ...observation(1), payload: { value: undefined, visibility: "public" } }],
       status: "failed",
     }))
