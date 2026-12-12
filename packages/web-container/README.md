@@ -194,7 +194,7 @@ Primitive packages use this to choose a driver that works in a WebContainer.
 
 ## Limits
 
-- Node is 22.22.3 and cannot be changed. `engines` and `.nvmrc` are ignored.
+- Node is 24.22.2 (measured in December 2026) and cannot be changed. `engines` and `.nvmrc` are ignored.
 - `node:sqlite` loads but has no `exec()` or `prepare()`. Use `@libsql/client` with a `file:` URL.
 - workerd and Miniflare cannot run, so the Cloudflare host cannot run locally in a container.
 - Outbound `fetch()` from the app is subject to CORS from a StackBlitz origin. A blocked request fails with `SocketError: other side closed`.

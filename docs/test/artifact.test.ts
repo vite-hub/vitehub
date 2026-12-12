@@ -159,6 +159,18 @@ describe("Cloudflare docs artifact", () => {
   });
 
   it.each([
+    { path: "/docs/sandbox", filtered: true },
+    { path: "/docs/frameworks-hosts/support-matrix", filtered: false },
+  ])("renders the expected Sandbox matrix scope on $path", async ({ path, filtered }) => {
+    const response = await server.fetch(path, { headers: { accept: "text/html" } });
+    expect(response.status).toBe(200);
+    const rows = [...(await response.text()).matchAll(/<tr\b[^>]*\bdata-row="([^"]+)"/g)]
+      .map((match) => match[1]);
+    if (filtered) expect(rows).toEqual(["sandbox"]);
+    else expect(rows).toEqual(expect.arrayContaining(["sandbox", "kv", "blob"]));
+  });
+
+  it.each([
     ["text/markdown", "text/markdown"],
     ["text/html, text/markdown;q=0.5", "text/html"],
   ])("negotiates prerendered pages for %s", async (accept, contentType) => {
@@ -205,6 +217,23 @@ describe("Cloudflare docs artifact", () => {
     const response = await server.fetch("/examples", { headers: { accept: "text/markdown" } });
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toContain("text/markdown");
+  });
+
+  it("serves the Agent project and caches its hashed snapshot part immutably", async () => {
+    const snapshotDir = "_tutorials/snapshots";
+    const part = readdirSync(resolve(docsRoot, ".output/public", snapshotDir))
+      .find(name => /^playground-templates-agent--agent\.[a-f0-9]{12}\.0\.bin$/.test(name));
+    expect(part).toBeDefined();
+    const snapshot = await server.fetch(`/${snapshotDir}/${part}`);
+    await snapshot.body?.cancel();
+    expect(snapshot.status).toBe(200);
+    expect(snapshot.headers.get("cache-control")).toMatch(/\bmax-age=31536000\b/);
+    expect(snapshot.headers.get("cache-control")).toMatch(/\bimmutable\b/);
+
+    const manifest = await server.fetch("/_tutorials/projects/templates-agent--agent.json");
+    expect(manifest.status).toBe(200);
+    expect(manifest.headers.get("cache-control") ?? "").not.toMatch(/\bimmutable\b/);
+    expect(await manifest.json()).toMatchObject({ schemaVersion: 1, page: "/templates/agent", id: "agent" });
   });
 
   it.each([

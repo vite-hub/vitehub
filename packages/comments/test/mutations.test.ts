@@ -15,7 +15,7 @@ afterEach(() => {
   for (const client of clients.splice(0)) client.close()
 })
 
-async function setup(foreignKeys = false) {
+async function setup(foreignKeys = false, tenant?: string) {
   const client = createClient({ url: ":memory:" })
   clients.push(client)
   await client.executeMultiple(commentsMigration)
@@ -23,7 +23,7 @@ async function setup(foreignKeys = false) {
   const database = drizzle({ client }) as unknown as CommentsDatabase
   const onComment = vi.fn()
   const comments = defineComments({ onComment, subjects: [defineCommentSubject({ kind: "doc", scope: id => `doc:${id}` })] })
-  installComments(comments, { database })
+  installComments(comments, { database, ...(tenant ? { tenant: { tenant } } : {}) })
   const [, thread] = await comments.create({ page: "/", anchor, body: "Root", author: ada })
   onComment.mockClear()
 
@@ -50,6 +50,19 @@ async function setup(foreignKeys = false) {
 }
 
 describe("concurrent Comments mutations", () => {
+  it.each([undefined, "team"])("leaves a thread open when a reply wins after the resolve preflight (tenant %s)", async (tenant) => {
+    const { comments, thread, beforeWrite } = await setup(false, tenant)
+    beforeWrite(() => comments.reply(thread.id, { body: "One more thing", author: grace }))
+    const [error, resolved] = await comments.resolve(thread.id, { by: ada, ifUpdatedAt: thread.updatedAt })
+    expect(error?.code).toBe("COMMENTS_THREAD_CHANGED")
+    expect(resolved).toBeUndefined()
+    const [, latest] = await comments.get(thread.id)
+    expect(latest?.status).toBe("open")
+    expect(latest?.messages.at(-1)?.body).toBe("One more thing")
+    const [, closed] = await comments.resolve(thread.id, { by: ada, ifUpdatedAt: latest!.updatedAt })
+    expect(closed?.status).toBe("resolved")
+  })
+
   it("rejects a reply when resolve commits after the preflight read", async () => {
     const { comments, thread, onComment, beforeWrite } = await setup()
     beforeWrite(() => comments.resolve(thread.id, { by: grace }))

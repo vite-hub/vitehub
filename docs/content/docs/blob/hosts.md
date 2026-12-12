@@ -12,7 +12,7 @@ Nitro writes the host output. `vitehub({ blob })` adds a Nitro plugin that picks
 
 ## What each host can do
 
-Read `blob.capabilities` before a call that a host may not support. A call that needs a `No` returns `BLOB_OPERATION_UNSUPPORTED` with the reason in `error.data.reason`. It does not throw.
+Read `blob.capabilities` before a call that a host may not support. A call that needs a `No` returns `BLOB_OPERATION_UNSUPPORTED` with the reason in `error.data.reason`. It does not throw. `nativeRange` describes how the driver reads a range, not whether it can read one.
 
 | Capability | fs | Cloudflare | Vercel | Netlify | S3 | MinIO | GCS | Azure |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -21,6 +21,7 @@ Read `blob.capabilities` before a call that a host may not support. A call that 
 | `ifMatch` | Yes | Yes | Yes | Yes | Yes | No. No conditional write. | No. No conditional write. | No. No conditional write. |
 | `metadata` | Yes | Yes | No. No custom metadata. | Yes | Yes | Yes | Yes | Yes |
 | `multipart` | Yes | Yes | Yes | No. Upload with one `put()`. | Yes | Yes | No. A resumable upload takes chunks in order. | Yes |
+| `nativeRange` | No. Reads the object and slices locally. | Yes | No. Reads the object and slices locally. | No. Reads the object and slices locally. | Yes | Yes | Yes | Yes |
 | `signContentLength` | Yes | Yes | No. Bind the largest size with `maxSize`. | No. No signed URL. | No. A plain `PUT` URL cannot bind it. | No. A plain `PUT` URL cannot bind it. | No. A plain `PUT` URL cannot bind it. | No. A plain `PUT` URL cannot bind it. |
 | `signCreateOnly` | No. The app does not check that the object is new. | Yes | Yes | No. No signed URL. | No. A plain `PUT` URL cannot bind it. | No. A plain `PUT` URL cannot bind it. | No. A plain `PUT` URL cannot bind it. | No. A plain `PUT` URL cannot bind it. |
 | `signGet` | Yes | Yes | No. Use `blob.serve()`. | No. Use `blob.serve()`. | Yes | Yes | Yes | Yes |
@@ -31,11 +32,11 @@ This matrix shows each driver's baseline capabilities. A store adjusts its own `
 
 On S3, MinIO, GCS, Azure, and R2 over HTTP, `put()` stores and returns `cacheControl`, while `head()`, `list()`, and `copy()` omit it because the provider SDK does not read it back.
 
-The Cloudflare column covers R2 bindings. Without a binding, Cloudflare uses the R2 HTTP API (`accountId`, `accessKeyId`, `secretAccessKey`, `bucketName`), where `createOnly` and `ifMatch` are `No` and `multipart` is `Yes`. `S3` refers to AWS; custom S3-compatible `endpoint` stores have no conditional writes (`createOnly` and `ifMatch` are `No`). Run `vitehub inspect capabilities blob` to inspect your store's flags and reasons.
+The Cloudflare column covers R2 bindings. Without a binding, Cloudflare uses the R2 HTTP API (`accountId`, `accessKeyId`, `secretAccessKey`, `bucketName`), where `createOnly`, `ifMatch`, and `nativeRange` are `No` and `multipart` is `Yes`. `S3` refers to AWS; custom S3-compatible `endpoint` stores have no conditional writes (`createOnly` and `ifMatch` are `No`). Run `vitehub inspect capabilities blob` to inspect your store's flags and reasons.
 
-Two reads work on every host and have no flag:
+Two reads work on every host:
 
-- `blob.stream(pathname, { range })` reads only the bytes of the range on R2, S3, MinIO, GCS, and Azure. `fs`, Vercel, and Netlify read the object and cut the range from it.
+- `blob.stream(pathname, { range })` works on every host. `blob.capabilities.nativeRange` is `true` when the driver reads only the requested bytes from the provider (R2 binding, S3, MinIO, GCS, and Azure), and `false` when it reads the object and slices the range locally (`fs`, R2 HTTP fallback, Vercel, and Netlify).
 - `blob.url(pathname)` returns the public URL, or `null`. `fs`, Netlify, an R2 binding, and a private Vercel store have none, so when `blob.serve` serves the store, they return the served URL. Otherwise use `blob.sign()`.
 
 ## Read and write blobs during development

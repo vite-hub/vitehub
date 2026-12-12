@@ -6,6 +6,7 @@ export const serverPrimitiveSections = [
   "choices",
   "cms",
   "comments",
+  "compress",
   "connections",
   "content",
   "daemon",

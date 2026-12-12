@@ -24,10 +24,4 @@ export const hostConfigs: Partial<Record<FeatureId, HostConfigs>> = {
     node: { options: { database: { comment: "On Node, tables are saved in local SQLite", value: "true" } } },
     vercel: { imports: [envImport], options: { database: { comment: "On Vercel, tables are saved in hosted libSQL", value: libsqlConnection } } },
   },
-  sandbox: {
-    netlify: { options: { sandbox: { comment: "Run remotely with Vercel credentials", value: "{ tasks: { driver: 'vercel' } }" } } },
-    node: { options: { sandbox: { comment: "Each run starts a Docker container", value: "{ tasks: true }" } } },
-    cloudflare: { options: { sandbox: { comment: "Each run starts a Cloudflare Sandbox", value: "{ tasks: true }" } } },
-    vercel: { options: { sandbox: { comment: "Each run starts a Vercel Sandbox", value: "{ tasks: true }" } } },
-  },
 };
