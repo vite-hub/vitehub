@@ -7,10 +7,11 @@ import { describe, expect, it } from "vitest";
 
 import {
   renderSupportMatrixMarkdownTable,
-  selectSupportMatrixGroups,
   supportLevel,
   supportMatrixCatalogHosts,
   supportMatrixGroups,
+  supportMatrixGroupsForRows,
+  supportMatrixHosts,
 } from "../app/data/support-matrix";
 
 const catalogGroups = ["server-primitives", "application-features"] as const;
@@ -34,11 +35,50 @@ function generatedTable(page: string, anchor: string): string | undefined {
 describe("support matrix and feature catalog", () => {
   it("limits the Forms host matrix without changing the full catalog", () => {
     const forms = readFileSync(resolve(import.meta.dirname, "../content/docs/forms/index.md"), "utf8");
-    const rows = /::support-matrix\{rows="([^"]+)"\}/.exec(forms)?.[1];
-    expect(selectSupportMatrixGroups(rows).flatMap((group) => group.rows.map((row) => row.id)))
-      .toEqual(["database", "email"]);
-    expect(selectSupportMatrixGroups()).toEqual(supportMatrixGroups);
+    const rows = /^::support-matrix\{rows="([^"]+)"\}$/m.exec(forms)?.[1];
+    const selected = supportMatrixGroupsForRows(rows).flatMap((group) => group.rows);
+    expect(selected.map((row) => row.id)).toEqual(["database", "email"]);
+    expect(supportMatrixGroupsForRows()).toBe(supportMatrixGroups);
   });
+
+  it("scopes the Content landing to the Content row", () => {
+    const landing = readFileSync(
+      resolve(import.meta.dirname, "../content/docs/content/index.md"),
+      "utf8",
+    );
+    const rows = /^::support-matrix\{rows="([^"]+)"\}$/m.exec(landing)?.[1];
+    const selected = supportMatrixGroupsForRows(rows).flatMap((group) => group.rows);
+    expect(selected.map((row) => row.id)).toEqual(["content"]);
+  });
+
+  it("scopes the Agents landing to the Agent row", () => {
+    const landing = readFileSync(resolve(import.meta.dirname, "../content/docs/agents/index.md"), "utf8");
+    const rows = /^::support-matrix\{rows="([^"]+)"\}$/m.exec(landing)?.[1];
+    expect(rows).toBe("agent");
+    const selected = supportMatrixGroupsForRows(rows).flatMap((group) => group.rows);
+    expect(selected.map((row) => row.id)).toEqual(["agent"]);
+  });
+
+  it("scopes the Gateways landing to Gateway support on every host", () => {
+    const landing = readFileSync(resolve(import.meta.dirname, "../content/docs/gateways/index.md"), "utf8");
+    const rows = /^::support-matrix\{rows="([^"]+)"\}$/m.exec(landing)?.[1];
+    expect(rows).toBe("gateways");
+    const selected = supportMatrixGroupsForRows(rows).flatMap((group) => group.rows);
+    expect(selected.map((row) => row.id)).toEqual(["gateways"]);
+    for (const { id } of supportMatrixHosts) {
+      expect(selected[0]?.values[id]).toMatchObject({ status: "package", display: "HTTP API" });
+    }
+    expect(selected[0]?.values.cloudflare.detail).toContain("Worker binding credentials");
+    expect(supportMatrixGroupsForRows()).toBe(supportMatrixGroups);
+  });
+
+  it.each(["gateways, kv,queue", "gateways kv queue"])(
+    "scopes the matrix to multiple rows: %s",
+    (rows) => {
+      const selected = supportMatrixGroupsForRows(rows).flatMap((group) => group.rows);
+      expect(selected.map((row) => row.id).sort()).toEqual(["gateways", "kv", "queue"]);
+    },
+  );
 
   it("has one row for every catalog feature", () => {
     const ids = catalogRows().map((row) => rowFeatures[row.id] ?? row.id);

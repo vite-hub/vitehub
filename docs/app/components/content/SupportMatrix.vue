@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import {
-  selectSupportMatrixGroups,
   supportLevels,
   supportMatrixGroups,
+  supportMatrixGroupsForRows,
   supportMatrixHosts,
   supportMatrixStatuses,
   type SupportMatrixCell,
@@ -12,6 +12,7 @@ import {
 type MatrixRow = SupportMatrixRow & { cells: SupportMatrixCell[]; group: string };
 
 const props = defineProps<{ rows?: string }>();
+const scoped = computed(() => props.rows !== undefined);
 const hosts = supportMatrixHosts;
 const coverageGroup = "Server primitives";
 const NuxtLink = resolveComponent("NuxtLink");
@@ -22,7 +23,7 @@ const differing = ref(false);
 const hoveredColumn = ref<number>();
 const highlighted = computed(() => hosts.findIndex((host) => host.id === route.query.host));
 const groups = computed(() =>
-  selectSupportMatrixGroups(props.rows).map((group) => ({
+  supportMatrixGroupsForRows(props.rows).map((group) => ({
     ...group,
     rows: group.rows.map(
       (row): MatrixRow => ({
@@ -39,6 +40,7 @@ const rows = computed(
 const total = computed(() => rows.value.size);
 
 const visible = computed(() => {
+  if (scoped.value) return groups.value;
   const needle = filter.value.trim().toLowerCase();
   return groups.value
     .map((group) => ({
@@ -112,7 +114,7 @@ function describe(cell: SupportMatrixCell) {
 
 <template>
   <div class="not-prose my-8">
-    <div v-if="props.rows === undefined" class="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3">
+    <div v-if="!scoped" class="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3">
       <UInput
         v-model="filter"
         icon="i-lucide-search"
@@ -214,7 +216,7 @@ function describe(cell: SupportMatrixCell) {
         </thead>
 
         <tbody v-for="group of visible" :key="group.label">
-          <tr v-if="props.rows === undefined">
+          <tr v-if="!scoped">
             <th
               :id="group.anchor"
               :colspan="hosts.length + 1"
@@ -249,12 +251,12 @@ function describe(cell: SupportMatrixCell) {
         <tbody v-if="!visible.length">
           <tr>
             <td :colspan="hosts.length + 1" class="py-10 text-center text-sm text-muted">
-              No row matches “{{ filter }}”.
+              {{ scoped ? "No support rows selected." : `No row matches “${filter}”.` }}
             </td>
           </tr>
         </tbody>
 
-        <tfoot v-if="props.rows === undefined">
+        <tfoot v-if="!scoped">
           <tr>
             <th
               scope="row"

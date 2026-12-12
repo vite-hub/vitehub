@@ -1,7 +1,7 @@
 import { describe, expectTypeOf, it } from "vitest"
 
 import { defineDriverCapabilities, unsupportedOperation } from "@vite-hub/runtime/capabilities"
-import { parseDelay } from "@vite-hub/runtime/duration"
+import { parseDelay, parseDuration } from "@vite-hub/runtime/duration"
 
 import type { OperationUnsupportedData } from "@vite-hub/runtime/capabilities"
 import type { CommandResult, ExecutionSession, FileSystem } from "@vite-hub/runtime/execution"
@@ -46,6 +46,17 @@ describe("capability types", () => {
 
 describe("grammar types", () => {
   it("accepts only duration strings and dates", () => {
+    parseDuration("30s")
+    parseDuration(".5s")
+    parseDuration("1e3ms")
+    parseDuration("+1s")
+    parseDuration("2 hours")
+    // @ts-expect-error A string without a duration unit is not a duration.
+    parseDuration("soon")
+    // @ts-expect-error A unitless numeric string is not a duration.
+    parseDuration("10")
+    // @ts-expect-error An unknown unit is not a duration.
+    parseDuration("1 month")
     parseDelay("5m")
     parseDelay(new Date())
     // @ts-expect-error A bare number is not a duration.
