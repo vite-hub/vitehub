@@ -73,6 +73,14 @@ describe("landing demos", () => {
     }
   });
 
+  it("includes the Webhooks Definition, sender, and env setup in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("webhooks")));
+    expect(raw).toContain("```ts [server/webhooks/t3.ts]\nimport { defineWebhook }");
+    expect(raw).toContain("```ts [server/comments.ts]\nimport { defineComments }");
+    expect(raw).toContain("await sendWebhook('t3'");
+    expect(raw).toContain("```sh [.env]\nT3_WEBHOOK_URL=https://example.com/hooks/vitehub\nT3_WEBHOOK_SECRET=...\n```");
+  });
+
   it("includes the Shell demo files in plain Markdown", () => {
     const raw = toRawMarkdown(expandLandingDemos(pageOf("shell")));
     for (const { path, code } of landingDemos.shell.files) {
