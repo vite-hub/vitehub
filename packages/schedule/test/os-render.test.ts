@@ -96,6 +96,17 @@ describe("launchd plist", () => {
     expect(parseLaunchdPlist(plist)).toEqual({ intervals, logFile: "/Users/me/Backups & Co/backup-db.log" })
   })
 
+  it("escapes every XML character in the environment and log file and reads the log file back", () => {
+    const job = spec("0 3 * * *", { name: "quote-job", env: { NOTE: "it's \"quoted\" <a&b>" } })
+    const intervals = launchdIntervals(job.fields)
+    if (typeof intervals === "string") throw new Error(intervals)
+    const logFile = "/Users/me/Logs/it's \"x\" & <y>.log"
+    const plist = renderLaunchdPlist(job, intervals, logFile)
+    expect(plist).toContain("<string>it&apos;s &quot;quoted&quot; &lt;a&amp;b&gt;</string>")
+    expect(plist).not.toContain("<y>")
+    expect(parseLaunchdPlist(plist)).toEqual({ intervals, logFile })
+  })
+
   it.skipIf(spawnSync("plutil", ["-help"]).error !== undefined)("passes plutil -lint", () => {
     const directory = mkdtempSync(join(tmpdir(), "vitehub-os-plist-"))
     onTestFinished(() => rmSync(directory, { recursive: true, force: true }))
@@ -120,6 +131,15 @@ describe("Task Scheduler task", () => {
     const job = spec("0,30 9,18 1 * 1", { name: "backup-db", randomDelaySeconds: 90, catchUp: false })
     const wrapperText = renderTaskWrapper(job, "C:\\ProgramData\\backup-db\\Logs\\backup-db.log")
     await expect(renderTaskXml(job, triggers(job.cron), { scope: "system", userId: "DESKTOP-1\\me", wrapper: "C:\\ProgramData\\ViteHub\\schedules\\backup-db.ps1", wrapperText })).toMatchFileSnapshot(join(fixtures, "backup-db-system.xml"))
+  })
+
+  it("escapes every XML character in the description and the user id", () => {
+    const job = spec("0 9 * * *", { description: "Sync \"it's\" <a&b>" })
+    const wrapperText = renderTaskWrapper(job, "C:\\Logs\\skync.log")
+    const taskXml = renderTaskXml(job, triggers(job.cron), { scope: "user", userId: "DESK<1>\\o'neil", wrapper: userWrapper, wrapperText })
+    expect(taskXml).toContain("Sync &quot;it&apos;s&quot; &lt;a&amp;b&gt;")
+    expect(taskXml).toContain("<UserId>DESK&lt;1&gt;\\o&apos;neil</UserId>")
+    expect(taskXml).not.toContain("<a&b>")
   })
 
   it("writes monthly triggers", async () => {

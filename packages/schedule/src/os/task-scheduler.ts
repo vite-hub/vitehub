@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 
 import { arithmeticStep, isDayRestricted, isMonthRestricted, isWeekdayRestricted, range, runsEveryDay, timesOfDay } from "./cron.ts"
 import { osScheduleErrors } from "./errors.ts"
-import { commandOutput, generatedHeader, pathsFor } from "./host.ts"
+import { commandOutput, escapeXml, generatedHeader, pathsFor } from "./host.ts"
 import { clockChanges, machineFieldsOrError } from "./time-zone.ts"
 
 import type { Result } from "@vite-hub/runtime"
@@ -118,10 +118,6 @@ export function taskTriggers(fields: CronFields, clock: { timeZone: string, chan
   return `it needs ${count} triggers, and the limit is ${maxTriggers}. Use times of day with equal gaps, such as "*/20 9-17 * * *".`
 }
 
-function xml(value: string): string {
-  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;").replaceAll("'", "&apos;")
-}
-
 function powerShellString(value: string): string {
   return `'${value.replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&")}'`
 }
@@ -185,8 +181,8 @@ export function renderTaskXml(spec: OsTimerSpec, triggers: TaskTriggers, options
     "<?xml version=\"1.0\" encoding=\"UTF-16\"?>",
     "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">",
     "  <RegistrationInfo>",
-    `    <Description>${xml(description)}</Description>`,
-    `    <URI>\\${xml(spec.name)}</URI>`,
+    `    <Description>${escapeXml(description)}</Description>`,
+    `    <URI>\\${escapeXml(spec.name)}</URI>`,
     "  </RegistrationInfo>",
     "  <Triggers>",
     ...triggers.days.flatMap(days => triggers.times.flatMap(time => [
@@ -211,7 +207,7 @@ export function renderTaskXml(spec: OsTimerSpec, triggers: TaskTriggers, options
     "    <Principal id=\"Author\">",
     ...(options.scope === "system"
       ? ["      <UserId>S-1-5-18</UserId>", "      <RunLevel>HighestAvailable</RunLevel>"]
-      : [`      <UserId>${xml(options.userId)}</UserId>`, "      <LogonType>InteractiveToken</LogonType>", "      <RunLevel>LeastPrivilege</RunLevel>"]),
+      : [`      <UserId>${escapeXml(options.userId)}</UserId>`, "      <LogonType>InteractiveToken</LogonType>", "      <RunLevel>LeastPrivilege</RunLevel>"]),
     "    </Principal>",
     "  </Principals>",
     "  <Settings>",
@@ -226,7 +222,7 @@ export function renderTaskXml(spec: OsTimerSpec, triggers: TaskTriggers, options
     "  <Actions Context=\"Author\">",
     "    <Exec>",
     "      <Command>powershell.exe</Command>",
-    `      <Arguments>${xml(`-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand ${runWrapperCommand(options.wrapper)}`)}</Arguments>`,
+    `      <Arguments>${escapeXml(`-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand ${runWrapperCommand(options.wrapper)}`)}</Arguments>`,
     "    </Exec>",
     "  </Actions>",
     "</Task>",
