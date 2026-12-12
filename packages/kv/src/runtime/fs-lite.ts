@@ -9,6 +9,7 @@ import type { KVDriverPage, KVItemDetails, KVMetadata, KVPageOptions, ResolvedFs
 import type { KVRuntimeDriver } from "./driver.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 import { createKVContinuations } from "./continuations.ts"
+import { requireTtlMilliseconds } from "./ttl.ts"
 
 const layoutName = ".unstorage-tmp-vitehub-flat-v1"
 const layoutRecord = /^\.unstorage-tmp-vitehub-layout-v1(?:-\d+)?$/
@@ -131,17 +132,10 @@ async function drainFolderQueue(layout: string, queue: LockedTask[]): Promise<vo
   folderQueues.delete(layout)
 }
 
-function ttlMilliseconds(ttl: number): number {
-  if (!Number.isFinite(ttl) || ttl <= 0) throw kvErrorDiagnostics.KV_INVALID_TTL()
-  const ms = Math.ceil(ttl * 1000)
-  if (!Number.isSafeInteger(ms)) throw kvErrorDiagnostics.KV_INVALID_TTL()
-  return ms
-}
-
 function setExpiry(options: { ttl?: number } | undefined): number | undefined {
   const ttl = options?.ttl
   if (ttl === undefined || ttl === 0) return
-  return Date.now() + ttlMilliseconds(ttl)
+  return Date.now() + requireTtlMilliseconds(ttl)
 }
 
 export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStoreConfig): Promise<KVRuntimeDriver> {
@@ -375,7 +369,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     }, "single"),
     hasItem: locked(hasLiveItem),
     setIfAbsentItem: locked(async (key, value, ttl) => {
-      const expiresAt = ttl === undefined ? undefined : Date.now() + ttlMilliseconds(ttl)
+      const expiresAt = ttl === undefined ? undefined : Date.now() + requireTtlMilliseconds(ttl)
       if (await hasLiveItem(key, {})) return false
       const name = fileName(key)
       const path = join(root, name)
@@ -406,7 +400,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
       return text
     }),
     incrementItem: locked(async (key, ttl, by = 1) => {
-      const expiresAt = ttl === undefined ? undefined : Date.now() + ttlMilliseconds(ttl)
+      const expiresAt = ttl === undefined ? undefined : Date.now() + requireTtlMilliseconds(ttl)
       const name = await itemFileName(key)
       const text = await readLiveText(key, name)
       const destination = text === null ? fileName(key) : name
