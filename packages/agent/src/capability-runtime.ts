@@ -489,7 +489,7 @@ async function callHooks<
   })
 }
 
-function toAgentCallbackContext<TRuntimeConfig extends AgentRuntimeConfig>(
+export function toAgentCallbackContext<TRuntimeConfig extends AgentRuntimeConfig>(
   runtime: ResolvedAgentRuntimeContext<TRuntimeConfig>,
 ): AgentCallbackContext<TRuntimeConfig> {
   const { runtimeConfig: _runtimeConfig, ...context } = runtime
