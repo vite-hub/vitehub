@@ -774,7 +774,7 @@ async function writeNitroSchedulePlugin(root: string, options: WriteNitroSchedul
   const staticRegistryFile = resolve(root, generatedNitroStaticRegistry)
   const startedRegistryFile = options.startableDefinitions.length ? resolve(root, generatedNitroStartedRegistry) : undefined
   const inventoryRegistryFile = options.inventoryDefinitions.length ? resolve(root, generatedNitroInventoryRegistry) : undefined
-  const writes: Array<Promise<void>> = [
+  const writes = [
     writeFileIfChanged(pluginFile, renderNitroSchedulePlugin({
       cronOverrides: options.cronOverrides,
       triggerCrons: options.triggerCrons,

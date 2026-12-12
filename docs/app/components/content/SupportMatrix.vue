@@ -11,7 +11,7 @@ import {
 
 type MatrixRow = SupportMatrixRow & { cells: SupportMatrixCell[]; group: string };
 
-const props = defineProps<{ feature?: "sync"; rows?: string }>();
+const props = defineProps<{ feature?: "sync"; mode?: "static"; rows?: string }>();
 const scoped = computed(() => props.feature === "sync" || props.rows !== undefined);
 const hosts = supportMatrixHosts;
 const coverageGroup = "Server primitives";
@@ -113,7 +113,8 @@ function describe(cell: SupportMatrixCell) {
 </script>
 
 <template>
-  <div class="not-prose my-8">
+  <slot v-if="props.mode === 'static'" />
+  <div v-else class="not-prose my-8">
     <div v-if="!scoped && total > 1" class="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3">
       <UInput
         v-model="filter"

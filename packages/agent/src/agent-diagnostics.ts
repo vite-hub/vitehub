@@ -4435,6 +4435,10 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: ({ database, tables }: { database: string, tables: string[] }) => `[vitehub] The Postgres Database "${database}" has no Agent Invocation table or column ${tables.map(table => JSON.stringify(table)).join(" or ")}. The journal does not create its tables, because a Database user can lack the CREATE privilege.`,
       fix: "Run `vitehub database generate` and `vitehub database migrate`. ViteHub adds the journal tables to the target Database of `invocations: 'database'`. For another Database or tablePrefix, add `postgresAgentInvocationTables()` from `vite-hub/agent/invocations/postgres` to its schema.",
     },
+    AGENT_INVOCATION_STORED_ROW_INVALID: {
+      why: ({ store, field, problem }: { store: string, field: string, problem: string }) => `[vitehub] ${store} Agent Invocation ${field} ${problem}.`,
+      fix: "Restore the affected Agent Invocation row from a valid backup or remove the invalid row if it is no longer needed.",
+    },
     AGENT_INVOCATION_STORE_OPEN_FAILED: {
       why: "[vitehub] The Agent Invocation store could not open, so the Invocation did not start.",
       fix: "Read `error.cause` for the store error. Check that the Invocations store in `defineAgentInvocations({ store })` or the file of `agent.invocations.databaseUrl` can open, then retry the Invocation.",

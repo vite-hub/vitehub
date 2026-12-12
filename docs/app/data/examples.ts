@@ -54,7 +54,21 @@ interface PublishedTemplate extends ExampleBase {
   startPath: string;
 }
 
-export type Example = PendingProject | PublishedProject | PendingTemplate | PublishedTemplate;
+interface BrowserTemplate extends ExampleBase {
+  kind: "template";
+  status: "published";
+  preview: ExamplePreview;
+  action: {
+    kind: "open";
+    label: "Open in browser";
+    to: string;
+  };
+  source: string;
+  command: string;
+  startPath: string;
+}
+
+export type Example = PendingProject | PublishedProject | PendingTemplate | PublishedTemplate | BrowserTemplate;
 
 export const examples: readonly Example[] = [
   {
@@ -97,6 +111,52 @@ export const examples: readonly Example[] = [
       label: "View source",
       to: "https://github.com/vite-hub/tidepool",
     },
+  },
+  {
+    slug: "agent",
+    name: "Agent",
+    description:
+      "A chat assistant with tools, memory, and channels. It answers on the web, in Slack, and in Discord, and runs in your browser with an AI emulator when there is no key.",
+    builtWith: ["Agent Definitions", "Auth", "Gateways", "Connections", "Channels", "Workspaces", "Blob", "Rate Limit"],
+    kind: "template",
+    status: "published",
+    preview: {
+      kind: "screenshot",
+      src: "/examples/agent-template.png",
+      alt: "Agent template with an empty chat list, a message box with a model picker, and four suggested prompts.",
+      source: "https://github.com/vite-hub/vitehub/blob/main/templates/nuxt/agent/screenshot.png",
+    },
+    action: {
+      kind: "open",
+      label: "Open in browser",
+      to: "/templates/agent",
+    },
+    source: "https://github.com/vite-hub/vitehub/tree/main/templates/nuxt/agent",
+    command: "pnpm dlx vite-hub init my-agent --template agent",
+    startPath: "server/agents/assistant.ts",
+  },
+  {
+    slug: "dashboard",
+    name: "Dashboard",
+    description:
+      "A team feedback hub. Customers send feedback and read the blog, and the team triages a live inbox, writes posts, and asks an assistant about the numbers. It runs in your browser with an AI emulator when there is no key.",
+    builtWith: ["Auth", "Database", "Forms", "Sync", "Agent Definitions", "MCP", "Choices", "Content", "Comments", "Webhooks"],
+    kind: "template",
+    status: "published",
+    preview: {
+      kind: "screenshot",
+      src: "/examples/dashboard-template.png",
+      alt: "Dashboard template with an Inbox page that shows four counters and a list of customer feedback with status menus.",
+      source: "https://github.com/vite-hub/vitehub/blob/main/templates/nuxt/dashboard/screenshot.png",
+    },
+    action: {
+      kind: "open",
+      label: "Open in browser",
+      to: "/templates/dashboard",
+    },
+    source: "https://github.com/vite-hub/vitehub/tree/main/templates/nuxt/dashboard",
+    command: "pnpm dlx vite-hub init my-dashboard --template dashboard",
+    startPath: "server/auth.ts",
   },
   {
     slug: "calories",

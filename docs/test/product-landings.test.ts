@@ -126,10 +126,11 @@ describe("Sync landing", () => {
   const source = readFileSync(resolve(docsRoot, "sync/index.md"), "utf8");
   const tutorial = readFileSync(resolve(docsRoot, "sync/get-started.md"), "utf8");
 
-  it("copies both install commands from the tutorial before running migrations", () => {
+  it("copies both install commands from the tutorial before running migrations", async () => {
     const install = tutorial.match(/```bash \[commands\/install\]\n([\s\S]*?)\n```/)?.[1];
     expect(install).toBeDefined();
-    expect(heroAttribute(source, "install")).toBe(install?.replaceAll("\n", " && "));
+    const hero = await productHero(source);
+    expect(hero && typeof hero !== "string" && hero[1].install).toBe(install?.replaceAll("\n", " && "));
     const setup = block(source, "agent-only").join("\n");
     expect(setup.slice(0, setup.indexOf("vitehub database generate"))).toContain("pnpm add -D drizzle-kit@");
   });
