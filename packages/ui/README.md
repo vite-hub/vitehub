@@ -454,7 +454,7 @@ The page displays **ViteHub UI is ready.** in bold. This confirms the public com
 - [Chat and transport boundary](https://vitehub.dev/docs/ui/chat)
 - [Prompt input](https://vitehub.dev/docs/ui/prompt-input) and [attachments](https://vitehub.dev/docs/ui/attachments)
 - [Headless message scroller](https://vitehub.dev/docs/ui/message-scroller)
-- [Comments](https://vitehub.dev/docs/ui/comments): Figma-style pins, threads, and a side list, built on [`@vite-hub/comments`](https://github.com/vite-hub/vitehub/tree/main/packages/comments)
+- [Comments](https://vitehub.dev/docs/ui/comments) has pins, threads and a side list built on [`@vite-hub/comments`](https://github.com/vite-hub/vitehub/tree/main/packages/comments). For a custom layout, put `CommentCardComposer` or `CommentThread` in a `CommentCard` and pass the pin or text rectangle as its anchor.
 - [Diff](https://vitehub.dev/docs/ui/diff) and [file-tree views](https://vitehub.dev/docs/ui/file-tree)
 
 ## Console views

@@ -3,6 +3,7 @@ import { PgTable } from "drizzle-orm/pg-core"
 import type { SQL, SQLWrapper } from "drizzle-orm"
 import type { LibSQLDatabase } from "drizzle-orm/libsql"
 
+import { commentsErrors } from "../errors.ts"
 import { guestIdPrefix } from "../identity.ts"
 import { commentsErrorDiagnostics } from "./errors.ts"
 import { commentCounters, commentMessages, commentThreads } from "./database.ts"
@@ -187,7 +188,7 @@ export interface CommentsStore {
   /** With `ownerId`, delete only if every message still belongs to that owner at mutation time. */
   deleteThread: (threadId: string, ownerId?: string) => Promise<boolean>
   /** `actor`: the agent that resolves it for `by`. Reopening clears both. */
-  setStatus: (threadId: string, status: CommentStatus, by: CommentUser, now: number, actor?: CommentActor) => Promise<CommentThread>
+  setStatus: (threadId: string, status: CommentStatus, by: CommentUser, now: number, actor?: CommentActor, ifUpdatedAt?: number) => Promise<CommentThread>
   /** Deletes every thread of a scope with its messages, and returns their ids. Numbers of the scope are never reused. */
   deleteScope: (scope: string) => Promise<string[]>
   /**
@@ -524,12 +525,14 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       ])
       return await find(threadId) === null
     },
-    async setStatus(threadId, status, by, now, actor) {
-      await one(threadId)
-      await touching(db, threadId, now, status === "resolved"
+    async setStatus(threadId, status, by, now, actor, ifUpdatedAt) {
+      const match = ifUpdatedAt === undefined ? undefined : eq(threads.updatedAt, ifUpdatedAt)
+      const [updated] = await touching(db, threadId, now, status === "resolved"
         ? { resolvedBy: JSON.stringify(actor ? { ...by, actor } : by), status }
-        : { resolvedAt: null, resolvedBy: null, status })
-      return one(threadId)
+        : { resolvedAt: null, resolvedBy: null, status }, match).returning({ id: threads.id })
+      const thread = await one(threadId)
+      if (!updated) throw commentsErrors.COMMENTS_THREAD_CHANGED()
+      return thread
     },
     async deleteScope(scope) {
       const remove = (target: CommentsDatabase) => [

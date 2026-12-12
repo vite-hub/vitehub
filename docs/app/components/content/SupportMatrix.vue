@@ -115,7 +115,7 @@ function describe(cell: SupportMatrixCell) {
 <template>
   <slot v-if="props.mode === 'static'" />
   <div v-else class="not-prose my-8">
-    <div v-if="!scoped" class="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3">
+    <div v-if="!scoped && total > 1" class="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3">
       <UInput
         v-model="filter"
         icon="i-lucide-search"
@@ -252,7 +252,13 @@ function describe(cell: SupportMatrixCell) {
         <tbody v-if="!visible.length">
           <tr>
             <td :colspan="hosts.length + 1" class="py-10 text-center text-sm text-muted">
-              {{ scoped ? "No support rows selected." : `No row matches “${filter}”.` }}
+              {{
+                scoped
+                  ? "No support rows selected."
+                  : filter.trim()
+                    ? `No row matches “${filter}”.`
+                    : "No matching rows."
+              }}
             </td>
           </tr>
         </tbody>
