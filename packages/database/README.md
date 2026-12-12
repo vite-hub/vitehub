@@ -92,7 +92,7 @@ if (lease) {
 
 `useOutbox()` from `@vite-hub/database` is the transactional outbox of the Default Database, in the table `vitehub_outbox`, which the first call creates. Queue uses it for `send(payload, { transaction: tx })` on drivers that keep jobs outside the Database. See the Queue README. You do not need to call it.
 
-Queue names cannot contain a colon. To share the outbox with Queue, give your topics a prefix such as `events:notify`. Pass `{ namespace: "events" }` to `claim()` and `list()`, or as the second argument to `retry()` and `prune()`. Without a namespace these methods see only topics without a colon. This also applies to a lookup by ID.
+Queue names cannot contain a colon. To share the outbox with Queue, give your topics a prefix such as `events:notify`. The namespace is the part before the first colon. Pass `{ namespace: "events" }` to `claim()` and `list()`, or as the second argument to `retry()` and `prune()`. Without a namespace these methods see only topics without a colon. This also applies to a lookup by ID.
 
 `joinTransaction(db, tx)` throws unless `tx` is an open transaction of `db`, or one nested in it: `DATABASE_AFTER_COMMIT_NO_TRANSACTION`, `DATABASE_TRANSACTION_ENDED`, or `DATABASE_AFTER_COMMIT_WRONG_DATABASE`. A primitive that writes in the transaction of the caller, such as Daemon state, calls it first.
 
