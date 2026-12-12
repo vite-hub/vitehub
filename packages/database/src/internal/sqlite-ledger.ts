@@ -9,10 +9,6 @@ export function recordedLedgerTables(table?: string): string[] {
   return [...new Set([...nameLedgerTables, ...table ? [table] : []])]
 }
 
-export function quoteSqliteIdentifier(name: string): string {
-  return `"${name.replaceAll("\"", "\"\"")}"`
-}
-
 export function matchSqliteRecordedHistory(entries: readonly LedgerMigration[], applied: ReadonlySet<string>, recordedLedgers: ReadonlyArray<{ names: string[], table: string }>, readFiles: () => readonly NamedMigration[], database: string, wranglerTable: boolean, identities?: ReadonlyMap<string, string>): Map<string, string> | { problem: string } {
   const adopted = new Map<string, string>()
   if (!recordedLedgers.some(ledger => ledger.names.length)) return adopted

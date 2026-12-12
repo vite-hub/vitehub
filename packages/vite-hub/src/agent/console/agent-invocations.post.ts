@@ -1,8 +1,7 @@
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import { consoleAttachmentRequestBytes, consoleInputMessage, withConsoleInputMessage } from "./attachments.ts"
 import { agentInvocationId, createMessage, deserializeMessages, isAttachmentPart, startAgentInvocation } from "@vite-hub/agent"
-import { createExecutionContext } from "@vite-hub/runtime"
-import { createRuntimeWaitUntilController } from "@vite-hub/runtime/internal/context"
+import { createRuntimeContext } from "@vite-hub/runtime"
 import * as v from "valibot"
 
 import { decodeAgentRouteParam, encodeAgentRouteParam } from "../../console/runtime/console-route.ts"
@@ -49,15 +48,6 @@ function agentName(event: ConsoleRequestEvent): string {
     // Invalid percent-encoded route segment.
   }
   throw consoleError(400, "Invalid Agent name.")
-}
-
-function memo() {
-  const values = new Map<string, unknown>()
-  return <T>(key: string, create: () => T): T => {
-    if (!values.has(key)) values.set(key, create())
-    // SAFETY: This closure stores and returns each value under the key from the same generic call.
-    return values.get(key) as T
-  }
 }
 
 async function waitForInvocation(controller: Awaited<ReturnType<typeof startAgentInvocation>>): Promise<void> {
@@ -125,15 +115,13 @@ const agentInvocationsHandler: (event: ConsoleRequestEvent, access: ConsoleAcces
     throw consoleError(400, "Unknown Agent invocation profile.")
   }
 
-  const tasks = createRuntimeWaitUntilController({ forward: getStandardContext(event).waitUntil })
-  const context = createExecutionContext({
+  const context = createRuntimeContext({
     agentIdentity: { name },
     capabilities: { ...await getConsoleAgentCapabilities(), console: agentConsole },
-    memo: memo(),
     request: consoleRequest(event),
     runtime: "unknown" as const,
     runtimeConfig: {},
-    waitUntil: tasks.waitUntil,
+    waitUntil: getStandardContext(event).waitUntil,
   })
   const invoker = consoleAccessInvoker(access.user)
   const start = (inputMessages: Message[] | undefined, onInputHandoff?: () => void) => startAgentInvocation(agent, context, {
@@ -155,7 +143,7 @@ const agentInvocationsHandler: (event: ConsoleRequestEvent, access: ConsoleAcces
     else if (messages) messages.push(createMessage({ role: "user", text: prompt }))
     controller = await start(messages)
   }
-  tasks.waitUntil(waitForInvocation(controller))
+  context.waitUntil(waitForInvocation(controller))
   const id = await agentInvocationId(controller.id, name)
   setConsoleResponseStatus(event, 202)
   return {
