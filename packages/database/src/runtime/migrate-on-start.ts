@@ -3,9 +3,9 @@ import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { applyD1MigrationFiles, readD1LedgerOf } from "../internal/d1-ledger.ts"
 import { hubMigrationIdentitiesTable, hubMigrationsTable, ledgerUpgradeProblem, ledgerUpgradeStatements, matchHubMigrations, matchLedger, matchRenamedRows, numberMigrationFolders, toLedgerRow } from "../internal/migration-ledger.ts"
-import { splitSqlStatements, withoutNewTableDataLoss } from "../internal/migration-sql.ts"
-import { createPostgresLedger, defaultLedgerSchema, findPostgresLedger, postgresLedgerTable, quotePostgresName, sqlString } from "../internal/postgres-ledger.ts"
-import { matchSqliteRecordedHistory, quoteSqliteIdentifier, recordedLedgerTables, sqliteMigrationsTable as migrationsTable } from "../internal/sqlite-ledger.ts"
+import { quoteIdentifier, splitSqlStatements, withoutNewTableDataLoss } from "../internal/migration-sql.ts"
+import { createPostgresLedger, defaultLedgerSchema, findPostgresLedger, postgresLedgerTable, sqlString } from "../internal/postgres-ledger.ts"
+import { matchSqliteRecordedHistory, recordedLedgerTables, sqliteMigrationsTable as migrationsTable } from "../internal/sqlite-ledger.ts"
 import { isFileBackedWasmSqliteClient } from "./wasm-sqlite-files.ts"
 
 import type { D1Ledger } from "../internal/d1-ledger.ts"
@@ -119,7 +119,7 @@ async function readLedger(client: LibsqlMigrationClient, databases: readonly Sta
   const recorded = new Map<string, string[]>()
   for (const table of candidates.slice(2)) {
     if (!tables.has(table)) continue
-    const result = await client.execute(`SELECT name FROM ${quoteSqliteIdentifier(table)}`)
+    const result = await client.execute(`SELECT name FROM ${quoteIdentifier(table)}`)
     recorded.set(table, Array.from(result.rows, row => String(row.name)))
   }
   const identities = tables.has(hubMigrationIdentitiesTable)
@@ -909,7 +909,7 @@ async function planPostgres(sql: PostgresMigrationSql, group: PostgresTarget[], 
   const misplaced = await findMisplacedMigrations(sql, { migrations, pending: migrations.filter(migration => !match.applied.has(migration.tag) && !history.adopted.includes(migration.tag)), schema })
   if (misplaced.exact.length || misplaced.unverified.length) throw misplacedLedgerError(databases[0]!.name, schema!, migrations, misplaced, rows.length + history.adopted.length)
   if (state === "missing") {
-    if (schema === undefined && !Array.from(await sql.unsafe("select 1 from pg_namespace where nspname = $1", [defaultLedgerSchema])).length) await sql.unsafe(`CREATE SCHEMA IF NOT EXISTS ${quotePostgresName(defaultLedgerSchema)}`)
+    if (schema === undefined && !Array.from(await sql.unsafe("select 1 from pg_namespace where nspname = $1", [defaultLedgerSchema])).length) await sql.unsafe(`CREATE SCHEMA IF NOT EXISTS ${quoteIdentifier(defaultLedgerSchema)}`)
     await sql.unsafe(createPostgresLedger(ledger))
   }
   const adopted: AdoptedEntry[] = []
@@ -1098,7 +1098,7 @@ async function applyPostgresSession(session: PostgresMigrationSession, { ledger,
   let waiting = queued
   const flushQueued = async () => {
     if (!waiting) return
-    await session.unsafe(`CREATE SCHEMA IF NOT EXISTS ${quotePostgresName(waiting.schema)}`)
+    await session.unsafe(`CREATE SCHEMA IF NOT EXISTS ${quoteIdentifier(waiting.schema)}`)
     await session.unsafe(createPostgresLedger(ledger))
     for (const row of waiting.rows) await session.unsafe(`insert into ${ledger} ("hash", "created_at", "name") values ($1, $2, $3)`, [row.hash, row.when, row.name])
     waiting = undefined
@@ -1184,7 +1184,7 @@ export async function migratePostgres(targets: PostgresTarget[], options: Migrat
         }
         progress.running = undefined
         if (!queued) continue
-        await sql.unsafe(`CREATE SCHEMA IF NOT EXISTS ${quotePostgresName(queued.schema)}`)
+        await sql.unsafe(`CREATE SCHEMA IF NOT EXISTS ${quoteIdentifier(queued.schema)}`)
         await sql.unsafe(createPostgresLedger(ledger))
         for (const row of queued.rows) await sql.unsafe(`insert into ${ledger} ("hash", "created_at", "name") values ($1, $2, $3)`, [row.hash, row.when, row.name])
       }
