@@ -4,7 +4,7 @@ import { extname, join, relative, resolve } from "node:path"
 
 import * as v from "valibot"
 
-import { askOnTerminal, listSeedFiles, parseCliPositiveInteger, readCliOptionValue, readViteHubDevTargetOption, writeCliFailure } from "@vite-hub/internal/cli"
+import { askOnTerminal, hasCliJsonFlag, listSeedFiles, parseCliPositiveInteger, readCliCommandArgs, readCliOptionValue, writeCliFailure } from "@vite-hub/internal/cli"
 import { callOperationFromCli } from "@vite-hub/internal/operations"
 import { isRecord } from "@vite-hub/internal/object"
 
@@ -122,41 +122,21 @@ function parseTTL(value: string): number {
 function parseArgs(command: KVCommand, args: readonly string[]): ParsedKVArgs {
   const parsed: ParsedKVArgs = { help: false, json: false, jsonValue: false, yes: false }
   const positionals: string[] = []
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index]!
-    if (arg === "-h" || arg === "--help") {
-      parsed.help = true
-      continue
-    }
-    if (arg === "--json") {
-      parsed.json = true
-      continue
-    }
+  readCliCommandArgs(args, parsed, kvDevTargetErrors, (arg, index) => {
     if (command.name === "delete" && (arg === "--yes" || arg === "-y")) {
       parsed.yes = true
-      continue
+      return 0
     }
     if (arg === "--json-value" && command.options.includes("json-value")) {
       parsed.jsonValue = true
-      continue
-    }
-    if (arg === "--") {
-      positionals.push(...args.slice(index + 1))
-      break
-    }
-    const targetOption = readViteHubDevTargetOption(args, index, parsed, kvDevTargetErrors)
-    if (targetOption !== undefined) {
-      index += targetOption
-      continue
+      return 0
     }
     const store = readCliOptionValue(args, index, "store", usageError)
     if (store) {
       if (!store.value.trim()) throw kvErrorDiagnostics.KV_CLI_USAGE({ problem: "--store needs a nonempty name." })
       parsed.store = store.value
-      index += store.consumed
-      continue
+      return store.consumed
     }
-    let matched = false
     for (const option of ["cursor", "limit", "prefix", "ttl"] as const) {
       if (!command.options.includes(option)) continue
       const read = readCliOptionValue(args, index, option, usageError)
@@ -165,14 +145,9 @@ function parseArgs(command: KVCommand, args: readonly string[]): ParsedKVArgs {
       if (option === "ttl") parsed.ttl = parseTTL(read.value)
       else if (option === "limit") parsed.limit = parseCliPositiveInteger(option, read.value, usageError)
       else parsed[option] = read.value
-      index += read.consumed
-      matched = true
-      break
+      return read.consumed
     }
-    if (matched) continue
-    if (arg.startsWith("-")) throw kvErrorDiagnostics.KV_CLI_USAGE({ problem: `Unknown option: ${arg}.` })
-    positionals.push(arg)
-  }
+  }, arg => positionals.push(arg))
   const expected = (command.key ? 1 : 0) + (command.value ? 1 : 0)
   if (positionals.length > expected) throw kvErrorDiagnostics.KV_CLI_USAGE({ problem: `Unexpected argument: ${positionals[expected]}.` })
   if (command.key) parsed.key = positionals[0]
@@ -330,8 +305,7 @@ async function runKVCommand(command: KVCommand, args: string[], context: KVCliCo
     if (command.value && !parsed.help) value = await readValue(parsed, context.cwd)
   }
   catch (error) {
-    const terminator = args.indexOf("--")
-    if (args.slice(0, terminator < 0 ? args.length : terminator).includes("--json")) {
+    if (hasCliJsonFlag(args)) {
       const coded = v.safeParse(codedError, error)
       return writeCliFailure(true, context, { ...(coded.success ? coded.output : {}), message: error instanceof Error ? error.message : String(error) })
     }
