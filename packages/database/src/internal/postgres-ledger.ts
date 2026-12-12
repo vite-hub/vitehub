@@ -1,18 +1,15 @@
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
+import { quoteIdentifier } from "./migration-sql.ts"
 import type { PostgresMigrationSql } from "../runtime/migrate-on-start.ts"
 
 export const defaultLedgerSchema = "drizzle"
-
-export function quotePostgresName(name: string): string {
-  return `"${name.replaceAll("\"", "\"\"")}"`
-}
 
 export function sqlString(value: string): string {
   return `'${value.replaceAll("'", "''")}'`
 }
 
 export function postgresLedgerTable(schema = defaultLedgerSchema): string {
-  return `${quotePostgresName(schema)}."__drizzle_migrations"`
+  return `${quoteIdentifier(schema)}."__drizzle_migrations"`
 }
 
 /**
