@@ -6,6 +6,7 @@ import { d1AgentInvocationRetention } from "./d1-retention.ts"
 import { searchableAgentInvocationText } from "./search.ts"
 import { observationRecordProjection } from "./observation-projection.ts"
 import { sqlTrimWhitespace } from "./sql-whitespace.ts"
+import { parseStoredAgentInvocationRecord, parseStoredAgentInvocationSummary, serializeStoredAgentInvocation } from "./stored-record.ts"
 
 import type { AgentRetentionPolicy } from "../retention.ts"
 import type { AgentInvocationRecord, AgentInvocationStore, AgentInvocationStoreCreateInput, AgentInvocationSummary } from "../invocations.ts"
@@ -97,10 +98,6 @@ export function d1AgentInvocationSchema(options: Pick<D1AgentInvocationStoreOpti
   ]
 }
 
-function serialize(value: unknown) {
-  return JSON.stringify(value, (_key, item) => typeof item === "bigint" ? String(item) : item)
-}
-
 interface RecordRow {
   sequence: number
   record: string
@@ -108,21 +105,16 @@ interface RecordRow {
 }
 
 function record(row: RecordRow): AgentInvocationRecord {
-  // doctor-disable-next-line typescript/boundaries/no-unvalidated-deserialization -- The migrated table stores this adapter's serialized AgentInvocationStoreCreateInput, not caller-supplied JSON.
-  // SAFETY: The adapter reads its own JSON records from its migrated table.
-  const stored = JSON.parse(row.record) as AgentInvocationStoreCreateInput
-  return { ...stored, cursor: String(row.sequence) }
+  return parseStoredAgentInvocationRecord(row.record, row.sequence, "D1")
 }
 
 function summary(row: { sequence: number, summary: string }): AgentInvocationSummary {
-  // doctor-disable-next-line typescript/boundaries/no-unvalidated-deserialization -- columns() serializes the typed record metadata into this column in the same write as the record.
-  // SAFETY: The adapter writes summaries together with the full record in the same statement.
-  return { ...JSON.parse(row.summary) as Omit<AgentInvocationSummary, "cursor">, cursor: String(row.sequence) }
+  return parseStoredAgentInvocationSummary(row.summary, row.sequence, "D1")
 }
 
 function columns(input: AgentInvocationStoreCreateInput) {
   const { observations: _observations, ...metadata } = input
-  return [input.status, input.agentName || "", searchableAgentInvocationText(input), serialize(metadata), input.updatedAt, serialize(input)]
+  return [input.status, input.agentName || "", searchableAgentInvocationText(input), serializeStoredAgentInvocation(metadata), input.updatedAt, serializeStoredAgentInvocation(input)]
 }
 
 function fitRecord(input: AgentInvocationStoreCreateInput, append = false) {
