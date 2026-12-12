@@ -102,7 +102,7 @@ const spec: RuleSpec = {
     ],
     [
       "Cloudflare",
-      "Cloudflare Rate Limiting"
+      "Durable Object"
     ],
     [
       "Vercel",

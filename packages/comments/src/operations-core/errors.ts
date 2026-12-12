@@ -23,8 +23,8 @@ export const commentsErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Write at least one character before you send.",
     },
     COMMENTS_R0006: {
-      why: "server/comments.ts defines no authorize policy, so a production build lets in only people signed in with GitHub who can push to the repository, and people that the Console admits to its Comments section. Other signed-in people, such as users of ViteHub Auth or identify, get nothing.",
-      fix: "Pass authorize to defineComments({ authorize }) and return true for the people and Agents that may take the action. See https://vitehub.dev/docs/comments/configure#decide-who-can-comment",
+      why: "server/comments.ts defines no authorize policy, so production admits only GitHub repository writers and Console Comments callers; ViteHub Auth and identify users are denied.",
+      fix: "Pass authorize to defineComments({ authorize }) and return true for allowed users and Agents. See https://vitehub.dev/docs/comments/configure#decide-who-can-comment",
     },
     COMMENTS_R0007: {
       why: ({ message }: { message: string }) => message,
@@ -79,8 +79,8 @@ export const commentsErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Pass readAttachment to defineComments(), next to storeAttachment, and return the file of the key as a Blob.",
     },
     COMMENTS_R0022: {
-      why: "Another comment thread of this scope, or another reply in this thread, already uses this requestId: it has another author or another subject, or you may not read it.",
-      fix: "Send a new requestId, such as crypto.randomUUID(), for each new comment or reply. Send the same requestId again only to retry the same one.",
+      why: "Another thread in this scope or reply in this thread already uses this requestId with a different author, subject, or read permission.",
+      fix: "Generate a fresh requestId (such as crypto.randomUUID()) per new comment or reply; reuse it only when retrying the same request.",
     },
     COMMENTS_B0001: {
       why: ({ file }: { file: string }) => `${file} needs a Database, but the Database is off for this app.`,
@@ -109,7 +109,7 @@ export const commentsErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     COMMENTS_GITHUB_REQUEST_FAILED: {
       why: ({ path, status }: { path: string, status: number }) => `GitHub GET ${path} failed with ${status}`,
-      fix: "Sign in with GitHub again, because a status of 401 means that the token expired. For other statuses, check that the GitHub OAuth app of the Comments login is active and that GitHub is reachable.",
+      fix: "Sign in with GitHub again on 401 (expired token). Otherwise verify the Comments GitHub OAuth app is active and GitHub is reachable.",
     },
     COMMENTS_GITHUB_SYNC_FAILED: {
       why: ({ reason, request, status }: { reason: string, request: string, status: number }) => `GitHub ${request} failed with ${status}: ${reason}`,
