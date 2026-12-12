@@ -1,12 +1,7 @@
+import { withFix } from "@vite-hub/internal/diagnostics"
 import { defineDiagnostics } from "nostics"
 
 import { authClientErrorDiagnostics, authRoleErrorDiagnostics } from "./client-error-diagnostics.ts"
-
-const dynamicError = {
-  why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
-}
-
-const withFix = (fix: string) => ({ ...dynamicError, fix })
 
 export const authErrorDiagnostics = Object.assign(/*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/auth/diagnostics",

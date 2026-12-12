@@ -1,6 +1,7 @@
+import { diagnosticMessage, withFix } from "@vite-hub/internal/diagnostics"
 import { defineDiagnostics } from "nostics"
 import { isRuntimeDiagnostic } from "@vite-hub/runtime"
-import { agentDiagnosticOptions, dynamicAgentError as dynamicError } from "./agent-diagnostic-options.ts"
+import { agentDiagnosticOptions } from "./agent-diagnostic-options.ts"
 import { messageDiagnostics } from "./message-diagnostics.ts"
 import { formatUnknownAgentMessage } from "./registry-error.ts"
 
@@ -489,2401 +490,619 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_INVOCATIONS_SIZE_INVALID",
 ])
 
+const invalidWorkflowJson = withFix("Pass the Agent Workflow only JSON values: plain objects, arrays, strings, finite numbers, booleans, and null, without undefined, symbols, class instances, or cycles.")
+const attachmentTooLarge = withFix("Send a smaller attachment, or raise driver.execution.attachments.maxBytes.")
+const channelStateUnavailable = withFix("Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.")
+const providerFailure = withFix("Read the message for the error that the provider or Driver sent. Check the provider credentials and the model of the Agent Definition, then send the request again.")
+const stateDisconnected = withFix("Call connect() on the Agent State before you use it. A Channel does this when it starts, so check that your code does not use the State before that.")
+const channelStateFailureWithCause = withFix("Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer. Read error.cause for the first error.")
+const workflowUnavailable = withFix("Check that the Agent Workflow runtime starts and that every server instance uses the same durable Channel State. Send the message again if the Channel shows no answer.")
+const invalidSandboxExecInput = withFix("Call sandbox_exec with input that matches its schema, as the message shows.")
+
 const agentDiagnosticHandles = defineDiagnostics({
   ...agentDiagnosticOptions,
   codes: {
-    AGENT_R0907: {
-      ...dynamicError,
-      fix: "Set the observations option of the Agent Invocation journal to whole numbers inside the range that the message names, or remove the option to use its default.",
-    },
-    AGENT_R0908: {
-      ...dynamicError,
-      fix: "Raise observations.maxBytes in the Agent Invocation journal options (at most 64 MiB), or keep fewer or smaller observations.",
-    },
-    AGENT_R0909: {
-      ...dynamicError,
-      fix: "Raise observations.maxBytes in the Agent Invocation journal options (at most 64 MiB), or append smaller observations.",
-    },
-    AGENT_R0910: {
-      ...dynamicError,
-      fix: "Set tablePrefix of createD1AgentInvocationStore() to letters, digits, and underscores that start with a letter or an underscore, such as \"vitehub_agent_\".",
-    },
-    AGENT_R0911: {
-      ...dynamicError,
-      fix: "Set the D1 Agent Invocation retention to maxAge and maxRecords values that the message accepts, and remove maxSize: D1 reports only the size of the whole database.",
-    },
-    AGENT_R0912: {
-      ...dynamicError,
-      fix: "Append smaller observations, or use an Agent Invocation store other than D1: a D1 row keeps at most 1 MB of observations.",
-    },
-    AGENT_R0913: {
-      ...dynamicError,
-      fix: "Append smaller observations or store less metadata, or use an Agent Invocation store other than D1: a D1 row is at most 2 MB.",
-    },
-    AGENT_R0914: {
-      ...dynamicError,
-      fix: "Store less Invocation metadata, or use an Agent Invocation store other than D1: a D1 row is at most 2 MB.",
-    },
-    AGENT_R0915: {
-      ...dynamicError,
-      fix: "Raise maxAge or maxRecords in the D1 Agent Invocation retention, or start a new Invocation. Retention deleted this record while the update ran.",
-    },
-    AGENT_R0916: {
-      ...dynamicError,
-      fix: "Pass leaseMs to store.claim() as a positive whole number of milliseconds.",
-    },
-    AGENT_R0917: {
-      ...dynamicError,
-      fix: "Pass a claimId of at most 512 UTF-8 bytes to store.claim().",
-    },
-    AGENT_R0918: {
-      ...dynamicError,
-      fix: "Retry the update. If it fails again, send fewer concurrent writes to the same Invocation.",
-    },
-    AGENT_R0919: {
-      ...dynamicError,
-      fix: "Pass list({ limit }) as a positive whole number inside the limit that the message names, or omit it.",
-    },
-    AGENT_R0920: {
-      ...dynamicError,
-      fix: "Pass the cursor that the last list() result returned, without changes, or omit it to read the first page.",
-    },
-    AGENT_R0921: {
-      ...dynamicError,
-      fix: "Shorten list({ search }) to the length that the message names.",
-    },
+    AGENT_R0907: withFix("Set the observations option of the Agent Invocation journal to whole numbers inside the range that the message names, or remove the option to use its default."),
+    AGENT_R0908: withFix("Raise observations.maxBytes in the Agent Invocation journal options (at most 64 MiB), or keep fewer or smaller observations."),
+    AGENT_R0909: withFix("Raise observations.maxBytes in the Agent Invocation journal options (at most 64 MiB), or append smaller observations."),
+    AGENT_R0910: withFix("Set tablePrefix of createD1AgentInvocationStore() to letters, digits, and underscores that start with a letter or an underscore, such as \"vitehub_agent_\"."),
+    AGENT_R0911: withFix("Set the D1 Agent Invocation retention to maxAge and maxRecords values that the message accepts, and remove maxSize: D1 reports only the size of the whole database."),
+    AGENT_R0912: withFix("Append smaller observations, or use an Agent Invocation store other than D1: a D1 row keeps at most 1 MB of observations."),
+    AGENT_R0913: withFix("Append smaller observations or store less metadata, or use an Agent Invocation store other than D1: a D1 row is at most 2 MB."),
+    AGENT_R0914: withFix("Store less Invocation metadata, or use an Agent Invocation store other than D1: a D1 row is at most 2 MB."),
+    AGENT_R0915: withFix("Raise maxAge or maxRecords in the D1 Agent Invocation retention, or start a new Invocation. Retention deleted this record while the update ran."),
+    AGENT_R0916: withFix("Pass leaseMs to store.claim() as a positive whole number of milliseconds."),
+    AGENT_R0917: withFix("Pass a claimId of at most 512 UTF-8 bytes to store.claim()."),
+    AGENT_R0918: withFix("Retry the update. If it fails again, send fewer concurrent writes to the same Invocation."),
+    AGENT_R0919: withFix("Pass list({ limit }) as a positive whole number inside the limit that the message names, or omit it."),
+    AGENT_R0920: withFix("Pass the cursor that the last list() result returned, without changes, or omit it to read the first page."),
+    AGENT_R0921: withFix("Shorten list({ search }) to the length that the message names."),
     AGENT_R0923: {
       why: ({ names }: { names: string[] }) => `[vitehub] A tool transform removed MCP tools and introduced ${names.map(name => JSON.stringify(name)).join(", ")} without MCP provenance.`,
       fix: "Preserve metadata.mcpServer and metadata.originalName when renaming MCP tools. Use context.tools.add() to contribute unrelated tools and a transform to remove MCP tools.",
     },
-    AGENT_R0905: {
-      ...dynamicError,
-      fix: "Run the Codex Driver with driver.credentials on Linux or macOS, or remove driver.credentials and sign in to Codex on this host.",
-    },
-    AGENT_R0906: {
-      ...dynamicError,
-      fix: "Remove CODEX_HOME from driver.env and from the Driver gateway environment, or remove driver.credentials.",
-    },
-    AGENT_R0903: {
-      ...dynamicError,
-      fix: "Check that the server can reach the Models.dev catalog or the catalogUrl of modelsDevPricing(), and retry later. To stop the request, pass usage({ pricing: false }) or your own pricing.",
-    },
-    AGENT_R0904: {
-      ...dynamicError,
-      fix: "Set modelsDevPricing({ catalogUrl }) to a URL that returns the Models.dev JSON object, or remove catalogUrl to use the default catalog.",
-    },
-    AGENT_R0898: {
-      ...dynamicError,
-      fix: "Pass appendObservation or observation to store.update(), not both in the same call.",
-    },
-    AGENT_R0899: {
-      ...dynamicError,
-      fix: "Append observations with journal.appendObservation(id, event, { id }), so that each observation has a stable id.",
-    },
-    AGENT_R0900: {
-      ...dynamicError,
-      fix: "Raise observations.maxCount in the Agent Invocation journal options, or append fewer observations to this Invocation.",
-    },
-    AGENT_R0901: {
-      ...dynamicError,
-      fix: "Pass appendObservation(id, event, { id }) an observation id of at most 512 characters.",
-    },
-    AGENT_R0902: {
-      ...dynamicError,
-      fix: "Make the update() method of the custom Agent Invocation store save appendObservation, then retry the append.",
-    },
-    AGENT_R0890: {
-      ...dynamicError,
-      fix: "Read error.cause for the error of the Capability telemetry export, and fix the exporter endpoint or credentials of the Capability that the message names. The Agent run result does not change.",
-    },
-    AGENT_R0891: {
-      ...dynamicError,
-      fix: "Read the HTTP status and the message: send the request body, headers, signature, and route that the Agent HTTP API expects, or for a 5xx status fix the server setting that the message names.",
-    },
-    AGENT_R0893: {
-      ...dynamicError,
-      fix: "Set VITEHUB_AGENT_STATE_URL to a durable libSQL URL, or set agent.providers.state in vitehub().",
-    },
-    AGENT_R0894: {
-      ...dynamicError,
-      fix: "Set VITEHUB_AGENT_STATE_URL to a remote libSQL URL, such as a Turso URL. The filesystem of this host is not durable.",
-    },
-    AGENT_R0895: {
-      ...dynamicError,
-      fix: "Export the result of defineAgent() as the default export of the Agent file, then build again.",
-    },
-    AGENT_R0896: {
-      ...dynamicError,
-      fix: "Check the Discord bot token and the Discord Channel options of the Agent. The listener logs the failure and tries again, so a short Discord outage needs no change.",
-    },
-    AGENT_R0897: {
-      ...dynamicError,
-      fix: "Pass --port to the Deno Provider Output as a whole number from 0 to 65535.",
-    },
-    AGENT_R0004: {
-      ...dynamicError,
-      fix: "Pass the message through a model-backed Agent Driver, or give the attachment an HTTPS URL in place of the Blob.",
-    },
-    AGENT_R0005: {
-      ...dynamicError,
-      fix: "Pass the message through a model-backed Agent Driver, or give the attachment an HTTPS URL in place of the fetchData() callback.",
-    },
-    AGENT_R0006: {
-      ...dynamicError,
-      fix: "Set aiSdk({ execution: { attachments: { maxBytes } } }) to a positive number of bytes, or remove maxBytes to use the default.",
-    },
-    AGENT_R0007: {
-      ...dynamicError,
-      fix: "Send a smaller attachment, or raise aiSdk({ execution: { attachments: { maxBytes } } }).",
-    },
-    AGENT_R0008: {
-      ...dynamicError,
-      fix: "Make the fetchData() function of the attachment return non-empty data: a string, an ArrayBuffer, a Uint8Array, or a Blob.",
-    },
-    AGENT_R0009: {
-      ...dynamicError,
-      fix: "Read error.cause for the diagnostic of the tool, and apply the fix that it carries.",
-    },
-    AGENT_R0010: {
-      ...dynamicError,
-      fix: "Set driver.output.maxAttempts in defineAgent() to a positive whole number, or remove it to use 3.",
-    },
-    AGENT_R0011: {
-      ...dynamicError,
-      fix: "Throw an Error object, not another value, from the output schema of the Agent and from the model adapter.",
-    },
-    AGENT_R0012: {
-      ...dynamicError,
-      fix: "Throw an Error object, not another value, from the output schema of the Agent and from the model adapter.",
-    },
-    AGENT_R0013: {
-      ...dynamicError,
-      fix: "Throw an Error object, not another value, from the output schema of the Agent and from the model adapter.",
-    },
-    AGENT_R0014: {
-      ...dynamicError,
-      fix: "Add access() to defineAgent({ capabilities }) and let the Agent run it. Do not call its prepare() hook yourself.",
-    },
-    AGENT_R0015: {
-      ...dynamicError,
-      fix: "Pass an options object to access(), such as access({ workspace: { ... } }) or access({ chat: { ... } }).",
-    },
-    AGENT_R0016: {
-      ...dynamicError,
-      fix: "Pass chat, workspace, or both to access().",
-    },
-    AGENT_R0017: {
-      ...dynamicError,
-      fix: "Give the Agent a Workspace with defineAgent({ workspace }), or remove workspace from access().",
-    },
-    AGENT_R0018: {
-      ...dynamicError,
-      fix: "Use a Provider Agent Driver with access({ workspace }) in write mode, or set the Workspace mode to \"read\".",
-    },
-    AGENT_R0019: {
-      ...dynamicError,
-      fix: "Set defaultScope in access({ workspace }), or make its resolve() function return a Workspace Scope name.",
-    },
-    AGENT_R0020: {
-      ...dynamicError,
-      fix: "Give the caller the admin role for this Workspace Scope, or select a Scope without all: true.",
-    },
-    AGENT_R0021: {
-      ...dynamicError,
-      fix: "Add a Workspace Definition with the Source that the grant names, or remove the Source grant from the Workspace Scope.",
-    },
-    AGENT_R0022: {
-      ...dynamicError,
-      fix: "Use a relative Workspace Scope path without \"..\" or \".\" parts, such as \"docs/guides\".",
-    },
-    AGENT_R0023: {
-      ...dynamicError,
-      fix: "Create the path in the Workspace, or fix the Workspace Scope path that the message names.",
-    },
-    AGENT_R0024: {
-      ...dynamicError,
-      fix: "Request a Source path inside the selected Workspace Scope that matches a Source target of the Workspace Definition, or add the target.",
-    },
-    AGENT_R0025: {
-      ...dynamicError,
-      fix: "Set browser({ runtime }) to \"managed\" or \"external\", and set command to one executable name only with runtime: \"external\".",
-    },
-    AGENT_R0026: {
-      ...dynamicError,
-      fix: "Use a Provider Agent Driver in the Agent that has browser(), or remove browser() from its Capabilities.",
-    },
-    AGENT_R0027: {
-      ...dynamicError,
-      fix: "Set the diagnostics() option that the message names to a positive number of milliseconds, at most 2147483647, or remove it.",
-    },
-    AGENT_R0028: {
-      ...dynamicError,
-      fix: "Set diagnostics({ peakStepBytes }) to a positive number of bytes, or remove it.",
-    },
-    AGENT_R0029: {
-      ...dynamicError,
-      fix: "Pass an options object to diagnostics(), or call it with no argument.",
-    },
-    AGENT_R0030: {
-      ...dynamicError,
-      fix: "Set diagnostics({ interval }) to a value equal to or less than diagnostics({ heartbeat }).",
-    },
-    AGENT_R0031: {
-      ...dynamicError,
-      fix: "Give the email_send field that the message names a non-empty string.",
-    },
-    AGENT_R0032: {
-      ...dynamicError,
-      fix: "Pass email_send a to value that is one email address or an array of email addresses.",
-    },
-    AGENT_R0033: {
-      ...dynamicError,
-      fix: "Pass email_send a to value that is one email address or an array of email addresses, with no empty item.",
-    },
-    AGENT_R0034: {
-      ...dynamicError,
-      fix: "Set email({ recipients }) to an array of email addresses, or remove it.",
-    },
-    AGENT_R0035: {
-      ...dynamicError,
-      fix: "Set email({ recipients }) to an array of email addresses, with no empty item.",
-    },
-    AGENT_R0036: {
-      ...dynamicError,
-      fix: "Send to an address in email({ recipients }), or add the address to that list.",
-    },
-    AGENT_R0037: {
-      ...dynamicError,
-      fix: "Set email in vitehub(), such as email: { driver: \"resend\" }, so that the Agent gets an Email client with send().",
-    },
-    AGENT_R0049: {
-      ...dynamicError,
-      fix: "Set the responseType of the fetch() tool to \"json\" or \"text\".",
-    },
-    AGENT_R0050: {
-      ...dynamicError,
-      fix: "Pass fetch({ tools }) at least one named tool, such as tools: { weather: { url: \"https://...\" } }.",
-    },
-    AGENT_R0051: {
-      ...dynamicError,
-      fix: "Give the fetch() tool a url, or make its request function return an object with a url.",
-    },
-    AGENT_R0052: {
-      ...dynamicError,
-      fix: "Start the git() command with git, such as git status.",
-    },
-    AGENT_R0053: {
-      ...dynamicError,
-      fix: "Give the git() command a subcommand, such as git status.",
-    },
-    AGENT_R0054: {
-      ...dynamicError,
-      fix: "Remove the git flags before the subcommand, and pass the repository folder with the cwd option of the tool.",
-    },
-    AGENT_R0055: {
-      ...dynamicError,
-      fix: "Run one git command per tool call, without |, ;, <, >, &, or a new line.",
-    },
-    AGENT_R0056: {
-      ...dynamicError,
-      fix: "Close each quote in the git() command.",
-    },
-    AGENT_R0057: {
-      ...dynamicError,
-      fix: "Use a git subcommand that git() allows. The message names the subcommand that it blocks.",
-    },
-    AGENT_R0058: {
-      ...dynamicError,
-      fix: "Set git({ mode: \"write\" }) to allow this subcommand, or use a read subcommand, such as status, log, diff, or show.",
-    },
-    AGENT_R0059: {
-      ...dynamicError,
-      fix: "Remove --output from the git command. Read commands cannot write files.",
-    },
-    AGENT_R0060: {
-      ...dynamicError,
-      fix: "Remove the git option that the message names from the read command.",
-    },
-    AGENT_R0061: {
-      ...dynamicError,
-      fix: "Fetch from a remote name that git remote shows, such as origin, not from a URL.",
-    },
-    AGENT_R0062: {
-      ...dynamicError,
-      fix: "Use paths inside the Workspace in git arguments, without \"..\", \"~/\", or a leading \"/\".",
-    },
-    AGENT_R0063: {
-      ...dynamicError,
-      fix: "Remove the git option that the message names from the command.",
-    },
-    AGENT_R0064: {
-      ...dynamicError,
-      fix: "Remove the git fetch option that the message names from the command.",
-    },
-    AGENT_R0065: {
-      ...dynamicError,
-      fix: "Fetch a remote ref without + and without a :<destination> part, such as git fetch origin main.",
-    },
-    AGENT_R0066: {
-      ...dynamicError,
-      fix: "Make sure that the cwd of the git() tool is a git repository. The message shows the output of git remote.",
-    },
-    AGENT_R0067: {
-      ...dynamicError,
-      fix: "Fetch from a remote name that git remote shows, such as origin, or add the remote to the repository first.",
-    },
-    AGENT_R0068: {
-      ...dynamicError,
-      fix: "Set the cwd of the git() tool to a folder inside /workspace, without \"..\" or \".\" parts.",
-    },
-    AGENT_R0069: {
-      ...dynamicError,
-      fix: "Send a pull request event with head.sha, and with head.repo when it names a head branch, as GitHub pull_request events do.",
-    },
-    AGENT_R0070: {
-      ...dynamicError,
-      fix: "Delete the existing pull request checkout folder in the Workspace, or mount the pull request at an empty path, so that ViteHub clones it again. Do not change the remotes or branch settings of a checkout that ViteHub made.",
-    },
-    AGENT_R0071: {
-      ...dynamicError,
-      fix: "Read the git output in the message. Check that the Workspace can reach github.com and that the GitHub token can read the repository, then retry.",
-    },
-    AGENT_R0072: {
-      ...dynamicError,
-      fix: "Make sure that the cwd of the git() tool is a git repository. The message shows the output of git status.",
-    },
-    AGENT_R0073: {
-      ...dynamicError,
-      fix: "Commit or discard the changes in the working tree, then run the git write command again.",
-    },
-    AGENT_R0074: {
-      ...dynamicError,
-      fix: "Pass the git() tool a non-empty command string, such as git status.",
-    },
-    AGENT_R0075: {
-      ...dynamicError,
-      fix: "Give the Agent a Workspace that can start a shell session in defineAgent({ workspace }), or remove git().",
-    },
-    AGENT_R0076: {
-      ...dynamicError,
-      fix: "Give the Agent a Workspace that can start a shell session in defineAgent({ workspace }), or remove git().",
-    },
-    AGENT_R0077: {
-      ...dynamicError,
-      fix: "Pass gmail_draft valid email addresses, such as name@example.com, without <, >, or control characters.",
-    },
-    AGENT_R0078: {
-      ...dynamicError,
-      fix: "Give the gmail_draft field that the message names one line of non-empty text.",
-    },
-    AGENT_R0079: {
-      ...dynamicError,
-      fix: "Give gmail_draft a non-empty body.",
-    },
-    AGENT_R0080: {
-      ...dynamicError,
-      fix: "Set vitehub({ connections: true }), and run the Capability that the message names from a discovered Agent Definition with the ViteHub Connections primitive.",
-    },
-    AGENT_R0082: {
-      ...dynamicError,
-      fix: "Give the MCP server that the message names an http or sse transport without authProvider, and set its URL in transport.url or in the mcp endpoint of the Connection provider.",
-    },
-    AGENT_R0083: {
-      ...dynamicError,
-      fix: "Set the MCP server that the message names to a non-empty connection name, and set its channels to an array of Channel names or remove channels.",
-    },
-    AGENT_R0084: {
-      ...dynamicError,
-      fix: "Omit the subject when gmail_draft replies to a message, or use the subject of the original message.",
-    },
-    AGENT_R0087: {
-      ...dynamicError,
-      fix: "Reply with gmail_draft only to a message that has a Message-ID header, or send a new draft without a reply target.",
-    },
-    AGENT_R0089: {
-      ...dynamicError,
-      fix: "Pass gmail_search a max from 1 to 50, or omit it to use 10.",
-    },
-    AGENT_R0090: {
-      ...dynamicError,
-      fix: "Pass gmail_search a query string, or omit it to search the inbox.",
-    },
-    AGENT_R0091: {
-      ...dynamicError,
-      fix: "Remove null bytes from the gmail_search query.",
-    },
-    AGENT_R0092: {
-      ...dynamicError,
-      fix: "Check that the Gmail Connection calls the Gmail API and that its scopes allow the operation that the message names.",
-    },
-    AGENT_R0093: {
-      ...dynamicError,
-      fix: "Give gmail_draft at least one email address in the field that the message names.",
-    },
-    AGENT_R0095: {
-      ...dynamicError,
-      fix: "Pass gmail() only connection, a Connection name, and operations, a list of \"search\", \"read\", and \"draft\".",
-    },
-    AGENT_R0096: {
-      ...dynamicError,
-      fix: "Name each input command with lowercase letters, digits, - and _, starting with a letter, such as \"review\".",
-    },
-    AGENT_R0097: {
-      ...dynamicError,
-      fix: "Pass inputCommands({ commands }) an object that maps each command name to its command.",
-    },
-    AGENT_R0098: {
-      ...dynamicError,
-      fix: "Make each entry of inputCommands({ commands }) an object.",
-    },
-    AGENT_R0099: {
-      ...dynamicError,
-      fix: "Give the input command a non-empty description string, or remove description.",
-    },
-    AGENT_R0100: {
-      ...dynamicError,
-      fix: "Set the channels of the input command to an array of non-empty Channel IDs, or remove channels.",
-    },
-    AGENT_R0101: {
-      ...dynamicError,
-      fix: "Set inputCommands({ trigger }) to a non-empty string, such as \"/\", or remove it to use \"/\".",
-    },
-    AGENT_R0102: {
-      ...dynamicError,
-      fix: "Remove spaces and other whitespace from inputCommands({ trigger }).",
-    },
-    AGENT_R0103: {
-      ...dynamicError,
-      fix: "Change the input commands so that their expansions do not call each other in a loop or nest too deep.",
-    },
-    AGENT_R0104: {
-      ...dynamicError,
-      fix: "Enable the primitive that the message names in vitehub(). For the i18n() Capability, give the Agent agentI18n from vite-hub/i18n/server.",
-    },
-    AGENT_R0114: {
-      ...dynamicError,
-      fix: "Pass mcp({ integrity }) an object that maps each server name of mcp({ servers }) to its tool fingerprints.",
-    },
-    AGENT_R0115: {
-      ...dynamicError,
-      fix: "Use only server names from mcp({ servers }) as keys of mcp({ integrity }).",
-    },
-    AGENT_R0116: {
-      ...dynamicError,
-      fix: "Map each tool name to its fingerprint string for the server that the message names in mcp({ integrity }).",
-    },
-    AGENT_R0117: {
-      ...dynamicError,
-      fix: "Pass mcp({ servers }) an object that maps each server name to its config.",
-    },
-    AGENT_R0118: {
-      ...dynamicError,
-      fix: "Give the Agent a Workspace with write access in defineAgent({ workspace }), or use another memory store than workspaceJsonlMemoryStore().",
-    },
-    AGENT_R0119: {
-      ...dynamicError,
-      fix: "Give the Agent a Workspace in defineAgent({ workspace }), or use another memory store than workspaceJsonlMemoryStore().",
-    },
-    AGENT_R0120: {
-      ...dynamicError,
-      fix: "Give each memory() store a scope with at least one non-empty field, and remove retention from the store that the message names.",
-    },
-    AGENT_R0121: {
-      ...dynamicError,
-      fix: "Use a memory kind from the allowKinds of the store, or add the kind to allowKinds.",
-    },
-    AGENT_R0122: {
-      ...dynamicError,
-      fix: "Pass store with the name of the memory store to use. This Agent has more than one store.",
-    },
-    AGENT_R0123: {
-      ...dynamicError,
-      fix: "Pass the name of a store from memory({ stores }).",
-    },
-    AGENT_R0124: {
-      ...dynamicError,
-      fix: "Remove read.tools.read: false or read.tools.search: false from the memory store, or use a store that allows this tool.",
-    },
-    AGENT_R0125: {
-      ...dynamicError,
-      fix: "Set write: { mode: \"tool\" } on the memory store, or write to a store that has it.",
-    },
-    AGENT_R0126: {
-      ...dynamicError,
-      fix: "Pass openapi() an options object with spec, and set connection to a Connection name or remove it.",
-    },
-    AGENT_R0127: {
-      ...dynamicError,
-      fix: "Set openapi({ spec }) to the URL of an OpenAPI document or to the document object.",
-    },
-    AGENT_R0128: {
-      ...dynamicError,
-      fix: "Set openapi({ operations }) to a list of operationIds, or to an object that maps tool names to operationIds.",
-    },
-    AGENT_R0129: {
-      ...dynamicError,
-      fix: "Use an operationId from the OpenAPI document in openapi({ operations }), or add the operation to the document.",
-    },
-    AGENT_R0130: {
-      ...dynamicError,
-      fix: "Make openapi({ spec }) return the URL of an OpenAPI document or the document object.",
-    },
-    AGENT_R0131: {
-      ...dynamicError,
-      fix: "Set openapi({ spec }) to a URL that returns a JSON OpenAPI document, or pass the document object.",
-    },
-    AGENT_R0132: {
-      ...dynamicError,
-      fix: "Set openapi({ server }) to the base URL of the API, or add servers[0].url to the OpenAPI document.",
-    },
-    AGENT_R0133: {
-      ...dynamicError,
-      fix: "Remove the operation from openapi({ operations }), or use an operation with GET, HEAD, or POST.",
-    },
-    AGENT_R0134: {
-      ...dynamicError,
-      fix: "Give each operation in the OpenAPI document its own operationId.",
-    },
-    AGENT_R0135: {
-      ...dynamicError,
-      fix: "Use a tool name that starts with a letter and has only letters, digits, and underscores, by renaming the operationId or mapping a name in openapi({ operations }).",
-    },
-    AGENT_R0136: {
-      ...dynamicError,
-      fix: "Map each operation to its own command name in openapi({ operations }), so that no two operations make the same command.",
-    },
-    AGENT_R0137: {
-      ...dynamicError,
-      fix: "Send the request fields that the OpenAPI operation requires. The message lists the fields that are wrong.",
-    },
-    AGENT_R0138: {
-      ...dynamicError,
-      fix: "Pass the OpenAPI tool an object with path, query, and body fields.",
-    },
-    AGENT_R0139: {
-      ...dynamicError,
-      fix: "Remove the input fields that the message names, or put them in path, query, or body.",
-    },
-    AGENT_R0140: {
-      ...dynamicError,
-      fix: "Pass the path input of the OpenAPI tool as an object of path parameters.",
-    },
-    AGENT_R0141: {
-      ...dynamicError,
-      fix: "Pass the query input of the OpenAPI tool as an object of query parameters.",
-    },
-    AGENT_R0142: {
-      ...dynamicError,
-      fix: "Remove body from the input. This OpenAPI operation has no request body.",
-    },
-    AGENT_R0143: {
-      ...dynamicError,
-      fix: "Pass body as an object when the input also has body fields at the top level.",
-    },
-    AGENT_R0144: {
-      ...dynamicError,
-      fix: "Remove body from the input. This OpenAPI operation has no request body.",
-    },
-    AGENT_R0145: {
-      ...dynamicError,
-      fix: "Pass the path or query parameters that the message names.",
-    },
-    AGENT_R0146: {
-      ...dynamicError,
-      fix: "Pass the path or query input of the OpenAPI tool as an object.",
-    },
-    AGENT_R0147: {
-      ...dynamicError,
-      fix: "Remove the parameters that the message names. The OpenAPI operation does not declare them.",
-    },
-    AGENT_R0148: {
-      ...dynamicError,
-      fix: "Pass the parameter that the message names.",
-    },
-    AGENT_R0149: {
-      ...dynamicError,
-      fix: "Pass the path parameter that the message names.",
-    },
-    AGENT_R0150: {
-      ...dynamicError,
-      fix: "Set otlp({ endpoint }) to the OTLP base URL of the collector, such as \"https://otel.example.com\".",
-    },
-    AGENT_R0152: {
-      ...dynamicError,
-      fix: "Set otlp({ endpoint }) to an absolute http or https URL, such as \"https://otel.example.com\".",
-    },
-    AGENT_R0156: {
-      ...dynamicError,
-      fix: "Add progressSummary() to defineAgent({ capabilities }) and let the Agent run it. Do not call its hooks yourself.",
-    },
-    AGENT_R0157: {
-      ...dynamicError,
-      fix: "Add progressSummary() to defineAgent({ capabilities }) and let the Agent run it. Do not call its hooks yourself.",
-    },
-    AGENT_R0158: {
-      ...dynamicError,
-      fix: "Read the message for the error of the progressSummary({ driver }) run, and fix that Driver or its model settings.",
-    },
-    AGENT_R0159: {
-      ...dynamicError,
-      fix: "Make the rateLimit({ identity }) function return a non-empty value for each run, such as a user ID.",
-    },
-    AGENT_R0160: {
-      ...dynamicError,
-      fix: "Run the Agent through a Channel or route that gives run metadata, or use another rateLimit({ identity }).",
-    },
-    AGENT_R0161: {
-      ...dynamicError,
-      fix: "With rateLimit({ identity: \"ip\" }), set trustedIpHeaders to the headers that your host sets, such as [\"cf-connecting-ip\"]. With other identities, remove trustedIpHeaders.",
-    },
-    AGENT_R0162: {
-      ...dynamicError,
-      fix: "Pass rateLimit({ limiter }) a Rate Limiter from createRateLimiter() of vite-hub/rate-limit, or a function that returns one.",
-    },
-    AGENT_R0163: {
-      ...dynamicError,
-      fix: "Give each rateLimit() Capability of the Agent its own id, or remove the duplicate.",
-    },
-    AGENT_R0164: {
-      ...dynamicError,
-      fix: "Pass sandbox({ commands }) at least one executable name, such as [\"node\"].",
-    },
-    AGENT_R0165: {
-      ...dynamicError,
-      fix: "Pass sandbox({ commands }) only executable names, such as [\"node\", \"python3\"], without arguments or shell syntax.",
-    },
-    AGENT_R0166: {
-      ...dynamicError,
-      fix: "Pass sandbox_exec a command string.",
-    },
-    AGENT_R0167: {
-      ...dynamicError,
-      fix: "Run a command from sandbox({ commands }), or add the command to that list.",
-    },
-    AGENT_R0168: {
-      ...dynamicError,
-      fix: "Use a Sandbox driver that supports exec(), set in vitehub({ sandbox }).",
-    },
-    AGENT_R0198: {
-      ...dynamicError,
-      fix: "Set skills({ shellExecution }) to \"read\" or \"write\", or remove it.",
-    },
-    AGENT_R0199: {
-      ...dynamicError,
-      fix: "Give the Agent a Workspace in defineAgent({ workspace }), or remove shellExecution from skills().",
-    },
-    AGENT_R0200: {
-      ...dynamicError,
-      fix: "Use a Blob asset path relative to the Workspace, without \"..\" or \".\" parts, such as \"images/chart.png\".",
-    },
-    AGENT_R0201: {
-      ...dynamicError,
-      fix: "Set vitehub({ blob: { serve: true } }), or use a Blob driver that returns a public URL.",
-    },
-    AGENT_R0202: {
-      ...dynamicError,
-      fix: "Use a Blob driver that returns absolute URLs, or publish Blob assets from an Agent run that started from an HTTP request.",
-    },
-    AGENT_R0203: {
-      ...dynamicError,
-      fix: "Pass the Blob list tool a limit that is a positive number, or omit it.",
-    },
-    AGENT_R0204: {
-      ...dynamicError,
-      fix: "Set blob in vitehub(), such as blob: true, or run pnpm add @vite-hub/blob in the app. The message shows the load error.",
-    },
-    AGENT_R0205: {
-      ...dynamicError,
-      fix: "Pass blob_edit a workspacePath of a file that exists in the active Workspace Session.",
-    },
-    AGENT_R0206: {
-      ...dynamicError,
-      fix: "Give the Agent a Workspace in defineAgent({ workspace }) to use blob_edit with workspacePath, or pass body or attachmentId.",
-    },
-    AGENT_R0207: {
-      ...dynamicError,
-      fix: "Pass blob_edit the attachmentId of one attachment of the current input. The message lists the IDs that you can use.",
-    },
-    AGENT_R0208: {
-      ...dynamicError,
-      fix: "Make the attachment that the message names hold data: a string, an ArrayBuffer, a Uint8Array, a Blob, or a fetchData() function that returns one.",
-    },
-    AGENT_R0209: {
-      ...dynamicError,
-      fix: "Use the blob_read operation get, head, or list.",
-    },
-    AGENT_R0210: {
-      ...dynamicError,
-      fix: "Pass blob_edit put only one of attachmentId, body, or workspacePath.",
-    },
-    AGENT_R0211: {
-      ...dynamicError,
-      fix: "Pass blob_edit put one of attachmentId, body, or workspacePath.",
-    },
-    AGENT_R0212: {
-      ...dynamicError,
-      fix: "Use the blob_edit operation put or delete.",
-    },
-    AGENT_R0213: {
-      ...dynamicError,
-      fix: "Set database in vitehub(), such as database: true, or run pnpm add @vite-hub/database in the app. The message shows the load error.",
-    },
-    AGENT_R0214: {
-      ...dynamicError,
-      fix: "Set database in vitehub(), such as database: true, so that the db() Capability gets a Database with exec().",
-    },
-    AGENT_R0215: {
-      ...dynamicError,
-      fix: "Set database in vitehub(), such as database: true, so that the db() Capability gets a Database with query().",
-    },
-    AGENT_R0216: {
-      ...dynamicError,
-      fix: "Set db({ database }) to a Database that the app defines, or remove it to use the default Database.",
-    },
-    AGENT_R0217: {
-      ...dynamicError,
-      fix: "Pass db_query one SELECT, WITH ... SELECT, or read-only PRAGMA statement. Use db_exec for changes.",
-    },
-    AGENT_R0218: {
-      ...dynamicError,
-      fix: "Pass db_exec a rationale that says why the statement must run.",
-    },
-    AGENT_R0219: {
-      ...dynamicError,
-      fix: "Pass db_exec one SQL statement per call.",
-    },
-    AGENT_R0220: {
-      ...dynamicError,
-      fix: "Run read-only SQL with db_query, not db_exec.",
-    },
-    AGENT_R0221: {
-      ...dynamicError,
-      fix: "Set db({ schemaMode: \"write\" }) to allow CREATE, ALTER, and DROP statements, or run the schema change in a migration.",
-    },
-    AGENT_R0222: {
-      ...dynamicError,
-      fix: "Set db({ mode: \"write\" }) to allow INSERT, UPDATE, and DELETE statements.",
-    },
-    AGENT_R0223: {
-      ...dynamicError,
-      fix: "Pass db_exec one INSERT, UPDATE, DELETE, or schema statement.",
-    },
-    AGENT_R0224: {
-      ...dynamicError,
-      fix: "Pass kv_read either key or prefix, not both and not neither.",
-    },
-    AGENT_R0225: {
-      ...dynamicError,
-      fix: "Use the kv_edit operation put or delete.",
-    },
-    AGENT_R0229: {
-      ...dynamicError,
-      fix: "Give the tool field that the message names a non-empty string.",
-    },
-    AGENT_R0230: {
-      ...dynamicError,
-      fix: "Use the ViteHub primitive that the message names, set in vitehub(), or a handle that has the method that the message names.",
-    },
-    AGENT_R0231: {
-      ...dynamicError,
-      fix: "Use the ViteHub primitive with named stores, set in vitehub(), or remove store from the Capability options.",
-    },
-    AGENT_R0232: {
-      ...dynamicError,
-      fix: "Add title() to defineAgent({ capabilities }) and let the Agent run it. Do not call its hooks yourself.",
-    },
-    AGENT_R0233: {
-      ...dynamicError,
-      fix: "Add title() to defineAgent({ capabilities }) and let the Agent run it. Do not call its hooks yourself.",
-    },
-    AGENT_R0234: {
-      ...dynamicError,
-      fix: "Upgrade the ai package in the app to a version that exports experimental_streamTranscribe.",
-    },
-    AGENT_R0235: {
-      ...dynamicError,
-      fix: "Set transcribe({ maxBytes }) to a positive number of bytes, or remove it to use the default.",
-    },
-    AGENT_R0236: {
-      ...dynamicError,
-      fix: "Send a smaller audio file, or raise transcribe({ maxBytes }).",
-    },
-    AGENT_R0237: {
-      ...dynamicError,
-      fix: "Give the audio part data, a fetchData() function, or a url.",
-    },
-    AGENT_R0238: {
-      ...dynamicError,
-      fix: "Check that the audio URL is public and returns the file, then retry. The message shows the HTTP status.",
-    },
-    AGENT_R0239: {
-      ...dynamicError,
-      fix: "Give the audio part data, a fetchData() function, or a url.",
-    },
-    AGENT_R0240: {
-      ...dynamicError,
-      fix: "Upgrade the ai package in the app to a version that exports transcribe or experimental_transcribe.",
-    },
-    AGENT_R0241: {
-      ...dynamicError,
-      fix: "Set the transcribe() option that the message names to a relative path inside the Workspace, not in .git or .vitehub and without \"..\".",
-    },
-    AGENT_R0242: {
-      ...dynamicError,
-      fix: "Give the Agent a Workspace with mode: \"write\" in defineAgent({ workspace }), or remove transcribe({ artifacts }).",
-    },
-    AGENT_R0243: {
-      ...dynamicError,
-      fix: "Give the Agent a Workspace with mode: \"write\" in defineAgent({ workspace }), or remove transcribe({ artifacts }).",
-    },
-    AGENT_R0244: {
-      ...dynamicError,
-      fix: "Pass elevenLabsScribe() an options object with apiKey and webhookId.",
-    },
-    AGENT_R0245: {
-      ...dynamicError,
-      fix: "Set elevenLabsScribe({ apiKey }) to the ElevenLabs API key or to a function that returns it.",
-    },
-    AGENT_R0246: {
-      ...dynamicError,
-      fix: "Set elevenLabsScribe({ webhookId }) to the ID of the webhook in your ElevenLabs account.",
-    },
-    AGENT_R0256: {
-      ...dynamicError,
-      fix: "Pass transcriptionError() one of the TRANSCRIPTION_ codes that ViteHub defines, such as \"TRANSCRIPTION_PROVIDER_FAILED\".",
-    },
-    AGENT_R0257: {
-      ...dynamicError,
-      fix: "Pass createTranscription({ driver }) a driver object with name, submit(), and receive().",
-    },
-    AGENT_R0258: {
-      ...dynamicError,
-      fix: "Give the transcription driver a name of at most 128 letters, digits, dots, /, - and _ that starts with a letter or digit, such as \"elevenlabs\".",
-    },
-    AGENT_R0259: {
-      ...dynamicError,
-      fix: "Give the transcription driver a submit() function.",
-    },
-    AGENT_R0260: {
-      ...dynamicError,
-      fix: "Give the transcription driver a receive() function.",
-    },
-    AGENT_R0261: {
-      ...dynamicError,
-      fix: "Pass the transcription metadata, or return the completion metadata from the driver, as a plain object.",
-    },
-    AGENT_R0262: {
-      ...dynamicError,
-      fix: "Pass the transcription source as an object, such as { url: \"https://example.com/audio.ogg\" }.",
-    },
-    AGENT_R0263: {
-      ...dynamicError,
-      fix: "Set source.url of the transcription to the URL of the audio file.",
-    },
-    AGENT_R0264: {
-      ...dynamicError,
-      fix: "Set source.url of the transcription to an http or https URL.",
-    },
-    AGENT_R0265: {
-      ...dynamicError,
-      fix: "Set source.mediaType of the transcription to a media type, such as \"audio/ogg\", or remove it.",
-    },
-    AGENT_R0266: {
-      ...dynamicError,
-      fix: "Set source.name of the transcription to a non-empty file name, or remove it.",
-    },
-    AGENT_R0267: {
-      ...dynamicError,
-      fix: "Make the transcription driver return a non-empty job id from the step that the message names.",
-    },
-    AGENT_R0268: {
-      ...dynamicError,
-      fix: "Read the message for the error of the transcription provider, and check the provider account and the audio file. Retry when the provider error is temporary.",
-    },
-    AGENT_R0269: {
-      ...dynamicError,
-      fix: "Pass webSearch({ mode: \"tool\", provider }) a provider name, or an object with a name.",
-    },
-    AGENT_R0270: {
-      ...dynamicError,
-      fix: "Pass webSearch() an options object with mode: \"tool\" or mode: \"model\".",
-    },
-    AGENT_R0271: {
-      ...dynamicError,
-      fix: "Set webSearch({ mode }) to \"tool\" or \"model\".",
-    },
-    AGENT_R0272: {
-      ...dynamicError,
-      fix: "Remove the options that the message names from the web search tool input.",
-    },
-    AGENT_R0273: {
-      ...dynamicError,
-      fix: "Pass the web search tool an object as input.",
-    },
-    AGENT_R0274: {
-      ...dynamicError,
-      fix: "Run pnpm add @agntn/web@^0.9.1 on Node.js 26 or newer, or use webSearch({ mode: \"model\" }).",
-    },
-    AGENT_R0275: {
-      ...dynamicError,
-      fix: "Pass web_search a non-empty query.",
-    },
-    AGENT_R0276: {
-      ...dynamicError,
-      fix: "Pass web_read a non-empty url.",
-    },
-    AGENT_R0277: {
-      ...dynamicError,
-      fix: "Pass the commands option that the message names at least one command.",
-    },
-    AGENT_R0278: {
-      ...dynamicError,
-      fix: "Use an executable name or an absolute path without spaces or control characters for each command that the message names.",
-    },
-    AGENT_R0279: {
-      ...dynamicError,
-      fix: "Give each entry of the commands option a string or an object with a command, such as { command: \"pnpm\" }.",
-    },
-    AGENT_R0280: {
-      ...dynamicError,
-      fix: "Set command of each commands entry to an executable name or an absolute path without spaces or control characters.",
-    },
-    AGENT_R0281: {
-      ...dynamicError,
-      fix: "Set description of the commands entry to a string, or remove it.",
-    },
-    AGENT_R0282: {
-      ...dynamicError,
-      fix: "Set install of the commands entry to a string, or remove it.",
-    },
-    AGENT_R0283: {
-      ...dynamicError,
-      fix: "Set the timeout that the message names to a positive number of milliseconds, at most 2147483647.",
-    },
-    AGENT_R0284: {
-      ...dynamicError,
-      fix: "Pass the workspace_exec field that the message names as an array of strings.",
-    },
-    AGENT_R0285: {
-      ...dynamicError,
-      fix: "Pass workspace_exec env as an object with string values.",
-    },
-    AGENT_R0286: {
-      ...dynamicError,
-      fix: "Use environment variable names without = or null bytes in workspace_exec env.",
-    },
-    AGENT_R0287: {
-      ...dynamicError,
-      fix: "Remove PATH and the LD_ and DYLD_ variables from workspace_exec env.",
-    },
-    AGENT_R0288: {
-      ...dynamicError,
-      fix: "Pass workspace_exec env as an object with string values.",
-    },
-    AGENT_R0289: {
-      ...dynamicError,
-      fix: "Pass workspace_exec cwd as a string, or omit it.",
-    },
-    AGENT_R0290: {
-      ...dynamicError,
-      fix: "Set workspace_exec cwd to a folder inside /workspace, without \"..\" or \".\" parts.",
-    },
-    AGENT_R0291: {
-      ...dynamicError,
-      fix: "Give the Agent a Workspace that can start a shell session in defineAgent({ workspace }).",
-    },
-    AGENT_R0292: {
-      ...dynamicError,
-      fix: "Read the stdout and stderr of the error to see why the Workspace command failed, then fix the command or its input.",
-    },
-    AGENT_R0293: {
-      ...dynamicError,
-      fix: "Run the Agent on a Workspace host that allows processes, such as a Sandbox, or remove the command tools.",
-    },
-    AGENT_R0294: {
-      ...dynamicError,
-      fix: "Read the stdout and stderr of the error to see why the Workspace command failed, then fix the command or its input.",
-    },
-    AGENT_R0295: {
-      ...dynamicError,
-      fix: "Pass the command tool a command string.",
-    },
-    AGENT_R0296: {
-      ...dynamicError,
-      fix: "Run a command from the commands option of the Capability, or add the command to that list.",
-    },
-    AGENT_R0297: {
-      ...dynamicError,
-      fix: "Set workspaceShell({ mode: \"write\" }) when you pass commands, or remove commands.",
-    },
-    AGENT_R0298: {
-      ...dynamicError,
-      fix: "Use a Provider Agent Driver with workspaceShell({ commands }), or use sandbox() for command tools of model-backed Agents.",
-    },
-    AGENT_R0299: {
-      ...dynamicError,
-      fix: "Give the Capability CLI a name that starts with a letter and has only letters, digits, - and _.",
-    },
-    AGENT_R0300: {
-      ...dynamicError,
-      fix: "Give the CLI command a name of letters, digits, dots, - and _, without spaces.",
-    },
-    AGENT_R0301: {
-      ...dynamicError,
-      fix: "Give the CLI part that the message names at least one command in commands.",
-    },
-    AGENT_R0302: {
-      ...dynamicError,
-      fix: "Make the CLI command that the message names an object with commands or run.",
-    },
-    AGENT_R0303: {
-      ...dynamicError,
-      fix: "Give the CLI command that the message names either commands or run, not both.",
-    },
-    AGENT_R0304: {
-      ...dynamicError,
-      fix: "Set description of the CLI command to a string, or remove it.",
-    },
-    AGENT_R0305: {
-      ...dynamicError,
-      fix: "Set effects of the CLI command to an array of non-empty strings, or remove it.",
-    },
-    AGENT_R0306: {
-      ...dynamicError,
-      fix: "Set examples of the CLI command to an array of non-empty strings, or remove it.",
-    },
-    AGENT_R0307: {
-      ...dynamicError,
-      fix: "Set input of the CLI command to a Standard Schema, such as a Valibot or Zod schema, or remove it.",
-    },
-    AGENT_R0308: {
-      ...dynamicError,
-      fix: "Set output of the CLI command to a Standard Schema or to { schema, format }, or remove it.",
-    },
-    AGENT_R0309: {
-      ...dynamicError,
-      fix: "Set output.format of the CLI command to \"json\" or \"text\".",
-    },
-    AGENT_R0310: {
-      ...dynamicError,
-      fix: "Set run of the CLI command to a function.",
-    },
-    AGENT_R0311: {
-      ...dynamicError,
-      fix: "Set cli of the Capability that the message names to an object with name and commands.",
-    },
-    AGENT_R0312: {
-      ...dynamicError,
-      fix: "Set cli.description of the Capability to a string, or remove it.",
-    },
-    AGENT_R0313: {
-      ...dynamicError,
-      fix: "Pass --input a valid JSON value, such as --input '{\"id\":1}'.",
-    },
-    AGENT_R0314: {
-      ...dynamicError,
-      fix: "Pass a JSON value after --input, such as --input '{\"id\":1}'.",
-    },
-    AGENT_R0315: {
-      ...dynamicError,
-      fix: "Pass the Capability CLI command only --input and --json, or run the command with --help to see its options.",
-    },
-    AGENT_R0316: {
-      ...dynamicError,
-      fix: "Use a command that the Capability CLI defines. Run the CLI name with --help to list its commands.",
-    },
-    AGENT_R0317: {
-      ...dynamicError,
-      fix: "Add a subcommand after the Capability CLI command, or run the --help command that the message shows to list the subcommands.",
-    },
-    AGENT_R0318: {
-      ...dynamicError,
-      fix: "Pass sandbox({ commands }) a non-empty array of executable names, such as [\"node\", \"pnpm\"], or remove commands.",
-    },
-    AGENT_R0319: {
-      ...dynamicError,
-      fix: "Pass sandbox({ commands }) executable names only, such as \"pnpm\", without arguments, paths, or shell syntax.",
-    },
-    AGENT_R0321: {
-      ...dynamicError,
-      fix: "Give the Agent a Workspace in defineAgent({ workspace }), or remove the Capability that the message names.",
-    },
-    AGENT_R0322: {
-      ...dynamicError,
-      fix: "Set defineAgent({ workspace: { mode: \"write\" } }), or remove mode: \"write\" from workspaceShell().",
-    },
-    AGENT_R0323: {
-      ...dynamicError,
-      fix: "Give each Workspace Source that your Capabilities contribute a different key, or remove one of the Capabilities that the message names.",
-    },
-    AGENT_R0324: {
-      ...dynamicError,
-      fix: "Put access() first in defineAgent({ capabilities }).",
-    },
-    AGENT_R0325: {
-      ...dynamicError,
-      fix: "Rename the source that the Capability workspace() hook returns, or remove the Workspace Source with the same key from the Workspace Definition.",
-    },
-    AGENT_R0326: {
-      ...dynamicError,
-      fix: "Give the two contributed Workspace Sources different mount paths, or remove one of the Capabilities that contribute them.",
-    },
-    AGENT_R0327: {
-      ...dynamicError,
-      fix: "Give the contributed Workspace Source a mount path that no other Workspace Source uses, or remove the Workspace Source that the message names from the Workspace Definition.",
-    },
-    AGENT_R0328: {
-      ...dynamicError,
-      fix: "Change the rule that the Capability workspace() hook returns so that it does not overlap the Workspace Rule that the message names, or remove one of the rules.",
-    },
-    AGENT_R0329: {
-      ...dynamicError,
-      fix: "Add the source to the Workspace Scope that access({ workspace }) selects, or mount it inside the paths of that scope.",
-    },
-    AGENT_R0330: {
-      ...dynamicError,
-      fix: "Give the contributed Workspace Source a mount path that no other Workspace Source uses, or remove one of the sources that the message names.",
-    },
-    AGENT_R0331: {
-      ...dynamicError,
-      fix: "Mount the contributed Workspace Source at a path that does not exist in the Workspace, or move or delete the files at that path.",
-    },
-    AGENT_R0332: {
-      ...dynamicError,
-      fix: "Remove the source key that the message names from the access({ workspace }) scope, or add a Workspace Source with that key to the Workspace Definition.",
-    },
-    AGENT_R0333: {
-      ...dynamicError,
-      fix: "Add the source to the Workspace Scope that access({ workspace }) selects, or mount it inside the paths of that scope.",
-    },
-    AGENT_R0334: {
-      ...dynamicError,
-      fix: "Pass context.delivery.effect() an object with a non-empty kind string, such as { kind: \"reply\", payload }.",
-    },
-    AGENT_R0335: {
-      ...dynamicError,
-      fix: "Pass context.delivery.finishEffect() a function, an effect object with a non-empty kind string, or an array of such objects.",
-    },
-    AGENT_R0336: {
-      ...dynamicError,
-      fix: "Set driver.model in defineAgent(), or pass a model to context.model.resolve() in the Capability that the message names.",
-    },
-    AGENT_R0337: {
-      ...dynamicError,
-      fix: "Pass context.telemetry.metadata() a plain object, such as { installation: \"acme\" }.",
-    },
-    AGENT_R0338: {
-      ...dynamicError,
-      fix: "Rename the Capability CLI that the message names, or remove or rename the Agent tool with the same name.",
-    },
-    AGENT_R0339: {
-      ...dynamicError,
-      fix: "Rename the Capability tool that the message names so that it does not use the name of a Capability CLI.",
-    },
-    AGENT_R0340: {
-      ...dynamicError,
-      fix: "Give the Agent a Workspace in defineAgent({ workspace }), or remove the Capability that the message names.",
-    },
-    AGENT_R0341: {
-      ...dynamicError,
-      fix: "Set defineAgent({ workspace: { mode: \"write\" } }), or remove the Capability that the message names.",
-    },
-    AGENT_R0342: {
-      ...dynamicError,
-      fix: "Add the path that the message names to the Workspace, or remove it from requires.workspace.paths of the Capability.",
-    },
-    AGENT_R0343: {
-      ...dynamicError,
-      fix: "Call pullRequest.read() only in an Invocation that a GitHub pull request Channel started, such as github({ pullRequest: true }).",
-    },
-    AGENT_R0344: {
-      ...dynamicError,
-      fix: "Set github({ pullRequest: { workspace: { mount } } }) to a relative path inside the Workspace, without \"..\", .git, or .vitehub.",
-    },
-    AGENT_R0345: {
-      ...dynamicError,
-      fix: "Set github({ app: { appId } }) or VITEHUB_GITHUB_APP_ID, or make github({ app: { token } }) return a non-empty token, as the message names.",
-    },
-    AGENT_R0346: {
-      ...dynamicError,
-      fix: "Set github({ app: { installationId } }) to a number, or remove it so that ViteHub finds the installation of the repository.",
-    },
-    AGENT_R0347: {
-      ...dynamicError,
-      fix: "Make github({ app: { privateKeyPath } }) or VITEHUB_GITHUB_PRIVATE_KEY_PATH point to a readable PEM file. Read error.cause for the file error.",
-    },
-    AGENT_R0348: {
-      ...dynamicError,
-      fix: "Set github({ app: { privateKey } }), github({ app: { privateKeyPath } }), VITEHUB_GITHUB_PRIVATE_KEY, or VITEHUB_GITHUB_PRIVATE_KEY_PATH.",
-    },
-    AGENT_R0349: {
-      ...dynamicError,
-      fix: "Check that github({ app: { apiBaseUrl } }) points to the GitHub REST API and that the App is installed on the repository. Read error.cause for the response.",
-    },
-    AGENT_R0350: {
-      ...dynamicError,
-      fix: "Check that the GitHub App or token can write issues and pull requests in the repository. Read error.cause for the GitHub error. A retry helps only for 429 or 5xx.",
-    },
-    AGENT_R0351: {
-      ...dynamicError,
-      fix: "Check that the GitHub App or token can read the repository and its pull requests. Read error.cause for the GitHub error. A retry helps only for 429 or 5xx.",
-    },
-    AGENT_R0352: {
-      ...dynamicError,
-      fix: "Check that the Forge token can read pull request comments and files in the repository. Read error.cause for the Forge error. A retry helps only for 429 or 5xx.",
-    },
-    AGENT_R0353: {
-      ...dynamicError,
-      fix: "Check that the Forge token can read pull request comments in the repository. Read error.cause for the Forge error. A retry helps only for 429 or 5xx.",
-    },
-    AGENT_R0354: {
-      ...dynamicError,
-      fix: "Check that the Forge token can read pull request comments in the repository. Read error.cause for the Forge error. A retry helps only for 429 or 5xx.",
-    },
-    AGENT_R0355: {
-      ...dynamicError,
-      fix: "Check that github({ app: { apiBaseUrl } }) points to the GitHub REST API and that the App ID and private key are correct. Read error.cause for the response.",
-    },
-    AGENT_R0356: {
-      ...dynamicError,
-      fix: "Set github({ app }) or VITEHUB_GITHUB_TOKEN with a token that can read its own user, or set github({ app: { identity } }).",
-    },
-    AGENT_R0357: {
-      ...dynamicError,
-      fix: "Set run.activity.target to { repository: \"owner/name\", issue: <number> } when you start the Invocation.",
-    },
-    AGENT_R0358: {
-      ...dynamicError,
-      fix: "Set run.activity.target.repository to \"owner/name\" and run.activity.target.issue to a positive integer.",
-    },
-    AGENT_R0359: {
-      ...dynamicError,
-      fix: "Set github({ app }), the VITEHUB_GITHUB_APP_ID and VITEHUB_GITHUB_PRIVATE_KEY env variables, or VITEHUB_GITHUB_TOKEN.",
-    },
-    AGENT_R0360: {
-      ...dynamicError,
-      fix: "Check that the GitHub App or token can read the repository. Read error.cause for the GitHub error. A retry helps only for 429 or 5xx.",
-    },
-    AGENT_R0361: {
-      ...dynamicError,
-      fix: "Check that the GitHub App or token can read Git references in the repository. Read error.cause for the GitHub error. A retry helps only for 429 or 5xx.",
-    },
-    AGENT_R0362: {
-      ...dynamicError,
-      fix: "Publish delivery artifacts only for an open pull request whose base branch exists, or remove the artifacts from the delivery.",
-    },
-    AGENT_R0363: {
-      ...dynamicError,
-      fix: "Check that the GitHub App or token can write contents in the repository, so it can create the artifact branch. Read error.cause for the GitHub error.",
-    },
-    AGENT_R0364: {
-      ...dynamicError,
-      fix: "Call message.reply() instead of message.update() in the inputCommands() hook when a pull request event starts the Invocation, because no triggering comment exists.",
-    },
-    AGENT_R0367: {
-      ...dynamicError,
-      fix: "Check that the GitHub App or token can write issue comments in the repository. Read error.cause for the GitHub error.",
-    },
-    AGENT_R0368: {
-      ...dynamicError,
-      fix: "Start the Invocation from the GitHub pull request Channel, which sets the pull request repository, or redeliver the GitHub webhook.",
-    },
-    AGENT_R0369: {
-      ...dynamicError,
-      fix: "Start the Invocation from the GitHub pull request Channel, which sets the pull request ref, or redeliver the GitHub webhook.",
-    },
-    AGENT_R0370: {
-      ...dynamicError,
-      fix: "Check that the GitHub App or token can read the pull request and that the host can reach GitHub, then redeliver the webhook. Read error.cause for the GitHub error, or set github({ pullRequest: { workspace: false } }).",
-    },
-    AGENT_R0371: {
-      ...dynamicError,
-      fix: "Pass channelAdapter() a non-empty Channel kind string, such as \"slack\".",
-    },
-    AGENT_R0375: {
-      ...dynamicError,
-      fix: "Send the chat.message trigger at least one UI message in messages.",
-    },
-    AGENT_R0376: {
-      ...dynamicError,
-      fix: "Make messages.errorFallbackText return before messages.timeout, or set it to a string.",
-    },
-    AGENT_R0377: {
-      ...dynamicError,
-      fix: "Call thread.post() in messages.errorFallbackText only before the function returns, and await it.",
-    },
-    AGENT_R0378: {
-      ...dynamicError,
-      fix: "Remove messages.stream and messages.commentary when you set messages.loading or messages.delivery: \"manual\".",
-    },
-    AGENT_R0379: {
-      ...dynamicError,
-      fix: "Set messages.loading.updates to \"commentary\", or remove it.",
-    },
-    AGENT_R0380: {
-      ...dynamicError,
-      fix: "Set messages.loading.intervalMs to a positive number of milliseconds, such as 2000.",
-    },
-    AGENT_R0381: {
-      ...dynamicError,
-      fix: "Set messages.final.delivery to \"new-message\" or \"placeholder\".",
-    },
-    AGENT_R0382: {
-      ...dynamicError,
-      fix: "Set messages.timeout to a positive number of milliseconds, such as 60000.",
-    },
-    AGENT_R0383: {
-      ...dynamicError,
-      fix: "Set messages.loading or messages.delivery: \"manual\" when you set messages.durable, or remove messages.durable.",
-    },
-    AGENT_R0384: {
-      ...dynamicError,
-      fix: "Set messages.concurrency to \"parallel\" or \"steer\" when you set messages.durable, or remove messages.durable.",
-    },
-    AGENT_R0385: {
-      ...dynamicError,
-      fix: "Put a value after the option that the message names, such as --timeout 90000.",
-    },
-    AGENT_R0386: {
-      ...dynamicError,
-      fix: "Pass a number after --threshold, such as vitehub agent eval --threshold 0.8.",
-    },
-    AGENT_R0387: {
-      ...dynamicError,
-      fix: "Pass a number to --threshold, such as vitehub agent eval --threshold=0.8.",
-    },
-    AGENT_R0388: {
-      ...dynamicError,
-      fix: "Remove the unknown option. Run vitehub agent eval --help to list the options.",
-    },
-    AGENT_R0389: {
-      ...dynamicError,
-      fix: "Pass vitehub agent eval at most one path argument.",
-    },
-    AGENT_R0390: {
-      ...dynamicError,
-      fix: "Put the prompt text after -p or --prompt, such as vitehub agent dev -p \"hello\".",
-    },
-    AGENT_R0391: {
-      ...dynamicError,
-      fix: "Put the prompt text after --prompt=, such as vitehub agent dev --prompt=\"hello\".",
-    },
-    AGENT_R0392: {
-      ...dynamicError,
-      fix: "Pass --cli <name> before --, such as vitehub agent dev --cli inventory -- items list.",
-    },
-    AGENT_R0393: {
-      ...dynamicError,
-      fix: "Pass a positive number of milliseconds after --timeout, such as --timeout 90000.",
-    },
-    AGENT_R0394: {
-      ...dynamicError,
-      fix: "Pass a positive number of milliseconds to --timeout, such as --timeout=90000.",
-    },
-    AGENT_R0395: {
-      ...dynamicError,
-      fix: "Remove the unknown option. Run vitehub agent dev --help to list the options.",
-    },
-    AGENT_R0396: {
-      ...dynamicError,
-      fix: "Pass the message as text or with --prompt, not both.",
-    },
-    AGENT_R0397: {
-      ...dynamicError,
-      fix: "Remove the message text, --prompt, and --trigger when you pass --cli, or remove --cli.",
-    },
-    AGENT_R0398: {
-      ...dynamicError,
-      fix: "Pass --input a JSON object, such as --input '{\"text\":\"hello\"}', or @file with a JSON object.",
-    },
-    AGENT_R0399: {
-      ...dynamicError,
-      fix: "Use a relative artifact path inside the Workspace, without a leading / or \"..\".",
-    },
-    AGENT_R0400: {
-      ...dynamicError,
-      fix: "Give the Agent a Workspace in defineAgent({ workspace }) before you call publishWorkspaceArtifacts().",
-    },
-    AGENT_R0401: {
-      ...dynamicError,
-      fix: "Rename the Agent file or the Agent so that its name has 512 characters or fewer.",
-    },
-    AGENT_R0402: {
-      ...dynamicError,
-      fix: "Set the model of the Agent Evaluation variant to a model id string, such as \"gpt-5.1\", for Codex and Claude Code Drivers.",
-    },
-    AGENT_R0403: {
-      ...dynamicError,
-      fix: "Give the Agent a model-backed Driver, such as driver: { model }, or remove model, instructions, and reasoningEffort from the Agent Evaluation variant.",
-    },
-    AGENT_R0404: {
-      ...dynamicError,
-      fix: "Give the Agent a model-backed Driver, such as driver: { model }, or remove model, instructions, and reasoningEffort from the Agent Evaluation variant.",
-    },
-    AGENT_R0406: {
-      ...dynamicError,
-      fix: "Pass the Agent Definition to defineEval() explicitly, or put the eval file next to the Agent file as <name>.eval.ts.",
-    },
-    AGENT_R0407: {
-      ...dynamicError,
-      fix: "Default export the Agent Definition from the file that the message names, such as export default defineAgent({ ... }).",
-    },
-    AGENT_R0408: {
-      ...dynamicError,
-      fix: "Create the Agent with defineAgent(), or remove model, instructions, capabilities, and reasoningEffort from the Agent Evaluation variant.",
-    },
-    AGENT_R0409: {
-      ...dynamicError,
-      fix: "Pass defineEval({ scenarios }) at least one scenario.",
-    },
-    AGENT_R0410: {
-      ...dynamicError,
-      fix: "Pass defineEval() scenarios or test.",
-    },
-    AGENT_R0411: {
-      ...dynamicError,
-      fix: "Call t.send() in the test() function of the Agent Eval.",
-    },
-    AGENT_R0412: {
-      ...dynamicError,
-      fix: "Make vitehub agent eval find at least one eval file and finish a full run, or remove --output.",
-    },
-    AGENT_R0421: {
-      ...dynamicError,
-      fix: "Pass a name to agentWorkflow(), such as agentWorkflow(\"support\"), when you call it outside a discovered Agent.",
-    },
-    AGENT_R0422: {
-      ...dynamicError,
-      fix: "Give this Agent its own Workflow name with agentWorkflow(\"other-name\"), or run the discovered Agent that owns the name.",
-    },
-    AGENT_R0423: {
-      ...dynamicError,
-      fix: "Check the Channel credentials and permissions for activity, such as the GitHub App permissions for issue comments. Read error.cause for the Channel error.",
-    },
-    AGENT_R0424: {
-      ...dynamicError,
-      fix: "Make the waitUntil() function of the runtime context accept a Promise, or remove activity from the Channel.",
-    },
-    AGENT_R0425: {
-      ...dynamicError,
-      fix: "Pass each Channel in defineAgent({ channels }) as a Channel definition, such as webChat(), or as the name of a file in server/channels, as the message shows.",
-    },
-    AGENT_R0426: {
-      ...dynamicError,
-      fix: "Move the chat() options to defineAgent({ messages, channels }), and remove chat() from capabilities.",
-    },
-    AGENT_R0427: {
-      ...dynamicError,
-      fix: "Set driver in defineAgent(), such as driver: { model } or driver: { run }.",
-    },
-    AGENT_R0428: {
-      ...dynamicError,
-      fix: "Read the stream of the Invocation output before the Invocation finishes.",
-    },
-    AGENT_R0429: {
-      ...dynamicError,
-      fix: "Call toUIMessageStream() on the Invocation output before the Invocation finishes.",
-    },
-    AGENT_R0430: {
-      ...dynamicError,
-      fix: "Set defineAgent({ name }) to 512 characters or fewer.",
-    },
-    AGENT_R0431: {
-      ...dynamicError,
-      fix: "Rename the Workspace source that the message names in the Agent workspace options, because the registered Workspace already defines that key.",
-    },
-    AGENT_R0434: {
-      ...dynamicError,
-      fix: "Make the finish delivery effect resolver of the Channel return an object with a non-empty kind string.",
-    },
-    AGENT_R0435: {
-      ...dynamicError,
-      fix: "Make the chat error fallback reply finish before messages.timeout, for example with a faster messages.errorFallbackText function. A retry does not help.",
-    },
-    AGENT_R0438: {
-      ...dynamicError,
-      fix: "Read the message for the error that the model stream reported, and check the model ID and the provider API key. A retry helps for rate limits and 5xx errors.",
-    },
-    AGENT_R0439: {
-      ...dynamicError,
-      fix: "Call toUIMessageStream() on the Invocation output before the Invocation finishes.",
-    },
-    AGENT_R0440: {
-      ...dynamicError,
-      fix: "Call toUIMessageStream() only once for each Invocation output.",
-    },
-    AGENT_R0441: {
-      ...dynamicError,
-      fix: "Read the stream of the Invocation output before the Invocation finishes.",
-    },
-    AGENT_R0442: {
-      ...dynamicError,
-      fix: "Call toUIMessageStream() on the Invocation output before the Invocation finishes.",
-    },
-    AGENT_R0443: {
-      ...dynamicError,
-      fix: "Read textStream of the Invocation output before the Invocation finishes.",
-    },
-    AGENT_R0444: {
-      ...dynamicError,
-      fix: "Set a Workflow provider and remove nonportable Capabilities from the Agent, or set messages.durable: false on the Channel.",
-    },
-    AGENT_R0446: {
-      ...dynamicError,
-      fix: "Make the instruction expression that the message names resolve to a scalar, such as {{ context.customer.name }}. Read error.cause for the template error.",
-    },
-    AGENT_R0447: {
-      ...dynamicError,
-      fix: "Change the instruction template or condition that the message names. Read error.cause for the template error.",
-    },
-    AGENT_R0450: {
-      ...dynamicError,
-      fix: "Give each instruction skill block a non-empty path, and each other instruction block a non-empty key.",
-    },
-    AGENT_R0451: {
-      ...dynamicError,
-      fix: "Do not abort the Invocation, or pass a reason to AbortController.abort(reason) to see why it stopped.",
-    },
-    AGENT_R0452: {
-      ...dynamicError,
-      fix: "Retry later, or raise driver.capacity.concurrency, driver.capacity.queue.maxPending, or driver.capacity.queue.timeout. For a sample timeout, make driver.capacity.adaptive.sample() answer before sampleTimeoutMs.",
-    },
-    AGENT_R0453: {
-      ...dynamicError,
-      fix: "Make driver.capacity.adaptive.sample() return an object with a finite concurrency number, such as { concurrency: 4 }.",
-    },
-    AGENT_R0454: {
-      ...dynamicError,
-      fix: "Remove the driver option that the message names, or correct its spelling.",
-    },
-    AGENT_R0455: {
-      ...dynamicError,
-      fix: "Set driver.capacity to an object, such as { concurrency: 4 }.",
-    },
-    AGENT_R0456: {
-      ...dynamicError,
-      fix: "Set driver.capacity.concurrency to a positive integer, such as 4.",
-    },
-    AGENT_R0457: {
-      ...dynamicError,
-      fix: "Set driver.capacity.queue to an object, such as { maxPending: 20 }.",
-    },
-    AGENT_R0458: {
-      ...dynamicError,
-      fix: "Set driver.capacity.queue.maxPending to a positive integer, such as 20.",
-    },
-    AGENT_R0459: {
-      ...dynamicError,
-      fix: "Set driver.capacity.queue.timeout to a positive number of milliseconds no greater than 2147483647, or remove it.",
-    },
-    AGENT_R0460: {
-      ...dynamicError,
-      fix: "Set driver.capacity.adaptive to an object with a sample function.",
-    },
-    AGENT_R0461: {
-      ...dynamicError,
-      fix: "Set driver.capacity.adaptive.sample to a function that returns { concurrency }.",
-    },
-    AGENT_R0462: {
-      ...dynamicError,
-      fix: "Set driver.capacity.adaptive.fallbackConcurrency to an integer from 0 to driver.capacity.concurrency, or remove it.",
-    },
-    AGENT_R0463: {
-      ...dynamicError,
-      fix: "Set driver.capacity.adaptive.intervalMs to a number of milliseconds from 100 to 2147483647, or remove it.",
-    },
-    AGENT_R0464: {
-      ...dynamicError,
-      fix: "Set driver.capacity.adaptive.rampUp to a positive integer, or remove it.",
-    },
-    AGENT_R0465: {
-      ...dynamicError,
-      fix: "Set driver.capacity.adaptive.sampleTimeoutMs to a positive number of milliseconds no greater than 2147483647, or remove it.",
-    },
-    AGENT_R0466: {
-      ...dynamicError,
-      fix: "Set driver.env to an object of string or undefined values, or to a resolver function.",
-    },
-    AGENT_R0467: {
-      ...dynamicError,
-      fix: "Set each value of driver.env to a string or undefined.",
-    },
-    AGENT_R0468: {
-      ...dynamicError,
-      fix: "Set driver.launch to a resolver function or an object with a non-empty command string, and set driver.launch.onExit to a function or remove it.",
-    },
-    AGENT_R0469: {
-      ...dynamicError,
-      fix: "Set driver.launch.args to an array of strings.",
-    },
-    AGENT_R0470: {
-      ...dynamicError,
-      fix: "Set driver.permissions to \"ask\", \"allow-edits\", \"allow-edits-unattended\", or \"allow-all\".",
-    },
-    AGENT_R0471: {
-      ...dynamicError,
-      fix: "Set driver.execution to an object, or remove it.",
-    },
-    AGENT_R0472: {
-      ...dynamicError,
-      fix: "Set driver.execution.attachments to an object, such as { maxBytes: 10000000 }, or remove it.",
-    },
-    AGENT_R0473: {
-      ...dynamicError,
-      fix: "Set driver.execution.attachments.maxBytes to a positive number of bytes.",
-    },
-    AGENT_R0474: {
-      ...dynamicError,
-      fix: "Set driver.model to a non-empty model ID string, or remove it.",
-    },
-    AGENT_R0475: {
-      ...dynamicError,
-      fix: "Set driver.providerSettings to an object, or remove it.",
-    },
-    AGENT_R0476: {
-      ...dynamicError,
-      fix: "Set driver.sessionStorePath or driver.sessionLog to a non-empty file path, or remove it.",
-    },
-    AGENT_R0477: {
-      ...dynamicError,
-      fix: "Remove the Codex options that the message names from claudeCodeDriver(), or use codexDriver().",
-    },
-    AGENT_R0478: {
-      ...dynamicError,
-      fix: "Set driver.credentials to a string, a sealed Server Env value, or a resolver function.",
-    },
-    AGENT_R0479: {
-      ...dynamicError,
-      fix: "Set driver.credentialProfile to a non-empty name, such as \"work\".",
-    },
-    AGENT_R0480: {
-      ...dynamicError,
-      fix: "Set driver.credentialProfile to at most 128 characters that start with a lowercase letter or number and have only lowercase letters, numbers, dots, underscores, or hyphens.",
-    },
-    AGENT_R0481: {
-      ...dynamicError,
-      fix: "Rename driver.credentialProfile so that it does not end with a dot and is not a reserved Windows name, such as con, nul, or com1.",
-    },
-    AGENT_R0482: {
-      ...dynamicError,
-      fix: "Set driver.credentials when you set driver.credentialProfile, or remove driver.credentialProfile.",
-    },
-    AGENT_R0483: {
-      ...dynamicError,
-      fix: "Set driver.credentialProfile when you set driver.credentials and driver.sessionStorePath, or remove driver.sessionStorePath.",
-    },
-    AGENT_R0484: {
-      ...dynamicError,
-      fix: "Set driver.reasoningEffort to a value that the model lists, such as \"medium\", or remove it.",
-    },
-    AGENT_R0485: {
-      ...dynamicError,
-      fix: "Set driver.reasoningSummary to \"auto\", \"concise\", \"detailed\", or \"none\".",
-    },
-    AGENT_R0486: {
-      ...dynamicError,
-      fix: "Set driver.model when you set driver.reasoningEffort or driver.reasoningSummary.",
-    },
-    AGENT_R0487: {
-      ...dynamicError,
-      fix: "Remove providerSettings.shadowHomePath when you set driver.credentials.",
-    },
-    AGENT_R0488: {
-      ...dynamicError,
-      fix: "Remove driver.env.CODEX_HOME when you set driver.credentials.",
-    },
-    AGENT_R0489: {
-      ...dynamicError,
-      fix: "Remove driver.env.T3CODE_CODEX_LAUNCH_ARGS, or remove driver.reasoningEffort and driver.reasoningSummary.",
-    },
-    AGENT_R0490: {
-      ...dynamicError,
-      fix: "Set driver to a provider Driver such as codexDriver(), claudeCodeDriver(), or geminiDriver(), or a custom { model }, { run }, or { ask } driver object. The only string Driver is \"external\", for an Agent that runs outside the app.",
-    },
-    AGENT_R0491: {
-      ...dynamicError,
-      fix: "Set driver to a provider Driver such as codexDriver(), claudeCodeDriver(), or geminiDriver(), or a custom { model }, { run }, or { ask } driver object.",
-    },
-    AGENT_R0492: {
-      ...dynamicError,
-      fix: "Create the provider Driver with its factory from vite-hub/agent, such as codexDriver() or acpDriver({ agentId }), and do not set driver.kind yourself. Only acpDriver() takes agentId.",
-    },
-    AGENT_R0493: {
-      ...dynamicError,
-      fix: "Set exactly one of driver.model, driver.run, or driver.ask.",
-    },
-    AGENT_R0494: {
-      ...dynamicError,
-      fix: "Set driver.maxRetries to a non-negative integer, such as 2.",
-    },
-    AGENT_R0495: {
-      ...dynamicError,
-      fix: "Change the driver option that the message names: give title() and progressSummary() a Driver with model or run, set driver.ask to Jev questions or a function that returns them, or set maxRetries in one place only.",
-    },
-    AGENT_R0496: {
-      ...dynamicError,
-      fix: "Set driver.run to a function.",
-    },
-    AGENT_R0497: {
-      ...dynamicError,
-      fix: "Set driver in defineAgent() to codexDriver(), claudeCodeDriver(), \"external\", or a custom { model }, { run }, or { ask } driver.",
-    },
-    AGENT_R0498: {
-      ...dynamicError,
-      fix: "Put a value after the option that the message names, such as vitehub agent get support --url http://localhost:3000.",
-    },
-    AGENT_R0499: {
-      ...dynamicError,
-      fix: "Remove the unknown option. Run vitehub agent get --help to list the options.",
-    },
-    AGENT_R0500: {
-      ...dynamicError,
-      fix: "Remove the extra argument. Pass one Agent name: vitehub agent get <name>.",
-    },
-    AGENT_R0501: {
-      ...dynamicError,
-      fix: "Pass --url the URL of the running Vite Development Server of the app, and use the same vite-hub version in the CLI and the app.",
-    },
-    AGENT_R0502: {
-      ...dynamicError,
-      fix: "Put a value after the option that the message names. For undo, pass --change <id> from vitehub agent invocations get <id>.",
-    },
-    AGENT_R0503: {
-      ...dynamicError,
-      fix: "Change the option value that the message names to the form that it shows, such as --since 7d, --timeout 30s, or an HTTPS --url without credentials.",
-    },
-    AGENT_R0504: {
-      ...dynamicError,
-      fix: "Remove the unknown option. Run vitehub agent invocations --help to list the options.",
-    },
-    AGENT_R0505: {
-      ...dynamicError,
-      fix: "Remove the option or argument that the message names, or use it with an action that supports it. Run vitehub agent invocations --help to see the options of each action.",
-    },
-    AGENT_R0506: {
-      ...dynamicError,
-      fix: "Pass an action, such as vitehub agent invocations list.",
-    },
-    AGENT_R0507: {
-      ...dynamicError,
-      fix: "Pass the invocation ID after the action, such as vitehub agent invocations get <id>. Run vitehub agent invocations list to find it.",
-    },
-    AGENT_R0508: {
-      ...dynamicError,
-      fix: "Pass --url the app that enables the Console, and use the same vite-hub version in the CLI and the app.",
-    },
-    AGENT_R0509: {
-      ...dynamicError,
-      fix: "Pass --url the app that enables the Console, and use the same vite-hub version in the CLI and the app.",
-    },
-    AGENT_R0510: {
-      ...dynamicError,
-      fix: "Pass --url the app that enables the Console, and use the same vite-hub version in the CLI and the app.",
-    },
-    AGENT_R0511: {
-      ...dynamicError,
-      fix: "Without --url, start the dev server of this project. With --url, check the app URL, check that the app sets `console` in `vitehub()`, and set VITEHUB_CONSOLE_PRIVATE_KEY_<NAME> to the private key of its VITEHUB_CONSOLE_KEY_<NAME>. The message shows the HTTP status. A retry helps only for network errors and 5xx.",
-    },
-    AGENT_R0512: {
-      ...dynamicError,
-      fix: "Set driver.model.apiKey to a string or a sealed Server Env value.",
-    },
-    AGENT_R0513: {
-      ...dynamicError,
-      fix: "Set driver.model.apiKey to a non-empty value, or remove it.",
-    },
-    AGENT_R0514: {
-      ...dynamicError,
-      fix: "Set driver.model to a non-empty model ID, such as \"gpt-5.5\". For chatgpt(), list the IDs with vitehub connections models chatgpt.",
-    },
-    AGENT_R0516: {
-      ...dynamicError,
-      fix: "Use a Standard Schema library, such as Valibot or Zod, whose validate() returns { value } or { issues } with an issues array.",
-    },
-    AGENT_R0517: {
-      ...dynamicError,
-      fix: "Change the Agent output schema or the instructions so that the model output matches the schema. The message lists the issues.",
-    },
-    AGENT_R0518: {
-      ...dynamicError,
-      fix: "Use a Standard Schema library, such as Valibot or Zod, whose validate() returns { value } or { issues }.",
-    },
-    AGENT_R0519: {
-      ...dynamicError,
-      fix: "Retry the delivery. If it fails again, check that the Agent State store is reachable and that no other process holds the delivery for a long time.",
-    },
-    AGENT_R0520: {
-      ...dynamicError,
-      fix: "Retry the delivery. If it fails again, check that the Agent State store is reachable and answers in less than 30 seconds.",
-    },
-    AGENT_R0521: {
-      ...dynamicError,
-      fix: "Put a value after the option that the message names, such as --query key=value or an absolute --webhook-path /api/webhooks/telegram.",
-    },
-    AGENT_R0522: {
-      ...dynamicError,
-      fix: "Remove the unknown option. Run vitehub channels history --help to list the options.",
-    },
-    AGENT_R0523: {
-      ...dynamicError,
-      fix: "Pass --url an HTTPS origin only, such as --url https://app.example.com, without credentials, a path, a query, or a fragment.",
-    },
-    AGENT_R0524: {
-      ...dynamicError,
-      fix: "Set a webhook secret on the Channel webhook registration with secret, the name of the server variable that holds it, and make a base64 secret canonical base64.",
-    },
-    AGENT_R0525: {
-      ...dynamicError,
-      fix: "Check that the --url origin is reachable and serves the deployed app, then run the command again.",
-    },
-    AGENT_R0526: {
-      ...dynamicError,
-      fix: "Pass --url the origin of the deployment that serves this Channel, and deploy the app version that has the Channel.",
-    },
-    AGENT_R0527: {
-      ...dynamicError,
-      fix: "Pass --stage <name>, such as vitehub channels history --stage production.",
-    },
-    AGENT_R0528: {
-      ...dynamicError,
-      fix: "Pass --url <https-origin>, or set vitehub({ publicUrl }).",
-    },
-    AGENT_R0529: {
-      ...dynamicError,
-      fix: "Pass --output <directory> for the exported history files.",
-    },
-    AGENT_R0530: {
-      ...dynamicError,
-      fix: "Select one Channel with --agent <name> and --channel <id>.",
-    },
-    AGENT_R0531: {
-      ...dynamicError,
-      fix: "Pass --thread <id> for a Channel whose provider cannot list its threads.",
-    },
-    AGENT_R0532: {
-      ...dynamicError,
-      fix: "Give the Channel a webhook registration with a path or url, or pass --webhook-path <path>.",
-    },
-    AGENT_R0533: {
-      ...dynamicError,
-      fix: "Pass --output a directory that does not exist yet, or move the existing directory.",
-    },
-    AGENT_R0534: {
-      ...dynamicError,
-      fix: "Check that the deployed app runs the same vite-hub version as the CLI, then run the export again. The message shows the HTTP status.",
-    },
-    AGENT_R0535: {
-      ...dynamicError,
-      fix: "Put a value after the option that the message names, such as --stage production.",
-    },
-    AGENT_R0536: {
-      ...dynamicError,
-      fix: "Remove the unknown option. Run vitehub channels sync --help to list the options.",
-    },
-    AGENT_R0537: {
-      ...dynamicError,
-      fix: "Set the URL that the message names to a valid HTTPS URL, such as https://app.example.com/api/webhooks/telegram.",
-    },
-    AGENT_R0538: {
-      ...dynamicError,
-      fix: "Set the URL that the message names to an HTTPS URL without a user name or password.",
-    },
-    AGENT_R0539: {
-      ...dynamicError,
-      fix: "Pass the option that the message names an HTTPS origin only, such as https://app.example.com, without credentials, a path, a query, or a fragment.",
-    },
-    AGENT_R0540: {
-      ...dynamicError,
-      fix: "Add a webhook registration to the Channel, such as webhooks: true, or remove the Channel from the sync with --channel.",
-    },
-    AGENT_R0541: {
-      ...dynamicError,
-      fix: "Give the Channel webhook registration a path or url, so that the sync knows the deployed route.",
-    },
-    AGENT_R0542: {
-      ...dynamicError,
-      fix: "Set the Channel webhook url to a URL on the confirmed deployment origin, or confirm the origin of that URL with --url and --confirm-origin.",
-    },
-    AGENT_R0543: {
-      ...dynamicError,
-      fix: "Give the Channel exactly one webhook registration, or select one with --webhook <id>.",
-    },
-    AGENT_R0544: {
-      ...dynamicError,
-      fix: "Give each Agent a different name, so that each Channel has one owner.",
-    },
-    AGENT_R0545: {
-      ...dynamicError,
-      fix: "Check that the deployed app is reachable at the URL that the message names, then run the sync again.",
-    },
-    AGENT_R0546: {
-      ...dynamicError,
-      fix: "Deploy the app version that has this Channel, and pass --url the origin of that deployment.",
-    },
-    AGENT_R0547: {
-      ...dynamicError,
-      fix: "Pass --stage <name>, such as vitehub channels sync --stage production.",
-    },
-    AGENT_R0548: {
-      ...dynamicError,
-      fix: "Pass --url <https-origin>, or set vitehub({ publicUrl }).",
-    },
-    AGENT_R0549: {
-      ...dynamicError,
-      fix: "Pass --apply or --dry-run, not both.",
-    },
-    AGENT_R0550: {
-      ...dynamicError,
-      fix: "Pass --confirm-origin with the same HTTPS origin as --url when you pass --apply.",
-    },
-    AGENT_R0551: {
-      ...dynamicError,
-      fix: "Pass --confirm-origin the exact origin of --url or of vitehub({ publicUrl }).",
-    },
-    AGENT_R0552: {
-      ...dynamicError,
-      fix: "Change --agent and --channel so that they select a Channel that has webhooks, or remove them.",
-    },
-    AGENT_R0553: {
-      ...dynamicError,
-      fix: "Give the two Channels that the message names different provider resources, such as different bot tokens or repositories, or sync them one at a time.",
-    },
-    AGENT_R0554: {
-      ...dynamicError,
-      fix: "Pass --url and --confirm-origin the origin that the provider webhook uses now, or change the webhook URL in the provider settings first.",
-    },
-    AGENT_R0555: {
-      ...dynamicError,
-      fix: "Review the plan, then run the sync again with --allow-delete to delete the webhook.",
-    },
-    AGENT_R0556: {
-      ...dynamicError,
-      fix: "Check the provider webhook settings and the Channel credentials, then run the sync again. The message shows the expected webhook URL.",
-    },
-    AGENT_R0557: {
-      ...dynamicError,
-      fix: "Set the Channel instructions to a non-empty string, or remove them.",
-    },
-    AGENT_R0558: {
-      ...dynamicError,
-      fix: "Add adapter to the Channel when you set webhooks, or start the Agent from an app-owned route.",
-    },
-    AGENT_R0559: {
-      ...dynamicError,
-      fix: "Move the Channel identity resolver to defineAgent({ messages: { identity } }), or give the Agent only one message Channel.",
-    },
-    AGENT_R0560: {
-      ...dynamicError,
-      fix: "Move the Channel messages options that the message names to defineAgent({ messages }), or give the Agent only one message Channel.",
-    },
-    AGENT_R0561: {
-      ...dynamicError,
-      fix: "Install ai 7.0.19 or newer, such as pnpm add ai@latest.",
-    },
-    AGENT_R0562: {
-      ...dynamicError,
-      fix: "Pass mcp({ servers }) or callMcpTool() an MCP client, an MCP client config, or a function that returns one.",
-    },
-    AGENT_R0563: {
-      ...dynamicError,
-      fix: "Give the MCP servers or tools names that stay different after normalization, so that no two tools get the name that the message shows.",
-    },
-    AGENT_R0564: {
-      ...dynamicError,
-      fix: "Set defineAgent({ messages: { meta } }) to a Standard Schema, such as a Valibot or Zod schema.",
-    },
-    AGENT_R0565: {
-      ...dynamicError,
-      fix: "Make the defineAgent({ messages: { meta } }) schema output an object.",
-    },
-    AGENT_R0566: {
-      ...dynamicError,
-      fix: "Build the self-hosted provider Driver on macOS or Linux on arm64 or x64.",
-    },
-    AGENT_R0567: {
-      ...dynamicError,
-      fix: "Reinstall the dependencies on the deployment host, such as pnpm install, so that the optional package that the message names is present.",
-    },
-    AGENT_R0569: {
-      ...dynamicError,
-      fix: "Set route.resumable.owner to a function that returns the owner of the chat.",
-    },
-    AGENT_R0570: {
-      ...dynamicError,
-      fix: "Set route.resumable.scope to \"shared\" to keep streams in the database of the Agent journal, or to \"process\" when the chat runs in one process.",
-    },
-    AGENT_R0571: {
-      ...dynamicError,
-      fix: "Make route.resumable.owner() return a non-empty string, such as the user ID.",
-    },
-    AGENT_R0582: {
-      ...dynamicError,
-      fix: "Clear the Agent State queue of the thread, because it has an entry that a different ViteHub version or another process wrote.",
-    },
-    AGENT_R0583: {
-      ...dynamicError,
-      fix: "Use an Agent State adapter with queuePeek() and queueReplaceHead(), or remove messages.durable or concurrency: \"steer\" from the Channel.",
-    },
-    AGENT_R0591: {
-      ...dynamicError,
-      fix: "Write each model price as a non-negative decimal string, such as \"0.15\".",
-    },
-    AGENT_R0595: {
-      ...dynamicError,
-      fix: "Pass the Agent Workflow only JSON values: plain objects, arrays, strings, finite numbers, booleans, and null, without undefined, symbols, class instances, or cycles.",
-    },
-    AGENT_R0596: {
-      ...dynamicError,
-      fix: "Pass the Agent Workflow only JSON values: plain objects, arrays, strings, finite numbers, booleans, and null, without undefined, symbols, class instances, or cycles.",
-    },
-    AGENT_R0597: {
-      ...dynamicError,
-      fix: "Pass the Agent Workflow only JSON values: plain objects, arrays, strings, finite numbers, booleans, and null, without undefined, symbols, class instances, or cycles.",
-    },
-    AGENT_R0598: {
-      ...dynamicError,
-      fix: "Pass the Agent Workflow only JSON values: plain objects, arrays, strings, finite numbers, booleans, and null, without undefined, symbols, class instances, or cycles.",
-    },
-    AGENT_R0599: {
-      ...dynamicError,
-      fix: "Pass the Agent Workflow only JSON values: plain objects, arrays, strings, finite numbers, booleans, and null, without undefined, symbols, class instances, or cycles.",
-    },
-    AGENT_R0601: {
-      ...dynamicError,
-      fix: "Pass the Agent Workflow only JSON values: plain objects, arrays, strings, finite numbers, booleans, and null, without undefined, symbols, class instances, or cycles.",
-    },
-    AGENT_R0604: {
-      ...dynamicError,
-      fix: "Pass context.set() a non-empty string ID.",
-    },
-    AGENT_R0605: {
-      ...dynamicError,
-      fix: "Pass context.set() an ID that starts with a letter and has only letters, numbers, hyphens, underscores, dots, or colons, such as \"customer\".",
-    },
-    AGENT_R0606: {
-      ...dynamicError,
-      fix: "Pass { overwrite: true } to context.set() to replace the value, or use a different ID.",
-    },
-    AGENT_R0607: {
-      ...dynamicError,
-      fix: "Point the client at the Agent Invocation Stream route of an app with the same vite-hub version.",
-    },
-    AGENT_R0608: {
-      ...dynamicError,
-      fix: "Raise the stream timeout, such as vitehub agent dev --timeout 180000, or check why the Agent sent no events during that time.",
-    },
-    AGENT_R0618: {
-      ...dynamicError,
-      fix: "Pass list() a limit that is a positive integer, such as 50. The maximum is 100.",
-    },
-    AGENT_R0619: {
-      ...dynamicError,
-      fix: "Pass list() search as a string, or remove it.",
-    },
-    AGENT_R0620: {
-      ...dynamicError,
-      fix: "Pass list() a search string of 256 characters or fewer.",
-    },
-    AGENT_R0621: {
-      ...dynamicError,
-      fix: "Pass list() the cursor from the last list() result, or remove it.",
-    },
-    AGENT_R0622: {
-      ...dynamicError,
-      fix: "Pass a non-empty invocation ID string.",
-    },
-    AGENT_R0623: {
-      ...dynamicError,
-      fix: "Give defineAgentInvocations() a store with claim(), create(), get(), getSummary(), getClaimToken(), list(), release(), and update().",
-    },
-    AGENT_R0624: {
-      ...dynamicError,
-      fix: "Correct the defineAgentInvocations() option that the message names: content and configuration take \"content\" or \"metadata\", redact and redactError take functions, enforcement takes \"best-effort\" or \"strict\", and storeTimeoutMs takes an integer from 1 to 60000.",
-    },
-    AGENT_R0625: {
-      ...dynamicError,
-      fix: "Remove the reserved trace attributes from defineAgentInvocations({ metadataContent }).",
-    },
-    AGENT_R0626: {
-      ...dynamicError,
-      fix: "List only content attribute names in defineAgentInvocations({ metadataContent }).",
-    },
-    AGENT_R0627: {
-      ...dynamicError,
-      fix: "Pass defineAgent({ invocations }) the value that defineAgentInvocations() returns.",
-    },
-    AGENT_R0628: {
-      ...dynamicError,
-      fix: "Set tablePrefix of the SQLite Agent Invocation store to start with a letter or underscore and have only letters, numbers, and underscores.",
-    },
-    AGENT_R0629: {
-      ...dynamicError,
-      fix: "Pass list() a limit that is a positive integer, such as 50. The maximum is 100.",
-    },
-    AGENT_R0630: {
-      ...dynamicError,
-      fix: "Pass list() search as a string, or remove it.",
-    },
-    AGENT_R0631: {
-      ...dynamicError,
-      fix: "Pass list() a search string of 256 characters or fewer.",
-    },
-    AGENT_R0632: {
-      ...dynamicError,
-      fix: "Set maxAge, maxRecords, and maxSize of the SQLite Agent Invocation store to valid values or false, and use maxSize only with a local database file.",
-    },
-    AGENT_R0633: {
-      ...dynamicError,
-      fix: "Pass the SQLite Agent Invocation store a url or a client.",
-    },
-    AGENT_R0634: {
-      ...dynamicError,
-      fix: "Raise maxAge or maxRecords of the SQLite Agent Invocation store, so that retention keeps the record while the Invocation runs.",
-    },
-    AGENT_R0635: {
-      ...dynamicError,
-      fix: "Pass list() the cursor from the last list() result, or remove it.",
-    },
-    AGENT_R0636: {
-      ...dynamicError,
-      fix: "Pass the Agent Invoker as an object with a non-empty string id, such as { id: \"user-1\" }.",
-    },
-    AGENT_R0637: {
-      ...dynamicError,
-      fix: "Give the Agent Invoker a non-empty string id, such as { id: \"user-1\" }.",
-    },
-    AGENT_R0638: {
-      ...dynamicError,
-      fix: "Give the Agent Invoker meta as a plain object, such as meta: { team: \"support\" }, or remove meta.",
-    },
-    AGENT_R0639: {
-      ...dynamicError,
-      fix: "Pass defineAgent({ invoker: { profiles } }) an array of Agent Invoker objects, or remove profiles.",
-    },
-    AGENT_R0640: {
-      ...dynamicError,
-      fix: "Give each Agent Invoker Profile in defineAgent({ invoker: { profiles } }) a different id.",
-    },
-    AGENT_R0641: {
-      ...dynamicError,
-      fix: "Pass defineAgent({ invoker }) an object, such as { profiles, resolve }, or remove invoker.",
-    },
-    AGENT_R0642: {
-      ...dynamicError,
-      fix: "Pass defineAgent({ invoker: { resolve } }) a function that returns the Agent Invoker, or remove resolve.",
-    },
-    AGENT_R0643: {
-      ...dynamicError,
-      fix: "Select an Agent Invoker Profile id that defineAgent({ invoker: { profiles } }) defines, or add a profile with the id that the message names.",
-    },
-    AGENT_R0669: {
-      ...dynamicError,
-      fix: "Replace the symbolic link that the message names with a real directory in the provider working directory, or remove it.",
-    },
-    AGENT_R0670: {
-      ...dynamicError,
-      fix: "Rename or remove the file that the message names, so ViteHub can create a directory at that path in the provider working directory.",
-    },
-    AGENT_R0671: {
-      ...dynamicError,
-      fix: "Rename or remove the directory or special entry at the path that the message names, so ViteHub can write its provider file there.",
-    },
-    AGENT_R0672: {
-      ...dynamicError,
-      fix: "Make the codexDriver() or claudeCodeDriver() env option return an object, such as { NODE_ENV: \"production\" }.",
-    },
-    AGENT_R0673: {
-      ...dynamicError,
-      fix: "Give each value of the codexDriver() or claudeCodeDriver() env option a string or undefined, such as String(port).",
-    },
-    AGENT_R0674: {
-      ...dynamicError,
-      fix: "Make driver.launch return { command } with a non-empty command, and give onExit and prepare only functions.",
-    },
-    AGENT_R0675: {
-      ...dynamicError,
-      fix: "Give driver.launch args an array of strings, such as [\"--port\", \"3000\"], or remove args.",
-    },
-    AGENT_R0676: {
-      ...dynamicError,
-      fix: "Remove driver.launch on Windows, or run the server on Linux or macOS.",
-    },
-    AGENT_R0677: {
-      ...dynamicError,
-      fix: "Restart the server process to use the Codex credential profile again. Check the Codex Driver logs for the reason that its runtime stopped.",
-    },
-    AGENT_R0678: {
-      ...dynamicError,
-      fix: "Make codexDriver({ credentials }) return the content of the Codex auth.json, for example from a Server Env secret.",
-    },
-    AGENT_R0679: {
-      ...dynamicError,
-      fix: "Make codexDriver({ credentials }) return the full content of the Codex auth.json as valid JSON.",
-    },
-    AGENT_R0680: {
-      ...dynamicError,
-      fix: "Make codexDriver({ credentials }) return the Codex auth.json, a JSON object, not an array or a single value.",
-    },
-    AGENT_R0681: {
-      ...dynamicError,
-      fix: "Replace the symbolic link that the message names with a regular file, or remove it, in .vitehub/data/codex/<credentialProfile>.",
-    },
-    AGENT_R0682: {
-      ...dynamicError,
-      fix: "Replace the config.toml that the message names with a regular file that has no hard links, or remove it.",
-    },
-    AGENT_R0683: {
-      ...dynamicError,
-      fix: "Make the config.toml that the message names smaller than the size in the message, or remove it.",
-    },
-    AGENT_R0684: {
-      ...dynamicError,
-      fix: "Do not change TMPDIR while the server runs, and remove the directory that the message names by hand.",
-    },
-    AGENT_R0685: {
-      ...dynamicError,
-      fix: "Replace the symbolic link that the message names with a real directory, or remove it, under .vitehub/data/codex.",
-    },
-    AGENT_R0686: {
-      ...dynamicError,
-      fix: "Remove the file that the message names, so ViteHub can create the .vitehub/data/codex/<credentialProfile> directory.",
-    },
-    AGENT_R0687: {
-      ...dynamicError,
-      fix: "Remove the .vitehub-seed.sha256 entry that the message names. ViteHub writes it again on the next Invocation.",
-    },
-    AGENT_R0688: {
-      ...dynamicError,
-      fix: "Remove the .vitehub-seed.sha256 file that the message names. ViteHub writes it again on the next Invocation.",
-    },
-    AGENT_R0689: {
-      ...dynamicError,
-      fix: "Replace the auth.json that the message names with a regular file that has no hard links, or remove it so ViteHub writes it again from codexDriver({ credentials }).",
-    },
-    AGENT_R0690: {
-      ...dynamicError,
-      fix: "Remove codexDriver({ credentials }) on Windows and sign in to Codex on the host, or run the server on Linux or macOS.",
-    },
-    AGENT_R0691: {
-      ...dynamicError,
-      fix: "Restart the server process to use this Codex credential profile again. Read error.cause for the reason that the previous Codex runtime did not stop.",
-    },
-    AGENT_R0692: {
-      ...dynamicError,
-      fix: "Restart the server process to use this Codex credential profile again. Read error.cause for the reason that the previous Codex runtime did not stop.",
-    },
-    AGENT_R0693: {
-      ...dynamicError,
-      fix: "Do not change TMPDIR while the server runs, and remove the directory that the message names by hand.",
-    },
-    AGENT_R0694: {
-      ...dynamicError,
-      fix: "Check that the server can delete files in TMPDIR, then remove the vitehub-provider- directory in TMPDIR by hand.",
-    },
-    AGENT_R0695: {
-      ...dynamicError,
-      fix: "Give each tool of a Provider Agent Driver an inputSchema that converts to JSON Schema, such as a Zod or Valibot object schema or a JSON Schema object.",
-    },
-    AGENT_R0696: {
-      ...dynamicError,
-      fix: "Give the Agent tool that the message names an inputSchema that implements Standard Schema, such as a Zod or Valibot schema, or a JSON Schema object.",
-    },
-    AGENT_R0697: {
-      ...dynamicError,
-      fix: "Change the tool call input so it matches the inputSchema of the Agent tool that the message names, or change that inputSchema.",
-    },
-    AGENT_R0698: {
-      ...dynamicError,
-      fix: "Change the tool call input so it matches the inputSchema of the Agent tool that the message names. The message lists the schema errors.",
-    },
-    AGENT_R0700: {
-      ...dynamicError,
-      fix: "Give the Agent a Workspace whose driver supports Workspace Sessions (startSession), or use a model-backed Driver.",
-    },
-    AGENT_R0701: {
-      ...dynamicError,
-      fix: "Run the Agent with a Provider Driver and a Workspace on a Linux or macOS Node host, or remove the Workspace.",
-    },
-    AGENT_R0702: {
-      ...dynamicError,
-      fix: "Send a smaller attachment, or raise driver.execution.attachments.maxBytes.",
-    },
-    AGENT_R0703: {
-      ...dynamicError,
-      fix: "Give the attachment fetchData() in the Channel adapter or the message, so the app downloads the URL. A Provider Driver does not fetch URLs.",
-    },
-    AGENT_R0704: {
-      ...dynamicError,
-      fix: "Give the attachment inline data or a fetchData() function.",
-    },
-    AGENT_R0705: {
-      ...dynamicError,
-      fix: "Send a smaller attachment, or raise driver.execution.attachments.maxBytes.",
-    },
-    AGENT_R0706: {
-      ...dynamicError,
-      fix: "Send a smaller attachment, or raise driver.execution.attachments.maxBytes.",
-    },
-    AGENT_R0707: {
-      ...dynamicError,
-      fix: "Send a smaller attachment, or raise driver.execution.attachments.maxBytes.",
-    },
-    AGENT_R0708: {
-      ...dynamicError,
-      fix: "Send only image attachments to a Provider Driver, or use a model-backed Driver for other files.",
-    },
-    AGENT_R0709: {
-      ...dynamicError,
-      fix: "Run a Provider Driver, such as codexDriver(), on a Node.js host, or use a model-backed Driver on Cloudflare Workers and Deno.",
-    },
-    AGENT_R0710: {
-      ...dynamicError,
-      fix: "Remove the model-specific Provider Tools from this Agent. Use Capability tools with codexDriver() or claudeCodeDriver().",
-    },
-    AGENT_R0711: {
-      ...dynamicError,
-      fix: "Set the Invocation timeout to 2147483647 milliseconds or less.",
-    },
-    AGENT_R0713: {
-      ...dynamicError,
-      fix: "Remove CODEX_HOME from the env of codexDriver(), because codexDriver({ credentials }) sets it.",
-    },
-    AGENT_R0714: {
-      ...dynamicError,
-      fix: "Remove T3CODE_CODEX_LAUNCH_ARGS from the env of codexDriver(), or remove reasoningEffort and reasoningSummary.",
-    },
-    AGENT_R0715: {
-      ...dynamicError,
-      fix: "Set driver.sessionStorePath to a non-empty directory path, or remove it.",
-    },
-    AGENT_R0716: {
-      ...dynamicError,
-      fix: "Set driver.providerSettings.binaryPath to the provider command as a string, such as \"codex\", or remove it.",
-    },
-    AGENT_R0718: {
-      ...dynamicError,
-      fix: "Send a prompt, a user message, or an image attachment to the Agent.",
-    },
-    AGENT_R0719: {
-      ...dynamicError,
-      fix: "Run the Invocation again. If it fails again, check that the provider command runs and is signed in, for example with codex login status.",
-    },
-    AGENT_R0721: {
-      ...dynamicError,
-      fix: "Run the Invocation again. If it fails again, read the reason in the message and check that the provider command runs and is signed in.",
-    },
-    AGENT_R0722: {
-      ...dynamicError,
-      fix: "Run the Invocation again. If the provider aborts again, read the reason in the message and check the provider account and its limits.",
-    },
-    AGENT_R0723: {
-      ...dynamicError,
-      fix: "Run the Invocation again. If it fails again, restart the server, so the provider runtime starts clean.",
-    },
-    AGENT_R0725: {
-      ...dynamicError,
-      fix: "Restart the server, so the provider runtime starts clean, then run the Invocation again.",
-    },
+    AGENT_R0905: withFix("Run the Codex Driver with driver.credentials on Linux or macOS, or remove driver.credentials and sign in to Codex on this host."),
+    AGENT_R0906: withFix("Remove CODEX_HOME from driver.env and from the Driver gateway environment, or remove driver.credentials."),
+    AGENT_R0903: withFix("Check that the server can reach the Models.dev catalog or the catalogUrl of modelsDevPricing(), and retry later. To stop the request, pass usage({ pricing: false }) or your own pricing."),
+    AGENT_R0904: withFix("Set modelsDevPricing({ catalogUrl }) to a URL that returns the Models.dev JSON object, or remove catalogUrl to use the default catalog."),
+    AGENT_R0898: withFix("Pass appendObservation or observation to store.update(), not both in the same call."),
+    AGENT_R0899: withFix("Append observations with journal.appendObservation(id, event, { id }), so that each observation has a stable id."),
+    AGENT_R0900: withFix("Raise observations.maxCount in the Agent Invocation journal options, or append fewer observations to this Invocation."),
+    AGENT_R0901: withFix("Pass appendObservation(id, event, { id }) an observation id of at most 512 characters."),
+    AGENT_R0902: withFix("Make the update() method of the custom Agent Invocation store save appendObservation, then retry the append."),
+    AGENT_R0890: withFix("Read error.cause for the error of the Capability telemetry export, and fix the exporter endpoint or credentials of the Capability that the message names. The Agent run result does not change."),
+    AGENT_R0891: withFix("Read the HTTP status and the message: send the request body, headers, signature, and route that the Agent HTTP API expects, or for a 5xx status fix the server setting that the message names."),
+    AGENT_R0893: withFix("Set VITEHUB_AGENT_STATE_URL to a durable libSQL URL, or set agent.providers.state in vitehub()."),
+    AGENT_R0894: withFix("Set VITEHUB_AGENT_STATE_URL to a remote libSQL URL, such as a Turso URL. The filesystem of this host is not durable."),
+    AGENT_R0895: withFix("Export the result of defineAgent() as the default export of the Agent file, then build again."),
+    AGENT_R0896: withFix("Check the Discord bot token and the Discord Channel options of the Agent. The listener logs the failure and tries again, so a short Discord outage needs no change."),
+    AGENT_R0897: withFix("Pass --port to the Deno Provider Output as a whole number from 0 to 65535."),
+    AGENT_R0004: withFix("Pass the message through a model-backed Agent Driver, or give the attachment an HTTPS URL in place of the Blob."),
+    AGENT_R0005: withFix("Pass the message through a model-backed Agent Driver, or give the attachment an HTTPS URL in place of the fetchData() callback."),
+    AGENT_R0006: withFix("Set aiSdk({ execution: { attachments: { maxBytes } } }) to a positive number of bytes, or remove maxBytes to use the default."),
+    AGENT_R0007: withFix("Send a smaller attachment, or raise aiSdk({ execution: { attachments: { maxBytes } } })."),
+    AGENT_R0008: withFix("Make the fetchData() function of the attachment return non-empty data: a string, an ArrayBuffer, a Uint8Array, or a Blob."),
+    AGENT_R0009: withFix("Read error.cause for the diagnostic of the tool, and apply the fix that it carries."),
+    AGENT_R0010: withFix("Set driver.output.maxAttempts in defineAgent() to a positive whole number, or remove it to use 3."),
+    AGENT_R0011: withFix("Throw an Error object, not another value, from the output schema of the Agent and from the model adapter."),
+    AGENT_R0012: withFix("Throw an Error object, not another value, from the output schema of the Agent and from the model adapter."),
+    AGENT_R0013: withFix("Throw an Error object, not another value, from the output schema of the Agent and from the model adapter."),
+    AGENT_R0014: withFix("Add access() to defineAgent({ capabilities }) and let the Agent run it. Do not call its prepare() hook yourself."),
+    AGENT_R0015: withFix("Pass an options object to access(), such as access({ workspace: { ... } }) or access({ chat: { ... } })."),
+    AGENT_R0016: withFix("Pass chat, workspace, or both to access()."),
+    AGENT_R0017: withFix("Give the Agent a Workspace with defineAgent({ workspace }), or remove workspace from access()."),
+    AGENT_R0018: withFix("Use a Provider Agent Driver with access({ workspace }) in write mode, or set the Workspace mode to \"read\"."),
+    AGENT_R0019: withFix("Set defaultScope in access({ workspace }), or make its resolve() function return a Workspace Scope name."),
+    AGENT_R0020: withFix("Give the caller the admin role for this Workspace Scope, or select a Scope without all: true."),
+    AGENT_R0021: withFix("Add a Workspace Definition with the Source that the grant names, or remove the Source grant from the Workspace Scope."),
+    AGENT_R0022: withFix("Use a relative Workspace Scope path without \"..\" or \".\" parts, such as \"docs/guides\"."),
+    AGENT_R0023: withFix("Create the path in the Workspace, or fix the Workspace Scope path that the message names."),
+    AGENT_R0024: withFix("Request a Source path inside the selected Workspace Scope that matches a Source target of the Workspace Definition, or add the target."),
+    AGENT_R0025: withFix("Set browser({ runtime }) to \"managed\" or \"external\", and set command to one executable name only with runtime: \"external\"."),
+    AGENT_R0026: withFix("Use a Provider Agent Driver in the Agent that has browser(), or remove browser() from its Capabilities."),
+    AGENT_R0027: withFix("Set the diagnostics() option that the message names to a positive number of milliseconds, at most 2147483647, or remove it."),
+    AGENT_R0028: withFix("Set diagnostics({ peakStepBytes }) to a positive number of bytes, or remove it."),
+    AGENT_R0029: withFix("Pass an options object to diagnostics(), or call it with no argument."),
+    AGENT_R0030: withFix("Set diagnostics({ interval }) to a value equal to or less than diagnostics({ heartbeat })."),
+    AGENT_R0031: withFix("Give the email_send field that the message names a non-empty string."),
+    AGENT_R0032: withFix("Pass email_send a to value that is one email address or an array of email addresses."),
+    AGENT_R0033: withFix("Pass email_send a to value that is one email address or an array of email addresses, with no empty item."),
+    AGENT_R0034: withFix("Set email({ recipients }) to an array of email addresses, or remove it."),
+    AGENT_R0035: withFix("Set email({ recipients }) to an array of email addresses, with no empty item."),
+    AGENT_R0036: withFix("Send to an address in email({ recipients }), or add the address to that list."),
+    AGENT_R0037: withFix("Set email in vitehub(), such as email: { driver: \"resend\" }, so that the Agent gets an Email client with send()."),
+    AGENT_R0049: withFix("Set the responseType of the fetch() tool to \"json\" or \"text\"."),
+    AGENT_R0050: withFix("Pass fetch({ tools }) at least one named tool, such as tools: { weather: { url: \"https://...\" } }."),
+    AGENT_R0051: withFix("Give the fetch() tool a url, or make its request function return an object with a url."),
+    AGENT_R0052: withFix("Start the git() command with git, such as git status."),
+    AGENT_R0053: withFix("Give the git() command a subcommand, such as git status."),
+    AGENT_R0054: withFix("Remove the git flags before the subcommand, and pass the repository folder with the cwd option of the tool."),
+    AGENT_R0055: withFix("Run one git command per tool call, without |, ;, <, >, &, or a new line."),
+    AGENT_R0056: withFix("Close each quote in the git() command."),
+    AGENT_R0057: withFix("Use a git subcommand that git() allows. The message names the subcommand that it blocks."),
+    AGENT_R0058: withFix("Set git({ mode: \"write\" }) to allow this subcommand, or use a read subcommand, such as status, log, diff, or show."),
+    AGENT_R0059: withFix("Remove --output from the git command. Read commands cannot write files."),
+    AGENT_R0060: withFix("Remove the git option that the message names from the read command."),
+    AGENT_R0061: withFix("Fetch from a remote name that git remote shows, such as origin, not from a URL."),
+    AGENT_R0062: withFix("Use paths inside the Workspace in git arguments, without \"..\", \"~/\", or a leading \"/\"."),
+    AGENT_R0063: withFix("Remove the git option that the message names from the command."),
+    AGENT_R0064: withFix("Remove the git fetch option that the message names from the command."),
+    AGENT_R0065: withFix("Fetch a remote ref without + and without a :<destination> part, such as git fetch origin main."),
+    AGENT_R0066: withFix("Make sure that the cwd of the git() tool is a git repository. The message shows the output of git remote."),
+    AGENT_R0067: withFix("Fetch from a remote name that git remote shows, such as origin, or add the remote to the repository first."),
+    AGENT_R0068: withFix("Set the cwd of the git() tool to a folder inside /workspace, without \"..\" or \".\" parts."),
+    AGENT_R0069: withFix("Send a pull request event with head.sha, and with head.repo when it names a head branch, as GitHub pull_request events do."),
+    AGENT_R0070: withFix("Delete the existing pull request checkout folder in the Workspace, or mount the pull request at an empty path, so that ViteHub clones it again. Do not change the remotes or branch settings of a checkout that ViteHub made."),
+    AGENT_R0071: withFix("Read the git output in the message. Check that the Workspace can reach github.com and that the GitHub token can read the repository, then retry."),
+    AGENT_R0072: withFix("Make sure that the cwd of the git() tool is a git repository. The message shows the output of git status."),
+    AGENT_R0073: withFix("Commit or discard the changes in the working tree, then run the git write command again."),
+    AGENT_R0074: withFix("Pass the git() tool a non-empty command string, such as git status."),
+    AGENT_R0075: withFix("Give the Agent a Workspace that can start a shell session in defineAgent({ workspace }), or remove git()."),
+    AGENT_R0076: withFix("Give the Agent a Workspace that can start a shell session in defineAgent({ workspace }), or remove git()."),
+    AGENT_R0077: withFix("Pass gmail_draft valid email addresses, such as name@example.com, without <, >, or control characters."),
+    AGENT_R0078: withFix("Give the gmail_draft field that the message names one line of non-empty text."),
+    AGENT_R0079: withFix("Give gmail_draft a non-empty body."),
+    AGENT_R0080: withFix("Set vitehub({ connections: true }), and run the Capability that the message names from a discovered Agent Definition with the ViteHub Connections primitive."),
+    AGENT_R0082: withFix("Give the MCP server that the message names an http or sse transport without authProvider, and set its URL in transport.url or in the mcp endpoint of the Connection provider."),
+    AGENT_R0083: withFix("Set the MCP server that the message names to a non-empty connection name, and set its channels to an array of Channel names or remove channels."),
+    AGENT_R0084: withFix("Omit the subject when gmail_draft replies to a message, or use the subject of the original message."),
+    AGENT_R0087: withFix("Reply with gmail_draft only to a message that has a Message-ID header, or send a new draft without a reply target."),
+    AGENT_R0089: withFix("Pass gmail_search a max from 1 to 50, or omit it to use 10."),
+    AGENT_R0090: withFix("Pass gmail_search a query string, or omit it to search the inbox."),
+    AGENT_R0091: withFix("Remove null bytes from the gmail_search query."),
+    AGENT_R0092: withFix("Check that the Gmail Connection calls the Gmail API and that its scopes allow the operation that the message names."),
+    AGENT_R0093: withFix("Give gmail_draft at least one email address in the field that the message names."),
+    AGENT_R0095: withFix("Pass gmail() only connection, a Connection name, and operations, a list of \"search\", \"read\", and \"draft\"."),
+    AGENT_R0096: withFix("Name each input command with lowercase letters, digits, - and _, starting with a letter, such as \"review\"."),
+    AGENT_R0097: withFix("Pass inputCommands({ commands }) an object that maps each command name to its command."),
+    AGENT_R0098: withFix("Make each entry of inputCommands({ commands }) an object."),
+    AGENT_R0099: withFix("Give the input command a non-empty description string, or remove description."),
+    AGENT_R0100: withFix("Set the channels of the input command to an array of non-empty Channel IDs, or remove channels."),
+    AGENT_R0101: withFix("Set inputCommands({ trigger }) to a non-empty string, such as \"/\", or remove it to use \"/\"."),
+    AGENT_R0102: withFix("Remove spaces and other whitespace from inputCommands({ trigger })."),
+    AGENT_R0103: withFix("Change the input commands so that their expansions do not call each other in a loop or nest too deep."),
+    AGENT_R0104: withFix("Enable the primitive that the message names in vitehub(). For the i18n() Capability, give the Agent agentI18n from vite-hub/i18n/server."),
+    AGENT_R0114: withFix("Pass mcp({ integrity }) an object that maps each server name of mcp({ servers }) to its tool fingerprints."),
+    AGENT_R0115: withFix("Use only server names from mcp({ servers }) as keys of mcp({ integrity })."),
+    AGENT_R0116: withFix("Map each tool name to its fingerprint string for the server that the message names in mcp({ integrity })."),
+    AGENT_R0117: withFix("Pass mcp({ servers }) an object that maps each server name to its config."),
+    AGENT_R0118: withFix("Give the Agent a Workspace with write access in defineAgent({ workspace }), or use another memory store than workspaceJsonlMemoryStore()."),
+    AGENT_R0119: withFix("Give the Agent a Workspace in defineAgent({ workspace }), or use another memory store than workspaceJsonlMemoryStore()."),
+    AGENT_R0120: withFix("Give each memory() store a scope with at least one non-empty field, and remove retention from the store that the message names."),
+    AGENT_R0121: withFix("Use a memory kind from the allowKinds of the store, or add the kind to allowKinds."),
+    AGENT_R0122: withFix("Pass store with the name of the memory store to use. This Agent has more than one store."),
+    AGENT_R0123: withFix("Pass the name of a store from memory({ stores })."),
+    AGENT_R0124: withFix("Remove read.tools.read: false or read.tools.search: false from the memory store, or use a store that allows this tool."),
+    AGENT_R0125: withFix("Set write: { mode: \"tool\" } on the memory store, or write to a store that has it."),
+    AGENT_R0126: withFix("Pass openapi() an options object with spec, and set connection to a Connection name or remove it."),
+    AGENT_R0127: withFix("Set openapi({ spec }) to the URL of an OpenAPI document or to the document object."),
+    AGENT_R0128: withFix("Set openapi({ operations }) to a list of operationIds, or to an object that maps tool names to operationIds."),
+    AGENT_R0129: withFix("Use an operationId from the OpenAPI document in openapi({ operations }), or add the operation to the document."),
+    AGENT_R0130: withFix("Make openapi({ spec }) return the URL of an OpenAPI document or the document object."),
+    AGENT_R0131: withFix("Set openapi({ spec }) to a URL that returns a JSON OpenAPI document, or pass the document object."),
+    AGENT_R0132: withFix("Set openapi({ server }) to the base URL of the API, or add servers[0].url to the OpenAPI document."),
+    AGENT_R0133: withFix("Remove the operation from openapi({ operations }), or use an operation with GET, HEAD, or POST."),
+    AGENT_R0134: withFix("Give each operation in the OpenAPI document its own operationId."),
+    AGENT_R0135: withFix("Use a tool name that starts with a letter and has only letters, digits, and underscores, by renaming the operationId or mapping a name in openapi({ operations })."),
+    AGENT_R0136: withFix("Map each operation to its own command name in openapi({ operations }), so that no two operations make the same command."),
+    AGENT_R0137: withFix("Send the request fields that the OpenAPI operation requires. The message lists the fields that are wrong."),
+    AGENT_R0138: withFix("Pass the OpenAPI tool an object with path, query, and body fields."),
+    AGENT_R0139: withFix("Remove the input fields that the message names, or put them in path, query, or body."),
+    AGENT_R0140: withFix("Pass the path input of the OpenAPI tool as an object of path parameters."),
+    AGENT_R0141: withFix("Pass the query input of the OpenAPI tool as an object of query parameters."),
+    AGENT_R0142: withFix("Remove body from the input. This OpenAPI operation has no request body."),
+    AGENT_R0143: withFix("Pass body as an object when the input also has body fields at the top level."),
+    AGENT_R0144: withFix("Remove body from the input. This OpenAPI operation has no request body."),
+    AGENT_R0145: withFix("Pass the path or query parameters that the message names."),
+    AGENT_R0146: withFix("Pass the path or query input of the OpenAPI tool as an object."),
+    AGENT_R0147: withFix("Remove the parameters that the message names. The OpenAPI operation does not declare them."),
+    AGENT_R0148: withFix("Pass the parameter that the message names."),
+    AGENT_R0149: withFix("Pass the path parameter that the message names."),
+    AGENT_R0150: withFix("Set otlp({ endpoint }) to the OTLP base URL of the collector, such as \"https://otel.example.com\"."),
+    AGENT_R0152: withFix("Set otlp({ endpoint }) to an absolute http or https URL, such as \"https://otel.example.com\"."),
+    AGENT_R0156: withFix("Add progressSummary() to defineAgent({ capabilities }) and let the Agent run it. Do not call its hooks yourself."),
+    AGENT_R0157: withFix("Add progressSummary() to defineAgent({ capabilities }) and let the Agent run it. Do not call its hooks yourself."),
+    AGENT_R0158: withFix("Read the message for the error of the progressSummary({ driver }) run, and fix that Driver or its model settings."),
+    AGENT_R0159: withFix("Make the rateLimit({ identity }) function return a non-empty value for each run, such as a user ID."),
+    AGENT_R0160: withFix("Run the Agent through a Channel or route that gives run metadata, or use another rateLimit({ identity })."),
+    AGENT_R0161: withFix("With rateLimit({ identity: \"ip\" }), set trustedIpHeaders to the headers that your host sets, such as [\"cf-connecting-ip\"]. With other identities, remove trustedIpHeaders."),
+    AGENT_R0162: withFix("Pass rateLimit({ limiter }) a Rate Limiter from createRateLimiter() of vite-hub/rate-limit, or a function that returns one."),
+    AGENT_R0163: withFix("Give each rateLimit() Capability of the Agent its own id, or remove the duplicate."),
+    AGENT_R0164: withFix("Pass sandbox({ commands }) at least one executable name, such as [\"node\"]."),
+    AGENT_R0165: withFix("Pass sandbox({ commands }) only executable names, such as [\"node\", \"python3\"], without arguments or shell syntax."),
+    AGENT_R0166: withFix("Pass sandbox_exec a command string."),
+    AGENT_R0167: withFix("Run a command from sandbox({ commands }), or add the command to that list."),
+    AGENT_R0168: withFix("Use a Sandbox driver that supports exec(), set in vitehub({ sandbox })."),
+    AGENT_R0198: withFix("Set skills({ shellExecution }) to \"read\" or \"write\", or remove it."),
+    AGENT_R0199: withFix("Give the Agent a Workspace in defineAgent({ workspace }), or remove shellExecution from skills()."),
+    AGENT_R0200: withFix("Use a Blob asset path relative to the Workspace, without \"..\" or \".\" parts, such as \"images/chart.png\"."),
+    AGENT_R0201: withFix("Set vitehub({ blob: { serve: true } }), or use a Blob driver that returns a public URL."),
+    AGENT_R0202: withFix("Use a Blob driver that returns absolute URLs, or publish Blob assets from an Agent run that started from an HTTP request."),
+    AGENT_R0203: withFix("Pass the Blob list tool a limit that is a positive number, or omit it."),
+    AGENT_R0204: withFix("Set blob in vitehub(), such as blob: true, or run pnpm add @vite-hub/blob in the app. The message shows the load error."),
+    AGENT_R0205: withFix("Pass blob_edit a workspacePath of a file that exists in the active Workspace Session."),
+    AGENT_R0206: withFix("Give the Agent a Workspace in defineAgent({ workspace }) to use blob_edit with workspacePath, or pass body or attachmentId."),
+    AGENT_R0207: withFix("Pass blob_edit the attachmentId of one attachment of the current input. The message lists the IDs that you can use."),
+    AGENT_R0208: withFix("Make the attachment that the message names hold data: a string, an ArrayBuffer, a Uint8Array, a Blob, or a fetchData() function that returns one."),
+    AGENT_R0209: withFix("Use the blob_read operation get, head, or list."),
+    AGENT_R0210: withFix("Pass blob_edit put only one of attachmentId, body, or workspacePath."),
+    AGENT_R0211: withFix("Pass blob_edit put one of attachmentId, body, or workspacePath."),
+    AGENT_R0212: withFix("Use the blob_edit operation put or delete."),
+    AGENT_R0213: withFix("Set database in vitehub(), such as database: true, or run pnpm add @vite-hub/database in the app. The message shows the load error."),
+    AGENT_R0214: withFix("Set database in vitehub(), such as database: true, so that the db() Capability gets a Database with exec()."),
+    AGENT_R0215: withFix("Set database in vitehub(), such as database: true, so that the db() Capability gets a Database with query()."),
+    AGENT_R0216: withFix("Set db({ database }) to a Database that the app defines, or remove it to use the default Database."),
+    AGENT_R0217: withFix("Pass db_query one SELECT, WITH ... SELECT, or read-only PRAGMA statement. Use db_exec for changes."),
+    AGENT_R0218: withFix("Pass db_exec a rationale that says why the statement must run."),
+    AGENT_R0219: withFix("Pass db_exec one SQL statement per call."),
+    AGENT_R0220: withFix("Run read-only SQL with db_query, not db_exec."),
+    AGENT_R0221: withFix("Set db({ schemaMode: \"write\" }) to allow CREATE, ALTER, and DROP statements, or run the schema change in a migration."),
+    AGENT_R0222: withFix("Set db({ mode: \"write\" }) to allow INSERT, UPDATE, and DELETE statements."),
+    AGENT_R0223: withFix("Pass db_exec one INSERT, UPDATE, DELETE, or schema statement."),
+    AGENT_R0224: withFix("Pass kv_read either key or prefix, not both and not neither."),
+    AGENT_R0225: withFix("Use the kv_edit operation put or delete."),
+    AGENT_R0229: withFix("Give the tool field that the message names a non-empty string."),
+    AGENT_R0230: withFix("Use the ViteHub primitive that the message names, set in vitehub(), or a handle that has the method that the message names."),
+    AGENT_R0231: withFix("Use the ViteHub primitive with named stores, set in vitehub(), or remove store from the Capability options."),
+    AGENT_R0232: withFix("Add title() to defineAgent({ capabilities }) and let the Agent run it. Do not call its hooks yourself."),
+    AGENT_R0233: withFix("Add title() to defineAgent({ capabilities }) and let the Agent run it. Do not call its hooks yourself."),
+    AGENT_R0234: withFix("Upgrade the ai package in the app to a version that exports experimental_streamTranscribe."),
+    AGENT_R0235: withFix("Set transcribe({ maxBytes }) to a positive number of bytes, or remove it to use the default."),
+    AGENT_R0236: withFix("Send a smaller audio file, or raise transcribe({ maxBytes })."),
+    AGENT_R0237: withFix("Give the audio part data, a fetchData() function, or a url."),
+    AGENT_R0238: withFix("Check that the audio URL is public and returns the file, then retry. The message shows the HTTP status."),
+    AGENT_R0239: withFix("Give the audio part data, a fetchData() function, or a url."),
+    AGENT_R0240: withFix("Upgrade the ai package in the app to a version that exports transcribe or experimental_transcribe."),
+    AGENT_R0241: withFix("Set the transcribe() option that the message names to a relative path inside the Workspace, not in .git or .vitehub and without \"..\"."),
+    AGENT_R0242: withFix("Give the Agent a Workspace with mode: \"write\" in defineAgent({ workspace }), or remove transcribe({ artifacts })."),
+    AGENT_R0243: withFix("Give the Agent a Workspace with mode: \"write\" in defineAgent({ workspace }), or remove transcribe({ artifacts })."),
+    AGENT_R0244: withFix("Pass elevenLabsScribe() an options object with apiKey and webhookId."),
+    AGENT_R0245: withFix("Set elevenLabsScribe({ apiKey }) to the ElevenLabs API key or to a function that returns it."),
+    AGENT_R0246: withFix("Set elevenLabsScribe({ webhookId }) to the ID of the webhook in your ElevenLabs account."),
+    AGENT_R0256: withFix("Pass transcriptionError() one of the TRANSCRIPTION_ codes that ViteHub defines, such as \"TRANSCRIPTION_PROVIDER_FAILED\"."),
+    AGENT_R0257: withFix("Pass createTranscription({ driver }) a driver object with name, submit(), and receive()."),
+    AGENT_R0258: withFix("Give the transcription driver a name of at most 128 letters, digits, dots, /, - and _ that starts with a letter or digit, such as \"elevenlabs\"."),
+    AGENT_R0259: withFix("Give the transcription driver a submit() function."),
+    AGENT_R0260: withFix("Give the transcription driver a receive() function."),
+    AGENT_R0261: withFix("Pass the transcription metadata, or return the completion metadata from the driver, as a plain object."),
+    AGENT_R0262: withFix("Pass the transcription source as an object, such as { url: \"https://example.com/audio.ogg\" }."),
+    AGENT_R0263: withFix("Set source.url of the transcription to the URL of the audio file."),
+    AGENT_R0264: withFix("Set source.url of the transcription to an http or https URL."),
+    AGENT_R0265: withFix("Set source.mediaType of the transcription to a media type, such as \"audio/ogg\", or remove it."),
+    AGENT_R0266: withFix("Set source.name of the transcription to a non-empty file name, or remove it."),
+    AGENT_R0267: withFix("Make the transcription driver return a non-empty job id from the step that the message names."),
+    AGENT_R0268: withFix("Read the message for the error of the transcription provider, and check the provider account and the audio file. Retry when the provider error is temporary."),
+    AGENT_R0269: withFix("Pass webSearch({ mode: \"tool\", provider }) a provider name, or an object with a name."),
+    AGENT_R0270: withFix("Pass webSearch() an options object with mode: \"tool\" or mode: \"model\"."),
+    AGENT_R0271: withFix("Set webSearch({ mode }) to \"tool\" or \"model\"."),
+    AGENT_R0272: withFix("Remove the options that the message names from the web search tool input."),
+    AGENT_R0273: withFix("Pass the web search tool an object as input."),
+    AGENT_R0274: withFix("Run pnpm add @agntn/web@^0.9.1 on Node.js 26 or newer, or use webSearch({ mode: \"model\" })."),
+    AGENT_R0275: withFix("Pass web_search a non-empty query."),
+    AGENT_R0276: withFix("Pass web_read a non-empty url."),
+    AGENT_R0277: withFix("Pass the commands option that the message names at least one command."),
+    AGENT_R0278: withFix("Use an executable name or an absolute path without spaces or control characters for each command that the message names."),
+    AGENT_R0279: withFix("Give each entry of the commands option a string or an object with a command, such as { command: \"pnpm\" }."),
+    AGENT_R0280: withFix("Set command of each commands entry to an executable name or an absolute path without spaces or control characters."),
+    AGENT_R0281: withFix("Set description of the commands entry to a string, or remove it."),
+    AGENT_R0282: withFix("Set install of the commands entry to a string, or remove it."),
+    AGENT_R0283: withFix("Set the timeout that the message names to a positive number of milliseconds, at most 2147483647."),
+    AGENT_R0284: withFix("Pass the workspace_exec field that the message names as an array of strings."),
+    AGENT_R0285: withFix("Pass workspace_exec env as an object with string values."),
+    AGENT_R0286: withFix("Use environment variable names without = or null bytes in workspace_exec env."),
+    AGENT_R0287: withFix("Remove PATH and the LD_ and DYLD_ variables from workspace_exec env."),
+    AGENT_R0288: withFix("Pass workspace_exec env as an object with string values."),
+    AGENT_R0289: withFix("Pass workspace_exec cwd as a string, or omit it."),
+    AGENT_R0290: withFix("Set workspace_exec cwd to a folder inside /workspace, without \"..\" or \".\" parts."),
+    AGENT_R0291: withFix("Give the Agent a Workspace that can start a shell session in defineAgent({ workspace })."),
+    AGENT_R0292: withFix("Read the stdout and stderr of the error to see why the Workspace command failed, then fix the command or its input."),
+    AGENT_R0293: withFix("Run the Agent on a Workspace host that allows processes, such as a Sandbox, or remove the command tools."),
+    AGENT_R0294: withFix("Read the stdout and stderr of the error to see why the Workspace command failed, then fix the command or its input."),
+    AGENT_R0295: withFix("Pass the command tool a command string."),
+    AGENT_R0296: withFix("Run a command from the commands option of the Capability, or add the command to that list."),
+    AGENT_R0297: withFix("Set workspaceShell({ mode: \"write\" }) when you pass commands, or remove commands."),
+    AGENT_R0298: withFix("Use a Provider Agent Driver with workspaceShell({ commands }), or use sandbox() for command tools of model-backed Agents."),
+    AGENT_R0299: withFix("Give the Capability CLI a name that starts with a letter and has only letters, digits, - and _."),
+    AGENT_R0300: withFix("Give the CLI command a name of letters, digits, dots, - and _, without spaces."),
+    AGENT_R0301: withFix("Give the CLI part that the message names at least one command in commands."),
+    AGENT_R0302: withFix("Make the CLI command that the message names an object with commands or run."),
+    AGENT_R0303: withFix("Give the CLI command that the message names either commands or run, not both."),
+    AGENT_R0304: withFix("Set description of the CLI command to a string, or remove it."),
+    AGENT_R0305: withFix("Set effects of the CLI command to an array of non-empty strings, or remove it."),
+    AGENT_R0306: withFix("Set examples of the CLI command to an array of non-empty strings, or remove it."),
+    AGENT_R0307: withFix("Set input of the CLI command to a Standard Schema, such as a Valibot or Zod schema, or remove it."),
+    AGENT_R0308: withFix("Set output of the CLI command to a Standard Schema or to { schema, format }, or remove it."),
+    AGENT_R0309: withFix("Set output.format of the CLI command to \"json\" or \"text\"."),
+    AGENT_R0310: withFix("Set run of the CLI command to a function."),
+    AGENT_R0311: withFix("Set cli of the Capability that the message names to an object with name and commands."),
+    AGENT_R0312: withFix("Set cli.description of the Capability to a string, or remove it."),
+    AGENT_R0313: withFix("Pass --input a valid JSON value, such as --input '{\"id\":1}'."),
+    AGENT_R0314: withFix("Pass a JSON value after --input, such as --input '{\"id\":1}'."),
+    AGENT_R0315: withFix("Pass the Capability CLI command only --input and --json, or run the command with --help to see its options."),
+    AGENT_R0316: withFix("Use a command that the Capability CLI defines. Run the CLI name with --help to list its commands."),
+    AGENT_R0317: withFix("Add a subcommand after the Capability CLI command, or run the --help command that the message shows to list the subcommands."),
+    AGENT_R0318: withFix("Pass sandbox({ commands }) a non-empty array of executable names, such as [\"node\", \"pnpm\"], or remove commands."),
+    AGENT_R0319: withFix("Pass sandbox({ commands }) executable names only, such as \"pnpm\", without arguments, paths, or shell syntax."),
+    AGENT_R0321: withFix("Give the Agent a Workspace in defineAgent({ workspace }), or remove the Capability that the message names."),
+    AGENT_R0322: withFix("Set defineAgent({ workspace: { mode: \"write\" } }), or remove mode: \"write\" from workspaceShell()."),
+    AGENT_R0323: withFix("Give each Workspace Source that your Capabilities contribute a different key, or remove one of the Capabilities that the message names."),
+    AGENT_R0324: withFix("Put access() first in defineAgent({ capabilities })."),
+    AGENT_R0325: withFix("Rename the source that the Capability workspace() hook returns, or remove the Workspace Source with the same key from the Workspace Definition."),
+    AGENT_R0326: withFix("Give the two contributed Workspace Sources different mount paths, or remove one of the Capabilities that contribute them."),
+    AGENT_R0327: withFix("Give the contributed Workspace Source a mount path that no other Workspace Source uses, or remove the Workspace Source that the message names from the Workspace Definition."),
+    AGENT_R0328: withFix("Change the rule that the Capability workspace() hook returns so that it does not overlap the Workspace Rule that the message names, or remove one of the rules."),
+    AGENT_R0329: withFix("Add the source to the Workspace Scope that access({ workspace }) selects, or mount it inside the paths of that scope."),
+    AGENT_R0330: withFix("Give the contributed Workspace Source a mount path that no other Workspace Source uses, or remove one of the sources that the message names."),
+    AGENT_R0331: withFix("Mount the contributed Workspace Source at a path that does not exist in the Workspace, or move or delete the files at that path."),
+    AGENT_R0332: withFix("Remove the source key that the message names from the access({ workspace }) scope, or add a Workspace Source with that key to the Workspace Definition."),
+    AGENT_R0333: withFix("Add the source to the Workspace Scope that access({ workspace }) selects, or mount it inside the paths of that scope."),
+    AGENT_R0334: withFix("Pass context.delivery.effect() an object with a non-empty kind string, such as { kind: \"reply\", payload }."),
+    AGENT_R0335: withFix("Pass context.delivery.finishEffect() a function, an effect object with a non-empty kind string, or an array of such objects."),
+    AGENT_R0336: withFix("Set driver.model in defineAgent(), or pass a model to context.model.resolve() in the Capability that the message names."),
+    AGENT_R0337: withFix("Pass context.telemetry.metadata() a plain object, such as { installation: \"acme\" }."),
+    AGENT_R0338: withFix("Rename the Capability CLI that the message names, or remove or rename the Agent tool with the same name."),
+    AGENT_R0339: withFix("Rename the Capability tool that the message names so that it does not use the name of a Capability CLI."),
+    AGENT_R0340: withFix("Give the Agent a Workspace in defineAgent({ workspace }), or remove the Capability that the message names."),
+    AGENT_R0341: withFix("Set defineAgent({ workspace: { mode: \"write\" } }), or remove the Capability that the message names."),
+    AGENT_R0342: withFix("Add the path that the message names to the Workspace, or remove it from requires.workspace.paths of the Capability."),
+    AGENT_R0343: withFix("Call pullRequest.read() only in an Invocation that a GitHub pull request Channel started, such as github({ pullRequest: true })."),
+    AGENT_R0344: withFix("Set github({ pullRequest: { workspace: { mount } } }) to a relative path inside the Workspace, without \"..\", .git, or .vitehub."),
+    AGENT_R0345: withFix("Set github({ app: { appId } }) or VITEHUB_GITHUB_APP_ID, or make github({ app: { token } }) return a non-empty token, as the message names."),
+    AGENT_R0346: withFix("Set github({ app: { installationId } }) to a number, or remove it so that ViteHub finds the installation of the repository."),
+    AGENT_R0347: withFix("Make github({ app: { privateKeyPath } }) or VITEHUB_GITHUB_PRIVATE_KEY_PATH point to a readable PEM file. Read error.cause for the file error."),
+    AGENT_R0348: withFix("Set github({ app: { privateKey } }), github({ app: { privateKeyPath } }), VITEHUB_GITHUB_PRIVATE_KEY, or VITEHUB_GITHUB_PRIVATE_KEY_PATH."),
+    AGENT_R0349: withFix("Check that github({ app: { apiBaseUrl } }) points to the GitHub REST API and that the App is installed on the repository. Read error.cause for the response."),
+    AGENT_R0350: withFix("Check that the GitHub App or token can write issues and pull requests in the repository. Read error.cause for the GitHub error. A retry helps only for 429 or 5xx."),
+    AGENT_R0351: withFix("Check that the GitHub App or token can read the repository and its pull requests. Read error.cause for the GitHub error. A retry helps only for 429 or 5xx."),
+    AGENT_R0352: withFix("Check that the Forge token can read pull request comments and files in the repository. Read error.cause for the Forge error. A retry helps only for 429 or 5xx."),
+    AGENT_R0353: withFix("Check that the Forge token can read pull request comments in the repository. Read error.cause for the Forge error. A retry helps only for 429 or 5xx."),
+    AGENT_R0354: withFix("Check that the Forge token can read pull request comments in the repository. Read error.cause for the Forge error. A retry helps only for 429 or 5xx."),
+    AGENT_R0355: withFix("Check that github({ app: { apiBaseUrl } }) points to the GitHub REST API and that the App ID and private key are correct. Read error.cause for the response."),
+    AGENT_R0356: withFix("Set github({ app }) or VITEHUB_GITHUB_TOKEN with a token that can read its own user, or set github({ app: { identity } })."),
+    AGENT_R0357: withFix("Set run.activity.target to { repository: \"owner/name\", issue: <number> } when you start the Invocation."),
+    AGENT_R0358: withFix("Set run.activity.target.repository to \"owner/name\" and run.activity.target.issue to a positive integer."),
+    AGENT_R0359: withFix("Set github({ app }), the VITEHUB_GITHUB_APP_ID and VITEHUB_GITHUB_PRIVATE_KEY env variables, or VITEHUB_GITHUB_TOKEN."),
+    AGENT_R0360: withFix("Check that the GitHub App or token can read the repository. Read error.cause for the GitHub error. A retry helps only for 429 or 5xx."),
+    AGENT_R0361: withFix("Check that the GitHub App or token can read Git references in the repository. Read error.cause for the GitHub error. A retry helps only for 429 or 5xx."),
+    AGENT_R0362: withFix("Publish delivery artifacts only for an open pull request whose base branch exists, or remove the artifacts from the delivery."),
+    AGENT_R0363: withFix("Check that the GitHub App or token can write contents in the repository, so it can create the artifact branch. Read error.cause for the GitHub error."),
+    AGENT_R0364: withFix("Call message.reply() instead of message.update() in the inputCommands() hook when a pull request event starts the Invocation, because no triggering comment exists."),
+    AGENT_R0367: withFix("Check that the GitHub App or token can write issue comments in the repository. Read error.cause for the GitHub error."),
+    AGENT_R0368: withFix("Start the Invocation from the GitHub pull request Channel, which sets the pull request repository, or redeliver the GitHub webhook."),
+    AGENT_R0369: withFix("Start the Invocation from the GitHub pull request Channel, which sets the pull request ref, or redeliver the GitHub webhook."),
+    AGENT_R0370: withFix("Check that the GitHub App or token can read the pull request and that the host can reach GitHub, then redeliver the webhook. Read error.cause for the GitHub error, or set github({ pullRequest: { workspace: false } })."),
+    AGENT_R0371: withFix("Pass channelAdapter() a non-empty Channel kind string, such as \"slack\"."),
+    AGENT_R0375: withFix("Send the chat.message trigger at least one UI message in messages."),
+    AGENT_R0376: withFix("Make messages.errorFallbackText return before messages.timeout, or set it to a string."),
+    AGENT_R0377: withFix("Call thread.post() in messages.errorFallbackText only before the function returns, and await it."),
+    AGENT_R0378: withFix("Remove messages.stream and messages.commentary when you set messages.loading or messages.delivery: \"manual\"."),
+    AGENT_R0379: withFix("Set messages.loading.updates to \"commentary\", or remove it."),
+    AGENT_R0380: withFix("Set messages.loading.intervalMs to a positive number of milliseconds, such as 2000."),
+    AGENT_R0381: withFix("Set messages.final.delivery to \"new-message\" or \"placeholder\"."),
+    AGENT_R0382: withFix("Set messages.timeout to a positive number of milliseconds, such as 60000."),
+    AGENT_R0383: withFix("Set messages.loading or messages.delivery: \"manual\" when you set messages.durable, or remove messages.durable."),
+    AGENT_R0384: withFix("Set messages.concurrency to \"parallel\" or \"steer\" when you set messages.durable, or remove messages.durable."),
+    AGENT_R0385: withFix("Put a value after the option that the message names, such as --timeout 90000."),
+    AGENT_R0386: withFix("Pass a number after --threshold, such as vitehub agent eval --threshold 0.8."),
+    AGENT_R0387: withFix("Pass a number to --threshold, such as vitehub agent eval --threshold=0.8."),
+    AGENT_R0388: withFix("Remove the unknown option. Run vitehub agent eval --help to list the options."),
+    AGENT_R0389: withFix("Pass vitehub agent eval at most one path argument."),
+    AGENT_R0390: withFix("Put the prompt text after -p or --prompt, such as vitehub agent dev -p \"hello\"."),
+    AGENT_R0391: withFix("Put the prompt text after --prompt=, such as vitehub agent dev --prompt=\"hello\"."),
+    AGENT_R0392: withFix("Pass --cli <name> before --, such as vitehub agent dev --cli inventory -- items list."),
+    AGENT_R0393: withFix("Pass a positive number of milliseconds after --timeout, such as --timeout 90000."),
+    AGENT_R0394: withFix("Pass a positive number of milliseconds to --timeout, such as --timeout=90000."),
+    AGENT_R0395: withFix("Remove the unknown option. Run vitehub agent dev --help to list the options."),
+    AGENT_R0396: withFix("Pass the message as text or with --prompt, not both."),
+    AGENT_R0397: withFix("Remove the message text, --prompt, and --trigger when you pass --cli, or remove --cli."),
+    AGENT_R0398: withFix("Pass --input a JSON object, such as --input '{\"text\":\"hello\"}', or @file with a JSON object."),
+    AGENT_R0399: withFix("Use a relative artifact path inside the Workspace, without a leading / or \"..\"."),
+    AGENT_R0400: withFix("Give the Agent a Workspace in defineAgent({ workspace }) before you call publishWorkspaceArtifacts()."),
+    AGENT_R0401: withFix("Rename the Agent file or the Agent so that its name has 512 characters or fewer."),
+    AGENT_R0402: withFix("Set the model of the Agent Evaluation variant to a model id string, such as \"gpt-5.1\", for Codex and Claude Code Drivers."),
+    AGENT_R0403: withFix("Give the Agent a model-backed Driver, such as driver: { model }, or remove model, instructions, and reasoningEffort from the Agent Evaluation variant."),
+    AGENT_R0404: withFix("Give the Agent a model-backed Driver, such as driver: { model }, or remove model, instructions, and reasoningEffort from the Agent Evaluation variant."),
+    AGENT_R0406: withFix("Pass the Agent Definition to defineEval() explicitly, or put the eval file next to the Agent file as <name>.eval.ts."),
+    AGENT_R0407: withFix("Default export the Agent Definition from the file that the message names, such as export default defineAgent({ ... })."),
+    AGENT_R0408: withFix("Create the Agent with defineAgent(), or remove model, instructions, capabilities, and reasoningEffort from the Agent Evaluation variant."),
+    AGENT_R0409: withFix("Pass defineEval({ scenarios }) at least one scenario."),
+    AGENT_R0410: withFix("Pass defineEval() scenarios or test."),
+    AGENT_R0411: withFix("Call t.send() in the test() function of the Agent Eval."),
+    AGENT_R0412: withFix("Make vitehub agent eval find at least one eval file and finish a full run, or remove --output."),
+    AGENT_R0421: withFix("Pass a name to agentWorkflow(), such as agentWorkflow(\"support\"), when you call it outside a discovered Agent."),
+    AGENT_R0422: withFix("Give this Agent its own Workflow name with agentWorkflow(\"other-name\"), or run the discovered Agent that owns the name."),
+    AGENT_R0423: withFix("Check the Channel credentials and permissions for activity, such as the GitHub App permissions for issue comments. Read error.cause for the Channel error."),
+    AGENT_R0424: withFix("Make the waitUntil() function of the runtime context accept a Promise, or remove activity from the Channel."),
+    AGENT_R0425: withFix("Pass each Channel in defineAgent({ channels }) as a Channel definition, such as webChat(), or as the name of a file in server/channels, as the message shows."),
+    AGENT_R0426: withFix("Move the chat() options to defineAgent({ messages, channels }), and remove chat() from capabilities."),
+    AGENT_R0427: withFix("Set driver in defineAgent(), such as driver: { model } or driver: { run }."),
+    AGENT_R0428: withFix("Read the stream of the Invocation output before the Invocation finishes."),
+    AGENT_R0429: withFix("Call toUIMessageStream() on the Invocation output before the Invocation finishes."),
+    AGENT_R0430: withFix("Set defineAgent({ name }) to 512 characters or fewer."),
+    AGENT_R0431: withFix("Rename the Workspace source that the message names in the Agent workspace options, because the registered Workspace already defines that key."),
+    AGENT_R0434: withFix("Make the finish delivery effect resolver of the Channel return an object with a non-empty kind string."),
+    AGENT_R0435: withFix("Make the chat error fallback reply finish before messages.timeout, for example with a faster messages.errorFallbackText function. A retry does not help."),
+    AGENT_R0438: withFix("Read the message for the error that the model stream reported, and check the model ID and the provider API key. A retry helps for rate limits and 5xx errors."),
+    AGENT_R0439: withFix("Call toUIMessageStream() on the Invocation output before the Invocation finishes."),
+    AGENT_R0440: withFix("Call toUIMessageStream() only once for each Invocation output."),
+    AGENT_R0441: withFix("Read the stream of the Invocation output before the Invocation finishes."),
+    AGENT_R0442: withFix("Call toUIMessageStream() on the Invocation output before the Invocation finishes."),
+    AGENT_R0443: withFix("Read textStream of the Invocation output before the Invocation finishes."),
+    AGENT_R0444: withFix("Set a Workflow provider and remove nonportable Capabilities from the Agent, or set messages.durable: false on the Channel."),
+    AGENT_R0446: withFix("Make the instruction expression that the message names resolve to a scalar, such as {{ context.customer.name }}. Read error.cause for the template error."),
+    AGENT_R0447: withFix("Change the instruction template or condition that the message names. Read error.cause for the template error."),
+    AGENT_R0450: withFix("Give each instruction skill block a non-empty path, and each other instruction block a non-empty key."),
+    AGENT_R0451: withFix("Do not abort the Invocation, or pass a reason to AbortController.abort(reason) to see why it stopped."),
+    AGENT_R0452: withFix("Retry later, or raise driver.capacity.concurrency, driver.capacity.queue.maxPending, or driver.capacity.queue.timeout. For a sample timeout, make driver.capacity.adaptive.sample() answer before sampleTimeoutMs."),
+    AGENT_R0453: withFix("Make driver.capacity.adaptive.sample() return an object with a finite concurrency number, such as { concurrency: 4 }."),
+    AGENT_R0454: withFix("Remove the driver option that the message names, or correct its spelling."),
+    AGENT_R0455: withFix("Set driver.capacity to an object, such as { concurrency: 4 }."),
+    AGENT_R0456: withFix("Set driver.capacity.concurrency to a positive integer, such as 4."),
+    AGENT_R0457: withFix("Set driver.capacity.queue to an object, such as { maxPending: 20 }."),
+    AGENT_R0458: withFix("Set driver.capacity.queue.maxPending to a positive integer, such as 20."),
+    AGENT_R0459: withFix("Set driver.capacity.queue.timeout to a positive number of milliseconds no greater than 2147483647, or remove it."),
+    AGENT_R0460: withFix("Set driver.capacity.adaptive to an object with a sample function."),
+    AGENT_R0461: withFix("Set driver.capacity.adaptive.sample to a function that returns { concurrency }."),
+    AGENT_R0462: withFix("Set driver.capacity.adaptive.fallbackConcurrency to an integer from 0 to driver.capacity.concurrency, or remove it."),
+    AGENT_R0463: withFix("Set driver.capacity.adaptive.intervalMs to a number of milliseconds from 100 to 2147483647, or remove it."),
+    AGENT_R0464: withFix("Set driver.capacity.adaptive.rampUp to a positive integer, or remove it."),
+    AGENT_R0465: withFix("Set driver.capacity.adaptive.sampleTimeoutMs to a positive number of milliseconds no greater than 2147483647, or remove it."),
+    AGENT_R0466: withFix("Set driver.env to an object of string or undefined values, or to a resolver function."),
+    AGENT_R0467: withFix("Set each value of driver.env to a string or undefined."),
+    AGENT_R0468: withFix("Set driver.launch to a resolver function or an object with a non-empty command string, and set driver.launch.onExit to a function or remove it."),
+    AGENT_R0469: withFix("Set driver.launch.args to an array of strings."),
+    AGENT_R0470: withFix("Set driver.permissions to \"ask\", \"allow-edits\", \"allow-edits-unattended\", or \"allow-all\"."),
+    AGENT_R0471: withFix("Set driver.execution to an object, or remove it."),
+    AGENT_R0472: withFix("Set driver.execution.attachments to an object, such as { maxBytes: 10000000 }, or remove it."),
+    AGENT_R0473: withFix("Set driver.execution.attachments.maxBytes to a positive number of bytes."),
+    AGENT_R0474: withFix("Set driver.model to a non-empty model ID string, or remove it."),
+    AGENT_R0475: withFix("Set driver.providerSettings to an object, or remove it."),
+    AGENT_R0476: withFix("Set driver.sessionStorePath or driver.sessionLog to a non-empty file path, or remove it."),
+    AGENT_R0477: withFix("Remove the Codex options that the message names from claudeCodeDriver(), or use codexDriver()."),
+    AGENT_R0478: withFix("Set driver.credentials to a string, a sealed Server Env value, or a resolver function."),
+    AGENT_R0479: withFix("Set driver.credentialProfile to a non-empty name, such as \"work\"."),
+    AGENT_R0480: withFix("Set driver.credentialProfile to at most 128 characters that start with a lowercase letter or number and have only lowercase letters, numbers, dots, underscores, or hyphens."),
+    AGENT_R0481: withFix("Rename driver.credentialProfile so that it does not end with a dot and is not a reserved Windows name, such as con, nul, or com1."),
+    AGENT_R0482: withFix("Set driver.credentials when you set driver.credentialProfile, or remove driver.credentialProfile."),
+    AGENT_R0483: withFix("Set driver.credentialProfile when you set driver.credentials and driver.sessionStorePath, or remove driver.sessionStorePath."),
+    AGENT_R0484: withFix("Set driver.reasoningEffort to a value that the model lists, such as \"medium\", or remove it."),
+    AGENT_R0485: withFix("Set driver.reasoningSummary to \"auto\", \"concise\", \"detailed\", or \"none\"."),
+    AGENT_R0486: withFix("Set driver.model when you set driver.reasoningEffort or driver.reasoningSummary."),
+    AGENT_R0487: withFix("Remove providerSettings.shadowHomePath when you set driver.credentials."),
+    AGENT_R0488: withFix("Remove driver.env.CODEX_HOME when you set driver.credentials."),
+    AGENT_R0489: withFix("Remove driver.env.T3CODE_CODEX_LAUNCH_ARGS, or remove driver.reasoningEffort and driver.reasoningSummary."),
+    AGENT_R0490: withFix("Set driver to a provider Driver such as codexDriver(), claudeCodeDriver(), or geminiDriver(), or a custom { model }, { run }, or { ask } driver object. The only string Driver is \"external\", for an Agent that runs outside the app."),
+    AGENT_R0491: withFix("Set driver to a provider Driver such as codexDriver(), claudeCodeDriver(), or geminiDriver(), or a custom { model }, { run }, or { ask } driver object."),
+    AGENT_R0492: withFix("Create the provider Driver with its factory from vite-hub/agent, such as codexDriver() or acpDriver({ agentId }), and do not set driver.kind yourself. Only acpDriver() takes agentId."),
+    AGENT_R0493: withFix("Set exactly one of driver.model, driver.run, or driver.ask."),
+    AGENT_R0494: withFix("Set driver.maxRetries to a non-negative integer, such as 2."),
+    AGENT_R0495: withFix("Change the driver option that the message names: give title() and progressSummary() a Driver with model or run, set driver.ask to Jev questions or a function that returns them, or set maxRetries in one place only."),
+    AGENT_R0496: withFix("Set driver.run to a function."),
+    AGENT_R0497: withFix("Set driver in defineAgent() to codexDriver(), claudeCodeDriver(), \"external\", or a custom { model }, { run }, or { ask } driver."),
+    AGENT_R0498: withFix("Put a value after the option that the message names, such as vitehub agent get support --url http://localhost:3000."),
+    AGENT_R0499: withFix("Remove the unknown option. Run vitehub agent get --help to list the options."),
+    AGENT_R0500: withFix("Remove the extra argument. Pass one Agent name: vitehub agent get <name>."),
+    AGENT_R0501: withFix("Pass --url the URL of the running Vite Development Server of the app, and use the same vite-hub version in the CLI and the app."),
+    AGENT_R0502: withFix("Put a value after the option that the message names. For undo, pass --change <id> from vitehub agent invocations get <id>."),
+    AGENT_R0503: withFix("Change the option value that the message names to the form that it shows, such as --since 7d, --timeout 30s, or an HTTPS --url without credentials."),
+    AGENT_R0504: withFix("Remove the unknown option. Run vitehub agent invocations --help to list the options."),
+    AGENT_R0505: withFix("Remove the option or argument that the message names, or use it with an action that supports it. Run vitehub agent invocations --help to see the options of each action."),
+    AGENT_R0506: withFix("Pass an action, such as vitehub agent invocations list."),
+    AGENT_R0507: withFix("Pass the invocation ID after the action, such as vitehub agent invocations get <id>. Run vitehub agent invocations list to find it."),
+    AGENT_R0508: withFix("Pass --url the app that enables the Console, and use the same vite-hub version in the CLI and the app."),
+    AGENT_R0509: withFix("Pass --url the app that enables the Console, and use the same vite-hub version in the CLI and the app."),
+    AGENT_R0510: withFix("Pass --url the app that enables the Console, and use the same vite-hub version in the CLI and the app."),
+    AGENT_R0511: withFix("Without --url, start the dev server of this project. With --url, check the app URL, check that the app sets `console` in `vitehub()`, and set VITEHUB_CONSOLE_PRIVATE_KEY_<NAME> to the private key of its VITEHUB_CONSOLE_KEY_<NAME>. The message shows the HTTP status. A retry helps only for network errors and 5xx."),
+    AGENT_R0512: withFix("Set driver.model.apiKey to a string or a sealed Server Env value."),
+    AGENT_R0513: withFix("Set driver.model.apiKey to a non-empty value, or remove it."),
+    AGENT_R0514: withFix("Set driver.model to a non-empty model ID, such as \"gpt-5.5\". For chatgpt(), list the IDs with vitehub connections models chatgpt."),
+    AGENT_R0516: withFix("Use a Standard Schema library, such as Valibot or Zod, whose validate() returns { value } or { issues } with an issues array."),
+    AGENT_R0517: withFix("Change the Agent output schema or the instructions so that the model output matches the schema. The message lists the issues."),
+    AGENT_R0518: withFix("Use a Standard Schema library, such as Valibot or Zod, whose validate() returns { value } or { issues }."),
+    AGENT_R0519: withFix("Retry the delivery. If it fails again, check that the Agent State store is reachable and that no other process holds the delivery for a long time."),
+    AGENT_R0520: withFix("Retry the delivery. If it fails again, check that the Agent State store is reachable and answers in less than 30 seconds."),
+    AGENT_R0521: withFix("Put a value after the option that the message names, such as --query key=value or an absolute --webhook-path /api/webhooks/telegram."),
+    AGENT_R0522: withFix("Remove the unknown option. Run vitehub channels history --help to list the options."),
+    AGENT_R0523: withFix("Pass --url an HTTPS origin only, such as --url https://app.example.com, without credentials, a path, a query, or a fragment."),
+    AGENT_R0524: withFix("Set a webhook secret on the Channel webhook registration with secret, the name of the server variable that holds it, and make a base64 secret canonical base64."),
+    AGENT_R0525: withFix("Check that the --url origin is reachable and serves the deployed app, then run the command again."),
+    AGENT_R0526: withFix("Pass --url the origin of the deployment that serves this Channel, and deploy the app version that has the Channel."),
+    AGENT_R0527: withFix("Pass --stage <name>, such as vitehub channels history --stage production."),
+    AGENT_R0528: withFix("Pass --url <https-origin>, or set vitehub({ publicUrl })."),
+    AGENT_R0529: withFix("Pass --output <directory> for the exported history files."),
+    AGENT_R0530: withFix("Select one Channel with --agent <name> and --channel <id>."),
+    AGENT_R0531: withFix("Pass --thread <id> for a Channel whose provider cannot list its threads."),
+    AGENT_R0532: withFix("Give the Channel a webhook registration with a path or url, or pass --webhook-path <path>."),
+    AGENT_R0533: withFix("Pass --output a directory that does not exist yet, or move the existing directory."),
+    AGENT_R0534: withFix("Check that the deployed app runs the same vite-hub version as the CLI, then run the export again. The message shows the HTTP status."),
+    AGENT_R0535: withFix("Put a value after the option that the message names, such as --stage production."),
+    AGENT_R0536: withFix("Remove the unknown option. Run vitehub channels sync --help to list the options."),
+    AGENT_R0537: withFix("Set the URL that the message names to a valid HTTPS URL, such as https://app.example.com/api/webhooks/telegram."),
+    AGENT_R0538: withFix("Set the URL that the message names to an HTTPS URL without a user name or password."),
+    AGENT_R0539: withFix("Pass the option that the message names an HTTPS origin only, such as https://app.example.com, without credentials, a path, a query, or a fragment."),
+    AGENT_R0540: withFix("Add a webhook registration to the Channel, such as webhooks: true, or remove the Channel from the sync with --channel."),
+    AGENT_R0541: withFix("Give the Channel webhook registration a path or url, so that the sync knows the deployed route."),
+    AGENT_R0542: withFix("Set the Channel webhook url to a URL on the confirmed deployment origin, or confirm the origin of that URL with --url and --confirm-origin."),
+    AGENT_R0543: withFix("Give the Channel exactly one webhook registration, or select one with --webhook <id>."),
+    AGENT_R0544: withFix("Give each Agent a different name, so that each Channel has one owner."),
+    AGENT_R0545: withFix("Check that the deployed app is reachable at the URL that the message names, then run the sync again."),
+    AGENT_R0546: withFix("Deploy the app version that has this Channel, and pass --url the origin of that deployment."),
+    AGENT_R0547: withFix("Pass --stage <name>, such as vitehub channels sync --stage production."),
+    AGENT_R0548: withFix("Pass --url <https-origin>, or set vitehub({ publicUrl })."),
+    AGENT_R0549: withFix("Pass --apply or --dry-run, not both."),
+    AGENT_R0550: withFix("Pass --confirm-origin with the same HTTPS origin as --url when you pass --apply."),
+    AGENT_R0551: withFix("Pass --confirm-origin the exact origin of --url or of vitehub({ publicUrl })."),
+    AGENT_R0552: withFix("Change --agent and --channel so that they select a Channel that has webhooks, or remove them."),
+    AGENT_R0553: withFix("Give the two Channels that the message names different provider resources, such as different bot tokens or repositories, or sync them one at a time."),
+    AGENT_R0554: withFix("Pass --url and --confirm-origin the origin that the provider webhook uses now, or change the webhook URL in the provider settings first."),
+    AGENT_R0555: withFix("Review the plan, then run the sync again with --allow-delete to delete the webhook."),
+    AGENT_R0556: withFix("Check the provider webhook settings and the Channel credentials, then run the sync again. The message shows the expected webhook URL."),
+    AGENT_R0557: withFix("Set the Channel instructions to a non-empty string, or remove them."),
+    AGENT_R0558: withFix("Add adapter to the Channel when you set webhooks, or start the Agent from an app-owned route."),
+    AGENT_R0559: withFix("Move the Channel identity resolver to defineAgent({ messages: { identity } }), or give the Agent only one message Channel."),
+    AGENT_R0560: withFix("Move the Channel messages options that the message names to defineAgent({ messages }), or give the Agent only one message Channel."),
+    AGENT_R0561: withFix("Install ai 7.0.19 or newer, such as pnpm add ai@latest."),
+    AGENT_R0562: withFix("Pass mcp({ servers }) or callMcpTool() an MCP client, an MCP client config, or a function that returns one."),
+    AGENT_R0563: withFix("Give the MCP servers or tools names that stay different after normalization, so that no two tools get the name that the message shows."),
+    AGENT_R0564: withFix("Set defineAgent({ messages: { meta } }) to a Standard Schema, such as a Valibot or Zod schema."),
+    AGENT_R0565: withFix("Make the defineAgent({ messages: { meta } }) schema output an object."),
+    AGENT_R0566: withFix("Build the self-hosted provider Driver on macOS or Linux on arm64 or x64."),
+    AGENT_R0567: withFix("Reinstall the dependencies on the deployment host, such as pnpm install, so that the optional package that the message names is present."),
+    AGENT_R0569: withFix("Set route.resumable.owner to a function that returns the owner of the chat."),
+    AGENT_R0570: withFix("Set route.resumable.scope to \"shared\" to keep streams in the database of the Agent journal, or to \"process\" when the chat runs in one process."),
+    AGENT_R0571: withFix("Make route.resumable.owner() return a non-empty string, such as the user ID."),
+    AGENT_R0582: withFix("Clear the Agent State queue of the thread, because it has an entry that a different ViteHub version or another process wrote."),
+    AGENT_R0583: withFix("Use an Agent State adapter with queuePeek() and queueReplaceHead(), or remove messages.durable or concurrency: \"steer\" from the Channel."),
+    AGENT_R0591: withFix("Write each model price as a non-negative decimal string, such as \"0.15\"."),
+    AGENT_R0595: invalidWorkflowJson,
+    AGENT_R0596: invalidWorkflowJson,
+    AGENT_R0597: invalidWorkflowJson,
+    AGENT_R0598: invalidWorkflowJson,
+    AGENT_R0599: invalidWorkflowJson,
+    AGENT_R0601: invalidWorkflowJson,
+    AGENT_R0604: withFix("Pass context.set() a non-empty string ID."),
+    AGENT_R0605: withFix("Pass context.set() an ID that starts with a letter and has only letters, numbers, hyphens, underscores, dots, or colons, such as \"customer\"."),
+    AGENT_R0606: withFix("Pass { overwrite: true } to context.set() to replace the value, or use a different ID."),
+    AGENT_R0607: withFix("Point the client at the Agent Invocation Stream route of an app with the same vite-hub version."),
+    AGENT_R0608: withFix("Raise the stream timeout, such as vitehub agent dev --timeout 180000, or check why the Agent sent no events during that time."),
+    AGENT_R0618: withFix("Pass list() a limit that is a positive integer, such as 50. The maximum is 100."),
+    AGENT_R0619: withFix("Pass list() search as a string, or remove it."),
+    AGENT_R0620: withFix("Pass list() a search string of 256 characters or fewer."),
+    AGENT_R0621: withFix("Pass list() the cursor from the last list() result, or remove it."),
+    AGENT_R0622: withFix("Pass a non-empty invocation ID string."),
+    AGENT_R0623: withFix("Give defineAgentInvocations() a store with claim(), create(), get(), getSummary(), getClaimToken(), list(), release(), and update()."),
+    AGENT_R0624: withFix("Correct the defineAgentInvocations() option that the message names: content and configuration take \"content\" or \"metadata\", redact and redactError take functions, enforcement takes \"best-effort\" or \"strict\", and storeTimeoutMs takes an integer from 1 to 60000."),
+    AGENT_R0625: withFix("Remove the reserved trace attributes from defineAgentInvocations({ metadataContent })."),
+    AGENT_R0626: withFix("List only content attribute names in defineAgentInvocations({ metadataContent })."),
+    AGENT_R0627: withFix("Pass defineAgent({ invocations }) the value that defineAgentInvocations() returns."),
+    AGENT_R0628: withFix("Set tablePrefix of the SQLite Agent Invocation store to start with a letter or underscore and have only letters, numbers, and underscores."),
+    AGENT_R0629: withFix("Pass list() a limit that is a positive integer, such as 50. The maximum is 100."),
+    AGENT_R0630: withFix("Pass list() search as a string, or remove it."),
+    AGENT_R0631: withFix("Pass list() a search string of 256 characters or fewer."),
+    AGENT_R0632: withFix("Set maxAge, maxRecords, and maxSize of the SQLite Agent Invocation store to valid values or false, and use maxSize only with a local database file."),
+    AGENT_R0633: withFix("Pass the SQLite Agent Invocation store a url or a client."),
+    AGENT_R0634: withFix("Raise maxAge or maxRecords of the SQLite Agent Invocation store, so that retention keeps the record while the Invocation runs."),
+    AGENT_R0635: withFix("Pass list() the cursor from the last list() result, or remove it."),
+    AGENT_R0636: withFix("Pass the Agent Invoker as an object with a non-empty string id, such as { id: \"user-1\" }."),
+    AGENT_R0637: withFix("Give the Agent Invoker a non-empty string id, such as { id: \"user-1\" }."),
+    AGENT_R0638: withFix("Give the Agent Invoker meta as a plain object, such as meta: { team: \"support\" }, or remove meta."),
+    AGENT_R0639: withFix("Pass defineAgent({ invoker: { profiles } }) an array of Agent Invoker objects, or remove profiles."),
+    AGENT_R0640: withFix("Give each Agent Invoker Profile in defineAgent({ invoker: { profiles } }) a different id."),
+    AGENT_R0641: withFix("Pass defineAgent({ invoker }) an object, such as { profiles, resolve }, or remove invoker."),
+    AGENT_R0642: withFix("Pass defineAgent({ invoker: { resolve } }) a function that returns the Agent Invoker, or remove resolve."),
+    AGENT_R0643: withFix("Select an Agent Invoker Profile id that defineAgent({ invoker: { profiles } }) defines, or add a profile with the id that the message names."),
+    AGENT_R0669: withFix("Replace the symbolic link that the message names with a real directory in the provider working directory, or remove it."),
+    AGENT_R0670: withFix("Rename or remove the file that the message names, so ViteHub can create a directory at that path in the provider working directory."),
+    AGENT_R0671: withFix("Rename or remove the directory or special entry at the path that the message names, so ViteHub can write its provider file there."),
+    AGENT_R0672: withFix("Make the codexDriver() or claudeCodeDriver() env option return an object, such as { NODE_ENV: \"production\" }."),
+    AGENT_R0673: withFix("Give each value of the codexDriver() or claudeCodeDriver() env option a string or undefined, such as String(port)."),
+    AGENT_R0674: withFix("Make driver.launch return { command } with a non-empty command, and give onExit and prepare only functions."),
+    AGENT_R0675: withFix("Give driver.launch args an array of strings, such as [\"--port\", \"3000\"], or remove args."),
+    AGENT_R0676: withFix("Remove driver.launch on Windows, or run the server on Linux or macOS."),
+    AGENT_R0677: withFix("Restart the server process to use the Codex credential profile again. Check the Codex Driver logs for the reason that its runtime stopped."),
+    AGENT_R0678: withFix("Make codexDriver({ credentials }) return the content of the Codex auth.json, for example from a Server Env secret."),
+    AGENT_R0679: withFix("Make codexDriver({ credentials }) return the full content of the Codex auth.json as valid JSON."),
+    AGENT_R0680: withFix("Make codexDriver({ credentials }) return the Codex auth.json, a JSON object, not an array or a single value."),
+    AGENT_R0681: withFix("Replace the symbolic link that the message names with a regular file, or remove it, in .vitehub/data/codex/<credentialProfile>."),
+    AGENT_R0682: withFix("Replace the config.toml that the message names with a regular file that has no hard links, or remove it."),
+    AGENT_R0683: withFix("Make the config.toml that the message names smaller than the size in the message, or remove it."),
+    AGENT_R0684: withFix("Do not change TMPDIR while the server runs, and remove the directory that the message names by hand."),
+    AGENT_R0685: withFix("Replace the symbolic link that the message names with a real directory, or remove it, under .vitehub/data/codex."),
+    AGENT_R0686: withFix("Remove the file that the message names, so ViteHub can create the .vitehub/data/codex/<credentialProfile> directory."),
+    AGENT_R0687: withFix("Remove the .vitehub-seed.sha256 entry that the message names. ViteHub writes it again on the next Invocation."),
+    AGENT_R0688: withFix("Remove the .vitehub-seed.sha256 file that the message names. ViteHub writes it again on the next Invocation."),
+    AGENT_R0689: withFix("Replace the auth.json that the message names with a regular file that has no hard links, or remove it so ViteHub writes it again from codexDriver({ credentials })."),
+    AGENT_R0690: withFix("Remove codexDriver({ credentials }) on Windows and sign in to Codex on the host, or run the server on Linux or macOS."),
+    AGENT_R0691: withFix("Restart the server process to use this Codex credential profile again. Read error.cause for the reason that the previous Codex runtime did not stop."),
+    AGENT_R0692: withFix("Restart the server process to use this Codex credential profile again. Read error.cause for the reason that the previous Codex runtime did not stop."),
+    AGENT_R0693: withFix("Do not change TMPDIR while the server runs, and remove the directory that the message names by hand."),
+    AGENT_R0694: withFix("Check that the server can delete files in TMPDIR, then remove the vitehub-provider- directory in TMPDIR by hand."),
+    AGENT_R0695: withFix("Give each tool of a Provider Agent Driver an inputSchema that converts to JSON Schema, such as a Zod or Valibot object schema or a JSON Schema object."),
+    AGENT_R0696: withFix("Give the Agent tool that the message names an inputSchema that implements Standard Schema, such as a Zod or Valibot schema, or a JSON Schema object."),
+    AGENT_R0697: withFix("Change the tool call input so it matches the inputSchema of the Agent tool that the message names, or change that inputSchema."),
+    AGENT_R0698: withFix("Change the tool call input so it matches the inputSchema of the Agent tool that the message names. The message lists the schema errors."),
+    AGENT_R0700: withFix("Give the Agent a Workspace whose driver supports Workspace Sessions (startSession), or use a model-backed Driver."),
+    AGENT_R0701: withFix("Run the Agent with a Provider Driver and a Workspace on a Linux or macOS Node host, or remove the Workspace."),
+    AGENT_R0702: attachmentTooLarge,
+    AGENT_R0703: withFix("Give the attachment fetchData() in the Channel adapter or the message, so the app downloads the URL. A Provider Driver does not fetch URLs."),
+    AGENT_R0704: withFix("Give the attachment inline data or a fetchData() function."),
+    AGENT_R0705: attachmentTooLarge,
+    AGENT_R0706: attachmentTooLarge,
+    AGENT_R0707: attachmentTooLarge,
+    AGENT_R0708: withFix("Send only image attachments to a Provider Driver, or use a model-backed Driver for other files."),
+    AGENT_R0709: withFix("Run a Provider Driver, such as codexDriver(), on a Node.js host, or use a model-backed Driver on Cloudflare Workers and Deno."),
+    AGENT_R0710: withFix("Remove the model-specific Provider Tools from this Agent. Use Capability tools with codexDriver() or claudeCodeDriver()."),
+    AGENT_R0711: withFix("Set the Invocation timeout to 2147483647 milliseconds or less."),
+    AGENT_R0713: withFix("Remove CODEX_HOME from the env of codexDriver(), because codexDriver({ credentials }) sets it."),
+    AGENT_R0714: withFix("Remove T3CODE_CODEX_LAUNCH_ARGS from the env of codexDriver(), or remove reasoningEffort and reasoningSummary."),
+    AGENT_R0715: withFix("Set driver.sessionStorePath to a non-empty directory path, or remove it."),
+    AGENT_R0716: withFix("Set driver.providerSettings.binaryPath to the provider command as a string, such as \"codex\", or remove it."),
+    AGENT_R0718: withFix("Send a prompt, a user message, or an image attachment to the Agent."),
+    AGENT_R0719: withFix("Run the Invocation again. If it fails again, check that the provider command runs and is signed in, for example with codex login status."),
+    AGENT_R0721: withFix("Run the Invocation again. If it fails again, read the reason in the message and check that the provider command runs and is signed in."),
+    AGENT_R0722: withFix("Run the Invocation again. If the provider aborts again, read the reason in the message and check the provider account and its limits."),
+    AGENT_R0723: withFix("Run the Invocation again. If it fails again, restart the server, so the provider runtime starts clean."),
+    AGENT_R0725: withFix("Restart the server, so the provider runtime starts clean, then run the Invocation again."),
     AGENT_R0726: {
       why: ({ message }: { message?: unknown }) => {
         const reason = String(message ?? "");
@@ -2911,519 +1130,135 @@ const agentDiagnosticHandles = defineDiagnostics({
         return "Check the provider diagnostic details and service status before retrying.";
       },
     },
-    AGENT_R0727: {
-      ...dynamicError,
-      fix: "Pass a non-empty run id to the Agent Run Events call.",
-    },
-    AGENT_R0728: {
-      ...dynamicError,
-      fix: "Pass an event object with a non-empty type, such as { type: \"progress\" }.",
-    },
-    AGENT_R0729: {
-      ...dynamicError,
-      fix: "Make the defineAgentRunEvents({ store }) store have append(), read(), and subscribe() functions.",
-    },
-    AGENT_R0730: {
-      ...dynamicError,
-      fix: "Pass defineAgentRunEvents() an object with a store.",
-    },
-    AGENT_R0731: {
-      ...dynamicError,
-      fix: "Pass defineAgent({ runEvents }) the value that defineAgentRunEvents() returns.",
-    },
-    AGENT_R0732: {
-      ...dynamicError,
-      fix: "Set createProcessAgentCapacity({ concurrency }) to a positive integer, such as 4.",
-    },
-    AGENT_R0733: {
-      ...dynamicError,
-      fix: "Set createProcessAgentCapacity({ fallbackConcurrency }) to an integer from 0 to concurrency.",
-    },
-    AGENT_R0734: {
-      ...dynamicError,
-      fix: "Set createProcessAgentCapacity({ intervalMs }) to a number from 100 to 2147483647.",
-    },
-    AGENT_R0735: {
-      ...dynamicError,
-      fix: "Set createProcessAgentCapacity({ rampUp }) to a positive integer, such as 1.",
-    },
-    AGENT_R0736: {
-      ...dynamicError,
-      fix: "Set createProcessAgentCapacity({ sampleTimeoutMs }) to a positive number no greater than 2147483647.",
-    },
-    AGENT_R0737: {
-      ...dynamicError,
-      fix: "Set createProcessAgentCapacity({ memory: { perInvocationBytes } }) to a positive number of bytes.",
-    },
-    AGENT_R0738: {
-      ...dynamicError,
-      fix: "Set createProcessAgentCapacity({ memory }) reserveBytes and serviceReserveBytes to zero or a positive number of bytes.",
-    },
-    AGENT_R0739: {
-      ...dynamicError,
-      fix: "Pass createProcessAgentCapacity({ sample }) a function, or remove sample.",
-    },
-    AGENT_R0740: {
-      ...dynamicError,
-      fix: "Set createProcessAgentCapacity() cpu.pausePressure and memory.pausePressure to a number from 0 to 1.",
-    },
-    AGENT_R0741: {
-      ...dynamicError,
-      fix: "Set createProcessAgentCapacity() cpu.resumePressure and memory.resumePressure to a number from 0 to the pausePressure of the same option.",
-    },
-    AGENT_R0744: {
-      ...dynamicError,
-      fix: "Return only JSON values from the Agent, such as strings, numbers, arrays, and plain objects. Convert a Date with toISOString().",
-    },
-    AGENT_R0745: {
-      ...dynamicError,
-      fix: "Throw an Error object, not a string or another value, from the Agent, its tools, and its Driver. Read error.cause for the value that was thrown.",
-    },
-    AGENT_R0746: {
-      ...dynamicError,
-      fix: "Throw an Error that is not frozen from the Agent, its tools, and its Driver. Read error.cause for the original error.",
-    },
-    AGENT_R0747: {
-      ...dynamicError,
-      fix: "Keep the Agent Invocations store that recorded the Channel delivery. If you changed or cleared it, start a new Invocation from the Channel.",
-    },
-    AGENT_R0768: {
-      ...dynamicError,
-      fix: "Set route maxBodyBytes to a positive integer no greater than 10 MiB (10485760), or remove it to use 1 MiB.",
-    },
-    AGENT_R0769: {
-      ...dynamicError,
-      fix: "Make the chat trigger return a ReadableStream of UI message parts or a Response with a body.",
-    },
-    AGENT_R0770: {
-      ...dynamicError,
-      fix: "Check the webhook timeout of the Channel platform. It closed the response before the Agent finished, so return the response before that timeout.",
-    },
-    AGENT_R0771: {
-      ...dynamicError,
-      fix: "Check the webhook timeout of the Channel platform. It closed the response before the Agent finished, so return the response before that timeout.",
-    },
-    AGENT_R0772: {
-      ...dynamicError,
-      fix: "Make the get() of your Channel State adapter return the string that setIfNotExists() stored for the same key.",
-    },
-    AGENT_R0773: {
-      ...dynamicError,
-      fix: "Set webhook.concurrencyLimit in the trigger result to a positive integer, such as 1.",
-    },
-    AGENT_R0774: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0775: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0776: {
-      ...dynamicError,
-      fix: "Fix the webhook option that the message names: webhook.debounce needs a non-empty key and a delayMs of 0 or more and does not work with busy: \"steer\", concurrencyTtlMs needs a positive number, and ackTimeoutMs needs 0 or more or false.",
-    },
-    AGENT_R0777: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0778: {
-      ...dynamicError,
-      fix: "Run this Agent inline, without a durable Workflow runtime, while it has queued webhook deliveries, or clear those deliveries from the webhook State.",
-    },
-    AGENT_R0779: {
-      ...dynamicError,
-      fix: "Keep the webhook trigger that the message names in the Agent Definition until its queued deliveries finish, or clear those deliveries from the webhook State.",
-    },
-    AGENT_R0780: {
-      ...dynamicError,
-      fix: "Make the webhook trigger return an invocation, not a handled Response, for a request that it marked with webhook.rehydrate.",
-    },
-    AGENT_R0781: {
-      ...dynamicError,
-      fix: "Keep webhook.rehydrate in the webhook trigger result while deliveries that need it are queued.",
-    },
-    AGENT_R0782: {
-      ...dynamicError,
-      fix: "Make the webhook trigger return the same webhook.deliveryId each time it reads the same request.",
-    },
-    AGENT_R0783: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0784: {
-      ...dynamicError,
-      fix: "Read the message for the error that the provider or Driver sent. Check the provider credentials and the model of the Agent Definition, then send the request again.",
-    },
-    AGENT_R0785: {
-      ...dynamicError,
-      fix: "Read the message for the error that the provider or Driver sent. Check the provider credentials and the model of the Agent Definition, then send the request again.",
-    },
-    AGENT_R0786: {
-      ...dynamicError,
-      fix: "Read the message for the error that the provider or Driver sent. Check the provider credentials and the model of the Agent Definition, then send the request again.",
-    },
-    AGENT_R0787: {
-      ...dynamicError,
-      fix: "Call connect() on the Agent State before you use it. A Channel does this when it starts, so check that your code does not use the State before that.",
-    },
-    AGENT_R0788: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0789: {
-      ...dynamicError,
-      fix: "Read the message for why the steered message failed, then send it again. `vitehub agent invocations` lists the failed Invocation.",
-    },
-    AGENT_R0790: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0791: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0792: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0793: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0794: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0795: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0796: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0797: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0798: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0799: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0800: {
-      ...dynamicError,
-      fix: "Read the message for why the steered message failed, then send it again. `vitehub agent invocations` lists the failed Invocation.",
-    },
-    AGENT_R0801: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0802: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0803: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer. Read error.cause for the first error.",
-    },
-    AGENT_R0804: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0805: {
-      ...dynamicError,
-      fix: "Keep the Chat adapter of this Channel in the Agent Definition until its queued deliveries finish.",
-    },
-    AGENT_R0806: {
-      ...dynamicError,
-      fix: "Check that the bot can post in this thread of the Chat platform, and raise defineAgent({ messages: { timeout } }) if the platform answers slowly.",
-    },
-    AGENT_R0807: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0808: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0809: {
-      ...dynamicError,
-      fix: "Keep the Agent Invocations store that recorded the Channel delivery. If you changed or cleared it, the delivery cannot settle, so send the message again.",
-    },
-    AGENT_R0810: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0811: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0812: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0813: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0814: {
-      ...dynamicError,
-      fix: "Send a text attachment of 8 MiB (8388608 bytes) or less.",
-    },
-    AGENT_R0815: {
-      ...dynamicError,
-      fix: "Send a text attachment of 8 MiB (8388608 bytes) or less.",
-    },
-    AGENT_R0816: {
-      ...dynamicError,
-      fix: "Make the attachment fetchData() in the Chat adapter return a Blob, ArrayBuffer, Uint8Array, or string.",
-    },
-    AGENT_R0817: {
-      ...dynamicError,
-      fix: "Read error.cause for the error of the attachment fetchData() in the Chat adapter. A retry helps only for network errors.",
-    },
-    AGENT_R0818: {
-      ...dynamicError,
-      fix: "Use a Chat adapter whose posted messages have a delete() function, so ViteHub can remove the placeholder of a stopped answer.",
-    },
-    AGENT_R0819: {
-      ...dynamicError,
-      fix: "Check that the bot may delete its own messages in this Chat platform thread. Read error.cause for the platform error.",
-    },
-    AGENT_R0820: {
-      ...dynamicError,
-      fix: "Send the message again. If it fails again, check that every server instance uses the same durable Channel State and raise defineAgent({ messages: { timeout } }) if the Agent needs more time.",
-    },
-    AGENT_R0821: {
-      ...dynamicError,
-      fix: "Give the Channel a durable State, such as createLibsqlAgentState(), or use the State provider of the generated host.",
-    },
-    AGENT_R0822: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0823: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0824: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0825: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0826: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0827: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0828: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0829: {
-      ...dynamicError,
-      fix: "Check that the Agent Workflow runtime starts and that every server instance uses the same durable Channel State. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0830: {
-      ...dynamicError,
-      fix: "Check that the Agent Workflow runtime starts and that every server instance uses the same durable Channel State. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0831: {
-      ...dynamicError,
-      fix: "Check that the Agent Workflow runtime starts and that every server instance uses the same durable Channel State. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0832: {
-      ...dynamicError,
-      fix: "Check that the Agent Workflow runtime starts and that every server instance uses the same durable Channel State. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0833: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer. Read error.cause for the first error.",
-    },
-    AGENT_R0834: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0835: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer. Read error.cause for the first error.",
-    },
-    AGENT_R0836: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer. Read error.cause for the first error.",
-    },
-    AGENT_R0837: {
-      ...dynamicError,
-      fix: "Make the history iterator of the Channel adapter return { done, value } results.",
-    },
-    AGENT_R0839: {
-      ...dynamicError,
-      fix: "Use a Chat adapter that handles webhooks for this Channel, or use its polling or gateway route.",
-    },
-    AGENT_R0840: {
-      ...dynamicError,
-      fix: "Set the Channel route to true or to an object of chat route options, or remove route.",
-    },
-    AGENT_R0841: {
-      ...dynamicError,
-      fix: "Set route on only one Channel of the Agent, or create one chat route per Channel.",
-    },
-    AGENT_R0843: {
-      ...dynamicError,
-      fix: "Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.",
-    },
-    AGENT_R0844: {
-      ...dynamicError,
-      fix: "Open the Agent Invocation in the Console or run vitehub agent invocations to read why the Agent Workflow failed, then send the message again.",
-    },
-    AGENT_R0845: {
-      ...dynamicError,
-      fix: "Update the chat package (Chat SDK) to a version whose Chat has initialize(), or use a webhook route for this Channel.",
-    },
-    AGENT_R0846: {
-      ...dynamicError,
-      fix: "Make the adapter option of the Telegram polling Channel return a Chat adapter, such as the Telegram adapter with its bot token.",
-    },
-    AGENT_R0847: {
-      ...dynamicError,
-      fix: "Add the CHAT_STATE Durable Object binding to the Cloudflare Worker, or pass namespace to the Cloudflare Agent State.",
-    },
-    AGENT_R0848: {
-      ...dynamicError,
-      fix: "Call connect() on the Agent State before you use it. A Channel does this when it starts, so check that your code does not use the State before that.",
-    },
-    AGENT_R0849: {
-      ...dynamicError,
-      fix: "Use letters, digits, and underscores in the SQLite Agent State tablePrefix, starting with a letter or underscore, and lowercase letters, digits, and underscores in extension names.",
-    },
-    AGENT_R0850: {
-      ...dynamicError,
-      fix: "Pass a driver to the SQLite Agent State, or use createLibsqlAgentState({ url }).",
-    },
-    AGENT_R0851: {
-      ...dynamicError,
-      fix: "Call connect() on the Agent State before you use it. A Channel does this when it starts, so check that your code does not use the State before that.",
-    },
-    AGENT_R0852: {
-      ...dynamicError,
-      fix: "Pass url or client to createLibsqlAgentState(), such as createLibsqlAgentState({ url: \"file:.data/agent-state.db\" }).",
-    },
-    AGENT_R0853: {
-      ...dynamicError,
-      fix: "Call connect() on the Agent State before you use it. A Channel does this when it starts, so check that your code does not use the State before that.",
-    },
-    AGENT_R0854: {
-      ...dynamicError,
-      fix: "Call connect() on the Agent State before you use it. A Channel does this when it starts, so check that your code does not use the State before that.",
-    },
-    AGENT_R0855: {
-      ...dynamicError,
-      fix: "Pass createLibsqlAgentState({ client }) a libSQL client that has transaction(), such as the client of @libsql/client, or pass url.",
-    },
-    AGENT_R0856: {
-      ...dynamicError,
-      fix: "Read the message for the error that the provider or Driver sent. Check the provider credentials and the model of the Agent Definition, then send the request again.",
-    },
-    AGENT_R0857: {
-      ...dynamicError,
-      fix: "Read the message for the error that the provider or Driver sent. Check the provider credentials and the model of the Agent Definition, then send the request again.",
-    },
-    AGENT_R0858: {
-      ...dynamicError,
-      fix: "Make the Agent result have toUIMessageStream(), return an async iterable or text, or use another stream output than \"ui-message-stream\".",
-    },
-    AGENT_R0859: {
-      ...dynamicError,
-      fix: "Send less binary data in telemetry attributes, such as smaller Blob or Uint8Array values.",
-    },
-    AGENT_R0860: {
-      ...dynamicError,
-      fix: "Send only real Blob values in telemetry attributes.",
-    },
-    AGENT_R0861: {
-      ...dynamicError,
-      fix: "Send only real File values in telemetry attributes.",
-    },
-    AGENT_R0862: {
-      ...dynamicError,
-      fix: "Send less telemetry data in one batch, such as fewer or smaller attributes. One OTLP/HTTP JSON request can be at most 4 MiB.",
-    },
-    AGENT_R0863: {
-      ...dynamicError,
-      fix: "Check that otlp({ endpoint }) points to an OTLP/HTTP JSON collector that the server can reach. ViteHub tried 3 times. Read error.cause for the network error.",
-    },
-    AGENT_R0864: {
-      ...dynamicError,
-      fix: "Check that otlp({ endpoint }) points to an OTLP/HTTP JSON collector that the server can reach. The collector answered with a body that is not JSON.",
-    },
-    AGENT_R0865: {
-      ...dynamicError,
-      fix: "Read the collector logs for the rejected spans or log records, and check that the collector accepts their attributes.",
-    },
-    AGENT_R0866: {
-      ...dynamicError,
-      fix: "Check that otlp({ endpoint }) points to an OTLP/HTTP JSON collector that the server can reach. Check the headers and the token of the collector. ViteHub retries 429, 502, 503, and 504 answers.",
-    },
-    AGENT_R0867: {
-      ...dynamicError,
-      fix: "Mount the Workspace Sources that hold the evidence that the prompt asks for, or change the prompt.",
-    },
-    AGENT_R0868: {
-      ...dynamicError,
-      fix: "Give each trigger a non-empty name, such as \"review-pr\".",
-    },
-    AGENT_R0869: {
-      ...dynamicError,
-      fix: "Name each trigger with a letter followed by letters, digits, -, or _, such as \"review-pr\".",
-    },
-    AGENT_R0870: {
-      ...dynamicError,
-      fix: "Give each trigger of the Channel that the message names a different name, or list that Channel only once in defineAgent({ channels }).",
-    },
-    AGENT_R0871: {
-      ...dynamicError,
-      fix: "Use a trigger id that a Channel of this Agent defines, such as \"slack.message\".",
-    },
-    AGENT_B0002: {
-      ...dynamicError,
-      fix: "Rename one of the two Agent files that the message names. ViteHub takes the Agent name from the file path under server/agents/ or from the name of a `*.agent.ts` file.",
-    },
-    AGENT_B0005: {
-      ...dynamicError,
-      fix: "Set `vitehub({ agent: { providers: { state: { url } } } })` to a remote libSQL URL, such as a `libsql://` URL, with `authToken` when the database needs one.",
-    },
-    AGENT_B0006: {
-      ...dynamicError,
-      fix: "Give each of the two routes that the message names its own path. Change `inspection` or the alias path in `vitehub({ agent: { routes } })`, or move the app route to another path.",
-    },
-    AGENT_B0016: {
-      ...dynamicError,
-      fix: "Put `[agent]` in the inspection route, such as `vitehub({ agent: { routes: { inspection: \"/_vitehub/agents/[agent]/inspection\" } } })`, or set `inspection: true` to use that default route.",
-    },
-    AGENT_B0017: dynamicError,
-    AGENT_B0022: {
-      ...dynamicError,
-      fix: "Build the app for the Node host with `vitehub({ host: \"node\" })`, or remove the process host preset from the Agents that the message names.",
-    },
-    AGENT_B0023: {
-      ...dynamicError,
-      fix: "Set `driver` in `vitehub({ agent: { providers: { state } } })` to `\"auto\"`, `\"sqlite\"`, or `\"libsql\"`, or remove `driver` to use `\"auto\"`.",
-    },
-    AGENT_B0024: {
-      ...dynamicError,
-      fix: "Write `channels` in `defineAgent()`, and `path` and `aliases` in the Channel adapter, as string literals or same-module `const` values, and correct any syntax error in the file that the message names. ViteHub reads these files without running them.",
-    },
+    AGENT_R0727: withFix("Pass a non-empty run id to the Agent Run Events call."),
+    AGENT_R0728: withFix("Pass an event object with a non-empty type, such as { type: \"progress\" }."),
+    AGENT_R0729: withFix("Make the defineAgentRunEvents({ store }) store have append(), read(), and subscribe() functions."),
+    AGENT_R0730: withFix("Pass defineAgentRunEvents() an object with a store."),
+    AGENT_R0731: withFix("Pass defineAgent({ runEvents }) the value that defineAgentRunEvents() returns."),
+    AGENT_R0732: withFix("Set createProcessAgentCapacity({ concurrency }) to a positive integer, such as 4."),
+    AGENT_R0733: withFix("Set createProcessAgentCapacity({ fallbackConcurrency }) to an integer from 0 to concurrency."),
+    AGENT_R0734: withFix("Set createProcessAgentCapacity({ intervalMs }) to a number from 100 to 2147483647."),
+    AGENT_R0735: withFix("Set createProcessAgentCapacity({ rampUp }) to a positive integer, such as 1."),
+    AGENT_R0736: withFix("Set createProcessAgentCapacity({ sampleTimeoutMs }) to a positive number no greater than 2147483647."),
+    AGENT_R0737: withFix("Set createProcessAgentCapacity({ memory: { perInvocationBytes } }) to a positive number of bytes."),
+    AGENT_R0738: withFix("Set createProcessAgentCapacity({ memory }) reserveBytes and serviceReserveBytes to zero or a positive number of bytes."),
+    AGENT_R0739: withFix("Pass createProcessAgentCapacity({ sample }) a function, or remove sample."),
+    AGENT_R0740: withFix("Set createProcessAgentCapacity() cpu.pausePressure and memory.pausePressure to a number from 0 to 1."),
+    AGENT_R0741: withFix("Set createProcessAgentCapacity() cpu.resumePressure and memory.resumePressure to a number from 0 to the pausePressure of the same option."),
+    AGENT_R0744: withFix("Return only JSON values from the Agent, such as strings, numbers, arrays, and plain objects. Convert a Date with toISOString()."),
+    AGENT_R0745: withFix("Throw an Error object, not a string or another value, from the Agent, its tools, and its Driver. Read error.cause for the value that was thrown."),
+    AGENT_R0746: withFix("Throw an Error that is not frozen from the Agent, its tools, and its Driver. Read error.cause for the original error."),
+    AGENT_R0747: withFix("Keep the Agent Invocations store that recorded the Channel delivery. If you changed or cleared it, start a new Invocation from the Channel."),
+    AGENT_R0768: withFix("Set route maxBodyBytes to a positive integer no greater than 10 MiB (10485760), or remove it to use 1 MiB."),
+    AGENT_R0769: withFix("Make the chat trigger return a ReadableStream of UI message parts or a Response with a body."),
+    AGENT_R0770: withFix("Check the webhook timeout of the Channel platform. It closed the response before the Agent finished, so return the response before that timeout."),
+    AGENT_R0771: withFix("Check the webhook timeout of the Channel platform. It closed the response before the Agent finished, so return the response before that timeout."),
+    AGENT_R0772: withFix("Make the get() of your Channel State adapter return the string that setIfNotExists() stored for the same key."),
+    AGENT_R0773: withFix("Set webhook.concurrencyLimit in the trigger result to a positive integer, such as 1."),
+    AGENT_R0774: channelStateUnavailable,
+    AGENT_R0775: channelStateUnavailable,
+    AGENT_R0776: withFix("Fix the webhook option that the message names: webhook.debounce needs a non-empty key and a delayMs of 0 or more and does not work with busy: \"steer\", concurrencyTtlMs needs a positive number, and ackTimeoutMs needs 0 or more or false."),
+    AGENT_R0777: channelStateUnavailable,
+    AGENT_R0778: withFix("Run this Agent inline, without a durable Workflow runtime, while it has queued webhook deliveries, or clear those deliveries from the webhook State."),
+    AGENT_R0779: withFix("Keep the webhook trigger that the message names in the Agent Definition until its queued deliveries finish, or clear those deliveries from the webhook State."),
+    AGENT_R0780: withFix("Make the webhook trigger return an invocation, not a handled Response, for a request that it marked with webhook.rehydrate."),
+    AGENT_R0781: withFix("Keep webhook.rehydrate in the webhook trigger result while deliveries that need it are queued."),
+    AGENT_R0782: withFix("Make the webhook trigger return the same webhook.deliveryId each time it reads the same request."),
+    AGENT_R0783: channelStateUnavailable,
+    AGENT_R0784: providerFailure,
+    AGENT_R0785: providerFailure,
+    AGENT_R0786: providerFailure,
+    AGENT_R0787: stateDisconnected,
+    AGENT_R0788: channelStateUnavailable,
+    AGENT_R0789: withFix("Read the message for why the steered message failed, then send it again. `vitehub agent invocations` lists the failed Invocation."),
+    AGENT_R0790: channelStateUnavailable,
+    AGENT_R0791: channelStateUnavailable,
+    AGENT_R0792: channelStateUnavailable,
+    AGENT_R0793: channelStateUnavailable,
+    AGENT_R0794: channelStateUnavailable,
+    AGENT_R0795: channelStateUnavailable,
+    AGENT_R0796: channelStateUnavailable,
+    AGENT_R0797: channelStateUnavailable,
+    AGENT_R0798: channelStateUnavailable,
+    AGENT_R0799: channelStateUnavailable,
+    AGENT_R0800: withFix("Read the message for why the steered message failed, then send it again. `vitehub agent invocations` lists the failed Invocation."),
+    AGENT_R0801: channelStateUnavailable,
+    AGENT_R0802: channelStateUnavailable,
+    AGENT_R0803: channelStateFailureWithCause,
+    AGENT_R0804: channelStateUnavailable,
+    AGENT_R0805: withFix("Keep the Chat adapter of this Channel in the Agent Definition until its queued deliveries finish."),
+    AGENT_R0806: withFix("Check that the bot can post in this thread of the Chat platform, and raise defineAgent({ messages: { timeout } }) if the platform answers slowly."),
+    AGENT_R0807: channelStateUnavailable,
+    AGENT_R0808: channelStateUnavailable,
+    AGENT_R0809: withFix("Keep the Agent Invocations store that recorded the Channel delivery. If you changed or cleared it, the delivery cannot settle, so send the message again."),
+    AGENT_R0810: channelStateUnavailable,
+    AGENT_R0811: channelStateUnavailable,
+    AGENT_R0812: channelStateUnavailable,
+    AGENT_R0813: channelStateUnavailable,
+    AGENT_R0814: withFix("Send a text attachment of 8 MiB (8388608 bytes) or less."),
+    AGENT_R0815: withFix("Send a text attachment of 8 MiB (8388608 bytes) or less."),
+    AGENT_R0816: withFix("Make the attachment fetchData() in the Chat adapter return a Blob, ArrayBuffer, Uint8Array, or string."),
+    AGENT_R0817: withFix("Read error.cause for the error of the attachment fetchData() in the Chat adapter. A retry helps only for network errors."),
+    AGENT_R0818: withFix("Use a Chat adapter whose posted messages have a delete() function, so ViteHub can remove the placeholder of a stopped answer."),
+    AGENT_R0819: withFix("Check that the bot may delete its own messages in this Chat platform thread. Read error.cause for the platform error."),
+    AGENT_R0820: withFix("Send the message again. If it fails again, check that every server instance uses the same durable Channel State and raise defineAgent({ messages: { timeout } }) if the Agent needs more time."),
+    AGENT_R0821: withFix("Give the Channel a durable State, such as createLibsqlAgentState(), or use the State provider of the generated host."),
+    AGENT_R0822: channelStateUnavailable,
+    AGENT_R0823: channelStateUnavailable,
+    AGENT_R0824: channelStateUnavailable,
+    AGENT_R0825: channelStateUnavailable,
+    AGENT_R0826: channelStateUnavailable,
+    AGENT_R0827: channelStateUnavailable,
+    AGENT_R0828: channelStateUnavailable,
+    AGENT_R0829: workflowUnavailable,
+    AGENT_R0830: workflowUnavailable,
+    AGENT_R0831: workflowUnavailable,
+    AGENT_R0832: workflowUnavailable,
+    AGENT_R0833: channelStateFailureWithCause,
+    AGENT_R0834: channelStateUnavailable,
+    AGENT_R0835: channelStateFailureWithCause,
+    AGENT_R0836: channelStateFailureWithCause,
+    AGENT_R0837: withFix("Make the history iterator of the Channel adapter return { done, value } results."),
+    AGENT_R0839: withFix("Use a Chat adapter that handles webhooks for this Channel, or use its polling or gateway route."),
+    AGENT_R0840: withFix("Set the Channel route to true or to an object of chat route options, or remove route."),
+    AGENT_R0841: withFix("Set route on only one Channel of the Agent, or create one chat route per Channel."),
+    AGENT_R0843: channelStateUnavailable,
+    AGENT_R0844: withFix("Open the Agent Invocation in the Console or run vitehub agent invocations to read why the Agent Workflow failed, then send the message again."),
+    AGENT_R0845: withFix("Update the chat package (Chat SDK) to a version whose Chat has initialize(), or use a webhook route for this Channel."),
+    AGENT_R0846: withFix("Make the adapter option of the Telegram polling Channel return a Chat adapter, such as the Telegram adapter with its bot token."),
+    AGENT_R0847: withFix("Add the CHAT_STATE Durable Object binding to the Cloudflare Worker, or pass namespace to the Cloudflare Agent State."),
+    AGENT_R0848: stateDisconnected,
+    AGENT_R0849: withFix("Use letters, digits, and underscores in the SQLite Agent State tablePrefix, starting with a letter or underscore, and lowercase letters, digits, and underscores in extension names."),
+    AGENT_R0850: withFix("Pass a driver to the SQLite Agent State, or use createLibsqlAgentState({ url })."),
+    AGENT_R0851: stateDisconnected,
+    AGENT_R0852: withFix("Pass url or client to createLibsqlAgentState(), such as createLibsqlAgentState({ url: \"file:.data/agent-state.db\" })."),
+    AGENT_R0853: stateDisconnected,
+    AGENT_R0854: stateDisconnected,
+    AGENT_R0855: withFix("Pass createLibsqlAgentState({ client }) a libSQL client that has transaction(), such as the client of @libsql/client, or pass url."),
+    AGENT_R0856: providerFailure,
+    AGENT_R0857: providerFailure,
+    AGENT_R0858: withFix("Make the Agent result have toUIMessageStream(), return an async iterable or text, or use another stream output than \"ui-message-stream\"."),
+    AGENT_R0859: withFix("Send less binary data in telemetry attributes, such as smaller Blob or Uint8Array values."),
+    AGENT_R0860: withFix("Send only real Blob values in telemetry attributes."),
+    AGENT_R0861: withFix("Send only real File values in telemetry attributes."),
+    AGENT_R0862: withFix("Send less telemetry data in one batch, such as fewer or smaller attributes. One OTLP/HTTP JSON request can be at most 4 MiB."),
+    AGENT_R0863: withFix("Check that otlp({ endpoint }) points to an OTLP/HTTP JSON collector that the server can reach. ViteHub tried 3 times. Read error.cause for the network error."),
+    AGENT_R0864: withFix("Check that otlp({ endpoint }) points to an OTLP/HTTP JSON collector that the server can reach. The collector answered with a body that is not JSON."),
+    AGENT_R0865: withFix("Read the collector logs for the rejected spans or log records, and check that the collector accepts their attributes."),
+    AGENT_R0866: withFix("Check that otlp({ endpoint }) points to an OTLP/HTTP JSON collector that the server can reach. Check the headers and the token of the collector. ViteHub retries 429, 502, 503, and 504 answers."),
+    AGENT_R0867: withFix("Mount the Workspace Sources that hold the evidence that the prompt asks for, or change the prompt."),
+    AGENT_R0868: withFix("Give each trigger a non-empty name, such as \"review-pr\"."),
+    AGENT_R0869: withFix("Name each trigger with a letter followed by letters, digits, -, or _, such as \"review-pr\"."),
+    AGENT_R0870: withFix("Give each trigger of the Channel that the message names a different name, or list that Channel only once in defineAgent({ channels })."),
+    AGENT_R0871: withFix("Use a trigger id that a Channel of this Agent defines, such as \"slack.message\"."),
+    AGENT_B0002: withFix("Rename one of the two Agent files that the message names. ViteHub takes the Agent name from the file path under server/agents/ or from the name of a `*.agent.ts` file."),
+    AGENT_B0005: withFix("Set `vitehub({ agent: { providers: { state: { url } } } })` to a remote libSQL URL, such as a `libsql://` URL, with `authToken` when the database needs one."),
+    AGENT_B0006: withFix("Give each of the two routes that the message names its own path. Change `inspection` or the alias path in `vitehub({ agent: { routes } })`, or move the app route to another path."),
+    AGENT_B0016: withFix("Put `[agent]` in the inspection route, such as `vitehub({ agent: { routes: { inspection: \"/_vitehub/agents/[agent]/inspection\" } } })`, or set `inspection: true` to use that default route."),
+    AGENT_B0017: { why: diagnosticMessage },
+    AGENT_B0022: withFix("Build the app for the Node host with `vitehub({ host: \"node\" })`, or remove the process host preset from the Agents that the message names."),
+    AGENT_B0023: withFix("Set `driver` in `vitehub({ agent: { providers: { state } } })` to `\"auto\"`, `\"sqlite\"`, or `\"libsql\"`, or remove `driver` to use `\"auto\"`."),
+    AGENT_B0024: withFix("Write `channels` in `defineAgent()`, and `path` and `aliases` in the Channel adapter, as string literals or same-module `const` values, and correct any syntax error in the file that the message names. ViteHub reads these files without running them."),
     AGENT_FORMS_INVALID: {
       why: ({ problem }: { problem: string }) => `[vitehub] forms() has an invalid form. ${problem}`,
       fix: "Pass forms by name, such as `forms({ expense })`, where each value is a defineForm() result, a Standard Schema object, or `{ form, title }`.",
@@ -3432,210 +1267,57 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: ({ id }: { id: string }) => `[vitehub] Agent Invocation ${JSON.stringify(id)} was interrupted while its Driver ran, and ViteHub did not run the Driver again. A second run could repeat model calls and tool side effects.`,
       fix: "Start a new turn. Before you do, check the work that the interrupted Driver did, such as tool calls with side effects. The journal record and its observations show how far it got.",
     },
-    AGENT_R0872: {
-      ...dynamicError,
-      fix: "Keep the Agent Dev Loop client connected until the Invocation ends, then run the request again.",
-    },
-    AGENT_R0873: {
-      ...dynamicError,
-      fix: "Keep the Agent Dev Loop client connected until the command ends, then run the command again.",
-    },
-    AGENT_R0874: {
-      ...dynamicError,
-      fix: "Use a Workspace store provider that this dev server installs, such as \"github\", in the store option of the Workspace Definition.",
-    },
-    AGENT_R0875: {
-      ...dynamicError,
-      fix: "Use a Capability CLI name that a Capability of this Agent defines.",
-    },
-    AGENT_R0876: {
-      ...dynamicError,
-      fix: "Give the Agent a Workspace in defineAgent({ workspace }) before you run Dev Loop commands.",
-    },
-    AGENT_R0877: {
-      ...dynamicError,
-      fix: "Pass a longer timeout in the Agent Dev Loop request, or 0 to wait with no limit, or give the Agent less work.",
-    },
-    AGENT_R0878: {
-      ...dynamicError,
-      fix: "Give the Workspace reference a non-empty name, such as the file name of the Workspace Definition without .ts.",
-    },
-    AGENT_R0879: {
-      ...dynamicError,
-      fix: "Remove the options that the message names from the Workspace reference, or put them in the Workspace Definition.",
-    },
-    AGENT_R0880: {
-      ...dynamicError,
-      fix: "Pass defineWorkspace() an object, such as defineWorkspace({ sources }).",
-    },
-    AGENT_R0881: {
-      ...dynamicError,
-      fix: "Remove name from defineWorkspace(). ViteHub takes the Workspace name from the file name, so rename the file instead.",
-    },
-    AGENT_R0882: {
-      ...dynamicError,
-      fix: "Remove the defineWorkspace() options that the message names, and give materialize one of the values that the message lists.",
-    },
-    AGENT_R0883: {
-      ...dynamicError,
-      fix: "Give the Workspace Source that a Capability contributes a key that the Workspace Definition does not use, or remove one of the two Sources.",
-    },
-    AGENT_R0885: {
-      ...dynamicError,
-      fix: "Rename the Workspace binding \"sources\". To show Sources to the model, use ::source blocks in the Driver instructions.",
-    },
-    AGENT_R0886: {
-      ...dynamicError,
-      fix: "Rename the Workspace binding that the message names to letters, digits, _, $, and -, with dots between parts, such as \"repo.name\".",
-    },
-    AGENT_R0887: {
-      ...dynamicError,
-      fix: "Give the Agent a Workspace that this binding can read, or make the binding a string, number, boolean, or null.",
-    },
-    AGENT_R0888: {
-      ...dynamicError,
-      fix: "Make the Workspace binding that the message names a string, number, boolean, null, or { path }.",
-    },
-    AGENT_R0926: {
-      ...dynamicError,
-      fix: "Set title({ timeoutMs }) to an integer from 1 to 2147483647, or remove it.",
-    },
-    AGENT_R0927: {
-      ...dynamicError,
-      fix: "Set title({ reasoningEffort }) to a non-empty value that the model supports, such as \"low\", or remove it.",
-    },
-    AGENT_R0934: {
-      ...dynamicError,
-      fix: "Pass replayChannel() or vitehub channels replay a label of 1 to 512 characters, a positive integer limit, a non-empty cursor, a query object, and only the options that the message names.",
-    },
-    AGENT_R0935: {
-      ...dynamicError,
-      fix: "Change the history query that the message names so that the history of the Channel adapter accepts it.",
-    },
-    AGENT_R0936: {
-      ...dynamicError,
-      fix: "Pass the cursor from the last replay result, and make the history of the Channel adapter return a new cursor for each page.",
-    },
-    AGENT_R0970: {
-      ...dynamicError,
-      fix: "Give defineAgent({ driver: { requirements } }) a list of command names, and a launch resolver when driver.launch is set. A message about a cancellation request means that someone cancelled the Invocation, so start a new one if you need it.",
-    },
-    AGENT_R0971: {
-      ...dynamicError,
-      fix: "Set defineAgent({ driver: { toolchain } }) to \"project\" or an object with node, packageManager, or fallbackNode. For vitehub agent invocations, check that --url points to a running ViteHub app that uses the same vite-hub version.",
-    },
-    AGENT_R0972: {
-      ...dynamicError,
-      fix: "Move driver.toolchain to sandbox.toolchain when the Agent has a sandbox. For vitehub agent invocations cancel, start the Vite dev server first and read the HTTP error in the message.",
-    },
-    AGENT_R0973: {
-      ...dynamicError,
-      fix: "Check that the Agent Invocations store answers within its storeTimeoutMs, or set defineAgentInvocations({ enforcement: \"best-effort\" }). Run the Invocation again when the store is fast again.",
-    },
-    AGENT_R0974: {
-      ...dynamicError,
-      fix: "Call invocations.cancel(id) again and read its result, and check that the Agent Invocations store answers fast.",
-    },
-    AGENT_R0976: {
-      ...dynamicError,
-      fix: "Use a gateway that serves this Driver, set its baseURL for the Driver, set driver.model when the message asks for it, remove driver.gateway from a Driver that signs in to its own service, or use chatgpt() only with codexDriver() or a model-backed Driver, as the message shows.",
-    },
-    AGENT_R0979: {
-      ...dynamicError,
-      fix: "Remove the variables that the message names from driver.env, because driver.gateway sets them.",
-    },
-    AGENT_R0981: {
-      ...dynamicError,
-      fix: "Name only MCP servers that mcp({ servers }) defines in mcp({ toolOverrides }).",
-    },
-    AGENT_R0982: {
-      ...dynamicError,
-      fix: "Name only tools that the MCP server lists in mcp({ toolOverrides }), or remove the override.",
-    },
-    AGENT_R0983: {
-      ...dynamicError,
-      fix: "Give each mcp({ toolOverrides }) input schema a plain JSON Schema object with type: \"object\", without transforms.",
-    },
-    AGENT_R0924: {
-      ...dynamicError,
-      fix: "Remove --append-system-prompt-file from the Claude launchArgs and put its content in driver.instructions, or remove title({ reasoningEffort }) when the Driver is not Codex.",
-    },
-    AGENT_R0925: {
-      ...dynamicError,
-      fix: "Set title({ model }) to a non-empty model id, or remove it.",
-    },
-    AGENT_R0950: {
-      ...dynamicError,
-      fix: "Remove the file that the message names from sandbox.home.files. The provider Driver writes it.",
-    },
-    AGENT_R0951: {
-      ...dynamicError,
-      fix: "Use a Sandbox runtime that can run long processes, such as trusted-host or crabbox, in defineAgent({ sandbox }).",
-    },
-    AGENT_R0952: {
-      ...dynamicError,
-      fix: "Check that the Sandbox runtime sets HOME to an absolute path, or set it in sandbox.env.",
-    },
-    AGENT_R0953: {
-      ...dynamicError,
-      fix: "Run the Invocation again. If it fails again, check that the Sandbox network allows the relay connection of the provider Driver.",
-    },
-    AGENT_R0954: {
-      ...dynamicError,
-      fix: "Pass defineAgent({ sandbox }) a Sandbox Definition with a runtime.",
-    },
-    AGENT_R0955: {
-      ...dynamicError,
-      fix: "Use codexDriver() or claudeCodeDriver() as the driver of an Agent with a sandbox.",
-    },
-    AGENT_R0956: {
-      ...dynamicError,
-      fix: "Remove driver.launch from an Agent with a sandbox. The Sandbox starts the provider.",
-    },
-    AGENT_R0957: {
-      ...dynamicError,
-      fix: "Remove driver.credentials and driver.credentialProfile, and write the provider credentials with sandbox.home.files or sandbox.env.",
-    },
-    AGENT_R0958: {
-      ...dynamicError,
-      fix: "Remove the Workspace from an Agent with a sandbox, and use sandbox.checkout or sandbox.cwd for the working tree.",
-    },
-    AGENT_R0959: {
-      ...dynamicError,
-      fix: "Run an Agent with a sandbox on a Node.js host, not on Workers or Deno.",
-    },
-    AGENT_R0960: {
-      ...dynamicError,
-      fix: "Install the browser in the Sandbox and use browser() with a Sandbox runtime, or remove the managed browser() from the Agent with a sandbox.",
-    },
-    AGENT_R0961: {
-      ...dynamicError,
-      fix: "Use a Sandbox runtime that shares the ViteHub network, such as trusted-host or crabbox with network: \"direct\", or remove the Capability tools.",
-    },
-    AGENT_R0962: {
-      ...dynamicError,
-      fix: "Send no image attachments to an Agent with a sandbox, or remove the sandbox.",
-    },
-    AGENT_R0963: {
-      ...dynamicError,
-      fix: "Run an Agent with a sandbox on Linux or macOS.",
-    },
-    AGENT_R0932: {
-      ...dynamicError,
-      fix: "Configure Agent Invocations or the Console, or pass force to the replay. Use an Agent Invocation store that has delete() and prune(), such as a ViteHub store.",
-    },
-    AGENT_R0933: {
-      ...dynamicError,
-      fix: "Pass the history trigger when the Channel has more than one trigger, and give the value that the message names a non-empty string of at most 512 characters.",
-    },
-    AGENT_R0929: {
-      ...dynamicError,
-      fix: "Rename the Channel message method that the message names, because channel, data, and kind are reserved, or pass prune({ olderThanMs }) a non-negative safe integer.",
-    },
-    AGENT_R0938: {
-      ...dynamicError,
-      fix: "Set defineAgent({ driver: { cwd } }) to the path or resolver of an existing directory. For a Gmail response, check the Gmail API scopes of the OAuth client and run again.",
-    },
+    AGENT_R0872: withFix("Keep the Agent Dev Loop client connected until the Invocation ends, then run the request again."),
+    AGENT_R0873: withFix("Keep the Agent Dev Loop client connected until the command ends, then run the command again."),
+    AGENT_R0874: withFix("Use a Workspace store provider that this dev server installs, such as \"github\", in the store option of the Workspace Definition."),
+    AGENT_R0875: withFix("Use a Capability CLI name that a Capability of this Agent defines."),
+    AGENT_R0876: withFix("Give the Agent a Workspace in defineAgent({ workspace }) before you run Dev Loop commands."),
+    AGENT_R0877: withFix("Pass a longer timeout in the Agent Dev Loop request, or 0 to wait with no limit, or give the Agent less work."),
+    AGENT_R0878: withFix("Give the Workspace reference a non-empty name, such as the file name of the Workspace Definition without .ts."),
+    AGENT_R0879: withFix("Remove the options that the message names from the Workspace reference, or put them in the Workspace Definition."),
+    AGENT_R0880: withFix("Pass defineWorkspace() an object, such as defineWorkspace({ sources })."),
+    AGENT_R0881: withFix("Remove name from defineWorkspace(). ViteHub takes the Workspace name from the file name, so rename the file instead."),
+    AGENT_R0882: withFix("Remove the defineWorkspace() options that the message names, and give materialize one of the values that the message lists."),
+    AGENT_R0883: withFix("Give the Workspace Source that a Capability contributes a key that the Workspace Definition does not use, or remove one of the two Sources."),
+    AGENT_R0885: withFix("Rename the Workspace binding \"sources\". To show Sources to the model, use ::source blocks in the Driver instructions."),
+    AGENT_R0886: withFix("Rename the Workspace binding that the message names to letters, digits, _, $, and -, with dots between parts, such as \"repo.name\"."),
+    AGENT_R0887: withFix("Give the Agent a Workspace that this binding can read, or make the binding a string, number, boolean, or null."),
+    AGENT_R0888: withFix("Make the Workspace binding that the message names a string, number, boolean, null, or { path }."),
+    AGENT_R0926: withFix("Set title({ timeoutMs }) to an integer from 1 to 2147483647, or remove it."),
+    AGENT_R0927: withFix("Set title({ reasoningEffort }) to a non-empty value that the model supports, such as \"low\", or remove it."),
+    AGENT_R0934: withFix("Pass replayChannel() or vitehub channels replay a label of 1 to 512 characters, a positive integer limit, a non-empty cursor, a query object, and only the options that the message names."),
+    AGENT_R0935: withFix("Change the history query that the message names so that the history of the Channel adapter accepts it."),
+    AGENT_R0936: withFix("Pass the cursor from the last replay result, and make the history of the Channel adapter return a new cursor for each page."),
+    AGENT_R0970: withFix("Give defineAgent({ driver: { requirements } }) a list of command names, and a launch resolver when driver.launch is set. A message about a cancellation request means that someone cancelled the Invocation, so start a new one if you need it."),
+    AGENT_R0971: withFix("Set defineAgent({ driver: { toolchain } }) to \"project\" or an object with node, packageManager, or fallbackNode. For vitehub agent invocations, check that --url points to a running ViteHub app that uses the same vite-hub version."),
+    AGENT_R0972: withFix("Move driver.toolchain to sandbox.toolchain when the Agent has a sandbox. For vitehub agent invocations cancel, start the Vite dev server first and read the HTTP error in the message."),
+    AGENT_R0973: withFix("Check that the Agent Invocations store answers within its storeTimeoutMs, or set defineAgentInvocations({ enforcement: \"best-effort\" }). Run the Invocation again when the store is fast again."),
+    AGENT_R0974: withFix("Call invocations.cancel(id) again and read its result, and check that the Agent Invocations store answers fast."),
+    AGENT_R0976: withFix("Use a gateway that serves this Driver, set its baseURL for the Driver, set driver.model when the message asks for it, remove driver.gateway from a Driver that signs in to its own service, or use chatgpt() only with codexDriver() or a model-backed Driver, as the message shows."),
+    AGENT_R0979: withFix("Remove the variables that the message names from driver.env, because driver.gateway sets them."),
+    AGENT_R0981: withFix("Name only MCP servers that mcp({ servers }) defines in mcp({ toolOverrides })."),
+    AGENT_R0982: withFix("Name only tools that the MCP server lists in mcp({ toolOverrides }), or remove the override."),
+    AGENT_R0983: withFix("Give each mcp({ toolOverrides }) input schema a plain JSON Schema object with type: \"object\", without transforms."),
+    AGENT_R0924: withFix("Remove --append-system-prompt-file from the Claude launchArgs and put its content in driver.instructions, or remove title({ reasoningEffort }) when the Driver is not Codex."),
+    AGENT_R0925: withFix("Set title({ model }) to a non-empty model id, or remove it."),
+    AGENT_R0950: withFix("Remove the file that the message names from sandbox.home.files. The provider Driver writes it."),
+    AGENT_R0951: withFix("Use a Sandbox runtime that can run long processes, such as trusted-host or crabbox, in defineAgent({ sandbox })."),
+    AGENT_R0952: withFix("Check that the Sandbox runtime sets HOME to an absolute path, or set it in sandbox.env."),
+    AGENT_R0953: withFix("Run the Invocation again. If it fails again, check that the Sandbox network allows the relay connection of the provider Driver."),
+    AGENT_R0954: withFix("Pass defineAgent({ sandbox }) a Sandbox Definition with a runtime."),
+    AGENT_R0955: withFix("Use codexDriver() or claudeCodeDriver() as the driver of an Agent with a sandbox."),
+    AGENT_R0956: withFix("Remove driver.launch from an Agent with a sandbox. The Sandbox starts the provider."),
+    AGENT_R0957: withFix("Remove driver.credentials and driver.credentialProfile, and write the provider credentials with sandbox.home.files or sandbox.env."),
+    AGENT_R0958: withFix("Remove the Workspace from an Agent with a sandbox, and use sandbox.checkout or sandbox.cwd for the working tree."),
+    AGENT_R0959: withFix("Run an Agent with a sandbox on a Node.js host, not on Workers or Deno."),
+    AGENT_R0960: withFix("Install the browser in the Sandbox and use browser() with a Sandbox runtime, or remove the managed browser() from the Agent with a sandbox."),
+    AGENT_R0961: withFix("Use a Sandbox runtime that shares the ViteHub network, such as trusted-host or crabbox with network: \"direct\", or remove the Capability tools."),
+    AGENT_R0962: withFix("Send no image attachments to an Agent with a sandbox, or remove the sandbox."),
+    AGENT_R0963: withFix("Run an Agent with a sandbox on Linux or macOS."),
+    AGENT_R0932: withFix("Configure Agent Invocations or the Console, or pass force to the replay. Use an Agent Invocation store that has delete() and prune(), such as a ViteHub store."),
+    AGENT_R0933: withFix("Pass the history trigger when the Channel has more than one trigger, and give the value that the message names a non-empty string of at most 512 characters."),
+    AGENT_R0929: withFix("Rename the Channel message method that the message names, because channel, data, and kind are reserved, or pass prune({ olderThanMs }) a non-negative safe integer."),
+    AGENT_R0938: withFix("Set defineAgent({ driver: { cwd } }) to the path or resolver of an existing directory. For a Gmail response, check the Gmail API scopes of the OAuth client and run again."),
     AGENT_R0001: {
       why: ({ name, available }: { name: string, available: string[] }) => formatUnknownAgentMessage(name, available, { prefix: true }),
       fix: "Use a discovered Agent name. Check the Agent Definition and the ViteHub Agent plugin configuration.",
@@ -3696,102 +1378,33 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: ({ requested, actual }: { requested: string; actual: string }) => `[vitehub] SQLite journal mode ${requested} was requested, but the VFS retained ${actual}.`,
       fix: "Use a local VFS that supports the requested journal mode. Set journalMode to delete for volumes that support rollback journaling only.",
     },
-    AGENT_R0941: {
-      ...dynamicError,
-      fix: "Set the Forge credentials that the message names in Server Env, such as VITEHUB_GITHUB_TOKEN.",
-    },
-    AGENT_R0942: {
-      ...dynamicError,
-      fix: "Add the repository to forge({ repositories }), or use a repository from that list.",
-    },
-    AGENT_R0943: {
-      ...dynamicError,
-      fix: "Set forge({ repositories }), or run the Agent in a pull request of the same forge, and pass repository when repositories lists more than one.",
-    },
-    AGENT_R0944: {
-      ...dynamicError,
-      fix: "Check that the Forge token can read the repository and that the forge supports the operation that the message names. Read only text files with the Forge file tool.",
-    },
-    AGENT_R0945: {
-      ...dynamicError,
-      fix: "Call the Forge tool that the message names with input that matches its schema.",
-    },
-    AGENT_R0998: {
-      ...dynamicError,
-      fix: "Call sandbox_exec with input that matches its schema, as the message shows.",
-    },
-    AGENT_R0999: {
-      ...dynamicError,
-      fix: "Call sandbox_exec with input that matches its schema, as the message shows.",
-    },
-    AGENT_R1000: {
-      ...dynamicError,
-      fix: "Call sandbox_exec with input that matches its schema, as the message shows.",
-    },
-    AGENT_R1001: {
-      ...dynamicError,
-      fix: "Call sandbox_exec with input that matches its schema, as the message shows.",
-    },
-    AGENT_R1002: {
-      ...dynamicError,
-      fix: "Call sandbox_exec without PATH, NODE_OPTIONS, NODE_PATH, or loader variables in env.",
-    },
-    AGENT_R1003: {
-      ...dynamicError,
-      fix: "Call sandbox_exec with input that matches its schema, as the message shows.",
-    },
-    AGENT_R1004: {
-      ...dynamicError,
-      fix: "Call sandbox_exec with input that matches its schema, as the message shows.",
-    },
+    AGENT_R0941: withFix("Set the Forge credentials that the message names in Server Env, such as VITEHUB_GITHUB_TOKEN."),
+    AGENT_R0942: withFix("Add the repository to forge({ repositories }), or use a repository from that list."),
+    AGENT_R0943: withFix("Set forge({ repositories }), or run the Agent in a pull request of the same forge, and pass repository when repositories lists more than one."),
+    AGENT_R0944: withFix("Check that the Forge token can read the repository and that the forge supports the operation that the message names. Read only text files with the Forge file tool."),
+    AGENT_R0945: withFix("Call the Forge tool that the message names with input that matches its schema."),
+    AGENT_R0998: invalidSandboxExecInput,
+    AGENT_R0999: invalidSandboxExecInput,
+    AGENT_R1000: invalidSandboxExecInput,
+    AGENT_R1001: invalidSandboxExecInput,
+    AGENT_R1002: withFix("Call sandbox_exec without PATH, NODE_OPTIONS, NODE_PATH, or loader variables in env."),
+    AGENT_R1003: invalidSandboxExecInput,
+    AGENT_R1004: invalidSandboxExecInput,
     AGENT_R1005: {
       why: ({ trigger }: { trigger: string }) => `[vitehub] Channel trigger "${trigger}" declares durableState: true, but it ran without the Channel's State.`,
       fix: "Run the trigger through the Channel's webhook route, its webhook queue or context.dispatch(), and give the Agent a durable state provider.",
     },
-    AGENT_R1007: {
-      ...dynamicError,
-      fix: "Set defineAgent({ messages: { loading } }) without delivery: \"manual\" when you use messages.allowSilentReply, or remove allowSilentReply.",
-    },
-    AGENT_R1011: {
-      ...dynamicError,
-      fix: "Pass content() the Content runtime that defineContent() returns, with at least one collection.",
-    },
-    AGENT_R1012: {
-      ...dynamicError,
-      fix: "Use a collection name that server/content.ts defines, as the message lists.",
-    },
-    AGENT_R1013: {
-      ...dynamicError,
-      fix: "Set driver.gateway to typesafe(), vercel(), or cloudflare() from @vite-hub/gateways, so Jev questions can run.",
-    },
-    AGENT_R1027: {
-      ...dynamicError,
-      fix: "Use maxAge or maxRecords in agent.invocations.retention on D1, or set agent.invocations.databaseUrl to a SQLite file.",
-    },
-    AGENT_R1028: {
-      ...dynamicError,
-      fix: "Add the D1 binding that the message names to the Worker, or set agent.invocations.databaseUrl.",
-    },
-    AGENT_R1030: {
-      ...dynamicError,
-      fix: "Set database in vitehub(), and run the Agent in the ViteHub server.",
-    },
-    AGENT_R1031: {
-      ...dynamicError,
-      fix: "Run the Agent in the ViteHub server, so the default journal knows the project root, or set agent.invocations to false.",
-    },
-    AGENT_R1033: {
-      ...dynamicError,
-      fix: "Call getAgentInvocations() in the ViteHub server of an app with Agents, and do not set agent.invocations to false.",
-    },
-    AGENT_R1034: {
-      ...dynamicError,
-      fix: "Set inputCommands({ debug }) to true or false.",
-    },
-    AGENT_R1035: {
-      ...dynamicError,
-      fix: "Use db.batch() for atomic writes to the D1 Agent Invocation journal, not db.transaction().",
-    },
+    AGENT_R1007: withFix("Set defineAgent({ messages: { loading } }) without delivery: \"manual\" when you use messages.allowSilentReply, or remove allowSilentReply."),
+    AGENT_R1011: withFix("Pass content() the Content runtime that defineContent() returns, with at least one collection."),
+    AGENT_R1012: withFix("Use a collection name that server/content.ts defines, as the message lists."),
+    AGENT_R1013: withFix("Set driver.gateway to typesafe(), vercel(), or cloudflare() from @vite-hub/gateways, so Jev questions can run."),
+    AGENT_R1027: withFix("Use maxAge or maxRecords in agent.invocations.retention on D1, or set agent.invocations.databaseUrl to a SQLite file."),
+    AGENT_R1028: withFix("Add the D1 binding that the message names to the Worker, or set agent.invocations.databaseUrl."),
+    AGENT_R1030: withFix("Set database in vitehub(), and run the Agent in the ViteHub server."),
+    AGENT_R1031: withFix("Run the Agent in the ViteHub server, so the default journal knows the project root, or set agent.invocations to false."),
+    AGENT_R1033: withFix("Call getAgentInvocations() in the ViteHub server of an app with Agents, and do not set agent.invocations to false."),
+    AGENT_R1034: withFix("Set inputCommands({ debug }) to true or false."),
+    AGENT_R1035: withFix("Use db.batch() for atomic writes to the D1 Agent Invocation journal, not db.transaction()."),
     AGENT_R1029: {
       why: "The default Agent Invocation journal cannot open a file: URL in a Cloudflare Worker.",
       fix: "Set VITEHUB_AGENT_INVOCATIONS_DATABASE_URL or agent.invocations.databaseUrl to a remote libSQL URL, or remove the file URL to use the host default journal.",
