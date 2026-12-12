@@ -86,10 +86,15 @@ export interface EmailOutboxOptions {
   limit?: number
 }
 
-export interface EmailOptions {
+export interface EmailProviderOptions {
   /** A built-in driver, or the path of a driver module, for example `"./server/email-driver.ts"`. */
   driver: EmailDriverName | EmailDriverModulePath
   options?: EnvRuntimeConfigOptions
+}
+
+export interface EmailOptions extends EmailProviderOptions {
+  /** Send through this provider only in `vite dev`. Replaces both driver and options and keeps the outbox. */
+  development?: EmailProviderOptions
   /**
    * Development outbox. In `vite dev`, `email.send()` records each message. `false` disables the outbox, and then
    * `remote: true` is required. Build output never contains the outbox.
@@ -97,7 +102,7 @@ export interface EmailOptions {
    */
   outbox?: false | EmailOutboxOptions
   /**
-   * `true` makes `vite dev` send each message through the provider, after the outbox records it. Without it, a dev
+   * `true` makes `vite dev` send each message through the provider, after the outbox records it. Without either delivery option, a dev
    * send stays in the outbox, returns an `outbox-<n>` id with `driver: "outbox"`, and makes no provider request.
    * Builds ignore `remote`.
    * @default false
@@ -150,7 +155,7 @@ function isRuntimeEnvEntry(value: unknown): value is { default?: unknown, secret
   return isRecord(value) && isRecord(value.source) && (value.secret === true || value.secret === false)
 }
 
-function validateEmailRuntimeOptions(value: unknown, path = "email.options"): void {
+function validateEmailRuntimeOptions(value: unknown, path: string): void {
   if (isRuntimeEnvEntry(value)) {
     if (value.source.kind === "provider") {
       throw emailErrorDiagnostics.EMAIL_SYNC_OPTION_REQUIRED({ path })
@@ -275,13 +280,12 @@ function resolveRemote(value: unknown): boolean {
   return value
 }
 
-function configuredDefinition(options: EmailOptions): Omit<GeneratedEmailDefinition, "handler"> {
-  const runtimeOptions = createRuntimeEnvRegistry(options.options, { path: "email.options" })
-  validateEmailRuntimeOptions(runtimeOptions)
+function configuredDefinition(options: EmailProviderOptions, path: string) {
+  const runtimeOptions = createRuntimeEnvRegistry(options.options, { path })
+  validateEmailRuntimeOptions(runtimeOptions, path)
   return {
-    driver: options.driver,
-    name: "default",
-    options: runtimeOptions,
+    definition: { driver: options.driver, name: "default" as const, options: runtimeOptions },
+    driverSource: isDriverModulePath(options.driver) ? options.driver : resolveDriverImport(options.driver),
   }
 }
 
@@ -516,10 +520,12 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
     throw emailErrorDiagnostics.EMAIL_UNKNOWN_DRIVER({ driver: "missing" })
   }
   const internalOptions = options as EmailOptions & InternalEmailVitePluginOptions
-  const configured = configuredDefinition(options)
-  const driverSource = isDriverModulePath(configured.driver) ? configured.driver : resolveDriverImport(configured.driver)
+  const deployed = configuredDefinition(options, "email.options")
+  let provider = deployed
   const outbox = resolveOutboxOptions(options.outbox)
   const remote = resolveRemote(options.remote)
+  if (options.development && (remote || !outbox)) throw emailErrorDiagnostics.EMAIL_DEVELOPMENT_CONFLICT()
+  const deliverInDev = remote || Boolean(options.development)
   const outboxRuntimeId = randomUUID()
   let command: "build" | "serve" | undefined
   const importBase = internalOptions.importBase ?? "@vite-hub/email"
@@ -527,8 +533,6 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
     ?? resolvePackageImport("@vite-hub/env/internal/server")
   let cloudflare = false
   let vercel = false
-  const cloudflareEmail = configured.driver === "cloudflare"
-  const smtp = configured.driver === "smtp"
   let addedEmailBinding = false
   let definition: GeneratedEmailDefinition | undefined
   let serverDirs: string[] | undefined
@@ -609,7 +613,7 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
     name: EMAIL_VITE_PLUGIN_NAME,
     enforce: "pre",
     api: {
-      deploymentEnv: () => emailDeploymentEnv(definition?.options),
+      deploymentEnv: () => emailDeploymentEnv(deployed.definition.options),
       getDefinition: () => definition,
       prepareTypes,
     },
@@ -638,12 +642,16 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
       await installStandaloneOperationRpc(config, env.command, operationsModule)
       serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? serverDirs
       const configRecord = config as Record<string, unknown>
-      const hosting = resolveHost({ hosting: internalOptions.hosting, nitro: configRecord.nitro })
+      const development = command === "serve" && options.development
+      provider = development ? configuredDefinition(development, "email.development.options") : deployed
+      const configured = provider.definition
+      const cloudflareEmail = configured.driver === "cloudflare"
+      const hosting = resolveHost({ hosting: development ? "node" : internalOptions.hosting, nitro: configRecord.nitro })
       cloudflare = hosting === "cloudflare"
-      if (cloudflareEmail && !cloudflare) {
+      if (cloudflareEmail && !cloudflare && (command === "build" || deliverInDev)) {
         throw emailErrorDiagnostics.EMAIL_HOST_UNSUPPORTED({ driver: "cloudflare" })
       }
-      if (smtp && cloudflare) {
+      if (configured.driver === "smtp" && cloudflare) {
         throw emailErrorDiagnostics.EMAIL_HOST_UNSUPPORTED({ driver: "smtp" })
       }
       vercel = hosting === "vercel"
@@ -682,6 +690,8 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
       if (!nuxtReplay) viteVue = { alias: config.resolve?.alias, pluginOptions: hostVuePluginOptions(config.plugins ?? []) }
       const discovery = Reflect.get(config, "vitehubCliDiscovery") === true && Reflect.get(config, "vitehubNodeTest") !== true
       await prepareTypes({ materialize: nuxtReplay || discovery ? false : materializationRequested || cloudflare || vercel ? !materialized : undefined, projectRoot, serverDirs })
+      const { definition: configured, driverSource } = provider
+      const smtp = configured.driver === "smtp"
       definition = {
         ...configured,
         handler: resolve(resolveViteHubGeneratedRoot(config), "email/definition.mjs"),
@@ -690,15 +700,15 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
       if (command === "serve" && !outbox && !remote && configured.driver !== "log") throw emailErrorDiagnostics.EMAIL_REMOTE_REQUIRED()
       if (discovery) return
       const dev = command === "serve"
-        ? { outbox: outbox && { ...outbox, import: resolveOutboxImport(), runtimeId: outboxRuntimeId }, remote }
+        ? { outbox: outbox && { ...outbox, import: resolveOutboxImport(), runtimeId: outboxRuntimeId }, remote: deliverInDev }
         : undefined
       const previewImport = `./${relative(dirname(entry), previewRegistryPath()).replaceAll("\\", "/")}`
       const appCompiledDriverImport = isDriverModulePath(driverSource)
         ? relativeImport(entry, await resolveDriverModule(driverSource, projectRoot))
         : undefined
       const driverImport = appCompiledDriverImport ?? driverSource
-      if (smtp && (command === "build" || remote)) await assertNodemailerInstalled(entry)
-      await writeFileIfChanged(entry, renderConfiguredEmailDefinitionModule(definition, driverImport, runtimeEnvImport, previewImport, cloudflare, cloudflare && cloudflareEmail, dev, internalOptions.databaseImport))
+      if (smtp && (command === "build" || dev?.remote)) await assertNodemailerInstalled(entry)
+      await writeFileIfChanged(entry, renderConfiguredEmailDefinitionModule(definition, driverImport, runtimeEnvImport, previewImport, cloudflare, cloudflare && configured.driver === "cloudflare", dev, internalOptions.databaseImport))
       try {
         await bundleEsmEntry(entry, definition.handler, {
           define: resolveViteHubBundleDefines(config),

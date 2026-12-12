@@ -112,7 +112,11 @@ An Email option uses `env.provider()`. Email reads its options synchronously, so
 
 ### EMAIL_INVALID_OUTBOX
 
-Set `email.outbox` to `false`, or to `{ limit }` with an integer `limit` from 1 to 1000. A dev send stays in the outbox unless `email.remote` is `true`.
+Set `email.outbox` to `false`, or to `{ limit }` with an integer `limit` from 1 to 1000. A dev send stays in the outbox unless you set `email.development` or `email.remote: true`.
+
+### EMAIL_DEVELOPMENT_CONFLICT
+
+Use `email.development` with the outbox enabled. Remove `remote: true` to send through the development provider, or remove `development` to use the deployed provider.
 
 ### EMAIL_INVALID_REMOTE
 

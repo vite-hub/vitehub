@@ -44,7 +44,25 @@ Messages show as Sending while the provider is pending, in the order they were s
 
 By default, a dev send stays in the outbox. The provider gets no request, `email.send()` returns an `outbox-<n>` id with `driver: 'outbox'`, and ViteHub does not read the provider options. So a signup flow you test in `vite dev` sends no real email.
 
-Set `remote: true` to send real email from `vite dev`. The outbox records each message, then sends it through the provider. The first send prints `` [vitehub] Email is remote: `vite dev` sends real email through resend. `` Builds ignore `remote`, so build output stays the same.
+To test delivery with a local SMTP server, install `nodemailer` with `pnpm add -D nodemailer` and set `development`. This example runs the dev server on Node and deploys to Cloudflare.
+
+```ts
+import { vitehub } from 'vite-hub'
+
+vitehub({
+  email: {
+    driver: 'cloudflare',
+    development: {
+      driver: 'smtp',
+      options: { host: '127.0.0.1', port: 1025 },
+    },
+  },
+})
+```
+
+The development provider gets only its own options. The outbox records the result, including errors. If SMTP fails, the send fails without contacting Cloudflare. The build skips the development driver, its dependencies and its Env declarations. Combining `development` with `remote: true` or `outbox: false` fails with `EMAIL_DEVELOPMENT_CONFLICT`.
+
+Set `remote: true` to send real email from `vite dev` through the deployed provider. The outbox records each message, then sends it through the provider. The first send prints `` [vitehub] Email is remote: `vite dev` sends real email through resend. `` Builds ignore `remote`, so build output stays the same.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}

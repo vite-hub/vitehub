@@ -209,6 +209,8 @@ vitehub({
 })
 ```
 
+To send through a local SMTP server and use Cloudflare in a build, install `nodemailer` as a dev dependency and set `email: { driver: "cloudflare", development: { driver: "smtp", options: { host: "127.0.0.1", port: 1025 } } }`. The development driver replaces the driver and all its options. The outbox records each result. A failure goes back to the caller. ViteHub never tries the deployed driver. Use this option with the outbox enabled and omit `remote: true`.
+
 `limit` defaults to `50` and accepts 1 to 1000. `outbox: false` disables the outbox and needs `remote: true`; without it, `vite dev` fails with `EMAIL_REMOTE_REQUIRED`. `remote` that is not a boolean fails with `EMAIL_INVALID_REMOTE`. A restart clears it. Header and metadata values with secret names, and credentials in delivery errors, are redacted. Message bodies are kept as rendered.
 
 Read the outbox from a running Development Server, or render a template without sending it. The commands run the `email.outbox-list`, `email.outbox-show`, `email.outbox-clear`, and `email.preview` operations, which the Console and agents can also run:
@@ -242,6 +244,6 @@ Set `driver` to `resend`, `smtp`, or `cloudflare` and declare its options in `vi
 
 `createEmail()` initializes a driver object once per client, shares pending initialization across concurrent sends, and retries after initialization fails. A driver factory resolves and initializes a driver for each send so request-scoped provider options stay current. The development outbox preserves these lifecycle rules.
 
-The capture-only development outbox (`remote: false`) and the ViteHub test mailbox do not need provider options. For a provider driver, `email.canSend` is `true` in these modes even without a key.
+The capture-only development outbox (no `development` or `remote: true`) and the ViteHub test mailbox do not need provider options. For a provider driver, `email.canSend` is `true` in these modes even without a key.
 
 Read the complete [Email guide and API reference](https://vitehub.dev/docs/email).
