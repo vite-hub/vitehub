@@ -63,7 +63,6 @@
   "packages/vite-hub/test/console-schema-list.test.ts": 1,
   "packages/vite-hub/test/console-search-definition-route.test.ts": 2,
   "packages/vite-hub/test/console-section-icon.test.ts": 1,
-  "packages/vite-hub/test/console-session-cancel.test.ts": 1,
   "packages/vite-hub/test/console-session-inspector-focus.test.ts": 5,
   "packages/vite-hub/test/console-session-inspector.test.ts": 6,
   "packages/vite-hub/test/console-session-trace-layout.test.ts": 1,
