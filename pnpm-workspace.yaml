@@ -47,18 +47,18 @@ catalogs:
   ai:
     # 0.8.0 and later require Node 26, and vite-hub supports Node 24.15. Move on when vite-hub drops Node 24.
     "@agntn/web": ^0.7.5
-    "@ai-sdk/anthropic": 4.0.107
-    "@ai-sdk/mcp": 2.0.103
-    "@ai-sdk/openai": 4.0.122
-    "@ai-sdk/openai-compatible": 3.0.94
+    "@ai-sdk/anthropic": 4.0.119
+    "@ai-sdk/mcp": 2.0.114
+    "@ai-sdk/openai": 4.0.133
+    "@ai-sdk/openai-compatible": 3.0.104
     # Keep at the version that `ai` pins, so an Agent app installs one copy (test/ai-sdk-single-copy.test.ts).
-    "@ai-sdk/provider": 4.0.39
-    "@ai-sdk/vue": 4.0.179
+    "@ai-sdk/provider": 4.0.40
+    "@ai-sdk/vue": 4.0.194
     "@modelcontextprotocol/sdk": ^1.32.2
     "@types/json-schema": ^7.0.15
     advocaat: ^0.0.6
-    agents: ^0.34.0
-    ai: 7.0.179
+    agents: ^0.36.0
+    ai: 7.1.4
     evalite: 1.0.0-beta.16
   ai-compat:
     ai: ^6.0.0 || ^7.0.0-0
@@ -261,7 +261,7 @@ overrides:
   "mdast-util-from-markdown>micromark": 4.0.2
   "@vercel/blob>undici": ^6.29.1
   "@voidzero-dev/vite-plus-core": 8.3.8000
-  "ai@>=7.0.0 <8.0.0": 7.0.179
+  "ai@>=7.0.0 <8.0.0": 7.1.4
   "glob": ^14.0.6
   # git-up 8.1.1 still uses parse-url 9, which depends on the deprecated @types/parse-path stub.
   # Remove when git-up releases its parse-url update (https://github.com/IonicaBizau/git-up/pull/48).
@@ -295,7 +295,7 @@ patchedDependencies:
   # https://github.com/nitrojs/nitro/pull/5178.
   nitro@3.0.261103-rc: patches/nitro@3.0.261103-rc.patch
 minimumReleaseAgeExclude:
-  - "@ai-sdk/mcp@2.0.103"
+  - "@ai-sdk/mcp@2.0.103 || 2.0.114"
   - "@cloudflare/workers-types@5.20261123.1"
   - "@nuxt/kit-nightly@5.0.0-2611222336-0ed8910"
   - "@nuxt/nitro-server-nightly@5.0.0-2611222336-0ed8910"
@@ -314,5 +314,7 @@ minimumReleaseAgeExclude:
   - nuxt-nightly@5.0.0-2611222336-0ed8910
   - posthog-node@6.0.6
   - readerly@0.1.2
+  - "@ai-sdk/openai-compatible@3.0.104"
+  - agents@0.36.0
   - "@nuxt/ui@4.13.2"
   - nuxt-schema-org@7.2.0
