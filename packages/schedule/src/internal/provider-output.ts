@@ -53,6 +53,7 @@ export function resolveSchedulePublicEntry(resolveImport: ImportResolver = speci
 }
 
 const scheduleRuntimeEntry = ownModule(import.meta.url, "runtime/static")
+const scheduleStateEntry = ownModule(import.meta.url, "runtime/state")
 const schedulePublicEntry = resolveSchedulePublicEntry()
 
 interface GeneratedScheduleArtifacts {
@@ -255,6 +256,14 @@ export function readTimeZoneCrons(definitions: DiscoveredScheduleDefinition[], o
 }
 
 
+function renderHostScheduleInventory(file: string, crons: Iterable<[string, string]>, timeZoneCrons: ScheduleTimeZoneCrons = {}) {
+  const timings = [...crons].filter(([name]) => !Object.hasOwn(timeZoneCrons, name)).map(([name, cron]) => [name, { cron, timeZone: "UTC" }])
+  return [
+    `import { setHostScheduleInventory } from ${JSON.stringify(createImportPath(file, scheduleStateEntry))}`,
+    `setHostScheduleInventory({ registry: scheduleRegistry, timings: Object.fromEntries(${JSON.stringify(timings)}) })`,
+  ]
+}
+
 function renderProviderEntry(file: string, registryFile: string, provider: "cloudflare" | "vercel", scheduleName?: string, workflow?: ScheduleWorkflowRuntime, cronOverrides: ScheduleCronOverrides = {}, timeZoneCrons: ScheduleTimeZoneCrons = {}) {
   const runtimeImport = createImportPath(file, scheduleRuntimeEntry)
   const workflowRuntime = provider === "vercel" ? workflow : undefined
@@ -275,6 +284,7 @@ function renderProviderEntry(file: string, registryFile: string, provider: "clou
             : []),
         ]
       : []),
+    ...renderHostScheduleInventory(file, Object.entries(cronOverrides)),
     "",
     workflowRuntime?.native ? "setVercelWorkflowRuntimeModules(workflowApi, workflowRuntime)" : "",
     "async function loadScheduleDefinition(name) {",
@@ -373,11 +383,14 @@ function renderProviderEntry(file: string, registryFile: string, provider: "clou
   ].join("\n")
 }
 
-function renderNetlifyScheduleFunction(file: string, registryFile: string, scheduleName: string, cron: string, includedSourcesDir?: string, inTimeZone = false) {
+function renderNetlifyScheduleFunction(file: string, registryFile: string, scheduleName: string, crons: Map<string, string>, timeZoneCrons: ScheduleTimeZoneCrons, includedSourcesDir?: string) {
   const runtimeImport = createImportPath(file, scheduleRuntimeEntry)
+  const cron = crons.get(scheduleName)!
+  const inTimeZone = Object.hasOwn(timeZoneCrons, scheduleName)
   return [
     `import scheduleRegistry from ${JSON.stringify(createImportPath(file, registryFile))}`,
     `import { executeStaticSchedule, isTimeZoneWakeDue, scheduledWakeTime, unwrapScheduleDefinition } from ${JSON.stringify(runtimeImport)}`,
+    ...renderHostScheduleInventory(file, crons, timeZoneCrons),
     "",
     `const scheduleName = ${JSON.stringify(scheduleName)}`,
     "",
@@ -440,6 +453,7 @@ function renderDenoCronEntry(file: string, registryFile: string, crons: Map<stri
   return [
     `import scheduleRegistry from ${JSON.stringify(createImportPath(file, registryFile))}`,
     `import { executeStaticSchedule, isTimeZoneWakeDue, missingScheduleDefinitionError, scheduledWakeTime, unwrapScheduleDefinition } from ${JSON.stringify(runtimeImport)}`,
+    ...renderHostScheduleInventory(file, crons, timeZoneCrons),
     "",
     `const scheduleCrons = ${JSON.stringify(scheduleCrons, null, 2)}`,
     "",
@@ -489,12 +503,13 @@ async function writeProviderEntries(
     .filter(definition => !source || definition.source === source)
   await writeRuntimeRegistryFile(registryFile, definitions)
   const timeZoneCrons = readTimeZoneCrons(definitions, cronOverrides)
+  const overrides = Object.fromEntries(definitions.flatMap(({ name }) => cronOverrides && Object.hasOwn(cronOverrides, name) ? [[name, cronOverrides[name]]] : []))
 
   const cloudflareWorkerFile = resolve(generatedDir, "cloudflare-worker.mjs")
   const denoCronFile = resolve(generatedDir, denoCronFileName)
   const vercelServerFile = resolve(generatedDir, "vercel-server.mjs")
-  await writeFile(cloudflareWorkerFile, renderProviderEntry(cloudflareWorkerFile, registryFile, "cloudflare", undefined, undefined, cronOverrides, timeZoneCrons), "utf8")
-  await writeFile(vercelServerFile, renderProviderEntry(vercelServerFile, registryFile, "vercel", undefined, undefined, cronOverrides, timeZoneCrons), "utf8")
+  await writeFile(cloudflareWorkerFile, renderProviderEntry(cloudflareWorkerFile, registryFile, "cloudflare", undefined, undefined, overrides, timeZoneCrons), "utf8")
+  await writeFile(vercelServerFile, renderProviderEntry(vercelServerFile, registryFile, "vercel", undefined, undefined, overrides, timeZoneCrons), "utf8")
 
   return { cloudflareWorkerFile, denoCronFile, definitions, generatedDir, registryFile, vercelServerFile }
 }
@@ -546,6 +561,8 @@ export async function writeVercelScheduleFunctions(options: {
   options.signal?.throwIfAborted()
 
   const emittedFunctionNames = new Map<string, string>()
+  const timeZoneCrons = options.timeZoneCrons ?? {}
+  const utcCrons = Object.fromEntries([...crons].filter(([name]) => !Object.hasOwn(timeZoneCrons, name)))
   for (const definition of definitions) {
     const safeName = definition.name.replace(/[^a-z0-9/_-]+/gi, "_").split("/").filter(Boolean).join("/")
     const existingName = emittedFunctionNames.get(safeName)
@@ -560,9 +577,7 @@ export async function writeVercelScheduleFunctions(options: {
     const wrapperFile = resolve(functionDir, "index.source.mjs")
     await mkdir(functionDir, { recursive: true })
     options.signal?.throwIfAborted()
-    const hostCron = { [definition.name]: crons.get(definition.name)! }
-    const inTimeZone = options.timeZoneCrons !== undefined && Object.hasOwn(options.timeZoneCrons, definition.name)
-    await writeFile(wrapperFile, renderProviderEntry(wrapperFile, options.registryFile, "vercel", definition.name, options.workflow, inTimeZone ? {} : hostCron, inTimeZone ? hostCron : {}), "utf8")
+    await writeFile(wrapperFile, renderProviderEntry(wrapperFile, options.registryFile, "vercel", definition.name, options.workflow, utcCrons, timeZoneCrons), "utf8")
     await bundleEsmEntry(wrapperFile, functionFile, {
       alias: options.bundleAlias,
       define: options.bundleDefines,
@@ -723,7 +738,7 @@ export async function createNetlifyScheduleFunctionOutputs(options: {
       cron: crons.get(definition.name)!,
       file,
       name: definition.name,
-      source: renderNetlifyScheduleFunction(file, options.registryFile, definition.name, crons.get(definition.name)!, options.includedSourcesDir, Object.hasOwn(timeZoneCrons, definition.name)),
+      source: renderNetlifyScheduleFunction(file, options.registryFile, definition.name, crons, timeZoneCrons, options.includedSourcesDir),
     }
   })
 }
