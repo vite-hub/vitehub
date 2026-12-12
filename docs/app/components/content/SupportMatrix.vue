@@ -11,8 +11,8 @@ import {
 
 type MatrixRow = SupportMatrixRow & { cells: SupportMatrixCell[]; group: string };
 
-const props = defineProps<{ mode?: "static"; rows?: string }>();
-const scoped = computed(() => props.rows !== undefined);
+const props = defineProps<{ feature?: "sync"; mode?: "static"; rows?: string }>();
+const scoped = computed(() => props.feature === "sync" || props.rows !== undefined);
 const hosts = supportMatrixHosts;
 const coverageGroup = "Server primitives";
 const NuxtLink = resolveComponent("NuxtLink");
@@ -23,7 +23,7 @@ const differing = ref(false);
 const hoveredColumn = ref<number>();
 const highlighted = computed(() => hosts.findIndex((host) => host.id === route.query.host));
 const groups = computed(() =>
-  supportMatrixGroupsForRows(props.rows).map((group) => ({
+  supportMatrixGroupsForRows(props.rows, props.feature).map((group) => ({
     ...group,
     rows: group.rows.map(
       (row): MatrixRow => ({
@@ -64,6 +64,7 @@ const status = computed(
 const headerHeight = `calc(${Math.max(...hosts.map((host) => host.label.length))}ch * 0.71 + 3.5rem)`;
 
 const coverage = computed(() => {
+  if (scoped.value) return [];
   const group = supportMatrixGroups.find((item) => item.label === coverageGroup)!;
   return hosts.map((host) => {
     const counts = { available: 0, package: 0, local: 0 };

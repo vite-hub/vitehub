@@ -129,6 +129,19 @@ describe("defineComments", () => {
     for (const action of ["write", "resolve", "delete"] as const) expect(await comments.can({ user, action })).toBe(false)
   })
 
+  it("keeps a match on dotted initials from a people directory", async () => {
+    const reviewer = { id: "reviewer", name: "F. P. Silva" }
+    const comments = await createComments({ people: { search: () => [reviewer, grace], byIds: () => [reviewer] } })
+    expect((await comments.people({ query: "fp", user: ada }))[1]).toEqual([reviewer])
+  })
+
+  it("finds dotted initials in earlier authors when the app has no directory", async () => {
+    const comments = await createComments()
+    const reviewer = { id: "reviewer", name: "F.P. Silva" }
+    await comments.create({ page: "/", anchor, body: "Hi", author: reviewer })
+    expect((await comments.people({ query: "fp", user: ada }))[1]).toEqual([reviewer])
+  })
+
   it("suggests earlier authors for @, without guests", async () => {
     const comments = await createComments()
     vi.useFakeTimers({ toFake: ["Date"], now: 1_000 })
