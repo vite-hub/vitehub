@@ -412,7 +412,7 @@ async function completeDirectUpload(
       throw error
     }
   }
-  await emitBlobUpload(object, error => console.warn(`[vitehub] Blob stored ${object.pathname} but could not save its upload event: ${error instanceof Error ? error.message : String(error)}`))
+  await emitBlobUpload(object)
   await options.onCompleted?.(object, request)
   return [undefined, [object]]
 }
@@ -471,10 +471,10 @@ export async function handleBlobMultipartUpload(
     return error ? [error, undefined] : [undefined, { action, part }]
   }
   if (action === "complete") {
-    const [error, object] = await upload.complete(completionParts ?? readParts(completionBody?.parts))
+    const [error, object] = await upload.complete(completionParts ?? readParts(completionBody?.parts), { events: false })
     if (error) return [error, undefined]
+    let stored = object
     if (ensure) {
-      let stored = object
       if ((maxBytes !== undefined && stored.size === undefined) || (ensure.types?.length && !stored.contentType)) {
         const [headError, metadata] = await storage.head(object.pathname)
         if (headError) return [headError, undefined]
@@ -490,6 +490,7 @@ export async function handleBlobMultipartUpload(
         throw error
       }
     }
+    await emitBlobUpload(stored)
     return [undefined, { action, object }]
   }
   const [error] = await upload.abort()

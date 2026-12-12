@@ -183,7 +183,7 @@ export interface BlobMultipartUpload {
   pathname: string
   uploadId: string
   abort(): Promise<Result<void, BlobErrorCode>>
-  complete(parts: BlobMultipartPart[]): Promise<Result<BlobObject, BlobErrorCode>>
+  complete(parts: BlobMultipartPart[], options?: { events?: false }): Promise<Result<BlobObject, BlobErrorCode>>
   uploadPart(partNumber: number, body: BlobPutBody): Promise<Result<BlobMultipartPart, BlobErrorCode>>
 }
 

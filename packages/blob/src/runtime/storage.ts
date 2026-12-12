@@ -165,8 +165,8 @@ export async function checkBlobStoreHealth(name: string): Promise<void> {
 function withServedMultipartUrl(name: string, upload: BlobMultipartUpload): BlobMultipartUpload {
   return {
     ...upload,
-    async complete(parts) {
-      const [error, object] = await upload.complete(parts)
+    async complete(parts, options) {
+      const [error, object] = await upload.complete(parts, options)
       return error ? [error, undefined] : [undefined, await withServedBlobUrl(name, object)]
     },
   }

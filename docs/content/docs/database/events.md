@@ -93,7 +93,13 @@ You do not need to declare an event in another file or register it. ViteHub decl
 | `content.publish` | `{ path }` |
 | `forms.submit` | `{ form, submission }` |
 
-These names are typed. Forms emits `forms.submit` once for each stored submission, Comments emits `comments.comment` for each new thread and each reply, and Auth emits `auth.event` for each auth event that its store records. Nothing is emitted for an invalid, rejected, repeated, or denied request. Forms and Comments save the event in the same transaction or `db.batch()` as the write when the write always inserts, and right after it when the write can change no row; use the Default Database for them, because the event rows live there. Blob emits `blob.upload` after a stored `put()`, a completed multipart upload, or a completed direct upload, never for a refused upload or a conflict, and never for the history objects of a Workspace. Content emits `content.publish` for each document that `publish()` commits to `published`, with its path; a publish through a pull request emits nothing until a later release. A multipart upload that a route's `ensure` rule rejects after it completes has already emitted its event. Failed runs of an Invocation, a Schedule, or a Workflow are not Events: they use the run-failed channel.
+Forms emits `forms.submit` for a stored submission. Comments emits `comments.comment` when someone starts a thread or adds a reply. Auth emits `auth.event` for each event its store records. Invalid submissions, duplicate requests and denied comments produce no event.
+
+Use the Default Database for Forms and Comments. Their event rows live in that database. On a database with transactions, the write and event commit together. With a batch, a new submission or thread includes the event in the batch. A conditional reply or reservation can affect zero rows. In that case the store checks the result first and emits just after a successful write. A process that stops between those two steps can miss an event.
+
+Blob emits `blob.upload` after a successful `put()`, a completed direct upload or a multipart upload that passes the route's checks. Conflicts and internal Workspace history writes produce no event. Content emits `content.publish` for each document that `publish()` commits to the published branch. A draft, an empty publish or opening a pull request leaves that branch unchanged.
+
+Failed Invocations, Schedules and Workflows use the existing run-failed channel.
 
 The built-in events carry IDs and metadata. A listener reads the submission, comment, or upload with its ID. Do the same with your events: the data stays in the Database until the sent delivery is deleted, so do not put secrets or personal data in it.
 

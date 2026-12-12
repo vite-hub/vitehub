@@ -61,10 +61,10 @@ export function toBlobMultipartUpload(upload: BlobDriverMultipartUpload, store: 
     pathname: upload.pathname,
     uploadId: upload.uploadId,
     abort: () => blobResult("multipart", store, () => upload.abort()),
-    complete: parts => {
+    complete: (parts, options) => {
       validateMultipartParts(parts)
       return blobResult("multipart", store, () => upload.complete(parts)).then(async (result) => {
-        if (!result[0]) await emitBlobUpload(result[1], error => console.warn(`[vitehub] Blob stored ${result[1].pathname} but could not save its upload event: ${error instanceof Error ? error.message : String(error)}`))
+        if (!result[0] && options?.events !== false) await emitBlobUpload(result[1])
         return result
       })
     },
