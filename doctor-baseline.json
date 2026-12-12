@@ -7804,46 +7804,6 @@
       "fingerprint": "ecac58cac521710ba5badd4320c77a941ca9ee156a152151ce79c9c13d0f3309"
     },
     {
-      "ruleId": "typescript/evidence/no-known-value-widening",
-      "file": "packages/agent/src/invocation/finish-delivery.ts",
-      "fingerprint": "fbf81fc9f1575f8118a0d5a808e3bb0996668c4a986893744faaf199d5cbe5b5"
-    },
-    {
-      "ruleId": "typescript/evidence/no-known-value-widening",
-      "file": "packages/codemods/src/docus/index.ts",
-      "fingerprint": "caa80d9e01681b8559c81e8b8a1dc79aade78e76647c56b4feb74f39541f862f"
-    },
-    {
-      "ruleId": "typescript/evidence/no-known-value-widening",
-      "file": "packages/connections/src/vite.ts",
-      "fingerprint": "d5520bc19dae010c9225b03ada358b4fb6bdb3b0022eaefe1fcbf64f58fb5af8"
-    },
-    {
-      "ruleId": "typescript/evidence/no-known-value-widening",
-      "file": "packages/content/src/runtime/console.ts",
-      "fingerprint": "9dcdcbcc2cbec5dc65cfb78c5d4d0c061a872e0e275da0c39eb6f347a28960fc"
-    },
-    {
-      "ruleId": "typescript/evidence/no-known-value-widening",
-      "file": "packages/docs/runtime/app/components/DocsMarkdown.vue",
-      "fingerprint": "2d1c695e8d97d94bfe73ae12e76767cbb8042451881a3a6247b9a7cd9487cc1d"
-    },
-    {
-      "ruleId": "typescript/evidence/no-known-value-widening",
-      "file": "packages/sandbox/src/internal/container.ts",
-      "fingerprint": "0f00b01fe38d6f7afc667faa8718494e872ff612fbd851d3401f5718c6e9e416"
-    },
-    {
-      "ruleId": "typescript/evidence/no-known-value-widening",
-      "file": "packages/ui/src/workspace/workspace.ts",
-      "fingerprint": "b6b87b440beb2f4c6c967dcb142beb39c8f29093073d33fe0545a2ae7c12e51a"
-    },
-    {
-      "ruleId": "typescript/evidence/no-known-value-widening",
-      "file": "packages/vite-hub/src/console/vite.ts",
-      "fingerprint": "c18b1f70f8d30455da412680676e77e2f16e9da9800e378b1ee4c1899c56ac29"
-    },
-    {
       "ruleId": "typescript/evidence/no-object-parameters",
       "file": "packages/agent/src/access-runtime.ts",
       "fingerprint": "0efd7ef8ac4e16d756dc30520d3589f3107ea4941b2b3bc0ae731b4473634d5a"
@@ -13792,11 +13752,6 @@
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
       "file": "packages/choices/src/testing.ts",
       "fingerprint": "b94c993f082eb35c5fb5aefec786537e4284439994bec72b86f1bb890387e9ef"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/choices/src/vue.ts",
-      "fingerprint": "e30ba2c0f65709f31816965a80eccb680001e0b69dbf6494d9da42851762c94b"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
@@ -22202,51 +22157,6 @@
       "ruleId": "vue/template/prefer-use-template-ref",
       "file": "packages/vite-hub/src/console/runtime/components/console-session-inspector.vue",
       "fingerprint": "8cb13b72e2b7ae6ee257879e042daa43e6c58600ef0b1b91b850dcb142188bad"
-    },
-    {
-      "ruleId": "vue/watch/require-side-effect-cleanup",
-      "file": "packages/agent/src/invocations-vue.ts",
-      "fingerprint": "9eba59de8ea228b4564a58b507fd899e36c3be008a92dab8b5c200889c451004"
-    },
-    {
-      "ruleId": "vue/watch/require-side-effect-cleanup",
-      "file": "packages/choices/src/vue.ts",
-      "fingerprint": "84611c68410d1b807ef19ea7274e443117eb233b9f351b1ea61bbdb1533b7ecc"
-    },
-    {
-      "ruleId": "vue/watch/require-side-effect-cleanup",
-      "file": "packages/ui/src/components/comment-composer.ts",
-      "fingerprint": "4e0f30e49dd32ad846279bb54c1670ca0180bfcc16bf8492c042734e64a74d56"
-    },
-    {
-      "ruleId": "vue/watch/require-side-effect-cleanup",
-      "file": "packages/ui/src/workspace/workspace-boot-status.ts",
-      "fingerprint": "32981938acd45d29865d142f5f8625595b7686ec10377a96cfd26c44c41cedd7"
-    },
-    {
-      "ruleId": "vue/watch/require-side-effect-cleanup",
-      "file": "packages/vite-hub/src/console/runtime/components/console-document-editor.vue",
-      "fingerprint": "76d879915eb98671cd3e6a278924beadc8ea2c280ded20ad4b9bd28b062ca27b"
-    },
-    {
-      "ruleId": "vue/watch/require-side-effect-cleanup",
-      "file": "packages/vite-hub/src/console/runtime/components/console-logs.vue",
-      "fingerprint": "f1d6ca4c1f09a56ab9dcca1435ed6c5532e0effe14f0ec6567789e04f85a9c7b"
-    },
-    {
-      "ruleId": "vue/watch/require-side-effect-cleanup",
-      "file": "packages/vite-hub/src/console/runtime/components/console-relative-time.vue",
-      "fingerprint": "275c0e9c37de36197b0aab368781b026f0d78c2f203b23e94b91772f02866ee4"
-    },
-    {
-      "ruleId": "vue/watch/require-side-effect-cleanup",
-      "file": "packages/vite-hub/src/console/runtime/components/console-webhooks.vue",
-      "fingerprint": "16a2e9b696ae8b5dba5f72aba7511ccb717a958ead82ab9033d2a62b58c793ed"
-    },
-    {
-      "ruleId": "vue/watch/require-side-effect-cleanup",
-      "file": "packages/vite-hub/src/console/runtime/components/invocation/agent-invocation.ts",
-      "fingerprint": "8c1c14dbbcccf9eaadab7d4fa3a712b7addac2d52dfe187d26737d20c13bd666"
     }
   ]
 }
