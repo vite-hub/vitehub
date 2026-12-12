@@ -37,6 +37,7 @@ The upstream issue or pull request is still open.
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
 | `packages/blob/src/drivers/netlify-blobs.ts` | `createListPageFetcher` | [primitives#859](https://github.com/netlify/primitives/issues/859) | `store.list()` returns `size` and `last_modified`. Then the driver does not need to read the list endpoint and fetch metadata for each key. |
+| `packages/blob/src/drivers/netlify-blobs.ts` | `createDriver` (`responseTypes`) | SDK stream results expose the body and object metadata, but not the HTTP content type. | `store.getWithMetadata()` exposes the response content type in stream mode. |
 
 ### netlify/async-workloads
 

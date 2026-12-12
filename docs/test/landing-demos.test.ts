@@ -74,6 +74,21 @@ describe("landing demos", () => {
     expect(raw).toContain(`\`\`\`ts [server/daemons/stream-reader.ts]\n${landingDemos.daemon.files[0]!.code}\n\`\`\``);
   });
 
+  it("includes the copyable Realtime example in the demo tabs and plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("realtime")));
+    const { tabs } = demoTabs(landingDemos.realtime);
+    expect(tabs.map((tab) => tab.kind === "file" ? tab.path : tab.kind)).toEqual([
+      "server/realtime/docs.ts",
+      "src/App.vue",
+      "server/workspaces/docs.ts",
+    ]);
+    expect(tabs[1]).toMatchObject({ kind: "file", code: expect.stringContaining('v-for="person in people"') });
+    for (const { path, code } of landingDemos.realtime.files) {
+      expect(raw).toContain(`[${path}]`);
+      expect(raw).toContain(code);
+    }
+  });
+
   it("includes the Workflow definition and start route in plain Markdown", () => {
     const raw = toRawMarkdown(expandLandingDemos(pageOf("workflows")));
     for (const { path, code } of landingDemos.workflows.files) {

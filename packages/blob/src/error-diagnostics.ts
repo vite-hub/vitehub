@@ -119,7 +119,9 @@ export const blobErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Set `blob` in `vitehub()` to `true` or to a Blob config. With `@vite-hub/blob` alone, add `hubBlob()` to the Vite plugins and do not pass `false` to it.",
     },
     BLOB_DOWNLOAD_TOO_LARGE: {
-      why: ({ limit, pathname, size }: { limit: number, pathname: string, size: number }) => `Blob ${pathname} is ${size} bytes. The blob operations return at most ${limit} bytes.`,
+      why: ({ limit, pathname, size }: { limit: number, pathname: string, size?: number }) => size === undefined
+        ? `Blob ${pathname} is larger than ${limit} bytes. The blob operations return at most ${limit} bytes.`
+        : `Blob ${pathname} is ${size} bytes. The blob operations return at most ${limit} bytes.`,
       fix: "Download larger files with `blob.get()` in the app or with the tools of the provider.",
     },
     BLOB_EXISTS: {
