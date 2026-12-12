@@ -17,13 +17,6 @@ const libsqlConnection = `{
 }`;
 
 export const hostConfigs: Partial<Record<FeatureId, HostConfigs>> = {
-  blob: {
-    cloudflare: { options: { blob: { comment: "On Cloudflare, files are saved in R2", value: "true" } } },
-    deno: { options: { blob: { comment: "On Deno, files are saved in an S3 bucket", value: "{ driver: 's3', bucket: 'avatars' }" } } },
-    netlify: { options: { blob: { comment: "On Netlify, files are saved in Netlify Blobs", value: "true" } } },
-    node: { options: { blob: { comment: "On Node, files are saved in .vitehub/data/blob", value: "true" } } },
-    vercel: { options: { blob: { comment: "On Vercel, files are saved in Vercel Blob", value: "true" } } },
-  },
   database: {
     cloudflare: { options: { database: { comment: "On Cloudflare, tables are saved in D1", value: "true" } } },
     deno: { imports: [envImport], options: { database: { comment: "On Deno, tables are saved in hosted libSQL", value: libsqlConnection } } },
