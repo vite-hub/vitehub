@@ -6,7 +6,7 @@ import type { Stats } from "node:fs"
 
 import * as v from "valibot"
 
-import { askOnTerminal, listSeedFiles, parseCliPositiveInteger, readCliOptionValue, readViteHubDevTargetOption, writeCliFailure } from "@vite-hub/internal/cli"
+import { askOnTerminal, hasCliJsonFlag, listSeedFiles, parseCliPositiveInteger, readCliCommandArgs, readCliOptionValue, writeCliFailure } from "@vite-hub/internal/cli"
 import { callOperationFromCli, table as formatTable } from "@vite-hub/internal/operations"
 
 import {
@@ -132,51 +132,26 @@ function writeUsage(command: BlobCommand, stream: ViteHubCliStreams["stdout"]): 
 function parseArgs(command: BlobCommand, args: readonly string[]): ParsedBlobArgs {
   const parsed: ParsedBlobArgs = { help: false, json: false, yes: false }
   const positionals: string[] = []
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index]!
-    if (arg === "-h" || arg === "--help") {
-      parsed.help = true
-      continue
-    }
-    if (arg === "--json") {
-      parsed.json = true
-      continue
-    }
+  readCliCommandArgs(args, parsed, blobDevTargetErrors, (arg, index) => {
     if (command.name === "delete" && (arg === "--yes" || arg === "-y")) {
       parsed.yes = true
-      continue
-    }
-    if (arg === "--") {
-      positionals.push(...args.slice(index + 1))
-      break
-    }
-    const targetOption = readViteHubDevTargetOption(args, index, parsed, blobDevTargetErrors)
-    if (targetOption !== undefined) {
-      index += targetOption
-      continue
+      return 0
     }
     const store = readCliOptionValue(args, index, "store", usageError)
     if (store) {
       if (!store.value.trim()) throw blobErrorDiagnostics.BLOB_CLI_USAGE_INVALID({ message: "--store needs a nonempty name." })
       parsed.store = store.value
-      index += store.consumed
-      continue
+      return store.consumed
     }
-    let matched = false
     for (const option of command.options) {
       const read = readCliOptionValue(args, index, option, usageError)
       if (!read) continue
       if (option === "limit") parsed.limit = parseCliPositiveInteger(option, read.value, usageError)
       else if (option === "content-type") parsed.contentType = read.value
       else parsed[option] = read.value
-      index += read.consumed
-      matched = true
-      break
+      return read.consumed
     }
-    if (matched) continue
-    if (arg.startsWith("-")) throw blobErrorDiagnostics.BLOB_CLI_USAGE_INVALID({ message: `Unknown option: ${arg}.` })
-    positionals.push(arg)
-  }
+  }, arg => positionals.push(arg))
   const expected = (command.pathname ? 1 : 0) + (command.file ? 1 : 0)
   if (positionals.length > expected) throw blobErrorDiagnostics.BLOB_CLI_USAGE_INVALID({ message: `Unexpected argument: ${positionals[expected]}.` })
   if (command.pathname) parsed.pathname = positionals[0]
@@ -387,8 +362,7 @@ async function runBlobCommand(command: BlobCommand, args: string[], context: Blo
     parsed = parseArgs(command, args)
   }
   catch (error) {
-    const terminator = args.indexOf("--")
-    if (args.slice(0, terminator < 0 ? args.length : terminator).includes("--json")) return writeCliFailure(true, context, cliFailure(error))
+    if (hasCliJsonFlag(args)) return writeCliFailure(true, context, cliFailure(error))
     context.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
     writeUsage(command, context.stderr)
     return 1

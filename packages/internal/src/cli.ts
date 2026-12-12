@@ -525,6 +525,41 @@ export function readViteHubDevTargetOption(
 }
 
 /**
+ * Read options in order. A command can handle its own flags, including `--json` for Email formats.
+ * Return the number of extra arguments consumed, or undefined to try the shared options.
+ */
+export function readCliCommandArgs(
+  args: readonly string[],
+  parsed: ViteHubDevTargetArgs & { help: boolean, json: boolean },
+  errors: ViteHubDevTargetOptionErrors,
+  option: (arg: string, index: number) => 0 | 1 | undefined,
+  positional: (arg: string) => void,
+): void {
+  let options = true
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index]!
+    if (!options || !arg.startsWith("-")) positional(arg)
+    else if (arg === "--") options = false
+    else if (arg === "-h" || arg === "--help") parsed.help = true
+    else {
+      const consumed = option(arg, index) ?? readViteHubDevTargetOption(args, index, parsed, errors)
+      if (consumed !== undefined) index += consumed
+      else if (arg === "--json") parsed.json = true
+      else throw errors.unknownOption(`Unknown option: ${arg}.`)
+    }
+  }
+}
+
+/** Select the error format even when parsing fails before reaching `--json`. */
+export function hasCliJsonFlag(args: readonly string[]): boolean {
+  for (const arg of args) {
+    if (arg === "--") return false
+    if (arg === "--json") return true
+  }
+  return false
+}
+
+/**
  * Reads `--<name> <value>` or `--<name>=<value>` at `args[index]`. Returns the value and the number of extra arguments
  * that the option used (`0` or `1`), or `undefined` when `args[index]` is another argument. Throws `error` when the value
  * is missing.
@@ -534,7 +569,7 @@ export function readCliOptionValue(
   index: number,
   name: string,
   error: (message: string) => Error,
-): { consumed: number, value: string } | undefined {
+): { consumed: 0 | 1, value: string } | undefined {
   const arg = args[index]!
   if (arg === `--${name}`) {
     const value = args[index + 1]
