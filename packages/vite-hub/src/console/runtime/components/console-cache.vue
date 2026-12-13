@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Button } from "@ui-sdk/vue/button";
 import { Status } from "@vite-hub/ui";
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
 import { ConsoleRequestError, requestConsoleOperation } from "../client/request";
 import { queryText, useConsoleQuery } from "../client/route-query";
@@ -58,14 +58,14 @@ const entries = ref<CacheEntry[]>([]);
 const nextCursor = ref<string>();
 const selected = ref<CacheValue>();
 const listLoading = ref(true);
-const valueLoading = ref(false);
+const valueRequest = shallowRef<AbortController>();
+const valueLoading = computed(() => !!valueRequest.value);
 const listError = ref<unknown>();
 const valueError = ref<unknown>();
 const readOnly = ref(false);
 const removeTarget = ref<{ key: string } | { prefix: string }>();
 const removing = ref(false);
 let listRequest: AbortController | undefined;
-let valueRequest: AbortController | undefined;
 const prefixDraft = ref(prefix.value);
 
 const entryCount = computed(() => `${entries.value.length}${nextCursor.value ? "+" : ""} ${entries.value.length === 1 && !nextCursor.value ? "entry" : "entries"}`);
@@ -115,19 +115,30 @@ function aborted(error: unknown): boolean {
   return error instanceof Object && "name" in error && error.name === "AbortError";
 }
 
-async function loadValue(key = selectedKey.value): Promise<void> {
-  valueRequest?.abort();
+watch(prefix, () => {
+  entries.value = [];
+  nextCursor.value = undefined;
+  clearValue();
+});
+
+function clearValue(): void {
+  valueRequest.value?.abort();
+  valueRequest.value = undefined;
   selected.value = undefined;
   valueError.value = undefined;
+}
+
+async function loadValue(): Promise<void> {
+  clearValue();
+  const key = selectedKey.value;
   if (!key) return;
   const controller = new AbortController();
-  valueRequest = controller;
-  valueLoading.value = true;
+  valueRequest.value = controller;
   try {
     const source = record(await requestConsoleOperation("cache.get", { key }, { signal: controller.signal }));
     if (!source || typeof source.key !== "string") throw invalid("entry");
     const entry = parseEntry(source.entry);
-    if (valueRequest !== controller) return;
+    if (valueRequest.value !== controller) return;
     selected.value = {
       ...(entry ? { entry } : {}),
       found: source.found === true,
@@ -136,12 +147,9 @@ async function loadValue(key = selectedKey.value): Promise<void> {
       ...(typeof source.value === "string" ? { value: source.value } : {}),
     };
   } catch (error) {
-    if (!aborted(error) && valueRequest === controller) valueError.value = error;
+    if (!aborted(error) && valueRequest.value === controller) valueError.value = error;
   } finally {
-    if (valueRequest === controller) {
-      valueRequest = undefined;
-      valueLoading.value = false;
-    }
+    if (valueRequest.value === controller) valueRequest.value = undefined;
   }
 }
 
@@ -177,7 +185,7 @@ async function loadEntries(options: { append?: boolean } = {}): Promise<void> {
 
 async function selectEntry(key: string): Promise<void> {
   selectedKey.value = key;
-  await loadValue(key);
+  await loadValue();
 }
 
 async function applyPrefix(): Promise<void> {
@@ -213,7 +221,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   listRequest?.abort();
-  valueRequest?.abort();
+  valueRequest.value?.abort();
 });
 </script>
 

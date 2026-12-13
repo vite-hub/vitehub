@@ -30,6 +30,24 @@ beforeAll(async () => {
 
 afterAll(() => client.close())
 
+it("keeps literal array defaults when a PostgreSQL insert omits the columns", async () => {
+  const roles = ["NULL", " reader ", " ", "", "quote'\"", "back\\slash", "comma,braces{}", "line\nbreak"]
+  const scores = [1, 2]
+  const schema = createAuthPostgresSchema({ additionalFields: { user: {
+    roles: { type: "string[]", required: true, defaultValue: roles },
+    tags: { type: "string[]", required: true, defaultValue: [] },
+    scores: { type: "number[]", required: true, defaultValue: scores },
+  } } })
+  await using database = new PGlite()
+  const statements = await generateMigration(await generateDrizzleJson({}), await generateDrizzleJson({ user: schema.user }))
+  for (const statement of statements) await database.exec(statement)
+  const { rows } = await database.query(`
+    INSERT INTO "user" (id, name, email) VALUES ('user-1', 'Reader', 'reader@example.com')
+    RETURNING roles, tags, scores
+  `)
+  expect(rows).toEqual([{ roles, tags: [], scores }])
+})
+
 describe("authDatabase() with `generateId: \"uuid\"` on Postgres", () => {
   it("writes uuid IDs and uuid foreign keys in the migration", async () => {
     const { rows } = await client.query<{ table_name: string, column_name: string, data_type: string, column_default: string | null }>(
