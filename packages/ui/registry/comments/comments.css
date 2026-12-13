@@ -1254,7 +1254,8 @@
       display: none;
     }
 
-    & [data-slot="prompt-input-toolbar"] > button:last-child {
+    & [data-slot="prompt-input-submit"],
+    & [data-slot="prompt-input-submit"] ~ * {
       order: 2;
     }
 
@@ -1362,7 +1363,7 @@
 
     & [data-slot="prompt-input-textarea"] {
       flex-basis: 100%;
-      order: 0;
+      order: -1;
       padding-block-end: 0;
       padding-inline: 0.5rem;
     }

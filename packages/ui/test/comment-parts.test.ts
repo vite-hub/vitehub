@@ -239,6 +239,27 @@ describe("composer mentions", () => {
     expect(field.element).toHaveProperty("value", "@be");
   });
 
+  it("lets a parent keep a draft on Escape and add an action after the row controls", async () => {
+    const wrapper = keep(mount(CommentComposer, {
+      props: {
+        attachLabel: "Add images", autofocus: false, bubbleEscape: true, label: "Page note", layout: "row",
+        maxlength: 4000, modelValue: "Keep me", submitLabel: "Send note", submitTitle: "Send note (Enter)",
+      },
+      slots: { actions: () => h("button", { "aria-label": "Close", type: "button" }) },
+    }));
+    expect(wrapper.get("[data-slot=prompt-input-toolbar]").findAll("button, textarea").map((el) => el.attributes("aria-label"))).toEqual(["Add images", "Page note", "Send note", "Close"]);
+    expect(wrapper.get("[data-slot=prompt-input-attach] svg path").attributes("d")).toMatch(/^M13 13v6/);
+    expect(wrapper.get("[data-slot=prompt-input-submit] svg path").attributes("d")).toMatch(/^m11 6.757/);
+    expect(wrapper.get("textarea").attributes("maxlength")).toBe("4000");
+    expect(wrapper.get("[data-slot=prompt-input-submit]").attributes("title")).toBe("Send note (Enter)");
+    const escape = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Escape" });
+    wrapper.get("textarea").element.dispatchEvent(escape);
+    await flushPromises();
+    expect(escape.defaultPrevented).toBe(false);
+    expect(wrapper.get("[data-slot=comment-composer-status]").text()).toBe("");
+    expect(wrapper.emitted("cancel")).toBeUndefined();
+  });
+
   it("warns again on Esc after the files change, and discards only on an Esc right after a warning", async () => {
     const file = new File(["png"], "shot.png", { type: "image/png" });
     const wrapper = keep(mount(CommentComposer, { attachTo: document.body, global, props: { autofocus: false, attachments: true, files: [], modelValue: "Half a thought" } }));
@@ -407,6 +428,15 @@ describe("composer mentions", () => {
 });
 
 describe("composer attachments", () => {
+  it("opens a picture with the parent viewer from the shared stack", async () => {
+    const previewImage = vi.fn();
+    const files = [new File(["png"], "photo.png", { type: "image/png" })];
+    const wrapper = keep(mount(CommentComposer, { global, props: { autofocus: false, files, previewImage } }));
+    const preview = wrapper.get('[aria-label="Preview photo.png"]');
+    await preview.trigger("click");
+    expect(previewImage).toHaveBeenCalledWith(preview.get("img").element, "photo.png");
+  });
+
   const shot = new File(["png"], "shot.png", { type: "image/png" });
   const notes = new File(["text"], "notes.txt", { type: "text/plain" });
 

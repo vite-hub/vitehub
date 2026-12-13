@@ -87,7 +87,7 @@ it("centers one line of a small row box on its 28px buttons, and gives a wrapped
   expect(small).toContain("min-height: 1.75rem;");
   expect(small).toContain("padding: 0.21875rem 0.25rem;");
   const wrapped = /\[data-slot="comment-composer"\]\[data-layout="row"\]\[data-multiline="true"\] \{([\s\S]*?)\n  \}\n/.exec(stylesheet)?.[1];
-  expect(wrapped).toMatch(/& \[data-slot="prompt-input-textarea"\] \{[^}]*flex-basis: 100%;[^}]*order: 0;[^}]*padding-block-end: 0;/);
+  expect(wrapped).toMatch(/& \[data-slot="prompt-input-textarea"\] \{[^}]*flex-basis: 100%;[^}]*order: -1;[^}]*padding-block-end: 0;/);
   expect(wrapped).toMatch(/& \[data-slot="prompt-input-group"\] \{[^}]*row-gap: 0;/);
   expect(wrapped).toMatch(/@media \(pointer: coarse\) \{\s*& \[data-slot="prompt-input-toolbar"\] > button::before \{\s*inset-block-start: 0;/);
   expect(wrapped).toMatch(/& \[data-slot="prompt-input-spacer"\] \{[^}]*display: block;/);
