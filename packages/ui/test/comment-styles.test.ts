@@ -99,7 +99,9 @@ it("draws one frame around the box of a new comment: the bubble's, with a firmer
   expect(none?.[1]).toContain("box-shadow: none;");
   expect(focusRing.indexOf(none![0])).toBeGreaterThan(focusRing.indexOf('[data-slot="comment-composer"][data-layout="row"] {'));
   expect(focusRing).not.toContain('[data-draft="true"]');
-  const card = stylesheet.split('[data-slot="comment-card"] {').at(-1);
+  const card = stylesheet.split('[data-slot="comment-card"][data-kind="composer"],').at(1)?.split("\n  }")[0];
+  expect(card).toContain('[data-slot="comment-page-island"][data-state="compose"] > [data-slot="comment-page-island-card"]');
   expect(card).toContain("0 0 0 1px var(--vh-card-edge),");
-  expect(card).toMatch(/&:has\(textarea:focus-visible\) \{\s*--vh-card-edge: light-dark\(rgb\(0 0 0 \/ 22%\), rgb\(255 255 255 \/ 22%\)\);/);
+  expect(card?.split("&:has(textarea:focus-visible) {")[1]).toContain("--vh-card-edge: var(--vh-card-focus-edge, light-dark(rgb(0 0 0 / 22%), rgb(255 255 255 / 22%)));");
+  expect(stylesheet).toContain("--vh-card-focus-edge: light-dark(rgb(0 0 0 / 12%), rgb(255 255 255 / 16%));");
 });
