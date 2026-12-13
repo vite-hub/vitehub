@@ -37,7 +37,7 @@ const appDependencies = {
   "multi-instance-host": "link:./host-preset",
   nitro: "3.0.261102-rc",
   nuxt: "npm:nuxt-nightly@5.0.0-2611031025-9496b7e",
-  openworkflow: "0.9.2",
+  openworkflow: "0.12.0",
   postgres: "3.4.9",
   rolldown: "1.1.5",
   unplugin: "3.3.0",
