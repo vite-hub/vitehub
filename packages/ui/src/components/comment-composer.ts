@@ -259,6 +259,14 @@ export const CommentComposer = defineComponent({
     const focus = (options?: FocusOptions) => textarea()?.focus(options);
 
     const multiline = ref(false);
+    const attachButton = () => root.value?.querySelector<HTMLButtonElement>("[data-slot=prompt-input-attach]");
+    watch(multiline, async () => {
+      const previous = attachButton();
+      if (!previous || !previous.matches(":focus")) return;
+      await nextTick();
+      const { activeElement, body } = previous.ownerDocument;
+      if (!previous.isConnected && (activeElement === body || activeElement === previous)) attachButton()?.focus({ preventScroll: true });
+    });
     let buttonsWidth = 0;
     function measureLines() {
       const field = textarea();
@@ -510,6 +518,9 @@ export const CommentComposer = defineComponent({
     };
 
     const field = () => h(PromptInputTextarea, { maxlength: props.maxlength });
+    const attach = () => attachmentsOn.value
+      ? h(PromptInputAttach, { disabled: props.busy, label: props.attachLabel, variant: props.layout === "row" ? "ghost" : "outline" }, () => h(ViteHubIcon, { name: icons.value.plus }))
+      : null;
 
     return () =>
       h(
@@ -582,10 +593,9 @@ export const CommentComposer = defineComponent({
               attachmentsOn.value ? fileList({ files: fileParts.value, remove: removeFile }) : null,
               props.layout === "box" ? field() : null,
               h(PromptInputToolbar, () => [
-                attachmentsOn.value
-                  ? h(PromptInputAttach, { disabled: props.busy, label: props.attachLabel, variant: props.layout === "row" ? "ghost" : "outline" }, () => h(ViteHubIcon, { name: icons.value.plus }))
-                  : null,
+                multiline.value ? null : attach(),
                 props.layout === "row" ? field() : null,
+                multiline.value ? attach() : null,
                 h(PromptInputSubmit, { title: props.submitTitle }, () => h(ViteHubIcon, { name: icons.value.arrowUp })),
                 slots.actions?.(),
               ]),

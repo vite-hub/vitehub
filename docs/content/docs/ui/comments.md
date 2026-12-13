@@ -763,7 +763,7 @@ Renders a `div` with `data-slot="comment-composer"`, `data-layout`, `data-size`,
 | `placeholder` | `string` | | Defaults to the variant placeholder. |
 | `label` | `string` | | Accessible name of the text field. |
 | `maxlength` | `number` | | Native text field limit. |
-| `attachLabel` | `string` | `"Add attachment"` | Accessible name of the file picker. |
+| `attachLabel` | `string` | | Accessible name of the file picker. Defaults to “Add attachment”. |
 | `submitLabel` | `string` | | Accessible name of the send button. |
 | `submitTitle` | `string` | | Tooltip for the send button. |
 | `previewImage` | `(image: HTMLImageElement, name: string) => void` | | Opens the picture in the parent's viewer. |

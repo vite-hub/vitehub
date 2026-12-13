@@ -1528,16 +1528,28 @@ describe("composer layout", () => {
       return Math.max(1, Math.ceil((this.value.length * 10) / width)) * 21 + 7;
     });
     const wrapper = keep(mount(CommentComposer, { attachTo: document.body, global, props: { autofocus: false, guard: false, layout: "row", size: "sm" } }));
-    Object.assign(wrapper.get("textarea").element.style, { lineHeight: "21px", paddingBottom: "3.5px", paddingTop: "3.5px" });
+    const field = wrapper.get("textarea").element;
+    Object.assign(field.style, { lineHeight: "21px", paddingBottom: "3.5px", paddingTop: "3.5px" });
+    const controls = () => wrapper.get("[data-slot=prompt-input-toolbar]").findAll("button, textarea").map((control) => control.attributes("data-slot"));
+    const oneLine = ["prompt-input-attach", "prompt-input-textarea", "prompt-input-submit"];
     const multiline = async (length: number) => {
       await wrapper.setProps({ modelValue: "a".repeat(length) });
       return wrapper.get("[data-slot=comment-composer]").attributes("data-multiline") === "true";
     };
 
     expect(await multiline(20)).toBe(false);
+    expect(controls()).toEqual(oneLine);
+    field.focus();
     expect(await multiline(25)).toBe(true);
+    expect(controls()).toEqual(["prompt-input-textarea", "prompt-input-attach", "prompt-input-submit"]);
+    expect(wrapper.get("textarea").element).toBe(field);
+    expect(document.activeElement).toBe(field);
     expect(await multiline(24)).toBe(true);
+    wrapper.get<HTMLButtonElement>("[data-slot=prompt-input-attach]").element.focus();
     expect(await multiline(22)).toBe(false);
+    await flushPromises();
+    expect(controls()).toEqual(oneLine);
+    expect(document.activeElement).toBe(wrapper.get("[data-slot=prompt-input-attach]").element);
     expect(await multiline(0)).toBe(false);
     await wrapper.setProps({ layout: "box", modelValue: "a".repeat(80) });
     expect(wrapper.get("[data-slot=comment-composer]").attributes("data-multiline")).toBeUndefined();

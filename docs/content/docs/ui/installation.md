@@ -205,7 +205,7 @@ app.use(createViteHubUI({ iconComponent: ClassIcon, icons: { delete: "i-ph-trash
 | `edit` | ViteHub | `i-lucide-pencil` | Edit button of a comment |
 | `reopen` | ViteHub | `i-lucide-rotate-ccw` | Reopen button of a resolved `CommentThread` |
 
-In Nuxt, Nuxt UI fills `appConfig.ui.icons` with its own defaults, so a Nuxt UI name shows Nuxt UI's icon, such as `i-lucide-arrow-up-right` for `external`. The default in the table applies when nothing sets the name.
+In Nuxt, Nuxt UI fills `appConfig.ui.icons` with its own defaults, so a Nuxt UI name shows Nuxt UI's icon, such as `i-lucide-arrow-up-right` for `external`. The default in the table applies when nothing sets the name. If the app uses Nuxt Icon without `UIcon`, the composer draws its built-in MingCute icons directly, so these icons do not need a local collection or a network request.
 
 ## Theme
 
