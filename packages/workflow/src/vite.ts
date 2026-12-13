@@ -10,7 +10,7 @@ import { resolve } from "node:path"
 import { encodeProviderOutputAliases, resolveViteHubBundleDefines } from "@vite-hub/internal/build/bundle-options"
 import { contributeProviderDeploymentOutput, createDefaultCloudflareOutputRoot, createDefaultVercelOutputRoot, createProviderDeploymentOutputGenerationState, finalizeProviderDeploymentOutputs, getProviderOutputCatalog, getProviderRuntimeModule, getVercelRuntimePackages, shouldSkipViteProviderBuild, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
 import { providerOutputAliasSources, removeProviderOutputArtifactDir, retainProviderOutputAliases, retainProviderOutputSources } from "@vite-hub/internal/build/provider-output-sources"
-import { collectViteHubProviderImportAliases, contributeServerEnv, createNoExternalAddition, createProviderOutputEnvironmentOwner, isServerEnvironment, resolveNitroVercelFunctionName, resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS, viteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
+import { collectViteHubProviderImportAliases, contributeServerEnv, createNoExternalAddition, createProviderOutputEnvironmentOwner, isServerEnvironment, resolveNitroVercelFunctionName, resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS, viteHubGeneratedOwner, findDatabasePlugin, type DatabaseVitePlugin } from "@vite-hub/internal/build/vite"
 import { normalizeHosting } from "@vite-hub/internal/hosting"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { errorCode } from "@vite-hub/internal/runtime/request-log"
@@ -142,24 +142,6 @@ function retainContributions(contributions: readonly CollectedWorkflowContributi
 function workflowProjectRoot(config: Pick<UserConfig, "root">): string {
   const configured: unknown = Reflect.get(config, VITEHUB_PROJECT_ROOT)
   return resolveViteHubProjectRoot(config.root || process.cwd(), { projectRoot: typeof configured === "string" ? configured : undefined })
-}
-
-const databaseVitePluginName = "@vite-hub/database/vite"
-
-interface DatabaseVitePlugin {
-  api?: { getConfig?: () => { databases: Record<string, { dialect?: string } | undefined> } | undefined }
-}
-
-function findDatabasePlugin(plugins: readonly unknown[] | undefined): DatabaseVitePlugin | undefined {
-  for (const plugin of plugins ?? []) {
-    if (Array.isArray(plugin)) {
-      const found = findDatabasePlugin(plugin)
-      if (found) return found
-    }
-    // SAFETY: The plugin name identifies the Database integration, whose `api` has this shape.
-    else if (plugin && typeof plugin === "object" && "name" in plugin && plugin.name === databaseVitePluginName) return plugin as DatabaseVitePlugin
-  }
-  return undefined
 }
 
 function readPostgresDefaultDatabase(plugin: DatabaseVitePlugin | undefined): boolean | undefined {
