@@ -60,7 +60,6 @@ const route = useRoute();
 const router = useRouter();
 const sidebarOpen = ref(false);
 const content = ref<ConsoleSectionContent>();
-const selectedName = ref<string>();
 const loading = ref(true);
 const hasMounted = ref(false);
 const error = ref<unknown>();
@@ -95,6 +94,11 @@ const entries = computed<ConsoleSectionEntry[]>(() =>
     ? definitions.value.map((definition) => ({ detail: sourceLabel(definition.source), id: definition.name }))
     : records.value.map((row) => ({ detail: recordSummary(row), id: row.id })),
 );
+const selectedEntry = computed(() => {
+  const name = route.query[selectionQuery.value];
+  return entries.value.find(entry => entry.id === name) ?? (catalogView.value ? entries.value[0] : undefined);
+});
+const selectedName = computed(() => selectedEntry.value?.id);
 const selectedDefinition = computed(() =>
   definitions.value.find((definition) => definition.name === selectedName.value),
 );
@@ -107,7 +111,6 @@ const canRunSelected = computed(() =>
 const selectedRun = computed(() =>
   selectedName.value ? scheduleRuns.value.get(selectedName.value) : undefined,
 );
-const selectedEntry = computed(() => entries.value.find((entry) => entry.id === selectedName.value));
 const filterPrefix = "filter.";
 const filterColumns = computed(() => recordColumns.value
   .filter(column => column.filter)
@@ -191,16 +194,9 @@ function recordSummary(row: ConsoleRecord): string {
   return column ? row.cells[column.key] || "" : "";
 }
 
-function queryValue(): string | undefined {
-  const value = route.query[selectionQuery.value];
-  return typeof value === "string" ? value : undefined;
-}
-
 async function loadDefinitions(): Promise<void> {
   request?.abort();
-  const previousSelection = selectedName.value ?? (catalogView.value ? undefined : queryValue());
   content.value = undefined;
-  selectedName.value = undefined;
   const controller = new AbortController();
   request = controller;
   loading.value = true;
@@ -219,9 +215,6 @@ async function loadDefinitions(): Promise<void> {
     }
     if (request !== controller) return;
     content.value = installed;
-    selectedName.value = entries.value.some((entry) => entry.id === previousSelection)
-      ? previousSelection
-      : catalogView.value ? entries.value[0]?.id : undefined;
     if (!catalogView.value && selectedName.value === undefined) selectRecord(undefined, "replace");
     error.value = undefined;
   } catch (requestError) {
@@ -242,7 +235,6 @@ async function loadDefinitions(): Promise<void> {
 
 function selectRecord(name: string | undefined, history: "push" | "replace" = "push"): void {
   if (name) return selectDefinition(name);
-  selectedName.value = undefined;
   const { [selectionQuery.value]: selection, ...query } = route.query;
   if (selection !== undefined) void (history === "push" ? router.push({ query }) : router.replace({ query }));
 }
@@ -258,8 +250,6 @@ function selectDefinition(name: string): void {
       delete query.file;
     }
     void router.push({ query });
-  } else {
-    selectedName.value = name;
   }
 }
 
@@ -267,7 +257,6 @@ onMounted(() => {
   hasMounted.value = true;
   void isConsoleSectionReadOnly(props.sectionsBase, section.value).then((value) => { sectionReadOnly.value = value; });
   rememberConsoleSection(section.value);
-  selectedName.value = queryValue() ?? selectedName.value;
   void loadDefinitions();
   void loadConsoleNavigation(props.sectionsBase).then((navigation) => {
     registeredOperations.value = navigation?.operations ?? [];
@@ -280,23 +269,12 @@ watch(section, (current) => {
   scheduleRuns.value.clear();
   content.value = undefined;
   error.value = undefined;
-  selectedName.value = queryValue();
   void loadDefinitions();
 });
 
-watch(
-  () => route.query[selectionQuery.value],
-  (name) => {
-    if (name === undefined) {
-      selectedName.value = catalogView.value ? entries.value[0]?.id : undefined;
-    } else if (
-      typeof name === "string" &&
-      entries.value.some((entry) => entry.id === name)
-    ) {
-      selectDefinition(name);
-    }
-  },
-);
+watch(() => route.query[selectionQuery.value], (name) => {
+  if (name !== undefined && name === selectedName.value) sidebarOpen.value = false;
+});
 onBeforeUnmount(() => request?.abort());
 </script>
 
