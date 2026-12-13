@@ -121,6 +121,10 @@ useDocsSeo({
   flex: 1 1 0;
 }
 
+.vh-docs-workspace-page > .vh-docs-credit {
+  border-top: 1px solid var(--ui-border);
+}
+
 .vh-docs-workspace-page:has(> .vh-docs-credit) > :deep(.vh-docs-workspace:has(.vh-workspace-gate)) {
   flex: 1 0 auto;
   height: auto;
