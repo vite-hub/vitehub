@@ -20,7 +20,7 @@ Run recurring server jobs with cron.
 | --- | --- |
 | Recurring cron jobs or user-scheduled timers | Schedule |
 | Event-driven background jobs after a request | [Queue](/docs/queue) |
-| Multi-step durable runs with status checks | [Workflows](/docs/workflows) |
+| Multi-step durable runs with status checks | [Workflow](/docs/workflow) |
 
 ## Hosts
 

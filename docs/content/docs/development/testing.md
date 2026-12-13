@@ -2,7 +2,7 @@
 title: Testing
 description: Test server routes with Vitest or node --test against local storage, captured emails, Queue jobs, scripted Browser runs, and signed-in users, with no mocks.
 navigation.order: 34
-navigation.group: Proof and recovery
+navigation.group: Deploy and operate
 icon: i-lucide-flask-conical
 ---
 
