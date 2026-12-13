@@ -173,13 +173,20 @@ describe("Auth tables", () => {
   it("builds the plugin tables and additional columns for both dialects", () => {
     const options = {
       plugins: ["apiKey", "stripe", "twoFactor"] as const satisfies AuthSchemaPlugin[],
-      additionalFields: { user: { login: { type: "string" } }, session: { device: { type: "string", index: true } } } as const,
+      additionalFields: {
+        user: { login: { type: "string" } },
+        session: { device: { type: "string", index: true } },
+        organization: { taxId: { type: "string" } },
+        twoFactor: { attempts: { type: "number" } },
+      } as const,
     }
     const sqlite = createAuthSqliteSchema(options)
     const postgres = createAuthPostgresSchema(options)
     type Model = keyof typeof sqlite & keyof typeof postgres
     for (const describe of [(model: Model) => getSqliteTableConfig(sqlite[model]), (model: Model) => getPostgresTableConfig(postgres[model])]) {
       expect(describe("apikey").name).toBe("apikey")
+      expect(describe("organization").columns.map(column => column.name)).toContain("tax_id")
+      expect(describe("twoFactor").columns.map(column => column.name)).toContain("attempts")
       expect(describe("twoFactor").name).toBe("two_factor")
       expect(describe("twoFactor").foreignKeys).toHaveLength(1)
       expect(describe("subscription").columns.map(column => column.name)).toContain("stripe_customer_id")
