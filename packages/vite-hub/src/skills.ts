@@ -271,7 +271,7 @@ async function tarGzip(skill: Skill): Promise<Uint8Array<ArrayBuffer>> {
 
 /**
  * A multi-file skill as one `.tar.gz`: the files of the folder with `SKILL.md` at the root of the archive and no wrapper
- * folder. Fixed modification times keep the bytes, and so the digest, the same on every server.
+ * folder. The gzip encoder can vary across runtimes. Persist these bytes with any stored digest.
  */
 export function skillArchive(skill: Skill): Promise<Uint8Array<ArrayBuffer>> {
   let archive = archives.get(skill)
@@ -316,6 +316,8 @@ export interface SkillCatalog {
   list(): MaybePromise<readonly SkillIndexEntry[]>
   /** Return the current skill, or `undefined` if it is missing or hidden. */
   get(name: string): MaybePromise<Skill | undefined>
+  /** Return the published gzip bytes matching the index digest, or `undefined` for a missing or hidden skill. */
+  archive(name: string): MaybePromise<Uint8Array<ArrayBuffer> | undefined>
 }
 
 /** Options of {@link serveSkills}. */
@@ -398,6 +400,10 @@ export async function serveSkills(request: Request, skills: SkillList | SkillCat
   const slash = path.indexOf("/")
   const name = archive ?? (slash > 0 ? path.slice(0, slash) : "")
   if (!name) return new Response(null, { headers, status: 404 })
+  if (archive && !head && "archive" in skills) {
+    const bytes = await skills.archive(name)
+    return bytes ? respond(bytes, "application/gzip") : new Response(null, { headers, status: 404 })
+  }
   const skill = "get" in skills ? await skills.get(name) : (await resolveSkills(skills)).find(entry => entry.name === name)
   if (skill?.name !== name) return new Response(null, { headers, status: 404 })
   if (archive) return respond(head ? "" : await skillArchive(skill), "application/gzip")

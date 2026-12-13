@@ -279,18 +279,33 @@ describe("serveSkills", () => {
       files: skill.files.map(file => file.path),
       digest: await skillDigest(skill),
     })))
-    const catalog = { list: () => [...entries, entries[0]!], get: vi.fn() }
+    const catalog = { list: () => [...entries, entries[0]!], get: vi.fn(), archive: vi.fn() }
     for (const root of ["skills", "agent-skills"]) {
       const request = get(`/.well-known/${root}/index.json`)
       await expect(serveSkills(request, catalog).then(json)).resolves.toEqual(await json(await serveSkills(request, skills)))
     }
     expect(catalog.get).not.toHaveBeenCalled()
+    expect(catalog.archive).not.toHaveBeenCalled()
+  })
+
+  it("serves the exact published gzip even if the serving runtime uses another OS byte", async () => {
+    const bytes = (await skillArchive(release)).slice()
+    bytes[9] = bytes[9] === 255 ? 3 : 255
+    const catalog = {
+      list: () => [{ name: release.name, description: release.description, files: release.files.map(file => file.path), digest: sha256(bytes) }],
+      get: () => release,
+      archive: () => bytes,
+    }
+    const index = await json(await serveSkills(get("/.well-known/agent-skills/index.json"), catalog))
+    const response = await serveSkills(get("/.well-known/agent-skills/release.tar.gz"), catalog)
+    expect(index).toMatchObject({ skills: [{ digest: sha256(new Uint8Array(await response!.arrayBuffer())) }] })
   })
 
   it("loads only the requested skill and checks visibility again on each download", async () => {
     const catalog = {
       list: vi.fn(),
       get: vi.fn(async (name: string) => skills.find(skill => skill.name === name)),
+      archive: vi.fn(async (name: string) => name === "release" ? skillArchive(release) : undefined),
     }
     const path = "/.well-known/skills/release/references/checklist.md"
     const archive = "/.well-known/agent-skills/release.tar.gz"
@@ -299,9 +314,11 @@ describe("serveSkills", () => {
     expect([head?.status, head?.headers.get("content-type"), head?.body]).toEqual([200, "application/gzip", null])
     expect(new Uint8Array(await (await serveSkills(get(archive), catalog))!.arrayBuffer())).toEqual(await skillArchive(release))
     catalog.get.mockResolvedValue(undefined)
+    catalog.archive.mockResolvedValue(undefined)
     expect((await serveSkills(get(path), catalog))?.status).toBe(404)
     expect((await serveSkills(get(archive), catalog))?.status).toBe(404)
-    expect(catalog.get.mock.calls).toEqual(Array.from({ length: 5 }, () => ["release"]))
+    expect(catalog.get.mock.calls).toEqual([["release"], ["release"], ["release"]])
+    expect(catalog.archive.mock.calls).toEqual([["release"], ["release"]])
     expect(catalog.list).not.toHaveBeenCalled()
   })
 
