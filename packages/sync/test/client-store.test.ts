@@ -524,7 +524,15 @@ describe("writes", () => {
     const { store } = h.open()
     await store.refresh()
     const writes = Array.from({ length: 10 }, (_, index) => store.insert({ title: String(index) }))
+    expect(writes.every(write => write.state === "queued")).toBe(true)
+    const progress: [number, number][] = []
+    const stop = store.subscribe(() => {
+      const queued = store.getState().queued
+      if (progress.at(-1)?.[0] !== queued) progress.push([queued, writes.filter(write => write.state === "applied").length])
+    })
     await Promise.all(writes)
+    stop()
+    expect(progress).toEqual([[10, 0], [7, 3], [4, 6], [1, 9], [0, 10]])
     expect(h.server.applied.map(mutation => mutation.op === "insert" && mutation.value.title)).toEqual(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"])
     expect(posts(h).map(request => request.body!.mutations.length)).toEqual([10, 7, 4, 1])
     expect(store.getState().queued).toBe(0)
@@ -1689,6 +1697,31 @@ describe("live streams of an old account or scope", () => {
     h.server.live = true
     return h
   }
+
+  it("rejects a refused write even when a subscriber dismisses it during a live scope change", async () => {
+    const h = live()
+    let team = "red"
+    h.server.where = () => ({ teamId: team })
+    const { store } = h.open()
+    await store.refresh()
+    await until(() => store.getState().live)
+
+    let dismissed = false
+    const stop = store.subscribe(() => {
+      const { failures, live: connected } = store.getState()
+      if (connected || !failures[0]) return
+      dismissed = true
+      store.dismiss(failures[0])
+    })
+    team = "blue"
+    h.server.refuse = () => ({ code: "SYNC_INVALID", message: "No." })
+    const write = store.insert({ title: "Refused" })
+    await expect(write).rejects.toMatchObject({ code: "SYNC_INVALID" })
+    stop()
+    expect(dismissed).toBe(true)
+    expect(write.state).toBe("rejected")
+    expect(store.getState().failures).toEqual([])
+  })
 
   it("drops a pull of the stream of the previous account, at the same cursor", async () => {
     const h = live()
