@@ -451,6 +451,8 @@ describe("framework package contract", () => {
       existsSync(`${packageRoot}/dist/console/runtime/components/console-workspace-file.ts`),
     ).toBe(true);
     expect(existsSync(`${packageRoot}/dist/console/runtime/components/console-plugin-component.vue`)).toBe(true);
+    expect(existsSync(`${packageRoot}/dist/console/runtime/components/console-app-page.vue`)).toBe(true);
+    expect(existsSync(`${packageRoot}/dist/console/runtime/components/console-viewer-trust.vue`)).toBe(true);
     expect(existsSync(`${packageRoot}/dist/console/runtime/console-route.js`)).toBe(true);
     expect(
       existsSync(`${packageRoot}/dist/console/runtime/components/console-session-trace-layout.js`),
