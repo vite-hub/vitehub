@@ -142,6 +142,8 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/ui/editor",
   "@vite-hub/ui/markdown",
   "@vite-hub/ui/message-parts",
+  "@vite-hub/ui/primitive-rail",
+  "@vite-hub/ui/styles/primitive-rail.css",
   "@vite-hub/web-container/vue",
   "@vite-hub/workspace/source-metadata",
 ]);

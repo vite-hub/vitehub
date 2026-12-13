@@ -20,14 +20,12 @@ import type {
   BlobMultipartHandlerResult,
   BlobMultipartPart,
   BlobObject,
-  BlobSignedRequest,
-  BlobSize,
   BlobStorage,
   BlobUploadEvent,
   BlobUploadOptions,
 } from "./types.ts"
 
-type UploadStorage = Pick<BlobStorage, "delete" | "head" | "put" | "sign">
+type UploadStorage = Pick<BlobStorage, "capabilities" | "delete" | "head" | "put" | "sign">
 type MultipartStorage = Pick<BlobStorage, "createMultipartUpload" | "delete" | "head" | "resumeMultipartUpload">
 
 const multipartMethods = {
@@ -300,13 +298,13 @@ export async function handleBlobUpload(
   return [undefined, objects]
 }
 
-/** `handleUpload()` with its overloads. `storage` returns the handle, so a handle can pass itself while it is built. */
-export function createUploadHandler(storage: () => UploadStorage, store: string): BlobStorage["handleUpload"] {
+/** Expose the form and direct upload overloads on both storage handles. */
+export function createUploadHandler(run: (event: BlobUploadEvent, options: BlobUploadOptions) => ReturnType<BlobStorage["handleUpload"]>): BlobStorage["handleUpload"] {
   function handleUpload(event: BlobUploadEvent, options?: BlobUploadOptions & { direct?: false }): Promise<Result<BlobObject[], BlobErrorCode>>
   function handleUpload(event: BlobUploadEvent, options: BlobUploadOptions & { direct: true }): Promise<Result<BlobObject[] | BlobDirectUploadStep, BlobErrorCode>>
   function handleUpload(event: BlobUploadEvent, options: BlobUploadOptions): Promise<Result<BlobObject[] | BlobDirectUploadStep, BlobErrorCode>>
   function handleUpload(event: BlobUploadEvent, options: BlobUploadOptions = {}): Promise<Result<BlobObject[] | BlobDirectUploadStep, BlobErrorCode>> {
-    return handleBlobUpload(storage(), event, options, store)
+    return run(event, options)
   }
   return handleUpload
 }
@@ -343,14 +341,19 @@ async function signDirectUpload(
     ensureBlobType(declaredType, options.ensure)
     ensureBlobSize(size, options.ensure)
   }
+  const { signPut, signMaxSize } = storage.capabilities
+  if (!signPut) return [undefined, { action: "form" }]
   const fileName = decodePathname(uploadedFileName(name))
   const chosen = await beforeUpload(options, { contentType: declaredType, pathname: fileName, request, size }, fileName)
   const pathname = normalizeBlobPath(decodePathname(chosen), put)
   const contentType = put.contentType || declaredType || "application/octet-stream"
 
-  const signed = await signDirectPut(storage, pathname, contentType, options.ensure?.maxSize)
-  if (!signed) return [undefined, { action: "form" }]
+  const requestOptions = { contentType, expiresIn: directSignExpiresIn, method: "PUT" } as const
+  const maxSize = signMaxSize && options.ensure?.maxSize
+  let signed = await storage.sign(pathname, maxSize ? { ...requestOptions, maxSize } : requestOptions)
+  if (maxSize && signed[0]?.code === "BLOB_OPERATION_UNSUPPORTED") signed = await storage.sign(pathname, requestOptions)
   const [signError, signedRequest] = signed
+  if (signError?.code === "BLOB_OPERATION_UNSUPPORTED") return [undefined, { action: "form" }]
   if (signError) return [signError, undefined]
   const ticket = await sealUploadTicket({
     contentType,
@@ -360,27 +363,6 @@ async function signDirectUpload(
     store,
   })
   return [undefined, { action: "sign", pathname, request: signedRequest, ticket }]
-}
-
-function cannotSign(result: Result<BlobSignedRequest, BlobErrorCode>): boolean {
-  return result[0]?.code === "BLOB_OPERATION_UNSUPPORTED"
-}
-
-async function signDirectPut(
-  storage: UploadStorage,
-  pathname: string,
-  contentType: string,
-  maxSize: BlobSize | undefined,
-): Promise<Result<BlobSignedRequest, BlobErrorCode> | undefined> {
-  const sign = (bindSize: boolean) => storage.sign(pathname, {
-    contentType,
-    expiresIn: directSignExpiresIn,
-    method: "PUT",
-    ...(bindSize && maxSize ? { maxSize } : {}),
-  })
-  let result = await sign(true)
-  if (maxSize && cannotSign(result)) result = await sign(false)
-  return cannotSign(result) ? undefined : result
 }
 
 async function completeDirectUpload(
