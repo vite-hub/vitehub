@@ -8,16 +8,14 @@ import { propertyRuns } from "../../internal/test-utils/property.ts"
 import { queueErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { createPostgresQueueEngine } from "../src/drivers/postgres.ts"
 
+import { checkRetryDead, finish, jobKey, keys, type Key, type Result } from "./fixtures/queue-model.ts"
+
 import type { PostgresQueueEngine } from "../src/drivers/postgres.ts"
 import type { QueueJob } from "../src/types.ts"
 
 const url = process.env.VITEHUB_TEST_POSTGRES_URL
 const sql = url ? postgres(url, { max: 2, onnotice: () => {} }) : undefined
 const queue = "jobs"
-const keys = ["a", "b"] as const
-
-type Key = typeof keys[number] | undefined
-type Result = "fail" | "fatal" | "ok"
 
 type Command =
   | { kind: "send", key: Key }
@@ -28,8 +26,8 @@ type Command =
   | { kind: "retryDead", lag: boolean }
 
 const command: fc.Arbitrary<Command> = fc.oneof(
-  { arbitrary: fc.record({ kind: fc.constant("send"), key: fc.constantFrom<Key>(...keys, undefined) }), weight: 3 },
-  { arbitrary: fc.record({ kind: fc.constant("finish"), pick: fc.nat({ max: 7 }), result: fc.constantFrom<Result>("ok", "fail", "fail", "fatal") }), weight: 5 },
+  { arbitrary: fc.record({ kind: fc.constant("send"), key: jobKey }), weight: 3 },
+  { arbitrary: finish, weight: 5 },
   { arbitrary: fc.record({ kind: fc.constant("expire"), pick: fc.nat({ max: 7 }) }), weight: 2 },
   { arbitrary: fc.record({ kind: fc.constant("crash"), slot: fc.nat({ max: 1 }) }), weight: 1 },
   { arbitrary: fc.record({ kind: fc.constant("retry"), lag: fc.boolean(), pick: fc.nat({ max: 7 }) }), weight: 1 },
@@ -213,16 +211,8 @@ async function apply(world: World, step: Command, before: Row[]): Promise<void> 
   for (const row of dead) world.gens.set(row.id, gen(world.gens, row.id) + 1)
   const result = await world.engines[0]!.retryDead(queue)
   if (step.lag) await pause(200)
-  expect(result.retried + result.skipped.length).toBe(dead.length)
-  const skipped = new Set(result.skipped)
-  for (const name of keys) {
-    const revived = dead.filter(row => row.key === name && !skipped.has(row.id))
-    expect(revived.length, `dead jobs of key ${name} that retryDead revived`).toBe(dead.some(row => row.key === name) && !liveHolder(name) ? 1 : 0)
-  }
-  for (const row of dead) {
-    if (row.key === null) expect(skipped.has(row.id)).toBe(false)
-    if (skipped.has(row.id)) world.gens.set(row.id, gen(world.gens, row.id) - 1)
-  }
+  const skipped = checkRetryDead(result, dead, liveHolder)
+  for (const row of dead) if (skipped.has(row.id)) world.gens.set(row.id, gen(world.gens, row.id) - 1)
 }
 
 function check(world: World, gens: Map<string, number>, before: Row[], stored: Row[]): void {

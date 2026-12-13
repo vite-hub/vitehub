@@ -463,7 +463,7 @@ jobs:
             exit 0
           fi
           files="$(git diff --name-only "$BASE_REF"...HEAD)"
-          if grep -qE '^(packages/ui/registry/|test/registry-install/|patches/@ui-sdk__)' <<<"$files"; then
+          if grep -qE '^(packages/ui/registry/|packages/internal/src/payload-text\.ts$|test/registry-install/|patches/@ui-sdk__)' <<<"$files"; then
             echo "paths=true" >> "$GITHUB_OUTPUT"
           elif grep -qE '^(packages/ui/src/|packages/ui/package\.json|packages/kit/src/styles/tokens\.css)' <<<"$files"; then
             echo "paths=compare" >> "$GITHUB_OUTPUT"

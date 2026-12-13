@@ -27,3 +27,17 @@ export function isUnbrandedValue(value: unknown): boolean {
 export function asUnknownBoundary(value: unknown): unknown {
   return value
 }
+
+export function isReadableStreamLike(value: unknown): value is ReadableStream<unknown> {
+  return isRuntimeRecord(value) && typeof value.getReader === "function" && typeof value.pipeThrough === "function"
+}
+
+function isHeadersLike(value: unknown): value is Headers {
+  return isRuntimeRecord(value) && typeof value.entries === "function" && typeof value.get === "function"
+}
+
+export function isResponseLike(value: unknown): value is Response & { body: ReadableStream<unknown> } {
+  return (
+    isRuntimeRecord(value) && isReadableStreamLike(value.body) && isHeadersLike(value.headers) && typeof value.status === "number" && typeof value.statusText === "string"
+  )
+}
