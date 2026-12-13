@@ -389,12 +389,14 @@ export type AuthPluginSchemas = typeof pluginSchemas
  */
 export const authPluginSchemas: Readonly<Record<AuthSchemaPlugin, AuthPluginSchema>> = pluginSchemas
 
+type AuthPluginTableName = { [K in AuthSchemaPlugin]: AuthPluginSchemas[K] extends { tables: infer T } ? keyof T : never }[AuthSchemaPlugin]
+
 /** What an Auth Definition adds to the tables of `authDatabase()`. The Auth Vite plugin reads it from the Definition. */
 export interface AuthSchemaOptions {
   /** The plugins that the Definition imports. */
   plugins?: readonly AuthSchemaPlugin[]
-  /** The `additionalFields` of each core model, by the key that Better Auth's adapter reads. */
-  additionalFields?: Partial<Record<AuthCoreModel, Readonly<Record<string, AuthTableField>>>>
+  /** Extra columns on the tables that Auth generates, by the key that Better Auth reads. */
+  additionalFields?: Partial<Record<AuthTableName | AuthPluginTableName, Readonly<Record<string, AuthTableField>>>>
   /**
    * `advanced.database.generateId` of the Definition, when it is `"uuid"`. On Postgres, each `id` and each column that
    * references one is `uuid`, and the database makes the ID. SQLite has no uuid type, so its columns stay text.
