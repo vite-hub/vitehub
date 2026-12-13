@@ -3,23 +3,37 @@ import {
   defineComponent,
   getCurrentInstance,
   h,
+  mergeProps,
   onBeforeUnmount,
   onMounted,
   ref,
   watch,
-  type Component,
-  type PropType,
   type SlotsType,
   type VNode,
 } from "vue";
-import { PrimitiveIcon, type PrimitiveIconName } from "./primitive-icon.ts";
+
 
 /** Props of every rail slot. `expanded` is true while the rail shows its labels, for example to turn off tooltips. */
 export interface PrimitiveRailSlotProps {
   expanded: boolean;
 }
 
+export interface PrimitiveRailProps { label: string }
+export interface PrimitiveRailItemProps { label: string; current?: boolean }
+export type PrimitiveRailGroupProps = Record<never, never>;
+export interface PrimitiveRailGroupSlots { default?: () => VNode[] }
+export interface PrimitiveRailItemSlots {
+  default?: () => VNode[];
+  label?: () => VNode[];
+  render?: (scope: { props: Record<string, unknown>; children: VNode[] }) => VNode[];
+}
 type PrimitiveRailSlot = (props: PrimitiveRailSlotProps) => VNode[];
+
+export interface PrimitiveRailSlots {
+  default?: PrimitiveRailSlot;
+  footer?: PrimitiveRailSlot;
+  header?: PrimitiveRailSlot;
+}
 
 const hoverIntentDelay = 200;
 
@@ -35,7 +49,7 @@ export const PrimitiveRail = defineComponent({
     label: { required: true, type: String },
   },
   // SAFETY: Vue uses Object as its runtime slots marker. Each slot receives the shared expanded boolean.
-  slots: Object as SlotsType<{ default?: PrimitiveRailSlot; footer?: PrimitiveRailSlot; header?: PrimitiveRailSlot }>,
+  slots: Object as SlotsType<PrimitiveRailSlots>,
   setup(props, { slots }) {
     const hovered = ref(false);
     const focused = ref(false);
@@ -114,6 +128,7 @@ export const PrimitiveRail = defineComponent({
       return h(
         "nav",
         {
+          "data-slot": "primitive-rail",
           "aria-label": props.label,
           class: "vh-primitive-rail",
           "data-dismissed": dismissed.value ? "" : undefined,
@@ -148,36 +163,31 @@ function revealInRail(item: Element): void {
 /** A group of rail items. A short rule separates consecutive groups. */
 export const PrimitiveRailGroup = defineComponent({
   name: "PrimitiveRailGroup",
+  // SAFETY: Vue uses Object as the runtime slots marker.
+  slots: Object as SlotsType<PrimitiveRailGroupSlots>,
   setup(_props, { slots }) {
-    return () => h("div", { class: "vh-primitive-rail__group" }, slots.default?.());
+    return () => h("div", { "data-slot": "primitive-rail-group", class: "vh-primitive-rail__group" }, slots.default?.());
   },
 });
 
 /**
  * One rail target: a square icon that becomes a labeled row when the rail expands. It renders a button by default.
- * Pass a link component in `as` and its props, such as `to`, as attributes.
- * The default slot replaces the primitive icon, for example with a host icon component. The icon is decorative.
+ * The render slot receives the root attributes and children for a custom link.
+ * The default slot provides the decorative icon.
  * The `label` slot replaces the visible label, for example to add a badge. `label` stays the accessible name.
  */
 export const PrimitiveRailItem = defineComponent({
   name: "PrimitiveRailItem",
+  inheritAttrs: false,
+  // SAFETY: Vue uses Object to type the icon, label and custom render slots.
+  slots: Object as SlotsType<PrimitiveRailItemSlots>,
   props: {
-    as: {
-      default: "button",
-      // SAFETY: Vue's runtime constructors are paired with the element name or component union.
-      type: [String, Object, Function] as PropType<string | Component>,
-    },
     /** Marks the item as the current page with `aria-current="page"`. */
     current: Boolean,
-    icon: {
-      required: false,
-      // SAFETY: Vue's runtime String constructor is paired with the closed icon name union.
-      type: String as PropType<PrimitiveIconName>,
-    },
     /** Visible label and accessible name. The label shows when the rail expands. */
     label: { required: true, type: String },
   },
-  setup(props, { slots }) {
+  setup(props, { attrs, slots }) {
     const instance = getCurrentInstance();
     const revealIfCurrent = () => {
       const element: unknown = instance?.proxy?.$el;
@@ -187,18 +197,19 @@ export const PrimitiveRailItem = defineComponent({
     watch(() => props.current, revealIfCurrent, { flush: "post" });
 
     const content = () => [
-      h("span", { "aria-hidden": "true", class: "vh-primitive-rail__icon" }, slots.default?.() ?? (props.icon ? [h(PrimitiveIcon, { name: props.icon })] : [])),
+      h("span", { "aria-hidden": "true", class: "vh-primitive-rail__icon" }, slots.default?.()),
       h("span", { class: "vh-primitive-rail__label" }, slots.label?.() ?? props.label),
     ];
     return () => {
-      const attributes = {
+      const attributes = mergeProps({
+        "data-slot": "primitive-rail-item",
         "aria-current": props.current ? "page" : undefined,
         "aria-label": props.label,
         class: "vh-primitive-rail__item",
-      };
-      return typeof props.as === "string"
-        ? h(props.as, { ...attributes, type: props.as === "button" ? "button" : undefined }, content())
-        : h(props.as, attributes, { default: content });
+      }, attrs);
+      const children = content();
+      if (slots.render) return slots.render({ props: attributes, children })[0];
+      return h("button", { type: "button", ...attributes }, children);
     };
   },
 });

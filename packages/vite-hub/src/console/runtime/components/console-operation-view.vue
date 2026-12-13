@@ -5,6 +5,7 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch 
 import type { ConsoleContributedSection, ConsoleOperationAction, ConsoleOperationView } from "../definitions";
 import { Status } from "@vite-hub/ui";
 
+import { useViewerTrust } from "../client/plugin-view";
 import { loadOperationItems, operationActionCall, operationActionQuestion, operationActions, operationActionUrl, operationCell, operationCellTitle, operationLink, operationStatus, operationSwitchCall, operationTime, operationValue } from "../client/operation-view";
 import { isConsoleSectionReadOnly } from "../client/read-only";
 import { requestConsoleOperation } from "../client/request";
@@ -25,6 +26,8 @@ import ConsoleTooltip from "./console-tooltip.vue";
 import ConsoleTabs from "./console-tabs.vue";
 import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 
+const ConsolePluginComponent = defineAsyncComponent(() => import("./console-plugin-component.vue"));
+const ConsoleOperationDetail = defineAsyncComponent(() => import("./console-operation-detail.vue"));
 const ConsoleCommentThread = defineAsyncComponent(() => import("./console-comment-thread.vue"));
 const ConsoleCommentOnSite = defineAsyncComponent(() => import("./console-comment-on-site.vue"));
 
@@ -36,7 +39,18 @@ const props = defineProps<{
 
 const apiBase = props.sectionsBase.replace(/\/sections$/, "");
 const view = computed(() => props.details.view as ConsoleOperationView);
-const { filter: filterId, q: search, thread: selectedId } = useConsoleQuery({ filter: querySelection({ history: "replace" }), q: queryText(), thread: querySelection() });
+const { filter: filterId, item: selectedItemId, q: search, thread: selectedId } = useConsoleQuery({ filter: querySelection({ history: "replace" }), item: querySelection(), q: queryText(), thread: querySelection() });
+const { access, enabled, remember } = useViewerTrust();
+const confirmViewers = ref(false);
+watch(() => access.value?.key, () => { confirmViewers.value = false; }, { flush: "sync" });
+function disableViewers() {
+  remember(false);
+  window.location.reload();
+}
+function enableViewers() {
+  confirmViewers.value = false;
+  remember(true);
+}
 const items = ref<Array<Record<string, unknown>>>([]);
 const loading = ref(true);
 const error = ref<unknown>();
@@ -139,10 +153,15 @@ async function act(item: Record<string, unknown>, action: ConsoleOperationAction
 const detail = computed(() => view.value.detail);
 const openColumn = computed(() => view.value.columns.find(column => column.format === "excerpt") ?? view.value.columns[0]);
 const itemId = (item: Record<string, unknown>) => String(operationValue(item, "id"));
+const detailPanel = ref<{ refresh: () => void } | null>(null);
 const threadPanel = ref<{ canClose: () => boolean } | null>(null);
-const selectedItem = computed(() => items.value.find(item => itemId(item) === selectedId.value));
+const selectedItem = computed(() => items.value.find(item => itemId(item) === (detail.value?.kind === "spec" ? selectedItemId.value : selectedId.value)));
 
-function selectThread(id: string): void {
+function selectRow(id: string): void {
+  if (detail.value?.kind === "spec") {
+    selectedItemId.value = id;
+    return;
+  }
   if (id === selectedId.value || threadPanel.value?.canClose() === false) return;
   selectedId.value = id;
 }
@@ -152,6 +171,7 @@ const threadPages = computed(() => detail.value?.kind === "comment-thread"
   : []);
 
 function refreshItems(): void {
+  detailPanel.value?.refresh();
   void load();
 }
 
@@ -169,12 +189,22 @@ onBeforeUnmount(() => controller?.abort());
 
 <template>
     <ConsoleSearch :agents-base="`${apiBase}/agents`" :definitions-base="definitionsBase" :kv-base="`${apiBase}/kv`" :search-base="`${apiBase}/search`" :sections-base="sectionsBase" />
+    <ConsoleConfirm
+      v-if="view.component && access?.key"
+      v-model:open="confirmViewers"
+      title="Trust this project's viewers?"
+      confirm-label="Trust project"
+      @confirm="enableViewers"
+    >
+      <p>Viewers from <strong class="break-all">{{ access.url }}</strong> can run JavaScript in your signed-in Console and access your other projects.</p>
+      <p>Only trust this project if you trust everyone who can deploy it. This includes future viewers and updates. You can disable them in this browser.</p>
+    </ConsoleConfirm>
     <ConsoleDashboardPanel :id="`console-${details.id}`">
       <template #header>
         <ConsolePageHeader :title="details.label" :toggle="false">
           <template #right>
             <ConsoleTooltip text="Refresh">
-              <Button aria-label="Refresh" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="load"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
+              <Button aria-label="Refresh" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="refreshItems"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
             </ConsoleTooltip>
             <ConsoleCommentOnSite v-if="detail?.kind === 'comment-thread'" :pages="threadPages" size="xs" />
           </template>
@@ -189,6 +219,9 @@ onBeforeUnmount(() => controller?.abort());
               @update:model-value="choose(String($event))"
             />
           </template>
+          <Button v-if="view.component && access?.key" data-variant="outline" data-size="sm" @click="enabled ? disableViewers() : confirmViewers = true">
+            {{ enabled ? "Disable viewers" : "Enable viewers" }}
+          </Button>
           <ConsoleInput
             v-model="search"
             class="w-full sm:w-56"
@@ -205,6 +238,7 @@ onBeforeUnmount(() => controller?.abort());
             <div v-for="index in 5" :key="index" data-slot="skeleton" aria-hidden="true" class="my-1 h-9 rounded-md" />
           </div>
           <ConsoleState v-else-if="!items.length" :section="details.id" title="Nothing here yet" description="No item matches this filter." />
+          <ConsolePluginComponent v-else-if="view.component && enabled" :key="JSON.stringify([access?.key, details.id, view.component])" :entry="view.component" :section="details.id" :items="items" :query="search" />
           <ConsoleEmpty
             v-else-if="!visibleItems.length"
             variant="naked"
@@ -214,6 +248,21 @@ onBeforeUnmount(() => controller?.abort());
             :description="`Nothing matches “${search.trim()}”.`"
             :actions="[{ label: 'Clear search', color: 'neutral', variant: 'outline', onClick: () => { search = '' } }]"
            />
+          <div v-else-if="view.layout === 'entries'" class="@container">
+            <ol class="mx-auto max-w-3xl @5xl:max-w-7xl @5xl:columns-2 @5xl:gap-16">
+              <li v-for="item in visibleItems" :key="itemId(item)" class="break-inside-avoid pb-8 wrap-anywhere">
+                <h2 class="text-lg font-semibold text-highlighted @xl:pl-23">{{ operationCell(item, view.columns[0]!) }}</h2>
+                <dl class="grid grid-cols-1 items-baseline gap-x-3 @xl:grid-cols-[5rem_minmax(0,1fr)]">
+                  <template v-for="column in view.columns.slice(1)" :key="column.key">
+                    <template v-if="operationCell(item, column)">
+                      <dt class="mt-2 text-xs text-muted @xl:mt-1.5 @xl:text-right @xl:text-sm">{{ column.label }}</dt>
+                      <dd class="min-w-0 whitespace-pre-line @xl:mt-1.5">{{ operationValue(item, column.key) }}</dd>
+                    </template>
+                  </template>
+                </dl>
+              </li>
+            </ol>
+          </div>
           <!-- A phone scrolls the table sideways instead of wrapping every cell to one word per line. -->
           <div v-else class="-mx-4 overflow-x-auto px-4">
             <table class="w-full min-w-xl text-left text-sm">
@@ -238,16 +287,9 @@ onBeforeUnmount(() => controller?.abort());
                     :title="operationCellTitle(item, column)"
                     :class="{ 'whitespace-nowrap text-muted tabular-nums': column.format === 'datetime', 'whitespace-nowrap': column.format === 'status' }"
                   >
-                    <!-- The button overlay makes the whole row open the item. The theme rings the button itself. -->
-                    <button
-                      v-if="detail && column === openColumn"
-                      type="button"
-                      class="rounded-md text-left after:absolute after:inset-0"
-                      @click="selectThread(itemId(item))"
-                    >{{ operationCell(item, column) }}</button>
                     <!-- Above the row button, so a flip does not open the item. The first column names the row. -->
                     <ConsoleSwitch
-                      v-else-if="column.format === 'switch'"
+                      v-if="column.format === 'switch'"
                       class="relative"
                       size="sm"
                       :model-value="operationValue(item, column.key) === true"
@@ -255,12 +297,15 @@ onBeforeUnmount(() => controller?.abort());
                       :aria-label="`${column.label}: ${operationCell(item, view.columns[0] ?? column)}`"
                       @update:model-value="flip(item, column, $event === true)"
                     />
-                    <template v-else-if="column.format === 'status' && operationStatus(item, column)">
-                      <Status :tone="operationStatus(item, column)!.tone" :label="operationStatus(item, column)!.label" />
-                    </template>
-                    <!-- Above the row button, so the tooltip with the exact time opens on hover. -->
-                    <span v-else-if="column.format === 'datetime' && operationTime(item, column)" class="relative"><ConsoleRelativeTime :value="operationTime(item, column)!" /></span>
-                    <template v-else>{{ operationCell(item, column) }}</template>
+                    <component
+                      :is="detail && column === openColumn ? 'button' : 'span'"
+                      v-else
+                      v-bind="detail && column === openColumn ? { type: 'button', class: 'rounded-md text-left after:absolute after:inset-0', onClick: () => selectRow(itemId(item)) } : {}"
+                    >
+                      <Status v-if="column.format === 'status' && operationStatus(item, column)" :tone="operationStatus(item, column)!.tone" :label="operationStatus(item, column)!.label" />
+                      <span v-else-if="column.format === 'datetime' && operationTime(item, column)" class="relative"><ConsoleRelativeTime :value="operationTime(item, column)!" /></span>
+                      <template v-else>{{ operationCell(item, column) }}</template>
+                    </component>
                   </td>
                   <td v-if="hasActions && !readOnly" class="px-2 py-1 text-right align-top whitespace-nowrap">
                     <!-- Above the row button, so an action does not open the item. -->
@@ -311,6 +356,14 @@ onBeforeUnmount(() => controller?.abort());
       :confirm-label="asking?.action.label ?? ''"
       destructive
       @confirm="asking && act(asking.item, asking.action)"
+    />
+    <ConsoleOperationDetail
+      v-if="detail?.kind === 'spec' && selectedItemId"
+      ref="detailPanel"
+      :id="selectedItemId"
+      :detail="detail"
+      :title="selectedItem && openColumn ? operationCell(selectedItem, openColumn) : ''"
+      @close="selectedItemId = undefined"
     />
     <ConsoleCommentThread
       ref="threadPanel"

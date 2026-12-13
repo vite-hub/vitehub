@@ -46,6 +46,7 @@ import type {
   WorkspaceSearchQuery,
   WorkspaceMaterializeSourcesProgressEvent,
   WorkspaceMaterializeSourcesResult,
+  WorkspaceSourceMaterializationStatus,
   WorkspaceRebaseOptions,
   WorkspaceStat,
   WorkspaceStore,
@@ -115,10 +116,10 @@ interface MaterializationState {
 }
 
 interface MaterializationProgressScope {
-  materialize(sourceKey: string): Promise<void>
+  materialize(sourceKey: string): Promise<WorkspaceSourceMaterializationStatus | undefined>
   state: MaterializationState
   selected: ReadonlySet<string>
-  started: ReadonlySet<string>
+  events: ReadonlyMap<string, WorkspaceMaterializeSourcesProgressEvent>
   active: boolean
   preview?: WorkspaceStore
 }
@@ -423,19 +424,19 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
       }
       const onProgress = options.onProgress
       const progressStorage = onProgress ? materializationProgressStorage() : undefined
-      const startedSources = new Set<string>()
+      const events = new Map<string, WorkspaceMaterializeSourcesProgressEvent>()
       const selectedKeys = new Set(selectedSources.map(source => source.key))
       const operationOptions = onProgress && progressStorage
         ? {
             ...options,
             async onProgress(event: WorkspaceMaterializeSourcesProgressEvent) {
-              startedSources.add(event.source)
+              events.set(event.source, event)
               const nestedBySource = new Map<string, Promise<WorkspaceMaterializeSourcesResult>>()
               const progressScope: MaterializationProgressScope = {
                 active: true,
                 state: materializationState,
                 selected: selectedKeys,
-                started: startedSources,
+                events,
                 async materialize(sourceKey) {
                   const preview = progressScope.preview ??= createMaterializationPreview(store)
                   let nested = nestedBySource.get(sourceKey)
@@ -444,7 +445,9 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
                     nestedBySource.set(sourceKey, nested)
                   }
                   try {
-                    if ((await nested).sources.some(source => source.status !== "ready")) nestedBySource.delete(sourceKey)
+                    const snapshot = (await nested).sources.find(entry => entry.source === sourceKey)
+                    if (snapshot?.status !== "ready") nestedBySource.delete(sourceKey)
+                    return snapshot
                   }
                   catch (error) {
                     nestedBySource.delete(sourceKey)
@@ -501,6 +504,12 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
     return await current
   }
 
+  function checkStartupRevision(snapshot: WorkspaceMaterializeSourcesProgressEvent | WorkspaceSourceMaterializationStatus | undefined) {
+    if ((snapshot?.status === "error" || snapshot?.status === "failed") && snapshot.revision?.immutable) {
+      throw workspaceError(`[vitehub] Failed to load ${snapshot.source} at revision ${snapshot.revision.id}: ${snapshot.error}`)
+    }
+  }
+
   async function ensureMaterialized(sourceKey: string, verifyRootOwnership = true, path?: SourceSnapshotScope): Promise<boolean> {
     const source = sources.find(item => item.key === sourceKey)
     if (!source) return true
@@ -510,7 +519,8 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
     const pending = pendingBySource.get(sourceKey)
     const progress = activeProgressScope()
     if (progress && (progress.selected.has(sourceKey) || pending)) {
-      if (!progress.started.has(sourceKey)) await progress.materialize(sourceKey)
+      const snapshot = progress.events.get(sourceKey) ?? await progress.materialize(sourceKey)
+      if (source.materialize === "startup") checkStartupRevision(snapshot)
       return false
     }
     if (pending?.fullSource) {
@@ -539,7 +549,8 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
     }
     const recovery = pendingBySource.get(sourceKey)
     if (recovery && recovery !== pending) return await ensureMaterialized(sourceKey, verifyRootOwnership, path)
-    await materializeSerialized({ sources: [sourceKey] })
+    const result = await materializeSerialized({ sources: [sourceKey] })
+    if (source.materialize === "startup") checkStartupRevision(result.sources.find(entry => entry.source === sourceKey))
     return false
   }
 
@@ -623,14 +634,47 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
       await ensurePrepared(source.key)
       await ensureMaterialized(source.key)
     }
+    if (limit <= 0) return []
+
+    const expiringSources = sources.filter(source => source.materialize === "lazy" && source.cache
+      && Number.isFinite(source.cache.maxAge) && !usesLiveProvider(source))
+    const checkedSources = new Set<string>()
+    async function refreshMatchingFile(file: WorkspaceFile) {
+      const { source: inlineSource, workspaceSourceOwner } = file.metadata ?? {}
+      if (workspaceSourceOwner !== undefined && workspaceSourceOwner !== definition.name) return false
+      const candidates = expiringSources.filter(source => !checkedSources.has(source.key)
+        && (!source.mountPath || sourceMountContainsPath(source, file.path))
+        && (inlineSource === undefined || inlineSource === source.key))
+      if (!candidates.length) return false
+      let sourceKey = inlineSource
+      if (workspaceSourceOwner === undefined || typeof sourceKey !== "string") {
+        const owner = await readWorkspaceFileOwner(readStore(), file.path)
+        if (owner?.workspace !== definition.name || !owner.digest || await sha256(file.content) !== owner.digest) return false
+        sourceKey = owner.source
+      }
+      if (typeof sourceKey !== "string" || !candidates.some(source => source.key === sourceKey)) return false
+      checkedSources.add(sourceKey)
+      return !await ensureMaterialized(sourceKey)
+    }
+
+    async function searchStore(storeQuery: WorkspaceSearchQuery) {
+      while (true) {
+        const scanHits = expiringSources.length ? new Set(seenHits) : seenHits
+        const hits = await searchMaterializedStore(readStore(), storeQuery, scanHits, expiringSources.length ? refreshMatchingFile : undefined)
+        if (!hits) continue
+        if (scanHits !== seenHits) for (const hit of scanHits) seenHits.add(hit)
+        return hits
+      }
+    }
 
     const results: WorkspaceSearchHit[] = includesRoot || storePaths.length
-      ? await searchMaterializedStore(readStore(), {
+      ? await searchStore({
           ...query,
           paths: includesRoot ? undefined : storePaths,
           limit,
-        }, seenHits)
+        })
       : []
+    if (results.length >= limit) return results
 
     for (const source of descriptorSources) {
       const entryPath = workspaceSourceRequestDescriptorPath(source.key)
@@ -654,12 +698,15 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
         if (results.length >= limit) break
         continue
       }
-      await ensureMaterialized(source.key)
-      results.push(...await searchMaterializedStore(readStore(), {
+      if (!checkedSources.has(source.key)) {
+        checkedSources.add(source.key)
+        await ensureMaterialized(source.key)
+      }
+      results.push(...await searchStore({
         ...query,
         paths: includesRoot ? undefined : sourcePaths,
         limit: limit - results.length,
-      }, seenHits))
+      }))
       if (results.length >= limit) break
     }
 

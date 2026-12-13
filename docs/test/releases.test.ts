@@ -127,7 +127,7 @@ describe("docs/releases", () => {
       title: "Send smaller responses",
       highlights: ["Let the browser reuse a cached response."],
       upgrade: "Shorten keys over 512 bytes.",
-      example: { language: "ts", code: "vitehub({ compress: true })" },
+      example: { primitive: "compress", result: "An unchanged response returns 304.", language: "ts", code: "vitehub({ compress: true })" },
     }
     const markdown = generateReleaseNotes({
       version: "v0.12.0", date: "2026-12-12", pullRequest: 6812, summary,
@@ -141,6 +141,7 @@ describe("docs/releases", () => {
 
     const body = formatGitHubReleaseBody(parsed)
     expect(body).toContain("```ts\nvitehub({ compress: true })\n```")
+    expect(body).toContain(summary.example.result)
     expect(body).toContain(summary.upgrade)
     expect(body).toContain("https://github.com/vite-hub/vitehub/pull/6812")
     expect(body).not.toContain("#6644")
@@ -160,6 +161,13 @@ describe("docs/releases", () => {
     ].join("\n"))
   })
 
+  it("does not show the cache demo on unrelated primitives", () => {
+    const release = loadReleases(releasesDir).find(item => item.version === "v0.11.0")
+    expect(validateRelease({ ...release, example: { ...release.example, demo: "etag" } })).toEqual([
+      expect.stringContaining("only a compress example"),
+    ])
+  })
+
   it("rejects long summaries, invalid links and code that escapes the example", () => {
     const [release] = loadReleases(releasesDir)
     const errors = validateRelease({
@@ -168,6 +176,8 @@ describe("docs/releases", () => {
     })
     expect(errors).toEqual([
       expect.stringContaining("four highlights"),
+      expect.stringContaining("example.primitive"),
+      expect.stringContaining("example.result"),
       expect.stringContaining("without fences"),
       expect.stringContaining("pullRequest"),
     ])

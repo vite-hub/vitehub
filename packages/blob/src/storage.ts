@@ -341,7 +341,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       ))
     },
     handleMultipartUpload: (event, options) => handleBlobMultipartUpload(storage, event, options),
-    handleUpload: createUploadHandler(() => storage, store),
+    handleUpload: createUploadHandler((event, options) => handleBlobUpload(storage, event, options, store)),
     async resumeMultipartUpload(pathname, uploadId) {
       const capabilities = blobDriverCapabilities(driver)
       if (!capabilities.multipart || !driver.resumeMultipartUpload) return unsupported(capabilities, "multipart")

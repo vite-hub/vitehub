@@ -28,7 +28,7 @@ declare module "#vitehub-releases" {
     date: string;
     title: string;
     highlights: string[];
-    example?: { language: "ts" | "sh"; code: string };
+    example?: { demo?: "etag" | null; primitive: string; result: string; language: "ts" | "sh"; code: string };
     upgrade?: string;
     pullRequest?: number;
     breaking: ReleaseBreakingEntry[];

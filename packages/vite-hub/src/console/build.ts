@@ -2,19 +2,23 @@ import { describeViteHubConsoleSection, readViteHubConsoleSection } from "@vite-
 import { flattenPluginOptions } from "@vite-hub/internal/contributions"
 import { collectOperationContributions, createOperationRegistry } from "@vite-hub/internal/operations"
 import { loadOperationContributions } from "@vite-hub/internal/operations-vite"
+import { assertConsoleSectionOperations, collectOperationConsoleSections } from "@vite-hub/internal/operation-console-sections"
 
 import { requireOptionalOwner } from "../internal/optional-owners.ts"
 import { ownerModules } from "../internal/owner-modules.ts"
 import { consoleContributedSections, consoleDocumentEditorSectionIds, discoverConsoleEntrySections } from "./contributions.ts"
+import { buildConsoleViewer } from "./component-build.ts"
+import { isReservedConsoleSectionId } from "./plugin-sections.ts"
 import { insertConsoleSection } from "./runtime/sections.ts"
 import { servedSkillsConsoleSection } from "../skills/console.ts"
 import { findServedSkillsEntry } from "../skills/vite.ts"
 
 import type { ViteHubDefinitionSummary } from "@vite-hub/internal/inspect"
+import type { CollectedConsoleSection } from "@vite-hub/internal/operation-console-sections"
 import type { CollectedOperationContribution } from "@vite-hub/internal/operations"
 import type { OperationModuleResolution } from "@vite-hub/internal/operations-vite"
 import type { ConsoleSectionDiscoveryContext } from "./contributions.ts"
-import type { ConsoleSectionContent } from "./runtime/definitions.ts"
+import type { ConsoleSectionContent, ConsoleViewerBundle } from "./runtime/definitions.ts"
 import type { ConsoleSectionId } from "./runtime/sections.ts"
 
 export type ConsoleAgentEntry = { handler: string; name: string }
@@ -46,6 +50,9 @@ export interface ConsoleBuildCatalog {
   documents?: Record<ConsoleSectionId, string>
   /** The operations that Vite plugins contribute through `vitehub.operations`. */
   operations?: readonly CollectedOperationContribution[]
+  /** The sections that Vite plugins declare through `vitehub.consoleSections`. The server checks their operations again. */
+  pluginSections?: readonly CollectedConsoleSection[]
+  viewers?: readonly ConsoleViewerBundle[]
   /** Record table sections whose application module exists, such as Comments with `server/comments.ts`. */
   entries?: readonly ConsoleSectionId[]
   /** Per-app view descriptors when a contribution supports multiple entry forms. */
@@ -70,16 +77,24 @@ export function withConsoleDocumentEditorSections(sections: readonly ConsoleSect
  * cannot, as the CLI does. A contribution that still fails to load is skipped here and checked again when the app starts.
  */
 export async function assertUniqueOperationNames(contributions: readonly CollectedOperationContribution[], resolution?: OperationModuleResolution): Promise<void> {
-  if (!contributions.length) return
+  if (contributions.length) await loadOperationSources(contributions, resolution)
+}
+
+async function loadOperationSources(contributions: readonly CollectedOperationContribution[], resolution?: OperationModuleResolution) {
   const { loadConsoleOperations } = await import("./operation-modules.ts")
   const loaded = await loadOperationContributions(contributions, resolution)
-  createOperationRegistry([
-    { operations: await loadConsoleOperations(), plugin: "vite-hub" },
+  const unresolved = new Set<string>()
+  const sources = [
+    { operations: await loadConsoleOperations(), plugin: "vite-hub", runtime: true },
     ...contributions.flatMap((contribution, index) => {
       const result = loaded[index]!
-      return result.status === "fulfilled" ? [{ operations: result.value, plugin: contribution.plugin }] : []
+      if (result.status === "fulfilled") return [{ operations: result.value, plugin: contribution.plugin, runtime: contribution.runtime !== false }]
+      if (contribution.runtime !== false) unresolved.add(contribution.plugin)
+      return []
     }),
-  ])
+  ]
+  createOperationRegistry(sources)
+  return { sources: sources.filter(source => source.runtime), unresolved }
 }
 
 /**
@@ -90,6 +105,8 @@ export async function discoverConsoleBuildCatalog(options: ConsoleSectionDiscove
   databaseDiscoveryRoot?: string
   /** List the implicit default Database when the app has no Database Definition. The Vite Database plugin uses one. */
   databaseImplicitDefault?: boolean
+  /** How Vite resolves the operation modules of plugins, so the build can check the operations of plugin sections. */
+  operationResolution?: OperationModuleResolution
   sections: readonly ConsoleSectionId[]
 }): Promise<ConsoleBuildCatalog> {
   const { projectRoot, sections, serverDirs } = options
@@ -172,8 +189,20 @@ export async function discoverConsoleBuildCatalog(options: ConsoleSectionDiscove
   const manualSchedules = (schedules ?? [])
     .filter(definition => definition.manual !== false)
     .map(definition => ({ handler: definition.handler, name: definition.name }))
-  const contributed = await collectOperationContributions(await flattenPluginOptions(options.plugins))
-  await assertUniqueOperationNames(contributed)
+  const plugins = await flattenPluginOptions(options.plugins)
+  const contributed = await collectOperationContributions(plugins)
+  const pluginSections = await collectOperationConsoleSections(plugins, isReservedConsoleSectionId)
+  if (contributed.length || pluginSections.length) {
+    const { sources, unresolved } = await loadOperationSources(contributed, pluginSections.length ? options.operationResolution : undefined)
+    assertConsoleSectionOperations(pluginSections, sources, unresolved)
+  }
+  const viewers = []
+  for (const { section } of pluginSections) {
+    if (section.view.component) viewers.push(await buildConsoleViewer(projectRoot, section.id, section.view.component))
+    content[section.id] = { kind: "operation-view" }
+    sectionOverrides[section.id] = section
+    if (!entries.includes(section.id)) entries.push(section.id)
+  }
   const operations = contributed.filter(contribution => contribution.runtime !== false)
-  return { agents, content, documents, entries, sectionOverrides, manualSchedules, operations }
+  return { agents, content, documents, entries, sectionOverrides, manualSchedules, operations, ...(pluginSections.length ? { pluginSections } : {}), ...(viewers.length ? { viewers } : {}) }
 }

@@ -131,6 +131,8 @@ export default defineConfig({ plugins: [vitehub(), reports] })
 
 `module` is a specifier or an absolute path that your app can import, and `export` names one operation or a list. It defaults to `default`. A library without `vite-hub` imports `defineOperation` and its types from `@vite-hub/runtime/operations`. Two operations with one name fail every build with `INTERNAL_B0048`, also without a `console` option, and the message names both plugins. `vitehub inspect definitions --kind operation` lists them all.
 
+To show a plugin's read operations in the Console sidebar, [add a section with `vitehub.consoleSections`](/docs/console/plugin-sections).
+
 ## Call it
 
 ```bash [Terminal]

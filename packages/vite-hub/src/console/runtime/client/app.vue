@@ -8,7 +8,7 @@
     <ConsoleFrame :active="active" :sections-base="sectionsBase">
       <RouterView v-slot="{ Component }">
         <!-- A page reads the navigation when it mounts. When a newer answer changes it, the page mounts again. -->
-        <component :is="Component" v-if="Component" :key="`${navigationChanges}:${route.meta.contributedNavigationVersion ?? 0}`" />
+        <component :is="Component" v-if="Component" :key="`${navigationChanges}:${route.meta.contributedNavigationVersion ?? 0}:${active ?? ''}`" />
         <!-- The same panel and status as the server page, so the first paint does not change shape. -->
         <ConsoleDashboardPanel v-else id="console-opening">
           <template #header>

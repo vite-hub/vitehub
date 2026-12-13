@@ -142,6 +142,8 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/ui/editor",
   "@vite-hub/ui/markdown",
   "@vite-hub/ui/message-parts",
+  "@vite-hub/ui/primitive-rail",
+  "@vite-hub/ui/styles/primitive-rail.css",
   "@vite-hub/web-container/vue",
   "@vite-hub/workspace/source-metadata",
 ]);
@@ -448,6 +450,7 @@ describe("framework package contract", () => {
     expect(
       existsSync(`${packageRoot}/dist/console/runtime/components/console-workspace-file.ts`),
     ).toBe(true);
+    expect(existsSync(`${packageRoot}/dist/console/runtime/components/console-plugin-component.vue`)).toBe(true);
     expect(existsSync(`${packageRoot}/dist/console/runtime/console-route.js`)).toBe(true);
     expect(
       existsSync(`${packageRoot}/dist/console/runtime/components/console-session-trace-layout.js`),

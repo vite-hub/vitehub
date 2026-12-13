@@ -112,6 +112,10 @@ export const internalErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ variable }: { variable: string }) => `[vitehub] ${variable} must be the 43-character private key that \`vitehub secret console-key\` prints, and its name 1 to 64 of A-Z, 0-9, and _.`,
       fix: "Set the variable that the message names to the private key that `vitehub secret console-key` prints, and name it `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>` with A-Z, 0-9, and _ in `<NAME>`.",
     },
+    INTERNAL_CONSOLE_SECTION_INVALID: {
+      why: ({ plugin, problem, section }: { plugin: string, problem: string, section: string }) => `[vitehub] The Console section ${JSON.stringify(section)} of the plugin ${JSON.stringify(plugin)} is invalid: ${problem}`,
+      fix: "Give `vitehub.consoleSections` a new lowercase id, a `columns` list, an optional `component` package entry, and `read` operations of the same plugin named `<id>.<verb>` with `section: \"<id>\"` and no `invoke`. A detail is `{ kind: \"spec\", version: 1, operation, spec }` with only Stack, Section, Text, and KeyValue.",
+    },
     INTERNAL_DEV_SERVER_NOT_FOUND: {
       why: ({ command }: { command: string }) => `[vitehub] No dev server of this project is running, and --url is not set, so \`vitehub ${command}\` has no app to call.`,
       fix: "Start the dev server of this project, such as with `pnpm dev`, or pass --url with the app URL, such as --url http://localhost:3000.",
