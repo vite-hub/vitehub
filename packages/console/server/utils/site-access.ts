@@ -20,6 +20,7 @@ import {
   siteRoute,
 } from "@vite-hub/internal/site-token"
 
+import { sectionModeIn } from "../../src/member-apps.ts"
 import { privateHttpProjectUrl } from "../../src/project-url.ts"
 import { consoleProjects } from "../../src/projects.ts"
 import { hostedCommentGuestRoles } from "../../src/hosted-comments.ts"
@@ -89,6 +90,10 @@ async function sitePolicy(caller: ConsoleTeamCaller, projectId: string, write: b
   return policy
 }
 
+function memberSitePolicy(caller: ConsoleTeamCaller, projectId: string, surface?: ConsoleCallOptions["surface"]) {
+  return sitePolicy({ ...caller, projectSections: null }, projectId, true, surface)
+}
+
 async function signedLocation(input: Parameters<typeof siteTokenLocation>[0]): Promise<string | Response> {
   try {
     return await siteTokenLocation(input)
@@ -99,16 +104,16 @@ async function signedLocation(input: Parameters<typeof siteTokenLocation>[0]): P
   }
 }
 
-async function memberPolicy(project: { id: string, teamId: string }, userId: string) {
+async function memberPolicy(project: { id: string, teamId: string }, userId: string, purpose: "visit" | "guest") {
   const person = await siteMember(useDatabase("default").db, project, userId)
   const caller = person ? await consoleTeamCaller(consoleCallerUser({ id: userId, name: person.name }), project.teamId) : undefined
   if (!person || !caller || caller instanceof Response) return undefined
-  const policy = await sitePolicy(caller, project.id, true)
+  const policy = await (purpose === "visit" ? memberSitePolicy(caller, project.id) : sitePolicy(caller, project.id, true))
   return policy instanceof Response ? undefined : { person, policy, caller }
 }
 
 async function memberAccess(project: { id: string, teamId: string }, userId: string) {
-  const member = await memberPolicy(project, userId)
+  const member = await memberPolicy(project, userId, "visit")
   return member && { person: member.person, roles: siteMemberRoles(member.policy), caller: member.caller }
 }
 
@@ -122,7 +127,7 @@ async function memberCommentsAgent(caller: ConsoleTeamCaller, project: { id: str
 }
 
 async function guestRoles(project: { id: string, teamId: string }, inviter: string, roles: readonly string[]): Promise<string[]> {
-  const policy = (await memberPolicy(project, inviter))?.policy
+  const policy = (await memberPolicy(project, inviter, "guest"))?.policy
   const allowed = new Set(policy?.roles.filter(role => !role.membersOnly).map(role => role.id))
   return roles.filter(role => allowed.has(role))
 }
@@ -347,9 +352,14 @@ export async function consoleSiteRoute(request: Request, caller: ConsoleTeamCall
   const project = await caller.projects.get(decodeURIComponent(rawId!))
   if (!project) return projectNotFound()
   if (!hosted && request.method === "POST" && !isSecureOrigin(project.url)) return consoleProblem(403, "CONSOLE_SITE_ORIGIN_INSECURE", insecureSiteOriginMessage)
+  if (hosted && !sectionModeIn(caller.projectSections?.[project.id], "comments")) return consoleProblem(403, "CONSOLE_SITE_FORBIDDEN", "Your access to this app does not include Comments.")
   if (hosted && route !== "GET " && !canManageProjects(caller)) return consoleProblem(403, "CONSOLE_SITE_FORBIDDEN", "Only owners and admins of the team invite and remove Comments guests.")
   if (route === "POST open") return openSiteIntent(request, caller, project)
-  const policy: SiteAccessPolicy | Response = hosted ? { write: true, roles: hostedCommentGuestRoles } : await sitePolicy(caller, project.id, route !== "GET ", operationSurface)
+  const policy: SiteAccessPolicy | Response = hosted
+    ? { write: true, roles: hostedCommentGuestRoles }
+    : route === "POST token"
+      ? await memberSitePolicy(caller, project.id, operationSurface)
+      : await sitePolicy(caller, project.id, route !== "GET ", operationSurface)
   if (policy instanceof Response) return policy
   const db = useDatabase("default").db
   const store = createConsoleSiteStore(db, project.id, hosted ? "comments" : "site")

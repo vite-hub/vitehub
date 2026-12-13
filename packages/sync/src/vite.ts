@@ -1,11 +1,10 @@
-import { existsSync, readdirSync } from "node:fs"
 import { rm } from "node:fs/promises"
 import { join, relative, resolve } from "node:path"
 import { loadConfigFromFile } from "vite"
 
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { addViteHubRouteBaseModule, viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
-import { typeModuleSpecifier, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
+import { listFlatDefinitions, typeModuleSpecifier, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { installStandaloneOperationRpc, publishStandaloneOperationServer } from "@vite-hub/internal/operations-vite"
 
@@ -22,7 +21,6 @@ export const syncRouteBase = "/_vitehub/sync"
 
 const typesEntry = ".vitehub/types/sync.d.ts"
 
-const extensions = [".ts", ".mts", ".js", ".mjs"]
 const namePattern = /^[a-z0-9][a-z0-9-]*$/
 
 /** One file of `server/sync/`. */
@@ -36,12 +34,7 @@ export function discoverSync(projectRoot: string, serverDirs: readonly string[] 
   const found = new Map<string, DiscoveredSync>()
   for (const directory of serverDirs) {
     const folder = resolve(projectRoot, directory, "sync")
-    if (!existsSync(folder)) continue
-    for (const entry of readdirSync(folder, { withFileTypes: true })) {
-      const extension = extensions.find(candidate => entry.name.endsWith(candidate))
-      if (!entry.isFile() || !extension || entry.name.endsWith(".d.ts")) continue
-      const name = entry.name.slice(0, -extension.length)
-      const file = join(folder, entry.name)
+    for (const { file, name } of listFlatDefinitions(folder)) {
       if (!namePattern.test(name)) {
         throw syncErrors.SYNC_INVALID_NAME({ message: `[vitehub] The Sync definition ${relative(projectRoot, file)} needs a name of lowercase letters, digits, and dashes, such as todos or shopping-list.` })
       }
@@ -71,7 +64,7 @@ export interface SyncImports {
 
 export interface HubSyncOptions {
   imports?: Partial<SyncImports>
-  /** The app has a ViteHub Database. Sync needs it: without it, a `server/sync/` folder fails the build. Default `true`. */
+  /** A Sync Definition requires a ViteHub Database. The build fails if this is `false`. Default `true`. */
   database?: boolean
   /** The app has ViteHub Auth: pass the signed-in user and session to `where` and `write`. */
   auth?: boolean

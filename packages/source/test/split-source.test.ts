@@ -95,6 +95,33 @@ describe("splitSource()", () => {
     expect(getItem.mock.calls[0]?.[0]).toBe("bars.md")
   })
 
+  it("shares one parent read across concurrent sections and later listings", async () => {
+    const getItem = vi.fn(docs.getItem)
+    const reader = useSource(splitSource({
+      source: { ...docs, getItem },
+      split: item => sections(String(item.content)).map(part => ({ key: part.key, content: part.data.body })),
+    }))
+
+    await expect(Promise.all([reader.read("bars.md#bars"), reader.read("bars.md#lines")])).resolves.toEqual([
+      [undefined, "one"],
+      [undefined, "two"],
+    ])
+    await expect(reader.keys()).resolves.toEqual([undefined, ["bars.md#bars", "bars.md#lines"]])
+    await expect(reader.read("bars.md#bars")).resolves.toEqual([undefined, "one"])
+    expect(getItem.mock.calls.map(([key]) => key)).toEqual(["bars.md", "empty.md"])
+  })
+
+  it("can retry a failed parent read in the same reader", async () => {
+    const getItem = vi.fn(docs.getItem).mockRejectedValueOnce(new Error("offline"))
+    const reader = useSource(splitSource({
+      source: { ...docs, getItem },
+      split: item => sections(String(item.content)),
+    }))
+
+    await expect(reader.get("bars.md#bars")).resolves.toMatchObject([{ cause: { message: "offline" } }, undefined])
+    await expect(reader.get("bars.md#bars")).resolves.toMatchObject([undefined, { key: "bars.md#bars" }])
+  })
+
   it("preserves parent metadata and delegates composite metadata lookups", async () => {
     const getMeta = vi.fn(async () => ({ digest: "parent", shared: "parent" }))
     const source = defineSource({

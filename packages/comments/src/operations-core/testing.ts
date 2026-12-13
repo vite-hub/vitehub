@@ -1,8 +1,8 @@
 import { replyMessageId } from "../reply-id.ts"
 import { commentsErrorDiagnostics } from "./errors.ts"
+import { compareCommentActivity, matchesCommentQuery } from "./list-query.ts"
 import type {
   CommentEvent,
-  CommentListQuery,
   CommentMessage,
   CommentSubject,
   CommentsTransport,
@@ -61,10 +61,6 @@ function attachmentsOf(input: { attachments?: string[], files?: Blob[] }): strin
   return [...(input.attachments ?? []), ...files]
 }
 
-function sameSubject(a: CommentSubject, b: CommentSubject): boolean {
-  return a.kind === b.kind && a.id === b.id
-}
-
 /**
  * A transport that keeps threads in memory. Use it in tests, in docs examples, and to try the UI
  * before the server half exists. It follows the access rules of the real operations: authors edit
@@ -121,16 +117,6 @@ function view(store: Store, user: CommentUser): MemoryTransport {
     emit(store, { type: "thread", thread: next })
     return copy(next)
   }
-  const matches = (item: CommentThread, query: CommentListQuery): boolean => {
-    if (query.subject && !sameSubject(item.subject, query.subject)) return false
-    if (query.subjectKind !== undefined && item.subject.kind !== query.subjectKind) return false
-    if (query.page !== undefined && !sameSubject(item.subject, { kind: "page", id: query.page })) return false
-    if (query.revision && (item.revision === undefined || item.revision > query.revision.lte)) return false
-    if (query.status && item.status !== query.status) return false
-    if (query.mine && item.author.id !== user.id) return false
-    if (query.mentions && !item.messages.some(entry => entry.mentions.includes(user.id))) return false
-    return true
-  }
   return {
     user,
     get threads() {
@@ -139,12 +125,9 @@ function view(store: Store, user: CommentUser): MemoryTransport {
     as: other => view(store, other),
     reconnect: () => emit(store, { type: "reconnected" }),
     async list(query) {
-      const threads = [...store.threads.values()].filter(item => matches(item, query))
+      const threads = [...store.threads.values()].filter(item => matchesCommentQuery(item, query, user))
       if (query.limit !== undefined || query.before) {
-        const before = query.before
-        return threads.filter(item => !before || item.updatedAt < before.updatedAt || item.updatedAt === before.updatedAt && item.id < before.id)
-          .sort((a, b) => b.updatedAt - a.updatedAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
-          .slice(0, query.limit ?? 200).map(copy)
+        return threads.sort(compareCommentActivity).slice(0, query.limit ?? 200).map(copy)
       }
       return threads.sort((a, b) => a.n - b.n).map(copy)
     },
