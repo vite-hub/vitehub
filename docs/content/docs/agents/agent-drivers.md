@@ -3,7 +3,7 @@ title: Agent Drivers
 description: Run an Agent with an AI SDK model, Codex, Claude Code, Gemini CLI, OpenCode, another coding agent CLI, or your own function.
 seo.title: "Agent Drivers: Codex, Claude Code, AI SDK"
 navigation.order: 11
-navigation.group: Define and run
+navigation.group: Define
 icon: i-lucide-cpu
 navigation.kind: Guide
 ---
@@ -18,7 +18,7 @@ A Driver decides how one Invocation (one call to an Agent) runs. Pick the Driver
 | Ask | A fast decision model answers a fixed set of typed questions. |
 | External | A process outside the app runs the Agent, and the app keeps its definition and journal. |
 
-`codexDriver()`, `claudeCodeDriver()`, and the other [harness Drivers](#harness-drivers) from `vite-hub/agent` create provider-backed Drivers. Other Drivers use exactly one of `{ model }`, `{ run }`, or `{ ask }`, or the string `'external'`. For a full setup with a route, credentials, and deployment, read [Run the Claude Agent SDK in production](/docs/guides/claude-agent-sdk) and [Run the Codex SDK in production](/docs/guides/codex-sdk).
+`codexDriver()`, `claudeCodeDriver()`, and the other [harness Drivers](#harness-drivers) from `vite-hub/agent` create provider-backed Drivers. Other Drivers use exactly one of `{ model }`, `{ run }`, or `{ ask }`, or the string `'external'`. For a full setup with a route, credentials, and deployment, read [Run the Claude Agent SDK in production](/docs/agents/claude-agent-sdk) and [Run the Codex SDK in production](/docs/agents/codex-sdk).
 
 ## Use a model-backed Driver
 
