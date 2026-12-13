@@ -1,3 +1,4 @@
+import { acceptsMarkdown } from "vite-hub/content/markdown";
 import { appendResponseHeader, defineEventHandler, getCookie, getRequestHeader, getRequestURL, setResponseHeader } from "h3";
 import { docsSidebarCollapses, docsTutorialNavigationCookie, findDocsPage } from "@vite-hub/docs";
 import { getRouteRules, useRuntimeConfig } from "nuxt/server";
@@ -25,22 +26,6 @@ function getCloudflareAssets(value: unknown) {
   return isCloudflareAssets(assets) ? assets : undefined;
 }
 
-function acceptsMarkdown(accept: string | undefined) {
-  if (!accept) return false;
-
-  const entries = accept.split(",").map((entry) => {
-    const [rawType, ...parameters] = entry.trim().split(";");
-    const type = rawType.trim().toLowerCase();
-    const quality = parameters.find((parameter) => parameter.trim().toLowerCase().startsWith("q="))?.trim().slice(2);
-    const parsedQuality = quality === undefined ? 1 : Number(quality);
-    return { type, quality: Number.isFinite(parsedQuality) ? Math.min(Math.max(parsedQuality, 0), 1) : 0 };
-  });
-  const explicitMarkdown = entries.filter((entry) => entry.type === "text/markdown").reduce((max, entry) => Math.max(max, entry.quality), 0);
-  const markdown = entries.filter((entry) => entry.type === "text/markdown" || entry.type === "text/*" || entry.type === "*/*").reduce((max, entry) => Math.max(max, entry.quality), 0);
-  const html = entries.filter((entry) => entry.type === "text/html" || entry.type === "text/*" || entry.type === "*/*").reduce((max, entry) => Math.max(max, entry.quality), 0);
-  return explicitMarkdown > 0 ? explicitMarkdown >= html : html === 0 && markdown > 0;
-}
-
 function isAgentUserAgent(userAgent: string | undefined, configured: unknown) {
   if (!userAgent || !Array.isArray(configured)) return false;
   const haystack = userAgent.toLowerCase();
@@ -54,7 +39,7 @@ export function shouldServePrerenderedAsset(input: {
   userAgents?: unknown;
 }) {
   return (input.method === "GET" || input.method === "HEAD")
-    && !acceptsMarkdown(input.accept)
+    && !acceptsMarkdown(input.accept ?? null)
     && !isAgentUserAgent(input.userAgent, input.userAgents);
 }
 
