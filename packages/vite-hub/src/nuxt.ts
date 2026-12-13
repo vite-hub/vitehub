@@ -1011,7 +1011,6 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   let generatedConsoleAppPath: string | undefined
   let consoleWorkflowConfigResolved = false
   let refreshResolvedConsoleApp: (() => Promise<void>) | undefined
-  const consolePluginDiscovery = nuxtConsolePluginDiscovery(() => refreshResolvedConsoleApp?.())
   const effectiveAuth = options.auth
   const serverAutoImports = resolveViteHubServerImports({
     ...options,
@@ -1349,8 +1348,10 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   const viteServerDirs = resolveNuxtServerDirs(nuxt.options)
   if (viteServerDirs) viteConfig[VITEHUB_SERVER_DIRS] = viteServerDirs
   if (nitroScanDirs) viteConfig[VITEHUB_NITRO_SCAN_DIRS] = nitroScanDirs
+  const nuxtViteHubPlugins = plugins.map(plugin => existingPluginsByName.get(plugin.name) || plugin)
+  const consolePluginDiscovery = nuxtConsolePluginDiscovery(nuxtViteHubPlugins, () => refreshResolvedConsoleApp?.())
   nuxt.options.vite.plugins = [
-    ...plugins.map(plugin => existingPluginsByName.get(plugin.name) || plugin),
+    ...nuxtViteHubPlugins,
     ...filterPluginOptions(existing, plugin => !plugins.some(candidate => candidate.name === plugin.name)),
   ]
   if (consoleOptions && !nuxt.options.vitehubCliDiscovery && !nuxt.options._prepare) nuxt.options.vite.plugins.push(consolePluginDiscovery.plugin)

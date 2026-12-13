@@ -1,12 +1,12 @@
 /*
- * Collects Console contributors after Vite selects the plugins for each Nuxt build.
- * A plugin shared by the client and server contributes once. The caller owns the
- * Console catalog and refreshes it before Vite starts the build or dev server.
+ * Starts with the ViteHub plugins Nuxt installs for Nitro. Adds other Console
+ * contributors only after Vite selects them. A plugin shared by Nitro, client,
+ * and server contributes once. The caller owns the Console catalog.
  */
 import type { Plugin } from "vite"
 
-export function nuxtConsolePluginDiscovery(refresh: () => Promise<void> | undefined) {
-  const plugins = new Set<Plugin>()
+export function nuxtConsolePluginDiscovery(builtIns: readonly Plugin[], refresh: () => Promise<void> | undefined) {
+  const plugins = new Set(builtIns.filter(plugin => "vitehub" in plugin))
   const plugin: Plugin = {
     name: "vite-hub/nuxt-console-plugins",
     configResolved: {

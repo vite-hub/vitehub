@@ -1,10 +1,14 @@
+/*
+ * Reads nested Vite plugin options for Nuxt's synchronous setup. Promised
+ * plugins stay in the options for Vite to resolve.
+ */
 import type { Plugin, PluginOption } from "vite"
 
-export function flattenPlugins(options: readonly unknown[]): Plugin[] {
+export function flattenPlugins(options: readonly PluginOption[]): Plugin[] {
   const plugins: Plugin[] = []
   for (const option of options) {
     if (Array.isArray(option)) plugins.push(...flattenPlugins(option))
-    else if (option && typeof option === "object" && "name" in option) plugins.push(option as Plugin)
+    else if (option && typeof option === "object" && "name" in option) plugins.push(option)
   }
   return plugins
 }
