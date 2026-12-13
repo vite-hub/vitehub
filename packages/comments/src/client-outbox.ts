@@ -321,6 +321,12 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
   let entries: CommentsOutboxEntry[] = []
   let stored: CommentsOutboxEntry[] = []
   const unsaved = new Map<string, UnsavedDraft>()
+  const dismissals = new Map<string, { replies: boolean, settled: Promise<void> }>()
+  const pendingDismissal = (entry: CommentsOutboxEntry) => {
+    const own = dismissals.get(entry.id)
+    const parent = entry.kind === "reply" ? dismissals.get(entry.input.threadId) : undefined
+    return own ?? (parent?.replies ? parent : undefined)
+  }
   const arriving = new Map<string, Promise<void>>()
   const blockedFiles = new Map<string, { files: Blob[], error: CommentDeliveryError, resume: () => void }>()
   const aliases = new Map<string, string>()
@@ -616,11 +622,18 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
       local.parked = false
       let group = [local]
       try {
-        const parked = await update((drafts) => {
+        const commit = () => update((drafts) => {
           if (unsaved.get(id) !== local) return false
+          const dismissal = pendingDismissal(local.entry)
+          if (dismissal) return dismissal
           if (local.entry.kind === "reply") local.entry = { ...local.entry, input: { ...local.entry.input, threadId: realId(local.entry.input.threadId) } }
           const parent = local.entry.kind === "reply" ? unsaved.get(local.entry.input.threadId) : undefined
           if (parent && !parent.saved && !drafts.has(parent.entry.id)) return true
+          const members = [local, ...[...unsaved.values()].filter(other => other.parked && other.entry.kind === "reply" && other.entry.input.threadId === id)]
+          for (const member of members) {
+            const dismissal = pendingDismissal(member.entry)
+            if (dismissal) return dismissal
+          }
           let order = local.entry.order
           for (const draft of drafts.values()) if (!written.has(draft.id)) order = Math.max(order, draft.order + 1)
           const later = [...unsaved.values()].filter(other => other !== local && !drafts.has(other.entry.id) && other.entry.order > local.entry.order)
@@ -631,7 +644,7 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
           }
           lastOrder = Math.max(lastOrder, previous)
           local.entry = { ...local.entry, order }
-          group = [local, ...[...unsaved.values()].filter(other => other.parked && other.entry.kind === "reply" && other.entry.input.threadId === id)]
+          group = members
           for (const member of group) member.write ??= write
           const keys = new Map([...drafts.values()].map(draft => [keyOf(draft), draft]))
           for (const member of group) {
@@ -649,7 +662,13 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
           }
           return false
         })
-        if (parked) {
+        let result = await commit()
+        while (typeof result !== "boolean") {
+          await result.settled
+          if (unsaved.get(id) !== local) return
+          result = await commit()
+        }
+        if (result) {
           local.parked = true
           return
         }
@@ -849,24 +868,34 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
     async dismiss(id) {
       id = entryId(id)
       const local = await unsavedEntry(id)
-      const removed = await update((drafts) => {
-        const entry = drafts.get(id) ?? local?.entry
-        if (!entry || !changeable(entry)) return
-        const ids = new Set([id])
-        if (entry.kind === "create") {
-          const pending = Array.from(unsaved.values(), draft => draft.entry)
-          for (const reply of [...drafts.values(), ...pending]) {
-            if (reply.kind === "reply" && reply.input.threadId === id) ids.add(reply.id)
+      let finish!: () => void
+      const settled = new Promise<void>(resolve => finish = resolve)
+      const isReply = (entry: CommentsOutboxEntry) => entry.kind === "reply" && entry.input.threadId === id
+      try {
+        const removed = await update((drafts) => {
+          const entry = drafts.get(id) ?? (unsaved.get(id) === local ? local?.entry : undefined)
+          if (!entry || !changeable(entry) || pendingDismissal(entry)) return
+          dismissals.set(id, { replies: entry.kind === "create", settled })
+          const ids = new Set([id])
+          if (entry.kind === "create") {
+            for (const reply of drafts.values()) if (isReply(reply)) ids.add(reply.id)
           }
+          for (const key of ids) drafts.delete(key)
+          return ids
+        })
+        if (!removed) return false
+        if (dismissals.get(id)?.replies) {
+          for (const local of unsaved.values()) if (isReply(local.entry)) removed.add(local.entry.id)
         }
-        for (const key of ids) drafts.delete(key)
-        return ids
-      })
-      if (!removed) return false
-      for (const key of removed) {
-        unsaved.delete(key)
-        arriving.delete(key)
-        blockedFiles.get(key)?.resume()
+        for (const key of removed) {
+          unsaved.delete(key)
+          arriving.delete(key)
+          blockedFiles.get(key)?.resume()
+        }
+      }
+      finally {
+        if (dismissals.get(id)?.settled === settled) dismissals.delete(id)
+        finish()
       }
       await changed()
       if (stageFiles) flushStaged()
