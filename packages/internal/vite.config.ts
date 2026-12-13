@@ -18,6 +18,7 @@ export default defineConfig({
       "src/cli.ts",
       "src/config-edit.ts",
       "src/console.ts",
+      "src/console-mcp.ts",
       "src/console-signature.ts",
       "src/contributions.ts",
       "src/definition-catalog.ts",
