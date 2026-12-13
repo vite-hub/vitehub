@@ -82,6 +82,7 @@ describe("gateway resolution", () => {
   it("sets the Claude Code gateway environment", async () => {
     vi.stubEnv("AI_GATEWAY_API_KEY", "vercel-key")
     expect(await resolveAgentDriverGateway(vercel({ headers: { "X-Team": "quiver" } }), "claude-code", context)).toEqual({
+      ownedEnv: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS"],
       environment: {
         ANTHROPIC_API_KEY: "",
         ANTHROPIC_AUTH_TOKEN: "vercel-key",

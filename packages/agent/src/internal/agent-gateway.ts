@@ -6,7 +6,7 @@ import { resolveChatGPTGateway } from "./chatgpt-gateway.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { codexConfigArg } from "./codex-launch-args.ts"
 import { gatewayEnvValue } from "./gateway-env.ts"
-import { providerHarnessProfile } from "./provider-profiles.ts"
+import { antigravityHomeEnv, providerHarnessProfile } from "./provider-profiles.ts"
 import type { AiGatewayDefinition, AiGatewayRoute, ChatGPTGateway } from "@vite-hub/gateways"
 import type { AiGatewayResolvedRoute } from "@vite-hub/gateways/internal"
 import type { ChatGPTCredential } from "@vite-hub/connections/agent"
@@ -18,6 +18,7 @@ const gatewayProviderId = "vitehub"
 const codexGatewayStreamRetries = 10
 
 export interface ResolvedAgentDriverGateway {
+  ownedEnv?: readonly string[]
   /** Runtime-only grant. Never forward this object to the provider process. */
   chatgpt?: ChatGPTCredential
   /** Values for the provider process. Every value is a secret. */
@@ -26,6 +27,8 @@ export interface ResolvedAgentDriverGateway {
   launchArgs?: string
   /** Files for a folder that ViteHub creates and names in `env`. They reference secrets through the environment and hold none. */
   home?: { env: string, files: Readonly<Record<string, string>> }
+  /** Settings merged into the provider runtime settings when the harness configures auth through them (such as Antigravity). */
+  providerSettings?: Readonly<Record<string, unknown>>
   /** The model id the session selects when the gateway configuration renames `driver.model`. */
   model?: string
   /** The label of the key that a list of keys selected, such as `anthropic#2`. It never holds the secret. */
@@ -43,10 +46,11 @@ export function agentDriverSessionModel(gateway: ResolvedAgentDriverGateway | un
  * and the provider runtime rejects a model outside that list unless the settings name it as a custom model.
  */
 export function withAgentDriverGatewayModel(driver: BuiltInAgentDriverName, gateway: ResolvedAgentDriverGateway | undefined, model: string | undefined, settings: Record<string, unknown>): Record<string, unknown> {
+  const merged = gateway?.providerSettings ? { ...settings, ...gateway.providerSettings } : settings
   const sessionModel = agentDriverSessionModel(gateway, model)
-  if (!gateway || !sessionModel || providerHarnessProfile(driver).runtimeKind !== "acp") return settings
-  const customModels = Array.isArray(settings.customModels) ? settings.customModels : []
-  return { ...settings, customModels: [...customModels, sessionModel] }
+  if (!gateway || !sessionModel || providerHarnessProfile(driver).runtimeKind !== "acp") return merged
+  const customModels = Array.isArray(merged.customModels) ? merged.customModels : []
+  return { ...merged, customModels: [...customModels, sessionModel] }
 }
 
 /** True when `driver.gateway` moves the harness Home into the Invocation's temporary root, so the native sessions there end with the Invocation. */
@@ -65,6 +69,9 @@ export function assertAgentDriverGatewaySupports(gateway: AiGatewayDefinition | 
   const profile = providerHarnessProfile(driver)
   if (driver === "opencode" && settings?.serverUrl !== undefined) {
     throw agentDiagnostics.AGENT_OPENCODE_SERVER_GATEWAY_UNSUPPORTED()
+  }
+  if (driver === "antigravity" && (settings?.authMethod !== undefined || settings?.apiKey !== undefined)) {
+    throw agentDiagnostics.AGENT_R0979({ message: "[vitehub] driver.gateway sets authMethod and apiKey for Antigravity. Remove them from driver.providerSettings." })
   }
   if (driver === "kimi" && !isChatGPTGateway(gateway) && gateway.auth === "x-api-key") {
     throw agentDiagnostics.AGENT_R0976({ message: "[vitehub] Kimi Code sends OpenAI gateway keys as Bearer tokens. Use a gateway with bearer auth." })
@@ -208,6 +215,20 @@ function geminiGateway({ apiKey, baseURL, headers }: AiGatewayResolvedRoute, mod
   }
 }
 
+function antigravityGateway({ apiKey, baseURL, headers }: AiGatewayResolvedRoute): ResolvedAgentDriverGateway {
+  if (headers.length) {
+    throw agentDiagnostics.AGENT_R0976({ message: `[vitehub] Antigravity cannot send custom gateway headers (${headers.map(([name]) => name).join(", ")}). Remove them or choose another Driver.` })
+  }
+  return {
+    environment: {
+      GEMINI_API_KEY: apiKey,
+      GOOGLE_GEMINI_BASE_URL: baseURL,
+    },
+    home: { env: antigravityHomeEnv, files: {} },
+    providerSettings: { authMethod: "gemini-api-key", apiKey },
+  }
+}
+
 function kimiGateway(gateway: AiGatewayDefinition, { apiKey, baseURL, headers }: AiGatewayResolvedRoute, model: string | undefined): ResolvedAgentDriverGateway {
   if (!model) throw agentDiagnostics.AGENT_R0976({ message: "[vitehub] Kimi Code needs driver.model with driver.gateway. Set it to a model the gateway serves." })
   const alias = `${gatewayProviderId}/${model}`
@@ -256,13 +277,18 @@ export async function resolveAgentDriverGateway(
     switch (profile.gateway.delivery) {
       case "codex-config": return codexGateway(gateway, route)
       case "anthropic-env": return claudeGateway(route)
+      case "antigravity-settings": return antigravityGateway(route)
       case "opencode-config": return opencodeGateway(gateway, route, options.model)
       case "pi-models": return piGateway(gateway, route, options.model)
       case "gemini-settings": return geminiGateway(route, options.model)
       case "kimi-config": return kimiGateway(gateway, route, options.model)
     }
   })()
-  return route.keyLabel ? { ...resolved, keyLabel: route.keyLabel, pooledApiKey: route.apiKey } : resolved
+  return {
+    ...resolved,
+    ownedEnv: profile.gateway.ownedEnv,
+    ...(route.keyLabel ? { keyLabel: route.keyLabel, pooledApiKey: route.apiKey } : {}),
+  }
 }
 
 /** Write the gateway configuration folder to `directory` and name it in the gateway environment. */
@@ -283,12 +309,13 @@ export function withAgentDriverGatewayEnvironment<T extends Record<string, strin
   options: { auxiliary?: boolean } = {},
 ): T | Record<string, string | undefined> | undefined {
   if (!gateway) return environment
-  const owned = [
+  const owned = new Set([
     ...Object.keys(gateway.environment),
-    ...(gateway.home && !Object.hasOwn(gateway.environment, gateway.home.env) ? [gateway.home.env] : []),
+    ...(gateway.ownedEnv?.filter(name => !(options.auxiliary && name === "T3CODE_CODEX_LAUNCH_ARGS")) ?? []),
+    ...(gateway.home ? [gateway.home.env] : []),
     ...(gateway.launchArgs && !options.auxiliary ? ["T3CODE_CODEX_LAUNCH_ARGS"] : []),
-  ]
-  const conflicts = owned.filter(name => environment?.[name] !== undefined)
+  ])
+  const conflicts = [...owned].filter(name => environment?.[name] !== undefined)
   if (conflicts.length) {
     throw agentDiagnostics.AGENT_R0979({ message: `[vitehub] driver.gateway sets ${conflicts.join(", ")}. Remove ${conflicts.length === 1 ? "it" : "them"} from driver.env.` })
   }

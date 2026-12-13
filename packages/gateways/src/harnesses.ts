@@ -8,7 +8,7 @@ import type { AiGatewayDefinition } from "./types.ts"
  */
 export interface AiGatewayHarnessRoutes {
   "acp": readonly []
-  "antigravity": readonly []
+  "antigravity": readonly ["gemini"]
   "claude-code": readonly ["claude-code"]
   "codex": readonly ["codex"]
   "cursor": readonly []
@@ -30,7 +30,7 @@ export type AiGatewayHarnessRoute<THarness extends AiGatewayHarness = AiGatewayH
 /** Route keys for the supported configurations, in order of preference. */
 export const aiGatewayHarnessRoutes: Readonly<AiGatewayHarnessRoutes> = {
   "acp": [],
-  "antigravity": [],
+  "antigravity": ["gemini"],
   "claude-code": ["claude-code"],
   "codex": ["codex"],
   "cursor": [],

@@ -2294,7 +2294,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     },
     AGENT_SKILL_DELIVERY_UNSUPPORTED: {
       why: ({ provider }: { provider: string }) => `[vitehub] ${provider} cannot load Agent-owned Skills.`,
-      fix: "Use Codex or Claude Code for bundled Skills, set driver.gateway on Gemini CLI or Kimi Code so they read the Skills from their private Home, or install the Skills in the harness's native Skills directory instead.",
+      fix: "Use Codex or Claude Code for bundled Skills, set driver.gateway on Gemini CLI, Antigravity or Kimi Code so they read the Skills from their private Home, or install the Skills in the harness's native Skills directory instead.",
     },
     AGENT_SKILL_FILE_PATH_INVALID: {
       why: ({ name, path }: { name: string, path?: string }) => path === undefined
