@@ -80,6 +80,32 @@ async function readWranglerConfig(outputDir: string, config: string): Promise<Re
   return isRecord(value) ? value : {}
 }
 
+async function deploymentBindings(outputDir: string, file: string, environment: string | undefined, preview: boolean) {
+  const wranglerConfig = await readWranglerConfig(outputDir, file)
+  const named = environment && isRecord(wranglerConfig.env) && Object.hasOwn(wranglerConfig.env, environment) ? wranglerConfig.env[environment] : undefined
+  const config = isRecord(named) ? named : wranglerConfig
+  if (preview && [config, wranglerConfig].some(scope => Array.isArray(scope.containers) && scope.containers.length > 0)) {
+    throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_PREVIEW_CONTAINERS(), setupExitCodes.conflict)
+  }
+  const missingIds = d1BindingsWithoutId(config)
+  if (missingIds.length) {
+    const managed = isRecord(named) ? [] : await readManagedD1Bindings(outputDir, file)
+    const unprovisioned = missingIds.filter(entry => managed.some(item => isRecord(item) && item.binding === entry.binding && item.database_name === entry.database_name))
+    if (unprovisioned.length) {
+      throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_D1_DATABASE_ID_MISSING({ bindings: unprovisioned.map(entry => entry.binding).join(", ") }), setupExitCodes.error)
+    }
+    if (preview) {
+      throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_D1_DATABASE_ID_MISSING({ bindings: missingIds.map(entry => entry.binding).join(", "), wranglerOwned: true }), setupExitCodes.error)
+    }
+  }
+  return { config, wranglerConfig }
+}
+
+export async function previewBindings(outputDir: string, environment: string | undefined) {
+  const command = await readWranglerCommand(outputDir)
+  return deploymentBindings(outputDir, command.config, environment, true)
+}
+
 interface D1Migrations {
   binding: string
   files: string[]
@@ -215,21 +241,8 @@ export async function cloudflareAdapter(context: DeployContext): Promise<DeployA
   return {
     async deploy(): Promise<DeployResult> {
       if (!context.temporary) {
-        const wranglerConfig = await readWranglerConfig(context.outputDir, command.config)
         const environment = env.CLOUDFLARE_ENV
-        const named = environment && isRecord(wranglerConfig.env) && Object.hasOwn(wranglerConfig.env, environment) ? wranglerConfig.env[environment] : undefined
-        const config = isRecord(named) ? named : wranglerConfig
-        const missingIds = d1BindingsWithoutId(config)
-        if (missingIds.length) {
-          const managed = isRecord(named) ? [] : await readManagedD1Bindings(context.outputDir, command.config)
-          const unprovisioned = missingIds.filter(entry => managed.some(item => isRecord(item) && item.binding === entry.binding && item.database_name === entry.database_name))
-          if (unprovisioned.length) {
-            throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_D1_DATABASE_ID_MISSING({ bindings: unprovisioned.map(entry => entry.binding).join(", ") }), setupExitCodes.error)
-          }
-          if (context.preview) {
-            throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_D1_DATABASE_ID_MISSING({ bindings: missingIds.map(entry => entry.binding).join(", "), wranglerOwned: true }), setupExitCodes.error)
-          }
-        }
+        const { config } = await deploymentBindings(context.outputDir, command.config, environment, context.preview)
         for (const target of context.preview ? [] : await unmigratedD1Bindings(context.outputDir, command.config, config, command.migrations)) {
           const pending = await pendingD1Migrations(target)
           if (!pending.length) continue
@@ -249,7 +262,7 @@ export async function cloudflareAdapter(context: DeployContext): Promise<DeployA
         const outputFile = join(folder, "wrangler-output.jsonl")
         try {
           const args = context.preview
-            ? ["versions", "upload", ...command.args.filter(arg => !plainFlags.has(arg))]
+            ? ["versions", "upload", "--no-experimental-provision", ...command.args.filter(arg => !plainFlags.has(arg))]
             : ["deploy", ...command.args]
           args.push(...target, "--keep-vars")
           if (context.temporary) args.push("--temporary")

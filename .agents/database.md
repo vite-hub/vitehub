@@ -39,7 +39,7 @@ Read [README.md](README.md) for the purpose of this doc and its rules. Paths are
 ## Easy to break
 
 - **Unique columns from 0.x.** Before `generate` on a SQLite folder, `hasUnrecordedUniques` finds unique indexes that Drizzle Kit 1.0 declares as constraints (`src/cli.ts:738`, `:1340`), and `database up` records them (`src/cli.ts:922`). Without this step, each `generate` rebuilds every table with a `.unique()` column (#4458, #4748, `test/cli-migrate.test.ts:234`).
-- **Nitro module paths on Windows.** Write them with `writeNitroModule`, which returns forward slashes (`src/vite.ts:487`, `:490`, #6046). Nitro puts the path in an import string, where a backslash starts an escape.
+- **Nitro module paths on Windows.** Write them with `writeNitroModule`, which returns forward slashes (`src/vite.ts:493`, `:496`, #6046). Nitro puts the path in an import string, where a backslash starts an escape.
 - **The idempotency sweep.** `withIdempotency` runs the callback when the sweep of expired keys fails, and logs the failure (`src/runtime/idempotency.ts:95`, #5310, `test/idempotency.test.ts:209`).
 - **Postgres on Vercel.** A Postgres Database without `connection.url` is valid, because postgres.js reads the `PG*` variables (`src/internal/vite-build.ts:184`, #4671). Check Vercel connections in `assertVercelDatabaseConnections`, which also runs for Vite builds and late Nitro presets (`src/internal/vite-build.ts:220`, #5770).
 

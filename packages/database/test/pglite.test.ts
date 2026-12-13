@@ -127,8 +127,51 @@ afterEach(async () => {
 })
 
 describe("a Postgres Database without a server in development", () => {
-  it("generates and applies migrations to PGlite, and `vite dev` queries the same folder", async () => {
+  it.each([
+    ["a schema-only spread", "  ...{ schema: {} },"],
+    ["an unset connection", "  connection: undefined,"],
+    ["an unrelated connection spread", "  connection: { ...{ authToken: 'unused' } },"],
+  ])("allows local CLI migrations with %s and no URL", async (_, definition) => {
+    const root = await createProject([definition])
+    const plugin = await startVite(root, "serve")
+    await writeMigrationFolders(join(root, "server/databases/default/migrations"), { "20260101000000_notes": notesSql('"notes"') })
+    await expect(runCli(plugin, root, "migrate", ["--local", "--dry-run"])).resolves.toMatchObject({
+      exitCode: 0,
+      stderr: "",
+      stdout: expect.stringContaining("(PGlite .vitehub/data/database/pglite): 1 pending migration."),
+    })
+    expect(existsSync(join(root, ".vitehub/data/database/pglite"))).toBe(false)
+  }, 120_000)
+
+  it.each([
+    ["a literal spread with a URL", "  ...{ connection: { url: process.env.DATABASE_URL } },"],
+    ["an unreadable connection", "  connection: Object.assign({}, { url: process.env.DATABASE_URL }),"],
+  ])("refuses local CLI migrations with %s", async (_, definition) => {
+    const root = await createProject([definition])
+    const plugin = await startVite(root, "serve")
+    await expect(runCli(plugin, root, "migrate", ["--local", "--dry-run"])).resolves.toMatchObject({
+      exitCode: 1,
+      stderr: expect.stringContaining("DATABASE_MISSING_CONNECTION"),
+    })
+  }, 120_000)
+
+  it("keeps the dev fallback but refuses to migrate a missing DATABASE_URL", async () => {
     const root = await createProject(["  connection: { url: process.env.DATABASE_URL },"])
+    const plugin = await startVite(root, "serve")
+    await writeMigrationFolders(join(root, "server/databases/default/migrations"), { "20260101000000_notes": notesSql('"notes"') })
+    for (const args of [["--dry-run"], [], ["--allow-data-loss"]]) {
+      const result = await runCli(plugin, root, "migrate", args)
+      expect(result.exitCode).toBe(1)
+      expect(result.stderr).toContain("DATABASE_MISSING_CONNECTION")
+      expect(result.stderr).toContain("DATABASE_URL")
+    }
+    expect(existsSync(join(root, ".vitehub/data/database/pglite"))).toBe(false)
+    const { db } = await importDevDatabases(plugin, root)
+    await (db.$client as PGlite).close()
+  }, 120_000)
+
+  it("generates and applies migrations to PGlite, and `vite dev` queries the same folder", async () => {
+    const root = await createProject([])
     const plugin = await startVite(root, "serve")
 
     await expect(runCli(plugin, root, "generate", ["--name", "init"])).resolves.toMatchObject({ exitCode: 0, stderr: "" })
