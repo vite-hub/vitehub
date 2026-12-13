@@ -1,21 +1,6 @@
 import { requestConsoleOperation } from "./request"
 
-import type { ConsoleMcpAuth, ConsoleMcpCandidate, ConsoleMcpCompletion, ConsoleMcpConnection, ConsoleMcpConnectResult, ConsoleMcpOutcome, ConsoleMcpOverview, ConsoleMcpPage, ConsoleMcpStatus } from "../mcp-client"
-
-type ConsoleMcpAnswer = ConsoleMcpOutcome & { connection: ConsoleMcpConnection }
-
-/** What each operation of the MCP section returns. `@vite-hub/console` answers them. */
-export interface ConsoleMcpResults {
-  "mcp-client.call": ConsoleMcpAnswer
-  "mcp-client.complete": ConsoleMcpCompletion
-  "mcp-client.connect": ConsoleMcpConnectResult
-  "mcp-client.disconnect": { revoked: boolean, sessionEnded: boolean }
-  "mcp-client.items": ConsoleMcpPage & { connection: ConsoleMcpConnection }
-  "mcp-client.list": ConsoleMcpOverview
-  "mcp-client.prompt": ConsoleMcpAnswer
-  "mcp-client.read": ConsoleMcpAnswer
-  "mcp-client.reconnect": ConsoleMcpConnectResult
-}
+import type { ConsoleMcpAuth, ConsoleMcpCandidate, ConsoleMcpConnection, ConsoleMcpOverview, ConsoleMcpResults, ConsoleMcpStatus } from "../mcp-client"
 
 /**
  * Call one operation of the MCP client section. The Console server, such as console.vitehub.dev, runs the MCP client,
