@@ -1,67 +1,79 @@
-import { describe, expect, it } from "vitest"
+import { azure } from "files-sdk/azure"
+import { gcs } from "files-sdk/gcs"
+import { memory } from "files-sdk/memory"
+import { minio } from "files-sdk/minio"
+import { r2 } from "files-sdk/r2"
+import { s3 } from "files-sdk/s3"
+import { describe, expect, it, vi } from "vitest"
 
 import { createFilesSdkDriver } from "../src/drivers/files-sdk.ts"
 import { createBlobStorage } from "../src/storage.ts"
 
-interface ListCall { cursor?: string, delimiter?: string, limit: number, prefix?: string }
+const credentials = { accessKeyId: "test", secretAccessKey: "test" }
 
-function filesSdkStorage(keys: string[], delimiter: "slash" | false) {
-  const calls: ListCall[] = []
-  const sorted = [...keys].sort()
-  class Files {
-    capabilities = { delimiter }
-    async list(options: ListCall) {
-      calls.push(options)
-      if (!Number.isInteger(options.limit) || options.limit < 1) throw new Error("The provider requires a positive page size.")
-      const start = options.cursor ? Number(options.cursor) : 0
-      const prefix = options.prefix ?? ""
-      const entries = [...new Set(sorted.filter(key => key.startsWith(prefix)).map((key) => {
-        const slash = options.delimiter ? key.indexOf(options.delimiter, prefix.length) : -1
-        return slash < 0 ? key : key.slice(0, slash + 1)
-      }))]
-      const page = entries.slice(start, start + options.limit)
-      const next = start + page.length
-      return {
-        items: page.filter(key => !key.endsWith("/")).map(key => ({ etag: "etag", key, lastModified: "2026-01-01T00:00:00.000Z", metadata: {}, size: 1, contentType: "text/plain" })),
-        ...(options.delimiter ? { prefixes: page.filter(key => key.endsWith("/")) } : {}),
-        ...(next < entries.length ? { cursor: String(next) } : {}),
-      }
-    }
-  }
-  const driver = createFilesSdkDriver({ bucket: "assets", driver: "s3" } as never, () => ({}) as never, Files as never)
-  return { calls, storage: createBlobStorage(driver, "default") }
+it.each([
+  azure({ accountName: "example", accountKey: "dGVzdA==", container: "assets" }),
+  gcs({ bucket: "assets", projectId: "test" }),
+  minio({ ...credentials, bucket: "assets", endpoint: "http://localhost:9000" }),
+  r2({ ...credentials, accountId: "test", bucket: "assets" }),
+  s3({ bucket: "assets", credentials, region: "us-east-1" }),
+])("uses a single native folder listing on $name", async (adapter) => {
+  const list = vi.spyOn(adapter, "list").mockResolvedValue({ items: [], prefixes: ["docs/reports/"], cursor: "next" })
+  const driver = createFilesSdkDriver({ bucket: "assets", driver: "s3" }, () => adapter)
+  const page = await driver.list({ folded: true, limit: 1, prefix: "docs/" })
+  expect(page).toEqual({ cursor: "next", folders: ["docs/reports/"], items: [] })
+  expect(list).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ delimiter: "/", limit: 1, prefix: "docs/" }))
+})
+
+async function filesSdkStorage(keys: string[]) {
+  const adapter = memory()
+  const list = vi.spyOn(adapter, "list")
+  const storage = createBlobStorage(createFilesSdkDriver({ bucket: "assets", driver: "s3" }, () => adapter), "default")
+  for (const key of keys) expect((await storage.put(key, "x"))[0]).toBeUndefined()
+  return { list, storage }
 }
 
-describe("files-sdk blob.list({ limit: 0 })", () => {
-  it.each(["slash", false] as const)("returns an empty page that keeps its place, as the fs driver does, with delimiter %j", async (delimiter) => {
-    const { calls, storage } = filesSdkStorage(["a.txt", "b.txt"], delimiter)
+it.each([
+  ["", "docs/"],
+  ["doc", "docs/"],
+  ["docs", "docs/"],
+  ["docs/", "docs/reports/"],
+  ["docs/re", "docs/reports/"],
+])("returns the exact folder key for prefix %j", async (prefix, folder) => {
+  const { storage } = await filesSdkStorage(["docs/reports/one.txt"])
+  expect(await storage.list({ folded: true, prefix })).toEqual([undefined, { cursor: null, folders: [folder], items: [] }])
+})
 
-    const [error, page] = await storage.list({ limit: 0 })
+describe("files-sdk blob.list({ limit: 0 })", () => {
+  it.each([false, true])("returns an empty page that keeps its place (folded: %s)", async (folded) => {
+    const { list, storage } = await filesSdkStorage(["a.txt", "b.txt"])
+
+    const [error, page] = await storage.list({ folded, limit: 0 })
     expect(error).toBeUndefined()
     expect(page).toMatchObject({ folders: [], items: [] })
     expect(page?.cursor).toBeTruthy()
-    expect(calls.every(call => call.limit >= 1)).toBe(true)
+    expect(list).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ limit: 1 }))
 
-    const [firstError, first] = await storage.list({ cursor: page?.cursor, limit: 1 })
+    const [firstError, first] = await storage.list({ folded, cursor: page?.cursor, limit: 1 })
     expect(firstError).toBeUndefined()
     expect(first?.items.map(blob => blob.pathname)).toEqual(["a.txt"])
-    const [probeError, probe] = await storage.list({ cursor: first?.cursor, limit: 0 })
+    const [probeError, probe] = await storage.list({ folded, cursor: first?.cursor, limit: 0 })
     expect(probeError).toBeUndefined()
     expect(probe).toMatchObject({ items: [], cursor: first?.cursor })
-    const [nextError, next] = await storage.list({ cursor: probe?.cursor, limit: 1 })
+    const [nextError, next] = await storage.list({ folded, cursor: probe?.cursor, limit: 1 })
     expect(nextError).toBeUndefined()
     expect(next).toMatchObject({ items: [{ pathname: "b.txt" }] })
   })
 
-  it.each(["slash", false] as const)("ends a zero-limit listing of an empty store with delimiter %j", async (delimiter) => {
-    const { storage } = filesSdkStorage([], delimiter)
+  it("ends a zero-limit listing of an empty store", async () => {
+    const { storage } = await filesSdkStorage([])
     const [error, page] = await storage.list({ limit: 0 })
     expect(error).toBeUndefined()
     expect(page).toEqual({ cursor: null, folders: [], items: [] })
   })
 
-  it.each(["slash", false] as const)("reports folders and holds the next blob of a folded listing with delimiter %j", async (delimiter) => {
-    const { storage } = filesSdkStorage(["docs/a.txt", "x.txt"], delimiter)
+  it("reports folders and holds the next blob of a folded listing", async () => {
+    const { storage } = await filesSdkStorage(["docs/a.txt", "x.txt"])
 
     const [error, page] = await storage.list({ folded: true, limit: 0 })
     expect(error).toBeUndefined()
@@ -72,8 +84,8 @@ describe("files-sdk blob.list({ limit: 0 })", () => {
     expect(next?.items.map(blob => blob.pathname)).toEqual(["x.txt"])
   })
 
-  it.each(["slash", false] as const)("ends a folded zero-limit listing that holds only folders with delimiter %j", async (delimiter) => {
-    const { storage } = filesSdkStorage(["docs/reports/b.txt"], delimiter)
+  it("ends a folded zero-limit listing that holds only folders", async () => {
+    const { storage } = await filesSdkStorage(["docs/reports/b.txt"])
     const [error, page] = await storage.list({ folded: true, limit: 0, prefix: "docs/" })
     expect(error).toBeUndefined()
     expect(page).toEqual({ cursor: null, items: [], folders: ["docs/reports/"] })

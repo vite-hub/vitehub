@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from "vue";
+import { computed, ref, watch } from "vue";
 
-import { consoleErrorMessage } from "../client/documents";
 import { consoleFolderName, consoleFolderTrail, consoleMediaTypes, rememberConsoleMediaFolder } from "../client/media-library";
 import { queryChoice, querySelection, queryText, useConsoleQuery } from "../client/route-query";
 import ConsoleEmpty from "./console-empty.vue";
+import { useConsoleMediaSelection } from "./console-media-selection";
 import ConsoleMediaBrowser from "./console-media-browser.vue";
 import ConsoleMediaDetail from "./console-media-detail.vue";
 import ConsolePageHeader from "./console-page-header.vue";
@@ -22,9 +22,6 @@ const browser = ref<InstanceType<typeof ConsoleMediaBrowser>>();
 const access = ref<ConsoleMediaAccess>({ manage: false, read: true, write: false });
 const served = ref<string | null>(null);
 const selected = ref<string[]>([]);
-const active = shallowRef<ConsoleMediaFile>();
-const activeError = ref<unknown>();
-
 const state = useConsoleQuery({
   file: querySelection(),
   folder: queryText({ history: "push" }),
@@ -48,26 +45,7 @@ const trail = computed(() => consoleFolderTrail(folder.value).slice(0, -1).map(p
 })));
 const actions = ref<HTMLElement | null>(null);
 
-watch(file, async (pathname) => {
-  if (!pathname) {
-    active.value = undefined;
-    return;
-  }
-  if (active.value?.pathname === pathname) return;
-  try {
-    active.value = await props.client.get(pathname);
-    activeError.value = undefined;
-  }
-  catch (error) {
-    active.value = undefined;
-    activeError.value = error;
-  }
-}, { immediate: true });
-
-function open(next: ConsoleMediaFile | undefined): void {
-  active.value = next;
-  file.value = next?.pathname;
-}
+const { active, activeError, open } = useConsoleMediaSelection(file, () => props.client);
 
 function updated(file: ConsoleMediaFile): void {
   active.value = file;
@@ -120,7 +98,7 @@ function updated(file: ConsoleMediaFile): void {
       class="vitehub-media-library__detail justify-center"
       icon="i-lucide-file-x"
       :title="`Couldn't open ${file}`"
-      :description="consoleErrorMessage(activeError)"
+      :description="activeError"
       :actions="[{ label: 'Close', variant: 'outline', onClick: () => open(undefined) }]"
      />
   </div>
