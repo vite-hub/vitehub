@@ -14,7 +14,7 @@ import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
 
 const open = defineModel<boolean>("open", { required: true });
-const props = defineProps<{ url?: string }>();
+const props = defineProps<{ url?: string, team?: string }>();
 const url = ref("");
 const label = ref("");
 const kind = ref<"app" | "site">("app");
@@ -47,7 +47,7 @@ async function link(): Promise<void> {
   busy.value = true;
   problem.value = undefined;
   try {
-    await linkAccountProject(url.value, label.value, kind.value === "site" ? "site" : undefined);
+    await linkAccountProject(url.value, label.value, kind.value === "site" ? "site" : undefined, props.team);
   }
   catch (error) {
     problem.value = error instanceof Error ? error.message : "Try again.";

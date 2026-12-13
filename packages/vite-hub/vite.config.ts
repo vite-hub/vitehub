@@ -125,6 +125,7 @@ const runtimeEntries = [
   "src/console/runtime/client/mcp-client.ts",
   "src/console/runtime/client/member-access.ts",
   "src/console/runtime/client/operation-view.ts",
+  "src/console/runtime/client/operations.ts",
   "src/console/runtime/client/problem.ts",
   "src/console/runtime/client/plugin-view.ts",
   "src/console/runtime/client/project.ts",

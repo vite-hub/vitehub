@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { Button } from "@ui-sdk/vue/button";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/vue/dialog";
-import { computed, defineAsyncComponent, nextTick, ref, useTemplateRef, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onScopeDispose, ref, shallowReactive, useTemplateRef, watch } from "vue";
 
+import type { ConsoleAccountCheck } from "../client/account";
 import type { ConsoleAppIdentity } from "../client/app-identity";
 import type { ConsoleAccountPage, ConsoleProjectStatus } from "../client/project-session";
 import type { ConsoleLinkedProject } from "../client/projects";
 import { consoleAppIdentity } from "../client/app-identity";
-import { canManageConsoleProjects, checkConsoleProjects, favoriteAccountProjects, reloadConsoleAccount, showConsoleAccountPage, switchConsoleProject, toggleFavoriteAccountProject, useConsoleProjects } from "../client/project-session";
+import { consoleOperation } from "../client/operations";
+import { ConsoleRequestError } from "../client/request";
+import { readStored, type ConsoleStoredRead } from "../client/stored";
+import { accountProjectPath, canManageConsoleProjects, openConsoleTeam, checkConsoleProjects, favoriteAccountProjects, showConsoleAccountPage, switchConsoleProject, toggleFavoriteAccountProject, useConsoleProjects } from "../client/project-session";
 import { orderSwitcherProjects } from "../client/projects";
 import { consoleSidebarOpen } from "../client/sidebar";
 import { useConsoleToast } from "../client/toast";
@@ -27,20 +31,38 @@ const toast = useConsoleToast();
 const switcher = computed(() => projects.mode === "account");
 const account = computed(() => projects.account.value);
 const team = computed(() => account.value?.teams.find(item => item.id === account.value?.teamId));
-const manage = computed(() => account.value ? canManageConsoleProjects(account.value) : false);
-const role = computed(() => ["owner", "admin", "member"].find(item => account.value?.roles.includes(item)));
+const selected = ref<string>();
+const previews = shallowReactive(new Map<string, ConsoleStoredRead<TeamApps | null>>());
+const checks = shallowReactive(new Map<string, ConsoleAccountCheck>());
+const teamId = computed(() => selected.value ?? account.value?.teamId);
+const teamName = computed(() => account.value?.teams.find(item => item.id === teamId.value)?.name ?? "Team");
+const preview = computed(() => teamId.value ? previews.get(teamId.value)?.read : undefined);
+const useCurrent = computed(() => !selected.value && preview.value?.data.value === undefined);
+const panel = computed(() => useCurrent.value ? account.value : preview.value?.data.value);
+const listed = computed(() => useCurrent.value ? projects.projects.value : preview.value?.data.value?.projects ?? []);
+const placeholder = computed(() => {
+  const count = listed.value.length;
+  const what = panel.value ? `${count} ${count === 1 ? "app" : "apps"}` : "apps";
+  return `Search ${what} in ${teamName.value}`;
+});
+const manage = computed(() => panel.value ? canManageConsoleProjects(panel.value) : false);
 const current = computed(() => props.app ? projects.current.value : undefined);
 const open = ref(false);
 const query = ref("");
 const activeApp = ref<string>();
 const favorites = ref<string[]>([]);
 const creating = ref(false);
+const opening = ref(false);
 const tile = useTemplateRef<HTMLButtonElement>("tile");
 const results = useTemplateRef<HTMLElement>("results");
 const search = useTemplateRef<HTMLInputElement>("search");
 
-const statusLabels: Partial<Record<ConsoleProjectStatus, { text: string, tone: "error" | "warning" }>> = {
+type SwitcherStatus = ConsoleProjectStatus | "setup" | "unconfigured";
+
+const statusLabels: Partial<Record<SwitcherStatus, { text: string, tone: "error" | "warning" }>> = {
+  setup: { text: "Setup needed", tone: "warning" },
   "sign-in": { text: "Sign-in needed", tone: "warning" },
+  unconfigured: { text: "Not connected", tone: "warning" },
   unreachable: { text: "Unreachable", tone: "error" },
 };
 
@@ -49,17 +71,22 @@ const teamIdentity = computed<ConsoleAppIdentity>(() => {
   const name = team.value?.name ?? "Team";
   return { name, host: "", letter: letterOf(name), ...(team.value?.logo ? { icons: [team.value.logo] } : {}) };
 });
-const roleLabel = computed(() => role.value ? `${role.value.charAt(0).toUpperCase()}${role.value.slice(1)}` : undefined);
+function roleLabel(roles?: string[]) {
+  const role = ["owner", "admin", "member"].find(item => roles?.includes(item));
+  return role ? `${role.charAt(0).toUpperCase()}${role.slice(1)}` : undefined;
+}
+const tileRole = computed(() => roleLabel(account.value?.roles));
+const panelRole = computed(() => roleLabel(panel.value?.roles));
 const tileView = computed(() => props.app
   ? { identity: props.app, name: props.app.name, detail: switcher.value ? team.value?.name : (props.app.host !== props.app.name ? props.app.host : undefined) }
-  : { identity: teamIdentity.value, name: teamIdentity.value.name, detail: roleLabel.value ? `Team · ${roleLabel.value}` : "Team" });
+  : { identity: teamIdentity.value, name: teamIdentity.value.name, detail: tileRole.value ? `Team · ${tileRole.value}` : "Team" });
 
-const identities = computed(() => new Map(projects.projects.value.map(project => [project.id, consoleAppIdentity(project)])));
+const identities = computed(() => new Map(listed.value.map(project => [project.id, consoleAppIdentity(project, project.label || checks.get(project.id)?.name)])));
 const identityOf = (project: ConsoleLinkedProject): ConsoleAppIdentity => identities.value.get(project.id) ?? consoleAppIdentity(project);
 
 const groups = computed(() => {
   const words = query.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const found = projects.projects.value.filter((project) => {
+  const found = listed.value.filter((project) => {
     const { name, host } = identityOf(project);
     const text = `${name} ${host}`.toLowerCase();
     return words.every(word => text.includes(word));
@@ -69,8 +96,8 @@ const groups = computed(() => {
     project,
     identity: identityOf(project),
     favorite: favorites.value.includes(project.id),
-    current: project.id === current.value?.id,
-    attention: statusLabels[projects.statuses.value[project.id] ?? "checking"],
+    current: !selected.value && project.id === current.value?.id,
+    attention: statusLabels[statusOf(project.id)],
   });
   return [
     { id: "favorites", label: "Favorites", apps: ordered.favorites.map(item) },
@@ -82,13 +109,16 @@ const apps = computed(() => groups.value.flatMap(group => group.apps));
 const active = computed(() => activeApp.value ? apps.value.findIndex(app => app.project.id === activeApp.value) : -1);
 const activate = (index: number) => { activeApp.value = apps.value[index]?.project.id; };
 
-watch(query, (value) => { activate(value.trim() ? 0 : -1); });
+watch([query, apps], ([value], [previous]) => {
+  if (value !== previous || (value.trim() && active.value < 0)) activate(value.trim() ? 0 : -1);
+});
 
 const optionId = (app: SwitcherApp) => `vitehub-switcher-app-${app.project.id}`;
 const activeId = computed(() => apps.value[active.value] ? optionId(apps.value[active.value]!) : undefined);
 const hostOf = (app: SwitcherApp) => app.identity.host && app.identity.host !== app.identity.name ? app.identity.host : undefined;
 
 function show(): void {
+  selected.value = undefined;
   query.value = "";
   activeApp.value = undefined;
   favorites.value = favoriteAccountProjects(account.value?.teamId);
@@ -96,13 +126,25 @@ function show(): void {
   void checkConsoleProjects();
 }
 
-function select(app: SwitcherApp): void {
+function openDestination(id: string, path: string): void {
+  opening.value = true;
   open.value = false;
-  if (!app.current) switchConsoleProject(app.project.id);
+  void openConsoleTeam(id, path).catch((error) => {
+    opening.value = false;
+    toast.error(error.message);
+  });
+}
+
+function select(app: SwitcherApp): void {
+  if (selected.value) return openDestination(selected.value, accountProjectPath(app.project.id));
+  open.value = false;
+  if (app.current) return;
+  if (!projects.store.get(app.project.id)) return projects.navigate(accountProjectPath(app.project.id));
+  switchConsoleProject(app.project.id);
 }
 
 function star(app: SwitcherApp): void {
-  favorites.value = toggleFavoriteAccountProject(account.value?.teamId, app.project.id);
+  favorites.value = toggleFavoriteAccountProject(teamId.value, app.project.id);
   search.value?.focus();
   reveal();
 }
@@ -155,21 +197,91 @@ function onKeydown(event: KeyboardEvent): void {
   }
 }
 
-function pageHref(page: ConsoleAccountPage): string {
-  return `${projects.home.replace(/\/+$/, "")}/${page}`;
+function pageHref(page: ConsoleAccountPage, action?: "invite"): string {
+  return `${projects.home.replace(/\/+$/, "")}/${page}${action ? "?invite=1" : ""}`;
+}
+
+function pageTarget(page: ConsoleAccountPage, action?: "invite") {
+  return selected.value ? { type: "button", disabled: !panel.value } : { href: pageHref(page, action) };
 }
 
 function openPage(event: MouseEvent, page: ConsoleAccountPage, action?: "invite"): void {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
   event.preventDefault();
+  if (selected.value) return openDestination(selected.value, pageHref(page, action));
   open.value = false;
   showConsoleAccountPage(page, action);
 }
 
-function switchTeam(id: string): void {
-  if (id === account.value?.teamId) return;
-  open.value = false;
-  void import("../client/account").then(({ switchConsoleTeam }) => switchConsoleTeam(id)).then(reloadConsoleAccount, error => toast.show({ title: error instanceof Error ? error.message : "Try again." }));
+interface TeamApps { projects: (ConsoleLinkedProject & { site: boolean })[], roles: string[] }
+
+function statusOf(id: string): SwitcherStatus {
+  if (!selected.value) return projects.statuses.value[id] ?? "checking";
+  const check = checks.get(id);
+  if (!check) return "checking";
+  if (check.status === "connected") return "ready";
+  if (check.status === "setup" || check.status === "unreachable") return check.status;
+  return check.probe?.kind === "signed" ? "sign-in" : "unconfigured";
+}
+
+watch(() => open.value && preview.value?.status.value === "success" && preview.value.data.value, (apps, _, onCleanup) => {
+  const team = selected.value;
+  if (!team || !apps) return;
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  const { signal } = controller;
+  void import("../client/account").then(({ checkConsoleAccountProject }) => {
+    if (signal.aborted) return;
+    for (const app of apps.projects) {
+      if (app.site) continue;
+      void checkConsoleAccountProject(app.id, team, signal).then(
+        check => { if (!signal.aborted) checks.set(app.id, check); },
+        () => { if (!signal.aborted) checks.set(app.id, { status: "unreachable", code: 0 }); },
+      );
+    }
+  });
+});
+
+function prepareTeam(id: string): void {
+  if (id === teamId.value || previews.has(id)) return;
+  previews.set(id, readStored(`console:team-apps:${id}`, async ({ signal }): Promise<TeamApps | null> => {
+    try {
+      const { apps, team } = await consoleOperation("apps.list", { team: id }, { signal });
+      if (team.id !== id) return null;
+      return { roles: team.role.split(","), projects: apps.map(({ id, url, label, publicKey }) => ({ id, url, site: publicKey === null, ...(label ? { label } : {}) })) };
+    }
+    catch (error) {
+      if (error instanceof ConsoleRequestError && (error.status === 401 || error.status === 403)) return null;
+      throw error;
+    }
+  }));
+}
+
+function stopPreviews(): void {
+  for (const preview of previews.values()) preview.stop();
+  previews.clear();
+}
+
+onScopeDispose(stopPreviews);
+watch(open, (value) => { if (!value) stopPreviews(); });
+watch(account, (value) => {
+  if (open.value && selected.value && !value?.teams.some(item => item.id === selected.value)) switchTeam(value?.teamId);
+});
+
+function switchTeam(id?: string): void {
+  if (id === teamId.value) return;
+  const previous = teamId.value;
+  if (previous) {
+    previews.get(previous)?.stop();
+    previews.delete(previous);
+  }
+  if (id) prepareTeam(id);
+  selected.value = id === account.value?.teamId ? undefined : id;
+  query.value = "";
+  activeApp.value = undefined;
+  favorites.value = favoriteAccountProjects(id);
+  search.value?.focus();
+  if (results.value) results.value.scrollTop = 0;
 }
 
 function createTeam(): void {
@@ -177,7 +289,11 @@ function createTeam(): void {
   creating.value = true;
 }
 
+const linkTeam = ref<string>();
+watch(projects.linkOpen, (value) => { if (!value) linkTeam.value = undefined; });
+
 function linkApp(): void {
+  linkTeam.value = selected.value;
   open.value = false;
   projects.linkOpen.value = true;
 }
@@ -190,7 +306,7 @@ const label = computed(() => props.app
 <template>
   <template v-if="switcher">
     <ConsoleTooltip :text="app ? 'Switch app or team' : 'Switch team or app'" side="right" :side-offset="10" :disabled="consoleSidebarOpen">
-      <button ref="tile" type="button" class="vitehub-app-tile" aria-haspopup="dialog" :aria-expanded="open" :aria-label="label" @click="show">
+      <button ref="tile" type="button" class="vitehub-app-tile" :disabled="opening" aria-haspopup="dialog" :aria-expanded="open" :aria-label="label" @click="show">
         <ConsoleAppLogo :app="tileView.identity" class="vitehub-app-tile__logo" />
         <span class="vitehub-app-tile__text">
           <span class="vitehub-app-tile__name">{{ tileView.name }}</span>
@@ -206,7 +322,7 @@ const label = computed(() => props.app
         <DialogBackdrop class="fixed inset-0 bg-black/40 dark:bg-black/60" />
         <DialogContent class="vitehub-switcher" initial-focus="#vitehub-switcher-search" :final-focus="() => tile">
           <DialogTitle class="sr-only">Switch app or team</DialogTitle>
-          <DialogDescription class="sr-only">The apps of {{ teamIdentity.name }}, its pages, and your other teams.</DialogDescription>
+          <DialogDescription class="sr-only">The apps of {{ teamName }}, its pages, and your other teams.</DialogDescription>
 
           <nav class="vitehub-switcher__rail" aria-label="Teams and team pages">
             <p class="vitehub-switcher__label">Teams</p>
@@ -215,7 +331,9 @@ const label = computed(() => props.app
               :key="item.id"
               type="button"
               class="vitehub-switcher__rail-item"
-              :aria-current="item.id === account?.teamId ? 'true' : undefined"
+              :aria-current="item.id === teamId ? 'true' : undefined"
+              @pointerenter="prepareTeam(item.id)"
+              @focus="prepareTeam(item.id)"
               @click="switchTeam(item.id)"
             >
               <ConsoleAppLogo :app="{ name: item.name, host: '', letter: letterOf(item.name), ...(item.logo ? { icons: [item.logo] } : {}) }" class="vitehub-switcher__team-logo" />
@@ -223,32 +341,32 @@ const label = computed(() => props.app
                 <span class="vitehub-switcher__rail-name">{{ item.name }}</span>
                 <span v-if="item.owner" class="vitehub-switcher__rail-detail">{{ item.owner }}</span>
               </span>
-              <span v-if="item.id === account?.teamId && roleLabel" class="vitehub-switcher__rail-detail">{{ roleLabel }}</span>
+              <span v-if="item.id === teamId && panelRole" class="vitehub-switcher__rail-detail">{{ panelRole }}</span>
             </button>
             <button type="button" class="vitehub-switcher__rail-item" @click="createTeam">
               <Icon name="i-lucide-plus" class="vitehub-switcher__rail-icon" aria-hidden="true" />
               <span class="vitehub-switcher__rail-name">Create team</span>
             </button>
 
-            <p class="vitehub-switcher__label vitehub-switcher__label--team">{{ teamIdentity.name }}</p>
-            <a :href="pageHref('home')" class="vitehub-switcher__rail-item" @click="openPage($event, 'home')">
+            <p class="vitehub-switcher__label vitehub-switcher__label--team">{{ teamName }}</p>
+            <component :is="selected ? 'button' : 'a'" v-bind="pageTarget('home')" class="vitehub-switcher__rail-item" @click="openPage($event, 'home')">
               <Icon name="i-lucide-layout-grid" class="vitehub-switcher__rail-icon" aria-hidden="true" />
               <span class="vitehub-switcher__rail-name">All apps</span>
-              <span class="vitehub-switcher__rail-detail tabular-nums">{{ projects.projects.value.length }}</span>
-            </a>
-            <a :href="pageHref('team')" class="vitehub-switcher__rail-item" @click="openPage($event, 'team')">
+              <span v-if="panel" class="vitehub-switcher__rail-detail tabular-nums">{{ listed.length }}</span>
+            </component>
+            <component :is="selected ? 'button' : 'a'" v-bind="pageTarget('team')" class="vitehub-switcher__rail-item" @click="openPage($event, 'team')">
               <Icon name="i-lucide-users" class="vitehub-switcher__rail-icon" aria-hidden="true" />
               <span class="vitehub-switcher__rail-name">Members</span>
-            </a>
-            <a :href="pageHref('team-settings')" class="vitehub-switcher__rail-item" @click="openPage($event, 'team-settings')">
+            </component>
+            <component :is="selected ? 'button' : 'a'" v-bind="pageTarget('team-settings')" class="vitehub-switcher__rail-item" @click="openPage($event, 'team-settings')">
               <Icon name="i-lucide-settings" class="vitehub-switcher__rail-icon" aria-hidden="true" />
               <span class="vitehub-switcher__rail-name">Team settings</span>
-            </a>
+            </component>
 
-            <a v-if="manage" :href="`${pageHref('team')}?invite=1`" class="vitehub-switcher__rail-item vitehub-switcher__invite" @click="openPage($event, 'team', 'invite')">
+            <component :is="selected ? 'button' : 'a'" v-if="manage" v-bind="pageTarget('team', 'invite')" class="vitehub-switcher__rail-item vitehub-switcher__invite" @click="openPage($event, 'team', 'invite')">
               <Icon name="i-lucide-user-plus" class="vitehub-switcher__rail-icon" aria-hidden="true" />
               <span class="vitehub-switcher__rail-name">Invite people</span>
-            </a>
+            </component>
           </nav>
 
           <section class="vitehub-switcher__pane" aria-label="Apps">
@@ -264,8 +382,8 @@ const label = computed(() => props.app
                 aria-controls="vitehub-switcher-results"
                 aria-autocomplete="list"
                 :aria-activedescendant="activeId"
-                :aria-label="`Search the apps of ${teamIdentity.name}`"
-                :placeholder="`Search ${projects.projects.value.length} apps in ${teamIdentity.name}`"
+                :aria-label="`Search the apps of ${teamName}`"
+                :placeholder="placeholder"
                 autocomplete="off"
                 spellcheck="false"
                 class="vitehub-switcher__search-input"
@@ -317,8 +435,13 @@ const label = computed(() => props.app
                   </div>
                 </div>
               </div>
-              <div v-if="!apps.length" class="vitehub-switcher__empty">
-                <p>{{ query.trim() ? `No app matches “${query.trim()}”.` : `${teamIdentity.name} has no apps yet.` }}</p>
+              <div v-if="preview?.error.value || panel === null" class="vitehub-switcher__empty" role="alert">
+                <p>{{ preview?.error.value?.message ?? "You no longer have access to this team." }}</p>
+                <Button data-variant="outline" data-size="sm" @click="preview?.refresh()">Try again</Button>
+              </div>
+              <p v-else-if="!panel" class="vitehub-switcher__empty" role="status">Loading apps…</p>
+              <div v-else-if="!apps.length" class="vitehub-switcher__empty">
+                <p>{{ query.trim() ? `No app matches “${query.trim()}”.` : `${teamName} has no apps yet.` }}</p>
                 <Button v-if="manage && !query.trim()" data-variant="outline" data-size="sm" @click="linkApp">
                   <Icon name="i-lucide-plus" class="size-4 shrink-0" aria-hidden="true" />
                   Link app
@@ -337,7 +460,7 @@ const label = computed(() => props.app
       </Dialog>
     </div>
 
-    <ConsoleAccountLink v-model:open="projects.linkOpen.value" />
+    <ConsoleAccountLink v-if="projects.linkOpen.value" v-model:open="projects.linkOpen.value" :team="linkTeam" />
     <ConsoleTeamCreate v-if="creating" v-model:open="creating" />
   </template>
 

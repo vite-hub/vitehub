@@ -852,10 +852,18 @@ export function openAccountProject(id: string): void {
   projects.navigate(rememberAccountProjectPath(projects, id))
 }
 
-/** Link an app to the active team, then open it. Until the app keeps the hash of its token, it opens on the setup step. */
-export async function linkAccountProject(url: string, label?: string, kind?: "site"): Promise<void> {
+/** Set the active team only when the person opens a destination from the switcher. */
+export async function openConsoleTeam(team: string, path: string): Promise<void> {
+  const { switchConsoleTeam } = await import("./account")
+  await switchConsoleTeam(team)
+  reloadConsolePage(path)
+}
+
+/** Link an app to the selected team, then open it. Until the app keeps the hash of its token, it opens on the setup step. */
+export async function linkAccountProject(url: string, label?: string, kind?: "site", team?: string): Promise<void> {
   const { linkConsoleAccountProject } = await import("./account")
-  const project = await linkConsoleAccountProject(url.trim(), label?.trim() || undefined, kind)
+  const project = await linkConsoleAccountProject(url.trim(), label?.trim() || undefined, kind, team)
+  if (team) return openConsoleTeam(team, accountProjectPath(project.id))
   reloadConsolePage(rememberAccountProjectPath(useState(), project.id))
 }
 
