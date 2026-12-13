@@ -406,6 +406,24 @@ export function resolveNuxtServerDirs(options: NuxtServerDirOptions): string[] |
   return directories.length ? directories : undefined
 }
 
+export interface DatabaseVitePlugin {
+  api?: {
+    getConfig?: () => { databases: Record<string, { dialect?: string, driver?: string } | undefined> } | undefined
+    whenConfigResolved?: () => Promise<void> | undefined
+  }
+}
+
+export function findDatabasePlugin(plugins: readonly unknown[] | undefined): DatabaseVitePlugin | undefined {
+  for (const plugin of plugins ?? []) {
+    if (Array.isArray(plugin)) {
+      const found = findDatabasePlugin(plugin)
+      if (found) return found
+    }
+    else if (isRecord(plugin) && plugin.name === "@vite-hub/database/vite") return plugin
+  }
+  return undefined
+}
+
 function includesNitroVitePlugin(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(includesNitroVitePlugin)
   if (!value || typeof value !== "object") return false

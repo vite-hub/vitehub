@@ -141,6 +141,7 @@
     "vite": "catalog:vite",
     "vite-plus": "catalog:tooling",
     "vitest": "catalog:tooling",
+    "whoasks": "catalog:",
     "zod": "catalog:runtime"
   },
   "peerDependencies": {

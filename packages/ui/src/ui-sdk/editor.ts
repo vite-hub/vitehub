@@ -135,12 +135,13 @@ export const EditorToolbar = defineComponent({
       handlers.value[item.kind]?.execute(props.editor, item).run();
     };
 
-    const content = (item: EditorToolbarItem) => {
+    const content = (item: EditorToolbarItem, toggle = false) => {
       const child = item.items ? groupsOf(item.items).flat().find(entry => entry.kind && isActive(entry)) : undefined;
       const icon = child?.icon ?? item.icon;
       const label = item.label !== undefined && child?.label ? child.label : item.label;
+      const glyph = icon ? h(ViteHubIcon, { name: icon }) : null;
       return [
-        icon ? h(ToggleButtonIcon, () => h(ViteHubIcon, { name: icon })) : null,
+        toggle && glyph ? h(ToggleButtonIcon, () => glyph) : glyph,
         label ? h("span", { "data-slot": "editor-toolbar-label" }, label) : null,
         item.trailingIcon ? h(ViteHubIcon, { "data-slot": "editor-toolbar-trailing-icon", name: item.trailingIcon }) : null,
       ];
@@ -197,7 +198,7 @@ export const EditorToolbar = defineComponent({
           disabled: isDisabled(item),
           pressed: isActive(item),
           onPressedChange: (_pressed: boolean, details: { event?: Event }) => onClick(details.event ?? new Event("click"), item),
-        }, () => content(item)));
+        }, () => content(item, true)));
       }
       return withTooltip(item, trigger => h(BarButton, {
         ...trigger,

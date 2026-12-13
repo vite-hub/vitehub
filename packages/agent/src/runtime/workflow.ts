@@ -10,7 +10,8 @@ import { agentInvocationRunId, agentInvocationWorkflowBinding } from "../invocat
 import { markAgentInvocationCallerAbortSignal } from "../internal/invocation-input.ts"
 import { agentInvocationRecoveryTasks } from "../internal/invocation-recovery.ts"
 import { bindAgentInvocations, inheritedAgentInvocationClaim } from "../invocations.ts"
-import { cloneWorkflowJsonValue, workflowBytesToBase64 } from "../internal/workflow-portability.ts"
+import { bytesToBase64 } from "../internal/base64.ts"
+import { cloneWorkflowJsonValue } from "../internal/workflow-portability.ts"
 import { agentInvokerInputReplayProvenance, restoreResolvedAgentInvokerInput } from "../invoker.ts"
 import { hasParsedAgentMessageMeta, restoreParsedAgentMessageMeta } from "../internal/message-meta.ts"
 import type { ParsedAgentMessageMetaState } from "../internal/message-meta.ts"
@@ -262,7 +263,7 @@ async function portableWorkflowResult(result: unknown): Promise<unknown> {
       const bytes = new Uint8Array(await result.arrayBuffer())
       const responseResult: AgentRunResult = {
         raw: {
-          body: { data: workflowBytesToBase64(bytes), encoding: "base64", mediaType },
+          body: { data: bytesToBase64(bytes), encoding: "base64", mediaType },
           headers,
           status: result.status,
           statusText: result.statusText,

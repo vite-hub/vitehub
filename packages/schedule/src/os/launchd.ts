@@ -1,7 +1,7 @@
 import { timeZoneOffsetMinutes } from "../runtime/due.ts"
 import { isDayRestricted, isMonthRestricted, isWeekdayRestricted, range } from "./cron.ts"
 import { osScheduleErrors } from "./errors.ts"
-import { commandOutput, generatedHeader, pathsFor } from "./host.ts"
+import { commandOutput, escapeXml, generatedHeader, pathsFor } from "./host.ts"
 import { machineFieldsOrError } from "./time-zone.ts"
 
 import type { Result } from "@vite-hub/runtime"
@@ -48,10 +48,6 @@ export function launchdIntervals(fields: CronFields): CalendarInterval[] | strin
   }))))
 }
 
-function xml(value: string): string {
-  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;").replaceAll("'", "&apos;")
-}
-
 function unxml(value: string): string {
   return value.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", "\"").replaceAll("&apos;", "'").replaceAll("&amp;", "&")
 }
@@ -65,7 +61,7 @@ function defaultLogDir(name: string, scope: OsScheduleScope, homedir: string): s
 }
 
 export function renderLaunchdPlist(spec: OsTimerSpec, intervals: readonly CalendarInterval[], logFile: string): string {
-  const string = (value: string) => `<string>${xml(value)}</string>`
+  const string = (value: string) => `<string>${escapeXml(value)}</string>`
   const env = Object.entries(spec.env)
   return [
     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
@@ -79,7 +75,7 @@ export function renderLaunchdPlist(spec: OsTimerSpec, intervals: readonly Calend
     "\t<array>",
     ...spec.command.map(argument => `\t\t${string(argument)}`),
     "\t</array>",
-    ...(env.length ? ["\t<key>EnvironmentVariables</key>", "\t<dict>", ...env.flatMap(([name, value]) => [`\t\t<key>${xml(name)}</key>`, `\t\t${string(value)}`]), "\t</dict>"] : []),
+    ...(env.length ? ["\t<key>EnvironmentVariables</key>", "\t<dict>", ...env.flatMap(([name, value]) => [`\t\t<key>${escapeXml(name)}</key>`, `\t\t${string(value)}`]), "\t</dict>"] : []),
     ...(spec.cwd === undefined ? [] : ["\t<key>WorkingDirectory</key>", `\t${string(spec.cwd)}`]),
     "\t<key>StartCalendarInterval</key>",
     "\t<array>",

@@ -9,6 +9,7 @@ import { loadAllEnv, withViteStageEnvironment } from "@vite-hub/internal/vite-st
 import { basename, dirname, join, relative } from "pathe"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
+import { interactiveTerminal } from "../interactive.ts"
 import { build, readBuildOutput } from "./build-output.ts"
 import { dotenvLine } from "./console-env.ts"
 import { decryptEnvValues, envKeysFile, isEncryptedEnvValue } from "./env-encrypted.ts"
@@ -545,7 +546,7 @@ async function runPush(args: EnvArgs, context: ViteHubCliContext): Promise<numbe
     context.stderr.write("Warning: Wrangler deploys secret changes immediately. If Cloudflare reports the Worker as missing during a write, Wrangler may deploy placeholder code. Use `vitehub deploy` to send the values with your application instead.\n")
   }
   if (!args.yes) {
-    const interactive = !args.json && !!process.stdin.isTTY && !!process.stderr.isTTY
+    const interactive = !args.json && interactiveTerminal(context.env)
     if (!interactive) throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: `[vitehub] \`vitehub env push\` changes ${target.github ? "GitHub Actions secrets" : "host variables"} and was not confirmed. Without a terminal, pass --yes.` }), setupExitCodes.inputNeeded, { rerun: pushRerun(args) })
     if (!await confirmPush(planned, targetLabel(output))) throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] The push was not confirmed. Nothing was pushed." }), setupExitCodes.error)
   }
