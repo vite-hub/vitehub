@@ -61,6 +61,28 @@ describe("release PR workflow", () => {
     expect(workflow).not.toContain("--lockfile-only")
   })
 
+  it("requires matching notes for release branch CI and before tagging the merged commit", () => {
+    const ci = readFileSync(resolve(root, ".github/workflows/ci.yml"), "utf8")
+    const verify = workflow.slice(workflow.indexOf("  verify-release:\n"), workflow.indexOf("  tag-release:\n"))
+    const action = readFileSync(resolve(root, ".github/actions/verify-release/action.yml"), "utf8")
+    expect(ci).toContain("startsWith(github.ref, 'refs/heads/release/v')")
+    expect(ci).toContain('node docs/scripts/check-releases.mjs --tag "${RELEASE_BRANCH#release/}"')
+    expect(verify).toContain('require-notes: "true"')
+    expect(verify).toContain("source-sha: ${{ github.event.pull_request.merge_commit_sha }}")
+    expect(action).toContain("if: inputs.require-notes == 'true'")
+    expect(action).toContain('node docs/scripts/check-releases.mjs --tag "v${RELEASE_VERSION}"')
+  })
+
+  it("fails a candidate with no notes for its version even when older notes are present", async () => {
+    const notes = resolve(root, "docs/scripts/check-releases.mjs")
+    await expect(runFile("node", [notes, "--tag", "v999.0.0"])).rejects.toMatchObject({
+      stderr: expect.stringContaining("Missing release notes: docs/releases/v999.0.0.md"),
+    })
+    await expect(runFile("node", [notes, "--tag", "v0.12.0"])).resolves.toMatchObject({
+      stderr: "",
+    })
+  })
+
   it.each([
     { scenario: "main at a tagged version", tagged: true, openPrs: "", pending: false, closed: [] },
     { scenario: "main at a tagged version with a newer release PR", tagged: true, openPrs: "7|new-head", pending: false, closed: [] },

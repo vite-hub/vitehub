@@ -250,6 +250,7 @@ const config: KnipConfiguration = {
         "test/**/*.test.ts",
         "test/browser/*.browser.mjs",
       ],
+      ignoreBinaries: ["codex"],
       ignoreDependencies: [
         /^@iconify-json\//,
         "@better-auth/cimd",

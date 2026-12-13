@@ -36,7 +36,7 @@ export interface ProviderHarnessGateway {
 }
 
 /** The `provider` values that the embedded provider runtime receives. */
-export type ProviderRuntimeKind = "acp" | "antigravity" | "claude-code" | "codex" | "cursor" | "fx" | "grok" | "kiro" | "muse" | "opencode" | "pi"
+export type ProviderRuntimeKind = "acp" | "antigravity" | "claude-code" | "codex" | "cursor" | "fx" | "kiro" | "muse" | "opencode" | "pi"
 
 /** What ViteHub must know to run a harness through the embedded provider runtime. */
 export type ProviderHarnessProfile = {
@@ -243,20 +243,6 @@ export const providerHarnessProfiles: Readonly<Record<AiGatewayHarness, Provider
     instructionFile: "AGENTS.md",
     signInOnly: true,
     pricing: { providers: ["cursor"], requiresCacheReadTokens: false },
-    ...per,
-  },
-  grok: {
-    displayName: "Grok",
-    driverFactory: "grokDriver",
-    t3DriverKind: "grok",
-    runtimeKind: "grok",
-    command: "grok",
-    install: "npm install -g @xai-official/grok, then run grok login or set XAI_API_KEY.",
-    authEnv: ["XAI_API_KEY"],
-    home: { env: "GROK_HOME", inheritHost: true },
-    instructionFile: "AGENTS.md",
-    signInOnly: true,
-    pricing: { providers: ["xai"], requiresCacheReadTokens: false },
     ...per,
   },
   pi: {

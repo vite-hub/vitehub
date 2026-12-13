@@ -4,13 +4,14 @@ import type { RouteLocationNormalized, RouteLocationRaw, RouteRecordRaw, Router 
 
 import { parseConsoleContributedSection } from "../definitions"
 import { consoleSectionDetails, consoleSectionRouteName, insertConsoleSection, isConsoleBuiltinSectionId, isConsoleSectionId } from "../sections"
+import { consoleServerSectionIds, sectionModeOf } from "./member-access"
 import { consoleProject } from "./project"
 import { requestConsole } from "./request"
 
 export interface ConsoleNavigation {
   /** Descriptors of the installed sections that owner packages contribute, keyed by section id. */
   contributions: Readonly<Record<ConsoleSectionId, ConsoleContributedSection>>
-  /** Names of the registered operations that run app code and that this access may run, such as `workflow.start`. */
+  /** Optional page actions and views available to this access, such as `workflow.start`. */
   operations: readonly string[]
   projectName?: string
   /** Installed sections that the access may only read. Their write actions are hidden. */
@@ -69,7 +70,16 @@ export function resolveConsoleSectionDetails(
 }
 
 function withConsoleServerSections(navigation: ConsoleNavigation): ConsoleNavigation {
-  return consoleProject().remote ? { ...navigation, sections: insertConsoleSection(navigation.sections, "mcp-client") } : navigation
+  const project = consoleProject()
+  if (!project.remote) return navigation
+  let { readOnly, sections } = navigation
+  for (const section of consoleServerSectionIds) {
+    const mode = project.memberSections ? sectionModeOf(project.memberSections, section) : "full"
+    if (mode === "off") continue
+    sections = insertConsoleSection(sections, section)
+    if (mode === "read" && !readOnly.includes(section)) readOnly = [...readOnly, section]
+  }
+  return { ...navigation, readOnly, sections }
 }
 
 export async function loadConsoleNavigation(base: string): Promise<ConsoleNavigation | undefined> {

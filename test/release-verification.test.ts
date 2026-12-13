@@ -112,10 +112,15 @@ describe("release verification before tagging", () => {
     },
   ]
 
-  it.each(preTagJobs)("$name runs the shared verifier on the exact commit and version", ({ job, sha, version }) => {
+  it.each(preTagJobs)("$name runs the shared verifier on the exact commit and version", ({ name, job, sha, version }) => {
     const checkout = job.steps.find(candidate => candidate.uses?.startsWith("actions/checkout@"))
     expect(checkout?.with?.ref).toBe(sha)
-    expect(verifierStep(job).with).toEqual({ exact: "true", "source-sha": sha, version })
+    expect(verifierStep(job).with).toEqual({
+      exact: "true",
+      "source-sha": sha,
+      version,
+      ...(name === "verify-release" ? { "require-notes": "true" } : {}),
+    })
     expect(job.outputs).toEqual({
       sha: "${{ steps.verified.outputs.sha }}",
       version: "${{ steps.verified.outputs.version }}",
@@ -459,6 +464,7 @@ describe("shared release verifier", () => {
     const order = [
       (candidate: Step) => candidate.id === "version",
       (candidate: Step) => candidate.uses === "./.github/actions/setup",
+      (candidate: Step) => candidate.run === 'node docs/scripts/check-releases.mjs --tag "v${RELEASE_VERSION}"' && candidate.env?.RELEASE_VERSION === "${{ inputs.version }}",
       (candidate: Step) => candidate.uses === "./.github/actions/setup-deno",
       (candidate: Step) => candidate.run === "vp run verify:source",
       (candidate: Step) => candidate.name === "Apply release version",

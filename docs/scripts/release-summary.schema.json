@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["title", "highlights", "example", "upgrade"],
+  "properties": {
+    "title": { "type": "string" },
+    "highlights": { "type": "array", "items": { "type": "string" } },
+    "example": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["demo", "primitive", "result", "language", "code"],
+      "properties": {
+        "demo": { "enum": ["etag", null] },
+        "primitive": { "type": "string" },
+        "result": { "type": "string" },
+        "language": { "enum": ["ts", "sh"] },
+        "code": { "type": "string" }
+      }
+    },
+    "upgrade": { "type": ["string", "null"] }
+  }
+}

@@ -48,6 +48,10 @@ export const consoleFeatureOperations = {
     fix: setFeature("database"),
     operations: { databases: ["browse", "migrations", "tables"] },
   },
+  eventDeliveryOperations: {
+    fix: "Enable database with a single Database or a Definition named `default`.",
+    operations: { events: ["deliveries", "replay", "retry"] },
+  },
   documentConsoleOperations: {
     fix: "Add a document editor owner, such as Content: define document collections in `server/content.ts`.",
     operations: { documents: ["action", "preview"] },

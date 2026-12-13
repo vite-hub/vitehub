@@ -14,6 +14,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "pathe"
 
 import { formatInstallArgument, installSpecifier } from "@vite-hub/internal/features"
 import { formatRuntimeDiagnosticError, isRuntimeDiagnostic } from "@vite-hub/runtime"
+import { defineGrant } from "@vite-hub/runtime/internal/grant"
 import { loadAllEnv } from "@vite-hub/internal/vite-stage"
 import { isRecord } from "@vite-hub/internal/object"
 
@@ -21,7 +22,6 @@ import { resolveConfigValue } from "./config-value.ts"
 import { databaseErrorDiagnostics } from "./error-diagnostics.ts"
 import { exportUsage, parseExportArgs, writeExportUsage } from "./internal/export-args.ts"
 import { localPgliteDir, resolveLocalSqlitePath } from "./runtime/local-path.ts"
-import { runsOnPglite } from "./runtime/postgres-env.ts"
 import { readOldMigrationsLayout } from "./internal/migrations-layout.ts"
 import { addStatementBreakpoints, isNoTransactionMigration, migrationParts, publicPostgresTablesCreatedBySql, splitSqlStatements } from "./internal/migration-sql.ts"
 import { postgresSnapshotDeltas, selectKeptTables } from "./internal/owned-tables.ts"
@@ -80,7 +80,7 @@ function writeGenerateUsage(context: ViteHubCliContext): void {
 
 function writeMigrateUsage(context: ViteHubCliContext): void {
   context.stdout.write([
-    "Usage: vitehub database migrate [--dry-run] [--allow-data-loss]",
+    "Usage: vitehub database migrate [--local | --remote] [--dry-run] [--allow-data-loss]",
     "",
     "Refreshes ViteHub database artifacts and applies pending Drizzle migrations.",
     "It first reads the applied migrations from the database. It refuses pending",
@@ -89,6 +89,8 @@ function writeMigrateUsage(context: ViteHubCliContext): void {
     "migrations hold the advisory lock that a server holds when it migrates on start.",
     "",
     "Options:",
+    "  --local            Require local SQLite or PGlite for every database.",
+    "  --remote           Require a server or D1 HTTP for every database.",
     "  --dry-run          Print the pending migrations and their SQL. Change nothing.",
     "  --allow-data-loss  Apply migrations that lose data. Skips the check.",
     "  -h, --help         Show this help.",
@@ -477,7 +479,7 @@ async function dropTables(
   }
 }
 
-const viteHubFlags = new Set(["--allow-data-loss", "--dry-run", "--schema-snapshot"])
+const viteHubFlags = new Set(["--allow-data-loss", "--dry-run", "--local", "--remote", "--schema-snapshot"])
 
 function forwardDrizzleArgs(args: string[]) {
   return args.filter(arg => arg !== "-h" && arg !== "--help" && !viteHubFlags.has(arg))
@@ -540,6 +542,65 @@ function resolveDrizzleKitFromRoot(projectRoot: string): DrizzleKitInstall | und
   return file ? { bin: resolve(dirname(packageJsonFile), file), ...(version ? { version } : {}) } : undefined
 }
 
+interface DrizzleRun {
+  configFile: string
+  database: ResolvedDrizzleDatabaseConfig | undefined
+}
+
+const migrationTargets = defineGrant("vitehub.database.migrate", (runs: DrizzleRun[]) => runs)
+
+async function checkMigrationTargets(config: ResolvedDBViteConfig | undefined, runs: DrizzleRun[], args: string[], context: ViteHubCliContext) {
+  const { describeTarget, resolveMigrationTarget } = await import("./internal/migration-plan.ts")
+  const env = context.env ?? process.env
+  const projectRoot = config?.rootDir ?? context.rootDir
+  const local = args.includes("--local")
+  const remote = args.includes("--remote")
+  const custom = args.some(arg => arg === "--config" || arg.startsWith("--config="))
+  if (local && remote) {
+    context.stderr.write("[vitehub] Choose either --local or --remote. Neither changes the configured destination.\n")
+    return
+  }
+  if ((local || remote) && (custom || runs.some(run => !run.database))) {
+    context.stderr.write("[vitehub] Cannot verify the migration destination. Use a Database Definition without --config.\n")
+    return
+  }
+  const lines: string[] = []
+  for (const { database } of runs) {
+    if (!database) continue
+    const file = config?.definitions?.find(definition => definition.name === database.name)?.handler
+    let target: ReturnType<typeof resolveMigrationTarget>
+    try {
+      target = resolveMigrationTarget(database, { env, projectRoot }, file)
+    }
+    catch (error) {
+      context.stderr.write(`${formatRuntimeDiagnosticError(error)}\n`)
+      return
+    }
+    if (!target) {
+      if (!local && !remote) continue
+      context.stderr.write(`[vitehub] Cannot verify the migration destination of "${database.name}". Use a file-backed SQLite URL.\n`)
+      return
+    }
+    const label = describeTarget(target, projectRoot)
+    const onDisk = target.kind === "local" || target.kind === "pglite"
+    if ((local && !onDisk) || (remote && onDisk)) {
+      context.stderr.write(`[vitehub] Database "${database.name}" uses ${label}, which conflicts with ${local ? "--local" : "--remote"}. No migrations ran.\n`)
+      return
+    }
+    if (target.kind === "pglite" && custom) {
+      context.stderr.write("[vitehub] `vitehub database migrate` does not support --config for PGlite. Set the migration options in the Database Definition, or run `drizzle-kit migrate --config <file>` directly.\n")
+      return
+    }
+    if (target.kind === "pglite" && !database.driver) {
+      lines.push(`[vitehub] Database "${database.name}": no connection found, so this migrates the local PGlite database at ${localPgliteDir(database.name)}. Set driver: 'postgres-js' to require a connection.\n`)
+    }
+    else if (!custom && !args.includes("--dry-run") && (target.kind !== "local" || local)) {
+      lines.push(`[vitehub] Database "${database.name}" targets ${label}.\n`)
+    }
+  }
+  return migrationTargets.issue(runs, { lines })
+}
+
 async function runDrizzleKit(
   feature: "generate" | "migrate",
   args: string[],
@@ -557,28 +618,12 @@ async function runDrizzleKit(
   const only = reset?.database
   if (config && !writeOldLayoutDiagnostics(config, context, only, feature)) return 1
   const projectRoot = config?.rootDir ?? context.rootDir
-  const runs = (config && config.databaseNames.length > 1
+  let runs = (config && config.databaseNames.length > 1
     ? config.databaseNames.map(name => ({ configFile: config.generatedDrizzleConfigFilesByDatabase[name]!, database: config.databases?.[name] }))
     : [{ configFile: config?.generatedDrizzleConfigFile ?? ".vitehub/database/drizzle.config.ts", database: config?.databases?.[config.databaseNames[0]!] }])
     .filter(run => !only || run.database?.name === only)
 
   if (feature === "migrate") {
-    const env = context.env ?? process.env
-    if (config && !await checkMigrationFiles(config, runs.flatMap(run => run.database ?? []), context, getAlias?.(), reset ? "reset" : "migrate")) return 1
-    const postgresDatabases = runs.flatMap(({ database }) => database?.dialect === "postgresql" ? [database] : [])
-    const hasPglite = postgresDatabases.some(database => runsOnPglite(database.driver, resolveConfigValue(database.connection?.url, env), env))
-    for (const database of postgresDatabases) {
-      if (database.driver === undefined && runsOnPglite(database.driver, resolveConfigValue(database.connection?.url, env), env)) {
-        context.stdout.write(`[vitehub] Database "${database.name}": no connection found, so this migrates the local PGlite database at ${localPgliteDir(database.name)}. Set driver: 'postgres-js' to require a connection.\n`)
-      }
-    }
-    if (hasPglite && args.some(arg => arg === "--config" || arg.startsWith("--config="))) {
-      context.stderr.write("[vitehub] `vitehub database migrate` does not support --config for PGlite. Set the migration options in the Database Definition, or run `drizzle-kit migrate --config <file>` directly.\n")
-      return 1
-    }
-    for (const database of postgresDatabases) {
-      if (!await checkPostgresMigrationHistory(database, projectRoot, context)) return 1
-    }
     for (const run of runs) {
       if (!run.database || run.database.dialect !== "sqlite" || run.database.cloudflare?.http) continue
       const { database } = run
@@ -587,6 +632,15 @@ async function runDrizzleKit(
         authToken: resolveConfigValue(database.connection?.authToken, context.env ?? process.env) || undefined,
         url: resolveConfigValue(database.connection?.url, context.env ?? process.env) || defaultUrl,
       } }
+    }
+    const grant = await checkMigrationTargets(config, runs, args, context)
+    if (!grant) return 1
+    runs = migrationTargets.consume(grant)
+    const databases = runs.flatMap(run => run.database ?? [])
+    if (config && !await checkMigrationFiles(config, databases, context, getAlias?.(), reset ? "reset" : "migrate")) return 1
+    for (const line of grant.lines) context.stdout.write(line)
+    for (const database of databases.filter(database => database.dialect === "postgresql")) {
+      if (!await checkPostgresMigrationHistory(database, projectRoot, context)) return 1
     }
   }
   const dryRun = feature === "migrate" && args.includes("--dry-run")
@@ -1552,7 +1606,7 @@ export function createDbCliContributor(
         }
         return await runDrizzleKit("migrate", args, context, getConfig, undefined, getAlias)
       },
-      usage: "vitehub database migrate [--dry-run] [--allow-data-loss]",
+      usage: "vitehub database migrate [--local | --remote] [--dry-run] [--allow-data-loss]",
     })
   }
 
