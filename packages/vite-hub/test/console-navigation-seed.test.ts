@@ -4,8 +4,6 @@ import { seedConsoleNavigation, subscribeConsoleNavigation } from "../src/consol
 
 import type { ConsoleNavigation } from "../src/console/runtime/client/sections"
 
-vi.mock("../src/console/runtime/client/request", () => ({ requestConsole: vi.fn() }))
-
 const navigation: ConsoleNavigation = { contributions: {}, operations: [], readOnly: [], scoped: false, sections: ["auth"] }
 
 describe("seedConsoleNavigation", () => {

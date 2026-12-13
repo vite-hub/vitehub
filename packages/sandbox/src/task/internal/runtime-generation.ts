@@ -1,4 +1,5 @@
 import { invariant } from '@vite-hub/internal/invariant'
+import { fileErrorCode } from '@vite-hub/internal/source-files'
 import { randomUUID } from 'node:crypto'
 import { copyFile, lstat, mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises'
 import { hostname } from 'node:os'
@@ -54,10 +55,6 @@ interface SandboxTaskRuntimeGenerationLockOptions {
   ) => Promise<void>
 }
 
-function readNodeErrorCode(error: unknown) {
-  return error instanceof Error && 'code' in error ? error.code : undefined
-}
-
 function parseSandboxTaskRuntimeGenerationLockOwner(value: string | undefined): SandboxTaskRuntimeGenerationLockOwner | undefined {
   if (!value)
     return undefined
@@ -96,7 +93,7 @@ function isLocalProcessAlive(pid: number): boolean {
     return true
   }
   catch (error) {
-    return readNodeErrorCode(error) !== 'ESRCH'
+    return fileErrorCode(error) !== 'ESRCH'
   }
 }
 
@@ -187,7 +184,7 @@ async function reclaimSandboxTaskRuntimeGenerationLock(
       claim = await open(claimPath, 'wx')
     }
     catch (error) {
-      const code = readNodeErrorCode(error)
+      const code = fileErrorCode(error)
       if (code === 'ENOENT')
         return false
       if (code !== 'EEXIST')
@@ -214,7 +211,7 @@ async function reclaimSandboxTaskRuntimeGenerationLock(
 
     const staleDir = `${lockDir}.stale-${randomUUID()}`
     reclaimed = await rename(lockDir, staleDir).then(() => true, (error) => {
-      if (readNodeErrorCode(error) === 'ENOENT')
+      if (fileErrorCode(error) === 'ENOENT')
         return false
       throw error
     })
@@ -248,7 +245,7 @@ async function retireSandboxTaskRuntimeGenerationLock(
     claim = await open(claimPath, 'wx')
   }
   catch (error) {
-    if (readNodeErrorCode(error) === 'ENOENT' || readNodeErrorCode(error) === 'EEXIST')
+    if (fileErrorCode(error) === 'ENOENT' || fileErrorCode(error) === 'EEXIST')
       return
     throw error
   }
@@ -265,7 +262,7 @@ async function retireSandboxTaskRuntimeGenerationLock(
       return
     const retiredDir = `${lockDir}.released-${randomUUID()}`
     retired = await retireLock(lockDir, retiredDir).then(() => true, (error) => {
-      if (readNodeErrorCode(error) === 'ENOENT')
+      if (fileErrorCode(error) === 'ENOENT')
         return false
       throw error
     })
@@ -309,7 +306,7 @@ export async function withSandboxTaskRuntimeGenerationLock<T>(
       await mkdir(lockDir)
     }
     catch (error) {
-      if (readNodeErrorCode(error) !== 'EEXIST')
+      if (fileErrorCode(error) !== 'EEXIST')
         throw error
 
       const observation = await observeSandboxTaskRuntimeGenerationLock(lockDir, ownerPath, leasePath, publicationPath)
@@ -556,7 +553,7 @@ export async function restoreSandboxTaskRuntimeGeneration(
   const activeRuntimeExists = await lstat(activeRuntime).then(
     () => true,
     (error) => {
-      if (readNodeErrorCode(error) === 'ENOENT')
+      if (fileErrorCode(error) === 'ENOENT')
         return false
       throw error
     },
