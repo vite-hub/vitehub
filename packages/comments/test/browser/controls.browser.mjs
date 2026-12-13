@@ -42,7 +42,7 @@ function commentsApi() {
 }
 
 const controls = page => page.evaluate(() => [...document.querySelector("vitehub-tool").shadowRoot.querySelector(".toolbar").querySelectorAll(":scope > button, :scope > [data-slot]")]
-  .map(item => item.dataset.action ?? item.dataset.slot ?? item.getAttribute("aria-label") ?? item.textContent.trim()))
+  .map(item => item.dataset.action ?? item.getAttribute("aria-label") ?? item.dataset.slot ?? item.textContent.trim()))
 
 async function menuItem(page, name) {
   const more = page.locator("vitehub-account button.who")
@@ -108,7 +108,7 @@ test("the pill controls, Shift+C, Copy prompt, and the All comments panel", { ti
   await t.test("comment mode keeps the same bar, with no Click anywhere label", async () => {
     await page.keyboard.press("c")
     await page.waitForFunction(() => document.documentElement.classList.contains("vitehub-comment-mode"))
-    assert.deepEqual(await controls(page), ["Comments: click anywhere on the page", "copy-page-prompt"])
+    assert.deepEqual(await controls(page), ["Comments, 2 open", "copy-page-prompt"])
     assert.equal((await tool.locator("button").first().textContent()).trim().startsWith("Comments"), true)
     await page.evaluate(() => navigator.clipboard.writeText(""))
     await copyButton.click()
