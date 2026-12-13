@@ -163,7 +163,7 @@ export async function revokeConsoleApiKey(db: ConsoleDatabase, userId: string, i
  */
 export interface ConsoleApiKeyCaller {
   keyId: string
-  user: { id: string, name: string, email: string }
+  user: { id: string, name: string, email: string, emailVerified: boolean }
   teamId: string
   teamName: string
   roles: string[]
@@ -184,7 +184,7 @@ export function consoleApiKeyOf(request: Request): string | undefined {
  */
 export async function verifyConsoleApiKey(db: ConsoleDatabase, key: string, now = Date.now()): Promise<ConsoleApiKeyCaller | undefined> {
   if (!key.startsWith(consoleApiKeyPrefix)) return undefined
-  const [found] = await db.select({ key: consoleApiKeys, role: member.role, name: user.name, email: user.email, teamName: organization.name }).from(consoleApiKeys)
+  const [found] = await db.select({ key: consoleApiKeys, role: member.role, name: user.name, email: user.email, emailVerified: user.emailVerified, teamName: organization.name }).from(consoleApiKeys)
     .leftJoin(member, and(eq(member.organizationId, consoleApiKeys.teamId), eq(member.userId, consoleApiKeys.userId)))
     .innerJoin(organization, eq(organization.id, consoleApiKeys.teamId))
     .innerJoin(user, eq(user.id, consoleApiKeys.userId))
@@ -194,7 +194,7 @@ export async function verifyConsoleApiKey(db: ConsoleDatabase, key: string, now 
   if (!found.key.lastUsedAt || now - found.key.lastUsedAt > 60_000) await db.update(consoleApiKeys).set({ lastUsedAt: now }).where(eq(consoleApiKeys.id, found.key.id))
   return {
     keyId: found.key.id,
-    user: { id: found.key.userId, name: String(found.name), email: String(found.email) },
+    user: { id: found.key.userId, name: String(found.name), email: String(found.email), emailVerified: found.emailVerified === true },
     teamId: found.key.teamId,
     teamName: String(found.teamName),
     roles: found.role === null ? [] : String(found.role).split(",").map(role => role.trim()),

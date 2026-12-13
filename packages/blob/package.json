@@ -171,6 +171,7 @@
     "@vite-hub/internal": "workspace:*",
     "@vite-hub/netlify-blobs-runtime": "npm:@netlify/blobs@11.1.13",
     "esbuild": "catalog:tooling",
+    "fast-check": "catalog:tooling",
     "files-sdk": "catalog:storage",
     "miniflare": "4.20260730.0",
     "nitro": "catalog:unjs",

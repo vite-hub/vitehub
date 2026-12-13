@@ -1,6 +1,6 @@
 import { checkBlobDriverHealth, checkBlobStorageHealth, createBlobStorage, registerBlobStorageHealthCheck } from "../storage.ts"
 import { blobStoreResult, unknownBlobStoreError } from "../errors.ts"
-import { createUploadHandler, handleBlobMultipartUpload } from "../upload.ts"
+import { createUploadHandler, handleBlobMultipartUpload, handleBlobUpload } from "../upload.ts"
 import { createLazyBlobMedia } from "../media/lazy.ts"
 import { blobStoreMode, readonlyBlobStorage } from "../readonly.ts"
 import { resolveRuntimeBlobSecrets, resolveRuntimeMinioBlobStore, resolveRuntimeVercelBlobStore } from "../config.ts"
@@ -208,7 +208,13 @@ function createRuntimeBlobStorage(name = "default"): BlobStorage {
       return error ? [error, undefined] : [undefined, withServedMultipartUrl(name, upload)]
     },
     handleMultipartUpload: (event, options) => handleBlobMultipartUpload(storage, event, options),
-    handleUpload: createUploadHandler(() => storage, name),
+    handleUpload: createUploadHandler(async (event, options) => {
+      if (options.direct) {
+        const [error] = await resolveStorageResult("upload", name)
+        if (error) return [error, undefined]
+      }
+      return handleBlobUpload(storage, event, options, name)
+    }),
     async resumeMultipartUpload(pathname, uploadId) {
       const [resolutionError, resolved] = await resolveStorageResult("multipart", name)
       if (resolutionError) return [resolutionError, undefined]
