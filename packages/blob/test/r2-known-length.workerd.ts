@@ -1,8 +1,8 @@
 // @ts-expect-error cloudflare:workers is provided by the workerd test runtime.
 import { env } from "cloudflare:workers"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
-import { createDriver } from "../src/drivers/cloudflare-native.ts"
+import { createDriver, getOptionalBucket } from "../src/drivers/cloudflare-native.ts"
 import { clearActiveCloudflareEnv, setActiveCloudflareEnv } from "../src/runtime/state.ts"
 import { createBlobStorage } from "../src/storage.ts"
 
@@ -70,9 +70,26 @@ async function expectFailedPut(
   expect((await storage.head(pathname))[1]).toBeNull()
 }
 
-describe("Cloudflare R2 binding put() with contentLength", () => {
+describe("Cloudflare R2 binding streams", () => {
   beforeEach(() => setActiveCloudflareEnv(env as Record<string, unknown>))
   afterEach(() => clearActiveCloudflareEnv())
+
+  it("copies the R2 body stream and its metadata directly into the new key", async () => {
+    const storage = r2Storage()
+    const options = { cacheControl: "max-age=60", contentType: "image/png", metadata: { alt: "cat" } }
+    expect((await storage.put("a.png", "image", options))[0]).toBeUndefined()
+    const bucket = getOptionalBucket({ binding: "BLOB", driver: "cloudflare" })!
+    const put = vi.spyOn(bucket, "put")
+    onTestFinished(() => put.mockRestore())
+
+    const [error, copy] = await storage.copy("a.png", "b.png")
+
+    expect(error).toBeUndefined()
+    expect(put).toHaveBeenCalledWith("b.png", expect.any(ReadableStream), expect.anything())
+    expect(copy).toMatchObject({ ...options, pathname: "b.png", size: 5 })
+    expect(await readText(storage, "b.png")).toBe("image")
+    expect((await storage.copy("missing.png", "c.png"))[0]?.code).toBe("BLOB_NOT_FOUND")
+  })
 
   it("stores an unknown-length ReadableStream when contentLength is given for put() and putIf()", async () => {
     const storage = r2Storage()
