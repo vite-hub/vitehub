@@ -47,25 +47,25 @@ export const supportMatrixHosts: SupportMatrixHost[] = [
     id: "cloudflare",
     label: "Cloudflare",
     icon: "i-simple-icons-cloudflare",
-    to: "/docs/frameworks-hosts/cloudflare",
+    to: "/docs/hosts/cloudflare",
   },
   {
     id: "vercel",
     label: "Vercel",
     icon: "i-simple-icons-vercel",
-    to: "/docs/frameworks-hosts/vercel",
+    to: "/docs/hosts/vercel",
   },
   {
     id: "netlify",
     label: "Netlify",
     icon: "i-simple-icons-netlify",
-    to: "/docs/frameworks-hosts/netlify",
+    to: "/docs/hosts/netlify",
   },
   {
     id: "deno",
     label: "Deno",
     icon: "i-simple-icons-deno",
-    to: "/docs/frameworks-hosts/deno",
+    to: "/docs/hosts/deno",
   },
   {
     id: "nitro",
@@ -77,7 +77,7 @@ export const supportMatrixHosts: SupportMatrixHost[] = [
     id: "node",
     label: "Node / self-hosted",
     icon: "i-simple-icons-nodedotjs",
-    to: "/docs/frameworks-hosts/node-self-hosted",
+    to: "/docs/hosts/node-self-hosted",
   },
 ];
 

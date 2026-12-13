@@ -130,16 +130,16 @@ describe("WorkspaceBootStatus", () => {
     });
     expect(wrapper.text()).toContain("Install failed");
     expect(wrapper.text()).toContain("npm install exited with code 1.");
-    await wrapper.get("button.vh-ws-button--primary").trigger("click");
+    await wrapper.get("button[data-variant=solid]").trigger("click");
     expect(wrapper.emitted("retry-install")).toHaveLength(1);
     await wrapper.findAll("button").find(button => button.text() === "Show output")?.trigger("click");
     expect(wrapper.emitted("show-output")).toHaveLength(1);
 
     await wrapper.setProps({ failure: { error: new Error("x"), exitCode: 1, kind: "server" } });
-    expect(wrapper.get("button.vh-ws-button--primary").text()).toBe("Restart server");
+    expect(wrapper.get("button[data-variant=solid]").text()).toBe("Restart server");
     await wrapper.setProps({ failure: { error: new Error("Network error"), kind: "boot" } });
     expect(wrapper.text()).toContain("The workspace did not start");
-    expect(wrapper.get("button.vh-ws-button--primary").text()).toBe("Try again");
+    expect(wrapper.get("button[data-variant=solid]").text()).toBe("Try again");
     await wrapper.setProps({ online: false });
     expect(wrapper.text()).toContain("You are offline.");
     expect(wrapper.text()).toContain("Your edits are kept.");

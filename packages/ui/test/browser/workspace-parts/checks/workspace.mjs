@@ -90,6 +90,8 @@ export default function ({ test, open, rects, near }) {
       near(got.footer.y + got.footer.h, got.guide.y + got.guide.h, "Back and Next at the guide bottom")
       near(got.steps.y + got.steps.h / 2, got.bar.y + got.bar.h / 2, "steps centered in the bar")
       assert.equal(await page.locator(".vh-ws-step-nav-name").textContent(), "2. Translate it")
+      assert.equal(await page.locator(".vh-ws-step-nav-count").textContent(), "Step 2 of 4")
+      assert.equal(await page.locator(".vh-ws-guide-kicker").count(), 0)
     })
   }
 
