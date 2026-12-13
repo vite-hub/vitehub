@@ -197,16 +197,20 @@ import { splitSource, glob, useSource } from "@vite-hub/source"
 
 const sections = splitSource({
   source: glob({ cwd: "docs", include: "**/*.md" }),
-  split: file => String(file.content).split(/^## /m).slice(1)
-    .map(section => ({ key: section.slice(0, section.indexOf("\n")), content: section })),
+  split(file) {
+    const text = typeof file.content === "string" ? file.content : new TextDecoder().decode(file.content)
+    return text.split(/^## /m).slice(1)
+      .map(section => ({ key: section.split("\n", 1)[0]!.trim(), content: section }))
+  },
 })
 
 await useSource(sections).read("guide.md#Usage")
 ```
 
-The result is a Source definition. `get()` reads only the parent item of the
-part, and a part without a `path` keeps the parent's path. Part keys must be
-unique in their parent item and must not contain `#`.
+A reader shares one parent read across its parts, even when you request
+several parts at once. Open a new reader to pick up edits to a file you
+already split. A part without a `path` keeps its parent's path. Part keys
+must be unique in their parent item and must not contain `#`.
 
 ## Cache keyed readers
 
