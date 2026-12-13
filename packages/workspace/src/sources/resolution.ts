@@ -912,7 +912,6 @@ function applyResolvedWorkspaceSourceBinding(input: WorkspaceSourceInput, source
   return next
 }
 
-
 function withResolvedSourceRuntimeDefaults(source: WorkspaceSource): WorkspaceSource {
   const mount = ownSourceOption(source, "mount")
   if (ownSourceOption(source, "materialize") || mount && typeof mount === "object" && ownSourceOption(mount, "materialize")) {

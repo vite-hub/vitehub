@@ -512,8 +512,9 @@ export function copyDefinedWorkspaceBindingOption<TKey extends "cache" | "materi
   input: Record<string, unknown>,
   key: TKey,
 ) {
-  if (Object.hasOwn(input, key) && input[key] !== undefined) {
-    target[key] = input[key] as never
+  const value = Object.hasOwn(input, key) ? input[key] : undefined
+  if (value !== undefined) {
+    target[key] = value as never
   }
 }
 
