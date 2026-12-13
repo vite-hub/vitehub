@@ -17,7 +17,7 @@ import { authTableNames } from "./table-names.ts"
 import { readAuthExistingTables } from "./existing-tables.ts"
 import { authJoinRelations, authSqlName, resolveAuthTableSpecs } from "./table-specs.ts"
 
-import type { DatabaseContributionContext } from "@vite-hub/database/vite"
+import type { DatabaseContribution, DatabaseContributionContext } from "@vite-hub/database/vite"
 import type { DeploymentEnvContribution } from "@vite-hub/internal/build/deployment-plan-output"
 import type { ViteHubCliPluginMetadata } from "@vite-hub/internal/cli"
 import type { ContributionContext } from "@vite-hub/internal/contributions"
@@ -89,6 +89,7 @@ export interface AuthDatabaseContribution {
   relations: "authPostgresRelations" | "authSqliteRelations"
   /** The schema keys and SQL names of the tables, so the Database lists them without loading the schema module. */
   tables: Readonly<Record<string, string>>
+  validateAppTables?: DatabaseContribution["validateAppTables"]
   reason: string
 }
 
@@ -497,7 +498,7 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
           layerAliases: nuxtDiscovery?.layerAliases ?? internalOptions.layerAliases,
         })
         if (!config?.tables) return []
-        const { database, schema } = config.tables
+        const { database, schema, manualModels } = config.tables
         const schemaModule = authSchemaModule(config)
         const { dialect, migrationsDir } = await readTargetDatabase(context, database)
         const tables = schema ? Object.fromEntries(Object.keys(resolveAuthTableSpecs(schema)).map(model => [model, authSqlName(model)])) : authTableNames
@@ -510,6 +511,15 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
           definition: { module: schemaModule, export: dialect === "postgresql" ? "authPostgresSchema" : "authSqliteSchema" },
           relations: dialect === "postgresql" ? "authPostgresRelations" : "authSqliteRelations",
           tables,
+          ...manualModels && {
+            validateAppTables(columns) {
+              for (const { plugin, file, model, fields } of manualModels) {
+                const keys = columns.get(model)
+                const missing = [...new Set(["id", ...fields])].filter(key => !keys?.includes(key)).map(key => `${model}.${key}`)
+                if (missing.length) throw authErrorDiagnostics.AUTH_PLUGIN_FIELD_NOT_IN_SCHEMA({ plugin, file, fields: missing })
+              }
+            },
+          },
           reason: "Stores the Better Auth users, sessions, accounts, and verifications, the tables and columns of the plugins and additional fields that the Auth Definition adds, and the Console MCP OAuth clients and tokens of authDatabase().",
         }]
       },
