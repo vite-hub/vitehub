@@ -2,7 +2,7 @@
 title: Evals
 description: Send the same inputs to an Agent every time and score its answers and tool calls.
 navigation.order: 52
-navigation.group: Inspect and evaluate
+navigation.group: Operate
 icon: i-lucide-clipboard-check
 navigation.kind: Guide
 ---
