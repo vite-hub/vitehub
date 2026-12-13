@@ -44,6 +44,33 @@ it("uses the same file metadata as stat when a runtime file replaces a bundled f
   }
 })
 
+it("keeps listings consistent when runtime and bundled paths have different types (#6985)", async () => {
+  setWorkspaceAssetsRegistry({ mixed: createWorkspaceAssets({
+    "docs/guide/archive/intro.md": { load: async () => "hidden descendant" },
+    "docs/guidebook.md": { load: async () => "bundled sibling" },
+    "docs/index.md": { load: async () => "hidden file" },
+  }) })
+  const workspace = createWorkspace({ name: "mixed", store: { driver: "memory" } })
+  await workspace.writeFile("docs/guide", "runtime file")
+  await workspace.writeFile("docs/index.md/intro.md", "runtime descendant")
+  const fs = createReadonlyFs("mixed", workspace)
+  const expected = [
+    { path: "docs/guide", type: "file" },
+    { path: "docs/guidebook.md", type: "file" },
+    { path: "docs/index.md", type: "directory" },
+    { path: "docs/index.md/intro.md", type: "file" },
+  ]
+
+  await expect(fs.list("", { recursive: true })).resolves.toMatchObject([{ path: "docs", type: "directory" }, ...expected])
+  await expect(fs.list("docs", { recursive: true })).resolves.toMatchObject(expected)
+  await expect(fs.glob("**/*", { cwd: "docs" })).resolves.toMatchObject(expected.filter(entry => entry.type === "file"))
+  await expect(fs.glob("**/*.md")).resolves.toMatchObject([expected[1], expected[3]])
+  for (const cwd of ["docs/guide", "docs/guide/archive"]) {
+    await expect(fs.list(cwd)).resolves.toEqual([])
+    await expect(fs.glob("**/*", { cwd })).resolves.toEqual([])
+  }
+})
+
 it("lists runtime Source descriptors without asking the bundle for a reserved directory (#6985)", async () => {
   setWorkspaceAssetsRegistry({ mixed: createWorkspaceAssets({ "guide.md": { load: async () => "guide" } }) })
   const workspace = createWorkspace({

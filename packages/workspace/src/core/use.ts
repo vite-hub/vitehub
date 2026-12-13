@@ -519,6 +519,40 @@ export function mergeEntries(base: WorkspaceEntry[], overlay: WorkspaceEntry[]):
   return [...entries.values()].sort((left, right) => left.path.localeCompare(right.path))
 }
 
+async function mergeAssetListings(workspace: Workspace, assets: WorkspaceEntry[], runtime: WorkspaceEntry[], filesOnly = false) {
+  const runtimeTypes = new Map<string, WorkspaceEntry["type"] | undefined>(runtime.map(entry => [entry.path, entry.type]))
+  const underFile = new Map<string, boolean>()
+
+  async function runtimeType(path: string) {
+    if (!runtimeTypes.has(path)) {
+      runtimeTypes.set(path, (await ignoreMissingWorkspace(() => workspace.stat(path)))?.type)
+    }
+    return runtimeTypes.get(path)
+  }
+
+  async function blocksDescendants(path: string): Promise<boolean> {
+    if (!path) return false
+    const cached = underFile.get(path)
+    if (cached !== undefined) return cached
+    const blocked = await blocksDescendants(parentPath(path)) || await runtimeType(path) === "file"
+    underFile.set(path, blocked)
+    return blocked
+  }
+
+  const visibleAssets: WorkspaceEntry[] = []
+  for (const entry of assets) {
+    if (await blocksDescendants(parentPath(entry.path))) continue
+    if (filesOnly && await runtimeType(entry.path) === "directory") continue
+    visibleAssets.push(entry)
+  }
+  return mergeEntries(visibleAssets, runtime)
+}
+
+function parentPath(path: string) {
+  const separator = path.lastIndexOf("/")
+  return separator === -1 ? "" : path.slice(0, separator)
+}
+
 function uniqueSearchHits(hits: WorkspaceSearchHit[], seen: Set<string>) {
   return hits.filter((hit) => {
     const key = `${hit.path}:${hit.line}:${hit.column}:${hit.text}`
@@ -569,7 +603,7 @@ export function createReadonlyFs<Name extends WorkspaceLookupName>(
       const workspaceEntries = await ignoreMissingWorkspace(() => workspace.list(normalized, options)) ?? []
       if (!assets || isGeneratedSourceDescriptorPath(normalized)) return workspaceEntries
       const assetEntries = await assets.list(normalized as WorkspaceAssetPath<Name>, options)
-      return mergeEntries(assetEntries, workspaceEntries)
+      return await mergeAssetListings(workspace, assetEntries, workspaceEntries)
     },
     glob: async (pattern, options) => {
       const normalized = normalizePattern(pattern as string | string[])
@@ -577,7 +611,7 @@ export function createReadonlyFs<Name extends WorkspaceLookupName>(
       const workspaceEntries = await ignoreMissingWorkspace(() => workspace.glob(normalized, options)) ?? []
       if (!assets || isGeneratedSourceDescriptorPath(cwd)) return workspaceEntries
       const assetEntries = await assets.glob(normalized as WorkspaceAssetPath<Name>, options)
-      return mergeEntries(assetEntries, workspaceEntries)
+      return await mergeAssetListings(workspace, assetEntries, workspaceEntries, true)
     },
     search: async (query) => {
       const normalized = {
