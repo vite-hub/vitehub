@@ -33,24 +33,6 @@ function createMissingContentError(key: string) {
   return sourceError(`[vitehub] Source item ${JSON.stringify(key)} does not provide readable content.`)
 }
 
-function isNestedUnder(path: string, prefix: string) {
-  return !prefix || path === prefix || path.startsWith(`${prefix}/`)
-}
-
-function createDirectorySet(paths: string[], prefix: string) {
-  const directories = new Set<string>()
-  const start = prefix ? prefix.length + 1 : 0
-
-  for (const path of paths) {
-    const normalized = normalizeSourcePath(path).split("/").filter(Boolean).join("/")
-    if (prefix && !normalized.startsWith(`${prefix}/`)) continue
-    const end = normalized.indexOf("/", start)
-    if (end !== -1) directories.add(normalized.slice(0, end))
-  }
-
-  return directories
-}
-
 export function createSource<const TSource extends Source>(
   source: TSource,
   context?: Partial<SourceContext>,
@@ -153,29 +135,25 @@ export function openSource(load: () => Source | Promise<Source>, name: string, c
 
   async function list(prefix: string, options: SourceListOptions | undefined) {
     const limit = listLimit(options)
-    await prepared()
-    const normalizedPrefix = prefix
-      ? normalizeSafeSourcePath(prefix, { allowEmpty: true }).split("/").filter(Boolean).join("/")
-      : ""
-    const sourceKeys = await keys()
-    const directories = createDirectorySet(sourceKeys, normalizedPrefix)
-    const result = new Map<string, SourceListEntry<string>>()
-
-    for (const directory of directories) {
-      result.set(directory, { key: directory, type: "directory" })
+    const normalizedPrefix = normalizeSafeSourcePath(prefix, { allowEmpty: true }).replace(/\/+/g, "/")
+    const base = normalizedPrefix ? `${normalizedPrefix}/` : ""
+    const directories = new Set<string>()
+    const files = new Map<string, string>()
+    for (const key of await keys()) {
+      const path = normalizeSourcePath(key).replace(/\/+/g, "/")
+      if (!path || !path.startsWith(base)) continue
+      const end = path.indexOf("/", base.length)
+      if (end === -1) files.set(key, path)
+      else directories.add(path.slice(0, end))
     }
 
-    for (const key of sourceKeys) {
-      const normalizedKey = normalizeSourcePath(key).split("/").filter(Boolean).join("/")
-      if (normalizedKey === normalizedPrefix) continue
-      if (!isNestedUnder(normalizedKey, normalizedPrefix)) continue
-      const rest = normalizedKey.slice(normalizedPrefix.length).replace(/^\//, "")
-      if (rest.includes("/")) continue
-      result.delete(normalizedKey)
-      result.set(key, { key, type: "file" })
+    const entries: SourceListEntry[] = []
+    for (const [key, path] of files) {
+      directories.delete(path)
+      entries.push({ key, type: "file" })
     }
-
-    const entries = [...result.values()].sort((left, right) => compareKeys(left.key, right.key))
+    for (const key of directories) entries.push({ key, type: "directory" })
+    entries.sort((left, right) => compareKeys(left.key, right.key))
     const cursor = options?.cursor
     const start = cursor === undefined ? 0 : entries.findIndex(entry => compareKeys(entry.key, cursor) > 0)
     const items = start === -1 ? [] : entries.slice(start, start + limit)

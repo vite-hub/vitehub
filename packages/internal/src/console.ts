@@ -1,5 +1,6 @@
 import { internalErrorDiagnostics } from "./error-diagnostics.ts"
 import { invariantError } from "./invariant.ts"
+import { checkConsoleViewSpec, type ConsoleViewSpec } from "./console-view-spec.ts"
 
 import type { ViteHubDefinitionField, ViteHubDefinitionSummary } from "./inspect.ts"
 
@@ -92,6 +93,15 @@ export interface ViteHubConsoleOperationFilter {
   input: Readonly<Record<string, unknown>>
 }
 
+/** A row detail that renders a read-only spec with the result of a `read` operation. */
+export interface ViteHubConsoleSpecDetail {
+  kind: "spec"
+  /** The version of the spec format. A Console that does not know it keeps the table. */
+  version: 1
+  operation: string
+  spec: ConsoleViewSpec
+}
+
 /**
  * Lists the items that an operation returns, called over the Console RPC with the signed-in Console user. The operation
  * checks the access of that user for each item, so the view shows only what the user may read. `operation` must return an
@@ -104,11 +114,14 @@ export interface ViteHubConsoleOperationView {
   /**
    * Opens the item of a row in a side panel. `comment-thread` shows an item of `comments.list` as a comment thread
    * where the user reads, replies, resolves, reopens, and mentions people. The panel calls the `comments.*` operations
-   * with the Console user, and `?thread=<id>` in the URL opens it.
+   * with the Console user, and `?thread=<id>` in the URL opens it. `spec` calls `operation` with `{ id }` of the row and
+   * renders `spec` with the result as its state.
    */
-  detail?: { kind: "comment-thread" }
+  detail?: { kind: "comment-thread" } | ViteHubConsoleSpecDetail
   filters?: readonly ViteHubConsoleOperationFilter[]
   kind: "operation-view"
+  component?: string
+  layout?: "entries"
   /**
    * Makes each row a link: `{path}` placeholders take values from the item and are URL-encoded, and `{path:path}` takes an
    * app path and encodes each segment (a value that is not an app path, such as `//evil.com/x`, gives no link).
@@ -1042,9 +1055,16 @@ const operationNamePattern = /^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/
 
 /** A checked copy of an operation view that only holds JSON. */
 export function describeOperationView(view: ViteHubConsoleOperationView, section = ""): ViteHubConsoleOperationView {
-  for (const operation of [view.operation, ...(view.actions ?? []).map(action => action.operation)]) {
+  const detailOperation = view.detail?.kind === "spec" ? [view.detail.operation] : []
+  for (const operation of [view.operation, ...detailOperation, ...(view.actions ?? []).map(action => action.operation)]) {
     if (String(operation) !== operation || !operationNamePattern.test(operation)) {
       throw invariantError(`A Console operation view needs an operation name such as "comments.list"; received ${JSON.stringify(operation)}.`)
+    }
+  }
+  if (view.detail?.kind === "spec") {
+    const check = checkConsoleViewSpec(view.detail.spec)
+    if (view.detail.version !== 1 || !check.ok) {
+      throw invariantError(`The detail of the Console section ${JSON.stringify(section)} needs version 1 and a spec of Stack, Section, Text, and KeyValue${check.ok ? "" : `: ${check.reason}`}.`)
     }
   }
   for (const column of view.columns) {
