@@ -20,11 +20,19 @@ export interface BuiltinHubEvents {
 }
 
 export interface HubEventEmitOptions {
-  /** The `tx` of a Default Database transaction. The event exists only when it commits. */
+  /** The Database on which the producer writes. Omit for the Default Database. */
+  database?: object
+  /** The `tx` of a Database transaction. The event exists only when it commits. */
   transaction?: object
   /** Two emits of one event name with the same key are one event. */
   key?: string
 }
+
+/** In a SQLite batch a keyed marker can depend on the preceding write changing one row. */
+export type HubEventStageOptions = Pick<HubEventEmitOptions, "database"> & (
+  | { key?: string, ifChanged?: false }
+  | { key: string, ifChanged: true }
+)
 
 /** The statements that save an event, for `db.batch([...])`. Listeners run after the batch commits. */
 export interface HubEventStaged {
@@ -34,7 +42,7 @@ export interface HubEventStaged {
 export interface HubEventEmitter {
   ownsDatabase?: (database: unknown) => boolean
   emit: (name: string, data: unknown, options: HubEventEmitOptions) => Promise<unknown>
-  stage: (name: string, data: unknown, options: Pick<HubEventEmitOptions, "key">) => Promise<HubEventStaged>
+  stage: (name: string, data: unknown, options: HubEventStageOptions) => Promise<HubEventStaged>
   listens: (name: string) => boolean
 }
 
@@ -87,13 +95,17 @@ export async function emitHubEvent<Name extends keyof BuiltinHubEvents>(name: Na
   if (emitter?.listens(name)) await emitter.emit(name, data, options)
 }
 
-/** When the write has already committed, an event failure must not make the caller retry the write. */
-export async function emitCommittedHubEvent<Name extends keyof BuiltinHubEvents>(name: Name, data: BuiltinHubEvents[Name], key: string): Promise<void> {
-  try {
-    await emitHubEvent(name, data, { key })
-  }
-  catch {
-    console.warn(`[vitehub] The write succeeded but ViteHub could not save the ${name} event.`)
+/** Retry the save once with the same key if the write has already committed. A restart can still lose the event. */
+export async function emitCommittedHubEvent<Name extends keyof BuiltinHubEvents>(name: Name, data: BuiltinHubEvents[Name], key: string, onFailure?: (error: unknown) => void): Promise<void> {
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      return await emitHubEvent(name, data, { key })
+    }
+    catch (error) {
+      if (attempt === 1) continue
+      if (onFailure) onFailure(error)
+      else console.warn(`[vitehub] The write succeeded but ViteHub could not save the ${name} event.`)
+    }
   }
 }
 
@@ -132,7 +144,7 @@ export function hubEventListenerNames(name: string): string[] {
  * The statements that save a built-in event, for `db.batch([...])` on Cloudflare D1. Returns none when the app has not
  * turned Events on or no listener takes the event, so a producer adds them to its batch without a check.
  */
-export async function stageHubEvent<Name extends keyof BuiltinHubEvents>(name: Name, data: BuiltinHubEvents[Name], options: Pick<HubEventEmitOptions, "key"> = {}): Promise<HubEventStaged> {
+export async function stageHubEvent<Name extends keyof BuiltinHubEvents>(name: Name, data: BuiltinHubEvents[Name], options: HubEventStageOptions = {}): Promise<HubEventStaged> {
   const emitter = slot()[emitterKey]
   return emitter?.listens(name) ? await emitter.stage(name, data, options) : { statements: [] }
 }

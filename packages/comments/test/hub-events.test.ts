@@ -55,7 +55,7 @@ it.each(["batch", "statements"])("keeps committed threads and replies when their
   client.close()
 })
 
-it("stores named Database comments before delivering through the Default Database", async () => {
+it("stores external comments before delivering through the Default Database", async () => {
   const store = await open()
   const db = createDrizzleSqliteAdapter({ connection: { url: ":memory:" }, name: "default" }, {}, { libsql: { createClient, drizzle: createLibsqlDrizzle }, missingConnection: "a URL", requireRemoteUrl: false })
   const seen: unknown[] = []
@@ -72,8 +72,38 @@ it("saves a comments.comment event for a new thread and for a reply, with ids on
   await store.addMessage("t1", message("m2"))
   expect(calls).toEqual([
     { name: "comments.comment", data: { thread: "t1", message: "m1" }, key: "m1", staged: true },
-    { name: "comments.comment", data: { thread: "t1", message: "m2" }, key: "m2", staged: false },
+    { name: "comments.comment", data: { thread: "t1", message: "m2" }, key: "m2", staged: true },
   ])
+})
+
+it("recovers a thread and its reply without a second write after the batch", async () => {
+  const client = createClient({ url: ":memory:" })
+  await client.executeMultiple(`${commentsTables.join(";\n")};`)
+  const db = drizzle({ client })
+  const store = createCommentsStore(db)
+  const seen: string[] = []
+  installEventListeners({ comment: on("comments.comment", event => { seen.push(event.data.message) }) })
+  const events = createEvents(db, createOutbox(db))
+  installEventsSeam(() => events, database => database === db)
+  const emit = vi.spyOn(events, "emit").mockRejectedValue(new Error("no post-commit write"))
+  await store.createThread({ ...message("m1"), anchor: { kind: "page" }, scope: "page:/a", subject: { kind: "page", id: "/a" }, threadId: "t1" })
+  await store.addMessage("t1", message("m2"))
+  await client.execute(`CREATE TRIGGER resolve_thread AFTER UPDATE OF updated_at ON vitehub_comment_threads
+    BEGIN UPDATE vitehub_comment_threads SET status = 'resolved' WHERE id = NEW.id; END`)
+  await expect(store.addMessage("t1", message("m3"))).rejects.toMatchObject({ code: "COMMENTS_R0016" })
+  expect(emit).not.toHaveBeenCalled()
+  expect(seen).toEqual([])
+  const restarted = createEvents(db, createOutbox(db))
+  expect(await restarted.sweep()).toMatchObject({ sent: 2 })
+  expect(seen.sort()).toEqual(["m1", "m2"])
+  await store.addMessage("t1", message("m3"), { allowResolved: true })
+  expect(await restarted.sweep()).toMatchObject({ sent: 1 })
+  expect(seen).toEqual(["m1", "m2", "m3"])
+  await client.execute(`CREATE TRIGGER reject_event BEFORE INSERT ON vitehub_outbox
+    BEGIN SELECT RAISE(ABORT, 'outbox unavailable'); END`)
+  await expect(store.addMessage("t1", message("m4"), { allowResolved: true })).rejects.toThrow()
+  expect((await store.getById("t1"))?.messages.map(item => item.id)).toEqual(["m1", "m2", "m3"])
+  client.close()
 })
 
 it("saves no event for a reply that is rejected or a repeated message id", async () => {

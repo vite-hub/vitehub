@@ -101,7 +101,12 @@ export interface OutboxSettleOptions {
 interface OutboxInsertOptions {
   id?: string
   requires?: string
+  createdAt?: number
 }
+
+type OutboxStatementOptions =
+  | (OutboxInsertOptions & { ifChanged?: never })
+  | (Omit<OutboxInsertOptions, "requires"> & { requires?: never, ifChanged?: boolean })
 
 /**
  * The outbox of one Database: messages saved in a transaction and sent after it commits. The Queue sends with
@@ -114,7 +119,7 @@ export interface Outbox {
    */
   stage: (tx: unknown, message: OutboxMessage, onCommit: (id: string) => unknown, insert?: OutboxInsertOptions) => Promise<{ duplicate: boolean, id: string }>
   /** Builds a batch statement and a provisional ID. A duplicate key keeps the existing row and discards this ID. */
-  statement: (message: OutboxMessage, onCommit: (id: string) => unknown, insert?: OutboxInsertOptions) => Promise<{ id: string, statement: object }>
+  statement: (message: OutboxMessage, onCommit: (id: string) => unknown, insert?: OutboxStatementOptions) => Promise<{ id: string, statement: object }>
   /** Deletes group markers with no remaining deliveries. A delivery key is the marker ID, optionally with a suffix. */
   pruneGroups: (markerTopic: string, deliveryNamespace: string) => Promise<void>
   /**
@@ -201,11 +206,13 @@ function toEntry(row: Record<string, unknown>): OutboxEntry {
   }
 }
 
-function insertStatement(id: string, message: OutboxMessage, now: number, requires?: string): SQL {
+function insertStatement(id: string, message: OutboxMessage, now: number, requires?: string, ifChanged = false): SQL {
   const options = message.options === undefined ? null : JSON.stringify(message.options)
   const values = sql`${id}, ${message.topic}, ${message.idempotencyKey ?? id}, ${JSON.stringify(message.payload ?? null)}, ${options}, 'pending', 0, CAST(${now} AS BIGINT), CAST(${now} AS BIGINT)`
+  const rows = ifChanged ? sql`SELECT ${values} WHERE changes() = 1`
+    : requires === undefined ? sql`VALUES (${values})` : sql`SELECT ${values} WHERE EXISTS (SELECT 1 FROM ${table} WHERE id = ${requires})`
   return sql`INSERT INTO ${table} (id, topic, idempotency_key, payload, options, state, attempts, next_attempt_at, created_at)
-    ${requires === undefined ? sql`VALUES (${values})` : sql`SELECT ${values} WHERE EXISTS (SELECT 1 FROM ${table} WHERE id = ${requires})`}
+    ${rows}
     ON CONFLICT (topic, idempotency_key) DO NOTHING`
 }
 
@@ -252,12 +259,12 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
   }
 
   return {
-    async stage(tx, message, onCommit, { id = crypto.randomUUID(), requires }: OutboxInsertOptions = {}) {
+    async stage(tx, message, onCommit, { id = crypto.randomUUID(), requires, createdAt = Date.now() }: OutboxInsertOptions = {}) {
       const root = openTransactionRoot(tx)
       if (root !== transactionDatabase(db)) throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_WRONG_DATABASE()
       const executor = asDatabase(tx)
       await createTableInTransaction(executor, root)
-      const insert = async () => (await queryRows(executor, sql`${insertStatement(id, message, Date.now(), requires)} RETURNING id`)).length > 0
+      const insert = async () => (await queryRows(executor, sql`${insertStatement(id, message, createdAt, requires)} RETURNING id`)).length > 0
       if (!await insert()) {
         const [existing] = await queryRows(executor, sql`SELECT id, options, state FROM ${table} WHERE topic = ${message.topic} AND idempotency_key = ${message.idempotencyKey ?? id}`)
         if (existing?.state !== "sent" || (dedupeDeadline(existing.options) ?? Infinity) > Date.now()) return { duplicate: true, id: existing ? String(existing.id) : id }
@@ -270,11 +277,12 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       afterCommit(tx, () => onCommit(id))
       return { duplicate: false, id }
     },
-    async statement(message, onCommit, { id = crypto.randomUUID(), requires }: OutboxInsertOptions = {}) {
+    async statement(message, onCommit, { id = crypto.randomUUID(), requires, ifChanged, createdAt = Date.now() }: OutboxStatementOptions = {}) {
+      if (ifChanged && isPostgres(db)) throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_NO_TRANSACTION()
       await createTable(db)
       const run: unknown = Reflect.get(db, isPostgres(db) ? "execute" : "run")
       if (typeof run !== "function") throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_NO_TRANSACTION()
-      const statement: unknown = Reflect.apply(run, db, [insertStatement(id, message, Date.now(), requires)])
+      const statement: unknown = Reflect.apply(run, db, [insertStatement(id, message, createdAt, requires, ifChanged)])
       if (statement === null || typeof statement !== "object") throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_NO_TRANSACTION()
       return { id, statement: afterBatchCommit(statement, () => onCommit(id)) }
     },

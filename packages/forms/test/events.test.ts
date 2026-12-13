@@ -1,7 +1,9 @@
+import { PGlite } from "@electric-sql/pglite"
 import { createClient } from "@libsql/client"
 import { installHubEventEmitter } from "@vite-hub/runtime/internal/hub-events"
 import { sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/libsql"
+import { drizzle as drizzlePostgres } from "drizzle-orm/pglite"
 import * as v from "valibot"
 import { afterEach, expect, it, vi } from "vitest"
 
@@ -9,7 +11,9 @@ import { createDrizzleSqliteAdapter } from "../../database/src/runtime/drizzle-a
 import { createEvents, installEventListeners, installEventsSeam, on } from "../../database/src/runtime/events.ts"
 import { createLibsqlDrizzle } from "../../database/src/runtime/libsql-drizzle.ts"
 import { createOutbox } from "../../database/src/runtime/outbox.ts"
-import { createDrizzleFormsStore, formsTables } from "../src/database.ts"
+import { withPostgresBatch } from "../../database/src/runtime/postgres-batch.ts"
+import { trackPostgresTransactionScopes } from "../../database/src/runtime/postgres-transaction.ts"
+import { createDrizzleFormsStore, formsPostgresTables, formsTables } from "../src/database.ts"
 import { defineForm, handleFormRequest } from "../src/index.ts"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
@@ -51,26 +55,27 @@ it("saves one forms.submit event with ids only for a stored submission", async (
 })
 
 it.each([
-  { driver: "batch", status: 201, rows: 1 },
+  { driver: "external", status: 201, rows: 1 },
+  { driver: "batch", status: 500, rows: 0 },
   { driver: "transaction", status: 500, rows: 0 },
-])("only rolls back a submission when the event is in the same transaction ($driver)", async ({ driver, status, rows }) => {
+])("only rolls back a submission when the event is part of the same write ($driver)", async ({ driver, status, rows }) => {
   const client = createClient({ url: ":memory:" })
   await client.executeMultiple(`${formsTables.join(";\n")};`)
   const db = drizzle({ client })
-  const forms = createDrizzleFormsStore(driver === "batch" ? db : new Proxy(db, {
+  const forms = createDrizzleFormsStore(driver !== "transaction" ? db : new Proxy(db, {
     get: (target, key, receiver) => key === "batch" ? undefined : Reflect.get(target, key, receiver),
   }))
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
   installHubEventEmitter({
-    ownsDatabase: () => true,
+    ownsDatabase: () => driver !== "external",
     listens: () => true,
     emit: async () => { throw new Error("event store unavailable") },
-    stage: async () => { throw new Error("a conditional write cannot stage an event") },
+    stage: async () => { throw new Error("event store unavailable") },
   })
   const response = await post(defineForm({ schema }), "private words", { store: forms })
   expect(response.status).toBe(status)
   expect(await forms.list()).toHaveLength(rows)
-  if (driver === "batch") expect(warn).toHaveBeenCalledWith(expect.stringContaining("forms.submit"))
+  if (driver === "external") expect(warn).toHaveBeenCalledWith(expect.stringContaining("forms.submit"))
   else expect(warn).not.toHaveBeenCalled()
   client.close()
 })
@@ -90,6 +95,62 @@ it("does not save an outbox event for a conflict without an earlier event marker
   const next = { ...submission, id: crypto.randomUUID() }
   expect(await forms.insert(next)).toBe(true)
   expect(seen).toEqual([{ form: "contact", submission: next.id }])
+  await events.sweep({ now: Date.now() + 8 * 86_400_000 })
+  expect(await forms.insert(next)).toBe(false)
+  expect(await events.deliveries()).toEqual([])
+})
+
+it("recovers committed submissions without a second write after the batch", async () => {
+  const client = createClient({ url: ":memory:" })
+  await client.executeMultiple(`${formsTables.join(";\n")};`)
+  const db = drizzle({ client })
+  const forms = createDrizzleFormsStore(db)
+  const submission = { id: "plain", form: "contact", data: { message: "private" }, page: null, anchor: null, user: null, status: "open" as const, createdAt: 1, updatedAt: 1 }
+  const seen: string[] = []
+  installEventListeners({ submit: on("forms.submit", event => { seen.push(event.data.submission) }) })
+  const events = createEvents(db, createOutbox(db))
+  installEventsSeam(() => events, database => database === db)
+  const emit = vi.spyOn(events, "emit").mockRejectedValue(new Error("no post-commit write"))
+  expect(await forms.insert(submission)).toBe(true)
+  expect(await forms.insertWith({ ...submission, id: "reserved" }, async () => true)).toBe(true)
+  expect(await forms.insertWith({ ...submission, id: "cancelled" }, async () => false)).toBe(false)
+  for (const action of ["release", "commit"] as const) {
+    expect(await forms.insertWith({ ...submission, id: action }, async () => {
+      const [reservation] = await forms.reservations.list()
+      const result = await forms.reservations.resolve(action, { expectedRevision: reservation!.revision, action })
+      expect(result).toMatchObject({ resolved: true, action })
+      return true
+    })).toBe(false)
+  }
+  expect(emit).not.toHaveBeenCalled()
+  expect(seen).toEqual([])
+  const restarted = createEvents(db, createOutbox(db))
+  expect(await restarted.sweep()).toMatchObject({ sent: 3 })
+  expect(seen.sort()).toEqual(["commit", "plain", "reserved"])
+  expect(await restarted.sweep()).toMatchObject({ sent: 0 })
+  client.close()
+})
+
+it("commits submissions and their events in one transaction on Postgres with batch()", async () => {
+  const client = new PGlite()
+  try {
+    await client.exec(`${formsPostgresTables.join(";\n")};`)
+    const db = withPostgresBatch(drizzlePostgres({ client }))
+    trackPostgresTransactionScopes(db)
+    const forms = createDrizzleFormsStore(db)
+    const events = createEvents(db, createOutbox(db))
+    installEventListeners({ submit: on("forms.submit", () => {}) })
+    installEventsSeam(() => events, database => database === db)
+    const form = defineForm({ schema })
+    expect((await post(form, "first", { store: forms })).status).toBe(201)
+    expect(await events.deliveries({ state: "sent" })).toHaveLength(1)
+    await client.exec("ALTER TABLE vitehub_outbox ADD CONSTRAINT reject_new_events CHECK (false) NOT VALID")
+    expect((await post(form, "second", { store: forms })).status).toBe(500)
+    expect(await forms.list()).toHaveLength(1)
+  }
+  finally {
+    await client.close()
+  }
 })
 
 it("saves no event for an invalid, rejected, or repeated submission", async () => {

@@ -141,7 +141,6 @@ function isUniqueViolation(error: unknown): boolean {
 interface CommentEvent {
   thread: string
   message: string
-  atomic: boolean
   written?: (results: unknown[]) => boolean
 }
 
@@ -288,17 +287,17 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
   /**
    * Runs the writes together where the driver can. Otherwise they run in order, and the caller orders them so that a
    * failure leaves nothing visible. With `event`, the `comments.comment` event of the new message is saved with them: in
-   * the same batch (`atomic`), in the same transaction, or right after the writes when `written(results)` says that a
-   * message was inserted. The key is the message id, so a repeat is one event.
+   * the SQLite batch when its last statement changed one row, or in the transaction when `written(results)` succeeds.
+   * With an external store the event follows the write. A message id identifies one event.
    */
   async function together(build: (target: CommentsDatabase) => PromiseLike<unknown>[], before?: (target: CommentsDatabase) => Promise<void>, event?: CommentEvent): Promise<unknown[]> {
     const data = event ? { thread: event.thread, message: event.message } : { thread: "", message: "" }
-    const options = { key: data.message }
+    const options = { database: db, key: data.message }
     const emitted = (results: unknown[]) => event !== undefined && (event.written?.(results) ?? true)
     const sameDatabase = event !== undefined && canStageHubEvent("comments.comment", db)
-    if (typeof driver.batch === "function") {
+    if (typeof driver.batch === "function" && (!postgres || !sameDatabase)) {
       await before?.(db)
-      const staged = event?.atomic && sameDatabase ? await stageHubEvent("comments.comment", data, options) : undefined
+      const staged = sameDatabase ? await stageHubEvent("comments.comment", data, { ...options, ifChanged: true }) : undefined
       const results = await driver.batch([...build(db), ...staged?.statements ?? []])
       if (!staged && emitted(results)) await emitCommittedHubEvent("comments.comment", data, data.message)
       return results
@@ -489,7 +488,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
             ...(grouped ? [target.update(counters).set({ next }).where(eq(counters.scope, input.scope))] : []),
             target.insert(messages).values(messageRow(input.threadId, input)),
             target.insert(threads).values(thread),
-          ], grouped ? target => startCounter(input.scope, target) : undefined, { thread: input.threadId, message: input.id, atomic: true })
+          ], grouped ? target => startCounter(input.scope, target) : undefined, { thread: input.threadId, message: input.id })
         }
         catch (error) {
           if (!grouped) await db.delete(messages).where(eq(messages.id, input.id)).catch(() => undefined)
@@ -513,7 +512,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
           ${input.actor ? JSON.stringify(input.actor) : null}, ${JSON.stringify(input.mentions)}, ${JSON.stringify(input.attachments)},
           ${threads.updatedAt}, null
           from ${threads} where ${threads.id} = ${threadId}${allowResolved ? sql`` : sql` and ${threads.status} = 'open'`}`).returning({ id: messages.id }),
-      ], undefined, { thread: threadId, message: input.id, atomic: false, written: results => Array.isArray(results[1]) && results[1].length > 0 }).catch((error: unknown) => {
+      ], undefined, { thread: threadId, message: input.id, written: results => Array.isArray(results[1]) && results[1].length > 0 }).catch((error: unknown) => {
         throw isUniqueViolation(error) ? commentsErrorDiagnostics.COMMENTS_R0022() : error
       }) as [unknown, Array<{ id: string }>]
       const after = await one(threadId)

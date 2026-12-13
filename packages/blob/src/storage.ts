@@ -441,7 +441,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
             : `Blob ${normalizedPath} in the "${store}" store does not have the \`ifMatch\` ETag of the put(). Another writer changed or deleted it.`,
         }), undefined]
       }
-      if (events !== false) await emitBlobUpload(store, object, error => logCacheFailure("put", "Blob stored an object but could not save its upload event.", error, () => console.warn(`[vitehub] Blob stored ${normalizedPath} but could not save its upload event.`)))
+      if (events !== false) await emitBlobUpload(store, object, error => logCacheFailure("put", "Blob stored an object but could not save its upload event.", error, () => console.warn("[vitehub] Blob stored an object but could not save its upload event.")))
       return [undefined, object]
     },
     async sign(pathname, options) {
