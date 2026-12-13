@@ -138,7 +138,7 @@ A missing source returns [`BLOB_NOT_FOUND`](/docs/blob/limits-and-errors#blob_no
 | Driver | How it copies |
 | --- | --- |
 | `fs` | Copies the file and writes the metadata of the source for it. |
-| `cloudflare` | Reads the object from the binding and streams it into the new key. Without a binding, R2 copies on the server through the S3 API. |
+| `cloudflare` | A Worker streams the object into the new key. The Node dev runner buffers one object in memory when it uses an emulated R2 binding. Without a binding, R2 copies on the server through the S3 API. |
 | `s3`, `minio`, `gcs`, `azure` | The provider copies the object on the server. |
 | `vercel` | Vercel copies the object on the server. ViteHub reads the source first to keep its content type. |
 | `netlify-blobs` | Reads the object and writes it again. |
