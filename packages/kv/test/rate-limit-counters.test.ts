@@ -4,16 +4,14 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { createClient } from "@libsql/client"
-import postgres from "postgres"
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { beforeAll, describe, expect, it, vi } from "vitest"
 
 import { createRateLimiter } from "../../rate-limit/src/limiter.ts"
 import { kvRateLimitDriver } from "../../rate-limit/src/drivers/kv.ts"
 import { kvResult } from "../src/errors.ts"
 import { kvTable } from "../src/runtime/database.ts"
-import { createHostedKVStorage } from "../src/runtime/hosted-storage.ts"
 import { getKVStoreDriver, kv } from "../src/runtime/storage.ts"
+import { createTestStore, databaseStores, testLibsql, testPostgres } from "./fixtures/driver-stores.ts"
 
 import type { RateLimitKVStorage } from "../../rate-limit/src/drivers/kv.ts"
 import type { RuntimeStorage } from "../src/runtime/hosted-storage.ts"
@@ -29,16 +27,6 @@ const redisUrl = process.env.VITEHUB_TEST_REDIS_URL
 const postgresUrl = process.env.VITEHUB_TEST_POSTGRES_URL
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
-const cleanups: (() => Promise<unknown>)[] = []
-afterAll(async () => {
-  for (const cleanup of cleanups.reverse()) await cleanup()
-})
-
-function track(storage: RuntimeStorage): RuntimeStorage {
-  cleanups.push(() => storage.dispose())
-  return storage
-}
-
 function counterStorage(storage: RuntimeStorage): RateLimitKVStorage {
   return {
     delete: key => kvResult("delete", "default", () => storage.removeItem(key)),
@@ -47,18 +35,10 @@ function counterStorage(storage: RuntimeStorage): RateLimitKVStorage {
   }
 }
 
-const databaseStores = (count: number, client: () => object) => {
-  const store: ResolvedKVStoreConfig = { driver: "database", database: "default", namespace: `test-${randomUUID()}` }
-  return Array.from({ length: count }, () => {
-    const db = { $client: client() }
-    return track(createHostedKVStorage({ store }, "default", async () => ({ default: { db } })))
-  })
-}
-
 let sqliteRoot: string
 beforeAll(async () => {
   sqliteRoot = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-kv-"))
-  cleanups.push(() => rm(sqliteRoot, { force: true, recursive: true }))
+  return () => rm(sqliteRoot, { force: true, recursive: true })
 })
 
 const targets: { name: string, stores: (count: number) => RuntimeStorage[] }[] = [
@@ -66,21 +46,13 @@ const targets: { name: string, stores: (count: number) => RuntimeStorage[] }[] =
     name: "database on libSQL",
     stores(count) {
       const url = `file:${join(sqliteRoot, `${randomUUID()}.db`)}`
-      return databaseStores(count, () => {
-        const client = createClient({ url })
-        cleanups.push(async () => client.close())
-        return client
-      })
+      return databaseStores(count, () => testLibsql(url))
     },
   },
   ...postgresUrl
     ? [{
         name: "database on Postgres",
-        stores: (count: number) => databaseStores(count, () => {
-          const sql = postgres(postgresUrl, { max: 2, onnotice: () => {} })
-          cleanups.push(() => sql.end())
-          return sql
-        }),
+        stores: (count: number) => databaseStores(count, () => testPostgres(postgresUrl)),
       }]
     : [],
   ...redisUrl
@@ -88,7 +60,7 @@ const targets: { name: string, stores: (count: number) => RuntimeStorage[] }[] =
         name: "redis",
         stores(count: number) {
           const store: ResolvedKVStoreConfig = { driver: "redis", base: `test-${randomUUID()}`, url: redisUrl }
-          return Array.from({ length: count }, () => track(createHostedKVStorage({ store })))
+          return Array.from({ length: count }, () => createTestStore({ store }))
         },
       }]
     : [],
@@ -168,10 +140,9 @@ describe("Rate Limit kv driver on the database KV driver", () => {
     {
       name: "libSQL",
       create() {
-        const client = createClient({ url: `file:${join(sqliteRoot, `${randomUUID()}.db`)}` })
-        cleanups.push(async () => client.close())
+        const client = testLibsql(`file:${join(sqliteRoot, `${randomUUID()}.db`)}`)
         const store = config()
-        const storage = track(createHostedKVStorage({ store }, "default", async () => ({ default: { db: { $client: client } } })))
+        const storage = createTestStore({ store }, "default", async () => ({ default: { db: { $client: client } } }))
         const rows = async () => Number((await client.execute({ sql: `select count(*) as count from ${kvTable} where namespace = ?`, args: [store.namespace] })).rows[0]!.count)
         return { rows, storage }
       },
@@ -180,10 +151,9 @@ describe("Rate Limit kv driver on the database KV driver", () => {
       ? [{
           name: "Postgres",
           create() {
-            const sql = postgres(postgresUrl, { max: 2, onnotice: () => {} })
-            cleanups.push(() => sql.end())
+            const sql = testPostgres(postgresUrl)
             const store = config()
-            const storage = track(createHostedKVStorage({ store }, "default", async () => ({ default: { db: { $client: sql } } })))
+            const storage = createTestStore({ store }, "default", async () => ({ default: { db: { $client: sql } } }))
             const rows = async () => Number((await sql.unsafe(`select count(*) as count from ${kvTable} where namespace = $1`, [store.namespace]))[0]!.count)
             return { rows, storage }
           },
@@ -213,7 +183,7 @@ describe("Rate Limit kv driver on the database KV driver", () => {
 
 describe("Rate Limit kv driver when Redis is down", () => {
   it.each([["deny", false], ["allow", true]] as const)("follows failure: %s", async (failure, allowed) => {
-    const storage = track(createHostedKVStorage({ store: { driver: "redis", base: "down", url: "redis://127.0.0.1:1" } }))
+    const storage = createTestStore({ store: { driver: "redis", base: "down", url: "redis://127.0.0.1:1" } })
     const limiter = createRateLimiter({ driver: kvRateLimitDriver({ storage: counterStorage(storage) }), failure, limit: 1, window: "1m" })
     const [error, decision] = await limiter.consume({ key: "user" })
     if (allowed) expect(decision).toMatchObject({ cause: expect.anything() })
