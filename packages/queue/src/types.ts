@@ -552,7 +552,7 @@ export type QueueErrorCode =
 export type CloudflareQueueErrorCode = "QUEUE_DEDUPE_NEEDS_KEY" | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" | "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"
 
 /** Codes that `send()` and `sendBatch()` of a local QueueClient return. */
-export type LocalQueueErrorCode = CloudflareQueueErrorCode
+export type LocalQueueErrorCode = CloudflareQueueErrorCode | "QUEUE_DEDUPE_WINDOW_TOO_LONG"
 
 /** Codes that `send()` and `sendBatch()` of a Netlify QueueClient return. */
 export type NetlifyQueueErrorCode = "QUEUE_NETLIFY_SEND_REFUSED" | "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"
@@ -623,7 +623,7 @@ export interface NetlifyQueueClient<TPayload = unknown> extends QueueClientBase<
 export interface LocalQueueClient<TPayload = unknown> extends QueueClientBase<"local"> {
   readonly queue: string
   send: (payload: TPayload, options?: QueueEnqueueOptions) => Promise<Result<QueueSendResult, LocalQueueErrorCode>>
-  sendBatch: (items: LocalQueueSendBatchMessage<TPayload>[], options?: { delay?: DelayInput, transaction?: never }) => Promise<Result<QueueSendResult[], Exclude<LocalQueueErrorCode, "QUEUE_DEDUPE_NEEDS_KEY" | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE">>>
+  sendBatch: (items: LocalQueueSendBatchMessage<TPayload>[], options?: { delay?: DelayInput, transaction?: never }) => Promise<Result<QueueSendResult[], Exclude<LocalQueueErrorCode, "QUEUE_DEDUPE_NEEDS_KEY" | "QUEUE_DEDUPE_WINDOW_TOO_LONG" | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE">>>
 }
 
 /**
