@@ -66,8 +66,9 @@ describe("Connect your AI in Account settings", () => {
     const connected = () => Response.json({ ok: true, value: { connections } })
     const wrapper = await render(empty())
     try {
-      const stale = Promise.withResolvers<Response>()
-      const fetch = vi.fn<() => Promise<Response>>().mockReturnValueOnce(stale.promise).mockImplementationOnce(async () => connected())
+      let resolveStale!: (response: Response) => void
+      const stale = new Promise<Response>((resolve) => { resolveStale = resolve })
+      const fetch = vi.fn<() => Promise<Response>>().mockReturnValueOnce(stale).mockImplementationOnce(async () => connected())
       vi.stubGlobal("fetch", fetch)
       const window: EventTarget = Reflect.get(globalThis, "window")
       window.dispatchEvent(new Event("focus"))
@@ -76,7 +77,7 @@ describe("Connect your AI in Account settings", () => {
       expect(fetch).toHaveBeenCalledTimes(2)
       expect(wrapper.get("li").text()).toContain("T3 Code")
 
-      stale.resolve(status === 200 ? empty() : new Response(null, { status }))
+      resolveStale(status === 200 ? empty() : new Response(null, { status }))
       await flushPromises()
       expect(wrapper.get("li").text()).toContain("T3 Code")
       expect(wrapper.find('[role="alert"]').exists()).toBe(false)
