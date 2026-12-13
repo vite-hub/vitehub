@@ -848,31 +848,30 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
     },
     async dismiss(id) {
       id = entryId(id)
-      if (await unsavedEntry(id)) {
-        for (const [other, local] of unsaved) if (other === id || (local.entry.kind === "reply" && local.entry.input.threadId === id)) unsaved.delete(other)
-        await update((drafts) => {
-          for (const reply of drafts.values()) if (reply.kind === "reply" && reply.input.threadId === id) drafts.delete(reply.id)
-        })
-        await changed()
-        if (stageFiles) flushStaged()
-        kick()
-        return true
-      }
+      const local = await unsavedEntry(id)
       const removed = await update((drafts) => {
-        const entry = drafts.get(id)
-        if (!entry || !changeable(entry)) return false
+        const entry = drafts.get(id) ?? local?.entry
+        if (!entry || !changeable(entry)) return
+        const ids = new Set([id])
         if (entry.kind === "create") {
-          for (const reply of drafts.values()) if (reply.kind === "reply" && reply.input.threadId === id) drafts.delete(reply.id)
+          const pending = Array.from(unsaved.values(), draft => draft.entry)
+          for (const reply of [...drafts.values(), ...pending]) {
+            if (reply.kind === "reply" && reply.input.threadId === id) ids.add(reply.id)
+          }
         }
-        return drafts.delete(id)
+        for (const key of ids) drafts.delete(key)
+        return ids
       })
-      if (removed) {
-        arriving.delete(id)
-        blockedFiles.get(id)?.resume()
-        await changed()
-        kick()
+      if (!removed) return false
+      for (const key of removed) {
+        unsaved.delete(key)
+        arriving.delete(key)
+        blockedFiles.get(key)?.resume()
       }
-      return removed
+      await changed()
+      if (stageFiles) flushStaged()
+      kick()
+      return true
     },
     async edit(id, body, mentions) {
       id = entryId(id)

@@ -576,6 +576,24 @@ describe("the comments outbox", () => {
     expect(server.replies).toHaveLength(0)
   })
 
+  it("does not restore a dismissed reply when its delayed save finishes", async () => {
+    const { store, plan } = createSlowStore()
+    const { browser, server, client } = setup({ store })
+    browser.online = false
+    const thread = await client.create({ subject, anchor, body: "Discard this", requestId: "parent" })
+    const write = gate()
+    plan.push(write.promise)
+    const reply = client.reply({ threadId: thread.id, body: "Still saving", requestId: "reply" })
+    await client.delete({ threadId: thread.id })
+    write.open()
+    await reply
+    expect(await store.list(ana.id)).toEqual([])
+    expect(client.outbox.entries).toEqual([])
+    browser.online = true
+    await client.outbox.retry()
+    expect(server.replies).toHaveLength(0)
+  })
+
   it("sends only the entries of its own account", async () => {
     const store = createMemoryOutboxStore()
     const server = createServer()
