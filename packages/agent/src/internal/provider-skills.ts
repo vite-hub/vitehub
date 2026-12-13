@@ -105,12 +105,16 @@ export async function selectProviderSkills(input: {
     files.set(rest.join("/"), source.content)
     owned.set(name, files)
   }
-  for (const [name, files] of owned) add(name, { files })
-  if (input.workspaceRoot !== input.cwd) {
+  const nested = input.workspaceRoot !== input.cwd
+  if (nested || (profile.extra.kind === "private-home" && input.sources?.length)) {
     for (const skillRoot of skillRoots) {
-      for (const name of await skillDirectories(input.workspaceRoot, skillRoot)) add(name, { directory: join(input.workspaceRoot, skillRoot, name) })
+      for (const name of await skillDirectories(input.workspaceRoot, skillRoot)) {
+        const mounted = input.sources?.includes(`${skillRoot}/${name}`)
+        if (mounted || (nested && !owned.has(name))) add(name, { directory: join(input.workspaceRoot, skillRoot, name) })
+      }
     }
   }
+  for (const [name, files] of owned) add(name, { files })
   for (const mount of input.sources ?? []) {
     const sourceRoot = join(input.workspaceRoot, mount)
     if (!await hasSafeProviderPath(input.workspaceRoot, sourceRoot)) continue

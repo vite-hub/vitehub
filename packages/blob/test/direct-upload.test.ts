@@ -17,6 +17,7 @@ vi.mock("@vercel/blob", async (importOriginal) => {
 })
 
 import { uploadFiles } from "../src/client.ts"
+import { createDriver as createR2Driver } from "../src/drivers/cloudflare-native.ts"
 import { createDriver as createFsDriver } from "../src/drivers/fs.ts"
 import { createBundledVercelBlobDriver } from "../src/drivers/vercel-bundled.ts"
 import { handleSignedBlobRequest } from "../src/runtime/signed.ts"
@@ -164,7 +165,24 @@ describe("direct uploads on the fs driver", () => {
   })
 })
 
+it("asks R2 for a signed PUT once when only the completion step can check the size", async () => {
+  const storage = createBlobStorage(createR2Driver({
+    accessKeyId: "access-key", accountId: "account", binding: "BLOB", bucketName: "uploads", driver: "cloudflare", secretAccessKey: "secret-key",
+  }))
+  const signRequest = vi.spyOn(storage, "sign")
+  const result = await sign(storage, { contentType: "text/plain", name: "test.txt", size: 12 }, { ensure: { maxSize: "1KB" } })
+  expect(result.request.method).toBe("PUT")
+  expect(signRequest).toHaveBeenCalledOnce()
+  expect(signRequest.mock.calls[0]![1]).not.toHaveProperty("maxSize")
+})
+
 describe("direct uploads without signing", () => {
+  it("keeps a disabled store error in the result of the sign step", async () => {
+    setBlobRuntimeConfig(false)
+    const [error] = await blob.handleUpload(step({ action: "sign", contentType: "text/plain", name: "a.txt", size: 1 }), { direct: true })
+    expect(error?.cause).toMatchObject({ code: "BLOB_DISABLED" })
+  })
+
   it("tells the client to send a form when the driver cannot sign", async () => {
     const { sign: _sign, ...driver } = createFsDriver({ base, driver: "fs" })
     const storage = createBlobStorage(driver, "default")
