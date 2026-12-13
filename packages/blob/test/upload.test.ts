@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { H3Event } from "h3"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
+import { createMultipartUploader } from "../src/client.ts"
 import { createDriver } from "../src/drivers/fs.ts"
 import { createBlobStorage } from "../src/storage.ts"
 
@@ -380,6 +381,22 @@ describe("fs multipart uploads", () => {
 })
 
 describe("handleMultipartUpload", () => {
+  it("does not try to discard a completed upload when the client cleans up", async () => {
+    const actions: string[] = []
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const event = new H3Event(new Request(input, init))
+      const [, action, pathname] = new URL(event.req.url).pathname.split("/")
+      event.context.params = { action, pathname }
+      actions.push(action)
+      return Response.json(ok(await storage.handleMultipartUpload(event)))
+    }
+    const task = createMultipartUploader("https://example.test", { fetch })(new File(["report"], "report.txt"))
+    expect(await task.completed).toMatchObject({ pathname: "report.txt" })
+    await task.abort()
+    expect(actions).toEqual(["create", "upload", "complete"])
+    expect(await ok(await storage.get("report.txt"))?.text()).toBe("report")
+  })
+
   it("serves create, upload, and complete requests", async () => {
     const created = ok(await storage.handleMultipartUpload(multipartEvent("create", "docs/report.txt", {
       body: JSON.stringify({ contentType: "text/plain" }),
