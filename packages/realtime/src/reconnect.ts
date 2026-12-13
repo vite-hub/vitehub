@@ -1,4 +1,12 @@
 import type { WebsocketProvider } from "y-websocket"
+import type { RealtimeRoomStatus } from "./client.ts"
+
+export function onRoomStatus(provider: WebsocketProvider, listener: (status: RealtimeRoomStatus) => void): void {
+  provider.on("status", ({ status }) => listener(status))
+  provider.on("connection-close", () => {
+    if (provider.wsconnecting) queueMicrotask(() => listener("disconnected"))
+  })
+}
 
 /**
  * When a socket closes, y-websocket removes the states of the other clients but keeps their clocks in `awareness.meta`.

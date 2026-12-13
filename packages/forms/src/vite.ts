@@ -1,11 +1,11 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { mkdir, rm, writeFile } from "node:fs/promises"
 import { join, relative, resolve } from "node:path"
 
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { addViteHubRouteBaseModule, viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
 import { findDefaultExportCall, objectProperties, scanModule, staticValue } from "@vite-hub/internal/build/scan-module"
-import { isDefinitionSourceFile } from "@vite-hub/internal/definition-catalog"
+import { listFlatDefinitions } from "@vite-hub/internal/definition-catalog"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { installStandaloneOperationRpc, publishStandaloneOperationServer } from "@vite-hub/internal/operations-vite"
 
@@ -21,7 +21,6 @@ export const FORMS_VITE_PLUGIN_NAME = "@vite-hub/forms/vite"
 /** The route of every form, below the app base. */
 export const formsRoute = "/_vitehub/forms"
 
-const extensions = [".ts", ".mts", ".js", ".mjs"]
 const namePattern = /^[a-z0-9][a-z0-9-]*$/
 
 /** One file of `server/forms/`. */
@@ -35,12 +34,7 @@ export function discoverForms(projectRoot: string, serverDirs: readonly string[]
   const found = new Map<string, DiscoveredForm>()
   for (const directory of serverDirs) {
     const folder = resolve(projectRoot, directory, "forms")
-    if (!existsSync(folder)) continue
-    for (const entry of readdirSync(folder, { withFileTypes: true })) {
-      const extension = extensions.find(candidate => entry.name.endsWith(candidate))
-      if (!entry.isFile() || !extension || !isDefinitionSourceFile(entry.name)) continue
-      const name = entry.name.slice(0, -extension.length)
-      const file = join(folder, entry.name)
+    for (const { file, name } of listFlatDefinitions(folder)) {
       if (!namePattern.test(name)) {
         throw formsDiagnostics.FORMS_B0001({ message: `[vitehub] The form ${relative(projectRoot, file)} needs a name of lowercase letters, digits, and dashes, such as contact or bug-report.` })
       }
