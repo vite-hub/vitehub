@@ -24,6 +24,8 @@ export interface CommentsGitHubAccess {
  * request. Stored authors keep only `id`, `name`, and `image`.
  */
 export type CommentsUser = Record<string, unknown> & {
+  /** Other author IDs to include in the server's mine filter. Grants no permissions. */
+  authorIds?: string[]
   id: string
   name?: string
   image?: string

@@ -160,7 +160,7 @@ export interface NewThread extends NewMessage {
 }
 
 /** What `list` filters by. `userId` is the signed-in user, for `mine` and `mentions`. */
-export type StoreListQuery = CommentListQuery & { userId?: string, scope?: string }
+export type StoreListQuery = CommentListQuery & { userId?: string, authorIds?: string[], scope?: string }
 
 export interface CommentsStore {
   /** Newest first: by `updatedAt`, then `id`. `before` continues after the last thread of an earlier page. */
@@ -401,7 +401,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
         ...(query.scope === undefined ? [] : [eq(threads.scope, query.scope)]),
         ...(query.status ? [eq(threads.status, query.status)] : []),
         ...(query.revision ? [lte(threads.revision, query.revision.lte)] : []),
-        ...(query.mine ? [query.userId ? eq(threads.authorId, query.userId) : sql`1 = 0`] : []),
+        ...(query.mine ? [query.userId ? inArray(threads.authorId, [query.userId, ...query.authorIds ?? []]) : sql`1 = 0`] : []),
         ...(query.mentions
           ? [query.userId
               ? sql`exists (select 1 from ${messages} where ${messages.threadId} = ${threads.id} and ${listIncludes(messages.mentions, query.userId)})`

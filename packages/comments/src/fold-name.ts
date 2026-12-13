@@ -9,7 +9,7 @@ export function rankMentionName(name: string, needle: string): number {
   const folded = foldName(name)
   if (folded.startsWith(needle)) return 0
   if (!folded.includes(needle)) return -1
-  for (const word of name.matchAll(/\S+/gu)) {
+  for (const word of name.matchAll(/\p{L}\p{M}*\.(?=\p{L})|\S+/gu)) {
     if (word.index > 0 && foldName(name.slice(word.index)).startsWith(needle)) return 1
   }
   return 2
