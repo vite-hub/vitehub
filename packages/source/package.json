@@ -90,6 +90,7 @@
     "@vite-hub/forge": "workspace:*",
     "@vite-hub/internal": "workspace:*",
     "drizzle-orm": "catalog:database",
+    "fast-check": "catalog:tooling",
     "h3": "catalog:unjs",
     "nitro": "catalog:unjs",
     "picomatch": "catalog:workspace",
