@@ -14,6 +14,12 @@ export interface ConsoleProject {
    * but the app is elsewhere, so its cookies, frames, and WebSockets do not work.
    */
   remote?: boolean
+  /**
+   * The section list that an owner or admin gave the member in this project of an `account` Console, such as
+   * `["kv", "mcp-client:read"]`. Not set: no limit. The Console server keeps sections of its own, such as the MCP
+   * client, so the page reads their access here and not from the app.
+   */
+  memberSections?: readonly string[]
 }
 
 let active: ConsoleProject = { origin: "", base: "" }

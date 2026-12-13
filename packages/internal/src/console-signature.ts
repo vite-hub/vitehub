@@ -15,18 +15,28 @@
  * <SHA-256 of the body bytes, base64url>
  * <the x-vitehub-caller header>
  * ```
+ *
+ * A caller that limits its sections signs `vitehub-signature-v2` as the first line, and sends the signature as `v2=`.
+ * An app without section limits refuses that header, so it never runs the call with more sections than the caller asked
+ * for. Each version takes only its own callers: `v1` without `sections`, `v2` with them.
  */
 
 import { internalErrorDiagnostics } from "./error-diagnostics.ts"
 import { isRecord } from "./object.ts"
 import { invariant } from "./invariant.ts"
 
-/** The signature header: `key=<NAME>, t=<seconds>, origin=<app origin>, body=<SHA-256>, v1=<signature>`. */
+/** The signature header: `key=<NAME>, t=<seconds>, origin=<app origin>, body=<SHA-256>, v1=<signature>`, or `v2=<signature>` for a caller with `sections`. */
 export const consoleSignatureHeader = "x-vitehub-signature"
 /** Who calls, as base64url JSON. The signature covers it. See {@link ConsoleCaller}. */
 export const consoleCallerHeader = "x-vitehub-caller"
 /** The first line of the signed text. A new format gets a new tag. */
 export const consoleSignatureVersion = "vitehub-signature-v1"
+/** The first line of the signed text of a caller with `sections`. Apps that do not know section limits refuse it. */
+export const consoleSectionsSignatureVersion = "vitehub-signature-v2"
+/** The most sections that one signed caller can name. */
+export const consoleCallerSectionsLimit = 64
+/** One section that a signed caller can name: a section id, or `<section>:read` to only read it. */
+export const consoleCallerSectionPattern: RegExp = /^[a-z0-9][a-z0-9_-]{0,63}(?::read)?$/
 /** The app refuses a signature that is older or newer than this many seconds. */
 export const consoleSignatureWindowSeconds = 300
 /** The app reads the public key of the caller `<NAME>` from `VITEHUB_CONSOLE_KEY_<NAME>`. */
@@ -37,6 +47,7 @@ export const consolePrivateKeyPrefix = "VITEHUB_CONSOLE_PRIVATE_KEY_"
 const keyNamePattern = /^[A-Z0-9_]{1,64}$/
 const timestampPattern = /^\d{1,12}$/
 const maximumCallerLength = 4_096
+const maximumSectionedCallerLength = 12_288
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 const ed25519 = { name: "Ed25519" } as const
@@ -55,14 +66,15 @@ export interface ConsoleCallerUser {
  * - `via: "console"`: the ViteHub Console, for the signed-in `user`, in the `team` that linked the app. With
  *   `surface: "mcp"`, the ViteHub MCP of the Console called for the user: the app applies its MCP rules, and
  *   `confirmed: true` says that the person agreed to a destructive call. `readOnly: true` limits the call to operations
- *   that only read.
+ *   that only read. `sections` limits the call to these Console sections, inside the sections that the app grants: a
+ *   section id, or `"<section>:read"` to only read it. A caller with `sections` signs with `vitehub-signature-v2`.
  * - `via: "cli"`: the `vitehub` CLI, or another tool with a private key. It has no user.
  *
  * An app ignores the fields that it does not know, so a newer Console can add fields. A new field can only add
  * information: an older app skips it. A field that restricts the call needs a new signature version.
  */
 export type ConsoleCaller =
-  | { via: "console", user: ConsoleCallerUser, team?: { id: string, role?: string }, surface?: "mcp" | "cli", confirmed?: true, readOnly?: true }
+  | { via: "console", user: ConsoleCallerUser, team?: { id: string, role?: string }, surface?: "mcp" | "cli", confirmed?: true, readOnly?: true, sections?: readonly string[] }
   | { via: "cli" }
 
 /** A private key and the name that the app knows its public key by. */
@@ -122,8 +134,8 @@ export async function consoleBodySha256(body: string | ArrayBuffer | Uint8Array 
 }
 
 /** The text that the signature covers. Fields are joined with `\n`. */
-export function consoleSignedText(fields: { method: string, target: string, origin: string, timestamp: string, key: string, bodySha256: string, caller: string }): string {
-  return [consoleSignatureVersion, fields.method.toUpperCase(), fields.target, fields.origin, fields.timestamp, fields.key, fields.bodySha256, fields.caller].join("\n")
+export function consoleSignedText(fields: { method: string, target: string, origin: string, timestamp: string, key: string, bodySha256: string, caller: string, version?: typeof consoleSignatureVersion | typeof consoleSectionsSignatureVersion }): string {
+  return [fields.version ?? consoleSignatureVersion, fields.method.toUpperCase(), fields.target, fields.origin, fields.timestamp, fields.key, fields.bodySha256, fields.caller].join("\n")
 }
 
 function requestTarget(url: URL): string {
@@ -192,6 +204,14 @@ export function encodeConsoleCaller(caller: ConsoleCaller): string {
   return base64url(encoder.encode(JSON.stringify(caller)))
 }
 
+function callerSections(value: unknown): readonly string[] | undefined | false {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value) || value.length > consoleCallerSectionsLimit) return false
+  const sections: unknown[] = value
+  if (!sections.every((section): section is string => typeof section === "string" && consoleCallerSectionPattern.test(section))) return false
+  return [...new Set(sections)]
+}
+
 function optionalText(value: unknown, maximum = 512): string | undefined | false {
   if (value === undefined) return undefined
   return String(value) === value && value.length > 0 && value.length <= maximum ? value : false
@@ -203,7 +223,7 @@ function optionalText(value: unknown, maximum = 512): string | undefined | false
  * value that this version does not know, such as another `surface`, is refused: the app cannot apply its rules.
  */
 export function decodeConsoleCaller(value: string): ConsoleCaller | undefined {
-  if (value.length > maximumCallerLength) return undefined
+  if (value.length > maximumSectionedCallerLength) return undefined
   const bytes = fromBase64url(value)
   if (!bytes) return undefined
   let parsed: unknown
@@ -213,24 +233,27 @@ export function decodeConsoleCaller(value: string): ConsoleCaller | undefined {
   catch {
     return undefined
   }
-  if (!isRecord(parsed)) return undefined
-  if (parsed.via === "cli") return parsed.user === undefined ? { via: "cli" } : undefined
+  if (!isRecord(parsed) || (parsed.sections === undefined && value.length > maximumCallerLength)) return undefined
+  if (parsed.via === "cli") return parsed.user === undefined && parsed.sections === undefined ? { via: "cli" } : undefined
   if (parsed.via !== "console" || !isRecord(parsed.user)) return undefined
   if ((parsed.surface !== undefined && parsed.surface !== "mcp" && parsed.surface !== "cli") || (parsed.confirmed !== undefined && (parsed.confirmed !== true || parsed.surface === undefined))) return undefined
   if (parsed.readOnly !== undefined && parsed.readOnly !== true) return undefined
   const call = parsed.surface ? { surface: parsed.surface, ...(parsed.confirmed === true ? { confirmed: true as const } : {}) } : {}
   const readOnly = parsed.readOnly === true ? { readOnly: true as const } : {}
+  const sections = callerSections(parsed.sections)
+  if (sections === false) return undefined
+  const limits = { ...readOnly, ...(sections ? { sections } : {}) }
   const id = optionalText(parsed.user.id)
   const name = optionalText(parsed.user.name)
   const email = optionalText(parsed.user.email)
   if (!id || name === false || email === false) return undefined
   const user: ConsoleCallerUser = { id, ...(name ? { name } : {}), ...(email ? { email, ...(parsed.user.emailVerified === true ? { emailVerified: true } : {}) } : {}) }
-  if (parsed.team === undefined) return { via: "console", user, ...call, ...readOnly }
+  if (parsed.team === undefined) return { via: "console", user, ...call, ...limits }
   if (!isRecord(parsed.team)) return undefined
   const teamId = optionalText(parsed.team.id)
   const role = optionalText(parsed.team.role)
   if (!teamId || role === false) return undefined
-  return { via: "console", user, team: { id: teamId, ...(role ? { role } : {}) }, ...call, ...readOnly }
+  return { via: "console", user, team: { id: teamId, ...(role ? { role } : {}) }, ...call, ...limits }
 }
 
 /**
@@ -243,11 +266,13 @@ export async function signConsoleRequest(options: { body?: string | ArrayBuffer 
   const timestamp = String(Math.floor((options.now ?? Date.now()) / 1_000))
   const bodySha256 = await consoleBodySha256(options.body)
   const caller = encodeConsoleCaller(options.caller)
-  const text = consoleSignedText({ bodySha256, caller, key: options.key.name, method: options.method, origin: url.origin, target: requestTarget(url), timestamp })
+  const sectioned = options.caller.via === "console" && options.caller.sections !== undefined
+  const version = sectioned ? consoleSectionsSignatureVersion : consoleSignatureVersion
+  const text = consoleSignedText({ bodySha256, caller, key: options.key.name, method: options.method, origin: url.origin, target: requestTarget(url), timestamp, version })
   const signature = new Uint8Array(await crypto.subtle.sign(ed25519, await importPrivateKey(options.key.privateKey), encoder.encode(text)))
   return {
     [consoleCallerHeader]: caller,
-    [consoleSignatureHeader]: `key=${options.key.name}, t=${timestamp}, origin=${url.origin}, body=${bodySha256}, v1=${base64url(signature)}`,
+    [consoleSignatureHeader]: `key=${options.key.name}, t=${timestamp}, origin=${url.origin}, body=${bodySha256}, ${sectioned ? "v2" : "v1"}=${base64url(signature)}`,
   }
 }
 
@@ -278,17 +303,19 @@ export function readConsolePublicKeys(env: Readonly<Record<string, unknown>>): M
   return keys
 }
 
-function signatureFields(header: string): Record<"key" | "t" | "origin" | "body" | "v1", string> | undefined {
+function signatureFields(header: string): { key: string, t: string, origin: string, body: string, version: "v1" | "v2", signature: string } | undefined {
   const fields: Record<string, string> = {}
   for (const part of header.split(",")) {
     const separator = part.indexOf("=")
     if (separator === -1) return undefined
     const name = part.slice(0, separator).trim()
-    if (!["key", "t", "origin", "body", "v1"].includes(name) || Object.hasOwn(fields, name)) return undefined
+    if (!["key", "t", "origin", "body", "v1", "v2"].includes(name) || Object.hasOwn(fields, name)) return undefined
     fields[name] = part.slice(separator + 1).trim()
   }
-  const { body, key, origin, t, v1 } = fields
-  return body && key && origin && t && v1 ? { body, key, origin, t, v1 } : undefined
+  const { body, key, origin, t, v1, v2 } = fields
+  if (v1 !== undefined && v2 !== undefined) return undefined
+  const signature = v1 ?? v2
+  return body && key && origin && t && signature ? { body, key, origin, t, version: v1 === undefined ? "v2" : "v1", signature } : undefined
 }
 
 /**
@@ -303,11 +330,15 @@ export async function verifyConsoleSignature(options: { headers: Headers, keys: 
   const callerValue = options.headers.get(consoleCallerHeader) ?? ""
   const caller = decodeConsoleCaller(callerValue)
   const bodyDigest = fields ? fromBase64url(fields.body) : undefined
-  const signature = fields ? fromBase64url(fields.v1) : undefined
+  const signature = fields ? fromBase64url(fields.signature) : undefined
   if (!fields || !isConsoleKeyName(fields.key) || !timestampPattern.test(fields.t) || bodyDigest?.length !== 32 || signature?.length !== 64) {
     return failure("CONSOLE_SIGNATURE_INVALID", `The \`${consoleSignatureHeader}\` header is malformed.`)
   }
   if (!caller) return failure("CONSOLE_SIGNATURE_INVALID", `The \`${consoleCallerHeader}\` header names a caller that this app does not know. A newer Console or CLI may send it: upgrade vite-hub in the app.`)
+  const sectioned = caller.via === "console" && caller.sections !== undefined
+  if (sectioned !== (fields.version === "v2")) {
+    return failure("CONSOLE_SIGNATURE_INVALID", sectioned ? "A caller with sections must sign with vitehub-signature-v2 (`v2=`)." : "A vitehub-signature-v2 (`v2=`) signature needs a caller with sections.")
+  }
   const now = Math.floor((options.now ?? Date.now()) / 1_000)
   const skew = now - Number(fields.t)
   if (Math.abs(skew) > consoleSignatureWindowSeconds) {
@@ -318,7 +349,7 @@ export async function verifyConsoleSignature(options: { headers: Headers, keys: 
   if (fields.origin !== origin) return failure("CONSOLE_SIGNATURE_ORIGIN", `The request was signed for ${fields.origin}, and this app is ${origin}.`)
   const publicKey = options.keys.get(fields.key)
   if (!publicKey) return failure("CONSOLE_KEY_UNKNOWN", `The request was signed with the key \`${fields.key}\`, and this app has no \`${consolePublicKeyPrefix}${fields.key}\`.`)
-  const text = consoleSignedText({ bodySha256: fields.body, caller: callerValue, key: fields.key, method: options.method, origin, target: requestTarget(new URL(options.url)), timestamp: fields.t })
+  const text = consoleSignedText({ bodySha256: fields.body, caller: callerValue, key: fields.key, method: options.method, origin, target: requestTarget(new URL(options.url)), timestamp: fields.t, version: fields.version === "v2" ? consoleSectionsSignatureVersion : consoleSignatureVersion })
   let matched = false
   try {
     const key = await crypto.subtle.importKey("raw", publicKey, ed25519, false, ["verify"])

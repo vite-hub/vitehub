@@ -1057,7 +1057,8 @@ describe("Auth tables in the app Database", () => {
     const source = await readFile(module, "utf8")
     expect(source).toContain("createAuthSqliteSchema({}, {\"organization\":{\"columns\":{\"created_at\":{\"notNull\":true,\"default\":")
     expect(source).toContain("\"name\":\"organization_slug_idx\"")
-    expect(source).not.toContain("notes")
+    expect(source).not.toContain('"notes":')
+    expect(source).toContain(', ["notes","organization","organization_slug_idx"])')
   })
 
   it("adds no tables without authDatabase()", async () => {
