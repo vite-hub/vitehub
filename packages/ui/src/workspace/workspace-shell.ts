@@ -31,9 +31,9 @@ export interface WorkspaceSplits {
 }
 
 const defaultSplits: Record<WorkspaceLayout, WorkspaceSplits> = {
-  "side": { files: 199, code: 50, guide: 46 },
-  "guide-top": { files: 199, code: 54, guide: 46 },
-  "guide-side": { files: 199, code: 50, guide: 46 },
+  "side": { files: 224, code: 50, guide: 46 },
+  "guide-top": { files: 224, code: 54, guide: 46 },
+  "guide-side": { files: 224, code: 50, guide: 46 },
 };
 
 const limits: Record<keyof WorkspaceSplits, [number, number, number]> = {
