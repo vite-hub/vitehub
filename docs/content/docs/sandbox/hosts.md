@@ -43,7 +43,7 @@ The same `useSandbox()` calls run on every driver. The conformance suite runs on
 | Commands with the full authority of the host user, in dev or CI | `trusted-host` |
 | The same on a remote Linux machine that you own | Crabbox |
 
-Set the driver for the app with `vitehub({ sandbox: { driver } })`, or for one call with `useSandbox(id, { driver })`. [Configure](/docs/sandbox/configure) shows both. Choosing a driver does not provision it. Vercel needs `@vercel/sandbox` and credentials. Cloudflare needs the `SANDBOX` binding, which the setup below generates. The [providers guide](/docs/guides/sandbox-providers) compares isolation, limits, and price.
+Set the driver for the app with `vitehub({ sandbox: { driver } })`, or for one call with `useSandbox(id, { driver })`. [Configure](/docs/sandbox/configure) shows both. Choosing a driver does not provision it. Vercel needs `@vercel/sandbox` and credentials. Cloudflare needs the `SANDBOX` binding, which the setup below generates. The [providers guide](/docs/sandbox/providers) compares isolation, limits, and price.
 
 ## Drivers
 
@@ -266,4 +266,4 @@ Cloudflare applies the policy when the Container starts, so the policy belongs t
 
 ## Related guides
 
-Read [Choose Cloudflare Sandbox or Vercel Sandbox](/docs/guides/sandbox-providers) to compare setup, boundaries, and checks.
+Read [Choose Cloudflare Sandbox or Vercel Sandbox](/docs/sandbox/providers) to compare setup, boundaries, and checks.
