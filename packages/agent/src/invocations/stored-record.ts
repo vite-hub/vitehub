@@ -158,3 +158,8 @@ export function parseStoredAgentInvocationSummary(raw: string, sequence: unknown
   }
   return { ...parsed.output, cursor: String(sequence) }
 }
+
+export function storedRecord(record: AgentInvocationRecord): Omit<AgentInvocationRecord, "cursor"> {
+  const { cursor: _cursor, ...stored } = record
+  return stored
+}

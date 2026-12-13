@@ -605,6 +605,11 @@
       "import": "./dist/env/vite.js",
       "default": "./dist/env/vite.js"
     },
+    "./events": {
+      "types": "./dist/events.d.ts",
+      "import": "./dist/events.js",
+      "default": "./dist/events.js"
+    },
     "./forge": {
       "types": "./dist/forge.d.ts",
       "import": "./dist/forge.js",

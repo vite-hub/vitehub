@@ -1,6 +1,6 @@
 import type { RateLimitAlgorithm, RateLimitDriver, RateLimitDriverInput, RateLimitDriverResult } from "../types.ts"
 import { memoryRateLimitCapabilities } from "../capabilities.ts"
-import { rateLimitAlgorithmsOf } from "../internal/algorithms.ts"
+import { rateLimitAlgorithmsOf, retryAfterSeconds } from "../internal/algorithms.ts"
 import { rateLimitErrorDiagnostics } from "../error-diagnostics.ts"
 
 interface Hit {
@@ -44,10 +44,6 @@ function assertTimestamp(resetAt: number): number {
     throw rateLimitErrorDiagnostics.RATE_LIMIT_R0045({ message: "[vitehub] Memory Rate Limit window end must be a positive timestamp at most 8640000000000000 milliseconds." })
   }
   return resetAt
-}
-
-function seconds(milliseconds: number): number {
-  return Math.max(1, Math.ceil(milliseconds / 1_000))
 }
 
 function slidingUsed(entry: MemoryEntry): number {
@@ -97,7 +93,7 @@ export function memoryRateLimitDriver(options: MemoryRateLimitDriverOptions = {}
 
   function consumeFixed(entry: MemoryEntry, input: RateLimitDriverInput, timestamp: number): RateLimitDriverResult {
     if (entry.count + input.cost > input.limit) {
-      return { allowed: false, remaining: Math.max(0, input.limit - entry.count), resetAt: entry.resetAt, retryAfter: seconds(entry.resetAt - timestamp), used: entry.count }
+      return { allowed: false, remaining: Math.max(0, input.limit - entry.count), resetAt: entry.resetAt, retryAfter: retryAfterSeconds(entry.resetAt - timestamp), used: entry.count }
     }
     entry.count += input.cost
     return { allowed: true, refundToken: String(entry.id), remaining: input.limit - entry.count, resetAt: entry.resetAt, used: entry.count }
@@ -117,7 +113,7 @@ export function memoryRateLimitDriver(options: MemoryRateLimitDriverOptions = {}
         }
       }
       entry.resetAt = assertTimestamp(entry.hits[0]!.at + input.windowMs)
-      return { allowed: false, remaining: Math.max(0, input.limit - used), resetAt: entry.resetAt, retryAfter: seconds(retryAt - timestamp), used }
+      return { allowed: false, remaining: Math.max(0, input.limit - used), resetAt: entry.resetAt, retryAfter: retryAfterSeconds(retryAt - timestamp), used }
     }
     nextId += 1
     entry.hits.push({ at: timestamp, cost: input.cost, id: nextId })
@@ -131,7 +127,7 @@ export function memoryRateLimitDriver(options: MemoryRateLimitDriverOptions = {}
     if (entry.tokens < input.cost) {
       const wait = (input.cost - entry.tokens) * input.windowMs / input.limit
       entry.resetAt = tokenResetAt(entry, input, timestamp)
-      return { allowed: false, remaining: Math.floor(entry.tokens), resetAt: entry.resetAt, retryAfter: seconds(wait), used: input.limit - Math.floor(entry.tokens) }
+      return { allowed: false, remaining: Math.floor(entry.tokens), resetAt: entry.resetAt, retryAfter: retryAfterSeconds(wait), used: input.limit - Math.floor(entry.tokens) }
     }
     entry.tokens -= input.cost
     entry.resetAt = tokenResetAt(entry, input, timestamp)

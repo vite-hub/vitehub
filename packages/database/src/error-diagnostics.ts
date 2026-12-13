@@ -1,6 +1,7 @@
 import { defineErrors } from "@vite-hub/runtime"
 
-import { createPostgresLedger, insertPostgresLedgerRow, postgresLedgerTable, quotePostgresName } from "./internal/postgres-ledger.ts"
+import { createPostgresLedger, insertPostgresLedgerRow, postgresLedgerTable } from "./internal/postgres-ledger.ts"
+import { quoteIdentifier } from "./internal/migration-sql.ts"
 
 import type { PostgresLedgerEntry } from "./internal/postgres-ledger.ts"
 
@@ -354,15 +355,15 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
           : `has no CREATE on the schema "${schema}", so it cannot create the migration ledger there`}.`,
       fix: ({ database, missing, postgresDatabase, role, schema }: { database: string, missing: "create-database" | "create-schema" | "usage", postgresDatabase: string, role: string, schema: string }) => {
         const grant = missing === "create-database"
-          ? `GRANT CREATE ON DATABASE ${quotePostgresName(postgresDatabase)} TO ${quotePostgresName(role)}`
-          : `GRANT ${missing === "usage" ? "USAGE" : "CREATE"} ON SCHEMA ${quotePostgresName(schema)} TO ${quotePostgresName(role)}`
+          ? `GRANT CREATE ON DATABASE ${quoteIdentifier(postgresDatabase)} TO ${quoteIdentifier(role)}`
+          : `GRANT ${missing === "usage" ? "USAGE" : "CREATE"} ON SCHEMA ${quoteIdentifier(schema)} TO ${quoteIdentifier(role)}`
         const grantor = missing === "create-database" ? undefined : `the owner of the schema "${schema}" or a role with the grant option on it`
         return `${ownerSql(database, grant, grantor)} Or set \`migrationsSchema\` to an existing schema where the role has USAGE and CREATE.`
       },
     },
     DATABASE_MIGRATION_SCHEMA_MISSING: {
       why: ({ database, schema }: { database: string, schema: string }) => `The database "${database}" sets \`migrationsSchema: "${schema}"\`, but the Postgres database has no schema "${schema}". On a Postgres server, ViteHub does not create a schema that you choose.`,
-      fix: ({ database, schema }: { database: string, schema: string }) => `${ownerSql(database, `CREATE SCHEMA ${quotePostgresName(schema)}`)} Or fix the name in \`migrationsSchema\`.`,
+      fix: ({ database, schema }: { database: string, schema: string }) => `${ownerSql(database, `CREATE SCHEMA ${quoteIdentifier(schema)}`)} Or fix the name in \`migrationsSchema\`.`,
     },
 
     // Export errors. `vitehub database export` prints them and exits with code 1.
@@ -469,6 +470,14 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     DATABASE_DUPLICATE_TABLE: {
       why: ({ database, first, kind, name, second }: { database: string, first: string, kind: "schema key" | "table", name: string, second: string }) => `The database "${database}" has two ${kind}s named "${name}":${fileList([first, second])}`,
       fix: "Rename one of them, or remove the contribution. If the Definition already lists the contributed tables, remove them from its schema.",
+    },
+    DATABASE_EVENT_LISTENER_DUPLICATE: {
+      why: ({ files, name }: { files: readonly string[], name: string }) => `Two event listener files have the name "${name}":${fileList(files)}`,
+      fix: "Rename one of the files. The file name is the identity of a listener, so each name must be unique across server directories.",
+    },
+    DATABASE_EVENT_LISTENER_NAME_INVALID: {
+      why: ({ file }: { file: string }) => `The event listener file ${file} has a name that is not lowercase letters, digits, and dashes.`,
+      fix: "Rename the file, such as `server/events/notify-team.ts`. Keep the name stable after the first deploy, because its deliveries use it.",
     },
     DATABASE_INVALID_CONTRIBUTION: {
       why: ({ problem }: { problem: string }) => problem,

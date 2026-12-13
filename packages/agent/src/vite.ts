@@ -1088,10 +1088,6 @@ function isNetlifyHosting(config: ResolvedConfig): boolean {
   return resolveAgentHosting(config) === "netlify"
 }
 
-function resolveStringAliases(config: ResolvedConfig): Record<string, string> {
-  return encodeProviderOutputAliases(config.resolve.alias)
-}
-
 function generatedWorkspaceSourceRootHelper(name: string, workspaceDefinitionFromOptions: string, typescript = false): string[] {
   const parameters = typescript
     ? "<Agent extends AgentInput>(agent: Agent, sourceRootDir: string, colocatedInstructions: string | undefined, colocatedSkills: ViteHubEncodedColocatedSkills | undefined, projectSourceRoot = false): Agent"
@@ -2792,7 +2788,7 @@ async function writeNetlifyAgentProviderOutput(
         bundleOptions: {
           define: resolveViteHubBundleDefines(config),
           alias: {
-            ...resolveStringAliases(config),
+            ...encodeProviderOutputAliases(config.resolve.alias),
             ...generatedOptions.providerImportAliases,
           },
           external: resolveNetlifyAgentBundleExternals(generatedOptions),

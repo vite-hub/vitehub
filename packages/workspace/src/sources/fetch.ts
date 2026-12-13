@@ -3,6 +3,7 @@ import { posix } from "node:path"
 
 import { isWorkspaceBytes, normalizeSafeWorkspacePath } from "../core/path.ts"
 import { markLiveWorkspaceSource } from "./live.ts"
+import { queryFromParams, serializedQuery } from "./request-query.ts"
 import { requestJsonEqual } from "./request-json.ts"
 import {
   markWorkspaceSourceRequestExecutor,
@@ -333,7 +334,7 @@ function schemaProjection(schema: FetchSourceStandardJsonSchemaV1, option: strin
 
 function concreteQueryFromOptions(options: Pick<FetchSourceOptions<any, any>, "query" | "url">): Record<string, unknown> | undefined {
   const parsed = options.url instanceof URL ? options.url : new URL(options.url)
-  const query = queryFromUrl(parsed)
+  const query = queryFromParams(parsed.searchParams)
   return query || options.query
     ? { ...query, ...options.query }
     : undefined
@@ -452,7 +453,7 @@ async function validateFetchRequestQuery(
     throw workspaceErrorDiagnostics.WORKSPACE_R0056({ message: "[vitehub] Source request URL does not match the declared Source target." })
   }
 
-  const requestedQuery = queryFromUrl(requested)
+  const requestedQuery = queryFromParams(requested.searchParams)
   if (options.querySchema) {
     return await parseStandardSchema(options.querySchema, requestedQuery ?? {}, "HTTP request query")
   }
@@ -487,24 +488,6 @@ function requestBaseUrl(url: string | URL): URL {
   parsed.search = ""
   parsed.hash = ""
   return parsed
-}
-
-function queryFromUrl(url: URL): Record<string, unknown> | undefined {
-  const query = Object.fromEntries([...new Set(url.searchParams.keys())].map(key => {
-    const values = url.searchParams.getAll(key)
-    return [key, values.length > 1 ? values : values[0]] as const
-  }))
-  return Object.keys(query).length ? query : undefined
-}
-
-function serializedQuery(query: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
-  if (!query) return undefined
-  const params = new URLSearchParams()
-  for (const [key, value] of Object.entries(query)) {
-    const values = Array.isArray(value) ? value : [value]
-    for (const item of values) params.append(key, String(item))
-  }
-  return queryFromUrl(new URL(`https://vitehub.local/?${params}`))
 }
 
 function serializeFetchSourceContent(value: unknown, responseType: FetchSourceResponseType): WorkspaceContent {
