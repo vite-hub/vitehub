@@ -311,27 +311,35 @@ function readConfiguredPluginFields(
     }
   }
   type Entry = { value: Expression | undefined, scope: PluginScope }
-  function entries(value: Expression | undefined, scope: PluginScope, keysOnly = false, unreadable?: () => Error): Map<string, Entry> | undefined {
+  type ObjectEntries = { known: Map<string, Entry>, complete: boolean }
+  function entries(value: Expression | undefined, scope: PluginScope, keysOnly = false, unreadable?: () => Error): ObjectEntries | undefined {
     const result = visit(value && unwrapExpression(value), scope, (object, objectScope) => object.type === "ObjectExpression" ? objectEntries(object, objectScope, keysOnly, unreadable) : undefined)
     if (!result && unreadable) throw unreadable()
     return result
   }
-  function objectEntries(object: ObjectExpression, scope: PluginScope, keysOnly = false, unreadable?: () => Error): Map<string, Entry> {
-    const result = new Map<string, Entry>()
+  function objectEntries(object: ObjectExpression, scope: PluginScope, keysOnly = false, unreadable?: () => Error): ObjectEntries {
+    const known = new Map<string, Entry>()
+    let complete = true
     for (const property of objectProperties(object)) {
       if (property.node.type === "SpreadElement") {
         const spread = entries(property.node.argument, scope, keysOnly, unreadable)
-        if (spread) for (const [key, entry] of spread) result.set(key, entry)
-        else if (!keysOnly) result.clear()
+        if (!spread?.complete) {
+          complete = false
+          if (!keysOnly) known.clear()
+        }
+        if (spread) for (const [key, entry] of spread.known) known.set(key, entry)
       }
       else if (property.key) {
         const value = property.node.kind === "init" && !property.node.method ? property.value : undefined
-        result.set(property.key, { value, scope })
+        known.set(property.key, { value, scope })
       }
       else if (unreadable) throw unreadable()
-      else if (!keysOnly) result.clear()
+      else {
+        complete = false
+        if (!keysOnly) known.clear()
+      }
     }
-    return result
+    return { known, complete }
   }
   const objectAt = (entry: Entry | undefined, keysOnly = false, unreadable?: () => Error) => entry && entries(entry.value, entry.scope, keysOnly, unreadable)
   function organizationSchemas(call: CallExpression, scope: PluginScope): AuthSchemaPlugin[] {
@@ -340,10 +348,11 @@ function readConfiguredPluginFields(
     const options = argument.type === "SpreadElement" ? undefined : entries(argument, scope)
     const schemas: AuthSchemaPlugin[] = []
     for (const key of ["teams", "dynamicAccessControl"] as const) {
-      if (options && !options.has(key)) continue
-      const feature = objectAt(options?.get(key))
-      const enabled = feature?.get("enabled")
-      if (feature && !enabled) continue
+      const option = options?.known.get(key)
+      if (options?.complete && !option) continue
+      const feature = objectAt(option)
+      const enabled = feature?.known.get("enabled")
+      if (feature?.complete && !enabled) continue
       const disabled = enabled?.value && visit(unwrapExpression(enabled.value), enabled.scope, value => value.type === "Literal" && value.value === false)
       if (disabled) continue
       schemas.push(`organization.${key}`)
@@ -359,19 +368,19 @@ function readConfiguredPluginFields(
       }
     }
     if (node.type !== "ObjectExpression") return
-    const pluginObject = objectEntries(node, scope)
+    const pluginObject = objectEntries(node, scope).known
     const id = pluginObject.get("id")
     const plugin = id && visit(id.value && unwrapExpression(id.value), id.scope, value => value.type === "Literal" && typeof value.value === "string" ? value.value : undefined)
     if (!plugin) return
     const file = scope.module.file
     const unreadable = (detail: string) => authErrorDiagnostics.AUTH_PLUGIN_SCHEMA_UNREADABLE({ plugin, file: relative(scan.rootDir, file), detail })
-    const schema = objectAt(pluginObject.get("schema"), false, scan.ownsTables ? () => unreadable("`schema` must be an inline object literal or resolve to an object with static keys") : undefined)
+    const schema = objectAt(pluginObject.get("schema"), false, scan.ownsTables ? () => unreadable("`schema` must be an inline object literal or resolve to an object with static keys") : undefined)?.known
     const columns: PluginSchemaFields["fields"] = []
     for (const [model, entry] of schema ?? []) {
       const core = scan.ownsTables && authCoreModels.some(core => core === model)
       const label = `schema.${model}.fields`
       const invalidFields = () => unreadable(`\`${label}\` must be an inline object literal or resolve to an object with static keys`)
-      const modelFields = objectAt(objectAt(entry, false, core ? invalidFields : undefined)?.get("fields"), !core, core ? invalidFields : undefined)
+      const modelFields = objectAt(objectAt(entry, false, core ? invalidFields : undefined)?.known.get("fields"), !core, core ? invalidFields : undefined)?.known
       if (core && !modelFields) throw invalidFields()
       for (const [field, { value, scope: fieldScope }] of modelFields ?? []) {
         const declaration = authCoreModels.some(coreModel => coreModel === model) ? visit(value && unwrapExpression(value), fieldScope, node => {

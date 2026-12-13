@@ -403,11 +403,13 @@ pnpm vitehub database migrate
 - Keep one unconditional Database target. A callback must return one object with the inline call. Branches cannot pick another target. Other runtime options still work.
 - The tables use text IDs and references. Use Better Auth's default ID generator or a custom function that returns strings. For `uuid` IDs, see [Use uuid IDs](#use-uuid-ids). `advanced.database.generateId` values `serial` and `false` need another adapter and your own schema. `authDatabase()` rejects them with `AUTH_C0053`.
 - The tables are the Better Auth core tables (`user`, `session`, `account`, `verification`), the `jwks` and `oauth*` tables for [MCP OAuth](#sign-mcp-clients-in), the [`organization()`](https://www.better-auth.com/docs/plugins/organization) tables (`organization`, `member`, `invitation`, and `session.activeOrganizationId`), the [`passkey()`](https://www.better-auth.com/docs/plugins/passkey) table, and the `rate_limit` table of the [limiter](#rate-limiting). The [`admin()`](https://www.better-auth.com/docs/plugins/admin) fields (`user.role`, bans, and `session.impersonatedBy`) are added only when the Definition calls `admin()`. Column names follow the Better Auth CLI.
-- With `organization({ teams: { enabled: true } })`, Auth adds `team`, `teamMember`, `session.activeTeamId`, and `invitation.teamId`. With `dynamicAccessControl: { enabled: true }`, it adds `organizationRole`. If `enabled` depends on a runtime value, Auth includes the schema so the same migration works with either value.
+- With `organization({ teams: { enabled: true } })`, Auth adds `team`, `teamMember`, `session.activeTeamId`, and `invitation.teamId`. With `dynamicAccessControl: { enabled: true }`, it adds `organizationRole`. If a runtime value can enable either feature, Auth includes its schema so the same migration works with either value.
 - The tables use the target Database's dialect: SQLite, libSQL, Cloudflare D1, or Postgres. Without a Database Definition, the Database integration adds the implicit `default` Database.
 - `vitehub inspect definitions --kind database` lists the `auth` tables with `@vite-hub/auth/vite` as their plugin. Server code can read them from `useDatabase(name).schema`.
 - Model and field remapping (`modelName`, `fields`, `fieldName`) fails with `AUTH_C0056`. Each table keeps its Better Auth key.
 - Without the tables, the adapter fails with `AUTH_R0019`. It never falls back to the in-memory store.
+
+If you defined `organizationRole` in your Database Definition before Auth generated it, remove that schema entry to avoid `DATABASE_DUPLICATE_TABLE`. Keep the existing table and migration history. Run `pnpm vitehub database generate` and review the migration diff before you apply it. If the generated schema differs, prepare a migration that keeps the existing role data. Do not apply a migration that drops the table or recreates it without its data.
 
 ### Use uuid IDs
 
