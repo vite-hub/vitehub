@@ -899,6 +899,51 @@ describe("Auth tables in the app Database", () => {
     expect(source).not.toContain("to: r.session.approverId")
   })
 
+  it.each(["sqlite", "postgresql"] as const)("composes project plugin fields in either order on %s", async (dialect) => {
+    const root = await createTempProject()
+    const plugins = [
+      "{ id: 'tax', schema: { organization: { fields: { taxId: { type: 'string', unique: true } } } } }",
+      "{ id: 'region', schema: { organization: { fields: { region: { type: 'string', required: false } } } } }",
+    ]
+    const generate = async () => {
+      await writeAuthDatabase(root, `authDatabase(), plugins: [${plugins.join(", ")}]`)
+      const [contribution] = await hubAuth().vitehub.databases({ database: { dialect }, root, rootDir: root, projectRoot: root })
+      expect(contribution?.dialect).toBe(dialect)
+      return await readFile(contribution!.definition.module, "utf8")
+    }
+    const source = await generate()
+    expect(source).toContain('"organization":{"region":{"type":"string"},"taxId":{"type":"string","required":true,"unique":true}}')
+    plugins.reverse()
+    expect(await generate()).toBe(source)
+  })
+
+  it("checks manual plugin columns when Database generates its schema", async () => {
+    const root = await createTempProject()
+    await symlink(resolve("node_modules"), join(root, "node_modules"), "dir")
+    await writeAuthDatabase(root, "authDatabase(), plugins: [{ id: 'billing', schema: { invoice: { fields: { ownerId: { type: 'string', references: { model: 'user', field: 'id', onDelete: 'restrict' } }, total: Object.assign({ type: 'number' }) } } } }]")
+    await mkdir(join(root, "server/databases"))
+    const { hubDatabase } = await import("@vite-hub/database/vite")
+    const generate = async (columns: string) => {
+      await writeFile(join(root, "server/databases/default.ts"), [
+        "import { defineDatabase } from '@vite-hub/database'",
+        "import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'",
+        `const invoice = sqliteTable('invoices', { ${columns} })`,
+        "export default defineDatabase({ schema: { invoice } })",
+      ].join("\n"))
+      await resolveConfig({ configFile: false, plugins: [hubDatabase(), hubAuth()], root }, "build")
+    }
+    await generate("id: text('id').primaryKey(), ownerId: text('owner_id'), total: integer('invoice_total')")
+    await expect(generate("id: text('id').primaryKey(), ownerId: text('owner_id')")).rejects.toMatchObject({
+      code: "AUTH_PLUGIN_FIELD_NOT_IN_SCHEMA",
+      why: expect.stringMatching(/"billing" in server\/auth\.ts.*invoice.total/),
+    })
+    await writeAuthDatabase(root, "authDatabase(), plugins: [{ id: 'billing', schema: { invoice: { fields: {} } } }]")
+    await expect(generate("total: integer('invoice_total')")).rejects.toMatchObject({
+      code: "AUTH_PLUGIN_FIELD_NOT_IN_SCHEMA",
+      why: expect.stringContaining("invoice.id"),
+    })
+  })
+
   it("adds the tables and columns of the Definition's plugins and additional fields", async () => {
     const root = await createTempProject()
     const file = join(root, "server", "auth.ts")
