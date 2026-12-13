@@ -1,5 +1,6 @@
 import { runInNewContext } from "node:vm"
 import { describe, expect, it } from "vitest"
+import { toAgentStreamEvent } from "../src/agent-output.ts"
 import { applyStreamEvent, createMessage, validateMessage } from "../src/messages.ts"
 
 describe("Agent message date boundaries", () => {
@@ -18,6 +19,15 @@ describe("Agent message date boundaries", () => {
   ])("normalizes valid approval timestamps %s", (decidedAt) => {
     const message = createMessage({ id: "message-1", role: "assistant", parts: [{ type: "approval-request", id: "approval-1", name: "confirm", input: {} }] })
     const updated = applyStreamEvent([message], { type: "approval-decision", id: "approval-1", approved: true, decidedAt })
+    expect(updated[0]?.parts[1]).toMatchObject({ decidedAt: "2026-01-02T03:04:05.000Z" })
+  })
+
+  it("preserves cross-realm approval Dates through stream event normalization", () => {
+    const decidedAt = runInNewContext("new Date('2026-01-02T03:04:05.000Z')") as Date
+    const event = toAgentStreamEvent({ type: "approval-decision", id: "approval-1", approved: true, decidedAt })
+    expect(event).toBeDefined()
+    const message = createMessage({ id: "message-1", role: "assistant", parts: [{ type: "approval-request", id: "approval-1", name: "confirm", input: {} }] })
+    const updated = applyStreamEvent([message], event!)
     expect(updated[0]?.parts[1]).toMatchObject({ decidedAt: "2026-01-02T03:04:05.000Z" })
   })
 

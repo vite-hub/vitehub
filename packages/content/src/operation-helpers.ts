@@ -171,12 +171,6 @@ export async function readableRename<T extends { collection: string, id: string,
   return visible
 }
 
-export function titleOf(collection: AnyContentCollection, data: Record<string, unknown> | undefined, id: string): string {
-  if (collection.kind === "singleton") return collection.label
-  const title = collection.titleField && data ? data[collection.titleField] : undefined
-  return String(title) === title && title.trim() ? title : id
-}
-
 export function notFound(collection: string, id: string): Error {
   return withStatus(new ViteHubError("CONTENT_NOT_FOUND", `Content document ${JSON.stringify(`${collection}/${id}`)} exists on neither draft nor published.`), 404)
 }

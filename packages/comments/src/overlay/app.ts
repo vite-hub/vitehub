@@ -242,7 +242,9 @@ function saveVisibility(value: CommentVisibility) {
     if (value === "hidden") localStorage.setItem(visibilityKey, value)
     else localStorage.removeItem(visibilityKey)
   }
-  catch {}
+  catch {
+    // Storage may be disabled or full; keep the visibility setting in memory.
+  }
 }
 
 const copyIcon = () => h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, [h("rect", { width: 14, height: 14, x: 8, y: 8, rx: 2 }), h("path", { d: "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" })])
@@ -472,9 +474,17 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
         }, () => h(ViteHubIcon, { name: "i-lucide-arrow-up-right" }))
       : h("small", "Too long for T3 Code. Copy the prompt instead.")
   }
-  const threadActions = ({ thread }: { thread: CommentThread }): VNode[] =>
+  const threadActions = (surface: "layer" | "panel") => ({ thread }: { thread: CommentThread }): VNode[] =>
     thread.status === "open" && !thread.delivery
-      ? [t3CodeAction([thread]), h(ViteHubButton, { color: "neutral", "data-action": "copy-prompt", icon: "i-lucide-copy", label: "Copy", onClick: () => void copyPrompt([thread]), size: "xs", variant: "ghost" })]
+      ? [t3CodeAction([thread]), h(ViteHubButton, {
+          ...(surface === "layer" && thread.anchor.kind !== "page" ? { "aria-label": "Copy", title: "Copy prompt" } : { label: "Copy" }),
+          color: "neutral",
+          "data-action": "copy-prompt",
+          icon: "i-lucide-copy",
+          onClick: () => void copyPrompt([thread]),
+          size: "xs",
+          variant: "ghost",
+        })]
       : []
   const listActions = (): VNode[] => {
     const threads = deliveredOpenThreads.value
@@ -605,7 +615,9 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       }
       else state.startDraft("page")
     }
-    catch {}
+    catch {
+      // Unanchorable targets leave the draft unchanged and trigger cleanup below.
+    }
     const draft = state.draft.value
     if (!draft || draft === before) {
       session.remove()
@@ -902,7 +914,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       return () => {
         const nodes: Array<VNode | null> = []
         if (pageCan.value?.read && !resolving.value) {
-          nodes.push(h(CommentLayer, { comments: state, readOnly: !me.value, canComment: canComment.value, queueFiles: canAttach.value, attachmentUrl: transport.attachmentUrl, style: islandTop.value ? { "--vh-comment-island-top": islandTop.value } : undefined }, { default: () => [], status: delivery, actions: threadActions }))
+          nodes.push(h(CommentLayer, { comments: state, readOnly: !me.value, canComment: canComment.value, queueFiles: canAttach.value, attachmentUrl: transport.attachmentUrl, style: islandTop.value ? { "--vh-comment-island-top": islandTop.value } : undefined }, { default: () => [], status: delivery, actions: threadActions("layer") }))
           nodes.push(h("div", { class: "cursors", ref: cursorLayer }, cursors()))
           nodes.push(h("div", { class: "outlines" }, outlines()))
           nodes.push(options.areas ? h(Teleport, { to: options.areas }, areas()) : h("div", { class: "areas" }, areas()))
@@ -944,7 +956,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
                 const position = state.positions.value.get(thread.id)
                 if (position && !position.detached) position.element?.scrollIntoView({ block: "center", behavior: "smooth" })
               },
-            }, { status: delivery, actions: threadActions, "list-actions": listActions })))
+            }, { status: delivery, actions: threadActions("panel"), "list-actions": listActions })))
           }
         }
         if (pageCan.value?.read && options.toolbar) nodes.push(h(Teleport, { to: options.toolbar }, toolbar()))
@@ -1114,7 +1126,9 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       try {
         element = document.querySelector(cursor.selector)
       }
-      catch {}
+      catch {
+        // Ignore invalid remote cursor selectors from other clients.
+      }
       if (!element) continue
       const box = element.getBoundingClientRect()
       const color = typeof user.color === "string" && /^#[\da-f]{6}$/i.test(user.color) ? user.color : colorOf(user.id)

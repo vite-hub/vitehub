@@ -1,8 +1,9 @@
 import { readFile, realpath, stat } from "node:fs/promises"
-import { dirname, isAbsolute, join, relative, resolve } from "node:path"
+import { dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { isRecord } from "@vite-hub/internal/object"
+import { isPathInside } from "@vite-hub/internal/paths"
 
 import { emailErrorDiagnostics } from "./error-diagnostics.ts"
 
@@ -21,8 +22,8 @@ const entryPrefix = "\0vitehub-email-vue:"
 const vueImport = /^(?:vue|@vue\/[^/]+)(?:\/|$)/
 const hostPluginOptionKeys = ["compiler", "customElement", "exclude", "features", "include", "script", "style", "template"]
 
-/** The file name of a compiled Email template: a flat name that a bundler and a Node `import()` read the same way. */
-export const emailTemplateFileName = (name: string): string => encodeURIComponent(name).replaceAll("~", "%7E").replaceAll("%", "~")
+/** Flatten template names for Node imports and escape the leading `..` that Rolldown treats as a relative path. */
+export const emailTemplateFileName = (name: string): string => encodeURIComponent(name).replaceAll("~", "%7E").replaceAll("%", "~").replace(/^\.\./, "~2E.")
 
 export const isVueEmailTemplate = (template: EmailTemplate): boolean => template.file.endsWith(".vue")
 
@@ -68,11 +69,6 @@ export function hostVuePluginOptions(plugins: readonly Plugin[]): EmailVuePlugin
   return isRecord(options) ? Object.fromEntries(hostPluginOptionKeys.filter(key => options[key] !== undefined).map(key => [key, options[key]])) : {}
 }
 
-function isInside(directory: string, file: string): boolean {
-  const path = relative(directory, file)
-  return path === "" || (!path.startsWith("..") && !isAbsolute(path))
-}
-
 /**
  * Compiles each Vue Email template into one module in `outputRoot` with the app's `@vitejs/plugin-vue`. The module
  * renders the template with `vue/server-renderer`. `vue` and the render runtime stay imports, so the template and the
@@ -115,7 +111,7 @@ export async function compileEmailVueTemplates(templates: EmailTemplate[], outpu
     buildEnd() {
       for (const id of this.getModuleIds()) {
         const path = id.split("?", 1)[0]!
-        if (!id.startsWith("\0") && isInside(projectRoot, path) && !path.split(/[\\/]/).includes("node_modules")) watched.add(path)
+        if (!id.startsWith("\0") && isPathInside(projectRoot, path) && !path.split(/[\\/]/).includes("node_modules")) watched.add(path)
       }
     },
   }

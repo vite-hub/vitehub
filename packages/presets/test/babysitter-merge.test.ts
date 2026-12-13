@@ -307,6 +307,9 @@ describe("Babysitter stacked PR preservation", () => {
     expect(directMergeBranchSafety({ delete_branch_on_merge: true }, s.pr, children)).toContain("open child");
     expect(directMergeBranchSafety({ delete_branch_on_merge: false }, s.pr, children)).toBe(true);
     expect(directMergeBranchSafety({}, s.pr, children)).toContain("unavailable");
+    const stacked = children.map(child => ({ ...child, stack: { number: 3, size: 2, position: 2, base: { ref: "main", sha: "c".repeat(40) } } }));
+    expect(directMergeBranchSafety({ delete_branch_on_merge: true }, s.pr, stacked)).toContain("open child");
+    expect(directMergeBranchSafety({ delete_branch_on_merge: true }, { ...s.pr, stack: { number: 3, position: 1 } }, stacked)).toBe(true);
     expect(children[0]!.base.ref).toBe("fix");
   });
 

@@ -42,7 +42,17 @@ export async function detectFacets(text: string, resolveHandle: (handle: string)
     if (!handle.includes(".")) continue
     mentions.push({ handle, start: text.indexOf(handle, match.index) - 1 })
   }
-  const dids = await Promise.all(mentions.map(mention => resolveHandle(mention.handle)))
+  const resolved = new Map<string, Promise<string | undefined>>()
+  const resolveOnce = (handle: string): Promise<string | undefined> => {
+    const key = handle.toLowerCase()
+    let pending = resolved.get(key)
+    if (!pending) {
+      pending = resolveHandle(key)
+      resolved.set(key, pending)
+    }
+    return pending
+  }
+  const dids = await Promise.all(mentions.map(mention => resolveOnce(mention.handle)))
   mentions.forEach(({ handle, start }, position) => {
     const did = dids[position]
     if (did) {

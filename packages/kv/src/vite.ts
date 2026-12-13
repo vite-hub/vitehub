@@ -17,7 +17,7 @@ import {
   isProviderJsonRecord,
   useProviderOutputCatalog,
 } from "@vite-hub/internal/build/deployment-output"
-import { VITEHUB_NITRO_CONFIG_CONTEXT, contributeServerEnv, createNoExternalAddition, hasNitroConfigContext, isServerEnvironment, markViteConfigPlugin, resolveViteHubProjectRoot, shouldSkipViteProviderBuild } from "@vite-hub/internal/build/vite"
+import { VITEHUB_NITRO_CONFIG_CONTEXT, contributeServerEnv, findDatabasePlugin, createNoExternalAddition, hasNitroConfigContext, isServerEnvironment, markViteConfigPlugin, resolveViteHubProjectRoot, shouldSkipViteProviderBuild, type DatabaseVitePlugin } from "@vite-hub/internal/build/vite"
 import { reportViteHubHint, startViteHubHints, VITEHUB_NUXT_HINTS, type ViteHubHintsConfig } from "@vite-hub/internal/hints"
 import { isPlainObject } from "@vite-hub/internal/object"
 import { resolveHostPreset } from "@vite-hub/internal/hosting"
@@ -53,7 +53,6 @@ const RESOLVED_KV_RUNTIME_ID = `\0${KV_RUNTIME_ID}`
 const KV_ERRORS_IMPORT_ID = ownModule(import.meta.url, "errors")
 const UPSTASH_DRIVER_IMPORT_ID = "@vite-hub/kv/runtime/upstash-driver"
 const REDIS_DRIVER_IMPORT_ID = "@vite-hub/kv/runtime/redis-driver"
-const DATABASE_VITE_PLUGIN_NAME = "@vite-hub/database/vite"
 const CLOUDFLARE_KV_RUNTIME_IMPORT_ID = ownModule(import.meta.url, "runtime/cloudflare-kv")
 const KV_CLOUDFLARE_REQUEST_ENV_MIDDLEWARE = ownModule(import.meta.url, "runtime/cloudflare-request-env")
 /**
@@ -112,18 +111,6 @@ function hasRedisStore(kv: KVViteRuntimeConfig["kv"]): boolean {
 
 function hasDatabaseStore(kv: KVViteRuntimeConfig["kv"]): boolean {
   return kvStores(kv).some(store => store.driver === "database")
-}
-
-interface DatabaseVitePlugin {
-  api?: {
-    getConfig?: () => { databases: Record<string, { dialect?: string, driver?: string } | undefined> } | undefined
-    whenConfigResolved?: () => Promise<void> | undefined
-  }
-}
-
-function findDatabasePlugin(plugins: readonly Plugin[] | undefined): DatabaseVitePlugin | undefined {
-  // SAFETY: The plugin name identifies the Database integration, whose `api` has this shape.
-  return plugins?.find(plugin => plugin.name === DATABASE_VITE_PLUGIN_NAME) as DatabaseVitePlugin | undefined
 }
 
 function serializeVirtualConfig(config: KVViteRuntimeConfig, databaseImport: string, durabilityReportsStores: boolean, env?: Record<string, string | undefined>): string {
@@ -199,8 +186,8 @@ function isKVOptionalDriverImport(driver: string, id: string, importer: string |
   if (id !== driver || !importer) return false
   const normalizedImporter = importer.replace(/\\/g, "/").split("?", 1)[0]!
   return normalizedImporter.endsWith("/packages/kv/src/runtime/driver.ts")
-    || normalizedImporter.endsWith("/packages/kv/dist/index.js")
-    || normalizedImporter.includes("/@vite-hub/kv/dist/index.js")
+    || normalizedImporter.includes("/packages/kv/dist/")
+    || normalizedImporter.includes("/@vite-hub/kv/dist/")
 }
 
 function isUnstorageCloudflareWorkersImport(id: string, importer: string | undefined): boolean {
@@ -218,7 +205,7 @@ function createCloudflareKVWranglerConfig(kv: KVViteRuntimeConfig["kv"], provisi
 function serializeCloudflareRuntime(config: ResolvedKVModuleOptions): string {
   return [
     `import { createCloudflareKVStorage } from ${JSON.stringify(CLOUDFLARE_KV_RUNTIME_IMPORT_ID)};`,
-    `import { kvClearOptionsError, kvInvalidKeyError, kvInvalidLimitError, kvKeyLimitCodes, kvListLimitInvalid, kvListPage, kvReadValue, kvReadValues, kvExpiryOf, kvWriteOptions, kvResult, kvSetCodes, kvStoreNotFoundError, kvStoreWithMode, kvDriverCapabilities, kvUnsupportedOperationError } from ${JSON.stringify(KV_ERRORS_IMPORT_ID)};`,
+    `import { kvClearOptionsError, kvKeyError, kvInvalidLimitError, kvKeyLimitCodes, kvListLimitInvalid, kvListPage, kvReadValue, kvReadValues, kvExpiryOf, kvWriteOptions, kvResult, kvSetCodes, kvStoreNotFoundError, kvStoreWithMode, kvDriverCapabilities, kvUnsupportedOperationError } from ${JSON.stringify(KV_ERRORS_IMPORT_ID)};`,
     "",
     `const kvConfig = ${JSON.stringify(config, null, 2)}`,
     "const storages = new Map();",
@@ -245,13 +232,13 @@ function serializeCloudflareRuntime(config: ResolvedKVModuleOptions): string {
     "}",
     "",
     "async function keyedKVResult(operation, name, keys, run, codes) {",
-    "  const error = kvInvalidKeyError(keys);",
+    "  const error = kvKeyError(keys);",
     "  if (error) return [error, undefined];",
     "  return kvResult(operation, name, run, codes);",
     "}",
     "",
-    "function unsupported(operation, name) {",
-    "  return [kvUnsupportedOperationError(resolveStoreConfig(name).driver, operation), undefined];",
+    "function unsupported(operation, name, key) {",
+    "  return [kvKeyError([key]) ?? kvUnsupportedOperationError(resolveStoreConfig(name).driver, operation), undefined];",
     "}",
     "",
     "// kvResult throws config errors, for example an unknown store, and returns the other errors.",
@@ -264,17 +251,17 @@ function serializeCloudflareRuntime(config: ResolvedKVModuleOptions): string {
     "      return kvResult(\"clear\", name, async () => { await resolveStorage(name).clear(options?.prefix); });",
     "    },",
     "    async delete(key) { return keyedKVResult(\"delete\", name, [key], async () => { await resolveStorage(name).removeItem(key); }, kvKeyLimitCodes); },",
-    "    async deleteIfEquals() { return unsupported(\"deleteIfEquals\", name); },",
+    "    async deleteIfEquals(key) { return unsupported(\"deleteIfEquals\", name, key); },",
     "    async get(key, options) { return keyedKVResult(\"get\", name, [key], () => kvReadValue(resolveStorage(name), key, options), [...kvKeyLimitCodes, \"KV_INVALID_VALUE\"]); },",
-    "    async getAndDelete() { return unsupported(\"getAndDelete\", name); },",
+    "    async getAndDelete(key) { return unsupported(\"getAndDelete\", name, key); },",
     "    async getMany(keys, options) { return keyedKVResult(\"getMany\", name, keys, () => kvReadValues(resolveStorage(name), keys, options), [...kvKeyLimitCodes, \"KV_INVALID_VALUE\"]); },",
     "    async has(key) { return keyedKVResult(\"has\", name, [key], () => resolveStorage(name).hasItem(key), kvKeyLimitCodes); },",
-    "    async increment() { return unsupported(\"increment\", name); },",
-    "    lock() { return { async acquire() { return unsupported(\"lock\", name); }, async run() { return unsupported(\"lock\", name); } }; },",
+    "    async increment(key) { return unsupported(\"increment\", name, key); },",
+    "    lock(key) { return { async acquire() { return unsupported(\"lock\", name, key); }, async run() { return unsupported(\"lock\", name, key); } }; },",
     "    async list(options = {}) { if (kvListLimitInvalid(options)) return [kvInvalidLimitError(), undefined]; return kvResult(\"list\", name, () => kvListPage(resolveStorage(name), options), [\"KV_INVALID_CURSOR\"]); },",
     "    async set(key, value, options) { return keyedKVResult(\"set\", name, [key], async () => { const storage = resolveStorage(name); const write = kvWriteOptions(\"set\", options); await storage.setItem(key, value, Object.keys(write).length === 0 ? undefined : write); }, kvSetCodes); },",
     "    async setMany(entries, options) { return keyedKVResult(\"setMany\", name, Array.isArray(entries) ? entries.map(entry => Reflect.get(Object(entry), \"key\")) : entries, async () => { const storage = resolveStorage(name); const write = kvWriteOptions(\"setMany\", options); await storage.setMany(entries, Object.keys(write).length === 0 ? undefined : write); }, kvSetCodes); },",
-    "    async setIfAbsent() { return unsupported(\"setIfAbsent\", name); },",
+    "    async setIfAbsent(key) { return unsupported(\"setIfAbsent\", name, key); },",
     "    async ttl(key) { return keyedKVResult(\"ttl\", name, [key], () => kvExpiryOf(resolveStorage(name).expiryItem, key), kvKeyLimitCodes); },",
     "    store(storeName, options) { return kvStoreWithMode(createKVStorage(storeName), options); },",
     "  };",

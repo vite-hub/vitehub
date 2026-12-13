@@ -41,7 +41,7 @@ function applyOutputLimit(result: ShellObservation, maxLength?: number): ShellOb
   return truncated ? { ...next, outputTruncated: true } : next
 }
 
-function normalizeLimit(value: number | undefined): number | undefined {
+export function normalizeLimit(value: number | undefined): number | undefined {
   if (value === undefined) return undefined
   if (value === Number.POSITIVE_INFINITY) return undefined
   return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0

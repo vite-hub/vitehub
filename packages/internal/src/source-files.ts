@@ -57,7 +57,7 @@ function isStore(value: unknown): value is SourceFilesStore {
   return typeof value === "object" && value !== null && "texts" in value && "trees" in value && "derived" in value
 }
 
-function errorCode(error: unknown): unknown {
+export function fileErrorCode(error: unknown): unknown {
   return typeof error === "object" && error !== null && "code" in error ? error.code : undefined
 }
 
@@ -66,7 +66,8 @@ function statOrMissing(path: string): BigIntStats | undefined {
     return statSync(path, { bigint: true })
   }
   catch (error) {
-    if (errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR") return
+    const code = fileErrorCode(error)
+    if (code === "ENOENT" || code === "ENOTDIR") return
     throw error
   }
 }
@@ -85,7 +86,7 @@ function readDirEntries(root: string): Dirent[] {
     return readdirSync(root, { withFileTypes: true })
   }
   catch (error) {
-    if (errorCode(error) === "ENOENT") return []
+    if (fileErrorCode(error) === "ENOENT") return []
     throw error
   }
 }

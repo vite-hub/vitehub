@@ -3,7 +3,7 @@ import { resolve } from "node:path"
 
 import * as v from "valibot"
 
-import { askOnTerminal, readViteHubDevTargetOption, writeCliFailure } from "@vite-hub/internal/cli"
+import { askOnTerminal, hasCliJsonFlag, readCliCommandArgs, writeCliFailure } from "@vite-hub/internal/cli"
 import { redactInspectionText } from "@vite-hub/internal/inspect"
 import { callOperationFromCli, table } from "@vite-hub/internal/operations"
 
@@ -75,38 +75,15 @@ function writeUsage(command: RateLimitCommand, stream: ViteHubCliStreams["stdout
 
 function parseArgs(args: readonly string[]): ParsedRateLimitArgs {
   const parsed: ParsedRateLimitArgs = { help: false, json: false, yes: false }
-  let positionalOnly = false
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index]!
-    if (!positionalOnly && arg === "--") { positionalOnly = true; continue }
-    if (!positionalOnly && (arg === "-h" || arg === "--help")) {
-      parsed.help = true
-      continue
-    }
-    if (!positionalOnly && (arg === "--yes" || arg === "-y")) {
-      parsed.yes = true
-      continue
-    }
-    if (!positionalOnly && arg === "--json") {
-      parsed.json = true
-      continue
-    }
-    const targetOption = positionalOnly ? undefined : readViteHubDevTargetOption(args, index, parsed, rateLimitDevTargetErrors)
-    if (targetOption !== undefined) {
-      index += targetOption
-      continue
-    }
-    if (!positionalOnly && arg.startsWith("-")) throw rateLimitErrorDiagnostics.RATE_LIMIT_R0040({ message: `Unknown option: ${arg}.` })
-    if (parsed.name === undefined) {
-      parsed.name = arg
-      continue
-    }
-    if (parsed.key === undefined) {
-      parsed.key = arg
-      continue
-    }
-    throw rateLimitErrorDiagnostics.RATE_LIMIT_R0040({ message: `Unexpected argument: ${arg}.` })
-  }
+  readCliCommandArgs(args, parsed, rateLimitDevTargetErrors, (arg) => {
+    if (arg !== "--yes" && arg !== "-y") return
+    parsed.yes = true
+    return 0
+  }, (arg) => {
+    if (parsed.name === undefined) parsed.name = arg
+    else if (parsed.key === undefined) parsed.key = arg
+    else throw rateLimitErrorDiagnostics.RATE_LIMIT_R0040({ message: `Unexpected argument: ${arg}.` })
+  })
   if (!parsed.help && !parsed.name) throw rateLimitErrorDiagnostics.RATE_LIMIT_R0040({ message: "Missing Rate Limit ID." })
   if (!parsed.help && !parsed.key) throw rateLimitErrorDiagnostics.RATE_LIMIT_R0040({ message: "Missing Rate Limit key." })
   return parsed
@@ -224,8 +201,7 @@ async function runRateLimitCommand(
     parsed = parseArgs(args)
   }
   catch (error) {
-    const terminator = args.indexOf("--")
-    if (args.slice(0, terminator < 0 ? args.length : terminator).includes("--json")) return writeFailure({ json: true }, context, { message: error instanceof Error ? error.message : String(error) })
+    if (hasCliJsonFlag(args)) return writeFailure({ json: true }, context, { message: error instanceof Error ? error.message : String(error) })
     writeFailure({ json: false }, context, { message: error instanceof Error ? error.message : String(error) })
     writeUsage(command, context.stderr)
     return 1

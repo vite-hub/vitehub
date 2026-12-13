@@ -17,11 +17,10 @@ import { bundleEsmEntry } from "@vite-hub/internal/build/rolldown"
 import { createImportPath, ensureGeneratedDir } from "@vite-hub/internal/build/paths"
 import { argumentExpression, defaultExportExpression, findProperty, scanModule, unwrapExpression } from "@vite-hub/internal/build/scan-module"
 import { copyVercelFunctionRuntimePackages } from "@vite-hub/internal/build/vercel-runtime-packages"
-import { publishProviderSourcesToDeploymentOutputs, rebasePublishedProviderSourceLinks, removeProviderOutputArtifactDir, rewriteRetainedProviderSourcePaths } from "@vite-hub/internal/build/provider-output-sources"
+import { publishProviderSourcesToDeploymentOutputs, rebasePublishedProviderSourceLinks, replaceProviderOutputDir, rewriteRetainedProviderSourcePaths } from "@vite-hub/internal/build/provider-output-sources"
 import { resolveUserAppEntry } from "@vite-hub/internal/build/user-entry"
 import { getHostingProvider } from "@vite-hub/internal/hosting"
 import type { WorkflowManifest } from "@workflow/builders"
-import { build, transform } from "esbuild"
 import type { Plugin as EsbuildPlugin } from "esbuild"
 
 import { normalizeWorkflowOptions } from "../config.ts"
@@ -578,7 +577,9 @@ async function readVercelNativeWorkflowState(rootDir: string): Promise<VercelNat
     const config = parseJsonRecord(await readFile(resolve(outputRoot, "config.json"), "utf8"), "Vercel output config")
     routes = Array.isArray(config.routes) ? config.routes : []
   }
-  catch {}
+  catch {
+    // Missing or unreadable Vercel config.json leaves the routes array empty.
+  }
   return {
     files: existsSync(workflowRoot) ? await collectVercelNativeWorkflowFiles(workflowRoot) : {},
     ownership: await readVercelNativeWorkflowOwnership(resolve(workflowRoot, vercelNativeWorkflowOwnershipMarker)),
@@ -665,6 +666,7 @@ export async function buildVercelNativeWorkflowOutput(rootDir: string, aliases: 
         const tsconfigOptions = tsconfigPath && (await lstat(tsconfigPath)).isSymbolicLink()
           ? { tsconfigRaw: await readFile(tsconfigPath, "utf8") }
           : { tsconfig: tsconfigPath }
+        const { build } = await import("esbuild")
         await bundleEsbuildEntry(build, entryFile, options.outfile, {
           ...tsconfigOptions,
           define: bundleDefines,
@@ -699,6 +701,7 @@ export async function buildVercelNativeWorkflowOutput(rootDir: string, aliases: 
     protected override async createWorkflowsBundle(options: { inputFiles: string[], outfile: string }) {
       const result = await super.createWorkflowsBundle(options)
       if (result.interimBundleText && Object.keys(bundleDefines).length) {
+        const { transform } = await import("esbuild")
         const output = await transform(result.interimBundleText, { define: bundleDefines, sourcefile: options.outfile, sourcemap: "inline" })
         result.interimBundleText = output.code
       }
@@ -1345,6 +1348,7 @@ async function resolveContributedWorkflowImports(source: string, handler: string
   }))
   const paths = new Map<string, string>()
   if (!imports.size) return paths
+  const { build } = await import("esbuild")
   await build({
     bundle: true,
     platform: "node",
@@ -1782,62 +1786,28 @@ async function generateProviderOutputsWithinLock(
   const publishGeneratedArtifacts = async (): Promise<GeneratedWorkflowArtifacts> => {
     const generatedDir = resolve(options.rootDir, ".vitehub", productName)
     if (resolve(artifacts.generatedDir) === generatedDir) return artifacts
-    const nextDir = `${generatedDir}.${randomUUID()}.next`
-    const previousDir = `${generatedDir}.${randomUUID()}.previous`
-    const hadPrevious = existsSync(generatedDir)
-    let movedPrevious = false
     const retainedSourcesDir = resolve(artifacts.generatedDir, "..", "sources")
     const publishedSourcesDir = resolve(generatedDir, "sources")
-    try {
-      await cp(artifacts.generatedDir, nextDir, { recursive: true })
-      if (existsSync(retainedSourcesDir)) {
-        const nextSourcesDir = resolve(nextDir, "sources")
-        await cp(retainedSourcesDir, nextSourcesDir, { recursive: true })
-        await rebasePublishedProviderSourceLinks(nextSourcesDir, retainedSourcesDir, publishedSourcesDir)
-        const rewriteRetainedSourceImports = async (file: string) => {
-          const contents = await readFile(file, "utf8")
-          const relativeFile = relative(nextDir, file)
-          const rewritten = rewriteRetainedProviderSourcePaths(contents, retainedSourcesDir, publishedSourcesDir, {
-            published: resolve(generatedDir, relativeFile),
-            retained: resolve(artifacts.generatedDir, relativeFile),
-          })
-          if (rewritten !== contents) await writeFile(file, rewritten, "utf8")
-        }
-        await rewriteRetainedSourceImports(resolve(nextDir, generatedRegistryRuntimeFileName))
-        await Promise.all(artifacts.vercelNativeFiles.map(file => rewriteRetainedSourceImports(resolve(nextDir, relative(artifacts.generatedDir, file)))))
-        await Promise.all(providerEntrySpecs.map(async spec => await rewriteRetainedSourceImports(resolve(nextDir, spec.entryFile))))
+    const publication = await replaceProviderOutputDir(generatedDir, artifacts.generatedDir, async (nextDir) => {
+      if (!existsSync(retainedSourcesDir)) return
+      const nextSourcesDir = resolve(nextDir, "sources")
+      await cp(retainedSourcesDir, nextSourcesDir, { recursive: true })
+      await rebasePublishedProviderSourceLinks(nextSourcesDir, retainedSourcesDir, publishedSourcesDir)
+      const rewriteRetainedSourceImports = async (file: string) => {
+        const contents = await readFile(file, "utf8")
+        const relativeFile = relative(nextDir, file)
+        const rewritten = rewriteRetainedProviderSourcePaths(contents, retainedSourcesDir, publishedSourcesDir, {
+          published: resolve(generatedDir, relativeFile),
+          retained: resolve(artifacts.generatedDir, relativeFile),
+        })
+        if (rewritten !== contents) await writeFile(file, rewritten, "utf8")
       }
-      if (hadPrevious) {
-        await rename(generatedDir, previousDir)
-        movedPrevious = true
-      }
-      await rename(nextDir, generatedDir)
-    }
-    catch (error) {
-      await rm(nextDir, { force: true, recursive: true })
-      if (movedPrevious) {
-        try {
-          await rm(generatedDir, { force: true, recursive: true })
-          await rename(previousDir, generatedDir)
-        }
-        catch (restoreError) {
-          throw new AggregateError([error, restoreError], "Generated Workflow artifact rollback failed")
-        }
-      }
-      throw error
-    }
-    let publicationSettled = false
-    commitGeneratedArtifacts = async () => {
-      if (publicationSettled) return
-      publicationSettled = true
-      await removeProviderOutputArtifactDir(previousDir).catch(() => undefined)
-    }
-    rollbackGeneratedArtifacts = async () => {
-      if (publicationSettled) return
-      await rm(generatedDir, { force: true, recursive: true })
-      if (hadPrevious) await rename(previousDir, generatedDir)
-      publicationSettled = true
-    }
+      await rewriteRetainedSourceImports(resolve(nextDir, generatedRegistryRuntimeFileName))
+      await Promise.all(artifacts.vercelNativeFiles.map(file => rewriteRetainedSourceImports(resolve(nextDir, relative(artifacts.generatedDir, file)))))
+      await Promise.all(providerEntrySpecs.map(async spec => await rewriteRetainedSourceImports(resolve(nextDir, spec.entryFile))))
+    })
+    commitGeneratedArtifacts = publication.commit
+    rollbackGeneratedArtifacts = publication.rollback
     const publishedFile = (file: string) => resolve(generatedDir, relative(artifacts.generatedDir, file))
     publishedSource = (file: string) => {
       const path = relative(retainedSourcesDir, file)

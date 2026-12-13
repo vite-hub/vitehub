@@ -15,6 +15,10 @@ const spec: CodeResultSpec = {
       "code": "<script setup lang=\"ts\">\nimport { useStoredFetch } from 'vite-hub/device/vue'\n\ninterface Project { id: string, name: string }\n\nconst { data: projects, status, storedAt } = useStoredFetch<Project[]>(\n  '/api/projects',\n  { default: () => [] },\n)\n</script>\n\n<template>\n  <p v-if=\"storedAt\">Saved {{ storedAt.toLocaleString() }}.</p>\n  <p v-if=\"status === 'pending'\">Checking for changes…</p>\n  <p v-else-if=\"status === 'error'\">Could not load the latest projects.</p>\n  <ul>\n    <li v-for=\"project in projects\" :key=\"project.id\">\n      {{ project.name }}\n    </li>\n  </ul>\n</template>"
     }
   ],
+  "config": {
+    "nuxt": "export default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n  vitehub: { device: { version: '1' } },\n})",
+    "vite": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig({\n  plugins: [vitehub()],\n})"
+  },
   "code": [
     {
       "path": "src/main.ts",

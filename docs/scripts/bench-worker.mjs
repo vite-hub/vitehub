@@ -198,7 +198,9 @@ function workerdPeak(pid) {
       const hwm = /VmHWM:\s+(\d+) kB/.exec(readFileSync(`/proc/${current}/status`, "utf8"));
       if (hwm) peak = Math.max(peak, Number(hwm[1]) * 1024);
     }
-    catch {}
+    catch {
+      // Child process may exit before its /proc status is read.
+    }
   }
   return peak || null;
 }

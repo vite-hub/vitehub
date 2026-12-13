@@ -1,3 +1,4 @@
+import { withFix } from "@vite-hub/internal/diagnostics"
 import { defineDiagnostics } from "nostics"
 import { consoleBootErrorDefinitions, consoleClientErrorDefinitions } from "./console-client-diagnostics.ts"
 
@@ -10,10 +11,6 @@ const queueDriverDelivery: Record<string, string> = {
   vercel: "Vercel Queues deliver jobs only to the functions of a Vercel deployment.",
 }
 
-const dynamicError = {
-  why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
-}
-
 export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/development/diagnostics",
   codes: {
@@ -23,10 +20,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ driver, host, required }: { driver: string, host: string, required: string }) => `\`cache.driver: "${driver}"\` needs the ${required} host, but the host is ${host}.`,
       fix: "Use the `cache.driver` of your host, or set `cache: { driver: \"kv\" }` with `kv` enabled, which works on every host.",
     },
-    CACHE_INVALID_INPUT: {
-      ...dynamicError,
-      fix: "Pass a cache key or a non-empty prefix, and a list limit from 1 to 100. Prefix deletion cannot clear the whole cache.",
-    },
+    CACHE_INVALID_INPUT: withFix("Pass a cache key or a non-empty prefix, and a list limit from 1 to 100. Prefix deletion cannot clear the whole cache."),
     CACHE_KV_DISABLED: {
       why: "`cache.driver: \"kv\"` keeps the Nitro cache in KV, but `kv` is not enabled.",
       fix: "Set `kv: true` in `vitehub()`, or choose another `cache.driver`.",
@@ -39,10 +33,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ binding }: { binding: string }) => `The Cloudflare cache binding "${binding}" has no KV namespace ID.`,
       fix: "Set `cache.namespaceId` in `vitehub()` to the ID of a Cloudflare KV namespace, or add this binding with its `id` to `kv_namespaces` in the Wrangler config.",
     },
-    CACHE_STORAGE_FAILED: {
-      ...dynamicError,
-      fix: "Check that the cache driver supports the requested storage operation. Vercel Runtime Cache cannot list keys.",
-    },
+    CACHE_STORAGE_FAILED: withFix("Check that the cache driver supports the requested storage operation. Vercel Runtime Cache cannot list keys."),
     DATABASE_TABLE_MISSING: {
       why: ({ database, table }: { database: string, nativeD1: boolean, table: string }) => `The Database Definition "${database}" declares the table "${table}", but the database has no such table. No migration has created it yet.`,
       fix: ({ nativeD1 }: { nativeD1: boolean }) => nativeD1
@@ -101,10 +92,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "`staleIfError` returns the stored value, but with `serialize` the stored value is the serialized form, and ocache would serialize it again.",
       fix: "Remove `serialize`, or remove `staleIfError` and catch the error where you call the cached function.",
     },
-    VITE_HUB_CACHE_TAG_INVALID: {
-      ...dynamicError,
-      fix: "Pass non-empty strings to `tags` and `invalidateTag()`, for example `[\"posts\", \"post:1\"]`.",
-    },
+    VITE_HUB_CACHE_TAG_INVALID: withFix("Pass non-empty strings to `tags` and `invalidateTag()`, for example `[\"posts\", \"post:1\"]`."),
     VITE_HUB_CLOUDFLARE_DURABLE_OBJECT_NOT_SQLITE: {
       why: ({ file, name, tag }: { file: string, name: string, tag: string }) => `The migration "${tag}" in ${file} lists \`${name}\` under \`new_classes\`. ViteHub keeps the data of this Durable Object in SQLite, so the object fails on its first request with key-value storage.`,
       fix: "Move the class from `new_classes` to `new_sqlite_classes` in that migration, or remove the migration to let ViteHub add its own. Cloudflare cannot change the storage of a class that it already created, so for a deployed Worker, delete the class in a new migration and create it again with `new_sqlite_classes`.",
@@ -197,306 +185,87 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ value }: { value: string }) => `\`publicUrl\` must be an http or https origin without a path, but it is ${value}.`,
       fix: "Set `vitehub({ publicUrl })` to an origin such as `https://shop.example.com`, with no path, query, or user name.",
     },
-    VITE_HUB_R0120: {
-      ...dynamicError,
-      fix: "Remove `dataDir` from `vitehub()`, or set `host: \"node\"`. Other hosts keep data in remote stores.",
-    },
-    VITE_HUB_R0121: {
-      ...dynamicError,
-      fix: "Set `dataDir` in `vitehub()` to a directory path, such as `dataDir: \"/var/lib/shop\"`, or remove it.",
-    },
-    VITE_HUB_R0124: {
-      ...dynamicError,
-      fix: "Remove `database: false` from `vitehub()`, or set `connections: false`.",
-    },
-    VITE_HUB_R0125: {
-      ...dynamicError,
-      fix: "Set `observability.service` in `vitehub()` to the name of your app, such as `service: \"shop\"`.",
-    },
-    VITE_HUB_R0126: {
-      ...dynamicError,
-      fix: "Remove `env: false` from `vitehub()`, or remove `observability.posthog`.",
-    },
-    VITE_HUB_R0127: {
-      ...dynamicError,
-      fix: "Set `agent` and `console` in `vitehub()`, or remove `observability.papercuts`.",
-    },
-    VITE_HUB_R0128: {
-      ...dynamicError,
-      fix: "Rename the `observability` entry of `env.server`. ViteHub uses that name for `vitehub({ observability })`.",
-    },
-    VITE_HUB_R0129: {
-      ...dynamicError,
-      fix: "Build for a host that runs Agents in Nitro, such as Node, Cloudflare, or Vercel, or remove `observability` from `vitehub()`.",
-    },
-    VITE_HUB_R0131: {
-      ...dynamicError,
-      fix: "Set `database: true` in `vitehub()`, or choose another store in `agent.invocations`.",
-    },
-    VITE_HUB_R0132: {
-      ...dynamicError,
-      fix: "Set `agent.invocations: false` in `vitehub()` and set `invocations` on each Agent Definition, or build for a host that runs Agents in Nitro.",
-    },
-    VITE_HUB_R0135: {
-      ...dynamicError,
-      fix: "Put `vitehub()` before `nitro()` in the `plugins` list of vite.config.ts.",
-    },
-    VITE_HUB_R0136: {
-      ...dynamicError,
-      fix: "Run the `pnpm add` command that the message shows in your app, then restart the dev server or start the build again.",
-    },
-    VITE_HUB_R0137: {
-      ...dynamicError,
-      fix: "Remove `schedule.providerOutput` from `vitehub()` to run Schedules in the server process, or set `schedule: { providerOutput: false }` to start them yourself.",
-    },
-    VITE_HUB_R0141: {
-      ...dynamicError,
-      fix: "Remove `queue.driver` from `vitehub()`, or set `host: \"node\"`.",
-    },
-    VITE_HUB_R0142: {
-      ...dynamicError,
-      fix: "Set vitehub({ systemd }) to one-line values: a unit name of letters, digits, and _.:-, an absolute workingDirectory, and environment names such as PORT. Or set systemd: false and write the unit yourself.",
-    },
+    VITE_HUB_R0120: withFix("Remove `dataDir` from `vitehub()`, or set `host: \"node\"`. Other hosts keep data in remote stores."),
+    VITE_HUB_R0121: withFix("Set `dataDir` in `vitehub()` to a directory path, such as `dataDir: \"/var/lib/shop\"`, or remove it."),
+    VITE_HUB_R0124: withFix("Remove `database: false` from `vitehub()`, or set `connections: false`."),
+    VITE_HUB_R0125: withFix("Set `observability.service` in `vitehub()` to the name of your app, such as `service: \"shop\"`."),
+    VITE_HUB_R0126: withFix("Remove `env: false` from `vitehub()`, or remove `observability.posthog`."),
+    VITE_HUB_R0127: withFix("Set `agent` and `console` in `vitehub()`, or remove `observability.papercuts`."),
+    VITE_HUB_R0128: withFix("Rename the `observability` entry of `env.server`. ViteHub uses that name for `vitehub({ observability })`."),
+    VITE_HUB_R0129: withFix("Build for a host that runs Agents in Nitro, such as Node, Cloudflare, or Vercel, or remove `observability` from `vitehub()`."),
+    VITE_HUB_R0131: withFix("Set `database: true` in `vitehub()`, or choose another store in `agent.invocations`."),
+    VITE_HUB_R0132: withFix("Set `agent.invocations: false` in `vitehub()` and set `invocations` on each Agent Definition, or build for a host that runs Agents in Nitro."),
+    VITE_HUB_R0135: withFix("Put `vitehub()` before `nitro()` in the `plugins` list of vite.config.ts."),
+    VITE_HUB_R0136: withFix("Run the `pnpm add` command that the message shows in your app, then restart the dev server or start the build again."),
+    VITE_HUB_R0137: withFix("Remove `schedule.providerOutput` from `vitehub()` to run Schedules in the server process, or set `schedule: { providerOutput: false }` to start them yourself."),
+    VITE_HUB_R0141: withFix("Remove `queue.driver` from `vitehub()`, or set `host: \"node\"`."),
+    VITE_HUB_R0142: withFix("Set vitehub({ systemd }) to one-line values: a unit name of letters, digits, and _.:-, an absolute workingDirectory, and environment names such as PORT. Or set systemd: false and write the unit yourself."),
     VITE_HUB_R0143: {
       why: "This server has no durability report. ViteHub records it when a Node server starts.",
       fix: "Run the app with the Node host, then run vitehub durability list against that server.",
     },
-    VITE_HUB_R0144: {
-      ...dynamicError,
-      fix: "Give the app a default KV store with a shared atomic increment, such as `kv: { driver: \"upstash\" }`, `kv: { driver: \"redis\" }`, or `kv: { driver: \"database\" }`. Or remove `rateLimit.driver` to use the driver of the host. On Vercel, Rate Limit needs KV, so remove `kv: false`.",
-    },
-    VITE_HUB_R0116: {
-      ...dynamicError,
-      fix: "Send only `user` and `assistant` Messages in the `messages` history of `agents.invoke`.",
-    },
-    VITE_HUB_R0117: {
-      ...dynamicError,
-      fix: "Keep only text, file, image, and audio parts in the `messages` history of `agents.invoke`, and remove tool and approval parts.",
-    },
-    VITE_HUB_R0118: {
-      ...dynamicError,
-      fix: "Give each Message in the `messages` history of `agents.invoke` a different `id`.",
-    },
-    VITE_HUB_R0115: {
-      ...dynamicError,
-      fix: "Pass the `cursor` of the last `vitehub agent usage` page with the same `--agent`, `--window`, `--status`, and `--search`, or omit `cursor` to read the first page.",
-    },
-    VITE_HUB_R0113: {
-      ...dynamicError,
-      fix: "Pass an Agent name of at most 512 characters with `vitehub agent get <name>`. Use `vitehub agent list` to find the name.",
-    },
-    VITE_HUB_R0114: {
-      ...dynamicError,
-      fix: "Pass to `vitehub agent get` the name of an Agent that `vitehub agent list` shows.",
-    },
-    VITE_HUB_R0001: {
-      ...dynamicError,
-      fix: "Add a KV store that uses this driver, such as `kv: { driver: \"redis\" }` or `kv: { driver: \"upstash\" }` in `vitehub()`, or remove the import of the driver from the app.",
-    },
-    VITE_HUB_R0040: {
-      ...dynamicError,
-      fix: "Move the app route or Nitro handler on `/_vitehub/rpc` to another path, or set `vitehub({ console: false })` to turn the Console route off.",
-    },
-    VITE_HUB_R0046: {
-      ...dynamicError,
-      fix: "Change the `agents.invoke`, `invocations.cancel`, `invocations.delete`, or `invocations.undo` call as the message says, with an Agent from `vitehub agent list` and an Invocation id from `vitehub agent invocations list`. A 409 names what the app lacks for the action, such as Realtime for undo or an invocation store that can delete.",
-    },
-    VITE_HUB_R0047: {
-      ...dynamicError,
-      fix: "Give every Agent Definition the same `invocations` journal, or remove `invocations` from the Agent Definitions, so they share the app-wide `agent.invocations` journal.",
-    },
-    VITE_HUB_R0049: {
-      ...dynamicError,
-      fix: "Enable Blob with `vitehub({ blob })` and keep the Console on, so that ViteHub installs Blob inspection before `getConsoleBlob()` runs.",
-    },
-    VITE_HUB_R0050: {
-      ...dynamicError,
-      fix: "Pass `vitehub database rows` a database and a table that `vitehub database tables` lists, a `--sort` column of that table, and a `--limit`, `--offset`, and `--search` inside the limits that the message names.",
-    },
-    VITE_HUB_R0051: {
-      ...dynamicError,
-      fix: "Enable a Database with `vitehub({ database })` and keep the Console on, so that ViteHub installs Database inspection before `getConsoleDatabase()` runs.",
-    },
-    VITE_HUB_C0001: {
-      ...dynamicError,
-      fix: "Pass a section that `vitehub project get` lists, or a Workspace, revision, and text file under 512 KiB that `vitehub workspaces files` lists. For a 502 or 503, read the app logs for the Workspace store, Env provider, or section reader that failed, then try again.",
-    },
-    VITE_HUB_C0002: {
-      ...dynamicError,
-      fix: "Enable a feature that adds a Console section, such as `vitehub({ database })`, and keep the Console on, so that ViteHub installs Definition inspection before `getConsoleDefinitions()` runs.",
-    },
-    VITE_HUB_C0003: {
-      ...dynamicError,
-      fix: "Remove `cache` from `vitehub()`, or set `cache: { driver: \"kv\" }` with `kv` enabled to keep the cache in KV on this host.",
-    },
+    VITE_HUB_R0144: withFix("Give the app a default KV store with a shared atomic increment, such as `kv: { driver: \"upstash\" }`, `kv: { driver: \"redis\" }`, or `kv: { driver: \"database\" }`. Or remove `rateLimit.driver` to use the driver of the host. On Vercel, Rate Limit needs KV, so remove `kv: false`."),
+    VITE_HUB_R0116: withFix("Send only `user` and `assistant` Messages in the `messages` history of `agents.invoke`."),
+    VITE_HUB_R0117: withFix("Keep only text, file, image, and audio parts in the `messages` history of `agents.invoke`, and remove tool and approval parts."),
+    VITE_HUB_R0118: withFix("Give each Message in the `messages` history of `agents.invoke` a different `id`."),
+    VITE_HUB_R0115: withFix("Pass the `cursor` of the last `vitehub agent usage` page with the same `--agent`, `--window`, `--status`, and `--search`, or omit `cursor` to read the first page."),
+    VITE_HUB_R0113: withFix("Pass an Agent name of at most 512 characters with `vitehub agent get <name>`. Use `vitehub agent list` to find the name."),
+    VITE_HUB_R0114: withFix("Pass to `vitehub agent get` the name of an Agent that `vitehub agent list` shows."),
+    VITE_HUB_R0001: withFix("Add a KV store that uses this driver, such as `kv: { driver: \"redis\" }` or `kv: { driver: \"upstash\" }` in `vitehub()`, or remove the import of the driver from the app."),
+    VITE_HUB_R0040: withFix("Move the app route or Nitro handler on `/_vitehub/rpc` to another path, or set `vitehub({ console: false })` to turn the Console route off."),
+    VITE_HUB_R0046: withFix("Change the `agents.invoke`, `invocations.cancel`, `invocations.delete`, or `invocations.undo` call as the message says, with an Agent from `vitehub agent list` and an Invocation id from `vitehub agent invocations list`. A 409 names what the app lacks for the action, such as Realtime for undo or an invocation store that can delete."),
+    VITE_HUB_R0047: withFix("Give every Agent Definition the same `invocations` journal, or remove `invocations` from the Agent Definitions, so they share the app-wide `agent.invocations` journal."),
+    VITE_HUB_R0049: withFix("Enable Blob with `vitehub({ blob })` and keep the Console on, so that ViteHub installs Blob inspection before `getConsoleBlob()` runs."),
+    VITE_HUB_R0050: withFix("Pass `vitehub database rows` a database and a table that `vitehub database tables` lists, a `--sort` column of that table, and a `--limit`, `--offset`, and `--search` inside the limits that the message names."),
+    VITE_HUB_R0051: withFix("Enable a Database with `vitehub({ database })` and keep the Console on, so that ViteHub installs Database inspection before `getConsoleDatabase()` runs."),
+    VITE_HUB_C0001: withFix("Pass a section that `vitehub project get` lists, or a Workspace, revision, and text file under 512 KiB that `vitehub workspaces files` lists. For a 502 or 503, read the app logs for the Workspace store, Env provider, or section reader that failed, then try again."),
+    VITE_HUB_C0002: withFix("Enable a feature that adds a Console section, such as `vitehub({ database })`, and keep the Console on, so that ViteHub installs Definition inspection before `getConsoleDefinitions()` runs."),
+    VITE_HUB_C0003: withFix("Remove `cache` from `vitehub()`, or set `cache: { driver: \"kv\" }` with `kv` enabled to keep the cache in KV on this host."),
     VITE_HUB_C0004: {
       why: ({ driver }: { driver: string }) => `\`cache.driver\` is ${driver}. It must be "cloudflare", "deno-kv", "fs-lite", "kv", or "vercel".`,
       fix: "Set `cache.driver` to \"cloudflare\", \"deno-kv\", \"fs-lite\", \"kv\", or \"vercel\".",
     },
-    VITE_HUB_R0052: {
-      ...dynamicError,
-      fix: "Pass the `cursor` of the last `vitehub search query` result with the same search, or omit `cursor` to read the first page. A 409 means that the results changed after that cursor, so start again without it.",
-    },
-    VITE_HUB_R0053: {
-      ...dynamicError,
-      fix: "Pass an Agent name of at most 512 characters, as `vitehub agent list` shows it, to `--agent` of `vitehub agent invocations capabilities`.",
-    },
-    VITE_HUB_R0054: {
-      ...dynamicError,
-      fix: "Pass an Invocation id that `vitehub agent invocations list` shows. The journal removes old Invocations after its retention limit. On Vercel and Deno the default journal is a local file in one function instance, so other instances do not find its Invocations: set VITEHUB_AGENT_INVOCATIONS_DATABASE_URL to a remote libSQL URL in the host environment.",
-    },
-    VITE_HUB_R0058: {
-      ...dynamicError,
-      fix: "Pass the `cursor` from the previous `invocations.list` Console RPC result without changes, or omit `cursor` to read the first page.",
-    },
-    VITE_HUB_R0059: {
-      ...dynamicError,
-      fix: "Pass at most 100 Invocation ids in the `id` list of `invocations.list`, and split a longer list into several calls.",
-    },
-    VITE_HUB_R0060: {
-      ...dynamicError,
-      fix: "Pass an Agent name of at most 512 characters, as `vitehub agent list` shows it, to `--agent` of `vitehub agent invocations list`.",
-    },
-    VITE_HUB_R0061: {
-      ...dynamicError,
-      fix: "Pass `capability` and `triggeredBy` values of at most 512 characters to `invocations.list` (`vitehub agent invocations list`).",
-    },
-    VITE_HUB_R0062: {
-      ...dynamicError,
-      fix: "Pass a whole number of 1 or more as `limit` to `invocations.list` (`vitehub agent invocations list --limit`).",
-    },
-    VITE_HUB_R0063: {
-      ...dynamicError,
-      fix: "If you turned off the `agents` Console section, enable it. If the app has no Agent Definition, add one in `server/agents/support.ts` and set `agent` in `vitehub()` or in the `vitehub` key of `nuxt.config.ts`. To read a journal file without a server, run `vitehub agent invocations list --database .vitehub/data/agent-invocations.sqlite`.",
-    },
-    VITE_HUB_R0070: {
-      ...dynamicError,
-      fix: "Pass an Agent name of at most 512 characters, as `vitehub agent list` shows it, to `--agent` of `vitehub agent usage`.",
-    },
-    VITE_HUB_R0071: {
-      ...dynamicError,
-      fix: "Pass `--window` as 24h, 7d, 14d, 30d, or 90d to `vitehub agent usage`, or omit it to read 30 days.",
-    },
-    VITE_HUB_R0072: {
-      ...dynamicError,
-      fix: "Pass `vitehub agent usage` a `--status` of completed, failed, or cancelled, a `--window` of 24h, 7d, 14d, 30d, or 90d, and a `--search` of at most 512 characters.",
-    },
-    VITE_HUB_R0073: {
-      ...dynamicError,
-      fix: "Set `vitehub({ publicUrl })` to the public origin of the app, or call `invocationUrl()` while a request runs. With several origins, send the request to one of them.",
-    },
-    VITE_HUB_R0074: {
-      ...dynamicError,
-      fix: "Pass `invocationUrl()` an Invocation with a string `agentName` and `id`, such as the current Invocation of the handler.",
-    },
-    VITE_HUB_B0001: {
-      ...dynamicError,
-      fix: "Reinstall the project dependencies, so that the `vite-hub` package has its Console runtime files, then build again.",
-    },
-    VITE_HUB_B0004: {
-      ...dynamicError,
-      fix: "Set `console` in `vitehub()` to `true`, `false`, or an object such as `{ authorize: \"./server/console-authorize.ts\", impersonation: true, sections: { content: false } }`.",
-    },
-    VITE_HUB_B0005: {
-      ...dynamicError,
-      fix: "Add server/auth.ts with the admin plugin of Better Auth, and remove `auth: false` from `vitehub()` if it is there. Or remove `console.impersonation`.",
-    },
-    VITE_HUB_R0075: {
-      ...dynamicError,
-      fix: "Set `blob: true` in `vitehub()`, and on a host without its own Blob storage also choose a store, such as `blob: { driver: \"s3\" }`. Or remove the Blob import and the Blob Capabilities from the app.",
-    },
-    VITE_HUB_R0076: {
-      ...dynamicError,
-      fix: "Set `vitehub({ name })` to a name that has at least one letter or digit, such as `name: \"shop\"`.",
-    },
-    VITE_HUB_R0077: {
-      ...dynamicError,
-      fix: "Set `WRANGLER_CI_OVERRIDE_NAME` to a name that has at least one letter or digit, or unset it.",
-    },
-    VITE_HUB_R0078: {
-      ...dynamicError,
-      fix: "Make `vitehub({ name })` and `WRANGLER_CI_OVERRIDE_NAME` the same name, or remove one of them.",
-    },
-    VITE_HUB_R0079: {
-      ...dynamicError,
-      fix: "Set `blob: true` in `vitehub()`, or remove the Blob import that the message names.",
-    },
-    VITE_HUB_R0080: {
-      ...dynamicError,
-      fix: "Make `vitehub({ host })` and the `VITEHUB_HOST` variable name the same host, or remove one of them.",
-    },
-    VITE_HUB_R0081: {
-      ...dynamicError,
-      fix: "Remove `nitro.preset` from the config. ViteHub sets the Nitro preset from `vitehub({ host })`.",
-    },
-    VITE_HUB_R0082: {
-      ...dynamicError,
-      fix: "Unset the `NITRO_PRESET` or `SERVER_PRESET` variable that the message names, or set `vitehub({ host })` to the host that it selects.",
-    },
-    VITE_HUB_R0083: {
-      ...dynamicError,
-      fix: "Remove the `nitro.preset` that the config or another plugin sets. ViteHub sets the Nitro preset from `vitehub({ host })`.",
-    },
-    VITE_HUB_R0084: {
-      ...dynamicError,
-      fix: "Choose a Blob store that works on this host, such as `blob: { driver: \"s3\" }` in `vitehub()`, or set `blob: false`.",
-    },
-    VITE_HUB_R0085: {
-      ...dynamicError,
-      fix: "Pass an options object to `vitehub()`, such as `vitehub({ host: \"node\" })`, or call `vitehub()` with no argument.",
-    },
-    VITE_HUB_R0087: {
-      ...dynamicError,
-      fix: "Remove `agent.runtime: \"deno\"` from `vitehub()` to run Agents in the Nitro server of the Deno host, or deploy the Deno Agent runtime to another host.",
-    },
-    VITE_HUB_R0089: {
-      ...dynamicError,
-      fix: "Set `driver` for the production build, such as `email: { driver: \"resend\" }` in `vitehub()`. Use `driver: \"log\"` to send no email, or build for `host: \"cloudflare\"`.",
-    },
-    VITE_HUB_B0009: {
-      ...dynamicError,
-      fix: "Check where the preset is set: `nitro.preset` in `nuxt.config.ts`, the Nuxt CLI `--preset` or `--target` flag, or the `NITRO_PRESET` or `SERVER_PRESET` environment variable. Change or remove that preset setting, or set `vitehub.host` in `nuxt.config.ts` to the host that matches the preset.",
-    },
-    VITE_HUB_B0011: {
-      ...dynamicError,
-      fix: "Remove `env.projectRoot` from the ViteHub options, or set it to the project root of the Env Vite plugin.",
-    },
-    VITE_HUB_B0012: {
-      ...dynamicError,
-      fix: "Run `pnpm add evlog` in your app, or remove `observability` from `vitehub()`.",
-    },
-    VITE_HUB_B0013: {
-      ...dynamicError,
-      fix: "Add a Database Definition in `server/databases/` or set `database: true` in `vitehub()`, remove `database: false` if the app sets it, or remove the Database import that the message names.",
-    },
-    VITE_HUB_B0015: {
-      ...dynamicError,
-      fix: "Set `agent.invocations.retention` in `vitehub()` to limits such as `{ maxAge: \"14d\", maxRecords: 10000 }`, or `false` for no limit.",
-    },
-    VITE_HUB_B0016: {
-      ...dynamicError,
-      fix: "Use `retention.maxAge` or `retention.maxRecords`, or set `agent.invocations.databaseUrl` to a local SQLite file, such as `file:.data/invocations.sqlite`.",
-    },
-    VITE_HUB_B0018: {
-      ...dynamicError,
-      fix: "Remove `database: false` from `vitehub()`, or set `comments: false`.",
-    },
-    VITE_HUB_B0019: {
-      ...dynamicError,
-      fix: "Remove the file that the message names, or remove `comments: false` from `vitehub()`.",
-    },
-    VITE_HUB_B0021: {
-      ...dynamicError,
-      fix: "Remove `agent.invocations.databaseUrl` to use the D1 binding of the default Database, or set it to a remote libSQL URL.",
-    },
-    VITE_HUB_B0022: {
-      ...dynamicError,
-      fix: "Remove `console.auth` from `vitehub()`, and set the `VITEHUB_CONSOLE_KEY_<NAME>` variable that `vitehub secret console-key` prints.",
-    },
-    VITE_HUB_B0023: {
-      ...dynamicError,
-      fix: "Follow the steps in the error message to run your Nuxt server with Nitro 3.",
-    },
+    VITE_HUB_R0052: withFix("Pass the `cursor` of the last `vitehub search query` result with the same search, or omit `cursor` to read the first page. A 409 means that the results changed after that cursor, so start again without it."),
+    VITE_HUB_R0053: withFix("Pass an Agent name of at most 512 characters, as `vitehub agent list` shows it, to `--agent` of `vitehub agent invocations capabilities`."),
+    VITE_HUB_R0054: withFix("Pass an Invocation id that `vitehub agent invocations list` shows. The journal removes old Invocations after its retention limit. On Vercel and Deno the default journal is a local file in one function instance, so other instances do not find its Invocations: set VITEHUB_AGENT_INVOCATIONS_DATABASE_URL to a remote libSQL URL in the host environment."),
+    VITE_HUB_R0058: withFix("Pass the `cursor` from the previous `invocations.list` Console RPC result without changes, or omit `cursor` to read the first page."),
+    VITE_HUB_R0059: withFix("Pass at most 100 Invocation ids in the `id` list of `invocations.list`, and split a longer list into several calls."),
+    VITE_HUB_R0060: withFix("Pass an Agent name of at most 512 characters, as `vitehub agent list` shows it, to `--agent` of `vitehub agent invocations list`."),
+    VITE_HUB_R0061: withFix("Pass `capability` and `triggeredBy` values of at most 512 characters to `invocations.list` (`vitehub agent invocations list`)."),
+    VITE_HUB_R0062: withFix("Pass a whole number of 1 or more as `limit` to `invocations.list` (`vitehub agent invocations list --limit`)."),
+    VITE_HUB_R0063: withFix("If you turned off the `agents` Console section, enable it. If the app has no Agent Definition, add one in `server/agents/support.ts` and set `agent` in `vitehub()` or in the `vitehub` key of `nuxt.config.ts`. To read a journal file without a server, run `vitehub agent invocations list --database .vitehub/data/agent-invocations.sqlite`."),
+    VITE_HUB_R0070: withFix("Pass an Agent name of at most 512 characters, as `vitehub agent list` shows it, to `--agent` of `vitehub agent usage`."),
+    VITE_HUB_R0071: withFix("Pass `--window` as 24h, 7d, 14d, 30d, or 90d to `vitehub agent usage`, or omit it to read 30 days."),
+    VITE_HUB_R0072: withFix("Pass `vitehub agent usage` a `--status` of completed, failed, or cancelled, a `--window` of 24h, 7d, 14d, 30d, or 90d, and a `--search` of at most 512 characters."),
+    VITE_HUB_R0073: withFix("Set `vitehub({ publicUrl })` to the public origin of the app, or call `invocationUrl()` while a request runs. With several origins, send the request to one of them."),
+    VITE_HUB_R0074: withFix("Pass `invocationUrl()` an Invocation with a string `agentName` and `id`, such as the current Invocation of the handler."),
+    VITE_HUB_B0001: withFix("Reinstall the project dependencies, so that the `vite-hub` package has its Console runtime files, then build again."),
+    VITE_HUB_B0004: withFix("Set `console` in `vitehub()` to `true`, `false`, or an object such as `{ authorize: \"./server/console-authorize.ts\", impersonation: true, sections: { content: false } }`."),
+    VITE_HUB_B0005: withFix("Add server/auth.ts with the admin plugin of Better Auth, and remove `auth: false` from `vitehub()` if it is there. Or remove `console.impersonation`."),
+    VITE_HUB_R0075: withFix("Set `blob: true` in `vitehub()`, and on a host without its own Blob storage also choose a store, such as `blob: { driver: \"s3\" }`. Or remove the Blob import and the Blob Capabilities from the app."),
+    VITE_HUB_R0076: withFix("Set `vitehub({ name })` to a name that has at least one letter or digit, such as `name: \"shop\"`."),
+    VITE_HUB_R0077: withFix("Set `WRANGLER_CI_OVERRIDE_NAME` to a name that has at least one letter or digit, or unset it."),
+    VITE_HUB_R0078: withFix("Make `vitehub({ name })` and `WRANGLER_CI_OVERRIDE_NAME` the same name, or remove one of them."),
+    VITE_HUB_R0079: withFix("Set `blob: true` in `vitehub()`, or remove the Blob import that the message names."),
+    VITE_HUB_R0080: withFix("Make `vitehub({ host })` and the `VITEHUB_HOST` variable name the same host, or remove one of them."),
+    VITE_HUB_R0081: withFix("Remove `nitro.preset` from the config. ViteHub sets the Nitro preset from `vitehub({ host })`."),
+    VITE_HUB_R0082: withFix("Unset the `NITRO_PRESET` or `SERVER_PRESET` variable that the message names, or set `vitehub({ host })` to the host that it selects."),
+    VITE_HUB_R0083: withFix("Remove the `nitro.preset` that the config or another plugin sets. ViteHub sets the Nitro preset from `vitehub({ host })`."),
+    VITE_HUB_R0084: withFix("Choose a Blob store that works on this host, such as `blob: { driver: \"s3\" }` in `vitehub()`, or set `blob: false`."),
+    VITE_HUB_R0085: withFix("Pass an options object to `vitehub()`, such as `vitehub({ host: \"node\" })`, or call `vitehub()` with no argument."),
+    VITE_HUB_R0087: withFix("Remove `agent.runtime: \"deno\"` from `vitehub()` to run Agents in the Nitro server of the Deno host, or deploy the Deno Agent runtime to another host."),
+    VITE_HUB_R0089: withFix("Set `driver` for the production build, such as `email: { driver: \"resend\" }` in `vitehub()`. Use `driver: \"log\"` to send no email, or build for `host: \"cloudflare\"`."),
+    VITE_HUB_B0009: withFix("Check where the preset is set: `nitro.preset` in `nuxt.config.ts`, the Nuxt CLI `--preset` or `--target` flag, or the `NITRO_PRESET` or `SERVER_PRESET` environment variable. Change or remove that preset setting, or set `vitehub.host` in `nuxt.config.ts` to the host that matches the preset."),
+    VITE_HUB_B0011: withFix("Remove `env.projectRoot` from the ViteHub options, or set it to the project root of the Env Vite plugin."),
+    VITE_HUB_B0012: withFix("Run `pnpm add evlog` in your app, or remove `observability` from `vitehub()`."),
+    VITE_HUB_B0013: withFix("Add a Database Definition in `server/databases/` or set `database: true` in `vitehub()`, remove `database: false` if the app sets it, or remove the Database import that the message names."),
+    VITE_HUB_B0015: withFix("Set `agent.invocations.retention` in `vitehub()` to limits such as `{ maxAge: \"14d\", maxRecords: 10000 }`, or `false` for no limit."),
+    VITE_HUB_B0016: withFix("Use `retention.maxAge` or `retention.maxRecords`, or set `agent.invocations.databaseUrl` to a local SQLite file, such as `file:.data/invocations.sqlite`."),
+    VITE_HUB_B0018: withFix("Remove `database: false` from `vitehub()`, or set `comments: false`."),
+    VITE_HUB_B0019: withFix("Remove the file that the message names, or remove `comments: false` from `vitehub()`."),
+    VITE_HUB_B0021: withFix("Remove `agent.invocations.databaseUrl` to use the D1 binding of the default Database, or set it to a remote libSQL URL."),
+    VITE_HUB_B0022: withFix("Remove `console.auth` from `vitehub()`, and set the `VITEHUB_CONSOLE_KEY_<NAME>` variable that `vitehub secret console-key` prints."),
+    VITE_HUB_B0023: withFix("Follow the steps in the error message to run your Nuxt server with Nitro 3."),
     VITE_HUB_CONSOLE_ACCESS_HANDLER_INVALID: {
       why: "[vitehub] withConsoleAccess() requires a handler function.",
       fix: "Pass the route handler function as the first argument of `withConsoleAccess(handler, { section })`.",
@@ -610,10 +379,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "[vitehub] --timeout must be a positive number of milliseconds.",
       fix: "Pass `--timeout` to `vitehub sandbox check` as a whole number of milliseconds greater than 0, such as `--timeout 25000`.",
     },
-    VITE_HUB_SANDBOX_DRIVER_HOST_UNSUPPORTED: {
-      ...dynamicError,
-      fix: "Remove `driver` to use the Sandbox of the host, use `sandbox: { tasks: { driver: \"vercel\" } }` with Vercel credentials, or use the host that the driver names: `cloudflare` for Cloudflare Sandbox, `node` for the container Sandbox.",
-    },
+    VITE_HUB_SANDBOX_DRIVER_HOST_UNSUPPORTED: withFix("Remove `driver` to use the Sandbox of the host, use `sandbox: { tasks: { driver: \"vercel\" } }` with Vercel credentials, or use the host that the driver names: `cloudflare` for Cloudflare Sandbox, `node` for the container Sandbox."),
     VITE_HUB_SECURITY_HEADER_INVALID: {
       why: ({ name }: { name: string }) => `\`security.headers\` sets ${name}, which is not a valid header name, or its value has a line break or a character that a header cannot hold.`,
       fix: "Use a header name such as `X-Robots-Tag`, and a value on one line. Use `false` to remove a default header.",

@@ -17,6 +17,15 @@ function transform(id: string): string {
 }
 
 describe("standaloneUI()", () => {
+  it("ships the dropdown and both thread action icons", () => {
+    const load = standaloneUI().load as { handler(id: string): string };
+    const parts = load.handler("\0vitehub-ui-standalone-components");
+    expect(parts).toMatch(/export \{[^}]*ViteHubDropdownMenu[^}]*\} from .*parts\.ts/);
+    const icons = load.handler("\0virtual:vitehub-ui-icons");
+    expect(icons).toContain('"i-lucide-ellipsis"');
+    expect(icons).toContain('"i-lucide-link"');
+  });
+
   it.each(["", "?inline"])("drops the Chat and terminal styles from the stylesheet imported as %j", (query) => {
     const css = transform(`${stylesheet}${query}`);
     expect(css).not.toContain("comark-chat/style.css");

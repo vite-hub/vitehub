@@ -95,11 +95,12 @@ export function createInvocationRuntimeContext<TRuntimeConfig extends AgentRunti
     ? { ...hostCapabilities, ...callerContext?.capabilities }
     : callerContext?.capabilities
   const hostWaitUntil = schedule?.waitUntil ?? callerContext?.waitUntil
+  // SAFETY: The caller's Runtime Context carries the runtime config of the Agent it runs.
+  const runtimeConfig = callerContext?.runtimeConfig as TRuntimeConfig | undefined
   const runtime = createRuntimeContext({
     ...callerContext,
     ...(capabilities ? { capabilities } : {}),
-    // SAFETY: The caller's Runtime Context carries the runtime config of the Agent it runs.
-    runtimeConfig: callerContext?.runtimeConfig as TRuntimeConfig | undefined,
+    runtimeConfig,
     runtime: callerContext?.runtime || "unknown",
     run: {
       ...callerContext?.run,
@@ -111,8 +112,7 @@ export function createInvocationRuntimeContext<TRuntimeConfig extends AgentRunti
     context: {
       ...callerContext,
       ...(capabilities ? { capabilities } : {}),
-      // SAFETY: The caller's Runtime Context carries the runtime config of the Agent it runs.
-      runtimeConfig: callerContext?.runtimeConfig as TRuntimeConfig | undefined,
+      runtimeConfig,
       memo: runtime.memo,
       run: runtime.run,
       runtime: runtime.runtime,

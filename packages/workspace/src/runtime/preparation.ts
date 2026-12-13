@@ -109,7 +109,9 @@ export function createWorkspacePreparation<Name extends WorkspaceName = Workspac
     try {
       options.onStateChange?.(state)
     }
-    catch {}
+    catch {
+      // State listener failures must not interrupt workspace preparation.
+    }
     return state
   }
 

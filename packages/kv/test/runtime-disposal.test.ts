@@ -5,11 +5,13 @@ import { afterEach, expect, it, vi } from "vitest"
 import memoryDriver from "unstorage/drivers/memory"
 
 import { disposeKVStores, kv } from "../src/index.ts"
+import createUpstashKVDriver from "../src/runtime/upstash-driver.ts"
 
 const fixture = vi.hoisted(() => ({
   base: `${process.env.TMPDIR || "/tmp"}/vitehub-kv-disposal-${process.pid}-${Date.now()}`,
   opened: [] as Dir[],
   beforeOpen: undefined as (() => Promise<void>) | undefined,
+  createUpstash: vi.fn(),
   dispose: vi.fn(),
 }))
 vi.mock("#vitehub/kv/config", () => ({
@@ -36,6 +38,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 })
 vi.mock("unstorage/drivers/upstash", () => ({
   default: () => {
+    fixture.createUpstash()
     const driver = memoryDriver()
     return {
       ...driver,
@@ -54,6 +57,7 @@ afterEach(async () => {
   fixture.beforeOpen = undefined
   await disposeKVStores()
   vi.useRealTimers()
+  fixture.createUpstash.mockClear()
   fixture.dispose.mockReset()
   fixture.opened.length = 0
   await rm(fixture.base, { recursive: true, force: true })
@@ -85,6 +89,14 @@ it("releases public KV listings for every cached store and allows fresh use", as
   }
   expect((await kv.list({ limit: 1, cursor: page?.cursor ?? undefined }))[0]).toMatchObject({ code: "KV_INVALID_CURSOR", why: "The list cursor has expired." })
   expect((await kv.list({ limit: 1 }))[1]?.cursor).toBeDefined()
+})
+
+it("does not initialize the Upstash provider when disposing an unused driver", async () => {
+  const driver = createUpstashKVDriver({ driver: "upstash", base: "vitehub:kv:unused", url: "https://example.com", token: "test" })
+
+  await driver.dispose?.()
+
+  expect(fixture.createUpstash).not.toHaveBeenCalled()
 })
 
 it("reports provider disposal failures after releasing other cached stores", async () => {

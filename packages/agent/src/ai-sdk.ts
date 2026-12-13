@@ -453,7 +453,9 @@ async function resolveModelAttachments(messages: Message[], options: AiSdkAttach
           const resolved = await resolveModelAttachmentPart(part, remainingBytes)
           remainingBytes -= resolved.byteLength
           resolvedParts.set(part, resolved.part)
-        } catch {}
+        } catch {
+          continue
+        }
       }
     }
   }

@@ -792,6 +792,8 @@ describe("ViteHub Nuxt integration", () => {
       ["vite-hub/ui", "@vite-hub/ui"],
       ["vite-hub/ui/headless", "@vite-hub/ui"],
       ["vite-hub/ui/styles.css", "@vite-hub/ui"],
+      ["vite-hub/ui/styles/core.css", "@vite-hub/ui"],
+      ["vite-hub/ui/styles/comments.css", "@vite-hub/ui"],
       ["vite-hub/presets/babysitter/server", "@vite-hub/presets"],
       ["vite-hub/shell", "@vite-hub/shell"],
       ["vite-hub/shell/workspace", "@vite-hub/shell"],
@@ -1242,6 +1244,7 @@ describe("ViteHub Nuxt integration", () => {
       "vite-hub/console-operation-features",
       "vite-hub/nitro-optional-peers",
       "vite-hub/nitro-h3",
+      "vitehub-file-url",
       "vite-hub/nitro-cache-bypass",
       "existing-nitro-plugin",
       "vite-hub/nuxt-runtime-resolver:@vite-hub/kv/vite",
@@ -4158,6 +4161,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
           expect.objectContaining({ name: "vite-hub/console-operation-features" }),
           expect.objectContaining({ name: "vite-hub/nitro-optional-peers" }),
           expect.objectContaining({ name: "vite-hub/nitro-h3" }),
+          expect.objectContaining({ name: "vitehub-file-url" }),
           expect.objectContaining({ name: "vite-hub/nitro-cache-bypass" }),
           expect.objectContaining({ name: "builtin:vite-import-glob" }),
           expect.objectContaining({ name: "vite-hub/nitro-raw-imports" }),
@@ -4402,6 +4406,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     )
   })
 
+  const generatedTypes = { path: resolve(tmp, "vitehub-nuxt/.vitehub/types.d.ts") }
   const serverImportTypes = { path: expect.stringMatching(/\.nuxt\/types\/server-imports\.d\.ts$/) }
 
   it("adds scoped Workers types to the app and full Workers types to Nitro", async () => {
@@ -4414,7 +4419,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     expect(runPrepareTypesHook()).toEqual({
       references: [{ path: appTypes }],
       sharedReferences: [{ path: appTypes }, serverImportTypes],
-      serverReferences: [{ path: expect.stringMatching(/cloudflare-types\.d\.ts$/) }],
+      serverReferences: [{ path: expect.stringMatching(/cloudflare-types\.d\.ts$/) }, generatedTypes],
       tsConfig: appConfig,
       sharedTsConfig: appConfig,
     })
@@ -4432,7 +4437,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       await viteHubNuxtModule({ host: "cloudflare" }, nuxt)
 
       const workers = { path: expect.stringMatching(/cloudflare-workers\.d\.ts$/) }
-      expect(runPrepareTypesHook()).toEqual({ references: [workers], sharedReferences: [workers, serverImportTypes], serverReferences: [workers], tsConfig: {}, sharedTsConfig: {} })
+      expect(runPrepareTypesHook()).toEqual({ references: [workers], sharedReferences: [workers, serverImportTypes], serverReferences: [workers, generatedTypes], tsConfig: {}, sharedTsConfig: {} })
     }
     finally {
       vi.mocked(isPackageInstalled).mockImplementation(installed)
@@ -4444,7 +4449,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
 
     await viteHubNuxtModule({ host: "node" }, nuxt)
 
-    expect(runPrepareTypesHook()).toEqual({ references: [], sharedReferences: [serverImportTypes], serverReferences: [], tsConfig: {}, sharedTsConfig: {} })
+    expect(runPrepareTypesHook()).toEqual({ references: [], sharedReferences: [serverImportTypes], serverReferences: [generatedTypes], tsConfig: {}, sharedTsConfig: {} })
   })
 
   it("loads shared Nitro declarations from the custom types directory", async () => {
@@ -5400,6 +5405,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       { from: "vite-hub/agent/vue", name: "useChat" },
       { from: "vite-hub/source/client", name: "useCollection" },
       { from: "vite-hub/choices/vue", name: "useChoices" },
+      { from: "vite-hub/compress/vue", name: "useUrlState" },
       { from: "vite-hub/forms/vue", name: "useFormAction" },
       { from: "vite-hub/forms/formisch", name: "useFormSubmit" },
       { from: "vite-hub/device/vue", name: "useStoredData" },
@@ -5448,6 +5454,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     expect(await withBlob.vueImports()).toEqual([
       { from: "vite-hub/source/client", name: "useCollection" },
       { from: "vite-hub/choices/vue", name: "useChoices" },
+      { from: "vite-hub/compress/vue", name: "useUrlState" },
       { from: "vite-hub/forms/vue", name: "useFormAction" },
       { from: "vite-hub/forms/formisch", name: "useFormSubmit" },
       { from: "vite-hub/device/vue", name: "useStoredData" },
@@ -5458,7 +5465,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       { from: "vite-hub/blob/vue", name: "useMultipartUpload" },
       { from: "vite-hub/blob/vue", name: "useUpload" },
     ])
-    expect(await withoutBlob.vueImports()).toEqual([{ from: "vite-hub/source/client", name: "useCollection" }, { from: "vite-hub/choices/vue", name: "useChoices" }, { from: "vite-hub/forms/vue", name: "useFormAction" }, { from: "vite-hub/forms/formisch", name: "useFormSubmit" }, { from: "vite-hub/device/vue", name: "useStoredData" }, { from: "vite-hub/device/vue", name: "useStoredFetch" }, { from: "vite-hub/device", name: "setDeviceAccount" }, { from: "vite-hub/device", name: "clearDevice" }, { from: "vite-hub/device", name: "inspectDevice" }])
+    expect(await withoutBlob.vueImports()).toEqual([{ from: "vite-hub/source/client", name: "useCollection" }, { from: "vite-hub/choices/vue", name: "useChoices" }, { from: "vite-hub/compress/vue", name: "useUrlState" }, { from: "vite-hub/forms/vue", name: "useFormAction" }, { from: "vite-hub/forms/formisch", name: "useFormSubmit" }, { from: "vite-hub/device/vue", name: "useStoredData" }, { from: "vite-hub/device/vue", name: "useStoredFetch" }, { from: "vite-hub/device", name: "setDeviceAccount" }, { from: "vite-hub/device", name: "clearDevice" }, { from: "vite-hub/device", name: "inspectDevice" }])
   })
 
   describe("WebContainer", () => {

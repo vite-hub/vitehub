@@ -8,9 +8,9 @@ icon: i-lucide-circle-alert
 
 ## What a stored copy is not
 
-- **Not confidential.** IndexedDB is not encrypted for your app. Anyone who can use the browser profile, browser extensions, and malware on the computer can read the copies. Do not store secrets, tokens, or data that must not stay on the device.
-- **Not private on a shared computer.** When the next person opens the app, the first render shows the copies of the last account. They go away when your app calls `setDeviceAccount()` with the new account. Call `setDeviceAccount(null)` on a sign-out, so the copies go at that time. With ViteHub Auth in Nuxt, the module does both.
-- **Not access.** A stored copy only changes what the screen shows first. Your server still checks every request, and the loader asks it each time.
+- **Not confidential.** IndexedDB is not encrypted. Anyone with access to the browser profile, extensions, or local malware can read stored copies. Never store secrets or tokens.
+- **Not private on a shared computer.** The next visitor can see the previous account's copies on first render until your app sets the account. In a custom sign-out handler, await `setDeviceAccount(null)` and check its `[error, undefined]` result before navigating. IndexedDB deletion is asynchronous and can fail. ViteHub Auth in Nuxt sets the account and clears it on sign-out.
+- **Not authorization.** Stored copies only control initial display. Your server still verifies every request on each load.
 
 ## Limits
 

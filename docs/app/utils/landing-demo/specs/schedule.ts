@@ -8,12 +8,12 @@ const spec: CodeResultSpec = {
   "files": [
     {
       "path": "server/schedules/daily-report.ts",
-      "code": "import { defineSchedule } from 'vite-hub/schedule'\n\n// Runs every day at 08:00 UTC.\nexport default defineSchedule({\n  cron: '0 8 * * *',\n  run({ scheduledAt }) {\n    console.log('Report for', scheduledAt.toISOString())\n  },\n})"
+      "code": "import { defineSchedule } from 'vite-hub/schedule'\n\nexport default defineSchedule({\n  cron: '0 8 * * *',\n  run({ scheduledAt }) {\n    console.log('Report for', scheduledAt.toISOString())\n  },\n})"
     }
   ],
   "config": {
-    "nuxt": "export default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n  vitehub: {\n    host: 'node',\n    // Keeps Schedule Run history across restarts\n    kv: true,\n    // Checks for due schedules every minute\n    schedule: true,\n  },\n})",
-    "vite": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig({\n  plugins: [\n    vitehub({\n      host: 'node',\n      // Keeps Schedule Run history across restarts\n      kv: true,\n      // Checks for due schedules every minute\n      schedule: true,\n    }),\n  ],\n})"
+    "nuxt": "export default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n  vitehub: { host: 'node', kv: true, schedule: true },\n})",
+    "vite": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig({\n  plugins: [vitehub({ host: 'node', kv: true, schedule: true })],\n})"
   },
   "code": [
     {

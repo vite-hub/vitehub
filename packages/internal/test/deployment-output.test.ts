@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process"
 import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
 import { dirname, join, relative } from "node:path"
 import { tmpdir } from "node:os"
+import { runInNewContext } from "node:vm"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -371,6 +372,7 @@ describe("provider deployment outputs", () => {
     ["a Map", new Map([["binding", "SETTINGS"]])],
     ["a class instance", new class ProviderConfig { binding = "SETTINGS" }()],
     ["a nested non-plain object", { binding: new Date("2026-01-01") }],
+    ["an array subclass from another realm", runInNewContext("({ routes: new (class Routes extends Array {})() })")],
   ])("rejects provider config containing %s", async (_label, wranglerConfig) => {
     const rootDir = await createTempProject()
     const { writeCloudflareWranglerConfig } = await import("../src/build/cloudflare.ts")
@@ -378,6 +380,15 @@ describe("provider deployment outputs", () => {
     await expect(writeCloudflareWranglerConfig({ rootDir, wranglerConfig })).rejects.toThrow(
       "[vitehub] Provider output config must be a JSON object.",
     )
+  })
+
+  it("accepts provider config from another JavaScript realm", async () => {
+    const rootDir = await createTempProject()
+    const { createDefaultCloudflareOutputRoot, writeCloudflareWranglerConfig } = await import("../src/build/cloudflare.ts")
+
+    await writeCloudflareWranglerConfig({ rootDir, wranglerConfig: runInNewContext('({ name: "app", routes: [{ pattern: "a.test" }] })') })
+
+    await expect(readFile(join(createDefaultCloudflareOutputRoot(rootDir), "wrangler.json"), "utf8").then(JSON.parse)).resolves.toMatchObject({ name: "app", routes: [{ pattern: "a.test" }] })
   })
 
   it("accepts provider config with ordinary and null-prototype records", async () => {

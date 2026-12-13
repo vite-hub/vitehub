@@ -268,11 +268,11 @@ async function startContainer(
         secrets.push({ hosts: credential.hosts, name: credential.name, placeholder });
         env[credential.name] = placeholder;
       }
-      const brokerEnvironment: Record<string, string> = {
+      const brokerEnvironment = {
         VITEHUB_BROKER_ADDON: containerBrokerAddon,
         VITEHUB_BROKER_RULES: JSON.stringify({ allow: options.egress.allow, policy: options.egress.policy, secrets }),
         ...secretEnvironment,
-      };
+      } satisfies Record<string, string>;
       await required(docker([
         "run", "-d", "--name", broker, "--label", label, "--label", owner, "--network", "bridge",
         "--user", "mitmproxy", "--security-opt", "no-new-privileges:true",

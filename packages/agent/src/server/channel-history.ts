@@ -27,6 +27,7 @@ import { attachmentStringBytes, isAttachmentBlob, isUint8ArrayValue } from "../m
 import type { ViteAgentRouteRuntimeContext } from "./route-runtime.ts"
 import type { AgentChannelHistory, AgentChannelHistoryQuery, AgentChatOptions, AgentHostIdentity, AgentInput } from "../types.ts"
 import { type ChannelConversationInvocation, type ChannelConversationMessage, type ChannelTranscriptEntry, stripChannelModelHeader } from "../internal/channel-conversation.ts"
+import { bytesToBase64 } from "../internal/base64.ts"
 import { isoDate, objectWithoutUndefined } from "./chat-messages.ts"
 
 export function createJsonErrorResponse(status: number, message: string): Response {
@@ -60,14 +61,6 @@ export function effectiveTranscripts(options: AgentChatOptions | undefined, stat
 /** The name that identifies this Agent's Invocations. It matches the name of the Invocation journal. */
 export function routeAgentInvocationName(agent: AgentInput<ViteAgentRouteRuntimeContext>, identity: AgentHostIdentity | undefined): string | undefined {
   return (isRuntimeRecord(agent) && typeof agent.name === "string" && agent.name) || identity?.name
-}
-
-function historyBytesToBase64(data: Uint8Array): string {
-  let binary = ""
-  for (let offset = 0; offset < data.length; offset += 0x8000) {
-    binary += String.fromCharCode(...data.subarray(offset, offset + 0x8000))
-  }
-  return btoa(binary)
 }
 
 export const channelHistoryAttachmentMaxBytes: number = 25 * 1024 * 1024
@@ -185,35 +178,28 @@ async function channelHistoryAttachment(
     return unavailable()
   }
   const maxBytes = Math.min(channelHistoryAttachmentMaxBytes, budget.remaining)
-  let data: unknown = typeof resolved.size === "number" && resolved.size > maxBytes ? undefined : resolved.data
-  if (isAttachmentBlob(data)) {
-    const blob = isAttachmentBlob(data) ? data : undefined
-    if (blob && blob.size <= maxBytes) {
-      try {
-        // SAFETY: The helper binds the native arrayBuffer method to a branded Blob.
-        data = new Uint8Array(await boundedChannelHistoryOperation(() => blob.arrayBuffer(), signal) as ArrayBuffer)
-      } catch {
-        data = undefined
-      }
-    } else data = undefined
+  const readBlobBytes = async (candidate: unknown): Promise<unknown> => {
+    if (!isAttachmentBlob(candidate)) return candidate
+    if (candidate.size > maxBytes) return undefined
+    try {
+      // SAFETY: The helper binds the native arrayBuffer method to a branded Blob.
+      return new Uint8Array(await boundedChannelHistoryOperation(() => candidate.arrayBuffer(), signal) as ArrayBuffer)
+    }
+    catch {
+      return undefined
+    }
   }
+  let data: unknown = typeof resolved.size === "number" && resolved.size > maxBytes ? undefined : resolved.data
+  data = await readBlobBytes(data)
   const boundedLazySize = typeof resolved.size === "number" && Number.isFinite(resolved.size) && resolved.size >= 0 && resolved.size <= maxBytes
   if (!data && resolved.fetchData && boundedLazySize) {
     try {
       data = await boundedChannelHistoryOperation(() => resolved.fetchData!(), signal)
-    } catch {}
+    } catch {
+      data = undefined
+    }
   }
-  if (isAttachmentBlob(data)) {
-    const blob = isAttachmentBlob(data) ? data : undefined
-    if (blob && blob.size <= maxBytes) {
-      try {
-        // SAFETY: The helper binds the native arrayBuffer method to a branded Blob.
-        data = new Uint8Array(await boundedChannelHistoryOperation(() => blob.arrayBuffer(), signal) as ArrayBuffer)
-      } catch {
-        data = undefined
-      }
-    } else data = undefined
-  }
+  data = await readBlobBytes(data)
   let bytes: Uint8Array | undefined
   try {
     if (typeof data === "string") {
@@ -221,11 +207,13 @@ async function channelHistoryAttachment(
       const byteLength = channelHistoryStringByteLength(data, mediaType)
       bytes = byteLength !== undefined && byteLength <= maxBytes ? attachmentStringBytes(data, mediaType) : undefined
     } else bytes = channelHistoryAttachmentBytes(data)
-  } catch {}
+  } catch {
+    bytes = undefined
+  }
   const boundedBytes = bytes && bytes.byteLength <= maxBytes ? bytes : undefined
   if (boundedBytes) budget.remaining -= boundedBytes.byteLength
   return objectWithoutUndefined({
-    data: boundedBytes ? historyBytesToBase64(boundedBytes) : undefined,
+    data: boundedBytes ? bytesToBase64(boundedBytes) : undefined,
     fetchMetadata: resolved.fetchMetadata,
     height: resolved.height,
     mimeType: resolved.mimeType,
@@ -446,13 +434,17 @@ export async function createCollectionChannelHistoryResponse(
       const value = history.key(item)
       if (typeof value === "string") key = value
     }
-    catch {}
+    catch {
+      console.warn("[vitehub] Could not extract a key from a Channel history item.")
+    }
     if (history.thread) {
       try {
         const value = history.thread(item)
         if (typeof value === "string") thread = value
       }
-      catch {}
+      catch {
+        console.warn("[vitehub] Could not extract a thread from a Channel history item.")
+      }
     }
     if (threadId && thread !== threadId) continue
     items.push({ key, ...(thread !== undefined ? { thread } : {}), item })

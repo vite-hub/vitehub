@@ -158,11 +158,11 @@ export function toAgentAdapterRunContext<
   return {
     ...context,
     instructions: context.instructions,
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+    // SAFETY: Model execution instrumentation is type-erased across generic runtime config at the adapter boundary.
     modelExecutionInstrumentation: context.modelExecutionInstrumentation as never,
     nativeStructuredOutput: !context.outputRenderers.length && !context.finalOutputRenderers.length,
     runtime: context.runtimeContext,
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+    // SAFETY: The invocation workspace matches the declared WorkspaceName facade.
     workspace: context.workspace as ReadonlyWorkspaceFacade<WorkspaceName> | undefined,
   }
 }

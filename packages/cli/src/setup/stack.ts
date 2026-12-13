@@ -96,6 +96,7 @@ export async function deriveSetupStack(project: SetupProject, status: SetupStatu
     }
     if (enabled === "unknown" && site && !site.spread) omits.push({ path: id, reason: "unresolved-feature" })
     if (enabled !== "on") continue
+    if (id === "cms" && status.features.some(item => item.id === "content" && item.enabled === "on")) continue
     if (support.level === "unsupported") {
       omits.push({ path: id, reason: "unsupported-feature" })
       continue

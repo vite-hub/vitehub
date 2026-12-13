@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { parseAst } from "vite"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { VITEHUB_NITRO_CONFIG_CONTEXT } from "@vite-hub/internal/build/vite"
+import { features } from "@vite-hub/internal/features"
 import { startViteHubHints, VITEHUB_NUXT_HINTS } from "@vite-hub/internal/hints"
 
 import { files, glob } from "../../src/index.ts"
@@ -70,6 +71,25 @@ describe("glob() patterns", () => {
 })
 
 describe("glob() bundled by the build", () => {
+  it.each(["docs", "handbook"])("bundles and reads the %s starter before its Markdown directory exists", async (name) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-source-starter-"))
+    tempDirs.push(root)
+    const code = features.source.definition!.template(name)
+    const [call] = findGlobCalls(parse(code))
+    const input = call?.input
+    if (input === undefined) throw new Error("Expected a literal glob in the Source starter")
+    expect((await collectBundledGlob(input, root)).entries).toEqual({})
+    expect(await glob(input).getKeys({ rootDir: root })).toEqual([])
+
+    await mkdir(join(root, name))
+    await writeFile(join(root, name, "index.md"), "# Home\n")
+    await writeFile(join(root, "outside.md"), "# Outside\n")
+    const { entries, prefix } = await collectBundledGlob(input, root)
+    const disk = await served(glob(input), root)
+    expect(disk).toHaveLength(1)
+    expect(await served(files(entries, { prefix }), "/no-file-system")).toEqual(disk)
+  })
+
   it.each([
     ["a pattern", "content/docs/**/*"],
     ["ignore and prefix", { cwd: "content/docs", include: "**/*", ignore: "guide/draft.md", prefix: "docs" }],

@@ -192,11 +192,15 @@ export function logFailure(failure: Omit<PrimitiveLogEvent, "level" | "withError
       log.warn(failure.message, { [failure.field]: fields })
       return
     }
-    catch {}
+    catch {
+      // Fall through to the bridge event or fallback logger when request logging fails.
+    }
   }
   if (emitLogEvent({ ...failure, fields, level: failure.level ?? "warn" })) return
   try {
     fallback()
   }
-  catch {}
+  catch {
+    // Logging must never throw back into the request path.
+  }
 }

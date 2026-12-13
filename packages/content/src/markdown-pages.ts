@@ -1,5 +1,7 @@
-import { htmlToMarkdown } from "@mdream/js"
+import { ELEMENT_NODE, htmlToMarkdown, NodeEventEnter } from "@mdream/js"
+import { parseHtml } from "@mdream/js/parse"
 import { filterPlugin, isolateMainPlugin } from "@mdream/js/plugins"
+import type { ElementNode } from "@mdream/js"
 
 const excluded = [
   "script",
@@ -26,11 +28,13 @@ function pageTitle(html: string): string | undefined {
 /** The `content` of the `<meta name="robots">` tags of a page, such as `noindex`, or undefined without one. */
 export function robotsMeta(html: string): string | undefined {
   const values: string[] = []
-  for (const [tag] of html.matchAll(/<meta\b[^>]*>/gi)) {
-    if (!/\bname\s*=\s*["']?robots["'\s/>]/i.test(tag)) continue
-    const content = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag)
-    const value = (content?.[1] ?? content?.[2])?.trim()
-    if (value) values.push(value)
+  for (const { type, node } of parseHtml(html).events) {
+    if (type !== NodeEventEnter || node.type !== ELEMENT_NODE) continue
+    // SAFETY: mdream emits ElementNode for the ELEMENT_NODE discriminator.
+    const element = node as ElementNode
+    if (element.name !== "meta" || element.attributes.name?.trim().toLowerCase() !== "robots") continue
+    const value = element.attributes.content?.replace(/[\t\n\f\r ]+/g, " ").trim()
+    if (value && !Array.from(value).some(character => character === "\0" || character.charCodeAt(0) > 255)) values.push(value)
   }
   return values.length ? values.join(", ") : undefined
 }

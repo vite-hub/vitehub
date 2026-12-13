@@ -1,7 +1,7 @@
 import { durabilityModuleFile } from "@vite-hub/internal/durability"
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { composeNitroCloudflareProviderOutput, contributeCloudflareProviderOutput, finalizeCloudflareQueueConsumers, shouldSkipViteProviderBuild, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
-import { createNoExternalAddition, getDeploymentHost, getResolvedFeatureOptions, hasNitroConfigContext, isServerEnvironment, resolveViteHubProjectRoot, viteHubGeneratedOwner, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { createNoExternalAddition, getDeploymentHost, getResolvedFeatureOptions, hasNitroConfigContext, isServerEnvironment, resolveViteHubProjectRoot, viteHubGeneratedOwner, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS, findDatabasePlugin, type DatabaseVitePlugin } from "@vite-hub/internal/build/vite"
 import type { ViteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
 import { createNitroServerKit, mergeNitroExternal, ownAccessHandlerMeta } from "@vite-hub/internal/nitro-kit"
 import { getHostingProvider, resolveHost, resolveHostPreset } from "@vite-hub/internal/hosting"
@@ -28,7 +28,7 @@ import type { ViteHubHost } from "@vite-hub/internal/deployment"
 import type { ViteHubCliContributor } from "@vite-hub/internal/cli"
 import type { ViteHubInspectionContributor } from "@vite-hub/internal/inspect"
 import type { OperationContributionEntry } from "@vite-hub/internal/operations"
-import type { Plugin, PluginOption, ResolvedConfig, UserConfig } from "vite"
+import type { Plugin, ResolvedConfig, UserConfig } from "vite"
 import { queueErrorDiagnostics } from "./error-diagnostics.ts"
 
 const operationsModule = ownModule(import.meta.url, "operations")
@@ -82,27 +82,6 @@ export interface QueueVitePluginInternalOptions {
 }
 
 const mergeNoExternal = createNoExternalAddition(queuePackageName)
-const databaseVitePluginName = "@vite-hub/database/vite"
-
-interface DatabaseVitePlugin {
-  api?: {
-    getConfig?: () => { databases: Record<string, { dialect?: string } | undefined> } | undefined
-    whenConfigResolved?: () => Promise<void> | undefined
-  }
-}
-
-function findDatabasePlugin(plugins: readonly PluginOption[] | undefined): DatabaseVitePlugin | undefined {
-  for (const plugin of plugins ?? []) {
-    if (Array.isArray(plugin)) {
-      const found = findDatabasePlugin(plugin)
-      if (found) return found
-    }
-    // SAFETY: The plugin name identifies the Database integration, whose `api` has this shape.
-    else if (plugin && typeof plugin === "object" && "name" in plugin && plugin.name === databaseVitePluginName) return plugin as DatabaseVitePlugin
-  }
-  return undefined
-}
-
 function hasPostgresDefaultDatabase(plugin: DatabaseVitePlugin | undefined): boolean {
   return plugin?.api?.getConfig?.()?.databases.default?.dialect === "postgresql"
 }

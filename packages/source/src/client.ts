@@ -3,6 +3,7 @@ import { computed, onScopeDispose, ref, toValue, watch } from "vue"
 
 import type { ComputedRef, MaybeRefOrGetter, Ref } from "vue"
 import type { AnyCollection, CollectionClientItem, CollectionFacets, CollectionPage, CollectionQuery } from "./core/collection.ts"
+import { isCollectionFacets } from "./internal/collection-facets.ts"
 import { encodeCollectionRouteSegment } from "./internal/collection-route.ts"
 import { sourceClientErrorDiagnostics } from "./client-error-diagnostics.ts"
 
@@ -143,20 +144,12 @@ function parseCollectionPage(value: unknown): CollectionPage<unknown> {
   }
   const facets: unknown = Reflect.get(Object(value), "facets")
   if (facets !== undefined) {
-    if (!isFacets(facets)) {
+    if (!isCollectionFacets(facets)) {
       throw sourceClientErrorDiagnostics.SOURCE_R0002({ message: "[vitehub] Collection response facets must map fields to { value, count } lists." })
     }
     page.facets = facets
   }
   return page
-}
-
-function isFacets(value: unknown): value is CollectionFacets {
-  return Object(value) === value && !Array.isArray(value) && Object.values(Object(value)).every(entries =>
-    Array.isArray(entries) && entries.every(entry => Object(entry) === entry
-      && String(Reflect.get(entry, "value")) === Reflect.get(entry, "value")
-      && Number.isSafeInteger(Reflect.get(entry, "count"))
-      && Number(Reflect.get(entry, "count")) >= 0))
 }
 
 function appBaseURL(): string {

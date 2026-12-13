@@ -330,7 +330,9 @@ export async function readSetupProject(root: string, env: NodeJS.ProcessEnv): Pr
           const file = realpathSync(require.resolve(specifier))
           if (!globalCopies.some(dir => file.startsWith(`${dir}${sep}`))) return true
         }
-        catch {}
+        catch {
+          // Package is absent from this project; continue checking other specifiers.
+        }
       }
       return false
     },

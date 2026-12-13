@@ -6,7 +6,7 @@ navigation.order: 5
 icon: i-lucide-cloud-cog
 ---
 
-Webhooks stores each delivery in the Default Database and sends it through the Queue. So a host needs a [Queue provider](/docs/queue/configure) and a SQLite Default Database.
+Webhook Definitions store each delivery in the Default Database and send it through the Queue. So a host needs a [Queue provider](/docs/queue/configure) and a SQLite-compatible Default Database.
 
 ## Host support
 
@@ -16,7 +16,8 @@ Webhooks stores each delivery in the Default Database and sends it through the Q
 | Node, Docker | `local`: jobs on disk, one server process | A SQLite file on a lasting disk, or libSQL such as Turso | Yes |
 | Cloudflare Workers | Cloudflare Queues | Cloudflare D1 | Yes |
 | Vercel | Vercel Queues | libSQL, such as Turso | Yes |
-| Netlify | No Queue provider | | No |
+| Netlify | Netlify Async Workloads | | Not documented for queued Webhooks |
+| Deno | No Queue provider | | No |
 | Node with a Postgres Default Database | `postgres` | Postgres | No. The table needs SQLite. |
 
 In `vite dev`, the Queue follows the delay and retry rules of the build's provider, so a debounce and a retry act as on the host. See [Queue dev delivery](/docs/queue/limits-and-errors#dev-delivery).

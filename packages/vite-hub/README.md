@@ -40,6 +40,7 @@ To install by hand, add the packages in this table before you enable the feature
 | `browser` | `@vite-hub/browser` |
 | `channels` | `@vite-hub/channels`, and `@vite-hub/agent` for built-in adapters from `vite-hub/channels/adapters` |
 | `server/comments.ts` | `@vite-hub/comments` |
+| `compress` | `@vite-hub/compress` |
 | `connections` | `@vite-hub/connections @vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | Console with Agents | `@libsql/client drizzle-orm@1.0.0-rc.6` |
 | `vite-hub/console/ui` | `@vite-hub/ui @json-render/core @json-render/vue @vueuse/core` |
@@ -149,7 +150,7 @@ vitehub({
 
 See [Runtime and host support](https://vitehub.dev/docs/frameworks-hosts/support-matrix) for the providers, limitations, and proof available on each host.
 
-A Database Definition in `server/databases/` turns Database on when `database` is unset. `database: false` keeps it off. With Database off, importing `vite-hub/database` or `@vite-hub/database` fails the build, and `vitehub database` reports that Database is disabled. Pass Database options as `vitehub({ database: { ... } })`. A separate `hubDatabase()` in `plugins` fails the config with `VITE_HUB_DATABASE_PLUGIN_CONFLICT`. To turn Database on without options, set `database: true` to turn Database on explicitly, for example for a Definition in `src/database.ts`.
+A Database Definition in `server/databases/` enables Database automatically when `database` is unset; `database: false` disables it (imports of `vite-hub/database` or `@vite-hub/database` fail the build, and `vitehub database` reports it disabled). Configure options via `vitehub({ database: { ... } })`, or set `database: true` explicitly (for example for `src/database.ts`). Adding `hubDatabase()` manually to `plugins` fails with `VITE_HUB_DATABASE_PLUGIN_CONFLICT`.
 
 If a build reports `INTERNAL_R0002`, the fix names the hosts that provide the capability and tells you how to turn it off or which import to remove. It also lists a driver option when one is available, such as `sandbox: { tasks: { driver: "vercel" } }` on Node or `blob: { driver: "s3", bucket: "my-bucket" }` on Deno.
 
@@ -239,7 +240,9 @@ pnpm vitehub task run db:seed '{"title":"First note"}' --yes
 
 ## Configure TypeScript
 
-Extend `vite-hub/tsconfig` to load ViteHub's generated declarations without adding `.vitehub` to your application `include`. This config requires TypeScript 5.5 or newer.
+In Nuxt, `nuxt prepare` registers request types in the server project even with `database: false`. Use the Node project for scripts that run outside Nitro.
+
+In Vite, extend `vite-hub/tsconfig` to load ViteHub's generated declarations without adding `.vitehub` to your application `include`. This config requires TypeScript 5.5 or newer.
 
 ```json
 {
@@ -374,7 +377,7 @@ The Console route takes only signed requests on `POST /_vitehub/rpc`. Each calle
 
 A call without a signature, with `auth: false` or on a dev server without a `console` option, must come from the app origin, or send `x-vitehub-console: 1` without an `Origin` header, so a foreign page cannot call it without a CORS preflight. Browsers cannot call the Console route from another origin. Each Console operation is one stateless `POST /_vitehub/rpc` request with one birpc call as its JSON body, `{ "m": "<operation>", "a": [input], "t": "q", "i": "<id>" }`, and one birpc reply as its response, so hosts such as Cloudflare Workers can send consecutive calls to different instances. The `project.get` operation (`vitehub project get`) returns `{ protocol: 1, name, vitehub, build, comments, sections, operations }`: the `vite-hub` version, the time and Git commit of the production build, the open Comments count when available, and the installed sections and operations that `authorize` allows for the caller. The Console page also gets `navigation`, the answer of `sections.list`, so it opens a project with one call. It works without Agents. See [Read the project](https://vitehub.dev/docs/console/sections#read-the-project).
 
-[console.vitehub.dev](https://console.vitehub.dev) is the Console app, [`@vite-hub/console`](../console). People sign in with GitHub or a passkey, link apps for their team, and the Console server signs each call with the key of the link. It calls apps from its server, so it cannot open a `vite dev` server on your machine; use the `vitehub` commands there. `hostedConsoleUrl(projectUrl, path)` from `vite-hub/runtime` builds a link to one page of a project, such as `https://console.vitehub.dev/open?project=<app URL>&path=/kv`. The Console opens that page of the app of your team with that URL, or Home when your team has not linked it.
+[console.vitehub.dev](https://console.vitehub.dev) is the Console app, [`@vite-hub/console`](../console). People sign in with GitHub or a passkey, link apps for their team, and the Console server signs each call with the key of the link. It calls apps from its server, so it cannot open a `vite dev` server on your machine; use the `vitehub` commands there. `hostedConsoleUrl(projectUrl, path)` from `vite-hub/runtime` builds a link to one page of a project, such as `https://console.vitehub.dev/open?project=<app URL>&path=/kv`. The Console opens the page in your active team if you can access the app there. Otherwise it switches to the one team that gives you access to that URL. If no team matches or several others match, it opens Home.
 
 Console invocation requests accept a `prompt`, optional `invokerProfileId`, and optional prior `messages`. Use the `ConsoleAgentInvocationInput` type from `vite-hub/console`. History requires valid user or assistant Messages with unique IDs and only text, file, image, or audio parts. The Console rejects tool and approval parts, appends the new user prompt, and starts a new invocation. See the [Console guide](https://vitehub.dev/docs/console/agents#start-agent-invocations) for the access and history contracts.
 

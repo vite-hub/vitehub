@@ -16,6 +16,7 @@ import type { VercelFunctionRuntimePackagesRequest } from "./vercel-runtime-pack
 import type { ProviderDeploymentOutputGeneration, ProviderOutputCatalog as ProviderOutputCatalogType } from "./provider-output-catalog.ts"
 import { internalErrorDiagnostics } from "../error-diagnostics.ts"
 import { invariant, invariantError } from "../invariant.ts"
+import { isPathInside } from "../paths.ts"
 
 export { createDefaultCloudflareOutputRoot } from "./cloudflare.ts"
 export { createDefaultVercelOutputRoot } from "./vercel-config.ts"
@@ -631,12 +632,16 @@ async function writeVercelDeploymentOutput(options: VercelDeploymentOutputOption
     try {
       rmSync(previousOutputRoot, { force: true, recursive: true })
     }
-    catch {}
+    catch {
+      // Best-effort cleanup of the previous output directory after swap.
+    }
     if (replacedExternalStatic) {
       try {
         rmSync(previousStaticOutputDir, { force: true, recursive: true })
       }
-      catch {}
+      catch {
+        // Best-effort cleanup of the previous static directory after swap.
+      }
     }
   }
   catch (error) {
@@ -711,7 +716,9 @@ async function writeNetlifyDeploymentOutput(options: NetlifyDeploymentOutputOpti
   try {
     rmSync(previousOutputRoot, { force: true, recursive: true })
   }
-  catch {}
+  catch {
+    // Best-effort cleanup of the previous output directory after swap.
+  }
 }
 
 async function cleanupCloudflareDeploymentOutput(rootDir: string, cleanupInput: CloudflareProviderDeploymentCleanup | (() => CloudflareProviderDeploymentCleanup | Promise<CloudflareProviderDeploymentCleanup>), signal?: AbortSignal): Promise<void> {
@@ -893,11 +900,6 @@ interface ProviderDeploymentOutputRootTransaction {
   snapshot: (paths: string[], preservedPaths?: string[]) => Promise<void>
 }
 
-function pathContains(parent: string, child: string): boolean {
-  const nested = relative(parent, child)
-  return !nested || (!nested.startsWith(`..${sep}`) && nested !== ".." && !isAbsolute(nested))
-}
-
 async function restoreProviderDeploymentOutputSnapshot(snapshot: ProviderDeploymentOutputSnapshot): Promise<void> {
   if (snapshot.present) await mkdir(dirname(snapshot.path), { recursive: true })
   const restoreRoot = await mkdtemp(resolve(snapshot.present ? dirname(snapshot.path) : tmpdir(), "vitehub-provider-output-restore-"))
@@ -955,7 +957,7 @@ async function withProviderDeploymentOutputRootTransaction<T>(
     async snapshot(paths, preservedPaths = []) {
       const resolvedPreservedPaths = [...new Set(preservedPaths.map(path => resolve(path)))]
       for (const snapshot of snapshots.values()) {
-        const additions = resolvedPreservedPaths.filter(path => path !== snapshot.path && pathContains(snapshot.path, path) && !snapshot.preservedPaths.includes(path))
+        const additions = resolvedPreservedPaths.filter(path => path !== snapshot.path && isPathInside(snapshot.path, path) && !snapshot.preservedPaths.includes(path))
         snapshot.preservedPaths.push(...additions)
         if (snapshot.present) {
           await Promise.all(additions.map(path => rm(resolve(snapshot.backup, relative(snapshot.path, path)), { force: true, recursive: true })))
@@ -963,13 +965,13 @@ async function withProviderDeploymentOutputRootTransaction<T>(
       }
       const candidates = [...new Set(paths.map(path => resolve(path)))]
         .sort((left, right) => left.length - right.length)
-        .filter((path, index, all) => !all.slice(0, index).some(parent => pathContains(parent, path)))
-        .filter(path => ![...snapshots.keys()].some(parent => pathContains(parent, path)))
+        .filter((path, index, all) => !all.slice(0, index).some(parent => isPathInside(parent, path)))
+        .filter(path => ![...snapshots.keys()].some(parent => isPathInside(parent, path)))
       const pending = candidates.map(path => ({
         backup: resolve(transactionRoot, String(snapshotIndex++)),
         path,
         present: existsSync(path),
-        preservedPaths: resolvedPreservedPaths.filter(preserved => preserved !== path && pathContains(path, preserved)),
+        preservedPaths: resolvedPreservedPaths.filter(preserved => preserved !== path && isPathInside(path, preserved)),
       }))
       const results = await Promise.allSettled(pending.map(async (snapshot) => {
         if (snapshot.present) {
@@ -983,7 +985,7 @@ async function withProviderDeploymentOutputRootTransaction<T>(
         throw failure.reason
       }
       for (const snapshot of pending) {
-        const children = [...snapshots.values()].filter(child => pathContains(snapshot.path, child.path))
+        const children = [...snapshots.values()].filter(child => isPathInside(snapshot.path, child.path))
         if (snapshot.present) {
           for (const child of children) {
             const nestedBackup = resolve(snapshot.backup, relative(snapshot.path, child.path))

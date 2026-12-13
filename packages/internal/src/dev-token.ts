@@ -30,7 +30,9 @@ function removeLeftoverTokensAtExit(): void {
       fs.rmSync(file, { force: true })
       fs.rmdirSync(path.dirname(file))
     }
-    catch {}
+    catch {
+      // Best-effort cleanup; parent directory may not be empty or already removed.
+    }
   }
 }
 

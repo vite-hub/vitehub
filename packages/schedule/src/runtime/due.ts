@@ -7,7 +7,10 @@ const weekdayIndexes = new Map([
 ])
 const minuteMs = 60_000
 const hourMinutes = 60
+const hourMs = hourMinutes * minuteMs
 const dayMinutes = 24 * hourMinutes
+const dayMs = dayMinutes * minuteMs
+const maxOccurrenceSearchMs = 8 * 366 * dayMs
 const timeZoneFormatters = new Map<string, Intl.DateTimeFormat>()
 
 type ScheduleCron = ReturnType<typeof parseCronExpression>
@@ -57,10 +60,14 @@ function parseScheduleCron(schedule: ScheduleCronRecord): ScheduleCron {
   return cron
 }
 
-function matchesCronHour(cron: ScheduleCron, fields: ScheduleDateFields): boolean {
-  if (!cron.hours.includes(fields.hour) || !cron.months.includes(fields.month)) return false
+function matchesCronDate(cron: ScheduleCron, fields: ScheduleDateFields): boolean {
+  if (!cron.months.includes(fields.month)) return false
   if (cron.days.length !== 31 && cron.weekdays.length !== 7) return cron.days.includes(fields.day) || cron.weekdays.includes(fields.weekday)
   return cron.days.includes(fields.day) && cron.weekdays.includes(fields.weekday)
+}
+
+function matchesCronHour(cron: ScheduleCron, fields: ScheduleDateFields): boolean {
+  return cron.hours.includes(fields.hour) && matchesCronDate(cron, fields)
 }
 
 function localEpochMs(fields: ScheduleDateFields): number {
@@ -110,6 +117,87 @@ export function isScheduleDue(schedule: ScheduleCronRecord, scheduledAt: Date): 
 export function timeZoneOffsetMinutes(at: Date, timeZone: string): number {
   const minute = new Date(Math.floor(at.getTime() / minuteMs) * minuteMs)
   return Math.round((localEpochMs(scheduleDateFields(minute, timeZone)) - minute.getTime()) / minuteMs)
+}
+
+/**
+ * Returns up to `limit` upcoming UTC instants strictly after `from` where `isScheduleDue(schedule, instant)` is true.
+ * Uses the exact same cron, IANA time zone, and DST rules as dispatch, bounded to an 8-year search window.
+ */
+export function nextScheduleOccurrences(schedule: ScheduleCronRecord, from: Date, limit: number): Date[] {
+  if (!Number.isInteger(limit) || limit < 1) return []
+  const cron = parseScheduleCron(schedule)
+  const timeZone = schedule.timeZone
+  const startMs = Math.floor(from.getTime() / minuteMs) * minuteMs + minuteMs
+  const endMs = startMs + maxOccurrenceSearchMs
+  const results: Date[] = []
+
+  if (!timeZone || timeZone === "UTC") {
+    let cursor = startMs
+    while (results.length < limit && cursor < endMs) {
+      const fields = scheduleDateFields(new Date(cursor), undefined)
+      if (!matchesCronDate(cron, fields)) {
+        cursor = Math.floor(cursor / dayMs) * dayMs + dayMs
+        continue
+      }
+      if (!cron.hours.includes(fields.hour)) {
+        cursor = Math.floor(cursor / hourMs) * hourMs + hourMs
+        continue
+      }
+      const hourEnd = Math.min(Math.floor(cursor / hourMs) * hourMs + hourMs, endMs)
+      for (let time = cursor; time < hourEnd && results.length < limit; time += minuteMs) {
+        const minute = Math.floor((time % hourMs + hourMs) % hourMs / minuteMs)
+        if (!cron.minutes.includes(minute)) continue
+        const candidate = new Date(time)
+        if (isScheduleDue(schedule, candidate)) results.push(candidate)
+      }
+      cursor = hourEnd
+    }
+    return results
+  }
+
+  let cursor = startMs
+  while (results.length < limit && cursor < endMs) {
+    const offsetStart = timeZoneOffsetMinutes(new Date(cursor), timeZone)
+    const offsetPrevDay = timeZoneOffsetMinutes(new Date(cursor - dayMs), timeZone)
+    if (cursor + dayMs <= endMs && offsetStart === offsetPrevDay) {
+      const offsetMid = timeZoneOffsetMinutes(new Date(cursor + 12 * hourMs), timeZone)
+      const offsetEnd = timeZoneOffsetMinutes(new Date(cursor + dayMs), timeZone)
+      if (offsetStart === offsetMid && offsetMid === offsetEnd) {
+        const startFields = scheduleDateFields(new Date(cursor), timeZone)
+        const endFields = scheduleDateFields(new Date(cursor + dayMs - minuteMs), timeZone)
+        if (!matchesCronDate(cron, startFields) && !matchesCronDate(cron, endFields)) {
+          cursor += dayMs
+          continue
+        }
+      }
+    }
+
+    const hourEnd = Math.min(cursor + hourMs, endMs)
+    const offsetEnd = timeZoneOffsetMinutes(new Date(hourEnd), timeZone)
+    if (offsetStart === offsetPrevDay && offsetStart === offsetEnd) {
+      const startFields = scheduleDateFields(new Date(cursor), timeZone)
+      const lastFields = scheduleDateFields(new Date(hourEnd - minuteMs), timeZone)
+      if (!matchesCronHour(cron, startFields) && !matchesCronHour(cron, lastFields)) {
+        cursor = hourEnd
+        continue
+      }
+      for (let time = cursor; time < hourEnd && results.length < limit; time += minuteMs) {
+        const localMinute = (((Math.floor(time / minuteMs) + offsetStart) % hourMinutes) + hourMinutes) % hourMinutes
+        if (!cron.minutes.includes(localMinute)) continue
+        const candidate = new Date(time)
+        if (isScheduleDue(schedule, candidate)) results.push(candidate)
+      }
+    }
+    else {
+      for (let time = cursor; time < hourEnd && results.length < limit; time += minuteMs) {
+        const candidate = new Date(time)
+        if (isScheduleDue(schedule, candidate)) results.push(candidate)
+      }
+    }
+    cursor = hourEnd
+  }
+
+  return results
 }
 
 /**

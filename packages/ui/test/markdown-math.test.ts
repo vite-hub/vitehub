@@ -11,6 +11,7 @@ async function render(value: string) {
     props: { value: String, streaming: Boolean },
     setup(props) { return () => h(Suspense, null, { default: () => h(Markdown, props) }); },
   }), { props: { value } });
+  await vi.dynamicImportSettled();
   await vi.waitFor(() => expect(wrapper.text()).not.toBe(""));
   return wrapper;
 }
@@ -30,6 +31,7 @@ describe("Markdown math", () => {
         }) });
       },
     }));
+    await vi.dynamicImportSettled();
     await vi.waitFor(() => expect(wrapper.find(".katex").exists()).toBe(true));
     expect(topLevelPlugin).toHaveBeenCalledTimes(1);
     expect(secondPlugin).toHaveBeenCalledTimes(1);

@@ -35,7 +35,7 @@ export type {
 export { commentsErrorDiagnostics } from "./client-errors.ts"
 export { createIndexedDBOutboxStore, createMemoryOutboxStore } from "./client-outbox.ts"
 export type { CommentsClientFiles, CommentsOutbox, CommentsOutboxEntry, CommentsOutboxEnvironment, CommentsOutboxMessage, CommentsOutboxOptions, CommentsOutboxStore } from "./client-outbox.ts"
-export { foldName } from "./fold-name.ts"
+export { foldName, rankMentionName } from "./fold-name.ts"
 export { appCommentsBase, commentsApiCan } from "./api-can.ts"
 export type { CommentsPageCan } from "./api-can.ts"
 export { commentsGuestUser, onCommentsGuestSaved, readCommentsGuest, saveCommentsGuest } from "./guest.ts"

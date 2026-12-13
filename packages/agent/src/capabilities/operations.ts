@@ -1,4 +1,3 @@
-import { installedOperationRegistry, installedOperationSectionResolver, operationCall, operationListed, operationInputJsonSchema, parseOperationInput, runParsedOperation, toOperationFailure } from "@vite-hub/internal/operations"
 import * as v from "valibot"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
@@ -77,6 +76,16 @@ async function authUser(context: AgentCapabilityContext): Promise<OperationUser 
 }
 
 async function operationTools(context: AgentCapabilityContext, options: { approve: OperationsApproval, conversations?: "all" | "participant", include: readonly string[], overrideLeases: boolean, registry?: OperationRegistry, user?: OperationsCapabilityOptions["user"] }): Promise<AgentToolSet> {
+  const {
+    installedOperationRegistry,
+    installedOperationSectionResolver,
+    operationCall,
+    operationInputJsonSchema,
+    operationListed,
+    parseOperationInput,
+    runParsedOperation,
+    toOperationFailure,
+  } = await import("@vite-hub/internal/operations")
   const registry = options.registry ?? await installedOperationRegistry()
   if (!registry) {
     throw agentDiagnostics.AGENT_R1014({ message: "[vitehub] operations() found no operations. The Console plugin that `vite dev` and `console` add installs them." })

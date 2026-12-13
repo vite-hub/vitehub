@@ -18,6 +18,7 @@ export type {
   QueueHandle,
   QueueHandler,
   QueueJob,
+  QueueJobClaim,
   QueueJobRetryOptions,
   QueueJobs,
   QueueJobsErrorCode,

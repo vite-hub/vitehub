@@ -88,6 +88,22 @@ it("reads at most 3 entries for the newest of 10,000 runs, and catches up from i
   expect(keys).not.toHaveBeenCalled()
 }, 60_000)
 
+it("applies the inclusive since cutoff to both ordinary and newest-run listings", async () => {
+  const { kvStore } = createExpiringKVStore()
+  const store = createKVScheduleRunStore({ kvStore })
+  const at = new Date("2026-01-01T00:00:00Z")
+  const run = staticRun("daily", at)
+  await store.createRun(run)
+  const keys = vi.spyOn(kvStore, "keys")
+  const newest = { scheduleId: "daily", idPrefix: "srun_static_", limit: 1 }
+  const after = new Date(at.getTime() + 1)
+  expect((await store.listRuns({ ...newest, since: at })).map(entry => entry.id)).toEqual([run.id])
+  expect(await store.listRuns({ ...newest, since: after })).toEqual([])
+  expect(keys).not.toHaveBeenCalled()
+  expect((await store.listRuns({ since: at })).map(entry => entry.id)).toEqual([run.id])
+  expect(await store.listRuns({ since: after })).toEqual([])
+})
+
 it.each(["queued", "running"] as const)("keeps superseded %s runs until they finish", async status => {
   const { advance, kvStore } = createExpiringKVStore()
   const store = createKVScheduleRunStore({ kvStore, retention: "1 minute" })

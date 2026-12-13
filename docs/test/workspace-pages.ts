@@ -36,6 +36,14 @@ export function playgroundPage(): Promise<WorkspacePage> {
   return workspacePage("playground.md");
 }
 
+export function agentTemplatePage(): Promise<WorkspacePage> {
+  return workspacePage("templates/agent.md");
+}
+
+export function dashboardTemplatePage(): Promise<WorkspacePage> {
+  return workspacePage("templates/dashboard.md");
+}
+
 export async function playgroundExamples(): Promise<PlaygroundTemplateSource[]> {
   return playgroundExampleSources(await playgroundPage(), docsRoot);
 }

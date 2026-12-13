@@ -982,7 +982,8 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
 
   async function connectionDocs(name: string, loaded: ConnectionDefinition): Promise<{ docs?: string }> {
     const separator = name.lastIndexOf(":")
-    const colocated = options.docs?.[name] ?? (separator > 0 ? options.docs?.[name.slice(0, separator)] : undefined)
+    const read = (key: string) => options.docs && Object.hasOwn(options.docs, key) ? options.docs[key] : undefined
+    const colocated = read(name) ?? (separator > 0 ? read(name.slice(0, separator)) : undefined)
     const docs = loaded.docs ?? (typeof colocated === "function" ? await colocated() : colocated)
     return docs?.trim() ? { docs } : {}
   }
@@ -1246,7 +1247,9 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
           try {
             token = parseToken(secret.unseal(), input.name)
           }
-          catch {}
+          catch {
+            // Unparseable stored token still allows deleting the local connection record.
+          }
           const service = token?.bluesky?.service
           const endpoint = service ? `${service}/xrpc/com.atproto.server.deleteSession` : token?.bluesky ? undefined : revocationEndpoint
           if (token && endpoint) {
@@ -1329,7 +1332,9 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
           preserve = typeof why === "string" && typeof code === "string" && !why.includes(key) && !code.includes(key)
         }
       }
-      catch {}
+      catch {
+        // Error inspection failures fall back to the sanitized provider failure below.
+      }
       if (preserve) throw error
       throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ problem: "verify", provider: provider.id })
     }

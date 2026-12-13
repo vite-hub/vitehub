@@ -124,6 +124,7 @@ describe("database", () => {
   it("reads 200 keys per query and writes 200 entries per statement", async () => {
     const rows = new Map<string, string>()
     const statements: string[] = []
+    const isBulkRead = (sql: string) => sql.startsWith("select ") && sql.includes("\"key\" in (")
     const query = vi.fn(async (sql: string, params: (string | number | null)[]): Promise<Record<string, unknown>[]> => {
       statements.push(sql.trim().split(/\s+/)[0]!)
       if (sql.startsWith("select metadata from")) return []
@@ -131,7 +132,7 @@ describe("database", () => {
         for (let index = 0; index < params.length; index += 4) rows.set(String(params[index + 1]), String(params[index + 2]))
         return []
       }
-      if (sql.startsWith("select \"key\", value")) {
+      if (isBulkRead(sql)) {
         return params.slice(1).flatMap(key => rows.has(String(key)) ? [{ key, value: rows.get(String(key)) }] : [])
       }
       return []
@@ -142,7 +143,7 @@ describe("database", () => {
     expect(statements.filter(statement => statement === "insert")).toHaveLength(3)
     const keys = [...entries.map(entry => entry.key), "missing"]
     await expect(storage.getMany(keys)).resolves.toEqual([...entries.map(entry => entry.value), null])
-    expect(query.mock.calls.filter(([sql]) => sql.startsWith("select \"key\", value"))).toHaveLength(3)
+    expect(query.mock.calls.filter(([sql]) => isBulkRead(sql))).toHaveLength(3)
   })
 })
 

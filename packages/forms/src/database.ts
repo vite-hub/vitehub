@@ -1,4 +1,4 @@
-import { and, desc, eq, is, lt, ne, or, sql } from "drizzle-orm"
+import { and, asc, desc, eq, is, lt, lte, ne, or, sql } from "drizzle-orm"
 import { bigint, index as pgIndex, pgTable, PgDatabase, text as pgText } from "drizzle-orm/pg-core"
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
 
@@ -7,7 +7,19 @@ import { formsDiagnostics, isFormsDiagnostic } from "./errors.ts"
 import type { AnyRelations } from "drizzle-orm"
 import type { PgQueryResultHKT } from "drizzle-orm/pg-core"
 import type { SQLiteAsyncDatabase } from "drizzle-orm/sqlite-core"
-import type { FormAnchor, FormsStore, FormStatus, FormSubmission, FormUser, ListFormSubmissionsOptions } from "./types.ts"
+import type {
+  FormAnchor,
+  FormReservation,
+  FormReservationPhase,
+  FormsStoreWithReservations,
+  FormStatus,
+  FormSubmission,
+  FormUser,
+  ListFormReservationsOptions,
+  ListFormSubmissionsOptions,
+  ResolveFormReservationOptions,
+  ResolveFormReservationResult,
+} from "./types.ts"
 
 /**
  * One row for each submission of every form. `data`, `anchor`, and `user` hold JSON, so a change to a form schema
@@ -95,6 +107,50 @@ function toSubmission(row: Row): FormSubmission | undefined {
   }
 }
 
+interface PendingReservationEnvelope {
+  readonly "~reservation": 1
+  phase: FormReservationPhase
+  revision: string
+  data: unknown
+}
+
+function encodePending(phase: FormReservationPhase, revision: string, data: unknown): string {
+  const envelope: PendingReservationEnvelope = { "~reservation": 1, phase, revision, data }
+  return JSON.stringify(envelope)
+}
+
+function parsePending(row: Row): { phase: FormReservationPhase, revision: string, hasPayload: boolean, data: unknown } {
+  const legacy = { phase: "reserved" as const, revision: `legacy:${row.updatedAt}`, hasPayload: false, data: null }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(row.data)
+  }
+  catch {
+    return legacy
+  }
+  if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && Reflect.get(parsed, "~reservation") === 1) {
+    const phase: unknown = Reflect.get(parsed, "phase")
+    const revision: unknown = Reflect.get(parsed, "revision")
+    if ((phase === "reserved" || phase === "publishing") && typeof revision === "string" && revision.length > 0) {
+      return { phase, revision, hasPayload: Object.hasOwn(parsed, "data"), data: Reflect.get(parsed, "data") }
+    }
+  }
+  return legacy
+}
+
+function toReservation(row: Row, now: number): FormReservation {
+  const { phase, revision } = parsePending(row)
+  return {
+    id: row.id,
+    form: row.form,
+    phase,
+    ageMs: Math.max(0, now - row.createdAt),
+    revision,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  }
+}
+
 function toRow(submission: FormSubmission): Row {
   return {
     ...submission,
@@ -126,7 +182,7 @@ async function guarded<T>(action: string, run: () => Promise<T>): Promise<T> {
  * Submissions in a Drizzle Database, SQLite or Postgres. Pass a function when the Database connects per request, as D1
  * does on Cloudflare.
  */
-export function createDrizzleFormsStore(database: FormsDatabase | (() => FormsDatabase)): FormsStore {
+export function createDrizzleFormsStore(database: FormsDatabase | (() => FormsDatabase)): FormsStoreWithReservations {
   const connect = typeof database === "function" ? database : () => database
   const postgres = () => is(connect(), PgDatabase)
   // SAFETY: Both tables have the same columns and the same query builder methods, so one store serves both dialects.
@@ -140,10 +196,11 @@ export function createDrizzleFormsStore(database: FormsDatabase | (() => FormsDa
   return {
     insert: submission => insertRow(() => toRow(submission)),
     async insertWith(submission, beforeInsert) {
-      const { id, form, createdAt, updatedAt } = submission
-      if (!await insertRow(() => ({ id, form, createdAt, updatedAt, status: "pending", data: "null", page: null, anchor: null, user: null }))) return false
+      const { id } = submission
+      const reservedData = encodePending("reserved", crypto.randomUUID(), submission.data)
+      if (!await insertRow(() => ({ ...toRow(submission), id, status: "pending", data: reservedData }))) return false
 
-      const pending = and(eq(table().id, id), eq(table().status, "pending"))
+      const pending = and(eq(table().id, id), eq(table().status, "pending"), eq(table().data, reservedData))
       const release = () => guarded("release a submission reservation", async () => {
         await db().delete(table()).where(pending)
       })
@@ -189,5 +246,46 @@ export function createDrizzleFormsStore(database: FormsDatabase | (() => FormsDa
     deleteUser: userId => guarded("delete the submissions of a user", async () => {
       await db().delete(table()).where(postgres() ? sql`(${table().user})::jsonb ->> 'id' = ${userId}` : sql`json_extract(${table().user}, '$.id') = ${userId}`)
     }),
+    reservations: {
+      list: (options: ListFormReservationsOptions = {}) => guarded("list submission reservations", async () => {
+        const now = options.now ?? Date.now()
+        const limit = Math.min(Math.max(options.limit ?? 100, 1), 500)
+        const cutoff = options.minAgeMs !== undefined ? now - Math.max(0, options.minAgeMs) : undefined
+        const where = and(
+          eq(table().status, "pending"),
+          options.form ? eq(table().form, options.form) : undefined,
+          cutoff !== undefined ? lte(table().createdAt, cutoff) : undefined,
+        )
+        const rows = await db().select().from(table()).where(where).orderBy(asc(table().createdAt), asc(table().id)).limit(limit)
+        return rows.map(row => toReservation(row, now))
+      }),
+      resolve: (id: string, options: ResolveFormReservationOptions) => guarded("resolve a submission reservation", async (): Promise<ResolveFormReservationResult> => {
+        const [row] = await db().select().from(table()).where(and(eq(table().id, id), eq(table().status, "pending"))).limit(1)
+        if (!row) return { resolved: false, reason: "not_found" }
+        const parsed = parsePending(row)
+        if (parsed.revision !== options.expectedRevision) return { resolved: false, reason: "revision_mismatch" }
+        const match = and(
+          eq(table().id, id),
+          eq(table().status, "pending"),
+          eq(table().data, row.data),
+          eq(table().updatedAt, row.updatedAt),
+        )
+        if (options.action === "release") {
+          const deleted = await db().delete(table()).where(match).returning({ id: table().id })
+          if (deleted.length > 0) return { resolved: true, action: "release", id }
+          const [remaining] = await db().select({ id: table().id }).from(table()).where(and(eq(table().id, id), eq(table().status, "pending"))).limit(1)
+          return { resolved: false, reason: remaining ? "revision_mismatch" : "not_found" }
+        }
+        if (!parsed.hasPayload) return { resolved: false, reason: "payload_missing" }
+        const now = options.now ?? Date.now()
+        const [updated] = await db().update(table()).set({ status: "open", data: JSON.stringify(parsed.data), updatedAt: now }).where(match).returning()
+        if (updated) {
+          const submission = toSubmission(updated)
+          if (submission) return { resolved: true, action: "commit", id, submission }
+        }
+        const [remaining] = await db().select({ id: table().id }).from(table()).where(and(eq(table().id, id), eq(table().status, "pending"))).limit(1)
+        return { resolved: false, reason: remaining ? "revision_mismatch" : "not_found" }
+      }),
+    },
   }
 }

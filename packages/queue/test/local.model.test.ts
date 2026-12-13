@@ -10,14 +10,12 @@ import { propertyRuns } from "../../internal/test-utils/property.ts"
 import { queueErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { createLocalQueueEngine } from "../src/drivers/local.ts"
 
+import { checkRetryDead, finish, jobKey, keys, type Key, type Result } from "./fixtures/queue-model.ts"
+
 import type { LocalQueueEngine } from "../src/drivers/local.ts"
 import type { QueueDefinition, QueueJob } from "../src/types.ts"
 
 const queue = "jobs"
-const keys = ["a", "b"] as const
-
-type Key = typeof keys[number] | undefined
-type Result = "fail" | "fatal" | "ok"
 
 type Command =
   | { kind: "send", keys: Key[] }
@@ -29,10 +27,9 @@ type Command =
 const stopped = "[vitehub] The process stopped during the last attempt of this job."
 const handlerErrors = new Set(["Handler failed", queueErrorDiagnostics.QUEUE_JOB_DUPLICATE().why])
 
-const key: fc.Arbitrary<Key> = fc.constantFrom<Key>(...keys, undefined)
 const command: fc.Arbitrary<Command> = fc.oneof(
-  { arbitrary: fc.record({ kind: fc.constant("send"), keys: fc.array(key, { minLength: 1, maxLength: 2 }) }), weight: 3 },
-  { arbitrary: fc.record({ kind: fc.constant("finish"), pick: fc.nat({ max: 7 }), result: fc.constantFrom<Result>("ok", "fail", "fail", "fatal") }), weight: 6 },
+  { arbitrary: fc.record({ kind: fc.constant("send"), keys: fc.array(jobKey, { minLength: 1, maxLength: 2 }) }), weight: 3 },
+  { arbitrary: finish, weight: 6 },
   { arbitrary: fc.record({ kind: fc.constant("crash") }), weight: 1 },
   { arbitrary: fc.record({ kind: fc.constant("retry"), pick: fc.nat({ max: 15 }) }), weight: 2 },
   { arbitrary: fc.record({ kind: fc.constant("retryDead") }), weight: 1 },
@@ -192,17 +189,8 @@ async function apply(world: World, step: Command): Promise<void> {
   }
   const dead = world.jobs.filter(job => job.state === "dead")
   const result = await world.engine.retryDead(queue)
-  expect(result.retried + result.skipped.length).toBe(dead.length)
-  const skipped = new Set(result.skipped)
-  for (const name of keys) {
-    const keyed = dead.filter(job => job.key === name)
-    const revived = keyed.filter(job => !skipped.has(job.id))
-    expect(revived.length, `dead jobs of key ${name} that retryDead revived`).toBe(keyed.length && !live(world, name) ? 1 : 0)
-  }
-  for (const job of dead) {
-    if (job.key === undefined) expect(skipped.has(job.id)).toBe(false)
-    if (!skipped.has(job.id)) revive(job)
-  }
+  const skipped = checkRetryDead(result, dead, name => live(world, name) !== undefined)
+  for (const job of dead) if (!skipped.has(job.id)) revive(job)
 }
 
 async function check(world: World): Promise<void> {

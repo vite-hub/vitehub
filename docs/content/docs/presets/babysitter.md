@@ -107,6 +107,7 @@ The preset prompt already carries the generic repair rules: it classes findings 
 | `filter` | `{}` | Pull requests to repair, with the [GitHub Channel filter rules](/docs/channels/agent-channels). Without an `author` or `authorAssociation` rule, only authors with write access are selected. Without `repository.allow`, every repository the GitHub App can access ([Choose repositories](#choose-repositories)). `author` and `authorAssociation` combine ([Choose whose pull requests](#choose-whose-pull-requests)). |
 | `lifecycle` | `{}` | Label rules (`labels.require`, `labels.deny`) that decide which pull requests can get work. Without them or `filter.labels`, `babysitter:skip` pauses a pull request. |
 | `driver` | `'codex'` | `'codex'` or `'claude-code'`. Set model and provider settings with the usual `driver` field. |
+| `failedRepairModel` | unset | Use this model when a GitHub Actions job or a required check fails because of a repair the Babysitter pushed. Checks listed in `reviewChecks` do not trigger this override, even if required. Other passes use `driver.model`. Both models use the same Driver settings. |
 | `merge` | `'direct'` | `false`, `'auto'` (request GitHub auto-merge), `'direct'` (merge a ready PR on the host), or `{ strategy: 'direct', method, ready, trustedAuthors, markDraftsReady, bypassInheritedChecks, foldStacks, conventionalTitles }`. `ready` is a callback or `'approved-if-outside'` (the default for a direct merge; [Gate outside contributors](#gate-outside-contributors)). `bypassInheritedChecks` is off by default ([Failures from the base branch](#failures-from-the-base-branch)). |
 | `merge.trustedAuthors` | `[]` | Logins, such as `'renovate[bot]'`, whose pull requests the default gate merges without an approval ([Gate outside contributors](#gate-outside-contributors)). |
 | `merge.markDraftsReady` | `[]` | Logins whose drafts the host marks ready for review once a pass has reviewed the head and no required check failed. Only drafts from a branch in the repository itself qualify, so a fork's draft stays a draft. |
@@ -122,6 +123,7 @@ The preset prompt already carries the generic repair rules: it classes findings 
 | `priorityLabels` | `[]` | Labels that put a PR first in the queue, after main repairs, and exempt it from `dailyPassBudget` and `dailyPushBudget`. Matched case-insensitively. |
 | `mainRepairBranchPrefix` | None | Head branch prefix of PRs that repair the base branch, such as `'repair-main-'`. These PRs go first in the queue, and `noProgressBudget` never stops them. |
 | `mainRepair` | `false` | Open a pull request that repairs the default branch when a watched workflow fails on it: `{ workflows, repositories, stuckJobMinutes }`. Needs `mainRepairBranchPrefix` ([Repair a red default branch](#repair-a-red-default-branch)). |
+| `counterparts` | `false` | Let a pass ask the host to open a draft pull request in another served repository that owns part of the change: `{ targets, maintainers }` ([Open counterpart pull requests](#open-counterpart-pull-requests)). |
 | `reviewPushBudget` | `3` | Review-driven pushes per PR. Then bot feedback and failed `reviewChecks` start no model pass ([Stop review ping-pong](#stop-review-ping-pong)). `false` turns it off. |
 | `minorReviewRounds` | `false` | Heads in a row whose automated review has no valid finding above P2. Then automated review settles as if `reviewPushBudget` were spent ([Stop review ping-pong](#stop-review-ping-pong)). Needs `reviewPushBudget`. |
 | `reviewConvergencePushes` | `false` | Review-driven pushes after which each pass is asked to fix a recurring class of finding at its root instead of one more case. |
@@ -472,6 +474,34 @@ Every 10 minutes per repository, and at once when GitHub delivers a failed `work
 
 One repair pull request is open at a time. A red commit gets one repair pull request. If branch creation succeeds but the pull request request fails, the host checks for an existing pull request before retrying with that branch. Closed and merged repair pull requests are never reopened. For a same-repository repair branch targeting the watched default branch, the host explicitly authorizes the worker to repair inherited base failures, including when the initial tree equals the base tree. `repositories` limits the check to some of the served repositories. The `filter` must select pull requests that the GitHub App opens, and the App needs `contents: write`, `pull_requests: write`, and `actions: write` to cancel runs. Without the workflow run event, the App still finds a red branch on the next 10 minute check. The journal records each check as `babysitter.main_repair.opened`, `.repair_open`, `.already_attempted`, `.waiting`, `.green`, `.cancelled_stuck`, or `.failed`.
 
+### Open counterpart pull requests
+
+Use direct merges or disable merging. The preset rejects `merge: "auto"` with `counterparts` because GitHub cannot enforce dependency holds. A repeated request for a merged counterpart leaves the source free to merge.
+
+With `counterparts`, a pass on a pull request in a source repository may ask the host to open a matching draft pull request in a repository that owns another layer:
+
+```ts [server/agents/babysitter/agent.ts] fragment
+export default defineAgent({
+  extends: babysitter,
+  options: {
+    filter: { repository: { allow: ['acme/core', 'acme/ui'] } },
+    counterparts: {
+      targets: { 'acme/core': ['acme/ui'] },
+      maintainers: ['octocat'],
+    },
+  },
+})
+```
+
+The worker gets no credentials and no tool for another repository. It returns `counterpart: { repository, title, brief, wait }` in its result, and the host decides:
+
+1. Before any write, the host reads the source pull request. It must be open, in the source repository rather than a fork, at the exact head of the pass, and not a main repair or counterpart. Its author must be one of `maintainers`, or a reviewer with write access must have approved that exact head. The target must be listed in `targets` for the source and served by the Babysitter, and the title must be a conventional commit with a scope. A failed authorization or quota check stops the request before the first write.
+2. The host opens at most one counterpart pull request per destination at a time, and one new counterpart in a rolling 24 hours across all targets. It counts its reservations in the inbox and its own pull requests on GitHub, so a lost inbox still counts.
+3. The head branch is `babysitter/counterpart-<source name>-<number>-<hash>`. The host pushes an empty commit on the default branch tip, opens a draft with the brief quoted as untrusted data, links it from the source pull request, and starts a pass on the draft. A repeated request updates the brief and wakes the same open draft. A missing reservation blocks updates and merges. A closed counterpart stays closed.
+4. With `wait: true`, the source pull request waits until the counterpart merges. Closing it without merging keeps the source on hold. A refused request with `wait: true` parks the source for a maintainer.
+
+The host trusts a draft only through its same-repository branch, its own GitHub App login, and a matching reservation, never through the pull request body. A pass on a verified draft gets the brief as untrusted data. The host never marks a counterpart ready, requests auto-merge for it, folds it into a stack, or merges it past failing checks, and merges it only after a reviewer with write access approves its current head. The `filter` must select pull requests that the GitHub App opens, and the App needs `contents: write` and `pull_requests: write` in each target. The journal records `babysitter.counterpart.opened`, `.updated`, `.refused`, `.orphan_reused`, and `.link_failed`.
+
 A required check that never reported on a head whose checks finished 10 minutes ago gets a fresh run once per head every six hours: the host updates a branch that is behind its base, or reruns the head's Actions runs.
 
 `bypassInheritedChecks` lets the host merge past such failures. It maps a repository to the required checks it may skip:
@@ -574,7 +604,7 @@ By default, every pass clones the repository, copies it into a new provider work
 - Entries go when the PR closes or leaves the filter, after `idleDays` (default `7`) without a pass, and least recently used first while they use more than `budgetGb` (default `60`) or the disk has less than `minFreePercent` (default `15`) free. The host sweeps at startup and every `sweepMinutes` (default `60`).
 - Passes placed in a Sandbox keep using the Sandbox workspace.
 
-`warmWorkspaces: { resumeThreads: true }` continues the previous pass's provider thread instead of starting a new one, so the model does not read the PR and the code again. It needs a kept workspace, a previous pass that pushed or recorded a wait, and the same base commit and release. The resumed pass still gets the full current snapshot, with a note that it continues the previous session. The host keeps only the session that the next pass can resume, and deletes it when the PR's workspace goes. Without `resumeThreads`, the host stores no provider session. `babysitter.owner.finished` reports `workspace`, `workspace_reason`, `workspace_ms`, `resumed`, and `session_reason`.
+`warmWorkspaces: { resumeThreads: true }` continues the previous pass's provider thread instead of starting a new one, so the model does not read the PR and the code again. It needs a kept workspace, a previous pass that pushed or recorded a wait, and the same base commit, release and model. The resumed pass still gets the full current snapshot, with a note that it continues the previous session. The host keeps only the session that the next pass can resume, and deletes it when the PR's workspace goes. Without `resumeThreads`, the host stores no provider session. `babysitter.owner.finished` reports the configured `model`, `workspace`, `workspace_reason`, `workspace_ms`, `resumed`, and `session_reason`.
 
 ### Health and prerequisites
 

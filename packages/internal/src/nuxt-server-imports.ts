@@ -18,6 +18,7 @@ export const viteHubServerImports = {
   browser: { "vite-hub/browser": ["defineBrowser", "useBrowser"] },
   cache: { "vite-hub/cache": ["invalidateTag"] },
   channels: { "vite-hub/channels": ["defineChannel", "useChannel"] },
+  compress: { "vite-hub/compress": ["createCompressor"] },
   connections: { "vite-hub/connections": ["defineConnection", "useConnection"] },
   database: { "vite-hub/database": ["db", "schema", "useDatabase"] },
   email: { "vite-hub/email": ["email"] },

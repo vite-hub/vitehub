@@ -69,9 +69,9 @@ export function tenantCommentsStore(store: CommentsStore, options: TenantComment
       if (!owned(thread)) return false
       return store.deleteThread(threadId, ownerId)
     },
-    async setStatus(threadId, status, by, now, actor) {
+    async setStatus(threadId, status, by, now, actor, ifUpdatedAt) {
       await own(threadId)
-      return shown(await store.setStatus(threadId, status, by, now, actor))
+      return shown(await store.setStatus(threadId, status, by, now, actor, ifUpdatedAt))
     },
     async deleteScope(scope) {
       return scope === tenantScope ? store.deleteScope(tenant) : []

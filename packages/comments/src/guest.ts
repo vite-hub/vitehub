@@ -9,7 +9,9 @@ export function readCommentsGuest(): CommentsGuest | undefined {
     const value: unknown = JSON.parse(localStorage.getItem(guestKey) ?? "null")
     if (value && typeof value === "object" && "id" in value && "name" in value && typeof value.id === "string" && typeof value.name === "string") return { id: value.id, name: value.name }
   }
-  catch {}
+  catch {
+    // Storage may be disabled or contain invalid JSON; treat as no saved guest.
+  }
 }
 
 const savedListeners = new Set<(guest: CommentsGuest) => void>()

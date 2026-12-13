@@ -9,10 +9,10 @@ import { releases } from "./modules/vitehub-docs/release-data.ts";
 
 import type { ModuleOptions as IconOptions } from "@nuxt/icon";
 
-async function docsWorkerFirst(publicDir: string) {
+export async function docsWorkerFirst(publicDir: string) {
   const rules = new Set(["/", "/*/", "/examples", "!/_nuxt/*", "!/robots.txt"]);
-  const staticDirs = new Set(["_nuxt", "images", "og", "examples"]);
-  const assetFirstPrefixes = ["/api/_docs/", "/images/", "/og/", "/examples/"];
+  const staticDirs = new Set(["_nuxt", "_tutorials", "images", "og", "examples"]);
+  const assetFirstPrefixes = ["/api/_docs/", "/_tutorials/", "/images/", "/og/", "/examples/"];
   const compactWorkerRule = (path: string) => {
     for (let length = 2; length <= path.length; length++) {
       const prefix = path.slice(0, length);

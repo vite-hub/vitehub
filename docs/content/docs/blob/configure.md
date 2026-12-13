@@ -8,7 +8,7 @@ icon: i-lucide-sliders-horizontal
 
 ## Store configuration
 
-A Blob Store is one place where files are saved. Configure one default store, or several named stores with `blob.stores`.
+A Blob Store holds files. Configure one default store, or define named stores with `blob.stores`.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -63,7 +63,9 @@ export default defineConfig({
 
 ### Use the real store in development
 
-`vite dev` keeps Blob local by default. When ViteHub infers S3 from the `S3_*` variables, or Vercel Blob from `BLOB_STORE_ID`, `BLOB_READ_WRITE_TOKEN`, or the Vercel host, for a store without a `driver`, `vite dev` uses the local `fs` driver in `.vitehub/data/blob` instead. A `cloudflare` store, and a store without a `driver` on the Cloudflare host, uses the R2 binding of the dev runner when it has one, because that binding is a local emulation. Without a binding, the Node runner in `vite dev` and `nuxt dev` uses the local `fs` driver: `.vitehub/data/blob` for the default store and `.vitehub/data/blob-<name>` for a named store. If you use Miniflare, add a local `r2_buckets` entry to your Wrangler config with the same `binding` as the Blob store. Without it, Miniflare reports a missing binding instead of falling back to `fs`.
+`vite dev` keeps Blob local by default. When ViteHub infers S3 (from `S3_*`) or Vercel Blob (from `BLOB_STORE_ID`, `BLOB_READ_WRITE_TOKEN`, or the Vercel host) for a store without `driver`, `vite dev` uses local `fs` in `.vitehub/data/blob`.
+
+In `vite dev` and `nuxt dev`, a store with `driver: 'cloudflare'` or a store that infers that driver from the Cloudflare host uses the dev runner's local R2 binding when available. Without a binding, the Node runner falls back to `fs` (`.vitehub/data/blob` for the default store, `.vitehub/data/blob-<name>` for named stores). With Miniflare, declare a local `r2_buckets` entry matching the store's `binding`, or Miniflare reports a missing binding instead of falling back to `fs`.
 
 Set `remote: true` to use the real store in `vite dev`:
 
@@ -93,7 +95,7 @@ export default defineConfig({
 Writes from `vite dev` then change real data. On first use, the dev server prints `Blob store "default" is remote`, and `vitehub inspect definitions --kind blob` shows `Development: Remote`.
 ::
 
-`remote` changes only `vite dev`. Builds ignore it. A store with an explicit `driver` other than `cloudflare` uses that driver in `vite dev`, with or without `remote`, because you selected it. On a `cloudflare` store, `remote: true` makes `vite dev` use the real bucket through the R2 API and the HTTP credentials, not the local binding. In `blob.stores`, set `remote` on each named store. A value that is not a boolean fails with `BLOB_C0017`. `remote: true` on a store that uses the local `fs` driver fails with `BLOB_C0018`.
+`remote` affects `vite dev` only; builds ignore it. Any explicit `driver` other than `cloudflare` always connects directly in `vite dev`. On a `cloudflare` store, `remote: true` switches `vite dev` from the local binding to the real R2 bucket over HTTP. Set `remote` per named store in `blob.stores`. Non-boolean values fail with `BLOB_C0017`, and `remote: true` with `fs` fails with `BLOB_C0018`.
 
 ### Protect served objects
 

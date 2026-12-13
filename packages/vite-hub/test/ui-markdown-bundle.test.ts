@@ -51,8 +51,9 @@ describe("Markdown from the UI root entry", () => {
     expect(bundle.initialPierreFiles).toEqual([])
     expect(bundle.pierreFiles).toEqual([])
     expect(bundle.initialBytes).toBeLessThanOrEqual(140_000)
+    expect(bundle.initialFiles, "files loaded before Markdown renders").toBeLessThanOrEqual(20)
     expect(bundle.totalBytes).toBeLessThanOrEqual(6_000_000)
-    expect(bundle.files).toBeLessThanOrEqual(130)
+    expect(bundle.files, "all emitted files, including lazy Comark blocks").toBeLessThanOrEqual(165)
   })
 
   it("finds Pierre in a lazy chunk when the app renders a diff", { timeout: 240_000 }, async () => {

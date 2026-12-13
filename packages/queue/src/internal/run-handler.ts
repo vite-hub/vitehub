@@ -26,18 +26,19 @@ function readRetryDelaySeconds({ delay }: QueueJobRetryOptions, queue: string): 
  * `job.signal` aborts and the attempt fails with `QUEUE_JOB_TIMEOUT`, so the provider frees the slot and retries the
  * job. When `claim` aborts, because the provider lost the job's claim to another worker, `job.signal` aborts with its
  * reason and the attempt fails the same way. A `run` that ignores the signal keeps running in the background.
+ * `trackHandler` lets the provider track its completion separately from the cancellation race.
  *
  * When `run` calls `job.retry()` and returns, this returns a `QueueRetryLater` and ignores the result of `run`.
  * The provider then runs the job again after its delay, with no error. When the job has no attempts left, the attempt
  * fails with `QUEUE_RETRY_EXHAUSTED` instead.
  */
-export async function runQueueJob(definition: QueueDefinition, job: QueueJobInput, queue: string, claim?: AbortSignal): Promise<QueueRetryLater | undefined> {
+export async function runQueueJob(definition: QueueDefinition, job: QueueJobInput, queue: string, claim?: AbortSignal, trackHandler?: (handler: Promise<unknown>) => void): Promise<QueueRetryLater | undefined> {
   let retryLater: QueueRetryLater | undefined
   const retry = (options: QueueJobRetryOptions) => {
     retryLater = new QueueRetryLater(readRetryDelaySeconds(options, queue))
   }
   return await runInRunScopes(async () => {
-    const result = await runWithTimeout(definition, { ...job, retry }, queue, claim)
+    const result = await runWithTimeout(definition, { ...job, retry }, queue, claim, trackHandler)
     if (!retryLater) {
       checkQueueHandlerResponse(result)
       return undefined
@@ -48,7 +49,7 @@ export async function runQueueJob(definition: QueueDefinition, job: QueueJobInpu
   })
 }
 
-async function runWithTimeout(definition: QueueDefinition, job: Omit<QueueJob, "signal">, queue: string, claim?: AbortSignal): Promise<unknown> {
+async function runWithTimeout(definition: QueueDefinition, job: Omit<QueueJob, "signal">, queue: string, claim?: AbortSignal, trackHandler?: (handler: Promise<unknown>) => void): Promise<unknown> {
   claim?.throwIfAborted()
   const timeout = definition.timeout ?? defaultQueueTimeout
   const deadline = performance.now() + Math.ceil(parseDuration(timeout, "timeout"))
@@ -81,6 +82,7 @@ async function runWithTimeout(definition: QueueDefinition, job: Omit<QueueJob, "
     if (performance.now() >= deadline) throw abort()
     return result
   })()
+  trackHandler?.(run)
   try {
     return await Promise.race([run, expired, lost])
   }

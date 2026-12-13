@@ -298,12 +298,13 @@ function encodeCursor(cursor: FoldedCursor) {
   return encodeBase64Url(JSON.stringify(cursor))
 }
 
-function createStore(options: NetlifyBlobsStoreConfig, connection: ResolvedNetlifyConnection) {
+function createStore(options: NetlifyBlobsStoreConfig, connection: ResolvedNetlifyConnection, fetch: typeof globalThis.fetch) {
   const { context, siteID, token } = connection
   const clientOptions = {
     apiURL: context.apiURL,
     consistency: options.consistency,
     edgeURL: context.edgeURL,
+    fetch,
     siteID,
     token,
     uncachedEdgeURL: context.uncachedEdgeURL,
@@ -361,7 +362,13 @@ async function normalizeBody(body: BlobPutBody) {
 
 export function createDriver(options: NetlifyBlobsStoreConfig): BlobDriverAdapter<NetlifyBlobsStoreConfig> {
   const connection = resolveNetlifyConnection(options)
-  const store = createStore(options, connection)
+  const responseTypes = new WeakMap<ReadableStream, string>()
+  const store = createStore(options, connection, async (input, init) => {
+    const response = await globalThis.fetch(input, init)
+    const contentType = response.headers.get("content-type")
+    if (response.body && contentType) responseTypes.set(response.body, contentType)
+    return response
+  })
   const fetchListPage = createListPageFetcher(options, connection)
   type Condition = { onlyIfMatch: string } | { onlyIfNew: true }
   function write(pathname: string, body: BlobPutBody, putOptions: BlobPutOptions): Promise<BlobObject>
@@ -410,7 +417,7 @@ export function createDriver(options: NetlifyBlobsStoreConfig): BlobDriverAdapte
       if (!result) return null
       const { contentType, size } = toBlobObject(pathname, result.etag, result.metadata)
       const bytes = await readBlobBytes(pathname, maxBytes, result.data, size)
-      return new Blob([bytes], { type: contentType ?? "" })
+      return new Blob([bytes], { type: contentType ?? responseTypes.get(result.data) ?? "" })
     },
     async head(pathname) {
       const result = await store.getMetadata(pathname, { consistency: options.consistency })

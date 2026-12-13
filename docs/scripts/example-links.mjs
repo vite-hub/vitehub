@@ -63,6 +63,18 @@ export async function checkExampleLinks(examples, options = {}) {
 
   for (const example of examples) {
     if (example.status !== "published") continue;
+    if (example.action.kind === "open") {
+      await check("template-source", example.name, example.source);
+      const source = githubRepository(example.source);
+      const [, view, branch, ...dir] = source?.path.split("/") ?? [];
+      if (!source || view !== "tree" || !branch || dir.length === 0) {
+        failures.push({ category: "template-source", name: example.name, url: example.source, message: "source is not a GitHub tree URL of a folder" });
+        continue;
+      }
+      const startPath = [...dir, ...example.startPath.split("/")].map(encodeURIComponent).join("/");
+      await check("start-path", example.name, `https://api.github.com/repos/${source.owner}/${source.repository}/contents/${startPath}?ref=${encodeURIComponent(branch)}`);
+      continue;
+    }
     const category = example.kind === "template" ? "template-action" : "catalog-url";
     const actionResponse = await check(category, example.name, example.action.to);
     if (example.website) await check("website", example.name, example.website);

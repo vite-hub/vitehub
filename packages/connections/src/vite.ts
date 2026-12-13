@@ -369,9 +369,9 @@ export function hubConnections(options: ConnectionsVitePluginOptions = {}): Conn
       serverDirs =
         v.parse(v.optional(v.array(v.string())), Reflect.get(config, VITEHUB_SERVER_DIRS)) ??
         serverDirs;
-      const nextConfig: Record<string, unknown> = {
+      const nextConfig = {
         ssr: { noExternal: noExternalAddition(config.ssr?.noExternal) },
-      };
+      } satisfies Record<string, unknown>;
       if (!hasNitroConfigContext(config)) return nextConfig;
 
       const root = resolveViteHubProjectRoot(resolve(config.root || process.cwd()), {

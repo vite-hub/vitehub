@@ -4,6 +4,7 @@ import { examples, type Example } from "~/data/examples";
 type ExampleKind = "project" | "template";
 type PublishedExample = Extract<Example, { status: "published" }>;
 type PendingExample = Extract<Example, { status: "pending" }>;
+type BrowserExample = Extract<PublishedExample, { action: { kind: "open" } }>;
 
 const props = defineProps<{
   kind: ExampleKind;
@@ -17,6 +18,7 @@ const available = computed(() => examples.filter((example): example is Published
 const upcoming = computed(() => examples.filter((example): example is PendingExample =>
   example.kind === props.kind && example.status === "pending",
 ));
+const opensInBrowser = (example: PublishedExample): example is BrowserExample => example.action.kind === "open";
 </script>
 
 <template>
@@ -45,7 +47,26 @@ const upcoming = computed(() => examples.filter((example): example is PendingExa
               <dd class="mt-1 break-all font-mono text-muted">{{ example.startPath }}</dd>
             </template>
           </dl>
-          <div class="mt-auto flex flex-wrap gap-2 pt-5">
+          <div v-if="opensInBrowser(example)" class="mt-auto pt-5">
+            <code class="block break-all rounded-md bg-elevated px-3 py-2 font-mono text-xs text-highlighted">{{ example.command }}</code>
+            <div class="mt-3 flex flex-wrap gap-2">
+              <UButton
+                :to="example.action.to"
+                external
+                :label="example.action.label"
+                icon="i-lucide-play"
+                variant="outline"
+              />
+              <UButton
+                :to="example.source"
+                target="_blank"
+                rel="noopener noreferrer"
+                label="View source"
+                variant="ghost"
+              />
+            </div>
+          </div>
+          <div v-else class="mt-auto flex flex-wrap gap-2 pt-5">
             <UButton
               :to="example.action.to"
               target="_blank"

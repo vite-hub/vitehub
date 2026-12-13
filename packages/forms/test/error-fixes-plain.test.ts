@@ -5,6 +5,8 @@ import { createFormsInbox } from "../src/inbox.ts"
 import { createMemoryFormsStore } from "../src/memory.ts"
 import { describeFormFields } from "../src/vue.ts"
 
+import type { FormsStore } from "../src/types.ts"
+
 const codes = [
   "FORMS_AUTOFORM_SCHEMA_INVALID",
   "FORMS_DATABASE_MISSING",
@@ -28,6 +30,21 @@ it("returns an unknown submission status with its code and fix", async () => {
     fix: expect.stringContaining("`spam`"),
     message: "[vitehub] A form submission status is open, done, or spam, not \"closed\".",
   })
+})
+
+it("supports custom stores without reservation recovery", async () => {
+  const { insert, insertWith, list, get, setStatus, deleteUser } = createMemoryFormsStore()
+  const legacyStore: FormsStore = { insert, insertWith, list, get, setStatus, deleteUser }
+  const inbox = createFormsInbox(legacyStore)
+
+  expect(await inbox.list()).toEqual([undefined, []])
+  const [listError, listed] = await inbox.reservations.list()
+  const [resolveError, resolved] = await inbox.reservations.resolve("missing", { action: "release", expectedRevision: "revision" })
+  for (const error of [listError, resolveError]) {
+    expect(error).toMatchObject({ code: "FORMS_RESERVATION_RECOVERY_UNSUPPORTED" })
+  }
+  expect(listed).toBeUndefined()
+  expect(resolved).toBeUndefined()
 })
 
 it("reports an AutoForm schema that is not an object with its code and fix", () => {

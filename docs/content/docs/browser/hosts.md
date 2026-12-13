@@ -54,13 +54,13 @@ RUN apt-get update && apt-get install -y chromium
 
 Chromium runs in its own sandbox. A root process, the default in Docker, runs without it, because Chromium refuses it. Ubuntu 23.10 and newer can block the sandbox for a downloaded Chromium, and the call fails with `BROWSER_CHROMIUM_SANDBOX_UNAVAILABLE`. On a trusted host, set `BROWSER_SANDBOX=false`.
 
-`BROWSER_CDP_URL` takes two forms. A `ws://` or `wss://` URL is the browser WebSocket, with its token if the service needs one. An `http://` or `https://` URL is a Chromium that runs with `--remote-debugging-port`. Chromium answers DevTools requests only when the host is an IP address or `localhost`. When it refuses a host name, such as `http://browser:9222` for a Chromium in another container, ViteHub resolves the name and connects to its IP address. Headless Chromium listens on `127.0.0.1` only, so that container still needs a TCP forward from its network port to the DevTools port, such as `socat`, or the ViteHub Browser sidecar. Both forms need support for creating a fresh Browser Context per session. ViteHub opens a page in that context and removes the context when the session closes. The URL can hold a token, so keep it in a secret.
+`BROWSER_CDP_URL` accepts `ws://`/`wss://` (direct browser WebSocket, including any token) or `http://`/`https://` (Chromium running with `--remote-debugging-port`). When Chromium rejects a non-loopback hostname such as `http://browser:9222`, ViteHub resolves it and connects by IP. Because headless Chromium binds `127.0.0.1` only, remote containers need a TCP forwarder (`socat`) or the ViteHub Browser sidecar. Both forms must support creating and closing a fresh Browser Context per session. Treat the URL as a secret if it contains a token.
 
 If the Chromium wants a bearer token in a header, set `BROWSER_CDP_TOKEN`. ViteHub sends it as `Authorization: Bearer` on the `/json/version` request and on the WebSocket. For `cdpBrowser()`, pass the `token` option.
 
 ### Run Chromium in a sidecar container
 
-A remote Chromium resolves names and connects on its own network, so ViteHub cannot check its connections. The Browser sidecar fixes this for a Chromium that you run next to the app, such as a second Docker container. It starts Chromium behind the ViteHub egress proxy, as local Chromium does with `network: 'public'`, and serves its DevTools endpoint on a network port. A Browser Definition with `network: 'public'` then works with the remote Chromium.
+A remote Chromium resolves DNS and opens sockets on its own network, where ViteHub cannot inspect connections. The Browser sidecar solves this for a Chromium container running beside your app: it launches Chromium behind ViteHub's egress proxy (matching local Chromium's `network: 'public'`) and exposes DevTools on a network port.
 
 ```ts [sidecar.mjs]
 import { startBrowserSidecar } from 'vite-hub/browser/sidecar'
@@ -132,4 +132,4 @@ export default defineEventHandler(async () => {
 
 ## Related guides
 
-Read [Cloudflare Browser Run](/docs/guides/cloudflare-browser) for binding setup and a rendered HTML check.
+Read [Cloudflare Browser Run](/docs/guides/cloudflare-browser) for binding setup and a rendered HTML check. [Tidepool](https://github.com/vite-hub/tidepool) takes Chromium screenshots on Browser Run, a CDP URL, a sidecar, or local Chromium.

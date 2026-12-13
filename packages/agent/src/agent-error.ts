@@ -403,6 +403,11 @@ function runFailureCause(error: unknown): unknown {
 }
 
 export function toAgentPublicError(failure: unknown, context: AgentPublicErrorContext): AgentPublicError {
+  const fallback = context === "http"
+    ? "Agent request failed."
+    : context === "invocation"
+      ? "Agent Invocation Stream failed."
+      : "Agent Invocation Stream event could not be serialized."
   try {
     const error = runFailureCause(failure)
     const emulationError = emulationPublicError(error)
@@ -488,11 +493,8 @@ export function toAgentPublicError(failure: unknown, context: AgentPublicErrorCo
       return publicError(viteHubError.code, "Audio transcription is temporarily unavailable. Try again later.")
     }
   }
-  catch {}
-  const fallback = context === "http"
-    ? "Agent request failed."
-    : context === "invocation"
-      ? "Agent Invocation Stream failed."
-      : "Agent Invocation Stream event could not be serialized."
+  catch {
+    return { code: "INTERNAL", error: fallback }
+  }
   return { code: "INTERNAL", error: fallback }
 }

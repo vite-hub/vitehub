@@ -908,7 +908,7 @@
         },
         {
           "name": "messages",
-          "type": "readonly xs<unknown, bs, Ts>[] | undefined",
+          "type": "readonly Zs<unknown, Xs, tc>[] | undefined",
           "required": false,
           "default": "[]"
         },
@@ -926,7 +926,7 @@
         },
         {
           "name": "status",
-          "type": "ta | undefined",
+          "type": "Aa | undefined",
           "required": false,
           "values": [
             "error",
@@ -984,7 +984,7 @@
       "props": [
         {
           "name": "message",
-          "type": "xs<unknown, bs, Ts>",
+          "type": "Zs<unknown, Xs, tc>",
           "required": true
         },
         {
@@ -1039,7 +1039,7 @@
         },
         {
           "name": "status",
-          "type": "ta | undefined",
+          "type": "Aa | undefined",
           "required": false,
           "values": [
             "error",
@@ -1579,6 +1579,209 @@
       ]
     },
     {
+      "name": "CommentCard",
+      "entries": [
+        "."
+      ],
+      "source": "src/components/comment-card.ts",
+      "props": [
+        {
+          "name": "anchor",
+          "type": "CommentCardAnchor | null | undefined",
+          "required": false
+        },
+        {
+          "name": "inset",
+          "type": "Partial<Record<\"top\" | \"bottom\" | \"right\" | \"left\", number>> | undefined",
+          "required": false
+        },
+        {
+          "name": "kind",
+          "type": "CommentCardKind",
+          "required": true,
+          "values": [
+            "composer",
+            "thread"
+          ]
+        },
+        {
+          "name": "label",
+          "type": "string | undefined",
+          "required": false
+        }
+      ],
+      "events": [
+        {
+          "name": "close",
+          "type": "[]"
+        }
+      ],
+      "slots": [
+        "default"
+      ],
+      "dataSlots": [
+        "comment-card"
+      ],
+      "rootDataSlots": [
+        "comment-card"
+      ],
+      "dataAttributes": [
+        "data-corner",
+        "data-docked",
+        "data-kind",
+        "data-positioned"
+      ],
+      "types": [
+        "CommentCardProps",
+        "CommentCardEmits",
+        "CommentCardSlots"
+      ]
+    },
+    {
+      "name": "CommentCardComposer",
+      "entries": [
+        "."
+      ],
+      "source": "src/components/comment-card-composer.ts",
+      "props": [
+        {
+          "name": "accept",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "attachments",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "autofocus",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "busy",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "context",
+          "type": "PlaceholderContext | undefined",
+          "required": false
+        },
+        {
+          "name": "defaultFiles",
+          "type": "File[] | undefined",
+          "required": false,
+          "default": "[]"
+        },
+        {
+          "name": "defaultMentions",
+          "type": "string[] | undefined",
+          "required": false,
+          "default": "[]"
+        },
+        {
+          "name": "defaultValue",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"\""
+        },
+        {
+          "name": "error",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "files",
+          "type": "File[] | undefined",
+          "required": false
+        },
+        {
+          "name": "guard",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "mentions",
+          "type": "string[] | undefined",
+          "required": false
+        },
+        {
+          "name": "modelValue",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "people",
+          "type": "CommentUser[] | undefined",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "CommentComposerSize | undefined",
+          "required": false,
+          "values": [
+            "md",
+            "sm"
+          ],
+          "default": "\"sm\""
+        },
+        {
+          "name": "user",
+          "type": "CommentUser | undefined",
+          "required": false
+        },
+        {
+          "name": "users",
+          "type": "((query: string) => Promise<CommentUser[]>) | undefined",
+          "required": false
+        }
+      ],
+      "events": [
+        {
+          "name": "cancel",
+          "type": "unknown[]"
+        },
+        {
+          "name": "submit",
+          "type": "unknown[]"
+        },
+        {
+          "name": "update:files",
+          "type": "unknown[]"
+        },
+        {
+          "name": "update:mentions",
+          "type": "unknown[]"
+        },
+        {
+          "name": "update:modelValue",
+          "type": "unknown[]"
+        }
+      ],
+      "slots": [
+        "extra",
+        "mention-empty",
+        "mention-item"
+      ],
+      "dataSlots": [
+        "comment-card-composer"
+      ],
+      "rootDataSlots": [
+        "comment-card-composer"
+      ],
+      "dataAttributes": [
+        "data-comment-editor",
+        "data-expanded"
+      ],
+      "types": [
+        "CommentCardComposerProps",
+        "CommentCardComposerEmits",
+        "CommentCardComposerSlots"
+      ]
+    },
+    {
       "name": "CommentComposer",
       "entries": [
         "."
@@ -1929,19 +2132,15 @@
         "comment-layer"
       ],
       "dataAttributes": [
-        "data-above",
         "data-active",
         "data-comments-ui",
         "data-corner",
         "data-draft",
-        "data-flip-x",
-        "data-flip-y",
         "data-floating",
         "data-kind",
         "data-leaving",
         "data-margin",
         "data-margin-key",
-        "data-motion-appear",
         "data-preview",
         "data-shape",
         "data-status",
@@ -2510,6 +2709,11 @@
           "required": false
         },
         {
+          "name": "menu",
+          "type": "CommentThreadMenuItem[] | undefined",
+          "required": false
+        },
+        {
           "name": "navigation",
           "type": "\"close\" | \"back\" | undefined",
           "required": false,
@@ -2520,8 +2724,18 @@
           "default": "\"close\""
         },
         {
+          "name": "onCopyLink",
+          "type": "(() => void | Promise<void>) | undefined",
+          "required": false
+        },
+        {
           "name": "onDelete",
           "type": "((messageId: string) => Done) | undefined",
+          "required": false
+        },
+        {
+          "name": "onDeleteThread",
+          "type": "(() => void | Promise<void>) | undefined",
           "required": false
         },
         {
@@ -4113,7 +4327,7 @@
       "props": [
         {
           "name": "parts",
-          "type": "Ss<bs, Ts>[]",
+          "type": "Qs<Xs, tc>[]",
           "required": true
         },
         {
@@ -4799,7 +5013,7 @@
         },
         {
           "name": "defaultFiles",
-          "type": "readonly cs[] | undefined",
+          "type": "readonly Rs[] | undefined",
           "required": false
         },
         {
@@ -4816,7 +5030,7 @@
         },
         {
           "name": "files",
-          "type": "readonly cs[] | undefined",
+          "type": "readonly Rs[] | undefined",
           "required": false
         },
         {
@@ -4848,7 +5062,7 @@
         },
         {
           "name": "status",
-          "type": "ta | undefined",
+          "type": "Aa | undefined",
           "required": false,
           "values": [
             "error",
@@ -4883,7 +5097,7 @@
         },
         {
           "name": "update:files",
-          "type": "[files: readonly cs[]]"
+          "type": "[files: readonly Rs[]]"
         },
         {
           "name": "update:modelValue",
@@ -5787,6 +6001,12 @@
           "default": "\"workspace\""
         },
         {
+          "name": "local",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
           "name": "name",
           "type": "string | undefined",
           "required": false,
@@ -6444,6 +6664,10 @@
         },
         {
           "name": "reset",
+          "type": "[]"
+        },
+        {
+          "name": "run-locally",
           "type": "[]"
         },
         {

@@ -223,12 +223,10 @@ interface CompiledFacetField {
   segments: readonly string[]
 }
 
-interface SortEntry<TItem> {
-  folded: string | undefined
+type SortEntry<TItem> = {
+  index: number
   item: TItem
-  num: number | undefined
-  raw: string | undefined
-}
+} & ({ num: number } | { folded: string, raw: string })
 
 interface FacetCandidate {
   count: number
@@ -309,25 +307,27 @@ function matches(item: unknown, query: CompiledQuery, searchFields: readonly (re
   return true
 }
 
+function compareSortEntries<TItem>(left: SortEntry<TItem>, right: SortEntry<TItem>): number {
+  if ("num" in left) {
+    if (!("num" in right)) return -1
+    return left.num < right.num ? -1 : left.num > right.num ? 1 : 0
+  }
+  if ("num" in right) return 1
+  return compareProtocolStrings(left.folded, right.folded) || compareProtocolStrings(left.raw, right.raw)
+}
+
 function sortItems<TItem>(items: TItem[], sort: CompiledSort | undefined): TItem[] {
   if (!sort) return items
   const { direction, segments } = sort
-  const decorated: SortEntry<TItem>[] = items.map((item) => {
+  const decorated: SortEntry<TItem>[] = items.map((item, index) => {
     const value = firstScalar(collectionValueAt(item, segments))
     if (typeof value === "number" && !Number.isNaN(value)) {
-      return { folded: undefined, item, num: value, raw: undefined }
+      return { index, item, num: value }
     }
     const raw = String(value ?? "")
-    return { folded: foldLatinText(raw), item, num: undefined, raw }
+    return { folded: foldLatinText(raw), index, item, raw }
   })
-  decorated.sort((left, right) => {
-    if (left.num !== undefined && right.num !== undefined) return (left.num - right.num) * direction
-    const leftRaw = left.raw ??= String(left.num)
-    const rightRaw = right.raw ??= String(right.num)
-    const leftFolded = left.folded ??= foldLatinText(leftRaw)
-    const rightFolded = right.folded ??= foldLatinText(rightRaw)
-    return (compareProtocolStrings(leftFolded, rightFolded) || compareProtocolStrings(leftRaw, rightRaw)) * direction
-  })
+  decorated.sort((left, right) => (compareSortEntries(left, right) * direction) || (left.index - right.index))
   return decorated.map(entry => entry.item)
 }
 
@@ -369,8 +369,8 @@ function buildFacets(items: readonly unknown[], fields: readonly CompiledFacetFi
 /**
  * A Collection source that filters, searches, sorts, counts, and pages an array in memory.
  *
- * `load` runs on every request, so keep the array bounded. Cursors are bound to the data digest and the query:
- * a cursor from changed data or another query is rejected as stale (`409` on the generated route).
+ * `load` runs on every request, so keep the array bounded. Cursors are bound to the data digest, query, and sort order.
+ * A cursor from changed data, another query, or an older sort order is stale (`409` on the generated route).
  *
  * Pass `schema` to validate every item on load and type the items from its output.
  *
@@ -412,7 +412,7 @@ export function array<TItem, const TFilter extends string = never>(
     ? { direction: options.sort.direction === "desc" ? -1 : 1, segments: compileFieldPath(options.sort.field) }
     : undefined
   const maxValues = options.maxLimit ?? defaultMaxLimit
-  const signatureFields = JSON.stringify({ search: [...searchFields].sort(), sort: options.sort ? { direction: options.sort.direction ?? "asc", field: options.sort.field, text: "latin-fold-v1" } : null })
+  const signatureFields = JSON.stringify({ search: [...searchFields].sort(), sort: options.sort ? { direction: options.sort.direction ?? "asc", field: options.sort.field, order: "numeric-first-latin-fold-v1" } : null })
 
   async function snapshot(signal: AbortSignal | undefined, includeDigest: boolean): Promise<{ digest: string, items: readonly TItem[] }> {
     const result = typeof load === "function" ? await load({ signal }) : load

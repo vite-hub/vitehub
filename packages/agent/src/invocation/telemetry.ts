@@ -33,7 +33,9 @@ export function registerAgentBackgroundTask(runtime: Pick<ResolvedAgentRuntimeCo
   try {
     runtime.waitUntil(task)
   }
-  catch {}
+  catch {
+    console.warn("[vitehub] Could not register an Agent background task with waitUntil.")
+  }
 }
 
 export function agentInvocationTraceLog(
@@ -151,12 +153,24 @@ export function agentContentTraceLog(
 
 const agentTelemetryPendingEntriesSymbol = Symbol("vitehub.agent.telemetry.pendingEntries")
 
+type AgentTelemetryPendingJournal = {
+  compact: () => void
+  entries: () => TraceEventLogEntry[]
+  release: (sequence: number) => void
+}
+
+function pendingTelemetryJournal(
+  traceLog: NonNullable<ResolvedAgentRuntimeContext["traceLog"]>,
+): AgentTelemetryPendingJournal | undefined {
+  // SAFETY: Only agentContentTraceLog installs this private journal and owns its methods.
+  return (traceLog as typeof traceLog & {
+    [agentTelemetryPendingEntriesSymbol]?: AgentTelemetryPendingJournal
+  })[agentTelemetryPendingEntriesSymbol]
+}
+
 function agentTelemetryTraceEvents(traceLog: NonNullable<ResolvedAgentRuntimeContext["traceLog"]>): TraceEventLogEntry[] {
   const retained = traceLog.entries()
-  // SAFETY: Only agentContentTraceLog installs this private journal and owns both methods.
-  const pending = (traceLog as typeof traceLog & {
-    [agentTelemetryPendingEntriesSymbol]?: { entries: () => TraceEventLogEntry[] }
-  })[agentTelemetryPendingEntriesSymbol]?.entries() || []
+  const pending = pendingTelemetryJournal(traceLog)?.entries() || []
   return [...new Map([...retained, ...pending].map(entry => [entry.sequence, entry])).values()]
     .sort((left, right) => left.sequence - right.sequence)
 }
@@ -555,19 +569,11 @@ async function exportAgentTelemetryLogs<TRuntimeConfig extends AgentRuntimeConfi
     exports.forEach((result, index) => {
       if (result.status === "rejected") incompleteDelivery.add(telemetry[index]!)
     })
-    // SAFETY: Only agentContentTraceLog installs this private journal and owns this method.
-    const pending = (runtime.traceLog as typeof runtime.traceLog & {
-      [agentTelemetryPendingEntriesSymbol]?: { compact: () => void }
-    })[agentTelemetryPendingEntriesSymbol]
-    pending?.compact()
+    pendingTelemetryJournal(runtime.traceLog)?.compact()
   }
   throwAgentTelemetryFailures(exports)
   const deliveredThrough = Math.min(...telemetry.map(item => cursors.get(item) || 0))
-  // SAFETY: Only agentContentTraceLog installs this private journal and owns both methods.
-  const pending = (runtime.traceLog as typeof runtime.traceLog & {
-    [agentTelemetryPendingEntriesSymbol]?: { release: (sequence: number) => void }
-  })[agentTelemetryPendingEntriesSymbol]
-  if (Number.isFinite(deliveredThrough)) pending?.release(deliveredThrough)
+  if (Number.isFinite(deliveredThrough)) pendingTelemetryJournal(runtime.traceLog)?.release(deliveredThrough)
 }
 
 async function exportAgentTelemetryConfiguration<TRuntimeConfig extends AgentRuntimeConfig>(

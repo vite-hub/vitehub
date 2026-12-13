@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { hostname } from "node:os"
 
 import { join, resolve } from "pathe"
 
@@ -234,26 +235,13 @@ class JobMap extends Map<string, StoredJob> {
 
 const instant = (time: number) => new Date(time)
 
-function toJobSummary(job: StoredJob, running: boolean): LocalQueueJob {
-  return {
-    attempts: job.attempts,
-    availableAt: instant(job.availableAt),
-    enqueuedAt: instant(job.enqueuedAt),
-    ...(job.error ? { error: job.error } : {}),
-    ...(job.expiresAt === undefined ? {} : { expiresAt: instant(job.expiresAt) }),
-    ...(job.failedAt === undefined ? {} : { failedAt: instant(job.failedAt) }),
-    id: job.id,
-    queue: job.queue,
-    state: running ? "running" : job.state === "dead" ? "dead" : "pending",
-  }
-}
-
 export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQueueEngine {
   const base = resolve(options.base)
   const rules = options.rules ?? localQueueDeliveryRules.local
+  const holder = `${hostname()}:${process.pid}`
   const jobs = new JobMap()
   const running = new Map<string, number>()
-  const runningKeys = new Set<string>()
+  const runningClaims = new Map<string, number>()
   const writingKeys = new Set<string>()
   const expiringKeys = new Set<string>()
   const concurrency = new Map<string, number>()
@@ -268,9 +256,25 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
   const claimsFile = join(base, "dedupe.claims")
   /** Keys that `dedupeFor` holds after the job has run. They live in `dedupe.claims`, not in a job file. */
   const claims = new Map<string, { id: string, until: number }>()
-  const attemptInFlight = (job: Pick<StoredJob, "key">) => runningKeys.has(job.key) || expiringKeys.has(job.key)
+  const attemptInFlight = (job: Pick<StoredJob, "key">) => runningClaims.has(job.key) || expiringKeys.has(job.key)
   const keyHeld = (job: StoredJob) => job.idempotencyKey !== undefined && [...jobs.byIdempotency.get(idempotencyIndexKey(job.queue, job.idempotencyKey)) ?? []].some(other => other.key !== job.key
     && (other.state === "pending" || attemptInFlight(other)))
+
+  function toJobSummary(job: StoredJob): LocalQueueJob {
+    const claimedAt = runningClaims.get(job.key)
+    return {
+      attempts: job.attempts,
+      availableAt: instant(job.availableAt),
+      ...(claimedAt === undefined ? {} : { claim: { claimedAt: instant(claimedAt), holder } }),
+      enqueuedAt: instant(job.enqueuedAt),
+      ...(job.error ? { error: job.error } : {}),
+      ...(job.expiresAt === undefined ? {} : { expiresAt: instant(job.expiresAt) }),
+      ...(job.failedAt === undefined ? {} : { failedAt: instant(job.failedAt) }),
+      id: job.id,
+      queue: job.queue,
+      state: attemptInFlight(job) ? "running" : job.state === "dead" ? "dead" : "pending",
+    }
+  }
 
   function mutate<T>(run: () => Promise<T>): Promise<T> {
     const result = mutationTail.then(run)
@@ -312,7 +316,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
   }
 
   function consider(job: StoredJob, now: number): number {
-    if (job.state !== "pending" || runningKeys.has(job.key) || writingKeys.has(job.key) || expiringKeys.has(job.key)) return Number.POSITIVE_INFINITY
+    if (job.state !== "pending" || writingKeys.has(job.key) || attemptInFlight(job)) return Number.POSITIVE_INFINITY
     if (job.expiresAt !== undefined && job.expiresAt <= now) {
       void expire(job)
       return Number.POSITIVE_INFINITY
@@ -392,7 +396,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
   }
 
   async function deliver(job: StoredJob) {
-    runningKeys.add(job.key)
+    runningClaims.set(job.key, Date.now())
     running.set(job.queue, (running.get(job.queue) ?? 0) + 1)
     let retries = retryPolicy(undefined)
     try {
@@ -444,7 +448,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       console.error(`[vitehub:queue] The local provider cannot update the job file in ${base}.`, storeError)
     }
     finally {
-      runningKeys.delete(job.key)
+      runningClaims.delete(job.key)
       running.set(job.queue, (running.get(job.queue) ?? 1) - 1)
       schedule()
     }
@@ -603,7 +607,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       const job = findJob(id)
       if (!job) return undefined
       return {
-        ...toJobSummary(job, attemptInFlight(job)),
+        ...toJobSummary(job),
         file: file(job),
         ...(job.idempotencyKey === undefined ? {} : { idempotencyKey: job.idempotencyKey }),
         ...await readPayload(job),
@@ -622,7 +626,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       const matches = [...jobs.values()]
         .filter(job => job.state !== "done" && !writingKeys.has(job.key) && isAfterCursor(job) && (filter.queue === undefined || job.queue === filter.queue))
         .sort((a, b) => b.enqueuedAt - a.enqueuedAt || (a.key < b.key ? 1 : -1))
-        .map(job => ({ job, summary: toJobSummary(job, attemptInFlight(job)) }))
+        .map(job => ({ job, summary: toJobSummary(job) }))
         .filter(({ summary }) => filter.state === undefined || summary.state === filter.state)
       const page = matches.slice(0, limit)
       const last = page.at(-1)
@@ -652,7 +656,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
           writingKeys.delete(job.key)
           schedule()
         }
-        return toJobSummary(retry, attemptInFlight(retry))
+        return toJobSummary(retry)
       })
     },
     async retryDead(queue) {

@@ -213,7 +213,9 @@ async function restart(): Promise<boolean> {
     try {
       sessionStorage.setItem(appliedKey, JSON.stringify({ action: action.value, feature: selectedId.value, result: result.value }));
     }
-    catch {}
+    catch {
+      // Storage may be disabled; reload proceeds without the post-restart banner.
+    }
     window.location.reload();
   }
   else restartFailed.value = true;

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createDrizzleWebhookEndpointStore, createDrizzleWebhookStore, webhooksTables } from "../src/database.ts"
 import { allowMemberPairing, cancelMemberPairing, getMemberEndpoint, getMemberPairing, pairMemberEndpoint, refuseMemberPairing, startMemberPairing } from "../src/index.ts"
+import { webhooksErrors } from "../src/errors.ts"
 import { installWebhooks } from "../src/runtime.ts"
 
 import type { Client } from "@libsql/client"
@@ -124,5 +125,28 @@ describe("member pairing", () => {
     for (const input of [{ code }, { code, url: relay, inbox: "Codex" }, { code, inbox: "Cursor" }, { url: relay }]) {
       expect((await pairMemberEndpoint(input))[0]).toMatchObject({ code: "WEBHOOKS_ENDPOINT_INVALID" })
     }
+  })
+})
+
+describe("member pairing store failures", () => {
+  function installFailingPairing(failure: unknown) {
+    const db = drizzle({ client })
+    installWebhooks({
+      webhooks: {},
+      store: createDrizzleWebhookStore(db),
+      endpoints: { ...createDrizzleWebhookEndpointStore(db), insertPairing: async () => { throw failure } },
+    })
+  }
+
+  it("returns a store failure from startMemberPairing as a result", async () => {
+    const failure = webhooksErrors.WEBHOOKS_STORE_FAILED({ action: "store a pairing code" })
+    installFailingPairing(failure)
+    expect(await startMemberPairing("user_ana")).toEqual([failure, undefined])
+  })
+
+  it("throws a store error that is not a Webhooks error", async () => {
+    const bug = new TypeError("store bug")
+    installFailingPairing(bug)
+    await expect(startMemberPairing("user_ana")).rejects.toBe(bug)
   })
 })

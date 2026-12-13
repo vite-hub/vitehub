@@ -1,6 +1,6 @@
 export { defineSchedule } from "./definition.ts"
 export { useSchedule } from "./schedule.ts"
-export type { ScheduleClient, ScheduleResultErrorCode } from "./schedule.ts"
+export type { NextOccurrencesOptions, ScheduleClient, ScheduleResultErrorCode } from "./schedule.ts"
 export type { ScheduleCapabilities, ScheduleDriver } from "./internal/capabilities.ts"
 export type { RunScheduleErrorCode, RunScheduleOptions } from "./run.ts"
 export type { StartedScheduleErrorCode } from "./started-errors.ts"

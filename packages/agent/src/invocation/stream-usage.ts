@@ -148,7 +148,7 @@ export function withEagerUiMessageStreamUsageExtensions<
   context: InvocationRunContext<TRuntimeConfig, CALL_OPTIONS>,
 ): unknown {
   if (isUIMessageStreamResult(rendered)) {
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+    // SAFETY: isUIMessageStreamResult guarantees toUIMessageStream is callable with forwarded arguments.
     const toUIMessageStream = rendered.toUIMessageStream as (...args: unknown[]) => ReadableStream<unknown>
     return cloneWithPropertyDescriptors(rendered, {
       toUIMessageStream: {

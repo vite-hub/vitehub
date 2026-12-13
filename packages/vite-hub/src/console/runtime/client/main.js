@@ -73,7 +73,7 @@ if (account) {
       : [];
   const [address] = await Promise.all([
     startConsoleAccount({ boot, home: consoleBase, navigate: (url) => window.location.assign(url), pageOrigin: window.location.origin, pathname: window.location.pathname, search: window.location.search, hash: window.location.hash, showPath: (path) => {
-      if (window.location.pathname !== path) window.history.pushState(null, "", path);
+      if (window.location.pathname + window.location.hash !== path) window.history.pushState(null, "", path);
     } }),
     ...views,
   ]);

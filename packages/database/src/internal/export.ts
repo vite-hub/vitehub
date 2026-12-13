@@ -4,7 +4,6 @@ import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import { setTimeout as sleep } from "node:timers/promises"
 
-import { createClient } from "@libsql/client"
 import { abortable } from "@vite-hub/internal/abort"
 import { isRecord } from "@vite-hub/internal/object"
 import { basename, dirname, join, resolve } from "pathe"
@@ -14,6 +13,7 @@ import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { resolveLocalSqlitePath } from "../runtime/local-path.ts"
 import { createD1Query } from "./d1-migrations.ts"
 import { resolvePostgresTarget, withoutCredentials } from "./migration-plan.ts"
+import { quoteIdentifier } from "./migration-sql.ts"
 
 import type { ResolvedDrizzleDatabaseConfig } from "../types.ts"
 import type { D1Query } from "./d1-migrations.ts"
@@ -139,6 +139,7 @@ export async function exportDatabase(database: ResolvedDrizzleDatabaseConfig, op
 }
 
 async function dumpLibsql(config: { authToken?: string, url: string }, file: string, fail: ExportFailure) {
+  const { createClient } = await import("@libsql/client")
   const client = createClient(config)
   try {
     const transaction = await client.transaction("read")
@@ -240,10 +241,6 @@ async function writeRows(query: D1Query, table: string, kind: { type: string, wi
 function field(row: unknown, key: string, index: number): unknown {
   if (Array.isArray(row)) return row[index]
   return row && typeof row === "object" ? (row as Record<string, unknown>)[key] : undefined
-}
-
-function quoteIdentifier(name: string): string {
-  return `"${name.replaceAll("\"", "\"\"")}"`
 }
 
 interface CloudflareEnvelope {

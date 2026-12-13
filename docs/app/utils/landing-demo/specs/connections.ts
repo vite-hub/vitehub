@@ -49,7 +49,7 @@ const spec: RuleSpec = {
       "req": "gmail.users.labels.list",
       "status": "allowed",
       "verdict": "allow",
-      "body": "{ \"labels\": [] }"
+      "body": "{ \"labels\": [{ \"id\": \"INBOX\" }] }"
     },
     {
       "id": "write",

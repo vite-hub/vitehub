@@ -13,6 +13,10 @@ const spec: CodeResultSpec = {
     {
       "path": "FilterBar.vue",
       "code": "<script setup lang=\"ts\">\nimport { useChoices } from 'vite-hub/choices/vue'\nimport type { forecast } from '~~/server/utils/forecast-choices'\n\nconst filters = useFilters() // your state\nconst ai = useChoices<typeof forecast>({\n  resolve: (text, { signal }) =>\n    $fetch('/api/choices', { method: 'POST', body: { text }, signal }),\n  // Bridge out: the selection becomes your state\n  onSelect: selection => filters.setSuppliers(selection.supplier),\n})\n</script>\n\n<template>\n  <input v-model=\"ai.text.value\" @keydown.enter=\"ai.submit()\">\n</template>"
+    },
+    {
+      "path": "server/utils/forecast-choices.ts",
+      "code": "import { defineChoices, toOptions } from 'vite-hub/choices'\nimport { wordGateway } from 'vite-hub/choices/testing'\n\nconst suppliers = [\n  { id: 'nord', name: 'Nord Parts' },\n  { id: 'vak', name: 'Vak Supply' },\n]\n\nexport const forecast = defineChoices({\n  gateway: wordGateway(),\n  groups: {\n    supplier: {\n      label: 'Supplier',\n      options: toOptions(suppliers, {\n        value: supplier => supplier.id,\n        label: supplier => supplier.name,\n      }),\n    },\n  },\n})"
     }
   ],
   "code": [

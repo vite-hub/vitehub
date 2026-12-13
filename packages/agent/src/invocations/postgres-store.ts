@@ -1,7 +1,7 @@
 import { invariantError } from "@vite-hub/internal/invariant"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
-import { applyAgentInvocationStoreUpdate } from "../invocations.ts"
+import { applyAgentInvocationStoreUpdate, terminalStatus } from "../invocations.ts"
 import { d1AgentInvocationRetention } from "./d1-retention.ts"
 import { normalizeAgentInvocationListOptions } from "./list-options.ts"
 import { observationRowChanges, parsedObservation } from "./observation-rows.ts"
@@ -9,8 +9,9 @@ import { postgresAgentInvocationTableNames } from "./postgres-table-names.ts"
 import { countRetentionDue } from "./retention.ts"
 import { searchableAgentInvocationText } from "./search.ts"
 import { sqlTrimWhitespace } from "./sql-whitespace.ts"
+import { parseStoredAgentInvocationRecord, parseStoredAgentInvocationSummary, serializeStoredAgentInvocation, storedRecord } from "./stored-record.ts"
 
-import type { AgentInvocationRecord, AgentInvocationStore, AgentInvocationStoreCreateInput, AgentInvocationSummary } from "../invocations.ts"
+import type { AgentInvocationRecord, AgentInvocationStore, AgentInvocationSummary } from "../invocations.ts"
 import type { AgentRetentionPolicy } from "../retention.ts"
 import type { ObservationRow } from "./observation-rows.ts"
 import type { TraceEventLogEntry } from "@vite-hub/runtime"
@@ -50,10 +51,6 @@ function plainText(value: string): string {
   return value.includes("\u0000") ? value.replaceAll("\u0000", "") : value
 }
 
-function isTerminal(status: string): boolean {
-  return status === "completed" || status === "failed" || status === "cancelled"
-}
-
 function capabilityIds(record: Omit<AgentInvocationRecord, "cursor">): string[] {
   const ids = new Set<string>()
   const add = (value: unknown) => {
@@ -72,12 +69,7 @@ function triggeredBy(record: Omit<AgentInvocationRecord, "cursor">): string | nu
 
 function summaryText(record: Omit<AgentInvocationRecord, "cursor">): string {
   const { observations: _observations, ...summary } = record
-  return serialize(summary)
-}
-
-function storedRecord(record: AgentInvocationRecord): Omit<AgentInvocationRecord, "cursor"> {
-  const { cursor: _cursor, ...stored } = record
-  return stored
+  return serializeStoredAgentInvocation(summary)
 }
 
 function recordValues(record: Omit<AgentInvocationRecord, "cursor">, recordRow: Omit<AgentInvocationRecord, "cursor"> = record): PostgresValue[] {
@@ -90,7 +82,7 @@ function recordValues(record: Omit<AgentInvocationRecord, "cursor">, recordRow: 
     JSON.stringify(capabilityIds(record)),
     triggeredBy(record),
     record.updatedAt,
-    serialize(recordRow),
+    serializeStoredAgentInvocation(recordRow),
   ]
 }
 
@@ -98,17 +90,12 @@ const recordColumns = ["status", "agent_name", "trace_id", "search", "summary", 
 
 function parseRecord(value: unknown, sequence: unknown): AgentInvocationRecord {
   if (typeof value !== "string") throw invariantError("Postgres Agent Invocation rows must hold the record as text.")
-  // SAFETY: The store writes this column from records that applyAgentInvocationStoreUpdate() produced.
-  // doctor-disable-next-line typescript/boundaries/no-unvalidated-deserialization -- The store reads its own serialized AgentInvocationStoreCreateInput from its migrated table.
-  const stored = JSON.parse(value) as AgentInvocationStoreCreateInput
-  return { ...stored, cursor: String(sequence) }
+  return parseStoredAgentInvocationRecord(value, sequence, "Postgres")
 }
 
 function parseSummary(value: unknown, sequence: unknown): AgentInvocationSummary {
   if (typeof value !== "string") throw invariantError("Postgres Agent Invocation rows must hold the summary as text.")
-  // SAFETY: The store writes summaries together with the full record.
-  // doctor-disable-next-line typescript/boundaries/no-unvalidated-deserialization -- recordValues() writes the typed record metadata into this column in the same statement as the record.
-  return { ...JSON.parse(value) as Omit<AgentInvocationSummary, "cursor">, cursor: String(sequence) }
+  return parseStoredAgentInvocationSummary(value, sequence, "Postgres")
 }
 
 function parseAppended(value: string): TraceEventLogEntry[] {
@@ -204,7 +191,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
             ON CONFLICT (id) DO NOTHING RETURNING sequence`,
           [input.id, ...recordValues(input)],
         )
-        if (isTerminal(input.status)) await prune(transaction, count)
+        if (terminalStatus(input.status)) await prune(transaction, count)
         const record = await read(transaction, input.id)
         if (!record) throw agentDiagnostics.AGENT_R0915({ message: `[vitehub] Postgres Agent Invocation ${JSON.stringify(input.id)} was removed by retention.` })
         return { created: inserted.length > 0, record }
@@ -290,7 +277,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
         const updated = applyAgentInvocationStoreUpdate(record, input)
         if (updated === record) return record
         const next = storedRecord(updated)
-        const ended = isTerminal(updated.status)
+        const ended = terminalStatus(updated.status)
         const changes = ended ? undefined : observationRowChanges(stored.observations, rows, updated.observations)
         const recordRow = { ...next, observations: ended ? next.observations : changes ? stored.observations : [] }
         await transaction.unsafe(

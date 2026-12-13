@@ -1,4 +1,4 @@
-import { webhooksErrors } from "./errors.ts"
+import { storeError, webhooksErrors } from "./errors.ts"
 import { createMemberEndpoint, memberEndpointHosts } from "./members.ts"
 import { requireMemberEndpoints } from "./runtime.ts"
 import { sealWebhooksText, unsealWebhooksText } from "./sealing.ts"
@@ -60,11 +60,6 @@ const label = (id: string) => `webhooks-pairing:${id}`
 
 function toPairing(row: StoredMemberPairing): MemberPairing {
   return { state: row.state, owner: row.owner, agent: row.agent, host: row.host, address: row.address, expiresAt: row.expiresAt }
-}
-
-function storeError(error: unknown): ResultError<"WEBHOOKS_DATABASE_MISSING" | "WEBHOOKS_STORE_FAILED"> {
-  if (webhooksErrors.WEBHOOKS_STORE_FAILED.is(error) || webhooksErrors.WEBHOOKS_DATABASE_MISSING.is(error)) return error
-  throw error
 }
 
 function sealedFields(text: string): { secret: string, url?: string } {

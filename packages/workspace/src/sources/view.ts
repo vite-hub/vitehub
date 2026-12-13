@@ -4,7 +4,7 @@ import { isWorkspaceConflict, workspaceError, workspaceSourceReadOnlyError } fro
 import { defaultWorkspaceHistoryRef, historyConflict, normalizeHistoryRef, rejectHistoryHead } from "../core/history.ts"
 import { assertPublicFileMetadata } from "../core/file-metadata.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
-import { contentStreamToBytes, contentToBytes, decodeFile, isExcludedWorkspacePath, normalizeWorkspacePath, sha256 } from "../core/path.ts"
+import { contentToBytes, decodeFile, isExcludedWorkspacePath, normalizeWorkspacePath, sha256 } from "../core/path.ts"
 import { createWorkspaceWritePolicy } from "../core/rules.ts"
 import { searchText } from "../core/search.ts"
 import { appendCondition, type AppendWriteOptions } from "../fs-ops.ts"
@@ -24,6 +24,7 @@ import {
   statVirtualSourcePath,
 } from "./materialization.ts"
 import { resolveWorkspacePath } from "./resolver.ts"
+import { readSourceItemContent } from "./source-items.ts"
 import type { SourceSnapshotScope } from "./snapshot-scope.ts"
 import { readWorkspaceSourceSyncState, sourceSyncMetaKey } from "./sync-state.ts"
 import { withWorkspaceStoreMutation } from "../storage/mutation.ts"
@@ -46,7 +47,6 @@ import type {
   WorkspaceMaterializeSourcesProgressEvent,
   WorkspaceMaterializeSourcesResult,
   WorkspaceRebaseOptions,
-  WorkspaceSourceItem,
   WorkspaceStat,
   WorkspaceStore,
   WorkspaceStoreHistory,
@@ -604,12 +604,14 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
 
   async function searchWorkspace(query: WorkspaceSearchQuery): Promise<WorkspaceSearchHit[]> {
     const limit = query.limit ?? 100
+    const seenHits = new Set<string>()
     const storePaths: string[] = []
     const sourcePaths = new Map<string, string[]>()
     const requestedPaths = query.paths?.length ? query.paths : [query.cwd || ""]
+    const normalizedRequestedPaths = requestedPaths.map(path => normalizeWorkspacePath(path))
+    const includesRoot = normalizedRequestedPaths.includes("")
 
-    for (const requestedPath of requestedPaths) {
-      const normalized = normalizeWorkspacePath(requestedPath)
+    for (const normalized of normalizedRequestedPaths) {
       const resolution = resolveWorkspacePath(definition, normalized)
       if (resolution.type === "store") {
         storePaths.push(resolution.workspacePath)
@@ -621,45 +623,44 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
     }
 
     for (const source of sources) {
-      if (source.materialize !== "startup" || !requestedPaths.some(path => sourceMountIntersectsPath(source, normalizeWorkspacePath(path)))) continue
+      if (source.materialize !== "startup" || !normalizedRequestedPaths.some(path => sourceMountIntersectsPath(source, path))) continue
       await ensurePrepared(source.key)
       await ensureMaterialized(source.key)
     }
 
-    const results: WorkspaceSearchHit[] = await searchMaterializedStore(readStore(), {
-      ...query,
-      paths: storePaths.filter(Boolean).length ? storePaths.filter(Boolean) : undefined,
-      limit,
-    })
-
-    if (query.paths?.length && !storePaths.filter(Boolean).length) {
-      results.length = 0
-    }
+    const storeSearchPaths = includesRoot || storePaths.includes("") ? undefined : [...new Set(storePaths)]
+    const results: WorkspaceSearchHit[] = includesRoot || storePaths.length
+      ? await searchMaterializedStore(readStore(), {
+          ...query,
+          paths: storeSearchPaths,
+          limit,
+        }, seenHits)
+      : []
 
     for (const source of descriptorSources) {
       const entryPath = workspaceSourceRequestDescriptorPath(source.key)
-      if (query.paths?.length && !requestedPaths.some(path => !normalizeWorkspacePath(path) || sourceMountContainsPath({ mountPath: normalizeWorkspacePath(path) }, entryPath))) {
+      if (query.paths?.length && !includesRoot && !normalizedRequestedPaths.some(path => sourceMountContainsPath({ mountPath: path }, entryPath))) {
         continue
       }
-      results.push(...searchText(entryPath, descriptorContent(source), { ...query, limit: limit - results.length }))
-      if (results.length >= limit) return dedupeHits(results).slice(0, limit)
+      results.push(...searchText(entryPath, descriptorContent(source), { ...query, limit: limit - results.length }, seenHits))
+      if (results.length >= limit) return results.slice(0, limit)
     }
 
     for (const source of sources) {
       const paths = sourcePaths.get(source.key)
-      if (query.paths?.length && !paths?.length && !query.paths.some(path => !normalizeWorkspacePath(path))) continue
+      if (query.paths?.length && !paths?.length && !includesRoot) continue
       if (usesLiveProvider(source)) {
         await ensurePrepared(source.key)
         const liveEntries = liveSourceEntries(source)
           .filter(entry => entry.type === "file")
-          .filter(entry => !paths?.length || paths.some(path => !path || entry.path === path || entry.path.startsWith(`${path}/`)))
+          .filter(entry => includesRoot || !paths?.length || paths.some(path => !path || entry.path === path || entry.path.startsWith(`${path}/`)))
         for (const entry of liveEntries) {
           const sourcePath = source.livePaths![entry.path]
           if (typeof sourcePath !== "string") continue
           const item = await source.source.getItem(sourcePath, getSourceContext(source))
-          const content = await sourceItemContent(item)
+          const content = await readSourceItemContent(item)
           const text = typeof content === "string" ? content : new TextDecoder().decode(content)
-          results.push(...searchText(entry.path, text, { ...query, limit: limit - results.length }))
+          results.push(...searchText(entry.path, text, { ...query, limit: limit - results.length }, seenHits))
           if (results.length >= limit) break
         }
         if (results.length >= limit) break
@@ -668,13 +669,13 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
       await ensureMaterialized(source.key)
       results.push(...await searchMaterializedStore(readStore(), {
         ...query,
-        paths,
+        paths: includesRoot || paths?.includes("") ? undefined : paths,
         limit: limit - results.length,
-      }))
+      }, seenHits))
       if (results.length >= limit) break
     }
 
-    return dedupeHits(results).slice(0, limit)
+    return results.slice(0, limit)
   }
 
   async function previousStat(path: string) {
@@ -934,7 +935,7 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
         await ensurePrepared(resolution.sourceKey, resolution.workspacePath)
         if (isLiveSource(resolution.sourceKey)) {
           const item = await resolution.source.source.getItem(resolution.sourcePath, getSourceContext(resolution.source))
-          return decodeFile(await sourceItemContent(item), options)
+          return decodeFile(await readSourceItemContent(item), options)
         }
         if (resolution.source.materialize === "startup") {
           await ensureMaterialized(resolution.sourceKey, true, resolution.workspacePath)
@@ -1156,16 +1157,6 @@ function liveSourceEntries(source: ReturnType<typeof normalizeWorkspaceSources>[
   return [...entries.values()]
 }
 
-async function sourceItemContent(item: WorkspaceSourceItem): Promise<WorkspaceContent> {
-  if (item.contentStream) {
-    if (typeof item.content !== "undefined" || typeof item.data !== "undefined") {
-      throw workspaceError("[vitehub] Workspace source items cannot define contentStream with content or data.")
-    }
-    return await contentStreamToBytes(item.contentStream)
-  }
-  return item.content ?? (typeof item.data === "undefined" ? "" : JSON.stringify(item.data, null, 2))
-}
-
 function addLiveSourceEntries(
   result: Map<string, WorkspaceEntry>,
   path: string,
@@ -1213,14 +1204,4 @@ async function currentSourceTreePaths(source: ReturnType<typeof normalizeWorkspa
     }
   }
   return allowed
-}
-
-function dedupeHits(hits: WorkspaceSearchHit[]) {
-  const seen = new Set<string>()
-  return hits.filter((hit) => {
-    const key = `${hit.path}:${hit.line}:${hit.column}:${hit.text}`
-    if (seen.has(key)) return false
-    seen.add(key)
-    return true
-  })
 }

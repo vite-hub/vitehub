@@ -12,7 +12,7 @@ import { createProject } from "./setup-helpers.ts"
 import type { ViteHubCliContext, ViteHubCliSpawn } from "@vite-hub/internal/cli"
 import type { InitPrompts } from "../src/setup/init-wizard.ts"
 
-const templatesDir = new URL("../../../templates/nuxt/", import.meta.url)
+const templatesRootDir = new URL("../../../templates/", import.meta.url)
 
 const complete = {
   "README.md": "# Agent\n",
@@ -81,13 +81,20 @@ function fakePrompts(answers: { text?: string[], select?: string[], confirm?: bo
 }
 
 describe("vitehub init --template", () => {
-  it("lists the complete templates in templates/nuxt with the title and description of their template.json", async () => {
-    const folders = (await readdir(templatesDir, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name)
-    expect([...initTemplates].sort()).toEqual(folders.sort())
-    for (const name of initTemplates) {
-      expect(existsSync(new URL(`${name}/README.md`, templatesDir)), `templates/nuxt/${name} has no README.md, so a release from this commit would offer an incomplete template`).toBe(true)
-      const { description, title } = JSON.parse(await readFile(new URL(`${name}/template.json`, templatesDir), "utf8")) as { title: string, description: string }
-      expect(initTemplateInfo[name]).toEqual({ description, title })
+  it("lists the complete templates in templates/vite and templates/nuxt with the title and description of their template.json", async () => {
+    const folders: { framework: "vite" | "nuxt", name: string }[] = []
+    for (const framework of ["vite", "nuxt"] as const) {
+      const dir = new URL(`${framework}/`, templatesRootDir)
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        if (entry.isDirectory()) folders.push({ framework, name: entry.name })
+      }
+    }
+    expect([...initTemplates].sort()).toEqual(folders.map(entry => entry.name).sort())
+    for (const { framework, name } of folders) {
+      const templateName = name as typeof initTemplates[number]
+      expect(existsSync(new URL(`${framework}/${name}/README.md`, templatesRootDir)), `templates/${framework}/${name} has no README.md, so a release from this commit would offer an incomplete template`).toBe(true)
+      const { description, title } = JSON.parse(await readFile(new URL(`${framework}/${name}/template.json`, templatesRootDir), "utf8")) as { title: string, description: string }
+      expect(initTemplateInfo[templateName]).toEqual({ description, framework, title })
     }
   })
 
@@ -114,7 +121,37 @@ describe("vitehub init --template", () => {
     expect(result.stdout).toContain("- cd my-agent\n- Read README.md for the rest of the setup")
   })
 
+  it("downloads the Vite starter template of this CLI's release with framework vite", async () => {
+    const parent = await createProject()
+    const viteFiles = {
+      "README.md": "# Starter\n",
+      "index.html": "<title>Starter</title>\n",
+      "package.json": JSON.stringify({
+        dependencies: { "@vite-hub/kv": "*", nitro: "^3.0.261103-rc", "vite-hub": "*" },
+        name: "vitehub-template-starter",
+        private: true,
+        scripts: { dev: "vite --port 3000 --strictPort" },
+      }),
+    }
+    const result = await run(["my-vite-app", "--template", "starter", "--yes", "--json"], parent, { files: viteFiles })
+    expect(result.exitCode, result.stderr).toBe(0)
+    const [download] = result.calls
+    expect(download!.args.slice(0, 3)).toEqual(["dlx", "giget@3.3.1", `gh:vite-hub/vitehub/templates/vite/starter#v${templateVersion()}`])
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      framework: "vite",
+      mode: "create",
+      status: "applied",
+      template: "starter",
+    })
+    const manifest = JSON.parse(await readFile(join(parent, "my-vite-app", "package.json"), "utf8"))
+    expect(manifest).toMatchObject({
+      dependencies: { "@vite-hub/kv": templateVersion(), nitro: "^3.0.261103-rc", "vite-hub": templateVersion() },
+      name: "my-vite-app",
+    })
+  })
+
   it.each([
+    ["starter", ["esbuild"]],
     ["dashboard", ["esbuild"]],
     ["agent", ["esbuild", "@mongodb-js/zstd", "node-liblzma"]],
     ["jobs", ["esbuild", "@swc/core", "cbor-extract"]],
@@ -193,7 +230,7 @@ describe("vitehub init wizard with templates", () => {
     const result = await run(["--no-install"], parent, { prompts: fake.prompts })
     expect(result.exitCode, result.stderr).toBe(0)
     expect(fake.asked).toEqual(["Folder of the app", "Start from", "Create the app?"])
-    expect(fake.offered["Start from"]).toEqual(["vite", "nuxt", "dashboard", "agent", "jobs"])
+    expect(fake.offered["Start from"]).toEqual(["vite", "nuxt", "starter", "dashboard", "agent", "jobs"])
     expect(JSON.parse(await readFile(join(parent, "nightly", "package.json"), "utf8"))).toMatchObject({ name: "nightly" })
   })
 

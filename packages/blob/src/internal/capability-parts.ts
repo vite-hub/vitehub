@@ -21,6 +21,7 @@ export function filesSdkCapabilities(driver: string, conditional: boolean, signN
     cacheControl: true,
     metadata: true,
     multipart,
+    nativeRange: true,
     signContentLength: false,
     signCreateOnly: false,
     signMaxSize: false,

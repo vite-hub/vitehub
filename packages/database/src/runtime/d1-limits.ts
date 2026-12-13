@@ -1,3 +1,5 @@
+import { isRuntimeArrayBuffer } from "@vite-hub/runtime/internal/runtime-type"
+
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 
 const d1Limits = {
@@ -16,7 +18,8 @@ function bytesAbove(value: string, limit: number): number | undefined {
 
 function valueBytes(value: unknown): number | undefined {
   if (typeof value === "string") return bytesAbove(value, d1Limits.valueBytes)
-  if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) return value.byteLength > d1Limits.valueBytes ? value.byteLength : undefined
+  if (typeof value !== "object" || value === null) return
+  if (ArrayBuffer.isView(value) || isRuntimeArrayBuffer(value)) return value.byteLength > d1Limits.valueBytes ? value.byteLength : undefined
 }
 
 /** Throws the D1 error for a statement that Cloudflare D1 rejects. `params` are the bound values, by position or by name. */

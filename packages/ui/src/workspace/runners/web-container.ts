@@ -23,6 +23,11 @@ export interface WebContainerRunnerOptions {
    * dependencies the same function, so the runner opens them without a new boot.
    */
   snapshot?: (example: WorkspaceExample) => WorkspaceSnapshot | undefined;
+  /**
+   * Static environment variables for the install and dev server processes, such as a demo `VITEHUB_ADMIN_CLAIM` hash.
+   * They are part of the page, so never put a secret here. A Connect token with the same name overrides a value.
+   */
+  env?: Record<string, string>;
   /** The providers of `defineConnect()`. Their tokens reach the dev server as environment variables. */
   connect?: Connect;
 }
@@ -61,13 +66,15 @@ export function webContainer(options: WebContainerRunnerOptions = {}): WebContai
     const sameManifest = files["package.json"] === bootManifest;
     const store = useConnectStore();
     const { copy } = useCopy();
+    const connected = options.connect && store.env(options.connect);
+    const env = computed(() => ({ ...options.env, ...connected?.value }));
     const workspace = useWebContainer({
       files,
       assets: booted.assets,
       immediate: false,
       port: options.port,
       previewScript: workspacePreviewScript,
-      env: options.connect && store.env(options.connect),
+      env,
       ...snapshot && { snapshot, install: sameManifest ? false : "install" },
     });
     current.value = workspace;

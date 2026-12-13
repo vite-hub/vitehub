@@ -365,7 +365,7 @@ async function runSql(args: string[], context: ViteHubCliContext, getConfig: Res
     context.stderr.write(`${formatRuntimeDiagnosticError(databaseErrorDiagnostics.DATABASE_SQL_FAILED({ cause, database: database.name, problem }))}\n`)
     return 1
   }
-  const { formatSqlResult, openSqlConnection } = await import("./internal/sql.ts")
+  const { formatSqlJson, formatSqlResult, openSqlConnection } = await import("./internal/sql.ts")
   let connection: import("./internal/sql.ts").SqlConnection | undefined
   try {
     const opened = await openSqlConnection(database, { env: resolved.env, fetch: context.fetch, projectRoot: resolved.projectRoot, remote: parsed.remote })
@@ -374,7 +374,7 @@ async function runSql(args: string[], context: ViteHubCliContext, getConfig: Res
     connection = opened.connection
     const results = await connection.run(query)
     if (parsed.flags.has("--json")) {
-      context.stdout.write(`${JSON.stringify(results, jsonValue, 2)}\n`)
+      context.stdout.write(formatSqlJson(results))
       return 0
     }
     context.stderr.write(`[vitehub] Database "${database.name}" (${connection.target}).\n`)
@@ -387,13 +387,6 @@ async function runSql(args: string[], context: ViteHubCliContext, getConfig: Res
   finally {
     await connection?.close()
   }
-}
-
-function jsonValue(_key: string, value: unknown): unknown {
-  if (typeof value === "bigint") return value.toString()
-  if (value instanceof ArrayBuffer) return Buffer.from(value).toString("hex")
-  if (ArrayBuffer.isView(value)) return Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString("hex")
-  return value
 }
 
 async function runDrop(args: string[], context: ViteHubCliContext, getConfig: ResolvedDBViteConfigProvider | undefined, io: DbCliIo): Promise<number> {

@@ -10,6 +10,12 @@ import { listWorkspacePackageInfos } from "../packages/internal/src/workspace-in
 import { packageDir, packageInfos, packageManifestSchema, readPackageManifest, repoRoot, toRepoPath, walkFiles } from "./utils/repo"
 
 describe("public package export contracts", () => {
+  it("uses the Database peer for the Events API and its declarations", () => {
+    const contract = publicPackageExportContracts.find(entry => entry.specifier === "vite-hub/events")
+    expect(contract?.optionalRuntimePeers).toEqual(["@vite-hub/database"])
+    expect(contract?.optionalDeclarationPeers).toEqual(["@vite-hub/database"])
+  })
+
   it("exports Observability only from vite-hub/observability, with its optional peers", () => {
     const exports = readPackageManifest("vite-hub").exports
     expect(exports?.["./agent/observability"]).toBeUndefined()
@@ -128,6 +134,7 @@ describe("public package export contracts", () => {
       ["vite-hub/browser", "@vite-hub/browser"],
       ["vite-hub/choices/testing", "@vite-hub/choices"],
       ["vite-hub/console/ui", "vue"],
+      ["vite-hub/compress", "@vite-hub/compress"],
       ["vite-hub/connections", "@vite-hub/connections"],
       ["vite-hub/email", "@vite-hub/email"],
       ["vite-hub/forge", "@vite-hub/forge"],
@@ -233,6 +240,7 @@ describe("public package export contracts", () => {
       ["@vite-hub/blob/vite", "vite"],
       ["@vite-hub/browser/controllers/playwright", "playwright-core"],
       ["@vite-hub/browser/vite", "vite"],
+      ["@vite-hub/compress/vite", "vite"],
       ["@vite-hub/kv/vite", "vite"],
       ["@vite-hub/queue/vite", "vite"],
       ["@vite-hub/realtime/vite", "vite"],

@@ -43,7 +43,9 @@ function keyLines(code: string): Map<string, number> {
       if (key && !lines.has(key)) lines.set(key, line(node))
     })
   }
-  catch {}
+  catch {
+    // Unparseable source files return whatever line mappings were collected.
+  }
   return lines
 }
 

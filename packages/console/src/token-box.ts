@@ -4,24 +4,14 @@
  * project id is the associated data, so a sealed key copied to another project row does not open.
  */
 
+import { decodeConsoleBase64url, encodeConsoleBase64url } from "@vite-hub/internal/console-signature"
+
 export const consoleSecretVariable = "VITEHUB_CONSOLE_SECRET"
 
 const minimumSecretLength = 32
 const sealedPrefix = "v1."
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
-
-function base64url(bytes: Uint8Array): string {
-  let binary = ""
-  for (const byte of bytes) binary += String.fromCharCode(byte)
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
-}
-
-function fromBase64url(value: string): Uint8Array | undefined {
-  if (!/^[\w-]*$/.test(value)) return undefined
-  const binary = atob(value.replace(/-/g, "+").replace(/_/g, "/"))
-  return Uint8Array.from(binary, character => character.charCodeAt(0))
-}
 
 /** Check the secret of a Console server. Returns the message to show when it cannot be used. */
 export function consoleSecretProblem(secret: string | undefined): string | undefined {
@@ -51,15 +41,15 @@ async function boxKey(secret: string, purpose: ConsoleSealPurpose) {
 export async function sealConsoleValue(secret: string, purpose: ConsoleSealPurpose, context: string, value: string): Promise<string> {
   const iv = crypto.getRandomValues(new Uint8Array(12))
   const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: encoder.encode(context) }, await boxKey(secret, purpose), encoder.encode(value))
-  return `${sealedPrefix}${base64url(iv)}.${base64url(new Uint8Array(sealed))}`
+  return `${sealedPrefix}${encodeConsoleBase64url(iv)}.${encodeConsoleBase64url(new Uint8Array(sealed))}`
 }
 
 /** Decrypt a value of `sealConsoleValue()`. Returns `undefined` for another secret, purpose, or context, or a changed value. */
 export async function openConsoleValue(secret: string, purpose: ConsoleSealPurpose, context: string, sealed: string): Promise<string | undefined> {
   if (!sealed.startsWith(sealedPrefix)) return undefined
   const [ivText, dataText, extra] = sealed.slice(sealedPrefix.length).split(".")
-  const iv = ivText === undefined ? undefined : fromBase64url(ivText)
-  const data = dataText === undefined ? undefined : fromBase64url(dataText)
+  const iv = ivText === undefined ? undefined : decodeConsoleBase64url(ivText)
+  const data = dataText === undefined ? undefined : decodeConsoleBase64url(dataText)
   if (extra !== undefined || iv?.length !== 12 || !data) return undefined
   try {
     const opened = await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: encoder.encode(context) }, await boxKey(secret, purpose), data)

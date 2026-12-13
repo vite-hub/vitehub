@@ -1,4 +1,5 @@
 import type { ResizableStorage } from "@ui-sdk/vue/resizable";
+import { isRecord } from "@vite-hub/internal/object";
 
 /**
  * Saved trace layouts from before the move to ui-sdk. Nuxt UI saved them through Reka UI under `reka:<autoSaveId>`,
@@ -47,7 +48,9 @@ export function rekaLayoutStorage(
       }
       try {
         backing()?.setItem(key, JSON.stringify(state));
-      } catch {}
+      } catch {
+        // Storage may be disabled or full; keep the panel layout for this session.
+      }
     },
   };
 }
@@ -58,10 +61,6 @@ function defaultBacking(): ResizableStorage | undefined {
   } catch {
     return undefined;
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isLayout(value: unknown): value is number[] {

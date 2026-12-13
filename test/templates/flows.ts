@@ -1,6 +1,7 @@
 import { agent } from "./flows/agent.ts"
 import { dashboard } from "./flows/dashboard.ts"
 import { jobs } from "./flows/jobs.ts"
+import { starter } from "./flows/starter.ts"
 
 export interface TemplateApp {
   fetch: (path: string, init?: RequestInit) => Promise<Response>
@@ -13,4 +14,5 @@ export const flows: Record<string, Record<string, Flow>> = {
   agent,
   dashboard,
   jobs,
+  starter,
 }

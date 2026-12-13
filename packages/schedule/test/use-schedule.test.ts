@@ -24,7 +24,7 @@ function installReminder() {
 describe("useSchedule()", () => {
   it("is the only way in from the root", () => {
     for (const name of ["runSchedule", "startSchedule", "getSchedule", "listSchedules", "cancelSchedule"]) expect(root).not.toHaveProperty(name)
-    expect(Object.keys(useSchedule("report")).sort()).toEqual(["cancel", "capabilities", "get", "list", "name", "run", "start"])
+    expect(Object.keys(useSchedule("report")).sort()).toEqual(["cancel", "capabilities", "get", "list", "name", "nextOccurrences", "run", "start"])
   })
 
   it("runs a Definition without cron by hand", async () => {
@@ -60,6 +60,31 @@ describe("useSchedule()", () => {
     expect((await useSchedule("report").get(started[0]!.id))[0]?.code).toBe("SCHEDULE_NOT_FOUND")
     expect((await useSchedule("report").cancel(started[0]!.id))[0]?.code).toBe("SCHEDULE_NOT_FOUND")
     expect((await useSchedule("report").list())[1]).toEqual({ cursor: null, items: [] })
+  })
+
+  it("reads only the requested page plus one lookahead when paging started Schedules", async () => {
+    installReminder()
+    const reminder = useSchedule("reminder")
+    for (let index = 0; index < 10; index++) {
+      const [error] = await reminder.start({ at: "2030-01-01T09:00:00Z", payload: { index } })
+      expect(error).toBeUndefined()
+    }
+    let schedGets = 0
+    const origMapGet = Map.prototype.get
+    vi.spyOn(Map.prototype, "get").mockImplementation(function (this: Map<unknown, unknown>, key: unknown) {
+      if (typeof key === "string" && key.includes("sched_")) schedGets++
+      return origMapGet.call(this, key)
+    })
+    const [firstError, first] = await reminder.list({ limit: 2 })
+    expect(firstError).toBeUndefined()
+    expect(first?.items).toHaveLength(2)
+    expect(schedGets).toBe(3)
+
+    schedGets = 0
+    const [invalidError] = await reminder.list({ limit: 0 })
+    expect(invalidError?.code).toBe("SCHEDULE_INVALID_OPTIONS")
+    expect(schedGets).toBe(0)
+    vi.restoreAllMocks()
   })
 
   it("reports the capabilities of the host and refuses start where it has none", async () => {

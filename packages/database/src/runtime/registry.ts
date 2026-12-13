@@ -1,5 +1,4 @@
 import virtualSchema from "#vitehub/database/schema"
-import { ensureDatabaseMigrations, readMigrationStatus } from "./migrate-on-start.ts"
 import { readPostgresConnectionUrl } from "./postgres-connection.ts"
 
 import { createAgentDatabase, createDatabaseBindingLookup, pingDatabaseEntries } from "./agent.ts"
@@ -179,7 +178,8 @@ const loadMigrations = () => import("#vitehub/database/migrations").then(module 
  * @example
  * await ensureMigrations()
  */
-export function ensureMigrations(name?: keyof RuntimeDatabaseRegistry & string): Promise<void> {
+export async function ensureMigrations(name?: keyof RuntimeDatabaseRegistry & string): Promise<void> {
+  const { ensureDatabaseMigrations } = await import("./migrate-on-start.ts")
   return ensureDatabaseMigrations({ databases, load: loadMigrations }, name === undefined ? undefined : [name])
 }
 
@@ -187,6 +187,7 @@ export function ensureMigrations(name?: keyof RuntimeDatabaseRegistry & string):
  * Reads which migrations of the Database `name`, or of every Database, the live database has applied, and which are
  * pending, with the data loss that a migration run would refuse. It changes nothing. The Console uses it.
  */
-export function getMigrationStatus(name?: keyof RuntimeDatabaseRegistry & string): Promise<DatabaseMigrationStatus[]> {
+export async function getMigrationStatus(name?: keyof RuntimeDatabaseRegistry & string): Promise<DatabaseMigrationStatus[]> {
+  const { readMigrationStatus } = await import("./migrate-on-start.ts")
   return readMigrationStatus({ databases, load: loadMigrations }, name === undefined ? undefined : [name])
 }

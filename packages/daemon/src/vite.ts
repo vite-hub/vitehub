@@ -1,10 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, rmSync } from "node:fs"
 import { readFile, writeFile } from "node:fs/promises"
-import { dirname, join, relative, resolve } from "node:path"
+import { join, relative, resolve } from "node:path"
 
 import { argumentExpression, defaultExportExpression, dynamic, objectProperties, scanModule, staticString, staticValue, unwrapExpression } from "@vite-hub/internal/build/scan-module"
 import { getDeploymentHost, isProductionBuild, resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { discoverDaemons } from "@vite-hub/internal/definition-catalog"
+import { discoverDaemons, writeFileIfChangedSync } from "@vite-hub/internal/definition-catalog"
 import { resolveHost } from "@vite-hub/internal/hosting"
 import { relativeDefinitionFile } from "@vite-hub/internal/inspect"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
@@ -317,12 +317,6 @@ function addDaemonCloudflareModule(nitro: Record<string, unknown>, objectFile: s
   nitro.modules = [...modules.filter(entry => !daemonCloudflareModules.has(entry)), module]
 }
 
-function writeIfChanged(file: string, contents: string): void {
-  if (existsSync(file) && readFileSync(file, "utf8") === contents) return
-  mkdirSync(dirname(file), { recursive: true })
-  writeFileSync(file, contents)
-}
-
 /**
  * Daemons in a ViteHub app: each `server/daemons/<path>.ts` or `<path>.daemon.ts` that default-exports `defineDaemon()`
  * runs on one server of the deployment. The plugin writes a Nitro plugin that starts them. The node host runs them, the
@@ -423,7 +417,7 @@ export function hubDaemon(options: HubDaemonOptions = {}): Plugin & {
           throw daemonErrors.DAEMON_HOST_UNSUPPORTED({ host, files })
         }
         const plugin = join(directory, "plugin.mjs")
-        writeIfChanged(plugin, cloudflare ? renderCloudflareDaemonPlugin(daemons, imports) : renderDaemonPlugin(daemons, imports, Boolean(options.database), vercel))
+        writeFileIfChangedSync(plugin, cloudflare ? renderCloudflareDaemonPlugin(daemons, imports) : renderDaemonPlugin(daemons, imports, Boolean(options.database), vercel))
         const kit = createNitroServerKit(Reflect.get(config, "nitro"))
         kit.addPlugin(plugin)
         if (checkDeployment && process.env.VERCEL_ENV !== "preview") {
@@ -436,7 +430,7 @@ export function hubDaemon(options: HubDaemonOptions = {}): Plugin & {
         }
         if (cloudflare) {
           const objectFile = join(directory, "object.mjs")
-          writeIfChanged(objectFile, renderDaemonObjectModule(daemons, imports))
+          writeFileIfChangedSync(objectFile, renderDaemonObjectModule(daemons, imports))
           addDaemonCloudflareModule(kit.config, objectFile)
         }
         Reflect.set(config, "nitro", kit.config)

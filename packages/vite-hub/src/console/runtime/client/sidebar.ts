@@ -48,7 +48,9 @@ export function setConsoleSidebarOpen(open: boolean): void {
   try {
     globalThis.localStorage?.setItem(consoleSidebarStorageKey, open ? "open" : "closed")
   }
-  catch {}
+  catch {
+    // Storage may be disabled or full; keep the sidebar preference in memory.
+  }
 }
 
 export function toggleConsoleSidebar(): void {

@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url"
 
 import * as v from "valibot"
 
-import { askOnTerminal, readViteHubDevTargetOption, writeCliFailure } from "@vite-hub/internal/cli"
+import { askOnTerminal, hasCliJsonFlag, readCliCommandArgs, writeCliFailure } from "@vite-hub/internal/cli"
 import { isRecord } from "@vite-hub/internal/object"
 import { callOperationFromCli, table } from "@vite-hub/internal/operations"
 
@@ -111,37 +111,20 @@ function setFormat(parsed: ParsedOutboxArgs, format: OutboxBodyFormat): void {
 
 function parseOutboxArgs(command: OutboxCommand, args: readonly string[]): ParsedOutboxArgs {
   const parsed: ParsedOutboxArgs = { help: false, json: false, yes: false }
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index]!
-    if (arg === "-h" || arg === "--help") {
-      parsed.help = true
-      continue
-    }
-    if (arg === "--json") {
-      parsed.json = true
-      if (command.formats) setFormat(parsed, "json")
-      continue
+  readCliCommandArgs(args, parsed, emailDevTargetErrors, (arg) => {
+    if (command.formats && (arg === "--json" || arg === "--html" || arg === "--text")) {
+      if (arg === "--json") parsed.json = true
+      setFormat(parsed, arg === "--json" ? "json" : arg === "--html" ? "html" : "text")
+      return 0
     }
     if (command.name === "clear" && (arg === "--yes" || arg === "-y")) {
       parsed.yes = true
-      continue
+      return 0
     }
-    if (command.formats && (arg === "--html" || arg === "--text")) {
-      setFormat(parsed, arg === "--html" ? "html" : "text")
-      continue
-    }
-    const targetOption = readViteHubDevTargetOption(args, index, parsed, emailDevTargetErrors)
-    if (targetOption !== undefined) {
-      index += targetOption
-      continue
-    }
-    if (arg.startsWith("-")) throw usageError(`Unknown option: ${arg}.`)
-    if (command.id && parsed.id === undefined) {
-      parsed.id = arg
-      continue
-    }
-    throw usageError(`Unexpected argument: ${arg}.`)
-  }
+  }, (arg) => {
+    if (command.id && parsed.id === undefined) parsed.id = arg
+    else throw usageError(`Unexpected argument: ${arg}.`)
+  })
   if (!parsed.help && command.id && !parsed.id) throw usageError("Missing outbox message id.")
   return parsed
 }
@@ -261,8 +244,7 @@ async function runOutboxCommand(command: OutboxCommand, args: string[], context:
     parsed = parseOutboxArgs(command, args)
   }
   catch (error) {
-    const terminator = args.indexOf("--")
-    if (args.slice(0, terminator < 0 ? args.length : terminator).includes("--json")) return writeCliFailure(true, context, { message: error instanceof Error ? error.message : String(error) })
+    if (hasCliJsonFlag(args)) return writeCliFailure(true, context, { message: error instanceof Error ? error.message : String(error) })
     context.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
     writeOutboxUsage(command, context.stderr)
     return 1
@@ -305,8 +287,7 @@ export async function runEmailOutboxCli(args: string[], context: EmailCliContext
   }
   const command = outboxCommands.find(entry => entry.name === name)
   if (!command) {
-    const terminator = args.indexOf("--")
-    if (args.slice(0, terminator < 0 ? args.length : terminator).includes("--json")) return writeCliFailure(true, context, { message: `Unknown outbox command: ${name}` })
+    if (hasCliJsonFlag(args)) return writeCliFailure(true, context, { message: `Unknown outbox command: ${name}` })
     context.stderr.write(`Unknown outbox command: ${name}\n`)
     writeOutboxCommands(context.stderr)
     return 1
