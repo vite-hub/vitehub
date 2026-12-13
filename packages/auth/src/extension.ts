@@ -61,9 +61,9 @@ function sameAttribute(left: unknown, right: unknown): boolean {
 
 export const authCoreModels = ["user", "session", "account", "verification"] as const
 
-export function effectiveFieldAttributes(attributes: object): Record<string, unknown> {
+export function effectiveFieldAttributes(attributes: object, requiredByDefault = false): Record<string, unknown> {
   const resolved: Record<string, unknown> = { ...attributes }
-  for (const [key, fallback] of Object.entries({ required: false, unique: false, index: false, bigint: false, returned: true, input: true })) resolved[key] ??= fallback
+  for (const [key, fallback] of Object.entries({ required: requiredByDefault, unique: false, index: false, bigint: false, returned: true, input: true })) resolved[key] ??= fallback
   return resolved
 }
 
@@ -107,7 +107,7 @@ function pluginFields(file: string, options: MergeableOptions): AuthFieldDeclara
     return authCoreModels.flatMap(model => {
       const table = schema[model]
       if (!isRecord(table) || !isRecord(table.fields)) return []
-      return Object.entries(table.fields).flatMap(([field, attributes]) => isRecord(attributes) ? [{ model, field, file, attributes }] : [])
+      return Object.entries(table.fields).flatMap(([field, attributes]) => isRecord(attributes) ? [{ model, field, file, attributes: effectiveFieldAttributes(attributes, true) }] : [])
     })
   })
 }

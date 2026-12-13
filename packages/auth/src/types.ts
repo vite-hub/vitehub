@@ -298,7 +298,7 @@ export interface ResolvedAuthViteConfig {
   tables: false | {
     database: string
     schema?: AuthSchemaOptions
-    manualFields?: Array<{ plugin: string, file: string, model: string, field: string }>
+    manualModels?: Array<{ plugin: string, file: string, model: string, fields: string[] }>
   }
   /** `true` when the static Definition sets no `database` or `preset`, so only a development server can run it. */
   implicitMemory?: true

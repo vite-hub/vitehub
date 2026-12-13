@@ -498,7 +498,7 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
           layerAliases: nuxtDiscovery?.layerAliases ?? internalOptions.layerAliases,
         })
         if (!config?.tables) return []
-        const { database, schema, manualFields } = config.tables
+        const { database, schema, manualModels } = config.tables
         const schemaModule = authSchemaModule(config)
         const { dialect, migrationsDir } = await readTargetDatabase(context, database)
         const tables = schema ? Object.fromEntries(Object.keys(resolveAuthTableSpecs(schema)).map(model => [model, authSqlName(model)])) : authTableNames
@@ -511,12 +511,12 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
           definition: { module: schemaModule, export: dialect === "postgresql" ? "authPostgresSchema" : "authSqliteSchema" },
           relations: dialect === "postgresql" ? "authPostgresRelations" : "authSqliteRelations",
           tables,
-          ...manualFields && {
+          ...manualModels && {
             validateAppTables(columns) {
-              for (const { plugin, file, model, field } of manualFields) {
+              for (const { plugin, file, model, fields } of manualModels) {
                 const keys = columns.get(model)
-                const fields = ["id", field].filter(key => !keys?.includes(key)).map(key => `${model}.${key}`)
-                if (fields.length) throw authErrorDiagnostics.AUTH_PLUGIN_FIELD_NOT_IN_SCHEMA({ plugin, file, fields })
+                const missing = [...new Set(["id", ...fields])].filter(key => !keys?.includes(key)).map(key => `${model}.${key}`)
+                if (missing.length) throw authErrorDiagnostics.AUTH_PLUGIN_FIELD_NOT_IN_SCHEMA({ plugin, file, fields: missing })
               }
             },
           },

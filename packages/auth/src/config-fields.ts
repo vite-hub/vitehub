@@ -33,7 +33,7 @@ export function readAdditionalField(value: Expression | undefined, key: string, 
   if (fieldName && staticString(fieldName) !== key) throw (pluginError ?? authDatabaseSchemaError)(`${label}.fieldName cannot rename the column`)
   // SAFETY: The field type passed the allowlist above.
   const spec: AuthTableField = { type: type as AuthTableField["type"] }
-  if (readStaticBooleanOption(field, "required", label, fail)) spec.required = true
+  if (readStaticBooleanOption(field, "required", label, fail) ?? Boolean(pluginError)) spec.required = true
   if (readStaticBooleanOption(field, "unique", label, fail)) spec.unique = true
   if (readStaticBooleanOption(field, "index", label, fail)) spec.index = true
   if (readStaticBooleanOption(field, "bigint", label, fail)) spec.bigint = true

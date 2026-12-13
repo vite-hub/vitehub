@@ -49,7 +49,7 @@ interface AuthExtensionParts extends AuthSourceParts {
 interface PluginSchemaFields {
   plugin: string
   file: string
-  fields: Array<{ model: string, field: string, spec?: AuthTableField, attributes?: Record<string, unknown> }>
+  models: Array<{ model: string, columns: Array<{ field: string, declaration?: ObjectExpression }> }>
 }
 
 type LayerRootsByAlias = Readonly<Record<string, string>>
@@ -349,7 +349,7 @@ function readConfiguredPluginFields(
     const unreadable = (detail: string) => authErrorDiagnostics.AUTH_PLUGIN_SCHEMA_UNREADABLE({ plugin, file: relative(scan.rootDir, file), detail })
     const owned = scan.ownsTables
     const schema = objectAt(pluginObject.get("schema"), false, owned ? () => unreadable("`schema` must be an inline object literal or resolve to an object with static keys") : undefined)
-    const columns: PluginSchemaFields["fields"] = []
+    const models: PluginSchemaFields["models"] = []
     for (const [model, entry] of schema ?? []) {
       if (!owned && !authCoreModels.some(core => core === model)) continue
       const label = `schema.${model}.fields`
@@ -359,20 +359,13 @@ function readConfiguredPluginFields(
       if (owned && modelName && staticString(modelName.value) !== model) throw unreadable(`schema.${model}.modelName cannot rename the table`)
       const modelFields = objectAt(table?.get("fields"), !owned, owned ? invalidFields : undefined)
       if (owned && !modelFields) throw invalidFields()
-      for (const [field, { value, scope: fieldScope }] of modelFields ?? []) {
-        const declaration = visit(value && unwrapExpression(value), fieldScope, node => {
-          if (node.type !== "ObjectExpression") return
-          if (readObjectEntries(node).some(entry => !entry.key)) {
-            if (owned) throw unreadable(`${label}.${field} must have static attributes`)
-            return
-          }
-          return { attributes: staticFieldAttributes(node), spec: owned ? readAdditionalField(node, field, `${label}.${field}`, unreadable) : undefined }
-        })
-        if (owned && !declaration) throw unreadable(`${label}.${field} must be an inline object or resolve to one`)
-        columns.push({ model, field, ...declaration })
-      }
+      const columns = [...modelFields ?? []].map(([field, { value, scope }]) => ({
+        field,
+        declaration: visit(value && unwrapExpression(value), scope, node => node.type === "ObjectExpression" ? node : undefined),
+      }))
+      models.push({ model, columns })
     }
-    fields.push({ plugin, file, fields: columns })
+    fields.push({ plugin, file, models })
   }
   const scope = { module: definition }
   visit(unwrapExpression(start), options.type === "ArrowFunctionExpression" || options.type === "FunctionExpression" ? pluginFunctionScope(scope, options) : scope, readPlugin)
@@ -729,8 +722,8 @@ function readAuthExtension(file: string, scan: ScanContext): AuthExtensionParts 
 
 const pluginIdOf = (plugin: AuthSchemaPlugin): string => plugin.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)
 
-function staticFieldAttributes(field: ObjectExpression): Record<string, unknown> {
-  return effectiveFieldAttributes(Object.fromEntries(readObjectEntries(field).map(entry => [entry.key, entry.value ? staticValue(entry.value) : dynamic])))
+function staticFieldAttributes(field: ObjectExpression, requiredByDefault = false): Record<string, unknown> {
+  return effectiveFieldAttributes(Object.fromEntries(readObjectEntries(field).map(entry => [entry.key, entry.value ? staticValue(entry.value) : dynamic])), requiredByDefault)
 }
 
 function staticOptionFieldDeclarations(source: AuthSourceParts, rootDir: string) {
@@ -757,18 +750,38 @@ function readAuthTablesConfig(definition: DefinitionObjectBody, extensions: read
   const sources: AuthExtensionParts[] = [{ ...definition, additionalFields: call ? readAuthAdditionalFields(body) : undefined }, ...extensions]
   const file = (source: { file: string }) => relative(rootDir, source.file)
   assertUniquePluginIds(sources.map(source => ({ file: file(source), ids: [...source.plugins.map(pluginIdOf), ...source.pluginFields.map(written => written.plugin)] })))
+  const plugins = [...new Set(sources.flatMap(source => source.plugins))].sort()
+  const existing = call ? resolveAuthTableSpecs({ plugins }) : undefined
   const written = sources.flatMap(source => source.pluginFields.flatMap(plugin =>
-    plugin.fields.map(field => ({ ...field, file: file(plugin), plugin: plugin.plugin }))))
+    plugin.models.map(model => ({ ...model, file: file(plugin), plugin: plugin.plugin }))))
+  const generated: Array<{ model: string, field: string, file: string, plugin: string, declaration: ObjectExpression, attributes: AuthTableField }> = []
+  const manualModels: NonNullable<Exclude<ResolvedAuthViteConfig["tables"], false>["manualModels"]> = []
+  const staticPlugins = written.flatMap(({ model, columns, file, plugin }) => {
+    const generatedModel = existing && Object.hasOwn(existing, model)
+    const unreadable = (detail: string) => authErrorDiagnostics.AUTH_PLUGIN_SCHEMA_UNREADABLE({ plugin, file, detail })
+    if (existing && !generatedModel) manualModels.push({ model, file, plugin, fields: columns.map(({ field }) => field) })
+    return columns.flatMap(({ field, declaration }) => {
+      const label = `schema.${model}.fields.${field}`
+      if (generatedModel) {
+        if (!declaration) throw unreadable(`${label} must be an inline object or resolve to one`)
+        if (readObjectEntries(declaration).some(entry => !entry.key)) throw unreadable(`${label} must have static attributes`)
+        generated.push({ model, field, file, plugin, declaration, attributes: readAdditionalField(declaration, field, label, unreadable) })
+      }
+      else if (existing) {
+        const fieldName = readObjectPropertyValue(declaration, "fieldName")
+        if (fieldName && staticString(fieldName) !== field) throw unreadable(`${label}.fieldName cannot rename the column`)
+        return []
+      }
+      return declaration && readObjectEntries(declaration).every(entry => entry.key)
+        ? [{ model, field, file: `"${plugin}" in ${file}`, attributes: staticFieldAttributes(declaration, true) }]
+        : []
+    })
+  })
   mergeFieldDeclarations([
     ...sources.flatMap(source => staticOptionFieldDeclarations(source, rootDir)),
-    ...written.flatMap(({ model, field, attributes, plugin, file }) => attributes ? [{ model, field, file: `"${plugin}" in ${file}`, attributes }] : []),
+    ...staticPlugins,
   ], (left, right) => differentFieldAttributes(left, right).filter(key => left[key] !== dynamic && right[key] !== dynamic))
-  if (!call) return false
-  const plugins = [...new Set(sources.flatMap(source => source.plugins))].sort()
-  const existing = resolveAuthTableSpecs({ plugins })
-  const manualFields = written.flatMap(({ model, field, plugin, file }) => Object.hasOwn(existing, model) ? [] : [{ model, field, plugin, file }])
-  const generated = written.flatMap(({ model, field, file, plugin, spec }) =>
-    spec && Object.hasOwn(existing, model) ? [{ model, field, file, plugin, attributes: spec }] : [])
+  if (!existing) return false
   const mergedFields = mergeFieldDeclarations([
     ...sources.flatMap(source => Object.entries(source.additionalFields ?? {}).flatMap(([model, fields]) =>
       Object.entries(fields).map(([field, attributes]) => ({ model, field, file: file(source), attributes })))),
@@ -776,7 +789,7 @@ function readAuthTablesConfig(definition: DefinitionObjectBody, extensions: read
   ].sort((a, b) => a.model.localeCompare(b.model) || a.field.localeCompare(b.field)))
   const columns = new Map(Object.entries(existing).map(([model, table]) =>
     [model, new Set(["id", ...Object.keys(table.fields), ...Object.keys(mergedFields[model] ?? {})])]))
-  for (const { model, field, attributes: spec, plugin, file } of generated) {
+  for (const { model, field, attributes: spec, declaration, plugin, file } of generated) {
     const invalid = (detail: string) => authErrorDiagnostics.AUTH_PLUGIN_SCHEMA_UNREADABLE({ plugin, file, detail: `${model}.${field} ${detail}` })
     const collision = [...columns.get(model)!].find(key => key !== field && authSqlName(key) === authSqlName(field))
     if (field === "id" || collision) throw invalid(`conflicts with the SQL column of ${model}.${collision ?? "id"}`)
@@ -784,14 +797,15 @@ function readAuthTablesConfig(definition: DefinitionObjectBody, extensions: read
     if (target && !columns.get(target.model)?.has(target.field)) throw invalid(`references a missing column ${target.model}.${target.field}`)
     const column = existing[model]!.fields[field]
     if (!column) continue
-    const attributes = differentFieldAttributes(spec, column).filter(key => key === "required" || Object.hasOwn(spec, key))
+    const attributes = differentFieldAttributes(effectiveFieldAttributes(spec), effectiveFieldAttributes(column))
+      .filter(key => key === "required" || Object.hasOwn(spec, key) || (["unique", "index", "bigint"].includes(key) && hasObjectProperty(declaration, key)))
     if (attributes.length) throw invalid(`cannot change existing column attributes: ${attributes.join(", ")}`)
   }
   const additionalFields = Object.keys(mergedFields).length ? mergedFields : undefined
   const uuidIds = readAuthGenerateId(body) === "uuid"
   const schema: AuthSchemaOptions = { ...(plugins.length ? { plugins } : {}), ...(additionalFields ? { additionalFields } : {}), ...(uuidIds ? { generateId: "uuid" } : {}) }
   resolveAuthTableSpecs(schema)
-  return { database: name, ...(plugins.length || additionalFields || uuidIds ? { schema } : {}), ...(manualFields.length ? { manualFields } : {}) }
+  return { database: name, ...(plugins.length || additionalFields || uuidIds ? { schema } : {}), ...(manualModels.length ? { manualModels } : {}) }
 }
 
 function assertAppKeepsLayerTables(app: { handler: string, tables: ResolvedAuthViteConfig["tables"] }, serverDirs: readonly string[] | undefined, scan: ScanContext): void {
@@ -814,7 +828,7 @@ function summarizeAuthSource(source: AuthSourceParts, rootDir: string): AuthSour
     const value = readObjectPropertyValue(objectLiteral(readObjectPropertyValue(source.body, model)), "additionalFields")
     return readObjectEntries(objectLiteral(value && unwrapExpression(value))).map(entry => `${model}.${entry.key}`)
   })
-  const written = source.pluginFields.flatMap(plugin => plugin.fields.map(({ model, field }) => `${model}.${field}`))
+  const written = source.pluginFields.flatMap(plugin => plugin.models.flatMap(({ model, columns }) => columns.map(({ field }) => `${model}.${field}`)))
   return { file: source.file, name: relativeDefinitionFile(rootDir, source.file), plugins: source.pluginCalls, fields: [...new Set([...additional, ...written])] }
 }
 

@@ -136,7 +136,7 @@ describe("Auth Definitions of Nuxt layers", () => {
   it("validates a registered plugin's schema binding and resolves its field spread", () => {
     const { rootDir, write } = createLayeredProject([])
     const bindings = [
-      "const fields = { customerId: { type: 'string' } }",
+      "const fields = { customerId: { type: 'string', required: false } }",
       "const schema = { user: { fields: { ...fields } } }",
       "const billing = () => ({ id: 'billing', schema })",
       "const plugins = [billing()]",
@@ -175,7 +175,7 @@ describe("Auth Definitions of Nuxt layers", () => {
     const layer = write("layers/accounts/server/auth.ts", definition(["  plugins: [billing()],"], ["import { billing } from '../../billing/server/billing'"]))
     const tables = {
       database: "default",
-      manualFields: [{ model: "invoice", field: "total", plugin: "billing", file: "layers/billing/server/billing.ts" }],
+      manualModels: [{ model: "invoice", fields: ["total"], plugin: "billing", file: "layers/billing/server/billing.ts" }],
       schema: { additionalFields: { user: { customerId: { type: "string" } } } },
     }
 
@@ -199,6 +199,7 @@ describe("Auth Definitions of Nuxt layers", () => {
     ["taxId: { type: 'string' }, tax_id: { type: 'string' }", "tax_id"],
     ["owner: { type: 'string', references: { model: 'user', field: 'absent' } }", "user.absent"],
     ["name: { type: 'number' }", "name"],
+    ["slug: { type: 'string', required: true, unique: false }", "unique"],
     ["taxId: getTaxField()", "taxId"],
     ["taxId: { type: 'string', fieldName: 'tax' }", "taxId.fieldName"],
     ["id: { type: 'string' }", "organization.id"],
@@ -249,7 +250,7 @@ describe("parts of the Auth Definition", () => {
     const tables = resolveAuthViteConfig(undefined, rootDir, { serverDirs })?.tables
     expect(tables).toEqual({
       database: "default",
-      schema: { generateId: "uuid", additionalFields: { user: { customerId: { type: "string" } } } },
+      schema: { generateId: "uuid", additionalFields: { user: { customerId: { type: "string", required: true } } } },
     })
   })
 
@@ -292,9 +293,32 @@ describe("parts of the Auth Definition", () => {
   })
 
   it("compares plugin fields with additionalFields at runtime for other adapters", () => {
-    const part = extendAuth({ plugins: [{ id: "profile", schema: { user: { fields: { plan: { type: "string", returned: false } } } } }] })
+    const part = extendAuth({ plugins: [{ id: "profile", schema: { user: { fields: { plan: { type: "string", required: false, returned: false } } } } }] })
     const options = { database: "memory", user: { additionalFields: { plan: { type: "string" } } } } as const
     expect(() => applyAuthExtensions({ options }, "server/auth.ts", [{ file: "server/auth.extend.ts", extension: part }])).toThrow(expect.objectContaining({ code: "AUTH_FIELD_CONFLICT", why: expect.stringContaining("returned") }))
+  })
+
+  it("compares omitted plugin required with explicit required at build time and runtime", () => {
+    const { rootDir, write } = createLayeredProject([])
+    const plugin = { id: "profile", schema: { user: { fields: { plan: { type: "string" } } } } } as const
+    const part = extendAuth({ plugins: [plugin] })
+    const parts = [{ file: "server/auth.extend.ts", extension: part }]
+    write("server/auth.extend.ts", extension([`  plugins: [${JSON.stringify(plugin)}],`]))
+    for (const required of [true, false]) {
+      write("server/auth.ts", definition([`  user: { additionalFields: { plan: { type: 'string', required: ${required} } } },`]))
+      const options = { database: "memory", user: { additionalFields: { plan: { type: "string", required } } } } as const
+      const generate = () => resolveAuthViteConfig(undefined, rootDir)
+      const merge = () => applyAuthExtensions({ options }, "server/auth.ts", parts)
+      if (required) {
+        expect(generate).not.toThrow()
+        expect(merge).not.toThrow()
+      }
+      else {
+        const conflict = expect.objectContaining({ code: "AUTH_FIELD_CONFLICT", why: expect.stringContaining("required") })
+        expect(generate).toThrow(conflict)
+        expect(merge).toThrow(conflict)
+      }
+    }
   })
 
   it("adds the plugins and user fields of each part to the Definition of a layer, the app first", () => {
