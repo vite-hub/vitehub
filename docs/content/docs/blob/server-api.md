@@ -212,7 +212,7 @@ In an H3 app, headers that middleware set on `event.res.headers` before the rout
 
 - One `Range: bytes=start-end`, `bytes=start-`, or `bytes=-length` on GET gets `206` with `Content-Range` and only those bytes.
 - HEAD ignores `Range`, as [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#section-14.2) requires, and gets `200` with the size of the whole file.
-- A range that starts past the end gets `416` with `Content-Range: bytes */<size>` and an empty body.
+- A range that starts at or past the end gets `416` with `Content-Range: bytes */<size>` and an empty body.
 - Several ranges, a malformed header, or an `If-Range` that is not the current `ETag` get the whole file.
 - Transformed responses ignore `Range`.
 
@@ -279,7 +279,7 @@ export default defineEventHandler((event) => {
 
 ## Stream a range and read a public URL
 
-`blob.stream(pathname, { range })` returns `[error, { object, body }]`, with `body` as a `ReadableStream`. It returns `null` when the file is missing. The range is `{ offset, length }` or `{ suffix }`. `object.size` is the number of bytes in `body`.
+`blob.stream(pathname, { range })` returns `[error, { object, body }]`, with `body` as a `ReadableStream`. It returns `null` when the file is missing. The range is `{ offset, length }` or `{ suffix }`. Omit `length` to read to the end. `object.size` is the size of the whole file in bytes.
 
 ```ts [server/api/intro.get.ts]
 import { defineEventHandler } from 'vite-hub/server'
@@ -292,7 +292,7 @@ export default defineEventHandler(async () => {
 })
 ```
 
-Every driver reads a range. The Cloudflare R2 binding, `s3`, `minio`, `gcs`, and `azure` read only the bytes in the range. `fs`, the R2 HTTP fallback, `vercel`, and `netlify-blobs` read the file and slice it locally. A range past the end gives an empty body.
+Every driver reads a range. The Cloudflare R2 binding, `s3`, `minio`, `gcs`, and `azure` read only the bytes in the range. `fs`, the R2 HTTP fallback, `vercel`, and `netlify-blobs` read the file and slice it locally. A zero length, a zero suffix or an offset at or past the end gives an empty body.
 
 `blob.url(pathname)` returns `[error, url]`. The URL is the public address of the file at the provider. If the driver has no public address, it returns the URL of the [`blob.serve`](/docs/blob/configure) route for that store, or `null` if the store is not served. The route URL uses `serve.publicBaseUrl` when set. Otherwise it is the route path including the Nitro `baseURL`. Use [`sign()`](/docs/blob/signed-requests) for a private file.
 

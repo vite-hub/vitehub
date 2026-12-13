@@ -304,9 +304,13 @@ export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): Blob
         object = await getBucket(options).get(pathname, { onlyIf, range })
       }
       catch (error) {
-        // provider-message-match: the R2 binding has no code property. Its code is only at the end of the message.
-        if (!range || !(error instanceof Error) || !error.message.includes("(10039)")) throw error
+        if (!range || !(error instanceof Error)) throw error
+        // provider-message-match: R2 reports range errors in the message. Miniflare reports code 0 for a bounded read at EOF.
+        const rejected = error.message.includes("(10039)")
+        const boundedOffset = "offset" in range && range.length !== undefined ? range.offset : undefined
+        if (!rejected && (boundedOffset === undefined || error.message !== "get: Unspecified error (0)")) throw error
         object = await getBucket(options).head(pathname)
+        if (!rejected && object?.size !== boundedOffset) throw error
         if (!object) return null
         if ((etag && object.httpEtag !== etag) || byteRangeBounds(range, object.size ?? 0)) return false
         return { body: new Blob([]).stream(), object: { ...mapObject(object), size: object.size ?? 0 } }

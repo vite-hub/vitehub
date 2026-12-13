@@ -193,7 +193,7 @@ export type BlobByteRange = BlobDriverByteRange
 
 /** Options of `blob.stream()`. */
 export interface BlobStreamOptions {
-  /** Read only these bytes. A range that starts past the end of the object gives an empty `body`. */
+  /** Read only these bytes. A zero length, a zero suffix or an offset at or past the end gives an empty `body`. */
   range?: BlobByteRange
 }
 
@@ -208,7 +208,7 @@ export interface BlobDriverStreamOptions {
 /** An object and a stream of its bytes, or of the requested range of them, read in one storage call. */
 export interface BlobDriverStream {
   object: BlobObject & { size: number }
-  /** Empty when the range starts past the end of the object. */
+  /** Empty when the range selects no bytes. */
   body: ReadableStream
 }
 

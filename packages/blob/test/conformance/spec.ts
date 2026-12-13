@@ -32,6 +32,23 @@ export function defineBlobConformance(capabilities: BlobCapabilities, storage: (
   it("exposes the declared capabilities on the store", () => {
     expect(storage().capabilities).toBe(capabilities)
   })
+  it.runIf(capabilities.nativeRange)("keeps the object metadata when the range selects no bytes", async () => {
+    const key = path("empty-range.txt")
+    expectOk(await storage().put(key, "abc"))
+    for (const range of [{ offset: 1, length: 0 }, { suffix: 0 }, { offset: 3, length: 1 }]) {
+      const stream = expectOk(await storage().stream(key, { range }))
+      expect(stream?.object.size).toBe(3)
+      expect(await new Response(stream?.body).text()).toBe("")
+    }
+  })
+  it.runIf(capabilities.nativeRange)("answers a bounded range starting at the end with 416", async () => {
+    const key = path("empty-object.txt")
+    expectOk(await storage().put(key, ""))
+    const request = new Request("https://example.test/file", { headers: { range: "bytes=0-1" } })
+    const response = await storage().serve(request, key)
+    expect(response.status).toBe(416)
+    expect(response.headers.get("content-range")).toBe("bytes */0")
+  })
   defineCapabilityConformance({ capabilities, facts: ["nativeRange"], operations: operations(storage), primitive: "BLOB" })
 }
 
