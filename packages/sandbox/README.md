@@ -376,7 +376,7 @@ A sidecar that is still starting refuses connections. `sshLaunch` connects again
 
 The launch command includes a cancellable `prepare` callback. Agent Drivers await it before starting provider probe deadlines, for both Codex and Claude. It runs a separate `/bin/true` connection check; direct process consumers can await it before starting their own deadline. OpenSSH local diagnostics are kept separate from remote stderr so a command that starts another failing SSH client is never repeated.
 
-The `vite-hub` distribution also exposes this module as `vite-hub/sandbox/ssh`, and `vitehub sandbox serve` and `vitehub sandbox check` run the server and a Driver readiness check without a project config. See the [CLI reference](https://vitehub.dev/docs/cli#commands).
+The `vite-hub` distribution also exposes this module as `vite-hub/sandbox/ssh`, and `vitehub sandbox serve` and `vitehub sandbox check` run the server and a Driver readiness check without a project config. See the [CLI reference](https://vitehub.dev/docs/cli/commands).
 
 This transport grants arbitrary command execution as the configured user. It is not a sandbox and does not synchronize Workspace files. Server shutdown closes connections and stops supervised process groups. When a command ends, the server stops its process group. On Linux it also stops the processes that the command started outside that group, for example with `setsid`. It finds them by the `VITEHUB_SSH_COMMAND` environment variable. `close({ drainTimeoutMs })` stops new connections at once and waits up to `drainTimeoutMs` for open connections to close before it ends them, so a stopping container can let running commands finish. `connections` counts the open connections. `vitehub sandbox serve --drain-timeout <ms>` uses this on SIGTERM and SIGINT.
 
@@ -561,5 +561,5 @@ Use `<path>.sandbox-task.ts` with `defineSandboxTask()` for a free-form Definiti
 
 - [Sandbox Task guide](https://vitehub.dev/docs/sandbox)
 - [Sandbox execution and security model](https://vitehub.dev/docs/agents/sandboxes)
-- [Runtime and host support](https://vitehub.dev/docs/frameworks-hosts/support-matrix)
+- [Runtime and host support](https://vitehub.dev/docs/hosts/support-matrix)
 - [ViteHub security policy](https://github.com/vite-hub/vitehub/blob/main/SECURITY.md)

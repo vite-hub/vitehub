@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Button } from "@ui-sdk/vue/button";
 import * as v from "valibot";
-import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 
 import { requestConsole } from "../client/request";
 import { querySelection, useConsoleQuery } from "../client/route-query";
@@ -60,12 +60,11 @@ const loading = ref(true);
 const error = ref<unknown>();
 const file = ref<WorkspaceFile>();
 const baseContent = ref<string>();
-const fileLoading = ref(false);
+const fileRequest = shallowRef<AbortController>();
 const fileError = ref<unknown>();
 const diffOpen = ref(true);
 const wrapLines = useConsoleWordWrap();
 let request: AbortController | undefined;
-let fileRequest: AbortController | undefined;
 let historyRequest: AbortController | undefined;
 let historyIdentity: string | undefined;
 const revisions = ref<Revision[]>([]);
@@ -130,7 +129,6 @@ async function load(): Promise<void> {
       historyCursor.value = result.history?.cursor;
     }
     if (selectedPath.value && !result.paths.includes(selectedPath.value)) selectedPath.value = undefined;
-    if (selectedPath.value) void loadFile(selectedPath.value);
   }
   catch (cause) {
     if (!controller.signal.aborted) error.value = cause;
@@ -171,16 +169,17 @@ async function loadOlder(): Promise<void> {
   }
 }
 
-async function loadFile(path: string): Promise<void> {
-  const current = descriptor.value;
-  if (!current) return;
-  fileRequest?.abort();
-  const controller = new AbortController();
-  fileRequest = controller;
-  fileLoading.value = true;
+async function loadFile(): Promise<void> {
+  fileRequest.value?.abort();
+  fileRequest.value = undefined;
   fileError.value = undefined;
   file.value = undefined;
   baseContent.value = undefined;
+  const current = descriptor.value;
+  const path = selectedPath.value;
+  if (!current || !path || loading.value) return;
+  const controller = new AbortController();
+  fileRequest.value = controller;
   const read = (revision: string) => requestConsole(props.base, { query: { name: props.name, path, revision }, signal: controller.signal }).then(value => v.parse(fileSchema, value));
   const change = current.changes?.find(entry => entry.path === path);
   try {
@@ -188,7 +187,7 @@ async function loadFile(path: string): Promise<void> {
       read(current.revision),
       current.base && change ? change.status === "added" ? Promise.resolve(undefined) : read(current.base.revision) : Promise.resolve(undefined),
     ]);
-    if (fileRequest !== controller) return;
+    if (controller.signal.aborted) return;
     file.value = loaded;
     baseContent.value = current.base && change ? before?.content ?? "" : undefined;
   }
@@ -196,10 +195,7 @@ async function loadFile(path: string): Promise<void> {
     if (!controller.signal.aborted) fileError.value = cause;
   }
   finally {
-    if (fileRequest === controller) {
-      fileRequest = undefined;
-      fileLoading.value = false;
-    }
+    if (!controller.signal.aborted) fileRequest.value = undefined;
   }
 }
 
@@ -215,20 +211,12 @@ function selectRevision(id: string): void {
 
 watch(() => props.name, () => {
   descriptor.value = undefined;
-  file.value = undefined;
 }, { flush: "sync" });
 watch([() => props.name, selectedRef, selectedRevision], () => void load(), { immediate: true });
-watch(selectedPath, (path) => {
-  if (path) void loadFile(path);
-  else {
-    fileRequest?.abort();
-    file.value = undefined;
-    baseContent.value = undefined;
-  }
-});
+watch([descriptor, selectedPath], loadFile);
 onBeforeUnmount(() => {
   request?.abort();
-  fileRequest?.abort();
+  fileRequest.value?.abort();
   historyRequest?.abort();
 });
 </script>
@@ -336,8 +324,8 @@ onBeforeUnmount(() => {
       </header>
       <div class="workspace-browser__body">
         <ConsoleState v-if="error && !descriptor" :error="error" title="Couldn't open this Workspace" :retry="load" />
-        <ConsoleState v-else-if="fileError" :error="fileError" title="Couldn't open this file" :retry="() => selectedPath && loadFile(selectedPath)" />
-        <div v-else-if="fileLoading" class="session-inspector__state">
+        <ConsoleState v-else-if="fileError" :error="fileError" title="Couldn't open this file" :retry="loadFile" />
+        <div v-else-if="fileRequest" class="session-inspector__state">
           <Icon name="i-lucide-loader-circle" class="animate-spin" />Loading file…
         </div>
         <ConsoleFileDiff
