@@ -13,6 +13,7 @@ import {
   createNoExternalMerger,
   createNoExternalAddition,
   createProviderOutputEnvironmentOwner,
+  findDatabasePlugin,
   generatedViteHubWatchIgnoredAddition,
   hasNitroConfigContext,
   renderNativePackageInstallPlugin,
@@ -364,6 +365,13 @@ describe("Vite provider builds", () => {
     finally {
       await rm(projectRoot, { force: true, recursive: true })
     }
+  })
+
+  it("finds the first Database plugin in Vite configuration order", () => {
+    const database = { name: "@vite-hub/database/vite", api: {} }
+    expect(findDatabasePlugin([false, [{ name: "nitro:main" }, [database]], { ...database }])).toBe(database)
+    expect(findDatabasePlugin([database])).toBe(database)
+    expect(findDatabasePlugin([{ name: "@vite-hub/queue/vite" }])).toBeUndefined()
   })
 
   it("distinguishes the Nitro host plugin from ViteHub bridge plugins", () => {

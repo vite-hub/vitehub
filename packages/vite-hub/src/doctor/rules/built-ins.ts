@@ -1,7 +1,9 @@
-import { join, posix, resolve } from "node:path"
+import { join, matchesGlob, posix, resolve } from "node:path"
 
 import { findProperty } from "@vite-hub/internal/ast"
 import { locateViteHubConfig } from "@vite-hub/internal/config-edit"
+import { isRecord } from "@vite-hub/internal/object"
+import { parseJSONC } from "confbox/jsonc"
 import { createRule } from "vite-doctor/extension"
 import type { DoctorRule, RuleContext } from "vite-doctor/extension"
 
@@ -340,6 +342,43 @@ function scriptOffsets(text: string, name: string): [number, number] | undefined
   return match ? [match.index, match.index + match[0].length] : undefined
 }
 
+export const includeGeneratedTypes: DoctorRule = createRule({
+  meta: {
+    id: "vitehub/include-generated-types",
+    title: "Keep ViteHub declarations when setting files in tsconfig.json",
+    category: "correctness",
+    severity: "warn",
+    execution: "manifest",
+  },
+  create(ctx) {
+    return {
+      onProjectStart() {
+        for (const root of ctx.project.workspacePackages?.map(item => item.root) ?? ["."]) {
+          const file = resolve(ctx.project.root, root, "tsconfig.json")
+          const text = ctx.fs.readText(file)
+          if (!text) continue
+          let config: unknown
+          try {
+            config = parseJSONC(text, { allowTrailingComma: true })
+          }
+          catch {
+            continue
+          }
+          if (!isRecord(config) || !Array.isArray(config.files) || ![config.extends].flat().includes("vite-hub/tsconfig")) continue
+          const entry = ".vitehub/types.d.ts"
+          if (config.files.some(path => typeof path === "string" && posix.normalize(path) === entry)) continue
+          if (Array.isArray(config.include) && config.include.some(path => typeof path === "string" && matchesGlob(entry, posix.normalize(path)))) continue
+          const start = text.indexOf('"files"')
+          ctx.report(diagnostics.VHUB0042({
+            why: "The `files` list replaces the one from `vite-hub/tsconfig`, so TypeScript loses the generated declarations.",
+            fix: "Add `.vitehub/types.d.ts` to `files` or remove the override. Run `vitehub types prepare` to generate the file.",
+          }), { file, range: ctx.helpers.rangeFromOffsets(file, text, start, start + 7) })
+        }
+      },
+    }
+  },
+})
+
 export const preferBuiltInCommands: DoctorRule = createRule({
   meta: {
     id: "vitehub/prefer-built-in-commands",
@@ -485,4 +524,4 @@ export const noOwnedTableWrites: DoctorRule = createRule({
   },
 })
 
-export const rules: DoctorRule[] = [preferBuiltIns, preferBuiltInCommands, noOwnedTableWrites]
+export const rules: DoctorRule[] = [preferBuiltIns, preferBuiltInCommands, includeGeneratedTypes, noOwnedTableWrites]

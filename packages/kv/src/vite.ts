@@ -17,7 +17,7 @@ import {
   isProviderJsonRecord,
   useProviderOutputCatalog,
 } from "@vite-hub/internal/build/deployment-output"
-import { VITEHUB_NITRO_CONFIG_CONTEXT, contributeServerEnv, createNoExternalAddition, hasNitroConfigContext, isServerEnvironment, markViteConfigPlugin, resolveViteHubProjectRoot, shouldSkipViteProviderBuild } from "@vite-hub/internal/build/vite"
+import { VITEHUB_NITRO_CONFIG_CONTEXT, contributeServerEnv, findDatabasePlugin, createNoExternalAddition, hasNitroConfigContext, isServerEnvironment, markViteConfigPlugin, resolveViteHubProjectRoot, shouldSkipViteProviderBuild, type DatabaseVitePlugin } from "@vite-hub/internal/build/vite"
 import { reportViteHubHint, startViteHubHints, VITEHUB_NUXT_HINTS, type ViteHubHintsConfig } from "@vite-hub/internal/hints"
 import { isPlainObject } from "@vite-hub/internal/object"
 import { resolveHostPreset } from "@vite-hub/internal/hosting"
@@ -53,7 +53,6 @@ const RESOLVED_KV_RUNTIME_ID = `\0${KV_RUNTIME_ID}`
 const KV_ERRORS_IMPORT_ID = ownModule(import.meta.url, "errors")
 const UPSTASH_DRIVER_IMPORT_ID = "@vite-hub/kv/runtime/upstash-driver"
 const REDIS_DRIVER_IMPORT_ID = "@vite-hub/kv/runtime/redis-driver"
-const DATABASE_VITE_PLUGIN_NAME = "@vite-hub/database/vite"
 const CLOUDFLARE_KV_RUNTIME_IMPORT_ID = ownModule(import.meta.url, "runtime/cloudflare-kv")
 const KV_CLOUDFLARE_REQUEST_ENV_MIDDLEWARE = ownModule(import.meta.url, "runtime/cloudflare-request-env")
 /**
@@ -112,18 +111,6 @@ function hasRedisStore(kv: KVViteRuntimeConfig["kv"]): boolean {
 
 function hasDatabaseStore(kv: KVViteRuntimeConfig["kv"]): boolean {
   return kvStores(kv).some(store => store.driver === "database")
-}
-
-interface DatabaseVitePlugin {
-  api?: {
-    getConfig?: () => { databases: Record<string, { dialect?: string, driver?: string } | undefined> } | undefined
-    whenConfigResolved?: () => Promise<void> | undefined
-  }
-}
-
-function findDatabasePlugin(plugins: readonly Plugin[] | undefined): DatabaseVitePlugin | undefined {
-  // SAFETY: The plugin name identifies the Database integration, whose `api` has this shape.
-  return plugins?.find(plugin => plugin.name === DATABASE_VITE_PLUGIN_NAME) as DatabaseVitePlugin | undefined
 }
 
 function serializeVirtualConfig(config: KVViteRuntimeConfig, databaseImport: string, durabilityReportsStores: boolean, env?: Record<string, string | undefined>): string {
