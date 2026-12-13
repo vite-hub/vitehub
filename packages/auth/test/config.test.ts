@@ -9,6 +9,7 @@ import { resolveAuthViteConfig } from "../src/config.ts"
 import { defineAuth } from "../src/definition.ts"
 import { checkBuiltAuthPages } from "../src/runtime/server.ts"
 import { resolveAuthOptions } from "../src/runtime-options.ts"
+import { resolveAuthTableSpecs } from "../src/table-specs.ts"
 import { writeNuxtAuthDefinition } from "../src/vite.ts"
 
 const tempDirs: string[] = []
@@ -665,6 +666,40 @@ describe("resolveAuthViteConfig", () => {
       "export default defineAuth({ database: otherAdapter, database: authDatabase('content') })",
     ])
     expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toEqual({ database: "content" })
+  })
+
+  it.each([
+    ["{ teams: { enabled: process.env.TEAMS !== 'off' } }", true, false],
+    ["{ teams: { enabled: false }, dynamicAccessControl: { enabled: true } }", false, true],
+    ["{ teams: { enabled: true }, dynamicAccessControl: { enabled: true } }", true, true],
+    ["{ ...runtimeOptions }", true, true],
+    ["{ teams: { ...runtimeFlags }, dynamicAccessControl: { ...runtimeFlags } }", true, true],
+    ["{ ...{ ...runtimeOptions, teams: { ...runtimeFlags, enabled: false } } }", false, true],
+    ["{ dynamicAccessControl: { enabled: false }, ...runtimeOptions }", true, true],
+    ["{ ...runtimeOptions, dynamicAccessControl: { enabled: false } }", true, false],
+    ["{ teams: { enabled: false, ...runtimeFlags }, dynamicAccessControl: {} }", true, false],
+    ["{ teams: { [runtimeKey]: true }, [runtimeKey]: { enabled: true } }", true, true],
+    ["{ teams: { [runtimeKey]: true }, dynamicAccessControl: {} }", true, false],
+    ["{ ...{ dynamicAccessControl: { enabled: false } }, teams: {} }", false, false],
+    ["", false, false],
+  ] as const)("adds only the organization schema needed for organization(%s)", async (options, teams, roles) => {
+    const rootDir = await createTempProject()
+    await writeAuthSource(rootDir, "server/auth.ts", [
+      "import { organization } from 'better-auth/plugins'",
+      "import { defineAuth } from 'vite-hub/auth'",
+      "import { authDatabase } from 'vite-hub/auth/database'",
+      "const runtimeFlags = process.env.TEAMS !== 'off' ? { enabled: true } : {}",
+      "const runtimeOptions = process.env.TEAMS !== 'off' ? { teams: runtimeFlags, dynamicAccessControl: runtimeFlags } : {}",
+      "const runtimeKey = process.env.OPTION_KEY",
+      `export default defineAuth({ database: authDatabase(), plugins: [organization(${options})] })`,
+    ])
+    const tables = resolveAuthViteConfig(undefined, rootDir)?.tables
+    const specs = resolveAuthTableSpecs(tables ? tables.schema : undefined)
+    expect(Object.hasOwn(specs.session!.fields, "activeTeamId")).toBe(teams)
+    expect(Object.hasOwn(specs.invitation!.fields, "teamId")).toBe(teams)
+    expect(Object.hasOwn(specs, "team")).toBe(teams)
+    expect(Object.hasOwn(specs, "teamMember")).toBe(teams)
+    expect(Object.hasOwn(specs, "organizationRole")).toBe(roles)
   })
 
   it("reads the additional fields and the plugins that add Auth tables", async () => {

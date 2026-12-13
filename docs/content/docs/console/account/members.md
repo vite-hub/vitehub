@@ -13,10 +13,10 @@ Every operation takes `team`, the id or slug of a team, except `invitations.mine
 | Operation | MCP tool | CLI command | Who may call | OAuth scope |
 | --- | --- | --- | --- | --- |
 | `members.list` | `list_members` | `vitehub members list` | Any member | None |
-| `members.update` | `update_member` | `vitehub members update <id> --role <role>` or `--project-ids <id>` | Owner or admin | `teams:write` |
+| `members.update` | `update_member` | `vitehub members update <id> --role <role>`, `--project-ids <id>`, or `--project-sections <json>` | Owner or admin | `teams:write` |
 | `members.remove` | `remove_member` | `vitehub members remove <id>` | Owner or admin | `teams:write` |
 | `invitations.list` | `list_invitations` | `vitehub invitations list` | Owner or admin | None |
-| `invitations.create` | `invite_member` | `vitehub invitations create --email <address>` or `--github <login>` | Owner or admin | `teams:write` |
+| `invitations.create` | `invite_member` | `vitehub invitations create --email <address>` or `--github <login>`, with optional `--project-ids <id>` and `--project-sections <json>` | Owner or admin | `teams:write` |
 | `invitations.resend` | `resend_invitation` | `vitehub invitations resend <id>` | Owner or admin | `teams:write` |
 | `invitations.cancel` | `cancel_invitation` | `vitehub invitations cancel <id>` | Owner or admin | `teams:write` |
 | `invitations.mine` | `list_my_invitations` | `vitehub invitations mine` | You | None |
@@ -51,6 +51,52 @@ The app list sets which apps a member reaches. What the member can do in an app 
 
 Removing an app from the list stops the Console from issuing new [Site access tokens](/docs/console/site-access) for that app. The app can still accept an existing Site access cookie until it expires, up to 12 hours after the Console signed the token.
 
+### Section limits
+
+Owners and admins can limit a member to specific Console sections in each app. API keys and MCP grants need the `teams:write` scope to make changes. Use `projectSections` to map each app ID to a list of up to 64 sections. For example, `comments` allows the operations that the app grants, and `comments:read` allows only reads. Omitted sections are off.
+
+```bash
+vitehub members update <id> --project-ids <docs-app-id> --project-sections '{"<docs-app-id>":["comments:read","site"]}'
+```
+
+The same limits apply when the person accepts an invitation.
+
+```bash
+vitehub invitations create --email ada@example.com --project-ids <docs-app-id> --project-sections '{"<docs-app-id>":["comments"]}'
+```
+
+The MCP tools `update_member` and `invite_member` accept the same access fields. This example updates an existing member.
+
+```json
+{ "id": "<member id>", "projectIds": ["<docs-app-id>"], "projectSections": { "<docs-app-id>": ["comments:read", "site"] } }
+```
+
+- The Console hosts the `mcp-client` section. Include at least one section from the linked app so the member can open the project. With `mcp-client:read` members can browse connections, prompts, tools and resources. Calling tools or changing connections requires full access.
+- Each app in `projectSections` must be in `projectIds`. Pass `projectIds` with the limits when you are not sure of the current list.
+- An app in the list without an entry keeps the sections that the app gives the member.
+- `projectSections: {}`, or `--project-sections '{}'`, removes every limit and keeps the app list. `projectIds: null` gives every app again and removes the limits too.
+- A call without `projectSections` keeps the limits of the apps that stay in the list. Removing an app from the list removes its limits.
+- Only the role `member` can have limits. A call with limits for an owner or admin is refused, and a new role of owner or admin removes them.
+- `list_members` and `list_invitations` show the limits in `projectSections`. The CLI shows them after the app id, such as `<docs-app-id> [comments:read site]`.
+
+The app’s `console.authorize` sets the maximum access. Selecting **Full** cannot grant a member access that the app denies. A Hosted Comments app has one section, `comments`.
+
+The Console sends the limits to the app in the signed caller, with a `vitehub-signature-v2` signature. An app on an older `vite-hub` refuses those calls, so update the apps before you set section limits. See [Signed Console requests](/docs/console/signed-requests#section-limits).
+
+### Set access in the Console
+
+Owners and admins set the access on the Members page of the team. Each member with the role `member` shows a summary, such as `All apps`, `No apps`, or the app names with `Section limits`. Select **Edit apps and sections** on the member’s row.
+
+1. Select **All apps**, or **Selected apps** and pick the apps. Leave all apps unchecked to block access to every app.
+2. For each app, keep **App's sections**, or select **Choose sections** and set each section to **Off**, **Read**, or **Full**. The Console asks the app for its sections only then. A section that the limits name but the app no longer reports stays in the list, so you can turn it off.
+3. Select **Save access**.
+
+The invite form has the same **Access** control for the role `member`. When the email already has a pending invitation, the form keeps the access of that invitation unless you change it, and the message after **Create link** says which access the link gives.
+
+A change of role from `member` to admin or owner removes the limits, so the Console asks first. A change back to `member` gives every app.
+
+Roles for page tools, such as who can comment on a site, are not part of this access. Set them in [Site access](/docs/console/account/access).
+
 ## Permission rules
 
 These are the rules of the Console team page.
@@ -65,6 +111,6 @@ These are the rules of the Console team page.
 
 Inviting an unlinked GitHub account requires [GitHub sign-in](/docs/console/self-host#sign-in-with-github). If it is not configured, invite by email instead.
 
-The Console sends no email for an invitation, in the Console or here. `invitations.create` and `invitations.resend` return the `/invite/<id>` link, and you give it to the invited person. An invitation lasts 48 hours, and `resend` gives it 48 hours again. A team has at most 100 pending invitations. Repeating an invitation with the same email or GitHub login renews its link without changing the granted role. A repeat with `projectIds` replaces the app list of the invitation, and a repeat without it keeps the list. `invitations.list` shows the list of each invitation in `projectIds`, `null` for every app. Email and GitHub invitations use separate links. `invitations.mine` only shows invitations for a verified email on your account.
+The Console sends no email for an invitation, in the Console or here. `invitations.create` and `invitations.resend` return the `/invite/<id>` link, and you give it to the invited person. An invitation lasts 48 hours, and `resend` gives it 48 hours again. A team has at most 100 pending invitations. Repeating an invitation with the same email or GitHub login renews its link without changing the granted role. A repeat with `projectIds` replaces the app list of the invitation, and a repeat without it keeps the list. `projectSections` follows the same rules: a repeat with it replaces the limits, and a repeat without it keeps the limits of the apps that stay in the list. A repeat never widens the access of a pending invitation unless it passes `projectIds` or `projectSections`. `invitations.list` shows the list of each invitation in `projectIds`, `null` for every app, and its limits in `projectSections`. Email and GitHub invitations use separate links. `invitations.mine` only shows invitations for a verified email on your account.
 
 Pass `--email` or `--github`, not both. With `--github`, the Console asks GitHub for the numeric id of the login and binds the invitation to that id, not to the login. The Console shows the login instead of the email. If the GitHub account has already signed in to the Console, its email checks who can accept. If it has not, the invitation waits, and when that GitHub account signs in, or links GitHub to an existing account, the invitation takes the email of that account and works like any other invitation. A different account that later uses the same login name cannot take it. If GitHub does not know the login, or the Console account has no email, the call fails with a message to pass `--email` instead. A Console that restricts sign-in with `VITEHUB_MEMBERS` still refuses a person outside that list, with or without an invitation.

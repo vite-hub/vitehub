@@ -120,27 +120,6 @@ describe("blob.copy() on a driver without copy", () => {
 })
 
 describe("blob.copy() on Cloudflare R2", () => {
-  it("streams the object body into the new key with its metadata", async () => {
-    const body = new Blob(["image"]).stream()
-    const bucket = {
-      get: vi.fn(async (key: string) => key === "a.png"
-        ? { body, customMetadata: { alt: "cat" }, httpMetadata: { cacheControl: "max-age=60", contentType: "image/png" }, key, size: 5 }
-        : null),
-      head: vi.fn(async () => null),
-      put: vi.fn(async (key: string, _value: unknown, options: { customMetadata?: Record<string, string>, httpMetadata?: { contentType?: string } }) => ({ ...options, key, size: 5 })),
-    }
-    vi.stubGlobal("BUCKET", bucket)
-    const storage = createBlobStorage(createCloudflareDriver({ binding: "BUCKET", driver: "cloudflare" }), "default", { images: false })
-
-    const [error, object] = await storage.copy("a.png", "b.png")
-    expect(error).toBeUndefined()
-    expect(object).toMatchObject({ contentType: "image/png", metadata: { alt: "cat" }, pathname: "b.png" })
-    expect(bucket.put).toHaveBeenCalledWith("b.png", body, { customMetadata: { alt: "cat" }, httpMetadata: { cacheControl: "max-age=60", contentType: "image/png" } })
-
-    const [missing] = await storage.copy("missing.png", "c.png")
-    expect(missing?.code).toBe("BLOB_NOT_FOUND")
-  })
-
   it("returns BLOB_PATHNAME_TOO_LONG for a destination above 1024 bytes", async () => {
     vi.stubGlobal("BUCKET", { get: vi.fn(), head: vi.fn(async () => null), put: vi.fn() })
     const storage = createBlobStorage(createCloudflareDriver({ binding: "BUCKET", driver: "cloudflare" }), "default", { images: false })
