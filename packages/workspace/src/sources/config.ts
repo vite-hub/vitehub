@@ -512,9 +512,9 @@ export function copyDefinedWorkspaceBindingOption<TKey extends "cache" | "materi
   input: Record<string, unknown>,
   key: TKey,
 ) {
-  const value = Object.hasOwn(input, key) ? input[key] : undefined
+  const value = ownSourceOption(input, key)
   if (value !== undefined) {
-    target[key] = value as never
+    Object.assign(target, { [key]: value })
   }
 }
 
