@@ -1046,6 +1046,13 @@ describe("Blob streams on an R2 binding", () => {
     expect(calls).toEqual([["get", { onlyIf: undefined, range: { offset: 20 } }], ["head"]])
   })
 
+  it.each([0, 19, 21])("propagates an unspecified R2 failure at offset %i away from the end", async (offset) => {
+    const failure = new Error("get: Unspecified error (0)")
+    setActiveCloudflareEnv({ BLOB: { ...bucket, async get() { throw failure } } })
+    const driver = createR2Driver({ binding: "BLOB", driver: "cloudflare" })
+    await expect(driver.getStream!("media/video.mp4", { range: { offset, length: 1 } })).rejects.toBe(failure)
+  })
+
   it("sends the whole body of the same version for a stale If-Range", async () => {
     const { response, text } = await serve({ "if-range": "\"old\"", range: "bytes=0-1" })
     expect(response.status).not.toBe(206)

@@ -379,6 +379,8 @@ blob: {
 
 When a flag in the table is `false`, the method returns `BLOB_OPERATION_UNSUPPORTED` with status `501` and does not throw. `error.data` has the `driver`, the `operation` (the flag name), and the `reason`. `@vite-hub/blob/capabilities` exports the flags of each driver, and `vitehub inspect capabilities blob` prints them.
 
+`stream(pathname, { range })` returns the full file size in `object.size`. A zero length, a zero suffix or an offset at or past the end gives an empty body. A missing file gives `null`.
+
 `nativeRange` tells you if `stream(pathname, { range })` reads only the requested bytes from the provider. Range reads still work when it is `false`. Custom drivers must declare `capabilities.nativeRange: true` to report provider-side range reads. Implementing `getStream()` alone does not set the flag.
 
 ```ts
