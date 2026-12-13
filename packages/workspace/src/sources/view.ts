@@ -627,6 +627,7 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
       await ensurePrepared(source.key)
       await ensureMaterialized(source.key)
     }
+    if (limit <= 0) return []
 
     const storeSearchPaths = includesRoot || storePaths.includes("") ? undefined : [...new Set(storePaths)]
     const results: WorkspaceSearchHit[] = includesRoot || storePaths.length
@@ -636,6 +637,7 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
           limit,
         }, seenHits)
       : []
+    if (results.length >= limit) return results
 
     for (const source of descriptorSources) {
       const entryPath = workspaceSourceRequestDescriptorPath(source.key)
