@@ -73,11 +73,11 @@ it("keeps the audit row on a delivery rollback and reports only the failing step
   const { events } = await store.list()
   expect(events).toHaveLength(1)
   const id = events[0]!.id
-  expect(attempts).toEqual([[id, true], [id, false]])
+  expect(attempts).toEqual([[id, true], [id, false], [id, false]])
   expect(warn.mock.calls).toEqual([["[vitehub] AUTH_EVENT_HUB_EMIT_FAILED: Could not save an auth event for the app listeners."]])
   sqlite.exec("DROP TABLE vitehub_auth_events")
   await recordSignUp(options)
   expect(callbacks).toEqual([id])
-  expect(attempts).toHaveLength(2)
+  expect(attempts).toHaveLength(3)
   expect(warn).toHaveBeenLastCalledWith("[vitehub] AUTH_EVENT_WRITE_FAILED: Could not record an auth event.")
 })

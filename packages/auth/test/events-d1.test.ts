@@ -76,3 +76,27 @@ it("stores the auth event and its guarded delivery in the same D1 batch", async 
   expect(await reopened.all(sql`SELECT id, data FROM deliveries`)).toEqual([{ id: first!.id, data: JSON.stringify({ type: "user.signed_up", user: "user-1" }) }])
   expect(emitted).toEqual([])
 })
+
+it("does not emit through Default after a named audit batch loses its acknowledgement", async ({ onTestFinished }) => {
+  const db = drizzle(await worker.getD1Database("DB"))
+  const audit = createDatabaseAuthEventStore({ db, retention: false })
+  await db.run(sql`CREATE TABLE named_deliveries (id TEXT)`)
+  const batch = db.batch.bind(db)
+  db.batch = async (queries) => {
+    await batch(queries)
+    throw new Error("lost acknowledgement after commit")
+  }
+  const callbacks: string[] = []
+  const emitted: unknown[] = []
+  installHubEventEmitter({
+    listens: name => name === "auth.event",
+    ownsDatabase: value => value === db,
+    stage: async (_name, _data, { key }) => ({ statements: [db.run(sql`INSERT INTO named_deliveries SELECT ${key} WHERE changes() = 1`)] }),
+    emit: async (_name, _data, { key }) => { emitted.push(key) },
+  })
+  onTestFinished(() => installHubEventEmitter(undefined))
+  await recordSignUp({ store: audit, onEvent: event => { callbacks.push(event.id) } })
+  expect(callbacks).toHaveLength(1)
+  expect(await db.all(sql`SELECT id FROM named_deliveries JOIN vitehub_auth_events USING (id)`)).toEqual([{ id: callbacks[0] }])
+  expect(emitted).toEqual([])
+})

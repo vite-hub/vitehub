@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { APIError } from "better-auth"
 import { createAuthEndpoint, createAuthMiddleware, getSessionFromCtx, sensitiveSessionMiddleware } from "better-auth/api"
 import type { BetterAuthPlugin, GenericEndpointContext, SecondaryStorage } from "better-auth"
-import { emitHubEvent } from "@vite-hub/runtime/internal/hub-events"
+import { emitCommittedHubEvent } from "@vite-hub/runtime/internal/hub-events"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
 import { appendAuthEvent, authEventData, parseAuthEventList, parseAuthEventWindow } from "./events.ts"
@@ -71,14 +71,11 @@ export function createAuthEventsPlugin(options: AuthEventsConfiguration): Better
       else console.warn(`[vitehub] ${message}`)
       return false
     }
-    try {
-      if (!staged) await emitHubEvent("auth.event", authEventData(event), { key: event.id })
-    }
-    catch {
+    if (!staged) await emitCommittedHubEvent("auth.event", authEventData(event), event.id, () => {
       const log = authRequestLog(ctx)
       if (log) log.warn("[vitehub] AUTH_EVENT_HUB_EMIT_FAILED: Could not save an auth event for the app listeners.", { authEvent: { type } })
       else console.warn("[vitehub] AUTH_EVENT_HUB_EMIT_FAILED: Could not save an auth event for the app listeners.")
-    }
+    })
     if (options.onEvent) await notify(options.onEvent, event, ctx)
     return true
   }
