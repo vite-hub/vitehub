@@ -200,6 +200,23 @@ describe("GitHub workspace store", () => {
     await checkGlobCwd(store);
   });
 
+  it("downloads symlink targets only for matching glob results", async () => {
+    seedRemote(".vitehub/workspaces/docs/guides/link.md", "readme.txt", "120000");
+    seedRemote(".vitehub/workspaces/docs/guides/link.txt", "other.txt", "120000");
+    seedRemote(".vitehub/workspaces/docs/guides/nested/link.md", "../readme.txt", "120000");
+    seedRemote(".vitehub/workspaces/docs/guides/readme.txt", "Docs");
+    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
+    const store = createGitHubWorkspaceStore({ driver: "github", repo: "onmax/repo", token: "token" }, "docs");
+
+    await expect(store.glob("*.md", { cwd: "guides" })).resolves.toMatchObject([{
+      path: "guides/link.md",
+      type: "file",
+      metadata: { gitMode: "120000", symlinkTarget: "readme.txt" },
+    }]);
+    expect(requests.filter(request => request.path.includes("/git/blobs/")).map(request => request.path))
+      .toEqual([`/repos/onmax/repo/git/blobs/${textSha("readme.txt")}`]);
+  });
+
   it("materializes a pinned full revision with one archive request and reuses it while unchanged", async () => {
     for (let index = 0; index < 856; index++) {
       seedRemote(`.vitehub/workspaces/docs/files/${index}.txt`, `${index}\n`);
