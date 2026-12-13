@@ -189,14 +189,14 @@ function normalizeQuery(query: Readonly<Record<string, unknown>>): NormalizedQue
   for (const [key, value] of Object.entries(query).sort(([a], [b]) => compareProtocolStrings(a, b))) {
     if (value === undefined || value === null) continue
     if (key === "search") {
-      normalized.search = String(value).trim().toLocaleLowerCase()
+      normalized.search = String(value).trim().toLowerCase()
       continue
     }
     if (key === "empty") {
       normalized.empty = [...new Set(stringList(value))].sort()
       continue
     }
-    const values = stringList(value).map(entry => entry.toLocaleLowerCase())
+    const values = stringList(value).map(entry => entry.toLowerCase())
     if (values.length) normalized.filters[key] = [...new Set(values)].sort()
   }
   return normalized
@@ -284,7 +284,7 @@ function matches(item: unknown, query: CompiledQuery, searchFields: readonly (re
     const values = scalarValues(collectionValueAt(item, segments))
     let matched = false
     for (let j = 0; j < values.length; j++) {
-      const lowered = values[j]!.toLocaleLowerCase()
+      const lowered = values[j]!.toLowerCase()
       if (expected.includes(lowered)) {
         matched = true
         break
@@ -299,7 +299,7 @@ function matches(item: unknown, query: CompiledQuery, searchFields: readonly (re
     for (let i = 0; i < searchFields.length; i++) {
       const values = scalarValues(collectionValueAt(item, searchFields[i]!))
       for (let j = 0; j < values.length; j++) {
-        if (values[j]!.toLocaleLowerCase().includes(query.search)) return true
+        if (values[j]!.toLowerCase().includes(query.search)) return true
       }
     }
     return false
