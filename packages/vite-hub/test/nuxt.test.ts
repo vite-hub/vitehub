@@ -6,9 +6,11 @@ import { dirname, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { commentsSchema } from "@vite-hub/comments/database"
+import { defineOperation } from "@vite-hub/internal/operations"
 import { generateDrizzleJson, generateMigration } from "drizzle-kit/payload/sqlite"
 import { build } from "esbuild"
 import ts from "typescript"
+import { strictObject } from "valibot"
 import { resolveConfig } from "vite"
 import { afterAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
@@ -1962,15 +1964,46 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     )
   })
 
-  it.each([true, false])("excludes inactive Vite plugins from the Console catalog (dev: %s)", async (dev) => {
+  it.each([true, false])("uses Vite's active plugins for the Console catalog (dev: %s)", async (dev) => {
     const operations = vi.fn(() => [{ module: "inactive/operations", load: async () => [] }])
     const consoleSections = vi.fn(() => [])
     const plugin: Plugin & { vitehub: object } = { name: "inactive", apply: dev ? "build" : "serve", vitehub: { operations, consoleSections } }
     const conditional: Plugin & { vitehub: object } = { ...plugin, name: "inactive-function", apply: (_, env) => env.command === plugin.apply }
-    const application = createNuxt(dev, [[plugin, Promise.resolve(conditional)]])
+    const active: Plugin & { vitehub: object } = {
+      name: "reports",
+      apply: (config, env) => config.server?.middlewareMode === true && !env.isSsrBuild,
+      vitehub: {
+        operations: [{
+          module: "fixture-reports/operations",
+          load: async () => [defineOperation({ description: "List reports.", input: strictObject({}), kind: "read", name: "reports.list", run: () => [] })],
+        }],
+        consoleSections: [{
+          description: "Review reports.",
+          icon: "i-lucide-file-text",
+          id: "reports",
+          label: "Reports",
+          view: { kind: "operation-view", operation: "reports.list", notice: "Reports from the fixture.", columns: [{ key: "title", label: "Title" }] },
+        }],
+      },
+    }
+    const application = createNuxt(dev, [[plugin, Promise.resolve(conditional), active]])
     try {
       await viteHubNuxtModule({ host: "node", console: dev ? { auth: false } : productionConsole }, application.nuxt)
       await application.runNitroConfigHook({})
+      const app = `${tmp}/vitehub-nuxt/.vitehub/nitro/console/${dev ? "app-dev" : "app"}.mjs`
+      await expect(readFile(app, "utf8")).resolves.not.toContain("fixture-reports/operations")
+      const capture = application.nuxt.options.vite.plugins?.find(candidate => candidate && "name" in candidate && candidate.name === "vite-hub/nuxt-console-plugins")
+      const config = await resolveConfig({ configFile: false, plugins: [capture, [plugin, Promise.resolve(conditional), active]], server: { middlewareMode: true } }, dev ? "serve" : "build")
+      expect(config.plugins).toContain(active)
+      const source = await readFile(app, "utf8")
+      expect(source).toContain('import("fixture-reports/operations")')
+      expect(source).toContain('{ operations: vitehubConsoleOperations0, plugin: "reports" }')
+      expect(source).toContain('sections: [{"plugin":"reports","section":')
+      expect(source).toContain('"operation":"reports.list"')
+      if (dev) {
+        await application.runBuilderWatchHook()
+        await expect(readFile(app, "utf8")).resolves.toContain('import("fixture-reports/operations")')
+      }
       expect(consoleSections).not.toHaveBeenCalled()
       expect(operations).not.toHaveBeenCalled()
     }
