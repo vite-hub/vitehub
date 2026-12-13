@@ -86,6 +86,21 @@ afterEach(async () => {
 })
 
 describe("local workspace store", () => {
+  it.each(["filesystem", "process"] as const)("reads each listed path once with %s locks", async (locks) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
+    tempDirs.push(root)
+    const store = createLocalWorkspaceStore(root, { locks })
+    await mkdir(join(root, "docs"))
+    await writeFile(join(root, "docs", "a.txt"), "hello")
+
+    const entries = await store.list("", { recursive: true })
+    expect(entries).toMatchObject([{ path: "docs", type: "directory" }, { path: "docs/a.txt", type: "file", size: 5 }])
+    for (const entry of entries) {
+      const reads = vi.mocked(stat).mock.calls.filter(([path]) => normalize(String(path)) === join(root, entry.path))
+      expect(reads).toHaveLength(1)
+    }
+  })
+
   it("retains ancestor read leases while listing a directory batch", async () => {
     const store = await createStore()
     const root = tempDirs.at(-1)!
@@ -116,9 +131,8 @@ describe("local workspace store", () => {
     let release!: () => void, observed!: () => void
     const paused = new Promise<void>(resolve => { release = resolve })
     const reached = new Promise<void>(resolve => { observed = resolve })
-    let reads = 0
     vi.mocked(stat).mockImplementation(async (...args) => {
-      if (String(args[0]) === `${root}/docs/a.txt` && ++reads === 2) {
+      if (String(args[0]) === `${root}/docs/a.txt` && args[1]?.bigint) {
         observed()
         await paused
       }
@@ -149,9 +163,8 @@ describe("local workspace store", () => {
     await mkdir(`${root}/docs`)
     await writeFile(`${root}/docs/file.txt`, "fixture")
     const actualStat = vi.mocked(stat).getMockImplementation()!
-    let reads = 0
     vi.mocked(stat).mockImplementation(async (...args) => {
-      if (String(args[0]) === `${root}/docs/file.txt` && ++reads === 2) throw new Error("stat failed")
+      if (String(args[0]) === `${root}/docs/file.txt` && args[1]?.bigint) throw new Error("stat failed")
       return await actualStat(...args)
     })
     try {
@@ -214,14 +227,14 @@ describe("local workspace store", () => {
     const reached = new Promise<void>(resolve => { observed = resolve })
     const parentQueued = new Promise<void>(resolve => { queued = resolve })
     const readers = `${root}/.vitehub/locks/${createHash("sha256").update("docs").digest("hex")}.readers`
-    let firstReads = 0, secondReads = 0, removed = false
+    let removed = false
     let removing: Promise<{ error?: unknown }> | undefined
     vi.mocked(stat).mockImplementation(async (...args) => {
-      if (String(args[0]) === `${root}/docs/a.txt` && ++firstReads === 2) {
+      if (String(args[0]) === `${root}/docs/a.txt` && args[1]?.bigint) {
         observed()
         await paused
       }
-      if (String(args[0]) === `${root}/docs/b.txt` && ++secondReads === 2 && !removed) {
+      if (String(args[0]) === `${root}/docs/b.txt` && args[1]?.bigint && !removed) {
         now = startedAt + 10_001
         await removing
       }
@@ -270,21 +283,16 @@ describe("local workspace store", () => {
     const parentQueued = new Promise<void>(resolve => { queued = resolve })
     let now = Date.now()
     const clock = vi.spyOn(Date, "now").mockImplementation(() => now)
-    const reads = new Map<string, number>()
     let removed = false, externalGateHeld = false
     vi.mocked(stat).mockImplementation(async (...args) => {
       const path = String(args[0])
-      if (paths.includes(path)) {
-        const count = (reads.get(path) ?? 0) + 1
-        reads.set(path, count)
-        if (count === 2) {
-          now += 1_001
-          if (path === paths[0]) {
-            observed()
-            await paused
-          }
-          else if (!removed) throw new Error("Listing reacquired ahead of the queued writer")
+      if (args[1]?.bigint && paths.includes(path)) {
+        now += 1_001
+        if (path === paths[0]) {
+          observed()
+          await paused
         }
+        else if (!removed) throw new Error("Listing reacquired ahead of the queued writer")
       }
       return await actualStat(...args)
     })
@@ -330,9 +338,8 @@ describe("local workspace store", () => {
     const reached = new Promise<void>(resolve => { observed = resolve })
     const parentQueued = new Promise<void>(resolve => { queued = resolve })
     const readers = `${root}/.vitehub/locks/${createHash("sha256").update("docs").digest("hex")}.readers`
-    let reads = 0
     vi.mocked(stat).mockImplementation(async (...args) => {
-      if (String(args[0]) === `${root}/docs/a.txt` && ++reads === 2) {
+      if (String(args[0]) === `${root}/docs/a.txt` && args[1]?.bigint) {
         observed()
         await paused
       }
