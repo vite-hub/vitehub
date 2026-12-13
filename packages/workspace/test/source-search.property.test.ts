@@ -59,3 +59,16 @@ it("filters live files and request descriptors by cwd while keeping root search 
   const root = await workspace.search({ pattern: "needle" })
   expect(root.map(hit => hit.path).sort()).toEqual([".vitehub/sources/status.json", "docs/a.md", "notes/b.md"])
 })
+
+it("searches a cold lazy Source mount as a literal directory (#6975)", async () => {
+  const workspace = createWorkspace({
+    name: "literal-source-search",
+    store: { driver: "memory" },
+    sources: {
+      draft: custom({ mount: "docs/[draft]", materialize: "lazy", files: [{ path: "start.md", content: "needle" }] }),
+    },
+  })
+  await expect(workspace.search({ cwd: "docs", pattern: "needle" })).resolves.toEqual([
+    expect.objectContaining({ path: "docs/[draft]/start.md" }),
+  ])
+})

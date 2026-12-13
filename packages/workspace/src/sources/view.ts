@@ -613,7 +613,9 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
     const storePaths = resolved.filter(entry => entry.type === "store").map(entry => entry.workspacePath)
     const selected = sources.map(source => ({
       source,
-      paths: inScope(source.mountPath) ? [source.mountPath] : paths.filter(path => sourceMountIntersectsPath(source, path)),
+      paths: usesLiveProvider(source)
+        ? Object.keys(source.livePaths!).filter(inScope)
+        : inScope(source.mountPath) ? [source.mountPath] : paths.filter(path => sourceMountIntersectsPath(source, path)),
     })).filter(entry => entry.paths.length)
 
     for (const { source } of selected) {
@@ -640,14 +642,13 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
     for (const { source, paths: sourcePaths } of selected) {
       if (usesLiveProvider(source)) {
         await ensurePrepared(source.key)
-        const liveEntries = liveSourceEntries(source).filter(entry => entry.type === "file" && inScope(entry.path))
-        for (const entry of liveEntries) {
-          const sourcePath = source.livePaths![entry.path]
+        for (const path of sourcePaths) {
+          const sourcePath = source.livePaths![path]
           if (typeof sourcePath !== "string") continue
           const item = await source.source.getItem(sourcePath, getSourceContext(source))
           const content = await readSourceItemContent(item)
           const text = typeof content === "string" ? content : new TextDecoder().decode(content)
-          results.push(...searchText(entry.path, text, { ...query, limit: limit - results.length }, seenHits))
+          results.push(...searchText(path, text, { ...query, limit: limit - results.length }, seenHits))
           if (results.length >= limit) break
         }
         if (results.length >= limit) break
