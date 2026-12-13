@@ -214,7 +214,7 @@ class CloudflareArtifactsWorkspaceStore implements WorkspaceStore {
     return await this.#mutate(() => this.#listEntries(prefix, options))
   }
 
-  async #listEntries(prefix = "", options: ListOptions = {}): Promise<WorkspaceEntry[]> {
+  async #listEntries(prefix: string, options: ListOptions, matches?: (path: string) => boolean): Promise<WorkspaceEntry[]> {
     const normalizedPrefix = normalizeSafeWorkspacePath(prefix, { allowEmpty: true })
     const entries: WorkspaceEntry[] = []
 
@@ -223,6 +223,7 @@ class CloudflareArtifactsWorkspaceStore implements WorkspaceStore {
       const path = normalizeWorkspacePath(absolute.slice(`${dir}/`.length))
       const root = path.split("/")[0]?.toLowerCase()
       if (!path || root === ".git" || root === ".vitehub") continue
+      if (matches && (entry.kind !== "file" || !matches(path))) continue
       if (isExcludedWorkspacePath(path, options.exclude)) continue
       if (normalizedPrefix) {
         if (path === normalizedPrefix) continue
@@ -261,8 +262,8 @@ class CloudflareArtifactsWorkspaceStore implements WorkspaceStore {
   async glob(pattern: string | string[], options: GlobOptions = {}): Promise<WorkspaceEntry[]> {
     const patterns = Array.isArray(pattern) ? pattern.map(normalizeSafeWorkspacePattern) : normalizeSafeWorkspacePattern(pattern)
     const { cwd, matches } = createWorkspaceGlobMatcher(patterns, options)
-    const entries = await this.list(cwd, { recursive: true })
-    return entries.filter(entry => entry.type === "file" && matches(entry.path))
+    await this.#ensure()
+    return await this.#mutate(() => this.#listEntries(cwd, { recursive: true }, matches))
   }
 
   async stat(path: string): Promise<WorkspaceStat | undefined> {

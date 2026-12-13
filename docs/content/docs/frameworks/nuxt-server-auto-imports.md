@@ -3,7 +3,7 @@ title: Nuxt server folders and auto-imports
 description: The server folders that the vite-hub/nuxt module scans, and the server helpers that it auto-imports for each feature.
 navigation.title: Nuxt server auto-imports
 navigation.order: 20
-navigation.group: Frameworks
+navigation.group: Build
 icon: i-lucide-folder-tree
 ---
 
