@@ -2,7 +2,7 @@
 title: Performance
 description: The dev-start time that ViteHub targets, how we measure it, and the CI check that keeps it.
 navigation.order: 35.5
-navigation.group: Proof and recovery
+navigation.group: Deploy and operate
 icon: i-lucide-gauge
 ---
 
