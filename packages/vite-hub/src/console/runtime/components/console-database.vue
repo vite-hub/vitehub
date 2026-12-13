@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Button } from "@ui-sdk/vue/button";
 import { CopyButton } from "@vite-hub/ui";
-import { useMediaQuery } from "@vueuse/core";
+import { useMediaQuery, useTimeoutFn } from "@vueuse/core";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
@@ -54,7 +54,7 @@ const { dir: direction, offset, q: filter, sort } = useConsoleQuery({
   active: current => [dataRouteName, schemaRouteName]
     .some(name => current.name === resolveConsoleRouteName(current.name, name)),
 });
-const appliedSearch = ref(filter.value.trim());
+const search = computed(() => filter.value.trim());
 const database = ref<ReturnType<typeof parseConsoleDatabase>>();
 const loading = ref(true);
 const error = ref<unknown>();
@@ -64,7 +64,7 @@ const openRowIndex = computed(() => {
   return index < 0 ? undefined : index;
 });
 let request: AbortController | undefined;
-let filterTimer: ReturnType<typeof setTimeout> | undefined;
+const { start: scheduleFilter, stop: cancelFilter } = useTimeoutFn(loadDatabase, 250, { immediate: false });
 const defaultSort = "__vitehub_default__";
 
 const routeDatabase = computed(() =>
@@ -162,16 +162,8 @@ function routeParams(databaseName: string, table?: string): Record<string, strin
   return { database: databaseName, table };
 }
 
-function resetTableState(): void {
-  if (filterTimer) {
-    clearTimeout(filterTimer);
-    filterTimer = undefined;
-  }
-  openRow.value = undefined;
-  appliedSearch.value = filter.value.trim();
-}
-
 async function loadDatabase(): Promise<void> {
+  cancelFilter();
   request?.abort();
   if (database.value?.database !== routeDatabase.value) {
     database.value = undefined;
@@ -187,7 +179,7 @@ async function loadDatabase(): Promise<void> {
           database: routeDatabase.value,
           direction: direction.value,
           offset: offset.value,
-          search: appliedSearch.value,
+          search: search.value,
           sort: sort.value,
           table: routeTable.value,
           view: props.view,
@@ -287,15 +279,6 @@ function selectRow(index: number): void {
   openRow.value = database.value?.rows[index];
 }
 
-function applyFilter(): void {
-  if (filterTimer) clearTimeout(filterTimer);
-  filterTimer = setTimeout(() => {
-    const value = filter.value.trim();
-    if (value === appliedSearch.value) return;
-    appliedSearch.value = value;
-  }, 250);
-}
-
 function setSort(value: unknown): void {
   if (typeof value !== "string") return;
   const nextSort = value === defaultSort ? "" : value;
@@ -333,15 +316,21 @@ onMounted(() => {
   rememberConsoleSection("databases");
   void loadDatabase();
 });
-watch(filter, applyFilter);
 watch(() => route.fullPath, () => { eventsOpen.value = false; });
-watch([routeDatabase, routeTable, () => props.view], resetTableState);
-watch([routeDatabase, routeTable, () => props.view, appliedSearch, sort, direction, offset], () => void loadDatabase());
-onBeforeUnmount(() => {
-  unsubscribe?.();
-  request?.abort();
-  if (filterTimer) clearTimeout(filterTimer);
+watch([routeDatabase, routeTable, () => props.view, search, sort, direction, offset], (
+  [name, table, view, query], [oldName, oldTable, oldView, oldQuery],
+) => {
+  if (name !== oldName || table !== oldTable || view !== oldView) openRow.value = undefined;
+  else if (query !== oldQuery && offset.value === 0) {
+    scheduleFilter();
+    return;
+  }
+  void loadDatabase();
 });
+onBeforeUnmount(function unsubscribeNavigation() {
+  unsubscribe?.();
+});
+onBeforeUnmount(() => request?.abort());
 </script>
 
 <template>
@@ -471,7 +460,7 @@ onBeforeUnmount(() => {
         <ConsoleDatabaseGrid
           :columns="selectedTable.columns"
           :direction="direction"
-          :empty-text="stalePage && database.total ? 'This page has no rows.' : appliedSearch ? `No rows match “${appliedSearch}”.` : 'This table has no rows yet.'"
+          :empty-text="stalePage && database.total ? 'This page has no rows.' : database.search ? `No rows match “${database.search}”.` : 'This table has no rows yet.'"
           :loading="loading"
           :numeric-columns="numericColumns"
           :rows="tableRows"
