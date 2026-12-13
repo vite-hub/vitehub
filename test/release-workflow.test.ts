@@ -427,10 +427,9 @@ describe("release workflow artifact handoff", () => {
       })
       expect(docsRelease.body).toContain("### Portable capabilities and Date instants")
       expect(docsRelease.body).toContain("- One capabilities shape across primitives.")
-      expect(docsRelease.body).toContain("## Breaking Changes")
-      expect(docsRelease.body).toContain("codemod: `npx @vite-hub/codemods vite-hub-server`")
-      expect(docsRelease.body).toContain("Run every postgres database on in-memory pglite in app tests (#6581) (action: manual)")
-      expect(docsRelease.body).toContain("## Enhancements")
+      expect(docsRelease.body).toContain("[Migration details](https://vitehub.dev/releases?breaking=1#v0.11.0)")
+      expect(docsRelease.body).not.toContain("## Enhancements")
+      expect(docsRelease.body).not.toContain("npx @vite-hub/codemods")
       expect(docsRelease.body).toContain("https://vitehub.dev/releases#v0.11.0")
       expect(docsRelease.calls.some(call => call.includes("/pulls?"))).toBe(false)
       expect(docsRelease.calls.some(call => call.includes("releases/generate-notes"))).toBe(false)
@@ -442,11 +441,13 @@ describe("release workflow artifact handoff", () => {
         prevDocsExists: false,
         pullsJson: [],
       })
-      expect(fromCheckedIn.body).toContain("### Portable capabilities, Date instants, and runtime bundle cuts")
-      expect(fromCheckedIn.body).toContain("## Breaking Changes")
-      expect(fromCheckedIn.body.match(/^Full release notes and primitive filters: .*$/gm)).toEqual([
-        "Full release notes and primitive filters: https://vitehub.dev/releases#v0.11.0",
-      ])
+      expect(fromCheckedIn.body).toContain("### Run SQL from the same database handle")
+      expect(fromCheckedIn.body).toContain("```ts")
+      expect(fromCheckedIn.body).toContain("db.$query")
+      expect(fromCheckedIn.body).toContain("https://github.com/vite-hub/vitehub/pull/6625")
+      expect(fromCheckedIn.body).toContain("https://vitehub.dev/releases?breaking=1#v0.11.0")
+      expect(fromCheckedIn.body).not.toContain("## Breaking Changes")
+      expect(fromCheckedIn.body.length).toBeLessThan(1400)
       expect(fromCheckedIn.stdout).toContain("::warning::Previous release tag v0.10.0 is missing docs/releases/v0.10.0.md.")
     })
 
@@ -478,7 +479,7 @@ describe("release workflow artifact handoff", () => {
       const fromGenerator = runReleaseNotes({ docsNotes: generated, pullsJson: [] })
       expect(fromGenerator.body).toContain(`### ${title}\n`)
       expect(fromGenerator.body).toContain(`- ${summary}\n`)
-      expect(fromGenerator.body).toContain(`- **database**: ${summary} (action: manual)\n`)
+      expect(fromGenerator.body).toContain("[Migration details]")
     })
   })
 
