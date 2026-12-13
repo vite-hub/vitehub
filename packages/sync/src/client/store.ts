@@ -369,9 +369,8 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     return status === "ready" && !isComplete() ? "loading" : status
   }
 
-  function publishStored(): void {
+  function settlePending(): void {
     if (pending.size) settleHandles(pending, writes, confirmed, new Set(local.map(write => write.id)), meta?.key)
-    publish()
   }
 
   function publish(): void {
@@ -597,7 +596,8 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       writes = [...writes, ...stored.filter(write => !known.has(write.id))]
       if (stored.some(write => isProvisionalAccount(write.account))) wantPull = true
       version++
-      publishStored()
+      settlePending()
+      publish()
       environment.post({ type: "change", id })
       void schedule()
     }, (cause: unknown) => {
@@ -664,8 +664,9 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     writes = applyQueueChange(writes, change, result)
     settleParked(writes, confirmed, meta)
     version++
+    settlePending()
     followGeneration()
-    publishStored()
+    publish()
     environment.post({ type: "change", id })
   }
 
@@ -693,8 +694,9 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       loaded = true
       if (status === "idle") status = "loading"
       version++
+      settlePending()
       followGeneration()
-      publishStored()
+      publish()
       return
     }
   }

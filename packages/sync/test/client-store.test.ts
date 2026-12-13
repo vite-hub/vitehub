@@ -1697,6 +1697,31 @@ describe("live streams of an old account or scope", () => {
     return h
   }
 
+  it("rejects a refused write even when a subscriber dismisses it during a live scope change", async () => {
+    const h = live()
+    let team = "red"
+    h.server.where = () => ({ teamId: team })
+    const { store } = h.open()
+    await store.refresh()
+    await until(() => store.getState().live)
+
+    let dismissed = false
+    const stop = store.subscribe(() => {
+      const { failures, live: connected } = store.getState()
+      if (connected || !failures[0]) return
+      dismissed = true
+      store.dismiss(failures[0])
+    })
+    team = "blue"
+    h.server.refuse = () => ({ code: "SYNC_INVALID", message: "No." })
+    const write = store.insert({ title: "Refused" })
+    await expect(write).rejects.toMatchObject({ code: "SYNC_INVALID" })
+    stop()
+    expect(dismissed).toBe(true)
+    expect(write.state).toBe("rejected")
+    expect(store.getState().failures).toEqual([])
+  })
+
   it("drops a pull of the stream of the previous account, at the same cursor", async () => {
     const h = live()
     seed(h, [{ id: "a", ownerId: "ada", title: "Ada's" }, { id: "b", ownerId: "bob", title: "Bob's" }])
