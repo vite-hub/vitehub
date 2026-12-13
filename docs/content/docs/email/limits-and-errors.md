@@ -28,15 +28,15 @@ export async function send(message: EmailMessage) {
 > [!WARNING]
 > Log `cause` only on the server. Provider errors can contain addresses, credentials, response text, or infrastructure details.
 
-`JSON.stringify(error)` includes only `name`, `code`, `why`, `fix`, and `docs`, so you can return the error from a route or an Agent tool.
+`JSON.stringify(error)` includes `name`, `code`, `why`, `fix`, `docs`, and `retryable`, so you can return the error from a route or an Agent tool.
 
 | Code | Driver code | Retry guidance |
 | --- | --- | --- |
 | `EMAIL_INVALID_MESSAGE` | `INVALID_OPTIONS` | Correct the message. Do not retry it unchanged. |
 | `EMAIL_AUTHENTICATION` | `AUTH` | Fix the credentials before you retry. |
-| `EMAIL_RATE_LIMITED` | `RATE_LIMIT` | Retry later with backoff. |
-| `EMAIL_TIMEOUT` | `TIMEOUT` | The outcome is not certain. Check the provider logs before you retry. |
-| `EMAIL_NETWORK` | `NETWORK` | The outcome is not certain. Check the provider logs before you retry. |
+| `EMAIL_RATE_LIMITED` | `RATE_LIMIT` | Check `retryable`. A quota needs a reset or a higher limit. |
+| `EMAIL_TIMEOUT` | `TIMEOUT` | Check the delivery logs if `retryable` is false. |
+| `EMAIL_NETWORK` | `NETWORK` | Check the delivery logs if `retryable` is false. |
 | `EMAIL_PROVIDER_FAILED` | `PROVIDER`, `UNSUPPORTED`, `CANCELLED`, an invalid message id, or any other failure | Read `cause` and the provider logs. |
 
 Configuration errors throw instead, because the config must change before a send can work:
@@ -46,7 +46,7 @@ Configuration errors throw instead, because the config must change before a send
 | `EMAIL_NOT_CONFIGURED` | No provider is configured, a required driver option such as the API key has no value, or the driver reports `NOT_CONFIGURED`. |
 | `EMAIL_INVALID_DRIVER` | `createEmail()` receives a value that is not a driver. |
 
-Email does not retry automatically. A timeout or dropped response can happen after the provider accepted the message, so blind retries send duplicates. Handle retries and idempotency in Queue, Workflow, or a driver built to decide.
+Email does not retry automatically. A timeout or dropped response can happen after the provider accepted the message, so blind retries send duplicates. For an uncertain Resend send with `retryable: true`, retry with the same message and `idempotencyKey` within 24 hours of the original request. After that, check the Resend delivery logs before sending again. Handle retries and idempotency in Queue, Workflow, or a driver built to decide.
 
 ## Runtime errors
 
@@ -60,19 +60,19 @@ A template send can also return [`EMAIL_TEMPLATE_RENDER_FAILED`](/docs/email/dia
 
 ### EMAIL_AUTHENTICATION
 
-The provider rejected the credentials or the sender. Check the API key or binding, and the sender domain.
+The provider rejected the credentials or the sender. Check the API key or binding, and the sender domain. For Resend, check that the key exists, is active, and allows sending from the verified domain.
 
 ### EMAIL_RATE_LIMITED
 
-The provider rate limited the request. Retry later with backoff, for example from a Queue.
+If `retryable` is true, retry later with backoff. When Resend reports a daily or monthly quota, `retryable` is false. Wait for the quota to reset or raise the sending limit.
 
 ### EMAIL_TIMEOUT
 
-Delivery did not finish before the transport timeout. The provider may have accepted the message. Check its delivery logs, or retry with the same `idempotencyKey`.
+Delivery did not finish before the transport timeout. The provider may have accepted the message. Check its delivery logs before sending again, or follow the retry guidance above for a Resend send with `retryable: true`.
 
 ### EMAIL_NETWORK
 
-The driver could not reach its provider. Check DNS and outbound network access from the server.
+The connection failed or the provider returned a server error. Check the delivery logs for an accepted message. On a connection failure, check DNS and outbound network access from the server.
 
 ### EMAIL_PROVIDER_FAILED
 
