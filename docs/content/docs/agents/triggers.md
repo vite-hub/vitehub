@@ -2,7 +2,7 @@
 title: Triggers
 description: Turn product events into Agent Invocations. The Driver still runs the Agent.
 navigation.order: 43
-navigation.group: Channels
+navigation.group: Channels and triggers
 icon: i-lucide-route
 navigation.kind: Guide
 ---
@@ -103,7 +103,7 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-This streaming route needs a host lifetime API that stays active until the stream is read or cancelled. `flushWaitUntil()` before you return the stream does not cover later work. See [Runtime Context](/docs/runtime/context#background-work-and-cleanup) for who owns the lifetime.
+This streaming route needs a host lifetime API that stays active until the stream is read or cancelled. `flushWaitUntil()` before you return the stream does not cover later work. See [Runtime Context](/docs/reference/context#background-work-and-cleanup) for who owns the lifetime.
 
 `run` contains origin and trace metadata; it is not chat context. Authenticate before passing Invoker identity, session selection, or trusted metadata into the Trigger input.
 

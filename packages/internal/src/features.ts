@@ -740,7 +740,7 @@ export default defineWorkflow<{ id: string }>({
   },
 })
 `, { folder: "index", suffix: "workflow" }),
-    docs: "/docs/workflows",
+    docs: "/docs/workflow",
     discovery: { entries: ["workflows"] },
     hosts: {
       cloudflare: native("cloudflare", "CF Workflows", "Cloudflare Workflows provider."),
