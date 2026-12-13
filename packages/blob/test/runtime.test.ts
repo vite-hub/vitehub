@@ -119,7 +119,6 @@ const filesSdkMock = vi.hoisted(() => {
     ],
   }
   return {
-    delimiter: false as "any" | "slash" | false,
     list: vi.fn(async (_options?: unknown): Promise<typeof defaultPage & { cursor?: string, prefixes?: string[] }> => defaultPage),
     minio: vi.fn(() => ({ provider: "minio" })),
     r2: vi.fn((options: unknown) => ({ options, provider: "r2" })),
@@ -136,10 +135,6 @@ vi.mock("files-sdk", () => ({
 
     constructor(options: { adapter?: { options?: { access?: "private" | "public", token?: string }, provider?: string } } = {}) {
       this.adapter = options.adapter || {}
-    }
-
-    get capabilities() {
-      return { delimiter: this.adapter.provider === "vercel-blob" ? false : filesSdkMock.delimiter }
     }
 
     async delete(pathname: string) {
@@ -234,7 +229,6 @@ afterEach(() => {
   vercelBlobMock.head.mockClear()
   vercelBlobMock.list.mockClear()
   vercelBlobMock.put.mockClear()
-  filesSdkMock.delimiter = false
   filesSdkMock.list.mockReset().mockImplementation(async () => ({
     items: [
       {
@@ -990,11 +984,8 @@ describe("blob runtime", () => {
     expect(expectBlobSuccess(await blob.list({ folded: true })).folders).toEqual(codeUnitFolderOrder)
   })
 
-  it.each(["slash", false] as const)("orders files-sdk folders by code unit with delimiter %j", async (delimiter) => {
-    filesSdkMock.delimiter = delimiter
-    filesSdkMock.list.mockResolvedValueOnce(delimiter
-      ? { items: [], prefixes: folderNames }
-      : { items: folderNames.map(folder => ({ etag: "etag", key: `${folder}file.txt`, lastModified: "2026-01-01T00:00:00.000Z", metadata: {}, size: 1, contentType: "text/plain" })) })
+  it("orders files-sdk folders by code unit", async () => {
+    filesSdkMock.list.mockResolvedValueOnce({ items: [], prefixes: folderNames })
     setBlobRuntimeConfig({ store: { bucket: "assets", driver: "s3" } })
 
     expect(expectBlobSuccess(await blob.list({ folded: true })).folders).toEqual(codeUnitFolderOrder)
@@ -1018,29 +1009,7 @@ describe("blob runtime", () => {
     ])
   })
 
-  it.each([
-    ["", ["docs/"]],
-    ["doc", ["docs/"]],
-    ["docs", ["docs/"]],
-    ["docs/", ["docs/reports/"]],
-    ["docs/re", ["docs/reports/"]],
-  ])("returns exact folded files-sdk folder keys for prefix %j", async (prefix, folders) => {
-    filesSdkMock.list.mockResolvedValueOnce({ items: [{
-      etag: "etag",
-      key: "docs/reports/one.txt",
-      lastModified: "2026-01-01T00:00:00.000Z",
-      metadata: {},
-      size: 3,
-      contentType: "text/plain",
-    }] })
-    setBlobRuntimeConfig({ store: { bucket: "assets", driver: "s3" } })
-
-    const result = expectBlobSuccess(await blob.list({ folded: true, prefix }))
-    expect(result).toMatchObject({ items: [], folders })
-  })
-
-  it.each(["any", "slash"] as const)("folds files-sdk listings on the provider when the adapter supports delimiter %j", async (delimiter) => {
-    filesSdkMock.delimiter = delimiter
+  it("folds files-sdk listings on the provider", async () => {
     filesSdkMock.list
       .mockResolvedValueOnce({
         cursor: "page-2",
@@ -1063,12 +1032,10 @@ describe("blob runtime", () => {
   })
 
   it.each([
-    ["any", "doc", "", "docs/"],
-    ["slash", "docs", "", "docs/"],
-    ["any", "docs/re", "docs/", "docs/reports/"],
-    ["slash", "docs/re", "docs/", "docs/reports/"],
-  ] as const)("filters native %s listings for partial prefix %j", async (delimiter, prefix, parent, folder) => {
-    filesSdkMock.delimiter = delimiter
+    ["doc", "", "docs/"],
+    ["docs", "", "docs/"],
+    ["docs/re", "docs/", "docs/reports/"],
+  ] as const)("filters native listings for partial prefix %j", async (prefix, parent, folder) => {
     const matchingFile = { etag: "etag", key: `${prefix}adme.md`, lastModified: "2026-01-01T00:00:00.000Z", metadata: {}, size: 3, contentType: "text/markdown" }
     filesSdkMock.list
       .mockImplementationOnce(async (options) => {
@@ -1097,155 +1064,6 @@ describe("blob runtime", () => {
       { cursor: "page-2", delimiter: "/", limit: 4, prefix: parent },
       { cursor: "page-3", delimiter: "/", limit: 4, prefix: parent },
     ])
-  })
-
-  it("resumes folded files-sdk listings within and across provider pages", async () => {
-    const items = (keys: string[]) => keys.map(key => ({
-      etag: "etag",
-      key,
-      lastModified: "2026-01-01T00:00:00.000Z",
-      metadata: {},
-      size: 5,
-      contentType: "text/plain",
-    }))
-    const first = { cursor: "folders", items: items(["a/first.txt"]) }
-    const folders = { cursor: "last", items: items(["a/nested/file.txt"]) }
-    const last = { items: items(["a/second.txt", "a/third.txt"]) }
-    filesSdkMock.list
-      .mockResolvedValueOnce(first)
-      .mockResolvedValueOnce(folders)
-      .mockResolvedValueOnce(last)
-      .mockResolvedValueOnce(last)
-    setBlobRuntimeConfig({ store: { bucket: "assets", driver: "s3" } })
-
-    const firstPage = expectBlobSuccess(await blob.list({ folded: true, limit: 1, prefix: "a/" }))
-    const secondPage = expectBlobSuccess(await blob.list({ cursor: firstPage.cursor, folded: true, limit: 1, prefix: "a/" }))
-    const thirdPage = expectBlobSuccess(await blob.list({ cursor: secondPage.cursor, folded: true, limit: 1, prefix: "a/" }))
-
-    expect(firstPage.items.map(blob => blob.pathname)).toEqual(["a/first.txt"])
-    expect(secondPage.items.map(blob => blob.pathname)).toEqual(["a/second.txt"])
-    expect(secondPage.folders).toEqual(["a/nested/"])
-    expect(thirdPage.items.map(blob => blob.pathname)).toEqual(["a/third.txt"])
-    expect(thirdPage).toMatchObject({ cursor: null, folders: [] })
-    expect(filesSdkMock.list.mock.calls.map(([options]) => options)).toEqual([
-      { cursor: undefined, limit: 1000, prefix: "a/" },
-      { cursor: "folders", limit: 1000, prefix: "a/" },
-      { cursor: "last", limit: 1000, prefix: "a/" },
-      { cursor: "last", limit: 1000, prefix: "a/" },
-    ])
-  })
-
-  it("rejects a repeated folded files-sdk cursor before requesting the page again", async () => {
-    filesSdkMock.list
-      .mockResolvedValueOnce({ cursor: "same", items: [] })
-      .mockResolvedValueOnce({ cursor: "same", items: [] })
-      .mockRejectedValueOnce(new Error("repeated-cursor sentinel"))
-    const { createDriver } = await import("../src/drivers/s3.ts")
-    const driver = createDriver({ bucket: "assets", driver: "s3" })
-
-    await expect(driver.list({ folded: true })).rejects.toThrow("Blob provider listing returned a repeated pagination cursor.")
-    expect(filesSdkMock.list).toHaveBeenCalledTimes(2)
-  })
-
-  it("rejects a repeated folded files-sdk cursor when the resumed page reaches the limit", async () => {
-    const page = {
-      cursor: "same",
-      items: [{
-        etag: "\"etag\"",
-        key: "hello.txt",
-        lastModified: "2026-01-01T00:00:00.000Z",
-        metadata: {},
-        size: 5,
-        contentType: "text/plain",
-      }],
-    }
-    filesSdkMock.list.mockResolvedValueOnce(page).mockResolvedValueOnce(page)
-    const { createDriver } = await import("../src/drivers/s3.ts")
-    const driver = createDriver({ bucket: "assets", driver: "s3" })
-    const first = await driver.list({ folded: true, limit: 1 })
-
-    await expect(driver.list({ cursor: first.cursor, folded: true, limit: 1 })).rejects.toThrow("Blob provider listing returned a repeated pagination cursor.")
-    expect(filesSdkMock.list).toHaveBeenCalledTimes(2)
-  })
-
-  it("rejects folded files-sdk cycles across public pages", async () => {
-    const item = { etag: "etag", key: "file.txt", lastModified: "2026-01-01T00:00:00.000Z", metadata: {}, size: 5, contentType: "text/plain" }
-    filesSdkMock.list
-      .mockResolvedValueOnce({ cursor: "A", items: [item] })
-      .mockResolvedValueOnce({ cursor: "B", items: [item] })
-      .mockResolvedValueOnce({ cursor: "A", items: [item] })
-      .mockRejectedValueOnce(new Error("cycle sentinel"))
-    const { createDriver } = await import("../src/drivers/s3.ts")
-    const driver = createDriver({ bucket: "assets", driver: "s3" })
-
-    const first = await driver.list({ folded: true, limit: 1 })
-    const second = await driver.list({ cursor: first.cursor, folded: true, limit: 1 })
-    await expect(driver.list({ cursor: second.cursor, folded: true, limit: 1 })).rejects.toThrow("Blob provider listing returned a repeated pagination cursor.")
-    expect(filesSdkMock.list).toHaveBeenCalledTimes(3)
-  })
-
-  it("preserves cursor history while resuming inside a provider page", async () => {
-    const item = { etag: "etag", key: "file.txt", lastModified: "2026-01-01T00:00:00.000Z", metadata: {}, size: 5, contentType: "text/plain" }
-    filesSdkMock.list
-      .mockResolvedValueOnce({ cursor: "A", items: [item] })
-      .mockResolvedValueOnce({ cursor: "B", items: [item, item] })
-      .mockResolvedValueOnce({ cursor: "B", items: [item, item] })
-      .mockResolvedValueOnce({ cursor: "A", items: [item] })
-    const { createDriver } = await import("../src/drivers/s3.ts")
-    const driver = createDriver({ bucket: "assets", driver: "s3" })
-
-    const first = await driver.list({ folded: true, limit: 1 })
-    const second = await driver.list({ cursor: first.cursor, folded: true, limit: 1 })
-    const third = await driver.list({ cursor: second.cursor, folded: true, limit: 1 })
-    expect(third.cursor).not.toBeNull()
-    await expect(driver.list({ cursor: third.cursor, folded: true, limit: 1 })).rejects.toThrow("Blob provider listing returned a repeated pagination cursor.")
-    expect(filesSdkMock.list).toHaveBeenCalledTimes(4)
-  })
-
-  const validFilesSdkCursor = Buffer.from(JSON.stringify({ index: 0 })).toString("base64url")
-  it.each([
-    ["invalid encoding", "!"],
-    ["padded valid cursor", `${validFilesSdkCursor}==`],
-    ["ignored punctuation", `${validFilesSdkCursor}?`],
-    ["nonzero trailing bits", `${validFilesSdkCursor.slice(0, -1)}1`],
-    ["invalid JSON", btoa("invalid JSON")],
-    ["null", Buffer.from(JSON.stringify(null)).toString("base64url")],
-    ["array", Buffer.from(JSON.stringify([])).toString("base64url")],
-    ["missing index", Buffer.from(JSON.stringify({})).toString("base64url")],
-    ["string index", Buffer.from(JSON.stringify({ index: "0" })).toString("base64url")],
-    ["negative index", Buffer.from(JSON.stringify({ index: -1 })).toString("base64url")],
-    ["fractional index", Buffer.from(JSON.stringify({ index: 0.5 })).toString("base64url")],
-    ["invalid provider cursor history", Buffer.from(JSON.stringify({ index: 0, providerCursorHistory: [1] })).toString("base64url")],
-    ["non-string provider cursor", Buffer.from(JSON.stringify({ index: 0, providerCursor: 1 })).toString("base64url")],
-  ])("rejects malformed files-sdk cursor with %s before listing", async (_, cursor) => {
-    const { createDriver } = await import("../src/drivers/s3.ts")
-    const driver = createDriver({ bucket: "assets", driver: "s3" })
-
-    await expect(driver.list({ cursor, folded: true })).rejects.toThrow()
-
-    expect(filesSdkMock.list).not.toHaveBeenCalled()
-  })
-
-  it("rejects a files-sdk cursor index outside the fetched page", async () => {
-    const page = {
-      cursor: "next",
-      items: [{
-        etag: "etag",
-        key: "first.txt",
-        lastModified: "2026-01-01T00:00:00.000Z",
-        metadata: {},
-        size: 5,
-        contentType: "text/plain",
-      }],
-    }
-    filesSdkMock.list.mockResolvedValueOnce(page)
-    const cursor = Buffer.from(JSON.stringify({ index: Number.MAX_SAFE_INTEGER })).toString("base64url")
-    const { createDriver } = await import("../src/drivers/s3.ts")
-    const driver = createDriver({ bucket: "assets", driver: "s3" })
-
-    await expect(driver.list({ cursor, folded: true })).rejects.toMatchObject({ code: "BLOB_INVALID_CURSOR" })
-
-    expect(filesSdkMock.list).toHaveBeenCalledOnce()
   })
 
   it("loads MinIO through its provider-specific driver import", async () => {

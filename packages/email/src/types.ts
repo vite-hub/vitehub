@@ -133,6 +133,7 @@ export type EmailProviderErrorCode =
 export interface EmailProviderError extends Error {
   code: EmailProviderErrorCode
   driver: string
+  quota?: "daily" | "monthly"
   retryable?: boolean
   status?: number
 }
