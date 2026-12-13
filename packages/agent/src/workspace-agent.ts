@@ -460,6 +460,7 @@ function withCapabilityWorkspaceSources(
   // SAFETY: The null-prototype map copies typed workspace sources and receives only typed capability sources below.
   const sources = Object.assign(Object.create(null), workspace.sources) as NonNullable<NormalizedWorkspaceOptions["sources"]>
   for (const [key, source] of Object.entries(contributed)) {
+    if (sources[key] === source) continue
     if (Object.hasOwn(sources, key)) {
       throw agentDiagnostics.AGENT_R0883({ message: `[vitehub] Workspace source "${key}" is already defined.` })
     }
