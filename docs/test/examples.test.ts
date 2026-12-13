@@ -34,7 +34,7 @@ describe("examples catalog", () => {
         website: "https://drop.vitehub.dev",
       }),
       expect.objectContaining({
-        name: "Tidepool",
+        name: "vitehub.fyi",
         kind: "project",
         status: "published",
         action: {
@@ -42,9 +42,19 @@ describe("examples catalog", () => {
           label: "View source",
           to: "https://github.com/vite-hub/tidepool",
         },
-        builtWith: ["Daemon", "Queue", "Browser", "Schedule", "Channels", "Connections", "Database", "Blob", "Forms", "KV", "Rate Limit"],
-        website: "https://tidepool.vitehub.dev",
+        builtWith: ["Daemon", "Queue", "Browser", "Schedule", "Channels", "Database", "Blob", "Forms", "KV", "Rate Limit", "UI"],
         preview: expect.objectContaining({ kind: "screenshot", src: "/examples/tidepool.jpg" }),
+      }),
+      expect.objectContaining({
+        name: "vitehub.fyi",
+        kind: "template",
+        status: "published",
+        action: {
+          kind: "use",
+          label: "Use template",
+          to: "https://github.com/vite-hub/tidepool/generate",
+        },
+        startPath: "server/daemons/firehose.ts",
       }),
       expect.objectContaining({
         name: "Agent",
