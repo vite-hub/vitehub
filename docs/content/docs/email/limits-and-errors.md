@@ -46,7 +46,7 @@ Configuration errors throw instead, because the config must change before a send
 | `EMAIL_NOT_CONFIGURED` | No provider is configured, a required driver option such as the API key has no value, or the driver reports `NOT_CONFIGURED`. |
 | `EMAIL_INVALID_DRIVER` | `createEmail()` receives a value that is not a driver. |
 
-Email does not retry automatically. A timeout or dropped response can happen after the provider accepted the message, so blind retries send duplicates. Handle retries and idempotency in Queue, Workflow, or a driver built to decide.
+Email does not retry automatically. A timeout or dropped response can happen after the provider accepted the message, so blind retries send duplicates. For an uncertain Resend send with `retryable: true`, retry with the same message and `idempotencyKey` within 24 hours of the original request. After that, check the Resend delivery logs before sending again. Handle retries and idempotency in Queue, Workflow, or a driver built to decide.
 
 ## Runtime errors
 
@@ -60,7 +60,7 @@ A template send can also return [`EMAIL_TEMPLATE_RENDER_FAILED`](/docs/email/dia
 
 ### EMAIL_AUTHENTICATION
 
-The provider rejected the credentials or the sender. Check the API key or binding, and the sender domain.
+The provider rejected the credentials or the sender. Check the API key or binding, and the sender domain. For Resend, check that the key exists, is active, and allows sending from the verified domain.
 
 ### EMAIL_RATE_LIMITED
 
@@ -68,7 +68,7 @@ If `retryable` is true, retry later with backoff. When Resend reports a daily or
 
 ### EMAIL_TIMEOUT
 
-Delivery did not finish before the transport timeout. The provider may have accepted the message. Check its delivery logs. If `retryable` is true, reuse the same message and `idempotencyKey`.
+Delivery did not finish before the transport timeout. The provider may have accepted the message. Check its delivery logs before sending again, or follow the retry guidance above for a Resend send with `retryable: true`.
 
 ### EMAIL_NETWORK
 

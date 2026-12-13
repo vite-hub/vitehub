@@ -8,6 +8,7 @@ interface DeliveryFailure {
 }
 
 const checkDelivery = "The provider may have accepted the message. Check its delivery logs before sending again."
+const resendRetry = "Retry with backoff using the same message and idempotency key within 24 hours of the original request. After that, check its delivery logs before sending again."
 
 const driverProblems = {
   "definition": "`createEmail()` expects an object with a `driver`.",
@@ -39,7 +40,7 @@ export const emailErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: ({ driver }: { driver: string }) => driver === "smtp"
         ? "Check the SMTP user and password, and confirm the relay allows this sender."
         : driver === "resend"
-          ? "Check that the Resend API key allows sending from this verified domain."
+          ? "Check that the Resend API key exists and is active. Check that it allows sending from this verified domain."
           : "Check the API key or binding of the driver, and check that the provider authorizes the sender.",
     },
     EMAIL_INVALID_MESSAGE: {
@@ -50,7 +51,7 @@ export const emailErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: ({ driver, providerStatus }: DeliveryFailure) => driver === "resend" && typeof providerStatus === "number" && providerStatus >= 500 && providerStatus < 600
         ? `Resend returned HTTP ${providerStatus} during delivery.`
         : `The ${driver} Email driver lost contact with its provider.`,
-      fix: ({ canRetry }: DeliveryFailure) => canRetry ? "Retry with backoff. Reuse the same idempotency key if set." : checkDelivery,
+      fix: ({ driver, canRetry }: DeliveryFailure) => !canRetry ? checkDelivery : driver === "resend" ? resendRetry : "Retry with backoff. Reuse the same idempotency key if set.",
     },
     EMAIL_PROVIDER_FAILED: {
       why: ({ driver }: { driver: string }) => `Email delivery through ${driver} failed.`,
@@ -70,7 +71,7 @@ export const emailErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     EMAIL_TIMEOUT: {
       why: ({ driver }: DeliveryFailure) => `Email delivery through ${driver} timed out.`,
-      fix: ({ canRetry }: DeliveryFailure) => canRetry ? "Retry with the same message and the same idempotency key if set." : checkDelivery,
+      fix: ({ driver, canRetry }: DeliveryFailure) => !canRetry ? checkDelivery : driver === "resend" ? resendRetry : "Retry with the same message and the same idempotency key if set.",
     },
 
     // Operation errors.
