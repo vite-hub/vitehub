@@ -123,6 +123,7 @@ const runtimeEntries = [
   "src/console/runtime/client/publish.ts",
   "src/console/runtime/client/mcp-client.ts",
   "src/console/runtime/client/operation-view.ts",
+  "src/console/runtime/client/operations.ts",
   "src/console/runtime/client/problem.ts",
   "src/console/runtime/client/project.ts",
   "src/console/runtime/client/project-link.ts",

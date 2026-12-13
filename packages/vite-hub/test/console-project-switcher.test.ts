@@ -106,6 +106,20 @@ it("uses the completed prefetch and discards a stored result when the team refus
   wrapper.unmount()
 })
 
+it.each([
+  { status: 500, code: "CONSOLE_KEY_NOT_CONFIGURED", label: "Setup needed" },
+  { status: 404, code: "NOT_FOUND", label: "Not connected" },
+  { status: 502, code: "CONSOLE_FORWARD_UNREACHABLE", label: "Unreachable" },
+])("shows $label for a browsed app reporting $code", async ({ status, code, label }) => {
+  const { wrapper, team } = await open()
+  vi.stubGlobal("fetch", vi.fn((path: string) => path.endsWith("apps.check")
+    ? Response.json({ ok: true, value: { linked: false, status, answer: { code } } })
+    : answer("Shop", "Store")))
+  await team("Shop").trigger("click")
+  await vi.waitFor(() => expect(wrapper.get("[role=option] .vitehub-switcher__status").text()).toBe(label))
+  wrapper.unmount()
+})
+
 it("activates a team only when Enter opens an app in it", async () => {
   vi.stubGlobal("location", { origin: "https://console.example.com" })
   const { wrapper, team, navigate } = await open()

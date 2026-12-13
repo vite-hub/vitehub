@@ -57,8 +57,12 @@ const tile = useTemplateRef<HTMLButtonElement>("tile");
 const results = useTemplateRef<HTMLElement>("results");
 const search = useTemplateRef<HTMLInputElement>("search");
 
-const statusLabels: Partial<Record<ConsoleProjectStatus, { text: string, tone: "error" | "warning" }>> = {
+type SwitcherStatus = ConsoleProjectStatus | "setup" | "unconfigured";
+
+const statusLabels: Partial<Record<SwitcherStatus, { text: string, tone: "error" | "warning" }>> = {
+  setup: { text: "Setup needed", tone: "warning" },
   "sign-in": { text: "Sign-in needed", tone: "warning" },
+  unconfigured: { text: "Not connected", tone: "warning" },
   unreachable: { text: "Unreachable", tone: "error" },
 };
 
@@ -211,12 +215,13 @@ function openPage(event: MouseEvent, page: ConsoleAccountPage, action?: "invite"
 
 interface TeamApps { projects: (ConsoleLinkedProject & { site: boolean })[], roles: string[] }
 
-function statusOf(id: string): ConsoleProjectStatus {
+function statusOf(id: string): SwitcherStatus {
   if (!selected.value) return projects.statuses.value[id] ?? "checking";
   const check = checks.get(id);
   if (!check) return "checking";
   if (check.status === "connected") return "ready";
-  return check.probe?.kind === "signed" ? "sign-in" : "unreachable";
+  if (check.status === "setup" || check.status === "unreachable") return check.status;
+  return check.probe?.kind === "signed" ? "sign-in" : "unconfigured";
 }
 
 watch(() => open.value && preview.value?.status.value === "success" && preview.value.data.value, (apps, _, onCleanup) => {
