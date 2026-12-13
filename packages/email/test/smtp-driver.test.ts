@@ -133,6 +133,19 @@ describe("SMTP Email driver", () => {
     expect(close).toHaveBeenCalledOnce()
   })
 
+  it.each([
+    ["EAUTH", "EMAIL_AUTHENTICATION", "SMTP user and password"],
+    ["ETIMEDOUT", "EMAIL_TIMEOUT", "delivery logs"],
+    ["ECONNECTION", "EMAIL_NETWORK", "delivery logs"],
+  ])("gives a safe next step for %s", async (code, expected, hint) => {
+    const cause = Object.assign(new Error("private relay detail"), { code })
+    sendMail.mockRejectedValueOnce(cause)
+    const [error] = await createEmail({ driver: smtp({ host: "smtp.example.com" }) }).send(message)
+    expect(error).toMatchObject({ code: expected, retryable: false, fix: expect.stringContaining(hint), cause: { cause } })
+    expect(error?.fix).not.toMatch(/retry/i)
+    expect(JSON.stringify(error)).not.toContain(cause.message)
+  })
+
   it("rejects fields that SMTP cannot send before it connects", async () => {
     const [error] = await smtp({ host: "smtp.example.com" }).send({ ...message, idempotencyKey: "welcome-1" }, context)
 

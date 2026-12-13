@@ -15,6 +15,7 @@ import type { RealtimeIdentity } from "./presence.ts"
 import type { RealtimeCheckpoint, RealtimeDocumentStatus, RealtimeEditor, RealtimePerson, RealtimeReadOnlyReason, RealtimeRequestResult, RealtimeResetReason, RealtimeSaved, RealtimeUser, RealtimeWorkspaceChange } from "./types.ts"
 import { resolveRealtimeApplicationPath } from "./application-path.ts"
 import { RealtimeCaret } from "./caret.ts"
+import { createWorkspaceConnection } from "./client/workspace.ts"
 import { createRealtimeEditorExtensions } from "./editor.ts"
 import { keepRealtimeSocketAlive } from "./keepalive.ts"
 import { onRoomStatus, showPeersAfterReconnect } from "./reconnect.ts"
@@ -26,17 +27,13 @@ export { readRealtimeYDoc } from "./document.ts"
 import { createRealtimeIdentity, getRealtimePeople } from "./presence.ts"
 import {
   decodeRealtimeControlPayload,
-  decodeWorkspaceChangePayload,
-  encodeWorkspaceChange,
   isRetryableRealtimeRequestCode,
   messageAwareness,
   messageRealtimeControl,
-  messageWorkspaceChange,
   realtimeInvalidDocumentCode,
   realtimeReadOnlyCode,
   realtimeSourceChangedCode,
   realtimeSyncPendingCode,
-  workspaceRoomId,
 } from "./protocol.ts"
 import { realtimeErrorDiagnostics, type RealtimeRequestAction } from "./error-diagnostics.ts"
 
@@ -82,8 +79,6 @@ export interface UseRealtimeTiptapOptions {
   carets?: boolean | Partial<Pick<RealtimeCaretOptions, "render" | "selectionRender">>
   onReset?: (event: RealtimeResetEvent) => void
 }
-
-const workspaceChangeFlushIntervalMs = 11
 
 function isString(value: unknown): value is string {
   return typeof value === "string"
@@ -145,7 +140,6 @@ export function useRealtimeTiptap(definition: string, documentId: MaybeRefOrGett
   }
   const document = shallowRef<Y.Doc>()
   const provider = shallowRef<WebsocketProvider>()
-  const workspaceProvider = shallowRef<WebsocketProvider>()
   const workspaceChange = shallowRef<RealtimeWorkspaceChange>()
   const people = shallowRef<RealtimePerson[]>([])
   const saveStatus = shallowRef<RealtimeDocumentStatus>()
@@ -154,13 +148,11 @@ export function useRealtimeTiptap(definition: string, documentId: MaybeRefOrGett
   const readOnlyReason = ref<RealtimeReadOnlyReason | null>(null)
   const checkpointRequests = ref(0)
   const saveRequests = ref(0)
-  const pendingWorkspaceChanges: RealtimeWorkspaceChange[] = []
   const requestControllers = new Set<AbortController>()
   const refreshControllers = new Set<AbortController>()
   const resetListeners = new Set<(event: RealtimeResetEvent) => void>()
   if (options.onReset) resetListeners.add(options.onReset)
   let connectedDocumentId: string | undefined
-  let workspaceChangeTimer: ReturnType<typeof setTimeout> | undefined
   const enabled = () => options.enabled === undefined || toValue(options.enabled)
   let canConnect = !getCurrentInstance()
 
@@ -193,37 +185,14 @@ export function useRealtimeTiptap(definition: string, documentId: MaybeRefOrGett
     people.value = getRealtimePeople(current.awareness.getStates())
   }
 
-  function flushWorkspaceChanges() {
-    if (workspaceChangeTimer) return
-    const current = workspaceProvider.value
-    const socket = current?.ws
-    if (!current?.wsconnected || !socket || socket.readyState !== socket.OPEN) return
-    const change = pendingWorkspaceChanges[0]
-    if (!change) return
-    socket.send(Uint8Array.from(encodeWorkspaceChange(change)))
-    pendingWorkspaceChanges.shift()
-    if (pendingWorkspaceChanges.length) {
-      workspaceChangeTimer = setTimeout(() => {
-        workspaceChangeTimer = undefined
-        flushWorkspaceChanges()
-      }, workspaceChangeFlushIntervalMs)
-    }
-  }
-
   function notifyWorkspaceChange(change: RealtimeWorkspaceChange) {
-    if (!enabled()) return
-    pendingWorkspaceChanges.push(change)
-    flushWorkspaceChanges()
+    if (enabled()) workspace?.notify(change)
   }
 
   function destroy() {
     destroyDocument()
-    workspaceProvider.value?.destroy()
-    workspaceProvider.value?.doc.destroy()
-    workspaceProvider.value = undefined
-    if (workspaceChangeTimer) clearTimeout(workspaceChangeTimer)
-    workspaceChangeTimer = undefined
-    pendingWorkspaceChanges.length = 0
+    workspace?.destroy()
+    workspace = undefined
   }
 
   function serverURL() {
@@ -231,24 +200,9 @@ export function useRealtimeTiptap(definition: string, documentId: MaybeRefOrGett
     return `${protocol}//${window.location.host}${resolveRealtimeApplicationPath(`/_vitehub/realtime/${encodeURIComponent(definition)}`)}`
   }
 
-  if (typeof window !== "undefined") {
-    const workspaceDocument = markRaw(new Y.Doc())
-    const nextWorkspaceProvider = new WebsocketProvider(serverURL(), encodeURIComponent(workspaceRoomId), workspaceDocument, {
-      connect: false,
-      disableBc: true,
-      params: { workspace: "events" },
-    })
-    nextWorkspaceProvider.awareness.setLocalState(null)
-    keepRealtimeSocketAlive(nextWorkspaceProvider)
-    nextWorkspaceProvider.messageHandlers[messageWorkspaceChange] = (_encoder, decoder) => {
-      const change = decodeWorkspaceChangePayload(decoder as decoding.Decoder)
-      if (change) workspaceChange.value = change
-    }
-    nextWorkspaceProvider.on("status", (event: { status: RealtimeStatus }) => {
-      if (event.status === "connected") flushWorkspaceChanges()
-    })
-    workspaceProvider.value = nextWorkspaceProvider
-  }
+  let workspace = typeof window === "undefined" ? undefined : createWorkspaceConnection(serverURL(), (change) => {
+    workspaceChange.value = change
+  })
 
   function connect(id: string) {
     const nextDocument = markRaw(new Y.Doc())
@@ -428,13 +382,8 @@ export function useRealtimeTiptap(definition: string, documentId: MaybeRefOrGett
   })
 
   watch(enabled, (active) => {
-    const current = workspaceProvider.value
-    if (!current) return
-    if (active) current.connect()
-    else {
-      current.disconnect()
-      pendingWorkspaceChanges.length = 0
-    }
+    if (active) workspace?.connect()
+    else workspace?.disconnect()
   }, { immediate: true })
 
   watch(identity, () => {
