@@ -13,45 +13,11 @@ import { isPlainObject } from "@vite-hub/internal/object"
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
 
 /**
- * Owner packages that `vite-hub` declares as optional peers. An app installs only the packages of the features it
- * enables, so an app without features installs none of them, and a KV app does not install Blob, Queue, or Agent.
+ * Owner packages that `vite-hub` declares as optional peers, read from its manifest. An app installs only the packages
+ * of the features it enables, so an app without features installs none of them, and a KV app does not install Blob,
+ * Queue, or Agent. `@vite-hub/docs` is a peer of the `vite-hub/docs/*` entries, not of a feature.
  */
-export type OptionalOwnerPackage
-  = | "@vite-hub/agent"
-    | "@vite-hub/auth"
-    | "@vite-hub/blob"
-    | "@vite-hub/browser"
-    | "@vite-hub/channels"
-    | "@vite-hub/cms"
-    | "@vite-hub/comments"
-    | "@vite-hub/compress"
-    | "@vite-hub/connections"
-    | "@vite-hub/content"
-    | "@vite-hub/daemon"
-    | "@vite-hub/database"
-    | "@vite-hub/choices"
-    | "@vite-hub/device"
-    | "@vite-hub/email"
-    | "@vite-hub/forge"
-    | "@vite-hub/forms"
-    | "@vite-hub/gateways"
-    | "@vite-hub/i18n"
-    | "@vite-hub/kv"
-    | "@vite-hub/markdown-template"
-    | "@vite-hub/mcp"
-    | "@vite-hub/presets"
-    | "@vite-hub/queue"
-    | "@vite-hub/rate-limit"
-    | "@vite-hub/realtime"
-    | "@vite-hub/sandbox"
-    | "@vite-hub/schedule"
-    | "@vite-hub/shell"
-    | "@vite-hub/sync"
-    | "@vite-hub/ui"
-    | "@vite-hub/web-container"
-    | "@vite-hub/webhooks"
-    | "@vite-hub/workflow"
-    | "@vite-hub/workspace"
+export type OptionalOwnerPackage = Exclude<Extract<keyof typeof import("../../package.json").peerDependencies, `@vite-hub/${string}`>, "@vite-hub/docs">
 
 /**
  * The packages that the app installs for each feature, in `pnpm add` order. `vite-hub` declares each one as an optional
@@ -74,11 +40,11 @@ export const optionalFeaturePackages = {
   "daemon": features.daemon.packages,
   "database": features.database.packages,
   "choices": ["@vite-hub/choices"],
-  "device": ["@vite-hub/device"],
+  "device": features.device.packages,
   "email": features.email.packages,
-  "forge": ["@vite-hub/forge"],
+  "forge": features.forge.packages,
   "forms": ["@vite-hub/forms"],
-  "gateways": ["@vite-hub/gateways"],
+  "gateways": features.gateways.packages,
   "i18n": features.i18n.packages,
   "kv": features.kv.packages,
   "markdown-template": ["@vite-hub/markdown-template"],
@@ -89,11 +55,11 @@ export const optionalFeaturePackages = {
   "realtime": features.realtime.packages,
   "sandbox": features.sandbox.packages,
   "schedule": features.schedule.packages,
-  "shell": ["@vite-hub/shell"],
-  "sync": ["@vite-hub/sync"],
+  "shell": features.shell.packages,
+  "sync": features.sync.packages,
   "ui": ["@vite-hub/ui"],
   "webContainer": ["@vite-hub/web-container"],
-  "webhooks": ["@vite-hub/webhooks"],
+  "webhooks": features.webhooks.packages,
   "workflow": features.workflow.packages,
   "workspace": features.workspace.packages,
 } as const satisfies Record<string, readonly string[]>

@@ -1,5 +1,7 @@
 import { checkProject, consoleTeamOf, linkProject, moveProject, projectNotFound, renameProject, unlinkProject } from "../utils/console.ts"
 import { ConsoleOperationProblem, answerOf, consoleOperationTeams, problemOf } from "./context.ts"
+import { readConsoleEnvConfig } from "../../src/env-values.ts"
+import { consoleRuntimeEnv } from "../../src/runtime-env.ts"
 
 import type { ConsoleApp, ConsoleOperationOutput } from "@vite-hub/internal/console-operations"
 import type { ConsoleOperationGroup } from "./context.ts"
@@ -44,10 +46,11 @@ export const appsHandlers: ConsoleOperationGroup<"apps"> = {
       : `Set ${project.keyVariable} in the environment of ${project.url} and enable console: true in its vitehub config. On Node, also set publicUrl: ${JSON.stringify(new URL(project.url).origin)} in that config. Deploy it, then run \`vitehub apps check ${shellQuote(project.id)} --console ${shellQuote(origin)}\`.`
     return { app: project, created, variable: `${project.keyVariable}=${project.publicKey}`, next }
   },
-  "apps.check": async ({ id }, { member, surface }) => {
+  "apps.check": async ({ id }, { member, request, surface }) => {
     const response = await checkProject(await member(), id, surface === "mcp" ? { surface } : {})
     // SAFETY: `checkProject()` answers `{ answer, linked, status }`.
-    return await answerOf(response) as ConsoleOperationOutput<"apps.check">
+    const result = await answerOf(response) as ConsoleOperationOutput<"apps.check">
+    return { ...result, ...(readConsoleEnvConfig(consoleRuntimeEnv(request)).state === "on" ? { consoleEnvValues: true } : {}) }
   },
   "apps.unlink": async ({ deleteHostedComments, id }, { member }) => {
     const caller = await member()

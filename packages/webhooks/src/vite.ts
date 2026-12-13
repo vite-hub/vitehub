@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, readFileSync, rmSync } from "node:fs"
 import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, join, relative, resolve } from "node:path"
 
@@ -7,7 +7,7 @@ import { resolveViteHubProjectRoot, VITEHUB_ENV_SERVER, VITEHUB_PROJECT_ROOT, VI
 import { dynamic, findDefaultExportCall, objectProperties, scanModule, staticString, staticValue } from "@vite-hub/internal/build/scan-module"
 import { loadAllEnv } from "@vite-hub/internal/vite-stage"
 import { flattenPluginOptions } from "@vite-hub/internal/contributions"
-import { isDefinitionSourceFile, writeFileIfChangedSync } from "@vite-hub/internal/definition-catalog"
+import { listFlatDefinitions, writeFileIfChangedSync } from "@vite-hub/internal/definition-catalog"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { isPlainObject } from "@vite-hub/internal/object"
 
@@ -28,7 +28,6 @@ export type { WebhooksRetention } from "./define.ts"
 
 export const WEBHOOKS_VITE_PLUGIN_NAME = "@vite-hub/webhooks/vite"
 
-const extensions = [".ts", ".mts", ".js", ".mjs"]
 const namePattern = /^[a-z0-9][a-z0-9-]*$/
 
 /** One file of `server/webhooks/`. */
@@ -42,12 +41,7 @@ export function discoverWebhooks(projectRoot: string, serverDirs: readonly strin
   const found = new Map<string, DiscoveredWebhook>()
   for (const directory of serverDirs) {
     const folder = resolve(projectRoot, directory, "webhooks")
-    if (!existsSync(folder)) continue
-    for (const entry of readdirSync(folder, { withFileTypes: true })) {
-      const extension = extensions.find(candidate => entry.name.endsWith(candidate))
-      if (!entry.isFile() || !extension || !isDefinitionSourceFile(entry.name)) continue
-      const name = entry.name.slice(0, -extension.length)
-      const file = join(folder, entry.name)
+    for (const { file, name } of listFlatDefinitions(folder)) {
       if (!namePattern.test(name)) {
         throw webhooksErrors.WEBHOOKS_FILE_INVALID({ message: `[vitehub] The webhook ${relative(projectRoot, file)} needs a name of lowercase letters, digits, and dashes, such as t3 or slack-alerts.` })
       }

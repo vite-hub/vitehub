@@ -1,11 +1,23 @@
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 
 import { describe, expect, it } from "vitest";
 
 import { resolveSandbox } from "../src/internal/resolve.ts";
+import { failureMessage } from "../src/internal/session.ts";
 import { createTrustedHostRuntime } from "../src/internal/trusted-host.ts";
+
+describe("failureMessage", () => {
+  it("formats errors from either realm and converts non-errors to strings", () => {
+    expect(failureMessage(new TypeError("failed"))).toBe("failed");
+    expect(failureMessage(new TypeError())).toBe("TypeError");
+    expect(failureMessage(runInNewContext('new TypeError("failed")'))).toBe("failed");
+    expect(failureMessage(runInNewContext("new TypeError()"))).toBe("TypeError");
+    expect(failureMessage(42)).toBe("42");
+  });
+});
 
 describe("SandboxSession", () => {
   it("rejects runtimes that do not declare execution authority", async () => {
