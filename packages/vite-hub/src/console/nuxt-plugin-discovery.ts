@@ -11,7 +11,6 @@ export function nuxtConsolePluginDiscovery(refresh: () => Promise<void> | undefi
     name: "vite-hub/nuxt-console-plugins",
     configResolved: {
       order: "pre",
-      sequential: true,
       async handler(config) {
         const previousSize = plugins.size
         for (const candidate of config.plugins) {
