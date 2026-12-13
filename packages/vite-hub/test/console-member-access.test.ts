@@ -1,0 +1,118 @@
+// @vitest-environment happy-dom
+import { flushPromises, mount } from "@vue/test-utils"
+import { describe, expect, it, vi } from "vitest"
+import { h, shallowRef } from "vue"
+
+import { accessInput, accessProblem, accessSummary, offeredSections, sameAccess, withSectionMode } from "../src/console/runtime/client/member-access"
+import ConsoleCheckbox from "../src/console/runtime/components/console-checkbox.vue"
+import ConsoleMemberAccess from "../src/console/runtime/components/console-member-access.vue"
+import ConsoleRadioGroup from "../src/console/runtime/components/console-radio-group.vue"
+
+import type { ConsoleAccessApp, ConsoleMemberAccess as Access } from "../src/console/runtime/client/member-access"
+
+const apps: ConsoleAccessApp[] = [{ id: "p1", name: "Docs", hosted: false }, { id: "h1", name: "Notes", hosted: true }]
+
+function render(access: Access, loadSections = vi.fn(async () => ["env", "comments", "site"])) {
+  const selected = shallowRef(access)
+  const wrapper = mount({
+    render: () => h(ConsoleMemberAccess, { apps, loadSections, modelValue: selected.value, "onUpdate:modelValue": (value: Access) => { selected.value = value } }),
+  }, { attachTo: document.body })
+  const model = () => selected.value
+  const radio = (label: string) => wrapper.findAllComponents(ConsoleRadioGroup).find(group => group.vm.$attrs["aria-label"] === label)
+  return { wrapper, model, radio, loadSections }
+}
+
+describe("member access values", () => {
+  it("sends an empty section map with a list, so a save clears old limits, and no sections for every app", () => {
+    expect(accessInput({ projectIds: ["p1"], projectSections: {} })).toEqual({ projectIds: ["p1"], projectSections: {} })
+    expect(accessInput({ projectIds: ["p1"], projectSections: { p1: ["site"], gone: ["env"] } })).toEqual({ projectIds: ["p1"], projectSections: { p1: ["site"] } })
+    expect(accessInput({ projectIds: null, projectSections: { p1: ["site"] } })).toEqual({ projectIds: null })
+  })
+
+  it("summarizes every app, no app, and section limits", () => {
+    expect(accessSummary({ projectIds: null, projectSections: {} }, apps)).toBe("All apps")
+    expect(accessSummary({ projectIds: [], projectSections: {} }, apps)).toBe("No apps")
+    expect(accessSummary({ projectIds: ["p1", "h1", "old"], projectSections: { h1: ["comments:read"] } }, apps)).toBe("Docs, Notes +1 · Section limits")
+  })
+
+  it("sets one section to off, read, or full and keeps the others", () => {
+    expect(withSectionMode(["env", "site"], "site", "read")).toEqual(["env", "site:read"])
+    expect(withSectionMode(["env", "site:read"], "site", "off")).toEqual(["env"])
+    expect(withSectionMode([], "comments", "full")).toEqual(["comments"])
+  })
+
+  it("offers only Comments in a Hosted Comments app, and keeps sections that the limits already name", () => {
+    expect(offeredSections({ hosted: true }, ["env"], [])).toEqual(["comments"])
+    expect(offeredSections({ hosted: false }, ["env", "site"], ["legacy:read"])).toEqual(["env", "site", "mcp-client", "legacy"])
+    expect(offeredSections({ hosted: false }, undefined, ["site:read"])).toEqual(["mcp-client", "site"])
+  })
+
+  it("refuses an app with every section off, and compares access without order", () => {
+    expect(accessProblem({ projectIds: ["p1"], projectSections: { p1: [] } }, apps)).toContain("Docs has every section off")
+    expect(accessProblem({ projectIds: ["p1"], projectSections: { p1: ["env"] } }, apps)).toBeUndefined()
+    expect(accessProblem({ projectIds: ["p1"], projectSections: { p1: ["mcp-client:read"] } }, apps)).toContain("Select an app section")
+    expect(sameAccess({ projectIds: ["p1", "h1"], projectSections: { p1: ["site", "env"] } }, { projectIds: ["h1", "p1"], projectSections: { p1: ["env", "site"] } })).toBe(true)
+  })
+})
+
+describe("the member access editor", () => {
+  it("starts Selected apps with no app, and drops an app's limits when the app is unchecked", async () => {
+    const { wrapper, model, radio } = render({ projectIds: null, projectSections: {} })
+    radio("Apps")!.vm.$emit("update:modelValue", "some")
+    await flushPromises()
+    expect(model()).toEqual({ projectIds: [], projectSections: {} })
+
+    const [docs] = wrapper.findAllComponents(ConsoleCheckbox)
+    docs!.vm.$emit("update:modelValue", true)
+    await flushPromises()
+    radio("Sections of Docs")!.vm.$emit("update:modelValue", "pick")
+    await flushPromises()
+    expect(model()).toEqual({ projectIds: ["p1"], projectSections: { p1: [] } })
+
+    docs!.vm.$emit("update:modelValue", false)
+    await flushPromises()
+    expect(model()).toEqual({ projectIds: [], projectSections: {} })
+    wrapper.unmount()
+  })
+
+  it("asks the app for its sections only when they are opened, and shows sections the limits already name", async () => {
+    const { wrapper, model, radio, loadSections } = render({ projectIds: ["p1"], projectSections: {} })
+    expect(loadSections).not.toHaveBeenCalled()
+    radio("Sections of Docs")!.vm.$emit("update:modelValue", "pick")
+    await flushPromises()
+    expect(loadSections).toHaveBeenCalledWith("p1")
+    expect(wrapper.text()).toContain("Comments")
+    expect(wrapper.text()).toContain("Site access")
+
+    const comments = wrapper.findAllComponents(ConsoleRadioGroup).find(group => String(group.vm.$attrs["aria-labelledby"]).endsWith("-p1-comments"))
+    comments!.vm.$emit("update:modelValue", "read")
+    await flushPromises()
+    expect(model()).toEqual({ projectIds: ["p1"], projectSections: { p1: ["comments:read"] } })
+    wrapper.unmount()
+
+    const kept = render({ projectIds: ["p1"], projectSections: { p1: ["legacy:read"] } })
+    await flushPromises()
+    expect(kept.loadSections).toHaveBeenCalledTimes(1)
+    expect(kept.wrapper.text()).toContain("Legacy · Not in the app now")
+    kept.wrapper.unmount()
+  })
+
+  it("offers a Hosted Comments app only Comments, without asking it", async () => {
+    const { wrapper, radio, loadSections } = render({ projectIds: ["h1"], projectSections: {} })
+    radio("Sections of Notes")!.vm.$emit("update:modelValue", "pick")
+    await flushPromises()
+    expect(loadSections).not.toHaveBeenCalled()
+    const labels = wrapper.findAll("[id*='-h1-']").map(label => label.text())
+    expect(labels).toEqual(["Comments"])
+    expect(wrapper.text()).toContain("Notes has every section off")
+    wrapper.unmount()
+  })
+
+  it("says that apps can give less, that old apps refuse limits, and that page-tool roles are separate", () => {
+    const { wrapper } = render({ projectIds: null, projectSections: {} })
+    expect(wrapper.text()).toContain("Each app can give a member less access")
+    expect(wrapper.text()).toContain("Older apps block members with section limits")
+    expect(wrapper.text()).toContain("commenting in Site access")
+    wrapper.unmount()
+  })
+})

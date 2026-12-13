@@ -10,8 +10,9 @@ import { authSqliteSchema } from "vite-hub/auth/schema"
 import { z } from "zod"
 
 import { isPasskeyEmail } from "./accounts.ts"
-import { consoleMemberApps } from "./member-apps.ts"
+import { consoleMemberApps, projectSectionsIn } from "./member-apps.ts"
 
+import type { ConsoleProjectSections } from "@vite-hub/internal/console-operations"
 import type { ConsoleDatabase } from "./projects.ts"
 import type { BetterAuthPlugin } from "better-auth"
 import type { RuntimeDrizzleDatabase } from "@vite-hub/database"
@@ -24,15 +25,22 @@ type InvitationDatabase = ConsoleDatabase & Pick<RuntimeDrizzleDatabase<Record<s
 export const consoleInvitationApps = sqliteTable("console_invitation_apps", {
   invitationId: text("invitation_id").primaryKey().references(() => invitation.id, { onDelete: "cascade" }),
   projectIds: text("project_ids", { mode: "json" }).$type<string[]>().notNull(),
+  projectSections: text("project_sections", { mode: "json" }).$type<ConsoleProjectSections>(),
 })
 
-/** Prepare a policy write for the same batch as the invitation write. */
-export function writeInvitationApps(db: ConsoleDatabase, invitationId: string, projectIds: readonly string[] | null) {
+/** Prepare a policy write for the same batch as the invitation write. Section limits stay only for apps in the list. */
+export function writeInvitationApps(db: ConsoleDatabase, invitationId: string, projectIds: readonly string[] | null, projectSections?: Readonly<ConsoleProjectSections> | null) {
   const pending = and(eq(invitation.id, invitationId), eq(invitation.status, "pending"))
   if (!projectIds) return db.delete(consoleInvitationApps).where(and(eq(consoleInvitationApps.invitationId, invitationId), exists(db.select({ id: invitation.id }).from(invitation).where(pending))))
   const ids = [...new Set(projectIds)]
-  return db.insert(consoleInvitationApps).select(db.select({ invitationId: invitation.id, projectIds: sql<string[]>`${JSON.stringify(ids)}`.as("project_ids") }).from(invitation).where(pending))
-    .onConflictDoUpdate({ target: consoleInvitationApps.invitationId, set: { projectIds: ids } })
+  const sections = projectSectionsIn(projectSections, ids)
+  const values = db.select({
+    invitationId: invitation.id,
+    projectIds: sql<string[]>`${JSON.stringify(ids)}`.as("project_ids"),
+    projectSections: sql<ConsoleProjectSections | null>`${sections ? JSON.stringify(sections) : null}`.as("project_sections"),
+  }).from(invitation).where(pending)
+  return db.insert(consoleInvitationApps).select(values)
+    .onConflictDoUpdate({ target: consoleInvitationApps.invitationId, set: { projectIds: ids, projectSections: sections } })
 }
 
 const notFound = { status: 404, code: "CONSOLE_INVITATION_NOT_FOUND", message: "There is no pending invitation with this id, or it expired.", fix: "Ask a team owner or admin to resend it." } as const
@@ -56,16 +64,16 @@ export async function acceptConsoleInvitation(db: InvitationDatabase, invitation
   const created = db.select({ id: member.id }).from(member).where(eq(member.id, memberId))
   const join = db.insert(member).select(sql`select ${memberId}, ${invitation.organizationId}, ${userId}, coalesce(${invitation.role}, 'member'), ${now.getTime()}
     from ${invitation} where ${and(pending, eq(invitation.organizationId, teamId), exists(recipient), notExists(existing), notExists(full))}`).returning()
-  const policy = db.insert(consoleMemberApps).select(db.select({ memberId: sql<string>`${memberId}`.as("member_id"), projectIds: consoleInvitationApps.projectIds })
+  const policy = db.insert(consoleMemberApps).select(db.select({ memberId: sql<string>`${memberId}`.as("member_id"), projectIds: consoleInvitationApps.projectIds, projectSections: consoleInvitationApps.projectSections })
     .from(consoleInvitationApps).innerJoin(invitation, eq(invitation.id, consoleInvitationApps.invitationId))
     .where(and(eq(invitation.id, invitationId), sql`trim(coalesce(${invitation.role}, 'member')) = 'member'`, exists(created))))
-    .returning({ projectIds: consoleMemberApps.projectIds })
+    .returning({ projectIds: consoleMemberApps.projectIds, projectSections: consoleMemberApps.projectSections })
   const claim = db.update(invitation).set({ status: "accepted" }).where(and(pending, exists(created))).returning()
   const statements = [join, policy, claim] as const
   const [[joined], [apps], [accepted]] = await (sessionId ? db.batch([...statements,
     db.update(session).set({ activeOrganizationId: teamId, updatedAt: now }).where(and(eq(session.id, sessionId), eq(session.userId, userId), exists(created))),
   ]) : db.batch([...statements]))
-  if (joined && accepted) return { invitation: accepted, member: joined, person, projectIds: apps?.projectIds ?? null, team: found.team }
+  if (joined && accepted) return { invitation: accepted, member: joined, person, projectIds: apps?.projectIds ?? null, projectSections: projectSectionsIn(apps?.projectSections, apps?.projectIds ?? null), team: found.team }
   if ((await existing).length) return { error: { status: 409, code: "CONSOLE_INVITATION_MEMBER", message: `You are already a member of ${found.team.name}.` } as const }
   if ((await full).length) return { error: { status: 403, code: "CONSOLE_TEAM_FULL", message: `${found.team.name} has ${membershipLimit} members.` } as const }
   return { error: notFound }
