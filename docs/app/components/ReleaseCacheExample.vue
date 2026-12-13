@@ -26,7 +26,7 @@ const response = computed(() => {
       {{ cached ? `If-None-Match: ${etag}` : "First request" }}
     </p>
     <div aria-live="polite" class="border-t border-default pt-3">
-      <p :key="response.status" class="status flex flex-wrap items-center justify-between gap-2 text-sm font-medium text-highlighted">
+      <p class="flex flex-wrap items-center justify-between gap-2 text-sm font-medium text-highlighted">
         <span>{{ response.status }} {{ response.status === 304 ? 'Not Modified' : 'OK' }}</span>
         <span class="font-mono text-xs text-muted">ETag: {{ response.headers.get("etag") }}</span>
       </p>
@@ -34,17 +34,3 @@ const response = computed(() => {
     </div>
   </div>
 </template>
-
-<style scoped>
-@media (prefers-reduced-motion: no-preference) {
-  .status {
-    animation: reveal 180ms ease-out;
-  }
-}
-@keyframes reveal {
-  from {
-    opacity: 0;
-    transform: translateY(3px);
-  }
-}
-</style>
