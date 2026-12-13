@@ -84,6 +84,9 @@ async function deploymentBindings(outputDir: string, file: string, environment: 
   const wranglerConfig = await readWranglerConfig(outputDir, file)
   const named = environment && isRecord(wranglerConfig.env) && Object.hasOwn(wranglerConfig.env, environment) ? wranglerConfig.env[environment] : undefined
   const config = isRecord(named) ? named : wranglerConfig
+  if (preview && [config, wranglerConfig].some(scope => Array.isArray(scope.containers) && scope.containers.length > 0)) {
+    throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_PREVIEW_CONTAINERS(), setupExitCodes.conflict)
+  }
   const missingIds = d1BindingsWithoutId(config)
   if (missingIds.length) {
     const managed = isRecord(named) ? [] : await readManagedD1Bindings(outputDir, file)

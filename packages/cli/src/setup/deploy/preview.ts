@@ -22,6 +22,7 @@ const bindings = [
   ...wranglerEntrySpecs.filter(spec => spec.path[0] !== "migrations" && spec.path[1] !== "consumers"),
 ]
 const kinds = new Map([["d1_databases", "d1"], ["kv_namespaces", "kv"], ["r2_buckets", "r2"], ["queues", "queue"]])
+const knownSections = new Set(bindings.map(spec => spec.path[0]))
 
 function entries(config: Record<string, unknown>, path: readonly string[]) {
   let value: unknown = config
@@ -54,6 +55,13 @@ async function workerResources(outputDir: string, environment: string | undefine
       }
     }
   }
+  for (const section of Object.keys(config)) {
+    if (knownSections.has(section)) continue
+    for (const entry of entries(config, [section])) {
+      const name = optionalString(entry.binding)
+      if (name) resources.push({ resource: `${section}:${name}`, status: "unverified", reason: "The build cannot establish a separate production target for this binding." })
+    }
+  }
   return resources
 }
 
@@ -62,13 +70,17 @@ export const consumePreview = previewGrant.consume
 
 export async function checkPreviewResources(host: DeployHost, output: BuildOutput, allowed: string[], context: ViteHubCliContext) {
   const resources = host === "cloudflare" ? await workerResources(output.outputDir, context.env.CLOUDFLARE_ENV) : []
+  resources.push(...output.writeTargets ?? [])
+  if (host === "netlify" && !output.writeTargets) {
+    resources.push({ resource: "blob:netlify", status: "unverified", reason: "The build does not record Netlify Blob write targets. Rebuild to check whether it uses a site-wide store." })
+  }
   for (const entry of output.env) {
     const name = entry.names[0]
-    if (!name || name === "QUEUE_WORKERS") continue
+    if (!name) continue
     const vercelBlob = host === "vercel" && entry.names.some(value => value === "BLOB_STORE_ID" || value === "BLOB_READ_WRITE_TOKEN")
     for (const owner of vercelBlob ? ["blob"] : entry.owners ?? []) {
       if (!["database", "blob", "kv", "queue"].includes(owner) || name === "VITEHUB_SECRET") continue
-      if (host === "cloudflare" && owner === "blob" && !entry.required && resources.some(item => item.resource.startsWith("r2:"))) continue
+      if (owner === "queue" && (name === "QUEUE_WORKERS" || (host === "vercel" && name === "QUEUE_REGION"))) continue
       resources.push({
         resource: `${owner}:${name}`,
         status: "unverified",

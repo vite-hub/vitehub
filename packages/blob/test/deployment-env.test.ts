@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { blobDeploymentEnv } from "../src/deployment-env.ts"
+import { blobDeploymentEnv, blobDeploymentWriteTargets } from "../src/deployment-env.ts"
 import { resolveBlobViteConfig } from "../src/vite-config.ts"
 
 const canary = "canary-value-0b3e"
@@ -56,5 +56,15 @@ describe("blobDeploymentEnv", () => {
   it("names VITEHUB_SECRET as optional for the signed links of an fs store", () => {
     const { blob: config } = resolveBlobViteConfig({ driver: "fs" }, { env: {} })
     expect(blobDeploymentEnv(config, { host: "node" })).toEqual([{ names: ["VITEHUB_SECRET"], required: false, ...blob() }])
+  })
+})
+
+describe("blobDeploymentWriteTargets", () => {
+  it.each([false, true])("reports credential-free Netlify Blob scope (deployScoped: %s)", (deployScoped) => {
+    const { blob: config } = resolveBlobViteConfig(deployScoped ? { driver: "netlify-blobs", deployScoped } : true, { env: {}, hosting: "netlify" })
+    expect(blobDeploymentEnv(config, { host: "netlify" })).toEqual([])
+    expect(blobDeploymentWriteTargets(config, { host: "netlify" })).toMatchObject([
+      { resource: "blob:netlify:default", status: deployScoped ? "separate" : "shared" },
+    ])
   })
 })

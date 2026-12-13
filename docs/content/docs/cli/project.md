@@ -395,9 +395,11 @@ The build runs with `VITEHUB_HOST=<host>` and `VITEHUB_HOST_SOURCE=cli`, so it u
 
 A preview skips provisioning. Before it sets environment variables or uploads code, the CLI checks the write targets in the build. With `--json`, see `previewResources`. Each entry gives the resource name, its status and the reason.
 
-- `shared` means a Worker version uses the same binding as a production deploy. ViteHub runs `wrangler versions upload --no-experimental-provision` to prevent Wrangler from creating resources. Wrangler Previews and the `preview_database_id`, `preview_id` and `preview_bucket_name` fields do not isolate that version.
-- `separate` means the selected `CLOUDFLARE_ENV` uses an existing D1, KV, R2 or Queue target that differs from the top-level and production targets in the build. This comparison uses the generated configuration. It does not inspect the live Worker.
-- `unverified` means the CLI cannot establish separation. For example, a Vercel Blob store can connect to both preview and production. Environment variable names alone cannot identify the store or database. The check covers Worker bindings and the resource variables listed in `deployment.json`. It cannot see writes in custom code.
+- `shared` means the target can be used by production and previews, such as a site-wide Netlify Blob store or a Worker version with the same bindings as production. Wrangler's `preview_database_id`, `preview_id` and `preview_bucket_name` fields do not isolate that version.
+- `separate` means the store is scoped to a Netlify deploy, or the selected `CLOUDFLARE_ENV` uses an existing D1, KV, R2 or Queue binding that differs from the top-level and production targets in the build. This comparison uses the generated configuration. It does not inspect the live Worker.
+- `unverified` means the CLI cannot establish separation. For example, a Vercel Blob store can connect to both stages, and a separate native R2 binding does not isolate signed uploads. The CLI checks Worker bindings and the resource metadata in `deployment.json`; it cannot see writes in custom code. Rebuild older Netlify output to record Blob store scope.
+
+On Cloudflare, previews use `wrangler versions upload --no-experimental-provision`. Previews with Containers are rejected before upload because Wrangler can create a Container app independently of that flag. Consent to shared writes does not bypass this restriction.
 
 Shared and unverified targets stop the preview with `SETUP_DEPLOY_PREVIEW_RESOURCES` and exit code 3, even with `--yes` or `--no-provision`. Configure separate resources and rebuild. To accept the risk for specific resources, use the names the CLI prints.
 

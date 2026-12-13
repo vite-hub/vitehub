@@ -136,6 +136,14 @@ export interface SetupDeployOutput {
 }
 
 export function readDeployArgs(args: readonly string[]): SetupDeployArgs {
+  const parsed = readDeployOptions(args)
+  if (parsed.allowShared.length && !parsed.preview) {
+    throw cliErrorDiagnostics.CLI_R0003({ message: `[vitehub] --allow-shared requires --preview. Usage: ${usage}` })
+  }
+  return parsed
+}
+
+function readDeployOptions(args: readonly string[]): SetupDeployArgs {
   try {
     const { values } = parseArgs({
       args: [...args],
@@ -157,7 +165,6 @@ export function readDeployArgs(args: readonly string[]): SetupDeployArgs {
       },
       strict: true,
     })
-    if (values["allow-shared"].length && !values.preview) throw new Error("--allow-shared requires --preview.")
     return { allowShared: values["allow-shared"], build: !values["no-build"], check: !values["no-check"], console: !values["no-console"], help: values.help, indexNow: !values["no-index-now"], ...(values.host === undefined ? {} : { host: values.host }), json: values.json, preview: values.preview, pushEnv: values["push-env"], provision: !values["no-provision"], push: !values["no-push"], temporary: values.temporary, yes: values.yes }
   }
   catch (error: unknown) {
