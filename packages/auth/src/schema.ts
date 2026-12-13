@@ -307,8 +307,7 @@ const sqliteDialect: Dialect<SQLiteColumn, AuthSqliteTable> = {
     return builder as unknown as ColumnChain<SQLiteColumn>
   },
   index(name, unique, [first, ...rest], where) {
-    if (!first) throw new Error(`SQLite index ${name} requires a column`)
-    const builder = (unique ? uniqueIndex(name) : index(name)).on(first, ...rest)
+    const builder = (unique ? uniqueIndex(name) : index(name)).on(first!, ...rest)
     return where ? builder.where(sql.raw(where)) : builder
   },
   unique: (name, [first, ...rest]) => unique(name).on(first!, ...rest),
