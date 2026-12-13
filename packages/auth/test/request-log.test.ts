@@ -3,6 +3,8 @@ import { DatabaseSync } from "node:sqlite"
 import { createAuthMiddleware } from "better-auth/api"
 import { memoryAdapter } from "better-auth/adapters/memory"
 import { createRequestLogger, initLogger } from "evlog"
+import { getLogger } from "evlog/nitro/v3"
+import { H3Event } from "h3"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { defineAuth } from "../src/definition.ts"
@@ -63,6 +65,24 @@ function authFields(log: ReturnType<typeof evlogLogger>): unknown[] {
 }
 
 describe("Auth outcomes on the request's wide event", () => {
+  it("lets a Better Auth hook add fields to the sign-up event when the host supplies a client address", async () => {
+    initLogger({ silent: true, drain: vi.fn() })
+    const log = createRequestLogger()
+    const definition = createDefinition({
+      hooks: {
+        after: createAuthMiddleware(async (ctx) => {
+          if (ctx.request) getLogger(new H3Event(ctx.request))?.set({ fromHook: true })
+        }),
+      },
+    })
+    const signUp = post("/api/auth/sign-up/email", { ...credentials, name: "Ada" }, log)
+    Object.assign(signUp["~standard"].req, { ip: "192.0.2.1" })
+    const response = await handleAuthRequest(definition, signUp)
+
+    expect(response.status).toBe(200)
+    expect(log.emit()).toMatchObject({ fromHook: true, auth: { outcome: "success", path: "/sign-up/email" } })
+  })
+
   it("sets a failed sign-in with Better Auth's error code, and no email", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     const definition = createDefinition()

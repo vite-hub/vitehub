@@ -1,5 +1,4 @@
-import { createHash } from "node:crypto"
-
+import { accountOf } from "../src/canonical.ts"
 import { syncLiveRoute, syncRoute } from "../src/protocol.ts"
 
 import type { SyncKey, SyncLivePull, SyncLiveRequest, SyncMutation, SyncMutationResult, SyncPullResponse, SyncPushRequest, SyncRow, SyncScope, SyncValues, SyncWireError } from "../src/protocol.ts"
@@ -39,10 +38,6 @@ export interface FakeSyncServer {
   compact: () => void
   endStreams: () => void
   fetch: typeof fetch
-}
-
-export function accountOf(user: string): string {
-  return createHash("sha256").update(`account\n${user}`).digest("hex").slice(0, 32)
 }
 
 export function scopeIdOf(values: SyncValues): string {

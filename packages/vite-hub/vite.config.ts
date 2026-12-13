@@ -235,7 +235,6 @@ export default defineConfig({
           "console-account-home.vue",
           "console-account-rename.vue",
           "console-account-snippet.vue",
-          "console-account-agent-setup.vue",
           "console-account-agents.vue",
           "console-account-team.vue",
           "console-account-unlink.vue",
