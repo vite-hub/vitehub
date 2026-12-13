@@ -4,7 +4,7 @@ import { join } from "node:path"
 
 import { resolveConfig } from "vite"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { VITEHUB_DEPLOYMENT_HOST, VITEHUB_FEATURES, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { VITEHUB_DEPLOYMENT_HOST, VITEHUB_FEATURES, VITEHUB_NITRO_SCAN_DIRS } from "@vite-hub/internal/build/vite"
 
 import { getCloudflareRateLimitBindingName } from "../src/integrations/cloudflare.ts"
 import { hubRateLimit, inspectRateLimitDefinitions } from "../src/vite.ts"
@@ -59,7 +59,7 @@ describe("hubRateLimit", () => {
     await writeFile(join(server, "job.ts"), 'import { useRateLimit } from "vite-hub/rate-limit"\nuseRateLimit("upload")')
     await writeFile(join(extra, "share.ts"), 'import { useRateLimit } from "vite-hub/rate-limit"\nuseRateLimit("share", { limit: 1, window: "1m" })')
     const plugin = hubRateLimit({ driver: "memory", scanDirs: ["../rules", server] })
-    const input = { configFile: false as const, plugins: [plugin], root, [VITEHUB_SERVER_DIRS]: [server, layer] }
+    const input = { configFile: false as const, plugins: [plugin], root, [VITEHUB_NITRO_SCAN_DIRS]: [server, layer] }
     const config = await resolveConfig(input, "serve")
     const names = ["share", "upload"]
     const manifest = JSON.parse(await readFile(join(root, ".vitehub/rate-limit/manifest.json"), "utf8"))

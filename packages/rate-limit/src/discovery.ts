@@ -1,4 +1,4 @@
-import { basename, relative, resolve } from "node:path"
+import { basename, isAbsolute, relative, resolve, sep } from "node:path"
 
 import { listSourceFiles, resolveDefinitionScanRoots } from "@vite-hub/internal/definition-catalog"
 import { deriveFromSource, readSourceText } from "@vite-hub/internal/source-files"
@@ -514,7 +514,12 @@ function discoverRateLimitCatalog(
   const roots = options.serverDirs
     ? [...new Set([...options.serverDirs, ...(options.scanDirs ?? []).map(directory => resolve(options.rootDir, directory))])]
     : resolveDefinitionScanRoots(options.rootDir, options.scanDirs)
-  const sourceFiles = new Set(roots.flatMap(root => listSourceFiles(root).filter(file => isApplicationSource(root, file))))
+  const sourceFiles = new Set(roots.flatMap(root => {
+    const path = relative(options.rootDir, root)
+    const insideProject = path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path)
+    const exclusionRoot = options.serverDirs && insideProject ? options.rootDir : root
+    return listSourceFiles(root).filter(file => isApplicationSource(exclusionRoot, file))
+  }))
   for (const file of snapshots.keys()) {
     if (!sourceFiles.has(file)) snapshots.delete(file)
   }

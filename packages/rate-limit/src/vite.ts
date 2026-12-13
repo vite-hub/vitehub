@@ -11,7 +11,7 @@ import {
   shouldSkipViteProviderBuild,
   useProviderOutputCatalog,
 } from "@vite-hub/internal/build/deployment-output"
-import { createNoExternalAddition, getDeploymentHost, getResolvedFeatureOptions, isServerEnvironment, resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { createNoExternalAddition, getDeploymentHost, getResolvedFeatureOptions, isServerEnvironment, resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_NITRO_SCAN_DIRS } from "@vite-hub/internal/build/vite"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { getHostingProvider, resolveHost } from "@vite-hub/internal/hosting"
@@ -195,11 +195,11 @@ function bindingInProduction(config: ResolvedConfig, pluginOptions: RateLimitOpt
   return productionDriver === "cloudflare-binding"
 }
 
-function discoveryOptions(config: RateLimitConfig & { [VITEHUB_SERVER_DIRS]?: string[] }, feature: RateLimitOptions) {
+function discoveryOptions(config: RateLimitConfig & { [VITEHUB_NITRO_SCAN_DIRS]?: string[] }, feature: RateLimitOptions) {
   return {
     rootDir: resolveViteHubProjectRoot(config.root || process.cwd(), feature),
     scanDirs: feature.scanDirs,
-    serverDirs: feature.projectRoot === undefined ? config[VITEHUB_SERVER_DIRS] : undefined,
+    serverDirs: feature.projectRoot === undefined ? config[VITEHUB_NITRO_SCAN_DIRS] : undefined,
   }
 }
 

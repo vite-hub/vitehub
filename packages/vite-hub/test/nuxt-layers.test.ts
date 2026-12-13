@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path"
 
 import { collectViteHubDefinitionInspectors } from "@vite-hub/internal/inspect"
 import { VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { createNitro } from "nitro/builder"
 import { resolveConfig } from "vite"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -119,10 +120,34 @@ describe("vitehub() in a config that Nuxt does not load", () => {
     expect(disabled.plugins.some(plugin => plugin.name === "@vite-hub/rate-limit/vite")).toBe(false)
   }, 120_000)
 
+  it("finds Rate Limit policies in configured Nitro scan directories and server test helpers", async () => {
+    const root = await createApp({
+      "package.json": appFiles["package.json"],
+      "nuxt.config.ts": 'export default { srcDir: "app", nitro: { scanDirs: ["extra-server"], serverDir: "../backend" } }',
+      "backend/test/policy.ts": 'import { useRateLimit } from "vite-hub/rate-limit"\nuseRateLimit("helper", { limit: 5, window: "1m" })',
+      "extra-server/api/upload.post.ts": 'import { useRateLimit } from "vite-hub/rate-limit"\nexport default () => useRateLimit("upload", { limit: 5, window: "1m" })',
+      "server/job.ts": 'import { useRateLimit } from "vite-hub/rate-limit"\nuseRateLimit("upload")\nuseRateLimit("helper")',
+    })
+
+    const nitro = await createNitro({ rootDir: root, scanDirs: ["extra-server"], serverDir: join(root, "backend") })
+    try {
+      expect(nitro.scannedHandlers).toContainEqual(expect.objectContaining({ method: "post", route: "/api/upload" }))
+    }
+    finally {
+      await nitro.close()
+    }
+    const app = await resolveAsVitest(root, { host: "node", rateLimit: true })
+    const inspectors = await collectViteHubDefinitionInspectors(app.plugins)
+    expect(await inspectors.find(entry => entry.kind === "rate-limit")?.list()).toMatchObject([
+      { file: "backend/test/policy.ts", name: "helper" },
+      { file: "extra-server/api/upload.post.ts", name: "upload" },
+    ])
+  }, 120_000)
+
   it("fails when only a layer has the Definition files of a feature whose key is unset", async () => {
     const root = await createApp({ ...appFiles, "nuxt.config.ts": "export default {}\n" })
 
-    await expect(resolveAsVitest(root, { database: true, host: "node" })).rejects.toMatchObject({
+    await expect(resolveAsVitest(root, { console: false, database: true, host: "node" })).rejects.toMatchObject({
       code: "VITE_HUB_DEFINITION_ROOT_MISMATCH",
       fix: "Set `queue`, `schedule` to `true` or `false` in the ViteHub options of that config file.",
     })

@@ -114,7 +114,7 @@ export function definitionFeaturesRootPlugin(options: DefinitionFeatureOptions, 
     name: "vite-hub/definition-features-root",
     configResolved: {
       order: "pre",
-      handler(config) {
+      handler(this: void, config) {
         // SAFETY: The resolved config keeps ViteHub's shared keys from the config hook.
         const viteConfig = config as typeof config & { [VITEHUB_PROJECT_ROOT]?: string, [VITEHUB_SERVER_DIRS]?: string[] }
         const projectRoot = viteConfig[VITEHUB_PROJECT_ROOT] ? resolve(viteConfig[VITEHUB_PROJECT_ROOT]) : resolveViteHubProjectRoot(config.root)

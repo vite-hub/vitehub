@@ -19,6 +19,7 @@ export interface ConsoleSectionDiscoveryContext {
   rateLimitConfig?: ResolvedConfig
   rateLimitDiscoveryRoot?: string
   rateLimitScanDirs?: string[]
+  rateLimitServerDirs?: string[]
   sandboxTaskDiscoveryRoot?: string
   scheduleDiscoveryRoot?: string
   /** Files of the Schedule Definitions that run. Undefined when the project does not enable Schedule. */
@@ -112,7 +113,7 @@ const registeredSections: readonly ConsoleRegisteredSection[] = [
     projectRoot: context.projectRoot,
     rootDir: context.rateLimitDiscoveryRoot ?? context.projectRoot,
     scanDirs: context.rateLimitScanDirs,
-    serverDirs: context.rateLimitDiscoveryRoot === undefined ? context.serverDirs : undefined,
+    serverDirs: context.rateLimitDiscoveryRoot === undefined ? context.rateLimitServerDirs : undefined,
     ...await rateLimitInspectionOptions(context.rateLimitConfig),
   })),
   sandboxTaskVite && registerConsoleSection(sandboxTaskVite.sandboxTaskConsoleSection, context => ({

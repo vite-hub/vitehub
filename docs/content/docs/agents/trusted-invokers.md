@@ -2,7 +2,7 @@
 title: Trusted Invokers
 description: Carry trusted caller identity into one Agent Invocation, normalize Invoker fields, and use Invokers for access decisions.
 navigation.order: 33
-navigation.group: History and context
+navigation.group: Define
 icon: i-lucide-user-check
 navigation.kind: Guide
 ---
@@ -58,7 +58,7 @@ export default defineEventHandler(async (event) => {
 ViteHub trusts this server value. Never copy unchecked request fields into
 `context.invoker`. The `finally` block finishes tracked background work when
 the host has no lifetime API. See
-[Runtime Context](/docs/runtime/context#background-work-and-cleanup).
+[Runtime Context](/docs/reference/context#background-work-and-cleanup).
 
 Without an Invoker, ViteHub uses an anonymous Invoker with the id
 `anonymous:<origin>`. A `chat.message` Trigger without `invoker` derives a
