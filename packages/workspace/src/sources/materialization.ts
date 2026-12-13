@@ -1459,14 +1459,9 @@ export async function searchMaterializedStore(store: WorkspaceStore, query: Work
   const normalizedPaths = query.paths?.map(path => normalizeWorkspacePath(path))
   const entries = normalizedPaths?.length && !normalizedPaths.includes("")
     ? (await Promise.all([...new Set(normalizedPaths)].map(async (path) => {
-        const [stat, nested] = await Promise.all([
-          store.stat(path),
-          store.list(path, { recursive: true }),
-        ])
-        return [
-          ...(stat?.type === "file" ? [stat] : []),
-          ...nested,
-        ]
+        const stat = await store.stat(path)
+        if (stat?.type === "file") return [stat]
+        return await store.list(path, { recursive: true })
       }))).flat()
     : await store.glob("**/*")
 

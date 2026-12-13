@@ -106,7 +106,9 @@ The first linked host is the default. `vitehub link --host <host> --default` cha
 
 `link` and successful non-temporary deploys add missing ignore rules for `.vitehub` and the host CLI folder to an existing `.gitignore`.
 
-On Cloudflare and Vercel, `vitehub deploy` first runs the provision plan of the host with the same credentials, including a `wrangler login`. It lists the resources it creates, asks first unless you pass `--yes`, and records their ids in `.vitehub/provision.json` before the build, so a second deploy creates nothing. `--no-provision` skips it. See [Create the host resources](https://vitehub.dev/docs/cli/project#create-the-host-resources).
+On Cloudflare and Vercel, a production `vitehub deploy` first runs the provision plan of the host with the same credentials, including a `wrangler login`. It lists the resources it creates, asks first unless you pass `--yes`, and records their ids in `.vitehub/provision.json` before the build, so a second deploy creates nothing. `--no-provision` skips it. See [Create the host resources](https://vitehub.dev/docs/cli/project#create-the-host-resources).
+
+`vitehub deploy --preview` skips provisioning. It checks Worker bindings and resource variables in the build before setting env values or uploading code. `--json` lists each target in `previewResources` as `shared`, `separate`, or `unverified`. Shared and unverified targets need consent for each resource, such as `--allow-shared d1:DB`. `--yes` alone does not grant it. A Cloudflare Worker version uses the deploy bindings even when the config has Wrangler preview IDs. A Vercel Blob connection can span both stages.
 
 ## Check and push host env
 

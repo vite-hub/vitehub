@@ -472,6 +472,29 @@ describe("fetch sources", () => {
     ])
   })
 
+  it.each([{ paths: ["docs/guide.txt"] }, { cwd: "docs" }])("searches live paths outside their binding mount with %j", async (scope) => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => textResponse("searchable"))
+    const guideUrl = "https://status.example.com/guide"
+    const view = createWorkspaceSourceView({
+      name: "fetch-search-binding",
+      sources: {
+        guide: {
+          mount: "elsewhere",
+          source: urlSource({ url: guideUrl, workspacePath: "docs/guide.txt", responseType: "text" }),
+        },
+        notes: {
+          mount: "docs",
+          source: urlSource({ url: "https://status.example.com/notes", workspacePath: "notes/guide.txt", responseType: "text" }),
+        },
+      },
+    }, createMemoryWorkspaceStore())
+
+    await expect(view.search({ ...scope, pattern: "searchable" })).resolves.toEqual([
+      expect.objectContaining({ path: "docs/guide.txt", text: "searchable" }),
+    ])
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([guideUrl])
+  })
+
   it("keeps unrelated root store entries visible beside root live fetch sources", async () => {
     const store = createMemoryWorkspaceStore()
     await store.writeFile("docs/readme.md", {
