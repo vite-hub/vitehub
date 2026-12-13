@@ -62,7 +62,7 @@ const stylesheet = readFileSync(new URL("../dist/styles.css", import.meta.url), 
 const sourceStylesheet = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
 
 const publicEntries = [".", "./diffs", "./editor", "./file-tree", "./headless", "./highlight", "./markdown", "./markdown-editor", "./message-parts", "./motion", "./motion/core", "./nuxt", "./playground", "./primitive-rail", "./vite", "./workspace"];
-const scopedStyleEntries = ["./styles/chat.css", "./styles/comments.css", "./styles/core.css", "./styles/primitive-rail.css", "./styles/workspace.css"];
+const scopedStyleEntries = ["./styles/chat.css", "./styles/comments.css", "./styles/core.css", "./styles/primitive-rail.css", "./styles/review.css", "./styles/workspace.css"];
 
 describe("@vite-hub/ui package contract", () => {
   it("exposes the documented entrypoints", () => {
@@ -141,6 +141,16 @@ describe("@vite-hub/ui package contract", () => {
     expect(workspaceCss).toContain("@xterm/xterm/css/xterm.css");
     expect(workspaceCss).not.toContain("comark-chat/style.css");
     expect(workspaceCss).not.toContain("comment-layer");
+  });
+
+  it("adds collaborative editing and device previews to Comments without the rest of Core", () => {
+    const review = readFileSync(new URL("../dist/styles/review.css", import.meta.url), "utf8");
+    const comments = readFileSync(new URL("../dist/styles/comments.css", import.meta.url), "utf8");
+    for (const selector of ["comment-panel", "connection-status", "device-frame", "vh-editor-toolbar", "collaboration-carets__caret"]) {
+      expect(review).toContain(selector);
+    }
+    expect(review).not.toMatch(/@import|vh-primitive-rail|filter-search|sync-status/);
+    expect(review.length - comments.length).toBeLessThan(10_000);
   });
 
   it("styles fenced Markdown replies in the scoped Comments stylesheet", () => {

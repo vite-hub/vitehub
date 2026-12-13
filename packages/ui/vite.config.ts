@@ -13,7 +13,7 @@ interface LightningCssModule {
 // SAFETY: Vite depends on `lightningcss`, whose runtime export provides `transform({ filename, code, minify })`.
 const lightningcss = createRequire(createRequire(import.meta.url).resolve("vite"))("lightningcss") as LightningCssModule;
 
-const scopedStyles = ["chat", "comments", "core", "primitive-rail", "workspace"] as const;
+const scopedStyles = ["chat", "comments", "core", "primitive-rail", "review", "workspace"] as const;
 const preservedRootImports = new Set(["./theme-focus-ring.css", "./comment-marks.css"]);
 
 const parts = Object.fromEntries(["components", "composables", "headless", "playground", "workspace", "workspace/runners"].flatMap((dir) =>

@@ -458,6 +458,7 @@ export default defineConfig({
             "./ui/styles/chat.css": "./dist/ui/styles/chat.css",
             "./ui/styles/comments.css": "./dist/ui/styles/comments.css",
             "./ui/styles/core.css": "./dist/ui/styles/core.css",
+            "./ui/styles/review.css": "./dist/ui/styles/review.css",
             "./ui/styles/workspace.css": "./dist/ui/styles/workspace.css",
             "./tsconfig": "./tsconfig.json",
           });
