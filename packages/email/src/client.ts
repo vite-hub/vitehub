@@ -185,17 +185,7 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
     },
     async sendBatch(messages, sendOptions) {
       const timeout = readTimeout(sendOptions)
-      const created: EmailBatchResult["created"] = []
-      const errors: EmailBatchResult["errors"] = []
-      const settled = new Set<number>()
-      let closed = false
-      const settle = (index: number, outcome: EmailResult<EmailSendResult>) => {
-        if (closed || settled.has(index)) return
-        settled.add(index)
-        const [error, data] = outcome
-        if (error) errors.push({ error, index })
-        else created.push({ ...data, index })
-      }
+      const outcomes: EmailResult<EmailSendResult>[] = []
       let driverName = "unknown"
       let delivering = false
       try {
@@ -206,7 +196,7 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
           const single: number[] = []
           messages.forEach((message, index) => {
             const early = precheck(message, driver.name, native)
-            if (early) settle(index, [early, undefined])
+            if (early) outcomes[index] = [early, undefined]
             else if (message.idempotencyKey === undefined && driver.sendBatch) batched.push(index)
             else single.push(index)
           })
@@ -218,7 +208,7 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
               prepared.push({ index, message: applyUnsubscribe(messages[index]!, driver.name) })
             }
             catch (error) {
-              settle(index, [sendError(error, driver.name), undefined])
+              outcomes[index] = [sendError(error, driver.name), undefined]
             }
           }
           if (driver.sendBatch) {
@@ -228,8 +218,8 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
               checkDeadline()
               delivering = true
               const onSettled = (index: number, outcome: EmailDriverResult) => {
-                const original = chunk[index]!.index
-                if (!signal?.aborted && !settled.has(original)) settle(original, toOutcome(driver.name, outcome))
+                const original = chunk[index]?.index
+                if (original !== undefined && !signal?.aborted) outcomes[original] ??= toOutcome(driver.name, outcome)
               }
               const result = await driver.sendBatch(chunk.map(item => item.message), {
                 attempt: 1,
@@ -238,29 +228,37 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
                 onSettled,
                 signal,
               })
+              signal?.throwIfAborted()
               for (const item of result.created) onSettled(item.index, [undefined, item.result])
               for (const item of result.errors) onSettled(item.index, [item.error, undefined])
+              for (const { index } of chunk) {
+                outcomes[index] ??= [sendError(new Error(`The ${driver.name} Email driver returned no result for message ${index}.`), driver.name), undefined]
+              }
             }
           }
           for (const index of single) {
             checkDeadline()
             delivering = true
             try {
-              settle(index, toOutcome(driver.name, await deliver(driver, native, messages[index]!, signal)))
+              outcomes[index] = toOutcome(driver.name, await deliver(driver, native, messages[index]!, signal))
             }
             catch (error) {
               if (signal?.aborted) throw error
-              settle(index, [sendError(error, driver.name), undefined])
+              outcomes[index] = [sendError(error, driver.name), undefined]
             }
           }
         })
       }
       catch (error) {
         const failure = sendError(error, driverName)
-        messages.forEach((_message, index) => settle(index, [failure, undefined]))
+        for (const index of messages.keys()) outcomes[index] ??= [failure, undefined]
       }
-      closed = true
-      return { created: created.sort((a, b) => a.index - b.index), errors: errors.sort((a, b) => a.index - b.index) }
+      const result: EmailBatchResult = { created: [], errors: [] }
+      outcomes.forEach(([error, data], index) => {
+        if (error) result.errors.push({ error, index })
+        else result.created.push({ ...data, index })
+      })
+      return result
     },
   }
 }

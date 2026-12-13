@@ -59,6 +59,31 @@ export default defineAgent({
 
 For more Skills, give each extra `skills()` call a unique `id` starting with `skills.`, such as `skills.browser`. Duplicate ids fail at definition time. Inspection uses the `skills` id or `skills.` prefix to check instruction coverage.
 
+## Pin a Skill revision
+
+Use `skillSource()` when a service returns a whole Skill folder in one response. Give it the expected Skill name and an immutable revision. The loader returns the revision **from the response** and the files by relative path. For example, `readRelease()` below is the app's client for its private library.
+
+```ts [server/agents/review.ts] fragment
+import { skills } from 'vite-hub/agent/capabilities'
+import { skillSource } from 'vite-hub/skills'
+
+const release = skills({
+  path: 'skills/release',
+  source: skillSource({
+    name: 'release',
+    revision: 'v3',
+    async load({ revision, signal }) {
+      const result = await readRelease(revision, { signal })
+      return { revision: result.id, files: result.files }
+    },
+  }),
+})
+```
+
+The file map includes `SKILL.md` and can include text or bytes such as `references/checklist.md` or `assets/logo.png`. Each reader loads the folder once, when the Workspace prepares the startup Source or first reads it. ViteHub checks the revision, folder name, frontmatter and paths before it exposes a file. The build does not call the loader.
+
+Keep credentials inside the loader. Use a revision unique to this library and publication. A revision is an identifier supplied by the library, not a content signature. An installed snapshot can remain in the Workspace after the library revokes access.
+
 ## Bundle Skills with one Agent
 
 ::copy-prompt
@@ -91,7 +116,7 @@ Tell the model when to use the Skill in the Agent Driver Instructions or determi
 ## Requirements
 
 - An explicit Workspace with read access to the configured Skill path. `shellExecution: 'write'` requires write access.
-- For a Skill folder, a Source that holds folders: `github()`, `custom()`, or a root-confined `glob()`. File Sources hold one root-confined file.
+- For a Skill folder, a Source that holds folders: `skillSource()`, `github()`, `custom()`, or a root-confined `glob()`. File Sources hold one root-confined file.
 
 ## Security and approval
 

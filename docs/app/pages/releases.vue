@@ -29,7 +29,6 @@ const primitiveItems = computed(() =>
 );
 
 const initial = parseReleasesQuery(route.query, availablePrimitives.value);
-const showFilters = ref(initial.primitives.length > 0 || initial.breakingOnly);
 const selectedPrimitives = ref<string[]>(initial.primitives);
 const breakingOnly = ref<boolean>(initial.breakingOnly);
 
@@ -37,7 +36,6 @@ watch(
   () => route.query,
   (query) => {
     const next = parseReleasesQuery(query, availablePrimitives.value);
-    if (next.primitives.length || next.breakingOnly) showFilters.value = true;
     if (next.primitives.join(",") !== selectedPrimitives.value.join(",")) {
       selectedPrimitives.value = next.primitives;
     }
@@ -48,6 +46,7 @@ watch(
 );
 
 const hasActiveFilters = computed(() => selectedPrimitives.value.length > 0 || breakingOnly.value);
+const migrationQuery = computed(() => buildReleasesQuery({ primitives: selectedPrimitives.value, breakingOnly: true }));
 
 const filteredReleases = computed(() =>
   releases
@@ -101,23 +100,15 @@ const sectionMeta = [
 </script>
 
 <template>
-  <main class="mx-auto w-full max-w-3xl px-4 py-10 sm:px-6 sm:py-14 lg:px-8">
+  <main class="mx-auto w-full max-w-4xl px-4 py-10 sm:px-6 sm:py-14 lg:px-8">
     <header class="flex flex-wrap items-center justify-between gap-3">
       <h1 class="text-3xl font-semibold tracking-tight text-highlighted sm:text-4xl">
         Releases
       </h1>
-      <UButton
-        color="neutral"
-        variant="ghost"
-        icon="i-lucide-list-filter"
-        label="Filter changes"
-        aria-controls="release-filters"
-        :aria-expanded="showFilters"
-        @click="showFilters = !showFilters"
-      />
+      <p class="text-sm text-muted">Explore a release or pick the primitives you use.</p>
     </header>
 
-    <section v-show="showFilters" id="release-filters" aria-label="Release filters" class="mt-4 space-y-3">
+    <section aria-label="Release filters" class="mt-5 space-y-3">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
         <div class="min-w-0 flex-1">
           <USelectMenu
@@ -155,14 +146,15 @@ const sectionMeta = [
       </div>
     </section>
 
-    <div v-if="filteredReleases.length" class="divide-y divide-default">
+    <div v-if="filteredReleases.length" class="mt-10 ml-1 sm:ml-36">
       <article
         v-for="item in filteredReleases"
         :id="item.release.version"
         :key="item.release.version"
-        class="scroll-mt-20 py-10 sm:py-12"
+        class="relative scroll-mt-20 border-l border-default pb-12 pl-5 last:border-transparent last:pb-0 sm:pl-8"
       >
-        <div class="flex items-center gap-3 text-sm text-muted">
+        <span class="absolute top-1 -left-[4.5px] size-2 rounded-full bg-inverted" />
+        <div class="flex items-center gap-3 text-xs text-muted sm:absolute sm:top-0 sm:right-full sm:mr-6 sm:flex-col-reverse sm:items-end sm:gap-1 sm:whitespace-nowrap">
           <a :href="`#${item.release.version}`" class="font-mono font-medium text-highlighted hover:underline underline-offset-4">
             {{ item.release.version }}
           </a>
@@ -171,22 +163,31 @@ const sectionMeta = [
           </time>
         </div>
 
-        <h2 class="mt-2 mb-5 text-balance text-xl font-semibold tracking-tight text-highlighted sm:text-2xl">
-          {{ item.release.title }}
+        <NuxtLink
+          v-if="item.example"
+          :to="{ query: { for: item.example.primitive } }"
+          class="inline-block py-1 font-mono text-xs text-muted underline-offset-4 hover:underline sm:pt-0"
+        >
+          {{ item.example.primitive }}
+        </NuxtLink>
+        <h2 class="mt-1 mb-2 text-balance text-xl font-semibold tracking-tight text-highlighted sm:text-2xl">
+          {{ !hasActiveFilters || item.example ? item.release.title : `${item.totalVisible} ${item.totalVisible === 1 ? 'change' : 'changes'} in ${item.release.version}` }}
         </h2>
-        <div v-if="!hasActiveFilters" class="space-y-5">
-          <ReleaseExample v-if="item.release.example" v-bind="item.release.example" />
-          <ul class="list-disc space-y-1.5 pl-5 text-pretty leading-7 text-default marker:text-dimmed">
-            <li v-for="highlight in item.release.highlights" :key="highlight">{{ highlight }}</li>
+        <p v-if="!hasActiveFilters" class="max-w-prose text-pretty leading-7 text-muted">{{ item.release.highlights[0] }}</p>
+        <ReleaseExample v-if="item.example" :demo="item.example.demo" :code="item.example.code" :language="item.example.language" :result="item.example.result" />
+        <details v-if="!hasActiveFilters && item.release.highlights.length > 1" class="mt-4">
+          <summary class="w-fit cursor-pointer py-1 text-sm font-medium text-muted hover:text-highlighted">More in {{ item.release.version }}</summary>
+          <ul class="mt-2 list-disc space-y-1.5 pl-5 text-pretty text-sm leading-6 text-default marker:text-dimmed">
+            <li v-for="highlight in item.release.highlights.slice(1)" :key="highlight">{{ highlight }}</li>
           </ul>
-          <p v-if="item.breaking.length" class="text-pretty text-sm leading-6 text-muted">
-            <strong class="mb-1 block font-medium text-highlighted">Before upgrading</strong>
-            {{ item.release.upgrade }}
-            <NuxtLink :to="{ query: { breaking: '1' }, hash: `#${item.release.version}` }" class="underline underline-offset-4 hover:text-highlighted">
-              Migration details
-            </NuxtLink>
-          </p>
-        </div>
+        </details>
+        <p v-if="item.upgrade" class="mt-4 text-pretty text-sm leading-6 text-muted">
+          <strong class="mb-1 block font-medium text-highlighted">Before upgrading</strong>
+          {{ item.upgrade }}
+          <NuxtLink v-if="!breakingOnly" :to="{ query: migrationQuery, hash: `#${item.release.version}` }" class="underline underline-offset-4 hover:text-highlighted">
+            Migration details
+          </NuxtLink>
+        </p>
         <div class="mt-4 flex flex-wrap items-center gap-x-5 text-sm text-muted">
           <ULink
             :to="releaseTagUrl(item.release.version)"

@@ -31,6 +31,7 @@ const { default: whoami } = await import("../server/api/whoami.get.ts")
 const { default: teams } = await import("../server/api/teams.get.ts")
 const { default: revoke } = await import("../server/api/api-keys/[id].delete.ts")
 const { default: runOperation } = await import("../server/api/operations/[name].post.ts")
+const { consoleOperationMember } = await import("../server/console-operations/context.ts")
 const { runConsoleOperation } = await import("../server/console-operations/index.ts")
 
 const consoleSecret = "c".repeat(64)
@@ -72,6 +73,18 @@ const projectIds = async (response: Response) => ((await response.json()) as { p
 const whoamiOf = async (key: string, team?: string) => await (await whoami.fetch(bearer(key, { path: "/api/whoami", ...(team ? { team } : {}) }))).json()
 
 describe("Console API keys", () => {
+  it("reports the same current verified email for CLI and session operations", async () => {
+    const { client, db } = await setup()
+    const { key } = (await createConsoleApiKey(db, { userId: "u-ada", teamId: "t-ada", name: "CLI", accountWide: true }))!
+    const cliUser = async () => (await consoleOperationMember({ key: (await verifyConsoleApiKey(db, key))! })).user
+    await client.execute("update user set email_verified = 1 where id = 'u-ada'")
+    const session = await consoleOperationMember({ team: "t-ada", user: { id: "u-ada", name: "Ada" } })
+    expect(session.user).toMatchObject({ email: "ada@example.com", emailVerified: true })
+    expect(await cliUser()).toEqual(session.user)
+    await client.execute("update user set email = 'new@example.com', email_verified = 0 where id = 'u-ada'")
+    expect(await cliUser()).toEqual({ id: "u-ada", name: "Ada", email: "new@example.com" })
+  })
+
   it("lists only the key's team, but lists all memberships for a session", async () => {
     const { db } = await setup()
     const { key } = (await createConsoleApiKey(db, { userId: "u-ada", teamId: "t-ada", name: "CI" }))!

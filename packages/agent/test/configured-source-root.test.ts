@@ -6,6 +6,7 @@ import { transform } from "esbuild"
 import { expect, it, vi } from "vitest"
 
 import { getAgentLayerOptions, inheritAgentLayerOptions } from "../src/agent-layers.ts"
+import { skills } from "../src/capabilities.ts"
 import { agentWithSkills, codexDriver, defineAgent } from "../src/index.ts"
 import { runAgentWithContext } from "../src/internal/agent-run.ts"
 import { colocatedAgentSkillsSymbol, withColocatedAgentSkills } from "../src/internal/colocated-agent-skills.ts"
@@ -145,6 +146,10 @@ it("keeps generated colocated skills available to derived definitions", async ()
     )
     const discoveredChild = decorate(child, "/child", undefined, undefined)
     expect(Reflect.get(discoveredChild, colocatedAgentSkillsSymbol)).toEqual(Reflect.get(child, colocatedAgentSkillsSymbol))
+
+    const capability = skills({ path: "skills/release", source: { path: "/opt/skills/release" } })
+    const withSource = defineAgent({ extends: base, capabilities: [capability] })
+    expect(decorate(withSource, "/child")).toMatchObject({ sources: capability.workspaceSources })
 
     const lateParent = defineAgent({ driver: codexDriver(), workspace: {} })
     const lateChild = defineAgent({ extends: lateParent })
