@@ -5,7 +5,7 @@ import { customType, foreignKey as sqliteForeignKey, index, integer, sqliteTable
 import { authSqlName, authTableSpecs, resolveAuthTableSpecs } from "./table-specs.ts"
 
 import type { AuthExistingColumn, AuthExistingTables } from "./existing-tables.ts"
-import type { AuthCoreModel, AuthCoreTableSpecs, AuthPluginSchemas, AuthSchemaOptions, AuthSchemaPlugin, AuthTableField, AuthTableName, AuthTableSpec } from "./table-specs.ts"
+import type { AuthCoreTableSpecs, AuthPluginSchemas, AuthSchemaOptions, AuthSchemaPlugin, AuthTableField, AuthTableName, AuthTableSpec } from "./table-specs.ts"
 
 export { authPluginSchemas, authTableSpecs, resolveAuthTableSpecs } from "./table-specs.ts"
 export type { AuthCoreModel, AuthCoreTableSpecs, AuthPluginSchemas, AuthSchemaOptions, AuthSchemaPlugin, AuthTableField, AuthTableName, AuthTableSpec } from "./table-specs.ts"
@@ -223,10 +223,8 @@ type GuaranteedFieldKeys<TFields, TKey = keyof TFields> = TKey extends keyof TFi
   ? string extends TKey ? never : [TFields] extends [Record<TKey, AuthTableField>] ? TKey : never
   : never
 
-type AdditionalFields<TOptions, TModel extends string> = TModel extends AuthCoreModel
-  ? [TOptions] extends [{ additionalFields: { readonly [K in TModel]: infer TFields } }]
-    ? Pick<TFields, GuaranteedFieldKeys<TFields>>
-    : {}
+type AdditionalFields<TOptions, TModel extends string> = [TOptions] extends [{ additionalFields: { readonly [K in TModel]: infer TFields } }]
+  ? Pick<TFields, GuaranteedFieldKeys<TFields>>
   : {}
 
 type TableFields<TOptions, TModel extends AuthTableName> = Prefer<
@@ -235,7 +233,7 @@ type TableFields<TOptions, TModel extends AuthTableName> = Prefer<
 >
 
 type PluginTableFields<TOptions, TTable extends keyof PluginTables<SchemaPlugins<TOptions>>> =
-  PluginTables<SchemaPlugins<TOptions>>[TTable] extends { fields: infer TFields } ? TFields : never
+  PluginTables<SchemaPlugins<TOptions>>[TTable] extends { fields: infer TFields } ? Prefer<TFields, AdditionalFields<TOptions, TTable & string>> : never
 
 type UuidIds<TOptions> = [TOptions] extends [{ generateId: "uuid" }] ? true : false
 
