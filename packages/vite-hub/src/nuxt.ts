@@ -798,7 +798,7 @@ async function applyNitroConfig(
     restoreNoExternals(nitroConfig, incomingNoExternals)
     config.nitro = nitroConfig
   }
-  return { config, hasReplayedDatabaseDiscoveryRoot, replayedDatabaseDiscoveryRoot }
+  return { config, plugins, hasReplayedDatabaseDiscoveryRoot, replayedDatabaseDiscoveryRoot }
 }
 
 function resolvedKVFromPlugin(plugin: Plugin | undefined, configured: ViteHubOptions["kv"]): ReturnType<typeof resolveKVViteConfig>["kv"] {
@@ -1421,6 +1421,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     const nextHints: typeof replayHints = []
     const {
       config: replayConfig,
+      plugins: nitroPlugins,
       hasReplayedDatabaseDiscoveryRoot,
       replayedDatabaseDiscoveryRoot,
     } = await applyNitroConfig(replayPlugins, config, nuxt, projectRoot, hint => nextHints.push(hint))
@@ -1488,7 +1489,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
               : configuredDatabaseDiscoveryRoot,
             discoveryRoot: viteRoot,
             operationResolution: { alias: nuxt.options.alias, root: viteRoot },
-            plugins: consolePluginDiscovery.plugins,
+            plugins: consolePluginDiscovery.plugins ?? nitroPlugins,
             projectRoot,
             queueDiscoveryRoot: rootDir,
             rateLimitConfig: consoleRateLimitConfig,
