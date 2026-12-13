@@ -3243,13 +3243,13 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
   })
 
   it("validates changed server Rate Limits when only Nitro replays a cached build", async () => {
-    const root = `${tmp}/vitehub-nuxt`
-    const definition = `${root}/server/rate-limit.ts`
+    const definition = `${tmp}/rate-limit-layer/backend/rate-limit.ts`
     await mkdir(resolve(definition, ".."), { recursive: true })
     const policy = (enforcement: string) => `import { requireRateLimit } from "vite-hub/rate-limit"\nrequireRateLimit(event, "uploads", { enforcement: "${enforcement}", limit: 25, window: "10s" })\n`
     onTestFinished(() => rm(definition, { force: true }))
     mocks.vitehub.mockReturnValue([hubRateLimit({ driver: "memory" })])
     const { nuxt, runNitroConfigHook } = createNuxt()
+    Object.assign(nuxt.options, { _layers: [{ cwd: `${tmp}/rate-limit-layer`, config: { serverDir: "backend" } }] })
     await viteHubNuxtModule({ console: false, env: false, host: "node", rateLimit: true }, nuxt)
     await writeFile(definition, policy("best-effort"))
     await runNitroConfigHook(nitroOptions(nuxt))
@@ -3259,21 +3259,25 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
 
   it("refreshes the Rate Limit installer and manifest on a Cloudflare Nitro-only rebuild", async () => {
     const root = `${tmp}/vitehub-nuxt`
-    const definition = resolve(root, "server/rate-limit.ts")
+    const definition = resolve(root, "custom-server/rate-limit.ts")
+    const extra = resolve(root, "extra-server/api/uploads.post.ts")
     const installer = resolve(root, ".vitehub/nitro/rate-limit/plugin.ts")
     const manifest = resolve(root, ".vitehub/rate-limit/manifest.json")
     const policy = (window: string) => `import { requireRateLimit } from "vite-hub/rate-limit"\nrequireRateLimit(event, "uploads", { limit: 25, window: "${window}" })\n`
     await mkdir(resolve(definition, ".."), { recursive: true })
+    await mkdir(resolve(extra, ".."), { recursive: true })
     onTestFinished(() => rm(definition, { force: true }))
+    onTestFinished(() => rm(extra, { force: true }))
     mocks.vitehub.mockReturnValue([hubRateLimit({ driver: "cloudflare-binding", namespace: "uploads-worker" })])
     const { nuxt, runNitroConfigHook } = createNuxt()
     await viteHubNuxtModule({ console: false, env: false, host: "cloudflare" }, nuxt)
-    const config = nitroOptions(nuxt)
+    const config = { ...nitroOptions(nuxt), rootDir: root, scanDirs: ["extra-server"] }
     await writeFile(definition, policy("1m"))
     await runNitroConfigHook(config)
     expect(config).toHaveProperty("cloudflare.wrangler.ratelimits", [expect.objectContaining({ simple: { limit: 25, period: 60 } })])
     await expect(readFile(installer, "utf8")).resolves.not.toContain("getKVStoreDriver")
-    await writeFile(definition, policy("1d"))
+    await writeFile(extra, policy("1d"))
+    await rm(definition)
     await runNitroConfigHook(config)
     expect(config).not.toHaveProperty("cloudflare.wrangler.ratelimits.0")
     expect(config).toHaveProperty("cloudflare.wrangler.durable_objects.bindings", [{ class_name: "ViteHubRateLimit", name: "VITEHUB_RATE_LIMIT" }])
@@ -3333,6 +3337,26 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       await resolved
       expect(kv.api.getConfig().kv).toMatchObject({ store: { driver: "database" } })
     }
+  })
+
+  it("lists Rate Limits from active layers in the development Console", async () => {
+    const layer = resolve(tmp, "rate-limit-layer")
+    const extra = resolve(tmp, "rate-limit-nitro-extra")
+    await mkdir(resolve(layer, "api"), { recursive: true })
+    await mkdir(resolve(extra, "api"), { recursive: true })
+    await writeFile(resolve(layer, "api/share.ts"), 'import { useRateLimit } from "vite-hub/rate-limit"\nuseRateLimit("share", { limit: 5, window: "1m" })')
+    await writeFile(resolve(extra, "api/upload.post.ts"), 'import { useRateLimit } from "vite-hub/rate-limit"\nuseRateLimit("upload", { limit: 5, window: "1m" })')
+    onTestFinished(() => rm(layer, { force: true, recursive: true }))
+    onTestFinished(() => rm(extra, { force: true, recursive: true }))
+    mocks.vitehub.mockReturnValue([{ name: "vite-hub/dependencies" }, hubRateLimit({ driver: "memory" })])
+    const { nuxt, runNitroConfigHook } = createNuxt(true)
+    Object.assign(nuxt.options, { _layers: [{ cwd: layer, config: { serverDir: "api" } }] })
+    await viteHubNuxtModule({ console: productionConsole, host: "node", rateLimit: true }, nuxt)
+    await runNitroConfigHook(nitroOptions(nuxt))
+    await runNitroConfigHook({ ...nitroOptions(nuxt), rootDir: tmp, scanDirs: ["rate-limit-nitro-extra", resolve(layer, "api")] })
+    const generated = await readFile(resolve(nuxt.options.rootDir, ".vitehub/nitro/console/app-dev.mjs"), "utf8")
+    expect(generated).toContain('"file":"../rate-limit-layer/api/share.ts","name":"share"')
+    expect(generated).toContain('"file":"../rate-limit-nitro-extra/api/upload.post.ts","name":"upload"')
   })
 
   it("installs only discovered Rate Limit policies for a Rate-Limit-only Console", async () => {
