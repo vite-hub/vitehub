@@ -4,7 +4,7 @@ import { basename, dirname, relative, resolve } from "node:path"
 
 import { createRuntimeRegistryContents, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { durabilityModuleFile } from "@vite-hub/internal/durability"
-import { VITEHUB_SERVER_DIRS, contributeServerEnv, isProductionBuild, resolveViteHubProjectRoot, viteHubGeneratedCodeRoot, viteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
+import { VITEHUB_SERVER_DIRS, contributeServerEnv, isProductionBuild, resolveViteHubProjectRoot, viteHubGeneratedCodeRoot, viteHubGeneratedOwner, findDatabasePlugin, type DatabaseVitePlugin } from "@vite-hub/internal/build/vite"
 import { addViteHubRouteBaseModule, viteHubNitroBase, viteHubPageToolsBase, viteHubPageToolsServedBase } from "@vite-hub/internal/build/page-tools"
 import { createNitroServerKit, ownAccessRouteMeta } from "@vite-hub/internal/nitro-kit"
 import { getHostingProvider, resolveHost } from "@vite-hub/internal/hosting"
@@ -22,7 +22,7 @@ import type { DeploymentEnvContribution } from "@vite-hub/internal/build/deploym
 import type { DurabilityPluginMetadata } from "@vite-hub/internal/durability"
 import type { ViteHubDefinitionSummary, ViteHubInspectionPluginMetadata } from "@vite-hub/internal/inspect"
 import type { NitroModule } from "nitro/types"
-import type { Plugin, PluginOption } from "vite"
+import type { Plugin } from "vite"
 import type { RealtimeInspectionDriver } from "./inspect.ts"
 import type { DiscoveredRealtimeDefinition, RealtimeOptions } from "./types.ts"
 import { realtimeErrorDiagnostics } from "./error-diagnostics.ts"
@@ -130,24 +130,6 @@ function moduleSpecifier(from: string, to: string): string {
 
 function applicationBaseURL(base: string | undefined): string {
   return base?.startsWith("/") && !base.startsWith("//") ? base : "/"
-}
-
-const databaseVitePluginName = "@vite-hub/database/vite"
-
-interface DatabaseVitePlugin {
-  api?: { getConfig?: () => { databases: Record<string, { dialect?: string, driver?: string } | undefined> } | undefined }
-}
-
-function findDatabasePlugin(plugins: readonly PluginOption[] | undefined): DatabaseVitePlugin | undefined {
-  for (const plugin of plugins ?? []) {
-    if (Array.isArray(plugin)) {
-      const found = findDatabasePlugin(plugin)
-      if (found) return found
-    }
-    // SAFETY: The plugin name identifies the Database integration, whose `api` has this shape.
-    else if (plugin && typeof plugin === "object" && "name" in plugin && plugin.name === databaseVitePluginName) return plugin as DatabaseVitePlugin
-  }
-  return undefined
 }
 
 function hasPostgresBusDatabase(plugin: DatabaseVitePlugin | undefined): boolean {

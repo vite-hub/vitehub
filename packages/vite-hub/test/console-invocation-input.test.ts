@@ -1,15 +1,17 @@
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { effectScope, reactive } from "vue"
 import { cancelConsoleInvocation, deleteConsoleInvocation, startConsoleAgentInvocation, useConsoleInvocationTarget } from "../src/console/runtime/client/invocation.ts"
-import { requestConsole } from "../src/console/runtime/client/request.ts"
+import * as client from "../src/console/runtime/client/request.ts"
+import { stubConsoleRpc } from "./support/console-fetch.ts"
 
-vi.mock("../src/console/runtime/client/request.ts", () => ({ requestConsole: vi.fn() }))
+afterEach(() => vi.restoreAllMocks())
 
 describe("Console invocation input", () => {
   it("keeps the Agent, route, and profile selected when image uploads begin", async () => {
     let complete: (value: unknown) => void = () => {}
     const uploaded = new Promise<unknown>(resolve => { complete = resolve })
-    vi.mocked(requestConsole).mockReset().mockReturnValueOnce(uploaded)
+    const request = vi.spyOn(client, "requestConsole")
+    const calls = stubConsoleRpc({ ok: true, value: uploaded })
     const target = { agent: "first", base: "/first/_vitehub/api/agents", invokerProfileId: "reader" }
     const started = startConsoleAgentInvocation(target, { text: "Explain this image", files: [{ type: "file", mediaType: "image/png", url: "data:image/png;base64,aQ==" }] })
     target.agent = "second"
@@ -17,9 +19,10 @@ describe("Console invocation input", () => {
     target.invokerProfileId = "administrator"
     complete({ id: "invocation" })
     expect(await started).toEqual({ agent: "first", id: "invocation" })
-    expect(requestConsole).toHaveBeenCalledExactlyOnceWith("/first/_vitehub/api/agents/first/invocations", {
-      body: { files: [{ url: "data:image/png;base64,aQ==", filename: "image" }], invokerProfileId: "reader", prompt: "Explain this image" }, method: "POST", query: { agentRoute: "encoded" },
-    })
+    expect(request.mock.calls[0]?.[0]).toBe("/first/_vitehub/api/agents/first/invocations")
+    expect(calls).toEqual([{ operation: "agents.invoke", input: {
+      agent: "first", agentRoute: "encoded", files: [{ url: "data:image/png;base64,aQ==", filename: "image" }], invokerProfileId: "reader", prompt: "Explain this image",
+    } }])
   })
 
   it.each([
@@ -27,11 +30,11 @@ describe("Console invocation input", () => {
     ["..", "~002e002e"],
     ["team/support", "~007400650061006d002f0073007500700070006f00720074"],
   ])("starts Agent %j through one canonical route segment", async (agent, segment) => {
-    vi.mocked(requestConsole).mockReset().mockResolvedValueOnce({ id: "invocation" })
+    const calls = stubConsoleRpc({ ok: true, value: { id: "invocation" } })
     await expect(startConsoleAgentInvocation({ agent, base: "/_vitehub/api/agents" }, { text: "Review" }))
       .resolves.toEqual({ agent, id: "invocation" })
     const path = `/_vitehub/api/agents/${segment}/invocations`
-    expect(requestConsole).toHaveBeenCalledExactlyOnceWith(path, { body: { prompt: "Review" }, method: "POST", query: { agentRoute: "encoded" } })
+    expect(calls).toEqual([{ operation: "agents.invoke", input: { agent: segment, agentRoute: "encoded", prompt: "Review" } }])
     expect(new URL(path, "https://console.test").pathname).toBe(path)
   })
 
@@ -59,20 +62,20 @@ describe("Console invocation input", () => {
     { outcome: "terminal", delivery: "local", status: "failed", notEnforcedBy: "run" },
     { outcome: "terminal", status: "completed" },
   ])("preserves cancellation delivery and terminal state for $outcome", async result => {
-    vi.mocked(requestConsole).mockReset().mockResolvedValueOnce({ id: "team/run", ...result })
-    await expect(cancelConsoleInvocation("/invocations", "team/run")).resolves.toEqual(result)
-    expect(requestConsole).toHaveBeenCalledExactlyOnceWith("/invocations/team%2Frun", { body: { action: "cancel" }, method: "POST" })
+    const calls = stubConsoleRpc({ ok: true, value: { id: "team/run", ...result } })
+    await expect(cancelConsoleInvocation("/_vitehub/api/invocations", "team/run")).resolves.toEqual(result)
+    expect(calls).toEqual([{ operation: "invocations.cancel", input: { id: "team/run" } }])
   })
 
   it("deletes an invocation through the invocation operation", async () => {
-    vi.mocked(requestConsole).mockReset().mockResolvedValueOnce({ id: "team/run", outcome: "deleted" })
+    const calls = stubConsoleRpc({ ok: true, value: { id: "team/run", outcome: "deleted" } })
     await deleteConsoleInvocation("/_vitehub/api/invocations", "team/run")
-    expect(requestConsole).toHaveBeenCalledExactlyOnceWith("/_vitehub/api/invocations/team%2Frun", { body: { action: "delete" }, method: "POST" })
+    expect(calls).toEqual([{ operation: "invocations.delete", input: { id: "team/run" } }])
   })
 
   it("does not start an invocation when an upload fails", async () => {
-    vi.mocked(requestConsole).mockReset().mockRejectedValueOnce(new Error("Storage unavailable"))
+    const calls = stubConsoleRpc({ ok: false, code: "STORAGE_ERROR", message: "Storage unavailable", status: 500 })
     await expect(startConsoleAgentInvocation({ agent: "first", base: "/_vitehub/api/agents" }, { text: "", files: [{ type: "file", mediaType: "image/png", url: "data:image/png;base64,aQ==" }] })).rejects.toThrow("Storage unavailable")
-    expect(requestConsole).toHaveBeenCalledOnce()
+    expect(calls).toHaveLength(1)
   })
 })
