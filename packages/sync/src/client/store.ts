@@ -63,8 +63,7 @@ interface SyncStoreWithReset<TRow, TArgs = Record<string, unknown>> extends Sync
   forget: (keepWrites?: boolean) => void
   /** Adds the optimistic functions of a later `createSync()` call that the store does not have yet. */
   addActions: (actions: Record<string, SyncOptimisticAction | undefined>) => void
-  /** The Sync account confirmed by a pull for the current page identity. */
-  verifiedAccount: () => string | undefined
+  outboxState: () => { verifiedAccount: string | undefined, errorCode: SyncError["code"] | undefined }
 }
 
 type Answer = { ok: true, body: unknown, response: Response } | { ok: false, error: SyncError, retryAfter?: number }
@@ -1197,7 +1196,10 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
   }
 
   return {
-    verifiedAccount: () => verified?.identity === syncIdentity() ? verified.account : undefined,
+    outboxState: () => ({
+      verifiedAccount: verified?.identity === syncIdentity() ? verified.account : undefined,
+      errorCode: error?.code,
+    }),
     // SAFETY: the rows are the JSON rows of the table of `TRow`.
     getState: () => current() as SyncState<TRow>,
     subscribe(listener) {

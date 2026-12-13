@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest"
 
+import { accountOf } from "../src/canonical.ts"
 import { createMemoryStorage, storageLost } from "../src/client/storage.ts"
 import { SyncError } from "../src/client/types.ts"
 import { syncLiveRoute } from "../src/protocol.ts"
-import { accountOf, createFakeSyncServer, scopeIdOf } from "./client-fake-server.ts"
+import { createFakeSyncServer, scopeIdOf } from "./client-fake-server.ts"
 import { createHarness, until } from "./client-harness.ts"
 
 import type { SyncValues } from "../src/protocol.ts"
