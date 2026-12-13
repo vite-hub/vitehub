@@ -1,3 +1,4 @@
+import { toResponse } from "@vite-hub/runtime"
 import { expect, it, vi } from "vitest"
 
 import { createEmail } from "../../src/client.ts"
@@ -27,6 +28,41 @@ defineEmailConformanceSuite({
   delivered: () => requests,
   failure: { arm: () => { status = 429 }, code: "EMAIL_RATE_LIMITED", retryable: true },
   name: "resend",
+})
+
+it.each([
+  [429, "daily_quota_exceeded", "EMAIL_RATE_LIMITED", false, "daily quota"],
+  [429, "monthly_quota_exceeded", "EMAIL_RATE_LIMITED", false, "monthly quota"],
+  [429, "rate_limit_exceeded", "EMAIL_RATE_LIMITED", true, "backoff"],
+  [401, "validation_error", "EMAIL_AUTHENTICATION", false, "API key exists and is active"],
+  [403, "restricted_api_key", "EMAIL_AUTHENTICATION", false, "API key exists and is active"],
+  [503, "application_error", "EMAIL_NETWORK", false, "503"],
+  [408, "timeout", "EMAIL_TIMEOUT", false, "delivery logs"],
+] as const)("keeps %s %s details private and gives a safe next step", async (status, name, code, retryable, hint) => {
+  const body = { name, message: "private provider details" }
+  const driver = resend({ apiKey: "re_test", fetch: async () => Response.json(body, { status }) })
+  const [error] = await createEmail({ driver }).send({ from: "a@example.com", subject: "Hi", text: "Hi", to: "b@example.com" })
+  expect(error).toMatchObject({ code, retryable, cause: { cause: body, status } })
+  expect(error?.toJSON()).toMatchObject({ code, retryable })
+  const response = await toResponse(error).text()
+  for (const json of [JSON.stringify(error), response]) {
+    expect(json).toContain(hint)
+    if (code === "EMAIL_AUTHENTICATION") expect(json).toContain("verified domain")
+    expect(json).not.toContain(body.message)
+    if (!retryable) expect(json).not.toMatch(/\bretry\b/i)
+  }
+})
+
+it.each([
+  [503, "EMAIL_NETWORK"],
+  [408, "EMAIL_TIMEOUT"],
+])("limits idempotent retry advice after HTTP %s to the Resend window", async (status, code) => {
+  const driver = resend({ apiKey: "re_test", fetch: async () => Response.json({}, { status }) })
+  const [error] = await createEmail({ driver }).send({ from: "a@example.com", subject: "Hi", text: "Hi", to: "b@example.com", idempotencyKey: "same-message" })
+  expect(error).toMatchObject({ code, retryable: true })
+  expect(error?.fix).toContain("same message and idempotency key")
+  expect(error?.fix).toContain("within 24 hours of the original request")
+  expect(error?.fix).toContain("check its delivery logs")
 })
 
 it("sends a batch in one request and splits it at 100 messages", async () => {

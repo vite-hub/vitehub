@@ -79,26 +79,21 @@ export function createWorkspaceAssets<TKey extends string = string>(files: Works
   }
 
   async function statFile(path: string): Promise<WorkspaceStat> {
-    const cached = statCache.get(path)
-    if (cached) return await cached
-
-    const entry = pathMap.get(path)
-    if (!entry) throw createMissingPathError(path)
-
-    const next = (async () => {
-      const content = await readContent(path)
-      return {
+    let stat = statCache.get(path)
+    if (!stat) {
+      const entry = pathMap.get(path)
+      if (!entry) throw createMissingPathError(path)
+      stat = readContent(path).then(async content => ({
         digest: await sha256(content),
         mediaType: entry.mediaType,
         metadata: entry.metadata,
         path,
         size: contentSize(content),
         type: "file" as const,
-      }
-    })()
-
-    statCache.set(path, next)
-    return await next
+      }))
+      statCache.set(path, stat)
+    }
+    return structuredClone(await stat)
   }
 
   async function statPath(path: string): Promise<WorkspaceStat> {
@@ -136,7 +131,9 @@ export function createWorkspaceAssets<TKey extends string = string>(files: Works
 
   return {
     async readFile(path, options) {
-      return decodeFile(await readContent(normalizeAssetPath(path)), options)
+      const content = await readContent(normalizeAssetPath(path))
+      const binary = options?.encoding === "binary" && typeof content !== "string"
+      return decodeFile(binary ? new Uint8Array(content) : content, options)
     },
     async stat(path) {
       return await statPath(normalizeAssetPath(path))
