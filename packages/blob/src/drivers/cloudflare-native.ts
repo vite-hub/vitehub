@@ -182,17 +182,18 @@ async function ignoreCleanup(promise: Promise<unknown> | undefined): Promise<voi
   }
 }
 
-async function copyStream(reader: ReadableStreamDefaultReader<unknown>, expected: number, writable?: WritableStream<unknown>): Promise<void> {
+async function copyStream(reader: ReadableStreamDefaultReader<unknown>, expected: number, writable?: WritableStream<unknown>, snapshotChunks = false): Promise<void> {
   const writer = writable?.getWriter()
   try {
     let seen = 0
     let tail: Uint8Array | undefined
     for (let item = await reader.read(); !item.done; item = await reader.read()) {
-      const chunk = chunkBytes(item.value)
-      if (!chunk) throw blobErrorDiagnostics.BLOB_PUT_STREAM_INVALID({ problem: "chunk" })
-      if (chunk.byteLength === 0) continue
-      const next = seen + chunk.byteLength
+      const bytes = chunkBytes(item.value)
+      if (!bytes) throw blobErrorDiagnostics.BLOB_PUT_STREAM_INVALID({ problem: "chunk" })
+      if (bytes.byteLength === 0) continue
+      const next = seen + bytes.byteLength
       if (next > expected) throw blobErrorDiagnostics.BLOB_PUT_STREAM_INVALID({ expected, problem: "length" })
+      const chunk = snapshotChunks ? bytes.slice() : bytes
       if (next === expected) {
         if (chunk.byteLength > 1) await writer?.write(chunk.subarray(0, chunk.byteLength - 1))
         tail = chunk.slice(chunk.byteLength - 1)
@@ -230,7 +231,7 @@ async function withKnownLength<T>(body: BlobPutBody, putOptions: BlobPutOptions,
   // SAFETY: workerd exposes FixedLengthStream as a TransformStream constructor taking the byte length.
   const fixed = typeof ctor === "function" ? new (ctor as FixedLengthStreamCtor)(length) : undefined
   const stream = fixed ?? new TransformStream<unknown, Uint8Array>()
-  void copyStream(reader, length, stream.writable)
+  void copyStream(reader, length, stream.writable, !fixed)
   try {
     if (fixed) return await run(fixed.readable)
     return await run(await new Response(stream.readable).arrayBuffer())

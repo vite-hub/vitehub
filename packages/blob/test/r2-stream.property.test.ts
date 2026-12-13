@@ -52,6 +52,25 @@ it("writes a stream through the Node R2 binding only at the declared length (#69
   ), propertyRuns())
 }, 60_000)
 
+it.each([true, false])("preserves bytes from a reused stream chunk (overwrite: %s)", async (overwrite) => {
+  const chunk = new Uint8Array(2)
+  let pulls = 0
+  const stream = new ReadableStream({
+    pull(controller) {
+      chunk.fill(++pulls)
+      controller.enqueue(chunk)
+      if (pulls === 3) controller.close()
+    },
+  }, { highWaterMark: 0 })
+  const pathname = `reused-${overwrite}.bin`
+
+  const [putError] = await storage.put(pathname, stream, { contentLength: "6", overwrite })
+  expect(putError).toBeUndefined()
+  const [readError, file] = await storage.get(pathname)
+  expect(readError).toBeUndefined()
+  expect(await file?.arrayBuffer()).toEqual(Uint8Array.of(1, 1, 2, 2, 3, 3).buffer)
+})
+
 it("keeps the previous R2 object on an invalid stream or a failed condition", async () => {
   const path = "replace.txt"
   const [putError, original] = await storage.put(path, "old")
