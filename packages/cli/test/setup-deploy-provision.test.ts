@@ -77,6 +77,133 @@ async function readState(root: string): Promise<unknown> {
 }
 
 describe("vitehub deploy provisions the host", () => {
+  it("requires consent for each preview binding and never provisions a Worker version", async () => {
+    const root = await builtProject("cloudflare", {
+      ".output/server/wrangler.json": JSON.stringify({
+        d1_databases: [{ binding: "DB", database_id: "main", preview_database_id: "other" }],
+        kv_namespaces: [{ binding: "CACHE", id: "main", preview_id: "other" }],
+        r2_buckets: [{ binding: "MEDIA", bucket_name: "main", preview_bucket_name: "other" }],
+        queues: { producers: [{ binding: "JOBS", queue: "jobs" }] },
+      }),
+    })
+    const hosts = await fakeHosts(cloudflareEnv)
+    const provisionSteps = vi.fn(() => [fakeD1().step])
+    const run = (...args: string[]) => runSetup<DeployJson>(["deploy", "--preview", "--yes", "--json", ...args], root, hosts.env, { provisionSteps, spawn: fakeBuild(root, []) })
+    const blocked = await run()
+    expect(blocked.json.error?.code).toBe("SETUP_DEPLOY_PREVIEW_RESOURCES")
+    const resources = ["d1:DB", "kv:CACHE", "r2:MEDIA", "queue:JOBS"]
+    expect(blocked.json.previewResources).toEqual(resources.map(resource => expect.objectContaining({ resource, status: "shared" })))
+    const partial = await run("--no-build", "--no-provision", "--allow-shared", "d1:DB")
+    expect(partial.exitCode).toBe(3)
+    expect(partial.json.error?.fix).toContain("--allow-shared kv:CACHE")
+    expect(await hosts.calls()).toEqual([])
+    const allowed = await run(...resources.flatMap(resource => ["--allow-shared", resource]))
+    expect(allowed.exitCode, allowed.stdout).toBe(0)
+    expect(allowed.json.previewResources).toEqual(blocked.json.previewResources)
+    expect(provisionSteps).not.toHaveBeenCalled()
+    expect(existsSync(join(root, ".vitehub/provision.json"))).toBe(false)
+    expect((await hosts.calls()).map(call => call.argv.slice(0, 2))).toEqual([["versions", "upload"]])
+  })
+
+  it("compares the selected Wrangler environment with all top-level targets", async () => {
+    const root = await builtProject("cloudflare", {
+      ".output/server/wrangler.json": JSON.stringify({
+        d1_databases: [{ binding: "DB", database_id: "main" }, { binding: "LOGS", database_id: "logs" }],
+        env: { staging: { d1_databases: [{ binding: "DB", database_id: "staging" }, { binding: "OTHER", database_id: "logs" }] } },
+      }),
+    })
+    const hosts = await fakeHosts({ ...cloudflareEnv, CLOUDFLARE_ENV: "staging" })
+    const result = await runSetup<DeployJson>(["deploy", "--preview", "--no-build", "--yes", "--json"], root, hosts.env)
+    expect(result.json.previewResources).toMatchObject([{ resource: "d1:DB", status: "separate" }, { resource: "d1:OTHER", status: "shared" }])
+    expect(await hosts.calls()).toEqual([])
+  })
+
+  it("blocks writable Wrangler bindings outside the merge catalog", async () => {
+    const root = await builtProject("cloudflare", {
+      ".output/server/wrangler.json": JSON.stringify({ vectorize: [{ binding: "SEARCH", index_name: "main" }] }),
+    })
+    const hosts = await fakeHosts(cloudflareEnv)
+    const result = await runSetup<DeployJson>(["deploy", "--preview", "--no-build", "--yes", "--json"], root, hosts.env)
+    expect(result.json.error?.code).toBe("SETUP_DEPLOY_PREVIEW_RESOURCES")
+    expect(result.json.previewResources).toMatchObject([{ resource: "vectorize:SEARCH", status: "unverified" }])
+    expect(await hosts.calls()).toEqual([])
+  })
+
+  it("checks R2 signing credentials even when the native binding is separate", async () => {
+    const env = ["R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"].map(name => ({ names: [name], owners: ["blob"], required: false, secret: true }))
+    const root = await builtProject("cloudflare", {
+      ".output/deployment.json": JSON.stringify({ host: "cloudflare", identity: { name: "my-app" }, env }),
+      ".output/server/wrangler.json": JSON.stringify({
+        r2_buckets: [{ binding: "MEDIA", bucket_name: "production" }],
+        env: { staging: { r2_buckets: [{ binding: "MEDIA", bucket_name: "staging" }] } },
+      }),
+    })
+    const hosts = await fakeHosts({ ...cloudflareEnv, CLOUDFLARE_ENV: "staging", R2_ACCESS_KEY_ID: "signing-key", R2_SECRET_ACCESS_KEY: "signing-secret" })
+    const result = await runSetup<DeployJson>(["deploy", "--preview", "--no-build", "--yes", "--json"], root, hosts.env)
+    expect(result.json.error?.code).toBe("SETUP_DEPLOY_PREVIEW_RESOURCES")
+    expect(result.json.previewResources).toMatchObject([
+      { resource: "r2:MEDIA", status: "separate" },
+      { resource: "blob:R2_ACCESS_KEY_ID", status: "unverified" },
+      { resource: "blob:R2_SECRET_ACCESS_KEY", status: "unverified" },
+    ])
+    expect(await hosts.calls()).toEqual([])
+    expectNoLeak([], result.stdout + result.stderr, ["signing-key", "signing-secret"])
+  })
+
+  it("refuses named-image Containers before host writes even with consent", async () => {
+    const root = await builtProject("cloudflare", {
+      ".output/server/wrangler.json": JSON.stringify({
+        containers: [{ class_name: "JobRunner", image: "registry.example/jobs:1" }],
+        durable_objects: { bindings: [{ name: "JOBS", class_name: "JobRunner" }] },
+        migrations: [{ tag: "v1", new_sqlite_classes: ["JobRunner"] }],
+      }),
+    })
+    const hosts = await fakeHosts(cloudflareEnv)
+    const result = await runSetup<DeployJson>(["deploy", "--preview", "--no-build", "--no-provision", "--yes", "--json", "--allow-shared", "containers:JobRunner", "--allow-shared", "durable_objects:JOBS"], root, hosts.env)
+    expect(result.json.error?.code).toBe("SETUP_DEPLOY_PREVIEW_CONTAINERS")
+    expect(await hosts.calls()).toEqual([])
+  })
+
+  it.each(["shared", "separate", "unverified"])("handles a %s Netlify Blob target without env entries", async (status) => {
+    const legacy = status === "unverified"
+    const resource = legacy ? "blob:netlify" : "blob:netlify:default"
+    const root = await builtProject("netlify", {
+      ".netlify/deployment.json": JSON.stringify({ host: "netlify", identity: { name: "my-app" }, ...(legacy ? {} : { writeTargets: [{ resource, status, reason: "Netlify Blob scope" }] }) }),
+    })
+    const hosts = await fakeHosts({ NETLIFY_AUTH_TOKEN: "netlify-token-1" })
+    const result = await runSetup<DeployJson>(["deploy", "--preview", "--no-build", "--yes", "--json"], root, hosts.env)
+    expect(result.json.previewResources).toMatchObject([{ resource, status }])
+    expect(result.exitCode, result.stdout + result.stderr).toBe(status === "separate" ? 0 : 3)
+    expect((await hosts.calls()).map(call => call.argv[0])).toEqual(status === "separate" ? ["deploy"] : [])
+  })
+
+  it.each([false, true])("ignores Vercel Queue's region but checks a Postgres queue URL (present: %s)", async (postgres) => {
+    const env = [{ names: ["QUEUE_REGION"], owners: ["queue"], required: false }, ...(postgres ? [{ names: ["QUEUE_POSTGRES_URL"], owners: ["queue"], required: true, secret: true }] : [])]
+    const root = await builtProject("vercel", {
+      ".vercel/output/deployment.json": JSON.stringify({ host: "vercel", identity: { name: "my-app" }, env }),
+    })
+    const hosts = await fakeHosts({ VERCEL_TOKEN: "vercel-token-1", VERCEL_PROJECT_ID: "prj_env" })
+    const result = await runSetup<DeployJson>(["deploy", "--preview", "--no-build", "--yes", "--json"], root, hosts.env)
+    expect(result.exitCode, result.stdout + result.stderr).toBe(postgres ? 3 : 0)
+    expect(result.json.previewResources).toMatchObject(postgres ? [{ resource: "queue:QUEUE_POSTGRES_URL", status: "unverified" }] : [])
+  })
+
+  it("blocks unverified Vercel Blob and database writes before it can connect a store or set env", async () => {
+    const env = [{ owners: ["blob"], names: ["BLOB_STORE_ID", "BLOB_READ_WRITE_TOKEN"] }, { owners: ["database"], names: ["DB_URL"] }]
+    const root = await builtProject("vercel", {
+      ".vercel/output/deployment.json": JSON.stringify({ host: "vercel", identity: { name: "my-app" }, env }),
+    })
+    const hosts = await fakeHosts({ VERCEL_TOKEN: "vercel-token-1", VERCEL_PROJECT_ID: "prj_env", BLOB_READ_WRITE_TOKEN: "private-token", DB_URL: "private-url" })
+    const fetch = vi.fn<typeof globalThis.fetch>()
+    const result = await runSetup<DeployJson>(["deploy", "--preview", "--yes", "--json"], root, hosts.env, {
+      fetch, provisionSteps: () => [createBlobVercelProvisionStep(() => ({ driver: "vercel", access: "public" }))], spawn: fakeBuild(root, []),
+    })
+    expect(result.json.previewResources).toMatchObject([{ resource: "blob:BLOB_STORE_ID", status: "unverified" }, { resource: "database:DB_URL", status: "unverified" }])
+    expect(fetch).not.toHaveBeenCalled()
+    expect(await hosts.calls()).toEqual([])
+    expectNoLeak([], result.stdout + result.stderr, ["private-token", "private-url"])
+  })
+
   it("creates the missing resources, then builds, migrates, and deploys", async () => {
     const root = await builtProject("cloudflare", buildOutput("cloudflare", migratingDeploy))
     const hosts = await fakeHosts(cloudflareEnv)

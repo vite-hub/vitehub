@@ -19,7 +19,7 @@ import { relative, resolve } from "pathe"
 import { vercelFunctionRequestBodyBytes } from "./internal/host-limits.ts"
 import { blobPackageName, cloudflareImagesBinding, createCloudflareR2Bindings, getBlobVercelRuntimePackages, renderBlobRuntimeModule } from "./internal/nitro-runtime.ts"
 import { blobSignedRoute } from "./internal/signed-route.ts"
-import { blobDeploymentEnv } from "./deployment-env.ts"
+import { blobDeploymentEnv, blobDeploymentWriteTargets } from "./deployment-env.ts"
 import { blobServerEnv } from "./server-env.ts"
 import { inspectBlobResources } from "./inspect.ts"
 import { createBlobCloudflareProvisionStep, createBlobVercelProvisionStep } from "./provision.ts"
@@ -31,7 +31,7 @@ import {
 
 import type { BlobViteRuntimeConfig } from "./vite-config.ts"
 import type { BlobOptions, BlobServeConfig, ResolvedBlobModuleOptions, ResolvedBlobStoreConfig } from "./types.ts"
-import type { DeploymentEnvContribution } from "@vite-hub/internal/build/deployment-plan-output"
+import type { DeploymentEnvContribution, DeploymentWriteTargetsContribution } from "@vite-hub/internal/build/deployment-plan-output"
 import type { DurabilityPluginMetadata } from "@vite-hub/internal/durability"
 import type { ViteHubCliContributor } from "@vite-hub/internal/cli"
 import type { ViteHubDefinitionSummary, ViteHubInspectionContributor } from "@vite-hub/internal/inspect"
@@ -64,6 +64,7 @@ export type { BlobViteRuntimeConfig } from "./vite-config.ts"
 export interface BlobVitePluginAPI {
   /** The variables that the Blob stores read on the deployed host. See `blobDeploymentEnv()`. */
   deploymentEnv: DeploymentEnvContribution
+  deploymentWriteTargets: DeploymentWriteTargetsContribution
   getConfig: () => BlobViteRuntimeConfig
 }
 
@@ -492,7 +493,11 @@ export function hubBlob(options?: BlobOptions, internalOptions: InternalBlobModu
 
   return {
     name: BLOB_VITE_PLUGIN_NAME,
-    api: { deploymentEnv: context => blobDeploymentEnv(getConfig().blob, context), getConfig },
+    api: {
+      deploymentEnv: context => blobDeploymentEnv(getConfig().blob, context),
+      deploymentWriteTargets: context => blobDeploymentWriteTargets(getConfig().blob, context),
+      getConfig,
+    },
     nitro: { setup(nitro) { nitroBasePath = viteHubBasePath(nitro.options.baseURL) } },
     vitehub: {
       durability: () => {
