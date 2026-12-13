@@ -28,6 +28,7 @@ export interface DatabaseContributionFields {
 }
 
 interface DatabaseTableContributionFields extends DatabaseContributionFields {
+  validateAppTables?: (columns: ReadonlyMap<string, readonly string[]>) => void
   tables?: Readonly<Record<string, string>>
   relations?: string
 }
@@ -159,8 +160,12 @@ function isDatabaseDialect(value: unknown): value is DatabaseDialect {
 }
 
 function readDatabaseFields(entry: Readonly<Record<string, unknown>>, fail: (reason: string) => never): DatabaseTableContributionFields {
-  const { database, dialect, migrations, relations, tables } = entry
+  const { database, dialect, migrations, relations, tables, validateAppTables } = entry
   const fields: DatabaseTableContributionFields = {}
+  if (validateAppTables !== undefined) {
+    if (typeof validateAppTables !== "function") return fail("`validateAppTables` must be a function.")
+    fields.validateAppTables = columns => validateAppTables(columns)
+  }
   if (tables !== undefined) {
     if (!isPlainObject(tables) || !Object.keys(tables).length || Object.values(tables).some(name => String(name) !== name || !name)) {
       fail(`\`tables\` of ${JSON.stringify(entry.name)} must map each schema key to its SQL table name.`)

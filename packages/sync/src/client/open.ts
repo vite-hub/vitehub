@@ -327,15 +327,16 @@ async function inspectSyncOutbox(options: InspectSyncOutboxOptions = {}): Promis
       const { writes } = await storage.readQueue(id)
       const active = shared.get(id)
       const store = active && (active.storage === storage || (!active.storage.persisted && storage === memoryStorage)) ? active.store : undefined
-      const verified = store?.verifiedAccount()
-      const openError = store?.getState().error
+      const state = store?.outboxState()
+      const start = items.length
       for (const write of writes) {
-        if (write.account === null || (write.account !== verified && write.account !== known)) continue
+        if (write.account === null || (write.account !== state?.verifiedAccount && write.account !== known)) continue
         const key: OutboxCursor = { seq: write.seq, writeId: write.id }
+        if (after && compareOutboxKey(key, after) <= 0) continue
         const lastError = write.error
           ? { code: write.error.code, message: "Sync write failed." }
-          : openError
-            ? { code: openError.code, message: "Sync could not continue." }
+          : state?.errorCode
+            ? { code: state.errorCode, message: "Sync could not continue." }
             : null
         items.push({
           key,
@@ -347,15 +348,15 @@ async function inspectSyncOutbox(options: InspectSyncOutboxOptions = {}): Promis
             lastError,
           },
         })
+        if (items.length - start > limit) break
       }
     }
   }
 
   if (identity !== syncIdentity()) return { entries: [], cursor: null }
   items.sort((left, right) => compareOutboxKey(left.key, right.key))
-  const filtered = after ? items.filter(item => compareOutboxKey(item.key, after) > 0) : items
-  const pageItems = filtered.slice(0, limit)
-  const hasMore = filtered.length > limit
+  const pageItems = items.slice(0, limit)
+  const hasMore = items.length > limit
   const last = pageItems.at(-1)
   return {
     entries: pageItems.map(item => item.entry),

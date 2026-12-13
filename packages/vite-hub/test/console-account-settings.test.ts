@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
-import { Window, type HTMLButtonElement } from "happy-dom"
+import type { HTMLButtonElement, Window } from "happy-dom"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { createApp, nextTick } from "vue"
 
 import { useConsoleProjects } from "../src/console/runtime/client/project-session"
 import ConsoleAccountSettings from "../src/console/runtime/components/console-account-settings.vue"
 
-const { document, Event } = new Window()
+const window: Window = Reflect.get(globalThis, "window")
+const { document, Event } = window
 const { account } = useConsoleProjects()
 let app: ReturnType<typeof createApp> | undefined
 
@@ -20,6 +21,14 @@ function showAccount(name: string) {
   }
 }
 
+function render() {
+  showAccount("Ada")
+  const root = document.createElement("div")
+  app = createApp(ConsoleAccountSettings)
+  app.mount(root)
+  return root
+}
+
 function mount() {
   let resolveRename!: (response: Response) => void
   const rename = new Promise<Response>((resolve) => { resolveRename = resolve })
@@ -27,14 +36,12 @@ function mount() {
   vi.stubGlobal("fetch", (path: string, init?: RequestInit) => path === "/api/operations/account.update" && init?.method === "POST"
     ? send()
     : Promise.resolve(new Response(null, { status: 503 })))
-  showAccount("Ada")
-  const root = document.createElement("div")
-  app = createApp(ConsoleAccountSettings)
-  app.mount(root)
+  const root = render()
   const form = root.querySelector("form")!
   const name = form.querySelector("input")!
   const save = root.querySelector<HTMLButtonElement>('button[form="vitehub-settings-name"][type="submit"]')!
   return {
+    root,
     name,
     save,
     send,
@@ -50,8 +57,35 @@ function mount() {
 
 afterEach(() => {
   app?.unmount()
+  window.history.replaceState(null, "", "/")
   account.value = undefined
   vi.unstubAllGlobals()
+})
+
+it("opens the API keys link from the CLI approval page", async () => {
+  window.history.replaceState(null, "", "/settings#vitehub-settings-api-keys")
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }))
+  expect(render().querySelector("h2")?.textContent).toBe("API keys")
+})
+
+it("switches between profile, AI and API keys without losing the name draft", async () => {
+  const form = mount()
+  await form.type("Ada Byron")
+  const headings = () => Array.from(form.root.querySelectorAll("h2"), heading => heading.textContent)
+  const select = async (label: string) => {
+    Array.from(form.root.querySelectorAll("a")).find(link => link.textContent === label)!.click()
+    await nextTick()
+  }
+  await select("AI tools")
+  expect(window.location.hash).toBe("#connect-ai")
+  expect(headings()).toEqual(["Connect your AI"])
+  await select("API keys")
+  expect(window.location.hash).toBe("#vitehub-settings-api-keys")
+  expect(headings()).toEqual(["API keys"])
+  await select("Profile")
+  expect(window.location.hash).toBe("")
+  expect(headings()).toEqual(["Name", "Sign-in methods"])
+  expect(form.root.querySelector("input")?.value).toBe("Ada Byron")
 })
 
 describe("Account name settings", () => {

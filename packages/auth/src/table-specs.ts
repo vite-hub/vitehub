@@ -286,8 +286,8 @@ export type AuthCoreTableSpecs = typeof coreTableSpecs
  */
 export const authTableSpecs: Readonly<Record<AuthTableName, AuthTableSpec>> = coreTableSpecs
 
-/** The Better Auth plugins whose tables and columns `authDatabase()` adds when the Auth Definition imports them. */
-export type AuthSchemaPlugin = "admin" | "anonymous" | "apiKey" | "lastLoginMethod" | "phoneNumber" | "stripe" | "twoFactor" | "username"
+/** Each key selects the tables and columns of a plugin or one of its options. */
+export type AuthSchemaPlugin = keyof AuthPluginSchemas
 
 /** The core Better Auth models. Each one takes `additionalFields`. */
 export type AuthCoreModel = "user" | "session" | "account" | "verification"
@@ -335,6 +335,44 @@ const pluginSchemas = {
     },
   },
   lastLoginMethod: { fields: { user: { lastLoginMethod: { type: "string" } } } },
+  "organization.teams": {
+    fields: {
+      session: { activeTeamId: { type: "string" } },
+      invitation: { teamId: { type: "string" } },
+    },
+    tables: {
+      team: {
+        fields: {
+          name: { type: "string", required: true },
+          memberCount: { type: "number", required: true, defaultValue: 0 },
+          organizationId: { type: "string", required: true, index: true, references: { model: "organization", field: "id", onDelete: "cascade" } },
+          createdAt: { type: "date", required: true },
+          updatedAt: { type: "date", onUpdate: true },
+        },
+      },
+      teamMember: {
+        fields: {
+          teamId: { type: "string", required: true, index: true, references: { model: "team", field: "id", onDelete: "cascade" } },
+          userId: { type: "string", required: true, index: true, references: { model: "user", field: "id", onDelete: "cascade" } },
+          membershipKey: { type: "string", unique: true },
+          createdAt: { type: "date" },
+        },
+      },
+    },
+  },
+  "organization.dynamicAccessControl": {
+    tables: {
+      organizationRole: {
+        fields: {
+          organizationId: { type: "string", required: true, index: true, references: { model: "organization", field: "id", onDelete: "cascade" } },
+          role: { type: "string", required: true, index: true },
+          permission: { type: "string", required: true },
+          createdAt: { type: "date", required: true, defaultValue: "now" },
+          updatedAt: { type: "date", onUpdate: true },
+        },
+      },
+    },
+  },
   phoneNumber: { fields: { user: { phoneNumber: { type: "string", unique: true }, phoneNumberVerified: { type: "boolean" } } } },
   stripe: {
     fields: { user: { stripeCustomerId: { type: "string" } }, organization: { stripeCustomerId: { type: "string" } } },
@@ -389,12 +427,14 @@ export type AuthPluginSchemas = typeof pluginSchemas
  */
 export const authPluginSchemas: Readonly<Record<AuthSchemaPlugin, AuthPluginSchema>> = pluginSchemas
 
+type AuthPluginTableName = { [K in AuthSchemaPlugin]: AuthPluginSchemas[K] extends { tables: infer T } ? keyof T : never }[AuthSchemaPlugin]
+
 /** What an Auth Definition adds to the tables of `authDatabase()`. The Auth Vite plugin reads it from the Definition. */
 export interface AuthSchemaOptions {
   /** The plugins that the Definition imports. */
   plugins?: readonly AuthSchemaPlugin[]
-  /** The `additionalFields` of each core model, by the key that Better Auth's adapter reads. */
-  additionalFields?: Partial<Record<AuthCoreModel, Readonly<Record<string, AuthTableField>>>>
+  /** Extra columns on the tables that Auth generates, by the key that Better Auth reads. */
+  additionalFields?: Partial<Record<AuthTableName | AuthPluginTableName, Readonly<Record<string, AuthTableField>>>>
   /**
    * `advanced.database.generateId` of the Definition, when it is `"uuid"`. On Postgres, each `id` and each column that
    * references one is `uuid`, and the database makes the ID. SQLite has no uuid type, so its columns stay text.

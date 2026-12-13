@@ -4,7 +4,7 @@
 
 ## The server
 
-Put one definition in `server/sync/<name>.ts`. In a ViteHub app, the folder turns Sync on, and the Database with it.
+Put one definition in `server/sync/<name>.ts`. In a ViteHub app, this file turns on Sync and Database. Sync ignores subfolders, declarations, tests, and spec files.
 
 ```ts fragment
 // server/sync/todos.ts

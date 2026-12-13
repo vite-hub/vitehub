@@ -2,6 +2,7 @@ import { commentsClientDiagnostics } from "./client-diagnostics.ts"
 import { createOutbox } from "./client-outbox.ts"
 import { appCommentsBase } from "./api-can.ts"
 import { readCommentsGuest } from "./guest.ts"
+import { matchesCommentQuery } from "./operations-core/list-query.ts"
 import { createRestTransport } from "./rest-transport.ts"
 
 import type {
@@ -127,23 +128,14 @@ export function createCommentsClient(options: CommentsClientOptions = {}): Comme
   const notify = (): void => {
     for (const listener of listeners) listener()
   }
-  const matchesQuery = (thread: CommentThread, waiting = false): boolean => {
-    const user = options.user
-    if (query.subject && (thread.subject.kind !== query.subject.kind || thread.subject.id !== query.subject.id)) return false
-    if (query.subjectKind !== undefined && thread.subject.kind !== query.subjectKind) return false
-    if (query.page !== undefined && (thread.subject.kind !== "page" || thread.subject.id !== query.page)) return false
-    if (query.revision && (thread.revision === undefined || thread.revision > query.revision.lte)) return false
-    if (query.status && thread.status !== query.status) return false
-    if (user && query.mine && thread.author.id !== user.id) return false
-    if (user && query.mentions && !thread.messages.some(message => message.mentions.includes(user.id))) return false
-    if (waiting) return !(query.mentions && !user)
-    if (transportOwnsMembership() && !listed.has(thread.id)) return false
-    return true
-  }
   const publish = (): void => {
     const stored = [...byId.values()]
     const { server, local } = outbox ? outbox.overlay(stored) : { server: stored, local: [] }
-    threads = [...server.filter(thread => matchesQuery(thread)).sort((a, b) => a.n - b.n), ...local.filter(thread => matchesQuery(thread, true))]
+    const listedOnly = transportOwnsMembership()
+    const confirmed = server.filter(thread => (!listedOnly || listed.has(thread.id)) && matchesCommentQuery(thread, query, options.user))
+    const draftQuery = query.before ? { ...query, before: undefined } : query
+    const drafts = query.mentions && !options.user ? [] : local.filter(thread => matchesCommentQuery(thread, draftQuery, options.user))
+    threads = [...confirmed.sort((a, b) => a.n - b.n), ...drafts]
     notify()
   }
   const upsert = (thread: CommentThread): CommentThread => {
