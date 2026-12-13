@@ -511,7 +511,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     if (appliedCrops) record.crops = appliedCrops.crops
     if (previous) await context.clearDerived(object.pathname)
     await writeRecord(record)
-    if (!await readJson(hashPath(analysis.hash))) await writeJson(hashPath(analysis.hash), { pathname: record.pathname })
+    if (dedupe || !await readJson(hashPath(analysis.hash))) await writeJson(hashPath(analysis.hash), { pathname: record.pathname })
     for (const replacement of appliedCrops?.removed ?? []) await removeReplacement(replacement)
     if (previous?.hash && previous.hash !== analysis.hash) {
       const entry = await readJson(hashPath(previous.hash))
