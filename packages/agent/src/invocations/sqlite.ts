@@ -7,6 +7,7 @@ import { searchableAgentInvocationText } from "./search.ts"
 import { observationRecordProjection } from "./observation-projection.ts"
 import { observationRowChanges, parsedObservation } from "./observation-rows.ts"
 import { sqlTrimWhitespace } from "./sql-whitespace.ts"
+import { storedRecord } from "./stored-record.ts"
 
 import type {
   AgentInvocationGetOptions,
@@ -123,11 +124,6 @@ function deserializeSummary(value: unknown, cursor: unknown): AgentInvocationSum
   if (!record) return
   const { observations: _observations, ...summary } = record
   return { ...summary, cursor: String(cursor) }
-}
-
-function storedRecord(record: AgentInvocationRecord): Omit<AgentInvocationRecord, "cursor"> {
-  const { cursor: _cursor, ...stored } = record
-  return stored
 }
 
 function capabilityIdsProjection(table: string) {
