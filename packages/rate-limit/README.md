@@ -83,6 +83,8 @@ export default defineConfig({
 });
 ```
 
+In Nuxt, the managed plugin scans the active Nitro server directories in order, including `nitro.scanDirs`. Rate Limit's `scanDirs` adds folders. An explicit `projectRoot` selects a project tree instead. Plain Vite scans the project tree by default.
+
 Then require a budget before expensive work:
 
 ```ts fragment
