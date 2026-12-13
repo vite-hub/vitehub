@@ -3,7 +3,7 @@ title: Capabilities
 description: Give an Agent the tools and behavior it needs, without full access to your server.
 navigation.title: Capabilities
 navigation.order: 21
-navigation.group: Instructions and tools
+navigation.group: Capabilities
 icon: i-lucide-blocks
 navigation.kind: Concept
 ---

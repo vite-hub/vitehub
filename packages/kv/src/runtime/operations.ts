@@ -4,6 +4,7 @@ import { normalizeKey } from "unstorage"
 import { redactInspectionText } from "@vite-hub/internal/inspect"
 import { kv } from "@vite-hub/kv"
 
+import { cloudflareKVLimits, cloudflareTTLSeconds } from "./cloudflare-kv-limits.ts"
 import { inspectKVValue, kvValueType } from "./inspect-value.ts"
 
 import { previewKVValue } from "./preview.ts"
@@ -151,13 +152,16 @@ export function listKVDevStores(): KVDevStore[] {
   return resolvedStores(kvConfig)
 }
 
-function ttlNotice(driver: KVDriver, ttl: number): string | undefined {
-  if (driver === "upstash" && Math.ceil(ttl) !== ttl) return `Upstash rounds the TTL up to ${Math.ceil(ttl)} seconds.`
-  if (driver === "cloudflare") {
-    const effectiveTTL = Math.max(60, Math.ceil(ttl))
-    if (ttl < 60) return "Cloudflare KV raises a TTL below 60 seconds to 60 seconds."
-    if (effectiveTTL !== ttl) return `Cloudflare KV rounds the TTL up to ${effectiveTTL} seconds.`
+function writeExpiry(driver: KVDriver, requested?: number): Pick<KVDevSetResult, "ttl" | "notice"> {
+  if (requested === undefined) return {}
+  if (driver === "upstash" && requested < 1) throw kvErrorDiagnostics.KV_INVALID_INPUT({ problem: "ttl" })
+  const ttl = driver === "cloudflare" ? cloudflareTTLSeconds(requested) : driver === "upstash" ? Math.ceil(requested) : requested
+  if (ttl === requested) return { ttl }
+  if (driver === "cloudflare" && requested < cloudflareKVLimits.minExpirationTtl) {
+    return { ttl, notice: `Cloudflare KV raises a TTL below ${ttl} seconds to ${ttl} seconds.` }
   }
+  const provider = driver === "cloudflare" ? "Cloudflare KV" : "Upstash"
+  return { ttl, notice: `${provider} rounds the TTL up to ${ttl} seconds.` }
 }
 
 function selectStore(stores: readonly KVDevStore[], name = "default"): { driver: KVDriver, name: string, storage: KVStorage } {
@@ -250,20 +254,16 @@ async function runOperation(operation: KVDevOperation, input: KVOperationInput, 
       const key = requireKey(operation, input)
       requireWritableKey(operation, key)
       if (input.value === undefined) throw kvErrorDiagnostics.KV_INVALID_INPUT({ problem: "value" })
-      if (selected.driver === "upstash" && input.ttl !== undefined && input.ttl < 1) throw kvErrorDiagnostics.KV_INVALID_INPUT({ problem: "ttl" })
+      const expiry = writeExpiry(selected.driver, input.ttl)
       const existed = unwrap(await selected.storage.has(key))
-      const ttl = input.ttl === undefined ? undefined : selected.driver === "cloudflare" ? Math.max(60, Math.ceil(input.ttl)) : selected.driver === "upstash" ? Math.ceil(input.ttl) : input.ttl
-      unwrap(await selected.storage.set(key, input.value, ttl === undefined ? undefined : { ttl: `${ttl}s` }))
-      const notice = input.ttl ? ttlNotice(selected.driver, input.ttl) : undefined
-      const result: KVDevSetResult = {
+      unwrap(await selected.storage.set(key, input.value, expiry.ttl === undefined ? undefined : { ttl: `${expiry.ttl}s` }))
+      return {
+        ...expiry,
         created: !existed,
         key,
         store: selected.name,
         type: kvValueType(input.value),
       }
-      if (notice) result.notice = notice
-      if (ttl) result.ttl = ttl
-      return result
     }
     case "delete": {
       const key = requireKey(operation, input)
