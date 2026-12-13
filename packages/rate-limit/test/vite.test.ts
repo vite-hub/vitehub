@@ -2,8 +2,9 @@ import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { resolveConfig } from "vite"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { VITEHUB_DEPLOYMENT_HOST, VITEHUB_FEATURES } from "@vite-hub/internal/build/vite"
+import { VITEHUB_DEPLOYMENT_HOST, VITEHUB_FEATURES, VITEHUB_NITRO_SCAN_DIRS } from "@vite-hub/internal/build/vite"
 
 import { getCloudflareRateLimitBindingName } from "../src/integrations/cloudflare.ts"
 import { hubRateLimit, inspectRateLimitDefinitions } from "../src/vite.ts"
@@ -43,6 +44,28 @@ describe("hubRateLimit", () => {
     const definitions = inspectRateLimitDefinitions({ projectRoot: root, rootDir: root })
     expect(definitions.map(definition => definition.name)).toEqual(["upload"])
     expect(definitions[0]?.fields).not.toContainEqual(expect.objectContaining({ label: "Counter" }))
+  })
+
+  it("uses the active Nuxt server directories and extra scan directories for output and inspection", async () => {
+    const workspace = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-layers-"))
+    roots.push(workspace)
+    const root = join(workspace, "app")
+    const layer = join(workspace, "layer/backend")
+    const server = join(root, "api")
+    const extra = join(workspace, "rules")
+    for (const directory of [server, layer, extra]) await mkdir(directory, { recursive: true })
+    await writeFile(join(root, "package.json"), "{}")
+    await writeCloudflareDeclaration(layer)
+    await writeFile(join(server, "job.ts"), 'import { useRateLimit } from "vite-hub/rate-limit"\nuseRateLimit("upload")')
+    await writeFile(join(extra, "share.ts"), 'import { useRateLimit } from "vite-hub/rate-limit"\nuseRateLimit("share", { limit: 1, window: "1m" })')
+    const plugin = hubRateLimit({ driver: "memory", scanDirs: ["../rules", server] })
+    const input = { configFile: false as const, plugins: [plugin], root, [VITEHUB_NITRO_SCAN_DIRS]: [server, layer] }
+    const config = await resolveConfig(input, "serve")
+    const names = ["share", "upload"]
+    const manifest = JSON.parse(await readFile(join(root, ".vitehub/rate-limit/manifest.json"), "utf8"))
+    expect(manifest.rateLimits.map(({ name }: { name: string }) => name)).toEqual(names)
+    const inspection = await plugin.api.getInspectionOptions(config)
+    expect(inspectRateLimitDefinitions({ projectRoot: root, ...inspection }).map(entry => entry.name)).toEqual(names)
   })
 
   it("writes generated files at the project root when Vite runs from app/", async () => {
