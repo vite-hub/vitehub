@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 
 import { createEmail } from "../src/client.ts"
+import { createMemoryEmailDriver } from "../src/test.ts"
 import { resendCapabilities, smtpCapabilities } from "../src/capabilities.ts"
 
 import type { EmailCapabilities } from "../src/capabilities.ts"
@@ -61,6 +62,42 @@ describe("send options", () => {
     expect(error?.code).toBe("EMAIL_TIMEOUT")
     expect(error?.retryable).toBe(true)
     expect(driver.signals).toEqual([])
+  })
+
+  it.each([
+    ["send", "factory"],
+    ["send", "initializer"],
+    ["sendBatch", "factory"],
+    ["sendBatch", "initializer"],
+  ])("stops %s when the synchronous %s reaches the deadline before the timer fires", async (method, stage) => {
+    vi.useFakeTimers({ toFake: ["performance"] })
+    try {
+      const driver = createMemoryEmailDriver()
+      const initialize = vi.fn(() => {
+        if (stage === "initializer") vi.advanceTimersByTime(10)
+      })
+      const client = createEmail({
+        driver: () => {
+          if (stage === "factory") vi.advanceTimersByTime(10)
+          return { ...driver, initialize }
+        },
+      })
+      const timeout = { code: "EMAIL_TIMEOUT", retryable: true }
+      if (method === "send") {
+        await expect(client.send(message, { timeout: "10ms" })).resolves.toMatchObject([timeout, undefined])
+      }
+      else {
+        await expect(client.sendBatch([message], { timeout: "10ms" })).resolves.toMatchObject({
+          created: [],
+          errors: [{ index: 0, error: timeout }],
+        })
+      }
+      expect(initialize).toHaveBeenCalledTimes(stage === "factory" ? 0 : 1)
+      expect(driver.messages).toEqual([])
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 
   it("does not run the driver factory when the signal is already aborted", async () => {

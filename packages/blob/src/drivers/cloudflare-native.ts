@@ -77,9 +77,13 @@ export function getOptionalBucket(options: ResolvedCloudflareR2BlobStoreConfig):
     || (Object.hasOwn(globalThis, options.binding) ? (globalThis as Record<string, unknown>)[options.binding] as R2BucketLike | undefined : undefined)
 }
 
+function isWorkerd(): boolean {
+  return typeof Reflect.get(globalThis, "WebSocketPair") === "function" || globalThis.navigator?.userAgent === "Cloudflare-Workers"
+}
+
 export function getCloudflareDevFallback(options: ResolvedCloudflareR2BlobStoreConfig): ResolvedFsBlobStoreConfig | undefined {
   if (!options.localFallback || getOptionalBucket(options)) return undefined
-  if (globalThis.navigator?.userAgent === "Cloudflare-Workers") {
+  if (isWorkerd()) {
     throw blobErrorDiagnostics.BLOB_R2_BINDING_MISSING({ message: `R2 binding "${options.binding}" not found in the dev runner. Add a local R2 binding or use the Node dev runner for the filesystem fallback.` })
   }
   return options.localFallback
@@ -267,7 +271,8 @@ export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): Blob
       const bucket = getBucket(options)
       const source = await bucket.get(from)
       if (!source) return null
-      return mapObject(await bucket.put(to, source.body ?? await readArrayBuffer(source), {
+      const stream = isWorkerd() ? source.body : undefined
+      return mapObject(await bucket.put(to, stream ?? await readArrayBuffer(source), {
         customMetadata: source.customMetadata,
         httpMetadata: source.httpMetadata,
       }))

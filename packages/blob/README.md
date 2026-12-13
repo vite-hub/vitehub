@@ -57,7 +57,7 @@ export default defineConfig({
 
 To write a `ReadableStream` with no known length to R2 through its binding, such as a compressed or transformed stream, pass its exact byte length as `contentLength`. A Worker streams the bytes to R2. The Node dev runner buffers the upload in memory before writing it to the emulated binding. A stream of another length stores nothing and returns `BLOB_OPERATION_FAILED` with `BLOB_PUT_STREAM_INVALID` in `cause`.
 
-`blob.copy(from, to, { overwrite? })` copies a file in the same store with its content type, cache control, and metadata, and returns the new `BlobObject`. A missing source returns `BLOB_NOT_FOUND`, and a file at `to` returns `BLOB_CONFLICT` unless `overwrite` is `true`. S3-compatible stores and Vercel Blob copy on the server, `fs` copies the file, R2 streams the object from the binding, and Netlify Blobs reads and writes it.
+`blob.copy(from, to, { overwrite? })` copies a file in the same store with its content type, cache control, and metadata, and returns the new `BlobObject`. A missing source returns `BLOB_NOT_FOUND`, and a file at `to` returns `BLOB_CONFLICT` unless `overwrite` is `true`. S3-compatible stores and Vercel Blob copy on the server. With an R2 binding, a Worker streams the object directly. The Node dev runner reads the object into memory before writing it to the emulated R2 binding. The `fs` driver copies the file. Netlify Blobs reads and writes it.
 
 ## Vite Integration
 
