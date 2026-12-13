@@ -164,7 +164,7 @@ async function linkTrustedPublisher(name) {
   await trustApi("POST", name, "", [{
     type: "github",
     claims: { repository: trust.repository, workflow_ref: { file: trust.file }, environment: trust.environment },
-    permissions: ["createPackage", "createStagedPackage"],
+    permissions: ["createPackage"],
   }])
 }
 

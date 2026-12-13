@@ -307,6 +307,8 @@ An organization owner must allow GitHub Actions to create and approve pull reque
 
 Before releasing, check in npm package settings that each public package trusts `vite-hub/vitehub` with workflow `release.yml`, environment `npm-release`, and **Allow npm publish** enabled. As a package maintainer signed in with `npm login`, you can run `node .github/scripts/claim-npm-packages.mjs <package>` to check and repair the trusted publisher, including its direct-publish permission (`createPackage`). Pass the package name to limit the script to that package; without names it checks all publishable packages. For a missing package it reserves the name as `0.0.0-claim` under the `claim` dist-tag before setting up trust. Never publish the release version by hand to reserve a name.
 
+The script requests only direct publishing (`createPackage`) when it creates a trusted publisher. [npm always allows trusted publishers to run `npm stage publish`](https://docs.npmjs.com/trusted-publishers/). If npm also reports `createStagedPackage`, keep the existing publisher.
+
 ### Recover a failed npm publication
 
 Do not move, delete, or create again a release tag. The publish job stops when the tag does not point to the verified commit. Recover from the same tag:

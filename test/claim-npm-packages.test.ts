@@ -10,7 +10,7 @@ const trustUrl = `https://registry.npmjs.org/-/package/${name.replace("/", "%2f"
 const release = {
   type: "github",
   claims: { repository: "vite-hub/vitehub", workflow_ref: { file: "release.yml" }, environment: "npm-release" },
-  permissions: ["createPackage", "createStagedPackage"],
+  permissions: ["createPackage"],
 }
 const argv = process.argv
 
@@ -31,7 +31,10 @@ function run() {
   return import("../.github/scripts/claim-npm-packages.mjs")
 }
 
-it("resumes trust setup without publishing again or replacing an existing publisher", async () => {
+it.each([
+  { name: "direct publishing", permissions: release.permissions },
+  { name: "direct publishing and staging", permissions: ["createPackage", "createStagedPackage"] },
+])("resumes setup without republishing or replacing a publisher that allows $name", async ({ permissions }) => {
   let published = false
   let attempts = 0
   npm.mockImplementation((command, args) => {
@@ -53,7 +56,7 @@ it("resumes trust setup without publishing again or replacing an existing publis
   const registry = vi.fn(async (url: string, options?: RequestInit) => {
     if (url === `https://registry.npmjs.org/${encodeURIComponent(name)}`) return new Response(null, { status: 404 })
     expect(url).toBe(trustUrl)
-    if (options?.method === "GET") return Response.json(attempts === 2 ? release : [])
+    if (options?.method === "GET") return Response.json(attempts === 2 ? { ...release, permissions } : [])
     expect(options?.method).toBe("POST")
     expect(options?.body).toBe(JSON.stringify([release]))
     return new Response(null, { status: ++attempts === 1 ? 503 : 204 })
