@@ -8,8 +8,11 @@
     "example": {
       "type": ["object", "null"],
       "additionalProperties": false,
-      "required": ["language", "code"],
+      "required": ["demo", "primitive", "result", "language", "code"],
       "properties": {
+        "demo": { "enum": ["etag", null] },
+        "primitive": { "type": "string" },
+        "result": { "type": "string" },
         "language": { "enum": ["ts", "sh"] },
         "code": { "type": "string" }
       }

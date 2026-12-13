@@ -368,10 +368,13 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     return status === "ready" && !isComplete() ? "loading" : status
   }
 
+  function settlePending(): void {
+    if (pending.size) settleHandles(pending, writes, confirmed, new Set(local.map(write => write.id)), meta?.key)
+  }
+
   function publish(): void {
     dirty = true
     baseDirty = true
-    if (pending.size) settleHandles(pending, writes, confirmed, new Set(local.map(write => write.id)), meta?.key)
     for (const listener of listeners) listener()
     changePage()
   }
@@ -592,6 +595,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       writes = [...writes, ...stored.filter(write => !known.has(write.id))]
       if (stored.some(write => isProvisionalAccount(write.account))) wantPull = true
       version++
+      settlePending()
       publish()
       environment.post({ type: "change", id })
       void schedule()
@@ -659,6 +663,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     writes = applyQueueChange(writes, change, result)
     settleParked(writes, confirmed, meta)
     version++
+    settlePending()
     followGeneration()
     publish()
     environment.post({ type: "change", id })
@@ -688,6 +693,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       loaded = true
       if (status === "idle") status = "loading"
       version++
+      settlePending()
       followGeneration()
       publish()
       return
