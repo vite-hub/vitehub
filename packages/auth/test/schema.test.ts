@@ -137,6 +137,8 @@ describe("Auth tables", () => {
     anonymous: () => anonymous(),
     apiKey: () => apiKey(),
     lastLoginMethod: () => lastLoginMethod({ storeInDatabase: true }),
+    "organization.teams": () => organization({ teams: { enabled: true } }),
+    "organization.dynamicAccessControl": () => organization({ dynamicAccessControl: { enabled: true } }),
     phoneNumber: () => phoneNumber(),
     stripe: () => stripe({ stripeClient: new Stripe("sk_test_vitehub"), stripeWebhookSecret: "whsec_vitehub", subscription: { enabled: true, plans: [] }, organization: { enabled: true } }),
     twoFactor: () => twoFactor(),
@@ -144,7 +146,7 @@ describe("Auth tables", () => {
   }
 
   it.each(Object.keys(pluginFactories) as AuthSchemaPlugin[])("match Better Auth's tables and columns for %s()", (plugin) => {
-    const core = betterAuthTables({})
+    const core = betterAuthTables(plugin.startsWith("organization.") ? { plugins: [organization()] } : {})
     const expected = betterAuthTables({ plugins: [pluginFactories[plugin]()] })
     if (plugin === "apiKey") {
       const apikey = expected.apikey!
@@ -164,7 +166,7 @@ describe("Auth tables", () => {
       }
     }
     const schema = authPluginSchemas[plugin]
-    expect(normalized(schema.tables ?? {})).toEqual(normalized(tables))
+    expect(normalized(schema?.tables ?? {})).toEqual(normalized(tables))
     expect(JSON.parse(JSON.stringify(schema.fields ?? {}))).toEqual(JSON.parse(JSON.stringify(fields)))
   })
 

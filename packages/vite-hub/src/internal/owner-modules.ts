@@ -3,6 +3,8 @@ import { resolve } from "node:path"
 
 import { selectContentStorage } from "@vite-hub/internal/build/content-storage"
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { findDefinitionActivations } from "@vite-hub/internal/definition-catalog"
+import { featureDiscovery } from "@vite-hub/internal/features"
 import { findContentEntry } from "@vite-hub/source/vite"
 import { parseAst } from "vite"
 
@@ -114,21 +116,7 @@ export const ownerModules = {
   workspaceVite,
 }
 
-function findServerEntry(projectRoot: string, serverDirs: readonly string[] | undefined, name: string): string | undefined {
-  for (const directory of serverDirs ?? ["server"]) {
-    for (const extension of [".ts", ".mts", ".cts", ".js", ".mjs", ".cjs"]) {
-      const file = resolve(projectRoot, directory, `${name}${extension}`)
-      if (existsSync(file)) return file
-    }
-  }
-}
-
-/** Whether the app has a `server/forms/` folder. Forms then needs its package. */
-export function hasFormsDirectory(projectRoot: string, serverDirs: readonly string[] | undefined): boolean {
-  return (serverDirs ?? ["server"]).some(directory => existsSync(resolve(projectRoot, directory, "forms")))
-}
-
-/** Whether the app has a `server/sync/` folder. Sync then needs its package. */
+/** Whether the app has a `server/sync/` folder. The Nuxt module then imports `useSync`. */
 export function hasSyncDirectory(projectRoot: string, serverDirs: readonly string[] | undefined): boolean {
   return (serverDirs ?? ["server"]).some(directory => existsSync(resolve(projectRoot, directory, "sync")))
 }
@@ -138,21 +126,16 @@ export function hasEventsDirectory(projectRoot: string, serverDirs: readonly str
   return (serverDirs ?? ["server"]).some(directory => existsSync(resolve(projectRoot, directory, "events")))
 }
 
-/** Whether the app has a `server/webhooks/` folder. Webhooks then needs its package. */
-export function hasWebhooksDirectory(projectRoot: string, serverDirs: readonly string[] | undefined): boolean {
-  return (serverDirs ?? ["server"]).some(directory => existsSync(resolve(projectRoot, directory, "webhooks")))
-}
-
 function asResolvedViteHubConfig<T extends object>(config: T): T & { [VITEHUB_PROJECT_ROOT]?: string, [VITEHUB_SERVER_DIRS]?: string[] } {
   // SAFETY: The resolved config keeps ViteHub's shared keys from the config hook.
   return config as T & { [VITEHUB_PROJECT_ROOT]?: string, [VITEHUB_SERVER_DIRS]?: string[] }
 }
 
 /**
- * Comments, Forms, Sync, Webhooks, and Content are on when the app has `server/comments.ts`, `server/forms/`,
- * `server/sync/`, `server/webhooks/`, or `server/content.ts`. A `server/content.ts` whose `defineContent()` has
- * `collections` and no `workspace` also needs `@vite-hub/cms`, which adds the default store. This plugin fails the build
- * when such a file exists but its package is not installed.
+ * Comments, Forms, Sync, Webhooks, and Content are on when the app has `server/comments.ts`, a Definition file directly
+ * in `server/forms/`, `server/sync/`, or `server/webhooks/`, or `server/content.ts`, as the owner packages read them. A
+ * `server/content.ts` whose `defineContent()` has `collections` and no `workspace` also needs `@vite-hub/cms`, which
+ * adds the default store. This plugin fails the build when such a file exists but its package is not installed.
  */
 export function optionalOwnerEntriesPlugin(options: { database?: boolean } = {}): Plugin {
   return {
@@ -163,13 +146,14 @@ export function optionalOwnerEntriesPlugin(options: { database?: boolean } = {})
       const serverDirs = viteConfig[VITEHUB_SERVER_DIRS]
       const content = await findContentEntry({ projectRoot, serverDirs: serverDirs?.slice() })
       const features: OptionalFeature[] = []
-      if (findServerEntry(projectRoot, serverDirs, "comments")) features.push("comments", "database")
-      if (hasFormsDirectory(projectRoot, serverDirs)) {
+      const has = (id: "comments" | "forms" | "sync" | "webhooks") => findDefinitionActivations(featureDiscovery(id), projectRoot, serverDirs ?? ["server"]).length > 0
+      if (has("comments")) features.push("comments", "database")
+      if (has("forms")) {
         features.push("forms")
         if (options.database !== false) features.push("database")
       }
-      if (hasSyncDirectory(projectRoot, serverDirs)) features.push("sync", "database")
-      if (hasWebhooksDirectory(projectRoot, serverDirs)) features.push("webhooks")
+      if (has("sync")) features.push("sync", "database")
+      if (has("webhooks")) features.push("webhooks")
       if (hasEventsDirectory(projectRoot, serverDirs)) features.push("database")
       if (content) {
         features.push("content")
@@ -191,7 +175,7 @@ export function commentsOffPlugin(): Plugin {
     configResolved(config) {
       const viteConfig = asResolvedViteHubConfig(config)
       const projectRoot = viteConfig[VITEHUB_PROJECT_ROOT] ? resolve(viteConfig[VITEHUB_PROJECT_ROOT]) : resolveViteHubProjectRoot(config.root)
-      const file = findServerEntry(projectRoot, viteConfig[VITEHUB_SERVER_DIRS], "comments")
+      const file = findDefinitionActivations(featureDiscovery("comments"), projectRoot, viteConfig[VITEHUB_SERVER_DIRS] ?? ["server"])[0]
       if (file) throw viteHubErrorDiagnostics.VITE_HUB_B0019({ message: `[vitehub] \`comments: false\` turns Comments off, but the app has ${file}. Remove the file, or remove \`comments: false\`.` })
     },
   }
