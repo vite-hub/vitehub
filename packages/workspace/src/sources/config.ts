@@ -507,13 +507,14 @@ function applyWorkspaceBinding(source: WorkspaceSource, input: WorkspaceSourceIn
   return next
 }
 
-function copyDefinedWorkspaceBindingOption<TKey extends "cache" | "materialize" | "mount" | "probeKeys" | "skills" | "sync" | "validate">(
+export function copyDefinedWorkspaceBindingOption<TKey extends "cache" | "materialize" | "mount" | "probeKeys" | "skills" | "sync" | "validate">(
   target: WorkspaceSource,
   input: Record<string, unknown>,
   key: TKey,
 ) {
-  if (Object.hasOwn(input, key) && input[key] !== undefined) {
-    target[key] = input[key] as never
+  const value = ownSourceOption(input, key)
+  if (value !== undefined) {
+    Object.assign(target, { [key]: value })
   }
 }
 

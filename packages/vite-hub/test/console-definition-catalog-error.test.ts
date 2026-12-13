@@ -1,53 +1,51 @@
 // @vitest-environment happy-dom
-import { flushPromises, mount } from "@vue/test-utils"
-import { defineComponent, h } from "vue"
+import { mount } from "@vue/test-utils"
 import { createMemoryHistory, createRouter } from "vue-router"
-import { expect, it, vi } from "vitest"
+import { assert, expect, it, onTestFinished, vi } from "vitest"
 
-vi.mock("../src/console/runtime/client/request", () => ({ requestConsole: vi.fn(async () => { throw new Error("The Console handler threw an error.") }) }))
-vi.mock("../src/console/runtime/client/sections", () => ({ loadConsoleNavigation: vi.fn(async () => undefined) }))
-vi.mock("../src/console/runtime/client/read-only", () => ({ isConsoleSectionReadOnly: vi.fn(async () => false) }))
-vi.mock("../src/console/runtime/components/console-frame.vue", () => ({ default: { template: "<div><slot /></div>" } }))
-vi.mock("../src/console/runtime/components/console-search.vue", () => ({ default: {} }))
-vi.mock("../src/console/runtime/components/console-state.vue", async () => {
-  const { defineComponent, h } = await import("vue")
-  return {
-    default: defineComponent({
-      props: { compact: Boolean, error: null, retry: Function, title: String },
-      setup: props => () => h("section", { "data-state": props.compact ? "compact" : "page" }, props.title),
-    }),
-  }
-})
-
+import { parseConsoleNavigation, seedConsoleNavigation } from "../src/console/runtime/client/sections"
+import ConsoleDashboardPanel from "../src/console/runtime/components/console-dashboard-panel.vue"
 import ConsoleDefinitions from "../src/console/runtime/components/console-definitions.vue"
+import { stubConsoleRpc } from "./support/console-fetch"
 
-const slot = { template: "<div><slot /></div>" }
-const UDashboardSidebar = defineComponent({
-  setup: (_props, { slots }) => () => h("aside", [slots.header?.({ collapsed: false }), slots.default?.({ collapsed: false })]),
-})
-
-it("shows a Definition catalog load failure in the page", async () => {
+it("shows a catalog failure in the page and loads the definitions on Try again", async () => {
+  seedConsoleNavigation("/sections", parseConsoleNavigation({ sections: ["workflows"] }))
+  const calls = stubConsoleRpc(
+    { ok: false, code: "STORAGE_ERROR", message: "Storage unavailable", status: 503 },
+    { ok: true, value: {
+      section: "workflows", kind: "definition-catalog",
+      definitions: [{ name: "digest", file: "server/workflows/digest.ts", source: "static", fields: [] }],
+    } },
+  )
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/workflows", component: {} }] })
   await router.push("/workflows")
   const wrapper = mount(ConsoleDefinitions, {
     global: {
       plugins: [router],
-      stubs: {
-        ConsolePageHeader: slot, UButton: true, UDashboardPanel: slot,
-        UDashboardSidebar, UIcon: true, ConsoleDialog: true, UTooltip: slot,
-      },
+      stubs: { Icon: true, ConsoleSearch: true, ConsolePageHeader: true },
     },
     props: {
       agentsBase: "/agents",
-      definitionsBase: "/definitions",
+      definitionsBase: "/_vitehub/api/definitions",
       details: { description: "Inspect Workflow Definitions.", icon: "i-lucide-git-branch", id: "workflows", label: "Workflows", view: { kind: "definition-catalog", notice: "" } },
       kvBase: "/kv",
       searchBase: "/search",
       sectionsBase: "/sections",
     },
   })
-  await flushPromises()
-  expect(wrapper.findAll("[data-state]").map(state => [state.attributes("data-state"), state.text()])).toEqual([["page", "Couldn't load Workflows"]])
-  expect(wrapper.find("[data-slot=empty]").exists()).toBe(false)
-  wrapper.unmount()
+  onTestFinished(() => wrapper.unmount())
+
+  const page = wrapper.getComponent(ConsoleDashboardPanel)
+  await vi.waitFor(() => expect(page.text()).toContain("Couldn't load Workflows"))
+  const alert = page.get('[role="alert"][data-slot="empty"]')
+  expect(alert.text()).toContain("Storage unavailable")
+  expect(wrapper.findAll('[role="alert"]')).toHaveLength(1)
+  expect(wrapper.findAll("[data-slot=empty]")).toHaveLength(1)
+  const retry = alert.findAll("button").find(button => button.text() === "Try again")
+  assert.isDefined(retry, "The page must offer Try again for a 503")
+  await retry.trigger("click")
+  await vi.waitFor(() => expect(page.text()).toContain("server/workflows/digest.ts"))
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  const request = { operation: "definitions.list", input: { section: "workflows" } }
+  expect(calls).toEqual([request, request])
 })
