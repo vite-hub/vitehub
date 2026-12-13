@@ -220,22 +220,24 @@ async function copyStream(reader: ReadableStreamDefaultReader<unknown>, expected
 async function withKnownLength<T>(body: BlobPutBody, putOptions: BlobPutOptions, run: (value: BlobPutBody) => Promise<T>): Promise<T> {
   if (!(body instanceof ReadableStream)) return await run(body)
   const length = parseContentLength(putOptions.contentLength)
-  const ctor: unknown = length === undefined ? undefined : Reflect.get(globalThis, "FixedLengthStream")
-  if (length === undefined || typeof ctor !== "function") return await run(body)
+  if (length === undefined) return await run(body)
   const reader = body.getReader()
   if (length === 0) {
     await copyStream(reader, 0)
     return await run(new Uint8Array(0))
   }
+  const ctor: unknown = Reflect.get(globalThis, "FixedLengthStream")
   // SAFETY: workerd exposes FixedLengthStream as a TransformStream constructor taking the byte length.
-  const fixed = new (ctor as FixedLengthStreamCtor)(length)
-  void copyStream(reader, length, fixed.writable)
+  const fixed = typeof ctor === "function" ? new (ctor as FixedLengthStreamCtor)(length) : undefined
+  const stream = fixed ?? new TransformStream<unknown, Uint8Array>()
+  void copyStream(reader, length, stream.writable)
   try {
-    return await run(fixed.readable)
+    if (fixed) return await run(fixed.readable)
+    return await run(await new Response(stream.readable).arrayBuffer())
   }
   finally {
     void ignoreCleanup(reader.cancel())
-    void ignoreCleanup(fixed.readable.cancel())
+    void ignoreCleanup(stream.readable.cancel())
   }
 }
 
