@@ -49,7 +49,9 @@ function addressedRequest(request: Request): Request {
     init.body = request.body
     init.duplex = "half"
   }
-  return new Request(request.url, init)
+  const addressed = new Request(request.url, init)
+  if ("context" in request) Object.assign(addressed, { context: request.context })
+  return addressed
 }
 
 type ApiInput = { headers?: ConstructorParameters<typeof Headers>[0], request?: Request } | undefined

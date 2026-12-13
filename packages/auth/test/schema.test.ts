@@ -137,6 +137,8 @@ describe("Auth tables", () => {
     anonymous: () => anonymous(),
     apiKey: () => apiKey(),
     lastLoginMethod: () => lastLoginMethod({ storeInDatabase: true }),
+    "organization.teams": () => organization({ teams: { enabled: true } }),
+    "organization.dynamicAccessControl": () => organization({ dynamicAccessControl: { enabled: true } }),
     phoneNumber: () => phoneNumber(),
     stripe: () => stripe({ stripeClient: new Stripe("sk_test_vitehub"), stripeWebhookSecret: "whsec_vitehub", subscription: { enabled: true, plans: [] }, organization: { enabled: true } }),
     twoFactor: () => twoFactor(),
@@ -144,7 +146,7 @@ describe("Auth tables", () => {
   }
 
   it.each(Object.keys(pluginFactories) as AuthSchemaPlugin[])("match Better Auth's tables and columns for %s()", (plugin) => {
-    const core = betterAuthTables({})
+    const core = betterAuthTables(plugin.startsWith("organization.") ? { plugins: [organization()] } : {})
     const expected = betterAuthTables({ plugins: [pluginFactories[plugin]()] })
     if (plugin === "apiKey") {
       const apikey = expected.apikey!
@@ -164,20 +166,27 @@ describe("Auth tables", () => {
       }
     }
     const schema = authPluginSchemas[plugin]
-    expect(normalized(schema.tables ?? {})).toEqual(normalized(tables))
+    expect(normalized(schema?.tables ?? {})).toEqual(normalized(tables))
     expect(JSON.parse(JSON.stringify(schema.fields ?? {}))).toEqual(JSON.parse(JSON.stringify(fields)))
   })
 
   it("builds the plugin tables and additional columns for both dialects", () => {
     const options = {
       plugins: ["apiKey", "stripe", "twoFactor"] as const satisfies AuthSchemaPlugin[],
-      additionalFields: { user: { login: { type: "string" } }, session: { device: { type: "string", index: true } } } as const,
+      additionalFields: {
+        user: { login: { type: "string" } },
+        session: { device: { type: "string", index: true } },
+        organization: { taxId: { type: "string" } },
+        twoFactor: { attempts: { type: "number" } },
+      } as const,
     }
     const sqlite = createAuthSqliteSchema(options)
     const postgres = createAuthPostgresSchema(options)
     type Model = keyof typeof sqlite & keyof typeof postgres
     for (const describe of [(model: Model) => getSqliteTableConfig(sqlite[model]), (model: Model) => getPostgresTableConfig(postgres[model])]) {
       expect(describe("apikey").name).toBe("apikey")
+      expect(describe("organization").columns.map(column => column.name)).toContain("tax_id")
+      expect(describe("twoFactor").columns.map(column => column.name)).toContain("attempts")
       expect(describe("twoFactor").name).toBe("two_factor")
       expect(describe("twoFactor").foreignKeys).toHaveLength(1)
       expect(describe("subscription").columns.map(column => column.name)).toContain("stripe_customer_id")

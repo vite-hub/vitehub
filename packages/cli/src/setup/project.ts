@@ -62,6 +62,12 @@ export interface SetupProject {
   installed: (name: string) => boolean
 }
 
+/** The root for suffix Definitions, which can be outside Nuxt's server directory. */
+export function setupDefinitionRoot(project: SetupProject): string {
+  const rootDir = project.config?.ok ? project.config.site.nuxt?.keys.rootDir : undefined
+  return rootDir?.kind === "literal" && typeof rootDir.value === "string" ? resolve(project.root, rootDir.value) : project.root
+}
+
 /**
  * The Nuxt releases that a `nuxt` range allows, as a semver range. A Nuxt 5 nightly counts as its release, so
  * `npm:nuxt-nightly@5.0.0-2611071848-2d8337c` is `5.0.0`. The `5x` channel tag of `nuxt-nightly` is `5.x`.

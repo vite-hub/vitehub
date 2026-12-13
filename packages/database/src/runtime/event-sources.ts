@@ -13,7 +13,7 @@ const sourceNamespace = "vitehub-event-sources"
 const relayNamespace = "vitehub-event-relay"
 
 export interface EventSources {
-  name(database: object): string | undefined
+  name(database: unknown): string | undefined
   open(name: string): Outbox | undefined
   configured(): boolean
 }

@@ -38,7 +38,7 @@ Read [README.md](README.md) for the purpose of this doc and its rules. Paths are
 
 **A request that the server sends to itself uses the page origin.** SSR `useFetch` and relative server requests start at `http://localhost`. `clientRequest` gives Auth the client request (`src/runtime-options.ts:278`), and the Nitro plugin that wraps the fetch entry must stay registered (`src/vite.ts:381`, #5122, #5417, `test/client-request.test.ts:99`). Without it, Auth reads the wrong cookie name and answers 401 on https.
 
-**A development server without an Auth URL builds Auth for each request origin** (`src/auth-instance.ts:121`, #5806, `test/request-log.test.ts:282`). A shared dev instance has no origin, so absolute links break.
+**A development server without an Auth URL builds Auth for each request origin** (`src/auth-instance.ts:121`, #5806, `test/request-log.test.ts:325`). A shared dev instance has no origin, so absolute links break.
 
 ## MCP tokens
 
@@ -49,6 +49,7 @@ Read [README.md](README.md) for the purpose of this doc and its rules. Paths are
 
 ## Easy to break
 
+- **The request logger in Better Auth hooks.** When `addressedRequest` replaces a request, keep its `context`. Evlog reads the logger from `ctx.request.context.log` (`src/client-address.ts:52-54`, #6946, `test/request-log.test.ts:68`).
 - **Exports of `#vitehub/auth/server`.** Each name that generated code imports must be in the module source (`src/vite.ts:214`, `test/vite.test.ts:155`, #5203). Declare its type as `export const x: typeof import(...).x` (`src/vite.ts:299`, #5201). TypeScript drops an `export ... from` with a file path (TS2439), and the importers get `any`.
 - **Virtual module ids for the browser.** A client module id has no `#` (`src/vite.ts:44`, #4610). The browser cuts the `/@id/` URL at `#`, so the client entry did not load.
 

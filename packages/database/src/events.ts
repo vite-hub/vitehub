@@ -34,7 +34,8 @@ export type HubEventName = keyof HubEvents & string
 
 const events = new WeakMap<object, Events>()
 
-function sourceName(database: object) {
+function sourceName(database: unknown) {
+  if (typeof database !== "object" || database === null) return
   if (database === lookup().db) return
   return Object.keys(databases).find(name => name !== "default" && databases[name]?.db === database)
 }
