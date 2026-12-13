@@ -44,7 +44,7 @@ Each harness Driver uses one route. Codex uses `codex` (OpenAI Responses), Claud
 
 `cloudflare()`, `emulate()`, and `typesafe()` serve no harness. The China regions of `moonshot()`, `zai()`, and `minimax()` use the same paths on their own domains. [Configure](/docs/gateways/configure#model-providers) lists them.
 
-`geminiDriver()` uses the [`gemini` route](/docs/gateways/configure#gemini-cli), which `google()`, `cliproxy()`, and `litellm()` serve. Antigravity, Cursor, Grok, Kiro, fx, Muse, and ACP agents take no gateway. They sign in to their own service, and `driver.gateway` fails with `AGENT_R0976`.
+`geminiDriver()` uses the [`gemini` route](/docs/gateways/configure#gemini-cli), which `google()`, `cliproxy()`, and `litellm()` serve. Antigravity, Cursor, Kiro, fx, Muse, and ACP agents take no gateway. They sign in to their own service, and `driver.gateway` fails with `AGENT_R0976`.
 
 `aiGatewayHarnessRoute(gateway, harness)` returns the route key that a preset gives a harness, or `undefined`.
 

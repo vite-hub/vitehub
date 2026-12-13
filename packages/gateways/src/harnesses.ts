@@ -14,7 +14,6 @@ export interface AiGatewayHarnessRoutes {
   "cursor": readonly []
   "fx": readonly []
   "gemini": readonly ["gemini"]
-  "grok": readonly []
   "kimi": readonly ["openai-compatible"]
   "kiro": readonly []
   "muse": readonly []
@@ -37,7 +36,6 @@ export const aiGatewayHarnessRoutes: Readonly<AiGatewayHarnessRoutes> = {
   "cursor": [],
   "fx": [],
   "gemini": ["gemini"],
-  "grok": [],
   "kimi": ["openai-compatible"],
   "kiro": [],
   "muse": [],
