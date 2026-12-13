@@ -11,7 +11,7 @@ import { requestConsole } from "./request"
 export interface ConsoleNavigation {
   /** Descriptors of the installed sections that owner packages contribute, keyed by section id. */
   contributions: Readonly<Record<ConsoleSectionId, ConsoleContributedSection>>
-  /** Names of the registered operations that run app code and that this access may run, such as `workflow.start`. */
+  /** Optional page actions and views available to this access, such as `workflow.start`. */
   operations: readonly string[]
   projectName?: string
   /** Installed sections that the access may only read. Their write actions are hidden. */

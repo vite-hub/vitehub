@@ -562,7 +562,7 @@ export function createReadonlyFs<Name extends WorkspaceLookupName>(
     exists: async (path) => {
       const normalized = normalizePath(path)
       return await ignoreMissingWorkspace(() => workspace.exists(normalized))
-        ?? (assets ? await assets.exists(normalized as WorkspaceAssetPath<Name>) : false)
+        || (assets ? await assets.exists(normalized as WorkspaceAssetPath<Name>) : false)
     },
     list: async (path, options) => {
       const normalized = path ? normalizeListPath(path) : ""

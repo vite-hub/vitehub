@@ -22,6 +22,6 @@
 @import "../registry/markdown-editor/markdown-editor.css";
 @import "./tokens.css";
 @import "./image.css";
-@import "./primitive-rail.css";
+@import "./primitive-rail-parts.css";
 @import "./collaboration.css";
 @import "./visually-hidden.css";

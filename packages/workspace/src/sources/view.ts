@@ -46,6 +46,7 @@ import type {
   WorkspaceSearchQuery,
   WorkspaceMaterializeSourcesProgressEvent,
   WorkspaceMaterializeSourcesResult,
+  WorkspaceSourceMaterializationStatus,
   WorkspaceRebaseOptions,
   WorkspaceStat,
   WorkspaceStore,
@@ -115,10 +116,10 @@ interface MaterializationState {
 }
 
 interface MaterializationProgressScope {
-  materialize(sourceKey: string): Promise<void>
+  materialize(sourceKey: string): Promise<WorkspaceSourceMaterializationStatus | undefined>
   state: MaterializationState
   selected: ReadonlySet<string>
-  started: ReadonlySet<string>
+  events: ReadonlyMap<string, WorkspaceMaterializeSourcesProgressEvent>
   active: boolean
   preview?: WorkspaceStore
 }
@@ -423,19 +424,19 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
       }
       const onProgress = options.onProgress
       const progressStorage = onProgress ? materializationProgressStorage() : undefined
-      const startedSources = new Set<string>()
+      const events = new Map<string, WorkspaceMaterializeSourcesProgressEvent>()
       const selectedKeys = new Set(selectedSources.map(source => source.key))
       const operationOptions = onProgress && progressStorage
         ? {
             ...options,
             async onProgress(event: WorkspaceMaterializeSourcesProgressEvent) {
-              startedSources.add(event.source)
+              events.set(event.source, event)
               const nestedBySource = new Map<string, Promise<WorkspaceMaterializeSourcesResult>>()
               const progressScope: MaterializationProgressScope = {
                 active: true,
                 state: materializationState,
                 selected: selectedKeys,
-                started: startedSources,
+                events,
                 async materialize(sourceKey) {
                   const preview = progressScope.preview ??= createMaterializationPreview(store)
                   let nested = nestedBySource.get(sourceKey)
@@ -444,7 +445,9 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
                     nestedBySource.set(sourceKey, nested)
                   }
                   try {
-                    if ((await nested).sources.some(source => source.status !== "ready")) nestedBySource.delete(sourceKey)
+                    const snapshot = (await nested).sources.find(entry => entry.source === sourceKey)
+                    if (snapshot?.status !== "ready") nestedBySource.delete(sourceKey)
+                    return snapshot
                   }
                   catch (error) {
                     nestedBySource.delete(sourceKey)
@@ -501,6 +504,12 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
     return await current
   }
 
+  function checkStartupRevision(snapshot: WorkspaceMaterializeSourcesProgressEvent | WorkspaceSourceMaterializationStatus | undefined) {
+    if ((snapshot?.status === "error" || snapshot?.status === "failed") && snapshot.revision?.immutable) {
+      throw workspaceError(`[vitehub] Failed to load ${snapshot.source} at revision ${snapshot.revision.id}: ${snapshot.error}`)
+    }
+  }
+
   async function ensureMaterialized(sourceKey: string, verifyRootOwnership = true, path?: SourceSnapshotScope): Promise<boolean> {
     const source = sources.find(item => item.key === sourceKey)
     if (!source) return true
@@ -510,7 +519,8 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
     const pending = pendingBySource.get(sourceKey)
     const progress = activeProgressScope()
     if (progress && (progress.selected.has(sourceKey) || pending)) {
-      if (!progress.started.has(sourceKey)) await progress.materialize(sourceKey)
+      const snapshot = progress.events.get(sourceKey) ?? await progress.materialize(sourceKey)
+      if (source.materialize === "startup") checkStartupRevision(snapshot)
       return false
     }
     if (pending?.fullSource) {
@@ -539,7 +549,8 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
     }
     const recovery = pendingBySource.get(sourceKey)
     if (recovery && recovery !== pending) return await ensureMaterialized(sourceKey, verifyRootOwnership, path)
-    await materializeSerialized({ sources: [sourceKey] })
+    const result = await materializeSerialized({ sources: [sourceKey] })
+    if (source.materialize === "startup") checkStartupRevision(result.sources.find(entry => entry.source === sourceKey))
     return false
   }
 

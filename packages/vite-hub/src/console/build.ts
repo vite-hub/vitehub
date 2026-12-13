@@ -10,6 +10,7 @@ import { insertConsoleSection } from "./runtime/sections.ts"
 import { servedSkillsConsoleSection } from "../skills/console.ts"
 import { findServedSkillsEntry } from "../skills/vite.ts"
 
+import type { ViteHubDefinitionSummary } from "@vite-hub/internal/inspect"
 import type { CollectedOperationContribution } from "@vite-hub/internal/operations"
 import type { OperationModuleResolution } from "@vite-hub/internal/operations-vite"
 import type { ConsoleSectionDiscoveryContext } from "./contributions.ts"
@@ -18,6 +19,23 @@ import type { ConsoleSectionId } from "./runtime/sections.ts"
 
 export type ConsoleAgentEntry = { handler: string; name: string }
 type ConsoleScheduleEntry = { handler: string; name: string }
+
+type DatabaseDiscovery = ConsoleSectionDiscoveryContext & { databaseDiscoveryRoot?: string, databaseImplicitDefault?: boolean }
+
+export function consoleDatabaseDefinitions(options: DatabaseDiscovery): Promise<ViteHubDefinitionSummary[]> {
+  return requireOptionalOwner(ownerModules.databaseVite, "database").inspectDatabaseDefinitions({
+    implicitDefault: options.databaseImplicitDefault,
+    plugins: options.plugins,
+    projectRoot: options.projectRoot,
+    rootDir: options.databaseDiscoveryRoot ?? options.discoveryRoot,
+    serverDirs: options.databaseDiscoveryRoot ? undefined : options.serverDirs,
+    viteRoot: options.discoveryRoot,
+  })
+}
+
+export function hasEventsDatabase(names: readonly string[]): boolean {
+  return names.length > 0 && requireOptionalOwner(ownerModules.databaseVite, "database").resolveDefaultDatabase(names).status === "resolved"
+}
 
 export interface ConsoleBuildCatalog {
   agents: readonly ConsoleAgentEntry[]
@@ -81,14 +99,7 @@ export async function discoverConsoleBuildCatalog(options: ConsoleSectionDiscove
   const content: Record<ConsoleSectionId, ConsoleSectionContent> = {}
   if (sections.includes("databases")) {
     content.databases = {
-      definitions: await requireOptionalOwner(ownerModules.databaseVite, "database").inspectDatabaseDefinitions({
-        implicitDefault: options.databaseImplicitDefault,
-        plugins: options.plugins,
-        projectRoot,
-        rootDir: options.databaseDiscoveryRoot ?? options.discoveryRoot,
-        serverDirs: options.databaseDiscoveryRoot ? undefined : serverDirs,
-        viteRoot: options.discoveryRoot,
-      }),
+      definitions: await consoleDatabaseDefinitions(options),
       kind: "definition-catalog",
     }
   }

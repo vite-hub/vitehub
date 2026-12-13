@@ -5025,6 +5025,126 @@
       ]
     },
     {
+      "name": "PrimitiveRail",
+      "entries": [
+        "./primitive-rail"
+      ],
+      "source": "src/components/primitive-rail.ts",
+      "props": [
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "events": [],
+      "slots": [
+        "default",
+        "footer",
+        "header"
+      ],
+      "dataSlots": [
+        "primitive-rail"
+      ],
+      "rootDataSlots": [
+        "primitive-rail"
+      ],
+      "dataAttributes": [
+        "data-dismissed",
+        "data-expanded"
+      ],
+      "types": [
+        "PrimitiveRailProps",
+        "PrimitiveRailSlots"
+      ]
+    },
+    {
+      "name": "PrimitiveRailGroup",
+      "entries": [
+        "./primitive-rail"
+      ],
+      "source": "src/components/primitive-rail.ts",
+      "props": [],
+      "events": [],
+      "slots": [
+        "default"
+      ],
+      "dataSlots": [
+        "primitive-rail-group"
+      ],
+      "rootDataSlots": [
+        "primitive-rail-group"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "PrimitiveRailGroupProps",
+        "PrimitiveRailGroupSlots"
+      ]
+    },
+    {
+      "name": "PrimitiveRailItem",
+      "entries": [
+        "./primitive-rail"
+      ],
+      "source": "src/components/primitive-rail.ts",
+      "props": [
+        {
+          "name": "current",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "events": [],
+      "slots": [
+        "default",
+        "label",
+        "render"
+      ],
+      "dataSlots": [
+        "primitive-rail-item"
+      ],
+      "rootDataSlots": [
+        "primitive-rail-item"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "PrimitiveRailItemProps",
+        "PrimitiveRailItemSlots"
+      ]
+    },
+    {
+      "name": "PrimitiveRailLayout",
+      "entries": [
+        "./primitive-rail"
+      ],
+      "source": "src/components/primitive-rail-layout.ts",
+      "props": [],
+      "events": [],
+      "slots": [
+        "default",
+        "rail",
+        "sidebar"
+      ],
+      "dataSlots": [
+        "primitive-rail-layout",
+        "primitive-rail-layout-content",
+        "primitive-rail-layout-sidebar"
+      ],
+      "rootDataSlots": [
+        "primitive-rail-layout"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "PrimitiveRailLayoutProps",
+        "PrimitiveRailLayoutSlots"
+      ]
+    },
+    {
       "name": "Progress",
       "entries": [
         "."

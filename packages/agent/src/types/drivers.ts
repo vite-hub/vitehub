@@ -83,7 +83,6 @@ export type PiDriverOptions<TOutput = unknown> = OpenAICompatibleAgentDriverOpti
 export type KimiDriverOptions<TOutput = unknown> = OpenAICompatibleAgentDriverOptions<TOutput>
 export type AntigravityDriverOptions<TOutput = unknown> = SignInAgentDriverOptions<TOutput>
 export type CursorDriverOptions<TOutput = unknown> = SignInAgentDriverOptions<TOutput>
-export type GrokDriverOptions<TOutput = unknown> = SignInAgentDriverOptions<TOutput>
 export type KiroDriverOptions<TOutput = unknown> = SignInAgentDriverOptions<TOutput>
 export type FxDriverOptions<TOutput = unknown> = SignInAgentDriverOptions<TOutput>
 export type MuseDriverOptions<TOutput = unknown> = SignInAgentDriverOptions<TOutput>
@@ -124,8 +123,6 @@ export type AntigravityDriver<CALL_OPTIONS = unknown, TOutput = unknown> = Harne
 export type OpenCodeDriver<CALL_OPTIONS = unknown, TOutput = unknown> = HarnessDriver<"opencode", OpenCodeDriverOptions<TOutput>, CALL_OPTIONS>
 /** A Cursor Driver. Create it with `cursorDriver()`. */
 export type CursorDriver<CALL_OPTIONS = unknown, TOutput = unknown> = HarnessDriver<"cursor", CursorDriverOptions<TOutput>, CALL_OPTIONS>
-/** A Grok Driver. Create it with `grokDriver()`. */
-export type GrokDriver<CALL_OPTIONS = unknown, TOutput = unknown> = HarnessDriver<"grok", GrokDriverOptions<TOutput>, CALL_OPTIONS>
 /** A Pi Driver. Create it with `piDriver()`. */
 export type PiDriver<CALL_OPTIONS = unknown, TOutput = unknown> = HarnessDriver<"pi", PiDriverOptions<TOutput>, CALL_OPTIONS>
 /** A Kimi Code Driver over ACP. Create it with `kimiDriver()`. */
@@ -147,7 +144,6 @@ export type BuiltInAgentDriver<CALL_OPTIONS = unknown, TOutput = unknown> =
   | AntigravityDriver<CALL_OPTIONS, TOutput>
   | OpenCodeDriver<CALL_OPTIONS, TOutput>
   | CursorDriver<CALL_OPTIONS, TOutput>
-  | GrokDriver<CALL_OPTIONS, TOutput>
   | PiDriver<CALL_OPTIONS, TOutput>
   | KimiDriver<CALL_OPTIONS, TOutput>
   | KiroDriver<CALL_OPTIONS, TOutput>
