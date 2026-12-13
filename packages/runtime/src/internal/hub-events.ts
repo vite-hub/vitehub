@@ -95,13 +95,17 @@ export async function emitHubEvent<Name extends keyof BuiltinHubEvents>(name: Na
   if (emitter?.listens(name)) await emitter.emit(name, data, options)
 }
 
-/** When the write has already committed, an event failure must not make the caller retry the write. */
-export async function emitCommittedHubEvent<Name extends keyof BuiltinHubEvents>(name: Name, data: BuiltinHubEvents[Name], key: string): Promise<void> {
-  try {
-    await emitHubEvent(name, data, { key })
-  }
-  catch {
-    console.warn(`[vitehub] The write succeeded but ViteHub could not save the ${name} event.`)
+/** Retry the save once with the same key if the write has already committed. A restart can still lose the event. */
+export async function emitCommittedHubEvent<Name extends keyof BuiltinHubEvents>(name: Name, data: BuiltinHubEvents[Name], key: string, onFailure?: (error: unknown) => void): Promise<void> {
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      return await emitHubEvent(name, data, { key })
+    }
+    catch (error) {
+      if (attempt === 1) continue
+      if (onFailure) onFailure(error)
+      else console.warn(`[vitehub] The write succeeded but ViteHub could not save the ${name} event.`)
+    }
   }
 }
 

@@ -19,6 +19,7 @@ import { createLibsqlDrizzle } from "../../database/src/runtime/libsql-drizzle.t
 import { createOutbox } from "../../database/src/runtime/outbox.ts"
 import { documents } from "../src/collections.ts"
 import { defineContent } from "../src/index.ts"
+import { publishedDocuments } from "../src/publish-event.ts"
 
 const migration = await readFile(new URL("../../workspace/test/fixtures/history.sql", import.meta.url), "utf8")
 const cleanup: Array<() => Promise<void> | void> = []
@@ -80,4 +81,29 @@ it("lets a content.publish listener save a draft before publish returns", async 
   installEventsSeam(() => events)
   await content.publish()
   expect(saved).toBe(true)
+})
+
+it("saves all committed paths when onPublish throws and a save loses its acknowledgement", async () => {
+  const db = createDrizzleSqliteAdapter({ connection: { url: ":memory:" }, name: "default" }, {}, { libsql: { createClient, drizzle: createLibsqlDrizzle }, missingConnection: "a URL", requireRemoteUrl: false })
+  const events = createEvents(db, createOutbox(db))
+  const paths: string[] = []
+  const keys: (string | undefined)[] = []
+  installEventListeners({ publish: on("content.publish", ({ data }) => { paths.push(data.path) }) })
+  installHubEventEmitter({
+    listens: () => true,
+    async emit(name, data, options) {
+      keys.push(options.key)
+      await events.emit(name, data, options)
+      if (keys.length === 1) throw new Error("lost acknowledgement")
+    },
+    stage: events.stage,
+  })
+  const failure = new Error("refresh failed")
+  await expect(publishedDocuments([() => { throw failure }], {
+    revision: { id: "rev", ref: "published", parentId: null, createdAt: new Date() },
+    documents: [{ id: "first", collection: "posts", change: "add" }, { id: "second", collection: "posts", change: "delete" }],
+  }, document => `posts/${document.id}.md`)).rejects.toBe(failure)
+  expect(keys).toEqual(["rev:posts/first.md", "rev:posts/first.md", "rev:posts/second.md"])
+  expect(paths).toEqual(["posts/first.md", "posts/second.md"])
+  expect(await events.deliveries()).toHaveLength(2)
 })
