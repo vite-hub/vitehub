@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 
 import { cliproxy, cloudflare, defineAiGateway, emulate, google } from "@vite-hub/gateways"
-import { acpDriver, agentWithSkills, antigravityDriver, claudeCodeDriver, codexDriver, cursorDriver, defineAgent, fxDriver, geminiDriver, grokDriver, kimiDriver, kiroDriver, museDriver, opencodeDriver, piDriver } from "../src/index.ts"
+import { acpDriver, agentWithSkills, antigravityDriver, claudeCodeDriver, codexDriver, cursorDriver, defineAgent, fxDriver, geminiDriver, kimiDriver, kiroDriver, museDriver, opencodeDriver, piDriver } from "../src/index.ts"
 import { normalizeAgentDriver } from "../src/internal/agent-driver.ts"
 import { agentDriverSessionModel, materializeAgentDriverGatewayHome, resolveAgentDriverGateway, withAgentDriverGatewayModel } from "../src/internal/agent-gateway.ts"
 import { colocatedAgentSkillsSymbol, inspectAgentSkillFiles, withColocatedAgentSkills } from "../src/internal/colocated-agent-skills.ts"
@@ -28,7 +28,6 @@ describe("harness drivers", () => {
     ["antigravity", antigravityDriver(), "antigravity", undefined],
     ["opencode", opencodeDriver(), "opencode", undefined],
     ["cursor", cursorDriver(), "cursor", undefined],
-    ["grok", grokDriver(), "grok", undefined],
     ["pi", piDriver(), "pi", undefined],
     ["kimi", kimiDriver(), "acp", "kimi-code"],
     ["kiro", kiroDriver(), "kiro", undefined],
@@ -42,7 +41,7 @@ describe("harness drivers", () => {
   })
 
   it("profiles every gateway harness id", () => {
-    expect(Object.keys(providerHarnessProfiles).sort()).toEqual(["acp", "antigravity", "claude-code", "codex", "cursor", "fx", "gemini", "grok", "kimi", "kiro", "muse", "opencode", "pi"])
+    expect(Object.keys(providerHarnessProfiles).sort()).toEqual(["acp", "antigravity", "claude-code", "codex", "cursor", "fx", "gemini", "kimi", "kiro", "muse", "opencode", "pi"])
   })
 
   it("runs a generic ACP agent by its registry id", () => {
@@ -92,7 +91,6 @@ describe("harness drivers", () => {
   it.each([
     ["antigravity", () => antigravityDriver({ gateway: gateway() } as never)],
     ["cursor", () => cursorDriver({ gateway: gateway() } as never)],
-    ["grok", () => grokDriver({ gateway: gateway() } as never)],
     ["kiro", () => kiroDriver({ gateway: gateway() } as never)],
     ["fx", () => fxDriver({ gateway: gateway() } as never)],
     ["muse", () => museDriver({ gateway: gateway() } as never)],
