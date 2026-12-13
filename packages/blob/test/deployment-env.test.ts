@@ -61,7 +61,7 @@ describe("blobDeploymentEnv", () => {
 
 describe("blobDeploymentWriteTargets", () => {
   it.each([false, true])("reports credential-free Netlify Blob scope (deployScoped: %s)", (deployScoped) => {
-    const { blob: config } = resolveBlobViteConfig(deployScoped ? { driver: "netlify-blobs", deployScoped } : true, { env: {}, hosting: "netlify" })
+    const { blob: config } = resolveBlobViteConfig(deployScoped ? { driver: "netlify-blobs", name: "assets", deployScoped } : {}, { env: {}, hosting: "netlify" })
     expect(blobDeploymentEnv(config, { host: "netlify" })).toEqual([])
     expect(blobDeploymentWriteTargets(config, { host: "netlify" })).toMatchObject([
       { resource: "blob:netlify:default", status: deployScoped ? "separate" : "shared" },
