@@ -77,6 +77,7 @@ export default defineConfig({
       "src/build/esbuild.ts",
       "src/build/included-nitro.ts",
       "src/build/included-nitro-registry.ts",
+      "src/build/markdown-template.ts",
       "src/build/nitro-cache-bypass.ts",
       "src/build/page-tools.ts",
       "src/build/paths.ts",
