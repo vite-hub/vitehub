@@ -1,6 +1,7 @@
 import { defineErrors } from "@vite-hub/runtime"
 
 const driverProblems = {
+  "batchSize": "The Email driver `batchSize` must be a positive integer.",
   "definition": "`createEmail()` expects an object with a `driver`.",
   "name": "The Email driver name must be a non-empty string.",
   "not-object": "The Email driver must be an object.",
@@ -79,7 +80,9 @@ export const emailErrorDiagnostics = /*#__PURE__*/ defineErrors({
     // Config errors.
     EMAIL_INVALID_DRIVER: {
       why: ({ problem }: { problem: EmailDriverProblem }) => driverProblems[problem],
-      fix: "Pass a driver from `@vite-hub/email/drivers/*`, or an object with a `name` and a `send()` function.",
+      fix: ({ problem }: { problem: EmailDriverProblem }) => problem === "batchSize"
+        ? "Set `batchSize` to an integer of 1 or more, or omit it to send all messages in one batch."
+        : "Pass a driver from `@vite-hub/email/drivers/*`, or an object with a `name` and a `send()` function.",
     },
     EMAIL_NOT_CONFIGURED: {
       why: ({ detail, driver }: { detail?: string, driver?: string }) => driver === undefined
