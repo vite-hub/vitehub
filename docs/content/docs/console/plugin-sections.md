@@ -166,7 +166,7 @@ const view = {
 
 ## Reuse a Vue component
 
-To use an existing viewer, export it as the default Vue component of a browser entry such as `my-reports/console`. The app plugin names that entry and describes the same data with columns. Hosts without the viewer can still show the report.
+Install the plugin in the app once. Console needs no extra packages or build settings. To reuse a viewer from your library, publish it as the default export of a browser entry such as `my-reports/console`. Set `component` to that package export and keep the columns so readers can see the same data with viewers disabled.
 
 ```ts
 const view = {
@@ -207,21 +207,21 @@ const reports = computed(() => props.items.filter(report =>
 </template>
 ```
 
-### Install the viewer in a Console build
+### Package the viewer
 
-The app and Console have separate dependency graphs. Publish the viewer as ESM, leave `vue` external as a peer dependency and import any scoped CSS from the entry. Keep server code and project data out of the browser package. Install the package in the workspace that builds Console, where `vite-hub` can resolve it.
+Compile the Vue component to ESM before publishing. Leave `vue` external and import any scoped CSS from the entry. Console provides Vue and its theme, even if the app uses another framework. Keep server code and project data out of this entry.
 
-From the ViteHub repository root, map the section id to that exact export when building the Console page.
+ViteHub resolves the export from the app when you start Vite or build for production. Restart the dev server after changing the plugin. For production, rebuild and deploy the app. Keep the bundled JavaScript and CSS together within 1 MiB.
 
-```sh
-VITEHUB_CONSOLE_COMPONENTS='{"reports":"my-reports/console"}' pnpm --filter vite-hub build:console-account
-```
+### Open a viewer
 
-Then [build the Console server](https://github.com/vite-hub/vitehub/tree/main/packages/console) with that page. The Console playground reads the same setting on startup. Rebuild the page when you change the map or update a viewer. A missing package fails the configured build.
+An embedded Console on the app's origin loads viewers automatically. In an account Console, readers see the columns first. Choose **Enable viewers**, check the project address and select **Trust project** only if you trust everyone who can deploy to that project.
 
-Vite generates a lazy import for each registered entry. Once the authorized list has items, Console loads the matching module and its styles into the existing Vue app. If either the section id or the package entry differs, Console uses the columns instead. Omit `layout` for a table. This also works on hosted Console builds that have no viewer installed.
+This allows all current and future viewers from the project to run JavaScript in your signed-in Console. They share the page and can access other projects through your session. The browser remembers the choice for your account, team and project link. Changing the project URL or public key requires a new confirmation. **Disable viewers** forgets the choice and reloads the page.
 
-Only register packages you trust with the entire Console page. Their code can use the DOM and the signed-in browser session. Treat the items as untrusted project data, render text with Vue interpolation and validate link destinations. A remote app can supply data and request a registered view. It cannot add packages or choose an import URL. Server operations still enforce the user's grants on every call.
+Console requests the viewer through `sections.viewer` only when the list has results and viewers are enabled. The server checks the section's read grant and the requested entry. Console imports the module from a blob URL and mounts it in the existing Vue app. If you set an additional Content Security Policy on Console, allow `blob:` in `script-src` to use viewers.
+
+Render project data with Vue interpolation and validate link destinations. For a section that needs only Console's built-in components, omit `component` and use columns or a detail spec.
 
 ## Table columns
 

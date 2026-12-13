@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
-import { h, inject } from "vue"
-import { consolePluginViewsKey, type ConsolePluginView } from "../src/console/runtime/client/account-views.ts"
-import { consoleComponents } from "../src/console/component-build.ts"
+import { parseConsoleViewer } from "../src/console/runtime/definitions.ts"
+import { effectScope } from "vue"
+import { useViewerTrust } from "../src/console/runtime/client/plugin-view.ts"
+import { startConsoleProjects } from "../src/console/runtime/client/project-session.ts"
+import { memoryProjectStorage } from "../src/console/runtime/client/projects.ts"
+import { setConsoleProject } from "../src/console/runtime/client/project.ts"
 import { mount } from "@vue/test-utils"
 import { createMemoryHistory, createRouter } from "vue-router"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -38,10 +41,12 @@ afterEach(() => {
   unmount?.()
   unmount = undefined
   request.mockReset()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  setConsoleProject({ origin: "", base: "" })
 })
 
-async function openReports(query = "", section: ConsoleContributedSection = details, views = new Map<string, ConsolePluginView>()) {
+async function openReports(query = "", section: ConsoleContributedSection = details) {
   vi.stubGlobal("fetch", operationRpcFetch(async (_url: string, init: RequestInit) => {
     const { operation, input } = operationRpcRequest(init.body)
     const value: unknown = await request(operation, input, init.signal)
@@ -52,7 +57,7 @@ async function openReports(query = "", section: ConsoleContributedSection = deta
   const wrapper = mount(OperationView, {
     attachTo: document.body,
     props: { details: section, definitionsBase: "/definitions", sectionsBase: "/sections" },
-    global: { provide: { [consolePluginViewsKey]: views, theme: "graphite" }, plugins: [router], stubs: { ConsolePageHeader: true, ConsolePageToolbar: true, ConsoleSearch: true, Icon: true } },
+    global: { provide: { theme: "graphite" }, plugins: [router], stubs: { ConsolePageHeader: true, ConsolePageToolbar: true, ConsoleSearch: true, Icon: true } },
   })
   unmount = () => wrapper.unmount()
   await expect.poll(() => wrapper.find("tbody, ol, output").exists() || wrapper.text().includes("Couldn't load this view")).toBe(true)
@@ -63,46 +68,91 @@ const dialog = () => document.querySelector('[role="dialog"]')
 
 describe("a plugin section", () => {
   const component = { ...details.view, detail: undefined, component: "reports/console" }
-  const viewer = { setup() {
-    const theme = inject("theme")
-    return (props: { items: typeof rows, query: string }) => h("output", [theme, props.items[0]?.title, props.query].join(" "))
-  }, props: ["items", "query"] }
+  const viewer = {
+    section: "reports",
+    entry: "reports/console",
+    code: `export default ({ inject, h }) => ({
+      props: ["items", "query"],
+      setup(props) {
+        const theme = inject("theme")
+        return () => h("output", [theme, props.items[0].title, props.query].join(" "))
+      }
+    })`,
+    css: ".fixture-viewer { color: red }",
+  }
 
-  it("loads the installed Vue entry in the same app and passes reactive props without a second read", async () => {
+  it("loads an embedded project's viewer in the same Vue tree and updates the query locally", async () => {
     const section = parseConsoleContributedSection({ ...details, view: component })
-    const load = vi.fn(async () => ({ default: viewer }))
-    request.mockResolvedValueOnce(rows)
-    const { wrapper, router } = await openReports("?q=sales", section, new Map([["reports", { entry: component.component, load }]]))
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("data:text/javascript," + encodeURIComponent(viewer.code))
+    const revoke = vi.spyOn(URL, "revokeObjectURL")
+    request.mockResolvedValueOnce(rows).mockResolvedValueOnce(viewer)
+    const { wrapper, router } = await openReports("?q=sales", section)
     expect(wrapper.get("output").text()).toBe("graphite Weekly sales sales")
+    expect(document.head.textContent).toContain(".fixture-viewer")
     await router.replace("/reports?q=week")
     await expect.poll(() => wrapper.get("output").text()).toBe("graphite Weekly sales week")
-    expect(load).toHaveBeenCalledOnce()
+    expect(request.mock.calls.map(call => call[0])).toEqual(["reports.list", "sections.viewer"])
+    expect(revoke).toHaveBeenCalledOnce()
+    unmount?.()
+    unmount = undefined
+    expect(document.head.textContent).not.toContain(".fixture-viewer")
+  })
+
+  it.each(["https://example.org/view", "reports/console"])("renders columns without requesting untrusted code for %s", async entry => {
+    setConsoleProject({ remote: true, origin: "", base: "/p/other" })
+    const section = parseConsoleContributedSection({ ...details, view: { ...component, component: entry } })
+    request.mockResolvedValueOnce(rows)
+    const { wrapper } = await openReports("", section)
+    expect(wrapper.get("tbody").text()).toContain("Weekly sales")
     expect(request.mock.calls.map(call => call[0])).toEqual(["reports.list"])
   })
 
-  it.each(["https://example.org/view", "other/console", "reports/console"])("renders columns for an unregistered component %s", async entry => {
-    const section = parseConsoleContributedSection({ ...details, view: { ...component, component: entry } })
-    const load = vi.fn()
-    request.mockResolvedValueOnce(rows)
-    const { wrapper } = await openReports("", section, new Map([["other", { entry, load }], ["reports", { entry: "unrelated/console", load }]]))
-    expect(wrapper.get("tbody").text()).toContain("Weekly sales")
-    expect(load).not.toHaveBeenCalled()
+  it("remembers trust only for the same account, team and project link", () => {
+    const options = { base: "", home: "/", navigate: vi.fn(), pageOrigin: "https://console.example.com", storage: memoryProjectStorage() }
+    const projects = startConsoleProjects({ ...options, mode: "account" })
+    const link = { id: "reports", url: "https://reports.example.com", publicKey: "first", keyVariable: null, label: null }
+    const user = { id: "reader", name: "Reader", email: "reader@example.com" }
+    const account = { user, teamId: "team", hasEmail: true, roles: [], teams: [], projects: [link] }
+    setConsoleProject({ remote: true, origin: "", base: "/p/reports" })
+    projects.current.value = { id: link.id, url: link.url }
+    projects.account.value = account
+    const scope = effectScope()
+    try {
+      const trust = scope.run(useViewerTrust)!
+      expect(trust.enabled.value).toBe(false)
+      trust.remember(true)
+      expect(trust.enabled.value).toBe(true)
+      for (const change of [
+        { user: { ...user, id: "other" } }, { teamId: "other" }, { projects: [] },
+        { projects: [{ ...link, publicKey: "second" }] }, { projects: [{ ...link, url: "https://other.example.com" }] },
+      ]) {
+        projects.account.value = { ...account, ...change }
+        expect(trust.enabled.value).toBe(false)
+        projects.account.value = account
+        expect(trust.enabled.value).toBe(true)
+      }
+      trust.remember(false)
+      expect(scope.run(useViewerTrust)?.enabled.value).toBe(false)
+    } finally {
+      scope.stop()
+      startConsoleProjects({ ...options, mode: "embedded" })
+    }
   })
 
-  it("contains load failures and retries without another RPC", async () => {
-    const load = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ default: viewer })
-    request.mockResolvedValueOnce(rows)
-    const { wrapper } = await openReports("", { ...details, view: component }, new Map([["reports", { entry: component.component, load }]]))
+  it("rejects a mismatched or oversized module before importing it", () => {
+    for (const change of [{ entry: "other/console" }, { section: "other" }, { css: "é".repeat(512 * 1024) }, { code: 4 }]) {
+      expect(parseConsoleViewer({ ...viewer, ...change }, viewer.section, viewer.entry)).toBeUndefined()
+    }
+  })
+
+  it("retries a failed viewer without reading the list again", async () => {
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("data:text/javascript," + encodeURIComponent(viewer.code))
+    request.mockResolvedValueOnce(rows).mockResolvedValueOnce(null).mockResolvedValueOnce(viewer)
+    const { wrapper } = await openReports("", { ...details, view: component })
     expect(wrapper.text()).toContain("Couldn't load this view")
     await wrapper.get("button").trigger("click")
     await expect.poll(() => wrapper.find("output").exists()).toBe(true)
-    expect(request).toHaveBeenCalledOnce()
-  })
-
-  it("rejects host configuration that does not name installed packages", () => {
-    for (const config of ["{", "[]", '{"reports":"../viewer"}', '{"reports":"https://example.org/view"}', '{"a/b":"reports/console"}']) {
-      expect(() => consoleComponents(config)).toThrow(/VITEHUB_CONSOLE_COMPONENTS/)
-    }
+    expect(request.mock.calls.map(call => call[0])).toEqual(["reports.list", "sections.viewer", "sections.viewer"])
   })
 
   it("shows fields under each entry without a second read or a dialog", async () => {

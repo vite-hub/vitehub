@@ -1,5 +1,21 @@
 import { isConsoleComponentEntry, parseConsoleViewSpec, type ConsoleViewSpec } from "@vite-hub/internal/console-view-spec"
 
+export interface ConsoleViewerBundle {
+  section: string
+  entry: string
+  code: string
+  css: string
+}
+
+export const consoleViewerMaxBytes: number = 1024 * 1024
+
+export function parseConsoleViewer(value: unknown, section: string, entry: string): ConsoleViewerBundle | undefined {
+  const bundle = record(value)
+  if (bundle?.section !== section || bundle.entry !== entry || !text(bundle.code) || typeof bundle.css !== "string") return
+  if (new Blob([bundle.code, bundle.css]).size > consoleViewerMaxBytes) return
+  return { section, entry, code: bundle.code, css: bundle.css }
+}
+
 export interface ConsoleDefinitionField {
   label: string
   value: string

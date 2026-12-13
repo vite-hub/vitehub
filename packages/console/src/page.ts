@@ -55,12 +55,13 @@ export function renderConsolePage(html: string, request: Request): string {
  * origin. 'wasm-unsafe-eval' lets the code highlighter compile WebAssembly; it allows no JavaScript eval. The nonce is
  * for the one inline script that ViteHub adds, the page tools check, which loads Comments for the people in
  * VITEHUB_CONSOLE_COMMENTERS: ViteHub reads it from this header. img-src https: shows avatars, such as GitHub's.
+ * blob: lets Console import a trusted project's viewer without opening script or network access to the project origin.
  * font-src data: the build inlines its fonts.
  */
 export function consolePagePolicy(nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))))): string {
   return [
     "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}' 'wasm-unsafe-eval'`,
+    `script-src 'self' 'nonce-${nonce}' 'wasm-unsafe-eval' blob:`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https:",
     "media-src 'self' data: blob:",

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -106,6 +106,29 @@ function context(sections: readonly string[]): OperationContext {
 }
 
 describe("plugin Console sections in the build", () => {
+  it("packages a viewer from the app and only serves it to a reader of its section", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-console-viewer-"))
+    roots.push(root)
+    const pkg = join(root, "node_modules", "fixture-reports")
+    await mkdir(pkg, { recursive: true })
+    await writeFile(join(pkg, "package.json"), JSON.stringify({ exports: { "./console": "./console.js" } }))
+    await writeFile(join(pkg, "console.js"), 'import { h } from "vue"; import "./viewer.css"; export default { render() { return h("p", "Weekly") } }')
+    await writeFile(join(pkg, "viewer.css"), ".report { color: green }")
+    const entry = "fixture-reports/console"
+    const section = reportsSection({ view: { ...reportsSection().view, component: entry, detail: undefined } })
+    const catalog = await discoverConsoleBuildCatalog({ discoveryRoot: root, plugins: [reportsPlugin([section])], projectRoot: root, sections: [] })
+    const registry = installConsoleOperations([{ operations: [listReports, getReport], plugin: "fixture-reports" }], { sections: catalog.pluginSections, viewers: catalog.viewers })
+    const reader = { ...context([]), access: await accessFor("reports:read") }
+    const other = { ...context([]), access: await accessFor("other") }
+    const input = { section: "reports", entry }
+    const result = await runOperation(registry, "sections.viewer", input, reader)
+    expect(result).toMatchObject({ ok: true, value: { ...input, code: expect.stringContaining("export default function (Vue)"), css: expect.stringContaining(".report") } })
+    expect(JSON.stringify(catalog.sectionOverrides)).not.toContain("Weekly")
+    expect(await runOperation(registry, "sections.viewer", input, other)).toMatchObject({ ok: false, status: 403 })
+    expect(await runOperation(registry, "sections.viewer", { ...input, entry: "other/console" }, reader)).toMatchObject({ ok: false, status: 404 })
+    expect(installConsoleOperations([]).get("sections.viewer")).toBeUndefined()
+  })
+
   it("registers a section with its detail in the catalog of the app", async () => {
     const catalog = await catalogOf([reportsPlugin()])
     expect(withConsoleDocumentEditorSections(["env"], catalog)).toContain("reports")

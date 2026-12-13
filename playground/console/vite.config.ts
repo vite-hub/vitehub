@@ -8,7 +8,6 @@ import { channelSimulatorPages } from "./channels-fixture.ts"
 import { consoleMockAPI } from "./mock-api.ts"
 import { consoleMockRPC } from "./rpc.ts"
 import { consoleMockSite } from "./site-fixture.ts"
-import { consoleComponents } from "../../packages/vite-hub/src/console/component-build.ts"
 import { consoleIcons } from "../../packages/vite-hub/src/console/icon-bundle.ts"
 import { registrySourceStyles } from "../../packages/ui/registry/source-styles.ts"
 
@@ -26,7 +25,6 @@ export default defineConfig({
     vue(),
     tailwindcss(),
     consoleIcons(),
-    consoleComponents(),
     ...ui({ comark: false }),
   ],
   resolve: {

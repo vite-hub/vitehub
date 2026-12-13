@@ -1,8 +1,9 @@
 import { assertConsoleSectionOperations } from "@vite-hub/internal/operation-console-sections"
 import { createOperationRegistry, installOperationRegistry, operationsOf } from "@vite-hub/internal/operations"
 
-import { consoleOperations } from "./operations.ts"
+import { consoleOperations, consoleViewerOperation } from "./operations.ts"
 
+import type { ConsoleViewerBundle } from "../definitions.ts"
 import type { CollectedConsoleSection } from "@vite-hub/internal/operation-console-sections"
 import type { AnyOperation, OperationRegistry } from "@vite-hub/internal/operations"
 
@@ -31,7 +32,7 @@ let builtin: OperationRegistry | undefined
  * when `console.invoke` is on. Without options, nothing is held back. The sections that plugins declare are checked
  * against the operations first, so a section that would call another plugin's operation fails before any request.
  */
-export function installConsoleOperations(contributed: readonly ConsoleOperationContribution[] = [], options: { invoke?: boolean, sections?: readonly CollectedConsoleSection[] } = {}): OperationRegistry {
+export function installConsoleOperations(contributed: readonly ConsoleOperationContribution[] = [], options: { invoke?: boolean, sections?: readonly CollectedConsoleSection[], viewers?: readonly ConsoleViewerBundle[] } = {}): OperationRegistry {
   const heldBack = new Set<string>()
   const installed = contributed.map(entry => ({
     operations: operationsOf(entry.operations, entry.path).filter((operation) => {
@@ -41,7 +42,8 @@ export function installConsoleOperations(contributed: readonly ConsoleOperationC
     }),
     ...(entry.plugin ? { plugin: entry.plugin } : {}),
   }))
-  const sources = [{ operations: consoleOperations, plugin: "vite-hub" }, ...installed]
+  const own = options.viewers?.length ? [...consoleOperations, consoleViewerOperation(options.viewers)] : consoleOperations
+  const sources = [{ operations: own, plugin: "vite-hub" }, ...installed]
   assertConsoleSectionOperations(options.sections ?? [], sources)
   const registry = createOperationRegistry(sources)
   scope[contributionKey] = { contributed: installed, heldBack, registry }

@@ -7,6 +7,7 @@ import { consoleRequestError } from "./request.ts"
 import { loadConsoleRuntime } from "./runtime.ts"
 
 import type { AnyOperation, OperationContext, OperationDefinition } from "@vite-hub/internal/operations"
+import type { ConsoleViewerBundle } from "../definitions.ts"
 import type { ConsoleAccess } from "./access.ts"
 import type { ConsoleRequestEvent } from "./request.ts"
 
@@ -39,7 +40,7 @@ export function legacyEvent(route: string, method: "GET" | "POST", request: Lega
     context: Object.keys(params).length ? { params } : undefined,
     "~standard": {
       vendor: "vitehub-console",
-      req: new Request(url, { body, headers: context.request?.headers, method, signal: context.request?.signal }),
+      req: new Request(url, { headers: context.request?.headers, ...(method === "POST" ? { method, body } : {}), signal: context.request?.signal }),
       res: context.response ?? {},
       runtime: context.env ? { cloudflare: { env: context.env } } : {},
       ...(context.waitUntil ? { waitUntil: context.waitUntil } : {}),
@@ -114,6 +115,23 @@ const projectGet = defineConsoleOperation({
   run: async (_input, context) => (await import("./project.ts")).readConsoleProject(context, { navigation: context.surface === "console" }),
   section: false,
 })
+
+/** Only the generated project runtime registers the viewers built from its installed plugins. */
+export function consoleViewerOperation(viewers: readonly ConsoleViewerBundle[]): OperationDefinition<{ section: string, entry: string }, ConsoleViewerBundle> {
+  return defineConsoleOperation({
+    cli: false,
+    description: "Read the compiled Vue viewer of a Console section.",
+    input: v.strictObject({ section: text, entry: text }),
+    kind: "read",
+    name: "sections.viewer",
+    section: input => input.section,
+    run({ section, entry }, context) {
+      const viewer = viewers.find(item => item.section === section && item.entry === entry)
+      if (!viewer || context.surface !== "console") throw consoleRequestError(404, "Console viewer not found.")
+      return viewer
+    },
+  })
+}
 
 const sectionsList = defineConsoleOperation({
   description: "List the Console sections that this access may open.",

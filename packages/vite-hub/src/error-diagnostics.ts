@@ -291,8 +291,8 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Set `vitehub({ console: { authorize: \"./server/console-authorize.ts\" } })` to a non-empty path string.",
     },
     VITE_HUB_CONSOLE_COMPONENTS_INVALID: {
-      why: "VITEHUB_CONSOLE_COMPONENTS must be a JSON object mapping section ids to installed package entries.",
-      fix: 'Set VITEHUB_CONSOLE_COMPONENTS to a map such as `{"reports":"my-reports/console"}`, or unset it to build Console without plugin viewers.',
+      why: ({ entry }: { entry: string }) => `The Console viewer ${entry} must produce one browser module and at most one stylesheet, together under 1 MiB.`,
+      fix: "Export a Vue component as the default of a browser entry. Import Vue from `vue` and keep assets inline.",
     },
     VITE_HUB_INVALID_OPTION: {
       why: ({ form, key, value, where }: { form: ViteHubOptionValueForm, key: string, value: string, where: string }) => `\`${key}\` in ${where} is ${value}, but it must be ${

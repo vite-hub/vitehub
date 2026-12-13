@@ -9,7 +9,6 @@ import { defineConfig } from "vite";
 import type { Plugin } from "vite";
 
 import { consoleDocumentMetadata } from "./src/console/document-metadata";
-import { consoleComponents } from "./src/console/component-build";
 import { consoleIcons } from "./src/console/icon-bundle";
 
 const clientRoot = resolve(import.meta.dirname, "src/console/runtime/client");
@@ -77,7 +76,6 @@ export default defineConfig({
     vue(),
     tailwindcss(),
     consoleIcons(),
-    consoleComponents(),
     ...ui({ comark: false }),
     {
       name: "vitehub-console-account",

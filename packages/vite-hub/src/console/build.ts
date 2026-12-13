@@ -7,6 +7,7 @@ import { assertConsoleSectionOperations, collectOperationConsoleSections } from 
 import { requireOptionalOwner } from "../internal/optional-owners.ts"
 import { ownerModules } from "../internal/owner-modules.ts"
 import { consoleContributedSections, consoleDocumentEditorSectionIds, discoverConsoleEntrySections } from "./contributions.ts"
+import { buildConsoleViewer } from "./component-build.ts"
 import { isReservedConsoleSectionId } from "./plugin-sections.ts"
 import { insertConsoleSection } from "./runtime/sections.ts"
 import { servedSkillsConsoleSection } from "../skills/console.ts"
@@ -16,7 +17,7 @@ import type { CollectedConsoleSection } from "@vite-hub/internal/operation-conso
 import type { CollectedOperationContribution } from "@vite-hub/internal/operations"
 import type { OperationModuleResolution } from "@vite-hub/internal/operations-vite"
 import type { ConsoleSectionDiscoveryContext } from "./contributions.ts"
-import type { ConsoleSectionContent } from "./runtime/definitions.ts"
+import type { ConsoleSectionContent, ConsoleViewerBundle } from "./runtime/definitions.ts"
 import type { ConsoleSectionId } from "./runtime/sections.ts"
 
 export type ConsoleAgentEntry = { handler: string; name: string }
@@ -33,6 +34,7 @@ export interface ConsoleBuildCatalog {
   operations?: readonly CollectedOperationContribution[]
   /** The sections that Vite plugins declare through `vitehub.consoleSections`. The server checks their operations again. */
   pluginSections?: readonly CollectedConsoleSection[]
+  viewers?: readonly ConsoleViewerBundle[]
   /** Record table sections whose application module exists, such as Comments with `server/comments.ts`. */
   entries?: readonly ConsoleSectionId[]
   /** Per-app view descriptors when a contribution supports multiple entry forms. */
@@ -183,11 +185,13 @@ export async function discoverConsoleBuildCatalog(options: ConsoleSectionDiscove
     const { sources, unresolved } = await loadOperationSources(contributed, pluginSections.length ? options.operationResolution : undefined)
     assertConsoleSectionOperations(pluginSections, sources, unresolved)
   }
+  const viewers = []
   for (const { section } of pluginSections) {
+    if (section.view.component) viewers.push(await buildConsoleViewer(projectRoot, section.id, section.view.component))
     content[section.id] = { kind: "operation-view" }
     sectionOverrides[section.id] = section
     if (!entries.includes(section.id)) entries.push(section.id)
   }
   const operations = contributed.filter(contribution => contribution.runtime !== false)
-  return { agents, content, documents, entries, sectionOverrides, manualSchedules, operations, ...(pluginSections.length ? { pluginSections } : {}) }
+  return { agents, content, documents, entries, sectionOverrides, manualSchedules, operations, ...(pluginSections.length ? { pluginSections } : {}), ...(viewers.length ? { viewers } : {}) }
 }

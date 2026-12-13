@@ -1,6 +1,6 @@
 import { isRecord } from "./object.ts"
 
-/** A package subpath the Console host can include in its build, never a URL or a file path. */
+/** A package subpath resolved during the project build. */
 export function isConsoleComponentEntry(value: unknown): value is string {
   return typeof value === "string" && /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)+$/.test(value)
 }

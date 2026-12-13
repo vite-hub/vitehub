@@ -356,7 +356,7 @@ export interface OperationConsoleSection {
   icon: string
   view: {
     kind: "operation-view"
-    /** Optional Vue module installed by the Console host. Other hosts render the columns. */
+    /** Browser entry bundled by the project. Console renders the columns until the viewer is trusted. */
     component?: string
     columns: readonly OperationConsoleColumn[]
     /** Show the first column as a heading and the other fields below it. Omit for a table. */
