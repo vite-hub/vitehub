@@ -692,13 +692,13 @@ async function listKeys(root: string, options: BlobListOptions, after: string): 
       hasMore = true
       break
     }
-    if (limit <= 0) hasMore = true
     if (item.folder) folders.push(item.key)
-    else if (limit > 0) selected.push(item.key)
+    else if (limit === 0) hasMore = true
+    else selected.push(item.key)
   }
 
   const entries = await listEntries(root, selected)
-  const last = limit > 0 ? selected.at(-1) ?? after : after
+  const last = selected.at(-1) ?? after
   return {
     cursor: hasMore ? encodeCursor(last) : null,
     folders,
