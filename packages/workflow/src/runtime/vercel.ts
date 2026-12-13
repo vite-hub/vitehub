@@ -20,11 +20,9 @@ import { vercelCapabilities } from "../capabilities.ts"
 import { createWorkflowError } from "../errors.ts"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 import { vercelEventToken } from "../integrations/vercel.ts"
-import { vercelNativeRegistryKey } from "./delay.ts"
 import { startEachWorkflowRun, toWorkflowRunSummary, unsupportedDriverOperation } from "./driver.ts"
 import { isWorkflowBoundaryError, runWorkflowProviderOperation } from "./provider-operation.ts"
 import { toWorkflowRunError } from "./run-error.ts"
-import { getWorkflowRuntimeRegistry } from "./state.ts"
 
 import type { WorkflowEvent, WorkflowRun, WorkflowRunError, WorkflowRunList, WorkflowRunStatus, WorkflowRunStep } from "../types.ts"
 import type { WorkflowDriverListOptions, WorkflowDriverStartRequest, WorkflowDriverTarget, WorkflowRuntimeDriver } from "./driver.ts"
@@ -177,15 +175,6 @@ async function getVercelWorkflowRuntime(): Promise<VercelWorkflowRuntime> {
     if (isWorkflowBoundaryError(error)) throw error
     throw createWorkflowError({ cause: error, code: "VERCEL_WORKFLOW_SDK_LOAD_FAILED", details: { driver: "vercel" } })
   }
-}
-
-/** The DevKit ID of the generated entry of `name`, from the registry of the Vercel build. */
-export function getVercelWorkflowId(name: string): string | undefined {
-  const registry = getWorkflowRuntimeRegistry()
-  const ids: unknown = registry ? Reflect.get(registry, Symbol.for(vercelNativeRegistryKey)) : undefined
-  if (!isRecord(ids) || !Object.hasOwn(ids, name)) return undefined
-  const id = ids[name]
-  return typeof id === "string" ? id : undefined
 }
 
 const statusMap: Record<string, WorkflowRunStatus> = {

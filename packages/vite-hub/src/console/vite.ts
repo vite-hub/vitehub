@@ -3,7 +3,7 @@ import { resolve } from "node:path"
 
 import { addViteHubDevPeerDevHandler, addViteHubDevPeerUpgradeSigner } from "@vite-hub/internal/dev-peer"
 import { addViteHubRouteBaseModule, viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
-import { getResolvedFeatureOptions, isProductionBuild, publishViteHubDevServer, resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { getResolvedFeatureOptions, isProductionBuild, publishViteHubDevServer, resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_NITRO_SCAN_DIRS, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { parseConsoleOrigin } from "@vite-hub/runtime/internal/console"
 
@@ -223,6 +223,7 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
   let projectRoot: string | undefined
   let rateLimitDiscoveryRoot: string | undefined
   let rateLimitScanDirs: string[] | undefined
+  let rateLimitServerDirs: string[] | undefined
   let root: string | undefined
   let serverDirs: string[] | undefined
   let scheduleDiscoveryRoot: string | undefined
@@ -266,7 +267,7 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
   const refreshConsoleCatalog = serializeConsoleRefresh(async () => {
     if (!generatedApp || !projectRoot || !root) return false
     const operationResolution = rateLimitConfig && { alias: rateLimitConfig.resolve?.alias, root: rateLimitConfig.root, tsconfigPaths: rateLimitConfig.resolve?.tsconfigPaths }
-    const catalog = await discoverConsoleBuildCatalog({ contentImportBase: options.contentImportBase, databaseDiscoveryRoot, databaseImplicitDefault: true, discoveryRoot: root, operationResolution, plugins: resolvedPlugins, projectRoot, rateLimitConfig, rateLimitDiscoveryRoot, rateLimitScanDirs, sandboxTaskDiscoveryRoot: root, scheduleDiscoveryRoot, sections, serverDirs, workspaceDiscoveryRoot })
+    const catalog = await discoverConsoleBuildCatalog({ contentImportBase: options.contentImportBase, databaseDiscoveryRoot, databaseImplicitDefault: true, discoveryRoot: root, operationResolution, plugins: resolvedPlugins, projectRoot, rateLimitConfig, rateLimitDiscoveryRoot, rateLimitScanDirs, rateLimitServerDirs, sandboxTaskDiscoveryRoot: root, scheduleDiscoveryRoot, sections, serverDirs, workspaceDiscoveryRoot })
     consoleBuildCatalogs.set(projectRoot, catalog)
     return await writeConsoleAppModule({ ...consoleAppModuleOptions(), catalog, file: generatedApp, projectRoot })
   })
@@ -336,6 +337,7 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
       // SAFETY: Server discovery and the CLI extend Vite's user config with these private keys.
       const viteConfig = config as typeof config & {
         [VITEHUB_NITRO_CONFIG_CONTEXT]?: boolean
+        [VITEHUB_NITRO_SCAN_DIRS]?: string[]
         [VITEHUB_SERVER_DIRS]?: string[]
         vitehubCliDiscovery?: true
       }
@@ -366,6 +368,7 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
       scheduleDiscoveryRoot = configuredProjectRoot({ projectRoot: options.scheduleDiscoveryRoot })
       workspaceDiscoveryRoot = configuredProjectRoot({ projectRoot: options.workspaceDiscoveryRoot })
       serverDirs = viteConfig[VITEHUB_SERVER_DIRS]
+      rateLimitServerDirs = viteConfig[VITEHUB_NITRO_SCAN_DIRS]
       cliDiscovery = viteConfig.vitehubCliDiscovery === true
       const appAuth = options.resolveAuthConfig?.(root, viteConfig[VITEHUB_SERVER_DIRS]);
       sections = sections.filter((section) => section !== "auth");
@@ -381,7 +384,7 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
       if (!cliDiscovery) {
         const resolvedOnlySections = new Set<ConsoleSectionId>(["databases", "sandbox-tasks", "workflows", "workspaces"])
         const initialSections = sections.filter(section => !resolvedOnlySections.has(section))
-        const catalog = await discoverConsoleBuildCatalog({ contentImportBase: options.contentImportBase, databaseDiscoveryRoot, databaseImplicitDefault: true, discoveryRoot: root, projectRoot, rateLimitDiscoveryRoot, rateLimitScanDirs, sandboxTaskDiscoveryRoot: root, scheduleDiscoveryRoot, sections: initialSections, serverDirs, workspaceDiscoveryRoot })
+        const catalog = await discoverConsoleBuildCatalog({ contentImportBase: options.contentImportBase, databaseDiscoveryRoot, databaseImplicitDefault: true, discoveryRoot: root, projectRoot, rateLimitDiscoveryRoot, rateLimitScanDirs, rateLimitServerDirs, sandboxTaskDiscoveryRoot: root, scheduleDiscoveryRoot, sections: initialSections, serverDirs, workspaceDiscoveryRoot })
         consoleBuildCatalogs.set(projectRoot, catalog)
         await writeConsoleAppModule({ ...consoleAppModuleOptions(), catalog, file: generatedApp, projectRoot })
       }

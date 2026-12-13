@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { findNearestFile } from "pkg-types"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { addViteHubDevPeerDevHandler, addViteHubDevPeerUpgradeSigner, type ViteHubDevPeerUpgradeServer } from "@vite-hub/internal/dev-peer"
-import { addNuxtVueImports, getResolvedFeatureOptions, resolveNuxtAuthDiscovery, resolveNuxtServerDirs, resolveViteHubProjectRoot, VITEHUB_APP_BASE_URL, VITEHUB_GENERATED_ROOT, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_NUXT_AUTH_DISCOVERY, VITEHUB_PREPARE, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS, viteHubGeneratedOwner, type NuxtServerDirOptions, type NuxtVueImportContext, type ViteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
+import { addNuxtVueImports, getResolvedFeatureOptions, resolveNuxtAuthDiscovery, resolveNuxtNitroScanDirs, resolveNuxtServerDirs, resolveViteHubProjectRoot, VITEHUB_APP_BASE_URL, VITEHUB_GENERATED_ROOT, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_NITRO_SCAN_DIRS, VITEHUB_NUXT_AUTH_DISCOVERY, VITEHUB_PREPARE, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS, viteHubGeneratedOwner, type NuxtServerDirOptions, type NuxtVueImportContext, type ViteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
 import { reportViteHubHint, startViteHubHints, VITEHUB_NUXT_HINTS, type ViteHubHintsConfig } from "@vite-hub/internal/hints"
 import { removeViteHubDevServerFile, writeViteHubDevServerFile } from "@vite-hub/internal/cli"
 import { describeDeploymentPlanOutput } from "@vite-hub/internal/build/deployment-plan-output"
@@ -696,6 +696,7 @@ async function applyNitroConfig(
   const incomingNoExternals = typeof nitroConfig.noExternals === "boolean" ? nitroConfig.noExternals : undefined
   const environment = nuxtViteEnvironment(nuxt)
   const serverDirs = resolveNuxtServerDirs(nuxt.options)
+  const nitroScanDirs = resolveNuxtNitroScanDirs(nuxt.options, nitroConfig)
   const generatedRoot = join(nuxt.options.buildDir, "vitehub")
   let config = mergeConfig({
     plugins,
@@ -706,6 +707,7 @@ async function applyNitroConfig(
   }, nuxt.options.vite ?? {}) as UserConfig & {
     [VITEHUB_GENERATED_ROOT]?: string
     [VITEHUB_NITRO_CONFIG_CONTEXT]?: true
+    [VITEHUB_NITRO_SCAN_DIRS]?: string[]
     [VITEHUB_NUXT_HINTS]?: typeof deferHint
     [VITEHUB_PREPARE]?: true
     [VITEHUB_PROJECT_ROOT]?: string
@@ -727,6 +729,7 @@ async function applyNitroConfig(
     config[VITEHUB_PROJECT_ROOT] = projectRoot
     config[VITEHUB_APP_BASE_URL] = nuxt.options.app?.baseURL || "/"
     if (serverDirs) config[VITEHUB_SERVER_DIRS] = serverDirs
+    if (nitroScanDirs) config[VITEHUB_NITRO_SCAN_DIRS] = nitroScanDirs
     config[VITEHUB_NUXT_AUTH_DISCOVERY] = resolveNuxtAuthDiscovery(nuxt.options)
     if (nuxt.options._prepare) config[VITEHUB_PREPARE] = true
     if (nuxt.options.vitehubCliDiscovery) config.vitehubCliDiscovery = true
@@ -1072,6 +1075,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   const consoleHostedComments = resolveConsoleHostedComments(options.comments, { projectRoot, serverDirs: resolveNuxtServerDirs(nuxt.options) })
   let consoleDocumentEditors: boolean | undefined
   let consoleRateLimitConfig: ResolvedConfig | undefined
+  let nitroScanDirs = resolveNuxtNitroScanDirs(nuxt.options)
   const writeNuxtConsoleApp = (file: string, catalog: ConsoleBuildCatalog) => {
     const appModule: ConsoleAppModuleOptions = {
       file,
@@ -1094,6 +1098,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   const viteConfig = nuxt.options.vite as UserConfig & {
     [VITEHUB_GENERATED_ROOT]?: string
     [VITEHUB_NITRO_CONFIG_CONTEXT]?: true
+    [VITEHUB_NITRO_SCAN_DIRS]?: string[]
     [VITEHUB_NUXT_HINTS]?: true
     [VITEHUB_PREPARE]?: true
     [VITEHUB_PROJECT_ROOT]?: string
@@ -1366,6 +1371,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   viteConfig[VITEHUB_APP_BASE_URL] = nuxt.options.app?.baseURL || "/"
   const viteServerDirs = resolveNuxtServerDirs(nuxt.options)
   if (viteServerDirs) viteConfig[VITEHUB_SERVER_DIRS] = viteServerDirs
+  if (nitroScanDirs) viteConfig[VITEHUB_NITRO_SCAN_DIRS] = nitroScanDirs
   nuxt.options.vite.plugins = [
     ...plugins.map(plugin => existingPluginsByName.get(plugin.name) || plugin),
     ...filterPluginOptions(existing, plugin => !plugins.some(candidate => candidate.name === plugin.name)),
@@ -1427,6 +1433,8 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
       hasReplayedDatabaseDiscoveryRoot,
       replayedDatabaseDiscoveryRoot,
     } = await applyNitroConfig(replayPlugins, config, nuxt, projectRoot, hint => nextHints.push(hint))
+    nitroScanDirs = replayConfig[VITEHUB_NITRO_SCAN_DIRS]
+    if (nitroScanDirs) viteConfig[VITEHUB_NITRO_SCAN_DIRS] = nitroScanDirs
     consoleRateLimitConfig = asReplayResolvedConfig(Object.assign({}, replayConfig, { command: nuxt.options.dev ? "serve" : "build" }))
     if (options.env !== false) await envPlugin?.api?.prepareTypes?.(envPlugin.api.resolveDeclarations?.(replayConfig), viteRoot, generatedOwner)
     await typesPlugin?.api?.prepareTypes?.({ projectRoot })
@@ -1495,6 +1503,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
             rateLimitConfig: consoleRateLimitConfig,
             rateLimitDiscoveryRoot: configuredProjectRoot(viteRoot, getResolvedFeatureOptions(replayConfig, "rateLimit") ?? options.rateLimit),
             rateLimitScanDirs: configuredScanDirs(getResolvedFeatureOptions(replayConfig, "rateLimit") ?? options.rateLimit),
+            rateLimitServerDirs: nitroScanDirs,
             sections: consoleSections,
             scheduleDiscoveryRoot: configuredProjectRoot(viteRoot, options.schedule),
             serverDirs: resolveNuxtServerDirs(nuxt.options),
@@ -1639,6 +1648,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
         get rateLimitConfig() { return consoleRateLimitConfig },
         rateLimitDiscoveryRoot: configuredProjectRoot(viteRoot, options.rateLimit),
         rateLimitScanDirs: configuredScanDirs(options.rateLimit),
+        get rateLimitServerDirs() { return nitroScanDirs },
         scheduleDiscoveryRoot: configuredProjectRoot(viteRoot, options.schedule),
         serverDirs: resolveNuxtServerDirs(nuxt.options),
         workflowDiscoveryRoot: rootDir,
