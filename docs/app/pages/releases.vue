@@ -167,7 +167,7 @@ const sectionMeta = [
           :to="{ query: { for: item.example.primitive } }"
           class="inline-block py-1 font-mono text-xs text-muted underline-offset-4 hover:underline sm:pt-0"
         >
-          {{ item.example.primitive }} ↗
+          {{ item.example.primitive }}
         </NuxtLink>
         <h2 class="mt-1 mb-2 text-balance text-xl font-semibold tracking-tight text-highlighted sm:text-2xl">
           {{ !hasActiveFilters || item.example ? item.release.title : `${item.totalVisible} ${item.totalVisible === 1 ? 'change' : 'changes'} in ${item.release.version}` }}
