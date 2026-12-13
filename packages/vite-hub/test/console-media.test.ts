@@ -274,14 +274,21 @@ describe("Console media library", () => {
     await expect(media("info")).resolves.toMatchObject({ body: { value: { access: roles.editor, served: "/_vitehub/blob/", store: "default" } } })
   })
 
-  it("updates details, renames, moves, and deletes files and folders", async () => {
+  it("preserves updated details when moving and renaming a file", async () => {
     await upload({ file: file("a.txt", "a") })
     await expect(media("update", { alt: "  ", caption: "A note", pathname: "a.txt" })).resolves.toMatchObject({ body: { value: { caption: "A note", pathname: "a.txt" } } })
     const moved = await media("move", { moves: [{ from: "a.txt", to: "notes/Renamed File.txt" }, { from: "missing.txt", to: "notes/missing.txt" }] })
     expect(moved.body.value).toMatchObject({ failed: [{ pathname: "missing.txt" }], moved: [{ caption: "A note", pathname: "notes/renamed-file.txt" }] })
+  })
+
+  it("moves a folder and requires force to delete it while nonempty", async () => {
+    await upload({ file: file("a.txt", "a"), folder: "notes" })
     await expect(media("moveFolder", { from: "notes", to: "Archive" })).resolves.toMatchObject({ body: { value: { moved: 1, path: "archive" } } })
     await expect(media("removeFolder", { path: "archive" })).resolves.toMatchObject({ body: { code: "BLOB_CONFLICT" }, status: 409 })
     await expect(media("removeFolder", { force: true, path: "archive" })).resolves.toMatchObject({ body: { value: { removed: 1 } } })
+  })
+
+  it("returns 404 after deleting a file", async () => {
     await upload({ file: file("b.txt", "b") })
     await expect(media("remove", { pathnames: ["b.txt"] })).resolves.toMatchObject({ body: { value: { failed: [], removed: ["b.txt"] } } })
     await expect(media("get", { pathname: "b.txt" })).resolves.toMatchObject({ status: 404 })
