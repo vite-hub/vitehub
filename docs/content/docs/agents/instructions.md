@@ -2,7 +2,7 @@
 title: Instructions
 description: Tell an Agent's model how to behave, in a Markdown file next to the Agent, shared files, or trusted values.
 navigation.order: 20
-navigation.group: Instructions and tools
+navigation.group: Define
 icon: i-lucide-scroll-text
 navigation.kind: Guide
 ---

@@ -3,8 +3,8 @@ title: Run work one at a time with locks and leases
 seo.title: "Locks and leases: run server work one at a time"
 description: Stop a sync, a report, or a leader job from running twice at once on several servers, and choose between kv.lock() and a lease.
 navigation.title: Locks and leases
-navigation.order: 27
-navigation.group: Server work
+navigation.order: 11
+navigation.group: Architecture
 icon: i-lucide-lock
 ---
 
