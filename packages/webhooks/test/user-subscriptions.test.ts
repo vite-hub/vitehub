@@ -200,7 +200,7 @@ describe("user subscriptions", () => {
   })
 
   it("refuses a URL on a host that the app does not trust, an event it does not export, and a quota overflow", async () => {
-    expect(await call(ana, "webhooks.subscription-create", { name: "x", url: "https://evil.example.com/hook", events: ["comments.comment"] })).toMatchObject({ ok: false, code: "WEBHOOKS_URL_REFUSED" })
+    expect(await call(ana, "webhooks.subscription-create", { name: "x", url: "https://evil.example.com/hook", events: ["comments.comment"] })).toMatchObject({ ok: false, status: 400, code: "WEBHOOKS_URL_REFUSED" })
     expect(await call(ana, "webhooks.subscription-create", { name: "x", url, events: ["workflow.failed"] })).toMatchObject({ ok: false, code: "WEBHOOKS_SUBSCRIPTION_INVALID" })
     await create()
     await create()

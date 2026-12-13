@@ -1,6 +1,6 @@
 ---
 title: User subscriptions
-description: Let each signed-in user subscribe their own https URL to events of the app, from the Console or the Console MCP, with a verified URL and a recheck of their access before each post.
+description: Let users subscribe a verified HTTPS URL to app events from the Console or Console MCP. The app checks their access before each delivery.
 navigation.title: User subscriptions
 navigation.order: 11
 icon: i-lucide-bell-ring
