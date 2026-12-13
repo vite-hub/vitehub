@@ -19,6 +19,7 @@ export const entrySources: Readonly<Record<string, string>> = {
   "./motion/core": "src/motion-core.ts",
   "./nuxt": "src/nuxt.ts",
   "./playground": "src/playground.ts",
+  "./primitive-rail": "src/primitive-rail.ts",
   "./vite": "src/vite.ts",
   "./workspace": "src/workspace.ts",
 }
