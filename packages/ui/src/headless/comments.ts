@@ -44,7 +44,7 @@ import {
 import { uiErrorDiagnostics } from "../error-diagnostics.ts";
 import { createCommentVisibility, type CommentVisibility } from "./comment-visibility.ts";
 import { hasDirtyComposer, shakeDirtyComposers } from "../internal/comment-outside.ts";
-import { useSelectedComment } from "../internal/comment-selection.ts";
+import { commentThreadKey, useSelectedComment } from "../internal/comment-selection.ts";
 import { commentsKey, injectComments } from "../internal/comments-context.ts";
 
 /**
@@ -344,27 +344,31 @@ export function useComments(options: UseCommentsOptions): CommentsState {
   const seenChanges = ref(0);
   seen.subscribe(() => seenChanges.value++);
   watch(visibility, value => seen.set(value), { flush: "sync" });
-  watch(openId, id => seen.open(id), { flush: "sync" });
-  watch(hoverId, id => seen.hover(id), { flush: "sync" });
+  const threadKeys = computed(() => new Map(threads.value.map(thread => [thread.id, commentThreadKey(thread)])));
+  const markKey = (id: string) => threadKeys.value.get(id) ?? id;
+  watch(openId, id => seen.open(id === null ? null : markKey(id)), { flush: "sync" });
+  watch(hoverId, id => seen.hover(id === null ? null : markKey(id)), { flush: "sync" });
   const marked = computed(() => {
     void seenChanges.value;
     const ids = new Set(pageThreads.value.map(thread => thread.id));
     if (opened.value && onPage(opened.value)) ids.add(opened.value.id);
     for (const thread of threads.value) {
-      const temporary = visibility.value === "hidden" && (seen.isShown(thread.id) || seen.leaving.includes(thread.id));
+      const temporary = visibility.value === "hidden" && (seen.isShown(markKey(thread.id)) || seen.leaving.includes(markKey(thread.id)));
       if (onPage(thread) && (retainedIds.value.has(thread.id) || temporary)) ids.add(thread.id);
     }
     return ids;
   });
   const shown = computed<ReadonlySet<string>>(() => {
     void seenChanges.value;
-    return new Set([...marked.value].filter(id => seen.isShown(id) || retainedIds.value.has(id)));
+    if (visibility.value === "all") return marked.value;
+    return new Set([...marked.value].filter(id => seen.isShown(markKey(id)) || retainedIds.value.has(id)));
   });
   const leaving = computed<ReadonlySet<string>>(() => {
     void seenChanges.value;
-    return new Set(seen.leaving.filter(id => marked.value.has(id) && !retainedIds.value.has(id)));
+    if (!seen.leaving.length) return new Set<string>();
+    return new Set([...marked.value].filter(id => seen.leaving.includes(markKey(id)) && !retainedIds.value.has(id)));
   });
-  const flash = (id: string): void => seen.flash(id);
+  const flash = (id: string): void => seen.flash(markKey(id));
 
   const root = (): ParentNode => toValue(options.root) ?? document;
   const uiRoot = (): ParentNode => toValue(options.uiRoot) ?? document;
@@ -385,6 +389,7 @@ export function useComments(options: UseCommentsOptions): CommentsState {
   };
 
   function enter(): void {
+    if (active.value || !close()) return;
     active.value = true;
     const selection = typeof window === "undefined" ? undefined : window.getSelection();
     if (selection && !selection.isCollapsed && selection.rangeCount > 0) {
