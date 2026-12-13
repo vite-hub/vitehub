@@ -88,6 +88,13 @@ it("rejects listener names from the wrong namespace", () => {
 })
 
 describe.each(databases)("events on %s", (_, make) => {
+  it("lists deliveries without creating an outbox and propagates other database errors", async () => {
+    const { events, run } = await open(make)
+    expect(await events.deliveries()).toEqual([])
+    await run(sql`CREATE TABLE vitehub_outbox (id TEXT PRIMARY KEY)`)
+    await expect(events.deliveries()).rejects.toThrow()
+  })
+
   it("runs each listener after the commit, and saves nothing after a rollback", async () => {
     const { db, events, outbox } = await open(make)
     const seen: HubEvent<"note.saved">[] = []

@@ -59,7 +59,7 @@ if (await run(["deploy", "create", ".", "--source", "local", ...common]) !== 0) 
 `
 
 export function buildOutput(host: "cloudflare" | "vercel" | "netlify" | "deno", deployCommand = "npx wrangler deploy --config ./server/wrangler.json"): Record<string, string> {
-  const manifest = (dir: string) => ({ [`${dir}/deployment.json`]: JSON.stringify({ host, identity: { name: "my-app", source: "package" } }) })
+  const manifest = (dir: string) => ({ [`${dir}/deployment.json`]: JSON.stringify({ host, identity: { name: "my-app", source: "package" }, ...(host === "netlify" ? { writeTargets: [] } : {}) }) })
   switch (host) {
     case "cloudflare": return {
       ...manifest(".output"),

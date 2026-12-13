@@ -239,7 +239,7 @@ import {
   type CheckedInvocationTools,
 } from "./invocation/run-options.ts"
 export type { ScheduleRunContextLike, RunAgentOptions, StreamAgentOptions } from "./invocation/run-options.ts"
-export { codexDriver, claudeCodeDriver, geminiDriver, antigravityDriver, opencodeDriver, cursorDriver, grokDriver, piDriver, kimiDriver, kiroDriver, fxDriver, museDriver, acpDriver } from "./definition/driver-factories.ts"
+export { codexDriver, claudeCodeDriver, geminiDriver, antigravityDriver, opencodeDriver, cursorDriver, piDriver, kimiDriver, kiroDriver, fxDriver, museDriver, acpDriver } from "./definition/driver-factories.ts"
 import {
   resolveCapabilityCliRunSurface,
   normalizeAgentChannels,
@@ -381,7 +381,6 @@ export type {
   AntigravityDriver,
   OpenCodeDriver,
   CursorDriver,
-  GrokDriver,
   PiDriver,
   KimiDriver,
   KiroDriver,
@@ -632,7 +631,6 @@ export type {
   AntigravityDriverOptions,
   OpenCodeDriverOptions,
   CursorDriverOptions,
-  GrokDriverOptions,
   PiDriverOptions,
   KimiDriverOptions,
   KiroDriverOptions,
