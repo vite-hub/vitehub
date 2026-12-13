@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
+import { env } from "@vite-hub/env"
 import { build } from "esbuild"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -11,6 +12,7 @@ import { clearEmailOutbox, getEmailOutboxMessage, listEmailOutbox, readEmailOutb
 import { clearEmailOutboxMessages, listEmailOutboxMessages } from "../src/runtime/operations.ts"
 import { getEmailOutbox } from "../src/runtime/outbox.ts"
 import { hubEmail } from "../src/vite.ts"
+import { startFakeSmtpServer } from "./conformance/smtp-server.ts"
 
 import type { EmailClient, EmailDefinition } from "../src/types.ts"
 
@@ -187,6 +189,66 @@ describe("Email development outbox output", () => {
     expect(fetchSpy).not.toHaveBeenCalled()
     expect(warn).not.toHaveBeenCalled()
     expect(getEmailOutbox(module.outboxRuntimeId)?.list()[0]).toMatchObject({ delivery: { status: "captured" }, provider: "resend", subject: "Signup" })
+  })
+
+  it("captures Cloudflare sends by default on a Node dev server without a binding", async () => {
+    const { definition } = await configure(hubEmail({ driver: "cloudflare" }), await createTempProject(), "serve")
+    const module: { definition: EmailDefinition } = await import(pathToFileURL(definition).href)
+    await expect(createEmail(module.definition).send({ from: "hello@example.com", subject: "Signup", text: "Hi", to: "ada@example.com" }))
+      .resolves.toMatchObject([undefined, { driver: "outbox", id: "outbox-1" }])
+  })
+
+  it("sends only through development SMTP and records success and failure", async () => {
+    const root = await createTempProject()
+    await symlink(resolve("node_modules"), join(root, "node_modules"), "dir")
+    const smtp = await startFakeSmtpServer()
+    try {
+      const plugin = hubEmail({
+        driver: "cloudflare",
+        options: { user: env({ secret: true, source: env.source("DEPLOY_ONLY") }) },
+        development: { driver: "smtp", options: { host: "127.0.0.1", port: smtp.port } },
+      })
+      const { definition } = await configure(plugin, root, "serve")
+      expect(await readFile(definition, "utf8")).not.toMatch(/DEPLOY_ONLY|cloudflare:workers/)
+      const module: { definition: EmailDefinition, outboxRuntimeId: string } = await import(pathToFileURL(definition).href)
+      const email = createEmail(module.definition)
+      const message = { from: "hello@example.com", subject: "Signup", text: "Hi", to: "ada@example.com" }
+      await expect(email.send(message)).resolves.toMatchObject([undefined, { driver: "smtp" }])
+      smtp.failNext()
+      await expect(email.send(message)).resolves.toMatchObject([{ code: "EMAIL_RATE_LIMITED" }, undefined])
+      expect(smtp.accepted()).toBe(1)
+      expect(getEmailOutbox(module.outboxRuntimeId)?.list()).toMatchObject([
+        { provider: "smtp", delivery: { status: "failed" } },
+        { provider: "smtp", delivery: { status: "sent" } },
+      ])
+    }
+    finally {
+      await smtp.close()
+    }
+  })
+
+  it("keeps development credentials out of the deployment plan and Cloudflare bundle", async () => {
+    const root = await createTempProject()
+    const plugin = hubEmail({
+      driver: "cloudflare",
+      development: { driver: "smtp", options: { host: "dev.invalid", pass: env({ secret: true, source: env.source("DEV_SMTP_PASS") }) } },
+    })
+    await symlink(resolve("node_modules"), join(root, "node_modules"), "dir")
+    await configure(plugin, root, "serve")
+    expect(plugin.api.getDefinition()?.driver).toBe("smtp")
+    expect(plugin.api.deploymentEnv({ host: "cloudflare" })).toEqual([])
+    const config = { root: await createTempProject(), nitro: { preset: "cloudflare-module" } }
+    await (plugin.config as ConfigHook)(config, { command: "build", mode: "production" })
+    await (plugin.configResolved as ConfigResolvedHook)(config)
+    const source = await readFile(plugin.api.getDefinition()!.handler, "utf8")
+    expect(source).toContain("cloudflare:workers")
+    expect(source).not.toMatch(/nodemailer|dev\.invalid|DEV_SMTP_PASS|vitehub.email.outbox/)
+    expect(config.nitro).toMatchObject({ cloudflare: { wrangler: { send_email: [{ name: "EMAIL" }] } } })
+  })
+
+  it.each([{ remote: true }, { outbox: false }] as const)("rejects development delivery with %o", (conflict) => {
+    expect(() => hubEmail({ driver: "cloudflare", development: { driver: "smtp" }, ...conflict }))
+      .toThrow(expect.objectContaining({ code: "EMAIL_DEVELOPMENT_CONFLICT" }))
   })
 
   it("sends through the provider with remote: true, records the send, and prints the notice once", async () => {
