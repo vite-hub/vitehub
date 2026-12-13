@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import * as awarenessProtocol from "y-protocols/awareness"
 import * as Y from "yjs"
 
+import { FakeSocket } from "./client-socket.ts"
 import type * as RealtimeClient from "../src/client.ts"
 import manifest from "../package.json" with { type: "json" }
 
@@ -13,32 +14,6 @@ afterEach(() => vi.unstubAllGlobals())
 async function importAlone(path: string): Promise<typeof RealtimeClient> {
   const code = await readFile(new URL(`../${path}`, import.meta.url), "utf8")
   return import(/* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`)
-}
-
-class FakeSocket {
-  static readonly OPEN = 1
-  static sockets: FakeSocket[] = []
-  readonly OPEN = 1
-  readyState = 0
-  binaryType = "blob"
-  onopen?: () => void
-  onmessage?: (event: { data: ArrayBuffer }) => void
-  onclose?: (event: { code: number, reason: string }) => void
-  onerror?: () => void
-  constructor(readonly url: string) {
-    FakeSocket.sockets.push(this)
-  }
-
-  send() {}
-  close() {}
-  open() {
-    this.readyState = 1
-    this.onopen?.()
-  }
-
-  receive(bytes: Uint8Array) {
-    this.onmessage?.({ data: bytes.slice().buffer })
-  }
 }
 
 describe("prebuilt browser client", () => {
