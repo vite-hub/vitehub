@@ -13,6 +13,7 @@ import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { resolveLocalSqlitePath } from "../runtime/local-path.ts"
 import { createD1Query } from "./d1-migrations.ts"
 import { resolvePostgresTarget, withoutCredentials } from "./migration-plan.ts"
+import { quoteIdentifier } from "./migration-sql.ts"
 
 import type { ResolvedDrizzleDatabaseConfig } from "../types.ts"
 import type { D1Query } from "./d1-migrations.ts"
@@ -240,10 +241,6 @@ async function writeRows(query: D1Query, table: string, kind: { type: string, wi
 function field(row: unknown, key: string, index: number): unknown {
   if (Array.isArray(row)) return row[index]
   return row && typeof row === "object" ? (row as Record<string, unknown>)[key] : undefined
-}
-
-function quoteIdentifier(name: string): string {
-  return `"${name.replaceAll("\"", "\"\"")}"`
 }
 
 interface CloudflareEnvelope {

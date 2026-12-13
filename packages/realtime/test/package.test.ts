@@ -1,3 +1,6 @@
+import { execFile } from "node:child_process"
+import { promisify } from "node:util"
+
 import { build } from "vite"
 import { describe, expect, it } from "vitest"
 
@@ -13,6 +16,32 @@ describe("@vite-hub/realtime package contract", () => {
       "./internal/server",
       "./server",
     ])
+  })
+
+  it("loads the Markdown editor only when a room requests it", async () => {
+    const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "--eval", `
+      import assert from "node:assert/strict"
+      import { registerHooks } from "node:module"
+
+      const hooks = registerHooks({
+        resolve(specifier, context, next) {
+          assert.doesNotMatch(specifier, /^(?:@tiptap[/]|prosemirror-|marked$)/)
+          return next(specifier, context)
+        },
+      })
+
+      const { defineRealtime } = await import("@vite-hub/realtime")
+      const { workspaceDocument } = await import("@vite-hub/realtime/server")
+      const { resolveRealtimeDefinition } = await import("@vite-hub/realtime/internal/server")
+      const room = resolveRealtimeDefinition(defineRealtime({ access: "public", document: workspaceDocument("docs") }))
+      hooks.deregister()
+
+      const editor = await room.editor()
+      const doc = await editor.fromMarkdown("# Hello")
+      console.log(doc.content[0].type)
+    `], { cwd: new URL("..", import.meta.url) })
+
+    expect(stdout.trim()).toBe("heading")
   })
 
   it("keeps the handler wiring off the public server export", async () => {

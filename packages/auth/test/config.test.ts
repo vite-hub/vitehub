@@ -760,6 +760,21 @@ describe("resolveAuthViteConfig", () => {
     expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toEqual({ database: "default", schema: { plugins: ["admin", "apiKey", "username"] } })
   })
 
+  it("reads a Better Auth factory that a local module imports and exports as default", async () => {
+    const rootDir = await createTempProject()
+    await writeAuthSource(rootDir, "server/factor.ts", [
+      "import { twoFactor as factor } from 'better-auth/plugins'",
+      "export default factor",
+    ])
+    await writeAuthSource(rootDir, "server/auth.ts", [
+      "import { defineAuth } from 'vite-hub/auth'",
+      "import { authDatabase } from 'vite-hub/auth/database'",
+      "import secondFactor from './factor'",
+      "export default defineAuth({ database: authDatabase(), plugins: [secondFactor()] })",
+    ])
+    expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toEqual({ database: "default", schema: { plugins: ["twoFactor"] } })
+  })
+
   it.each(["local.loginByUsername", "local['loginByUsername']"])("reads only the namespace member %s and its dependencies", async (member) => {
     const rootDir = await createTempProject()
     await writeAuthSource(rootDir, "server/plugins.ts", [

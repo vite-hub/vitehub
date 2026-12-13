@@ -126,7 +126,7 @@ describe("vitehub login, whoami, and logout", () => {
     const spawn = vi.spyOn(childProcess, "spawn").mockReturnValue(child)
     try {
       const home = await createProject()
-      const env = { XDG_CONFIG_HOME: home }
+      const env: NodeJS.ProcessEnv = { XDG_CONFIG_HOME: home }
       const login = (options = {}, flags: string[] = []) => runSetup(["login", "--console", consoleUrl, ...flags], home, env, { fetch: fakeConsole(options).fetch })
       expect((await login()).exitCode).toBe(0)
       expect(spawn).toHaveBeenCalledWith(expect.any(String), [`${consoleUrl}/device?user_code=WDJBMJHT`], expect.objectContaining({ detached: true, shell: false, stdio: "ignore" }))
@@ -135,6 +135,12 @@ describe("vitehub login, whoami, and logout", () => {
       expect((await login({}, ["--no-open"])).exitCode).toBe(0)
       expect((await login({}, ["--json"])).exitCode).toBe(0)
       expect((await login({ approvalUrl: "file:///device" })).exitCode).not.toBe(0)
+      env.AI_AGENT = "codex"
+      expect((await login()).exitCode).toBe(0)
+      delete env.AI_AGENT
+      env.CI = "true"
+      expect((await login()).exitCode).toBe(0)
+      delete env.CI
       expect(spawn).not.toHaveBeenCalled()
       const fallback = await login({ completeUrl: "https://other.example.com/device" })
       expect(fallback.exitCode).toBe(0)
