@@ -50,8 +50,11 @@ describe.each(databases)("transactional send on %s", (_name, open) => {
 
   beforeEach(async () => {
     const outbox = createOutbox(db)
-    await outbox.list()
-    await db.execute(sql`DELETE FROM vitehub_outbox`)
+    await db.execute(sql`DO $$ BEGIN
+      IF to_regclass('vitehub_outbox') IS NOT NULL THEN
+        DELETE FROM vitehub_outbox;
+      END IF;
+    END $$`)
     send.mockClear()
     send.mockImplementation(async () => ({ messageId: "provider-id" }))
     setQueueRuntimeOutbox(() => outbox)
@@ -147,7 +150,6 @@ describe.each(databases)("transactional send on %s", (_name, open) => {
     try {
       const named = tracked(drizzlePglite({ client: billing }))
       const outbox = createOutbox(named)
-      await outbox.list()
       await named.transaction(async (tx) => {
         expect(await audit.send({}, { transaction: tx })).toMatchObject([{ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH", why: expect.stringContaining("another database") }, undefined])
       })

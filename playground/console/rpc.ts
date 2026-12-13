@@ -10,6 +10,7 @@ import { authFixture } from "./auth-fixture.ts"
 import { cacheFixture } from "./cache-fixture.ts"
 import { channelsFixture } from "./channels-fixture.ts"
 import { callCommentsFixture, openCommentsFixture } from "./comments.ts"
+import { eventsFixture } from "./events-fixture.ts"
 import { mcpClientFixture } from "./mcp-client-fixture.ts"
 import { servedSkillsFixture } from "./served-skills-fixture.ts"
 import { webhooksFixture } from "./webhooks-fixture.ts"
@@ -73,6 +74,8 @@ export async function callConsoleFixture(origin: string, payload: { input?: Reco
   const input = payload.input ?? {}
   const auth = authOperationFixture(payload.operation, input)
   if (auth) return auth
+  const events = eventsFixture(payload.operation, input)
+  if (events) return events
   const comment = callCommentsFixture(payload.operation, input)
   if (comment) return comment
   const channel = channelsFixture(payload.operation, input)
@@ -120,7 +123,7 @@ export async function callConsoleFixture(origin: string, payload: { input?: Reco
     }
   }
   const response = await fetch(url, {
-    body: body === undefined ? undefined : JSON.stringify(body),
+    ...(method === "POST" && body !== undefined ? { body: JSON.stringify(body) } : {}),
     headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}) },
     method,
   })

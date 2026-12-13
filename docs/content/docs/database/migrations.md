@@ -18,6 +18,8 @@ pnpm vitehub database migrate
 `migrate` checks the pending SQL, then applies it with Drizzle Kit. Postgres and [PGlite](/docs/database/postgres#run-postgres-locally-with-pglite) use the [startup](#migrate-when-the-server-starts) migrator, with Drizzle Kit's rows and the lock of a starting server.
 
 - Run both from the Database project root, also when Nuxt uses `app/`. The CLI finds Drizzle Kit in your dependencies or in `vite-hub`.
+- `--local` requires all destinations to be SQLite files or PGlite. `--remote` requires Postgres servers, libSQL servers, or D1 HTTP. These flags check the configured destinations. They never select another database or turn a D1 binding into a remote connection.
+- If a Postgres Definition declares `connection.url` and it resolves to an empty value, set the variable or supply `PGHOST` or `PGDATABASE`. Otherwise the command stops before it opens any database, even with `--dry-run` or `--allow-data-loss`. For local PGlite, omit the connection and driver with no PG* variables set, or set `driver: 'pglite'`.
 - URLs and tokens can be literals or runtime env declarations. Remote libSQL uses the Turso dialect.
 - `generate` and `--dry-run` never create the database file.
 - When a Definition declares tables and its folder has no migrations, `migrate` and `reset` change nothing and fail with `DATABASE_MIGRATIONS_MISSING`. Run `generate` first.

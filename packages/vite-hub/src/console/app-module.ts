@@ -11,7 +11,7 @@ import type { ConsoleProjectBuild } from "./runtime/server/project.ts"
 import { consoleBuildOf } from "./build-info.ts"
 import { resolveConsoleProjectName } from "./project.ts"
 import { describeConsoleContributedSections, describeConsoleDocumentEditors, describeConsoleRuntimeReaders } from "./contributions.ts"
-import { withConsoleDocumentEditorSections } from "./build.ts"
+import { hasEventsDatabase, withConsoleDocumentEditorSections } from "./build.ts"
 import { consoleOperationModules } from "./operation-modules.ts"
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
 import { requireOptionalOwner } from "../internal/optional-owners.ts"
@@ -194,8 +194,10 @@ function renderConsoleAppModule(
   })
   const runtimeReaders = describeConsoleRuntimeReaders(sections).filter(reader => catalog.sectionOverrides?.[reader.section]?.view.kind !== "operation-view")
   const definitionsEnabled = databaseEnabled || contributedSections.length > 0
+  const databaseNames = catalog.content.databases?.kind === "definition-catalog" ? catalog.content.databases.definitions.map(definition => definition.name) : []
+  const events = databaseEnabled && hasEventsDatabase(databaseNames)
   const ownOperations = consoleOperationModules
-    .filter(entry => entry.enabled({ documents: documentEditors.length > 0, sections: operationSections, site: sections.includes("site") }))
+    .filter(entry => entry.enabled({ documents: documentEditors.length > 0, events, sections: operationSections, site: sections.includes("site") }))
     .map((entry, index) => ({ binding: `vitehubConsoleOwnOperations${index}`, entry }))
   const agentRealtime = ownOperations.some(({ entry }) => entry.module === generatedModules.consoleAgentOperations) ? runtimeCapabilityImports?.realtime : undefined
   const runtimeImports = [
@@ -218,7 +220,7 @@ function renderConsoleAppModule(
     `installConsoleOperations([${[...ownOperations.map(({ binding }) => `{ operations: ${binding}, plugin: "vite-hub" }`), ...operations.map((operation, index) => `{ operations: vitehubConsoleOperations${index}, ${operation.path ? `path: ${JSON.stringify(operation.path)}, ` : ""}plugin: ${JSON.stringify(operation.plugin)} }`)].join(", ")}], { invoke: ${invoke} })`,
     ...(definitionsEnabled ? [`installConsoleDefinitions(${JSON.stringify(projectRoot)}, ${JSON.stringify(catalog.content)}, ${JSON.stringify(contributedSections)}${runtimeReaders.length ? `, { ${runtimeReaders.map((reader, index) => `${JSON.stringify(reader.section)}: vitehubConsoleRuntimeReader${index}`).join(", ")} }` : ""})`] : []),
     ...(schedulesEnabled ? [`installConsoleSchedules(${JSON.stringify(projectRoot)}, {${runnableSchedules}})`] : []),
-    ...(databaseEnabled ? [`installConsoleDatabase(${JSON.stringify(projectRoot)}, vitehubConsoleDatabases, ${JSON.stringify(catalog.content.databases?.kind === "definition-catalog" ? catalog.content.databases.definitions.map(definition => definition.name) : [])}, vitehubConsoleMigrationStatus)`] : []),
+    ...(databaseEnabled ? [`installConsoleDatabase(${JSON.stringify(projectRoot)}, vitehubConsoleDatabases, ${JSON.stringify(databaseNames)}, vitehubConsoleMigrationStatus)`] : []),
     ...(agentsEnabled
       ? [`installConsoleAgentDefinitions([${definitions}], { projectRoot: ${JSON.stringify(projectRoot)}${access?.mode === "local" ? ", allowSeparateJournals: true" : ""}${invoke ? ", invoke: true" : ""}${runtimeCapabilities ? `, ${runtimeCapabilities}` : ""} })`]
       : []),

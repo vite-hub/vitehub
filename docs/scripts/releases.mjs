@@ -182,6 +182,9 @@ export function parseReleaseFile(source, filename = "") {
     date: typeof frontmatter.date === "string" ? frontmatter.date.trim() : "",
     title: typeof frontmatter.title === "string" ? frontmatter.title.trim() : "",
     highlights,
+    example: frontmatter.example,
+    upgrade: frontmatter.upgrade,
+    pullRequest: frontmatter.pullRequest,
     breaking,
     sections,
     counts,
@@ -222,6 +225,22 @@ export function validateRelease(release, filename = "") {
     errors.push(`${prefix}highlights must contain at least one item.`)
   }
 
+  if (release.highlights.length > 4) {
+    errors.push(`${prefix}choose at most four highlights.`)
+  }
+  if (release.example != null) {
+    const { language, code } = release.example
+    if (!["ts", "sh"].includes(language) || typeof code !== "string" || !code.trim() || code.includes("```") || code.trim().split("\n").length > 8) {
+      errors.push(`${prefix}example must contain 1 to 8 lines of ts or sh without fences.`)
+    }
+  }
+  if (release.upgrade != null && (typeof release.upgrade !== "string" || !release.upgrade.trim())) {
+    errors.push(`${prefix}upgrade must be a non-empty sentence.`)
+  }
+  if (release.pullRequest != null && (!Number.isSafeInteger(release.pullRequest) || release.pullRequest < 1)) {
+    errors.push(`${prefix}pullRequest must be a positive number.`)
+  }
+
   if (!release.hasBreakingList) {
     errors.push(`${prefix}breaking must be present as a list (use [] when none).`)
   }
@@ -257,7 +276,7 @@ export function validateRelease(release, filename = "") {
   }
 
   const totalItems = release.counts.enhancements + release.counts.fixes + release.counts.performance + release.counts.refactors + release.counts.breaking
-  if (totalItems === 0) {
+  if (totalItems === 0 && !release.pullRequest) {
     errors.push(`${prefix}release must include at least one breaking or changelog entry.`)
   }
 
@@ -293,7 +312,7 @@ function sentenceCase(text) {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
-export function generateReleaseNotes({ version, date, title, commits }) {
+export function generateReleaseNotes({ version, date, title, commits, summary, pullRequest }) {
   const sections = {
     Enhancements: [],
     Fixes: [],
@@ -336,8 +355,11 @@ export function generateReleaseNotes({ version, date, title, commits }) {
   const frontmatter = {
     version,
     date,
-    title: title || `ViteHub ${version}`,
-    highlights: highlights.length ? highlights : [`ViteHub ${version} release.`],
+    title: title ?? summary?.title ?? `ViteHub ${version}`,
+    pullRequest,
+    example: summary?.example ?? undefined,
+    highlights: summary?.highlights ?? (highlights.length ? highlights : [`ViteHub ${version} release.`]),
+    upgrade: summary?.upgrade ?? undefined,
     breaking,
   }
 
@@ -351,39 +373,20 @@ export function generateReleaseNotes({ version, date, title, commits }) {
 }
 
 export function formatGitHubReleaseBody(release) {
-  const lines = []
-  if (release.title) {
-    lines.push(`### ${release.title}`, "")
+  const { version, title, highlights, example, upgrade, pullRequest } = release
+  const lines = [`### ${title}`, ""]
+  if (example) {
+    lines.push("```" + example.language, example.code.trimEnd(), "```", "")
   }
-  if (release.highlights.length) {
-    for (const item of release.highlights) {
-      lines.push(`- ${item}`)
-    }
-    lines.push("")
-  }
+  for (const item of highlights) lines.push(`- ${item}`)
 
   if (release.breaking.length) {
-    lines.push("## Breaking Changes", "")
-    for (const item of release.breaking) {
-      const actionText = item.action === "codemod" && item.codemod
-        ? `codemod: \`${item.codemod}\``
-        : `action: ${item.action}`
-      lines.push(`- **${item.primitive}**: ${item.summary} (${actionText})`)
-    }
-    lines.push("")
+    lines.push("", `**Before upgrading**\n\n${upgrade || "Check which changes affect your app."} [Migration details](https://vitehub.dev/releases?breaking=1#${version})`)
   }
-
-  for (const [heading, key] of Object.entries(CHANGELOG_SECTION_KEYS)) {
-    const items = release.sections[key]
-    if (!items.length) continue
-    lines.push(`## ${heading}`, "")
-    for (const item of items) {
-      const scopePrefix = item.scope ? `**${item.scope}**: ` : ""
-      const prSuffix = item.pr ? ` (#${item.pr})` : ""
-      lines.push(`- ${scopePrefix}${item.text}${prSuffix}`)
-    }
-    lines.push("")
+  if (pullRequest) {
+    lines.push("", `[Full changelog in #${pullRequest}](https://github.com/vite-hub/vitehub/pull/${pullRequest})`)
+  } else {
+    lines.push("", `[Release notes](https://vitehub.dev/releases#${version})`)
   }
-
-  return `${lines.join("\n").trimEnd()}\n`
+  return `${lines.join("\n")}\n`
 }
