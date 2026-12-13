@@ -1,4 +1,5 @@
 import { ownModule } from "@vite-hub/internal/build/paths"
+import { VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { VITEHUB_NUXT_HINTS } from "@vite-hub/internal/hints"
 import { generatedNitroPlugin } from "./generated-nitro-plugin.ts"
 
@@ -51,6 +52,6 @@ export function renderStandardContextTypes(nuxt: boolean): string {
 export function standardContextVitePlugin(): Plugin {
   return generatedNitroPlugin("vite-hub/standard-context", "standard-context.mjs", renderStandardContextNitroPlugin, {
     position: "start",
-    types: config => renderStandardContextTypes(Boolean(Reflect.get(config, VITEHUB_NUXT_HINTS))),
+    types: config => renderStandardContextTypes(Boolean(Reflect.get(config, VITEHUB_NUXT_HINTS) || Reflect.get(config, VITEHUB_SERVER_DIRS))),
   })
 }

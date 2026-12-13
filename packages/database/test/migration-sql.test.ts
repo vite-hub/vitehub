@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite"
 
 import { describe, expect, it } from "vitest"
 
-import { addStatementBreakpoints, findDataLoss, isNoTransactionMigration, splitSqlStatements, withoutNewTableDataLoss } from "../src/internal/migration-sql.ts"
+import { addStatementBreakpoints, findDataLoss, isNoTransactionMigration, quoteIdentifier, splitSqlStatements, withoutNewTableDataLoss } from "../src/internal/migration-sql.ts"
 
 it("preserves same-line statements in a whole script with existing breakpoints", () => {
   const sql = "CREATE TABLE notes (id INTEGER);\n--> statement-breakpoint\nINSERT INTO notes VALUES (1); INSERT INTO notes VALUES (2);"
@@ -457,4 +457,9 @@ describe("migration data loss", () => {
       expect(runLosses(createNotes, ["CREATE TRIGGER `copy_users` AFTER INSERT ON `users` BEGIN INSERT INTO `notes` SELECT * FROM `users`; END;"], ["DROP TABLE `notes`;"])).toEqual(["drops table \"notes\""])
     })
   })
+})
+
+it("quotes an identifier and doubles the quotes inside it", () => {
+  expect(quoteIdentifier("notes")).toBe('"notes"')
+  expect(quoteIdentifier('we"ird')).toBe('"we""ird"')
 })

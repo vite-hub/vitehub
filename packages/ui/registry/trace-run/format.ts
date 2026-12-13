@@ -38,33 +38,3 @@ export function attributesOf(step: { attributes?: Record<string, unknown> }): Re
     }
   }
 }
-
-export function payloadText(value: unknown): string {
-  if (typeof value === "string") return value;
-  const ancestors: object[] = [];
-  try {
-    return JSON.stringify(value, function (this: unknown, _key, item: unknown) {
-      if (typeof item === "bigint") return `${item}n`;
-      if (typeof item !== "object" || item === null) return item;
-      while (ancestors.length && ancestors.at(-1) !== this) ancestors.pop();
-      if (ancestors.includes(item)) return "[Circular]";
-      ancestors.push(item);
-      return item;
-    }, 2) ?? String(value);
-  }
-  catch (error) {
-    const message = errorMessage(error);
-    return message === undefined ? "[Unable to display payload]" : `[Unable to display payload: ${message}]`;
-  }
-}
-
-function errorMessage(error: unknown): string | undefined {
-  try {
-    const raw: unknown = (error as { message?: unknown } | null)?.message;
-    if (typeof raw === "string") return raw;
-    return raw === undefined ? undefined : String(raw);
-  }
-  catch {
-    return undefined;
-  }
-}

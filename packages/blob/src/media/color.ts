@@ -1,8 +1,5 @@
+import { u32be } from "./probe.ts"
 import type { BlobImageTransformer } from "./types.ts"
-
-function u32(bytes: Uint8Array, offset: number): number {
-  return ((bytes[offset]! << 24) >>> 0) + ((bytes[offset + 1]! << 16) | (bytes[offset + 2]! << 8) | bytes[offset + 3]!)
-}
 
 async function inflate(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"))
@@ -22,7 +19,7 @@ export async function readFirstPngPixel(bytes: Uint8Array): Promise<string | und
   let palette: Uint8Array | undefined
   const data: Uint8Array[] = []
   while (offset + 8 <= bytes.length) {
-    const length = u32(bytes, offset)
+    const length = u32be(bytes, offset)
     const type = String.fromCharCode(...bytes.subarray(offset + 4, offset + 8))
     const body = bytes.subarray(offset + 8, offset + 8 + length)
     if (type === "IHDR") {
