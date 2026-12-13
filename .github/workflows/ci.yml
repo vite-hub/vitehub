@@ -125,6 +125,12 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/setup
 
+      - name: Require release notes for the candidate version
+        if: startsWith(github.ref, 'refs/heads/release/v') || startsWith(github.head_ref, 'release/v')
+        env:
+          RELEASE_BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: node docs/scripts/check-releases.mjs --tag "${RELEASE_BRANCH#release/}"
+
       # Vite+ combines lint and TypeScript checks into one deterministic PR gate.
       # Formatting loads generated fixture configs, so it is excluded here.
       - run: vp check --no-fmt

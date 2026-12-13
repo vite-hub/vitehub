@@ -119,15 +119,22 @@ function setup(options: { store?: CommentsOutboxStore, browser?: ReturnType<type
 
 function createSlowStore() {
   const memory = createMemoryOutboxStore()
-  const plan: Array<Promise<void> | Error> = []
+  const plan: Array<Promise<void> | Error | { committed: () => void, acknowledge: Promise<void> }> = []
   const store: CommentsOutboxStore = {
     persisted: false,
     list: account => memory.list(account),
     async update(account, change) {
       const step = plan.shift()
       if (step instanceof Error) throw step
-      if (step) await step
-      return memory.update(account, change)
+      if (!step) return memory.update(account, change)
+      if (step instanceof Promise) {
+        await step
+        return memory.update(account, change)
+      }
+      const result = await memory.update(account, change)
+      step.committed()
+      await step.acknowledge
+      return result
     },
   }
   return { store, plan }
@@ -596,6 +603,84 @@ describe("the comments outbox", () => {
     await client.outbox.retry()
     expect(server.creates).toHaveLength(0)
     expect(server.replies).toHaveLength(0)
+  })
+
+  it.each(["before", "after"])("does not restore a reply when its delayed save finishes %s dismissal is acknowledged", async (timing) => {
+    const { store, plan } = createSlowStore()
+    const { browser, server, client } = setup({ store })
+    browser.online = false
+    const thread = await client.create({ subject, anchor, body: "Discard this", requestId: "parent" })
+    const write = gate()
+    plan.push(write.promise)
+    const reply = client.reply({ threadId: thread.id, body: "Still saving", requestId: "reply" })
+    const committed = gate()
+    const acknowledge = gate()
+    plan.push({ committed: committed.open, acknowledge: acknowledge.promise })
+    const dismissal = client.delete({ threadId: thread.id })
+    await committed.promise
+    if (timing === "after") {
+      acknowledge.open()
+      await dismissal
+    }
+    write.open()
+    if (timing === "before") {
+      await settle()
+      acknowledge.open()
+    }
+    await dismissal
+    await reply
+    expect(await store.list(ana.id)).toEqual([])
+    expect(client.outbox.entries).toEqual([])
+    browser.online = true
+    await client.outbox.retry()
+    expect(server.replies).toHaveLength(0)
+  })
+
+  it.each([false, true])("holds a staged attachment until dismissal settles (fails: %s)", async (fails) => {
+    vi.stubGlobal("navigator", { onLine: false })
+    vi.stubGlobal("BroadcastChannel", undefined)
+    const memory = createMemoryOutboxStore()
+    const selected = gate()
+    const acknowledge = gate()
+    let dismissing = false
+    const store: CommentsOutboxStore = {
+      ...memory,
+      async update(account, change) {
+        if (!dismissing) return memory.update(account, change)
+        dismissing = false
+        if (fails) {
+          change(new Map((await memory.list(account)).map(entry => [entry.id, entry])))
+          selected.open()
+          await acknowledge.promise
+          throw new DOMException("Full", "QuotaExceededError")
+        }
+        const result = await memory.update(account, change)
+        selected.open()
+        await acknowledge.promise
+        return result
+      },
+    }
+    const server = createServer()
+    const client = createCommentsClient({ transport: server.transport, user: ana, query: { subject }, outbox: { account: ana.id, store } })
+    const files = deferred<Blob[]>()
+    const thread = await client.create({ subject, anchor, body: "With picture", files: files.promise })
+    dismissing = true
+    const dismissal = client.delete({ threadId: thread.id })
+    const outcome = fails ? expect(dismissal).rejects.toThrow("Full") : dismissal
+    await selected.promise
+    files.resolve([new Blob(["pixels"])])
+    await settle()
+    const pending = await store.list(ana.id)
+    acknowledge.open()
+    await outcome
+    expect(pending).toEqual([])
+    if (fails) {
+      await vi.waitFor(async () => expect((await store.list(ana.id))[0]?.files).toHaveLength(1))
+    }
+    else {
+      expect(await store.list(ana.id)).toEqual([])
+      expect(client.outbox.entries).toEqual([])
+    }
   })
 
   it("sends only the entries of its own account", async () => {
