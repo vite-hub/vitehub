@@ -354,6 +354,7 @@ export default defineConfig({
           "console-documents.vue",
           "console-document-dashboard.vue",
           "console-media-library.vue",
+          "console-media-selection.ts",
           "console-media-browser.vue",
           "console-media-crops.vue",
           "console-media-detail.vue",

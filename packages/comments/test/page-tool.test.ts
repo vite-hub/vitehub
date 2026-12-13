@@ -1,13 +1,14 @@
 // @vitest-environment happy-dom
 import { loadViteHubPageTools, stopViteHubPageTools } from "@vite-hub/internal/runtime/page-tools-loader"
 import { connectRealtimeRoom } from "@vite-hub/realtime/client"
+import { commentIconPath } from "@vite-hub/ui/comments"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("@vite-hub/realtime/client", () => ({
   connectRealtimeRoom: vi.fn(() => ({ onUpdate: vi.fn(), onChange: vi.fn(), onNotice: vi.fn(), destroy: vi.fn(), people: () => [], states: () => [] })),
 }))
 
-const tool = { id: "comments", label: "Comments", icon: "i-lucide-message-square-text", hotkey: "c", script: "/overlay.js" }
+const tool = { id: "comments", label: "Comments", icon: "i-vitehub-comments", hotkey: "c", script: "/overlay.js" }
 
 function site(can: { read: boolean, comment: boolean }, realtime = false) {
   vi.stubGlobal("fetch", vi.fn(async (input: string) => {
@@ -43,6 +44,7 @@ afterEach(async () => {
   stopViteHubPageTools()
   for (const element of document.querySelectorAll("vitehub-pill, vitehub-comments, vitehub-tools-off")) element.remove()
   localStorage.removeItem("vitehub-tools-off")
+  localStorage.removeItem("vitehub-pill-layout")
   document.documentElement.className = ""
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
@@ -114,6 +116,7 @@ describe("the Comments page tool", () => {
     await vi.waitFor(() => expect(document.querySelector("vitehub-comments")).not.toBeNull())
     const placeholder = segment.shadowRoot!.querySelector<HTMLButtonElement>("button")!
     expect(segment.hidden).toBe(false)
+    expect(placeholder.querySelector("svg path")?.getAttribute("d")).toBe(commentIconPath())
     expect([placeholder.textContent, placeholder.disabled, placeholder.getAttribute("aria-busy")]).toEqual(["Comments", true, "true"])
     respond(Response.json({ data: { user: { id: "ada", name: "Ada" }, can: { read: true, comment: true, resolve: true }, realtime: false, content: false } }))
     await vi.waitFor(() => expect(comment(bar)).toBeTruthy())
@@ -135,11 +138,19 @@ describe("the Comments page tool", () => {
 
   it("enters comment mode with C and with its button", async () => {
     site({ read: true, comment: true })
+    localStorage.setItem("vitehub-pill-layout", JSON.stringify({ named: { "comments.comments": false } }))
     const { bar } = await start()
     await vi.waitFor(() => expect(comment(bar)).toBeTruthy())
+    const trigger = comment(bar)!
+    expect(trigger.closest("[data-icon-only]")).not.toBeNull()
+    expect(trigger.getAttribute("aria-label")).toBe("Comments")
+    expect(trigger.hasAttribute("data-comment-trigger")).toBe(true)
+    expect(trigger.querySelector("svg path")?.getAttribute("d")).toBe(commentIconPath())
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "c" }))
     expect(document.documentElement.classList.contains("vitehub-comment-mode")).toBe(true)
     await vi.waitFor(() => expect(comment(bar)!.getAttribute("aria-pressed")).toBe("true"))
+    expect(comment(bar)).toBe(trigger)
+    expect(trigger.querySelector("svg path")?.getAttribute("d")).toBe(commentIconPath(true))
     comment(bar)!.click()
     expect(document.documentElement.classList.contains("vitehub-comment-mode")).toBe(false)
   })
