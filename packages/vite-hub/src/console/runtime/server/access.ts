@@ -3,7 +3,7 @@ import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import { defineGrant } from "@vite-hub/runtime/internal/grant"
 import { isRuntimeResponse } from "@vite-hub/runtime/internal/runtime-type"
 
-import { consoleAuthorizedGrants, consoleAuthorizedSections, installedConsoleAccessPolicy } from "./access-policy.ts"
+import { consoleAuthorizedGrants, consoleAuthorizedSections, installedConsoleAccessPolicy, narrowConsoleSections } from "./access-policy.ts"
 import { consoleDiagnosticBody, type ConsoleDiagnosticCode } from "../diagnostics.ts"
 import { viteHubErrorDiagnostics } from "../../../error-diagnostics.ts"
 import { consoleSignatureHeader } from "@vite-hub/internal/console-signature"
@@ -41,7 +41,8 @@ export interface ConsoleAccess {
   readonly mode: ConsoleAccessMode
   /**
    * The sections that this request may use. `"all"` when `console.authorize` is not set or returns `true`. An entry is a
-   * section id, or `"<section>:read"` for a section that the request may only read.
+   * section id, or `"<section>:read"` for a section that the request may only read. A signed caller with `sections`
+   * narrows this list: it never adds a section that `console.authorize` does not give.
    */
   readonly sections: "all" | readonly string[]
   /** The page tool roles that Site access gives the person, from `grants` of `console.authorize`. Not set: every role. */
@@ -139,6 +140,7 @@ async function checkConsoleAccess(event: ConsoleRequestEvent): Promise<ConsoleAc
   let confirmed: ConsoleAccess["confirmed"]
   let readOnly: ConsoleAccess["readOnly"]
   let signature: ConsoleAccess["signature"]
+  let requested: readonly string[] | undefined
   if (mode === "local") {
     if (!isConsoleDevelopmentRuntime()) return rejection(403, "CONSOLE_DEVELOPMENT_ONLY")
   }
@@ -153,6 +155,7 @@ async function checkConsoleAccess(event: ConsoleRequestEvent): Promise<ConsoleAc
       surface = signed.caller.surface
       confirmed = signed.caller.confirmed
       readOnly = signed.caller.readOnly
+      requested = signed.caller.sections
     }
   }
   let sections: ConsoleAccess["sections"] = "all"
@@ -177,6 +180,10 @@ async function checkConsoleAccess(event: ConsoleRequestEvent): Promise<ConsoleAc
       sections = allowed
       grants = roles
     }
+  }
+  if (requested) {
+    sections = narrowConsoleSections(sections, requested)
+    if (!sections.length) return rejection(403, "CONSOLE_ACCESS_DENIED", "The sections that the Console asked for do not overlap the sections that this app gives the person.")
   }
   return consoleAccessGrant.issue(mode, { mode, sections, ...(grants ? { grants } : {}), ...(user ? { user } : {}), ...(via ? { via } : {}), ...(team ? { team } : {}), ...(surface ? { surface } : {}), ...(confirmed ? { confirmed } : {}), ...(readOnly ? { readOnly } : {}), ...(signature ? { signature } : {}) })
 }
