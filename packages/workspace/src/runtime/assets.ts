@@ -160,6 +160,7 @@ export function createWorkspaceAssets<TKey extends string = string>(files: Works
       return entries
     },
     async search(query: WorkspaceSearchQuery) {
+      if (query.cwd && !query.paths?.length) query = { ...query, paths: [query.cwd] }
       const result = []
       const limit = query.limit ?? 100
       const normalizedPaths = query.paths?.map(path => normalizeWorkspacePath(path))
