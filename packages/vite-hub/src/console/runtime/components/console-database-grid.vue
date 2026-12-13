@@ -26,7 +26,11 @@ const emit = defineEmits<{
 }>();
 
 const columnDefs = computed<ColumnDef<GridRow>[]>(() =>
-  props.columns.map((column) => ({ id: column.key, accessorFn: (row: GridRow) => row[column.key], header: column.name })),
+  props.columns.map((column) => ({
+    id: column.key,
+    accessorFn: (row: GridRow) => (Object.hasOwn(row, column.key) ? row[column.key] : undefined),
+    header: column.name,
+  })),
 );
 const sorting = computed<SortingState>(() => (props.sort ? [{ id: props.sort, desc: props.direction === "desc" }] : []));
 const rowSelection = computed<RowSelectionState>(() => (props.selected === undefined ? {} : { [props.selected]: true }));
