@@ -3,7 +3,7 @@ title: Frameworks
 description: Choose how to register ViteHub in Nuxt, Vite, or an existing Nitro app, and see where each framework keeps its options.
 navigation.title: Overview
 navigation.order: 1
-navigation.group: Frameworks
+navigation.group: Build
 icon: i-lucide-layout-grid
 ---
 
@@ -19,7 +19,7 @@ ViteHub runs in a Nuxt app, in a Vite app, and in a Vite app that already runs N
 
 Every framework can also read an optional `vitehub.config.ts`. See [Config file](/docs/reference/config-file).
 
-To pick a deployment host, read [Hosts](/docs/frameworks-hosts).
+To pick a deployment host, read [Hosts](/docs/hosts).
 
 ::card-group
 :::card{title="Nuxt" icon="i-simple-icons-nuxt" to="/docs/frameworks/nuxt"}
