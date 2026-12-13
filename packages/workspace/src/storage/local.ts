@@ -735,19 +735,19 @@ async function withProcessPathLock<T>(root: string, path: string, operation: () 
   return await lock(0)
 }
 
-async function walk(
+async function walkPaths(
   root: string,
   current: string,
   privatePaths: readonly string[],
   excluded: readonly string[] = [],
   recursive = true,
-): Promise<WorkspaceEntry[]> {
+): Promise<string[]> {
   const { isAbsolute, relative, sep } = await import("node:path")
   if (privatePaths.some((path) => {
     const relativePath = relative(path, current)
     return !relativePath || (!isAbsolute(relativePath) && relativePath !== ".." && !relativePath.startsWith(`..${sep}`))
   })) return []
-  const entries: WorkspaceEntry[] = []
+  const paths: string[] = []
   const dirents = await readdir(current, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT" || error.code === "ENOTDIR") return []
     throw error
@@ -767,27 +767,10 @@ async function walk(
     if (path.split("/")[0]?.toLowerCase() === ".vitehub") continue
     if (path.split("/").some(component => isGitMetadataName(component))) continue
     if (isExcludedWorkspacePath(path, currentExcluded)) continue
-    const info = await stat(absolute).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return undefined
-      throw error
-    })
-    if (!info) continue
-    if (dirent.isDirectory()) {
-      entries.push({ path, type: "directory", mtime: info.mtimeMs })
-      if (recursive) entries.push(...await walk(root, absolute, privatePaths, currentExcluded, true))
-      continue
-    }
-    if (dirent.isFile()) {
-      const entry: WorkspaceEntry = {
-        path,
-        type: "file",
-        size: info.size,
-        mtime: info.mtimeMs,
-      }
-      entries.push(entry)
-    }
+    if (dirent.isFile() || dirent.isDirectory()) paths.push(path)
+    if (recursive && dirent.isDirectory()) paths.push(...await walkPaths(root, absolute, privatePaths, currentExcluded, true))
   }
-  return entries
+  return paths
 }
 
 async function mkdirParent(absolute: string, path: string): Promise<void> {
@@ -1247,41 +1230,41 @@ class LocalWorkspaceStore implements WorkspaceStore {
     const privatePaths = [this.#fileMetadataRoot]
     let excluded = this.#ignoreGit ? [...options.exclude ?? [], ...await gitIgnoredWorkspacePaths(this.root)] : options.exclude
     if (this.#ignoreGit) excluded = await gitIgnoredWorkspacePathsForPrefix(this.root, current, excluded ?? [])
-    const all = await walk(this.root, current, privatePaths, excluded, options.recursive === true)
+    const all = await walkPaths(this.root, current, privatePaths, excluded, options.recursive === true)
     const filtered = all
-      .filter((entry) => {
-        if (!normalizedPrefix) return options.recursive || !entry.path.includes("/")
-        if (entry.path === normalizedPrefix) return false
-        if (!entry.path.startsWith(`${normalizedPrefix}/`)) return false
-        return options.recursive || !entry.path.slice(normalizedPrefix.length + 1).includes("/")
+      .filter((path) => {
+        if (!normalizedPrefix) return options.recursive || !path.includes("/")
+        if (path === normalizedPrefix) return false
+        if (!path.startsWith(`${normalizedPrefix}/`)) return false
+        return options.recursive || !path.slice(normalizedPrefix.length + 1).includes("/")
       })
     const entries: WorkspaceEntry[] = []
     const readBatchDurationMs = 1_000
-    const groups = new Map<string, WorkspaceEntry[]>()
-    for (const entry of filtered) {
-      const key = entry.path.split("/")[0]!
+    const groups = new Map<string, string[]>()
+    for (const path of filtered) {
+      const key = path.split("/")[0]!
       const group = groups.get(key) ?? []
-      group.push(entry)
+      group.push(path)
       groups.set(key, group)
     }
-    const independent = this.#processLocks ? filtered.map(entry => [entry]) : [...groups.values()]
+    const independent = this.#processLocks ? filtered.map(path => [path]) : [...groups.values()]
     for (let index = 0; index < independent.length; index += 64) {
       const batch = independent.slice(index, index + 64).map(async (group) => {
         if (this.#processLocks) {
-          for (const entry of group) {
-            const info = await this.#pathLock(this.root, entry.path, () => this.#stat(entry.path, includeDigest), true)
+          for (const path of group) {
+            const info = await this.#pathLock(this.root, path, () => this.#stat(path, includeDigest), true)
             if (info) entries.push(info)
           }
           return
         }
-        const heldReadPrefix = normalizedPrefix || group[0]!.path.split("/")[0]!
+        const heldReadPrefix = normalizedPrefix || group[0]!.split("/")[0]!
         let offset = 0
         while (offset < group.length) {
           await withWorkspacePathLock(this.root, heldReadPrefix, async () => {
             const startedAt = Date.now()
             do {
-              const entry = group[offset++]!
-              const info = await withWorkspacePathLock(this.root, entry.path, () => this.#stat(entry.path, includeDigest), true, heldReadPrefix)
+              const path = group[offset++]!
+              const info = await withWorkspacePathLock(this.root, path, () => this.#stat(path, includeDigest), true, heldReadPrefix)
               if (info) entries.push(info)
             } while (offset < group.length && Date.now() - startedAt < readBatchDurationMs)
           }, true)
