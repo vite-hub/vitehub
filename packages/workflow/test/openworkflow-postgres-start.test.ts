@@ -19,6 +19,7 @@ interface ServerResult {
 }
 
 const serverScript = `
+console.log = console.error
 const [{ setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry }, { installOpenWorkflow }] = await Promise.all([
   import(${JSON.stringify(new URL("runtime/state.js", dist).href)}),
   import(${JSON.stringify(new URL("runtime/openworkflow-worker.js", dist).href)}),
@@ -51,7 +52,7 @@ function runServer(file: string, schema: string, startAt: number): Promise<Serve
     let output = ""
     child.stdout.on("data", (chunk: Buffer) => { output += chunk })
     child.on("error", reject)
-    child.on("exit", (code) => {
+    child.on("close", (code) => {
       if (code !== 0) reject(new Error(`Server process exited with ${code}: ${output}`))
       else resolve(JSON.parse(output) as ServerResult)
     })

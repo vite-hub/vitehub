@@ -114,7 +114,7 @@ const screens = [
       await page.getByPlaceholder("name@example.com").fill("teammate@example.com")
     },
   },
-  { name: "account-settings-api-keys", path: "/settings", ready: "API keys", wait: "vhk_Ab3x" },
+  { name: "account-settings-api-keys", path: "/settings#vitehub-settings-api-keys", ready: "API keys", wait: "vhk_Ab3x" },
 ]
 
 const browser = await chromium.launch()

@@ -260,6 +260,12 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
   const keyHeld = (job: StoredJob) => job.idempotencyKey !== undefined && [...jobs.byIdempotency.get(idempotencyIndexKey(job.queue, job.idempotencyKey)) ?? []].some(other => other.key !== job.key
     && (other.state === "pending" || attemptInFlight(other)))
 
+  function liveMessageId(key: string): string | undefined {
+    for (const job of jobs.byIdempotency.get(key) ?? []) {
+      if (job.state === "pending" || (job.state === "dead" && attemptInFlight(job))) return job.id
+    }
+  }
+
   function toJobSummary(job: StoredJob): LocalQueueJob {
     const claimedAt = runningClaims.get(job.key)
     return {
@@ -272,8 +278,12 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       ...(job.failedAt === undefined ? {} : { failedAt: instant(job.failedAt) }),
       id: job.id,
       queue: job.queue,
-      state: attemptInFlight(job) ? "running" : job.state === "dead" ? "dead" : "pending",
+      state: jobState(job),
     }
+  }
+
+  function jobState(job: StoredJob): LocalQueueJob["state"] {
+    return attemptInFlight(job) ? "running" : job.state === "dead" ? "dead" : "pending"
   }
 
   function mutate<T>(run: () => Promise<T>): Promise<T> {
@@ -544,6 +554,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       return await mutate(async () => {
         const now = Date.now()
         const created: StoredJobFile[] = []
+        const batchIds = entries.length > 1 ? new Map<string, string>() : undefined
         const claimed: [string, { id: string, until: number }][] = []
         const ids: string[] = []
         const prepared = entries.map((entry) => {
@@ -554,20 +565,20 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
         })
         checkBatch(entries, prepared.reduce((total, item) => total + item.bytes, 0), rules)
         for (const { availableAt, entry, expiresAt, stored } of prepared) {
-          const key = entry.idempotencyKey === undefined ? undefined : idempotencyIndexKey(queue, entry.idempotencyKey)
-          const held = key === undefined ? undefined : claims.get(key)
-          if (held && held.until > now) {
-            ids.push(held.id)
-            continue
-          }
-          const duplicate = entry.idempotencyKey === undefined
-            ? undefined
-            : [...jobs.byIdempotency.get(idempotencyIndexKey(queue, entry.idempotencyKey)) ?? [], ...created].find(job => job.queue === queue && job.idempotencyKey === entry.idempotencyKey
-              && (job.state === "pending" || (job.state === "dead" && attemptInFlight(job))))
-          if (key !== undefined && entry.dedupeSeconds !== undefined) claimed.push([key, { id: duplicate?.id ?? entry.id, until: now + entry.dedupeSeconds * 1000 }])
-          if (duplicate) {
-            ids.push(duplicate.id)
-            continue
+          if (entry.idempotencyKey !== undefined) {
+            const key = idempotencyIndexKey(queue, entry.idempotencyKey)
+            const held = claims.get(key)
+            if (held && held.until > now) {
+              ids.push(held.id)
+              continue
+            }
+            const duplicate = batchIds?.get(key) ?? liveMessageId(key)
+            if (entry.dedupeSeconds !== undefined) claimed.push([key, { id: duplicate ?? entry.id, until: now + entry.dedupeSeconds * 1000 }])
+            if (duplicate !== undefined) {
+              ids.push(duplicate)
+              continue
+            }
+            batchIds?.set(key, entry.id)
           }
           const job: StoredJobFile = {
             attempts: 0,
@@ -623,16 +634,19 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       await this.start()
       const limit = queueJobsLimit(filter.limit)
       const isAfterCursor = (job: StoredJob) => after === undefined || job.enqueuedAt < afterTime || (job.enqueuedAt === afterTime && job.key < after.id)
-      const matches = [...jobs.values()]
-        .filter(job => job.state !== "done" && !writingKeys.has(job.key) && isAfterCursor(job) && (filter.queue === undefined || job.queue === filter.queue))
-        .sort((a, b) => b.enqueuedAt - a.enqueuedAt || (a.key < b.key ? 1 : -1))
-        .map(job => ({ job, summary: toJobSummary(job) }))
-        .filter(({ summary }) => filter.state === undefined || summary.state === filter.state)
+      const matches: StoredJob[] = []
+      for (const job of jobs.values()) {
+        if (job.state === "done" || writingKeys.has(job.key) || !isAfterCursor(job)) continue
+        if (filter.queue !== undefined && job.queue !== filter.queue) continue
+        if (filter.state !== undefined && jobState(job) !== filter.state) continue
+        matches.push(job)
+      }
+      matches.sort((a, b) => b.enqueuedAt - a.enqueuedAt || (a.key < b.key ? 1 : -1))
       const page = matches.slice(0, limit)
       const last = page.at(-1)
       return {
-        ...(matches.length > limit && last ? { cursor: encodeQueueJobsCursor({ at: String(last.job.enqueuedAt), id: last.job.key }) } : {}),
-        jobs: page.map(({ summary }) => summary),
+        ...(matches.length > limit && last ? { cursor: encodeQueueJobsCursor({ at: String(last.enqueuedAt), id: last.key }) } : {}),
+        jobs: page.map(toJobSummary),
       }
     },
     async retry(id) {
@@ -709,9 +723,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       for (const job of jobs.values()) {
         if (job.state === "done") continue
         const entry = queues[job.queue] ??= { dead: 0, pending: 0, running: 0 }
-        if (attemptInFlight(job)) entry.running++
-        else if (job.state === "dead") entry.dead++
-        else entry.pending++
+        entry[jobState(job)]++
       }
       return { base, deadLimit: localQueueDeadLimit, durability: "single-host", queues }
     },
