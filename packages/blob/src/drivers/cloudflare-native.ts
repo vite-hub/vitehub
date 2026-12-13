@@ -78,7 +78,7 @@ export function getOptionalBucket(options: ResolvedCloudflareR2BlobStoreConfig):
 }
 
 function isWorkerd(): boolean {
-  return globalThis.navigator?.userAgent === "Cloudflare-Workers"
+  return typeof Reflect.get(globalThis, "WebSocketPair") === "function" || globalThis.navigator?.userAgent === "Cloudflare-Workers"
 }
 
 export function getCloudflareDevFallback(options: ResolvedCloudflareR2BlobStoreConfig): ResolvedFsBlobStoreConfig | undefined {

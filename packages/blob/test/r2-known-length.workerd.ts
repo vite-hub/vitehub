@@ -74,7 +74,8 @@ describe("Cloudflare R2 binding streams", () => {
   beforeEach(() => setActiveCloudflareEnv(env as Record<string, unknown>))
   afterEach(() => clearActiveCloudflareEnv())
 
-  it("copies the R2 body stream and its metadata directly into the new key", async () => {
+  it("copies the R2 body stream and its metadata directly even without navigator", async () => {
+    expect(globalThis.navigator).toBeUndefined()
     const storage = r2Storage()
     const options = { cacheControl: "max-age=60", contentType: "image/png", metadata: { alt: "cat" } }
     expect((await storage.put("a.png", "image", options))[0]).toBeUndefined()
