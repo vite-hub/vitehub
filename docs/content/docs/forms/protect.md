@@ -158,7 +158,7 @@ export default defineForm({
 
 The route sends no CORS headers, so only a native HTML `<form>` post works from another origin. `fetch()` and `submitForm()` work only from the app origin.
 
-Behind a TLS proxy, Forms reads the app origin from `X-Forwarded-Proto` and `X-Forwarded-Host`. See [Run behind a reverse proxy](/docs/frameworks-hosts/node-self-hosted#run-behind-a-reverse-proxy).
+Behind a TLS proxy, Forms reads the app origin from `X-Forwarded-Proto` and `X-Forwarded-Host`. See [Run behind a reverse proxy](/docs/hosts/node-self-hosted#run-behind-a-reverse-proxy).
 
 ## Raise the body size
 
