@@ -160,6 +160,7 @@ export function createWorkspaceAssets<TKey extends string = string>(files: Works
       return entries.filter(entry => entry.type === "file" && matches(entry.path))
     },
     async search(query: WorkspaceSearchQuery) {
+      if (query.cwd && !query.paths?.length) query = { ...query, paths: [query.cwd] }
       const result = []
       const limit = query.limit ?? 100
       const entries = await listEntries("", { recursive: true })
