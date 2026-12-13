@@ -325,6 +325,28 @@ describe("Vercel Blob workspace store", () => {
     await expect(store.readFile(file.path)).resolves.toBeUndefined()
   })
 
+  it("downloads attributes only for the files a glob returns", async () => {
+    process.env.BLOB_STORE_ID = "store_1"
+    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
+    const store = createVercelBlobWorkspaceStore({ driver: "vercel" }, "docs")
+    for (const path of ["guides/start.md", "guides/nested/page.md", "guides/notes.txt"]) {
+      await store.writeFile(path, { path, content: "docs", metadata: { path }, mediaType: "text/plain" })
+    }
+    blobMock.get.mockClear()
+    blobMock.list.mockClear()
+
+    await expect(store.glob("*.js", { cwd: "guides" })).resolves.toEqual([])
+    expect(blobMock.list).toHaveBeenCalledTimes(1)
+    expect(blobMock.get).not.toHaveBeenCalled()
+
+    await expect(store.glob("*.md", { cwd: "guides" })).resolves.toMatchObject([
+      { path: "guides/start.md", metadata: { path: "guides/start.md" }, mediaType: "text/plain" },
+    ])
+    expect(blobMock.get.mock.calls.map(([key]) => key)).toEqual([
+      "_vitehub/workspaces/docs/.vitehub/file-attributes/guides/start.md.json",
+    ])
+  })
+
   it("downloads listing attributes concurrently with a bounded limit", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
     const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
