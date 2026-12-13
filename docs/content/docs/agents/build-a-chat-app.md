@@ -871,5 +871,5 @@ Use one Node process: active-chat locks and request limits live in memory. Multi
 
 To clean up, stop the server and delete chats in the UI. For a full reset, remove the app's `.data`, `.output`, `.nuxt`, and `.vitehub`, and `.env` only to discard the credentials. Clean up a custom `CHAT_DB_PATH` separately. Revoke the gateway key when you no longer need it.
 
-Continue with [Agent Drivers](/docs/agents/agent-drivers), [Auth](/docs/auth), and [Node hosting](/docs/frameworks-hosts/node-self-hosted).
+Continue with [Agent Drivers](/docs/agents/agent-drivers), [Auth](/docs/auth), and [Node hosting](/docs/hosts/node-self-hosted).
 ::

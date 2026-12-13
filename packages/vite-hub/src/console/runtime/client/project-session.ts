@@ -5,6 +5,7 @@ import { ref, shallowRef, watch } from "vue"
 
 import type { Ref, ShallowRef } from "vue"
 
+import { consoleMcpCallbackPath } from "../mcp-client"
 import { setConsoleProject } from "./project"
 import { consoleProjectNeedsKey, consoleProjectProblem, probeConsoleProject } from "./project-link"
 import { consoleProjectHost, consoleProjectTarget, consoleProjectsStorageKey, createConsoleProjectStore, memoryProjectStorage } from "./projects"
@@ -647,7 +648,7 @@ function startAccountState(account: ConsoleAccount | undefined, options: Console
   const page = accountPageOf(options.pathname)
   consoleInviteRequested.value = Boolean(account && page === "team" && new URLSearchParams(search).get("invite") === "1")
   const returnTo = openPath ? consoleOpenReturnPath(options.home, search)
-    : page === "settings" && options.hash === "#connect-ai" ? "/settings#connect-ai" : undefined
+    : page === "settings" && (options.hash === "#connect-ai" || options.hash === "#vitehub-settings-api-keys") ? `/settings${options.hash}` : undefined
   if (!account || invitation) started.gate.value = { kind: "account", ...(invitation ? { invitation } : {}), ...(returnTo ? { returnTo } : {}) }
   else if (mcpCallback) {
     started.gate.value = { kind: "mcp-callback", search: options.search ?? "" }
@@ -802,8 +803,7 @@ function rememberAccountProjectPath(projects: ConsoleProjectsState, id: string):
   return rememberAccountProject(projects.account.value?.teamId, id) ? projects.home : accountProjectPath(id)
 }
 
-/** The OAuth callback page of the MCP client, as authorization servers send the browser back to it. */
-export const consoleMcpCallbackPath = "/mcp-client/callback"
+export { consoleMcpCallbackPath }
 
 /**
  * Finish the MCP sign-in of the callback page of an `account` Console. The Console server finishes it on the project in

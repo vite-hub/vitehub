@@ -110,6 +110,31 @@ async function importsOf(entry: string): Promise<string[]> {
   return [...packages]
 }
 
+it("delivers queued and live Workspace bursts to another room client in order", async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal("window", { location: { protocol: "http:", host: "example.com" } })
+  vi.stubGlobal("WebSocket", socketsTo({ access: "public", document: false }))
+  const reader = connectRealtimeRoom("docs", "reader", { changes: true })
+  const received: unknown[] = []
+  reader.onChange(change => received.push(change))
+  await vi.advanceTimersByTimeAsync(0)
+  const writer = connectRealtimeRoom("docs", "writer", { changes: true })
+  try {
+    const changes = Array.from({ length: 202 }, (_, i) => ({ operation: "update" as const, path: `${i}.md` }))
+    for (const change of changes.slice(0, 101)) writer.notify(change)
+    await vi.advanceTimersByTimeAsync(1_200)
+    expect(received).toEqual(changes.slice(0, 101))
+    for (const change of changes.slice(101)) writer.notify(change)
+    await vi.advanceTimersByTimeAsync(1_200)
+    expect(received).toEqual(changes)
+  }
+  finally {
+    writer.destroy()
+    reader.destroy()
+    vi.useRealTimers()
+  }
+})
+
 describe("connectRealtimeRoom() save status", () => {
   it("imports no Tiptap or Vue module", async () => {
     const packages = await importsOf(fileURLToPath(new URL("../src/client.ts", import.meta.url)))
@@ -123,7 +148,7 @@ describe("connectRealtimeRoom() save status", () => {
     vi.stubGlobal("WebSocket", socketsTo({ access: "public", document: memory.adapter, editor: createStubEditor().editor }))
 
     const room = connectRealtimeRoom("docs", "drops/abc", { identity: { id: "reader" } })
-    const update = vi.fn()
+    const update = vi.fn(() => room.status())
     room.onUpdate(update)
     try {
       expect(room.saveStatus()).toBeUndefined()
@@ -133,7 +158,8 @@ describe("connectRealtimeRoom() save status", () => {
       update.mockClear()
       await expect(reseeded("docs", "drops/abc")).resolves.toBe(true)
       await vi.waitFor(() => expect(room.saveStatus()?.digest).toBe(memory.store.get("drops/abc")!.digest))
-      expect(update).toHaveBeenCalled()
+      expect(update).toHaveReturnedWith("connecting")
+      expect(room.status()).toBe("connected")
     }
     finally {
       room.destroy()

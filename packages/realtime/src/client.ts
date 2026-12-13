@@ -5,21 +5,18 @@ import { WebsocketProvider } from "y-websocket"
 import * as Y from "yjs"
 
 import { resolveRealtimeApplicationPath } from "./application-path.ts"
+import { createWorkspaceConnection } from "./client/workspace.ts"
 import { keepRealtimeSocketAlive } from "./keepalive.ts"
-import { showPeersAfterReconnect } from "./reconnect.ts"
+import { onRoomStatus, showPeersAfterReconnect } from "./reconnect.ts"
 import { readRealtimeStatus, realtimeDocumentLayout } from "./layout.ts"
 import { createRealtimeIdentity, getRealtimePeople } from "./presence.ts"
 import {
   decodeRealtimeControlPayload,
   decodeRealtimeRequestFramePayload,
-  decodeWorkspaceChangePayload,
   encodeRealtimeRequestFrame,
-  encodeWorkspaceChange,
   messageAwareness,
   messageRealtimeControl,
   messageRealtimeRequest,
-  messageWorkspaceChange,
-  workspaceRoomId,
 } from "./protocol.ts"
 
 import type { RealtimeBody, RealtimeDocumentStatus, RealtimePerson, RealtimeSchema, RealtimeSchemaOf, RealtimeWorkspaceChange } from "./types.ts"
@@ -99,10 +96,7 @@ export function connectRealtimeRoom(definition: string, documentId: string, opti
   const updateListeners = new Set<() => void>()
   const changeListeners = new Set<(change: RealtimeWorkspaceChange) => void>()
   const noticeListeners = new Set<(body: unknown) => void>()
-  const pendingChanges: RealtimeWorkspaceChange[] = []
   let requestHandler: RealtimeRequestHandler | undefined
-  let currentStatus: RealtimeRoomStatus = "connecting"
-  let synced = false
   let destroyed = false
   let document: Y.Doc
   let provider: WebsocketProvider
@@ -118,7 +112,6 @@ export function connectRealtimeRoom(definition: string, documentId: string, opti
   const localState: Record<string, unknown> = {}
 
   function connect() {
-    synced = false
     document = new Y.Doc()
     provider = new WebsocketProvider(url(), room, document, { disableBc: true, params: { ...options.params, clientId: String(document.clientID) } })
     const current = provider
@@ -160,36 +153,15 @@ export function connectRealtimeRoom(definition: string, documentId: string, opti
     current.awareness.setLocalState({ ...localState, user: createRealtimeIdentity({ ...identity, id: identity.id || `guest:${document.clientID}` }) })
     current.awareness.on("change", emit)
     document.getMap(realtimeDocumentLayout.status).observe(emit)
-    current.on("sync", (value: boolean) => {
-      if (provider !== current) return
-      synced = value
-      emit()
-    })
-    current.on("status", (event: { status: RealtimeRoomStatus }) => {
-      currentStatus = event.status
-      emit()
-    })
+    current.on("sync", emit)
+    onRoomStatus(current, emit)
   }
   connect()
 
-  let changes: WebsocketProvider | undefined
-  if (options.changes) {
-    changes = new WebsocketProvider(url(), encodeURIComponent(workspaceRoomId), new Y.Doc(), {
-      disableBc: true,
-      params: { ...options.params, workspace: "events" },
-    })
-    changes.awareness.setLocalState(null)
-    keepRealtimeSocketAlive(changes)
-    changes.messageHandlers[messageWorkspaceChange] = (_encoder, decoder) => {
-      // SAFETY: y-websocket passes the lib0 decoder positioned after the workspace change message type.
-      const change = decodeWorkspaceChangePayload(decoder as decoding.Decoder)
-      if (!change) return
-      for (const listener of changeListeners) listener(change)
-    }
-    changes.on("status", (event: { status: RealtimeRoomStatus }) => {
-      if (event.status === "connected") flush()
-    })
-  }
+  const changes = options.changes ? createWorkspaceConnection(url(), (change) => {
+    for (const listener of changeListeners) listener(change)
+  }, options.params) : undefined
+  changes?.connect()
 
   async function answer(current: WebsocketProvider, id: string, body: unknown) {
     const refusal = (why: string) => encodeRealtimeRequestFrame({ kind: "answer", id, ok: false, why })
@@ -205,12 +177,6 @@ export function connectRealtimeRoom(definition: string, documentId: string, opti
     if (current.wsconnected && socket && socket.readyState === socket.OPEN) socket.send(Uint8Array.from(frame))
   }
 
-  function flush() {
-    const socket = changes?.ws
-    if (!changes?.wsconnected || !socket || socket.readyState !== socket.OPEN) return
-    while (pendingChanges.length) socket.send(Uint8Array.from(encodeWorkspaceChange(pendingChanges.shift()!)))
-  }
-
   return {
     get awareness() {
       return provider.awareness
@@ -224,8 +190,8 @@ export function connectRealtimeRoom(definition: string, documentId: string, opti
       states.delete(document.clientID)
       return states
     },
-    status: () => currentStatus,
-    saveStatus: () => synced ? readRealtimeStatus(document) : undefined,
+    status: () => provider.wsconnected ? "connected" : provider.wsconnecting ? "connecting" : "disconnected",
+    saveStatus: () => provider.synced ? readRealtimeStatus(document) : undefined,
     setLocal(field, value) {
       if (value !== null) {
         localState[field] = value
@@ -239,9 +205,7 @@ export function connectRealtimeRoom(definition: string, documentId: string, opti
       provider.awareness.setLocalState(rest)
     },
     notify(change) {
-      if (!changes) return
-      pendingChanges.push(change)
-      flush()
+      if (!destroyed) changes?.notify(change)
     },
     onUpdate(listener) {
       updateListeners.add(listener)
@@ -266,7 +230,6 @@ export function connectRealtimeRoom(definition: string, documentId: string, opti
       provider.destroy()
       document.destroy()
       changes?.destroy()
-      changes?.doc.destroy()
       updateListeners.clear()
       changeListeners.clear()
       noticeListeners.clear()

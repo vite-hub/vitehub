@@ -67,7 +67,11 @@ export function sendError(error: unknown, driver: string): EmailError {
   if (emailErrorDiagnostics.EMAIL_INVALID_DRIVER.is(error) || emailErrorDiagnostics.EMAIL_NOT_CONFIGURED.is(error) || emailErrorDiagnostics.EMAIL_SMTP_NODEMAILER_MISSING.is(error)) throw error
   if (!isEmailProviderError(error)) return withRetryable(emailErrorDiagnostics.EMAIL_PROVIDER_FAILED({ cause: error, driver }), false)
   if (error.code === "NOT_CONFIGURED") throw emailErrorDiagnostics.EMAIL_NOT_CONFIGURED({ cause: error, detail: missingEnvDetail(error), driver: error.driver })
-  return withRetryable(emailErrorDiagnostics[errorCodes[error.code]]({ cause: error, driver: error.driver }), error.retryable === true)
+  const retryable = error.retryable === true
+  const diagnostic = emailErrorDiagnostics[errorCodes[error.code]]({
+    cause: error, driver: error.driver, providerStatus: error.status, quota: error.quota, canRetry: retryable,
+  })
+  return withRetryable(diagnostic, retryable)
 }
 
 const storedTtl = "1d"
@@ -99,10 +103,10 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
   }
   let resolved: EmailCapabilities | undefined
 
-  async function resolve(signal: AbortSignal | undefined): Promise<{ driver: EmailDriver, native: EmailCapabilities }> {
+  async function resolve(checkDeadline: () => void): Promise<{ driver: EmailDriver, native: EmailCapabilities }> {
     const capture = testDriver?.()
     const configured = capture && declared ? capture : await resolveDriver()
-    signal?.throwIfAborted()
+    checkDeadline()
     const driver = capture ?? configured
     const native = declared ?? configured.capabilities ?? customEmailCapabilities
     resolved = native
@@ -161,13 +165,13 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
           timeout,
           () => driverName,
           () => !delivering,
-          async (signal): Promise<{ early: EmailError } | { result: EmailDriverResult }> => {
-            const { driver, native } = await resolve(signal)
+          async (signal, checkDeadline): Promise<{ early: EmailError } | { result: EmailDriverResult }> => {
+            const { driver, native } = await resolve(checkDeadline)
             driverName = driver.name
             const early = precheck(message, driver.name, native)
             if (early) return { early }
             await driver.initialize?.()
-            signal?.throwIfAborted()
+            checkDeadline()
             delivering = true
             return { result: await deliver(driver, native, message, signal) }
           },
@@ -196,7 +200,7 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
       let delivering = false
       try {
         await runWithSendOptions(sendOptions, timeout, () => driverName, () => !delivering, async (signal, checkDeadline) => {
-          const { driver, native } = await resolve(signal)
+          const { driver, native } = await resolve(checkDeadline)
           driverName = driver.name
           const batched: number[] = []
           const single: number[] = []

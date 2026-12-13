@@ -155,6 +155,8 @@ it("expires keys in the Cloudflare KV fallback of vite dev", async () => {
   const driver = createCloudflareKVLocalDriver({ binding: "KV", driver: "cloudflare", localBase: base })
   try {
     await driver.setItem?.("ttl", "\"a\"", { ttl: 60 })
+    await driver.setItem?.("fractional", "d", kvWriteOptions("set", { expiresAt: new Date(Date.now() + 60_500) }))
+    await expect(driver.expiryItem?.("fractional")).resolves.toBe(Date.now() + 61_000)
     await driver.setItem?.("relative", "\"b\"", { expirationTtl: 120 })
     await driver.setItem?.("absolute", "\"c\"", { expiration: Math.floor(Date.now() / 1000) + 180 })
     vi.advanceTimersByTime(60_001)

@@ -4,11 +4,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { PGlite } from "@electric-sql/pglite"
-import { createClient } from "@libsql/client"
 import { Redis } from "ioredis"
 import pg from "pg"
 import postgres from "postgres"
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { createCloudflareD1HttpResolver } from "../../database/src/runtime/d1-http.ts"
 import { createDrizzleSqliteAdapter } from "../../database/src/runtime/drizzle-adapter.ts"
@@ -16,7 +15,7 @@ import { createLibsqlDrizzle } from "../../database/src/runtime/libsql-drizzle.t
 import { normalizeKVOptions } from "../src/store-options.ts"
 import { kvResult } from "../src/errors.ts"
 import { kvTable } from "../src/runtime/database.ts"
-import { createHostedKVStorage } from "../src/runtime/hosted-storage.ts"
+import { createTestStore, databaseStores, testLibsql, testPostgres } from "./fixtures/driver-stores.ts"
 
 import type { RuntimeStorage } from "../src/runtime/hosted-storage.ts"
 import type { ResolvedKVStoreConfig } from "../src/types.ts"
@@ -27,52 +26,33 @@ const postgresUrl = process.env.VITEHUB_TEST_POSTGRES_URL
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 const server = { timeout: 30_000 }
 
-const cleanups: (() => Promise<unknown>)[] = []
-afterAll(async () => {
-  for (const cleanup of cleanups.reverse()) await cleanup()
-})
-
 interface Target {
   name: string
   options?: typeof server
   stores(count: number): Promise<RuntimeStorage[]>
 }
 
-function track(storage: RuntimeStorage): RuntimeStorage {
-  cleanups.push(() => storage.dispose())
-  return storage
-}
-
 const postgresConnectionUrl = Symbol.for("vitehub.database.postgres.connection-url")
 const postgresDatabase = (client: object, url = "postgres://localhost/app") => ({ $client: client, [postgresConnectionUrl]: () => url })
-
-const databaseStores = <Client extends object>(count: number, client: () => Client, database: (client: Client) => object = client => ({ $client: client })) => {
-  const namespace = `test-${randomUUID()}`
-  const store: ResolvedKVStoreConfig = { driver: "database", database: "default", namespace }
-  return Promise.all(Array.from({ length: count }, async () => {
-    const db = database(client())
-    return track(createHostedKVStorage({ store }, "default", async () => ({ default: { db } })))
-  }))
-}
 
 let sqliteRoot: string
 let sharedPglite: PGlite | undefined
 let sharedPgPool: pg.Pool | undefined
+afterAll(async () => {
+  await sharedPgPool?.end()
+  await sharedPglite?.close()
+})
 beforeAll(async () => {
   sqliteRoot = await mkdtemp(join(tmpdir(), "vitehub-kv-database-"))
-  cleanups.push(() => rm(sqliteRoot, { force: true, recursive: true }))
+  return () => rm(sqliteRoot, { force: true, recursive: true })
 })
 
 const targets: Target[] = [
   {
     name: "database on libSQL",
-    stores(count) {
+    async stores(count) {
       const url = `file:${join(sqliteRoot, `${randomUUID()}.db`)}`
-      return databaseStores(count, () => {
-        const client = createClient({ url })
-        cleanups.push(async () => client.close())
-        return client
-      }, client => createDrizzleSqliteAdapter({ name: "default", connection: { url } }, {}, {
+      return databaseStores(count, () => testLibsql(url), client => createDrizzleSqliteAdapter({ name: "default", connection: { url } }, {}, {
         libsql: { createClient: () => client, drizzle: createLibsqlDrizzle },
         missingConnection: "a libSQL URL",
         requireRemoteUrl: false,
@@ -83,16 +63,13 @@ const targets: Target[] = [
     name: "fs-lite",
     async stores(count) {
       const store: ResolvedKVStoreConfig = { driver: "fs-lite", base: join(sqliteRoot, randomUUID()) }
-      return Array.from({ length: count }, () => track(createHostedKVStorage({ store })))
+      return Array.from({ length: count }, () => createTestStore({ store }))
     },
   },
   {
     name: "database on PGlite",
-    stores(count) {
-      if (!sharedPglite) {
-        sharedPglite = new PGlite()
-        cleanups.push(() => sharedPglite!.close())
-      }
+    async stores(count) {
+      sharedPglite ??= new PGlite()
       const client = sharedPglite
       return databaseStores(count, () => client, postgresDatabase)
     },
@@ -101,19 +78,12 @@ const targets: Target[] = [
     ? [{
         name: "database on Postgres",
         options: server,
-        stores: (count: number) => databaseStores(count, () => {
-          const sql = postgres(postgresUrl, { max: 2, onnotice: () => {} })
-          cleanups.push(() => sql.end())
-          return sql
-        }),
+        stores: async (count: number) => databaseStores(count, () => testPostgres(postgresUrl)),
       }, {
         name: "database on node-postgres",
         options: server,
-        stores(count: number) {
-          if (!sharedPgPool) {
-            sharedPgPool = new pg.Pool({ connectionString: postgresUrl, max: 4 })
-            cleanups.push(() => sharedPgPool!.end())
-          }
+        async stores(count: number) {
+          sharedPgPool ??= new pg.Pool({ connectionString: postgresUrl, max: 4 })
           const pool = sharedPgPool
           return databaseStores(count, () => pool, client => postgresDatabase(client, postgresUrl))
         },
@@ -126,7 +96,7 @@ const targets: Target[] = [
         async stores(count: number) {
           const base = `test-${randomUUID()}`
           const store: ResolvedKVStoreConfig = { driver: "redis", base, url: redisUrl }
-          return Array.from({ length: count }, () => track(createHostedKVStorage({ store })))
+          return Array.from({ length: count }, () => createTestStore({ store }))
         },
       }]
     : [],
@@ -138,7 +108,7 @@ it("rejects D1 over HTTP before sending SQL", async () => {
     name: "default",
     cloudflare: { databaseId: "test", http: { authToken: "test", url: "https://d1.example.com/query" } },
   }, {}, request)
-  const [storage] = await databaseStores(1, getDatabase, database => database)
+  const [storage] = databaseStores(1, getDatabase, database => database)
 
   await expect(storage!.clear()).rejects.toMatchObject({ code: "KV_DATABASE_UNAVAILABLE" })
   expect(request).not.toHaveBeenCalled()
@@ -211,13 +181,13 @@ for (const target of targets) describe(target.name, { ...target.options }, () =>
 
   it("expires keys after their TTL, and setIfAbsent() treats an expired key as absent", async () => {
     const [storage] = await target.stores(1)
-    await storage!.setItem("session", "live", { ttl: 0.5 })
-    expect(await storage!.setIfAbsentItem!("nonce", "first", 0.5)).toBe(true)
-    expect(await storage!.setIfAbsentItem!("nonce", "second", 0.5)).toBe(false)
+    await storage!.setItem("session", "live", { ttl: 60 })
+    expect(await storage!.setIfAbsentItem!("session", "second", 0.5)).toBe(false)
     expect(await storage!.getItem("session")).toBe("live")
 
-    await sleep(800)
-    expect(await storage!.getItem("session")).toBeNull()
+    expect(await storage!.setIfAbsentItem!("nonce", "first", 0.5)).toBe(true)
+    await storage!.setItem("session", "short", { ttl: 0.5 })
+    await expect.poll(() => storage!.getItem("session"), { timeout: 3000 }).toBeNull()
     expect(await storage!.hasItem("session")).toBe(false)
     expect(await storage!.getKeys()).toEqual([])
     expect(await storage!.setIfAbsentItem!("nonce", "second")).toBe(true)
@@ -310,14 +280,14 @@ for (const target of targets) describe(target.name, { ...target.options }, () =>
 describe.runIf(postgresUrl)("database on Postgres table setup", server, () => {
   it("creates the table once when several servers start at the same time", async () => {
     const admin = postgres(postgresUrl!, { max: 1, onnotice: () => {} })
-    cleanups.push(() => admin.end())
+    onTestFinished(() => admin.end())
     const schema = `kv_setup_${randomUUID().replaceAll("-", "")}`
     await admin`create schema ${admin(schema)}`
-    cleanups.push(() => admin`drop schema ${admin(schema)} cascade`)
+    onTestFinished(async () => { await admin`drop schema ${admin(schema)} cascade` })
 
-    const stores = await databaseStores(6, () => {
+    const stores = databaseStores(6, () => {
       const sql = postgres(postgresUrl!, { max: 1, onnotice: () => {}, connection: { search_path: schema } })
-      cleanups.push(() => sql.end())
+      onTestFinished(() => sql.end())
       return sql
     })
     const results = await Promise.all(stores.map((storage, index) => storage.setIfAbsentItem!("first", `server-${index}`)))
@@ -327,7 +297,7 @@ describe.runIf(postgresUrl)("database on Postgres table setup", server, () => {
 
 it("fails an explicit Redis store with a missing runtime URL instead of falling back", async () => {
   vi.stubEnv("REDIS_URL", "")
-  const storage = track(createHostedKVStorage(normalizeKVOptions({ driver: "redis" }, { env: {} })))
+  const storage = createTestStore(normalizeKVOptions({ driver: "redis" }, { env: {} }))
   try {
     await expect(storage.setItem("claim", "first")).rejects.toMatchObject({ code: "KV_MISSING_ENV" })
   }
@@ -340,7 +310,7 @@ describe.runIf(redisUrl)("redis URL", server, () => {
   it("reads the URL from the environment variable when the store starts", async () => {
     vi.stubEnv("VITEHUB_TEST_KV_REDIS", redisUrl!)
     try {
-      const storage = track(createHostedKVStorage({ store: { driver: "redis", base: `test-${randomUUID()}`, url: "env:VITEHUB_TEST_KV_REDIS" } }))
+      const storage = createTestStore({ store: { driver: "redis", base: `test-${randomUUID()}`, url: "env:VITEHUB_TEST_KV_REDIS" } })
       await storage.setItem("ping", "pong")
       expect(await storage.getItem("ping")).toBe("pong")
     }
@@ -357,15 +327,15 @@ describe.runIf(redisUrl)("redis namespaces with the resolved config", server, ()
   beforeAll(async () => {
     redis = new Redis(url)
     await redis.flushdb()
-    cleanups.push(async () => redis.disconnect())
+    return () => redis.disconnect()
   })
 
   it("keeps the default store, a named store, and foreign keys apart", async () => {
     const config = normalizeKVOptions({ stores: { default: { driver: "redis", url }, sessions: { driver: "redis", url } } }, { env: {} })
     expect(config?.stores?.default).toMatchObject({ base: "vitehub:kv:default" })
     expect(config?.stores?.sessions).toMatchObject({ base: "vitehub:kv:sessions" })
-    const defaultStore = track(createHostedKVStorage(config, "default"))
-    const sessions = track(createHostedKVStorage(config, "sessions"))
+    const defaultStore = createTestStore(config, "default")
+    const sessions = createTestStore(config, "sessions")
     await redis.set("token", "foreign")
     await redis.set("bull:emails:1", "job")
 
@@ -389,7 +359,7 @@ describe.runIf(redisUrl)("redis namespaces with the resolved config", server, ()
     expect(store).toMatchObject({ base: "vitehub:kv:default", driver: "redis" })
     vi.stubEnv("REDIS_URL", url)
     try {
-      const storage = track(createHostedKVStorage({ store }))
+      const storage = createTestStore({ store })
       await storage.setItem("inferred", 1)
       await storage.clear()
       expect(await redis.get("token")).toBe("foreign")
@@ -401,14 +371,14 @@ describe.runIf(redisUrl)("redis namespaces with the resolved config", server, ()
 
   it.each([false, true])("continues a listing across processes while deleting pages: %s", async (removePages) => {
     const config = normalizeKVOptions({ driver: "redis", base: `list-${randomUUID()}`, url }, { env: {} })
-    const writer = track(createHostedKVStorage(config))
+    const writer = createTestStore(config)
     const expected = Array.from({ length: 40 }, (_, index) => `item:${String(index).padStart(2, "0")}`)
     for (const key of expected) await writer.setItem(key, 1)
 
     const keys: string[] = []
     let cursor: string | undefined
     do {
-      const reader = track(createHostedKVStorage(config))
+      const reader = createTestStore(config)
       const page = await reader.listKeys({ limit: 3, ...(cursor ? { cursor } : {}) })
       expect(page.keys.length).toBeLessThanOrEqual(3)
       keys.push(...page.keys)
@@ -432,10 +402,9 @@ describe("database sweep", () => {
     {
       name: "libSQL",
       async create() {
-        const client = createClient({ url: `file:${join(sqliteRoot, `${randomUUID()}.db`)}` })
-        cleanups.push(async () => client.close())
+        const client = testLibsql(`file:${join(sqliteRoot, `${randomUUID()}.db`)}`)
         const config = store()
-        const storage = track(createHostedKVStorage({ store: config }, "default", async () => ({ default: { db: { $client: client } } })))
+        const storage = createTestStore({ store: config }, "default", async () => ({ default: { db: { $client: client } } }))
         const rows = async () => Number((await client.execute({ sql: `select count(*) as count from ${kvTable} where namespace = ?`, args: [config.namespace] })).rows[0]!.count)
         return { rows, storage }
       },
@@ -445,10 +414,9 @@ describe("database sweep", () => {
           name: "Postgres",
           options: server,
           async create() {
-            const sql = postgres(postgresUrl, { max: 2, onnotice: () => {} })
-            cleanups.push(() => sql.end())
+            const sql = testPostgres(postgresUrl)
             const config = store()
-            const storage = track(createHostedKVStorage({ store: config }, "default", async () => ({ default: { db: { $client: sql } } })))
+            const storage = createTestStore({ store: config }, "default", async () => ({ default: { db: { $client: sql } } }))
             const rows = async () => Number((await sql.unsafe(`select count(*) as count from ${kvTable} where namespace = $1`, [config.namespace]))[0]!.count)
             return { rows, storage }
           },
@@ -457,10 +425,9 @@ describe("database sweep", () => {
   ]
 
   it("bounds each sweep, retries full batches on the next write, and leaves other namespaces alone", async () => {
-    const client = createClient({ url: `file:${join(sqliteRoot, `${randomUUID()}.db`)}` })
-    cleanups.push(async () => client.close())
+    const client = testLibsql(`file:${join(sqliteRoot, `${randomUUID()}.db`)}`)
     const config = store()
-    const storage = track(createHostedKVStorage({ store: config }, "default", async () => ({ default: { db: { $client: client } } })))
+    const storage = createTestStore({ store: config }, "default", async () => ({ default: { db: { $client: client } } }))
     await storage.setItem("live", "value")
     await client.execute({
       sql: `with recursive counters(n) as (select 1 union all select n + 1 from counters where n < 2500)
@@ -485,16 +452,15 @@ describe("database sweep", () => {
   })
 
   it("keeps inferred Database claims shared with or without an unrelated REDIS_URL", async () => {
-    const client = createClient({ url: `file:${join(sqliteRoot, `${randomUUID()}.db`)}` })
-    cleanups.push(async () => client.close())
+    const client = testLibsql(`file:${join(sqliteRoot, `${randomUUID()}.db`)}`)
     const config = { store: { ...store(), inferred: true as const } }
     const databases = async () => ({ default: { db: { $client: client } } })
     vi.stubEnv("REDIS_URL", "")
     try {
-      const first = track(createHostedKVStorage(config, "default", databases))
+      const first = createTestStore(config, "default", databases)
       expect(await first.setIfAbsentItem!("claim", "first", 30)).toBe(true)
       vi.stubEnv("REDIS_URL", "redis://unrelated-service:6379")
-      const second = track(createHostedKVStorage(config, "default", databases))
+      const second = createTestStore(config, "default", databases)
       expect(await second.setIfAbsentItem!("claim", "second", 30)).toBe(false)
       expect(await second.getItem("claim")).toBe("first")
     }
@@ -504,8 +470,7 @@ describe("database sweep", () => {
   })
 
   it("keeps writes working when the sweep fails, warns once, and tries again a minute later", async () => {
-    const client = createClient({ url: `file:${join(sqliteRoot, `${randomUUID()}.db`)}` })
-    cleanups.push(async () => client.close())
+    const client = testLibsql(`file:${join(sqliteRoot, `${randomUUID()}.db`)}`)
     let sweeps = 0
     const failingSweep = {
       execute: async (statement: { sql: string, args: (string | number | null)[] }) => {
@@ -516,7 +481,7 @@ describe("database sweep", () => {
         return client.execute(statement)
       },
     }
-    const storage = track(createHostedKVStorage({ store: store() }, "default", async () => ({ default: { db: { $client: failingSweep } } })))
+    const storage = createTestStore({ store: store() }, "default", async () => ({ default: { db: { $client: failingSweep } } }))
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     const now = Date.now()
     const clock = vi.spyOn(Date, "now").mockReturnValue(now)

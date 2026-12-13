@@ -3,7 +3,6 @@ title: Server Primitives
 description: Choose storage, background work, or another server API for your Vite or Nuxt app.
 navigation.title: Server Primitives
 navigation.order: 5
-navigation.group: Next steps
 icon: i-lucide-server-cog
 ---
 
@@ -41,7 +40,7 @@ Set up your app in [Installation](/docs/getting-started/installation), save and 
 | Editable Markdown, JSON, and YAML documents published from the Console to the site or pull requests | [CMS](/docs/cms) |
 | Structured events with Evlog, and inspection of an existing log backend | [Logs](/docs/logs) |
 | Background delivery that returns before work finishes | [Queue](/docs/queue) |
-| Durable long-running work with provider-tracked run state | [Workflows](/docs/workflows) |
+| Durable long-running work with provider-tracked run state | [Workflows](/docs/workflow) |
 | Static cron output | [Schedule](/docs/schedule) |
 | Isolated provider-managed execution | [Sandbox](/docs/sandbox) |
 | Controlled Unix-like command sessions | [Shell](/docs/shell) |
