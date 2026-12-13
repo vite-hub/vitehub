@@ -311,19 +311,18 @@ export async function forgetConsoleProject(id: string): Promise<void> {
 /** Read `project.get` of every project of the team, for the status dots of the switcher. */
 export async function checkConsoleProjects(): Promise<void> {
   const projects = useState()
-  const list = projects.store.list()
-  projects.projects.value = list
+  const store = projects.store
   const opened = projects.gate.value.kind === "ready" ? projects.current.value?.id : undefined
-  const pending = list.filter(project => project.id !== opened)
-  projects.statuses.value = { ...projects.statuses.value, ...Object.fromEntries(pending.map(project => [project.id, "checking" as const])) }
+  const pending = projects.projects.value.filter(project => project.id !== opened)
   await Promise.all(pending.map(async (project) => {
     const stored = projects.mode === "account" ? readProject(project.id) : undefined
     if (stored?.stored?.kind === "ready") rememberConsoleProjectName(project.id, stored.stored.info.name)
     const answer = stored ? stored.answer() : probeConsoleProject(targetOf(projects, project))
     const probe = await answer.catch((): ConsoleProjectProbe => ({ kind: "unreachable" }))
     stored?.stop()
+    if (projects !== state || projects.store !== store) return
     const status: ConsoleProjectStatus = probe.kind === "ready" ? "ready" : probe.kind === "signed" ? "sign-in" : "unreachable"
-    projects.statuses.value = { ...projects.statuses.value, [project.id]: status }
+    if (projects.statuses.value[project.id] !== status) projects.statuses.value = { ...projects.statuses.value, [project.id]: status }
     if (probe.kind === "ready") rememberConsoleProjectName(project.id, probe.info.name)
   }))
 }
