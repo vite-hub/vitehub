@@ -28,7 +28,7 @@ icon: i-lucide-list-checks
 | Node.js | Tested in Nuxt dev and build |
 | Cloudflare | Tested in Nuxt dev and build |
 
-No Vite plugin required. See [Nuxt test coverage](/docs/frameworks-hosts/support-matrix#nuxt).
+No Vite plugin required. See [Nuxt test coverage](/docs/hosts/support-matrix#nuxt).
 
 ## What you get
 

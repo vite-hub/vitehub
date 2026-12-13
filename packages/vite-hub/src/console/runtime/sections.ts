@@ -4,10 +4,16 @@ import type { FeatureId } from "@vite-hub/internal/features"
 export const consoleBuiltinSectionIds = ["env", "agents", "skills", "usage", "channels", "mcp-client", "logs", "blob", "databases", "kv", "cache", "site", "setup"] as const
 
 /**
- * Sections that are tools, not primitives, so the Overview does not offer them: Setup, which only a development server
- * has, and Site access, which comes with the page tools.
+ * Sections that are tools, not primitives, so the Overview and App settings do not list them as primitives: Setup, which
+ * only a development server has, Site access, which comes with the page tools, and MCP client, which the Console server
+ * gives to each person who opens the app from a remote Console.
  */
-export const consoleToolSectionIds: readonly ConsoleBuiltinSectionId[] = ["setup", "site"]
+export const consoleToolSectionIds: readonly ConsoleBuiltinSectionId[] = ["setup", "site", "mcp-client"]
+
+/** Returns true for a section that is a Console tool, not a primitive of the app. */
+export function isConsoleToolSection(section: ConsoleSectionId): boolean {
+  return consoleToolSectionIds.some(id => id === section)
+}
 
 export type ConsoleBuiltinSectionId = (typeof consoleBuiltinSectionIds)[number]
 
@@ -196,7 +202,6 @@ export const consolePrimitives: readonly ConsolePrimitive[] = [
   primitive("logs", "Logs", consoleSectionDetails.logs.icon, "logs", "Read structured logs from local capture or an existing backend.", { setup: "logs/configure" }),
   primitive("usage", "Usage", consoleSectionDetails.usage.icon, "console/agents", "Review the token use and cost that Agent Invocations record.", { setup: "agents" }),
   primitive("channels", "Channels", consoleSectionDetails.channels.icon, "channels/conversations", "Read and export the conversations that Agents have in Telegram, Slack, and other Channels.", { setup: "channels/agent-channels" }),
-  primitive("mcp-client", "MCP client", consoleSectionDetails["mcp-client"].icon, "console/mcp-client", "Connect to MCP servers as one or more accounts, and call their tools, resources, and prompts.", { setup: "console/mcp-client" }),
   primitive("content", "Content", "i-vitehub-content", "content", "Edit Markdown documents with validated fields, drafts, publishing, and revision history."),
   primitive("comments", "Comments", "i-vitehub-comments", "comments", "Pin comments to any page of the site, reply, resolve, and edit Content text in place.", { feature: "comments" }),
   primitive("blob", "Blob", consoleSectionDetails.blob.icon, "blob", "Store uploads, generated files, binary objects, and metadata with one object-storage API.", { feature: "blob" }),
@@ -207,7 +212,7 @@ export const consolePrimitives: readonly ConsolePrimitive[] = [
   primitive("rate-limits", "Rate limits", "i-vitehub-rate-limit", "rate-limit", "Require request budgets through an H3 guard and atomic drivers.", { feature: "rateLimit" }),
   primitive("sandbox-tasks", "Sandbox tasks", "i-vitehub-sandbox", "sandbox", "Run named package projects as Sandbox Tasks in an isolated Cloudflare or Vercel Sandbox.", { feature: "sandbox", setup: "sandbox/tasks#define-a-task" }),
   primitive("workspaces", "Workspaces", "i-vitehub-workspace", "workspace", "Build persistent file-tree state with rules, Source Bindings, snapshots, and diffs.", { feature: "workspace" }),
-  primitive("workflows", "Workflows", "i-vitehub-workflow", "workflows", "Start provider-tracked long-running work with run ids, durable state, and steps.", { feature: "workflow" }),
+  primitive("workflows", "Workflows", "i-vitehub-workflow", "workflow", "Start provider-tracked long-running work with run ids, durable state, and steps.", { feature: "workflow" }),
   primitive("queues", "Queues", "i-vitehub-queue", "queue", "Define Queue Definitions, enqueue jobs, and choose a Cloudflare or Vercel driver.", { feature: "queue", setup: "queue/configure#define-a-queue" }),
   primitive("schedules", "Schedules", "i-vitehub-schedule", "schedule", "Declare cron schedules and inspect the schedules that code starts.", { feature: "schedule", setup: "schedule/get-started#write-the-schedule" }),
 ]

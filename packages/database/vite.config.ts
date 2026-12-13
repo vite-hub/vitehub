@@ -51,6 +51,7 @@ export default defineConfig({
       "src/postgres.ts",
       "src/schedule-storage.ts",
       "src/durability.ts",
+      "src/events.ts",
       "src/index.ts",
       "src/cli.ts",
       "src/config.ts",

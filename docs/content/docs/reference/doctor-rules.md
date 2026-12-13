@@ -2,7 +2,7 @@
 title: Doctor rules
 description: Find ViteHub mistakes in your code with Vite Doctor, and learn what each VHUB rule reports.
 navigation.order: 59
-navigation.group: Runtime and output
+navigation.group: Deploy and operate
 icon: i-lucide-stethoscope
 ---
 
@@ -103,6 +103,7 @@ Some rules read the whole project:
 | [`VHUB0039`](#vhub0039) | `vitehub/no-owned-table-writes` | Warning |
 | [`VHUB0040`](#vhub0040) | `vitehub/no-owner-plugins` | Error |
 | [`VHUB0041`](#vhub0041) | `vitehub/workflow-api-removed` | Error |
+| [`VHUB0042`](#vhub0042) | `vitehub/include-generated-types` | Warning |
 
 ## Use Doctor output in an Agent or CI
 
@@ -1088,6 +1089,12 @@ The rule runs when `package.json` lists `vite-hub` or `nuxt.config.ts` lists `vi
 | `runs` on a Workflow list page, `provider` on a Workflow run | `items`, `driver` |
 
 Use `run(event, step)` in each Workflow Definition. Doctor reports options and calls that the runtime no longer supports.
+
+## VHUB0042
+
+**Keep generated types in the project.** Rule `vitehub/include-generated-types`.
+
+A `files` list in `tsconfig.json` replaces the list from `vite-hub/tsconfig`. Add `.vitehub/types.d.ts` to `files` or remove the override. Run `pnpm vitehub types prepare` to generate the declarations.
 
 ## VHUB0034
 

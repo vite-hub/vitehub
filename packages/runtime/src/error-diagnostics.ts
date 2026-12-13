@@ -6,6 +6,7 @@ interface RuntimeCodeParams {
   counter?: string
   limit?: string
   message?: unknown
+  name?: string
   option?: string
   reason?: string
   suggestion?: string
@@ -44,6 +45,7 @@ type RuntimeErrorCode =
   | "RUNTIME_CONSOLE_URL_INVALID"
   | "RUNTIME_DELAY_INVALID"
   | "RUNTIME_DURATION_INVALID"
+  | "RUNTIME_EVENT_LISTENER_NAME_INVALID"
   | "RUNTIME_EVENT_LOOP_WARNING_INVALID"
   | "RUNTIME_EXECUTION_BUDGET_AMOUNT_INVALID"
   | "RUNTIME_EXECUTION_BUDGET_EXCEEDED"
@@ -103,6 +105,10 @@ const codes: Record<RuntimeErrorCode, RuntimeCodeDefinition> = {
       ? `Write the time as a string with a unit: ${value} milliseconds is ${suggestion}.`
       : "Write a number of 0 or more and one unit: `ms`, `s`, `m`, `h`, `d`, or `w`, or a long name such as `minutes` or `days`. For example `\"30s\"`, `\"5m\"`, or `\"1 day\"`.",
   },
+  RUNTIME_EVENT_LISTENER_NAME_INVALID: {
+    why: ({ name }) => `The package event listener name ${JSON.stringify(name)} is not valid.`,
+    fix: "Start the name with `@` and use lowercase letters, digits, and dashes, such as `@webhooks`.",
+  },
   RUNTIME_EVENT_LOOP_WARNING_INVALID: {
     why: ({ value }) => `\`watchEventLoop()\` received \`afterMs: ${value}\`. The threshold must be a whole number of milliseconds of 100 or more.`,
     fix: "Pass a whole number of milliseconds of 100 or more, or omit `afterMs` to use the default of 10 000 ms.",
@@ -154,6 +160,6 @@ const codes: Record<RuntimeErrorCode, RuntimeCodeDefinition> = {
 }
 
 export const runtimeErrorDiagnostics: Diagnostics<typeof codes, []> = /*#__PURE__*/ defineDiagnostics({
-  docsBase: "https://vitehub.dev/docs/runtime/diagnostics",
+  docsBase: "https://vitehub.dev/docs/development/runtime-diagnostics",
   codes,
 })

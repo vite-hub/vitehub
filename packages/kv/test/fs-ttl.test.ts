@@ -4,6 +4,7 @@ import { join } from "node:path"
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
+import { kvWriteOptions } from "../src/errors.ts"
 import createCloudflareKVLocalDriver from "../src/runtime/cloudflare-kv-local.ts"
 import createFsLiteKVDriver from "../src/runtime/fs-lite.ts"
 import { createHostedKVStorage } from "../src/runtime/hosted-storage.ts"
@@ -29,6 +30,24 @@ afterEach(async () => {
   interruption.remove = undefined
   vi.useRealTimers()
   await rm(base, { force: true, recursive: true })
+})
+
+it.each([
+  ["2007ms", 2007],
+  ["2007.1ms", 2008],
+  ["0.1ms", 1],
+] as const)("expires %s at the first whole millisecond", async (ttl, milliseconds) => {
+  const storage = createHostedKVStorage({ store: { base, driver: "fs-lite" } })
+  try {
+    await storage.setItem("key", "value", kvWriteOptions("set", { ttl }))
+    vi.advanceTimersByTime(milliseconds - 1)
+    await expect(storage.hasItem("key")).resolves.toBe(true)
+    vi.advanceTimersByTime(1)
+    await expect(storage.hasItem("key")).resolves.toBe(false)
+  }
+  finally {
+    await storage.dispose()
+  }
 })
 
 it("expires a key after its ttl in every read", async () => {
@@ -136,6 +155,8 @@ it("expires keys in the Cloudflare KV fallback of vite dev", async () => {
   const driver = createCloudflareKVLocalDriver({ binding: "KV", driver: "cloudflare", localBase: base })
   try {
     await driver.setItem?.("ttl", "\"a\"", { ttl: 60 })
+    await driver.setItem?.("fractional", "d", kvWriteOptions("set", { expiresAt: new Date(Date.now() + 60_500) }))
+    await expect(driver.expiryItem?.("fractional")).resolves.toBe(Date.now() + 61_000)
     await driver.setItem?.("relative", "\"b\"", { expirationTtl: 120 })
     await driver.setItem?.("absolute", "\"c\"", { expiration: Math.floor(Date.now() / 1000) + 180 })
     vi.advanceTimersByTime(60_001)

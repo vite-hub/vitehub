@@ -37,7 +37,7 @@ import { viteHubDurabilityPlugin } from "../src/durability/vite.ts";
 import { resolveConfig } from "vite";
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const cliReference = join(repoRoot, "docs/content/docs/cli/index.md");
+const cliReference = join(repoRoot, "docs/content/docs/cli/commands.md");
 const evalFixtureRoot = join(repoRoot, "packages/agent/test/fixtures");
 
 async function daemonPlugin() {
