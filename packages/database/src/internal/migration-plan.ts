@@ -3,7 +3,7 @@ import { createRequire } from "node:module"
 
 import { dirname, join, resolve } from "pathe"
 
-import { readDatabaseDefinitionConnectionIsStatic } from "../config.ts"
+import { readDatabaseDefinitionOmitsConnectionUrl } from "../config.ts"
 import { resolveConfigValue, unsetConfigValueEnvNames } from "../config-value.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { drizzlePostgresPoolOptions } from "../runtime/drizzle-postgres-options.ts"
@@ -121,7 +121,7 @@ export function resolveMigrationTarget(database: ResolvedDrizzleDatabaseConfig, 
   const { env } = options
   const url = database.connection?.url
   if (database.driver !== "pglite" && !resolveConfigValue(url, env)?.trim() && !env.PGHOST?.trim() && !env.PGDATABASE?.trim()) {
-    if (url !== undefined || (file && !readDatabaseDefinitionConnectionIsStatic(file))) {
+    if (url !== undefined || (file && !readDatabaseDefinitionOmitsConnectionUrl(file))) {
       const names = unsetConfigValueEnvNames(url, env)
       const needs = `a value for \`connection.url\`${names.length ? ` (${names.join(" or ")})` : ""} or a Postgres destination in PGHOST or PGDATABASE`
       throw databaseErrorDiagnostics.DATABASE_MISSING_CONNECTION({ database: database.name, needs })
