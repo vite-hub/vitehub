@@ -28,6 +28,7 @@ interface Dialect<TColumn, TTable> {
   now: unknown
   nowMs: unknown
   raw(sqlText: string): unknown
+  literalDefault?(value: NonNullable<AuthTableField["defaultValue"]>, field: AuthTableField): unknown
   table(name: string, columns: Record<string, ColumnChain<TColumn>>, extras: (table: Record<string, TColumn>) => unknown[]): TTable
   index(name: string, unique: boolean, columns: TColumn[]): unknown
   foreignKey(name: string, columns: TColumn[], foreignColumns: TColumn[], actions: { onDelete: ForeignKeyAction, onUpdate: ForeignKeyAction }): unknown
@@ -59,7 +60,10 @@ function buildTables<TColumn, TTable>(dialect: Dialect<TColumn, TTable>, specs: 
         if (column.default !== undefined) builder = builder.default(dialect.raw(column.default))
       }
       else if (field.defaultValue !== undefined && !(current && field.unique && !field.required)) {
-        builder = builder.default(field.defaultValue === "now" && field.type !== "string" ? field.type === "number" ? dialect.nowMs : dialect.now : field.defaultValue)
+        const value = field.defaultValue
+        builder = builder.default(value === "now" && field.type !== "string"
+          ? field.type === "number" ? dialect.nowMs : dialect.now
+          : dialect.literalDefault?.(value, field) ?? value)
       }
       if (field.onUpdate) builder = builder.$onUpdate(() => new Date())
       if (column ? column.notNull : field.required && (!current || field.defaultValue !== undefined)) builder = builder.notNull()
@@ -299,6 +303,12 @@ const sqliteDialect: Dialect<SQLiteColumn, AuthSqliteTable> = {
   table: (name, columns, extras) => sqliteTable(name, { id: text("id").primaryKey(), ...columns } as never, table => extras(table as unknown as Record<string, SQLiteColumn>) as never) as unknown as AuthSqliteTable,
 }
 
+function postgresLiteralDefault(value: NonNullable<AuthTableField["defaultValue"]>, field: AuthTableField) {
+  if (field.type !== "string[]" || !Array.isArray(value) || !value.every(item => typeof item === "string")) return value
+  const elements = value.map(element => `E'${element.replaceAll("\\", "\\\\").replaceAll("'", "''").replaceAll("\n", "\\n").replaceAll("\r", "\\r")}'`)
+  return sql.raw(`ARRAY[${elements.join(", ")}]::text[]`)
+}
+
 const postgresDialect = (uuidIds: boolean): Dialect<PgColumn, AuthPostgresTable> => ({
   column(name, field) {
     const builder = field.type === "boolean"
@@ -321,6 +331,7 @@ const postgresDialect = (uuidIds: boolean): Dialect<PgColumn, AuthPostgresTable>
   now: sql`now()`,
   nowMs: sql`(extract(epoch from now()) * 1000)::bigint`,
   raw: sqlText => sql.raw(sqlText),
+  literalDefault: postgresLiteralDefault,
   // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- Drizzle builds columns from runtime specs; the shared dialect erases builder types and schema tests verify the resulting tables.
   table: (name, columns, extras) => pgTable(name, { id: uuidIds ? uuid("id").defaultRandom().primaryKey() : pgText("id").primaryKey(), ...columns } as never, table => extras(table as unknown as Record<string, PgColumn>) as never) as unknown as AuthPostgresTable,
 })
