@@ -130,6 +130,26 @@ describe("Cloudflare Artifacts workspace store", () => {
     await checkGlobCwd(store)
   })
 
+  it("hashes and copies metadata only for files that match the glob", async () => {
+    const store = await createStore({ create: vi.fn(), get: vi.fn(async () => artifactsRepo()) })
+    for (const path of ["docs/readme.md", "docs/nested/guide.md", "docs/notes.txt"]) {
+      await store.writeFile(path, { path, content: path, metadata: { path } })
+    }
+
+    const hash = vi.spyOn(await import("../src/core/path.ts"), "sha256")
+    const clone = vi.spyOn(globalThis, "structuredClone")
+    try {
+      expect(await store.glob("*.md", { cwd: "docs" })).toMatchObject([
+        { path: "docs/readme.md", metadata: { path: "docs/readme.md" } },
+      ])
+      expect(hash.mock.calls).toEqual([[new TextEncoder().encode("docs/readme.md")]])
+      expect(clone.mock.calls).toEqual([[{ path: "docs/readme.md" }]])
+    }
+    finally {
+      vi.restoreAllMocks()
+    }
+  })
+
   it("reports the digest of the current content after a file changes", async () => {
     const store = await createStore({ create: vi.fn(), get: vi.fn(async () => artifactsRepo()) })
     await store.writeFile("doc.md", { path: "doc.md", content: "first" })
