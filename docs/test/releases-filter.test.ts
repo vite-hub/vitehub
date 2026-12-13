@@ -41,4 +41,12 @@ describe("releases filter helpers", () => {
   it("formats ISO dates in UTC", () => {
     expect(formatReleaseDate("2026-12-10")).toBe("Dec 10, 2026");
   });
+
+  it("keeps upgrade guidance when the visible changes include a migration", () => {
+    const release = releases.find(release => release.version === "v0.12.0")!;
+    expect(filterRelease(release, { primitives: [], breakingOnly: false }).upgrade).toBe(release.upgrade);
+    expect(filterRelease(release, { primitives: ["kv"], breakingOnly: false }).upgrade).toBe(release.upgrade);
+    expect(filterRelease(release, { primitives: ["kv"], breakingOnly: true }).upgrade).toBe(release.upgrade);
+    expect(filterRelease(release, { primitives: ["compress"], breakingOnly: false }).upgrade).toBeUndefined();
+  });
 });

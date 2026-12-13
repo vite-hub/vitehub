@@ -46,6 +46,7 @@ watch(
 );
 
 const hasActiveFilters = computed(() => selectedPrimitives.value.length > 0 || breakingOnly.value);
+const migrationQuery = computed(() => buildReleasesQuery({ primitives: selectedPrimitives.value, breakingOnly: true }));
 
 const filteredReleases = computed(() =>
   releases
@@ -174,21 +175,19 @@ const sectionMeta = [
         </h2>
         <p v-if="!hasActiveFilters" class="max-w-prose text-pretty leading-7 text-muted">{{ item.release.highlights[0] }}</p>
         <ReleaseExample v-if="item.example" :demo="item.example.demo" :code="item.example.code" :language="item.example.language" :result="item.example.result" />
-        <div v-if="!hasActiveFilters" class="mt-4 space-y-4">
-          <details v-if="item.release.highlights.length > 1">
-            <summary class="w-fit cursor-pointer py-1 text-sm font-medium text-muted hover:text-highlighted">More in {{ item.release.version }}</summary>
-            <ul class="mt-2 list-disc space-y-1.5 pl-5 text-pretty text-sm leading-6 text-default marker:text-dimmed">
-              <li v-for="highlight in item.release.highlights.slice(1)" :key="highlight">{{ highlight }}</li>
-            </ul>
-          </details>
-          <p v-if="item.breaking.length" class="text-pretty text-sm leading-6 text-muted">
-            <strong class="mb-1 block font-medium text-highlighted">Before upgrading</strong>
-            {{ item.release.upgrade }}
-            <NuxtLink :to="{ query: { breaking: '1' }, hash: `#${item.release.version}` }" class="underline underline-offset-4 hover:text-highlighted">
-              Migration details
-            </NuxtLink>
-          </p>
-        </div>
+        <details v-if="!hasActiveFilters && item.release.highlights.length > 1" class="mt-4">
+          <summary class="w-fit cursor-pointer py-1 text-sm font-medium text-muted hover:text-highlighted">More in {{ item.release.version }}</summary>
+          <ul class="mt-2 list-disc space-y-1.5 pl-5 text-pretty text-sm leading-6 text-default marker:text-dimmed">
+            <li v-for="highlight in item.release.highlights.slice(1)" :key="highlight">{{ highlight }}</li>
+          </ul>
+        </details>
+        <p v-if="item.upgrade" class="mt-4 text-pretty text-sm leading-6 text-muted">
+          <strong class="mb-1 block font-medium text-highlighted">Before upgrading</strong>
+          {{ item.upgrade }}
+          <NuxtLink v-if="!breakingOnly" :to="{ query: migrationQuery, hash: `#${item.release.version}` }" class="underline underline-offset-4 hover:text-highlighted">
+            Migration details
+          </NuxtLink>
+        </p>
         <div class="mt-4 flex flex-wrap items-center gap-x-5 text-sm text-muted">
           <ULink
             :to="releaseTagUrl(item.release.version)"

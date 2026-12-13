@@ -8,6 +8,7 @@ export interface ReleasesFilterState {
 export interface FilteredRelease {
   release: ReleaseRecord;
   example: ReleaseRecord["example"];
+  upgrade: ReleaseRecord["upgrade"];
   breaking: ReleaseRecord["breaking"];
   sections: ReleaseRecord["sections"];
   counts: ReleaseCounts;
@@ -72,7 +73,8 @@ export function filterRelease(release: ReleaseRecord, state: ReleasesFilterState
   const example = !state.breakingOnly && release.example && (!selected || selected.has(release.example.primitive))
     ? release.example
     : undefined;
-  return { release, example, breaking, sections, counts, totalVisible };
+  const upgrade = breaking.length ? release.upgrade : undefined;
+  return { release, example, upgrade, breaking, sections, counts, totalVisible };
 }
 
 const dateFormatter = new Intl.DateTimeFormat("en-US", {
