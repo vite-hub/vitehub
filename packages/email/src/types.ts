@@ -168,7 +168,7 @@ export interface EmailDriver {
   readonly capabilities?: EmailCapabilities
   initialize?: () => MaybePromise<void>
   send: (message: EmailMessage, context: EmailDriverContext) => MaybePromise<EmailDriverResult>
-  /** The most messages that one `sendBatch()` call takes. Without it, one call takes all of them. */
+  /** Maximum number of messages per `sendBatch()` call. Set a positive integer or omit it for one batch. */
   readonly batchSize?: number
   /** Sends many messages in one request. Without it, `email.sendBatch()` sends them one by one. */
   sendBatch?: (messages: readonly EmailMessage[], context: EmailDriverBatchContext) => MaybePromise<EmailDriverBatchResult>

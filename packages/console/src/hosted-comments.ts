@@ -24,7 +24,7 @@ import {
   issueHostedCommentsCode,
   redeemHostedCommentsCode,
 } from "./hosted-comments-session.ts"
-import { memberReaches } from "./member-apps.ts"
+import { memberReaches, sectionModeIn } from "./member-apps.ts"
 import { consoleProjects } from "./projects.ts"
 import { consoleSiteGrants, createConsoleSiteStore, siteMember, sitePassCookie, sitePassSetCookie } from "./site-access.ts"
 
@@ -336,12 +336,16 @@ function failure(status: number, diagnostic: Diagnostic<unknown>): HostedComment
   return { error: { code, message: why, ...(fix ? { fix } : {}) }, ok: false, status }
 }
 
-function siteProject(project: Pick<ConsoleProject, "label" | "url">): Record<string, unknown> {
-  return { protocol: 1, name: project.label ?? new URL(project.url).host, sections: ["comments"], operations: [...siteOperations.keys()] }
+function siteOperationsFor(readsOnly: boolean) {
+  return [...siteOperations.values()].filter(operation => !readsOnly || operation.kind === "read")
 }
 
-function siteReference(): Record<string, unknown>[] {
-  return [...siteOperations.values()].map((operation) => {
+function siteProject(project: Pick<ConsoleProject, "label" | "url">, readsOnly: boolean): Record<string, unknown> {
+  return { protocol: 1, name: project.label ?? new URL(project.url).host, sections: ["comments"], operations: siteOperationsFor(readsOnly).map(operation => operation.name) }
+}
+
+function siteReference(readsOnly: boolean): Record<string, unknown>[] {
+  return siteOperationsFor(readsOnly).map((operation) => {
     const { $schema: _schema, ...input } = operationInputJsonSchema(operation)
     return { name: operation.name, kind: operation.kind, description: operation.description, input }
   })
@@ -373,17 +377,21 @@ async function runSiteOperation(name: string, input: unknown, who: CommentsCalle
  * Run an operation of a site project for a member of its team, on the comments that the Console keeps for the site.
  * A site has `project.get` and the comment operations that an Agent uses: `comments.threads`, `comments.get`, `comments.reply`,
  * `comments.resolve`, and `comments.reopen`. They take the input and give the answer of the same operations of a
- * linked app. With `readOnly`, only the operations that read run.
+ * linked app. With `readOnly`, only the operations that read run. `sections` are the member's section limits for the
+ * site: without `comments` no operation runs, and with `comments:read` only the operations that read run and appear.
  */
-export async function runHostedCommentsOperation(db: ConsoleDatabase, project: HostedProject & Pick<ConsoleProject, "label">, input: { userId: string, operation: string, input: unknown, readOnly?: boolean, reference?: boolean }): Promise<HostedCommentsOperationResult> {
+export async function runHostedCommentsOperation(db: ConsoleDatabase, project: HostedProject & Pick<ConsoleProject, "label">, input: { userId: string, operation: string, input: unknown, readOnly?: boolean, reference?: boolean, sections?: readonly string[] | null }): Promise<HostedCommentsOperationResult> {
+  const mode = sectionModeIn(input.sections, "comments")
+  if (!mode) return { error: { code: "CONSOLE_ACCESS_DENIED", message: "Your access to this site does not include Comments.", fix: "Ask an owner or admin of the team to give you Comments for this app in Members." }, ok: false, status: 403 }
+  const readsOnly = mode === "read" || input.readOnly === true
   if (input.operation === "project.get") {
-    return { ok: true, status: 200, value: { ...siteProject(project), ...(input.reference ? { reference: siteReference() } : {}) } }
+    return { ok: true, status: 200, value: { ...siteProject(project, readsOnly), ...(input.reference ? { reference: siteReference(readsOnly) } : {}) } }
   }
   const operation = siteOperations.get(input.operation)
   if (!operation) {
     return failure(404, consoleErrorDiagnostics.CONSOLE_SITE_OPERATION_UNSUPPORTED({ operation: input.operation, operations: ["project.get", ...siteOperations.keys()].join(", ") }))
   }
-  if (input.readOnly && operation.kind !== "read") {
+  if (readsOnly && operation.kind !== "read") {
     return { error: { code: "CONSOLE_ACCESS_DENIED", message: `${operation.name} is a ${operation.kind} operation, and this caller may only read.` }, ok: false, status: 403 }
   }
   const member = await siteMember(db, project, input.userId)
