@@ -609,7 +609,7 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
         cloudflare = (nitro.options.devServer?.runner || process.env.NITRO_DEV_RUNNER) === "miniflare"
         validateProviderHost()
         if (cloudflare) {
-          const config: Record<string, unknown> = { nitro: nitro.options }
+          const config = { nitro: nitro.options }
           if (configureNitroCloudflareWorkers(config, provider.definition.driver === "cloudflare")) addedEmailBinding = true
           Object.assign(nitro.options, config.nitro)
         }
