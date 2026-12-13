@@ -1,13 +1,13 @@
 ---
 title: Plugin Console sections
-description: Show a searchable list of entries or a table with an optional detail panel in the Console from a Vite plugin.
+description: Add a table, a list of entries or your own component to Console from a Vite plugin.
 navigation.title: Plugin sections
 navigation.order: 33
 navigation.group: Agents and tools
 icon: i-vitehub-console
 ---
 
-A Vite plugin can add its own read-only section to the ViteHub Console. Declare `vitehub.consoleSections` on the same plugin that contributes `vitehub.operations`, and the Console can show the results as a table or as a list of entries. A table can open a detail panel for each item.
+A Vite plugin can add its own read-only section to the ViteHub Console. Declare `vitehub.consoleSections` on the same plugin that contributes `vitehub.operations`, and the Console can show the results as a table, a list of entries or a [component from your plugin](#reuse-a-vue-component). A table can open a detail panel for each item.
 
 Plugin sections appear in the Console sidebar under **More** at `/_vitehub/<id>`.
 
@@ -164,6 +164,47 @@ const view = {
 } as const
 ```
 
+## Reuse a Vue component
+
+If your package already has a report viewer, you can use the same Vue component in Console. Set `view.operation` to the list operation and `view.component` to a second read operation that returns the compiled module as a string.
+
+```ts
+const view = {
+  kind: 'component',
+  operation: 'reports.list',
+  component: 'reports.component',
+  notice: 'Reports come from the last build.',
+} as const
+```
+
+Build the viewer once when you build the plugin. Use [Vue custom element mode](https://vuejs.org/guide/extras/web-components.html#building-custom-elements-with-vue) to include the styles. Your browser entry can be as short as this.
+
+```js
+import { defineCustomElement } from 'vue'
+import ReportList from './ReportList.ce.vue'
+
+export default defineCustomElement(ReportList)
+```
+
+Bundle this entry, Vue and all imports into one ES module of at most 1 MiB. Export the custom element constructor as the default. Include the compiled file as text in your server bundle. For example, with Vite, add this operation to the same module as `listReports` and return both from the plugin.
+
+```js
+import viewer from './dist/report-viewer.js?raw'
+
+const reportComponent = defineOperation({
+  name: 'reports.component',
+  section: 'reports',
+  description: 'Load the report viewer.',
+  kind: 'read',
+  input: v.strictObject({}),
+  run: () => viewer,
+})
+```
+
+Console calls both operations with the viewer's permissions. It skips the component read for an empty list. The component receives two properties, `items` (the complete list the user can read) and `query` (the current filter text). Filter the items inside the component. Typing updates `query` without another request. Refresh replaces `items`.
+
+Only install plugins you trust with this data. Console runs the component in a sandboxed frame with an opaque origin. The frame gets no Console session or RPC client. Its content policy blocks network requests and external assets. Bundle the styles and dependencies, keep the module free of user data and return all report data through the list operation. If the host's content policy blocks the frame or its scripts, use a table or entries.
+
 ## Table columns
 
 Use a dot path such as `owner.name` for `key`. A column can show plain text, a `datetime` in milliseconds since the epoch, an `excerpt` of long text or a `status` with a color for each value. Use a ViteHub or Lucide icon, such as `i-vitehub-bundle` or `i-lucide-file-text`.
@@ -192,4 +233,4 @@ To give someone read access, return `{ sections: ['reports:read'] }` from [`cons
 
 ## Limits
 
-The Console renders the four components above. Plugin sections cannot add row actions, switches, links, forms or raw HTML. Keep the detail state within 256 KiB and the spec within 128 elements, 20 levels and 512 rendered nodes, including repeats.
+For a detail spec, Console renders the four components above. Tables and lists of entries cannot add row actions, switches, links, forms or raw HTML. Keep the detail state within 256 KiB and the spec within 128 elements, 20 levels and 512 rendered nodes, including repeats.

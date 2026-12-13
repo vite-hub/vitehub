@@ -102,6 +102,18 @@ describe("consoleSectionOperationProblem", () => {
   const read = (name: string, fields: Partial<ConsoleSectionOperationSource["operations"][number]> = {}) => ({ kind: "read" as const, name, section: "reports", ...fields })
   const own = (...operations: ConsoleSectionOperationSource["operations"]) => ({ operations, plugin: "fixture-reports" })
 
+  it("grants the component and the list together, only to the same plugin", async () => {
+    const view = { kind: "component", component: "reports.ui", operation: "reports.list", notice: "Weekly." }
+    const [section] = await collect([{ ...reportsSection(), view }])
+    expect(section?.section.view).toEqual({ ...view, kind: "operation-view", columns: [] })
+    expect(consoleSectionOperationProblem(section!, [own(read("reports.list"), read("reports.ui"))])).toBeUndefined()
+    expect(consoleSectionOperationProblem(section!, [own(read("reports.list"))])).toContain("reports.ui")
+    expect(consoleSectionOperationProblem(section!, [own(read("reports.list"), read("reports.ui", { kind: "write" }))])).toContain("write")
+    for (const change of [{ component: "other.ui" }, { component: view.operation }, { actions: [] }, { detail: {} }]) {
+      await expect(collect([{ ...reportsSection(), view: { ...view, ...change } }])).rejects.toMatchObject({ code: "INTERNAL_CONSOLE_SECTION_INVALID" })
+    }
+  })
+
   it("accepts read operations of the same plugin in the section", () => {
     expect(consoleSectionOperationProblem(entry, [own(read("reports.list"), read("reports.get"))])).toBeUndefined()
   })

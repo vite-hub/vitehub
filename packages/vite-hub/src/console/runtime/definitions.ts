@@ -82,6 +82,7 @@ export interface ConsoleOperationView {
   detail?: { kind: "comment-thread" } | ConsoleSpecDetail
   filters?: readonly ConsoleOperationFilter[]
   kind: "operation-view"
+  component?: string
   layout?: "entries"
   link?: { label?: string, template: string, when?: { equals: string, path: string } }
   notice: string
@@ -266,6 +267,11 @@ function parseOperationDetail(value: unknown, section: string): ConsoleOperation
 
 function parseConsoleOperationView(view: Record<string, unknown>, section: string): ConsoleOperationView | undefined {
   if (!text(view.operation) || !Array.isArray(view.columns) || !text(view.notice)) return undefined
+  if (view.component !== undefined) {
+    const own = (name: unknown): name is string => text(name) && name.startsWith(`${section}.`) && /^[a-z][a-z0-9-]*$/.test(name.slice(section.length + 1))
+    if (!own(view.component) || !own(view.operation) || view.component === view.operation || view.columns.length) return
+    return { columns: [], component: view.component, kind: "operation-view", notice: view.notice, operation: view.operation }
+  }
   const columns = view.columns.flatMap((entry): ConsoleOperationColumn[] => {
     const column = record(entry)
     if (!text(column?.key) || !text(column.label)) return []

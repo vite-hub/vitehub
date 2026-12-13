@@ -52,13 +52,40 @@ async function openReports(query = "", section: ConsoleContributedSection = deta
     global: { plugins: [router], stubs: { ConsolePageHeader: true, ConsolePageToolbar: true, ConsoleSearch: true, Icon: true } },
   })
   unmount = () => wrapper.unmount()
-  await expect.poll(() => wrapper.find("tbody, ol").exists()).toBe(true)
+  await expect.poll(() => wrapper.find("tbody, ol, iframe").exists() || wrapper.text().includes("Couldn't load this view")).toBe(true)
   return { wrapper, router }
 }
 
 const dialog = () => document.querySelector('[role="dialog"]')
 
 describe("a plugin section", () => {
+  it("isolates a component from the Console and keeps data out of its HTML", async () => {
+    const view = { kind: "operation-view", operation: "reports.list", component: "reports.ui", columns: [], notice: "Weekly." }
+    const section = parseConsoleContributedSection({ ...details, view })
+    expect(section?.view).toEqual(view)
+    for (const change of [{ component: "other.ui" }, { component: "reports.list" }, { operation: "other.list" }]) {
+      expect(parseConsoleContributedSection({ ...details, view: { ...view, ...change } })).toBeUndefined()
+    }
+    request.mockResolvedValueOnce(rows).mockResolvedValueOnce("export default class extends HTMLElement {}")
+    const { wrapper } = await openReports("", section)
+    const frame = wrapper.get("iframe")
+    expect(frame.attributes("sandbox")).toBe("allow-scripts")
+    expect(frame.attributes("srcdoc")).toContain("default-src 'none'")
+    expect(frame.attributes("srcdoc")).not.toContain("Weekly sales")
+    expect(frame.attributes("srcdoc")).not.toContain("export default")
+    expect(request.mock.calls.map(call => call[0])).toEqual(["reports.list", "reports.ui"])
+  })
+
+  it("keeps oversized modules out of the frame", async () => {
+    request.mockResolvedValueOnce(rows).mockResolvedValueOnce("é".repeat(512 * 1024 + 1))
+    const { wrapper } = await openReports("", {
+      ...details,
+      view: { kind: "operation-view", operation: "reports.list", component: "reports.ui", columns: [], notice: "Weekly." },
+    })
+    expect(wrapper.find("iframe").exists()).toBe(false)
+    expect(wrapper.text()).toContain("Couldn't load this view")
+  })
+
   it("shows fields under each entry without a second read or a dialog", async () => {
     const section = parseConsoleContributedSection({
       ...details,

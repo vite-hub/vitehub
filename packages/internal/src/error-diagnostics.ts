@@ -114,7 +114,7 @@ export const internalErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     INTERNAL_CONSOLE_SECTION_INVALID: {
       why: ({ plugin, problem, section }: { plugin: string, problem: string, section: string }) => `[vitehub] The Console section ${JSON.stringify(section)} of the plugin ${JSON.stringify(plugin)} is invalid: ${problem}`,
-      fix: "Give `vitehub.consoleSections` a new lowercase id, a `columns` list without actions, links, or switches, and `read` operations of the same plugin named `<id>.<verb>` with `section: \"<id>\"` and no `invoke`. A detail is `{ kind: \"spec\", version: 1, operation, spec }` with only Stack, Section, Text, and KeyValue.",
+      fix: "Give `vitehub.consoleSections` a new lowercase id, a `columns` list or a separate `component` operation, and `read` operations of the same plugin named `<id>.<verb>` with `section: \"<id>\"` and no `invoke`. A detail is `{ kind: \"spec\", version: 1, operation, spec }` with only Stack, Section, Text, and KeyValue.",
     },
     INTERNAL_DEV_SERVER_NOT_FOUND: {
       why: ({ command }: { command: string }) => `[vitehub] No dev server of this project is running, and --url is not set, so \`vitehub ${command}\` has no app to call.`,

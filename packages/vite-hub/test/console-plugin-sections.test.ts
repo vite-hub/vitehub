@@ -56,7 +56,9 @@ const deleteReport = defineOperation({
   run: () => null,
 })
 
-function reportsSection(fields: Partial<OperationConsoleSection> = {}): OperationConsoleSection {
+type ReportsSection = OperationConsoleSection & { view: Extract<OperationConsoleSection["view"], { kind: "operation-view" }> }
+
+function reportsSection(fields: Partial<ReportsSection> = {}): ReportsSection {
   return {
     description: "Reports that the fixture plugin generated.",
     icon: "i-lucide-file-text",

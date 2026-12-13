@@ -25,6 +25,7 @@ import ConsoleTooltip from "./console-tooltip.vue";
 import ConsoleTabs from "./console-tabs.vue";
 import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 
+const ConsolePluginComponent = defineAsyncComponent(() => import("./console-plugin-component.vue"));
 const ConsoleOperationDetail = defineAsyncComponent(() => import("./console-operation-detail.vue"));
 const ConsoleCommentThread = defineAsyncComponent(() => import("./console-comment-thread.vue"));
 const ConsoleCommentOnSite = defineAsyncComponent(() => import("./console-comment-on-site.vue"));
@@ -212,6 +213,7 @@ onBeforeUnmount(() => controller?.abort());
             <div v-for="index in 5" :key="index" data-slot="skeleton" aria-hidden="true" class="my-1 h-9 rounded-md" />
           </div>
           <ConsoleState v-else-if="!items.length" :section="details.id" title="Nothing here yet" description="No item matches this filter." />
+          <ConsolePluginComponent v-else-if="view.component" :key="view.component" :operation="view.component" :items="items" :query="search" :title="details.label" />
           <ConsoleEmpty
             v-else-if="!visibleItems.length"
             variant="naked"

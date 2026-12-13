@@ -82,7 +82,19 @@ function checkSection(section: unknown, reserved: (id: string) => boolean, probl
     throw problem(`the icon must be a ViteHub or Lucide class name, such as "i-lucide-file-text". Received ${JSON.stringify(section.icon)}.`)
   }
   const view = section.view
-  if (!isRecord(view) || view.kind !== "operation-view") throw problem("its view must be `{ kind: \"operation-view\", columns, notice, operation }`.")
+  if (isRecord(view) && view.kind === "component") {
+    const field = extraKey(view, ["component", "kind", "notice", "operation"])
+    if (field) throw problem(`a component view does not support \`${field}\`.`)
+    if (!text(view.notice)) throw problem("a component view needs a notice.")
+    const component = sectionOperation(id, view.component, "view.component", problem)
+    const operation = sectionOperation(id, view.operation, "view.operation", problem)
+    if (operation === component) throw problem("use separate operations for the component and its items.")
+    return {
+      description: section.description, icon: section.icon, id, label: section.label,
+      view: { columns: [], component, kind: "operation-view", notice: view.notice, operation },
+    }
+  }
+  if (!isRecord(view) || view.kind !== "operation-view") throw problem("use an operation-view with columns or a component view with a component operation. Both need notice and operation.")
   const viewExtra = extraKey(view, ["columns", "detail", "kind", "layout", "notice", "operation"])
   if (viewExtra) throw problem(`its view sets \`${viewExtra}\`, which a plugin section does not support. A plugin section only reads.`)
   if (!text(view.notice)) throw problem("its view needs a `notice`.")
@@ -157,7 +169,7 @@ export async function collectOperationConsoleSections(plugins: readonly unknown[
  */
 export function consoleSectionOperationProblem(entry: CollectedConsoleSection, sources: readonly ConsoleSectionOperationSource[], complete = true): string | undefined {
   const { id, view } = entry.section
-  const names = [view.operation, ...(view.detail?.kind === "spec" ? [view.detail.operation] : [])]
+  const names = [view.operation, ...(view.component ? [view.component] : []), ...(view.detail?.kind === "spec" ? [view.detail.operation] : [])]
   for (const name of names) {
     const source = sources.find(candidate => candidate.operations.some(operation => operation.name === name))
     const operation = source?.operations.find(candidate => candidate.name === name)

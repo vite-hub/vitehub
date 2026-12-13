@@ -120,6 +120,7 @@ export interface ViteHubConsoleOperationView {
   detail?: { kind: "comment-thread" } | ViteHubConsoleSpecDetail
   filters?: readonly ViteHubConsoleOperationFilter[]
   kind: "operation-view"
+  component?: string
   layout?: "entries"
   /**
    * Makes each row a link: `{path}` placeholders take values from the item and are URL-encoded, and `{path:path}` takes an
@@ -1055,7 +1056,7 @@ const operationNamePattern = /^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/
 /** A checked copy of an operation view that only holds JSON. */
 export function describeOperationView(view: ViteHubConsoleOperationView, section = ""): ViteHubConsoleOperationView {
   const detailOperation = view.detail?.kind === "spec" ? [view.detail.operation] : []
-  for (const operation of [view.operation, ...detailOperation, ...(view.actions ?? []).map(action => action.operation)]) {
+  for (const operation of [view.operation, ...(view.component ? [view.component] : []), ...detailOperation, ...(view.actions ?? []).map(action => action.operation)]) {
     if (String(operation) !== operation || !operationNamePattern.test(operation)) {
       throw invariantError(`A Console operation view needs an operation name such as "comments.list"; received ${JSON.stringify(operation)}.`)
     }
