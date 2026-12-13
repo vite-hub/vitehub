@@ -129,7 +129,7 @@ export interface Outbox {
   claim: (options?: OutboxClaimOptions) => Promise<OutboxEntry[]>
   /** Records the send if the claim still matches. Returns `undefined` if the claim was superseded. */
   settle: (entry: OutboxEntry, options?: OutboxSettleOptions) => Promise<OutboxEntry["state"] | undefined>
-  /** Messages, newest first. */
+  /** Messages, newest first. A read of an unused outbox returns no messages and leaves the schema unchanged. */
   list: (filter?: OutboxListFilter) => Promise<OutboxEntry[]>
   /** Makes a `failed` message pending again with new attempts. Returns `false` when no failed message has the id. */
   retry: (id: string, options?: OutboxNamespaceOption) => Promise<boolean>
@@ -245,7 +245,7 @@ function asDatabase(tx: unknown): IdempotencyDatabase {
   return tx as IdempotencyDatabase
 }
 
-/** The outbox in the table `vitehub_outbox` of the Drizzle database `db`, which the first call creates. */
+/** The outbox in the table `vitehub_outbox` of the Drizzle database `db`. The first write creates the table. */
 export function createOutbox(db: IdempotencyDatabase): Outbox {
   async function query(statement: SQL): Promise<Record<string, unknown>[]> {
     try {
@@ -313,6 +313,12 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       return rows.length ? state : undefined
     },
     async list({ id, keyFamily, limit = 100, namespace, state, topic }: OutboxListFilter = {}) {
+      if (!ready.has(db)) {
+        const exists = isPostgres(db)
+          ? sql`SELECT 1 WHERE to_regclass(${outboxTable}) IS NOT NULL`
+          : sql`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ${outboxTable}`
+        if (!(await queryRows(db, exists)).length) return []
+      }
       const family = keyFamily === undefined ? undefined : `${keyFamily}:`
       const filters = [
         inNamespace(namespace),
@@ -321,7 +327,7 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
         ...(state ? [sql`state = ${state}`] : []),
         ...(topic ? [sql`topic = ${topic}`] : []),
       ]
-      return (await query(sql`SELECT * FROM ${table} WHERE ${sql.join(filters, sql` AND `)} ORDER BY created_at DESC, id DESC LIMIT ${limit}`)).map(toEntry)
+      return (await queryRows(db, sql`SELECT * FROM ${table} WHERE ${sql.join(filters, sql` AND `)} ORDER BY created_at DESC, id DESC LIMIT ${limit}`)).map(toEntry)
     },
     async retry(id, { namespace }: OutboxNamespaceOption = {}) {
       const rows = await query(sql`UPDATE ${table} SET state = 'pending', attempts = 0, next_attempt_at = ${Date.now()}, claimed_until = NULL, last_error = NULL

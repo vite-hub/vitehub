@@ -545,7 +545,6 @@ Provider Drivers fail explicitly with model-specific Provider Tool contributions
 | `antigravity` | `antigravityDriver()` | `agy` | The Antigravity CLI, signed in with Google | None, native sign-in | None | Recorded fixture |
 | `opencode` | `opencodeDriver()` | `opencode` | `npm install -g opencode-ai` | `openai-compatible` (Chat Completions) | With a gateway: `OPENCODE_CONFIG_CONTENT`, `VITEHUB_GATEWAY_API_KEY`, `VITEHUB_GATEWAY_HEADER_<n>` | Yes, `claude-haiku-5-5` through CLIProxyAPI |
 | `cursor` | `cursorDriver()` | Cursor SDK | `pnpm add @cursor/sdk` | None, `CURSOR_API_KEY` | None | No |
-| `grok` | `grokDriver()` | `grok` | `npm install -g @xai-official/grok`, then `grok login` | None, native sign-in | None | No |
 | `pi` | `piDriver()` | `pi` | `npm install -g @earendil-works/pi-coding-agent` | `openai-compatible` (Chat Completions) | With a gateway: `PI_CODING_AGENT_DIR`, `VITEHUB_GATEWAY_API_KEY`, `VITEHUB_GATEWAY_HEADER_<n>` | No |
 | `kimi` | `kimiDriver()` | Kimi Code, `kimi acp` | From the ACP registry, or `npm install -g @moonshot-ai/kimi-code` | `openai-compatible` (Chat Completions) | With a gateway: `KIMI_CODE_HOME`, `VITEHUB_GATEWAY_API_KEY`, `KIMI_CODE_CUSTOM_HEADERS` | No |
 | `kiro` | `kiroDriver()` | `kiro-cli` | The Kiro CLI, then `kiro-cli login` | None, native sign-in | None | No |
@@ -564,7 +563,7 @@ All harnesses except Codex and Claude Code have these limits:
 - Only Codex runs on the [AI emulator](#run-on-the-ai-emulator). With `VITEHUB_MODELS=emulate`, the others fail with `AGENT_MODELS_EMULATE_CLAUDE_CODE_UNSUPPORTED`, as Claude Code does.
 - Self-hosted builds bundle only the Codex and Claude Code packages. Install the other CLIs on the host. ACP agents (Gemini CLI, Kimi Code, and `acpDriver()`) install from the ACP registry. Set `providerSettings.binaryPath` to run an installed copy.
 
-Without a gateway, ViteHub passes the host's Home variable of the harness to it, so a sign-in on the host works: `CODEX_HOME`, `GEMINI_CLI_HOME`, `GEMINI_HOME` for Antigravity, `OPENCODE_CONFIG_DIR`, `CURSOR_CONFIG_DIR`, `GROK_HOME`, `PI_CODING_AGENT_DIR`, `KIMI_CODE_HOME`, and `FX_HOME`. Put API keys in `driver.env`, because ViteHub does not forward other host variables.
+Without a gateway, ViteHub passes the host's Home variable of the harness to it, so a sign-in on the host works: `CODEX_HOME`, `GEMINI_CLI_HOME`, `GEMINI_HOME` for Antigravity, `OPENCODE_CONFIG_DIR`, `CURSOR_CONFIG_DIR`, `PI_CODING_AGENT_DIR`, `KIMI_CODE_HOME`, and `FX_HOME`. Put API keys in `driver.env`, because ViteHub does not forward other host variables.
 
 ### Codex
 
@@ -653,21 +652,6 @@ import { cursorDriver, defineAgent } from 'vite-hub/agent'
 export default defineAgent({
   driver: cursorDriver({
     env: { CURSOR_API_KEY: process.env.CURSOR_API_KEY },
-    permissions: 'allow-all',
-  }),
-})
-```
-
-### Grok
-
-`grokDriver()` runs the Grok CLI. Run `grok login` on the host, or set `XAI_API_KEY`.
-
-```ts [server/agents/review/agent.ts]
-import { defineAgent, grokDriver } from 'vite-hub/agent'
-
-export default defineAgent({
-  driver: grokDriver({
-    env: { XAI_API_KEY: process.env.XAI_API_KEY },
     permissions: 'allow-all',
   }),
 })
