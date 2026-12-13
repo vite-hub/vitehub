@@ -37,6 +37,8 @@ export interface CodexWorkspaceWriteAccess {
 }
 
 export interface CodexDriverOptions<TOutput = unknown> extends AgentProviderDriverOptions<AgentRuntimeConfig, TOutput> {
+  /** Use Codex app-server directly with "native". Defaults to "t3". */
+  harness?: "native" | "t3"
   credentialProfile?: string
   credentials?: AgentProviderCredentialResolver
   /** A gateway with a `codex` URL, such as `cliproxy()` or `openrouter()`, or `chatgpt()`. */
@@ -173,6 +175,7 @@ export interface AgentModelDriver<
    * host, including Cloudflare Workers. For another gateway, set `model: languageModel(gateway, id)`.
    */
   gateway?: ChatGPTGateway
+  harness?: never
   isolated?: never
   launch?: never
   maxRetries?: number
@@ -207,6 +210,7 @@ export interface AgentRunDriver<
   instructions?: never
   kind?: never
   gateway?: never
+  harness?: never
   isolated?: never
   launch?: never
   model?: never
@@ -274,6 +278,7 @@ export interface AgentAskDriver<
   gateway?: AiGateway<{ ask: true }>
   instructions?: never
   kind?: never
+  harness?: never
   isolated?: never
   launch?: never
   model?: never

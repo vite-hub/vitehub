@@ -28,7 +28,9 @@ Apps turn Agents on with `vitehub({ agent })`. `@vite-hub/agent/vite` exports `h
 
 Add the AI SDK model provider you pass to `model`.
 
-The `codexDriver()` and `claudeCodeDriver()` drivers use ViteHub's pinned T3 provider runtime. Install only the provider packages an Agent uses:
+By default, `codexDriver()` and `claudeCodeDriver()` use ViteHub's pinned T3 provider runtime. Set `codexDriver({ harness: "native" })` to run Codex app-server directly. Set `harness: "t3"` or remove the option to switch back on the next Invocation. Both paths use the same stored thread. A failed turn is never retried on the other harness. A Driver with `providerSettings.shadowHomePath` always uses T3 for its auth overlay.
+
+Install only the provider packages an Agent uses:
 
 ```sh
 pnpm add @openai/codex@0.169.0

@@ -17,7 +17,7 @@ const privateEntryExports = new Set([
   "./server/workspace",
 ]);
 
-const bundledPreviewPackages = /^(?:@vite-hub\/internal|@t3tools\/(?:provider-runtime|contracts)|forges)(?:\/|$)/;
+const bundledPreviewPackages = /^(?:@vite-hub\/(?:internal|harness)|@t3tools\/(?:provider-runtime|contracts)|forges)(?:\/|$)/;
 const bundledPreviewImporters = /[\\/]node_modules[\\/](?:@t3tools[\\/](?:provider-runtime|contracts)|forges|effect)[\\/]/;
 
 function alwaysBundle(id: string, importer: string | undefined): boolean {

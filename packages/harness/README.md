@@ -17,10 +17,17 @@ Only an injection into the current turn counts as accepted. Close the Session
 after the run, including on failure.
 
 The Agent selects the adapter by Driver in
-[driver-harness.ts](../agent/src/internal/driver-harness.ts). All Drivers still
-use T3. Removing a Driver from the override map restores that default without
-changing other Drivers that share the same protocol. Keep the existing SQLite
-cursor format and T3 packaging while this path is available.
+[driver-harness.ts](../agent/src/internal/driver-harness.ts). T3 is the default.
+Set `codexDriver({ harness: "native" })` to use Codex app-server over stdio.
+A Driver with `providerSettings.shadowHomePath` uses T3 for its auth overlay.
+Set `harness: "t3"` to switch back before the next Invocation. An error never
+starts a second turn on another adapter.
+
+The native cursor is a Codex thread ID. The Agent stores it in the same SQLite
+envelope as T3. The T3 JSON codec restores timestamps from saved cursors.
+The Agent owns gateway arguments, credentials, the launcher and usage totals.
+The harness sends image data over stdin, sets Skill roots separately from
+writable roots, and reports the last response alongside the running token count.
 
 ## ACP compatibility
 

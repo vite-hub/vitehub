@@ -129,6 +129,7 @@ export interface ProviderAgentAdapterOptions<
   /** LLM proxy or gateway for model requests. It replaces `credentials`. */
   gateway?: AiGateway | ChatGPTGateway
   instructions?: AgentAdapterInstructions<TRuntimeConfig>
+  harness?: "native" | "t3"
   /** Codex only. Run Codex in a private Home and turn off the host features. See `CodexDriverOptions.isolated`. */
   isolated?: boolean
   launch?: AgentProviderLaunchResolver<TRuntimeConfig>
@@ -1309,7 +1310,7 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
       : undefined
     signal?.throwIfAborted()
     const sessionModel = agentDriverSessionModel(gateway, options.model)
-    const snapshot = await driverHarness(options.provider).inspect({
+    const snapshot = await driverHarness(options.provider, options.harness).inspect({
       environment, signal,
       settings: providerRuntimeSettings(options.provider, options.agentId, withAgentDriverGatewayModel(options.provider, gateway, options.model, { ...options.providerSettings, ...(binaryPath ? { binaryPath } : {}), ...(home ? { homePath: home.homePath } : {}), ...(launchArgs ? { launchArgs } : {}), ...(sessionModel ? { model: sessionModel } : {}) })),
     })
@@ -2595,7 +2596,14 @@ async function* runProvider<
       }
       const current = raced.provider
       if (current.done) throw agentDiagnostics.AGENT_R0719({ message: "[vitehub] Provider Agent Driver event stream ended before the turn completed." })
-      if (state.eventLog) await state.eventLog.appendFile(`${JSON.stringify(current.value.source ?? current.value)}\n`)
+      if (state.eventLog) {
+        const { observedPartition, partitionComplete, identityAmbiguous, inputTokens, outputTokens, cachedInputTokens, reasoningOutputTokens } = usageAccumulator
+        const tokenUsage = current.value.type === "terminal" && observedPartition && partitionComplete && !identityAmbiguous
+          ? { inputTokens, outputTokens, cachedInputTokens, reasoningTokens: reasoningOutputTokens }
+          : undefined
+        const line = current.value.source ?? { ...current.value, turnId: turn.id, tokenUsage, createdAt: new Date().toISOString() }
+        await state.eventLog.appendFile(`${JSON.stringify(line)}\n`)
+      }
       if ((!invocationId || isAuxiliaryAgentAdapterContext(context)) && current.value.type === "approval") {
         await turn.respond(current.value.id, { approved: false })
       }
@@ -3250,7 +3258,7 @@ async function startProviderDriver<
       : { environment: state.providerRuntimeEnvironment })
     : undefined
   effectiveSignal?.throwIfAborted()
-  const session = await waitForProviderOperation(driverHarness(options.provider).open({
+  const session = await waitForProviderOperation(driverHarness(options.provider, options.harness).open({
     environment: state.providerRuntimeEnvironment,
     settings: runtimeSettings,
     readCursor: state.sessionStore?.consume,

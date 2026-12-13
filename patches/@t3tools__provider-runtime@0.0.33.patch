@@ -1,0 +1,12 @@
+diff --git a/dist/index.mjs b/dist/index.mjs
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -1662,4 +1662,7 @@
+ });
+ const encodeResumeCursor = Schema.encodeSync(ProviderRuntimeResumeCursor);
+-const decodeResumeCursor = Schema.decodeUnknownOption(ProviderRuntimeResumeCursor);
++const decodeResumeCursor = Schema.decodeUnknownOption(Schema.Union([
++	ProviderRuntimeResumeCursor,
++	Schema.toCodecJson(ProviderRuntimeResumeCursor)
++]));
+ /** Single-consumer async queue that backs the host-facing event iterable. */

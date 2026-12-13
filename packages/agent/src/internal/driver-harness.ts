@@ -1,14 +1,16 @@
 /**
  * Choose the transport for each Driver before inspection or startup.
- * The compatibility adapter keeps T3 IDs and steering semantics here.
+ * Wrap native thread IDs in T3's v2 cursor shape for SQLite and rollback.
+ * Only the compatibility adapter needs to know the embedded runtime's IDs.
  * The Agent registers cleanup as soon as a runtime exists, even if opening
  * the session then fails or times out.
  */
-import type { Harness, Session } from "@vite-hub/harness"
-import { createProviderRuntime, inspectProvider } from "@t3tools/provider-runtime"
+import { nativeCodex, type Harness, type Session } from "@vite-hub/harness"
+import { createProviderRuntime, DEFAULT_PROVIDER_RUNTIME_MODELS, inspectProvider } from "@t3tools/provider-runtime"
 import type { ProviderRuntime, ProviderUserInputAnswers, ThreadId } from "@t3tools/provider-runtime"
 import type { AgentProviderUsageLimits } from "../types.ts"
-import { providerHarnessProfile, type ProviderHarness } from "./provider-profiles.ts"
+import { parseCodexArgs } from "./codex-launch-args.ts"
+import { codexLaunchArgsEnv, providerHarnessProfile, type ProviderHarness } from "./provider-profiles.ts"
 import { providerNativeThreadId } from "./provider-session-cursor.ts"
 import { subscribeToT3Events } from "./t3-events.ts"
 
@@ -34,10 +36,60 @@ interface Launch {
 type DriverHarness = Harness<Launch, Inspection>
 
 export function createDriverHarnessResolver(overrides: Partial<Record<ProviderHarness, DriverHarness>>) {
-  return (driver: ProviderHarness) => overrides[driver] ?? t3Harness(driver)
+  return (driver: ProviderHarness, harness?: "native" | "t3") =>
+    driver === "codex" && harness === "native" ? codex : overrides[driver] ?? t3Harness(driver)
 }
 
 export const driverHarness = createDriverHarnessResolver({})
+
+function codexResumeCursor(threadId: string, nativeId: unknown) {
+  const now = new Date().toISOString()
+  return {
+    version: 2,
+    providerThread: {
+      id: `provider-thread:provider:codex:native-thread:${nativeId}`, driver: "codex", providerInstanceId: "codex",
+      providerSessionId: `provider-session:provider-instance:codex:thread:${threadId}:${crypto.randomUUID()}`, appThreadId: threadId, ownerNodeId: null,
+      nativeThreadRef: { driver: "codex", nativeId, strength: "strong" },
+      nativeConversationHeadRef: null, status: "idle", firstRunOrdinal: null, lastRunOrdinal: null,
+      handoffIds: [], forkedFrom: null, createdAt: now, updatedAt: now,
+    },
+  }
+}
+
+function codexLaunch({ settings, environment }: Launch) {
+  const { binaryPath, homePath, launchArgs } = settings
+  const args = environment[codexLaunchArgsEnv]?.trim() || (typeof launchArgs === "string" ? launchArgs : "")
+  return {
+    command: typeof binaryPath === "string" && binaryPath.trim() ? binaryPath : "codex",
+    args: parseCodexArgs(args).tokens,
+    environment: typeof homePath === "string" && homePath.trim() ? { ...environment, CODEX_HOME: homePath } : environment,
+  }
+}
+
+const codex: DriverHarness = {
+  async inspect(options) {
+    if (options.settings.shadowHomePath) return t3Harness("codex").inspect(options)
+    try {
+      return await nativeCodex.inspect({ ...codexLaunch(options), signal: options.signal })
+    }
+    catch (error) {
+      options.signal?.throwIfAborted()
+      return {
+        enabled: true, installed: !(error instanceof Error && "code" in error && error.code === "ENOENT"),
+        status: "error", auth: { status: "unknown" }, checkedAt: new Date().toISOString(),
+        message: error instanceof Error ? error.message : "Codex inspection failed.",
+      }
+    }
+  },
+  async open(options) {
+    if (options.settings.shadowHomePath) return t3Harness("codex").open(options)
+    const session = await nativeCodex.open({
+      ...options, ...codexLaunch(options), cursor: providerNativeThreadId(options.cursor),
+      model: options.model ?? DEFAULT_PROVIDER_RUNTIME_MODELS.codex,
+    })
+    return { ...session, cursor: codexResumeCursor(options.threadId, session.cursor) }
+  },
+}
 
 function t3Harness(driver: ProviderHarness): DriverHarness {
   const { runtimeKind: provider, usage } = providerHarnessProfile(driver)

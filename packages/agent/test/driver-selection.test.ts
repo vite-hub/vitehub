@@ -7,6 +7,12 @@ import { createAgentInspectionMetadata, resolveAgentInspectionMetadata } from ".
 import { normalizeAgentDriver } from "../src/internal/agent-driver.ts";
 
 describe("built-in Agent Driver selection", () => {
+  it("only lets Codex select the native harness", () => {
+    expect(normalizeAgentDriver({ driver: codexDriver({ harness: "native" }) })).toMatchObject({ provider: "codex", harness: "native" })
+    expect(() => defineAgent({ driver: codexDriver({ harness: "other" } as never) })).toThrow("harness")
+    expect(() => defineAgent({ driver: claudeCodeDriver({ harness: "native" } as never) })).toThrow("harness")
+  })
+
   it("preserves and validates static provider exit callbacks", () => {
     const onExit = vi.fn();
     expect(normalizeAgentDriver({ driver: codexDriver({ launch: { command: "codex", onExit } }) })).toMatchObject({

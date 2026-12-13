@@ -57,13 +57,13 @@ async function expectEmulatedCalls(url: string): Promise<void> {
   for (const call of calls) expect(call).toMatchObject({ format: "openai-responses", model: "gpt-5.5", matched: { id: "codex-hello" } })
 }
 
-realCodex("runs a Codex Agent without tools on the AI emulator with the scripted reply", async () => {
+realCodex.each(["t3", "native"] as const)("runs a %s Codex Agent without tools on the AI emulator with the scripted reply", async (harness) => {
   const url = await startEmulator()
   const credentials = vi.fn(() => { throw credentialRead("driver.credentials") })
   const agent = defineAgent({
     name: "emulated-codex",
     runtime: false,
-    driver: codexDriver({ model: "gpt-5.5", cwd: await projectRoot(), credentials, instructions: "Answer briefly." }),
+    driver: codexDriver({ harness, model: "gpt-5.5", cwd: await projectRoot(), credentials, instructions: "Answer briefly." }),
   })
   const [error, result] = await runAgent(agent, { prompt: "Hello", timeout: 60_000 })
 

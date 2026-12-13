@@ -13,6 +13,12 @@ The tables list the state on 2026-12-10.
 
 The upstream issue or pull request is still open.
 
+### T3 provider runtime
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `patches/@t3tools__provider-runtime@0.0.33.patch` | `ProviderRuntimeResumeCursor` | [T3 provider runtime](https://github.com/vite-hub/t3code/tree/1ee7ef6/packages/provider-runtime) | The runtime reads UTC timestamps from JSON after a SQLite round trip, or the last T3 Driver is removed. Without the JSON codec, T3 silently starts a new thread. |
+
 ### Vue Router
 
 | File | Symbol | Upstream | Remove when |

@@ -4,6 +4,8 @@
  * admission, durable cursors, attachment budgets and usage accounting.
  */
 
+export { nativeCodex } from "./codex.ts"
+export type { CodexLaunch } from "./codex-rpc.ts"
 export { steerAcp } from "./acp-steering.ts"
 
 export type SteeringResult = "accepted" | "unsupported" | "unavailable"

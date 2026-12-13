@@ -1807,6 +1807,7 @@ const agentDiagnosticHandles = defineDiagnostics({
           : "Interrupted chat recovery no longer owns this record.",
       fix: "Nothing to change when it happens once: another server instance recovers the same chat. If it repeats, check that the Agent State can take and keep locks.",
     },
+    AGENT_CODEX_HARNESS_INVALID: { why: "[vitehub] The Codex Driver does not recognize this harness.", fix: 'Set driver.harness to "native" or "t3", or omit it to use T3.' },
     AGENT_CODEX_ISOLATION_LAUNCH_ARGS: {
       why: "[vitehub] Codex launch arguments conflict with isolated mode.",
       fix: "Remove feature flags that turn on isolated features, unclosed quotes, trailing backslashes, or the end-of-options marker from the launch arguments.",

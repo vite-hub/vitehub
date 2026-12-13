@@ -278,6 +278,7 @@ overrides:
   workflow: catalog:workflow
 
 patchedDependencies:
+  "@t3tools/provider-runtime@0.0.33": patches/@t3tools__provider-runtime@0.0.33.patch
   "comark-ui@0.14.6": patches/comark-ui@0.14.6.patch
   # @netlify/blobs reads NODE_ENV when Deno imports it, so a Deno app without --allow-env throws.
   # Remove when @netlify/blobs releases a fix (https://github.com/netlify/primitives/issues/858).

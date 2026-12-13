@@ -727,6 +727,7 @@ overrides:
 
 patchedDependencies:
   '@netlify/blobs@11.1.13': e68b68d12280a77f02150a25bb8e8334464a16b0427da4485beec88a63c971cd
+  '@t3tools/provider-runtime@0.0.33': 9c3d02dc3167c6d7a9d5a6cf213b8bb5e9956bf7bce0ef76a94d6b0a0bf5e5f4
   '@ui-sdk/core@0.1.0-beta.25': 14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9
   '@vercel/blob@2.9.0': 00ab85652158f2da130632664fea9807e71fff9322464e69772fbc838c7ef0d2
   comark-ui@0.14.6: 30c174f8b0c61ece60d33bd4eed692e2a53769058889bc3ae21a6cff20a94c7e
@@ -1205,7 +1206,7 @@ importers:
         version: 0.23.2(vue@3.5.47(typescript@6.0.3))(zod@4.6.7)
       '@t3tools/provider-runtime':
         specifier: 'catalog:'
-        version: https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@1ee7ef6
+        version: https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@1ee7ef6(patch_hash=9c3d02dc3167c6d7a9d5a6cf213b8bb5e9956bf7bce0ef76a94d6b0a0bf5e5f4)
       '@types/json-schema':
         specifier: catalog:ai
         version: 7.0.15
@@ -3698,7 +3699,7 @@ importers:
         version: 1.32.2(@cfworker/json-schema@4.1.6)(supports-color@10.2.2)(zod@4.6.7)
       '@t3tools/provider-runtime':
         specifier: 'catalog:'
-        version: https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@1ee7ef6
+        version: https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@1ee7ef6(patch_hash=9c3d02dc3167c6d7a9d5a6cf213b8bb5e9956bf7bce0ef76a94d6b0a0bf5e5f4)
       '@types/node':
         specifier: catalog:tooling
         version: 24.19.2
@@ -30949,7 +30950,7 @@ snapshots:
     dependencies:
       effect: 4.1.5
 
-  '@t3tools/provider-runtime@https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@1ee7ef6':
+  '@t3tools/provider-runtime@https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@1ee7ef6(patch_hash=9c3d02dc3167c6d7a9d5a6cf213b8bb5e9956bf7bce0ef76a94d6b0a0bf5e5f4)':
     dependencies:
       '@t3tools/contracts': https://pkg.pr.new/vite-hub/t3code/@t3tools/contracts@1ee7ef6dd80eba8b9678a8e9696728389f5ea8c2(effect@4.1.5)
       effect: 4.1.5

@@ -602,7 +602,7 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
           # The workspace files pin the T3 provider runtime, the AI emulator, and their dependencies. CODEX_VERSION and
           # the README pin live in this file and in packages/agent.
-          elif git diff --quiet "$BASE_REF...HEAD" -- packages/agent packages/gateways package.json pnpm-workspace.yaml pnpm-lock.yaml .github/workflows/ci.yml .github/actions/setup; then
+          elif git diff --quiet "$BASE_REF...HEAD" -- packages/agent packages/gateways packages/harness package.json pnpm-workspace.yaml pnpm-lock.yaml .github/workflows/ci.yml .github/actions/setup; then
             echo "This change does not touch the Agent package, the gateways, the workspace dependencies, or CI."
             echo "run=false" >> "$GITHUB_OUTPUT"
           else
@@ -633,7 +633,7 @@ jobs:
             echo "::error::Expected codex-cli $CODEX_VERSION on PATH, found: $actual"
             exit 1
           fi
-          vp test run test/emulate-codex.test.ts
+          vp test run test/emulate-codex.test.ts test/native-codex.test.ts --maxWorkers=1
 
   # Consumer contracts run on push, and on pull requests that change the Nuxt
   # primitives harness or a package that it packs. Shard 1/3 took a median of

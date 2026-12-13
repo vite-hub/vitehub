@@ -690,8 +690,8 @@ function runtimeToolName(itemType: string, data: JsonRecord): string {
 const runtimeToolItemTypes = new Set(["command_execution", "file_change", "mcp_tool_call", "dynamic_tool_call", "collab_agent_tool_call", "web_search", "file_search", "image_view"])
 
 /**
- * Read the event log of the T3 provider runtime (`eventLogPath`): one `meta` line, then one normalized runtime event per
- * line. The runtime runs every harness, so this reads Gemini CLI, OpenCode, Cursor, and the other ACP agents.
+ * Read a provider event log with a `meta` line followed by native harness
+ * events or embedded runtime events. Each line belongs to one session.
  * `provider` names the harness when the meta line cannot, such as an ACP agent that the meta line calls `acp`.
  * A command without an exit code keeps it unknown.
  */
@@ -723,7 +723,7 @@ export function readProviderRuntimeSession(text: string, provider?: AgentSession
     if (known) return known
     const data = record(payload.data)
     let step: AgentSessionStep
-    if (itemType === "assistant_message" || itemType === "reasoning") {
+    if (itemType === "assistant_message" || itemType === "commentary" || itemType === "reasoning") {
       step = { type: "message", id: itemId, timestamp, phase: itemType === "reasoning" ? "reasoning" : "commentary", text: "" }
     }
     else {
@@ -750,6 +750,36 @@ export function readProviderRuntimeSession(text: string, provider?: AgentSession
     if (turnId !== undefined && !finishedTurns.has(turnId)) activeTurns.add(turnId)
     const itemId = string(line.itemId)
     const itemType = string(payload.itemType)
+    if (line.type === "text" || line.type === "reasoning") {
+      const key = string(line.id)
+      const kind = line.type === "reasoning" ? "reasoning" : line.phase === "commentary" ? "commentary" : "assistant_message"
+      if (key) itemFor(key, kind, {}, timestamp, turnId).text += string(line.text) ?? ""
+      continue
+    }
+    if (line.type === "tool-start" || line.type === "tool-end") {
+      const key = string(line.id)
+      if (!key) continue
+      const name = string(line.name) ?? "tool"
+      const input = record(line.input)
+      const item = itemFor(key, name, { data: input, title: line.title }, timestamp, turnId)
+      if (item.step.type !== "tool") continue
+      item.step.input = line.input
+      if (line.type === "tool-end") {
+        const output = record(line.output)
+        finishRuntimeTool(item, { data: { ...output, output: output.aggregatedOutput ?? line.output } }, timestamp, session.cwd, true)
+        item.step.error ??= string(line.error)
+      }
+      continue
+    }
+    if (line.type === "data" && line.kind === "userMessage") session.prompt ??= string(line.value)
+    if (line.type === "failure") fail(string(line.message) ?? "The provider reported an error.")
+    if (line.type === "terminal") {
+      activeTurns.delete(turnId)
+      finishedTurns.add(turnId)
+      if (addRuntimeUsage(session.usage, line.tokenUsage)) turnUsage = true
+      if (line.outcome !== "completed") fail(string(line.reason) ?? "The turn ended early.")
+      continue
+    }
     if (line.type === "turn.started") {
       activeTurns.add(turnId)
       session.model ??= string(payload.model)
