@@ -519,9 +519,8 @@ function mergeEntries(primary: WorkspaceEntry[] = [], fallback: WorkspaceEntry[]
   return [...entries.values()].sort((left, right) => left.path.localeCompare(right.path))
 }
 
-function mergeSearchHits(primary: WorkspaceSearchHit[] = [], fallback: WorkspaceSearchHit[] = []) {
-  const seen = new Set<string>()
-  return [...primary, ...fallback].filter((hit) => {
+function uniqueSearchHits(hits: WorkspaceSearchHit[], seen: Set<string>) {
+  return hits.filter((hit) => {
     const key = `${hit.path}:${hit.line}:${hit.column}:${hit.text}`
     if (seen.has(key)) return false
     seen.add(key)
@@ -563,7 +562,7 @@ export function createReadonlyFs<Name extends WorkspaceLookupName>(
     exists: async (path) => {
       const normalized = normalizePath(path)
       return await ignoreMissingWorkspace(() => workspace.exists(normalized))
-        ?? (assets ? await assets.exists(normalized as WorkspaceAssetPath<Name>) : false)
+        || (assets ? await assets.exists(normalized as WorkspaceAssetPath<Name>) : false)
     },
     list: async (path, options) => {
       const normalized = path ? normalizeListPath(path) : ""
@@ -589,9 +588,12 @@ export function createReadonlyFs<Name extends WorkspaceLookupName>(
         paths: query.paths?.map(path => normalizeListPath(path)),
       }
       const limit = normalized.limit ?? 100
-      const assetHits = assets ? await assets.search(normalized) : []
+      if (limit <= 0) return []
+      const seen = new Set<string>()
+      const assetHits = assets ? uniqueSearchHits(await assets.search(normalized), seen) : []
+      if (assetHits.length >= limit) return assetHits.slice(0, limit)
       const workspaceHits = await ignoreMissingWorkspace(() => workspace.search(normalized)) ?? []
-      return mergeSearchHits(assetHits, workspaceHits).slice(0, limit)
+      return assetHits.concat(uniqueSearchHits(workspaceHits, seen)).slice(0, limit)
     },
     materializeSources: async options => await workspace.materializeSources?.(options) ?? {
       bytes: 0,

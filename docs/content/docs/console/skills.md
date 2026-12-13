@@ -110,6 +110,22 @@ export default defineHandler(event => serveSkills(event.req, teamSkills))
 
 A left-out skill is missing from every index and from MCP, and its files answer `404` unless an enclosing skill is still on. Digests and archives are computed once per skill object, so filter the same objects instead of creating new ones. Clients can cache answers for the `cacheControl` time, one minute by default.
 
+### Store the index with each release
+
+If your database stores the files, pass a `SkillCatalog` to `serveSkills()`. Save a `SkillIndexEntry` when you publish a version. Store its `name`, `description`, `files: skill.files.map(file => file.path)` and `digest: await skillDigest(skill)` together. For a multi-file skill, store `await skillArchive(skill)` from the same skill object alongside the entry. Different runtimes can produce different gzip bytes from the same files. Recompressing a release at download time can break digest verification.
+
+```ts [server/middleware/skills.ts] fragment
+import { serveSkills } from 'vite-hub/skills'
+
+export default defineHandler(event => serveSkills(event.req, {
+  list: () => listPublishedEntries(),
+  get: name => readPublishedSkill(name),
+  archive: name => readPublishedArchive(name),
+}, { cacheControl: 'no-store' }))
+```
+
+For either index, ViteHub only calls `list()`. It uses the stored digests without building archives. For files and archive `HEAD` requests, it calls `get(name)`. An archive download calls `archive(name)` for the stored bytes. Check visibility in every query and return `undefined` for a missing or hidden skill to send a `404`.
+
 ## Turn skills on and off
 
 `skillSettings(skills, { store })` adds a switch to each skill, so you can turn one off while the app runs, without a deploy:
@@ -208,6 +224,7 @@ Each code also has its own page under [diagnostics](/docs/development/diagnostic
 | `SKILL_INVALID_PATH` | A path is not relative and inside the skill, or does not fit in a skill archive. The part after the last `/` has at most 100 bytes. A longer path needs a `/` with at most 155 bytes before it and 100 bytes after it. Use paths such as `references/api.md`, without `..`, `.`, empty segments, a leading `/` or `\`. |
 | `SKILL_DUPLICATE_NAME` | `defineSkills()` found two skills with one `name`. Give each its own name and folder. A list function that returns two serves the first. |
 | `SKILL_NOT_FOUND` | `skillsMcp().get()` or `read()` got a URI that the list does not have, such as a left-out skill; read `skills/list` or `resources/list` for current URIs. `skillSettings().set()` returns it as `skill://<name>` for an unknown name, and `vitehub served-skills set` answers HTTP 404; run `vitehub served-skills list` for the names. |
+| `SKILL_REVISION_MISMATCH` | The [Skill Source](/docs/agents/capabilities/skills#pin-a-skill-revision) loader returned a different revision. Check the requested revision and the response. |
 | `SKILL_SETTINGS_UNAVAILABLE` | The `skillSettings()` store failed, and `cause` holds its error. Check the store binding, then try again. |
 | `SERVED_SKILLS_UNAVAILABLE` | HTTP 503: `vitehub served-skills` or the Console section ran without `server/skills.ts`. Add the file and build again. |
 | `SERVED_SKILLS_INVALID_EXPORT` | HTTP 500: `server/skills.ts` has no default or `skills` export that is a skill list or `skillSettings()`. Default-export `skillSettings(skills, { store })`, or a list to only show the skills. |
