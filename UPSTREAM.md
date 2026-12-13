@@ -102,6 +102,7 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
 | `packages/vite-hub/src/internal/optional-owners.ts` | `resolvesPackage` (the `import.meta.resolve(packageName)` fallback) | [drizzle-orm#6695](https://github.com/drizzle-team/drizzle-orm/issues/6695) | `drizzle-orm/package.json` resolves to the manifest. |
+| `packages/auth/src/schema.ts` | `postgresLiteralDefault` | Drizzle Kit 1.0.0-rc.6 | Drizzle Kit preserves strings such as `NULL` and whitespace when it writes PostgreSQL array defaults. |
 
 ### rolldown/rolldown
 
