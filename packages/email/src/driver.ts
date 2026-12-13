@@ -10,10 +10,15 @@ function assertEmailDriver(value: unknown): asserts value is EmailDriver {
   if (typeof driver.send !== "function") throw emailErrorDiagnostics.EMAIL_INVALID_DRIVER({ problem: "send" })
 }
 
-function withInitialization(driver: EmailDriver): EmailDriver {
+function withInitialization(driver: unknown): EmailDriver {
+  assertEmailDriver(driver)
+  const { batchSize } = driver
+  if (batchSize !== undefined && (!Number.isInteger(batchSize) || batchSize < 1)) {
+    throw emailErrorDiagnostics.EMAIL_INVALID_DRIVER({ problem: "batchSize" })
+  }
   let initialization: Promise<void> | undefined
   return {
-    ...(driver.batchSize === undefined ? {} : { batchSize: driver.batchSize }),
+    ...(batchSize === undefined ? {} : { batchSize }),
     capabilities: driver.capabilities,
     name: driver.name,
     initialize() {
@@ -34,14 +39,7 @@ function withInitialization(driver: EmailDriver): EmailDriver {
  * Factories create a fresh lifecycle on each resolution, including request-scoped drivers.
  */
 export function createEmailDriverResolver(source: EmailDriverSource): () => Promise<EmailDriver> {
-  if (typeof source !== "function") {
-    assertEmailDriver(source)
-    const driver = withInitialization(source)
-    return async () => driver
-  }
-  return async () => {
-    const driver = await source()
-    assertEmailDriver(driver)
-    return withInitialization(driver)
-  }
+  if (typeof source === "function") return async () => withInitialization(await source())
+  const driver = withInitialization(source)
+  return async () => driver
 }
