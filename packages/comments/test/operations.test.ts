@@ -305,6 +305,21 @@ it("returns the first thread when create retries with the same requestId", async
   expect(await store.list({})).toHaveLength(4)
 })
 
+it("recognizes retry keys from a database thread in the memory transport", async () => {
+  const store = setup(defineComments({ authorize: () => true }))
+  const draft = { ...input, requestId: "draft-1" }
+  const thread = await create(member, draft)
+  const reply = { threadId: thread.id, body: "Fixed.", requestId: "reply-1" }
+  expect(await call("comments.reply", reply)).toMatchObject({ ok: true })
+  const threads = await store.list({})
+  const memory = createMemoryTransport({ user: member, threads })
+  expect(await memory.create(draft)).toEqual(threads[0])
+  expect(await memory.reply(reply)).toEqual(threads[0])
+  await expect(memory.as(admin).create(draft)).rejects.toMatchObject({ code: "COMMENTS_R0022" })
+  await expect(memory.as(admin).reply(reply)).rejects.toMatchObject({ code: "COMMENTS_R0022" })
+  await expect(memory.create({ ...draft, subject: { ...page, id: "/about" } })).rejects.toMatchObject({ code: "COMMENTS_R0022" })
+})
+
 it("returns the first message when a reply retries with the same requestId, and announces it once", async () => {
   const ben = { id: "ben", name: "Ben" }
   const onMention = vi.fn()

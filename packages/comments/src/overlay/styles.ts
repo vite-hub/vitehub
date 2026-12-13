@@ -70,8 +70,7 @@ ${themeTokens}
 [data-slot="comment-pin-number"] { display: none; }
 [data-slot="comment-pin"][data-draft="true"] { outline: none; }
 
-/* The whole-page island has the cards' surface and shadow. */
-[data-slot="comment-page-island-card"] { box-shadow: 0 0 0 1px var(--vh-border), 0 8px 24px rgb(0 0 0 / .16), 0 1px 3px rgb(0 0 0 / .08); }
+[data-slot="comment-page-island-card"] { --vh-shadow-floating: 0 0 0 1px var(--vh-border), 0 8px 24px rgb(0 0 0 / .16), 0 1px 3px rgb(0 0 0 / .08); }
 
 /*
  * On a touch screen the small buttons of a card, such as Resolve and Close, take a 44px hit area. The box's own toolbar
@@ -131,7 +130,6 @@ export const pillBarStyles = `
 .toolbar svg { flex: none; }
 .sep { width: 4px; height: 4px; flex: none; }
 .count { min-width: 16px; padding: 0 4px; border-radius: 4px; background: var(--vitehub-pill-hover); font-size: 10px; line-height: 17px; text-align: center; }
-button[aria-pressed="true"] .count, button[aria-expanded="true"] .count { display: none; }
 /* The tips and the colors stay rows of square buttons, also when the pill docks to a side and stacks the other controls. */
 .swatches { display: flex; gap: 2px; }
 .swatch, .icon, .eye { width: 28px; padding: 0; justify-content: center; }

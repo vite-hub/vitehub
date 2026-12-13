@@ -1,23 +1,26 @@
 import { existsSync } from "node:fs"
 import { glob, readFile, writeFile } from "node:fs/promises"
 
+import { isRecord } from "@vite-hub/internal/object"
 import { dirname, join, relative } from "pathe"
 import semver from "semver"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 import { setupDiff } from "./add.ts"
 import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
-import { detectPackageManager, setupLockfiles } from "./project.ts"
+import { detectPackageManager, resolveDependencySpecifier, setupLockfiles } from "./project.ts"
+import { crossesRelease, updateImpact } from "./update-impact.ts"
 
 import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
 import type { SetupChange } from "./add.ts"
 import type { SetupPackageManager } from "./project.ts"
-import { isRecord } from "@vite-hub/internal/object"
+import type { AffectedPackages, UpdateImpact } from "./update-impact.ts"
 
 const usage = "vitehub update [--preview <commit>] [--dry-run] [--no-install] [--json]"
 
 export interface SetupUpdateArgs {
   dryRun: boolean
+  fix?: boolean
   help: boolean
   install: boolean
   json: boolean
@@ -34,6 +37,7 @@ export interface SetupUpdatePlan {
   root: string
   /** Each ViteHub package that the project names, with the specifier it now uses. */
   packages: Readonly<Record<string, string>>
+  breakingChanges: readonly UpdateImpact[]
   changes: readonly Pick<SetupChange, "diff" | "kind" | "path">[]
   install: { command: string }
 }
@@ -81,6 +85,17 @@ interface Resolved {
 }
 
 type JsonObject = { [key: string]: unknown }
+
+function bunCatalogSpecifier(manifest: JsonObject, name: string, specifier: string): string | undefined {
+  if (!specifier.startsWith("catalog:")) return specifier
+  if (!isRecord(manifest.workspaces)) return
+  const { catalog, catalogs } = manifest.workspaces
+  const key = specifier.slice("catalog:".length)
+  const named = key && isRecord(catalogs) ? catalogs[key] : undefined
+  const entries = named ?? (!key || key === "default" ? catalog : undefined)
+  const value = isRecord(entries) ? entries[name] : undefined
+  return typeof value === "string" ? value : undefined
+}
 
 function visitManifest(manifest: JsonObject, visit: (holder: JsonObject, key: string, found: Found) => void): void {
   const entries = (holder: unknown, place: Place, nameOf: (key: string) => string | undefined) => {
@@ -284,6 +299,7 @@ export function readUpdateArgs(args: readonly string[]): SetupUpdateArgs {
     const arg = args[index]!
     if (arg === "--json") parsed.json = true
     else if (arg === "--dry-run") parsed.dryRun = true
+    else if (arg === "--fix") parsed.fix = true
     else if (arg === "--no-install") parsed.install = false
     else if (arg === "-h" || arg === "--help") parsed.help = true
     else if (arg === "--preview" || arg.startsWith("--preview=")) {
@@ -333,7 +349,7 @@ interface PlannedUpdate {
 }
 
 /** Plans the update: finds every ViteHub specifier, resolves the target, and computes the new files. Writes nothing. */
-export async function planSetupUpdate(rootDir: string, args: Pick<SetupUpdateArgs, "preview">, context: Pick<ViteHubCliContext, "env" | "fetch">): Promise<PlannedUpdate> {
+export async function planSetupUpdate(rootDir: string, args: Pick<SetupUpdateArgs, "preview" | "fix">, context: Pick<ViteHubCliContext, "env" | "fetch">): Promise<PlannedUpdate> {
   const root = await workspaceRoot(rootDir)
   const rootManifestFile = join(root, "package.json")
   if (!existsSync(rootManifestFile)) throw cliErrorDiagnostics.SETUP_NOT_A_PROJECT({ root })
@@ -373,13 +389,26 @@ export async function planSetupUpdate(rootDir: string, args: Pick<SetupUpdateArg
     return specifier
   }
   const files: WorkspaceFile[] = []
+  const affected: AffectedPackages = new Map()
   for (const manifest of manifests) {
+    const directory = dirname(manifest.path)
     const direct = new Map<string, string>()
+    const crossings = new Map<string, boolean>()
+    affected.set(directory, crossings)
     for (const field of dependencyFields) {
       const dependencies = manifest.value[field]
       if (!isRecord(dependencies)) continue
       for (const [name, value] of Object.entries(dependencies)) {
-        if (isViteHubPackage(name) && typeof value === "string" && isReplaceable(value) && !missing.includes(name)) direct.set(name, nextSpecifier(name, value, "dependency", resolved))
+        if (!isViteHubPackage(name) || typeof value !== "string") continue
+        if (!args.preview) {
+          const current = packageManager === "bun"
+            ? bunCatalogSpecifier(rootManifest, name, value)
+            : await resolveDependencySpecifier(directory, name, value)
+          const target = resolved.versions.get(name)
+          crossings.set(name, await crossesRelease(directory, name, current, target))
+        }
+        if (missing.includes(name)) continue
+        if (isReplaceable(value)) direct.set(name, nextSpecifier(name, value, "dependency", resolved))
       }
     }
     let edited = false
@@ -397,9 +426,11 @@ export async function planSetupUpdate(rootDir: string, args: Pick<SetupUpdateArg
     const after = updateWorkspaceYaml(yamlBefore ?? "", next, { preview: !!args.preview })
     files.push({ after, before: yamlBefore ?? "", path: yamlFile })
   }
+  const impacts = await updateImpact(root, affected)
   const changed = files.filter(file => file.after !== file.before)
   const installArgs = updateInstallArgs(packageManager, folders.length > 1)
   const plan: SetupUpdatePlan = {
+    breakingChanges: impacts,
     changes: changed.map((file) => {
       const path = relative(root, file.path)
       return { diff: setupDiff(path, file.before, file.after), kind: file.before ? "patch" : "create", path }
@@ -426,6 +457,11 @@ async function runUpdate(args: string[], context: ViteHubCliContext): Promise<nu
       return setupExitCodes.done
     }
     const { files, installArgs, packageManager, plan } = await planSetupUpdate(context.rootDir, parsed, context)
+    if (!parsed.json) {
+      for (const change of plan.breakingChanges) {
+        context.stdout.write(`${change.path}:${change.line} ${change.message} Review manually.\n`)
+      }
+    }
     if (parsed.dryRun || plan.status === "unchanged") {
       if (parsed.json) writeSetupJson(context, plan)
       else if (plan.status === "unchanged") context.stdout.write(`ViteHub packages already use ${targetLabel(plan.target)}. Nothing to change.\n`)
@@ -457,7 +493,7 @@ async function runUpdate(args: string[], context: ViteHubCliContext): Promise<nu
 }
 
 export const updateCommand: ViteHubCliCommand = {
-  description: "Move vite-hub and every @vite-hub/* package to the latest npm release, or to one pkg.pr.new build with --preview <commit>. Edits dependencies, overrides, and catalogs in every package of the workspace, then installs. Does not load the project config.",
+  description: "Move vite-hub and every @vite-hub/* package to the latest npm release, or to one pkg.pr.new build with --preview <commit>. Reports known breaking changes without editing source or loading the project config. Updates dependencies, overrides, and catalogs in every package of the workspace, then installs.",
   name: "update",
   run: runUpdate,
   usage,
