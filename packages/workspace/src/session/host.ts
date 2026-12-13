@@ -3,9 +3,10 @@ import { posix } from "node:path"
 import { normalizeExecutionAuthority } from "@vite-hub/runtime"
 
 import { workspaceConflict, workspaceError } from "../core/errors.ts"
-import { contentToBytes, decodeFile, isExcludedWorkspacePath, matchesAny, normalizeSafeWorkspacePath, normalizeWorkspacePath, sha256 } from "../core/path.ts"
+import { contentToBytes, decodeFile, isExcludedWorkspacePath, normalizeSafeWorkspacePath, normalizeWorkspacePath, sha256 } from "../core/path.ts"
+import { createWorkspaceGlobMatcher } from "../core/glob.ts"
 import { createSnapshotFromEntries, diffSnapshots } from "../storage/utils.ts"
-import { assertDiffInsideSessionPaths, assertPathInSessionScope, filterSessionDiff, filterSessionEntries, isMissingWorkspacePathError, scopedSearchQuery } from "./scope.ts"
+import { assertDiffInsideSessionPaths, assertPathInSessionScope, filterSessionDiff, isMissingWorkspacePathError, pathIntersectsSessionScope, scopedSearchQuery } from "./scope.ts"
 import { withWorkspaceProgress } from "./progress.ts"
 import { createTarGz, type TarEntry } from "./tar.ts"
 import { resolveWorkspaceRevisionMaterializer } from "../storage/materialization.ts"
@@ -13,6 +14,7 @@ import { resolveWorkspaceRevisionMaterializer } from "../storage/materialization
 import type { WorkspaceRevisionMaterialization } from "../storage/materialization.ts"
 
 import type {
+  ListOptions,
   ReadFileOptions,
   ReadFileResult,
   RmOptions,
@@ -331,9 +333,8 @@ async function removeHostPath(host: WorkspaceSessionHost, root: string, path: st
 
 async function assertNoHostSymlinkParent(host: WorkspaceSessionHost, root: string, target: string, abortSignal?: AbortSignal) {
   const path = fromHostPath(root, target)
-  const symlinks = new Set((await listHostEntries(host, root, "", true, undefined, false, [], abortSignal))
-    .filter(isGitSymlinkEntry)
-    .map(entry => entry.path))
+  const links = await listHostEntries(host, root, { recursive: true, include: isGitSymlinkEntry, signal: abortSignal })
+  const symlinks = new Set(links.map(entry => entry.path))
   if (hasSymlinkParent(path, symlinks))
     throw workspaceError(`[vitehub] Workspace host path crosses a symlink parent: ${path}.`)
 }
@@ -406,16 +407,16 @@ async function removeHostGitMetadata(host: WorkspaceSessionHost, root: string, s
   }
 }
 
-async function listHostEntries(
-  host: WorkspaceSessionHost,
-  root: string,
-  path = "",
-  recursive = false,
-  include?: (entry: WorkspaceEntry) => boolean,
-  includeGit = false,
-  excluded: readonly string[] = [],
-  abortSignal?: AbortSignal,
-): Promise<WorkspaceEntry[]> {
+interface HostListOptions extends ListOptions {
+  path?: string
+  include?: (entry: WorkspaceEntry) => boolean
+  includeGit?: boolean
+  resolveExecutable?: boolean
+  signal?: AbortSignal
+}
+
+async function listHostEntries(host: WorkspaceSessionHost, root: string, options: HostListOptions): Promise<WorkspaceEntry[]> {
+  const { path = "", recursive = false, include, includeGit, exclude: excluded = [], signal: abortSignal } = options
   abortSignal?.throwIfAborted()
   await assertHostWorkspaceRoot(host, root, abortSignal)
   const workspacePath = normalizeSafeWorkspacePath(path, { allowEmpty: true, allowReserved: true })
@@ -424,8 +425,11 @@ async function listHostEntries(
   const listed = await inspectHost(host, async () => await host.fs.list(toHostPath(root, workspacePath), { exclude: hostExcluded, recursive, signal: abortSignal }), abortSignal)
   const entries = listed
     .map(entry => ({ executable: entry.executable, workspaceEntry: toWorkspaceEntry(root, entry) }))
+    .filter(({ workspaceEntry }) => workspaceEntry.path && (includeGit || !gitMetadataRoot(workspaceEntry.path)))
     .filter(({ workspaceEntry }) => !isExcludedWorkspacePath(workspaceEntry.path, excluded) && (!include || include(workspaceEntry)))
-  const resolved = await mapHostInspections(host, entries, async ({ executable, workspaceEntry }, batch) => {
+    .sort((left, right) => left.workspaceEntry.path.localeCompare(right.workspaceEntry.path))
+  if (options.resolveExecutable === false) return entries.map(entry => entry.workspaceEntry)
+  return await mapHostInspections(host, entries, async ({ executable, workspaceEntry }, batch) => {
     abortSignal?.throwIfAborted()
     if (workspaceEntry.type !== "file" || isGitSymlinkEntry(workspaceEntry)) return workspaceEntry
     if (executable !== undefined) return workspaceEntry
@@ -434,9 +438,6 @@ async function listHostEntries(
       ? { ...workspaceEntry, metadata: { ...workspaceEntry.metadata, gitMode: "100755" } }
       : workspaceEntry
   }, abortSignal)
-  return resolved
-    .filter(entry => entry.path && (includeGit || !gitMetadataRoot(entry.path)))
-    .sort((left, right) => left.path.localeCompare(right.path))
 }
 
 async function makeHostFileExecutable(host: WorkspaceSessionHost, root: string, path: string, abortSignal?: AbortSignal) {
@@ -456,7 +457,7 @@ async function captureHostState(host: WorkspaceSessionHost, root: string, name?:
   if (!await inspectHost(host, async () => await host.fs.exists(root, { signal: abortSignal }), abortSignal)) {
     return { contents: new Map<string, Uint8Array | string>(), snapshot: await createSnapshotFromEntries([], name) }
   }
-  const entries = await listHostEntries(host, root, "", true, undefined, false, [], abortSignal)
+  const entries = await listHostEntries(host, root, { recursive: true, signal: abortSignal })
   return await captureHostEntriesState(host, root, entries, name, abortSignal)
 }
 
@@ -491,7 +492,12 @@ async function captureExcludedHostState(host: WorkspaceSessionHost, root: string
   if (await isHostPath(host, root, "-L", abortSignal))
     throw workspaceError(`[vitehub] Workspace host root must be a directory: ${root}.`)
   if (!await inspectHost(host, async () => await host.fs.exists(root, { signal: abortSignal }), abortSignal)) return await captureHostEntriesState(host, root, [], "host-excluded", abortSignal)
-  const entries = await listHostEntries(host, root, "", true, entry => isInsideExcludedWriteBackPath(entry.path, excluded), true, [], abortSignal)
+  const entries = await listHostEntries(host, root, {
+    recursive: true,
+    include: entry => isInsideExcludedWriteBackPath(entry.path, excluded),
+    includeGit: true,
+    signal: abortSignal,
+  })
   return await captureHostEntriesState(host, root, entries, "host-excluded", abortSignal)
 }
 
@@ -553,16 +559,13 @@ async function restoreExcludedHostState(
   state: Awaited<ReturnType<typeof captureExcludedHostState>>,
   abortSignal?: AbortSignal,
 ) {
-  const currentGitRoots = (await listHostEntries(
-    host,
-    root,
-    "",
-    true,
-    entry => Boolean(gitMetadataRoot(entry.path)),
-    true,
-    [],
-    abortSignal,
-  )).map(entry => gitMetadataRoot(entry.path)!)
+  const currentGitRoots = (await listHostEntries(host, root, {
+    recursive: true,
+    include: entry => Boolean(gitMetadataRoot(entry.path)),
+    includeGit: true,
+    resolveExecutable: false,
+    signal: abortSignal,
+  })).map(entry => gitMetadataRoot(entry.path)!)
   const excludedRoots = [...new Set([...excluded, ...currentGitRoots])]
   const roots = excludedRoots.filter((path, index) => !excludedRoots.some((parent, parentIndex) => parentIndex !== index && path.startsWith(`${parent}/`)))
   for (const path of roots.sort((left, right) => right.length - left.length)) {
@@ -787,7 +790,7 @@ async function extractSessionArchive(host: WorkspaceSessionHost, root: string, a
 }
 
 async function sanitizeHostSymlinks(host: WorkspaceSessionHost, root: string, abortSignal?: AbortSignal) {
-  const symlinks = (await listHostEntries(host, root, "", true, undefined, false, [], abortSignal)).filter(isGitSymlinkEntry)
+  const symlinks = await listHostEntries(host, root, { recursive: true, include: isGitSymlinkEntry, signal: abortSignal })
   for (const entry of symlinks) {
     abortSignal?.throwIfAborted()
     const path = toHostPath(root, entry.path)
@@ -866,7 +869,7 @@ async function materializeWorkspace(
     abortSignal?.throwIfAborted()
     const snapshot = captureSnapshot
       ? options?.writeBack === false
-        ? await createSnapshotFromEntries(await listHostEntries(host, root, "", true, undefined, false, [], abortSignal), "host-open")
+        ? await createSnapshotFromEntries(await listHostEntries(host, root, { recursive: true, signal: abortSignal }), "host-open")
         : await snapshotHost(host, root, "host-open", abortSignal)
       : undefined
     abortSignal?.throwIfAborted()
@@ -1112,23 +1115,20 @@ export async function createHostedWorkspaceSession(
     },
     async list(path = "", listOptions = {}) {
       assertOpen()
-      return filterSessionEntries(
-        await listHostEntries(host, root, path, listOptions.recursive, undefined, false, listOptions.exclude),
-        sessionPaths,
-      )
+      return await listHostEntries(host, root, {
+        path,
+        recursive: listOptions.recursive,
+        exclude: listOptions.exclude,
+        include: entry => pathIntersectsSessionScope(entry.path, sessionPaths),
+      })
     },
     async glob(pattern, globOptions) {
       assertOpen()
-      const patterns = Array.isArray(pattern) ? pattern : [pattern]
-      const cwd = normalizeSearchRoot(globOptions?.cwd || "")
-      return filterSessionEntries(await listHostEntries(host, root, "", true), sessionPaths)
-        .filter((entry) => {
-          if (entry.type !== "file") return false
-          if (!cwd) return patterns.some(item => matchesAny(entry.path, item))
-          if (!entry.path.startsWith(`${cwd}/`)) return false
-          const relative = entry.path.slice(cwd.length + 1)
-          return patterns.some(item => matchesAny(relative, item))
-        })
+      const { matches } = createWorkspaceGlobMatcher(pattern, { cwd: normalizeSearchRoot(globOptions?.cwd || "") })
+      return await listHostEntries(host, root, {
+        recursive: true,
+        include: entry => entry.type === "file" && pathIntersectsSessionScope(entry.path, sessionPaths) && matches(entry.path),
+      })
     },
     async search(query) {
       assertOpen()
@@ -1138,8 +1138,13 @@ export async function createHostedWorkspaceSession(
       const searchRoots = [...new Set((scoped.paths?.length ? scoped.paths : [scoped.cwd || ""]).map(normalizeSearchRoot))]
       const limit = scoped.limit ?? 100
       const hits: WorkspaceSearchHit[] = []
-      for (const entry of filterSessionEntries(await listHostEntries(host, root, "", true), sessionPaths).filter(item => item.type === "file")) {
-        if (!searchRoots.some(path => !path || entry.path === path || entry.path.startsWith(`${path}/`))) continue
+      if (limit <= 0) return hits
+      const entries = await listHostEntries(host, root, {
+        recursive: true,
+        resolveExecutable: false,
+        include: entry => entry.type === "file" && searchRoots.some(path => !path || entry.path === path || entry.path.startsWith(`${path}/`)),
+      })
+      for (const entry of entries) {
         const content = await inspectHost(host, async () => await host.fs.readFile(toHostPath(root, entry.path)))
         if (content === null) continue
         const text = new TextDecoder().decode(content)

@@ -399,11 +399,7 @@ class GitHubWorkspaceStore implements WorkspaceStore {
   }
 
   async list(prefix = "", options: ListOptions = {}): Promise<WorkspaceEntry[]> {
-    return await this.#mutate(async () => {
-      const normalizedPrefix = normalizeSafeWorkspacePath(prefix, { allowEmpty: true });
-      await this.#ensure({ refresh: true });
-      return await this.#listEntries(normalizedPrefix, options);
-    });
+    return await this.#listCurrent(prefix, options);
   }
 
   async glob(pattern: string | string[], options: GlobOptions = {}): Promise<WorkspaceEntry[]> {
@@ -411,8 +407,15 @@ class GitHubWorkspaceStore implements WorkspaceStore {
       ? pattern.map(normalizeSafeWorkspacePattern)
       : normalizeSafeWorkspacePattern(pattern);
     const { cwd, matches } = createWorkspaceGlobMatcher(patterns, options);
-    const entries = await this.list(cwd, { recursive: true });
-    return entries.filter((entry) => entry.type === "file" && matches(entry.path));
+    return await this.#listCurrent(cwd, { recursive: true }, matches);
+  }
+
+  async #listCurrent(prefix: string, options: ListOptions, matches?: (path: string) => boolean): Promise<WorkspaceEntry[]> {
+    return await this.#mutate(async () => {
+      const normalizedPrefix = normalizeSafeWorkspacePath(prefix, { allowEmpty: true });
+      await this.#ensure({ refresh: true });
+      return await this.#listEntries(normalizedPrefix, { ...options, matches });
+    });
   }
 
   async stat(path: string): Promise<WorkspaceStat | undefined> {
@@ -837,14 +840,22 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     };
   }
 
-  async #listEntries(prefix: string, options: ListOptions, resolveSymlinks = true): Promise<WorkspaceEntry[]> {
+  async #listEntries(
+    prefix: string,
+    options: ListOptions & { matches?: (path: string) => boolean },
+    resolveSymlinks = true,
+  ): Promise<WorkspaceEntry[]> {
     const entries = new Map<string, WorkspaceEntry>();
     for (const file of this.#files.values()) {
       if (isReservedWorkspacePath(file.path) || isExcludedWorkspacePath(file.path, options.exclude)) continue;
-      for (const dir of parentDirectories(file.path)) {
-        if (isExcludedWorkspacePath(dir, options.exclude)) continue;
-        if (this.#entryInPrefix(dir, prefix, options))
-          entries.set(dir, { path: dir, type: "directory" });
+      if (options.matches) {
+        if (!options.matches(file.path)) continue;
+      } else {
+        for (const dir of parentDirectories(file.path)) {
+          if (isExcludedWorkspacePath(dir, options.exclude)) continue;
+          if (this.#entryInPrefix(dir, prefix, options))
+            entries.set(dir, { path: dir, type: "directory" });
+        }
       }
       if (this.#entryInPrefix(file.path, prefix, options))
         entries.set(file.path, await this.#fileEntry(file, resolveSymlinks));

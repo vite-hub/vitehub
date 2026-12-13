@@ -20,6 +20,7 @@ import {
   consoleEnumListValue,
   consoleFieldIssueMessage,
   consoleItemTitle,
+  consoleOwn,
   consoleFieldLabel,
   consolePairedFields,
   consoleFieldValueIssue,
@@ -494,4 +495,18 @@ describe("Console schema form model", () => {
     ])
     expect(runs.map(run => run.revisions.map(entry => entry.id).join(""))).toEqual(["abc", "d", "e", "f", "g"])
   })
+})
+
+describe.each(Object.getOwnPropertyNames(Object.prototype))("Console field named %s", (name) => {
+  it("groups issues and reads only own keys", () => {
+    expect(groupConsoleFieldIssues([{ field: name, message: "Required", path: [] }, { field: name, message: "Too short", path: [] }])).toEqual({ [name]: ["Required", "Too short"] })
+    expect(consoleOwn({}, name)).toBeUndefined()
+    expect(consoleOwn({ [name]: 1 }, name)).toBe(1)
+  })
+})
+
+it("keeps ordinary field names grouped across calls", () => {
+  const issues = [{ field: "title", message: "Required", path: [] }]
+  expect(groupConsoleFieldIssues(issues)).toEqual({ title: ["Required"] })
+  expect(groupConsoleFieldIssues([])).toEqual({})
 })

@@ -734,6 +734,27 @@ describe("resolveAuthViteConfig", () => {
     })
   })
 
+  it("keeps literal array defaults in the Database schema and leaves computed defaults to Better Auth", async () => {
+    const rootDir = await createTempProject()
+    await writeAuthSource(rootDir, "server/auth.ts", [
+      "import { defineAuth } from 'vite-hub/auth'",
+      "import { authDatabase } from 'vite-hub/auth/database'",
+      "export default defineAuth({ database: authDatabase(), user: { additionalFields: {",
+      "  tags: { type: 'string[]', required: true, defaultValue: ['reader'] },",
+      "  scores: { type: 'number[]', defaultValue: [0, -1] },",
+      "  labels: { type: 'string[]', defaultValue: [] },",
+      "  groups: { type: 'string[]', defaultValue: () => ['guest'] },",
+      "} } })",
+    ])
+    const tables = resolveAuthViteConfig(undefined, rootDir)?.tables
+    expect(tables && tables.schema?.additionalFields?.user).toEqual({
+      tags: { type: "string[]", required: true, defaultValue: ["reader"] },
+      scores: { type: "number[]", defaultValue: [0, -1] },
+      labels: { type: "string[]", defaultValue: [] },
+      groups: { type: "string[]" },
+    })
+  })
+
   it("reads the plugins that a local module of the Definition calls", async () => {
     const rootDir = await createTempProject()
     await writeAuthSource(rootDir, "src/server/auth-plugins.ts", [

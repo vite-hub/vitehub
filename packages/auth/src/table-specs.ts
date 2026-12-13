@@ -32,7 +32,7 @@ export interface AuthTableField {
    * `"now"` on a date or number field is the current time. Better Auth sets the value itself; the column default keeps a
    * plain SQL insert valid. Another string is that text, such as `"member"`.
    */
-  defaultValue?: boolean | number | string | readonly string[]
+  defaultValue?: boolean | number | string | readonly string[] | readonly number[]
   onUpdate?: true
   /** A 64-bit integer, such as a time in milliseconds. */
   bigint?: true
