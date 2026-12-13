@@ -277,7 +277,7 @@ describe("update across 0.11", () => {
     expect(result.exitCode, result.stderr).toBe(0)
     expect(result.loadConfig).not.toHaveBeenCalled()
     expect(result.json.breakingChanges).toMatchObject([
-      { path: "server/api.ts", line: 3, fixable: true, message: expect.stringContaining("RATE_LIMIT_UNAVAILABLE") },
+      { path: "server/api.ts", line: 3, fixable: false, message: expect.stringContaining("RATE_LIMIT_UNAVAILABLE") },
       { path: "server/api.ts", line: 4, fixable: false, message: expect.stringContaining("RATE_LIMIT_LIMITED") },
     ])
     const text = await runSetup(["update", "--dry-run"], root, {}, registry(latest))
@@ -286,37 +286,101 @@ describe("update across 0.11", () => {
     expect(await readFile(join(root, "server/api.ts"), "utf8")).toBe(source)
   })
 
-  it("only rewrites exact error comparisons with --fix and shows the same diff first", async () => {
-    const before = source + [
+  it("does not collapse distinct error branches, even with --fix", async () => {
+    const original = [
+      'import { checkRateLimit as check } from "vite-hub/rate-limit"',
+      'async function respond() {',
+      'const [error] = await check(event, "api", policy)',
       "const label = 'RATE_LIMIT_R0009'",
-      "if (error) { if ('RATE_LIMIT_R0013' === error.code) deny() }",
+      "if (error?.code === 'RATE_LIMIT_R0009') throw error",
+      "if (error) { if ('RATE_LIMIT_R0013' === error.code) return cachedResponse }",
+      "}",
       "async function shadow(check) { const [error] = await check(event); return error.code === 'RATE_LIMIT_R0009' }",
     ].join("\n")
-    const root = await createProject({ "package.json": manifest, "server/api.ts": before })
+    const root = await createProject({ "package.json": manifest, "server/api.ts": original })
     const preview = await runSetup<SetupUpdatePlan>(["update", "--fix", "--dry-run", "--json"], root, {}, registry(latest))
     expect(preview.exitCode, preview.stderr).toBe(0)
-    expect(await readFile(join(root, "server/api.ts"), "utf8")).toBe(before)
-    expect(preview.json.changes.map(change => change.path)).toContain("server/api.ts")
+    expect(await readFile(join(root, "server/api.ts"), "utf8")).toBe(original)
+    expect(preview.json.changes.map(change => change.path)).toEqual(["package.json"])
+    expect(preview.json.breakingChanges).toMatchObject([
+      { fixable: false, message: expect.stringContaining("RATE_LIMIT_R0009") },
+      { fixable: false, message: expect.stringContaining("RATE_LIMIT_R0013") },
+    ])
     const apply = () => runSetup<SetupUpdatePlan>(["update", "--fix", "--no-install", "--json"], root, {}, registry(latest))
     const result = await apply()
     expect(result.json.changes).toEqual(preview.json.changes)
-    expect(await readFile(join(root, "server/api.ts"), "utf8")).toBe(before.replace("RATE_LIMIT_R0009", "RATE_LIMIT_UNAVAILABLE").replace("RATE_LIMIT_R0013", "RATE_LIMIT_UNAVAILABLE"))
+    expect(await readFile(join(root, "server/api.ts"), "utf8")).toBe(original)
     expect((await apply()).json).toMatchObject({ status: "unchanged", breakingChanges: [], changes: [] })
   })
 
   it("reports manual work and leaves source alone on an ordinary update", async () => {
     const root = await createProject({
-      "package.json": manifest,
+      "package.json": JSON.stringify({ dependencies: { "vite-hub": "^0.10.0", "@vite-hub/rate-limit": "0.10.0" } }),
       "api.ts": source,
       "broken.ts": 'import { checkRateLimit } from "vite-hub/rate-limit"\nconst =',
       "types.ts": 'import type { RateLimitPeekResult } from "@vite-hub/rate-limit"',
     })
-    const result = await runSetup<SetupUpdatePlan>(["update", "--no-install", "--json"], root, {}, registry(latest))
+    const result = await runSetup<SetupUpdatePlan>(["update", "--no-install", "--json"], root, {}, registry({ ...latest, "@vite-hub/rate-limit": "0.12.0" }))
     expect(result.json.breakingChanges).toEqual(expect.arrayContaining([
       expect.objectContaining({ path: "broken.ts", fixable: false, message: expect.stringContaining("parse") }),
       expect.objectContaining({ path: "types.ts", fixable: false, message: expect.stringContaining("RateLimitCounter") }),
     ]))
     expect(await readFile(join(root, "api.ts"), "utf8")).toBe(source)
+  })
+
+  it.each(["vite-hub", "@vite-hub/rate-limit"])("attributes uses to the crossing dependency: %s", async (crossing) => {
+    const root = await createProject({
+      "package.json": JSON.stringify({ dependencies: {
+        "vite-hub": crossing === "vite-hub" ? "0.10.0" : "0.11.0",
+        "@vite-hub/rate-limit": crossing === "@vite-hub/rate-limit" ? "0.10.0" : "0.11.0",
+      } }),
+      "umbrella.ts": source,
+      "scoped.ts": source.replace('"vite-hub/rate-limit"', '"@vite-hub/rate-limit"'),
+    })
+    const result = await runSetup<SetupUpdatePlan>(["update", "--dry-run", "--json"], root, {}, registry({ ...latest, "@vite-hub/rate-limit": "0.12.0" }))
+    const file = crossing === "vite-hub" ? "umbrella.ts" : "scoped.ts"
+    expect(result.json.breakingChanges.map(change => change.path)).toEqual([file, file])
+  })
+
+  const schedule = 'import { defineSchedule } from "vite-hub/schedule"\ndefineSchedule({ handler() {} })'
+
+  it("scans workspace tests that inherit an npm root dependency, but not apps with newer local dependencies", async () => {
+    const root = await createProject({
+      "package.json": JSON.stringify({ workspaces: ["apps/*"], dependencies: { "vite-hub": "0.10.0" } }),
+      "node_modules/vite-hub/package.json": JSON.stringify({ version: "0.10.0" }),
+      "apps/inherited/package.json": "{}",
+      "apps/inherited/job.test.ts": schedule,
+      "apps/local/package.json": JSON.stringify({ dependencies: { "vite-hub": "0.11.0" } }),
+      "apps/local/node_modules/vite-hub/package.json": JSON.stringify({ version: "0.11.0" }),
+      "apps/local/job.ts": schedule,
+    })
+    const result = await runSetup<SetupUpdatePlan>(["update", "--dry-run", "--json"], root, {}, registry(latest))
+    expect(result.json.breakingChanges).toMatchObject([{ path: "apps/inherited/job.test.ts", line: 2, fixable: false }])
+  })
+
+  it.each(["latest", "next"])("uses the installed release for the %s tag", async (tag) => {
+    const root = await createProject({
+      "package.json": JSON.stringify({ dependencies: { "vite-hub": tag } }),
+      "node_modules/vite-hub/package.json": JSON.stringify({ version: "0.10.0" }),
+      "job.ts": schedule,
+    })
+    const result = await runSetup<SetupUpdatePlan>(["update", "--dry-run", "--json"], root, {}, registry(latest))
+    expect(result.json.breakingChanges).toMatchObject([{ path: "job.ts", line: 2, fixable: false }])
+  })
+
+  it("reads default and named Bun catalogs before updating them", async () => {
+    const root = await createProject({
+      "package.json": JSON.stringify({ packageManager: "bun@1.2.0", workspaces: {
+        packages: ["apps/*"], catalog: { "vite-hub": "0.10.0" }, catalogs: { old: { "vite-hub": "^0.10.0" } },
+      } }),
+      "apps/default/package.json": JSON.stringify({ dependencies: { "vite-hub": "catalog:" } }),
+      "apps/default/job.ts": schedule,
+      "apps/named/package.json": JSON.stringify({ dependencies: { "vite-hub": "catalog:old" } }),
+      "apps/named/job.ts": schedule,
+    })
+    const result = await runSetup<SetupUpdatePlan>(["update", "--dry-run", "--json"], root, {}, registry(latest))
+    expect(result.json.breakingChanges.map(change => change.path)).toEqual(["apps/default/job.ts", "apps/named/job.ts"])
+    expect(result.json.changes.map(change => change.path)).toEqual(["package.json"])
   })
 
   it("keeps the checks within packages crossing 0.11, including named catalogs", async () => {

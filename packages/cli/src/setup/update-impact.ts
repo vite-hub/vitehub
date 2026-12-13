@@ -2,13 +2,11 @@ import { existsSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 
-import { end, keyName, line, parseProgram, start } from "@vite-hub/internal/ast"
-import { listSourceFiles } from "@vite-hub/internal/definition-catalog"
+import { keyName, line, parseProgram } from "@vite-hub/internal/ast"
+import { listMatchingFiles } from "@vite-hub/internal/definition-catalog"
 import { renames } from "@vite-hub/internal/renames"
 import { dirname, join, relative } from "pathe"
 import semver from "semver"
-
-import { resolveDependencySpecifier } from "./project.ts"
 
 import type traverse from "@babel/traverse"
 import type { NodePath } from "@babel/traverse"
@@ -24,67 +22,64 @@ const version = "0.11.0"
 const modules = ["rate-limit", "schedule"]
 const rules = renames.filter(row => modules.includes(row.module))
 
-export type AffectedPackages = Map<string, Set<string>>
+const packageNames = ["vite-hub", ...modules.map(module => `@vite-hub/${module}`)]
 
-export async function noteUpdate(affected: AffectedPackages, root: string, name: string, specifier: string, target: string | undefined) {
-  const candidates = modules.filter(module => name === "vite-hub" || name === `@vite-hub/${module}`)
-  if (!candidates.length || !await crossesRelease(root, name, specifier, target)) return
-  const selected = affected.get(root) ?? new Set<string>()
-  for (const module of candidates) selected.add(module)
-  affected.set(root, selected)
-}
+export type AffectedPackages = Map<string, Map<string, boolean>>
 
-async function crossesRelease(root: string, name: string, specifier: string, target: string | undefined): Promise<boolean> {
-  if (!target || semver.lt(target, version)) return false
-  const range = await resolveDependencySpecifier(root, name, specifier)
-  if (!range || !semver.validRange(range)) return false
-  const from = semver.minVersion(range)
-  if (!from || !semver.lt(from, version)) return false
+export async function crossesRelease(root: string, name: string, specifier: string | undefined, target: string | undefined): Promise<boolean> {
+  if (!packageNames.includes(name) || !specifier || !target || semver.lt(target, version)) return false
+  const range = semver.validRange(specifier)
+  const tag = specifier === "latest" || specifier === "next"
+  if (!range && !tag) return false
+  const from = range ? semver.minVersion(range) : null
+  if (from && !semver.lt(from, version)) return false
   const require = createRequire(join(root, "package.json"))
   for (const folder of require.resolve.paths(name) ?? []) {
     const file = join(folder, name, "package.json")
     if (!existsSync(file)) continue
     const installed: unknown = JSON.parse(await readFile(file, "utf8")).version
-    if (typeof installed === "string" && semver.satisfies(installed, range)) return semver.lt(installed, version)
+    if (typeof installed === "string" && semver.valid(installed) && (tag || (range && semver.satisfies(installed, range)))) {
+      return semver.lt(installed, version)
+    }
     break
   }
-  return true
+  return from !== null
 }
 
-function importedFrom(source: string, module: string) {
-  return source === `vite-hub/${module}` || source === `@vite-hub/${module}`
+function moduleFor(source: string, selected: Set<string>) {
+  return modules.find(module => (source === `vite-hub/${module}` && selected.has("vite-hub"))
+    || (source === `@vite-hub/${module}` && selected.has(source)))
 }
 
-function importedCall(path: NodePath, name: string, module: string, symbol: string) {
+function importedCall(path: NodePath, name: string, module: string, symbol: string, selected: Set<string>) {
   const imported = path.scope.getBinding(name)?.path
   return imported?.isImportSpecifier() && keyName(imported.node.imported) === symbol
-    && imported.parentPath.isImportDeclaration() && importedFrom(imported.parentPath.node.source.value, module)
+    && imported.parentPath.isImportDeclaration() && moduleFor(imported.parentPath.node.source.value, selected) === module
 }
 
-function tupleIndex(path: NodePath, name: string) {
+function tupleIndex(path: NodePath, name: string, selected: Set<string>) {
   const binding = path.scope.getBinding(name)
   if (!binding?.constant || !binding.path.isVariableDeclarator()) return
   const { id, init } = binding.path.node
   if (id.type !== "ArrayPattern" || init?.type !== "AwaitExpression") return
   const call = init.argument
   if (call.type !== "CallExpression" || call.callee.type !== "Identifier") return
-  if (!importedCall(binding.path, call.callee.name, "rate-limit", "checkRateLimit")) return
+  if (!importedCall(binding.path, call.callee.name, "rate-limit", "checkRateLimit", selected)) return
   return id.elements.indexOf(binding.identifier)
 }
 
-function inspect(path: string, source: string, impacts: UpdateImpact[], visit: typeof traverse, fix: boolean, selected: Set<string>) {
+function inspect(path: string, source: string, impacts: UpdateImpact[], visit: typeof traverse, selected: Set<string>) {
   let program: ReturnType<typeof parseProgram>
   try {
     program = parseProgram(source, { jsx: path.endsWith("x"), typescript: /\.[cm]?tsx?$/u.test(path) })
   }
   catch {
     impacts.push({ path, line: 1, message: "Could not parse this file. Review its ViteHub calls for 0.11.0.", fixable: false })
-    return source
+    return
   }
-  const edits: { start: number, end: number, value: string }[] = []
   visit(program, {
     ImportDeclaration({ node }) {
-      const module = modules.find(name => selected.has(name) && importedFrom(node.source.value, name))
+      const module = moduleFor(node.source.value, selected)
       if (!module) return
       for (const item of node.specifiers) {
         if (item.type !== "ImportSpecifier") continue
@@ -96,7 +91,7 @@ function inspect(path: string, source: string, impacts: UpdateImpact[], visit: t
     },
     CallExpression(call) {
       const { callee, arguments: args } = call.node
-      if (!selected.has("schedule") || callee.type !== "Identifier" || !importedCall(call, callee.name, "schedule", "defineSchedule")) return
+      if (callee.type !== "Identifier" || !importedCall(call, callee.name, "schedule", "defineSchedule", selected)) return
       const options = args[0]
       if (options?.type !== "ObjectExpression") {
         impacts.push({ path, line: line(call.node), message: "Check the options passed to defineSchedule(). Rename handler to run.", fixable: false })
@@ -114,42 +109,46 @@ function inspect(path: string, source: string, impacts: UpdateImpact[], visit: t
       }
     },
     "MemberExpression|OptionalMemberExpression"(member: NodePath) {
-      if (!selected.has("rate-limit")) return
       const { node, parent } = member
       if ((node.type !== "MemberExpression" && node.type !== "OptionalMemberExpression") || node.object.type !== "Identifier") return
       const field = keyName(node.property, node.computed)
-      if (field === "allowed" && tupleIndex(member, node.object.name) === 1) {
+      if (field === "allowed" && tupleIndex(member, node.object.name, selected) === 1) {
         impacts.push({ path, line: line(node), message: "checkRateLimit() no longer returns decision.allowed. Handle RATE_LIMIT_LIMITED and RATE_LIMIT_UNAVAILABLE on the error before using the decision.", fixable: false })
       }
       if (field !== "code" || parent.type !== "BinaryExpression" || !["===", "!==", "==", "!="].includes(parent.operator)) return
       const other = parent.left === node ? parent.right : parent.left
-      if (other.type !== "StringLiteral" || tupleIndex(member, node.object.name) !== 0) return
+      if (other.type !== "StringLiteral" || tupleIndex(member, node.object.name, selected) !== 0) return
       for (const row of rules) {
         if (row.kind !== "renamed-error-code" || row.module !== "rate-limit" || row.from !== other.value) continue
-        const fixable = row.to.length === 1
-        impacts.push({ path, line: line(other), message: `Replace ${row.from} with ${row.to.join(" or ")}.`, fixable })
-        if (fix && fixable) edits.push({ start: start(other) + 1, end: end(other) - 1, value: row.to[0]! })
+        impacts.push({ path, line: line(other), message: `${row.from} is now covered by ${row.to.join(" or ")}. Review this branch: the new code also matches other failures.`, fixable: false })
       }
     },
   })
-  for (const edit of edits.reverse()) source = source.slice(0, edit.start) + edit.value + source.slice(edit.end)
-  return source
 }
 
-export async function updateImpact(root: string, affected: AffectedPackages, fix: boolean) {
+function selectedPackages(root: string, directory: string, affected: AffectedPackages): Set<string> {
+  return new Set(packageNames.filter((name) => {
+    for (let folder = directory; ; folder = dirname(folder)) {
+      const crosses = affected.get(folder)?.get(name)
+      if (crosses !== undefined) return crosses
+      if (folder === root || folder === dirname(folder) || existsSync(join(folder, "node_modules", name, "package.json"))) return false
+    }
+  }))
+}
+
+export async function updateImpact(root: string, affected: AffectedPackages): Promise<UpdateImpact[]> {
   const impacts: UpdateImpact[] = []
-  const edits: { path: string, before: string, after: string }[] = []
-  if (!affected.size) return { impacts, edits }
-  for (const file of listSourceFiles(root)) {
-    let owner = dirname(file)
-    while (owner !== root && !existsSync(join(owner, "package.json"))) owner = dirname(owner)
-    const selected = affected.get(owner)
-    if (!selected) continue
+  if (![...affected.values()].some(packages => [...packages.values()].includes(true))) return impacts
+  const selectedByDirectory = new Map<string, Set<string>>()
+  for (const file of listMatchingFiles(root, name => /\.[cm]?[jt]sx?$/iu.test(name) && !/\.d\.[cm]?[jt]sx?$/iu.test(name))) {
+    const directory = dirname(file)
+    const selected = selectedByDirectory.get(directory) ?? selectedPackages(root, directory, affected)
+    selectedByDirectory.set(directory, selected)
+    if (!selected.size) continue
     const before = await readFile(file, "utf8")
-    if (!modules.some(name => selected.has(name) && before.includes(`vite-hub/${name}`))) continue
+    if (!modules.some(name => [`vite-hub/${name}`, `@vite-hub/${name}`].some(source => moduleFor(source, selected) && before.includes(source)))) continue
     const { default: visit } = await import("@babel/traverse")
-    const after = inspect(relative(root, file), before, impacts, visit, fix, selected)
-    if (before !== after) edits.push({ path: file, before, after })
+    inspect(relative(root, file), before, impacts, visit, selected)
   }
-  return { impacts, edits }
+  return impacts
 }
