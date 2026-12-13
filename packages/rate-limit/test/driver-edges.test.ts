@@ -36,6 +36,37 @@ describe("driver edges", () => {
     expect(await driver.peek(request)).toEqual([undefined, { used: 0 }])
   })
 
+  it("counts only live sliding costs after a refund, a refusal and a partial expiry", async () => {
+    let clock = 1_000
+    const driver = memoryRateLimitDriver({ now: () => clock })
+    const request = input({ algorithm: "sliding-window", cost: 4 })
+    await driver.consume(request)
+    clock = 2_000
+    const [, second] = await driver.consume({ ...request, cost: 2 })
+    clock = 3_000
+    await driver.consume(request)
+    await driver.refund({ ...request, cost: 2, token: second!.refundToken! })
+    expect(await driver.consume({ ...request, cost: 7 })).toMatchObject([undefined, { allowed: false, retryAfter: 60, used: 8 }])
+    clock = 61_000
+    expect(await driver.peek(request)).toEqual([undefined, { remaining: 6, resetAt: 63_000, used: 4 }])
+    expect(await driver.consume(request)).toMatchObject([undefined, { allowed: true, remaining: 2, used: 8 }])
+    clock = 63_000
+    expect(await driver.consume(request)).toMatchObject([undefined, { allowed: true, resetAt: 121_000, used: 8 }])
+  })
+
+  it("expires a hit recorded after the clock moved back even when the first hit is still live", async () => {
+    let clock = 2_000
+    const driver = memoryRateLimitDriver({ now: () => clock })
+    const request = input({ algorithm: "sliding-window" })
+    await driver.consume(request)
+    clock = 1_000
+    await driver.consume({ ...request, cost: 5 })
+    clock = 3_000
+    await driver.consume(request)
+    clock = 61_000
+    expect(await driver.peek(request)).toEqual([undefined, { remaining: 8, resetAt: 62_000, used: 2 }])
+  })
+
   it("never reports negative remaining in a refusal", async () => {
     const driver = memoryRateLimitDriver({ now: () => 1_000 })
     await driver.consume(input({ cost: 8, limit: 10 }))

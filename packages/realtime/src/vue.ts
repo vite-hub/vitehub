@@ -18,7 +18,7 @@ import { RealtimeCaret } from "./caret.ts"
 import { createWorkspaceConnection } from "./client/workspace.ts"
 import { createRealtimeEditorExtensions } from "./editor.ts"
 import { keepRealtimeSocketAlive } from "./keepalive.ts"
-import { showPeersAfterReconnect } from "./reconnect.ts"
+import { onRoomStatus, showPeersAfterReconnect } from "./reconnect.ts"
 import { readRealtimeStatus, realtimeDocumentLayout } from "./layout.ts"
 import { isRecord } from "@vite-hub/internal/object"
 
@@ -246,8 +246,8 @@ export function useRealtimeTiptap(definition: string, documentId: MaybeRefOrGett
     statusMap.observe(() => {
       if (document.value === nextDocument) saveStatus.value = readRealtimeStatus(nextDocument)
     })
-    nextProvider.on("status", (event: { status: RealtimeStatus }) => {
-      if (provider.value === nextProvider) status.value = event.status
+    onRoomStatus(nextProvider, (next) => {
+      if (provider.value === nextProvider) status.value = next
     })
     nextProvider.on("sync", (value: boolean) => {
       if (provider.value !== nextProvider) return

@@ -3,14 +3,12 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { createClient } from "@libsql/client"
-import postgres from "postgres"
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { beforeAll, describe, expect, it, onTestFinished, vi } from "vitest"
 
-import { createHostedKVStorage } from "../src/runtime/hosted-storage.ts"
 import { fsLiteCapabilities } from "../src/capabilities.ts"
 import { createKVLock } from "../src/runtime/lock.ts"
-import { kv } from "../src/runtime/storage.ts"
+import { disposeKVStores, kv } from "../src/runtime/storage.ts"
+import { createTestStore, databaseStores, testLibsql, testPostgres } from "./fixtures/driver-stores.ts"
 
 import type { KVDatabasesLoader } from "../src/runtime/driver.ts"
 import type { RuntimeStorage } from "../src/runtime/hosted-storage.ts"
@@ -29,25 +27,15 @@ const redisUrl = process.env.VITEHUB_TEST_REDIS_URL
 const postgresUrl = process.env.VITEHUB_TEST_POSTGRES_URL
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
-const cleanups: (() => Promise<unknown>)[] = []
-afterAll(async () => {
-  for (const cleanup of cleanups.reverse()) await cleanup()
-})
-
 let root: string
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), "vitehub-kv-lock-"))
-  cleanups.push(() => rm(root, { force: true, recursive: true }))
+  return () => rm(root, { force: true, recursive: true })
 })
 
-function track(storage: RuntimeStorage): RuntimeStorage {
-  cleanups.push(() => storage.dispose())
-  return storage
-}
-
 function libsqlDatabases(): KVDatabasesLoader {
-  const client = createClient({ url: `file:${join(root, `${randomUUID()}.db`)}` })
-  cleanups.push(async () => client.close())
+  const client = testLibsql(`file:${join(root, `${randomUUID()}.db`)}`)
+  onTestFinished(disposeKVStores)
   return async () => ({ default: { db: { $client: client } } })
 }
 
@@ -56,41 +44,25 @@ interface Target {
   stores(count: number): RuntimeStorage[]
 }
 
-const databaseStores = (count: number, client: () => object) => {
-  const store: ResolvedKVStoreConfig = { driver: "database", database: "default", namespace: `test-${randomUUID()}` }
-  return Array.from({ length: count }, () => {
-    const db = { $client: client() }
-    return track(createHostedKVStorage({ store }, "default", async () => ({ default: { db } })))
-  })
-}
-
 const targets: Target[] = [
   {
     name: "database on libSQL",
     stores(count) {
       const url = `file:${join(root, `${randomUUID()}.db`)}`
-      return databaseStores(count, () => {
-        const client = createClient({ url })
-        cleanups.push(async () => client.close())
-        return client
-      })
+      return databaseStores(count, () => testLibsql(url))
     },
   },
   {
     name: "fs-lite",
     stores(count) {
       const store: ResolvedKVStoreConfig = { driver: "fs-lite", base: join(root, randomUUID()) }
-      return Array.from({ length: count }, () => track(createHostedKVStorage({ store })))
+      return Array.from({ length: count }, () => createTestStore({ store }))
     },
   },
   ...postgresUrl
     ? [{
         name: "database on Postgres",
-        stores: (count: number) => databaseStores(count, () => {
-          const sql = postgres(postgresUrl, { max: 2, onnotice: () => {} })
-          cleanups.push(() => sql.end())
-          return sql
-        }),
+        stores: (count: number) => databaseStores(count, () => testPostgres(postgresUrl)),
       }]
     : [],
   ...redisUrl
@@ -98,7 +70,7 @@ const targets: Target[] = [
         name: "redis",
         stores(count: number) {
           const store: ResolvedKVStoreConfig = { driver: "redis", base: `test-${randomUUID()}`, url: redisUrl }
-          return Array.from({ length: count }, () => track(createHostedKVStorage({ store })))
+          return Array.from({ length: count }, () => createTestStore({ store }))
         },
       }]
     : [],

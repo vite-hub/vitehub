@@ -272,8 +272,12 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       ...(job.failedAt === undefined ? {} : { failedAt: instant(job.failedAt) }),
       id: job.id,
       queue: job.queue,
-      state: attemptInFlight(job) ? "running" : job.state === "dead" ? "dead" : "pending",
+      state: jobState(job),
     }
+  }
+
+  function jobState(job: StoredJob): LocalQueueJob["state"] {
+    return attemptInFlight(job) ? "running" : job.state === "dead" ? "dead" : "pending"
   }
 
   function mutate<T>(run: () => Promise<T>): Promise<T> {
@@ -623,16 +627,19 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       await this.start()
       const limit = queueJobsLimit(filter.limit)
       const isAfterCursor = (job: StoredJob) => after === undefined || job.enqueuedAt < afterTime || (job.enqueuedAt === afterTime && job.key < after.id)
-      const matches = [...jobs.values()]
-        .filter(job => job.state !== "done" && !writingKeys.has(job.key) && isAfterCursor(job) && (filter.queue === undefined || job.queue === filter.queue))
-        .sort((a, b) => b.enqueuedAt - a.enqueuedAt || (a.key < b.key ? 1 : -1))
-        .map(job => ({ job, summary: toJobSummary(job) }))
-        .filter(({ summary }) => filter.state === undefined || summary.state === filter.state)
+      const matches: StoredJob[] = []
+      for (const job of jobs.values()) {
+        if (job.state === "done" || writingKeys.has(job.key) || !isAfterCursor(job)) continue
+        if (filter.queue !== undefined && job.queue !== filter.queue) continue
+        if (filter.state !== undefined && jobState(job) !== filter.state) continue
+        matches.push(job)
+      }
+      matches.sort((a, b) => b.enqueuedAt - a.enqueuedAt || (a.key < b.key ? 1 : -1))
       const page = matches.slice(0, limit)
       const last = page.at(-1)
       return {
-        ...(matches.length > limit && last ? { cursor: encodeQueueJobsCursor({ at: String(last.job.enqueuedAt), id: last.job.key }) } : {}),
-        jobs: page.map(({ summary }) => summary),
+        ...(matches.length > limit && last ? { cursor: encodeQueueJobsCursor({ at: String(last.enqueuedAt), id: last.key }) } : {}),
+        jobs: page.map(toJobSummary),
       }
     },
     async retry(id) {
@@ -709,9 +716,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       for (const job of jobs.values()) {
         if (job.state === "done") continue
         const entry = queues[job.queue] ??= { dead: 0, pending: 0, running: 0 }
-        if (attemptInFlight(job)) entry.running++
-        else if (job.state === "dead") entry.dead++
-        else entry.pending++
+        entry[jobState(job)]++
       }
       return { base, deadLimit: localQueueDeadLimit, durability: "single-host", queues }
     },

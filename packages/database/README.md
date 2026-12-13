@@ -233,6 +233,8 @@ const plugin = {
 
 A Nuxt module adds the same plugin to `nuxt.options.vite.plugins` during setup.
 
+A table contribution can check the tables that the app supplies with `validateAppTables(columns)`. During generation, Database passes a map from each app schema key to its Drizzle column keys after it merges the layers. Throw a diagnostic if a required column is missing.
+
 A package that keeps data in a Database with its own SQL, and has no Drizzle tables, contributes an entry without `definition`: `{ name, reason?, database?, dialect? }`. ViteHub checks its target and dialect as for tables, and `vitehub inspect` lists it as `Used by`.
 
 A package can also contribute a whole Database with `{ name, definition, reason? }`, where `definition` is the absolute path of a module that default exports `defineDatabase({ schema })`. Use it for a named Database that the package owns. For the default Database, read [The default Database](#the-default-database). The contributed Database behaves like one in `server/databases/`, keeps its migrations where that Definition would (`server/databases/default/migrations/` for `default`), and shows `Contributed by`, `Reason`, and `Migrations` in `vitehub inspect`. A name that the application already defines fails with `DATABASE_DUPLICATE_DEFINITION`.

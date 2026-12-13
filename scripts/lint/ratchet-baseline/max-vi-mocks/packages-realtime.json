@@ -4,6 +4,6 @@
   "packages/realtime/test/live.test.ts": 2,
   "packages/realtime/test/presence-rooms.test.ts": 1,
   "packages/realtime/test/server.test.ts": 2,
-  "packages/realtime/test/vue-hydration.test.ts": 2,
+  "packages/realtime/test/vue-hydration.test.ts": 1,
   "packages/realtime/test/vue.test.ts": 2
 }

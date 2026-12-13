@@ -197,6 +197,28 @@ describe("the comments outbox", () => {
     expect(client.threads[0]!.delivery).toBeUndefined()
   })
 
+  it("shows a waiting comment on a cursor page until its newer server copy arrives (#6952)", async () => {
+    const { browser, server, client } = setup()
+    browser.online = false
+    vi.mocked(Date.now).mockReturnValue(100)
+    const older = await server.memory.create({ subject, anchor, body: "Older thread" })
+    vi.mocked(Date.now).mockReturnValue(200)
+    const cursor = await server.memory.create({ subject, anchor, body: "First page" })
+    client.query = { ...client.query, before: { id: cursor.id, updatedAt: cursor.updatedAt } }
+    await client.refresh()
+
+    vi.mocked(Date.now).mockReturnValue(300)
+    const draft = await client.create({ subject, anchor, body: "Offline comment" })
+    expect(draft.delivery?.status).toBe("pending")
+    expect(client.threads.map(thread => thread.id)).toEqual([older.id, draft.id])
+    expect(server.creates).toHaveLength(0)
+
+    browser.online = true
+    await vi.waitFor(() => expect(client.outbox.entries).toHaveLength(0))
+    expect(server.memory.threads.find(thread => thread.requestId === draft.requestId)?.updatedAt).toBe(300)
+    expect(client.threads.map(thread => thread.id)).toEqual([older.id])
+  })
+
   it("sends a comment once when the answer was lost, and shows it once meanwhile", async () => {
     const { browser, server, client } = setup()
     await vi.waitFor(() => expect(client.status).toBe("ready"))

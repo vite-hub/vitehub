@@ -64,10 +64,11 @@ export function useSource<TName extends SourceName>(name: TName, context?: Parti
 export function useSource<const TSource extends Source>(source: TSource, context?: Partial<SourceContext>): SourceReader<TSource>
 export function useSource(input: string | Source, context?: Partial<SourceContext>): SourceReader<Source> {
   if (typeof input !== "string") return createSource(input, context)
-  let entry: RegisteredEntry | undefined
+  let pinned: RegisteredEntry | undefined
+  const current = () => pinned ?? sourceRegistry().get(input)
   return openSource(() => {
-    entry ??= sourceRegistry().get(input)
-    if (!entry) throw sourceNotFoundError(input)
-    return loadRegistered(entry)
-  }, input, { ...context, source: context?.source ?? input }, () => sourceRegistry().get(input)?.value)
+    pinned = current()
+    if (!pinned) throw sourceNotFoundError(input)
+    return loadRegistered(pinned)
+  }, input, context, () => current()?.value)
 }
