@@ -10,7 +10,7 @@ function pathInSessionScope(path: string, paths: string[] | undefined): boolean 
   return !paths || paths.some(scope => path === scope || path.startsWith(`${scope}/`))
 }
 
-function pathIntersectsSessionScope(path: string, paths: string[] | undefined): boolean {
+export function pathIntersectsSessionScope(path: string, paths: string[] | undefined): boolean {
   return pathInSessionScope(path, paths) || Boolean(paths?.some(scope => scope.startsWith(`${path}/`)))
 }
 

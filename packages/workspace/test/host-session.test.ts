@@ -252,6 +252,16 @@ function memoryHost(): WorkspaceSessionHost & { isExecutable(path: string): bool
   }
 }
 
+function recordExecutableProbes(host: WorkspaceSessionHost) {
+  const paths: (string | undefined)[] = []
+  const exec = host.exec.bind(host)
+  host.exec = async (command, args, options) => {
+    if (command === "test" && args?.[0] === "-x") paths.push(args[1])
+    return await exec(command, args, options)
+  }
+  return paths
+}
+
 function workspace() {
   return createWorkspace({
     ...defineWorkspace({ store: { driver: "memory" } }),
@@ -1905,6 +1915,53 @@ describe("workspace host sessions", () => {
     await expect(docs.startSession({ host })).rejects.toThrow(
       "Workspace host materializationConcurrency must be a positive integer",
     )
+  })
+
+  it("limits executable probes for hosted queries to the returned files that need modes", async () => {
+    const docs = workspace()
+    const host = memoryHost()
+    await docs.writeFile("src/run.sh", "needle", { metadata: { gitMode: "100755" } })
+    await docs.writeFile("src/nested/other.sh", "other")
+    await docs.writeFile("src/notes.txt", "notes")
+    await docs.writeFile("outside.sh", "needle")
+    await docs.snapshot({ name: "baseline" })
+
+    const session = await docs.startSession({ host })
+    try {
+      const probes = recordExecutableProbes(host)
+
+      await expect(session.glob(["*.sh", "*.ts"], { cwd: "src" })).resolves.toMatchObject([
+        { path: "src/run.sh", metadata: { gitMode: "100755" } },
+      ])
+      expect(probes).toEqual(["src/run.sh"])
+
+      probes.length = 0
+      await expect(session.search({ cwd: "src", pattern: "needle" })).resolves.toEqual([
+        { path: "src/run.sh", line: 1, column: 1, text: "needle" },
+      ])
+      expect(probes).toEqual([])
+    }
+    finally {
+      await session.close()
+    }
+  })
+
+  it("checks modes only inside the attached session scope", async () => {
+    const host = memoryHost()
+    for (const path of ["docs/readme.md", "notes/other.md"]) {
+      await host.fs.writeFile(`/workspace/${path}`, new TextEncoder().encode("needle"))
+    }
+    const session = await workspace().startSession({ host, attach: true, paths: ["docs"] })
+    try {
+      const probes = recordExecutableProbes(host)
+      expect((await session.list("", { recursive: true })).map(entry => entry.path)).toEqual(["docs", "docs/readme.md"])
+      expect((await session.glob("**/*.md")).map(entry => entry.path)).toEqual(["docs/readme.md"])
+      expect((await session.search({ pattern: "needle" })).map(hit => hit.path)).toEqual(["docs/readme.md"])
+      expect(probes).toEqual(["docs/readme.md", "docs/readme.md"])
+    }
+    finally {
+      await session.close()
+    }
   })
 
   it("uses host-reported executable modes without spawning probes", async () => {
