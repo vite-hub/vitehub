@@ -185,6 +185,24 @@ describe("Auth Definitions of Nuxt layers", () => {
     expect(resolveAuthViteConfig(undefined, rootDir, { serverDirs })?.tables).toEqual(tables)
   })
 
+  it("adds project plugin fields to optional organization tables when enabled", () => {
+    const { rootDir, write } = createLayeredProject([])
+    write("server/auth.ts", definition([
+      "  plugins: [organization({ teams: { enabled: true }, dynamicAccessControl: { enabled: true } }), metadata()],",
+    ], [
+      "import { organization } from 'better-auth/plugins'",
+      "const metadata = () => ({ id: 'metadata', schema: { team: { fields: { region: { type: 'string', required: false } } }, organizationRole: { fields: { description: { type: 'string', required: false } } } } })",
+    ]))
+
+    expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toEqual({
+      database: "default",
+      schema: {
+        plugins: ["organization.dynamicAccessControl", "organization.teams"],
+        additionalFields: { organizationRole: { description: { type: "string" } }, team: { region: { type: "string" } } },
+      },
+    })
+  })
+
   it("reports both plugins when they disagree on a generated field", () => {
     const { rootDir, serverDirs, write } = createLayeredProject(["billing"])
     write("server/auth.ts", definition(["  plugins: [{ id: 'tax', schema: { organization: { fields: { taxId: { type: 'string' } } } } }],"]))

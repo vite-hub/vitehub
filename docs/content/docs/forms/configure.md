@@ -47,7 +47,7 @@ A form route accepts nested objects and arrays. Keep the schema as a flat object
 
 ## Store messages
 
-A `server/forms/` folder turns on the default Database when `database` is unset. Forms adds the `vitehub_form_submissions` table only when a form stores submissions. Generate and apply the migration after you add your first form that stores submissions:
+A form in `server/forms/` turns on the default Database when `database` is unset. Forms adds the `vitehub_form_submissions` table only when a form stores submissions. Generate and apply the migration after you add your first form that stores submissions:
 
 ```bash [commands/migrate]
 vitehub database generate

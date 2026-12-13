@@ -32,17 +32,17 @@ If another third-party dependency version falls outside the range supported by y
 
 ## Packages of each feature
 
-The CLI supports the features listed by `pnpm vitehub catalog`. To turn on one of those features, run [`vitehub add`](/docs/cli/project#add-a-feature). It shows the plan, then installs the packages of the feature and edits the config:
+The CLI supports the features listed by `pnpm vitehub catalog`. To turn on one of those features, run [`vitehub add`](/docs/cli/project#add-a-feature). It shows the plan, installs the packages, and edits the config or creates a starter file.
 
 ```sh
 pnpm vitehub add <feature>
 ```
 
-Some features, such as Content, use a starter file instead of a config edit. For entries the CLI does not list, such as Forms and Presets, install by hand.
-
-To install by hand, add the packages in this table before you turn on the feature:
-
 <!-- install-table:start -->
+For example, `pnpm vitehub add forms` creates a starter file in `server/forms/` and installs the packages for Forms and Database.
+
+For features outside the CLI catalog, such as Presets, install the packages by hand. The table lists the packages for each feature.
+
 | Feature | Add these packages |
 | --- | --- |
 | `agent` | `@vite-hub/agent` |
@@ -77,7 +77,7 @@ To install by hand, add the packages in this table before you turn on the featur
 | Sync | `@vite-hub/sync @vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | `vite-hub/ui` | `@vite-hub/ui` |
 | `vite-hub/web-container` | `@vite-hub/web-container` |
-| Webhooks | `@vite-hub/webhooks @vite-hub/queue @vite-hub/database drizzle-orm@1.0.0-rc.6` |
+| Webhooks | `@vite-hub/webhooks @vite-hub/database drizzle-orm@1.0.0-rc.6 @vite-hub/queue` |
 | `workflow` | `@vite-hub/workflow` |
 | `workspace` | `@vite-hub/workspace`, and `@vite-hub/shell` for shell commands |
 | `vite-hub/docs/*` | `@vite-hub/docs` |
