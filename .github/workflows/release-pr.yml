@@ -294,6 +294,7 @@ jobs:
           version: ${{ steps.release.outputs.version }}
           exact: "true"
           source-sha: ${{ github.event.pull_request.merge_commit_sha }}
+          require-notes: "true"
       - name: Check release candidate
         env:
           RELEASE_BRANCH: ${{ github.event.pull_request.head.ref }}
