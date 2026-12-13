@@ -79,6 +79,7 @@ vi.mock("../src/internal/provider-launch-retry.ts", async importOriginal => ({
 }))
 
 import { appendLatestFinalText } from "../src/agent-output.ts"
+import { createDriverHarnessResolver, driverHarness } from "../src/internal/driver-harness.ts"
 import { createProviderAgentAdapter, inspectAgentProvider, localWorkspaceHost } from "../src/provider-agent.ts"
 import { anthropic, chatgpt, cliproxy, defineAiGateway, vercel } from "@vite-hub/gateways"
 import * as chatgptGateway from "../src/internal/chatgpt-gateway.ts"
@@ -186,6 +187,66 @@ async function collect(value: unknown) {
 }
 
 describe("Provider Agent Driver", () => {
+  it("keeps the T3 fallback independent for Drivers that share the ACP runtime", async () => {
+    const replacement = { inspect: vi.fn(), open: vi.fn() }
+    const select = createDriverHarnessResolver({ gemini: replacement })
+    expect(select("gemini")).toBe(replacement)
+    const threadId = "thread-harness-fallback"
+    const provider = runtime(threadId, [])
+    const session = await select("kimi").open({
+      cwd: process.cwd(), environment: {}, settings: { agentId: "kimi" }, threadId,
+      runtimeMode: "approval-required", onConnect: vi.fn(),
+    })
+    expect(createProviderRuntime).toHaveBeenLastCalledWith(expect.objectContaining({ provider: "acp", settings: { agentId: "kimi" } }))
+    await session.close()
+    expect(provider.close).toHaveBeenCalledOnce()
+  })
+
+  it("reports an event stream failure that occurs before the session opens", async () => {
+    const threadId = "thread-harness-disconnect"
+    const error = new Error("Provider disconnected")
+    runtime(threadId, [], {
+      async afterEvents() { throw error },
+      onStartSession: () => new Promise(resolve => setImmediate(resolve)),
+    })
+    const session = await driverHarness("codex").open({
+      cwd: process.cwd(), environment: {}, settings: {}, threadId,
+      runtimeMode: "approval-required", onConnect: vi.fn(),
+    })
+    const turn = await session.start({ text: "hello" })
+    await expect(collect(turn.events)).rejects.toBe(error)
+    await session.close()
+  })
+
+  it("keeps response identity, commentary and the terminal cursor on one harness turn", async () => {
+    const threadId = "thread-harness-events"
+    const active = { turnId: "turn-1", itemId: "answer" }
+    const tokens = { inputTokens: 7, cachedInputTokens: 3, outputTokens: 2, reasoningOutputTokens: 1, totalProcessedTokens: 19 }
+    runtime(threadId, [
+      event("turn.completed", threadId, { state: "completed" }, { turnId: "old" }),
+      event("item.started", threadId, { itemType: "assistant_message", data: { phase: "commentary" } }, active),
+      event("content.delta", threadId, { streamKind: "assistant_text", delta: "Checking" }, active),
+      event("thread.token-usage.updated", threadId, { usage: tokens }, active),
+      event("turn.completed", threadId, { state: "completed" }, active),
+      event("runtime.error", threadId, { message: "too late" }),
+    ], { resumeCursor: "previous", turnResumeCursor: "next" })
+    const session = await driverHarness("codex").open({
+      cwd: process.cwd(), environment: {}, settings: {}, threadId, cursor: "previous",
+      runtimeMode: "approval-required", onConnect: vi.fn(),
+    })
+    expect(session.resumed).toBe(true)
+    const turn = await session.start({ text: "hello" })
+    expect(await collect(turn.events)).toMatchObject([
+      { type: "diagnostic" },
+      { type: "data", kind: "item.started" },
+      { type: "text", phase: "commentary", text: "Checking" },
+      { type: "usage", scope: "response", responseId: "answer", tokens },
+      { type: "terminal", outcome: "completed" },
+    ])
+    expect(session.cursor).toBe("next")
+    await session.close()
+  })
+
   it.each([undefined, 30_000])("forwards parent Workspace metadata without mounting it (timeout: %s)", async (timeout) => {
     const threadId = "title-parent-metadata"
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])

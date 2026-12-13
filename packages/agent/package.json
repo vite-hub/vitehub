@@ -293,6 +293,7 @@
     "@vercel/functions": "catalog:vercel",
     "@vite-hub/connections": "workspace:*",
     "@vite-hub/forge": "workspace:*",
+    "@vite-hub/harness": "workspace:*",
     "@vite-hub/internal": "workspace:*",
     "@vite-hub/kv": "workspace:*",
     "@vite-hub/schedule": "workspace:*",

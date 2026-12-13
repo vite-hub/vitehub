@@ -1,3 +1,8 @@
+/**
+ * The persisted cursor envelope and legacy thread lookup share one SQLite
+ * format. Process hosts can remove a thread without loading a provider.
+ */
+import { existsSync } from "node:fs"
 import { isRuntimeRecord } from "./runtime-type.ts"
 
 /** Marks a provider session cursor that ViteHub stored, so an invalidated cursor is not resumed. */
@@ -23,4 +28,19 @@ export function providerNativeThreadId(cursor: unknown): string | undefined {
   if (!isRuntimeRecord(value) || !isRuntimeRecord(value.providerThread)) return undefined
   const ref = value.providerThread.nativeThreadRef
   return isRuntimeRecord(ref) && typeof ref.nativeId === "string" ? ref.nativeId : undefined
+}
+
+export async function deleteStoredProviderSession(path: string, threadId: string): Promise<void> {
+  if (!existsSync(path)) return
+  const { DatabaseSync } = await import("node:sqlite")
+  const database = new DatabaseSync(path)
+  try {
+    database.exec("PRAGMA busy_timeout = 5000")
+    const table = database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 't3_provider_runtime_sessions'").get()
+    if (!table) return
+    database.prepare("DELETE FROM t3_provider_runtime_sessions WHERE json_valid(thread_id) AND json_extract(thread_id, '$[3]') = ?").run(threadId)
+  }
+  finally {
+    database.close()
+  }
 }

@@ -9,7 +9,7 @@ import { isChatGPTGateway, aiGatewayAsks } from "@vite-hub/gateways/internal"
 import { assertAgentDriverGatewaySupports, normalizeAgentDriverGateway } from "./agent-gateway.ts"
 import { providerAgentRuntime } from "./provider-driver-runtime.ts"
 import type { ProviderAgentRuntimeLoader } from "./provider-driver-runtime.ts"
-import { isProviderHarness, providerHarnessProfile, providerHarnessProfiles } from "./provider-profiles.ts"
+import { codexLaunchArgsEnv, isProviderHarness, providerHarnessProfile, providerHarnessProfiles } from "./provider-profiles.ts"
 import type { ProviderHarness } from "./provider-profiles.ts"
 
 import type {
@@ -376,7 +376,7 @@ function normalizeProviderDriver(provider: ProviderHarness, value: Record<string
   }
   if ((value.reasoningEffort !== undefined || value.reasoningSummary !== undefined)
     && isPlainRecord(value.env)
-    && value.env.T3CODE_CODEX_LAUNCH_ARGS !== undefined) {
+    && value.env[codexLaunchArgsEnv] !== undefined) {
     throw agentDiagnostics.AGENT_R0489({ message: "[vitehub] Codex reasoning options cannot be combined with driver.env.T3CODE_CODEX_LAUNCH_ARGS." })
   }
   if (value.cwd !== undefined && typeof value.cwd !== "function" && !isResolver(value.cwd) && (typeof value.cwd !== "string" || !value.cwd.trim())) {

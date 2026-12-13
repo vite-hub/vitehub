@@ -6,7 +6,7 @@ import { resolveChatGPTGateway } from "./chatgpt-gateway.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { codexConfigArg } from "./codex-launch-args.ts"
 import { gatewayEnvValue } from "./gateway-env.ts"
-import { providerHarnessProfile } from "./provider-profiles.ts"
+import { codexLaunchArgsEnv, providerHarnessProfile } from "./provider-profiles.ts"
 import type { AiGatewayDefinition, AiGatewayRoute, ChatGPTGateway } from "@vite-hub/gateways"
 import type { AiGatewayResolvedRoute } from "@vite-hub/gateways/internal"
 import type { ChatGPTCredential } from "@vite-hub/connections/agent"
@@ -286,7 +286,7 @@ export function withAgentDriverGatewayEnvironment<T extends Record<string, strin
   const owned = [
     ...Object.keys(gateway.environment),
     ...(gateway.home && !Object.hasOwn(gateway.environment, gateway.home.env) ? [gateway.home.env] : []),
-    ...(gateway.launchArgs && !options.auxiliary ? ["T3CODE_CODEX_LAUNCH_ARGS"] : []),
+    ...(gateway.launchArgs && !options.auxiliary ? [codexLaunchArgsEnv] : []),
   ]
   const conflicts = owned.filter(name => environment?.[name] !== undefined)
   if (conflicts.length) {

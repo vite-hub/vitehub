@@ -1236,6 +1236,9 @@ importers:
       '@vite-hub/forms':
         specifier: workspace:*
         version: link:../forms
+      '@vite-hub/harness':
+        specifier: workspace:*
+        version: link:../harness
       '@vite-hub/internal':
         specifier: workspace:*
         version: link:../internal

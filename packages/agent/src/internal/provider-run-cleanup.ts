@@ -26,7 +26,7 @@ import { tmpdir } from "node:os"
 import { basename, dirname } from "node:path"
 import { stopMarkedProcesses } from "@vite-hub/internal/process-sweep"
 import { resolveWorkspaceAutoCommit } from "@vite-hub/workspace/internal/workspace"
-import type { ProviderRuntime, ProviderRuntimeSessionStore, ThreadId, TurnId } from "@t3tools/provider-runtime"
+import type { Session, Turn } from "@vite-hub/harness"
 import type { WorkspaceSession } from "@vite-hub/workspace"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { setAgentWorkspaceDiff } from "../agent-workspace-runtime.ts"
@@ -94,7 +94,6 @@ export interface PartitionedProviderSessionStore {
   commit: (state: ProviderResumeState) => Promise<void>
   consume: () => Promise<ProviderResumeState | undefined>
   invalidate: () => Promise<void>
-  runtime: ProviderRuntimeSessionStore
 }
 
 export const providerCleanupTimeoutMs = 10_000
@@ -235,7 +234,7 @@ export interface ProviderRunState {
   workspaceSession?: WorkspaceSession
   providerCwd: string
   onProviderExit?: AgentProviderLaunchCommand["onExit"]
-  runtime?: ProviderRuntime
+  runtime?: Pick<Session, "close">
   providerSandbox?: ProviderSandboxSession
   providerSandboxRelay?: ProviderSandboxRelay
   toolServer?: { close(): Promise<void>, mcp: { authorizationHeader: string, endpoint: string } }
@@ -339,31 +338,20 @@ export async function releaseCodexCredentialHome(state: ProviderRunState, reason
   if (state.codexCredentialHome === home) state.codexCredentialHome = undefined
 }
 
-export async function finalizeDeferredRuntime(state: ProviderRunState, sessionThreadId?: ThreadId, turnId?: TurnId): Promise<void> {
+export async function finalizeDeferredRuntime(state: ProviderRunState, turn?: Turn): Promise<void> {
   try {
-    if (sessionThreadId && turnId) await state.runtime!.interruptTurn(sessionThreadId, turnId).catch(() => undefined)
-    if (sessionThreadId) await state.runtime!.stopSession(sessionThreadId)
+    await turn?.interrupt().catch(() => undefined)
+    await state.runtime?.close()
+  }
+  catch (error) {
+    state.deferredRuntimeFailure = codexRuntimeCleanupFailure(error)
+    throw error
   }
   finally {
-    try {
-      await state.runtime!.close()
-    }
-    catch (error) {
-      state.deferredRuntimeFailure = codexRuntimeCleanupFailure(error)
-      throw error
-    }
-    finally {
-      state.releaseDeferredRuntimeStopped()
-      await state.workspaceCleanup
-      await cleanupRoot(state)
-    }
+    state.releaseDeferredRuntimeStopped()
+    await state.workspaceCleanup
+    await cleanupRoot(state)
   }
-}
-
-export async function finalizeLateRuntimeCreation(state: ProviderRunState): Promise<void> {
-  state.releaseDeferredRuntimeStopped()
-  await state.workspaceCleanup
-  await cleanupRoot(state)
 }
 
 /**

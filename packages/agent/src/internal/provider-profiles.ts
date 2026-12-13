@@ -95,6 +95,9 @@ export type ProviderHarnessProfile = {
   | { signInOnly: false, gateway: ProviderHarnessGateway }
 )
 
+/** Existing Driver environments and Codex launchers share this override. */
+export const codexLaunchArgsEnv = "T3CODE_CODEX_LAUNCH_ARGS"
+
 const per = { usage: "per-turn", modelEmulation: false, codexOptions: false } as const
 
 /**
@@ -120,7 +123,7 @@ export const providerHarnessProfiles: Readonly<Record<AiGatewayHarness, Provider
     instructionFile: "AGENTS.md",
     homeInstructionFile: ".codex/AGENTS.md",
     signInOnly: false,
-    gateway: { chatgpt: true, delivery: "codex-config", ownedEnv: ["T3CODE_CODEX_LAUNCH_ARGS"] },
+    gateway: { chatgpt: true, delivery: "codex-config", ownedEnv: [codexLaunchArgsEnv] },
     pricing: { providers: ["codex", "openai"], requiresCacheReadTokens: true },
     runtimePackage: {
       displayName: "Codex",
