@@ -101,6 +101,7 @@ export async function selectProviderSkills(input: {
       throw invariantError("discovery and agentWithSkills() put every colocated Skill under .agents/skills/<name>")
     }
     if (!rest.length) continue
+    if (input.sources?.includes(`${skillRoot}/${name}`)) continue
     const files = owned.get(name) ?? new Map<string, string | Uint8Array>()
     files.set(rest.join("/"), source.content)
     owned.set(name, files)
