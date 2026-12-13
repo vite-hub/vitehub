@@ -125,7 +125,7 @@ async function writeGeneratedDrizzleSchema(config: ResolvedDBViteConfig, definit
     {
       expression: definition.schemaSources.length > 1 ? "definitionSchema" : "databaseDefinition.schema",
       owner: `Database Definition "${definition.handler}"`,
-      schema: mergeLoadedSchemas(sources),
+      schema: mergeLoadedSchemas(sources, contributions),
       tableSources,
     },
     ...activeContributions.map((item, index) => ({
