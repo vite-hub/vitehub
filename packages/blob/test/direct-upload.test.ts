@@ -101,7 +101,7 @@ describe("direct uploads on the fs driver", () => {
     const [object] = await complete(blob, signed.ticket, options) as BlobObject[]
     expect(object).toMatchObject({ contentType: "text/plain", pathname: "avatars/notes.txt", size: 5 })
     expect(onCompleted).toHaveBeenCalledWith(expect.objectContaining({ pathname: "avatars/notes.txt" }), expect.any(Request))
-    expect(emit).toHaveBeenCalledExactlyOnceWith("blob.upload", { store: "default", pathname: "avatars/notes.txt", size: 5, contentType: "text/plain" }, {})
+    expect(emit).toHaveBeenCalledExactlyOnceWith("blob.upload", { store: "default", pathname: "avatars/notes.txt", size: 5, contentType: "text/plain" }, { key: expect.any(String) })
   })
 
   it("rejects a file at sign time from its declared type and size", async () => {
@@ -215,7 +215,7 @@ describe("direct uploads on Vercel Blob", () => {
     head.mockResolvedValueOnce({ ...object, contentType: "text/html" })
     await expect(complete(storage, signed.ticket, options)).rejects.toMatchObject({ statusCode: 400 })
     expect(remove).toHaveBeenCalledWith(["cat.png"])
-    expect(emit).toHaveBeenCalledExactlyOnceWith("blob.upload", { store: "reports", pathname: "cat.png", size: 3, contentType: "image/png" }, {})
+    expect(emit).toHaveBeenCalledExactlyOnceWith("blob.upload", { store: "reports", pathname: "cat.png", size: 3, contentType: "image/png" }, { key: expect.any(String) })
   })
 
   it("cannot sign a GET or without a read-write token", async () => {
