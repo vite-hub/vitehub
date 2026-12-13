@@ -1,5 +1,4 @@
 import { toArray } from "@vite-hub/internal/arrays"
-import { isPlainObject } from "@vite-hub/internal/object"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import { gcsCapabilities, minioCapabilities } from "../capabilities.ts"
@@ -10,7 +9,6 @@ import { checkBlobReadSize, readBlobBytes } from "../internal/bounded-read.ts"
 import { createFilesSdkMultipart } from "./files-sdk-multipart.ts"
 import { downloadDisposition } from "../internal/active-content.ts"
 import { importOptionalPeer } from "../internal/optional-peer.ts"
-import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
 import { bareETag } from "../internal/etag.ts"
 import isBlob from "../internal/is-blob.ts"
 import { fromProviderListCursor, toProviderListCursor, unconsumedListCursor } from "../internal/provider-list-cursor.ts"
@@ -21,7 +19,6 @@ import type { Adapter, FileInfo, Files, ListOptions, ListResult, UploadCondition
 
 type FilesCtor = typeof import("files-sdk").Files
 type FilesInstance = Files<Adapter>
-type FoldedCursor = { index: number, providerCursor?: string, providerCursorHistory?: string[] }
 
 async function loadFiles(): Promise<FilesCtor> {
   return (await importOptionalPeer(() => import("files-sdk"), "files-sdk", "files")).Files
@@ -31,62 +28,6 @@ function isNotFound(error: unknown): boolean {
   const value = error as { code?: unknown, message?: unknown }
   // provider-message-match: files-sdk sets the NotFound code for some providers only. The others say it in text.
   return value?.code === "NotFound" || /not found|object not found/i.test(String(value?.message || ""))
-}
-
-function encodeBase64Url(value: string): string {
-  const bytes = new TextEncoder().encode(value)
-  const binary = Array.from(bytes, byte => String.fromCharCode(byte)).join("")
-  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")
-}
-
-function encodeFoldedCursor(value: FoldedCursor) {
-  return encodeBase64Url(JSON.stringify(value))
-}
-
-function isNumber(value: unknown): value is number {
-  return Number(value) === value
-}
-
-function isString(value: unknown): value is string {
-  return String(value) === value
-}
-
-function decodeFoldedCursor(cursor: string | null | undefined): FoldedCursor {
-  if (!cursor) return { index: 0 }
-  if (!/^[A-Za-z0-9_-]*$/.test(cursor) || cursor.length % 4 === 1) throw blobErrors.BLOB_INVALID_CURSOR()
-  let decoded: string
-  try {
-    const normalized = cursor.replaceAll("-", "+").replaceAll("_", "/")
-    const binary = atob(normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "="))
-    decoded = new TextDecoder().decode(Uint8Array.from(binary, character => character.charCodeAt(0)))
-  }
-  catch {
-    throw blobErrors.BLOB_INVALID_CURSOR()
-  }
-  if (encodeBase64Url(decoded) !== cursor) throw blobErrors.BLOB_INVALID_CURSOR()
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(decoded)
-  }
-  catch {
-    throw blobErrors.BLOB_INVALID_CURSOR()
-  }
-  if (!isPlainObject(parsed)) throw blobErrors.BLOB_INVALID_CURSOR()
-  const { index, providerCursor, providerCursorHistory } = parsed
-  if (
-    !isNumber(index)
-    || !Number.isInteger(index)
-    || index < 0
-    || (providerCursor !== undefined && !isString(providerCursor))
-    || (providerCursorHistory !== undefined && (!Array.isArray(providerCursorHistory) || !providerCursorHistory.every(isString)))
-  ) {
-    throw blobErrors.BLOB_INVALID_CURSOR()
-  }
-  return {
-    index,
-    providerCursor,
-    providerCursorHistory,
-  }
 }
 
 function mapFileInfo(file: FileInfo): BlobObject {
@@ -284,122 +225,20 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
         throw error
       }
     },
-    async list(listOptions: BlobListOptions = {}): Promise<BlobListResult> {
-      if (listOptions.folded) {
-        const client = await files()
-        if (client.capabilities.delimiter !== false) {
-          const prefix = listOptions.prefix || ""
-          const providerPrefix = prefix && !prefix.endsWith("/") ? prefix.slice(0, prefix.lastIndexOf("/") + 1) : listOptions.prefix
-          const limit = listOptions.limit ?? 1000
-          const result = await listPage(client, {
-            cursor: toProviderListCursor(listOptions.cursor),
-            delimiter: "/",
-            limit: Math.max(limit, 1),
-            prefix: providerPrefix,
-          })
-          const items = result.items.filter(item => item.key.startsWith(prefix))
-          const heldBlob = limit === 0 && items.length > 0
-          return {
-            cursor: heldBlob ? unconsumedListCursor(listOptions.cursor) : fromProviderListCursor(result.cursor),
-            folders: (result.prefixes ?? []).filter(folder => folder.startsWith(prefix)).sort(),
-            items: limit === 0 ? [] : items.map(mapFileInfo),
-          }
-        }
-
-        const prefix = listOptions.prefix || ""
-        const limit = listOptions.limit ?? 1000
-        const initialCursor = decodeFoldedCursor(listOptions.cursor)
-        const folders = new Set<string>()
-        const objects: BlobObject[] = []
-        let providerCursor = initialCursor.providerCursor
-        const seenProviderCursors = new Set<string>(initialCursor.providerCursorHistory)
-        if (providerCursor) seenProviderCursors.add(providerCursor)
-        let start = initialCursor.index
-        let nextCursor: string | null = null
-
-        if (limit === 0) {
-          const result = await listPage(client, { cursor: providerCursor, limit: 1000, prefix: listOptions.prefix })
-          if (start > 0 && start >= result.items.length) throw blobErrors.BLOB_INVALID_CURSOR()
-          let heldBlob = false
-          for (const item of result.items.slice(start)) {
-            const remainder = item.key.slice(prefix.length)
-            const firstSlash = remainder.indexOf("/")
-            if (firstSlash === -1) heldBlob = true
-            else folders.add(item.key.slice(0, prefix.length + firstSlash + 1))
-          }
-          if (result.cursor && seenProviderCursors.has(result.cursor)) {
-            throw blobErrorDiagnostics.BLOB_LIST_CURSOR_REPEATED({ message: "Blob provider listing returned a repeated pagination cursor." })
-          }
-          nextCursor = heldBlob
-            ? listOptions.cursor ?? encodeFoldedCursor({ index: 0 })
-            : result.cursor ? encodeFoldedCursor({ index: 0, providerCursor: result.cursor, providerCursorHistory: [...seenProviderCursors] }) : null
-        }
-
-        while (limit > 0 && objects.length < limit) {
-          const result = await listPage(client, {
-            cursor: providerCursor,
-            limit: 1000,
-            prefix: listOptions.prefix,
-          })
-
-          if (start > 0 && start >= result.items.length) {
-            throw blobErrors.BLOB_INVALID_CURSOR()
-          }
-
-          let consumed = start
-          for (const item of result.items.slice(start)) {
-            consumed += 1
-            const remainder = item.key.slice(prefix.length)
-            const firstSlash = remainder.indexOf("/")
-            if (firstSlash !== -1) {
-              folders.add(item.key.slice(0, prefix.length + firstSlash + 1))
-              continue
-            }
-            objects.push(mapFileInfo(item))
-            if (objects.length >= limit) break
-          }
-
-          if (result.cursor && seenProviderCursors.has(result.cursor)) {
-            throw blobErrorDiagnostics.BLOB_LIST_CURSOR_REPEATED({ message: "Blob provider listing returned a repeated pagination cursor." })
-          }
-          if (objects.length >= limit) {
-            nextCursor = consumed < result.items.length
-              ? encodeFoldedCursor({ index: consumed, providerCursor, providerCursorHistory: [...seenProviderCursors] })
-              : result.cursor ? encodeFoldedCursor({ index: 0, providerCursor: result.cursor, providerCursorHistory: [...seenProviderCursors] }) : null
-            break
-          }
-          if (consumed < result.items.length) {
-            nextCursor = encodeFoldedCursor({ index: consumed, providerCursor, providerCursorHistory: [...seenProviderCursors] })
-            break
-          }
-          if (!result.cursor) {
-            nextCursor = null
-            break
-          }
-          seenProviderCursors.add(result.cursor)
-          providerCursor = result.cursor
-          start = 0
-        }
-
-        return {
-          cursor: nextCursor,
-          folders: [...folders].sort(),
-          items: objects,
-        }
-      }
-
-      const limit = listOptions.limit ?? 1000
+    async list({ cursor, folded, limit = 1000, prefix }: BlobListOptions = {}): Promise<BlobListResult> {
+      const providerPrefix = folded && prefix && !prefix.endsWith("/") ? prefix.slice(0, prefix.lastIndexOf("/") + 1) : prefix
       const result = await listPage(await files(), {
-        cursor: toProviderListCursor(listOptions.cursor),
+        cursor: toProviderListCursor(cursor),
+        ...(folded ? { delimiter: "/" } : {}),
         limit: Math.max(limit, 1),
-        prefix: listOptions.prefix,
+        prefix: providerPrefix,
       })
-      const heldBlob = limit === 0 && result.items.length > 0
-
+      const items = folded && prefix ? result.items.filter(item => item.key.startsWith(prefix)) : result.items
+      const heldBlob = limit === 0 && items.length > 0
       return {
-        cursor: heldBlob ? unconsumedListCursor(listOptions.cursor) : fromProviderListCursor(result.cursor),
-        folders: [],
-        items: limit === 0 ? [] : result.items.map(mapFileInfo),
+        cursor: heldBlob ? unconsumedListCursor(cursor) : fromProviderListCursor(result.cursor),
+        folders: folded ? (result.prefixes ?? []).filter(folder => folder.startsWith(prefix ?? "")).sort() : [],
+        items: limit === 0 ? [] : items.map(mapFileInfo),
       }
     },
     async copy(from, to) {
