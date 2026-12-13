@@ -1,5 +1,5 @@
 import { isWorkspaceError, workspaceError } from "../core/errors.ts"
-import { decodeFile, isExcludedWorkspacePath, normalizeSafeWorkspacePath, normalizeWorkspacePath, sha256 } from "../core/path.ts"
+import { compareWorkspacePaths, decodeFile, isExcludedWorkspacePath, normalizeSafeWorkspacePath, normalizeWorkspacePath, sha256 } from "../core/path.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
 import { searchText } from "../core/search.ts"
 
@@ -62,7 +62,7 @@ function isNestedUnder(path: string, prefix: string) {
 
 export function createWorkspaceAssets<TKey extends string = string>(files: WorkspaceAssetFiles<TKey>): WorkspaceAssets<TKey> {
   const pathMap = createPathMap(files)
-  const paths = [...pathMap.keys()].sort()
+  const paths = [...pathMap.keys()].sort(compareWorkspacePaths)
   const directorySet = createDirectorySet(paths)
   const contentCache = new Map<string, Promise<WorkspaceContent>>()
   const statCache = new Map<string, Promise<WorkspaceStat>>()
@@ -151,26 +151,26 @@ export function createWorkspaceAssets<TKey extends string = string>(files: Works
         throw error
       }
     },
-    async list(path, options) {
-      return await listEntries(path || "", options)
-    },
+    list: listEntries,
     async glob(pattern, options: GlobOptions = {}) {
       const { cwd, matches } = createWorkspaceGlobMatcher(pattern, options)
-      const entries = await listEntries(cwd, { recursive: true })
-      return entries.filter(entry => entry.type === "file" && matches(entry.path))
+      normalizeAssetPath(cwd)
+      const entries: WorkspaceEntry[] = []
+      for (const path of paths) {
+        if (matches(path)) entries.push(await statFile(path))
+      }
+      return entries
     },
     async search(query: WorkspaceSearchQuery) {
       const result = []
       const limit = query.limit ?? 100
-      const entries = await listEntries("", { recursive: true })
       const normalizedPaths = query.paths?.map(path => normalizeWorkspacePath(path))
-      for (const entry of entries) {
-        if (entry.type !== "file") continue
-        if (normalizedPaths?.length && !normalizedPaths.some(path => !path || entry.path === path || entry.path.startsWith(`${path}/`))) continue
-        const content = await readContent(entry.path)
-        const text = typeof content === "string" ? content : new TextDecoder().decode(content)
-        result.push(...searchText(entry.path, text, { ...query, limit: limit - result.length }))
+      for (const path of paths) {
         if (result.length >= limit) break
+        if (normalizedPaths?.length && !normalizedPaths.some(prefix => path === prefix || isNestedUnder(path, prefix))) continue
+        const content = await readContent(path)
+        const text = typeof content === "string" ? content : new TextDecoder().decode(content)
+        result.push(...searchText(path, text, { ...query, limit: limit - result.length }))
       }
       return result.slice(0, limit)
     },
