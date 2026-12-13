@@ -82,21 +82,24 @@ class MemoryWorkspaceStore implements WorkspaceStore {
 
   async list(prefix = "", options: ListOptions = {}): Promise<WorkspaceEntry[]> {
     const normalizedPrefix = normalizeWorkspacePath(prefix)
-    const result: WorkspaceEntry[] = []
-    for (const [path, node] of this.#nodes) {
-      if (!path || path === normalizedPrefix) continue
-      if (isExcludedWorkspacePath(path, options.exclude)) continue
-      if (normalizedPrefix && !path.startsWith(`${normalizedPrefix}/`)) continue
-      if (!options.recursive && normalizeWorkspacePath(path.slice(normalizedPrefix.length)).replace(/^\//, "").includes("/")) continue
-      result.push(await this.#entry(path, node))
-    }
-    return result.sort((a, b) => compareWorkspacePaths(a.path, b.path))
+    return await this.#entries((path) => {
+      if (path === normalizedPrefix || isExcludedWorkspacePath(path, options.exclude)) return false
+      if (normalizedPrefix && !path.startsWith(`${normalizedPrefix}/`)) return false
+      return options.recursive || !normalizeWorkspacePath(path.slice(normalizedPrefix.length)).includes("/")
+    })
   }
 
   async glob(pattern: string | string[], options: GlobOptions = {}): Promise<WorkspaceEntry[]> {
-    const { cwd, matches } = createWorkspaceGlobMatcher(pattern, options)
-    const entries = await this.list(cwd, { recursive: true })
-    return entries.filter(entry => entry.type === "file" && matches(entry.path))
+    const { matches } = createWorkspaceGlobMatcher(pattern, options)
+    return await this.#entries((path, node) => node.type === "file" && matches(path))
+  }
+
+  async #entries(matches: (path: string, node: MemoryNode) => boolean): Promise<WorkspaceEntry[]> {
+    const result: WorkspaceEntry[] = []
+    for (const [path, node] of this.#nodes) {
+      if (path && matches(path, node)) result.push(await this.#entry(path, node))
+    }
+    return result.sort((a, b) => compareWorkspacePaths(a.path, b.path))
   }
 
   async stat(path: string): Promise<WorkspaceStat | undefined> {
