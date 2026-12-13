@@ -1,4 +1,4 @@
-import { basename, relative } from "node:path"
+import { basename, isAbsolute, relative, resolve, sep } from "node:path"
 
 import { listSourceFiles, resolveDefinitionScanRoots } from "@vite-hub/internal/definition-catalog"
 import { deriveFromSource, readSourceText } from "@vite-hub/internal/source-files"
@@ -491,9 +491,10 @@ function extractRateLimitSource(file: string, source: string): RateLimitSourceDe
   return { declarations, references }
 }
 
-interface RateLimitDiscoveryOptions {
+export interface RateLimitDiscoveryOptions {
   rootDir: string
   scanDirs?: string[]
+  serverDirs?: string[]
 }
 
 interface RateLimitSourceSnapshot extends RateLimitSourceDeclarations {
@@ -510,8 +511,15 @@ function discoverRateLimitCatalog(
   snapshots: Map<string, RateLimitSourceSnapshot> = new Map(),
 ): { declarationFiles: Set<string>, declarations: RateLimitDeclaration[] } {
   const declarations = new Map<string, RateLimitDeclaration>()
-  const sourceFiles = new Set(resolveDefinitionScanRoots(options.rootDir, options.scanDirs)
-    .flatMap(root => listSourceFiles(root).filter(file => isApplicationSource(root, file))))
+  const roots = options.serverDirs
+    ? [...new Set([...options.serverDirs, ...(options.scanDirs ?? []).map(directory => resolve(options.rootDir, directory))])]
+    : resolveDefinitionScanRoots(options.rootDir, options.scanDirs)
+  const sourceFiles = new Set(roots.flatMap(root => {
+    const path = relative(options.rootDir, root)
+    const insideProject = path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path)
+    const exclusionRoot = options.serverDirs && insideProject ? options.rootDir : root
+    return listSourceFiles(root).filter(file => isApplicationSource(exclusionRoot, file))
+  }))
   for (const file of snapshots.keys()) {
     if (!sourceFiles.has(file)) snapshots.delete(file)
   }

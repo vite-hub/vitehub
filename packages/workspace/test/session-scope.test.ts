@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
+import * as workspacePath from "../src/core/path.ts"
 import { createWorkspace } from "../src/core/workspace.ts"
 import { defineWorkspace } from "../src/index.ts"
+import { checkGlobCwd, globCwdPaths } from "./glob-cwd-checks.ts"
 
 describe("workspace session scope", () => {
   it("enforces scoped basic session reads, lists, searches, writes, and commits", async () => {
@@ -44,6 +46,33 @@ describe("workspace session scope", () => {
     expect((await session.diff()).entries.map(entry => entry.path)).toEqual(["reports", "reports/out.txt"])
     await session.commit()
     await expect(workspace.readFile("reports/out.txt")).resolves.toBe("ok")
+  })
+
+  it("skips file digests outside the requested directory in a basic session glob", async () => {
+    const workspace = createWorkspace({ name: "docs", store: { driver: "memory" } })
+    const session = await workspace.startSession()
+    await session.writeFile("docs/guide.md", "guide")
+    await session.writeFile("docs-other/guide.md", "sibling")
+    await session.writeFile("root.md", "root")
+    const hash = vi.spyOn(workspacePath, "sha256")
+    try {
+      expect(await session.glob("*.md", { cwd: "docs" })).toMatchObject([{ path: "docs/guide.md", digest: expect.any(String) }])
+      expect(hash.mock.calls).toEqual([["guide"]])
+    }
+    finally {
+      hash.mockRestore()
+      await session.close()
+    }
+  })
+
+  it("matches relative patterns in the session overlay and keeps session-only directories visible", async () => {
+    const workspace = createWorkspace({ name: "docs", store: { driver: "memory" } })
+    const session = await workspace.startSession({ writeBack: false })
+    for (const path of globCwdPaths) await session.writeFile(path, path)
+    await checkGlobCwd(session)
+    await session.writeFile(".vitehub/runtime.json", "{}")
+    expect((await session.glob("*.json", { cwd: ".vitehub" })).map(entry => entry.path)).toEqual([".vitehub/runtime.json"])
+    await session.close()
   })
 
   it("honors a zero search limit in basic sessions", async () => {

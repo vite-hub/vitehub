@@ -67,7 +67,11 @@ export function sendError(error: unknown, driver: string): EmailError {
   if (emailErrorDiagnostics.EMAIL_INVALID_DRIVER.is(error) || emailErrorDiagnostics.EMAIL_NOT_CONFIGURED.is(error) || emailErrorDiagnostics.EMAIL_SMTP_NODEMAILER_MISSING.is(error)) throw error
   if (!isEmailProviderError(error)) return withRetryable(emailErrorDiagnostics.EMAIL_PROVIDER_FAILED({ cause: error, driver }), false)
   if (error.code === "NOT_CONFIGURED") throw emailErrorDiagnostics.EMAIL_NOT_CONFIGURED({ cause: error, detail: missingEnvDetail(error), driver: error.driver })
-  return withRetryable(emailErrorDiagnostics[errorCodes[error.code]]({ cause: error, driver: error.driver }), error.retryable === true)
+  const retryable = error.retryable === true
+  const diagnostic = emailErrorDiagnostics[errorCodes[error.code]]({
+    cause: error, driver: error.driver, providerStatus: error.status, quota: error.quota, canRetry: retryable,
+  })
+  return withRetryable(diagnostic, retryable)
 }
 
 const storedTtl = "1d"

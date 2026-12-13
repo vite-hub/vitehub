@@ -144,6 +144,8 @@ function responseError(
   cause: unknown,
   message?: unknown,
 ) {
+  const name = response.status === 429 && isRecord(cause) ? cause.name : undefined;
+  const quota = name === "daily_quota_exceeded" ? "daily" : name === "monthly_quota_exceeded" ? "monthly" : undefined;
   const code: EmailProviderErrorCode =
     response.status === 401 || response.status === 403
       ? "AUTH"
@@ -160,8 +162,9 @@ function responseError(
     isString(message) ? message : `HTTP ${response.status}`,
     {
       cause,
+      quota,
       retryable:
-        code === "RATE_LIMIT" ||
+        (code === "RATE_LIMIT" && !quota) ||
         ((code === "TIMEOUT" || code === "NETWORK") && idempotencyKey !== undefined),
       status: response.status,
     },

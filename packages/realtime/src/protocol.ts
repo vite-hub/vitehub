@@ -14,6 +14,8 @@ export const messageAwareness = 1
 export const messageRealtimeRequest = 6
 export const messageQueryAwareness = 3
 export const workspaceRoomId = "@workspace"
+export const workspaceChangeLimit = 100
+export const workspaceChangeWindowMs = 1_000
 /**
  * Text frames that keep an idle socket open. The client sends the ping, and the server answers with the pong. On
  * Cloudflare the Durable Object answers it without waking.
