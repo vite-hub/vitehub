@@ -54,6 +54,7 @@ import { consoleContributedSections, consoleDocumentEditorSectionIds, discoverCo
 import { addConsoleRpcHandler } from "./console/nitro.ts"
 import { resolveConsoleHostedComments, resolveConsoleSiteAccess } from "./console/site-access.ts"
 import { serializeConsoleRefresh } from "./console/refresh.ts"
+import { filterPluginOptions, flattenPlugins } from "./nuxt-plugin-options.ts"
 import { nuxtConsolePluginDiscovery } from "./console/nuxt-plugin-discovery.ts"
 import { assertConsoleAccess, assertConsoleProductionAuth, resolveConsoleOptions, resolveConsoleUrl, consoleInvocationRootPlugin, consoleAppModuleId, consoleOperationContributions, resolveConsoleAccessBuild, resolveGeneratedConsoleApp, type ConsoleInvocationRootState } from "./console/vite.ts"
 
@@ -563,15 +564,6 @@ function agentWorkflowRegistryTransform(plugin: Plugin): WorkflowRegistryTransfo
   }).vitehub?.agent?.transformWorkflowRegistry
 }
 
-function flattenPlugins(options: readonly unknown[]): Plugin[] {
-  const plugins: Plugin[] = []
-  for (const option of options) {
-    if (Array.isArray(option)) plugins.push(...flattenPlugins(option))
-    else if (option && typeof option === "object" && "name" in option) plugins.push(option as Plugin)
-  }
-  return plugins
-}
-
 function nuxtViteEnvironment(nuxt: NuxtLike): ConfigEnv {
   return {
     command: nuxt.options.dev ? "serve" : "build",
@@ -579,21 +571,6 @@ function nuxtViteEnvironment(nuxt: NuxtLike): ConfigEnv {
     isSsrBuild: true,
     mode: nuxt.options.vite?.mode ?? (nuxt.options.dev ? "development" : "production"),
   }
-}
-
-function filterPluginOptions(
-  options: readonly PluginOption[],
-  keep: (plugin: Plugin) => boolean,
-): PluginOption[] {
-  return options.flatMap((option) => {
-    if (Array.isArray(option)) {
-      const nested = filterPluginOptions(option, keep)
-      return nested.length > 0 ? [nested] : []
-    }
-    const plugin = flattenPlugins([option])[0]
-    if (plugin && !keep(plugin)) return []
-    return [option]
-  })
 }
 
 function configHandler(plugin: Plugin) {
