@@ -21,7 +21,8 @@ function readStaticBooleanOption(field: ObjectExpression, key: string, label: st
 }
 
 /** One additional field, read from its object literal: the parts that shape the column. */
-export function readAdditionalField(value: Expression | undefined, key: string, label: string, fail: (detail: string) => Error = authDatabaseAdditionalFieldsError): AuthTableField {
+export function readAdditionalField(value: Expression | undefined, key: string, label: string, pluginError?: (detail: string) => Error): AuthTableField {
+  const fail = pluginError ?? authDatabaseAdditionalFieldsError
   const field = objectLiteral(value && unwrapExpression(value))
   if (!field) throw fail(`${label} must be an inline object, such as \`{ type: "string", required: false }\``)
   const typeValue = readObjectPropertyValue(field, "type")
@@ -29,10 +30,10 @@ export function readAdditionalField(value: Expression | undefined, key: string, 
   const type = unwrappedType?.type === "ArrayExpression" ? "string" : staticString(unwrappedType)
   if (!type || !authFieldTypes.has(type)) throw fail(`${label}.type must be one of ${[...authFieldTypes].map(name => `"${name}"`).join(", ")}, or a list of strings`)
   const fieldName = readObjectPropertyValue(field, "fieldName")
-  if (fieldName && staticString(fieldName) !== key) throw authDatabaseSchemaError(`${label}.fieldName cannot rename the column`)
+  if (fieldName && staticString(fieldName) !== key) throw (pluginError ?? authDatabaseSchemaError)(`${label}.fieldName cannot rename the column`)
   // SAFETY: The field type passed the allowlist above.
   const spec: AuthTableField = { type: type as AuthTableField["type"] }
-  if (readStaticBooleanOption(field, "required", label, fail)) spec.required = true
+  if (readStaticBooleanOption(field, "required", label, fail) ?? Boolean(pluginError)) spec.required = true
   if (readStaticBooleanOption(field, "unique", label, fail)) spec.unique = true
   if (readStaticBooleanOption(field, "index", label, fail)) spec.index = true
   if (readStaticBooleanOption(field, "bigint", label, fail)) spec.bigint = true
