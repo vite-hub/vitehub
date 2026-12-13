@@ -8,12 +8,9 @@ import { getItemsOneByOne, setItemsOneByOne } from "./batch.ts"
 import type { ResolvedCloudflareKVStoreConfig } from "../types.ts"
 import type { KVRuntimeDriver } from "./driver.ts"
 
-function cloudflareExpirationSeconds(options: unknown): number | undefined {
-  if (!options || typeof options !== "object") return
-  const ttl: unknown = Reflect.get(options, "ttl")
-  const put: Record<string, unknown> = { expirationTtl: typeof ttl === "number" && ttl ? Math.max(ttl, 60) : undefined, ...options }
-  if (typeof put.expirationTtl === "number") return put.expirationTtl
-  if (typeof put.expiration === "number") return put.expiration - Date.now() / 1000
+function cloudflareExpirationSeconds({ ttl, expirationTtl = ttl, expiration }: Record<string, unknown> = {}): number | undefined {
+  if (typeof expirationTtl === "number") return expirationTtl
+  if (typeof expiration === "number") return expiration - Date.now() / 1000
 }
 
 /**
@@ -27,7 +24,7 @@ export default function createCloudflareKVLocalDriver(store: ResolvedCloudflareK
     if (getActiveCloudflareBinding(store.binding)) return binding
     return localPromise ??= createFsLiteKVDriver({ base: store.localBase, driver: "fs-lite" }).then((local) => {
       const { setItem } = local
-      local.setItem = (key, value, options) => setItem?.call(local, key, value, { metadata: Reflect.get(Object(options), "metadata"), ttl: cloudflareExpirationSeconds(options) })
+      local.setItem = (key, value, options) => setItem?.call(local, key, value, { ...options, ttl: cloudflareExpirationSeconds(options) })
       installCloudflareKVLimits(local)
       return local
     }).catch((error: unknown) => {

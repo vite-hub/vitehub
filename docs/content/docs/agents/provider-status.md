@@ -3,7 +3,7 @@ title: Provider status
 description: Check provider sign-in and subscription quota without running an Agent.
 navigation.title: Provider status
 navigation.order: 53
-navigation.group: Inspect and evaluate
+navigation.group: Operate
 navigation.kind: Reference
 ---
 

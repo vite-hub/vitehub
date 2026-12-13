@@ -8,7 +8,7 @@ const unsupported = new RegExp(String.raw`Nuxt\s+${before47}|Nitro\s+2\b|nitropa
 
 const deferred: Record<string, RegExp> = {
   "agents/build-a-chat-app.md": /"nuxt": "4\.5\.2"/,
-  "frameworks-hosts/cloudflare.md": /Nitro 2 also adds `no_nodejs_compat_v2`/,
+  "hosts/cloudflare.md": /Nitro 2 also adds `no_nodejs_compat_v2`/,
 };
 
 describe("supported framework guidance", () => {
