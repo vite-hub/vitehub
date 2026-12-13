@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 
 import * as v from "valibot";
@@ -12,6 +12,7 @@ import { queryChoice, queryFlag, querySelection, queryText, useConsoleQuery } fr
 import { rememberConsoleSection } from "../sections";
 import ConsoleBlobDetail from "./console-blob-detail.vue";
 import ConsoleEmpty from "./console-empty.vue";
+import { useConsoleMediaSelection } from "./console-media-selection";
 import ConsoleMediaBrowser from "./console-media-browser.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
@@ -32,9 +33,6 @@ const props = defineProps<{
 
 const route = useRoute();
 const stores = ref<string[]>([]);
-const active = shallowRef<ConsoleMediaFile>();
-const activeError = ref<string>();
-
 const state = useConsoleQuery({
   file: querySelection(),
   folder: queryText({ history: "push" }),
@@ -83,26 +81,7 @@ const trail = computed(() => consoleFolderTrail(folder.value).slice(0, -1).map(p
   to: { query: { ...route.query, file: undefined, folder: path || undefined } },
 })));
 
-watch([file, client], async ([pathname, currentClient], [, previousClient]) => {
-  activeError.value = undefined;
-  if (!pathname) {
-    active.value = undefined;
-    return;
-  }
-  if (active.value?.pathname === pathname && currentClient === previousClient) return;
-  try {
-    active.value = await currentClient.get(pathname);
-  }
-  catch (error) {
-    active.value = undefined;
-    activeError.value = error instanceof Error ? error.message : "The object could not be loaded.";
-  }
-}, { immediate: true });
-
-function open(next: ConsoleMediaFile | undefined): void {
-  active.value = next;
-  file.value = next?.pathname;
-}
+const { active, activeError, open } = useConsoleMediaSelection(file, () => client.value, "The object could not be loaded.");
 
 const toast = useConsoleToast();
 const blobFileSchema = v.object({ contentType: v.optional(v.string()), data: v.string() });

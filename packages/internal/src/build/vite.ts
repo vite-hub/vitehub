@@ -235,6 +235,7 @@ export const VITEHUB_APP_BASE_URL = "__vitehubAppBaseURL" as const
  * Later entries are Nuxt layers in Nuxt priority order.
  */
 export const VITEHUB_SERVER_DIRS = "__vitehubServerDirs" as const
+export const VITEHUB_NITRO_SCAN_DIRS = "__vitehubNitroScanDirs" as const
 export const VITEHUB_NUXT_AUTH_DISCOVERY = "__vitehubNuxtAuthDiscovery" as const
 
 export interface NuxtAuthDiscovery {
@@ -404,6 +405,25 @@ export function resolveNuxtServerDirs(options: NuxtServerDirOptions): string[] |
   if (!appDirectory && layerDirectories.length && appRoot) appDirectory = resolve(appRoot, "server")
   const directories = [...new Set([...(appDirectory ? [appDirectory] : []), ...layerDirectories])]
   return directories.length ? directories : undefined
+}
+
+/** Resolve Nitro scan roots from Nuxt config, or from the effective `nitro:config` hook input. */
+export function resolveNuxtNitroScanDirs(options: NuxtServerDirOptions & { nitro?: Record<string, unknown> }, effective?: Record<string, unknown>): string[] | undefined {
+  const projectRoot = resolve(options.rootDir ?? ".")
+  const nitro = effective ?? options.nitro
+  const root = typeof nitro?.rootDir === "string" ? resolve(nitro.rootDir) : projectRoot
+  const serverDir = nitro?.serverDir
+  const layerDirs = resolveNuxtServerDirs(options)
+  if (!layerDirs && serverDir === undefined && nitro?.scanDirs === undefined) return
+  const primary = typeof serverDir === "string"
+    ? resolve(effective ? root : resolve(projectRoot, options.srcDir ?? "."), serverDir)
+    : serverDir === false ? undefined : layerDirs?.[0]
+  const scanDirs: unknown[] = Array.isArray(nitro?.scanDirs) ? nitro.scanDirs : []
+  return [...new Set([
+    ...(primary ? [primary] : []),
+    ...scanDirs.filter(directory => typeof directory === "string").map(directory => resolve(root, directory)),
+    ...(effective && Array.isArray(nitro?.scanDirs) ? [] : layerDirs ?? []),
+  ])]
 }
 
 export interface DatabaseVitePlugin {

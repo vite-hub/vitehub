@@ -22,7 +22,6 @@
   "packages/vite-hub/test/console-auth-manage.test.ts": 2,
   "packages/vite-hub/test/console-blob-detail.test.ts": 3,
   "packages/vite-hub/test/console-blob-media.test.ts": 1,
-  "packages/vite-hub/test/console-blob-selection.test.ts": 9,
   "packages/vite-hub/test/console-channels-page.test.ts": 5,
   "packages/vite-hub/test/console-comark-component.test.ts": 2,
   "packages/vite-hub/test/console-comment-thread-dismissal.test.ts": 3,
