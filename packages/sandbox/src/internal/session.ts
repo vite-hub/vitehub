@@ -1,4 +1,5 @@
 import { posix } from "node:path";
+import { isNativeError } from "@vite-hub/runtime/internal/runtime-type";
 
 import type {
   SandboxFileEntry,
@@ -128,6 +129,10 @@ interface RuntimeCommandOptions {
   timeout?: number;
   stdin?: boolean;
   workingDirectory?: string;
+}
+
+export function failureMessage(error: unknown): string {
+  return isNativeError(error) ? error.message || error.name : String(error);
 }
 
 export function createSandboxSession(

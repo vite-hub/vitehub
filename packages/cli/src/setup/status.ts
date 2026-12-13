@@ -1,11 +1,14 @@
 import { existsSync, readFileSync } from "node:fs"
 import { parse } from "@babel/parser"
 import { cmsStoreSync } from "@vite-hub/cms/store-discovery"
-import { hasDefinitionFiles, hasServerDatabaseDefinitions } from "@vite-hub/internal/definition-catalog"
+import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
+import { findDefinitionActivations } from "@vite-hub/internal/definition-catalog"
 import { hostFromNitroPreset, detectHost } from "@vite-hub/internal/deployment"
-import { featureIds, featurePackages, features, featureSupport, formatInstallArgument, impliedFeatures, installSpecifier } from "@vite-hub/internal/features"
+import { featureDiscovery, featureIds, featurePackages, features, featureSupport, formatInstallArgument, impliedFeatures, installSpecifier } from "@vite-hub/internal/features"
 import { isRecord } from "@vite-hub/internal/object"
 import { join, resolve } from "pathe"
+
+import { setupDefinitionRoot } from "./project.ts"
 
 import type { ConfigForm, JsonValue, ManualReason } from "@vite-hub/internal/config-edit"
 import type { ViteHubHost } from "@vite-hub/internal/deployment"
@@ -118,6 +121,23 @@ export function readSetupHost(project: SetupProject, env: NodeJS.ProcessEnv, fil
   return fromEnv ? { name: fromEnv, source: "env" } : { name: "node", source: "default" }
 }
 
+export function setupDaemonDiscovery(project: SetupProject) {
+  if (project.framework === "nuxt") {
+    if (!project.serverDirs?.length) return
+    return { root: resolveViteHubProjectRoot(setupDefinitionRoot(project)), serverDirs: project.serverDirs }
+  }
+  const viteRoot = project.config?.ok ? project.config.site.viteRoot : undefined
+  if (viteRoot === false) return
+  const root = resolveViteHubProjectRoot(resolve(project.root, viteRoot ?? "."))
+  return { root, serverDirs: [join(root, "server")] }
+}
+
+export function setupDefinitionActivations(project: SetupProject, id: FeatureId, directories: readonly string[]): string[] | undefined {
+  if (id !== "daemon") return findDefinitionActivations(featureDiscovery(id), project.root, directories)
+  const location = setupDaemonDiscovery(project)
+  if (location) return findDefinitionActivations(featureDiscovery(id), location.root, location.serverDirs)
+}
+
 function readEnabled(project: SetupProject, id: FeatureId, withoutDefinitions: ReadonlySet<FeatureId> | undefined): Enabled {
   const config = project.config
   if (!config || (!config.ok && config.reason === "no-vitehub")) return { enabled: "off", reason: "default" }
@@ -142,10 +162,9 @@ function readEnabled(project: SetupProject, id: FeatureId, withoutDefinitions: R
   const viteRoot = id === "database" ? config.site.viteRoot : undefined
   const directories = viteRoot === false ? undefined : viteRoot !== undefined ? [resolve(project.root, viteRoot, "server")]
     : project.serverDirs ?? (project.framework === "nuxt" ? undefined : [join(project.root, "server")])
-  if (discovery && !directories) return { enabled: "unknown", reason: "default" }
-  const hasDefinitions = id === "database" ? hasServerDatabaseDefinitions : hasDefinitionFiles
-  const discovered = discovery?.some(file => directories?.some(directory => hasDefinitions(join(directory, file))))
-  return { enabled: discovered ? "on" : "off", reason: "default" }
+  if (!discovery) return { enabled: "off", reason: "default" }
+  const activations = directories && setupDefinitionActivations(project, id, directories)
+  return { enabled: activations ? activations.length ? "on" : "off" : "unknown", reason: "default" }
 }
 
 export function setupContentStore(project: SetupProject): ReturnType<typeof cmsStoreSync> {

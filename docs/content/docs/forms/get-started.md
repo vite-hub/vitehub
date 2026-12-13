@@ -44,7 +44,7 @@ import { ContactSchema } from '../../shared/schemas'
 export default defineForm({ schema: ContactSchema })
 ```
 
-A `server/forms/` folder enables the default Database when `database` is unset and adds `vitehub_form_submissions`. Generate and apply the migration:
+A form in `server/forms/` enables the default Database when `database` is unset and adds `vitehub_form_submissions`. Generate and apply the migration:
 
 ```bash [commands/migrate]
 vitehub database generate
