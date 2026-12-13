@@ -21,6 +21,7 @@ import type { Result } from "@vite-hub/runtime"
 import type {
   BlobDriverAdapter,
   BlobErrorCode,
+  BlobListResult,
   BlobMedia,
   BlobMediaListResult,
   BlobMediaPutOptions,
@@ -352,11 +353,16 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     return record?.hash === hash ? record : undefined
   }
 
-  async function repairHashIndex(hash: string, excluding?: string): Promise<void> {
-    const objects = await listAll(mediaRecordsPrefix)
-    for (const object of objects) {
+  async function* otherRecords(excluding?: string) {
+    for await (const object of listObjects(mediaRecordsPrefix)) {
       const record = sanitizeMediaRecord(await readJson(object.pathname))
-      if (record?.hash === hash && canonical(record.pathname) !== canonical(excluding ?? "")) {
+      if (record && (!excluding || canonical(record.pathname) !== canonical(excluding))) yield record
+    }
+  }
+
+  async function repairHashIndex(hash: string, excluding: string): Promise<void> {
+    for await (const record of otherRecords(excluding)) {
+      if (record.hash === hash) {
         await writeJson(hashPath(hash), { pathname: record.pathname })
         return
       }
@@ -364,18 +370,11 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     await driver.delete([hashPath(hash)])
   }
 
-  async function replacementIsReferenced(pathname: string, excluding?: string): Promise<boolean> {
-    const records = await listAll(mediaRecordsPrefix)
-    for (const object of records) {
-      const record = sanitizeMediaRecord(await readJson(object.pathname))
-      if (!record || (excluding && canonical(record.pathname) === canonical(excluding))) continue
-      if (Object.values(record.crops ?? {}).some(crop => crop.replacement && canonical(crop.replacement.pathname) === canonical(pathname))) return true
-    }
-    return false
-  }
-
   async function removeReplacement(replacement: MediaCropReplacement, excluding?: string): Promise<void> {
-    if (await replacementIsReferenced(replacement.pathname, excluding)) return
+    const path = canonical(replacement.pathname)
+    for await (const record of otherRecords(excluding)) {
+      if (Object.values(record.crops ?? {}).some(crop => crop.replacement && canonical(crop.replacement.pathname) === path)) return
+    }
     await driver.delete([replacement.pathname])
     await context.clearDerived(replacement.pathname)
   }
@@ -473,15 +472,19 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     return folder
   }
 
-  async function listAll(prefix: string): Promise<BlobObject[]> {
-    const objects: BlobObject[] = []
-    let cursor: string | undefined
+  async function* listObjects(prefix: string): AsyncGenerator<BlobObject> {
+    let cursor: string | null = null
     do {
-      const page = unwrap(await context.storage.list({ prefix, ...(cursor ? { cursor } : {}) }))
-      objects.push(...page.items)
-      cursor = page.cursor ?? undefined
+      const page: BlobListResult = unwrap(await context.storage.list({ prefix, cursor }))
+      yield* page.items
+      cursor = page.cursor
     } while (cursor)
-    return objects
+  }
+
+  async function snapshotFolderPaths(folder: string): Promise<string[]> {
+    const paths: string[] = []
+    for await (const object of listObjects(`${folder}/`)) paths.push(object.pathname)
+    return paths
   }
 
   async function putMedia(pathname: string, body: BlobPutBody, options: BlobMediaPutOptions = {}): Promise<MediaRecord> {
@@ -641,11 +644,11 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     }),
     removeFolder: (path, options = {}) => run(async () => {
       const folder = normalizeFolder(path)
-      const objects = await listAll(`${folder}/`)
-      const content = objects.filter(object => baseName(object.pathname) !== mediaFolderMarker)
+      const paths = await snapshotFolderPaths(folder)
+      const content = paths.filter(pathname => baseName(pathname) !== mediaFolderMarker)
       if (content.length && !options.force) throw blobError("BLOB_CONFLICT", "media", store, { detail: `Folder ${folder}/ in store ${store} is not empty. Pass { force: true } to remove ${content.length} objects.` })
-      for (const object of content) await removeMedia(object.pathname)
-      const markers = objects.filter(object => baseName(object.pathname) === mediaFolderMarker).map(object => object.pathname)
+      for (const pathname of content) await removeMedia(pathname)
+      const markers = paths.filter(pathname => baseName(pathname) === mediaFolderMarker)
       if (markers.length) unwrap(await context.storage.delete(markers))
       return { removed: content.length }
     }),
@@ -653,18 +656,20 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       const source = normalizeFolder(from)
       const target = normalizeFolder(to)
       if (canonical(target) === canonical(source) || canonical(target).startsWith(`${canonical(source)}/`)) throw invalid(`Cannot move folder ${source}/ into itself.`)
-      const objects = await listAll(`${source}/`)
-      if (!objects.length) throw blobError("BLOB_NOT_FOUND", "media", store, { detail: `Folder ${source}/ was not found in store ${store}.` })
-      if ((await listAll(`${target}/`)).some(object => baseName(object.pathname) !== mediaFolderMarker)) throw blobError("BLOB_CONFLICT", "media", store, { detail: `Folder ${target}/ in store ${store} is not empty.` })
+      const paths = await snapshotFolderPaths(source)
+      if (!paths.length) throw blobError("BLOB_NOT_FOUND", "media", store, { detail: `Folder ${source}/ was not found in store ${store}.` })
+      for await (const object of listObjects(`${target}/`)) {
+        if (baseName(object.pathname) !== mediaFolderMarker) throw blobError("BLOB_CONFLICT", "media", store, { detail: `Folder ${target}/ in store ${store} is not empty.` })
+      }
       let moved = 0
-      for (const object of objects) {
-        const destination = `${target}/${object.pathname.slice(source.length + 1)}`
-        if (baseName(object.pathname) === mediaFolderMarker) {
-          await copyObject(object.pathname, destination)
-          unwrap(await context.storage.delete(object.pathname))
+      for (const pathname of paths) {
+        const destination = `${target}/${pathname.slice(source.length + 1)}`
+        if (baseName(pathname) === mediaFolderMarker) {
+          await copyObject(pathname, destination)
+          unwrap(await context.storage.delete(pathname))
           continue
         }
-        await moveMedia(object.pathname, destination, false)
+        await moveMedia(pathname, destination, false)
         moved++
       }
       return { moved }
@@ -676,7 +681,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       const entries: MediaVariantEntry[] = []
       for (const source of sources) {
         const prefix = await context.derivedPrefix(canonical(source))
-        for (const object of await listAll(prefix)) {
+        for await (const object of listObjects(prefix)) {
           const entry: MediaVariantEntry = { cachePathname: object.pathname, size: object.size ?? 0, source }
           const body = await driver.get(object.pathname)
           if (body) {
