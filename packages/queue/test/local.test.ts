@@ -630,6 +630,8 @@ describe("local queue inspection", () => {
       await engine.enqueue("welcome", [{ id: "job-1", idempotencyKey: "same", payload: {} }])
       await writingDead
       await expect(engine.jobs()).resolves.toMatchObject([{ id: "job-1", state: "running" }])
+      await expect(engine.jobsPage({ state: "running" })).resolves.toMatchObject({ jobs: [{ id: "job-1", state: "running" }] })
+      await expect(engine.jobsPage({ state: "dead" })).resolves.toEqual({ jobs: [] })
       await expect(engine.status()).resolves.toMatchObject({ queues: { welcome: { dead: 0, running: 1 } } })
       await expect(engine.retry("job-1")).resolves.toBe("running")
 
@@ -637,6 +639,8 @@ describe("local queue inspection", () => {
 
       release()
       await vi.waitFor(async () => expect(await engine.jobs()).toMatchObject([{ id: "job-1", state: "dead" }]))
+      await expect(engine.jobsPage({ state: "running" })).resolves.toEqual({ jobs: [] })
+      await expect(engine.jobsPage({ state: "dead" })).resolves.toMatchObject({ jobs: [{ id: "job-1", state: "dead" }] })
       fail = false
       await expect(engine.retry("job-1")).resolves.toMatchObject({ attempts: 0, id: "job-1" })
       await vi.waitFor(async () => expect(await engine.jobs()).toEqual([]))
