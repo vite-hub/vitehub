@@ -51,7 +51,6 @@ To test delivery with a local SMTP server, install `nodemailer` with `pnpm add -
 ```ts [nuxt.config.ts]
 export default defineNuxtConfig({
   modules: ['vite-hub/nuxt'],
-  nitro: { devServer: { runner: 'node-worker' } },
   vitehub: {
     host: 'cloudflare',
     email: {
