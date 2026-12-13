@@ -512,10 +512,10 @@ function isMissingWorkspaceRead(error: unknown) {
     || (error instanceof Error && error.message.includes("Workspace path does not exist:"))
 }
 
-function mergeEntries(primary: WorkspaceEntry[] = [], fallback: WorkspaceEntry[] = []) {
+export function mergeEntries(base: WorkspaceEntry[], overlay: WorkspaceEntry[]): WorkspaceEntry[] {
   const entries = new Map<string, WorkspaceEntry>()
-  for (const entry of fallback) entries.set(entry.path, entry)
-  for (const entry of primary) entries.set(entry.path, entry)
+  for (const entry of base) entries.set(entry.path, entry)
+  for (const entry of overlay) entries.set(entry.path, entry)
   return [...entries.values()].sort((left, right) => left.path.localeCompare(right.path))
 }
 
@@ -567,18 +567,16 @@ export function createReadonlyFs<Name extends WorkspaceLookupName>(
     list: async (path, options) => {
       const normalized = path ? normalizeListPath(path) : ""
       const workspaceEntries = await ignoreMissingWorkspace(() => workspace.list(normalized, options)) ?? []
-      if (normalized && workspaceEntries.length) return workspaceEntries
-      let assetEntries = assets ? await assets.list(normalized as WorkspaceAssetPath<Name>, options) : []
-      if (!normalized && options?.recursive && workspaceEntries.length) {
-        const workspaceRoots = new Set(workspaceEntries.filter(entry => entry.type === "directory").map(entry => entry.path.split("/")[0]))
-        assetEntries = assetEntries.filter(entry => !workspaceRoots.has(entry.path.split("/")[0]))
-      }
+      if (!assets || isGeneratedSourceDescriptorPath(normalized)) return workspaceEntries
+      const assetEntries = await assets.list(normalized as WorkspaceAssetPath<Name>, options)
       return mergeEntries(assetEntries, workspaceEntries)
     },
     glob: async (pattern, options) => {
       const normalized = normalizePattern(pattern as string | string[])
-      const assetEntries = assets ? await assets.glob(normalized as WorkspaceAssetPath<Name>, options) : []
+      const cwd = options?.cwd === "." ? "" : normalizeListPath(options?.cwd)
       const workspaceEntries = await ignoreMissingWorkspace(() => workspace.glob(normalized, options)) ?? []
+      if (!assets || isGeneratedSourceDescriptorPath(cwd)) return workspaceEntries
+      const assetEntries = await assets.glob(normalized as WorkspaceAssetPath<Name>, options)
       return mergeEntries(assetEntries, workspaceEntries)
     },
     search: async (query) => {
