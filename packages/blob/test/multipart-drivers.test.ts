@@ -131,11 +131,13 @@ describe("Vercel Blob multipart uploads", () => {
     expect(created.uploadId).not.toContain("=")
 
     const resumed = ok(await storage.resumeMultipartUpload("media/clip.mp4", created.uploadId))
-    const part = ok(await resumed.uploadPart(3, "chunk"))
+    const third = ok(await resumed.uploadPart(3, "chunk"))
     expect(vercel.uploadPart).toHaveBeenCalledWith("media/clip.mp4", "chunk", expect.objectContaining({ access: "public", key: "object-key", partNumber: 3, uploadId: "vercel-upload" }))
 
-    expect(ok(await resumed.complete([part]))).toMatchObject({ contentType: "video/mp4", pathname: "media/clip.mp4", size: 12 })
-    expect(vercel.completeMultipartUpload).toHaveBeenCalledWith("media/clip.mp4", [part], expect.objectContaining({ key: "object-key", uploadId: "vercel-upload" }))
+    const first = ok(await resumed.uploadPart(1, "first"))
+    const second = ok(await resumed.uploadPart(2, "second"))
+    expect(ok(await resumed.complete([third, first, second]))).toMatchObject({ contentType: "video/mp4", pathname: "media/clip.mp4", size: 12 })
+    expect(vercel.completeMultipartUpload).toHaveBeenCalledWith("media/clip.mp4", [first, second, third], expect.objectContaining({ key: "object-key", uploadId: "vercel-upload" }))
   })
 
   it("round-trips Unicode pathnames through the upload ID", async () => {

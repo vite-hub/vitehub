@@ -33,7 +33,9 @@ const configuredPrimitives = auth => ["agent", "kv", "database", ...auth === "on
 const consoleSources = [
   "packages/vite-hub/src/console/",
   "packages/internal/src/console.ts",
+  "packages/internal/src/console-view-spec.ts",
   "packages/internal/src/console-signature.ts",
+  "packages/internal/src/operation-console-sections.ts",
   "packages/internal/src/operation-registry.ts",
   "packages/internal/src/operation-rpc.ts",
   "packages/runtime/src/internal/console.ts",

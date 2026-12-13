@@ -295,7 +295,7 @@ function isReadOnlyConsoleOperation(operation: string, input: Record<string, unk
   if (operation === "documents.action" || operation === "media.action") {
     return typeof input.action === "string" && readOnlyActionNames.has(input.action)
   }
-  return readOnlyOperationSuffixes.some(suffix => operation.endsWith(suffix))
+  return operation === "sections.viewer" || readOnlyOperationSuffixes.some(suffix => operation.endsWith(suffix))
 }
 
 function normalizeCacheInput(value: unknown, seen: Set<object>): unknown {
