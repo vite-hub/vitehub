@@ -170,6 +170,8 @@ export const CommentLayer = defineComponent({
         const target = returnTo;
         returnTo = null;
         void nextTick(() => {
+          const focused = uiRoot().activeElement;
+          if (focused && focused !== document.body) return;
           const pins = layer.value?.querySelectorAll<HTMLElement>("[data-slot='comment-pin']") ?? [];
           restoring = true;
           const pin = [...pins].find((pin) => pin.getAttribute("data-thread-id") === target);
@@ -433,7 +435,7 @@ export const CommentLayer = defineComponent({
               "data-leaving": leaving ? "true" : undefined,
               "data-slot": "comment-layer-item",
               inert: leaving || undefined,
-              key: thread.id,
+              key: commentThreadKey(thread),
               style: place(position),
             },
             [
@@ -545,7 +547,7 @@ export const CommentLayer = defineComponent({
           }),
           margin?.node,
           slots.default?.({ comments: state }) ?? [
-            h(CommentToolbar, { comments: state, people: props.people }),
+            h(CommentToolbar, { comments: state, pageComposerOnEntry: true, people: props.people }),
             state.listOpen.value ? h(CommentList, { comments: state, navigate: props.navigate }) : null,
           ],
         ],

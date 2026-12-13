@@ -1,5 +1,7 @@
 import { viteHubPillButtonStyles } from "@vite-hub/internal/runtime/page-tools-shared"
+import { CommentTrigger } from "@vite-hub/ui/comments"
 import commentMarks from "@vite-hub/ui/comment-marks.css?inline"
+import { h, render } from "vue"
 
 import { fieldElementOf } from "../anchor.ts"
 import { commentsClientDiagnostics, warnDiagnostic } from "../client-diagnostics.ts"
@@ -47,12 +49,9 @@ class CommentsOverlay extends HTMLElement {
       bar.tabIndex = -1
       bar.setAttribute("data-comments-ui", "")
       const segment = bar.shadowRoot ?? bar.attachShadow({ mode: "open" })
-      const busy = document.createElement("button")
-      busy.disabled = true
-      busy.setAttribute("aria-busy", "true")
-      busy.textContent = this.context?.tool.label ?? "Comments"
       segment.replaceChildren(style(viteHubPillButtonStyles + pillBarStyles), this.toolbar)
-      this.toolbar.replaceChildren(busy)
+      render(h(CommentTrigger, { disabled: true, "aria-busy": "true" }), this.toolbar)
+      this.cleanups.push(() => render(null, this.toolbar))
     }
     this.restoreDocumentState()
     this.cleanups.push(() => this.documentStyle.remove())
@@ -72,7 +71,7 @@ class CommentsOverlay extends HTMLElement {
     if (!allowed) threadsRequest.abort()
     if (bar) bar.hidden = !allowed
     if (!this.active) return
-    this.toolbar.replaceChildren()
+    render(null, this.toolbar)
     this.control = mountOverlay({
       host: this,
       ...(this.context ? { context: this.context } : {}),
@@ -89,11 +88,7 @@ class CommentsOverlay extends HTMLElement {
     })
     if (!allowed) {
       if (bar && session && this.active && !this.context?.open && (session.signIn || session.signOut)) {
-        const launch = document.createElement("button")
-        launch.type = "button"
-        launch.textContent = this.context?.tool.label ?? "Comments"
-        launch.addEventListener("click", () => this.control?.promptAccess())
-        this.toolbar.replaceChildren(launch)
+        render(h(CommentTrigger, { onClick: () => this.control?.promptAccess() }), this.toolbar)
         bar.hidden = false
       }
       return

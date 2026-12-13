@@ -1,7 +1,9 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 
+import { collectViteHubDefinitionInspectors } from "@vite-hub/internal/inspect"
 import { VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { createNitro } from "nitro/builder"
 import { resolveConfig } from "vite"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -45,6 +47,7 @@ async function resolveAsVitest(root: string, options: Parameters<typeof vitehub>
   workingDirectory.mockRestore()
   const config = await resolveConfig({ configFile: false, logLevel: "silent", plugins, root }, "serve", "test")
   return {
+    plugins: config.plugins,
     generated: (file: string) => vi.waitFor(() => readFile(join(root, ".vitehub", file), "utf8"), { timeout: 60_000 }),
     serverDirs: Reflect.get(config, VITEHUB_SERVER_DIRS),
   }
@@ -84,6 +87,61 @@ describe("vitehub() in a config that Nuxt does not load", () => {
     expect(process.env.NODE_ENV).toBe("test")
     expect(app.serverDirs).toEqual([join(root, "server"), join(root, "extra/server")])
     expect(await app.generated("types/database.d.ts")).toContain("extra/server/databases/default")
+  }, 120_000)
+
+  it("discovers Rate Limits only in active server directories and keeps the app source first", async () => {
+    const policy = (name: string, limit = 5) => `import { useRateLimit } from "vite-hub/rate-limit"\nuseRateLimit("${name}", { limit: ${limit}, window: "1m" })\n`
+    const workspace = await createApp({
+      "site/package.json": appFiles["package.json"],
+      "site/nuxt.config.ts": 'export default { serverDir: "backend", extends: ["../shared", "../other"] }',
+      "site/backend/app.ts": policy("shared"),
+      "site/server/inactive.ts": policy("inactive"),
+      "shared/nuxt.config.ts": 'export default { serverDir: "api" }',
+      "shared/api/upload.ts": policy("upload"),
+      "shared/api/shared.ts": policy("shared"),
+      "other/nuxt.config.ts": "export default {}",
+      "other/server/upload.ts": policy("upload"),
+    })
+    const root = join(workspace, "site")
+    const app = await resolveAsVitest(root, { host: "node", rateLimit: true })
+    const manifest = JSON.parse(await app.generated("rate-limit/manifest.json"))
+    expect(manifest.rateLimits).toMatchObject([{ name: "shared" }, { name: "upload" }])
+    const inspectors = await collectViteHubDefinitionInspectors(app.plugins)
+    expect(await inspectors.find(entry => entry.kind === "rate-limit")?.list()).toMatchObject([
+      { file: "backend/app.ts", name: "shared" },
+      { file: "../shared/api/upload.ts", name: "upload" },
+    ])
+    await writeFile(join(workspace, "other/server/upload.ts"), policy("upload", 6))
+    await expect(resolveAsVitest(root, { host: "node", rateLimit: true })).rejects.toThrow(/shared[\\/]api[\\/]upload\.ts[\s\S]*other[\\/]server[\\/]upload\.ts/)
+    const explicit = await resolveAsVitest(root, { host: "node", rateLimit: { projectRoot: "../other" } })
+    const scoped = await collectViteHubDefinitionInspectors(explicit.plugins)
+    expect(await scoped.find(entry => entry.kind === "rate-limit")?.list()).toMatchObject([{ file: "server/upload.ts", name: "upload" }])
+    const disabled = await resolveAsVitest(root, { host: "node", rateLimit: false })
+    expect(disabled.plugins.some(plugin => plugin.name === "@vite-hub/rate-limit/vite")).toBe(false)
+  }, 120_000)
+
+  it("finds Rate Limit policies in configured Nitro scan directories and server test helpers", async () => {
+    const root = await createApp({
+      "package.json": appFiles["package.json"],
+      "nuxt.config.ts": 'export default { srcDir: "app", nitro: { scanDirs: ["extra-server"], serverDir: "../backend" } }',
+      "backend/test/policy.ts": 'import { useRateLimit } from "vite-hub/rate-limit"\nuseRateLimit("helper", { limit: 5, window: "1m" })',
+      "extra-server/api/upload.post.ts": 'import { useRateLimit } from "vite-hub/rate-limit"\nexport default () => useRateLimit("upload", { limit: 5, window: "1m" })',
+      "server/job.ts": 'import { useRateLimit } from "vite-hub/rate-limit"\nuseRateLimit("upload")\nuseRateLimit("helper")',
+    })
+
+    const nitro = await createNitro({ rootDir: root, scanDirs: ["extra-server"], serverDir: join(root, "backend") })
+    try {
+      expect(nitro.scannedHandlers).toContainEqual(expect.objectContaining({ method: "post", route: "/api/upload" }))
+    }
+    finally {
+      await nitro.close()
+    }
+    const app = await resolveAsVitest(root, { host: "node", rateLimit: true })
+    const inspectors = await collectViteHubDefinitionInspectors(app.plugins)
+    expect(await inspectors.find(entry => entry.kind === "rate-limit")?.list()).toMatchObject([
+      { file: "backend/test/policy.ts", name: "helper" },
+      { file: "extra-server/api/upload.post.ts", name: "upload" },
+    ])
   }, 120_000)
 
   it("fails when only a layer has the Definition files of a feature whose key is unset", async () => {

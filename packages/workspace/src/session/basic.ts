@@ -1,6 +1,7 @@
 import { noExecutionAuthority } from "@vite-hub/runtime"
 import { workspaceError } from "../core/errors.ts"
-import { decodeFile, matchesAny, normalizeSafeWorkspacePath, readStoredFile } from "../core/path.ts"
+import { createWorkspaceGlobMatcher } from "../core/glob.ts"
+import { decodeFile, normalizeSafeWorkspacePath, readStoredFile } from "../core/path.ts"
 import { searchText } from "../core/search.ts"
 import { createMemoryWorkspaceStore } from "../storage/memory.ts"
 import { assertDiffInsideSessionPaths, assertPathInSessionScope, filterSessionDiff, filterSessionEntries, scopedSearchQuery } from "./scope.ts"
@@ -63,12 +64,13 @@ export async function createBasicWorkspaceSession(workspace: Workspace, options?
     async glob(pattern, globOptions) {
       const patterns = Array.isArray(pattern) ? pattern : [pattern]
       const cwd = normalizeSessionPath(globOptions?.cwd || "", { allowEmpty: true })
-      return filterSessionEntries(await overlay.list("", { recursive: true }), sessionPaths)
+      const offset = cwd ? cwd.length + 1 : 0
+      const matchers = patterns.map(item => createWorkspaceGlobMatcher(item))
+      return filterSessionEntries(await overlay.list(cwd, { recursive: true }), sessionPaths)
         .filter((entry) => {
           if (entry.type !== "file") return false
-          if (!cwd) return patterns.some(item => matchesAny(entry.path, item))
-          if (!entry.path.startsWith(`${cwd}/`)) return false
-          return patterns.some(item => matchesAny(entry.path.slice(cwd.length + 1), item))
+          const relative = entry.path.slice(offset)
+          return matchers.some(matcher => matcher.matches(relative))
         })
     },
     async search(query) {

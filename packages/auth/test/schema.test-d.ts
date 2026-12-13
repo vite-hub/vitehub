@@ -68,6 +68,8 @@ describe("Auth table types", () => {
       additionalFields: {
         user: { modelId: { type: "string" }, outputLanguage: { type: "string", required: true, defaultValue: "en" } },
         session: { device: { type: "string", index: true } },
+        organization: { taxId: { type: "string" } },
+        twoFactor: { attempts: { type: "number", required: true } },
       },
     })
     const db = {} as SQLiteAsyncDatabase<"async", unknown>
@@ -77,6 +79,8 @@ describe("Auth table types", () => {
     expectTypeOf<typeof schema.user.$inferSelect>().toHaveProperty("twoFactorEnabled").toEqualTypeOf<boolean | null>()
     expectTypeOf<typeof schema.user.$inferSelect>().toHaveProperty("email").toEqualTypeOf<string>()
     expectTypeOf<typeof schema.session.$inferSelect>().toHaveProperty("device").toEqualTypeOf<string | null>()
+    expectTypeOf<typeof schema.organization.$inferSelect.taxId>().toEqualTypeOf<string | null>()
+    expectTypeOf<typeof schema.twoFactor.$inferSelect.attempts>().toEqualTypeOf<number>()
     expectTypeOf<typeof schema.apikey.$inferSelect>().toHaveProperty("referenceId").toEqualTypeOf<string>()
     expectTypeOf<typeof schema.twoFactor.$inferSelect>().toHaveProperty("userId").toEqualTypeOf<string>()
     expectTypeOf(schema).not.toHaveProperty("subscription")
