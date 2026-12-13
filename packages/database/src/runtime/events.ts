@@ -304,7 +304,7 @@ export function createEvents(db: EventDatabase, outbox: Outbox, { listenerTimeou
     return listeners.map(listener => ({ idempotencyKey: event.id, payload: event, topic: topicOf(listener) }))
   }
 
-  async function save({ event, listeners }: EventPublication, marker: OutboxMessage | undefined, transaction?: object, onCommit: (id: string) => unknown = deliver): Promise<EmitResult> {
+  async function save({ event, listeners }: EventPublication, marker: OutboxMessage | undefined, transaction?: unknown, onCommit: (id: string) => unknown = deliver): Promise<EmitResult> {
     const { id } = event
     const messages = messagesFor(event, listeners)
     const publish = async (tx: unknown): Promise<EmitResult> => {
@@ -327,8 +327,8 @@ export function createEvents(db: EventDatabase, outbox: Outbox, { listenerTimeou
     await save(publication, marker, undefined, immediate ? deliver : () => {})
   })
 
-  async function prepare(database: object | undefined, key: string | undefined, event: StoredEvent, listeners: string[]) {
-    const source = database && sources?.name(database)
+  async function prepare(database: unknown, key: string | undefined, event: StoredEvent, listeners: string[]) {
+    const source = sources?.name(database)
     if (!source || !relay) return
     const marker = await markerMessage(event.name, key ?? event.id, source)
     return await relay.prepare(source, { event, listeners }, marker.idempotencyKey)
