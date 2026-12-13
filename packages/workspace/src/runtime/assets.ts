@@ -96,10 +96,9 @@ export function createWorkspaceAssets<TKey extends string = string>(files: Works
     return structuredClone(await stat)
   }
 
-  async function statPath(path: string): Promise<WorkspaceStat> {
-    if (pathMap.has(path)) return await statFile(path)
-    if (!path || directorySet.has(path)) return { path, type: "directory" }
-    throw createMissingPathError(path)
+  function assetType(path: string): WorkspaceStat["type"] | undefined {
+    if (pathMap.has(path)) return "file"
+    if (!path || directorySet.has(path)) return "directory"
   }
 
   function createDirectoryEntry(path: string): WorkspaceEntry {
@@ -136,12 +135,14 @@ export function createWorkspaceAssets<TKey extends string = string>(files: Works
       return decodeFile(binary ? new Uint8Array(content) : content, options)
     },
     async stat(path) {
-      return await statPath(normalizeAssetPath(path))
+      const normalized = normalizeAssetPath(path)
+      const type = assetType(normalized)
+      if (!type) throw createMissingPathError(normalized)
+      return type === "file" ? await statFile(normalized) : createDirectoryEntry(normalized)
     },
     async exists(path) {
       try {
-        await statPath(normalizeAssetPath(path))
-        return true
+        return assetType(normalizeAssetPath(path)) !== undefined
       }
       catch (error) {
         if (isWorkspaceError(error)) return false
@@ -159,6 +160,7 @@ export function createWorkspaceAssets<TKey extends string = string>(files: Works
       return entries
     },
     async search(query: WorkspaceSearchQuery) {
+      if (query.cwd && !query.paths?.length) query = { ...query, paths: [query.cwd] }
       const result = []
       const limit = query.limit ?? 100
       const normalizedPaths = query.paths?.map(path => normalizeWorkspacePath(path))

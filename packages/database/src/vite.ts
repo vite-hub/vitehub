@@ -406,7 +406,8 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
       }
     }))
     contributionDependencyFiles = new Set()
-    if (Reflect.get(config, "vitehubCliDiscovery") !== true) {
+    const cliDiscovery = Reflect.get(config, "vitehubCliDiscovery") === true
+    if (!cliDiscovery) {
       for (const file of contributionFiles) await collectSourceDependencies(file, require, contributionDependencyFiles)
     }
     contributionDirectories = new Set()
@@ -414,7 +415,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
       contributionDirectories.add(dirname(file))
     }
     const refresh = refreshRuntimeConfig()
-    if (config.command === "serve") {
+    if (config.command === "serve" && !cliDiscovery) {
       // SAFETY: Vite always sets `logger`. Tests that call this hook pass a partial config without it.
       const logger = config.logger as ResolvedConfig["logger"] | undefined
       const report = (log: "warn" | "error") => (message: string) => logger ? logger[log](message) : console[log](message)

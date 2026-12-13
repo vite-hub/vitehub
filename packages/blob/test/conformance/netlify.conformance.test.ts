@@ -1,8 +1,9 @@
 import { createServer } from "node:http"
 
-import { afterAll, beforeAll } from "vitest"
+import { afterAll, beforeAll, expect, it } from "vitest"
 
 import { netlifyBlobsCapabilities } from "../../src/capabilities.ts"
+import { uploadFiles } from "../../src/client.ts"
 import { createDriver } from "../../src/drivers/netlify-blobs.ts"
 import { createBlobStorage } from "../../src/storage.ts"
 import { defineBlobConformance } from "./spec.ts"
@@ -33,3 +34,25 @@ afterAll(async () => {
 })
 
 defineBlobConformance(netlifyBlobsCapabilities, () => storage)
+
+it("runs the upload hooks once per file when direct uploads fall back to a form", async () => {
+  const before: string[] = []
+  const completed: string[] = []
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const [error, result] = await storage.handleUpload(new Request(input, init), {
+      direct: true,
+      onBeforeUpload({ pathname }) {
+        before.push(pathname)
+        return { pathname: `notes/${pathname}` }
+      },
+      onCompleted({ pathname }) { completed.push(pathname) },
+    })
+    if (error) throw error
+    return Response.json(result)
+  }
+  const files = [new File(["one"], "one.txt"), new File(["two"], "two.txt")]
+  const objects = await uploadFiles("https://example.test/files", files, { direct: true, fetch })
+  expect(before).toEqual(["one.txt", "two.txt"])
+  expect(completed).toEqual(["notes/one.txt", "notes/two.txt"])
+  expect(objects.map(object => object.pathname)).toEqual(completed)
+})

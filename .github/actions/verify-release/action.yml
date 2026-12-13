@@ -10,6 +10,9 @@ inputs:
   source-sha:
     description: Commit that the checkout must be at. The tarballs record it.
     required: true
+  require-notes:
+    description: Require curated notes for the verified version before tagging.
+    default: "false"
 outputs:
   npm-tag:
     description: npm dist-tag for this version.
@@ -77,6 +80,12 @@ runs:
         } >> "$GITHUB_OUTPUT"
 
     - uses: ./.github/actions/setup
+    - name: Require release notes for the verified version
+      if: inputs.require-notes == 'true'
+      shell: bash
+      env:
+        RELEASE_VERSION: ${{ inputs.version }}
+      run: node docs/scripts/check-releases.mjs --tag "v${RELEASE_VERSION}"
     - uses: ./.github/actions/setup-deno
 
     # The source checks run before a synthetic version changes the manifests.

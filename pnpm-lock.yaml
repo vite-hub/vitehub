@@ -299,8 +299,8 @@ catalogs:
       specifier: ^1.11.3
       version: 1.11.3
     '@t3tools/provider-runtime':
-      specifier: https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@1ee7ef6
-      version: https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@1ee7ef6
+      specifier: https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@47241c1
+      version: https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@47241c1
     '@types/proper-lockfile':
       specifier: 4.1.4
       version: 4.1.4
@@ -1205,7 +1205,7 @@ importers:
         version: 0.23.2(vue@3.5.47(typescript@6.0.3))(zod@4.6.7)
       '@t3tools/provider-runtime':
         specifier: 'catalog:'
-        version: https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@1ee7ef6
+        version: https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@47241c1
       '@types/json-schema':
         specifier: catalog:ai
         version: 7.0.15
@@ -1549,6 +1549,9 @@ importers:
       esbuild:
         specifier: catalog:tooling
         version: 0.28.2
+      fast-check:
+        specifier: catalog:tooling
+        version: 4.11.0
       files-sdk:
         specifier: catalog:storage
         version: 3.2.1(ae7409c1806071318a75bc751e4dafe5)
@@ -3683,7 +3686,7 @@ importers:
         version: 1.32.2(@cfworker/json-schema@4.1.6)(supports-color@10.2.2)(zod@4.6.7)
       '@t3tools/provider-runtime':
         specifier: 'catalog:'
-        version: https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@1ee7ef6
+        version: https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@47241c1
       '@types/node':
         specifier: catalog:tooling
         version: 24.19.2
@@ -11178,14 +11181,14 @@ packages:
   '@swc/types@0.1.28':
     resolution: {integrity: sha512-V6Mnml8v09QALx6K0elJ7o9K/MkVDtW3t6L+7Ou/JcWtb3xwId2AH4FeOceySd2JaO87IMw4+6vSZxLm34LPbw==}
 
-  '@t3tools/contracts@https://pkg.pr.new/vite-hub/t3code/@t3tools/contracts@1ee7ef6dd80eba8b9678a8e9696728389f5ea8c2':
-    resolution: {integrity: sha512-ivL/7gBws1/x9bkXI522yh2ztN54ELmKhYDiVX8CzbXtdVVq0AHVn2GsFeyZ43sToGQ0MDVzWOiLyw0MSxrVeg==, tarball: https://pkg.pr.new/vite-hub/t3code/@t3tools/contracts@1ee7ef6dd80eba8b9678a8e9696728389f5ea8c2}
-    version: 0.0.45
+  '@t3tools/contracts@https://pkg.pr.new/vite-hub/t3code/@t3tools/contracts@47241c1e80f9599fbc26570f4930d64efccd729b':
+    resolution: {integrity: sha512-KF954cPAAoSTAibSOcpufGDgSdhDaLK+dVjOWpqNdHn9juqvujjggDS0ntfv81twE6qqgF4Xamud3zakvmRGEQ==, tarball: https://pkg.pr.new/vite-hub/t3code/@t3tools/contracts@47241c1e80f9599fbc26570f4930d64efccd729b}
+    version: 0.1.15
     peerDependencies:
-      effect: 4.1.5
+      effect: 4.2.0
 
-  '@t3tools/provider-runtime@https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@1ee7ef6':
-    resolution: {integrity: sha512-+s6/YKqHf6g9svwfa6T45bWKZ+5yllY7meaQFn70dZyOH6vj3JN24+Wt7pUh+3tdpRXqK8oKDKslCm6kL6oZ6Q==, tarball: https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@1ee7ef6}
+  '@t3tools/provider-runtime@https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@47241c1':
+    resolution: {integrity: sha512-jejDaJwZgKk/r0YIlrGH7M7TxH+oDNINC7ROYy+VIglaxqZ5acjrcXz2i5NyB0wFfOC7f+f0bynF/UkKqcOIUQ==, tarball: https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@47241c1}
     version: 0.0.33
     engines: {node: ^22.16 || ^23.11 || >=24.10}
     peerDependencies:
@@ -15357,6 +15360,9 @@ packages:
 
   effect@4.1.5:
     resolution: {integrity: sha512-xyR20KhQI0vg2gD8ILUSQRTTESEYJ0JKdP+QD8J37xbwPTqXRxFM/l0+vUVD9fuSvoYruoTqyt33C4FZv1s4TQ==}
+
+  effect@4.2.0:
+    resolution: {integrity: sha512-F5lnrhVrAME4UWzeguo4Wi7PEKzWB9hLWa23FU1ZN5j3mY0EgJkLw0Oi+7Xu06IS+ek6Lyhop1lT3mN0+f6yvQ==}
 
   ejs@3.1.10:
     resolution: {integrity: sha512-UeJmFfOrAQS8OJWPZ4qtgHyWExa088/MtK5UEyoJGFH67cDEXkZSviOiKRCZ4Xij0zxI3JECgYs3oKx+AizQBA==}
@@ -30930,14 +30936,14 @@ snapshots:
     dependencies:
       '@swc/counter': 0.1.3
 
-  '@t3tools/contracts@https://pkg.pr.new/vite-hub/t3code/@t3tools/contracts@1ee7ef6dd80eba8b9678a8e9696728389f5ea8c2(effect@4.1.5)':
+  '@t3tools/contracts@https://pkg.pr.new/vite-hub/t3code/@t3tools/contracts@47241c1e80f9599fbc26570f4930d64efccd729b(effect@4.2.0)':
     dependencies:
-      effect: 4.1.5
+      effect: 4.2.0
 
-  '@t3tools/provider-runtime@https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@1ee7ef6':
+  '@t3tools/provider-runtime@https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@47241c1':
     dependencies:
-      '@t3tools/contracts': https://pkg.pr.new/vite-hub/t3code/@t3tools/contracts@1ee7ef6dd80eba8b9678a8e9696728389f5ea8c2(effect@4.1.5)
-      effect: 4.1.5
+      '@t3tools/contracts': https://pkg.pr.new/vite-hub/t3code/@t3tools/contracts@47241c1e80f9599fbc26570f4930d64efccd729b(effect@4.2.0)
+      effect: 4.2.0
 
   '@tailwindcss/node@4.3.5':
     dependencies:
@@ -36273,6 +36279,8 @@ snapshots:
     optional: true
 
   effect@4.1.5: {}
+
+  effect@4.2.0: {}
 
   ejs@3.1.10:
     dependencies:

@@ -41,7 +41,7 @@ export const appsLink = defineConsoleOperation<{ app: ConsoleApp, created: boole
   cli: { namespace: "apps", command: "link", positional: ["url"] },
 })
 
-export const appsCheck = defineConsoleOperation<{ answer: unknown, linked: boolean, status: number }>()({
+export const appsCheck = defineConsoleOperation<{ answer: unknown, linked: boolean, status: number, consoleEnvValues?: boolean }>()({
   name: "apps.check",
   kind: "read",
   description: "Call project.get on a linked app with a signed request. linked is true once the app has the variable of the link. Before that, the answer has status 401 and the code CONSOLE_KEY_UNKNOWN, or 500 and CONSOLE_KEY_NOT_CONFIGURED when the app has no Console key.",

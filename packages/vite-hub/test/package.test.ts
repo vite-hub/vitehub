@@ -142,6 +142,8 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/ui/editor",
   "@vite-hub/ui/markdown",
   "@vite-hub/ui/message-parts",
+  "@vite-hub/ui/primitive-rail",
+  "@vite-hub/ui/styles/primitive-rail.css",
   "@vite-hub/web-container/vue",
   "@vite-hub/workspace/source-metadata",
 ]);
@@ -465,6 +467,7 @@ describe("framework package contract", () => {
     expect(manifest.exports).not.toHaveProperty("./console/runtime/client/request");
     expect(manifest.exports).not.toHaveProperty("./console/runtime/client/format");
     expect(manifest.exports).not.toHaveProperty("./console/runtime/client/appearance");
+    expect(manifest.exports).not.toHaveProperty("./console/runtime/client/member-access");
     expect(consolePage).toContain("AgentInvocationList");
     expect(consolePage).toMatch(/aria-label="[^"]*'Filter sessions'"/);
     expect(consolePage).toContain("selectedCapabilityId");

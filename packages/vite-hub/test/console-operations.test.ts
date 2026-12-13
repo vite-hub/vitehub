@@ -158,13 +158,14 @@ describe("operations that run app code", () => {
     expect(value.readOnly).toEqual(readOnly)
   })
 
-  it("marks the workflow, queue, task, and schedule operations that start app code", async () => {
+  it("marks the event, workflow, queue, task, and schedule operations that start app code", async () => {
     const { workflowOperations } = await import("../../workflow/dist/operations.js")
     const { queueOperations } = await import("../../queue/src/operations.ts")
     const { scheduleOperations } = await import("../../schedule/dist/operations.js")
     const { taskOperations } = await import("../src/task/operations.ts")
-    const invoking = [...workflowOperations, ...queueOperations, ...scheduleOperations, ...taskOperations].filter(operation => operation.invoke).map(operation => operation.name).sort()
-    expect(invoking).toEqual(["queue.jobs-retry", "queue.outbox-retry", "queue.outbox-sweep", "queue.send", "schedule.run", "schedule.start", "task.run", "workflow.restart", "workflow.resume", "workflow.send-event", "workflow.start", "workflow.start-batch"])
+    const { eventDeliveryOperations } = await import("../src/database/console/operations.ts")
+    const invoking = [...workflowOperations, ...queueOperations, ...scheduleOperations, ...taskOperations, ...eventDeliveryOperations].filter(operation => operation.invoke).map(operation => operation.name).sort()
+    expect(invoking).toEqual(["events.replay", "events.retry", "queue.jobs-retry", "queue.outbox-retry", "queue.outbox-sweep", "queue.send", "schedule.run", "schedule.start", "task.run", "workflow.restart", "workflow.resume", "workflow.send-event", "workflow.start", "workflow.start-batch"])
   })
 })
 
@@ -190,7 +191,7 @@ describe("contributed operations over the Console RPC", () => {
         authorization: "Bearer login-key", confirmed, env: {}, url: "http://localhost:3001/p/app",
         fetch: async (input, init) => {
           const request = new Request(input, init)
-          return forwardProjectRequest(request, { caller: consoleForwardCaller(request, caller), key: signer.key, url: "http://vitehub.local" }, "/_vitehub/rpc", async (url, upstreamInit) => {
+          return forwardProjectRequest(request, { caller: consoleForwardCaller(request, caller, "app"), key: signer.key, url: "http://vitehub.local" }, "/_vitehub/rpc", async (url, upstreamInit) => {
             const upstream = new Request(url, upstreamInit)
             expect(upstream.headers.has("authorization")).toBe(false)
             return handleConsoleRpcRequest(upstream, { remoteAddress: "127.0.0.1" })

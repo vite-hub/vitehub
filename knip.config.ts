@@ -155,7 +155,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
   sandbox: { ignoreDependencies: ["@cloudflare/sandbox"] },
   schedule: { ignoreBinaries: ["systemd-analyze"] },
   ui: {
-    entry: ["registry/example-*/*.vue", "registry/hold-to-delete/frame.ts", "registry/chat-app/index.ts", "styles/{chat,comments,core,workspace}.css", "test/trace-run-consumer.vue"],
+    entry: ["registry/example-*/*.vue", "registry/hold-to-delete/frame.ts", "registry/chat-app/index.ts", "styles/{chat,comments,core,primitive-rail,workspace}.css", "test/trace-run-consumer.vue"],
     ignoreBinaries: ["ffmpeg", "ffprobe"],
     ignoreUnresolved: ["/@uploads-today"],
     ignoreDependencies: [
@@ -250,6 +250,7 @@ const config: KnipConfiguration = {
         "test/**/*.test.ts",
         "test/browser/*.browser.mjs",
       ],
+      ignoreBinaries: ["codex"],
       ignoreDependencies: [
         /^@iconify-json\//,
         "@better-auth/cimd",
