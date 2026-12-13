@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
-import { afterEach, expect, it } from "vitest"
+import { afterEach, expect, it, vi } from "vitest"
 
 import viteHubNuxt from "../src/nuxt.ts"
 import { createNuxt, nuxtFixture } from "./support/nuxt-nitro-build.ts"
@@ -72,6 +72,7 @@ it("includes the local Vue page and server operation types in the Nuxt app", asy
   const { app, root } = await nuxtFixture()
   projects.push(root)
   const { nitroConfig, nuxt } = createNuxt(app, true)
+  const hooks = vi.spyOn(nuxt, "hook")
   await mkdir(join(app, "console/shop"), { recursive: true })
   await mkdir(join(app, "server/operations/shop"), { recursive: true })
   await writeFile(join(app, "console/shop/orders.vue"), '<template><p>Order history</p></template>')
@@ -88,4 +89,20 @@ it("includes the local Vue page and server operation types in the Nuxt app", asy
   expect(nuxt.options).toMatchObject({ watch: expect.arrayContaining([join(app, "console").replaceAll("\\", "/")]) })
   expect(nuxt.options).toMatchObject({ typescript: { tsConfig: { include: expect.arrayContaining(["../console/**/*.vue"]) } } })
   expect(await readFile(join(app, ".vitehub/types.d.ts"), "utf8")).toContain('"shop.list": typeof import("../server/operations/shop/list.ts").default')
+
+  const send = vi.fn()
+  const moduleGraph = { getModulesByFile: () => new Set([{}]), invalidateModule: vi.fn() }
+  const nitro = { config: { consumer: "server" }, moduleGraph, hot: { send } }
+  async function trigger(name: string, ...args: unknown[]) {
+    for (const [hook, callback] of hooks.mock.calls) if (hook === name) await Reflect.apply(callback, nuxt, args)
+  }
+  await trigger("vite:serverCreated", { environments: { nitro } })
+  const page = join(app, "console/shop/orders.vue")
+  await trigger("builder:watch", "change", page)
+  expect(send).not.toHaveBeenCalled()
+  await writeFile(page, "<template>Updated orders</template>")
+  await trigger("builder:watch", "change", page)
+  expect(await readFile(join(app, ".vitehub/nitro/console/app-dev.mjs"), "utf8")).toContain("Updated orders")
+  expect(moduleGraph.invalidateModule).toHaveBeenCalledOnce()
+  expect(send).toHaveBeenCalledWith({ type: "full-reload", triggeredBy: expect.stringMatching(/console\/app-dev\.mjs$/) })
 })

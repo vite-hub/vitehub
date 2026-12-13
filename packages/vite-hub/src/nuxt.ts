@@ -56,7 +56,7 @@ import { resolveConsoleHostedComments, resolveConsoleSiteAccess } from "./consol
 import { serializeConsoleRefresh } from "./console/refresh.ts"
 import { filterPluginOptions, flattenPlugins } from "./nuxt-plugin-options.ts"
 import { nuxtConsolePluginDiscovery } from "./console/nuxt-plugin-discovery.ts"
-import { assertConsoleAccess, assertConsoleProductionAuth, resolveConsoleOptions, resolveConsoleUrl, consoleInvocationRootPlugin, consoleAppModuleId, consoleOperationContributions, resolveConsoleAccessBuild, resolveGeneratedConsoleApp, type ConsoleInvocationRootState } from "./console/vite.ts"
+import { assertConsoleAccess, assertConsoleProductionAuth, resolveConsoleOptions, resolveConsoleUrl, consoleInvocationRootPlugin, consoleAppModuleId, consoleOperationContributions, resolveConsoleAccessBuild, resolveGeneratedConsoleApp, reloadGeneratedServerModule, type ConsoleInvocationRootState } from "./console/vite.ts"
 
 import type { BundleVitePlugin, NuxtPageLike } from "@vite-hub/bundle/vite"
 import type { DatabaseNuxtIntegrationOptions } from "@vite-hub/database"
@@ -64,7 +64,7 @@ import type { CommentsVitePlugin } from "@vite-hub/comments/vite"
 import type { EnvDeclarations } from "@vite-hub/env"
 import type { resolveKVViteConfig } from "@vite-hub/kv/vite"
 import type { WorkflowVitePlugin } from "@vite-hub/workflow/vite"
-import type { ConfigEnv, HookHandler, Plugin, PluginOption, ResolvedConfig, UserConfig } from "vite"
+import type { ConfigEnv, HookHandler, Plugin, PluginOption, ResolvedConfig, UserConfig, ViteDevServer } from "vite"
 import { viteHubErrorDiagnostics } from "./error-diagnostics.ts"
 import { configFilePlugin, layerViteHubOptions, loadVitehubConfig, withDefaultHost } from "./config-file.ts"
 import { assertViteHubOptions } from "./option-checks.ts"
@@ -162,6 +162,7 @@ type NuxtLike = {
       pages?: NuxtPageLike[]
     }) => Promise<void> | void): void
     (name: "close" | "nitro:config", callback: ((config: Record<string, unknown>) => Promise<void>) | (() => Promise<void>)): void
+    (name: "vite:serverCreated", callback: (server: ViteDevServer) => void): void
     (name: "listen", callback: (server: unknown, listener: { url: string }) => void): void
     (name: "build:before" | "modules:done" | "nitro:build:before" | "ready", callback: () => Promise<void> | void): void
     (name: "prepare:types", callback: (context: NuxtPrepareTypesContext) => void): void
@@ -1053,7 +1054,9 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   let consoleDocumentEditors: boolean | undefined
   let consoleRateLimitConfig: ResolvedConfig | undefined
   let nitroScanDirs = resolveNuxtNitroScanDirs(nuxt.options)
-  const writeNuxtConsoleApp = (file: string, catalog: ConsoleBuildCatalog) => {
+  let consoleDevServer: ViteDevServer | undefined
+  if (consoleOptions && nuxt.options.dev) nuxt.hook?.("vite:serverCreated", (server) => { consoleDevServer = server })
+  const writeNuxtConsoleApp = async (file: string, catalog: ConsoleBuildCatalog) => {
     const appModule: ConsoleAppModuleOptions = {
       file,
       projectRoot,
@@ -1070,7 +1073,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
       site: consoleSiteAccess,
     }
     consoleDocumentEditors = consoleAppModuleHasDocumentEditors(appModule)
-    return writeConsoleAppModule(appModule)
+    if (await writeConsoleAppModule(appModule) && consoleDevServer) reloadGeneratedServerModule(consoleDevServer, file)
   }
   const viteConfig = nuxt.options.vite as UserConfig & {
     [VITEHUB_GENERATED_ROOT]?: string
