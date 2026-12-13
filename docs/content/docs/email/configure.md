@@ -49,7 +49,8 @@ export default defineConfig({
 | --- | --- | --- | --- |
 | `driver` | `'resend' \| 'smtp' \| 'cloudflare' \| 'log' \| './path'` | Required | Picks a built-in Email driver, or a [driver module](#configure-another-provider) that starts with `./` or `../`. `log` prints each message and sends nothing. |
 | `options` | `EnvRuntimeConfigOptions` | `{}` | Plain non-secret values and `env()` declarations. The server reads `env()` sources on every send. Plain values and non-secret defaults go into the build output. A default on a secret is rejected. |
-| `remote` | `boolean` | `false` | `true` makes `vite dev` send real email through the provider. Else a dev send stays in the [development outbox](/docs/email/hosts#development-outbox). Builds ignore it. |
+| `development` | `{ driver, options? }` | Unset | In `vite dev`, send through this provider and keep the result in the [outbox](/docs/email/hosts#development-outbox). Replaces both `driver` and `options`. |
+| `remote` | `boolean` | `false` | `true` makes `vite dev` send real email through the provider. Without either option, a dev send stays in the [development outbox](/docs/email/hosts#development-outbox). Builds ignore it. |
 | `outbox` | `false \| { limit?: number }` | `{ limit: 50 }` | Sets up the [development outbox](/docs/email/hosts#development-outbox) in `vite dev`. `false` needs `remote: true`, except with `log`. Never in build output. |
 
 No `email`, or `email: false`, keeps Email off.
@@ -124,7 +125,7 @@ export default defineEventHandler(async () => {
 
 ViteHub reads `env()` options when the app reads `email.canSend` or sends, not when it builds. So you do not need a build switch for a missing key: with `driver: 'resend'`, one build sends email when the host sets `RESEND_API_KEY`, and shows the link when it does not. On Cloudflare, `email.canSend` is also `false` without the `EMAIL` binding. A send without the key throws [`EMAIL_NOT_CONFIGURED`](/docs/email/diagnostics/email_not_configured), and its message names the variable to set.
 
-In `vite dev` with the capture-only [development outbox](/docs/email/hosts#development-outbox) (`remote: false`, the default), `email.canSend` is `true` for a provider driver even without its key. With `remote: true`, the outbox sends through the provider, so it still needs the provider options. In ViteHub test mode, the test mailbox captures messages instead, so `email.canSend` is `true` for a provider driver without a key.
+In `vite dev` with the capture-only [development outbox](/docs/email/hosts#development-outbox) (no `development` or `remote: true`), `email.canSend` is `true` for a provider driver even without its key. With `development` or `remote: true`, the outbox sends through the provider, so it still needs the provider options. In ViteHub test mode, the test mailbox captures messages instead, so `email.canSend` is `true` for a provider driver without a key.
 
 ViteHub writes the driver name, plain options, and `env()` declarations into a generated server-only module. A credential from an `env()` source without a default stays in the runtime environment.
 

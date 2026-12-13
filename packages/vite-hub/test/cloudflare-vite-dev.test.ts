@@ -1,16 +1,53 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { createServer, resolveConfig, type PluginOption } from "vite"
 import { expect, it, vi } from "vitest"
 import { hubAgent } from "@vite-hub/agent/vite"
+import { hubEmail } from "@vite-hub/email/vite"
 
 import { cloudflareNodeDevPlugin } from "../src/cloudflare-node-dev.ts"
 import { vitehub } from "../src/index.ts"
 
 import type { NitroConfig } from "nitro/types"
+
+it.each(["smtp", "cloudflare"] as const)("uses the effective Nitro runner for development Email with %s", async (driver) => {
+  const require = createRequire(import.meta.url)
+  const { nitro } = await import(require.resolve("nitro/vite")) as { nitro: (config?: NitroConfig) => PluginOption }
+  const root = await mkdtemp(join(tmpdir(), "vitehub-dev-email-"))
+  vi.stubEnv("NITRO_PRESET", driver === "cloudflare" ? "cloudflare_module" : undefined)
+  vi.stubEnv("NITRO_DEV_RUNNER", undefined)
+  try {
+    if (driver === "smtp") {
+      const emailRequire = createRequire(require.resolve("@vite-hub/email/package.json"))
+      await mkdir(join(root, "node_modules"))
+      await symlink(dirname(emailRequire.resolve("nodemailer/package.json")), join(root, "node_modules/nodemailer"), "dir")
+    }
+    const email = hubEmail({ driver: driver === "smtp" ? "cloudflare" : "log", development: { driver } })
+    const nitroConfig: NitroConfig = driver === "smtp"
+      ? { preset: "cloudflare-module", devServer: { runner: "node-worker" } }
+      : {}
+    const config = { root, configFile: false as const, logLevel: "silent" as const, plugins: [email, nitro()], nitro: nitroConfig }
+    await resolveConfig(config, "serve")
+    const definition = email.api.getDefinition()!
+    expect(definition.driver).toBe(driver)
+    const source = await readFile(definition.handler, "utf8")
+    if (driver === "cloudflare") {
+      expect(source).toContain("cloudflare:workers")
+      expect(source).toContain(".EMAIL")
+    }
+    else {
+      expect(source).toContain("nodemailer")
+      expect(source).not.toContain("cloudflare:workers")
+    }
+  }
+  finally {
+    vi.unstubAllEnvs()
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 it.each([
   ["the default runner", undefined],
