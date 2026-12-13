@@ -325,8 +325,11 @@ describe("framework package contract", () => {
         "@vite-hub/internal/runtime/page-tools-shared",
       ]);
     expect(manifest.exports["./page/pill.js"]).toEqual({ default: "./dist/page/pill.iife.js" });
+    const consoleMcpForwarder = "src/console/runtime/mcp-client.ts";
+    expect(sourceForwarderTargets(readFileSync(`${packageRoot}/${consoleMcpForwarder}`, "utf8")))
+      .toEqual(["@vite-hub/internal/console-mcp"]);
     const generatedForwarders = ["src/_internal/auth/internal/server.ts", "src/_internal/auth/runtime/server.ts", "src/_internal/realtime/internal/server.ts", "src/_internal/runtime/internal/h3.ts", "src/comments/realtime.ts", "src/comments/runtime/auth.ts", "src/connections/agent.ts", "src/internal/agent-invocations-libsql.ts"];
-    expect(sourceForwarders).toEqual([...exportedForwarders, ...generatedForwarders, "src/nitro-plugin.ts", "src/page/pill.ts"].sort());
+    expect(sourceForwarders).toEqual([...exportedForwarders, ...generatedForwarders, consoleMcpForwarder, "src/nitro-plugin.ts", "src/page/pill.ts"].sort());
     expect(
       manifestEntries
         .filter(({ source }) => !exportedForwarders.has(source))

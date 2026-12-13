@@ -409,6 +409,17 @@ async function play(target: Target, commands: Command[]): Promise<void> {
 }
 
 describe("KV drivers against one model", () => {
+  it.each(targets.filter(target => target.atomic))("$name releases a 500 ms claim exactly at expiry", async (target) => {
+    await play(target, [
+      { kind: "set", key: "a", value: "live", ttl: 0.5 },
+      { kind: "setIfAbsent", key: "b", value: "first", ttl: 0.5 },
+      { kind: "advance", ms: 499 },
+      { kind: "setIfAbsent", key: "b", value: "early", ttl: 60 },
+      { kind: "advance", ms: 1 },
+      { kind: "setIfAbsent", key: "b", value: "second" },
+    ])
+  })
+
   it.each(targets.map(target => [target.name, target] as const))("%s gives the model's answers for get, set, list, TTL, atomic operations, and lock", async (_name, target) => {
     await fc.assert(fc.asyncProperty(fc.array(command, { maxLength: 40, size: "medium" }), commands => play(target, commands)), runs(40))
   })

@@ -5,6 +5,7 @@ import { ref, shallowRef, watch } from "vue"
 
 import type { Ref, ShallowRef } from "vue"
 
+import { consoleMcpCallbackPath } from "../mcp-client"
 import { setConsoleProject } from "./project"
 import { consoleProjectNeedsKey, consoleProjectProblem, probeConsoleProject } from "./project-link"
 import { consoleProjectHost, consoleProjectTarget, consoleProjectsStorageKey, createConsoleProjectStore, memoryProjectStorage } from "./projects"
@@ -806,8 +807,7 @@ function rememberAccountProjectPath(projects: ConsoleProjectsState, id: string):
   return rememberAccountProject(projects.account.value?.teamId, id) ? projects.home : accountProjectPath(id)
 }
 
-/** The OAuth callback page of the MCP client, as authorization servers send the browser back to it. */
-export const consoleMcpCallbackPath = "/mcp-client/callback"
+export { consoleMcpCallbackPath }
 
 /**
  * Finish the MCP sign-in of the callback page of an `account` Console. The Console server finishes it on the project in

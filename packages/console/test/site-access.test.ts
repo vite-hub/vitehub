@@ -366,10 +366,18 @@ describe("Site access in the Console", () => {
     const bob = await consoleTeamCaller({ id: "u-bob" }, "t-ada")
     if (!bob || bob instanceof Response) throw new Error("Expected a team caller")
     const site = `${consoleOrigin}/api/projects/${project.id}/site`
+    const appState = createSiteState()
+    const input = { path: "/docs", state: await siteStateHash(appState) }
+    const token = () => consoleSiteRoute(new Request(`${site}/token`, { method: "POST", body: JSON.stringify(input) }), bob)
+    const issued = await token()
+    expect(issued.status).toBe(200)
+    const body: unknown = await issued.json()
+    expect(await verifyAt(project, String(Reflect.get(Object(body), "url")), appState)).toMatchObject({ ok: true, claims: { sub: "u-bob", roles: expect.arrayContaining(["comments-read"]) } })
     expect((await consoleSiteRoute(new Request(site), bob)).status).toBe(403)
     expect((await consoleSiteRoute(new Request(`${site}/invites`, { method: "POST" }), bob)).status).toBe(403)
 
     app.answer = { ok: true, value: { write: false, roles: commentRoles } }
+    expect((await token()).status).toBe(403)
     expect((await visitApp(pass)).location).toMatch(/^\/open\?/)
   })
 

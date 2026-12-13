@@ -1,4 +1,7 @@
-/** The Console page that authorization servers send the browser back to. The wire types below match the MCP client section of the Console page. */
+/**
+ * The Console server and browser share these MCP responses and the OAuth callback path.
+ * Responses describe grants without exposing tokens or the full session ID.
+ */
 export const consoleMcpCallbackPath = "/mcp-client/callback"
 
 /**
@@ -6,7 +9,7 @@ export const consoleMcpCallbackPath = "/mcp-client/callback"
  * - `oauth`: the MCP authorization flow (RFC 9728 discovery, client registration, PKCE).
  * - `bearer`: a token that the person pasted, such as a personal API key.
  * - `none`: the server does not ask for credentials.
- * - `console`: the Console session of each request. Only an app's own Console gives it; the Console server never does.
+ * - `console`: the Console session of each request. Only the built-in ViteHub MCP server receives it.
  */
 export type ConsoleMcpAuth = "bearer" | "console" | "none" | "oauth"
 
@@ -114,4 +117,19 @@ export interface ConsoleMcpOutcome {
   durationMs: number
   error?: { code: number, data?: unknown, message: string }
   result?: Record<string, unknown>
+}
+
+type ConsoleMcpAnswer = ConsoleMcpOutcome & { connection: ConsoleMcpConnection }
+
+/** What each operation of the MCP section returns. `@vite-hub/console` answers them. */
+export interface ConsoleMcpResults {
+  "mcp-client.call": ConsoleMcpAnswer
+  "mcp-client.complete": ConsoleMcpCompletion
+  "mcp-client.connect": ConsoleMcpConnectResult
+  "mcp-client.disconnect": { revoked: boolean, sessionEnded: boolean }
+  "mcp-client.items": ConsoleMcpPage & { connection: ConsoleMcpConnection }
+  "mcp-client.list": ConsoleMcpOverview
+  "mcp-client.prompt": ConsoleMcpAnswer
+  "mcp-client.read": ConsoleMcpAnswer
+  "mcp-client.reconnect": ConsoleMcpConnectResult
 }

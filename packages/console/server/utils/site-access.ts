@@ -90,6 +90,10 @@ async function sitePolicy(caller: ConsoleTeamCaller, projectId: string, write: b
   return policy
 }
 
+function memberSitePolicy(caller: ConsoleTeamCaller, projectId: string, surface?: ConsoleCallOptions["surface"]) {
+  return sitePolicy({ ...caller, projectSections: null }, projectId, true, surface)
+}
+
 async function signedLocation(input: Parameters<typeof siteTokenLocation>[0]): Promise<string | Response> {
   try {
     return await siteTokenLocation(input)
@@ -104,7 +108,7 @@ async function memberPolicy(project: { id: string, teamId: string }, userId: str
   const person = await siteMember(useDatabase("default").db, project, userId)
   const caller = person ? await consoleTeamCaller(consoleCallerUser({ id: userId, name: person.name }), project.teamId) : undefined
   if (!person || !caller || caller instanceof Response) return undefined
-  const policy = await sitePolicy(purpose === "visit" ? { ...caller, projectSections: null } : caller, project.id, true)
+  const policy = await (purpose === "visit" ? memberSitePolicy(caller, project.id) : sitePolicy(caller, project.id, true))
   return policy instanceof Response ? undefined : { person, policy, caller }
 }
 
@@ -351,7 +355,11 @@ export async function consoleSiteRoute(request: Request, caller: ConsoleTeamCall
   if (hosted && !sectionModeIn(caller.projectSections?.[project.id], "comments")) return consoleProblem(403, "CONSOLE_SITE_FORBIDDEN", "Your access to this app does not include Comments.")
   if (hosted && route !== "GET " && !canManageProjects(caller)) return consoleProblem(403, "CONSOLE_SITE_FORBIDDEN", "Only owners and admins of the team invite and remove Comments guests.")
   if (route === "POST open") return openSiteIntent(request, caller, project)
-  const policy: SiteAccessPolicy | Response = hosted ? { write: true, roles: hostedCommentGuestRoles } : await sitePolicy(caller, project.id, route !== "GET ", operationSurface)
+  const policy: SiteAccessPolicy | Response = hosted
+    ? { write: true, roles: hostedCommentGuestRoles }
+    : route === "POST token"
+      ? await memberSitePolicy(caller, project.id, operationSurface)
+      : await sitePolicy(caller, project.id, route !== "GET ", operationSurface)
   if (policy instanceof Response) return policy
   const db = useDatabase("default").db
   const store = createConsoleSiteStore(db, project.id, hosted ? "comments" : "site")
