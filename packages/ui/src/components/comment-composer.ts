@@ -3,6 +3,7 @@ import type { FileUIPart } from "ai";
 import {
   computed,
   defineComponent,
+  Fragment,
   h,
   nextTick,
   onBeforeUnmount,
@@ -593,9 +594,9 @@ export const CommentComposer = defineComponent({
               attachmentsOn.value ? fileList({ files: fileParts.value, remove: removeFile }) : null,
               props.layout === "box" ? field() : null,
               h(PromptInputToolbar, () => [
-                multiline.value ? null : attach(),
+                h(Fragment, multiline.value ? [] : [attach()]),
                 props.layout === "row" ? field() : null,
-                multiline.value ? attach() : null,
+                h(Fragment, multiline.value ? [attach()] : []),
                 h(PromptInputSubmit, { title: props.submitTitle }, () => h(ViteHubIcon, { name: icons.value.arrowUp })),
                 slots.actions?.(),
               ]),
