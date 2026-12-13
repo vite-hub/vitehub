@@ -313,11 +313,10 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
       .filter(({ key }) => attributeKeys.has(key))
     for (let index = 0; index < pendingAttributes.length; index += 8) {
       await Promise.all(pendingAttributes.slice(index, index + 8).map(async ({ entry, key }) => {
-        const attributes = await this.#readJson(key) as { mediaType?: unknown, metadata?: unknown } | undefined
-        if (typeof attributes?.mediaType === "string") entry.mediaType = attributes.mediaType
-        if (attributes?.metadata && typeof attributes.metadata === "object" && !Array.isArray(attributes.metadata)) {
-          entry.metadata = attributes.metadata as Record<string, unknown>
-        }
+        const attributes = await this.#readJson(key)
+        if (!isRecord(attributes)) return
+        if (typeof attributes.mediaType === "string") entry.mediaType = attributes.mediaType
+        if (isRecord(attributes.metadata)) entry.metadata = attributes.metadata
       }))
     }
 
