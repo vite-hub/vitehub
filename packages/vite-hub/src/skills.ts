@@ -2,7 +2,7 @@ import { defineErrors } from "@vite-hub/runtime"
 import { files as sourceFiles } from "@vite-hub/source"
 import { parseYAML } from "confbox/yaml"
 
-import type { Result } from "@vite-hub/runtime"
+import type { MaybePromise, Result } from "@vite-hub/runtime"
 import type { FileSource, SourceContext } from "@vite-hub/source"
 
 const skillErrors = /*#__PURE__*/ defineErrors({
@@ -317,7 +317,7 @@ async function tarGzip(skill: Skill): Promise<Uint8Array<ArrayBuffer>> {
 
 /**
  * A multi-file skill as one `.tar.gz`: the files of the folder with `SKILL.md` at the root of the archive and no wrapper
- * folder. Fixed modification times keep the bytes, and so the digest, the same on every server.
+ * folder. The gzip encoder can vary across runtimes. Persist these bytes with any stored digest.
  */
 export function skillArchive(skill: Skill): Promise<Uint8Array<ArrayBuffer>> {
   let archive = archives.get(skill)
@@ -334,13 +334,36 @@ export function skillDigest(skill: Skill): Promise<string> {
 }
 
 async function resolveSkills<TSkill extends Skill>(skills: SkillList<TSkill>): Promise<readonly TSkill[]> {
-  const list = typeof skills === "function" ? await skills() : skills
+  return firstByName(typeof skills === "function" ? await skills() : skills)
+}
+
+function firstByName<T extends { name: string }>(list: readonly T[]): T[] {
   const names = new Set<string>()
   return list.filter((skill) => {
     if (names.has(skill.name)) return false
     names.add(skill.name)
     return true
   })
+}
+
+/** Metadata for both discovery indexes, computed when a skill is published. */
+export interface SkillIndexEntry {
+  readonly name: string
+  readonly description: string
+  /** Relative paths in `skill.files` order, starting with `SKILL.md`. */
+  readonly files: readonly string[]
+  /** Result of {@link skillDigest} for this version. */
+  readonly digest: string
+}
+
+/** A discovery catalog that reads the files of one skill at a time. */
+export interface SkillCatalog {
+  /** Return metadata for the currently visible skills. */
+  list(): MaybePromise<readonly SkillIndexEntry[]>
+  /** Return the current skill, or `undefined` if it is missing or hidden. */
+  get(name: string): MaybePromise<Skill | undefined>
+  /** Return the published gzip bytes matching the index digest, or `undefined` for a missing or hidden skill. */
+  archive(name: string): MaybePromise<Uint8Array<ArrayBuffer> | undefined>
 }
 
 /** Options of {@link serveSkills}. */
@@ -369,7 +392,7 @@ const schemaV2 = "https://schemas.agentskills.io/discovery/0.2.0/schema.json"
  * export default defineHandler(event => serveSkills(event.req, skills))
  * ```
  */
-export async function serveSkills(request: Request, skills: SkillList, options: ServeSkillsOptions = {}): Promise<Response | undefined> {
+export async function serveSkills(request: Request, skills: SkillList | SkillCatalog, options: ServeSkillsOptions = {}): Promise<Response | undefined> {
   const base = (options.base ?? "").replace(/\/+$/, "")
   const pathname = new URL(request.url).pathname
   const v2 = pathname.startsWith(`${base}${discoveryV2}`)
@@ -387,39 +410,50 @@ export async function serveSkills(request: Request, skills: SkillList, options: 
   catch {
     return new Response(null, { headers, status: 404 })
   }
-  const list = await resolveSkills(skills)
-
   if (path === "index.json") {
+    const list = "get" in skills
+      ? firstByName(await skills.list())
+      : await Promise.all((await resolveSkills(skills)).map(async skill => ({
+          description: skill.description,
+          digest: await skillDigest(skill),
+          files: skill.files.map(file => file.path),
+          name: skill.name,
+        })))
     const root = `${base}${discoveryV2}`
     const index = v2
       ? {
           $schema: schemaV2,
-          skills: await Promise.all(list.map(async skill => ({
-            description: skill.description,
-            digest: await skillDigest(skill),
-            name: skill.name,
-            type: skill.files.length === 1 ? "skill-md" : "archive",
-            url: skill.files.length === 1 ? `${root}${skill.name}/${skillFile}` : `${root}${skill.name}.tar.gz`,
-          }))),
+          skills: list.map(({ description, digest, files, name }) => ({
+            description,
+            digest,
+            name,
+            type: files.length === 1 ? "skill-md" : "archive",
+            url: files.length === 1 ? `${root}${name}/${skillFile}` : `${root}${name}.tar.gz`,
+          })),
         }
       : {
-          skills: await Promise.all(list.map(async skill => ({
-            description: skill.description,
-            files: skill.files.map(file => file.path),
-            name: skill.name,
-            version: (await skillDigest(skill)).slice("sha256:".length, "sha256:".length + 12),
-          }))),
+          skills: list.map(({ description, digest, files, name }) => ({
+            description,
+            files,
+            name,
+            version: digest.slice("sha256:".length, "sha256:".length + 12),
+          })),
         }
     return respond(`${JSON.stringify(index, null, 2)}\n`, "application/json")
   }
 
   const archive = v2 ? /^([^/]+)\.tar\.gz$/.exec(path)?.[1] : undefined
-  const archived = archive === undefined ? undefined : list.find(skill => skill.name === archive)
-  if (archived) return respond(await skillArchive(archived), "application/gzip")
-
   const slash = path.indexOf("/")
-  const name = path.slice(0, slash)
-  const file = slash > 0 ? list.find(skill => skill.name === name)?.files.find(entry => entry.path === path.slice(slash + 1)) : undefined
+  const name = archive ?? (slash > 0 ? path.slice(0, slash) : "")
+  if (!name) return new Response(null, { headers, status: 404 })
+  if (archive && !head && "archive" in skills) {
+    const bytes = await skills.archive(name)
+    return bytes ? respond(bytes, "application/gzip") : new Response(null, { headers, status: 404 })
+  }
+  const skill = "get" in skills ? await skills.get(name) : (await resolveSkills(skills)).find(entry => entry.name === name)
+  if (skill?.name !== name) return new Response(null, { headers, status: 404 })
+  if (archive) return respond(head ? "" : await skillArchive(skill), "application/gzip")
+  const file = skill.files.find(entry => entry.path === path.slice(slash + 1))
   if (!file) return new Response(null, { headers, status: 404 })
   return respond(file.bytes, file.mimeType === "text/markdown" ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8")
 }

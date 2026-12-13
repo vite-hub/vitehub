@@ -47,7 +47,8 @@ export interface CollectedOperationContribution {
   runtime?: false
 }
 
-function pluginName(plugin: object): string {
+/** The Vite plugin name shared by its operations and its Console sections. */
+export function operationPluginName(plugin: object): string {
   const name: unknown = Reflect.get(plugin, "name")
   return String(name) === name && name ? name : "unnamed plugin"
 }
@@ -60,7 +61,7 @@ export async function collectOperationContributions(plugins: readonly unknown[])
     const declared: unknown = Reflect.get(Object(Reflect.get(plugin, "vitehub")), "operations")
     if (declared === undefined) continue
     const entries: unknown = declared instanceof Function ? await declared() : declared
-    const owner = pluginName(plugin)
+    const owner = operationPluginName(plugin)
     if (!Array.isArray(entries)) throw internalErrorDiagnostics.INTERNAL_B0048({ message: `[vitehub] ${owner} sets vitehub.operations, which must be a list of { module, export }.` })
     for (const entry of entries as unknown[]) {
       if (!isObject(entry) || String(entry.module) !== entry.module || !entry.module) {

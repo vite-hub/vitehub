@@ -634,14 +634,47 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
       await ensurePrepared(source.key)
       await ensureMaterialized(source.key)
     }
+    if (limit <= 0) return []
+
+    const expiringSources = sources.filter(source => source.materialize === "lazy" && source.cache
+      && Number.isFinite(source.cache.maxAge) && !usesLiveProvider(source))
+    const checkedSources = new Set<string>()
+    async function refreshMatchingFile(file: WorkspaceFile) {
+      const { source: inlineSource, workspaceSourceOwner } = file.metadata ?? {}
+      if (workspaceSourceOwner !== undefined && workspaceSourceOwner !== definition.name) return false
+      const candidates = expiringSources.filter(source => !checkedSources.has(source.key)
+        && (!source.mountPath || sourceMountContainsPath(source, file.path))
+        && (inlineSource === undefined || inlineSource === source.key))
+      if (!candidates.length) return false
+      let sourceKey = inlineSource
+      if (workspaceSourceOwner === undefined || typeof sourceKey !== "string") {
+        const owner = await readWorkspaceFileOwner(readStore(), file.path)
+        if (owner?.workspace !== definition.name || !owner.digest || await sha256(file.content) !== owner.digest) return false
+        sourceKey = owner.source
+      }
+      if (typeof sourceKey !== "string" || !candidates.some(source => source.key === sourceKey)) return false
+      checkedSources.add(sourceKey)
+      return !await ensureMaterialized(sourceKey)
+    }
+
+    async function searchStore(storeQuery: WorkspaceSearchQuery) {
+      while (true) {
+        const scanHits = expiringSources.length ? new Set(seenHits) : seenHits
+        const hits = await searchMaterializedStore(readStore(), storeQuery, scanHits, expiringSources.length ? refreshMatchingFile : undefined)
+        if (!hits) continue
+        if (scanHits !== seenHits) for (const hit of scanHits) seenHits.add(hit)
+        return hits
+      }
+    }
 
     const results: WorkspaceSearchHit[] = includesRoot || storePaths.length
-      ? await searchMaterializedStore(readStore(), {
+      ? await searchStore({
           ...query,
           paths: includesRoot ? undefined : storePaths,
           limit,
-        }, seenHits)
+        })
       : []
+    if (results.length >= limit) return results
 
     for (const source of descriptorSources) {
       const entryPath = workspaceSourceRequestDescriptorPath(source.key)
@@ -665,12 +698,15 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
         if (results.length >= limit) break
         continue
       }
-      await ensureMaterialized(source.key)
-      results.push(...await searchMaterializedStore(readStore(), {
+      if (!checkedSources.has(source.key)) {
+        checkedSources.add(source.key)
+        await ensureMaterialized(source.key)
+      }
+      results.push(...await searchStore({
         ...query,
         paths: includesRoot ? undefined : sourcePaths,
         limit: limit - results.length,
-      }, seenHits))
+      }))
       if (results.length >= limit) break
     }
 

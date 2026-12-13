@@ -1,6 +1,7 @@
 import { isPlainObject } from "@vite-hub/internal/object"
 
 import { blobErrorDiagnostics } from "../error-diagnostics.ts"
+import { orderedMultipartParts } from "../internal/multipart-parts.ts"
 
 import type { BlobDriverAdapter, BlobDriverMultipartUpload, BlobMultipartOptions, BlobObject, ResolvedBlobStoreConfig } from "../types.ts"
 import type { Adapter, PartsResumableDriver, ResumableUploadSession } from "files-sdk"
@@ -53,7 +54,7 @@ function upload(pathname: string, uploadId: string, driver: PartsResumableDriver
     uploadId,
     abort: () => driver.discard(),
     async complete(parts) {
-      await driver.complete(parts.toSorted((a, b) => a.partNumber - b.partNumber).map(part => ({ etag: part.etag, partNumber: part.partNumber, size: 0 })))
+      await driver.complete(orderedMultipartParts(parts).map(part => ({ etag: part.etag, partNumber: part.partNumber, size: 0 })))
       const object = await head(pathname)
       if (!object) throw blobErrorDiagnostics.BLOB_MULTIPART_UPLOAD_UNKNOWN({ message: "The multipart upload is unknown to the provider." })
       return object

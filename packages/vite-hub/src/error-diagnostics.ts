@@ -290,6 +290,10 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "[vitehub] console.authorize must be a path to a server file.",
       fix: "Set `vitehub({ console: { authorize: \"./server/console-authorize.ts\" } })` to a non-empty path string.",
     },
+    VITE_HUB_CONSOLE_COMPONENTS_INVALID: {
+      why: ({ entry }: { entry: string }) => `The Console viewer ${entry} must produce one browser module and at most one stylesheet, together under 1 MiB.`,
+      fix: "Export a Vue component as the default of a browser entry. Import Vue from `vue` and keep assets inline.",
+    },
     VITE_HUB_INVALID_OPTION: {
       why: ({ form, key, value, where }: { form: ViteHubOptionValueForm, key: string, value: string, where: string }) => `\`${key}\` in ${where} is ${value}, but it must be ${
         form === "feature" ? "`true`, `false`, or an object of options"
