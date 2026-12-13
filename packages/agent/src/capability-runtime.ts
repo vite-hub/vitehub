@@ -464,6 +464,11 @@ function normalizeRunInput(input: AgentRunInput): AgentRunInput {
   return copyAgentInvocationCallerAbortSignal(input, { ...next, messages: getRunMessages(input) })
 }
 
+export function promptRunInput(input: AgentRunInput, prompt: string): AgentRunInput {
+  const { message: _message, messages: _messages, prompt: _prompt, ...base } = input
+  return { ...base, prompt }
+}
+
 function withMessages(input: AgentRunInput, messages: Message[]): AgentRunInput {
   if (input.messages) return copyAgentInvocationCallerAbortSignal(input, { ...input, messages })
   if (Array.isArray(input.prompt)) return copyAgentInvocationCallerAbortSignal(input, { ...input, prompt: messages })
