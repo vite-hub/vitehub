@@ -188,6 +188,64 @@ describe("media records on the fs driver", () => {
     expect(record.hash).toBeDefined()
   })
 
+  function countSingleItemPages(prefix: string) {
+    const list = driver.list.bind(driver)
+    let pages = 0
+    vi.spyOn(driver, "list").mockImplementation((options) => {
+      if (options?.prefix !== prefix) return list(options)
+      pages++
+      return list({ ...options, limit: 1 })
+    })
+    return () => pages
+  }
+
+  it("stops repairing the hash index at the first page with a matching record", async () => {
+    ok(await storage.media.put("original.txt", "same"))
+    ok(await storage.media.put("a.txt", "other"))
+    ok(await storage.media.put("b.txt", "same"))
+    ok(await storage.media.put("c.txt", "same"))
+    const pages = countSingleItemPages("_vitehub/media/records/")
+
+    ok(await storage.media.remove("original.txt"))
+
+    expect(ok(await storage.media.put("again.txt", "same", { dedupe: true })).pathname).toBe("b.txt")
+    expect(pages()).toBe(2)
+  })
+
+  it("stops at the first non-marker page in an occupied move destination", async () => {
+    ok(await storage.media.put("drafts/file.txt", "draft"))
+    ok(await storage.media.createFolder("archive"))
+    ok(await storage.media.put("archive/a.txt", "one"))
+    ok(await storage.media.put("archive/b.txt", "two"))
+    const pages = countSingleItemPages("archive/")
+
+    const [error] = await storage.media.moveFolder("drafts", "archive")
+
+    expect(error?.code).toBe("BLOB_CONFLICT")
+    expect(ok(await storage.head("drafts/file.txt"))).not.toBeNull()
+    expect(pages()).toBe(2)
+  })
+
+  it.each(["move", "remove"])("leaves the source intact if the next page fails during a folder %s", async (operation) => {
+    ok(await storage.media.put("drafts/a.txt", "one"))
+    ok(await storage.media.put("drafts/b.txt", "two"))
+    const list = driver.list.bind(driver)
+    vi.spyOn(driver, "list").mockImplementation(async (options) => {
+      if (options?.prefix !== "drafts/") return list(options)
+      if (options.cursor) throw new Error("Cannot list the next page")
+      return list({ ...options, limit: 1 })
+    })
+
+    const [error] = operation === "move"
+      ? await storage.media.moveFolder("drafts", "archive")
+      : await storage.media.removeFolder("drafts", { force: true })
+
+    expect(error?.code).toBe("BLOB_OPERATION_FAILED")
+    expect(ok(await storage.head("drafts/a.txt"))).not.toBeNull()
+    expect(ok(await storage.head("drafts/b.txt"))).not.toBeNull()
+    expect(ok(await storage.head("archive/a.txt"))).toBeNull()
+  })
+
   it("creates, lists, moves, and removes folders", async () => {
     ok(await storage.media.createFolder("albums/empty/"))
     await storage.media.put("albums/summer/a.jpg", await photo(10, 10))

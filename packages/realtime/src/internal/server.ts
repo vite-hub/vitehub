@@ -69,6 +69,8 @@ import {
   realtimeResetCloseCode,
   realtimeSourceChangedCode,
   realtimeSyncPendingCode,
+  workspaceChangeLimit,
+  workspaceChangeWindowMs,
 } from "../protocol.ts"
 import { readRealtimeRequestState } from "../transport.ts"
 import { workspaceDocument } from "../workspace-document.ts"
@@ -128,8 +130,6 @@ const maxRoomStateBytes = 8 * 1024 * 1024
 const maxMemoryRooms = 128
 const awarenessQueryIntervalMs = 10_000
 const awarenessUpdateIntervalMs = 50
-const workspaceChangeLimit = 100
-const workspaceChangeWindowMs = 1_000
 const syncUpdateBurst = 40
 const syncUpdatesPerSecond = 20
 const durableUpdateCompactionInterval = 128
