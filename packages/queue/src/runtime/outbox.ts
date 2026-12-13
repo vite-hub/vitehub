@@ -26,7 +26,7 @@ import type { QueueClient, QueueDriver, QueueEnqueueOptions, QueueErrorCode, Que
 export interface QueueOutboxSender {
   capabilities: () => QueueCapabilities
   client: (name: string) => Promise<QueueClient>
-  context: () => { driver: QueueDriver, rules: QueueDriver, test: boolean }
+  context: () => { driver: QueueDriver, rules: QueueDriver }
 }
 const sweepIntervalMs = 60_000
 const sentRetentionMs = 7 * 24 * 60 * 60 * 1000
@@ -70,13 +70,7 @@ function outboxMessage(sender: QueueOutboxSender, name: string, payload: unknown
   }
   const [timeError, times] = readQueueTimes(options)
   if (timeError) return [timeError, undefined]
-  const { rules, test } = sender.context()
-  const dedupeError = rules === "vercel" && !test
-    ? queueDedupeError(options, {
-      dedupeSeconds: times.dedupeSeconds === undefined ? undefined : Math.ceil(times.dedupeSeconds),
-      retentionSeconds: times.retentionSeconds === undefined ? undefined : Math.ceil(times.retentionSeconds),
-    }, rules)
-    : queueDedupeError(options, times, rules)
+  const dedupeError = queueDedupeError(options, times, sender.context().rules)
   if (dedupeError) return [dedupeError, undefined]
   const invalid = () => toResultError(queueErrorDiagnostics.QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED())
   if (options.contentType === "bytes" || options.contentType === "v8") return [invalid(), undefined]

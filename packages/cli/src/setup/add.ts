@@ -6,13 +6,13 @@ import { createInterface } from "node:readline/promises"
 import { i18nLocaleListProblem, mcpPublicRouteNeedsSignedAuth } from "@vite-hub/internal/feature-inputs"
 import { featureIds, features, featureSupport, impliedFeatures, installSpecifier } from "@vite-hub/internal/features"
 import { createTwoFilesPatch } from "diff"
-import { dirname, join, relative, resolve } from "pathe"
+import { dirname, join, relative } from "pathe"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 import { interactiveTerminal } from "../interactive.ts"
 import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { declinedBuilds, installPackages, planPnpmBuilds, writePnpmBuilds } from "./install.ts"
-import { editSetupConfig, readSetupProject } from "./project.ts"
+import { editSetupConfig, readSetupProject, setupDefinitionRoot } from "./project.ts"
 import { installCommand, missingProviderOption, rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupFeaturePackages, setupImpliedFeatures, setupStatus, shellQuote } from "./status.ts"
 import { syncDatabaseIsPostgres, syncDefaultDatabase } from "./sync-database.ts"
 import { webhookDatabaseProblem } from "./webhook-database.ts"
@@ -526,8 +526,7 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
   let addsDiscovery = false
   let configFiles: SetupConfigPatch[] = []
   const serverDir = relative(project.root, project.serverDirs?.[0] ?? join(project.root, "server"))
-  const nuxtRoot = project.config?.ok ? project.config.site.nuxt?.keys.rootDir : undefined
-  const definitionRoot = nuxtRoot?.kind === "literal" && typeof nuxtRoot.value === "string" ? resolve(project.root, nuxtRoot.value) : project.root
+  const definitionRoot = setupDefinitionRoot(project)
 
   const hasName = (id: FeatureId) => features[id].definition !== undefined && features[id].definition.named !== false
   if (args.name !== undefined && !args.features.some(hasName)) {
