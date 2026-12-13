@@ -5,7 +5,7 @@ import type { BetterAuthPlugin, GenericEndpointContext, SecondaryStorage } from 
 import { emitHubEvent } from "@vite-hub/runtime/internal/hub-events"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
-import { parseAuthEventList, parseAuthEventWindow } from "./events.ts"
+import { appendAuthEvent, authEventData, parseAuthEventList, parseAuthEventWindow } from "./events.ts"
 import { forwardSignIns } from "./forward-sign-ins.ts"
 import { authRequestEvent } from "./request.ts"
 import { authRequestLog, currentAuthEvent } from "./request-log.ts"
@@ -60,8 +60,9 @@ export function createAuthEventsPlugin(options: AuthEventsConfiguration): Better
   const expiredLookups = new WeakMap<object, Set<string>>()
   async function append(type: AuthEventType, userId: string | null, ctx: GenericEndpointContext | null, metadata: AuthEventMetadata = {}, fallback?: string | null): Promise<boolean> {
     const event: AuthEvent = { id: crypto.randomUUID(), type, time: new Date().toISOString(), actor: actor(ctx, fallback), userId, metadata }
+    let staged: boolean
     try {
-      await options.store.append(event)
+      staged = await appendAuthEvent(options.store, event)
     }
     catch {
       const message = "AUTH_EVENT_WRITE_FAILED: Could not record an auth event."
@@ -71,7 +72,7 @@ export function createAuthEventsPlugin(options: AuthEventsConfiguration): Better
       return false
     }
     try {
-      await emitHubEvent("auth.event", { type, ...userId ? { user: userId } : {} }, { key: event.id })
+      if (!staged) await emitHubEvent("auth.event", authEventData(event), { key: event.id })
     }
     catch {
       const log = authRequestLog(ctx)
