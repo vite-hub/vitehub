@@ -63,6 +63,19 @@ describe("createCommentsClient", () => {
     expect(client.threads.map(item => item.id)).toEqual([included.id]);
   });
 
+  it("keeps linked authors from the mine list when the client has a primary user", async () => {
+    const store = createMemoryTransport({ user: ana })
+    const linkedAuthor = store.as({ id: "ana-linked" })
+    const linked = await linkedAuthor.create({ subject, anchor, body: "Linked" })
+    const unrelated = await store.as(ben).create({ subject, anchor, body: "Unrelated" })
+    const transport = { ...store, list: (query: Parameters<typeof store.list>[0]) => query.mine ? linkedAuthor.list(query) : store.list(query) }
+    const client = createCommentsClient({ transport, user: ana, query: { mine: true } })
+
+    expect(await client.refresh()).toEqual([linked])
+    await client.reply({ threadId: unrelated.id, body: "Still unrelated" })
+    expect(client.threads).toEqual([linked])
+  })
+
   it("copies message arrays on create and reply", async () => {
     const store = createMemoryTransport({ user: ana });
     const mentions = [ben.id];

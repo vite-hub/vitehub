@@ -528,6 +528,9 @@ it("keeps the people that the app's search finds without accents or case", async
 
 it("ranks a compact second initial like a separate word", () => {
   expect(rankMentionName("A.B. Silva", "b")).toBe(1)
+  expect(rankMentionName("Ana (A.B.) Silva", "b")).toBe(1)
+  expect(rankMentionName("Ana (A. B.) Silva", "b")).toBe(1)
+  expect(rankMentionName("Ana (A\u0301.B.) Silva", "b")).toBe(1)
   expect(rankMentionName("Abel Silva", "b")).toBe(2)
 })
 
