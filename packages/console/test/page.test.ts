@@ -68,7 +68,7 @@ describe("consolePagePolicy", () => {
     const first = consolePagePolicy()
     const nonce = scriptNonce(new Headers({ "content-security-policy": first }))
     expect(nonce).toMatch(/^[\w+/]{22}==$/)
-    expect(first).toContain(`script-src 'self' 'nonce-${nonce}' 'wasm-unsafe-eval'`)
+    expect(first).toContain(`script-src 'self' 'nonce-${nonce}' 'wasm-unsafe-eval' blob:`)
     expect(scriptNonce(new Headers({ "content-security-policy": consolePagePolicy() }))).not.toBe(nonce)
   })
 })

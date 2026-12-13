@@ -111,7 +111,9 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SETUP_SERVER_DIR_MANUAL: {
       fix: ({ command, framework }: { command?: unknown, framework?: unknown }) => framework === "vite"
-        ? "Pass --force to turn Daemon off without checking unresolved Definition files, or use a literal Vite root."
+        ? command === "remove"
+          ? "Pass --force to turn the features off without checking unresolved Definition files, or use a literal Vite root."
+          : "Use a literal Vite root so ViteHub can find the server directory."
         : command === "remove"
         ? "Pass --force to turn the features off without checking unresolved Definition files, or use literal directory options without layers or directory overrides."
         : "Create the Definition in your evaluated Nuxt server directory and rerun without --name, or use literal directory options without layers or directory overrides.",

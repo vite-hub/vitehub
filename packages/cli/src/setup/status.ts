@@ -6,7 +6,7 @@ import { findDefinitionActivations } from "@vite-hub/internal/definition-catalog
 import { hostFromNitroPreset, detectHost } from "@vite-hub/internal/deployment"
 import { featureDiscovery, featureIds, featurePackages, features, featureSupport, formatInstallArgument, impliedFeatures, installSpecifier } from "@vite-hub/internal/features"
 import { isRecord } from "@vite-hub/internal/object"
-import { join, resolve } from "pathe"
+import { join } from "pathe"
 
 import { setupDefinitionRoot } from "./project.ts"
 
@@ -121,20 +121,22 @@ export function readSetupHost(project: SetupProject, env: NodeJS.ProcessEnv, fil
   return fromEnv ? { name: fromEnv, source: "env" } : { name: "node", source: "default" }
 }
 
-export function setupDaemonDiscovery(project: SetupProject) {
-  if (project.framework === "nuxt") {
-    if (!project.serverDirs?.length) return
-    return { root: resolveViteHubProjectRoot(setupDefinitionRoot(project)), serverDirs: project.serverDirs }
-  }
-  const viteRoot = project.config?.ok ? project.config.site.viteRoot : undefined
-  if (viteRoot === false) return
-  const root = resolveViteHubProjectRoot(resolve(project.root, viteRoot ?? "."))
-  return { root, serverDirs: [join(root, "server")] }
+export function usesViteDefinitionServerDir(id: FeatureId): boolean {
+  return id === "agent" || id === "auth" || id === "database" || id === "queue" || id === "workflow"
 }
 
-export function setupDefinitionActivations(project: SetupProject, id: FeatureId, directories: readonly string[]): string[] | undefined {
-  if (id !== "daemon") return findDefinitionActivations(featureDiscovery(id), project.root, directories)
-  const location = setupDaemonDiscovery(project)
+export function setupDefinitionLocation(project: SetupProject, id: FeatureId) {
+  if (!project.serverDirs?.length) return
+  const root = setupDefinitionRoot(project)
+  if (project.framework === "nuxt" || usesViteDefinitionServerDir(id)) {
+    return { root: id === "daemon" ? resolveViteHubProjectRoot(root) : root, serverDirs: project.serverDirs }
+  }
+  const projectRoot = root === project.root && id !== "daemon" ? root : resolveViteHubProjectRoot(root)
+  return { root: id === "schedule" ? root : projectRoot, serverDirs: [join(projectRoot, "server")] }
+}
+
+export function setupDefinitionActivations(project: SetupProject, id: FeatureId): string[] | undefined {
+  const location = setupDefinitionLocation(project, id)
   if (location) return findDefinitionActivations(featureDiscovery(id), location.root, location.serverDirs)
 }
 
@@ -159,18 +161,16 @@ function readEnabled(project: SetupProject, id: FeatureId, withoutDefinitions: R
   if (!hasKey && !discovery && features[id].packages.length > 0) {
     return { enabled: project.declared(features[id].packages[0]!, true) ? "on" : "off", reason: "default" }
   }
-  const viteRoot = id === "database" ? config.site.viteRoot : undefined
-  const directories = viteRoot === false ? undefined : viteRoot !== undefined ? [resolve(project.root, viteRoot, "server")]
-    : project.serverDirs ?? (project.framework === "nuxt" ? undefined : [join(project.root, "server")])
   if (!discovery) return { enabled: "off", reason: "default" }
-  const activations = directories && setupDefinitionActivations(project, id, directories)
+  const activations = setupDefinitionActivations(project, id)
   return { enabled: activations ? activations.length ? "on" : "off" : "unknown", reason: "default" }
 }
 
 export function setupContentStore(project: SetupProject): ReturnType<typeof cmsStoreSync> {
-  if (project.framework === "nuxt" && !project.serverDirs?.length) return
+  const location = setupDefinitionLocation(project, "content")
+  if (!location) return
   try {
-    return cmsStoreSync({ projectRoot: project.root, serverDirs: project.serverDirs }, (source, { lang }) => parse(source, {
+    return cmsStoreSync({ projectRoot: project.framework === "nuxt" ? project.root : location.root, serverDirs: location.serverDirs }, (source, { lang }) => parse(source, {
       sourceType: "unambiguous",
       plugins: ["estree", ...(lang === "ts" || lang === "tsx" ? ["typescript" as const] : []), ...(lang === "jsx" || lang === "tsx" ? ["jsx" as const] : [])],
     }).program)

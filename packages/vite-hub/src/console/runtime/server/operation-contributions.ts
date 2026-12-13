@@ -1,7 +1,10 @@
+import { assertConsoleSectionOperations } from "@vite-hub/internal/operation-console-sections"
 import { createOperationRegistry, installOperationRegistry, operationsOf } from "@vite-hub/internal/operations"
 
-import { consoleOperations } from "./operations.ts"
+import { consoleOperations, consoleViewerOperation } from "./operations.ts"
 
+import type { ConsoleViewerBundle } from "../definitions.ts"
+import type { CollectedConsoleSection } from "@vite-hub/internal/operation-console-sections"
 import type { AnyOperation, OperationRegistry } from "@vite-hub/internal/operations"
 
 export interface ConsoleOperationContribution {
@@ -26,9 +29,10 @@ let builtin: OperationRegistry | undefined
  * Install the operations of the app: the glue operations of `vite-hub`, and the ones of each configured primitive and
  * Vite plugin. The generated Console runtime calls this when it loads. Agent tools load it through
  * `installedOperationRegistry()`, so they need no prior RPC call. An operation that runs app code is registered only
- * when `console.invoke` is on. Without options, nothing is held back.
+ * when `console.invoke` is on. Without options, nothing is held back. The sections that plugins declare are checked
+ * against the operations first, so a section that would call another plugin's operation fails before any request.
  */
-export function installConsoleOperations(contributed: readonly ConsoleOperationContribution[] = [], options: { invoke?: boolean } = {}): OperationRegistry {
+export function installConsoleOperations(contributed: readonly ConsoleOperationContribution[] = [], options: { invoke?: boolean, sections?: readonly CollectedConsoleSection[], viewers?: readonly ConsoleViewerBundle[] } = {}): OperationRegistry {
   const heldBack = new Set<string>()
   const installed = contributed.map(entry => ({
     operations: operationsOf(entry.operations, entry.path).filter((operation) => {
@@ -38,7 +42,10 @@ export function installConsoleOperations(contributed: readonly ConsoleOperationC
     }),
     ...(entry.plugin ? { plugin: entry.plugin } : {}),
   }))
-  const registry = createOperationRegistry([{ operations: consoleOperations, plugin: "vite-hub" }, ...installed])
+  const own = options.viewers?.length ? [...consoleOperations, consoleViewerOperation(options.viewers)] : consoleOperations
+  const sources = [{ operations: own, plugin: "vite-hub" }, ...installed]
+  assertConsoleSectionOperations(options.sections ?? [], sources)
+  const registry = createOperationRegistry(sources)
   scope[contributionKey] = { contributed: installed, heldBack, registry }
   installOperationRegistry(registry)
   return registry
