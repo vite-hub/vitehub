@@ -224,7 +224,7 @@ export type KVGetOptions = { schema: KVSchema, type?: undefined } | { schema?: u
 export interface KVSetOptions {
   /**
    * How long until the key expires, as a duration such as `"1h"` or `"7 days"`. Every driver expires the key. Cloudflare
-   * KV keeps it at least 60 seconds. Pass `ttl` or `expiresAt`, not both.
+   * KV rounds up to whole seconds and keeps the key at least 60 seconds. Pass `ttl` or `expiresAt`, not both.
    */
   ttl?: Duration
   /** When the key expires, as a `Date` in the future. */
