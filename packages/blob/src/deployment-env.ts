@@ -1,4 +1,4 @@
-import type { DeploymentEnvContext, DeploymentEnvEntry } from "@vite-hub/internal/build/deployment-plan-output"
+import type { DeploymentEnvContext, DeploymentEnvEntry, DeploymentWriteTarget } from "@vite-hub/internal/build/deployment-plan-output"
 
 import { isMaskedBlobRuntimeValue } from "./config.ts"
 
@@ -53,4 +53,17 @@ function storeEntries(store: ResolvedBlobStoreConfig, host: DeploymentEnvContext
 export function blobDeploymentEnv(config: BlobViteRuntimeConfig["blob"], context: DeploymentEnvContext): DeploymentEnvEntry[] {
   if (!config) return []
   return Object.values(config.stores ?? { default: config.store }).flatMap(store => storeEntries(store, context.host))
+}
+
+/** Netlify's site and deploy stores can both work without any configured credentials. */
+export function blobDeploymentWriteTargets(config: BlobViteRuntimeConfig["blob"], context: DeploymentEnvContext): DeploymentWriteTarget[] {
+  if (!config || context.host !== "netlify") return []
+  return Object.entries(config.stores ?? { default: config.store }).flatMap(([name, store]): DeploymentWriteTarget[] => {
+    if (store.driver !== "netlify-blobs") return []
+    return [{
+      resource: `blob:netlify:${name}`,
+      status: store.deployScoped ? "separate" : "shared",
+      reason: store.deployScoped ? "Netlify scopes this Blob store to the deploy." : "Netlify Blob stores are shared across deploys of the site by default.",
+    }]
+  })
 }
