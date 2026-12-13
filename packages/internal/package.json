@@ -28,6 +28,11 @@
       "import": "./dist/cli.js",
       "default": "./dist/cli.js"
     },
+    "./console-mcp": {
+      "types": "./dist/console-mcp.d.ts",
+      "import": "./dist/console-mcp.js",
+      "default": "./dist/console-mcp.js"
+    },
     "./console-operations": {
       "types": "./dist/console-operations/index.d.ts",
       "import": "./dist/console-operations/index.js",
@@ -222,6 +227,11 @@
       "types": "./dist/paths.d.ts",
       "import": "./dist/paths.js",
       "default": "./dist/paths.js"
+    },
+    "./payload-text": {
+      "types": "./dist/payload-text.d.ts",
+      "import": "./dist/payload-text.js",
+      "default": "./dist/payload-text.js"
     },
     "./process-sweep": {
       "types": "./dist/process-sweep.d.ts",
@@ -452,6 +462,11 @@
       "types": "./dist/build/esbuild.d.ts",
       "import": "./dist/build/esbuild.js",
       "default": "./dist/build/esbuild.js"
+    },
+    "./build/markdown-template": {
+      "types": "./dist/build/markdown-template.d.ts",
+      "import": "./dist/build/markdown-template.js",
+      "default": "./dist/build/markdown-template.js"
     },
     "./build/rolldown": {
       "types": "./dist/build/rolldown.d.ts",

@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url"
 
 import type { build, Plugin } from "esbuild"
 
+import { markdownTemplateRuntimeSpecifier, parseMarkdownTemplateRequest, renderMarkdownTemplateModule } from "./markdown-template.ts"
 import { parseViteRawRequest, resolveViteRawSpecifier } from "./vite-raw.ts"
 
 interface BundleEsbuildEntryOptions {
@@ -22,31 +23,7 @@ interface BundleEsbuildEntryOptions {
 
 const viteRawNamespace = "vitehub-vite-raw"
 const viteMarkdownTemplateNamespace = "vitehub-markdown-template"
-const markdownTemplateFileSuffix = ".template.md"
-const markdownTemplateModuleQuery = "markdown-template"
 const skipMarkdownTemplateResolve = "vitehubSkipMarkdownTemplateResolve"
-const markdownTemplateRuntimeSpecifier = "@vite-hub/markdown-template"
-
-function parseMarkdownTemplateRequest(id: string): { path: string } | undefined {
-  if (id.includes("#")) return
-  const queryIndex = id.indexOf("?")
-  const path = id.split("?", 1)[0]!
-  if (queryIndex === -1) return path.endsWith(markdownTemplateFileSuffix) ? { path } : undefined
-  const query = id.slice(queryIndex + 1)
-  if (query !== markdownTemplateModuleQuery) return
-  return { path }
-}
-
-function renderMarkdownTemplateModule(template: string): string {
-  return [
-    `import { renderMarkdownTemplate as vitehubRenderMarkdownTemplate } from ${JSON.stringify(markdownTemplateRuntimeSpecifier)}`,
-    `const vitehubMarkdownTemplate = ${JSON.stringify(template)}`,
-    "export default function render(data = {}) {",
-    "  return vitehubRenderMarkdownTemplate(vitehubMarkdownTemplate, { data })",
-    "}",
-    "",
-  ].join("\n")
-}
 
 function createViteRawPlugin(rootDir: string | undefined): Plugin {
   return {

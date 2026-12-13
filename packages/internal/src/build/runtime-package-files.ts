@@ -10,7 +10,7 @@ const alwaysPublishedFile = /^(?:package\.json|(?:readme|copying|licen[cs]e)(?:\
 const rootExcluded = new Set(["package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb", ".lock-wscript", "build/config.gypi"])
 const excludedEntry = /^(?:node_modules|\.git|\.hg|\.svn|CVS|\.npmrc|\.npmignore|\.gitignore|\.DS_Store|npm-debug\.log|\._.*|.*\.orig|\..*\.swp)$/i
 
-function hasNodeModulesSegment(path: string): boolean {
+export function hasNodeModulesSegment(path: string): boolean {
   return path.split(/[\\/]/).includes("node_modules")
 }
 

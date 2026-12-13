@@ -1,6 +1,7 @@
 import * as v from "valibot"
 
 import { defineCapability } from "../capability-runtime.ts"
+import { bytesToBase64 } from "../internal/base64.ts"
 import { connectionNameSchema, useAgentConnectionClient } from "./connection.ts"
 import { defineInternalTool } from "./internal.ts"
 import { decodeText } from "@vite-hub/internal/windows-1252"
@@ -158,16 +159,8 @@ function gmailBody(value: unknown): string {
   return value
 }
 
-function base64(bytes: Uint8Array): string {
-  let binary = ""
-  for (let index = 0; index < bytes.length; index += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000))
-  }
-  return btoa(binary)
-}
-
 function base64Url(bytes: Uint8Array): string {
-  return base64(bytes).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")
+  return bytesToBase64(bytes).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")
 }
 
 function decodeBase64Url(value: string, charset = "utf-8"): string {
@@ -195,7 +188,7 @@ function partCharset(part: GmailPart): string {
 }
 
 function encodeHeader(value: string): string {
-  return /^[\x20-\x7E]*$/.test(value) ? value : `=?UTF-8?B?${base64(new TextEncoder().encode(value))}?=`
+  return /^[\x20-\x7E]*$/.test(value) ? value : `=?UTF-8?B?${bytesToBase64(new TextEncoder().encode(value))}?=`
 }
 
 interface GmailReply {
@@ -204,7 +197,7 @@ interface GmailReply {
 }
 
 function gmailRawMessage(input: { bcc: string[], body: string, cc: string[], reply?: GmailReply, subject: string, to: string[] }): string {
-  const body = base64(new TextEncoder().encode(input.body)).replace(/.{76}/g, "$&\r\n")
+  const body = bytesToBase64(new TextEncoder().encode(input.body)).replace(/.{76}/g, "$&\r\n")
   const lines = [
     `To: ${input.to.join(", ")}`,
     ...(input.cc.length ? [`Cc: ${input.cc.join(", ")}`] : []),
