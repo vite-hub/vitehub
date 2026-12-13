@@ -1461,7 +1461,7 @@ export async function searchMaterializedStore(store: WorkspaceStore, query: Work
     ? (await Promise.all([...new Set(normalizedPaths)].map(async (path) => {
         const [stat, nested] = await Promise.all([
           store.stat(path),
-          store.glob(`${path}/**/*`),
+          store.list(path, { recursive: true }),
         ])
         return [
           ...(stat?.type === "file" ? [stat] : []),

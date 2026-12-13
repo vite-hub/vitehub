@@ -630,6 +630,49 @@ describe("workspace public API", () => {
     await expect(workspace.fs.stat("missing.md" as never)).rejects.toThrow("Workspace file does not exist: missing.md")
   })
 
+  it("loads only matching bundled assets for a glob", async () => {
+    const loaded: string[] = []
+    const files = ["docs/b.md", "docs/notes.txt", "docs/a.md", "docs/nested/c.md", "other/d.md"]
+    setWorkspaceRuntimeAssetsRegistry({
+      docs: createWorkspaceAssets(Object.fromEntries(files.map(path => [path, {
+        load: async () => {
+          loaded.push(path)
+          return path
+        },
+        mediaType: "text/plain",
+      }]))),
+    })
+
+    const workspace = useWorkspaceFacade("docs")
+    expect(await workspace.fs.glob("*.md", { cwd: "docs" })).toMatchObject([
+      { path: "docs/a.md", digest: expect.any(String), mediaType: "text/plain", size: 9 },
+      { path: "docs/b.md", digest: expect.any(String), mediaType: "text/plain", size: 9 },
+    ])
+    expect(loaded).toEqual(["docs/a.md", "docs/b.md"])
+  })
+
+  it("loads bundled assets only inside the search paths and up to the hit limit", async () => {
+    const skipped = vi.fn(async () => "needle")
+    const first = vi.fn(async () => new TextEncoder().encode("one needle"))
+    setWorkspaceRuntimeAssetsRegistry({
+      docs: createWorkspaceAssets({
+        "a.txt": { load: skipped },
+        "docs/b.txt": { load: skipped },
+        "docs/a.txt": { load: first },
+      }),
+    })
+
+    const workspace = useWorkspaceFacade("docs")
+    const query = { pattern: "needle", paths: ["docs"] }
+    expect(await workspace.fs.search({ ...query, limit: 0 })).toEqual([])
+    expect(first).not.toHaveBeenCalled()
+    expect(await workspace.fs.search({ ...query, limit: 1 })).toEqual([
+      { path: "docs/a.txt", line: 1, column: 5, text: "one needle" },
+    ])
+    expect(first).toHaveBeenCalledOnce()
+    expect(skipped).not.toHaveBeenCalled()
+  })
+
   it("exposes Store metadata through the read-only facade", async () => {
     registerWorkspace("metadata", defineWorkspace({
       store: { driver: "memory" },
