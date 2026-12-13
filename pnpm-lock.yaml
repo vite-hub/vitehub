@@ -4946,6 +4946,9 @@ importers:
       evalite:
         specifier: catalog:ai
         version: 1.0.0-beta.16(ai@7.1.4(zod@4.6.7))(better-sqlite3@12.9.0)
+      fast-check:
+        specifier: catalog:tooling
+        version: 4.11.0
       fuse.js:
         specifier: 7.5.0
         version: 7.5.0

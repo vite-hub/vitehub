@@ -1268,6 +1268,7 @@
     "drizzle-orm": "catalog:database",
     "esbuild": "catalog:tooling",
     "evalite": "catalog:ai",
+    "fast-check": "catalog:tooling",
     "fuse.js": "7.5.0",
     "happy-dom": "21.0.4",
     "katex": "^0.19.1",
