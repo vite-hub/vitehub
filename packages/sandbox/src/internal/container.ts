@@ -12,7 +12,7 @@ import { containerBrokerAddon, containerBrokerCaPath, containerBrokerEntrypoint 
 import { listCommandFiles } from "./file-listing.ts";
 import { openRemoteSandbox, remoteSandboxPlan, resolveRemoteEnvironment } from "./remote.ts";
 import { markBuiltInSandboxRuntime } from "./runtime.ts";
-import { collectProcessWithInput, type RuntimeProcess, type RuntimeSession } from "./session.ts";
+import { collectProcessWithInput, failureMessage, type RuntimeProcess, type RuntimeSession } from "./session.ts";
 import { shellQuote } from "./shell-quote.ts";
 import { credentialPlaceholder, type SandboxCredential, type SandboxNetworkPolicy, type SandboxSettings } from "./network-policy.ts";
 
@@ -310,7 +310,7 @@ async function startContainer(
     try {
       await cleanup();
     } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], `[vitehub] Container Sandbox start failed: ${messageOf(error)} Cleanup failed: ${messageOf(cleanupError)}`);
+      throw new AggregateError([error, cleanupError], `[vitehub] Container Sandbox start failed: ${failureMessage(error)} Cleanup failed: ${failureMessage(cleanupError)}`);
     }
     throw error;
   }
@@ -711,8 +711,4 @@ function createContainerSession(state: {
 
 function sandboxPath(path: string) {
   return posix.isAbsolute(path) ? path : posix.join(sandboxWorkspace, path);
-}
-
-function messageOf(error: unknown) {
-  return error instanceof Error ? error.message || error.name : String(error);
 }

@@ -112,6 +112,7 @@
     "@vite-hub/internal": "workspace:*",
     "@vitejs/plugin-vue": "^6.0.10",
     "esbuild": "catalog:tooling",
+    "fast-check": "catalog:tooling",
     "nodemailer": "10.6.0",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",

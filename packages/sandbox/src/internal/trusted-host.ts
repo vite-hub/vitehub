@@ -52,7 +52,7 @@ import {
 } from "./requirements.ts";
 import { markBuiltInSandboxRuntime } from "./runtime.ts";
 import { acquireFileLock } from "./file-lock.ts";
-import { collectProcessWithInput, createSandboxSession, type RuntimeSession } from "./session.ts";
+import { collectProcessWithInput, createSandboxSession, failureMessage, type RuntimeSession } from "./session.ts";
 
 type HostChildProcess = ChildProcessByStdio<Writable | null, Readable, Readable>;
 
@@ -307,10 +307,6 @@ function scheduleFailedSessionDestroy(session: TrustedHostSession) {
   setTimeout(() => {
     void session.destroy().catch(() => scheduleFailedSessionDestroy(session));
   }, failedSessionDestroyDelayMs).unref();
-}
-
-function failureMessage(error: unknown) {
-  return error instanceof Error ? error.message || error.name : String(error);
 }
 
 async function provisionTrustedHostToolchain(
