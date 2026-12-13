@@ -347,13 +347,14 @@ function providerEnvironment(env: Record<string, string | undefined> | undefined
 
 function preserveAntigravityInstallPath(environment: Record<string, string>): void {
   const windows = process.platform === "win32"
-  const pathKey = windows ? Object.keys(environment).findLast(key => key.toUpperCase() === "PATH") : "PATH"
-  if (!pathKey || environment[pathKey] === undefined) return
+  const entry = Object.entries(environment).findLast(([key]) => (windows ? key.toUpperCase() : key) === "PATH")
+  if (!entry) return
+  const [pathKey, currentPath] = entry
   const directory = windows
     ? join(process.env.LOCALAPPDATA?.trim() || join(process.env.USERPROFILE?.trim() || homedir(), "AppData", "Local"), "agy", "bin")
     : join(process.env.HOME?.trim() || homedir(), ".local", "bin")
-  if (!environment[pathKey].split(delimiter).includes(directory)) {
-    environment[pathKey] = [environment[pathKey], directory].filter(Boolean).join(delimiter)
+  if (!currentPath.split(delimiter).includes(directory)) {
+    environment[pathKey] = [currentPath, directory].filter(Boolean).join(delimiter)
   }
 }
 

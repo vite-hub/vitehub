@@ -242,7 +242,7 @@ The command deletes the `vitehub()` key. A feature that is on without a key, suc
 
 `remove` deletes a file only when it is exactly a starter that `add` writes. It refuses with `3` while the app still uses the feature: an import of `vite-hub/<feature>` or of a package that only this feature needs, a changed or extra file in the Definition folder, such as `server/queues/`, or a discovered file, such as `server/comments.ts`. The error lists each file and line in `references`. It uninstalls a package only when no enabled feature declares it and no source file imports it.
 
-When the CLI cannot determine the Nuxt server directory statically, removing a feature with Definitions or discovered files exits with `3` and `SETUP_SERVER_DIR_MANUAL`. Pass `--force` to turn it off while leaving those files in place.
+When the CLI cannot determine the Nuxt server directory statically, removing a feature with Definitions or discovered files exits with `3` and `SETUP_SERVER_DIR_MANUAL`. Removing Daemon with a Vite root that the CLI cannot read statically has the same result. Pass `--force` to turn the feature off while leaving those files in place.
 
 `remove` never deletes host resources, such as a D1 database or a KV namespace, the local data in `.vitehub/data`, host credentials, or `.vitehub/link.json`. `nextSteps` names the host resources to delete by hand.
 
@@ -387,6 +387,7 @@ pnpm vitehub deploy --temporary --yes --json
 
 - `--host`: `cloudflare`, `vercel`, `netlify`, or `deno`. Without it, the command uses the default target of `.vitehub/link.json`, else the only target, else the host that `vitehub status` reports. With several targets and no default, it exits with `SETUP_LINK_HOST_REQUIRED`.
 - `--preview`: a preview deploy instead of production. Deno has none. A preview does not push the checkout folders of `vitehub.lock`.
+- `--allow-shared <resource>`: accept writes to one shared or unverified resource in a preview. Repeat for each resource.
 - `--push-env`: set every env value that is available locally on the host, also the names that the host has. See [Check Env before a deploy](#check-env-before-a-deploy).
 - `--no-build`: deploy the build output that is there.
 - `--no-provision`: do not create the missing host resources first.
@@ -399,6 +400,19 @@ pnpm vitehub deploy --temporary --yes --json
 
 The build runs with `VITEHUB_HOST=<host>` and `VITEHUB_HOST_SOURCE=cli`, so it uses the preset of that host even when `vitehub()` sets another `host`. A `nitro.preset`, `NITRO_PRESET`, or `SERVER_PRESET` for another host still fails the build. With `--no-build`, the build output must be for the same host.
 
+A preview skips provisioning. Before it sets environment variables or uploads code, the CLI checks the write targets in the build. With `--json`, see `previewResources`. Each entry gives the resource name, its status and the reason.
+
+- `shared` means the target can be used by production and previews, such as a site-wide Netlify Blob store or a Worker version with the same bindings as production. Wrangler's `preview_database_id`, `preview_id` and `preview_bucket_name` fields do not isolate that version.
+- `separate` means the store is scoped to a Netlify deploy, or the selected `CLOUDFLARE_ENV` uses an existing D1, KV, R2 or Queue binding that differs from the top-level and production targets in the build. This comparison uses the generated configuration. It does not inspect the live Worker.
+- `unverified` means the CLI cannot establish separation. For example, a Vercel Blob store can connect to both stages, and a separate native R2 binding does not isolate signed uploads. The CLI checks Worker bindings and the resource metadata in `deployment.json`; it cannot see writes in custom code. Rebuild older Netlify output to record Blob store scope.
+
+On Cloudflare, previews use `wrangler versions upload --no-experimental-provision`. Previews with Containers are rejected before upload because Wrangler can create a Container app independently of that flag. Consent to shared writes does not bypass this restriction.
+
+Shared and unverified targets stop the preview with `SETUP_DEPLOY_PREVIEW_RESOURCES` and exit code 3, even with `--yes` or `--no-provision`. Configure separate resources and rebuild. To accept the risk for specific resources, use the names the CLI prints.
+
+```bash [Terminal]
+pnpm vitehub deploy --preview --allow-shared d1:DB --allow-shared kv:CACHE
+```
 
 The command runs each host CLI with an argument array and no shell. It runs only the deploy command that ViteHub's build writes, and refuses any other command.
 
@@ -433,7 +447,7 @@ Provisioned 1 resource on cloudflare. Ids are in .vitehub/provision.json.
 - Provision uses the credentials of the deploy: environment variables first, then a `wrangler login`. A Cloudflare login with several accounts needs `CLOUDFLARE_ACCOUNT_ID`, or the account of the link.
 - Vercel deploy uses the same project for provisioning, Env checks, and upload. It uses the `vitehub link` for Vercel, then `VERCEL_PROJECT_ID`, then the `.vercel/project.json` of `vercel link`. If the ViteHub link has only a name and the folder link matches the name and any specified team, ViteHub uses the folder link's project id. Vercel Blob needs a project id and `VERCEL_TOKEN`. If the id is still missing, run `vitehub link --host vercel` with the token to store it. A saved `vercel login` can deploy but cannot create resources.
 - When a step cannot check its resources, the deploy stops before it builds or deploys, with `SETUP_DEPLOY_PROVISION_UNCHECKED`.
-- The deploy asks before it creates or changes a resource. `--yes` skips the question. A preview deploy also provisions, because it binds the same resources. A temporary deploy does not.
+- The deploy asks before it creates or changes a resource. `--yes` skips the question. Preview and temporary deploys skip provisioning.
 - `--json` returns the result in `provision`: `changed` lists what the deploy created or changed, and `ids` the ids of the host resources. It is missing when the app declares no host resource, or with `--no-provision`.
 
 ```json [vitehub deploy --json]

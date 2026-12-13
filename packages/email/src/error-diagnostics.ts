@@ -11,6 +11,7 @@ const checkDelivery = "The provider may have accepted the message. Check its del
 const resendRetry = "Retry with backoff using the same message and idempotency key within 24 hours of the original request. After that, check its delivery logs before sending again."
 
 const driverProblems = {
+  "batchSize": "The Email driver `batchSize` must be a positive integer.",
   "definition": "`createEmail()` expects an object with a `driver`.",
   "name": "The Email driver name must be a non-empty string.",
   "not-object": "The Email driver must be an object.",
@@ -99,7 +100,9 @@ export const emailErrorDiagnostics = /*#__PURE__*/ defineErrors({
     // Config errors.
     EMAIL_INVALID_DRIVER: {
       why: ({ problem }: { problem: EmailDriverProblem }) => driverProblems[problem],
-      fix: "Pass a driver from `@vite-hub/email/drivers/*`, or an object with a `name` and a `send()` function.",
+      fix: ({ problem }: { problem: EmailDriverProblem }) => problem === "batchSize"
+        ? "Set `batchSize` to an integer of 1 or more, or omit it to send all messages in one batch."
+        : "Pass a driver from `@vite-hub/email/drivers/*`, or an object with a `name` and a `send()` function.",
     },
     EMAIL_NOT_CONFIGURED: {
       why: ({ detail, driver }: { detail?: string, driver?: string }) => driver === undefined
@@ -109,6 +112,10 @@ export const emailErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
 
     // Build errors.
+    EMAIL_DEVELOPMENT_CONFLICT: {
+      why: "`email.development` sends through its own provider and records each message in the outbox.",
+      fix: "Remove `remote: true` and `outbox: false` to use `email.development`. To send through the deployed provider, remove `email.development` and set `remote: true`.",
+    },
     EMAIL_DRIVER_MODULE_NOT_FOUND: {
       why: ({ driver, file }: { driver: string, file: string }) => `\`email.driver\` is ${JSON.stringify(driver)}, but ${file} does not exist.`,
       fix: "Create the driver module, or fix the path. The path is relative to the project root, for example `email: { driver: './server/email-driver.ts' }`, and the module default-exports a function that returns an `EmailDriver`.",

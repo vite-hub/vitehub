@@ -1,14 +1,16 @@
 import { execFile } from "node:child_process"
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { promisify } from "node:util"
 import { fileURLToPath } from "node:url"
 
 import { afterEach, describe, expect, it } from "vitest"
 
-import { readAuthExistingTables } from "../src/existing-tables.ts"
+import { readAuthExistingSnapshot } from "../src/existing-tables.ts"
 import { authSqlName, resolveAuthTableSpecs } from "../src/table-specs.ts"
 
+import type { AuthExistingSnapshot } from "../src/existing-tables.ts"
 import type { AuthSchemaOptions } from "../src/table-specs.ts"
 
 const execFileAsync = promisify(execFile)
@@ -22,7 +24,7 @@ afterEach(async () => {
 
 const handSchema = `
 import { sql } from "drizzle-orm"
-import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
+import { index, integer, sqliteTable, text, unique, uniqueIndex } from "drizzle-orm/sqlite-core"
 
 const now = sql\`(cast(unixepoch('subsecond') * 1000 as integer))\`
 const createdAt = () => integer("created_at", { mode: "timestamp_ms" }).default(now).notNull()
@@ -33,7 +35,7 @@ export const user = sqliteTable("user", {
   name: text("name").notNull(),
   email: text("email").notNull(),
   emailVerified: integer("email_verified", { mode: "boolean" }).default(false).notNull(),
-  image: text("image"),
+  image: text("image").unique(),
   role: text("role").notNull().default("user"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
@@ -65,7 +67,7 @@ export const account = sqliteTable("account", {
   password: text("password"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
-}, table => [index("account_user_idx").on(table.userId)])
+}, table => [index("account_user_idx").on(table.userId), uniqueIndex("account_provider_idx").on(table.providerId, table.accountId)])
 
 export const verification = sqliteTable("verification", {
   id: text("id").primaryKey(),
@@ -91,7 +93,11 @@ export const member = sqliteTable("member", {
   userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
   role: text("role").notNull().default("member"),
   createdAt: createdAt(),
-}, table => [uniqueIndex("member_user_organization_idx").on(table.userId, table.organizationId)])
+}, table => [
+  unique("member_user_organization_key").on(table.userId, table.organizationId),
+  uniqueIndex("member_owner_per_org").on(table.organizationId).where(sql\`role = 'owner'\`),
+  index("member_userid_idx").on(table.userId).where(sql\`role = 'owner'\`),
+])
 
 export const oauthClient = sqliteTable("oauth_client", {
   id: text("id").primaryKey(),
@@ -106,23 +112,23 @@ export const budget = sqliteTable("budget", {
   id: text("id").primaryKey(),
   userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
   householdId: text("household_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
-})
+}, table => [index("member_userId_idx_full").on(table.userId)])
 `
 
 const options: AuthSchemaOptions = { plugins: ["admin"], additionalFields: { user: { language: { type: "string" } } } }
 
-function authSchema(existing: unknown) {
+function authSchema(snapshot: AuthExistingSnapshot | undefined) {
   return `
-import { sqliteTable, text } from "drizzle-orm/sqlite-core"
+import { index, sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { createAuthSqliteSchema } from ${JSON.stringify(schemaModule)}
 
-export const { user, session, account, verification, organization, member, invitation, passkey, jwks, oauthClient, oauthResource, oauthClientResource, oauthRefreshToken, oauthAccessToken, oauthConsent, oauthClientAssertion, rateLimit } = createAuthSqliteSchema(${JSON.stringify(options)}${existing ? `, ${JSON.stringify(existing)}` : ""})
+export const { user, session, account, verification, organization, member, invitation, passkey, jwks, oauthClient, oauthResource, oauthClientResource, oauthRefreshToken, oauthAccessToken, oauthConsent, oauthClientAssertion, rateLimit } = createAuthSqliteSchema(${JSON.stringify(options)}${snapshot ? `, ${JSON.stringify(snapshot.tables)}, ${JSON.stringify(snapshot.schemaNames)}` : ""})
 
 export const budget = sqliteTable("budget", {
   id: text("id").primaryKey(),
   userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
   householdId: text("household_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
-})
+}, table => [index("member_userId_idx_full").on(table.userId)])
 `
 }
 
@@ -137,38 +143,54 @@ async function handProject() {
   const root = await mkdtemp(join(import.meta.dirname, ".existing-tables-"))
   roots.push(root)
   await writeFile(join(root, "drizzle.config.ts"), `export default { dialect: "sqlite", schema: "./schema.ts", out: "./migrations" }\n`)
-  await generate(root, handSchema, "1_hand")
-  return root
+  const initialSql = await generate(root, handSchema, "1_hand")
+  return { root, initialSql }
 }
 
 const tableNames = Object.keys(resolveAuthTableSpecs(options)).map(authSqlName)
 
 describe("authDatabase() on a Database with Better Auth tables", () => {
   it("rebuilds the hand-written tables without the existing tables", async () => {
-    const root = await handProject()
+    const { root } = await handProject()
     const sql = await generate(root, authSchema(undefined), "2_auth")
     expect(sql).toContain("CREATE TABLE `__new_organization`")
     expect(sql).toContain("DROP TABLE `organization`;")
   }, 120_000)
 
   it("adds columns, tables, and indexes and rebuilds no table with the existing tables", async () => {
-    const root = await handProject()
-    const existing = readAuthExistingTables(join(root, "migrations"), tableNames)
-    expect(Object.keys(existing ?? {}).sort()).toEqual(["account", "member", "oauth_client", "organization", "session", "user", "verification"])
-    const sql = await generate(root, authSchema(existing), "2_auth")
+    const { root, initialSql } = await handProject()
+    const snapshot = readAuthExistingSnapshot(join(root, "migrations"), tableNames)
+    expect(Object.keys(snapshot?.tables ?? {}).sort()).toEqual(["account", "member", "oauth_client", "organization", "session", "user", "verification"])
+    const sql = await generate(root, authSchema(snapshot), "2_auth")
     expect(sql).not.toMatch(/__new_|DROP TABLE|DROP INDEX|DROP COLUMN/)
     const statements = sql.split("--> statement-breakpoint").map(statement => statement.trim().split("\n")[0]).filter(Boolean)
     expect(statements.every(statement => /^(?:CREATE TABLE|ALTER TABLE `\w+` ADD|CREATE (?:UNIQUE )?INDEX)/.test(statement!)), sql).toBe(true)
-    expect(existing?.user?.columns.role).toMatchObject({ notNull: true })
+    expect(snapshot?.tables.user?.columns.role).toMatchObject({ notNull: true })
     expect(sql).not.toContain("ALTER TABLE `user` ADD `role`")
     expect(sql).toContain("ALTER TABLE `user` ADD `language` text;")
     expect(sql).toContain("CREATE TABLE `rate_limit`")
+    expect(sql).toContain("CREATE INDEX `member_userId_idx_full_full` ON `member` (`user_id`)")
+    expect(sql).not.toContain("member_owner_per_org")
 
-    const next = readAuthExistingTables(join(root, "migrations"), tableNames)
+    const db = new DatabaseSync(":memory:")
+    try {
+      db.exec(initialSql)
+      db.exec(sql)
+      const indexes = db.prepare("SELECT name, partial FROM pragma_index_list('member')").all()
+      expect(indexes).toEqual(expect.arrayContaining([
+        { name: "member_userid_idx", partial: 1 },
+        { name: "member_userId_idx_full_full", partial: 0 },
+      ]))
+    }
+    finally {
+      db.close()
+    }
+
+    const next = readAuthExistingSnapshot(join(root, "migrations"), tableNames)
     expect(await generate(root, authSchema(next), "3_again")).toBe("")
   }, 120_000)
 
   it("reads nothing from a folder without a SQLite snapshot", () => {
-    expect(readAuthExistingTables(join(import.meta.dirname, "no-such-migrations"), tableNames)).toBeUndefined()
+    expect(readAuthExistingSnapshot(join(import.meta.dirname, "no-such-migrations"), tableNames)).toBeUndefined()
   })
 })

@@ -586,6 +586,30 @@ export function readDatabaseDefinitionConnectionIsStatic(file: string): boolean 
   return url === undefined || readConfigExpression(resolveModuleExpression(url, file)) !== undefined
 }
 
+function literalPropertiesMatch(body: ObjectExpression, key: string, match?: (value: Expression) => boolean): boolean {
+  return objectProperties(body).every(({ key: memberKey, node, value }) => {
+    if (node.type === "SpreadElement") {
+      const spread = objectLiteral(unwrapExpression(node.argument))
+      return spread !== undefined && literalPropertiesMatch(spread, key, match)
+    }
+    if (memberKey === undefined || (memberKey === "__proto__" && !node.computed && !node.shorthand && !node.method && node.kind === "init")) return false
+    if (memberKey !== key) return true
+    return node.kind === "init" && !node.method && value !== undefined && (match?.(value) ?? false)
+  })
+}
+
+/** Whether the CLI can rule out a declared Postgres URL without loading the Definition. */
+export function readDatabaseDefinitionOmitsConnectionUrl(file: string): boolean {
+  const body = readDefinitionObjectBody(file)
+  if (!body) return false
+  return literalPropertiesMatch(body, "connection", (value) => {
+    const connection = resolveModuleExpression(value, file)
+    if (isUndefinedIdentifier(connection)) return true
+    const literal = objectLiteral(connection)
+    return literal !== undefined && literalPropertiesMatch(literal, "url")
+  })
+}
+
 /** Reads the static `dialect` of a Database Definition. A Definition without one uses SQLite. */
 export function readDatabaseDefinitionDialect(file: string): DatabaseDialect {
   const expression = readObjectPropertyValue(readDefinitionObjectBody(file), "dialect")
