@@ -25,6 +25,9 @@ const vercel = vi.hoisted(() => {
     calls: [] as Array<Record<string, unknown>>,
     objects,
     staleReads,
+    resetVersion() {
+      version = 0
+    },
     module: {
       async copy(from: string, to: string, options: Record<string, unknown>) {
         const source = objects.get(toPathname(from))
@@ -93,6 +96,7 @@ describe("media on Vercel Blob", () => {
     vercel.objects.clear()
     vercel.calls.length = 0
     vercel.staleReads.clear()
+    vercel.resetVersion()
   })
 
   it.each(["private", "public"] as const)("deduplicates on a %s store even when the cached hash pointer is stale", async (access) => {
