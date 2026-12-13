@@ -373,7 +373,7 @@
 
   /* An icon-only close button in a dialog or a drawer sits in the top end corner, as in shadcn. */
   :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="drawer-content"])
-    > :is([data-slot="dialog-close"], [data-slot="alert-dialog-close"], [data-slot="drawer-close"])[aria-label]:has(> svg:only-child) {
+    > :is([data-slot="dialog-close"], [data-slot="alert-dialog-close"], [data-slot="drawer-close"])[aria-label]:has(> :is(svg, .iconify, [data-slot$="-icon"]):only-child) {
     position: absolute;
     inset-block-start: calc(var(--ui-spacing) * 3);
     inset-inline-end: calc(var(--ui-spacing) * 3);
@@ -433,7 +433,7 @@
       padding-inline: calc(var(--ui-spacing) * 2.5);
     }
 
-    &[aria-label]:has(> svg:only-child, > [data-slot$="-icon"]:only-child) {
+    &[aria-label]:has(> :is(svg, .iconify, [data-slot$="-icon"]):only-child) {
       &[data-size="xs"] {
         width: calc(var(--ui-spacing) * 6);
       }
@@ -442,6 +442,10 @@
         width: calc(var(--ui-spacing) * 7);
       }
     }
+  }
+
+  [data-slot="input-group"][data-size="sm"] {
+    height: calc(var(--ui-spacing) * 7);
   }
 
   [data-slot="spinner"] {
