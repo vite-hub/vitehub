@@ -115,8 +115,10 @@ to your scripts so later installs refresh types. Vite config resolution and
 builds also refresh the entry. If you set `files`, add `.vitehub/types.d.ts`,
 because `files` replaces the inherited list.
 
-In Nuxt, keep its generated TypeScript config. The ViteHub module adds its
-types during Nuxt prepare.
+In Nuxt, run `pnpm nuxt prepare` and keep the generated TypeScript projects.
+The server project includes request types even when Database is off.
+Check scripts with the Node project and import their helpers explicitly.
+Nitro auto-imports belong to server code.
 
 ## Regenerate after edits
 
