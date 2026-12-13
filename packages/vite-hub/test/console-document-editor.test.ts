@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { flushPromises, shallowMount } from "@vue/test-utils"
+import { flushPromises, mount, shallowMount } from "@vue/test-utils"
 import { defineComponent, h, ref } from "vue"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -875,5 +875,43 @@ describe("Local only edits on the third review", () => {
     expect(toast?.title).not.toContain("published")
     expect(toast?.action?.label).toBe("Open pull request")
     expect(readConsoleLocalDraft(sessionStorage, "posts", "hello")?.version.data).toEqual(privateEdit)
+  })
+})
+
+describe.each(["subtitle", "constructor", "toString", "valueOf"])("Field errors on a field named %s", (name) => {
+  it("keeps saved issues until the field changes and autosaves the first correction", async () => {
+    const named: ConsoleDocumentCollection = { ...collection, schema: { type: "object", properties: { title: { type: "string" }, [name]: { type: "string" }, summary: { type: "string" } } } }
+    const summaryIssue = { field: "summary", message: "Required", path: [] }
+    const invalid: ConsoleDocument = { ...draft, conflict: undefined, data: { title: "My draft" }, issues: [{ field: name, message: "Required", path: [] }, summaryIssue] }
+    const correctedData = { ...invalid.data, [name]: "value" }
+    const client = {
+      ...createConsoleDocumentsClient("", "content"),
+      get: vi.fn(async () => invalid),
+      save: vi.fn(async () => ({ ...saved, data: correctedData, issues: [summaryIssue] })),
+    }
+    const wrapper = mount(ConsoleDocumentEditor, {
+      props: { changes: 0, client, collection: named, documentId: "hello" },
+      global: { stubs: { ...stubs, ConsoleMarkdownEditor: true, RouterLink: true, ConsoleTooltip: { inheritAttrs: false, template: "<slot />" } } },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    const input = () => wrapper.get(`#field-${name}`)
+    expect(input().attributes("aria-invalid")).toBe("true")
+    expect(wrapper.get("#field-summary").attributes("aria-invalid")).toBe("true")
+
+    vi.useFakeTimers()
+    try {
+      await input().setValue("value")
+      expect(input().attributes("aria-invalid")).toBeUndefined()
+      expect(wrapper.get("#field-summary").attributes("aria-invalid")).toBe("true")
+
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(client.save).toHaveBeenCalledExactlyOnceWith("posts", "hello", expect.objectContaining({ data: correctedData }))
+      expect(wrapper.get("#field-summary").attributes("aria-invalid")).toBe("true")
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 })
