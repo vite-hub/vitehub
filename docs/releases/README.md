@@ -1,6 +1,6 @@
 # Release Notes Format
 
-Store curated ViteHub release notes at `docs/releases/vX.Y.Z.md`. The docs build reads these files for the `/releases` page. Adding a file here does not publish a GitHub release. The GitHub release workflow uses curated notes from the verified release commit when available. It falls back to the release PR changelog, then to GitHub-generated notes.
+Store curated ViteHub release notes at `docs/releases/vX.Y.Z.md`. The docs build reads these files for the `/releases` page. Adding a file here does not publish a GitHub release. The weekly release requires valid notes for the version before it tags the merge commit. Publication from a tag without curated notes falls back to the release PR changelog, then to GitHub-generated notes.
 
 ## Frontmatter
 
@@ -59,8 +59,8 @@ node docs/scripts/generate-release-notes.mjs --version v0.12.0 --from v0.11.0 --
 
 With `--codex`, the local Codex CLI uses GPT-6.3 Astra at `xhigh` in a read-only sandbox. It writes the headline, example, highlights and upgrade advice. Git history supplies the detailed entries and breaking changes. Omit `--codex` for a draft from commit titles alone.
 
-For a new release, use its tag and PR number, omit `--to` to read HEAD, and add `--write`. Check the example and migration steps against that version. Run the validator and include the Markdown file in the release commit before tagging. The site and GitHub use the same summary. Updating the file later only changes the site.
+For a new release, use its tag and PR number, omit `--to` to read HEAD, and add `--write`. Check the example and migration steps against that version. Run the validator for the candidate version and submit the Markdown file in a separate PR to `main`. Do not add a commit to the generated release branch. The [release workflow](../../CONTRIBUTING.md#releases) refreshes that branch from `main` and dispatches CI on the updated head. The site and GitHub use the same summary. Updating the file later only changes the site.
 
 ```sh
-node docs/scripts/check-releases.mjs
+node docs/scripts/check-releases.mjs --tag vX.Y.Z
 ```
