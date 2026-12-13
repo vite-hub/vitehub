@@ -312,6 +312,7 @@ export async function forgetConsoleProject(id: string): Promise<void> {
 export async function checkConsoleProjects(): Promise<void> {
   const projects = useState()
   const store = projects.store
+  const teamId = projects.account.value?.teamId
   const opened = projects.gate.value.kind === "ready" ? projects.current.value?.id : undefined
   const pending = projects.projects.value.filter(project => project.id !== opened)
   await Promise.all(pending.map(async (project) => {
@@ -320,7 +321,8 @@ export async function checkConsoleProjects(): Promise<void> {
     const answer = stored ? stored.answer() : probeConsoleProject(targetOf(projects, project))
     const probe = await answer.catch((): ConsoleProjectProbe => ({ kind: "unreachable" }))
     stored?.stop()
-    if (projects !== state || projects.store !== store) return
+    if (projects !== state || reloading || projects.account.value?.teamId !== teamId) return
+    if (projects.store !== store && !projects.projects.value.some(current => current.id === project.id && current.url === project.url)) return
     const status: ConsoleProjectStatus = probe.kind === "ready" ? "ready" : probe.kind === "signed" ? "sign-in" : "unreachable"
     if (projects.statuses.value[project.id] !== status) projects.statuses.value = { ...projects.statuses.value, [project.id]: status }
     if (probe.kind === "ready") rememberConsoleProjectName(project.id, probe.info.name)

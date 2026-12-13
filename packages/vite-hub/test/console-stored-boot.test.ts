@@ -85,6 +85,30 @@ async function firstVisit(app: ReturnType<typeof server>) {
 }
 
 describe("account Console with stored reads", () => {
+  it("shows a switcher check that finishes after the stored account refreshes", async () => {
+    const app = server()
+    await firstVisit(app)
+    app.sent.length = 0
+    app.answers.holdAccount = true
+    app.answers.projectStatus = 502
+    app.answers.projectCode = "CONSOLE_FORWARD_UNREACHABLE"
+    const page = await openPage(app, { pathname: "/home", search: "" })
+    await page.start()
+    const projects = page.session.useConsoleProjects()
+    const list = projects.projects.value
+    const check = page.session.checkConsoleProjects()
+    await vi.waitFor(() => expect(app.sent[0]).toBe("account"))
+    app.release()
+    app.answers.hold = true
+    await vi.waitFor(() => {
+      expect(projects.projects.value).not.toBe(list)
+      expect(app.sent).toEqual(["account", "project.get /p/p-1/_vitehub/rpc"])
+    })
+    app.release()
+    await check
+    expect(projects.statuses.value[linked.id]).toBe("unreachable")
+  })
+
   it("keeps the app list and last check visible while concurrent retries share one request", async () => {
     const app = server()
     const page = await openPage(app, { pathname: "/home", search: "" })
