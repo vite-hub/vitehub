@@ -10,7 +10,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { findNearestFile } from "pkg-types"
-import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
+import { isFlatDefinitionSourceFile, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { addViteHubDevPeerDevHandler, addViteHubDevPeerUpgradeSigner, type ViteHubDevPeerUpgradeServer } from "@vite-hub/internal/dev-peer"
 import { addNuxtVueImports, getResolvedFeatureOptions, resolveNuxtAuthDiscovery, resolveNuxtNitroScanDirs, resolveNuxtServerDirs, resolveViteHubProjectRoot, VITEHUB_APP_BASE_URL, VITEHUB_GENERATED_ROOT, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_NITRO_SCAN_DIRS, VITEHUB_NUXT_AUTH_DISCOVERY, VITEHUB_PREPARE, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS, viteHubGeneratedOwner, type NuxtServerDirOptions, type NuxtVueImportContext, type ViteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
 import { reportViteHubHint, startViteHubHints, VITEHUB_NUXT_HINTS, type ViteHubHintsConfig } from "@vite-hub/internal/hints"
@@ -442,7 +442,7 @@ function restartOnSyncDefinitions(nuxt: NuxtLike, projectRoot: string): void {
   onNuxtBuilderWatch(nuxt, async (event, path) => {
     if (event !== "add" && event !== "unlink" && event !== "addDir" && event !== "unlinkDir") return
     const file = resolve(projectRoot, path)
-    const definition = event.endsWith("Dir") ? folders.includes(file) : folders.includes(dirname(file)) && /\.m?[jt]s$/.test(file) && !file.endsWith(".d.ts")
+    const definition = event.endsWith("Dir") ? folders.includes(file) : folders.includes(dirname(file)) && isFlatDefinitionSourceFile(file)
     if (definition) await nuxt.callHook?.("restart")
   })
 }
