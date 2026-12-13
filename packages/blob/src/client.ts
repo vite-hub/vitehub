@@ -1,6 +1,7 @@
 import { isRecord } from "@vite-hub/internal/object"
 
 import { blobBrowserDiagnostics } from "./browser-diagnostics.ts"
+import { orderedMultipartParts } from "./internal/multipart-parts.ts"
 
 import type { BlobMultipartPart, BlobObject } from "./types.ts"
 
@@ -330,7 +331,7 @@ export function createMultipartUploader(baseURL: string, options: MultipartUploa
       }
       const effectivePartSize = Math.max(partSize, Math.ceil(file.size / 10_000))
       const partCount = Math.max(1, Math.ceil(file.size / effectivePartSize))
-      const parts = new Map<number, BlobMultipartPart>()
+      const parts: BlobMultipartPart[] = []
       let nextPart = 1
       options.onProgress?.(0)
 
@@ -345,18 +346,15 @@ export function createMultipartUploader(baseURL: string, options: MultipartUploa
           if (result.part.partNumber !== partNumber) {
             throw blobBrowserDiagnostics.BLOB_UPLOAD_RESPONSE_INVALID({ partMismatch: true })
           }
-          parts.set(partNumber, result.part)
-          options.onProgress?.(Math.round((parts.size / partCount) * 100))
+          parts.push(result.part)
+          options.onProgress?.(Math.round((parts.length / partCount) * 100))
         }
       }
       await Promise.all(Array.from({ length: Math.min(concurrency, partCount) }, sendParts))
       if (aborted) return undefined
 
-      const orderedParts = Array.from(parts.entries())
-        .sort(([left], [right]) => left - right)
-        .map(([, part]) => part)
       const result = await readJson(await send("complete", uploadPathname, {
-        body: JSON.stringify({ parts: orderedParts }),
+        body: JSON.stringify({ parts: orderedMultipartParts(parts) }),
         headers: { "content-type": "application/json" },
         method: "POST",
         signal: controller.signal,
