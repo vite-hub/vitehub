@@ -52,6 +52,8 @@ export default defineConfig({
 ::::
 :::
 
+In Nuxt, Rate Limit scans the active Nitro server directories in order, including `nitro.scanDirs`. Use `rateLimit: { scanDirs: ["policies"] }` to add a folder. An explicit `rateLimit.projectRoot` selects a separate project instead. Matching policies share one ID. If policies disagree, the error lists both files.
+
 To use Rate Limit on another host, see [Hosts](/docs/rate-limit/hosts).
 
 ::
@@ -78,7 +80,7 @@ export default defineEventHandler(async (event) => {
 - `limit: 2` and `window: '1m'` allow two requests per minute per client.
 - Call the guard before the real work of the route, such as an upload. Then a refused request does no work.
 
-On Node, each `1m` window starts at second 0 of the clock minute. [Rate limiting algorithms](/docs/guides/rate-limiting-algorithms) shows what that means at the edge of a window.
+On Node, each `1m` window starts at second 0 of the clock minute. [Rate limiting algorithms](/docs/rate-limit/algorithms) shows what that means at the edge of a window.
 
 ::
 

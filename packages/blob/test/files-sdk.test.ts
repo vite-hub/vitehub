@@ -1,3 +1,4 @@
+import { memory } from "files-sdk/memory"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createFilesSdkDriver } from "../src/drivers/files-sdk.ts"
@@ -34,31 +35,17 @@ describe("files-sdk driver", () => {
     expect(cancel).toHaveBeenCalledOnce()
   })
 
-  it("encodes folded cursors without Node globals", async () => {
-    class FakeFiles {
-      capabilities = { delimiter: false }
-
-      async list() {
-        return {
-          cursor: "next",
-          items: [
-            { etag: "a", key: "a.txt", lastModified: new Date(), metadata: {}, size: 1, type: "text/plain" },
-            { etag: "b", key: "folder/b.txt", lastModified: new Date(), metadata: {}, size: 1, type: "text/plain" },
-          ],
-        }
-      }
-    }
-
-    const driver = createFilesSdkDriver(
-      { bucket: "bucket", driver: "s3" },
-      async () => ({} as never),
-      FakeFiles as never,
-    )
+  it("round-trips an opaque provider cursor without Node globals", async () => {
+    const cursor = "~vitehub:start~"
+    const list = vi.fn().mockResolvedValueOnce({ cursor, items: [] }).mockResolvedValueOnce({ items: [] })
+    const driver = createFilesSdkDriver({ bucket: "bucket", driver: "s3" }, () => ({ ...memory(), list }))
     vi.stubGlobal("Buffer", undefined)
 
-    await expect(driver.list({ folded: true, limit: 1 })).resolves.toMatchObject({
-      items: [{ pathname: "a.txt" }],
-      })
+    const first = await driver.list({ folded: true, limit: 1 })
+    expect(first.cursor).toBeTruthy()
+    const last = await driver.list({ folded: true, limit: 1, cursor: first.cursor })
+    expect(last.cursor).toBeNull()
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ cursor }))
   })
 
   it("creates the client again on the next call after a failed creation", async () => {
