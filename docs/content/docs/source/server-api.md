@@ -100,10 +100,11 @@ import { splitSource, glob, useSource } from 'vite-hub/source'
 
 export const sections = splitSource({
   source: glob({ cwd: 'docs', include: '**/*.md' }),
-  split: file => String(file.content)
-    .split(/^## /m)
-    .slice(1)
-    .map(section => ({ key: section.slice(0, section.indexOf('\n')), content: section })),
+  split(file) {
+    const text = typeof file.content === 'string' ? file.content : new TextDecoder().decode(file.content)
+    return text.split(/^## /m).slice(1)
+      .map(section => ({ key: section.split('\n', 1)[0]!.trim(), content: section }))
+  },
 })
 
 const reader = useSource(sections)
@@ -112,7 +113,7 @@ await reader.keys()
 await reader.read('guide.md#Usage')
 ```
 
-Content, Workspaces, and `useSource()` accept a split Source. A part without `path` keeps the parent's. `get()` reads only that part's parent; `keys()` and `items()` read all parents. Part keys must be unique per parent and without `#`.
+Content, Workspaces, and `useSource()` accept a split Source. A part without `path` keeps the parent's. `get()` reads only that part's parent. `keys()` and `items()` list parts across all parents. Each reader reuses the parts it has already split, so a `read()` after `keys()` does not fetch the file again. Open a new reader to pick up file edits. Part keys must be unique per parent and without `#`.
 
 ## Cache a Source reader
 
