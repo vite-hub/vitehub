@@ -408,3 +408,34 @@ describe("events in a D1 batch", () => {
     expect(await events.emit("note.saved", { note: "duplicate" }, { key: "key" })).toMatchObject({ duplicate: true, id: first.id })
   })
 })
+
+it("stages all listeners only when the previous SQLite write changed one row (#6874)", async () => {
+  const { db, events, outbox, run } = await open(sqlite)
+  const raw = db as unknown as { run: (query: ReturnType<typeof sql>) => unknown }
+  const seen: string[] = []
+  installEventListeners({
+    first: on("forms.submit", ({ listener }) => { seen.push(listener) }),
+    second: on("forms.submit", ({ listener }) => { seen.push(listener) }),
+  })
+  installEventsSeam(() => events, database => database === db)
+  const stage = () => stageHubEvent("forms.submit", { form: "contact", submission: "s1" }, { key: "s1", database: db, ifChanged: true })
+  const batch = async (write: ReturnType<typeof sql>) => db.batch!([raw.run(write), ...(await stage()).statements])
+  await batch(sql`UPDATE notes SET title = 'sent' WHERE title = 'reserved' RETURNING title`)
+  expect(seen).toEqual([])
+  expect(await outbox.list({ namespace: "vitehub-event-keys" })).toEqual([])
+  await run(sql`CREATE UNIQUE INDEX unique_title ON notes (title)`)
+  await run(sql`INSERT INTO notes VALUES ('reserved')`)
+  await expect(db.batch!([
+    raw.run(sql`UPDATE notes SET title = 'sent' RETURNING title`),
+    ...(await stage()).statements,
+    raw.run(sql`INSERT INTO missing VALUES ('fail')`),
+  ])).rejects.toThrow()
+  expect(await run(sql`SELECT title FROM notes`)).toEqual([{ title: "reserved" }])
+  expect(await events.deliveries()).toEqual([])
+  await batch(sql`UPDATE notes SET title = 'sent' WHERE title = 'reserved' RETURNING title`)
+  expect(seen.sort()).toEqual(["first", "second"])
+  await events.sweep({ now: Date.now() + 8 * 86_400_000 })
+  await batch(sql`INSERT INTO notes VALUES ('sent') ON CONFLICT DO NOTHING RETURNING title`)
+  expect(await events.deliveries()).toEqual([])
+  expect(await outbox.list({ namespace: "vitehub-event-keys" })).toEqual([])
+})

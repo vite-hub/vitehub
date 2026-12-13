@@ -19,6 +19,7 @@ import { logFailure } from "@vite-hub/internal/runtime/request-log"
 
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 
+import type { HubEventStageOptions } from "@vite-hub/runtime/internal/hub-events"
 import type { HubEventName, HubEvents } from "../events.ts"
 import type { IdempotencyDatabase } from "./idempotency.ts"
 import type { Outbox, OutboxEntry, OutboxMessage } from "./outbox.ts"
@@ -295,8 +296,8 @@ export function createEvents(db: EventDatabase, outbox: Outbox, { listenerTimeou
     return await Reflect.apply(transactionMethod, db, [callback])
   }
 
-  async function statements(event: StoredEvent, messages: OutboxMessage[], marker: OutboxMessage | undefined) {
-    const group = marker && await outbox.statement(marker, () => {}, { id: event.id })
+  async function statements(event: StoredEvent, messages: OutboxMessage[], marker: OutboxMessage | undefined, ifChanged = false) {
+    const group = marker && await outbox.statement(marker, () => {}, { id: event.id, ifChanged })
     const deliveries = []
     for (const message of messages) deliveries.push(await outbox.statement(message, deliver, group ? { requires: group.id } : undefined))
     return group ? [group, ...deliveries] : deliveries
@@ -327,10 +328,10 @@ export function createEvents(db: EventDatabase, outbox: Outbox, { listenerTimeou
       const [saved] = marker ? await outbox.list({ keyFamily: marker.idempotencyKey, namespace: markerNamespace, topic: markerTopic, limit: 1 }) : []
       return { duplicate: saved !== undefined && saved.id !== id, id: saved?.id ?? id, listeners }
     },
-    async stage(name: string, data: unknown, { key }: Pick<EmitOptions, "key"> = {}): Promise<StagedEvent> {
+    async stage(name: string, data: unknown, { key, ifChanged }: HubEventStageOptions = {}): Promise<StagedEvent> {
       const event = newEvent(name, data, key)
       const messages = messagesFor(event, listenersOf(name))
-      const staged = messages.length ? await statements(event, messages, key === undefined ? undefined : await markerMessage(name, key)) : []
+      const staged = messages.length ? await statements(event, messages, key === undefined ? undefined : await markerMessage(name, key), ifChanged) : []
       // SAFETY: `outbox.statement()` builds each statement with `run()` or `execute()` of the Default Database, a Drizzle batch item.
       return { id: event.id, statements: staged.map(item => item.statement as EventBatchStatement) }
     },
