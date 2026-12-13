@@ -3,7 +3,7 @@ title: Test an Agent
 description: Check an Agent with unit tests, Evals, and a local run before you deploy.
 navigation.title: Test an Agent
 navigation.order: 51
-navigation.group: Inspect and evaluate
+navigation.group: Operate
 icon: i-lucide-test-tube
 navigation.kind: Guide
 ---
