@@ -147,7 +147,7 @@ describe("the member and invitation operations", () => {
     })
 
     const keyOf = (accountWide: boolean, person: Person, teamId: string, roles: string[], projectIds: string[] | null = null) =>
-      ({ accountWide, expiresAt: Date.now() + 1000, keyId: "k1", projectIds, roles, teamId, teamName: "Acme", user: { email: `${person}@example.com`, id: person, name: person } })
+      ({ accountWide, expiresAt: Date.now() + 1000, keyId: "k1", projectIds, roles, teamId, teamName: "Acme", user: { email: `${person}@example.com`, emailVerified: true, id: person, name: person } })
     const withKey = (name: string, input: Record<string, unknown>, key: ReturnType<typeof keyOf>) => refusal(runConsoleOperation(name, input, { identity: { key }, request, surface: "cli" }))
 
     it("a key made in the Console reads its team but writes nothing and reaches no other team", async () => {

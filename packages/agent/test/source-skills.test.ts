@@ -231,6 +231,34 @@ describe("Source Skills", () => {
     expect(skills.has("hidden")).toBe(false)
   })
 
+  it("keeps a bundled Skill when the declared mount has no manifest", async () => {
+    const root = await tempRoot()
+    const mount = ".agents/skills/review"
+    await writeFiles(root, { [`${mount}/notes.md`]: "Partial", "checkout/README.md": "" })
+    const skills = await selectProviderSkills({
+      colocated: { review: { content: "# Bundled review", workspacePath: `${mount}/SKILL.md` } },
+      cwd: join(root, "checkout"),
+      provider: "codex",
+      sources: sourceSkillMounts({ review: { source: repository({}), mount, materialize: "none" } }),
+      workspaceRoot: root,
+    })
+    expect(skills.get("review")).toEqual({ files: new Map([["SKILL.md", "# Bundled review"]]) })
+  })
+
+  it("uses the explicitly mounted Skill instead of a bundled copy in a nested checkout", async () => {
+    const root = await tempRoot()
+    const mount = ".agents/skills/review"
+    await writeFiles(root, { [`${mount}/SKILL.md`]: "# Pinned review\n", "checkout/README.md": "" })
+    const skills = await selectProviderSkills({
+      colocated: { review: { content: "# Bundled review\n", workspacePath: `${mount}/SKILL.md` } },
+      cwd: join(root, "checkout"),
+      provider: "codex",
+      sources: sourceSkillMounts({ review: { source: repository({}), mount } }),
+      workspaceRoot: root,
+    })
+    expect(skills.get("review")).toEqual({ directory: join(root, mount) })
+  })
+
   it("gives the provider Source Skills after Agent Skills, in Source declaration order", async () => {
     const root = await tempRoot()
     await writeFiles(root, {
