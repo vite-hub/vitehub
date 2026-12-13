@@ -982,7 +982,8 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
 
   async function connectionDocs(name: string, loaded: ConnectionDefinition): Promise<{ docs?: string }> {
     const separator = name.lastIndexOf(":")
-    const colocated = options.docs?.[name] ?? (separator > 0 ? options.docs?.[name.slice(0, separator)] : undefined)
+    const read = (key: string) => options.docs && Object.hasOwn(options.docs, key) ? options.docs[key] : undefined
+    const colocated = read(name) ?? (separator > 0 ? read(name.slice(0, separator)) : undefined)
     const docs = loaded.docs ?? (typeof colocated === "function" ? await colocated() : colocated)
     return docs?.trim() ? { docs } : {}
   }

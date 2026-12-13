@@ -1,8 +1,8 @@
 import { createRenderer, ref, ssrContextKey } from "vue"
 import { expect, it, vi } from "vitest"
 
-const mocks = vi.hoisted(() => ({ request: vi.fn() }))
-vi.mock("../src/console/runtime/client/request", () => ({ requestConsole: mocks.request }))
+import { stubConsoleRpc } from "./support/console-fetch.ts"
+
 vi.mock("@vueuse/core", async importOriginal => ({ ...await importOriginal<typeof import("@vueuse/core")>(), useMediaQuery: () => ref(true) }))
 
 import Logs from "../src/console/runtime/components/console-logs.vue"
@@ -21,8 +21,8 @@ const page = (...ids: string[]) => ({
 })
 
 it("keeps an open event in the phone drawer when a poll pushes it out of the list", async () => {
-  mocks.request.mockResolvedValueOnce(page("e3", "e2", "e1")).mockResolvedValueOnce(page("e5", "e4", "e3"))
-  const app = renderer.createApp({ ...Logs, render: () => null }, { logsBase: "/logs", sectionsBase: "/sections" })
+  const calls = stubConsoleRpc({ ok: true, value: page("e3", "e2", "e1") }, { ok: true, value: page("e5", "e4", "e3") })
+  const app = renderer.createApp({ ...Logs, render: () => null }, { logsBase: "/_vitehub/api/logs", sectionsBase: "/_vitehub/api/sections" })
   app.provide(ssrContextKey, {})
   try {
     const instance = app.mount({})
@@ -32,6 +32,7 @@ it("keeps an open event in the phone drawer when a poll pushes it out of the lis
     expect(state.detailOpen).toBe(true)
 
     await state.load()
+    expect(calls.map(call => call.operation)).toEqual(["logs.list", "logs.list"])
 
     expect(state.entries.map(entry => entry.id)).toEqual(["e5", "e4", "e3"])
     expect(state.detailOpen).toBe(true)
