@@ -5,7 +5,7 @@
  */
 import { Worker } from "node:worker_threads"
 
-import { resolveNuxtServerDirs, resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { resolveNuxtNitroScanDirs, resolveNuxtServerDirs, resolveViteHubProjectRoot, VITEHUB_NITRO_SCAN_DIRS, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 
 import { hasConfig, resolveNuxtKitUrl } from "./cli-config.ts"
 
@@ -20,6 +20,7 @@ const configWorker = new URL(`data:text/javascript,${encodeURIComponent(`
   const options = await loadNuxtConfig({ cwd: workerData.root, envName: "production" })
   parentPort.postMessage({
     ...directoryOptions(options),
+    nitro: options.nitro && (({ rootDir, serverDir, scanDirs }) => ({ rootDir, serverDir, scanDirs }))(options.nitro),
     _layers: options._layers?.map(({ cwd, config }) => ({ cwd, config: config && directoryOptions(config) })),
   })
 `)}`)
@@ -30,7 +31,7 @@ async function loadNuxtDirectoryOptions(root: string) {
     workerData: { root, kitUrl: resolveNuxtKitUrl(root) },
   })
   try {
-    return await new Promise<NuxtServerDirOptions>((resolve, reject) => {
+    return await new Promise<NuxtServerDirOptions & { nitro?: Record<string, unknown> }>((resolve, reject) => {
       worker.once("message", resolve)
       worker.once("error", reject)
       worker.once("exit", code => reject(new Error(`Nuxt config worker exited before resolving layers (code ${code}).`)))
@@ -51,8 +52,11 @@ export function nuxtLayersPlugin(): Plugin {
         if (Reflect.get(config, VITEHUB_PROJECT_ROOT) || Reflect.get(config, VITEHUB_SERVER_DIRS)) return
         const root = resolveViteHubProjectRoot(config.root ?? process.cwd())
         if (!hasConfig(root, "nuxt")) return
-        const serverDirs = resolveNuxtServerDirs(await loadNuxtDirectoryOptions(root))
+        const options = await loadNuxtDirectoryOptions(root)
+        const serverDirs = resolveNuxtServerDirs(options)
         if (serverDirs) Reflect.set(config, VITEHUB_SERVER_DIRS, serverDirs)
+        const nitroScanDirs = resolveNuxtNitroScanDirs(options)
+        if (nitroScanDirs) Reflect.set(config, VITEHUB_NITRO_SCAN_DIRS, nitroScanDirs)
       },
     },
   }

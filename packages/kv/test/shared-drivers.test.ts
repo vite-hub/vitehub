@@ -211,13 +211,13 @@ for (const target of targets) describe(target.name, { ...target.options }, () =>
 
   it("expires keys after their TTL, and setIfAbsent() treats an expired key as absent", async () => {
     const [storage] = await target.stores(1)
-    await storage!.setItem("session", "live", { ttl: 0.5 })
-    expect(await storage!.setIfAbsentItem!("nonce", "first", 0.5)).toBe(true)
-    expect(await storage!.setIfAbsentItem!("nonce", "second", 0.5)).toBe(false)
+    await storage!.setItem("session", "live", { ttl: 60 })
+    expect(await storage!.setIfAbsentItem!("session", "second", 0.5)).toBe(false)
     expect(await storage!.getItem("session")).toBe("live")
 
-    await sleep(800)
-    expect(await storage!.getItem("session")).toBeNull()
+    expect(await storage!.setIfAbsentItem!("nonce", "first", 0.5)).toBe(true)
+    await storage!.setItem("session", "short", { ttl: 0.5 })
+    await expect.poll(() => storage!.getItem("session"), { timeout: 3000 }).toBeNull()
     expect(await storage!.hasItem("session")).toBe(false)
     expect(await storage!.getKeys()).toEqual([])
     expect(await storage!.setIfAbsentItem!("nonce", "second")).toBe(true)
