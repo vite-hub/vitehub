@@ -166,7 +166,7 @@ describe("harness gateway environments", () => {
 
   it("configures Antigravity with Gemini API key auth through google() and custom gemini gateways", async () => {
     const direct = await resolveAgentDriverGateway(google({ apiKey: secret }), "antigravity", context, { model: "gemini-4-neon" })
-    expect(direct.environment).toEqual({ GEMINI_API_KEY: secret })
+    expect(direct.environment).toEqual({ GEMINI_API_KEY: secret, GOOGLE_GEMINI_BASE_URL: "https://generativelanguage.googleapis.com" })
     expect(direct.providerSettings).toEqual({ authMethod: "gemini-api-key", apiKey: secret })
     expect(withAgentDriverGatewayModel("antigravity", direct, "gemini-4-neon", { binaryPath: "/usr/local/bin/agy" })).toEqual({
       binaryPath: "/usr/local/bin/agy",

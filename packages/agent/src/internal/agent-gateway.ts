@@ -18,6 +18,7 @@ const gatewayProviderId = "vitehub"
 const codexGatewayStreamRetries = 10
 
 export interface ResolvedAgentDriverGateway {
+  ownedEnv?: readonly string[]
   /** Runtime-only grant. Never forward this object to the provider process. */
   chatgpt?: ChatGPTCredential
   /** Values for the provider process. Every value is a secret. */
@@ -221,7 +222,7 @@ function antigravityGateway({ apiKey, baseURL, headers }: AiGatewayResolvedRoute
   return {
     environment: {
       GEMINI_API_KEY: apiKey,
-      ...(baseURL === "https://generativelanguage.googleapis.com" ? {} : { GOOGLE_GEMINI_BASE_URL: baseURL }),
+      GOOGLE_GEMINI_BASE_URL: baseURL,
     },
     home: { env: antigravityHomeEnv, files: {} },
     providerSettings: { authMethod: "gemini-api-key", apiKey },
@@ -283,7 +284,11 @@ export async function resolveAgentDriverGateway(
       case "kimi-config": return kimiGateway(gateway, route, options.model)
     }
   })()
-  return route.keyLabel ? { ...resolved, keyLabel: route.keyLabel, pooledApiKey: route.apiKey } : resolved
+  return {
+    ...resolved,
+    ownedEnv: profile.gateway.ownedEnv,
+    ...(route.keyLabel ? { keyLabel: route.keyLabel, pooledApiKey: route.apiKey } : {}),
+  }
 }
 
 /** Write the gateway configuration folder to `directory` and name it in the gateway environment. */
@@ -304,12 +309,13 @@ export function withAgentDriverGatewayEnvironment<T extends Record<string, strin
   options: { auxiliary?: boolean } = {},
 ): T | Record<string, string | undefined> | undefined {
   if (!gateway) return environment
-  const owned = [
+  const owned = new Set([
     ...Object.keys(gateway.environment),
-    ...(gateway.home && !Object.hasOwn(gateway.environment, gateway.home.env) ? [gateway.home.env] : []),
+    ...(gateway.ownedEnv?.filter(name => !(options.auxiliary && name === "T3CODE_CODEX_LAUNCH_ARGS")) ?? []),
+    ...(gateway.home ? [gateway.home.env] : []),
     ...(gateway.launchArgs && !options.auxiliary ? ["T3CODE_CODEX_LAUNCH_ARGS"] : []),
-  ]
-  const conflicts = owned.filter(name => environment?.[name] !== undefined)
+  ])
+  const conflicts = [...owned].filter(name => environment?.[name] !== undefined)
   if (conflicts.length) {
     throw agentDiagnostics.AGENT_R0979({ message: `[vitehub] driver.gateway sets ${conflicts.join(", ")}. Remove ${conflicts.length === 1 ? "it" : "them"} from driver.env.` })
   }

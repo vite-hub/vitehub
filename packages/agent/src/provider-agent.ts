@@ -29,7 +29,7 @@ import { once } from "node:events"
 import { constants } from "node:fs"
 import { chmod, mkdir, mkdtemp, lstat, open, readFile, readlink, readdir, rename, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
-import { hostname, tmpdir } from "node:os"
+import { homedir, hostname, tmpdir } from "node:os"
 import { basename, delimiter, dirname, extname, join, posix, relative, resolve } from "node:path"
 
 import { isViteHubBearerSecretEqual } from "@vite-hub/internal/secret"
@@ -343,6 +343,18 @@ function providerEnvironment(env: Record<string, string | undefined> | undefined
     return typeof process.env[key] === "string" ? [[key, process.env[key]]] : []
   }))
   return Object.fromEntries(Object.entries({ ...host, ...env }).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
+}
+
+function preserveAntigravityInstallPath(environment: Record<string, string>): void {
+  const windows = process.platform === "win32"
+  const pathKey = windows ? Object.keys(environment).findLast(key => key.toUpperCase() === "PATH") : "PATH"
+  if (!pathKey || environment[pathKey] === undefined) return
+  const directory = windows
+    ? join(process.env.LOCALAPPDATA?.trim() || join(process.env.USERPROFILE?.trim() || homedir(), "AppData", "Local"), "agy", "bin")
+    : join(process.env.HOME?.trim() || homedir(), ".local", "bin")
+  if (!environment[pathKey].split(delimiter).includes(directory)) {
+    environment[pathKey] = [environment[pathKey], directory].filter(Boolean).join(delimiter)
+  }
 }
 
 /** The NDJSON file in the invocation's private root where the provider runtime appends a session line and then every event. */
@@ -1190,6 +1202,18 @@ const providerStatusCache = new WeakMap<object, Map<string, AgentProviderStatus>
 const providerRequirementScript = 'for command do command -v "$command" >/dev/null 2>&1 || printf "%s\\n" "$command"; done'
 const providerRequirementPrelude = 'count=$1; prefix=$2; shift 2; missing=""; while [ "$count" -gt 0 ]; do command -v "$1" >/dev/null 2>&1 || missing="$missing,$1"; shift; count=$((count - 1)); done; printf "%s%s\\n" "$prefix" "$missing" >&2; exec "$@"'
 
+async function checkAntigravityRunner(launcher: string, cwd: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<boolean> {
+  const timeout = AbortSignal.timeout(10_000)
+  const available = await new Promise<boolean>((resolve) => {
+    let failed = false
+    const child = spawn(launcher, ["--version"], { cwd, env, signal: signal ? AbortSignal.any([signal, timeout]) : timeout, stdio: "ignore" })
+    child.once("error", () => { failed = true })
+    child.once("close", code => resolve(!failed && code === 0))
+  })
+  signal?.throwIfAborted()
+  return available
+}
+
 function providerToolchainCommandsFor(options: ProviderAgentAdapterOptions): ReadonlySet<string> {
   if (options.toolchain === undefined) return new Set()
   const commands = new Set(["node", "npm", "npx"])
@@ -1359,6 +1383,7 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
       ...(!home ? inheritedHomeEnvironment(options.provider) : {}),
       ...overrides,
     })
+    if (options.provider === "antigravity" && gateway?.home && options.launch === undefined) preserveAntigravityInstallPath(environment)
     const launchSecretEnvironmentKeys = providerSecretEnvironmentKeys(overrides, [])
     const credentialSecrets = await codexCredentialSecrets(home?.homePath)
     const launchArgs = [options.providerSettings?.launchArgs, gateway?.launchArgs, ...(home ? ['-c "cli_auth_credentials_store=\\"file\\""'] : [])].filter(Boolean).join(" ")
@@ -1388,6 +1413,17 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
       const launcher = await materializeProviderLauncher(options.provider, root, providerLaunch, launchSecretEnvironmentKeys, launchDiagnosticSecrets, root, requirementCapture)
       binaryPath = launcher.path
       launchDiagnosticPath = launcher.diagnosticPath
+      if (options.provider === "antigravity" && gateway && !await checkAntigravityRunner(launcher.path, root, environment, signal)) {
+        const failure = await providerLaunchFailure(launchDiagnosticPath, environment, launchSecretEnvironmentKeys, launchDiagnosticSecrets, undefined)
+        const stderr = failure?.details?.stderr
+        const missingCommands = requirementCapture && await capturedProviderRequirements(requirementCapture)
+        return {
+          agent: context.agentIdentity?.name ?? "agent", provider: options.provider,
+          checkedAt: new Date().toISOString(), stale: false, installed: false, readiness: "unavailable",
+          ...(missingCommands === undefined ? {} : { missingCommands }),
+          reason: `Provider executable is unavailable on the configured runner.${typeof stderr === "string" && stderr ? ` Launch stderr: ${stderr.slice(-providerStatusStderrMaxLength)}` : ""}`,
+        }
+      }
     }
     signal?.throwIfAborted()
     let missingCommands = options.launch === undefined
@@ -3210,6 +3246,7 @@ async function startProviderDriver<
       ? { PATH: `${[capabilityEnvironment?.PATH, ...toolchainPath].filter(Boolean).join(delimiter)}${delimiter}${providerEnvironmentOverrides?.PATH || process.env.PATH || ""}` }
       : {}),
   })
+  if (options.provider === "antigravity" && gateway?.home && options.launch === undefined) preserveAntigravityInstallPath(state.providerRuntimeEnvironment)
   if (emulatedCodexHome) state.providerRuntimeEnvironment.CODEX_HOME = emulatedCodexHome
   const nativeUnattendedTools = options.provider === "codex" && options.permissions === "allow-edits-unattended" && Object.keys(context.tools || {}).length > 0
   const providerAgentTools = context.tools ? withAgentToolExecutionBudget(context.tools, context.executionBudget) : context.tools
