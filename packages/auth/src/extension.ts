@@ -61,9 +61,9 @@ function sameAttribute(left: unknown, right: unknown): boolean {
 
 export const authCoreModels = ["user", "session", "account", "verification"] as const
 
-export function effectiveFieldAttributes(attributes: object): Record<string, unknown> {
+export function effectiveFieldAttributes(attributes: object, requiredByDefault = false): Record<string, unknown> {
   const resolved: Record<string, unknown> = { ...attributes }
-  for (const [key, fallback] of Object.entries({ required: false, unique: false, index: false, bigint: false, returned: true, input: true })) resolved[key] ??= fallback
+  for (const [key, fallback] of Object.entries({ required: requiredByDefault, unique: false, index: false, bigint: false, returned: true, input: true })) resolved[key] ??= fallback
   return resolved
 }
 
@@ -78,13 +78,13 @@ export interface AuthFieldDeclaration<TField extends object = object> {
 /** The fields of each model, with the first declaration of each. A later declaration must have the same attributes. */
 export function mergeFieldDeclarations<TField extends object>(declarations: readonly AuthFieldDeclaration<TField>[], compare: (left: TField, right: TField) => string[] = differentFieldAttributes): Record<string, Record<string, TField>> {
   const first = new Map<string, AuthFieldDeclaration<TField>>()
-  const merged: Record<string, Record<string, TField>> = {}
+  const merged: Record<string, Record<string, TField>> = Object.create(null)
   for (const declaration of declarations) {
     const key = `${declaration.model}.${declaration.field}`
     const existing = first.get(key)
     if (!existing) {
       first.set(key, declaration)
-      ;(merged[declaration.model] ??= {})[declaration.field] = declaration.attributes
+      ;(merged[declaration.model] ??= Object.create(null))[declaration.field] = declaration.attributes
       continue
     }
     const attributes = compare(existing.attributes, declaration.attributes)
@@ -107,7 +107,7 @@ function pluginFields(file: string, options: MergeableOptions): AuthFieldDeclara
     return authCoreModels.flatMap(model => {
       const table = schema[model]
       if (!isRecord(table) || !isRecord(table.fields)) return []
-      return Object.entries(table.fields).flatMap(([field, attributes]) => isRecord(attributes) ? [{ model, field, file, attributes }] : [])
+      return Object.entries(table.fields).flatMap(([field, attributes]) => isRecord(attributes) ? [{ model, field, file, attributes: effectiveFieldAttributes(attributes, true) }] : [])
     })
   })
 }
