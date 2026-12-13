@@ -537,9 +537,10 @@ async function installNitroLocalDatabaseRuntime(
   const loadedContributionsByDatabase = new Map<string, Set<CollectedDatabaseContribution>>()
   for (const definition of runtime.definitions) {
     const sourceSchemas = await loadDefinitionSchemas(definition, tableNameOptions)
-    const parts = [{ schema: mergeLoadedSchemas(sourceSchemas), owner: `Database Definition ${definition.handler}` }]
+    const contributions = runtime.tableContributionsByDatabase[definition.name] ?? []
+    const parts = [{ schema: mergeLoadedSchemas(sourceSchemas, contributions), owner: `Database Definition ${definition.handler}` }]
     const loadedContributions = new Set<CollectedDatabaseContribution>()
-    for (const contribution of runtime.tableContributionsByDatabase[definition.name] ?? []) {
+    for (const contribution of contributions) {
       const schema = await loadContributedDatabaseSchema(contribution, file, tableNameOptions)
       if (schema.loaded) loadedContributions.add(contribution)
       parts.push({ schema, owner: `contributed tables ${describeDatabaseContribution(contribution)}` })
