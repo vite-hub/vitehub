@@ -6,7 +6,7 @@ import * as Y from "yjs"
 
 import { resolveRealtimeApplicationPath } from "./application-path.ts"
 import { keepRealtimeSocketAlive } from "./keepalive.ts"
-import { showPeersAfterReconnect } from "./reconnect.ts"
+import { onRoomStatus, showPeersAfterReconnect } from "./reconnect.ts"
 import { readRealtimeStatus, realtimeDocumentLayout } from "./layout.ts"
 import { createRealtimeIdentity, getRealtimePeople } from "./presence.ts"
 import {
@@ -158,10 +158,7 @@ export function connectRealtimeRoom(definition: string, documentId: string, opti
     current.awareness.on("change", emit)
     document.getMap(realtimeDocumentLayout.status).observe(emit)
     current.on("sync", emit)
-    current.on("status", emit)
-    current.on("connection-close", () => {
-      if (current.wsconnecting) queueMicrotask(emit)
-    })
+    onRoomStatus(current, emit)
   }
   connect()
 
