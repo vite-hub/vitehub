@@ -35,6 +35,7 @@ export interface LoadedDatabaseSchema {
   tableNames: string[]
   /** SQL name of each table or view key. Empty when the schema did not load. */
   sqlNames: Map<string, string>
+  columnKeys?: Map<string, string[]>
 }
 
 /** Reject duplicate schema keys or SQL table names before schemas are merged. */
@@ -62,7 +63,7 @@ function errorMessage(error: unknown) {
 type DrizzleSchemaTools = Awaited<ReturnType<typeof importDrizzleSchemaTools>>
 
 async function importDrizzleSchemaTools() {
-  const [{ getTableName, is, Table, View }, { getViewConfig, SQLiteView }] = await Promise.all([
+  const [{ getTableColumns, getTableName, is, Table, View }, { getViewConfig, SQLiteView }] = await Promise.all([
     import("drizzle-orm"),
     import("drizzle-orm/sqlite-core"),
   ])
@@ -71,7 +72,8 @@ async function importDrizzleSchemaTools() {
     if (is(value, Table)) return getTableName(value)
     if (is(value, SQLiteView)) return getViewConfig(value).name
   }
-  return { isTableOrView, sqlName }
+  const columnKeys = (value: unknown) => is(value, Table) ? Object.keys(getTableColumns(value)) : []
+  return { columnKeys, isTableOrView, sqlName }
 }
 
 let drizzleSchemaTools: Promise<DrizzleSchemaTools> | undefined
@@ -85,14 +87,14 @@ function loadDrizzleSchemaTools() {
 }
 
 async function describeSchema(schema: Record<string, unknown>): Promise<LoadedDatabaseSchema> {
-  const { isTableOrView, sqlName } = await loadDrizzleSchemaTools()
+  const { columnKeys, isTableOrView, sqlName } = await loadDrizzleSchemaTools()
   const keys = Object.keys(schema)
   const tableNames = keys.filter(key => isTableOrView(schema[key]))
   const sqlNames = new Map(tableNames.flatMap((key) => {
     const name = sqlName(schema[key])
     return name ? [[key, name] as const] : []
   }))
-  return { keys, loaded: true, sqlNames, tableNames }
+  return { keys, loaded: true, sqlNames, tableNames, columnKeys: new Map(tableNames.map(key => [key, columnKeys(schema[key])])) }
 }
 
 async function createLoader(parent: string, alias: Record<string, string> | undefined) {
@@ -155,7 +157,14 @@ export function loadDefinitionSchemas(
 }
 
 /** Merges schema sources in order. A later source wins a key. */
-export function mergeLoadedSchemas(schemas: readonly LoadedDatabaseSchema[]): LoadedDatabaseSchema {
+export function mergeLoadedSchemas(schemas: readonly LoadedDatabaseSchema[], contributions: readonly CollectedDatabaseContribution[]): LoadedDatabaseSchema {
+  if (contributions.some(entry => entry.validateAppTables) && schemas.every(schema => schema.loaded)) {
+    const columns = new Map<string, string[]>()
+    for (const schema of schemas) {
+      for (const key of schema.keys) columns.set(key, schema.columnKeys?.get(key) ?? [])
+    }
+    for (const contribution of contributions) contribution.validateAppTables?.(columns)
+  }
   if (schemas.length === 1) return schemas[0]!
   const owners = new Map<string, LoadedDatabaseSchema>()
   for (const schema of schemas) {
