@@ -114,10 +114,6 @@ An Email option uses `env.provider()`. Email reads its options synchronously, so
 
 Set `email.outbox` to `false`, or to `{ limit }` with an integer `limit` from 1 to 1000. A dev send stays in the outbox unless you set `email.development` or `email.remote: true`.
 
-### EMAIL_DEVELOPMENT_CONFLICT
-
-Use `email.development` with the outbox enabled. Remove `remote: true` to send through the development provider, or remove `development` to use the deployed provider.
-
 ### EMAIL_INVALID_REMOTE
 
 `email.remote` must be a boolean. Set `remote: true` to send `vite dev` email through the provider, or remove it to keep dev sends in the outbox.

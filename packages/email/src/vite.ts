@@ -16,7 +16,7 @@ import { bundleEsmEntry } from "@vite-hub/internal/build/rolldown"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { mergeNitroExternal } from "@vite-hub/internal/nitro-kit"
 import { assertNoBindingsInCode, inferMarkdownTemplateDataType } from "@vite-hub/markdown-template/internal/vite"
-import { contributeServerEnv, createNoExternalAddition, isServerEnvironment, resolveViteHubGeneratedRoot, resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { contributeServerEnv, createNoExternalAddition, hasNitroConfigContext, isServerEnvironment, resolveViteHubGeneratedRoot, resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { resolveHost } from "@vite-hub/internal/hosting"
 import { isRecord } from "@vite-hub/internal/object"
 import { isPathInside } from "@vite-hub/internal/paths"
@@ -118,8 +118,8 @@ export interface EmailVitePluginAPI {
 }
 
 interface EmailNitroHost {
-  hooks: { hook: (name: "compiled", callback: () => Promise<void>) => void }
-  options: { output: { serverDir: string } }
+  hooks: { hook: (name: "build:before" | "compiled", callback: () => Promise<void>) => void }
+  options: { devServer?: { runner?: string }, output: { serverDir: string } }
 }
 
 export type EmailVitePlugin = Plugin & {
@@ -534,6 +534,8 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
   let cloudflare = false
   let vercel = false
   let addedEmailBinding = false
+  let waitForNitroRunner = false
+  let generateForNitro: (() => Promise<void>) | undefined
   let definition: GeneratedEmailDefinition | undefined
   let serverDirs: string[] | undefined
   let templatesRoots = [resolve(process.cwd(), "server", "emails")]
@@ -603,10 +605,29 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
   const nitroModule: EmailVitePlugin["nitro"] = {
     name: "@vite-hub/email/cloudflare-binding",
     setup(nitro) {
+      if (waitForNitroRunner) nitro.hooks.hook("build:before", async () => {
+        cloudflare = (nitro.options.devServer?.runner || process.env.NITRO_DEV_RUNNER) === "miniflare"
+        validateProviderHost()
+        if (cloudflare) {
+          const config: Record<string, unknown> = { nitro: nitro.options }
+          if (configureNitroCloudflareWorkers(config, provider.definition.driver === "cloudflare")) addedEmailBinding = true
+          Object.assign(nitro.options, config.nitro)
+        }
+        waitForNitroRunner = false
+        await generateForNitro?.()
+        generateForNitro = undefined
+      })
       nitro.hooks.hook("compiled", async () => {
         if (addedEmailBinding) await collapseWranglerConfigFile(nitro.options.output.serverDir, { specs: sendEmailEntrySpecs })
       })
     },
+  }
+  const validateProviderHost = () => {
+    const { driver } = provider.definition
+    if (driver === "cloudflare" && !cloudflare && (command === "build" || deliverInDev)) {
+      throw emailErrorDiagnostics.EMAIL_HOST_UNSUPPORTED({ driver })
+    }
+    if (driver === "smtp" && cloudflare) throw emailErrorDiagnostics.EMAIL_HOST_UNSUPPORTED({ driver })
   }
 
   return {
@@ -646,15 +667,13 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
       provider = development ? configuredDefinition(development, "email.development.options") : deployed
       const configured = provider.definition
       const cloudflareEmail = configured.driver === "cloudflare"
-      const hosting = resolveHost({ hosting: development ? "node" : internalOptions.hosting, nitro: configRecord.nitro })
+      const hosting = development ? "node" : resolveHost({ hosting: internalOptions.hosting, nitro: configRecord.nitro })
       cloudflare = hosting === "cloudflare"
-      if (cloudflareEmail && !cloudflare && (command === "build" || deliverInDev)) {
-        throw emailErrorDiagnostics.EMAIL_HOST_UNSUPPORTED({ driver: "cloudflare" })
-      }
-      if (configured.driver === "smtp" && cloudflare) {
-        throw emailErrorDiagnostics.EMAIL_HOST_UNSUPPORTED({ driver: "smtp" })
-      }
       vercel = hosting === "vercel"
+      waitForNitroRunner = Boolean(development && hasNitroConfigContext(config))
+      generateForNitro = undefined
+      addedEmailBinding = false
+      if (!waitForNitroRunner) validateProviderHost()
       contributeServerEnv(config, "email", emailServerEnv(configured.options))
       updateTemplateRoots(resolveEmailProjectRoot(config))
       if (cloudflare && configureNitroCloudflareWorkers(config as Record<string, unknown>, cloudflareEmail)) addedEmailBinding = true
@@ -668,11 +687,12 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
           configRecord.nitro.modules = [...modules, nitroModule]
         }
       }
-      const emailTemplatePaths = cloudflare || vercel
+      const aliasGeneratedFiles = waitForNitroRunner || cloudflare || vercel
+      const emailTemplatePaths = aliasGeneratedFiles
         ? await prepareTypes({ materialize: false, projectRoot, serverDirs })
         : {}
       return {
-        ...(cloudflare || vercel
+        ...(aliasGeneratedFiles
           ? { resolve: { alias: [
               { find: EMAIL_DEFINITION_ID, replacement: resolve(resolveViteHubGeneratedRoot(config), "email/definition.mjs") },
               ...Object.entries(emailTemplatePaths).map(([name, replacement]) => ({
@@ -689,40 +709,45 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
       nuxtReplay = Reflect.get(config, VITEHUB_NITRO_CONFIG_CONTEXT) === true
       if (!nuxtReplay) viteVue = { alias: config.resolve?.alias, pluginOptions: hostVuePluginOptions(config.plugins ?? []) }
       const discovery = Reflect.get(config, "vitehubCliDiscovery") === true && Reflect.get(config, "vitehubNodeTest") !== true
-      await prepareTypes({ materialize: nuxtReplay || discovery ? false : materializationRequested || cloudflare || vercel ? !materialized : undefined, projectRoot, serverDirs })
       const { definition: configured, driverSource } = provider
       const smtp = configured.driver === "smtp"
-      definition = {
+      const generated = {
         ...configured,
         handler: resolve(resolveViteHubGeneratedRoot(config), "email/definition.mjs"),
       }
-      const entry = definition.handler.replace(/\.mjs$/, ".entry.mjs")
+      definition = generated
       if (command === "serve" && !outbox && !remote && configured.driver !== "log") throw emailErrorDiagnostics.EMAIL_REMOTE_REQUIRED()
+      await prepareTypes({ materialize: nuxtReplay || discovery ? false : materializationRequested || cloudflare || vercel ? !materialized : undefined, projectRoot, serverDirs })
       if (discovery) return
-      const dev = command === "serve"
-        ? { outbox: outbox && { ...outbox, import: resolveOutboxImport(), runtimeId: outboxRuntimeId }, remote: deliverInDev }
-        : undefined
-      const previewImport = `./${relative(dirname(entry), previewRegistryPath()).replaceAll("\\", "/")}`
-      const appCompiledDriverImport = isDriverModulePath(driverSource)
-        ? relativeImport(entry, await resolveDriverModule(driverSource, projectRoot))
-        : undefined
-      const driverImport = appCompiledDriverImport ?? driverSource
-      if (smtp && (command === "build" || dev?.remote)) await assertNodemailerInstalled(entry)
-      await writeFileIfChanged(entry, renderConfiguredEmailDefinitionModule(definition, driverImport, runtimeEnvImport, previewImport, cloudflare, cloudflare && configured.driver === "cloudflare", dev, internalOptions.databaseImport))
-      try {
-        await bundleEsmEntry(entry, definition.handler, {
-          define: resolveViteHubBundleDefines(config),
-          external: [previewImport, ...(appCompiledDriverImport ? [appCompiledDriverImport] : []), ...(smtp ? ["nodemailer"] : []), ...(internalOptions.databaseImport ? [internalOptions.databaseImport] : []), ...(cloudflare ? ["node:*", "cloudflare:workers"] : [])],
-          format: "esm",
-          minifyWhitespace: true,
-          platform: cloudflare ? "neutral" : "node",
-          rootDir: config.root,
-          tsconfig: false,
-        })
+      const generate = async () => {
+        const entry = generated.handler.replace(/\.mjs$/, ".entry.mjs")
+        const dev = command === "serve"
+          ? { outbox: outbox && { ...outbox, import: resolveOutboxImport(), runtimeId: outboxRuntimeId }, remote: deliverInDev }
+          : undefined
+        const previewImport = `./${relative(dirname(entry), previewRegistryPath()).replaceAll("\\", "/")}`
+        const appCompiledDriverImport = isDriverModulePath(driverSource)
+          ? relativeImport(entry, await resolveDriverModule(driverSource, projectRoot))
+          : undefined
+        const driverImport = appCompiledDriverImport ?? driverSource
+        if (smtp && (command === "build" || dev?.remote)) await assertNodemailerInstalled(entry)
+        await writeFileIfChanged(entry, renderConfiguredEmailDefinitionModule(generated, driverImport, runtimeEnvImport, previewImport, cloudflare, cloudflare && configured.driver === "cloudflare", dev, internalOptions.databaseImport))
+        try {
+          await bundleEsmEntry(entry, generated.handler, {
+            define: resolveViteHubBundleDefines(config),
+            external: [previewImport, ...(appCompiledDriverImport ? [appCompiledDriverImport] : []), ...(smtp ? ["nodemailer"] : []), ...(internalOptions.databaseImport ? [internalOptions.databaseImport] : []), ...(cloudflare ? ["node:*", "cloudflare:workers"] : [])],
+            format: "esm",
+            minifyWhitespace: true,
+            platform: cloudflare ? "neutral" : "node",
+            rootDir: config.root,
+            tsconfig: false,
+          })
+        }
+        finally {
+          await rm(entry, { force: true })
+        }
       }
-      finally {
-        await rm(entry, { force: true })
-      }
+      if (waitForNitroRunner) generateForNitro = generate
+      else await generate()
     },
     async buildStart() {
       await prepareTypes({ materialize: (materializationRequested || cloudflare || vercel || hasVueTemplates) && (buildStarted || !materialized), projectRoot, serverDirs })

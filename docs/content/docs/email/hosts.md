@@ -46,19 +46,47 @@ By default, a dev send stays in the outbox. The provider gets no request, `email
 
 To test delivery with a local SMTP server, install `nodemailer` with `pnpm add -D nodemailer` and set `development`. This example runs the dev server on Node and deploys to Cloudflare.
 
-```ts
-import { vitehub } from 'vite-hub'
-
-vitehub({
-  email: {
-    driver: 'cloudflare',
-    development: {
-      driver: 'smtp',
-      options: { host: '127.0.0.1', port: 1025 },
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  nitro: { devServer: { runner: 'node-worker' } },
+  vitehub: {
+    host: 'cloudflare',
+    email: {
+      driver: 'cloudflare',
+      development: {
+        driver: 'smtp',
+        options: { host: '127.0.0.1', port: 1025 },
+      },
     },
   },
 })
 ```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+
+export default defineConfig({
+  nitro: { devServer: { runner: 'node-worker' } },
+  plugins: [vitehub({
+    host: 'cloudflare',
+    email: {
+      driver: 'cloudflare',
+      development: {
+        driver: 'smtp',
+        options: { host: '127.0.0.1', port: 1025 },
+      },
+    },
+  })],
+})
+```
+:::
+::
 
 The development provider gets only its own options. The outbox records the result, including errors. If SMTP fails, the send fails without contacting Cloudflare. The build skips the development driver, its dependencies and its Env declarations. Combining `development` with `remote: true` or `outbox: false` fails with `EMAIL_DEVELOPMENT_CONFLICT`.
 
