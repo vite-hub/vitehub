@@ -3,12 +3,12 @@ title: Process hosts
 description: Run one long-lived Node process that admits, recovers, and drains background Agent work.
 navigation.title: Process hosts
 navigation.order: 77
-navigation.group: Advanced
+navigation.group: Operate
 icon: i-lucide-server-cog
 navigation.kind: Guide
 ---
 
-A process host runs background Agent work, such as a pull-request Agent, inside one long-lived Node process. It gives a process capacity limit, an Invocation journal (a record of each run), recovery for work a stopped process left behind, provider session storage, and a graceful drain that finishes running work before the process stops. For work that must continue on another host or across a durable wait, use a [Workflow](/docs/workflows).
+A process host runs background Agent work, such as a pull-request Agent, inside one long-lived Node process. It gives a process capacity limit, an Invocation journal (a record of each run), recovery for work a stopped process left behind, provider session storage, and a graceful drain that finishes running work before the process stops. For work that must continue on another host or across a durable wait, use a [Workflow](/docs/workflow).
 
 ::warning
 `createProcessAgentHost()` works inside one process only. Its `dataDir` must belong to one running process host. To run a host on one server of many, use a [preset process host with a Database](#run-one-host-across-servers).
@@ -157,7 +157,7 @@ export default defineConfig({
 
 The default is 0, which stops work at once. Set the host's termination grace period above the budget plus 25 seconds (15 for interrupted work such as a Chat restart notice, 10 for close hooks), such as 90 seconds for a 45-second budget.
 
-The [systemd unit](/docs/frameworks-hosts/node-self-hosted#run-the-server-with-systemd) that the `node` host writes sets `TimeoutStopSec` from `shutdown.drainMs`. The [Dockerfile](/docs/frameworks-hosts/node-self-hosted#run-the-server-with-docker) shows the build-time default for `docker run --stop-timeout`. If you set `VITEHUB_SHUTDOWN_DRAIN_MS` at runtime, round that budget up to seconds and add 30 for Docker's timeout.
+The [systemd unit](/docs/hosts/node-self-hosted#run-the-server-with-systemd) that the `node` host writes sets `TimeoutStopSec` from `shutdown.drainMs`. The [Dockerfile](/docs/hosts/node-self-hosted#run-the-server-with-docker) shows the build-time default for `docker run --stop-timeout`. If you set `VITEHUB_SHUTDOWN_DRAIN_MS` at runtime, round that budget up to seconds and add 30 for Docker's timeout.
 
 ViteHub handles stop signals only where the Nitro server does: the `node`, `node-cluster`, `bun`, and `deno` presets. In development, during prerender, on serverless and Cloudflare hosts, and when graceful shutdown is off (srvx turns it off when `CI` or `TEST` is set), the signal keeps its default behavior, and drains run only when Nitro calls its `close` hooks.
 
