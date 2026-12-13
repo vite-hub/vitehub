@@ -39,6 +39,10 @@ export function readAdditionalField(value: Expression | undefined, key: string, 
   const defaultValue = readObjectPropertyValue(field, "defaultValue")
   const staticDefault = defaultValue && staticValue(defaultValue)
   if (typeof staticDefault === "string" || typeof staticDefault === "number" || typeof staticDefault === "boolean") spec.defaultValue = staticDefault
+  else if (Array.isArray(staticDefault)) {
+    if (type === "string[]" && staticDefault.every(item => typeof item === "string")) spec.defaultValue = staticDefault
+    if (type === "number[]" && staticDefault.every(item => typeof item === "number")) spec.defaultValue = staticDefault
+  }
   const references = readObjectPropertyValue(field, "references")
   if (references) {
     const reference = staticValue(references)

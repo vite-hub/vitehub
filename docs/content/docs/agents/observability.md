@@ -1,7 +1,7 @@
 ---
 title: Observability
 description: Send Agent events, request errors, and papercut reports to evlog and PostHog.
-navigation.group: Inspect and evaluate
+navigation.group: Operate
 navigation.order: 50
 navigation.kind: Guide
 ---
