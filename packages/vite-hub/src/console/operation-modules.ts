@@ -8,6 +8,8 @@ export interface ConsoleOperationModuleFeatures {
   sections: readonly string[]
   /** Whether a document editor section exists. */
   documents: boolean
+  /** Whether Events can use the default or only Database. */
+  events?: boolean
   /** Whether the app has the Site access section. */
   site: boolean
 }
@@ -25,6 +27,7 @@ export const consoleOperationModules: readonly ConsoleOperationModule[] = [
   { export: "agentConsoleOperations", module: generatedModules.consoleAgentOperations, enabled: ({ sections }) => sections.includes("agents"), load: async () => (await import("../agent/console/operations.ts")).agentConsoleOperations },
   { export: "authConsoleOperations", module: generatedModules.consoleAuthOperations, enabled: ({ sections }) => sections.includes("auth"), load: async () => (await import("../auth/console/operations.ts")).authConsoleOperations },
   { export: "databaseConsoleOperations", module: generatedModules.consoleDatabaseOperations, enabled: ({ sections }) => sections.includes("databases"), load: async () => (await import("../database/console/operations.ts")).databaseConsoleOperations },
+  { export: "eventDeliveryOperations", module: generatedModules.consoleDatabaseOperations, enabled: ({ sections, events }) => sections.includes("databases") && events === true, load: async () => (await import("../database/console/operations.ts")).eventDeliveryOperations },
   { export: "documentConsoleOperations", module: generatedModules.consoleDocumentOperations, enabled: ({ documents }) => documents, load: async () => (await import("../content/console/operations.ts")).documentConsoleOperations },
   { export: "envConsoleOperations", module: generatedModules.consoleEnvOperations, enabled: ({ sections }) => sections.includes("env"), load: async () => (await import("../env/console/operations.ts")).envConsoleOperations },
   { export: "logsConsoleOperations", module: generatedModules.consoleLogsOperations, enabled: ({ sections }) => sections.includes("logs"), load: async () => (await import("../logs/console/operations.ts")).logsConsoleOperations },

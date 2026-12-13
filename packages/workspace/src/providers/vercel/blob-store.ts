@@ -272,16 +272,16 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
   }
 
   async list(prefix = "", options: ListOptions = {}): Promise<WorkspaceEntry[]> {
+    return await this.#listEntries(prefix, options)
+  }
+
+  async #listEntries(prefix: string, options: ListOptions, matches?: (path: string) => boolean): Promise<WorkspaceEntry[]> {
     const normalizedPrefix = normalizeSafeWorkspacePath(prefix, { allowEmpty: true })
     const directoryPrefix = normalizedPrefix ? `${normalizedPrefix}/` : ""
     const base = `${this.#fileKey("", { allowEmpty: true })}/`
     const files = await this.#listBlobs(base + directoryPrefix)
     const attributeKeys = new Set<string>()
-    if (files.length) {
-      for (const blob of await this.#listBlobs(`${joinBlobPath(this.#root, ".vitehub/file-attributes", normalizedPrefix)}/`)) attributeKeys.add(blob.key)
-    }
     const entries = new Map<string, WorkspaceEntry>()
-    const entryAttributes = new Map<string, string>()
 
     for (const blob of files) {
       const path = normalizeWorkspacePath(blob.key.slice(base.length))
@@ -296,7 +296,6 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
       }
       if (!options.recursive && firstSlash !== -1) continue
 
-      entryAttributes.set(path, this.#fileAttributesKey(path))
       entries.set(path, {
         mtime: blob.lastModified,
         path,
@@ -305,26 +304,29 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
       })
     }
 
-    const pendingAttributes = [...entryAttributes].filter(([path, key]) => entries.get(path)?.type === "file" && attributeKeys.has(key))
+    const selectedFiles = [...entries.values()].filter(entry => entry.type === "file" && (!matches || matches(entry.path)))
+    if (selectedFiles.length) {
+      for (const blob of await this.#listBlobs(`${joinBlobPath(this.#root, ".vitehub/file-attributes", normalizedPrefix)}/`)) attributeKeys.add(blob.key)
+    }
+    const pendingAttributes = selectedFiles
+      .map(entry => ({ entry, key: this.#fileAttributesKey(entry.path) }))
+      .filter(({ key }) => attributeKeys.has(key))
     for (let index = 0; index < pendingAttributes.length; index += 8) {
-      await Promise.all(pendingAttributes.slice(index, index + 8).map(async ([path, key]) => {
-        const attributes = await this.#readJson(key) as { mediaType?: unknown, metadata?: unknown } | undefined
-        const entry = entries.get(path)!
-        if (typeof attributes?.mediaType === "string") entry.mediaType = attributes.mediaType
-        if (attributes?.metadata && typeof attributes.metadata === "object" && !Array.isArray(attributes.metadata)) {
-          entry.metadata = attributes.metadata as Record<string, unknown>
-        }
+      await Promise.all(pendingAttributes.slice(index, index + 8).map(async ({ entry, key }) => {
+        const attributes = await this.#readJson(key)
+        if (!isRecord(attributes)) return
+        if (typeof attributes.mediaType === "string") entry.mediaType = attributes.mediaType
+        if (isRecord(attributes.metadata)) entry.metadata = attributes.metadata
       }))
     }
 
-    return [...entries.values()].sort((a, b) => a.path.localeCompare(b.path))
+    return (matches ? selectedFiles : [...entries.values()]).sort((a, b) => a.path.localeCompare(b.path))
   }
 
   async glob(pattern: string | string[], options: GlobOptions = {}): Promise<WorkspaceEntry[]> {
     const patterns = Array.isArray(pattern) ? pattern.map(normalizeSafeWorkspacePattern) : normalizeSafeWorkspacePattern(pattern)
     const { cwd, matches } = createWorkspaceGlobMatcher(patterns, options)
-    const entries = await this.list(cwd, { recursive: true })
-    return entries.filter(entry => entry.type === "file" && matches(entry.path))
+    return await this.#listEntries(cwd, { recursive: true }, matches)
   }
 
   async stat(path: string): Promise<WorkspaceStat | undefined> {

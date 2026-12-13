@@ -17,8 +17,6 @@ import type {
   OpenCodeDriver,
   CursorDriverOptions,
   CursorDriver,
-  GrokDriverOptions,
-  GrokDriver,
   PiDriverOptions,
   PiDriver,
   KimiDriverOptions,
@@ -74,11 +72,6 @@ export function opencodeDriver<TOutput = unknown>(options: OpenCodeDriverOptions
 /** Run the Agent with Cursor, which signs in with `CURSOR_API_KEY`. Needs a Node.js host. */
 export function cursorDriver<TOutput = unknown>(options: CursorDriverOptions<TOutput> = {}): CursorDriver<unknown, TOutput> {
   return { ...options, kind: "cursor", [providerAgentRuntime]: loadProviderAgentRuntime }
-}
-
-/** Run the Agent with Grok, which signs in to its own service. Needs a Node.js host. */
-export function grokDriver<TOutput = unknown>(options: GrokDriverOptions<TOutput> = {}): GrokDriver<unknown, TOutput> {
-  return { ...options, kind: "grok", [providerAgentRuntime]: loadProviderAgentRuntime }
 }
 
 /** Run the Agent with Pi. With a gateway, set `model` to a model the gateway serves. Needs a Node.js host. */

@@ -45,20 +45,40 @@ export interface DeploymentEnvContext {
  */
 export type DeploymentEnvContribution = (context: DeploymentEnvContext) => readonly DeploymentEnvEntry[]
 
+/** A write route whose scope is known from the resolved plugin config. Never include credentials. */
+export interface DeploymentWriteTarget {
+  resource: string
+  status: "shared" | "separate"
+  reason: string
+}
+
+export type DeploymentWriteTargetsContribution = (context: DeploymentEnvContext) => readonly DeploymentWriteTarget[]
+
 const hostVariableName = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 
-function deploymentEnvContribution(plugin: unknown): DeploymentEnvContribution | undefined {
+function deploymentContribution(plugin: unknown, key: string): unknown {
   if (!plugin || typeof plugin !== "object") return
   const api: unknown = Reflect.get(plugin, "api")
   if (!api || typeof api !== "object") return
-  const contribution: unknown = Reflect.get(api, "deploymentEnv")
-  // SAFETY: `api.deploymentEnv` is the documented contribution member. Its result passes through `deploymentEnvEntry()`.
-  return typeof contribution === "function" ? contribution as DeploymentEnvContribution : undefined
+  return Reflect.get(api, key)
 }
 
 /** The entries that the Vite plugins contribute through `api.deploymentEnv` for one host. */
 export function collectDeploymentEnv(plugins: readonly unknown[] | undefined, context: DeploymentEnvContext): DeploymentEnvEntry[] {
-  return (plugins ?? []).flatMap(plugin => deploymentEnvContribution(plugin)?.(context) ?? [])
+  return (plugins ?? []).flatMap((plugin) => {
+    const contribution = deploymentContribution(plugin, "deploymentEnv")
+    // SAFETY: `api.deploymentEnv` is the documented contribution member. Its result passes through `deploymentEnvEntry()`.
+    return typeof contribution === "function" ? (contribution as DeploymentEnvContribution)(context) : []
+  })
+}
+
+/** Reads the write targets contributed by resolved Vite plugins. */
+export function collectDeploymentWriteTargets(plugins: readonly unknown[] | undefined, context: DeploymentEnvContext): DeploymentWriteTarget[] {
+  return (plugins ?? []).flatMap((plugin) => {
+    const contribution = deploymentContribution(plugin, "deploymentWriteTargets")
+    // SAFETY: `api.deploymentWriteTargets` follows the typed contribution contract; deploy validates the manifest entries.
+    return typeof contribution === "function" ? (contribution as DeploymentWriteTargetsContribution)(context) : []
+  })
 }
 
 /**
@@ -98,6 +118,7 @@ interface FinalizeDeploymentPlanOutputOptions {
   plan: DeploymentPlan
   rootDir: string
   services?: object
+  writeTargets?: readonly DeploymentWriteTarget[]
 }
 
 interface ResolvedPlanOutput {
@@ -174,6 +195,7 @@ export async function finalizeDeploymentPlanOutput(options: FinalizeDeploymentPl
     ...(options.env ? { env: options.env.map(deploymentEnvEntry).filter(entry => entry.names.length || entry.prefix) } : {}),
     ...(options.envDir === undefined ? {} : { envDir: options.envDir === false ? false : relative(output.root, options.envDir).replaceAll("\\", "/") || "." }),
     ...(options.deploy ? { deploy: options.deploy } : {}),
+    ...(options.writeTargets ? { writeTargets: options.writeTargets.map(({ resource, status, reason }) => ({ resource, status, reason })) } : {}),
   }
   const manifestPath = resolve(output.root, "deployment.json")
   await mkdir(dirname(manifestPath), { recursive: true })

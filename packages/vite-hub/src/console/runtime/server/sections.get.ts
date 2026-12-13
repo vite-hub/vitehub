@@ -29,7 +29,7 @@ async function emptySections(sections: readonly string[]): Promise<Set<string>> 
 
 export interface ConsoleSectionsResponse {
   contributions?: readonly ConsoleContributedSection[]
-  /** The registered operations that run app code (`console.invoke`) and that this request may run. The pages hide the others. */
+  /** Optional page actions and views available to this request. */
   operations?: readonly string[]
   projectName?: string
   /** Sections that the access may only read (`"<section>:read"`). The client hides their write actions. */
@@ -54,7 +54,9 @@ export async function listConsoleSections(access: ConsoleAccess): Promise<Consol
   if (access.sections !== "all") result.scoped = true
   if (contributions.length) result.contributions = contributions
   const operations = consoleOperationRegistry().list()
-    .filter(operation => operation.invoke && typeof operation.section === "string" && consoleAccessWrites(access, operation.section))
+    .filter(operation => operation.name === "events.deliveries"
+      ? sections.includes("databases")
+      : operation.invoke && typeof operation.section === "string" && consoleAccessWrites(access, operation.section))
     .map(operation => operation.name)
   if (operations.length) result.operations = operations
   if (projectName) result.projectName = projectName

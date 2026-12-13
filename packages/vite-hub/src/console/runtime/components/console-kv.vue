@@ -169,9 +169,9 @@ function editedValue(): unknown {
 }
 
 async function saveEdit(): Promise<void> {
-  const key = selectedKey.value;
-  const store = selectedStore.value;
-  if (key === undefined || saving.value) return;
+  const target = selectedValue.value;
+  if (!target || saving.value) return;
+  const { key, store } = target;
   saving.value = true;
   editError.value = undefined;
   try {
@@ -183,12 +183,14 @@ async function saveEdit(): Promise<void> {
     }
     await requestConsole(props.kvBase, { body: { action: "set", key, store, ...(ttl === undefined ? {} : { ttl }), value }, method: "POST" });
     toast.show({ title: "Value saved" });
-    if (selectedKey.value === key && selectedStore.value === store) {
+    if (selectedValue.value === target) {
       editing.value = false;
       await loadValue(key);
     }
   } catch (error) {
-    editError.value = errorMessage(error) ?? "The Console could not save this value.";
+    const message = errorMessage(error) ?? "The Console could not save this value.";
+    if (selectedValue.value === target) editError.value = message;
+    else toast.error(`Couldn't save ${key} in ${store}. ${message}`);
   } finally {
     saving.value = false;
   }
