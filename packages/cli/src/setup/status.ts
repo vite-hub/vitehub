@@ -121,12 +121,18 @@ export function readSetupHost(project: SetupProject, env: NodeJS.ProcessEnv, fil
   return fromEnv ? { name: fromEnv, source: "env" } : { name: "node", source: "default" }
 }
 
+export function usesViteDefinitionServerDir(id: FeatureId): boolean {
+  return id === "agent" || id === "auth" || id === "database" || id === "queue" || id === "workflow"
+}
+
 export function setupDefinitionLocation(project: SetupProject, id: FeatureId) {
   if (!project.serverDirs?.length) return
   const root = setupDefinitionRoot(project)
-  if (id !== "daemon") return { root, serverDirs: project.serverDirs }
-  const projectRoot = resolveViteHubProjectRoot(root)
-  return { root: projectRoot, serverDirs: project.framework === "nuxt" ? project.serverDirs : [join(projectRoot, "server")] }
+  if (project.framework === "nuxt" || usesViteDefinitionServerDir(id)) {
+    return { root: id === "daemon" ? resolveViteHubProjectRoot(root) : root, serverDirs: project.serverDirs }
+  }
+  const projectRoot = root === project.root && id !== "daemon" ? root : resolveViteHubProjectRoot(root)
+  return { root: id === "schedule" ? root : projectRoot, serverDirs: [join(projectRoot, "server")] }
 }
 
 export function setupDefinitionActivations(project: SetupProject, id: FeatureId): string[] | undefined {
@@ -161,9 +167,10 @@ function readEnabled(project: SetupProject, id: FeatureId, withoutDefinitions: R
 }
 
 export function setupContentStore(project: SetupProject): ReturnType<typeof cmsStoreSync> {
-  if (!project.serverDirs?.length) return
+  const location = setupDefinitionLocation(project, "content")
+  if (!location) return
   try {
-    return cmsStoreSync({ projectRoot: project.root, serverDirs: project.serverDirs }, (source, { lang }) => parse(source, {
+    return cmsStoreSync({ projectRoot: project.framework === "nuxt" ? project.root : location.root, serverDirs: location.serverDirs }, (source, { lang }) => parse(source, {
       sourceType: "unambiguous",
       plugins: ["estree", ...(lang === "ts" || lang === "tsx" ? ["typescript" as const] : []), ...(lang === "jsx" || lang === "tsx" ? ["jsx" as const] : [])],
     }).program)

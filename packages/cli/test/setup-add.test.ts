@@ -1,7 +1,9 @@
+import { execFile } from "node:child_process"
 import { existsSync } from "node:fs"
-import { cp, readdir, readFile, writeFile } from "node:fs/promises"
+import { cp, mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises"
 import { join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
+import { promisify } from "node:util"
 
 import { parse as parseModule } from "@babel/parser"
 import { locateViteHubConfig } from "@vite-hub/internal/config-edit"
@@ -17,6 +19,20 @@ import type { SetupAddPlan, SetupError, SetupMissing, SetupStatus } from "../src
 import type { SetupStack } from "../src/setup/stack.ts"
 
 const docsHosts = fileURLToPath(new URL("../../../fixtures/docs-hosts/", import.meta.url))
+const viteHubPackage = fileURLToPath(new URL("../../vite-hub", import.meta.url))
+const execFileAsync = promisify(execFile)
+
+async function linkViteHub(root: string, feature: "queue" | "realtime") {
+  const modules = join(root, "node_modules")
+  await mkdir(join(modules, "@vite-hub"), { recursive: true })
+  await symlink(viteHubPackage, join(modules, "vite-hub"), "dir")
+  await symlink(join(viteHubPackage, "node_modules", "@vite-hub", feature), join(modules, "@vite-hub", feature), "dir")
+}
+
+async function inspectDefinitions(root: string, kind: "queue" | "realtime") {
+  const { stdout } = await execFileAsync(process.execPath, [join(viteHubPackage, "dist/bin.js"), "inspect", "definitions", "--kind", kind, "--json"], { cwd: root, timeout: 20_000 })
+  return JSON.parse(stdout)
+}
 
 const contentStarter = `import { defineContent } from "vite-hub/content"
 import { documents } from "vite-hub/content/collections"
@@ -892,17 +908,46 @@ describe("vitehub add", () => {
   })
 
   it("enables an existing queue under the Vite root before Vite resolves the config", async () => {
+    const definition = 'import { defineQueue } from "vite-hub/queue"; export default defineQueue({ run: async () => {} })'
     const root = await createProject({
-      "package.json": pnpmManifest,
+      "package.json": JSON.stringify({ ...JSON.parse(pnpmManifest), dependencies: { "@vite-hub/queue": "*" } }),
       "vite.config.ts": 'import { vitehub } from "vite-hub"; export default { root: "src", plugins: [vitehub()] }',
-      "src/server/queues/other.ts": "export default {}",
+      "src/server/queues/jobs.ts": definition,
     })
+    await linkViteHub(root, "queue")
     const status = await runSetup<SetupStatus>(["status", "--offline", "--json"], root)
     expect(status.json.features).toContainEqual(expect.objectContaining({ id: "queue", enabled: "on", reason: "default" }))
-    const result = await add(["queue", "--name", "jobs", "--no-install", "--yes"], root)
+    const args = ["queue", "--no-install", "--yes"]
+    const result = await add(args, root)
     expect(result.exitCode, result.stdout).toBe(0)
     expect(await readFile(join(root, "vite.config.ts"), "utf8")).toContain("queue: true")
-  })
+    expect(await inspectDefinitions(root, "queue")).toMatchObject({ definitions: [{ kind: "queue", definitions: [{ name: "jobs" }] }] })
+    expect((await add(args, root)).json.status).toBe("unchanged")
+    expect(await readdir(join(root, "src/server/queues"))).toEqual(["jobs.ts"])
+    expect(await readFile(join(root, "src/server/queues/jobs.ts"), "utf8")).toBe(definition)
+  }, 30_000)
+
+  it("adds, inspects, and removes realtime starters at the project root", async () => {
+    const root = await createProject({
+      "package.json": JSON.stringify({ ...JSON.parse(pnpmManifest), dependencies: { "@vite-hub/realtime": "*" } }),
+      "vite.config.ts": 'import { vitehub } from "vite-hub"; export default { root: "src", plugins: [vitehub()] }',
+      "src/server/realtime/ignored.ts": "export default {}",
+    })
+    await linkViteHub(root, "realtime")
+    const before = await runSetup<SetupStatus>(["status", "--offline", "--json"], root)
+    expect(before.json.features).toContainEqual(expect.objectContaining({ id: "realtime", enabled: "off" }))
+    const result = await add(["realtime", "--name", "jobs", "--no-install", "--yes"], root)
+    expect(result.exitCode, result.stdout).toBe(0)
+    const starter = join(root, "server/realtime/jobs.ts")
+    expect(existsSync(starter)).toBe(true)
+    expect(await inspectDefinitions(root, "realtime")).toMatchObject({ definitions: [{ kind: "realtime", definitions: [{ name: "jobs" }] }] })
+    const status = await runSetup<SetupStatus>(["status", "--offline", "--json"], root)
+    expect(status.json.features).toContainEqual(expect.objectContaining({ id: "realtime", enabled: "on" }))
+    const removed = await runSetup(["remove", "realtime", "--no-uninstall", "--yes", "--json"], root)
+    expect(removed.exitCode, removed.stdout).toBe(0)
+    expect(existsSync(starter)).toBe(false)
+    expect(existsSync(join(root, "src/server/realtime/ignored.ts"))).toBe(true)
+  }, 30_000)
 
   it("keeps the Daemon starter in the project when the Vite root is a subdirectory", async () => {
     const root = await createProject({

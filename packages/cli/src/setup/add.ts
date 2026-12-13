@@ -13,7 +13,7 @@ import { interactiveTerminal } from "../interactive.ts"
 import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { declinedBuilds, installPackages, planPnpmBuilds, writePnpmBuilds } from "./install.ts"
 import { editSetupConfig, readSetupProject, setupDefinitionRoot } from "./project.ts"
-import { installCommand, missingProviderOption, rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupDefinitionLocation, setupFeaturePackages, setupImpliedFeatures, setupStatus, shellQuote } from "./status.ts"
+import { installCommand, missingProviderOption, rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupDefinitionLocation, setupFeaturePackages, setupImpliedFeatures, setupStatus, shellQuote, usesViteDefinitionServerDir } from "./status.ts"
 import { syncDatabaseIsPostgres, syncDefaultDatabase } from "./sync-database.ts"
 import { webhookDatabaseProblem } from "./webhook-database.ts"
 
@@ -319,7 +319,7 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
   }
   const addsEditableContent = args.features.includes("content") || args.features.includes("cms")
   const editableFeature: FeatureId = args.features.includes("cms") && !args.features.includes("content") ? "cms" : "content"
-  const serverDirs = project.serverDirs ?? []
+  const serverDirs = setupDefinitionLocation(project, "content")?.serverDirs ?? []
   const existingContent = addsEditableContent && project.config?.ok
     ? serverDirs.flatMap(directory => features.content.definition!.conflicts("").map(file => join(directory, relative("server", file)))).find(existsSync)
     : undefined
@@ -516,7 +516,7 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
     if (features[id].configKey === false) continue
     const requiredByWebhooks = webhookRequirements.some(required => required === id)
     const namedStarter = args.name !== undefined && args.features.includes(id) && features[id].definition && features[id].enabledByDiscovery
-    const needsConfigKey = requiredByWebhooks || (customViteRoot && namedStarter)
+    const needsConfigKey = requiredByWebhooks || (customViteRoot && usesViteDefinitionServerDir(id) && features[id].enabledByDiscovery)
     const next = needsConfigKey && !site?.keys[id] && !args.options[id]
       ? { value: true }
       : nextValue(id, status, project, args.options[id])
