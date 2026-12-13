@@ -406,15 +406,18 @@ test("hosted Comments stop when the app starts its own Comments after them", { t
 
 test("lazy app sign-in waits for an unsent Hosted Comments draft", { timeout: 120_000 }, async (t) => {
   const { page, errors, warnings, api } = await openSite(t, "/app-comments-lazy/")
+  await page.emulateMedia({ reducedMotion: "reduce" })
   const hostedPill = page.locator("vitehub-hosted-comments-pill")
   const hostedOverlay = page.locator("vitehub-hosted-comments")
   await hostedPill.getByRole("button", { name: "Comments", exact: true, disabled: false }).click({ timeout: 20_000 })
   const [callback] = await Promise.all([page.context().waitForEvent("page"), hostedOverlay.getByRole("link", { name: "Sign in to ViteHub" }).click()])
   await callback.waitForEvent("close", { timeout: 20_000 })
   await hostedPill.getByTitle("Comment on the page (C)").click({ timeout: 20_000 })
-  await hostedPill.getByTitle("Comment on the whole page").click()
   const composer = hostedOverlay.getByRole("textbox", { name: "Comment", exact: true })
   await composer.fill("Keep this hosted draft")
+  const active = hostedPill.getByRole("button", { name: "Comments", pressed: true })
+  assert.equal(await active.evaluate(node => getComputedStyle(node).backgroundColor), "rgba(255, 255, 255, 0.14)")
+  assert.equal(await active.locator("svg").evaluate(node => getComputedStyle(node).fill), "rgb(250, 250, 250)")
 
   await page.locator("vitehub-pill").getByRole("button", { name: "Comments", exact: true }).press("Enter")
   await hostedOverlay.getByText("Send or discard your Hosted Comments draft", { exact: false }).waitFor({ timeout: 5000 })

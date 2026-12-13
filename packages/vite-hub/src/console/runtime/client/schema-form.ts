@@ -6,12 +6,19 @@ export interface ConsoleFieldIssue {
 }
 /** Groups field issues by the dotted path of the form field they belong to, such as `author.name` or `tags`. */
 export function groupConsoleFieldIssues(issues: readonly ConsoleFieldIssue[]): Record<string, string[]> {
-  const grouped: Record<string, string[]> = {}
+  const grouped = new Map<string, string[]>()
   for (const issue of issues) {
     const key = [issue.field, ...issue.path].filter(segment => segment !== undefined).join(".") || ""
-    ;(grouped[key] ??= []).push(issue.message)
+    const messages = grouped.get(key)
+    if (messages) messages.push(issue.message)
+    else grouped.set(key, [issue.message])
   }
-  return grouped
+  return Object.fromEntries(grouped)
+}
+
+/** Reads an own key of a record, so a field named `constructor` or `toString` does not read from `Object.prototype`. */
+export function consoleOwn<T>(record: Readonly<Record<string, T>>, key: string): T | undefined {
+  return Object.hasOwn(record, key) ? record[key] : undefined
 }
 
 export type ConsoleSchemaFieldKind =
