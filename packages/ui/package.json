@@ -133,7 +133,7 @@
     "dev": "vp pack --watch",
     "typecheck": "vp run --cache -t @vite-hub/ui#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json && vue-tsc --noEmit -p ./tsconfig.vue.json",
     "test": "vp run --cache -t @vite-hub/runtime#build && vp run --cache -t @vite-hub/ui#build && vp test",
-    "test:browser": "vp run --cache -t @vite-hub/ui#build && node --test test/browser/workspace.browser.mjs",
+    "test:browser": "vp run --cache -t @vite-hub/ui#build && node --test test/browser/primitive-rail.browser.mjs test/browser/workspace.browser.mjs",
     "test:bridge": "node --test test/browser/tailwind-bridge.browser.mjs",
     "test:kit-parts": "node --test test/browser/kit-parts.browser.mjs",
     "test:form-parts": "node --test test/browser/form-parts.browser.mjs",

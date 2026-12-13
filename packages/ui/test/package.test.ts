@@ -105,10 +105,11 @@ describe("@vite-hub/ui package contract", () => {
   it("ships minified scoped surface stylesheets smaller than the full bundle", () => {
     const commentsCss = readFileSync(new URL("../dist/styles/comments.css", import.meta.url), "utf8");
     const coreCss = readFileSync(new URL("../dist/styles/core.css", import.meta.url), "utf8");
+    const railCss = readFileSync(new URL("../dist/styles/primitive-rail.css", import.meta.url), "utf8");
     const chatCss = readFileSync(new URL("../dist/styles/chat.css", import.meta.url), "utf8");
     const workspaceCss = readFileSync(new URL("../dist/styles/workspace.css", import.meta.url), "utf8");
 
-    for (const [name, css] of [["comments", commentsCss], ["core", coreCss], ["chat", chatCss], ["workspace", workspaceCss]] as const) {
+    for (const [name, css] of [["comments", commentsCss], ["core", coreCss], ["rail", railCss], ["chat", chatCss], ["workspace", workspaceCss]] as const) {
       expect(css, name).not.toContain("/*");
       expect(css.length, name).toBeLessThan(stylesheet.length);
       expect(css, name).toContain("--vh-border-accented:");
@@ -120,6 +121,11 @@ describe("@vite-hub/ui package contract", () => {
     expect(commentsCss).not.toContain("@import");
     expect(commentsCss).not.toContain("agent-session");
     expect(commentsCss).not.toContain("vh-ws-shell");
+
+    expect(railCss).toContain("--vh-bg-muted:");
+    expect(railCss).toContain("--vh-bg-accented:");
+    expect(railCss).toContain("vh-primitive-rail");
+    expect(railCss).not.toContain("@import");
 
     expect(coreCss).toContain("vh-primitive-rail");
     expect(coreCss).not.toContain("comark-chat/style.css");
