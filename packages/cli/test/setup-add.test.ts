@@ -869,6 +869,70 @@ describe("vitehub add", () => {
     expect((await add(args, root)).json.status).toBe("unchanged")
   })
 
+  it("adds, discovers, and removes starters under the Vite root", async () => {
+    const root = await createProject({
+      "package.json": pnpmManifest,
+      "vite.config.ts": 'import { vitehub } from "vite-hub"; export default { root: "src", plugins: [vitehub()] }',
+      "server/queues/other.ts": "export default {}",
+    })
+    const args = ["queue", "--name", "jobs", "--no-install", "--yes"]
+    const starter = join(root, "src/server/queues/jobs.ts")
+    const before = await runSetup<SetupStatus>(["status", "--offline", "--json"], root)
+    expect(before.json.features).toContainEqual(expect.objectContaining({ id: "queue", enabled: "off" }))
+    const result = await add(args, root)
+    expect(result.exitCode, result.stdout).toBe(0)
+    expect(existsSync(starter)).toBe(true)
+    expect((await add(args, root)).json.status).toBe("unchanged")
+    const status = await runSetup<SetupStatus>(["status", "--offline", "--json"], root)
+    expect(status.json.features).toContainEqual(expect.objectContaining({ id: "queue", enabled: "on", reason: "config" }))
+    const removed = await runSetup(["remove", "queue", "--no-uninstall", "--yes", "--json"], root)
+    expect(removed.exitCode, removed.stdout).toBe(0)
+    expect(existsSync(starter)).toBe(false)
+    expect(existsSync(join(root, "server/queues/other.ts"))).toBe(true)
+  })
+
+  it("enables an existing queue under the Vite root before Vite resolves the config", async () => {
+    const root = await createProject({
+      "package.json": pnpmManifest,
+      "vite.config.ts": 'import { vitehub } from "vite-hub"; export default { root: "src", plugins: [vitehub()] }',
+      "src/server/queues/other.ts": "export default {}",
+    })
+    const status = await runSetup<SetupStatus>(["status", "--offline", "--json"], root)
+    expect(status.json.features).toContainEqual(expect.objectContaining({ id: "queue", enabled: "on", reason: "default" }))
+    const result = await add(["queue", "--name", "jobs", "--no-install", "--yes"], root)
+    expect(result.exitCode, result.stdout).toBe(0)
+    expect(await readFile(join(root, "vite.config.ts"), "utf8")).toContain("queue: true")
+  })
+
+  it("keeps the Daemon starter in the project when the Vite root is a subdirectory", async () => {
+    const root = await createProject({
+      "package.json": pnpmManifest,
+      "vite.config.ts": 'import { vitehub } from "vite-hub"; export default { root: "src", plugins: [vitehub()] }',
+    })
+    const result = await add(["daemon", "--name", "jobs", "--no-install", "--yes"], root)
+    expect(result.exitCode, result.stdout).toBe(0)
+    const starter = join(root, "server/daemons/jobs.ts")
+    expect(existsSync(starter)).toBe(true)
+    const removed = await runSetup(["remove", "daemon", "--no-uninstall", "--yes", "--json"], root)
+    expect(removed.exitCode, removed.stdout).toBe(0)
+    expect(existsSync(starter)).toBe(false)
+  })
+
+  it("does not write a starter when the Vite root needs evaluation", async () => {
+    const root = await createProject({
+      "package.json": pnpmManifest,
+      "vite.config.ts": 'import { vitehub } from "vite-hub"; export default { root: process.env.ROOT, plugins: [vitehub()] }',
+    })
+    const before = await snapshot(root)
+    const result = await add(["queue", "--name", "jobs", "--no-install", "--yes"], root)
+    expect(result.json.error?.code).toBe("SETUP_SERVER_DIR_MANUAL")
+    const status = await runSetup<SetupStatus>(["status", "--offline", "--json"], root)
+    expect(status.json.features).toContainEqual(expect.objectContaining({ id: "queue", enabled: "unknown" }))
+    const removed = await runSetup<{ error?: SetupError }>(["remove", "queue", "--no-uninstall", "--yes", "--json"], root)
+    expect(removed.json.error?.code).toBe("SETUP_SERVER_DIR_MANUAL")
+    expect(await snapshot(root)).toEqual(before)
+  })
+
   it("adds, discovers, and removes Nuxt starters with unrelated RC settings", async () => {
     const workspace = await createProject({
       ".nuxtrc": "devtools.enabled=false\n",
