@@ -879,10 +879,16 @@ describe("Local only edits on the third review", () => {
 })
 
 describe.each(["subtitle", "constructor", "toString", "valueOf"])("Field errors on a field named %s", (name) => {
-  it("keeps a saved issue for a missing field until the first edit", async () => {
-    const named: ConsoleDocumentCollection = { ...collection, schema: { type: "object", properties: { title: { type: "string" }, [name]: { type: "string" } } } }
-    const invalid: ConsoleDocument = { ...draft, conflict: undefined, data: { title: "My draft" }, issues: [{ field: name, message: "Required", path: [] }] }
-    const client = { ...createConsoleDocumentsClient("", "content"), get: vi.fn(async () => invalid) }
+  it("keeps saved issues until the field changes and autosaves the first correction", async () => {
+    const named: ConsoleDocumentCollection = { ...collection, schema: { type: "object", properties: { title: { type: "string" }, [name]: { type: "string" }, summary: { type: "string" } } } }
+    const summaryIssue = { field: "summary", message: "Required", path: [] }
+    const invalid: ConsoleDocument = { ...draft, conflict: undefined, data: { title: "My draft" }, issues: [{ field: name, message: "Required", path: [] }, summaryIssue] }
+    const correctedData = { ...invalid.data, [name]: "value" }
+    const client = {
+      ...createConsoleDocumentsClient("", "content"),
+      get: vi.fn(async () => invalid),
+      save: vi.fn(async () => ({ ...saved, data: correctedData, issues: [summaryIssue] })),
+    }
     const wrapper = mount(ConsoleDocumentEditor, {
       props: { changes: 0, client, collection: named, documentId: "hello" },
       global: { stubs: { ...stubs, ConsoleMarkdownEditor: true, RouterLink: true, ConsoleTooltip: { inheritAttrs: false, template: "<slot />" } } },
@@ -892,11 +898,20 @@ describe.each(["subtitle", "constructor", "toString", "valueOf"])("Field errors 
 
     const input = () => wrapper.get(`#field-${name}`)
     expect(input().attributes("aria-invalid")).toBe("true")
-    expect(wrapper.text()).toMatch(/required/i)
+    expect(wrapper.get("#field-summary").attributes("aria-invalid")).toBe("true")
 
-    await input().setValue("value")
-    await flushPromises()
-    expect(wrapper.text()).not.toMatch(/required/i)
-    expect(wrapper.find(`#field-${name}[aria-invalid="true"]`).exists()).toBe(false)
+    vi.useFakeTimers()
+    try {
+      await input().setValue("value")
+      expect(input().attributes("aria-invalid")).toBeUndefined()
+      expect(wrapper.get("#field-summary").attributes("aria-invalid")).toBe("true")
+
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(client.save).toHaveBeenCalledExactlyOnceWith("posts", "hello", expect.objectContaining({ data: correctedData }))
+      expect(wrapper.get("#field-summary").attributes("aria-invalid")).toBe("true")
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 })

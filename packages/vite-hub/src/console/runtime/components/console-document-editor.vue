@@ -682,6 +682,10 @@ async function focusFirstInvalid(): Promise<void> {
 
 let errorSnapshot: Record<string, string> = {};
 let errorBody = "";
+function fieldChangedSinceErrors(data: Record<string, unknown>, name: string): boolean {
+  return stableConsoleJSON(consoleOwn(data, name) ?? null) !== (consoleOwn(errorSnapshot, name) ?? stableConsoleJSON(null));
+}
+
 watch(newId, (value) => {
   if (fieldErrors.value[""] && isConsoleDocumentId(value.trim())) {
     const next = { ...fieldErrors.value };
@@ -693,7 +697,7 @@ watch(() => draft.value.data, (data) => {
   if (!errorCount.value) return;
   const next = Object.fromEntries(Object.entries(fieldErrors.value).filter(([path]) => {
     const name = path.split(".")[0] ?? "";
-    return !name || stableConsoleJSON(consoleOwn(data, name) ?? null) === (consoleOwn(errorSnapshot, name) ?? stableConsoleJSON(null));
+    return !name || !fieldChangedSinceErrors(data, name);
   }));
   if (Object.keys(next).length !== Object.keys(fieldErrors.value).length) fieldErrors.value = next;
 }, { deep: true });
@@ -873,7 +877,9 @@ function scheduleAutosave(): void {
 }
 
 function dataChangedSinceErrors(): boolean {
-  return Object.entries(errorSnapshot).some(([name, value]) => stableConsoleJSON(consoleOwn(draft.value.data, name) ?? null) !== value) || draft.value.body !== errorBody;
+  const { body, data } = draft.value;
+  const names = new Set([...Object.keys(errorSnapshot), ...Object.keys(data)]);
+  return body !== errorBody || [...names].some(name => fieldChangedSinceErrors(data, name));
 }
 
 watch(draft, () => {
