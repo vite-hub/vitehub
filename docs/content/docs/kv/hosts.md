@@ -72,4 +72,4 @@ Do not build locks with `kv.get()` and `kv.set()`. Use [`kv.lock()`](/docs/kv/se
 
 ## Related guides
 
-Read [Upstash Redis for ViteHub KV](/docs/guides/upstash-redis) for hosted setup and a persistence check.
+Read [Upstash Redis for ViteHub KV](/docs/kv/upstash-redis) for hosted setup and a persistence check.
