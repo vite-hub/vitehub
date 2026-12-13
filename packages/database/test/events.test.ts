@@ -4,7 +4,7 @@ import { defineRelations, sql } from "drizzle-orm"
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite"
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js"
 import postgres from "postgres"
-import { afterAll, beforeEach, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { emitHubEvent, hasHubEventListeners, installHubEventEmitter, registerHubEventListener, stageHubEvent } from "@vite-hub/runtime/internal/hub-events"
 
@@ -32,10 +32,17 @@ type TestDatabase = IdempotencyDatabase & {
 
 const pglite = new PGlite()
 const url = process.env.VITEHUB_TEST_POSTGRES_URL
-const server = url ? postgres(url, { onnotice: () => {} }) : undefined
+const schema = `events_${crypto.randomUUID().replaceAll("-", "")}`
+const server = url ? postgres(url, { connection: { search_path: schema }, onnotice: () => {} }) : undefined
+beforeAll(async () => {
+  if (server) await server`CREATE SCHEMA ${server(schema)}`
+})
 afterAll(async () => {
   await pglite.close()
-  await server?.end()
+  if (server) {
+    await server`DROP SCHEMA IF EXISTS ${server(schema)} CASCADE`
+    await server.end()
+  }
 })
 
 function sqlite(): TestDatabase {
