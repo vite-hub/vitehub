@@ -274,6 +274,10 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "[vitehub] withConsoleAccess() requires { section } or { anySection: true }.",
       fix: "Pass `{ section: \"<section id>\" }` or `{ anySection: true }` as the second argument of `withConsoleAccess(handler, scope)`.",
     },
+    VITE_HUB_CONSOLE_APP_INVALID: {
+      why: ({ file, reason }: { file: string, reason: string }) => `Invalid Console app at ${file}. ${reason}`,
+      fix: "Give each app a unique lowercase name, such as console/orders.vue or console/orders/index.vue.",
+    },
     VITE_HUB_CONSOLE_ATTACHMENT_CLEANUP_QUARANTINED: {
       why: "Attachment cleanup ownership is quarantined",
       fix: "Repair the record under `_vitehub/console/quarantine/` in the Blob store as the Console guide says, then delete the quarantine object. Stored images stay unavailable until no quarantine record is left.",

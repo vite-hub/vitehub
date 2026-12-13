@@ -1,6 +1,6 @@
 /*
- * Compile the plugin's browser export in the app, without running the app's Vite plugins a second time.
- * The ESM factory takes the Console's Vue namespace. No Vue installation in the app is required.
+ * Compile a plugin browser export or a local Vue page without running the app's Vite plugins a second time.
+ * The ESM factory takes the Console's Vue namespace. Only local pages need Vue in the app to compile their SFCs.
  */
 import { resolve } from "node:path"
 import { build, normalizePath } from "vite"
@@ -8,7 +8,7 @@ import { build, normalizePath } from "vite"
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
 import { consoleViewerMaxBytes, type ConsoleViewerBundle } from "./runtime/definitions.ts"
 
-export async function buildConsoleViewer(root: string, section: string, entry: string): Promise<ConsoleViewerBundle> {
+export async function buildConsoleViewer(root: string, section: string, entry: string, page?: string): Promise<ConsoleViewerBundle> {
   const input = normalizePath(resolve(root, ".vitehub-console-viewer.js"))
   const result = await build({
     root,
@@ -16,13 +16,13 @@ export async function buildConsoleViewer(root: string, section: string, entry: s
     envFile: false,
     publicDir: false,
     logLevel: "error",
-    plugins: [{
+    plugins: [page ? (await import("@vitejs/plugin-vue")).default() : undefined, {
       name: "vitehub-console-viewer",
       resolveId(id) {
         if (id === input) return input
       },
       load(id) {
-        if (id === input) return `export { default } from ${JSON.stringify(entry)}`
+        if (id === input) return `export { default } from ${JSON.stringify(page ?? entry)}`
       },
     }],
     define: { "process.env.NODE_ENV": JSON.stringify("production") },

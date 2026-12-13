@@ -533,6 +533,7 @@ async function installConsole({
   })
   if (writeGeneratedApp) await refreshAgentDefinitions()
   if (nuxt.options.dev && writeGeneratedApp) {
+    (nuxt.options.watch ??= []).push(join(projectRoot, "console").replaceAll("\\", "/"))
     onNuxtBuilderWatch(nuxt, async (_event, _path) => {
       await (refreshResolvedApp() ?? refreshAgentDefinitions())
     })
@@ -1094,7 +1095,10 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   ]
   const generatedData = secondaryProjectRoots
     .map(root => relative(nuxt.options.buildDir, join(root, ".vitehub/data/**/*.d.ts")))
-  addTypeScriptDefaults(nuxt.options, generatedTypes, generatedData)
+  const consolePages = join(projectRoot, "console")
+  const hasConsolePages = existsSync(consolePages)
+  const typeOptions = hasConsolePages ? { projectRoot, serverDirs: resolveNuxtServerDirs(nuxt.options) } : { projectRoot }
+  addTypeScriptDefaults(nuxt.options, hasConsolePages ? [...generatedTypes, relative(nuxt.options.buildDir, join(consolePages, "**/*.vue"))] : generatedTypes, generatedData)
   addTypeScriptDefaults(nuxt.options, generatedTypes, generatedData, "sharedTsConfig")
   nuxt.hook?.("ready", () => {
     nuxt.hook?.("prepare:types", ({ sharedReferences, serverReferences, tsConfig, sharedTsConfig }) => {
@@ -1283,7 +1287,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   })
   const typesPlugin = replayPlugins.find(plugin => plugin.name === "vite-hub/types") as Plugin & {
     api?: {
-      prepareTypes?: (options: { projectRoot: string }) => Promise<void>
+      prepareTypes?: (options: { projectRoot: string, serverDirs?: string[] }) => Promise<void>
       setPrepareSources?: (prepareSources: ((options: {
         projectRoot: string
         serverDirs?: string[]
@@ -1298,7 +1302,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
       const previousHandlers = generatedSourceHandlers
       generatedSourceHandlers = handlers
       try {
-        await typesPlugin?.api?.prepareTypes?.({ projectRoot })
+        await typesPlugin?.api?.prepareTypes?.(typeOptions)
         if (generatedSourceRestartClosed) return
         await nuxt.callHook?.("restart")
       }
@@ -1325,7 +1329,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     })
   }
   typesPlugin?.api?.setPrepareSources?.(sourcePlugin?.api?.prepareSources)
-  await typesPlugin?.api?.prepareTypes?.({ projectRoot })
+  await typesPlugin?.api?.prepareTypes?.(typeOptions)
 
   const consoleUrl = resolveConsoleUrl(consoleOptions)
   const consoleUrlDefine = consoleUrl === undefined ? {} : { __VITEHUB_CONSOLE_URL__: JSON.stringify(consoleUrl) }
@@ -1421,7 +1425,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     if (nitroScanDirs) viteConfig[VITEHUB_NITRO_SCAN_DIRS] = nitroScanDirs
     consoleRateLimitConfig = asReplayResolvedConfig(Object.assign({}, replayConfig, { command: nuxt.options.dev ? "serve" : "build" }))
     if (options.env !== false) await envPlugin?.api?.prepareTypes?.(envPlugin.api.resolveDeclarations?.(replayConfig), viteRoot, generatedOwner)
-    await typesPlugin?.api?.prepareTypes?.({ projectRoot })
+    await typesPlugin?.api?.prepareTypes?.(typeOptions)
     consoleWorkflowConfigResolved = true
     const replayedDatabase = hasReplayedDatabaseDiscoveryRoot
       ? getResolvedFeatureOptions<typeof options.database>(replayConfig, "database") ?? journalDatabase
