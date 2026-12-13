@@ -14,7 +14,7 @@ import { authMemoryDatabaseError } from "./database-options.ts"
 import { authAbilitiesCandidates, discoverAuthClient, discoverAuthClientExtensions, discoverAuthDefinitions } from "./discovery.ts"
 import { resetAuth } from "./runtime-state.ts"
 import { authTableNames } from "./table-names.ts"
-import { readAuthExistingTables } from "./existing-tables.ts"
+import { readAuthExistingSnapshot } from "./existing-tables.ts"
 import { authJoinRelations, authSqlName, resolveAuthTableSpecs } from "./table-specs.ts"
 
 import type { DatabaseContributionContext } from "@vite-hub/database/vite"
@@ -23,7 +23,7 @@ import type { ViteHubCliPluginMetadata } from "@vite-hub/internal/cli"
 import type { ContributionContext } from "@vite-hub/internal/contributions"
 import type { ViteHubDefinitionSummary, ViteHubInspectionPluginMetadata } from "@vite-hub/internal/inspect"
 import type { Plugin, ResolvedConfig, UserConfig } from "vite"
-import type { AuthExistingTables } from "./existing-tables.ts"
+import type { AuthExistingSnapshot } from "./existing-tables.ts"
 import type { AuthSchemaOptions } from "./table-specs.ts"
 import type {
   AuthSourceSummary,
@@ -120,7 +120,7 @@ function renderAuthRelations(schema: AuthSchemaOptions): string {
   return `r => ({\n${Object.entries(relations).map(([model, entries]) => `  ${model}: {\n${entries.join("\n")}\n  },`).join("\n")}\n})`
 }
 
-function renderAuthSchemaModule(file: string, schema: AuthSchemaOptions, existing: AuthExistingTables | undefined): string {
+function renderAuthSchemaModule(file: string, schema: AuthSchemaOptions, snapshot: AuthExistingSnapshot | undefined): string {
   const options = JSON.stringify(schema)
   const relations = renderAuthRelations(schema)
   const packageModule = JSON.stringify(createImportPath(file, ownModule(import.meta.url, "schema")).replaceAll("\\", "/"))
@@ -131,7 +131,7 @@ function renderAuthSchemaModule(file: string, schema: AuthSchemaOptions, existin
     `import { createAuthPostgresSchema, createAuthSqliteSchema } from ${packageModule}`,
     "",
     `export * from ${packageModule}`,
-    `export const authSqliteSchema = createAuthSqliteSchema(${options}${existing ? `, ${JSON.stringify(existing)}` : ""})`,
+    `export const authSqliteSchema = createAuthSqliteSchema(${options}${snapshot ? `, ${JSON.stringify(snapshot.tables)}, ${JSON.stringify(snapshot.schemaNames)}` : ""})`,
     `export const authPostgresSchema = createAuthPostgresSchema(${options})`,
     `export const authSqliteRelations = defineRelationsPart(authSqliteSchema, ${relations})`,
     `export const authPostgresRelations = defineRelationsPart(authPostgresSchema, ${relations})`,
@@ -501,8 +501,8 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
         const schemaModule = authSchemaModule(config)
         const { dialect, migrationsDir } = await readTargetDatabase(context, database)
         const tables = schema ? Object.fromEntries(Object.keys(resolveAuthTableSpecs(schema)).map(model => [model, authSqlName(model)])) : authTableNames
-        const existing = dialect === "sqlite" ? readAuthExistingTables(migrationsDir, Object.values(tables)) : undefined
-        await writeFileIfChanged(schemaModule, renderAuthSchemaModule(schemaModule, schema ?? {}, existing && Object.keys(existing).length ? existing : undefined))
+        const snapshot = dialect === "sqlite" ? readAuthExistingSnapshot(migrationsDir, Object.values(tables)) : undefined
+        await writeFileIfChanged(schemaModule, renderAuthSchemaModule(schemaModule, schema ?? {}, snapshot))
         return [{
           name: "auth",
           database,

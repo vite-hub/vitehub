@@ -38,13 +38,18 @@ const sameColumns = (left: readonly string[], right: readonly string[]) => left.
 
 const foreignKeyAction = (action: string) => action.toLowerCase() as ForeignKeyAction
 
-function buildTables<TColumn, TTable>(dialect: Dialect<TColumn, TTable>, specs: Readonly<Record<string, AuthTableSpec>>, existing?: AuthExistingTables): Record<string, TTable> {
+function buildTables<TColumn, TTable>(dialect: Dialect<TColumn, TTable>, specs: Readonly<Record<string, AuthTableSpec>>, existing?: AuthExistingTables, schemaNames: readonly string[] = []): Record<string, TTable> {
   const tables: Record<string, TTable> = {}
   const tableColumns = (model: string): Record<string, TColumn> => {
     // SAFETY: Drizzle tables expose their columns as properties named by the column keys.
     return tables[model] as Record<string, TColumn>
   }
   const modelBySqlName = new Map(Object.keys(specs).map(model => [authSqlName(model), model]))
+  const sqliteNameKey = (name: string) => name.replace(/[A-Z]/g, letter => letter.toLowerCase())
+  const usedNames = new Set([...schemaNames, ...modelBySqlName.keys()].map(sqliteNameKey))
+  for (const table of Object.values(existing ?? {})) {
+    for (const index of table.indexes) usedNames.add(sqliteNameKey(index.name))
+  }
   for (const [model, spec] of Object.entries(specs)) {
     const current = existing && Object.hasOwn(existing, authSqlName(model)) ? existing[authSqlName(model)] : undefined
     const columns: Record<string, ColumnChain<TColumn>> = {}
@@ -53,7 +58,8 @@ function buildTables<TColumn, TTable>(dialect: Dialect<TColumn, TTable>, specs: 
     const indexName = (fields: readonly string[], unique: boolean, name: string) => {
       const match = current?.indexes.find(entry => !entry.where && entry.unique === unique && sameColumns(entry.columns, fields.map(authSqlName)))
       if (match) return match.name
-      while (current?.indexes.some(entry => entry.name === name)) name += "_full"
+      while (usedNames.has(sqliteNameKey(name))) name += "_full"
+      usedNames.add(sqliteNameKey(name))
       return name
     }
     for (const [key, field] of Object.entries(spec.fields)) {
@@ -361,11 +367,11 @@ export const authPostgresSchema: RegisteredAuthSchema<"authPostgresSchema", Auth
  * latest migration: each one keeps the column defaults, unique keys, and foreign keys that only a table rebuild could
  * change, so the migration adds columns and indexes, and does not drop a table that other tables reference. The
  * columns of the plugins and additional fields are typed from the literal of `options`, with constraints from the
- * snapshot literal when present.
+ * snapshot literal when present. `schemaNames` reserves database-wide names for new indexes.
  */
-export function createAuthSqliteSchema<const TOptions extends AuthSchemaOptions, const TExisting extends AuthExistingTables | undefined = AuthExistingTables | undefined>(options: TOptions, existing?: TExisting): AuthSqliteSchemaFor<TOptions, TExisting> {
+export function createAuthSqliteSchema<const TOptions extends AuthSchemaOptions, const TExisting extends AuthExistingTables | undefined = AuthExistingTables | undefined>(options: TOptions, existing?: TExisting, schemaNames?: readonly string[]): AuthSqliteSchemaFor<TOptions, TExisting> {
   // SAFETY: `buildTables()` uses the same options and snapshot that determine the table, field, and constraint types.
-  return buildTables(sqliteDialect, resolveAuthTableSpecs(options), existing) as unknown as AuthSqliteSchemaFor<TOptions, TExisting>
+  return buildTables(sqliteDialect, resolveAuthTableSpecs(options), existing, schemaNames) as unknown as AuthSqliteSchemaFor<TOptions, TExisting>
 }
 
 /**
