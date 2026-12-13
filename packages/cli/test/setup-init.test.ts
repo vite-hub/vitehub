@@ -271,6 +271,17 @@ describe("vitehub init", () => {
     expect(await readFile(join(root, ".gitignore"), "utf8")).toBe(updated)
   })
 
+  it("creates starters in their discovery directories when adopting an app with a Vite root", async () => {
+    const root = await createProject({
+      "package.json": JSON.stringify({ devDependencies: { vite: "^8.0.0" }, type: "module" }),
+      "vite.config.ts": 'export default { root: "src" }',
+    })
+    const result = await init([".", "--host", "node", "--features", "source", "--no-install", "--yes"], root)
+    expect(result.exitCode, result.stdout).toBe(0)
+    expect(existsSync(join(root, "server/sources/docs.ts"))).toBe(true)
+    expect(existsSync(join(root, "src/server/sources"))).toBe(false)
+  })
+
   it("adopts an existing Vite app without overwriting a file", async () => {
     const root = await createProject({
       ".gitignore": "node_modules\n",

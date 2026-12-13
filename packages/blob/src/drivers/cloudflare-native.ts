@@ -12,6 +12,7 @@ import { cloudflareCapabilities } from "../capabilities.ts"
 import { blobErrorDiagnostics } from "../error-diagnostics.ts"
 import { bareETag } from "../internal/etag.ts"
 import isBlob from "../internal/is-blob.ts"
+import { orderedMultipartParts } from "../internal/multipart-parts.ts"
 import { fromProviderListCursor, toProviderListCursor, unconsumedListCursor } from "../internal/provider-list-cursor.ts"
 import { assertValidPathname } from "../internal/pathname.ts"
 
@@ -62,7 +63,7 @@ function toDriverMultipartUpload(upload: R2MultipartUploadLike): BlobDriverMulti
     pathname: upload.key,
     uploadId: upload.uploadId,
     abort: () => upload.abort(),
-    complete: async parts => mapObject(await upload.complete(parts)),
+    complete: async parts => mapObject(await upload.complete(orderedMultipartParts(parts))),
     async uploadPart(partNumber, body) {
       const part = await upload.uploadPart(partNumber, body)
       return { etag: part.etag, partNumber: part.partNumber }

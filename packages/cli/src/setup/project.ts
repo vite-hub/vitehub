@@ -56,7 +56,7 @@ export interface SetupProject {
   declared: (name: string, dev: boolean) => boolean
   /** The `nuxt` range from the manifest or its pnpm catalog. */
   nuxt?: string
-  /** Static discovery directories; undefined when Nuxt directories or layers need evaluation. */
+  /** Static discovery directories; undefined when the root or Nuxt layers need evaluation. */
   serverDirs?: readonly string[]
   /** True when `name` is resolvable from the project or present in an ancestor's node_modules. */
   installed: (name: string) => boolean
@@ -64,7 +64,9 @@ export interface SetupProject {
 
 /** The root for suffix Definitions, which can be outside Nuxt's server directory. */
 export function setupDefinitionRoot(project: SetupProject): string {
-  const rootDir = project.config?.ok ? project.config.site.nuxt?.keys.rootDir : undefined
+  const site = project.config?.ok ? project.config.site : undefined
+  if (typeof site?.viteRoot === "string") return resolve(project.root, site.viteRoot)
+  const rootDir = site?.nuxt?.keys.rootDir
   return rootDir?.kind === "literal" && typeof rootDir.value === "string" ? resolve(project.root, rootDir.value) : project.root
 }
 
@@ -173,7 +175,11 @@ async function nuxtRcAllowsStaticDiscovery(folder: string): Promise<boolean> {
   }
 }
 
-export async function nuxtServerDirs(root: string, config: LocateResult | undefined, env: NodeJS.ProcessEnv): Promise<string[] | undefined> {
+export async function setupServerDirs(root: string, framework: SetupFramework, config: LocateResult | undefined, env: NodeJS.ProcessEnv): Promise<string[] | undefined> {
+  if (framework !== "nuxt") {
+    const viteRoot = config?.ok ? config.site.viteRoot : undefined
+    return viteRoot === false ? undefined : [resolve(root, viteRoot ?? ".", "server")]
+  }
   const nuxt = config?.ok ? config.site.nuxt : undefined
   if (!nuxt || nuxt.spread) return
   for (const key of nuxtLayerKeys) {
@@ -345,6 +351,6 @@ export async function readSetupProject(root: string, env: NodeJS.ProcessEnv): Pr
     ...detectPackageManager(root, manifest, env),
     ...(nuxt === undefined ? {} : { nuxt }),
     root,
-    serverDirs: framework === "nuxt" ? await nuxtServerDirs(root, config, env) : [join(root, "server")],
+    serverDirs: await setupServerDirs(root, framework, config, env),
   }
 }

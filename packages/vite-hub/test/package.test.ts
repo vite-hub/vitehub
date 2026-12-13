@@ -450,6 +450,7 @@ describe("framework package contract", () => {
     expect(
       existsSync(`${packageRoot}/dist/console/runtime/components/console-workspace-file.ts`),
     ).toBe(true);
+    expect(existsSync(`${packageRoot}/dist/console/runtime/components/console-plugin-component.vue`)).toBe(true);
     expect(existsSync(`${packageRoot}/dist/console/runtime/console-route.js`)).toBe(true);
     expect(
       existsSync(`${packageRoot}/dist/console/runtime/components/console-session-trace-layout.js`),

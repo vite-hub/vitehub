@@ -110,6 +110,22 @@ export default defineHandler(event => serveSkills(event.req, teamSkills))
 
 A left-out skill is missing from every index and from MCP, and its files answer `404` unless an enclosing skill is still on. Digests and archives are computed once per skill object, so filter the same objects instead of creating new ones. Clients can cache answers for the `cacheControl` time, one minute by default.
 
+### Store the index with each release
+
+If your database stores the files, pass a `SkillCatalog` to `serveSkills()`. Save a `SkillIndexEntry` when you publish a version. Store its `name`, `description`, `files: skill.files.map(file => file.path)` and `digest: await skillDigest(skill)` together. For a multi-file skill, store `await skillArchive(skill)` from the same skill object alongside the entry. Different runtimes can produce different gzip bytes from the same files. Recompressing a release at download time can break digest verification.
+
+```ts [server/middleware/skills.ts] fragment
+import { serveSkills } from 'vite-hub/skills'
+
+export default defineHandler(event => serveSkills(event.req, {
+  list: () => listPublishedEntries(),
+  get: name => readPublishedSkill(name),
+  archive: name => readPublishedArchive(name),
+}, { cacheControl: 'no-store' }))
+```
+
+For either index, ViteHub only calls `list()`. It uses the stored digests without building archives. For files and archive `HEAD` requests, it calls `get(name)`. An archive download calls `archive(name)` for the stored bytes. Check visibility in every query and return `undefined` for a missing or hidden skill to send a `404`.
+
 ## Turn skills on and off
 
 `skillSettings(skills, { store })` adds a switch to each skill, so you can turn one off while the app runs, without a deploy:
