@@ -13,7 +13,7 @@ afterEach(() => {
   resetWorkflowRuntime()
 })
 
-function registerWorkflow(built = false) {
+function registerWorkflow(nativeIds?: unknown) {
   const run = vi.fn(async (email: string) => ({ inline: email }))
   const runtime: VercelWorkflowRuntime = {
     getHookByToken: vi.fn(async () => {
@@ -34,7 +34,7 @@ function registerWorkflow(built = false) {
   setWorkflowRuntimeConfig({ driver: "vercel" })
   setWorkflowRuntimeRegistry(Object.assign(
     { onboard: async () => ({ default: defineWorkflow<{ email: string }>({ run: async event => await run(event.payload.email) }) }) },
-    built ? { [Symbol.for(vercelNativeRegistryKey)]: { onboard: "workflow//./onboard//OnboardNative" } } : {},
+    nativeIds === undefined ? {} : { [Symbol.for(vercelNativeRegistryKey)]: nativeIds },
   ))
   return { run, runtime }
 }
@@ -64,9 +64,22 @@ it("keeps the run id that the caller passes on a development server", async () =
 })
 
 it("starts the Workflow on Workflow DevKit when the Vercel build generated its entry", async () => {
-  const { run, runtime } = registerWorkflow(true)
+  const { run, runtime } = registerWorkflow({ onboard: "workflow//./onboard//OnboardNative" })
 
   expect(await useWorkflow("onboard").start({ email: "ada@example.com" })).toMatchObject([{ code: "WORKFLOW_PROVIDER_OPERATION_FAILED" }, undefined])
   expect(runtime.start).toHaveBeenCalledWith({ workflowId: "workflow//./onboard//OnboardNative" }, [{ payload: { email: "ada@example.com" } }])
   expect(run).not.toHaveBeenCalled()
+})
+
+it.each([
+  ["a non-string id", { onboard: 42 }],
+  ["an inherited name", Object.create({ onboard: "workflow//./onboard//OnboardNative" }) as Record<string, string>],
+  ["a non-object map", "workflow//./onboard//OnboardNative"],
+])("runs the Workflow inline when the Vercel registry holds %s", async (_label, nativeIds) => {
+  enableWorkflowDevRuns()
+  const { run, runtime } = registerWorkflow(nativeIds)
+
+  await unwrap(useWorkflow("onboard").start({ email: "ada@example.com" }))
+  await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+  expect(runtime.start).not.toHaveBeenCalled()
 })
