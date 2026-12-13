@@ -56,12 +56,14 @@ export const vercelQueueDedupeMaxSeconds = 24 * 60 * 60
  * The errors of `dedupeFor` before any provider call: it needs a key, and Vercel holds a key for at most 24 hours and no
  * longer than `retention`.
  */
-export function queueDedupeError(options: QueueEnqueueOptions, times: QueueDedupeTimes, rules: "vercel"): ResultError<"QUEUE_DEDUPE_NEEDS_KEY" | "QUEUE_DEDUPE_WINDOW_TOO_LONG"> | undefined
-export function queueDedupeError(options: QueueEnqueueOptions, times: QueueDedupeTimes, rules: QueueDriver): ResultError<"QUEUE_DEDUPE_NEEDS_KEY"> | undefined
+export function queueDedupeError(options: QueueEnqueueOptions, times: QueueDedupeTimes, rules: Exclude<QueueDriver, "vercel">): ResultError<"QUEUE_DEDUPE_NEEDS_KEY"> | undefined
+export function queueDedupeError(options: QueueEnqueueOptions, times: QueueDedupeTimes, rules: QueueDriver): ResultError<"QUEUE_DEDUPE_NEEDS_KEY" | "QUEUE_DEDUPE_WINDOW_TOO_LONG"> | undefined
 export function queueDedupeError(options: QueueEnqueueOptions, times: QueueDedupeTimes, rules: QueueDriver): ResultError<"QUEUE_DEDUPE_NEEDS_KEY" | "QUEUE_DEDUPE_WINDOW_TOO_LONG"> | undefined {
   if (times.dedupeSeconds === undefined) return
   if (!options.idempotencyKey) return queueErrorDiagnostics.QUEUE_DEDUPE_NEEDS_KEY()
-  if (rules === "vercel" && times.dedupeSeconds > Math.min(vercelQueueDedupeMaxSeconds, times.retentionSeconds ?? vercelQueueDedupeMaxSeconds)) {
+  if (rules !== "vercel") return
+  const retention = Math.ceil(times.retentionSeconds ?? vercelQueueDedupeMaxSeconds)
+  if (times.dedupeSeconds > Math.min(vercelQueueDedupeMaxSeconds, retention)) {
     return queueErrorDiagnostics.QUEUE_DEDUPE_WINDOW_TOO_LONG({ driver: "vercel", max: "24 hours or the `retention` of the job" })
   }
 }
