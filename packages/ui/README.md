@@ -31,7 +31,23 @@ Markdown images and image attachments use compact thumbnails with an expanded pr
 
 Import components from the root. A production build keeps only the components that the app imports. `markdown-editor` and `workspace` have their own entries because their dependencies are large, and a chat page must not load them. The components do not need a ViteHub Agent: `Chat` and `PromptInput` render the messages and status of any AI SDK chat, such as `new Chat()` of `@ai-sdk/vue` on a route that returns `streamText().toUIMessageStreamResponse()`.
 
-`vite-hub/nuxt` registers the `vitehub` Iconify collection, so `i-vitehub-kv` works in the `Icon` component of `@nuxt/icon`. The icon rail of ViteHub docs and the Console is in `@vite-hub/docs/primitive-rail`. Its styles stay in `@vite-hub/ui/styles.css`.
+`vite-hub/nuxt` registers the `vitehub` Iconify collection, so `i-vitehub-kv` works in the `Icon` component of `@nuxt/icon`. Import `PrimitiveRail`, `PrimitiveRailGroup`, `PrimitiveRailItem`, and `PrimitiveRailLayout` from `@vite-hub/ui/primitive-rail`. The `@vite-hub/docs/primitive-rail` entry keeps the docs link and icon props. Load `@vite-hub/ui/styles/primitive-rail.css` or the full `@vite-hub/ui/styles.css`.
+
+Give the layout a parent with a height. The icon rail expands over the sidebar. The sidebar and content scroll separately. Set `--vh-rail-sidebar-width` to change the default width of 16rem. The sidebar takes at most half the layout width. In containers narrower than 40rem it moves above the page and takes at most a third of the height. Omit the sidebar slot when the section has no list.
+
+```vue
+<PrimitiveRailLayout>
+  <template #rail>
+    <PrimitiveRail label="Sections">
+      <PrimitiveRailGroup>
+        <PrimitiveRailItem label="Files" current><FilesIcon /></PrimitiveRailItem>
+      </PrimitiveRailGroup>
+    </PrimitiveRail>
+  </template>
+  <template #sidebar><nav aria-label="Files"><FileList /></nav></template>
+  <main><FileEditor /></main>
+</PrimitiveRailLayout>
+```
 
 The parts `Message`, `Bubble`, `Marker`, `Trace`, and `Attachment` follow the [shadcn/ui agentic components](https://ui.shadcn.com/docs/changelog/2026-10-ai-elements): the same part names and `data-slot` attributes. `Message`, `Bubble`, `Attachment`, and `PromptInput` are also `@vitehub` registry items, with the props of the ViteHub contract. Their default styles map shadcn/ui tokens to Nuxt UI tokens and live in the `components` layer of `styles.css`, so Tailwind utility classes on a part override them. Import them under another name, for example `import { Message as VhMessage } from "@vite-hub/ui"`, when the application already has a `Message` or `Trace` component.
 

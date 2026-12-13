@@ -259,8 +259,6 @@ export type {
   FxDriverOptions,
   GeminiDriver,
   GeminiDriverOptions,
-  GrokDriver,
-  GrokDriverOptions,
   KimiDriver,
   KimiDriverOptions,
   KiroDriver,

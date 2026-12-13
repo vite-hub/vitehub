@@ -1,0 +1,22 @@
+import { describe, expect, it } from "vitest";
+import { h } from "vue";
+import { renderToString } from "vue/server-renderer";
+import { PrimitiveRail, PrimitiveRailItem, PrimitiveRailLayout } from "../src/primitive-rail.ts";
+
+describe("PrimitiveRailLayout", () => {
+  it("places the current app target before the section list and page", async () => {
+    const html = await renderToString(h(PrimitiveRailLayout, null, {
+      rail: () => h(PrimitiveRail, { label: "Sections" }, () => h(PrimitiveRailItem, { current: true, label: "Files" })),
+      sidebar: () => h("nav", "File list"),
+      default: () => h("main", "File content"),
+    }));
+    expect(html).toContain('aria-current="page"');
+    expect(html).toMatch(/aria-label="Files".*vh-rail-layout__sidebar.*File list.*vh-rail-layout__content.*File content/);
+  });
+
+  it("leaves no sidebar column when the slot is absent", async () => {
+    const html = await renderToString(h(PrimitiveRailLayout, null, () => h("main", "Page")));
+    expect(html).not.toContain("vh-rail-layout__sidebar");
+    expect(html).toContain("<main>Page</main>");
+  });
+});

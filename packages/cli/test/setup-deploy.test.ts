@@ -147,7 +147,7 @@ describe("vitehub deploy on Cloudflare", () => {
     const result = await deploy(["--no-build", "--yes", "--preview"], root, hosts.env)
 
     expect(result.exitCode, result.stderr).toBe(0)
-    expect((await hosts.calls()).map(call => call.argv)).toEqual([["versions", "upload", "--config", "./server/wrangler.json", "--keep-vars"]])
+    expect((await hosts.calls()).map(call => call.argv)).toEqual([["versions", "upload", "--no-experimental-provision", "--config", "./server/wrangler.json", "--keep-vars"]])
   })
 
   const d1Output = (migrations: Record<string, string[]>, deployCommand?: string) => ({
@@ -290,7 +290,7 @@ describe("vitehub deploy on Cloudflare", () => {
 
     const preview = await builtProject("cloudflare", d1Output({ DB: ["0001_init.sql"] }))
     const other = await fakeHosts(cloudflareEnv)
-    expect((await deploy(["--no-build", "--yes", "--preview"], preview, other.env)).exitCode).toBe(0)
+    expect((await deploy(["--no-build", "--yes", "--preview", "--allow-shared", "d1:DB"], preview, other.env)).exitCode).toBe(0)
     expect((await other.calls()).map(call => call.argv[0])).toEqual(["versions"])
   })
 
@@ -338,7 +338,7 @@ describe("vitehub deploy on Cloudflare", () => {
     const hosts = await fakeHosts(cloudflareEnv)
     const result = await deploy(["--no-build", "--yes", "--preview"], root, hosts.env)
     expect(result.exitCode, result.stderr).toBe(0)
-    expect((await hosts.calls())[0]!.argv).toEqual(["versions", "upload", "--config", "./server/wrangler.json", "--keep-vars"])
+    expect((await hosts.calls())[0]!.argv).toEqual(["versions", "upload", "--no-experimental-provision", "--config", "./server/wrangler.json", "--keep-vars"])
     expect(result.json.url).toBe("https://v1-my-app.example.workers.dev")
   })
 

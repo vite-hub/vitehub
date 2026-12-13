@@ -104,6 +104,17 @@ afterEach(async () => {
 })
 
 describe("hubDatabase", () => {
+  it("writes database types before CLI discovery returns in serve mode", async () => {
+    const root = await createTempProject()
+    await writeDefinition(root, "server/databases/default/index.ts")
+
+    await resolveConfigResolved(hubDatabase({}))({ command: "serve", plugins: [], root, vitehubCliDiscovery: true })
+
+    const types = await readFile(join(root, ".vitehub/types/database.d.ts"), "utf8")
+    expect(types).toContain('from "../../server/databases/default/index.ts"')
+    expect(types).toContain("type DefaultDatabaseSchema = typeof database_0.schema")
+  })
+
   it("reports evaluated Definition connection and Cloudflare overrides", async () => {
     const rootDir = await createTempProject()
     await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(rootDir, "node_modules"), "dir")

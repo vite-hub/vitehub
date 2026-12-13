@@ -1,7 +1,9 @@
 import { defineErrors } from "@vite-hub/runtime"
+import { files as sourceFiles } from "@vite-hub/source"
 import { parseYAML } from "confbox/yaml"
 
 import type { MaybePromise, Result } from "@vite-hub/runtime"
+import type { FileSource, SourceContext } from "@vite-hub/source"
 
 const skillErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/development/diagnostics",
@@ -29,6 +31,10 @@ const skillErrors = /*#__PURE__*/ defineErrors({
       why: ({ uri }: { uri: string }) => `No skill or skill file at ${uri}.`,
       fix: "Read `skills/list` or `resources/list` for the current URIs, or run `vitehub served-skills list` for the names. A skill that the list function leaves out is not readable.",
     },
+    SKILL_REVISION_MISMATCH: {
+      why: ({ name, revision }: { name: string, revision: string }) => `The loader for skill ${JSON.stringify(name)} did not return revision ${JSON.stringify(revision)}.`,
+      fix: "Load the requested revision and return the revision from the response with its files.",
+    },
     SKILL_SETTINGS_UNAVAILABLE: {
       why: ({ action }: { action: "read" | "write" }) => `The skill settings store failed to ${action} which skills are off.`,
       fix: "Check the store that `skillSettings()` got, such as the KV binding of the app, and try again. The error cause has the store error.",
@@ -37,7 +43,7 @@ const skillErrors = /*#__PURE__*/ defineErrors({
 })
 
 /** The codes of `vite-hub/skills`. Each has a row in the Errors table of https://vitehub.dev/docs/console/skills. */
-export type SkillErrorCode = "SKILL_DUPLICATE_NAME" | "SKILL_FILE_MISSING" | "SKILL_INVALID_FRONTMATTER" | "SKILL_INVALID_PATH" | "SKILL_NOT_FOUND" | "SKILL_SETTINGS_UNAVAILABLE"
+export type SkillErrorCode = "SKILL_DUPLICATE_NAME" | "SKILL_FILE_MISSING" | "SKILL_INVALID_FRONTMATTER" | "SKILL_INVALID_PATH" | "SKILL_NOT_FOUND" | "SKILL_REVISION_MISMATCH" | "SKILL_SETTINGS_UNAVAILABLE"
 
 /** One file of a skill. */
 export interface SkillFile {
@@ -184,6 +190,46 @@ function createSkill(files: SkillFiles, folder: string | undefined, path?: strin
  */
 export function defineSkill(files: SkillFiles): Skill {
   return createSkill(files, undefined)
+}
+
+/** Load all the files of an immutable revision in one request. */
+export interface SkillSourceOptions {
+  name: string
+  revision: string
+  load: (request: { revision: string, signal?: AbortSignal }) => Promise<{ revision: string, files: SkillFiles }>
+}
+
+/** A Source for `skills()`. Each reader loads and validates the whole folder on its first read. */
+export function skillSource({ name, revision, load }: SkillSourceOptions): FileSource & { materialize: "startup" } {
+  const readers = new WeakMap<SourceContext, Promise<FileSource>>()
+
+  async function open(ctx: SourceContext) {
+    const result = await load({ revision, signal: ctx.signal })
+    if (result.revision !== revision) throw skillErrors.SKILL_REVISION_MISMATCH({ name, revision })
+    const skill = createSkill(result.files, name)
+    return sourceFiles(Object.fromEntries(skill.files.map(file => [file.path, file.text ?? file.bytes])))
+  }
+
+  function read(ctx: SourceContext) {
+    let reader = readers.get(ctx)
+    if (!reader) {
+      reader = open(ctx).catch((error) => {
+        readers.delete(ctx)
+        throw error
+      })
+      readers.set(ctx, reader)
+    }
+    return reader
+  }
+
+  return {
+    name: "skill",
+    materialize: "startup",
+    fingerprint: { name, revision },
+    async resolveRevision() { return { id: revision, immutable: true } },
+    async getKeys(ctx) { return (await read(ctx)).getKeys(ctx) },
+    async getItem(key, ctx) { return (await read(ctx)).getItem(key, ctx) },
+  }
 }
 
 /**

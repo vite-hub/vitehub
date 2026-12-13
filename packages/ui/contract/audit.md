@@ -8,6 +8,7 @@ The registry ships the base items (button, icon, input, field, tooltip, skeleton
 
 | Family | Today | Redesigned | Breaks | Unit |
 | --- | --- | --- | --- | --- |
+| `PrimitiveRailLayout`, `PrimitiveRail`, `PrimitiveRailGroup`, `PrimitiveRailItem` | Section navigation, sidebar and page slots | Use the render slot for links and the default slot for icons | none | U4 |
 | `Status`, `StatusIndicator`, `StatusLabel` | `StatusProps { tone, size: "sm" \| "md", colored, pulse, label }`; `#default` on Status and StatusLabel | Export props types for both parts and a slots type for StatusLabel | none | U2 pilot |
 | `CopyButton` | `value`, `label`, `copyLabel`, `copiedLabel`, `failedLabel`, `variant: "ghost" \| "outline" \| "solid"`, `size: "xs" \| "sm" \| "md"`, `duration`, `preload`, `disabled`; slots `#default`, `#icon`, `#copied-icon`; emits `copy`, `error` | Keep the shipped registry API | From the old button: `icon` to `#icon`, `ariaLabel` to `aria-label`, `variant="subtle"` to `"outline"`, `size="xl"` to `"md"` | U2 pilot |
 | `SyncStatus`, `SyncStatusIndicator`, `SyncStatusLabel` | `status` on the root, parts read it from context; no exported types | Same shape with `SyncStatusProps`, `SyncStatusSlots`, and the types of each part | none | U4 |
