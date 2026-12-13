@@ -229,7 +229,14 @@ export function validateRelease(release, filename = "") {
     errors.push(`${prefix}choose at most four highlights.`)
   }
   if (release.example != null) {
-    const { language, code } = release.example
+    const { language, code, primitive, result } = release.example
+    if (release.example.demo != null && (release.example.demo !== "etag" || primitive !== "compress")) {
+      errors.push(`${prefix}only a compress example can use the etag demo.`)
+    }
+    if (!release.primitives.includes(primitive)) errors.push(`${prefix}example.primitive must match a change in this release.`)
+    if (typeof result !== "string" || !result.trim() || result.length > 180 || result.includes("\n")) {
+      errors.push(`${prefix}example.result must be one line of up to 180 characters.`)
+    }
     if (!["ts", "sh"].includes(language) || typeof code !== "string" || !code.trim() || code.includes("```") || code.trim().split("\n").length > 8) {
       errors.push(`${prefix}example must contain 1 to 8 lines of ts or sh without fences.`)
     }
@@ -376,7 +383,7 @@ export function formatGitHubReleaseBody(release) {
   const { version, title, highlights, example, upgrade, pullRequest } = release
   const lines = [`### ${title}`, ""]
   if (example) {
-    lines.push("```" + example.language, example.code.trimEnd(), "```", "")
+    lines.push("```" + example.language, example.code.trimEnd(), "```", "", example.result, "")
   }
   for (const item of highlights) lines.push(`- ${item}`)
 
