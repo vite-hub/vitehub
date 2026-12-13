@@ -118,9 +118,11 @@ async function createProject(tableContributionsByDatabase: ResolvedDBViteConfig[
     name: "default",
   } as ResolvedDrizzleDatabaseConfig
   const schemaSources: DatabaseSchemaSource[] = []
+  const databases: Record<string, ResolvedDrizzleDatabaseConfig> = { default: database }
   const contributor = createDbCliContributor(undefined, () => ({
-    databaseNames: ["default"],
-    databases: { default: database },
+    databaseNames: Object.keys(databases),
+    databases,
+    generatedDrizzleConfigFilesByDatabase: { default: join(rootDir, "drizzle.config.ts") },
     definitions: [{ name: "default", schemaSources }],
     generatedDrizzleConfigFile: join(rootDir, "drizzle.config.ts"),
     rootDir,
@@ -154,7 +156,7 @@ async function createProject(tableContributionsByDatabase: ResolvedDBViteConfig[
     }
   }
 
-  return { columns, database, declareNotes, rootDir, run, writeSchema: (columns: string[]) => writeFile(join(rootDir, "schema.ts"), notesSchema(columns)) }
+  return { columns, database, databases, declareNotes, rootDir, run, writeSchema: (columns: string[]) => writeFile(join(rootDir, "schema.ts"), notesSchema(columns)) }
 }
 
 const drizzleKit0xFixture = join(import.meta.dirname, "fixtures/drizzle-kit-0x-migrations")
@@ -992,6 +994,39 @@ describe("vitehub database migrate", () => {
     expect(request).not.toHaveBeenCalled()
     expect(existsSync(join(project.rootDir, ".vitehub"))).toBe(false)
   }, 120_000)
+
+  it("checks a missing Postgres URL before touching the first database", async () => {
+    const project = await createProject()
+    const url = createRuntimeEnvConfigValue(["APP_URL", "DATABASE_URL"])
+    project.databases.audit = { ...project.database, connection: { url }, dialect: "postgresql", name: "audit" }
+    await folder(project.database.migrationsDir, "20260101000000_init", "CREATE TABLE notes (id INTEGER PRIMARY KEY);")
+    const spawn = vi.fn(async () => ({ exitCode: 0 }))
+    for (const args of [["--dry-run"], [], ["--allow-data-loss"], ["--local"]]) {
+      const result = await project.run("migrate", args, { APP_URL: " ", PGAPPNAME: "app" }, spawn)
+      expect(result.stderr).toContain("DATABASE_MISSING_CONNECTION")
+      expect(result.stderr).toContain('"audit"')
+      expect(result.exitCode).toBe(1)
+      expect(result.stdout).toBe("")
+    }
+    expect(spawn).not.toHaveBeenCalled()
+    expect(existsSync(join(project.rootDir, ".vitehub"))).toBe(false)
+  })
+
+  it("asserts the migration destination without switching databases or printing credentials", async () => {
+    const project = await createProject()
+    const url = createRuntimeEnvConfigValue(["DATABASE_URL"])
+    Object.assign(project.database, { dialect: "postgresql", connection: { url } })
+    const env = { DATABASE_URL: "postgres://user:secret@db.example/app?token=secret#secret" }
+    const local = await project.run("migrate", ["--local", "--dry-run"], env)
+    expect(local.exitCode).toBe(1)
+    expect(local.stderr).toContain("postgres://db.example/app")
+    expect(local.stderr + local.stdout).not.toContain("secret")
+    await expect(project.run("migrate", ["--remote", "--dry-run"], { PGHOST: "db.example" })).resolves.toMatchObject({ exitCode: 0, stdout: expect.stringContaining("PG*") })
+    project.database.driver = "pglite"
+    await expect(project.run("migrate", ["--remote", "--dry-run"], env)).resolves.toMatchObject({ exitCode: 1, stderr: expect.stringContaining("PGlite") })
+    await expect(project.run("migrate", ["--local", "--dry-run"], {})).resolves.toMatchObject({ exitCode: 0, stdout: expect.stringContaining("PGlite") })
+    await expect(project.run("migrate", ["--local", "--remote"], {})).resolves.toMatchObject({ exitCode: 1 })
+  })
 
   it("stays a no-op on PGlite when the Definition declares no tables and no migration exists", async () => {
     const project = await createProject()
@@ -1851,6 +1886,7 @@ describe("vitehub database migrate with D1 over HTTP", () => {
       "0010_cli_account_wide_keys.sql",
       "0011_member_apps.sql",
       "0012_invitation_apps.sql",
+      "0013_member_app_sections.sql",
     ]
     const project = await createProject()
     const migrationsDir = project.database.migrationsDir
@@ -1874,6 +1910,8 @@ describe("vitehub database migrate with D1 over HTTP", () => {
       expect(columns).toContain("key_sealed")
       expect(columns).toContain("public_key")
       expect(columns).not.toContain("token_sealed")
+      await expect(d1.rows("SELECT name FROM pragma_table_info('console_member_apps') WHERE name = 'project_sections'")).resolves.toEqual([["project_sections"]])
+      await expect(d1.rows("SELECT name FROM pragma_table_info('console_invitation_apps') WHERE name = 'project_sections'")).resolves.toEqual([["project_sections"]])
       await expect(project.run("migrate", ["--dry-run"], { ...process.env, ...d1Env })).resolves.toMatchObject({ exitCode: 0, stdout: expect.stringContaining("no pending migrations.") })
 
       const staged = join(project.rootDir, "staged")

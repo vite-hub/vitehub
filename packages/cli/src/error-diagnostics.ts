@@ -110,10 +110,14 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
         : `${String(file)} already defines a ${String(definition)} Definition that conflicts with ${String(starter)}, so the build would reject both.`,
     },
     SETUP_SERVER_DIR_MANUAL: {
-      fix: ({ command }: { command?: unknown }) => command === "remove"
+      fix: ({ command, framework }: { command?: unknown, framework?: unknown }) => framework === "vite"
+        ? "Pass --force to turn Daemon off without checking unresolved Definition files, or use a literal Vite root."
+        : command === "remove"
         ? "Pass --force to turn the features off without checking unresolved Definition files, or use literal directory options without layers or directory overrides."
         : "Create the Definition in your evaluated Nuxt server directory and rerun without --name, or use literal directory options without layers or directory overrides.",
-      why: "ViteHub cannot determine the Nuxt application server directory without running the config.",
+      why: ({ framework }) => framework === "vite"
+        ? "ViteHub cannot determine the Vite project root without running the config."
+        : "ViteHub cannot determine the Nuxt application server directory without running the config.",
     },
     SETUP_INPUT_NEEDED: {
       fix: ({ fix, rerun }: { fix?: string, rerun?: string }) => fix ?? (rerun ? "Run the `rerun` command, or pass the missing values with --option." : "Pass the missing values, then run the command again."),
@@ -238,6 +242,14 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SETUP_DEPLOY_D1_MIGRATIONS_PENDING: {
       fix: ({ apply }: { apply?: unknown, binding?: unknown, migrations?: unknown }) => `Set \`database.migrateOnDeploy: true\` so that \`vitehub deploy\` applies them before the Worker deploys. Or run \`${String(apply)}\` in the build output folder, then deploy again.`,
       why: ({ binding, migrations }: { apply?: unknown, binding?: unknown, migrations?: unknown }) => `The build has D1 migrations that the remote database of the binding ${String(binding)} has not applied: ${String(migrations)}. The new code would query tables or columns that do not exist yet. Nothing was deployed.`,
+    },
+    SETUP_DEPLOY_PREVIEW_CONTAINERS: {
+      why: "Wrangler can create a Container app during a Worker version upload even when binding provisioning is disabled. Nothing was deployed.",
+      fix: "Use a preview build without Containers, or deploy to a dedicated non-production Worker without --preview.",
+    },
+    SETUP_DEPLOY_PREVIEW_RESOURCES: {
+      why: ({ targets }: { flags: string, targets: string }) => `The preview could write to production resources. ${targets} Nothing was deployed.`,
+      fix: ({ flags }: { flags: string, targets: string }) => `Configure separate targets and rebuild. To accept these writes, add ${flags}.`,
     },
     SETUP_DEPLOY_TEMPORARY_UNSUPPORTED: {
       fix: "Remove --temporary and deploy with your host login.",

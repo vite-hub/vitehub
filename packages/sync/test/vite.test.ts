@@ -41,6 +41,11 @@ describe("discoverSync", () => {
     expect(discoverSync(app({}))).toEqual([])
   })
 
+  it("skips declaration, test, and spec files, and uppercase extensions", () => {
+    const root = app({ "server/sync/todos.ts": "", "server/sync/a.d.mts": "", "server/sync/todos.test.ts": "", "server/sync/todos.spec.mjs": "", "server/sync/Upper.TS": "" })
+    expect(discoverSync(root).map(definition => definition.name)).toEqual(["todos"])
+  })
+
   it("rejects names that are not a route segment, and duplicates", () => {
     expect(() => discoverSync(app({ "server/sync/My Todos.ts": "" }))).toThrow(expect.objectContaining({ code: "SYNC_INVALID_NAME" }))
     expect(() => discoverSync(app({ "server/sync/todos.ts": "", "server/sync/todos.mjs": "" }))).toThrow("Two files define the Sync name \"todos\"")

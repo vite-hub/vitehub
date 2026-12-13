@@ -82,8 +82,8 @@ Without `--url`, a command calls its project's dev server unsigned. A dev server
 
 | Header | Value |
 | --- | --- |
-| `x-vitehub-signature` | `key=<NAME>, t=<seconds>, origin=<app origin>, body=<SHA-256>, v1=<signature>` |
-| `x-vitehub-caller` | Base64url JSON of the caller: `{"via":"cli"}`, or `{"via":"console","user":{...},"team":{...}}` from the Console. For forwarded CLI or MCP calls the Console adds `"surface":"cli"` or `"surface":"mcp"` and `"confirmed":true` after the person agrees to a destructive call. The MCP also adds `"readOnly":true` for `read_operation`. Older apps that do not recognize the signed surface refuse the call. |
+| `x-vitehub-signature` | `key=<NAME>, t=<seconds>, origin=<app origin>, body=<SHA-256>, v1=<signature>`, or `v2=<signature>` for a caller with `sections` |
+| `x-vitehub-caller` | Base64url JSON of the caller: `{"via":"cli"}`, or `{"via":"console","user":{...},"team":{...}}` from the Console. For forwarded CLI or MCP calls the Console adds `"surface":"cli"` or `"surface":"mcp"` and `"confirmed":true` after the person agrees to a destructive call. The MCP also adds `"readOnly":true` for `read_operation`. For a member with [section limits](#section-limits) the Console adds `"sections":[...]`. Older apps that do not recognize the signed surface refuse the call. |
 
 The signature is Ed25519 over these lines, joined with a line feed:
 
@@ -112,3 +112,11 @@ The server checks in this order, and each refusal is `401` with a code and a fix
 | `CONSOLE_SIGNATURE_BODY` | The body is not the body that was signed. |
 
 A `401` carries `WWW-Authenticate: VitehubSignature realm="vitehub-console"`. With no key variable set, every signed request and every request to a deployment gets `500` with `CONSOLE_KEY_NOT_CONFIGURED`, and with one that is not a key, `500` with `CONSOLE_KEY_MALFORMED`, naming the variable. Each of these `500` answers, and `500 CONSOLE_SIGNATURE_ORIGIN`, also prints the diagnostic in the server log of the app, so you can find the cause on the host.
+
+## Section limits
+
+When a team member has [section limits](/docs/console/account/members#section-limits) on the app, the Console puts them in the caller as `"sections"`: a section id, or `"<section>:read"` to only read it. A caller with `sections` signs `vitehub-signature-v2` as the first line instead of `vitehub-signature-v1`, and sends the signature as `v2=`. A `v1` signature with `sections`, or a `v2` signature without them, is refused.
+
+The app keeps only the sections that both its `console.authorize` and the caller give, and makes a section read-only when either side only reads it. When nothing is left, it answers `403 CONSOLE_ACCESS_DENIED`. The limits never add a section that the app does not give.
+
+An app on a `vite-hub` version without section limits does not know `v2=` and answers `401 CONSOLE_SIGNATURE_INVALID`, so it never runs the call with more sections than the member has. Update the app to give access to members with limits.
