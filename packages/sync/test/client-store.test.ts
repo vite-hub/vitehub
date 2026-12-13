@@ -523,7 +523,15 @@ describe("writes", () => {
     const { store } = h.open()
     await store.refresh()
     const writes = Array.from({ length: 10 }, (_, index) => store.insert({ title: String(index) }))
+    expect(writes.every(write => write.state === "queued")).toBe(true)
+    const progress: [number, number][] = []
+    const stop = store.subscribe(() => {
+      const queued = store.getState().queued
+      if (progress.at(-1)?.[0] !== queued) progress.push([queued, writes.filter(write => write.state === "applied").length])
+    })
     await Promise.all(writes)
+    stop()
+    expect(progress).toEqual([[10, 0], [7, 3], [4, 6], [1, 9], [0, 10]])
     expect(h.server.applied.map(mutation => mutation.op === "insert" && mutation.value.title)).toEqual(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"])
     expect(posts(h).map(request => request.body!.mutations.length)).toEqual([10, 7, 4, 1])
     expect(store.getState().queued).toBe(0)
