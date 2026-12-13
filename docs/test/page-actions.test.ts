@@ -33,7 +33,7 @@ describe("docs page actions", () => {
 
   it("documents every page action that the header renders", () => {
     const component = read("../packages/docs/runtime/app/components/DocsPageHeaderLinks.vue");
-    const guide = read("content/docs/getting-started/ai-resources/markdown-pages.md");
+    const guide = read("content/docs/getting-started/markdown-pages.md");
     const labels = [...component.matchAll(/label: "([^"]+)"/g)].map((match) => match[1]!);
     const pageLabels = ["View as Markdown", "Copy Markdown URL", "Open in ChatGPT", "Open in Claude"];
     const mcpLabels = ["Copy MCP server URL", "Add MCP server to Cursor", "Add MCP server to VS Code", "Set up other AI tools"];
