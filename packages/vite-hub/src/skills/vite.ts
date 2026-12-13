@@ -1,9 +1,9 @@
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { existsSync } from "node:fs"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
-import { dirname, join, resolve } from "node:path"
+import { join, resolve } from "node:path"
 
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 
 import { renderServedSkillsRegistryPlugin } from "./registry.ts"
@@ -39,8 +39,7 @@ export function viteHubServedSkillsPlugin(): Plugin & { vitehub: { operations: (
       if (!entry) return
       const plugin = resolve(projectRoot, generatedRegistryPlugin)
       const contents = renderServedSkillsRegistryPlugin(entry)
-      await mkdir(dirname(plugin), { recursive: true })
-      if (!existsSync(plugin) || await readFile(plugin, "utf8") !== contents) await writeFile(plugin, contents, "utf8")
+      await writeFileIfChanged(plugin, contents)
       const kit = createNitroServerKit(Reflect.get(config, "nitro"))
       kit.addPlugin(plugin)
       Reflect.set(config, "nitro", kit.config)

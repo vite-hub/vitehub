@@ -1,3 +1,4 @@
+import { runInNewContext } from "node:vm"
 import { describe, expect, it } from "vitest"
 import * as v from "valibot"
 
@@ -35,6 +36,10 @@ describe("internal plain error codes", () => {
       fix: expect.stringContaining("VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>"),
       message: "[vitehub] Set one VITEHUB_CONSOLE_PRIVATE_KEY_<NAME> variable. This environment has VITEHUB_CONSOLE_PRIVATE_KEY_A, VITEHUB_CONSOLE_PRIVATE_KEY_B.",
     }))
+  })
+
+  it("reads preset tuple options from another JavaScript realm", () => {
+    expect(readPresetSelection(["preset", runInNewContext("({ model: \"fast\" })")], "Agent")).toEqual({ preset: "preset", options: { model: "fast" } })
   })
 
   it("reports a bad preset tuple and an unknown preset option with their codes and fixes", () => {

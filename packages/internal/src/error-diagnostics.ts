@@ -168,5 +168,9 @@ export const internalErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ target }: { target: string }) => `[vitehub] Valibot cannot convert a schema to the ${target} JSON Schema target.`,
       fix: "Ask for the `draft-07`, `draft-2020-12`, or `openapi-3.0` JSON Schema target, or pass one of them as `withValibotJsonSchema(schema, { target })`.",
     },
+    INTERNAL_ZIP_INVALID: {
+      why: ({ reason }: { reason: string }) => reason,
+      fix: "Download the project zip again, or make a new zip with only the project files.",
+    },
   },
 })

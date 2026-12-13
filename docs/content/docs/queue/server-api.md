@@ -304,7 +304,7 @@ The driver decides how:
 
 The Postgres driver accepts transactions from postgres.js and node-postgres. It checks `isDatabaseTransaction(tx, 'postgresql')`, so passing a SQLite transaction returns `QUEUE_TRANSACTION_DATABASE_MISMATCH`. For this driver, the delay starts at the send, not at the start of the transaction.
 
-The outbox is the table `vitehub_outbox` in the Default Database. The first send creates it in the transaction. A transaction from another Database returns `QUEUE_TRANSACTION_DATABASE_MISMATCH` and saves nothing. Without a Default Database, `capabilities.transaction` is `false` on every driver except Postgres, and `send()` returns `QUEUE_OPERATION_UNSUPPORTED`.
+The outbox is the table `vitehub_outbox` in the Default Database. The first send creates it in the transaction. [Events](/docs/database/events) use the same table, and the Queue outbox calls skip their rows. A transaction from another Database returns `QUEUE_TRANSACTION_DATABASE_MISMATCH` and saves nothing. Without a Default Database, `capabilities.transaction` is `false` on every driver except Postgres, and `send()` returns `QUEUE_OPERATION_UNSUPPORTED`.
 
 A job in the outbox is sent at least once:
 

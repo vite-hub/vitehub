@@ -24,6 +24,7 @@ export type OptionalOwnerPackage
     | "@vite-hub/channels"
     | "@vite-hub/cms"
     | "@vite-hub/comments"
+    | "@vite-hub/compress"
     | "@vite-hub/connections"
     | "@vite-hub/content"
     | "@vite-hub/daemon"
@@ -65,6 +66,7 @@ export const optionalFeaturePackages = {
   "channels": features.channels.packages,
   "cms": ["@vite-hub/cms"],
   "comments": features.comments.packages,
+  "compress": features.compress.packages,
   "connections": features.connections.packages,
   "console agents": consoleFeaturePackages.agents,
   "console ui": ["@vite-hub/ui", "@json-render/core", "@json-render/vue", "@vueuse/core"],

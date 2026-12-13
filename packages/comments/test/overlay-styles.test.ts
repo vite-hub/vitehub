@@ -7,7 +7,9 @@ it("leaves the comment field's layout to @vite-hub/ui", () => {
   expect(fieldParts).toEqual([])
 })
 
-it("keeps a hairline around a card or a new comment, so it shows on a dark page", () => {
-  const popover = /\n\[data-slot="comment-layer-popover"\] \{([^}]*)\}/.exec(overlayStyles)?.[1]
-  expect(popover).toMatch(/box-shadow: 0 0 0 1px var\(--vh-bubble-edge, var\(--vh-border\)\),/)
+it("keeps 44px touch targets and leaves card placement and shape to the shared styles", () => {
+  expect(overlayStyles).not.toContain("comment-layer-popover")
+  expect(overlayStyles).not.toContain('[data-slot="comment-card"] {')
+  expect(overlayStyles).toContain('[data-slot="comment-card"] button { touch-action: manipulation; }')
+  expect(overlayStyles).toContain("inset: min(0px, calc((100% - 44px) / 2))")
 })

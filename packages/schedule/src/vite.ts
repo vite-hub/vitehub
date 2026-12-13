@@ -267,10 +267,6 @@ function resolveCronOverrides(
   return overrides
 }
 
-function resolveStringAliases(config: ResolvedConfig): Record<string, string> {
-  return encodeProviderOutputAliases(config.resolve.alias)
-}
-
 function moduleImportSpecifier(fromFile: string, targetFile: string): string {
   const specifier = relative(dirname(fromFile), targetFile).replace(/\\/g, "/")
   return specifier.startsWith(".") ? specifier : `./${specifier}`
@@ -774,7 +770,7 @@ async function writeNitroSchedulePlugin(root: string, options: WriteNitroSchedul
   const staticRegistryFile = resolve(root, generatedNitroStaticRegistry)
   const startedRegistryFile = options.startableDefinitions.length ? resolve(root, generatedNitroStartedRegistry) : undefined
   const inventoryRegistryFile = options.inventoryDefinitions.length ? resolve(root, generatedNitroInventoryRegistry) : undefined
-  const writes: Array<Promise<void>> = [
+  const writes = [
     writeFileIfChanged(pluginFile, renderNitroSchedulePlugin({
       cronOverrides: options.cronOverrides,
       triggerCrons: options.triggerCrons,
@@ -1231,7 +1227,7 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
           ? await collectViteHubProviderImportAliases((config.plugins ?? []) as Array<Plugin & ViteHubProviderImportContributor>)
           : {}
         const aliases = {
-          ...resolveStringAliases(config),
+          ...encodeProviderOutputAliases(config.resolve.alias),
           ...contributedAliases,
           ...internalOptions.providerImportAliases,
           ...workflow?.bundleAlias,

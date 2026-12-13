@@ -56,6 +56,14 @@ describe("workspace frontmatter", () => {
     expect(issues({ title: "Learn", layout: "learn", fixture: "kv", connect: ["github"] })).toEqual(["connect: Only a page with `layout: playground` reads `connect`"])
   })
 
+  it("accepts static env on a playground that runs a dev server", () => {
+    expect(issues({ title: "Try", layout: "playground", examples: [hello], env: { VITEHUB_ADMIN_CLAIM: "sha256:abc" } })).toEqual([])
+    expect(issues({ title: "Try", layout: "playground", examples: [hello], env: { "lower-case": "x" } })).toHaveLength(1)
+    expect(issues({ title: "Try", layout: "playground", examples: [hello], env: { PORT: 3000 } })).toHaveLength(1)
+    expect(issues({ title: "Try", layout: "playground", render: "app/render.ts", examples: [hello], env: { A: "1" } })).toEqual(["env: A `render` page runs no dev server, so it has no environment variables"])
+    expect(issues({ title: "Learn", layout: "learn", fixture: "kv", env: { A: "1" } })).toEqual(["env: Only a page with `layout: playground` reads `env`"])
+  })
+
   it("rejects a tab value that cannot name a component", () => {
     expect(issues({ title: "Try", layout: "playground", examples: [hello], tabs: [{ value: "1st", label: "First" }] })).toHaveLength(1)
   })
@@ -186,6 +194,13 @@ describe("checkWorkspacePage", () => {
     for (const path of ["module.wasm", "weights.safetensors", "alias.html", "linked/index.html", "missing.html", "pixel.bin", "../outside.html", "./index.html", "node_modules/a.js", "/index.html", ""]) {
       expect(code(() => check(page([path]))), path).toBe("DOCS_WORKSPACE_READONLY_MISSING")
     }
+  })
+
+  it("fails the build for an include name that is not in the devDependencies of the example", async () => {
+    await write("examples/hello/package.json", JSON.stringify({ dependencies: { nuxt: "^4.7.0" }, devDependencies: { "@emulators/ai": "0.14.0" } }))
+    const page = (include: string[]): WorkspacePage => ({ path: "/docs/try", layout: "playground", workspace: { examples: [{ ...hello, include }] } })
+    expect(code(() => check(page(["@emulators/ai"])))).toBeUndefined()
+    expect(code(() => check(page(["nuxt"])))).toBe("DOCS_RUNNABLE_INCLUDE_MISSING")
   })
 })
 

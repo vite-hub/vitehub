@@ -13,8 +13,10 @@ export const featureIds = [
   "browser",
   "cache",
   "channels",
+  "choices",
   "cms",
   "comments",
+  "compress",
   "connections",
   "console",
   "content",
@@ -35,6 +37,7 @@ export const featureIds = [
   "realtime",
   "sandbox",
   "schedule",
+  "shell",
   "source",
   "sync",
   "webhooks",
@@ -43,7 +46,7 @@ export const featureIds = [
 ] as const
 export type FeatureId = (typeof featureIds)[number]
 /** A feature that is a key of `vitehub({...})`. */
-export type FeatureConfigKey = Exclude<FeatureId, "cms" | "content" | "device" | "forge" | "forms" | "gateways" | "source" | "sync" | "webhooks">
+export type FeatureConfigKey = Exclude<FeatureId, "choices" | "cms" | "content" | "device" | "forge" | "forms" | "gateways" | "shell" | "source" | "sync" | "webhooks">
 
 /** `dev` stores default Node development support. Use `featureSupport()` with the configured host for development lookups. */
 export const featureHosts = ["dev", "cloudflare", "vercel", "netlify", "deno", "node"] as const
@@ -296,6 +299,17 @@ export default defineAgent({
     summary: "Chat channels such as Slack, Discord, and GitHub that deliver messages to Agents.",
     title: "Channels",
   }),
+  choices: feature({
+    configKey: false,
+    docs: "/docs/choices",
+    hosts: everywhere("gateways", "AI Gateways", "Runs on every host over fetch through an AI Gateway or AI SDK model."),
+    id: "choices",
+    implies: [{ feature: "gateways" }],
+    nextSteps: ["Call `defineChoices()` from `vite-hub/choices` with a gateway from `vite-hub/gateways` (or `wordGateway()` from `vite-hub/choices/testing` offline)."],
+    packages: ["@vite-hub/choices", "@vite-hub/gateways"],
+    summary: "Turn user text into validated selections over declared options for filters, facets, and command palettes.",
+    title: "Choices",
+  }),
   cms: feature({
     configKey: false,
     definition: editableContentStarter,
@@ -323,6 +337,22 @@ export default defineAgent({
     packages: ["@vite-hub/comments"],
     summary: "Comments on the app's pages, stored in a ViteHub Database.",
     title: "Comments",
+  }),
+  compress: feature({
+    developmentOverrides: ["cloudflare", "deno", "netlify", "vercel"],
+    docs: "/docs/compress",
+    hosts: {
+      cloudflare: native("host", "Edge + ETag", "Cloudflare compresses responses at the edge while ViteHub handles ETag validation. Set `compress: { mode: \"always\" }` to compress in the Worker with gzip."),
+      deno: native("host", "Edge + ETag", "Deno Deploy compresses responses at the edge while ViteHub handles ETag validation. Set `compress: { mode: \"always\" }` to compress in the server with Brotli or gzip."),
+      dev: native("etag", "ETag only", "Development skips response compression by default and keeps ETag handling on. Set `compress: { mode: \"always\" }` to compress during development."),
+      netlify: native("host", "Edge + ETag", "Netlify compresses responses at the edge while ViteHub handles ETag validation. Set `compress: { mode: \"always\" }` to compress in the function with Brotli or gzip."),
+      node: native("server", "zstd / br / gzip", "Compresses dynamic responses on the Node server with zstd, Brotli, or gzip, handles ETag validation, and precompresses static assets during build."),
+      vercel: native("host", "Edge + ETag", "Vercel compresses responses at the edge while ViteHub handles ETag validation. Set `compress: { mode: \"always\" }` to compress in the function with Brotli or gzip."),
+    },
+    id: "compress",
+    packages: ["@vite-hub/compress"],
+    summary: "Response compression (zstd, Brotli, gzip) and ETag handling on every host.",
+    title: "Compress",
   }),
   connections: feature({
     docs: "/docs/connections",
@@ -657,6 +687,16 @@ export default defineSchedule({
     packages: ["@vite-hub/schedule"],
     summary: "Cron Schedules in `server/schedules/` that run on the host's scheduler.",
     title: "Schedule",
+  }),
+  shell: feature({
+    configKey: false,
+    docs: "/docs/shell",
+    hosts: everywhere("just-bash", "Just Bash / Sandbox", "Just Bash runs in the server process on every host with no OS processes. Pass a Sandbox to `sandboxShell()` on hosts that support Sandbox."),
+    id: "shell",
+    nextSteps: ["Call `useShell({ workspace, commands })` from `vite-hub/shell` with an explicit command allowlist and limits."],
+    packages: ["@vite-hub/shell"],
+    summary: "Bounded server shell execution over Workspaces with explicit command, output, and timeout limits.",
+    title: "Shell",
   }),
   source: feature({
     configKey: false,

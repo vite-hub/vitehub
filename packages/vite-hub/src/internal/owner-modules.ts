@@ -20,6 +20,7 @@ const [
   channelsVite,
   cmsVite,
   commentsVite,
+  compressVite,
   connectionsVite,
   contentVite,
   daemonVite,
@@ -52,6 +53,7 @@ const [
   importOptionalOwner("@vite-hub/channels", () => import("@vite-hub/channels/vite")),
   importOptionalOwner("@vite-hub/cms", () => import("@vite-hub/cms/vite")),
   importOptionalOwner("@vite-hub/comments", () => import("@vite-hub/comments/vite")),
+  importOptionalOwner("@vite-hub/compress", () => import("@vite-hub/compress/vite")),
   importOptionalOwner("@vite-hub/connections", () => import("@vite-hub/connections/vite")),
   importOptionalOwner("@vite-hub/content", () => import("@vite-hub/content/vite")),
   importOptionalOwner("@vite-hub/daemon", () => import("@vite-hub/daemon/vite")),
@@ -86,6 +88,7 @@ export const ownerModules = {
   channelsVite,
   cmsVite,
   commentsVite,
+  compressVite,
   connectionsVite,
   contentVite,
   daemonVite,
@@ -130,6 +133,11 @@ export function hasSyncDirectory(projectRoot: string, serverDirs: readonly strin
   return (serverDirs ?? ["server"]).some(directory => existsSync(resolve(projectRoot, directory, "sync")))
 }
 
+/** Whether the app has a `server/events/` folder. Events then needs `@vite-hub/database`. */
+export function hasEventsDirectory(projectRoot: string, serverDirs: readonly string[] | undefined): boolean {
+  return (serverDirs ?? ["server"]).some(directory => existsSync(resolve(projectRoot, directory, "events")))
+}
+
 /** Whether the app has a `server/webhooks/` folder. Webhooks then needs its package. */
 export function hasWebhooksDirectory(projectRoot: string, serverDirs: readonly string[] | undefined): boolean {
   return (serverDirs ?? ["server"]).some(directory => existsSync(resolve(projectRoot, directory, "webhooks")))
@@ -162,6 +170,7 @@ export function optionalOwnerEntriesPlugin(options: { database?: boolean } = {})
       }
       if (hasSyncDirectory(projectRoot, serverDirs)) features.push("sync", "database")
       if (hasWebhooksDirectory(projectRoot, serverDirs)) features.push("webhooks")
+      if (hasEventsDirectory(projectRoot, serverDirs)) features.push("database")
       if (content) {
         features.push("content")
         const selection = selectContentStorage(readFileSync(content, "utf8"), content, parseAst)
@@ -192,12 +201,14 @@ const ownerFacadeFeatures = new Map<string, OptionalFeature>(Object.entries({
   "blob": "blob",
   "browser": "browser",
   "channels": "channels",
+  "compress": "compress",
   "connections": "connections",
   "console/ui": "console ui",
   "choices": "choices",
   "daemon": "daemon",
   "device": "device",
   "email": "email",
+  "events": "database",
   "forge": "forge",
   "forms": "forms",
   "gateways": "gateways",

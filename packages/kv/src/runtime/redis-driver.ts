@@ -7,6 +7,7 @@ import type { KVRuntimeDriver } from "./driver.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 import { chunks } from "./batch.ts"
 import { createPortableRedisKeyLister, escapeRedisGlob, redisDeleteIfEqualsScript, redisExpiry, redisIncrementResult, redisIncrementScript, redisTTLSeconds } from "./redis-shared.ts"
+import { requireTtlMilliseconds } from "./ttl.ts"
 
 /** The URL of a store: `env:<NAME>` reads the variable now, so a build never holds the URL of its server. */
 export function resolveRedisUrl(url: string, env: Record<string, string | undefined> = globalThis.process?.env ?? {}): string {
@@ -17,16 +18,10 @@ export function resolveRedisUrl(url: string, env: Record<string, string | undefi
   return value
 }
 
-function ttlMilliseconds(ttl: number): number {
-  redisTTLSeconds(ttl)
-  return Math.ceil(ttl * 1000)
-}
-
 function writeTTL(options: { ttl?: unknown } | undefined): number | undefined {
   const ttl = options?.ttl
   if (ttl === undefined || ttl === null || ttl === 0) return
-  if (typeof ttl === "number") return ttlMilliseconds(ttl)
-  throw kvErrorDiagnostics.KV_INVALID_TTL()
+  return requireTtlMilliseconds(ttl)
 }
 
 const mgetBatchSize = 1000
@@ -122,7 +117,7 @@ export default function createRedisKVDriver(options: ResolvedRedisKVStoreConfig)
       const client = await getClient()
       const result = ttl === undefined
         ? await client.set(prefixed(key), value, "NX")
-        : await client.set(prefixed(key), value, "PX", ttlMilliseconds(ttl), "NX")
+        : await client.set(prefixed(key), value, "PX", requireTtlMilliseconds(ttl), "NX")
       return result === "OK"
     },
     expiryItem: async key => redisExpiry(await (await getClient()).pttl(prefixed(key))),

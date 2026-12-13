@@ -152,6 +152,7 @@ const movedRuntimeDiagnosticCodes = [
   "runtime_console_url_invalid",
   "runtime_delay_invalid",
   "runtime_duration_invalid",
+  "runtime_event_listener_name_invalid",
   "runtime_event_loop_warning_invalid",
   "runtime_execution_budget_amount_invalid",
   "runtime_execution_budget_exceeded",

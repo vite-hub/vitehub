@@ -31,6 +31,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Browser | Local Chromium | Browser Run | Remote CDP | — | — | Local Chromium | Local Chromium |
 | Blob | fs | R2 | Vercel Blob | Netlify Blobs | S3 | Host driver | fs / S3 |
+| Compress | ETag only | Edge + ETag | Edge + ETag | Edge + ETag | Edge + ETag | Node zlib / Host edge | zstd / br / gzip |
 | Cache | fs-lite | Workers KV | Runtime Cache | KV | Deno KV | Host driver | fs-lite |
 | Daemon | process | Durable Object | Vercel Daemon | — | — | Nitro plugin | process |
 | Database | SQLite | D1 | libSQL / D1 / Postgres | libSQL / D1 / Postgres | libSQL / D1 / Postgres | Nuxt D1 | SQLite / libSQL / Postgres |
@@ -42,6 +43,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | Realtime | memory | Durable Objects | Redis or Postgres | — | — | Host driver | Postgres or Redis |
 | Sandbox | Docker | CF Sandbox | Vercel Sandbox | Vercel Sandbox | — | Cloudflare / Vercel / Docker | Docker |
 | Schedule | Local / process | Cron triggers | Vercel Cron | Scheduled fn | Deno.cron | Provider Wake | process |
+| Shell | Just Bash / Sandbox | Just Bash / Sandbox | Just Bash / Sandbox | Just Bash / Sandbox | Just Bash / Sandbox | Just Bash / Sandbox | Just Bash / Sandbox |
 | Source | Source | Source | Source | Source | Source | Source | Source |
 | Sync | SQLite / libSQL / D1 | SQLite / libSQL / D1 | libSQL / D1 | libSQL / D1 | libSQL / D1 | SQLite / libSQL / D1 | SQLite / libSQL / D1 |
 | Webhooks | Queue + Database | Queue + Database | Queue + Database + libSQL / D1 | Queue + Database + libSQL / D1 | — | Queue + Database | Queue + Database |
@@ -57,6 +59,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | Agent | Nitro | Nitro | Nitro | Nitro | Nitro | Agent routes | Nitro |
 | Auth | Better Auth | Better Auth | Better Auth | Better Auth | Better Auth | Auth route | Better Auth |
 | Channels | Nitro | Nitro | Nitro | Nitro | Nitro | Agent routes | Nitro |
+| Choices | AI Gateways | AI Gateways | AI Gateways | AI Gateways | AI Gateways | AI Gateways | AI Gateways |
 | CMS | SQLite + filesystem | D1 + R2 | libSQL / D1 + Vercel Blob | libSQL / D1 + Netlify Blobs | libSQL / D1 + S3 | SQLite-compatible Database + Blob | SQLite / libSQL + Blob |
 | Comments | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
 | Connections | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
@@ -185,6 +188,7 @@ The Nuxt module has its own check. CI packs the ViteHub packages, installs them 
 | `forge` | Tested | Tested | Tested | Tested |
 | `shell` | Tested | Tested | Tested | Tested |
 | `browser` | Tested | Tested | Tested | Tested |
+| `compress` | Tested | Tested | Tested | Tested |
 
 Not tested:
 

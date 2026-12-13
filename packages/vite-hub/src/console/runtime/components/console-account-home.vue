@@ -295,13 +295,13 @@ async function link(): Promise<void> {
           <div class="vitehub-account-step__body">
             <h3 class="vitehub-account-step__title"><span class="sr-only">{{ stepLabel(0, steps[0].done) }} </span>{{ kind === "site" ? "Register your site" : "Add the Console to your config" }}</h3>
             <p v-if="!steps[0].done" class="vitehub-account-step__text">
-              <template v-if="manage">{{ kind === "site" ? "Enter the URL of the site you want to review. The Console then shows the script for its pages." : "Deploy, then enter the app's URL." }}</template>
+              <template v-if="manage">{{ kind === "site" ? "Enter the URL of the site you want to review. The Console then shows the script for its pages." : "After you deploy, copy your app’s URL and paste it below. Include the base path if your app has one." }}</template>
               <template v-else>Only owners and admins of {{ teamName }} link apps. Ask one of them to link yours.</template>
             </p>
             <template v-if="active === 'link' && manage">
               <div class="vitehub-account-step__wide grid gap-4">
                 <ConsoleAccountLinkKind v-model="kind" class="sm:max-w-sm" />
-                <ConsoleCopyPrompt v-if="kind === 'app'" :prompt="linkPrompt">
+                <ConsoleCopyPrompt v-if="kind === 'app'" :prompt="linkPrompt" by-hand="Show config for Nuxt, Vite or Nitro">
                   <ConsoleAccountSnippet />
                 </ConsoleCopyPrompt>
                 <form class="grid gap-3" @submit.prevent="link">

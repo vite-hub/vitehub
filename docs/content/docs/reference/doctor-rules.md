@@ -103,6 +103,7 @@ Some rules read the whole project:
 | [`VHUB0039`](#vhub0039) | `vitehub/no-owned-table-writes` | Warning |
 | [`VHUB0040`](#vhub0040) | `vitehub/no-owner-plugins` | Error |
 | [`VHUB0041`](#vhub0041) | `vitehub/workflow-api-removed` | Error |
+| [`VHUB0042`](#vhub0042) | `vitehub/include-generated-types` | Warning |
 
 ## Use Doctor output in an Agent or CI
 
@@ -588,11 +589,11 @@ Give the Agent the Connection through its Connection Capability. Read [Connectio
 
 **Do not nest Blob reference schemas in Valibot objects.** Rule `vitehub/no-nested-blob-reference-schema`.
 
-`image()` and `file()` from `vite-hub/blob` are Standard Schemas, not Valibot schemas. A Valibot object accepts them, then fails when it parses a value.
+`image()` and `file()` from `vite-hub/blob` are Standard Schemas, not Valibot schemas. If you bypass the type check and put one in a Valibot object, parsing fails.
 
 The rule reports them as entries of `object()`, `looseObject()`, `strictObject()`, and `objectWithRest()` from `valibot`. It skips Zod, because `z.object()` already throws.
 
-```ts [server/schemas.ts] fails=TS2322
+```ts [server/schemas.ts] fails=TS2740
 import * as v from 'valibot'
 import { image } from 'vite-hub/blob'
 
@@ -1088,6 +1089,12 @@ The rule runs when `package.json` lists `vite-hub` or `nuxt.config.ts` lists `vi
 | `runs` on a Workflow list page, `provider` on a Workflow run | `items`, `driver` |
 
 Use `run(event, step)` in each Workflow Definition. Doctor reports options and calls that the runtime no longer supports.
+
+## VHUB0042
+
+**Keep generated types in the project.** Rule `vitehub/include-generated-types`.
+
+A `files` list in `tsconfig.json` replaces the list from `vite-hub/tsconfig`. Add `.vitehub/types.d.ts` to `files` or remove the override. Run `pnpm vitehub types prepare` to generate the declarations.
 
 ## VHUB0034
 

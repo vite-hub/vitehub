@@ -20,6 +20,7 @@ import * as ownerAuthVue from "@vite-hub/auth/vue";
 import * as ownerBlobClient from "@vite-hub/blob/client";
 import * as ownerBlobMedia from "@vite-hub/blob/media";
 import * as ownerBlobVue from "@vite-hub/blob/vue";
+import * as ownerCompress from "@vite-hub/compress";
 import * as ownerEnvVite from "@vite-hub/env/vite";
 import * as ownerRateLimit from "@vite-hub/rate-limit";
 import * as ownerWebContainer from "@vite-hub/web-container";
@@ -38,6 +39,7 @@ import * as frameworkAuthVue from "vite-hub/auth/vue";
 import * as frameworkBlobClient from "vite-hub/blob/client";
 import * as frameworkBlobMedia from "vite-hub/blob/media";
 import * as frameworkBlobVue from "vite-hub/blob/vue";
+import * as frameworkCompress from "vite-hub/compress";
 import * as frameworkEnvVite from "vite-hub/env/vite";
 import * as frameworkRateLimit from "vite-hub/rate-limit";
 import * as frameworkWebContainer from "vite-hub/web-container";
@@ -270,6 +272,7 @@ describe("framework package contract", () => {
     expect(frameworkBlobClient.createMultipartUploader).toBe(ownerBlobClient.createMultipartUploader);
     expect(frameworkBlobVue.useUpload).toBe(ownerBlobVue.useUpload);
     expect(frameworkBlobVue.useMultipartUpload).toBe(ownerBlobVue.useMultipartUpload);
+    expect(frameworkCompress.createCompressor).toBe(ownerCompress.createCompressor);
     expect(frameworkRateLimit.requireRateLimit).toBe(ownerRateLimit.requireRateLimit);
     expect(frameworkRateLimit.createRateLimiter).toBe(ownerRateLimit.createRateLimiter);
     expect(frameworkWebContainer.bootWebContainer).toBe(ownerWebContainer.bootWebContainer);
@@ -443,6 +446,9 @@ describe("framework package contract", () => {
       existsSync(`${packageRoot}/dist/console/runtime/components/console-workspace-file.ts`),
     ).toBe(true);
     expect(existsSync(`${packageRoot}/dist/console/runtime/console-route.js`)).toBe(true);
+    expect(
+      existsSync(`${packageRoot}/dist/console/runtime/components/console-session-trace-layout.js`),
+    ).toBe(true);
     expect(existsSync(`${packageRoot}/dist/console/runtime/sections.js`)).toBe(true);
     expect(existsSync(`${packageRoot}/dist/console/runtime/client/request.js`)).toBe(true);
     expect(existsSync(`${packageRoot}/dist/console/runtime/client/request.d.ts`)).toBe(true);
@@ -451,6 +457,7 @@ describe("framework package contract", () => {
     expect(existsSync(`${packageRoot}/dist/console/runtime/client/appearance.js`)).toBe(true);
     expect(existsSync(`${packageRoot}/dist/console/runtime/client/appearance.d.ts`)).toBe(true);
     expect(manifest.exports).not.toHaveProperty("./console/runtime/console-route");
+    expect(manifest.exports).not.toHaveProperty("./console/runtime/components/console-session-trace-layout");
     expect(manifest.exports).not.toHaveProperty("./console/runtime/sections");
     expect(manifest.exports).not.toHaveProperty("./console/runtime/client/request");
     expect(manifest.exports).not.toHaveProperty("./console/runtime/client/format");

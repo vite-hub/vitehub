@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/database",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "Vite-first Drizzle database primitives for ViteHub.",
   "keywords": [
     "cloudflare",
@@ -86,6 +86,11 @@
       "types": "./dist/durability.d.ts",
       "import": "./dist/durability.js",
       "default": "./dist/durability.js"
+    },
+    "./events": {
+      "types": "./dist/events.d.ts",
+      "import": "./dist/events.js",
+      "default": "./dist/events.js"
     },
     "./nuxt": {
       "types": "./dist/nuxt.d.ts",

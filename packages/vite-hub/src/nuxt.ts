@@ -24,6 +24,7 @@ import { forgeBuildCheckPlugin } from "./internal/forge-build-check.ts"
 import { drizzleBuildCheckPlugin } from "./internal/drizzle-build-check.ts"
 import { withPrintedDiagnostics } from "./hook-errors.ts"
 import { nitroCacheBypass } from "@vite-hub/internal/build/nitro-cache-bypass"
+import { createFileUrlPlugin } from "@vite-hub/internal/build/rolldown"
 import { hostFromNitroPreset, normalizeNitroPreset, resolveBuildHost, resolveDeploymentPlan } from "@vite-hub/internal/deployment"
 import { cloudflareExportConditions } from "./deployment.ts"
 import { isPlainObject as isRecord } from "@vite-hub/internal/object"
@@ -294,7 +295,7 @@ function normalizeGeneratedNitroPlugins(config: Record<string, unknown>, root: s
 function installNitroBuildPlugins(config: Record<string, unknown>, generatedRoots: string[], dev = false, sections: readonly string[] = [], build = false, documents?: () => boolean | undefined, development?: boolean): void {
   const rollupConfig = (config.rollupConfig ??= {}) as Record<string, unknown>
   const plugins = (rollupConfig.plugins ??= []) as Array<{ name?: string }>
-  for (const plugin of [nitroCacheBypass(), nitroViteHubH3(generatedRoots), nitroOptionalPeers(config), consoleOperationFeatures(sections, documents, development), ...dev ? [nitroCloudflareWorkersDev] : [], ...build ? [forgeBuildCheckPlugin(), withPrintedDiagnostics(drizzleBuildCheckPlugin())] : []]) {
+  for (const plugin of [nitroCacheBypass(), createFileUrlPlugin(), nitroViteHubH3(generatedRoots), nitroOptionalPeers(config), consoleOperationFeatures(sections, documents, development), ...dev ? [nitroCloudflareWorkersDev] : [], ...build ? [forgeBuildCheckPlugin(), withPrintedDiagnostics(drizzleBuildCheckPlugin())] : []]) {
     if (!plugins.some(candidate => candidate.name === plugin.name)) plugins.unshift(plugin)
   }
 }
@@ -1094,8 +1095,9 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     ...configuredProjectRoots(options, rootDir, viteRoot),
     ...(options.connections ? [viteRoot] : []),
   ])].filter(root => root !== projectRoot)
+  const typesEntry = join(projectRoot, ".vitehub/types.d.ts")
   const generatedTypes = [
-    relative(nuxt.options.buildDir, join(projectRoot, ".vitehub/types.d.ts")),
+    relative(nuxt.options.buildDir, typesEntry),
     ...(effectiveQueue ? [relative(nuxt.options.buildDir, join(projectRoot, ".vitehub/queue.d.ts"))] : []),
     ...secondaryProjectRoots
       .map(root => relative(nuxt.options.buildDir, join(root, ".vitehub/**/*.d.ts"))),
@@ -1105,7 +1107,8 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   addTypeScriptDefaults(nuxt.options, generatedTypes, generatedData)
   addTypeScriptDefaults(nuxt.options, generatedTypes, generatedData, "sharedTsConfig")
   nuxt.hook?.("ready", () => {
-    nuxt.hook?.("prepare:types", ({ sharedReferences, tsConfig, sharedTsConfig }) => {
+    nuxt.hook?.("prepare:types", ({ sharedReferences, serverReferences, tsConfig, sharedTsConfig }) => {
+      serverReferences?.push({ path: typesEntry })
       const typesDir = nuxt.options.typesDir || nuxt.options.buildDir
       sharedReferences?.push({ path: join(typesDir, "types/server-imports.d.ts") })
       for (const [alias, targets] of Object.entries(tsConfig.compilerOptions?.paths ?? {})) {
@@ -1555,6 +1558,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   if (options.observability && options.observability !== true && options.observability.browserErrors) await installBrowserErrorsNuxt(nuxt, projectRoot)
   await installStaleChunkReloadNuxt(nuxt, projectRoot)
   if (isPackageInstalled("@vite-hub/choices")) addNuxtVueImports(nuxt, "vite-hub/choices/vue", ["useChoices"])
+  if (isPackageInstalled("@vite-hub/compress")) addNuxtVueImports(nuxt, "vite-hub/compress/vue", ["useUrlState"])
   if (isPackageInstalled("@vite-hub/forms")) {
     addNuxtVueImports(nuxt, "vite-hub/forms/vue", ["useFormAction"])
     if (isPackageInstalled("@formisch/vue")) addNuxtVueImports(nuxt, "vite-hub/forms/formisch", ["useFormSubmit"])

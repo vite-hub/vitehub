@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -16,6 +16,7 @@ import {
   registerDefinition,
   sanitizeDefinitionFilename,
   writeFileIfChanged,
+  writeFileIfChangedSync,
   writeRuntimeRegistryFile,
   writeRuntimeRegistryFiles,
 } from "../src/definition-catalog.ts"
@@ -187,11 +188,14 @@ describe("writeRuntimeRegistryFile", () => {
   })
 })
 
-describe("writeFileIfChanged", () => {
+describe.each([
+  { mode: "async", write: writeFileIfChanged },
+  { mode: "sync", write: writeFileIfChangedSync },
+])("writeFileIfChanged ($mode)", ({ write }) => {
   it("writes new files and creates parent dirs", async () => {
     const root = await createTempDir("vitehub-internal-write-")
     const target = join(root, "nested", "file.mjs")
-    await writeFileIfChanged(target, "hello")
+    expect(await write(target, "hello")).toBe(true)
     expect(await readFile(target, "utf8")).toBe("hello")
   })
 
@@ -199,20 +203,26 @@ describe("writeFileIfChanged", () => {
     const root = await createTempDir("vitehub-internal-write-same-")
     const target = join(root, "file.mjs")
     await writeFile(target, "same", "utf8")
-    const before = (await import("node:fs/promises")).stat(target).then(s => s.mtimeMs)
-    const beforeMs = await before
-    await new Promise(resolve => setTimeout(resolve, 10))
-    await writeFileIfChanged(target, "same")
-    const afterMs = await (await import("node:fs/promises")).stat(target).then(s => s.mtimeMs)
-    expect(afterMs).toBe(beforeMs)
+    await utimes(target, 1, 1)
+    const beforeMs = (await stat(target)).mtimeMs
+    expect(await write(target, "same")).toBe(false)
+    expect((await stat(target)).mtimeMs).toBe(beforeMs)
   })
 
   it("overwrites when contents differ", async () => {
     const root = await createTempDir("vitehub-internal-write-diff-")
     const target = join(root, "file.mjs")
     await writeFile(target, "old", "utf8")
-    await writeFileIfChanged(target, "new")
+    expect(await write(target, "new")).toBe(true)
     expect(await readFile(target, "utf8")).toBe("new")
+  })
+
+  it("preserves the read error when a parent is a file", async () => {
+    const root = await createTempDir("vitehub-internal-write-parent-")
+    const parent = join(root, "file")
+    await writeFile(parent, "contents")
+    const target = join(parent, "child.mjs")
+    await expect(async () => write(target, "x")).rejects.toMatchObject({ code: "ENOTDIR" })
   })
 })
 

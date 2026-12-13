@@ -58,13 +58,6 @@ async function lock(tx: Transaction, workspace: string): Promise<boolean> {
   return row !== undefined && !row.deleted
 }
 
-async function activeKeys(db: PostgresHistoryDatabase | Transaction, workspace: string, digests: string[]): Promise<Array<[string, string]>> {
-  if (!digests.length) return []
-  const rows = await db.select({ key: objects.digest }).from(objects)
-    .where(and(eq(objects.workspace, workspace), gte(objects.size, 0), sql`${digestOf} in ${textValues(digests)}`))
-  return rows.map(row => [row.key.slice(0, 64), row.key])
-}
-
 /** Each write is one transaction that locks the identity row. */
 export function postgresHistoryIndex(db: PostgresHistoryDatabase): HistoryIndex {
   return {
@@ -180,20 +173,24 @@ export function postgresHistoryIndex(db: PostgresHistoryDatabase): HistoryIndex 
     },
 
     async register(workspace, registry) {
+      if (!registry.length) return
       await db.transaction(async (tx) => {
         if (!await lock(tx, workspace)) return
-        const registered = new Set((await activeKeys(tx, workspace, registry.map(object => object.digest))).map(([digest]) => digest))
-        const missing = registry.filter(object => !registered.has(object.digest))
-        if (missing.length) await tx.execute(sql`
-          insert into ${objects} (workspace, digest, size)
-          select ${workspace}, key, size from jsonb_to_recordset(${JSON.stringify(missing)}::text::jsonb) as entry(key text, size bigint)
-          on conflict do nothing
-        `)
+        await tx.insert(objects).select(sql`
+          select ${workspace}, entry.key, entry.size
+          from jsonb_to_recordset(${JSON.stringify(registry)}::text::jsonb) as entry(digest text, key text, size bigint)
+          where not exists (
+            select 1 from ${objects} where ${objects.workspace} = ${workspace} and ${objects.size} >= 0 and ${digestOf} = entry.digest
+          )
+        `).onConflictDoNothing()
       })
     },
 
     async objectKeys(workspace, digests) {
-      return await activeKeys(db, workspace, digests)
+      if (!digests.length) return []
+      const rows = await db.select({ key: objects.digest }).from(objects)
+        .where(and(eq(objects.workspace, workspace), gte(objects.size, 0), sql`${digestOf} in ${textValues(digests)}`))
+      return rows.map(row => [row.key.slice(0, 64), row.key])
     },
 
     async hasObject(workspace, key) {
@@ -234,8 +231,11 @@ export function postgresHistoryIndex(db: PostgresHistoryDatabase): HistoryIndex 
     async deleteRef(workspace, ref, head) {
       return await db.transaction(async (tx) => {
         if (!await lock(tx, workspace)) return false
-        const [current] = await tx.select({ head: refs.head }).from(refs).where(and(eq(refs.workspace, workspace), eq(refs.ref, ref)))
-        if (!current || current.head !== head) return false
+        const [removed] = await tx.delete(refs).where(and(
+          eq(refs.workspace, workspace), eq(refs.ref, ref),
+          head === null ? isNull(refs.head) : eq(refs.head, head),
+        )).returning({ ref: refs.ref })
+        if (!removed) return false
         await tx.update(objects).set({ size: -1 }).where(and(
           eq(objects.workspace, workspace),
           gte(objects.size, 0),
@@ -243,7 +243,6 @@ export function postgresHistoryIndex(db: PostgresHistoryDatabase): HistoryIndex 
           sql`${digestOf} not in ${manifestDigests(and(eq(revisions.workspace, workspace), ne(revisions.ref, ref), eq(revisions.committed, true)))}`,
         ))
         await tx.delete(revisions).where(and(eq(revisions.workspace, workspace), eq(revisions.ref, ref)))
-        await tx.delete(refs).where(and(eq(refs.workspace, workspace), eq(refs.ref, ref)))
         return true
       })
     },

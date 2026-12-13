@@ -16,6 +16,7 @@ import { presetsErrorDiagnostics } from "./error-diagnostics.ts";
 import { validBabysitterAdmission, type BabysitterAdmissionOptions } from "./babysitter/admission.ts";
 import { validWarmWorkspaces, type BabysitterWarmWorkspaces } from "./babysitter/pr-workspaces.ts";
 import type { BabysitterMainRepair } from "./babysitter/main-repair.ts";
+import { validCounterparts, type BabysitterCounterpartRequest, type BabysitterCounterparts } from "./babysitter/counterpart.ts";
 import { channelAdapter, defineChannelTrigger } from "@vite-hub/agent/channels";
 import { channelEnvValue } from "@vite-hub/channels/server";
 import { agentProcessHostIntake, withAgentProcessHost, type AgentProcessHostContribution } from "@vite-hub/agent/process";
@@ -26,6 +27,7 @@ export type { BabysitterMerge, BabysitterMergeMethod, BabysitterMergeReadinessIn
 export type { BabysitterAdmissionOptions, BabysitterAdmissionPause } from "./babysitter/admission.ts";
 export type { BabysitterWarmWorkspaces } from "./babysitter/pr-workspaces.ts";
 export type { BabysitterMainRepair } from "./babysitter/main-repair.ts";
+export type { BabysitterCounterpartRequest, BabysitterCounterparts } from "./babysitter/counterpart.ts";
 export type { AutomatedReviewClass } from "./babysitter/inbox/budgets.ts";
 export { BabysitterPlacementCapacityError } from "./babysitter/placement.ts";
 
@@ -202,6 +204,20 @@ export interface BabysitterOptions {
    */
   mainRepair: BabysitterMainRepair | false;
   /**
+   * Let a pass ask the host for a counterpart pull request in another served repository, when part of
+   * the change belongs to the library that owns that layer. `targets` lists, by source repository, the
+   * repositories where its pull requests may get one. The worker gets no credentials or cross-repository
+   * tools: the host checks that the source pull request is open, in its own repository, at the pass's
+   * exact head, and written by one of `maintainers` or approved at that head by a reviewer with write
+   * access. It then opens one draft on a branch named after the source pull request, links both pull
+   * requests and starts work on the draft. A repeated request updates the host's open draft; a closed
+   * one stays closed. At most one counterpart is open per target, and one opens in a rolling 24 hours
+   * across all targets. The draft never leaves draft, folds, auto-merges or bypasses checks through the
+   * host, and merges only after a reviewer with write access approves its live head. The filter must
+   * select the host's own pull requests. Incompatible with native auto-merge. Defaults to `false`.
+   */
+  counterparts: BabysitterCounterparts | false;
+  /**
    * Wait for running required checks and review checks before a pass, unless a failure or conflict
    * already needs repair. One pass then handles CI and review results together. Defaults to `true`.
    */
@@ -315,6 +331,8 @@ export interface BabysitterPassResult {
   reviewedHead?: string;
   /** Highest class of valid finding in the automated reviews of the head the pass started on. Read with `minorReviewRounds`. */
   automatedReview?: AutomatedReviewClass;
+  /** A counterpart pull request for the host to open or update. Read with `counterparts`. */
+  counterpart?: BabysitterCounterpartRequest;
 }
 
 export const babysitterPassResultSchema: ReturnType<typeof createBabysitterPassResultSchema> = createBabysitterPassResultSchema();
@@ -482,6 +500,7 @@ export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, Babysi
     priorityLabels: [],
     mainRepairBranchPrefix: undefined,
     mainRepair: false,
+    counterparts: false,
     deferWhilePending: true,
     install: true,
     mentionAllowlist: [],
@@ -497,7 +516,7 @@ export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, Babysi
     providerCooldownMs: 5 * 60_000,
     status: {},
   },
-  configure: ({ filter, lifecycle, driver, failedRepairModel, merge, reviewChecks, noFindingsReviews, mentionAllowlist, ignoreFeedbackAuthors, noProgressBudget, reviewPushBudget, minorReviewRounds, reviewConvergencePushes, ignoreAssessedBotThreads, dailyPassBudget, dailyPushBudget, priorityLabels, mainRepairBranchPrefix, mainRepair, providerRetries, deferWhilePending, install, concurrency, admission, placement, ciRecovery, warmWorkspaces, repairStackChildren, status, modelConcurrency, providerCooldownMs }) => {
+  configure: ({ filter, lifecycle, driver, failedRepairModel, merge, reviewChecks, noFindingsReviews, mentionAllowlist, ignoreFeedbackAuthors, noProgressBudget, reviewPushBudget, minorReviewRounds, reviewConvergencePushes, ignoreAssessedBotThreads, dailyPassBudget, dailyPushBudget, priorityLabels, mainRepairBranchPrefix, mainRepair, counterparts, providerRetries, deferWhilePending, install, concurrency, admission, placement, ciRecovery, warmWorkspaces, repairStackChildren, status, modelConcurrency, providerCooldownMs }) => {
     if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "concurrency", expected: "a positive integer" });
     }
@@ -549,6 +568,9 @@ export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, Babysi
     if (mainRepair !== false && mainRepairBranchPrefix === undefined) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_MAIN_REPAIR_NEEDS_PREFIX();
     }
+    if (counterparts !== false && !validCounterparts(counterparts)) {
+      throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "counterparts", expected: 'false or { targets, maintainers } with "owner/name" repositories, other targets than the source, and GitHub logins' });
+    }
     if (!hasRuntimeType(deferWhilePending, "boolean")) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "deferWhilePending", expected: "a boolean" });
     }
@@ -589,7 +611,11 @@ export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, Babysi
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "filter.authorAssociation", expected: `{ allow, deny } lists of ${githubAuthorAssociations.join(", ")}` });
     }
     resolveBabysitterLifecycleFilter(filter, lifecycle);
-    if (resolveBabysitterMerge(merge).mode !== "direct" && repairStackChildren) {
+    const mergeMode = resolveBabysitterMerge(merge).mode;
+    if (mergeMode === "auto" && counterparts !== false) {
+      throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "counterparts", expected: 'false when merge is "auto" because GitHub cannot enforce the host’s dependency hold' });
+    }
+    if (mergeMode !== "direct" && repairStackChildren) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_STACK_REPAIR_NEEDS_DIRECT_MERGE();
     }
     const definition = defineAgent({

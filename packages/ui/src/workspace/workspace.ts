@@ -24,7 +24,7 @@ import { Status } from "../components/status.ts";
 import { uiErrorDiagnostics } from "../error-diagnostics.ts";
 import { ring } from "../motion/helpers/ring.ts";
 import { decodePlaygroundLink, encodePlaygroundLink, playgroundLinkLimit, playgroundUrl, readPlaygroundHash } from "../playground/share.ts";
-import { downloadZip } from "../playground/zip.ts";
+import { downloadZip } from "../playground/download-zip.ts";
 import { BrowserSupportNotice } from "./browser-support-notice.ts";
 import { WorkspaceBar } from "./workspace-bar.ts";
 import { WorkspaceEditor } from "./workspace-editor.ts";
@@ -33,6 +33,7 @@ import { type WorkspaceExample, WorkspaceExamples } from "./workspace-examples.t
 import { provideWorkspaceFileOpener } from "./workspace-file-link.ts";
 import { WorkspaceFileTree } from "./workspace-file-tree.ts";
 import { WorkspaceGuide } from "./workspace-guide.ts";
+import { canRunLocally, WorkspaceLocalModal } from "./workspace-local-modal.ts";
 import { type WorkspaceLayout, WorkspaceShell, type WorkspaceTab, type WorkspaceTabItem } from "./workspace-shell.ts";
 import { WorkspaceSidebar, type WorkspaceSidebarAction } from "./workspace-sidebar.ts";
 import { WorkspaceStart } from "./workspace-start.ts";
@@ -196,6 +197,7 @@ const workspaceProps = {
   guide: { default: undefined, type: String as PropType<"top" | "side"> },
   tabs: { default: () => [], type: Array as PropType<readonly WorkspaceTabItem[]> },
   share: { default: true, type: Boolean },
+  local: { default: false, type: Boolean },
   name: { default: "", type: String },
   start: { default: false, type: Boolean },
   label: { default: "workspace", type: String },
@@ -233,6 +235,7 @@ const WorkspaceSession = defineComponent({
     const current = shallowRef(props.booted);
     const example = computed(() => config.examples.find(item => item.id === current.value.id) ?? current.value);
     const edited = computed(() => diff(filesOf(example.value), run.files.value));
+    const local = computed(() => config.local && canRunLocally(run.files.value));
     const paths = computed(() => Object.keys(run.files.value).sort());
     const selected = ref(config.selected !== undefined && props.files[config.selected] !== undefined ? config.selected : firstFile(props.booted, props.files));
     watch(() => config.selected, (path) => { if (path !== undefined) selected.value = path; });
@@ -285,7 +288,8 @@ const WorkspaceSession = defineComponent({
       if (!await copy(url)) problem.value = "The browser blocked the clipboard. Download the files instead.";
       else if (button instanceof HTMLElement) ring(button);
     }
-    const download = () => downloadZip(run.files.value, zipName(config.name ?? "", example.value));
+    const download = () => downloadZip({ ...example.value.assets, ...run.files.value }, zipName(config.name ?? "", example.value));
+    const localOpen = ref(false);
 
     const setFile = (path: string, contents: string) => run.setFiles({ [path]: contents });
     const show = (path: string) => { selected.value = path; };
@@ -330,6 +334,7 @@ const WorkspaceSession = defineComponent({
           actions: () => [
             slots["bar-actions"]?.(slotProps),
             hasSidebar ? undefined : h(ViteHubButton, { color: "neutral", disabled: edited.value.length === 0, icon: "i-lucide-rotate-ccw", label: "Reset", variant: "ghost", onClick: reset }),
+            local.value && !hasSidebar ? h(ViteHubButton, { color: "neutral", icon: "i-lucide-terminal", label: "Run locally", variant: "ghost", onClick: () => { localOpen.value = true; } }) : undefined,
             ...config.share && !hasSidebar
               ? [
                   h(ViteHubButton, { color: "neutral", icon: "i-lucide-download", label: "Download", variant: "ghost", onClick: download }),
@@ -346,13 +351,18 @@ const WorkspaceSession = defineComponent({
         }),
         hasSidebar
           ? h(WorkspaceSidebar, {
-              actions: (config.share ? ["reset", "download", "copy-link"] : ["reset"]) satisfies WorkspaceSidebarAction[],
+              actions: [
+                "reset",
+                ...local.value ? ["run-locally" as const] : [],
+                ...config.share ? ["download" as const, "copy-link" as const] : [],
+              ] satisfies WorkspaceSidebarAction[],
               copied: copied.value,
               id: "vh-workspace-sidebar",
               open: sidebar.value,
               "onUpdate:open": (open: boolean) => { sidebar.value = open; },
               onReset: reset,
               onDownload: download,
+              "onRun-locally": () => { localOpen.value = true; },
               "onCopy-link": () => void copyLink(),
             }, () => slots.sidebar?.(slotProps))
           : undefined,
@@ -401,6 +411,16 @@ const WorkspaceSession = defineComponent({
           tabs: tabItems.value,
           "onUpdate:tab": showTab,
         }, shellSlots),
+        local.value
+          ? h(WorkspaceLocalModal, {
+              example: example.value,
+              files: run.files.value,
+              open: localOpen.value,
+              zip: zipName(config.name ?? "", example.value),
+              "onUpdate:open": (open: boolean) => { localOpen.value = open; },
+              onDownload: download,
+            })
+          : undefined,
         h(ViteHubModal, {
           description: config.share
             ? "Your edits to the current files are lost. Copy a link or download them first to keep them."
@@ -543,10 +563,14 @@ export const Workspace = defineComponent({
     watch(shown, (value) => { if (value !== props.open) emit("update:open", value); });
 
     const { copy: copyPage, copied } = useCopy({ duration: 1500 });
+    const gateFiles = computed(() => session.value?.files ?? filesOf(active.value));
     function download() {
-      downloadZip(session.value?.files ?? filesOf(active.value), zipName(props.name, active.value));
+      downloadZip({ ...active.value.assets, ...gateFiles.value }, zipName(props.name, active.value));
     }
     const downloadButton = () => h(ViteHubButton, { color: "neutral", icon: "i-lucide-download", label: "Download files", size: "sm", variant: "outline", onClick: download });
+    const gateLocal = ref(false);
+    const gateCanRunLocally = computed(() => props.local && canRunLocally(gateFiles.value));
+    const localButton = () => gateCanRunLocally.value ? h(ViteHubButton, { color: "neutral", icon: "i-lucide-terminal", label: "Run locally", size: "sm", variant: "outline", onClick: () => { gateLocal.value = true; } }) : undefined;
 
     function notice(): string | undefined {
       if (!link.value || !session.value) return undefined;
@@ -577,6 +601,7 @@ export const Workspace = defineComponent({
             void copyPage(location.href).then(ok => ok && button instanceof HTMLElement && ring(button));
           } }),
           downloadButton(),
+          localButton(),
         ]),
       ]);
       const card = state === "pending" || state === "phone"
@@ -587,7 +612,7 @@ export const Workspace = defineComponent({
                 description: "Download the files to run the app on your machine, or open this page in Chrome, Edge, or Firefox on a desktop to edit and run it here.",
                 supported: false,
               }),
-              h("div", { class: "vh-workspace-actions" }, [downloadButton()]),
+              h("div", { class: "vh-workspace-actions" }, [downloadButton(), localButton()]),
             ])
           : h("div", { class: "vh-workspace-card" }, [
               h("p", { class: "vh-workspace-muted" }, "Edit and run the code in your browser. The first start downloads the dependencies of the app."),
@@ -607,7 +632,16 @@ export const Workspace = defineComponent({
       const current = session.value;
       return h("div", { class: "vh-workspace", "data-runner": props.runner.desktop ? "desktop" : "any", ref: root }, [
         !shown.value || !current
-          ? gate()
+          ? [gate(), gateCanRunLocally.value
+              ? h(WorkspaceLocalModal, {
+                  example: active.value,
+                  files: gateFiles.value,
+                  open: gateLocal.value,
+                  zip: zipName(props.name, active.value),
+                  "onUpdate:open": (open: boolean) => { gateLocal.value = open; },
+                  onDownload: download,
+                })
+              : undefined]
           : starting.value
             ? chooser()
             : h(WorkspaceSession, {

@@ -36,7 +36,7 @@ describe("landing demos", () => {
       }
     });
     expect(named.sort()).toEqual([...keys].sort());
-    expect(keys).toHaveLength(34);
+    expect(keys).toHaveLength(35);
   });
 
   it.each(keys)("%s: is the demo of its own landing page", (key) => {
@@ -58,10 +58,40 @@ describe("landing demos", () => {
     expect(raw).toContain(`vitehub add i18n --option 'i18n.locales=["en","es"]'`);
   });
 
-  it.each(["gateways", "sync", "forge", "auth"] as const)("includes the %s demo files in plain Markdown", (key) => {
+  it.each(["sync", "rate-limit"] as const)("%s: keeps the demo files and setup in plain Markdown", (key) => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf(key)));
+    const { tabs } = demoTabs(landingDemos[key]);
+    for (const { path, code } of demoPanes(tabs)) {
+      expect(raw).toContain(`[${path}]\n${code}\n\`\`\``);
+    }
+  });
+
+  it.each(["gateways", "forge", "auth", "forms", "browser", "sandbox"] as const)("includes the %s demo files in plain Markdown", (key) => {
     const raw = toRawMarkdown(expandLandingDemos(pageOf(key)));
     for (const { path, code } of landingDemos[key].files) {
       expect(raw).toContain(`[${path}]\n${code}\n\`\`\``);
+    }
+  });
+
+  it("includes the Database demo route, schema, and host configs in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("database")));
+    for (const { path, code } of demoPanes(demoTabs(landingDemos.database).tabs)) {
+      expect(raw).toContain(`\`\`\`ts [${path}]\n${code}\n\`\`\``);
+    }
+  });
+
+  it("includes the Webhooks Definition, sender, and env setup in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("webhooks")));
+    expect(raw).toContain("```ts [server/webhooks/t3.ts]\nimport { defineWebhook }");
+    expect(raw).toContain("```ts [server/comments.ts]\nimport { defineComments }");
+    expect(raw).toContain("await sendWebhook('t3'");
+    expect(raw).toContain("```sh [.env]\nT3_WEBHOOK_URL=https://example.com/hooks/vitehub\nT3_WEBHOOK_SECRET=...\n```");
+  });
+
+  it("includes the Shell demo files in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("shell")));
+    for (const { path, code } of landingDemos.shell.files) {
+      expect(raw).toContain(`[${path}]\n${code}`);
     }
   });
 
@@ -70,6 +100,11 @@ describe("landing demos", () => {
     expect(raw).toContain("```sh [.env]");
     expect(raw).toMatch(/^\| Cloudflare Workers \|[^\n]*`VITEHUB_GITHUB_PRIVATE_KEY`/m);
     expect(raw).toContain("/docs/forge/server-api#give-a-token-to-git-or-gh");
+  });
+
+  it("labels the Sandbox Task manifest as JSON in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("sandbox")));
+    expect(raw).toContain("```json [server/sandbox-tasks/pixels/package.json]");
   });
 
   it("includes the Email route, template, and Resend configs in plain Markdown", () => {
@@ -101,6 +136,15 @@ describe("landing demos", () => {
     }
   });
 
+  it("keeps Device setup, browser support, and demo files in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("device")));
+    expect(raw).toContain("/docs/device/get-started#name-the-account");
+    expect(raw).toContain("| Device | IndexedDB | Memory only | Any host |");
+    for (const { code } of landingDemos.device.files) expect(raw).toContain(code);
+    expect(raw).toContain(landingDemos.device.config!.nuxt);
+    expect(raw).toContain(landingDemos.device.config!.vite);
+  });
+
   it("includes the Schedule definition and both framework configs in plain Markdown", () => {
     const raw = toRawMarkdown(expandLandingDemos(pageOf("schedule")));
     const { files, config } = landingDemos.schedule;
@@ -118,6 +162,14 @@ describe("landing demos", () => {
     for (const { path, code } of landingDemos.workflow.files) {
       expect(raw).toContain(`\`\`\`ts [${path}]\n${code}\n\`\`\``);
     }
+  });
+
+  it("shows only requests handled by the Database demo POST route", () => {
+    expect(landingDemos.database.rows.map((row) => row.req.split(" · ")[0])).toEqual([
+      "POST /api/notes",
+      "POST /api/notes",
+    ]);
+    expect(landingDemos.database.files.map((file) => file.path)).toContain("server/api/notes.post.ts");
   });
 
   it("shows the delayed reminder as its own step, with the line that delays it", () => {
@@ -242,7 +294,8 @@ describe("landing demo final state", () => {
     for (const key of ["agents", "channels", "webhooks"] as const) {
       expect(demoHosts(key, landingDemos[key]).find((host) => host.host === "Node, Docker")?.status).toBe("needs configuration");
     }
-    expect(demoHosts("shell", landingDemos.shell).every((host) => host.status === undefined)).toBe(true);
+    expect(demoHosts("shell", landingDemos.shell).every((host) => host.status === "default")).toBe(true);
+    expect(demoHosts("docs-site", landingDemos["docs-site"]).every((host) => host.status === undefined)).toBe(true);
   });
 });
 

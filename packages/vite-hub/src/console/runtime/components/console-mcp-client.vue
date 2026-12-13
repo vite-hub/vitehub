@@ -6,7 +6,7 @@ import { useRoute, useRouter } from "vue-router";
 
 import { consoleMcpAccount, consoleMcpEndpoint, consoleMcpStatus, groupConsoleMcpConnections, requestConsoleMcp } from "../client/mcp-client";
 import { projectAppUrl } from "../client/project";
-import { rememberConsoleSection } from "../sections";
+import { consoleDocsBase, rememberConsoleSection } from "../sections";
 import ConsoleEmpty from "./console-empty.vue";
 import ConsoleMcpConnect from "./console-mcp-connect.vue";
 import ConsoleMcpConnectionView from "./console-mcp-connection.vue";
@@ -223,6 +223,7 @@ onBeforeUnmount(() => request?.abort());
         <ConsoleState
           v-else
           section="mcp-client"
+          :docs="`${consoleDocsBase}/console/mcp-client`"
           icon="i-vitehub-connections"
           title="Connect to an MCP server"
           description="The Console connects from the server as you, with OAuth or a token, and keeps every token on the server. Connect again as other accounts to compare what each one sees."

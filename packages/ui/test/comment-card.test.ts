@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { commentPlaceholder, placeCommentCard, type CommentCardAnchor, type CommentCardInset } from "../src/headless/comment-card.ts";
+import { commentImageCover, commentPlaceholder, placeCommentCard, type CommentCardAnchor, type CommentCardInset } from "../src/headless/comment-card.ts";
 
 function place(left: number, top: number, anchor: Partial<CommentCardAnchor> = {}, inset?: CommentCardInset, height = 200) {
   return placeCommentCard({
@@ -52,4 +52,10 @@ it("picks the placeholder from the draft", () => {
   expect(commentPlaceholder({ quote: true })).toBe("Add a comment");
   expect(commentPlaceholder({ area: true })).toBe("Comment on this area");
   expect(commentPlaceholder({})).toBe("Comment on this spot");
+});
+
+it("centres a zoom on the thumbnail without stretching a portrait or a landscape", () => {
+  const tile = { left: 20, top: 40, width: 60, height: 60 };
+  expect(commentImageCover(tile, 300, 600)).toEqual({ ...tile, top: 10, height: 120 });
+  expect(commentImageCover(tile, 600, 300)).toEqual({ ...tile, left: -10, width: 120 });
 });

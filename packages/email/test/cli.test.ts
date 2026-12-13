@@ -229,6 +229,11 @@ describe("vitehub email outbox", () => {
     const json = context()
     await expect(runEmailOutboxCli(["get", "outbox-2", "--json"], json.context, { fetch: devServer({ message: captured }) })).resolves.toBe(0)
     expect(JSON.parse(json.stdout.output())).toEqual(captured)
+
+    const dashed = context()
+    const dashedFetch = devServer({ message: { ...captured, id: "-outbox-3" } })
+    await expect(runEmailOutboxCli(["get", "--text", "--", "-outbox-3"], dashed.context, { fetch: dashedFetch })).resolves.toBe(0)
+    expect(sentCall(dashedFetch).body).toEqual({ input: { id: "-outbox-3" }, operation: "email.outbox-show" })
   })
 
   it("shows the failed delivery reason", async () => {

@@ -31,7 +31,7 @@ const connect = props.data.connect?.length ? defineConnect(connectConfig) : unde
 const load = props.data.render
 const runner: WorkspaceRunner = load
   ? render(async (files, context) => (await load()).default(files, context))
-  : webContainer({ connect, port: props.data.port, snapshot: example => snapshots.get(snapshotOf.get(example.id) ?? "") })
+  : webContainer({ connect, env: props.data.env, port: props.data.port, snapshot: example => snapshots.get(snapshotOf.get(example.id) ?? "") })
 const zipPrefix = site.name.toLowerCase().replace(/[^a-z\d]+/g, "-").replace(/^-|-$/g, "")
 const tabs = (props.data.tabs ?? []).map(tab => ({ value: tab.value, label: tab.label, component: defineAsyncComponent(async () => (await tab.component()).default) }))
 const tabItems = tabs.map(({ value, label }) => ({ value, label }))
@@ -56,8 +56,9 @@ function exampleHref(id: string) {
       :example="example"
       :runner="runner"
       :tabs="tabItems"
-      :start="examples.length > 1 && !example"
+      :start="(props.data.start ?? examples.length > 1) && !example"
       label="playground"
+      local
       :name="zipPrefix"
       @update:example="keep"
     >

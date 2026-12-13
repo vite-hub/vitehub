@@ -30,6 +30,11 @@ it("keeps truncated previews read-only", () => {
   expect(previewKVValue("a".repeat(256 * 1024 + 1))).toMatchObject({ editable: false, truncated: true })
 })
 
+it("keeps JSON values from another JavaScript realm editable, but not array subclasses", () => {
+  expect(previewKVValue(vm.runInNewContext("({ tags: [\"a\"], count: 1 })"))).toEqual(previewKVValue({ tags: ["a"], count: 1 }))
+  expect(previewKVValue(vm.runInNewContext("({ tags: new (class List extends Array {})() })"))).toMatchObject({ editable: false })
+})
+
 it("previews byte arrays from another JavaScript realm as bytes", () => {
   const value = vm.runInNewContext("new Uint8Array([0, 127, 255])")
   expect(value).not.toBeInstanceOf(Uint8Array)

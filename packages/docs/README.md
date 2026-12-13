@@ -142,7 +142,7 @@ The `components` module exports a default map of Comark tags to Vue components. 
 | `codePanel` | `false` | Tutorials only. Shows the files of the current step beside the prose. |
 | `tutorial` | None | Tutorials only. `project` or `quickstart`, for your own tutorial catalog. |
 | `navigation` | Listed | `false` keeps the page out of the sidebar. Or `{ title, order, group, kind, panel }`. See [Panels](#panels). |
-| `examples`, `tabs`, `render`, `connect`, `port` | None | `layout: playground` only. See [Workspace pages](#workspace-pages). |
+| `examples`, `tabs`, `render`, `connect`, `env`, `port` | None | `layout: playground` only. See [Workspace pages](#workspace-pages). |
 | `fixture`, `guide`, `lesson`, `preview`, `port` | None | `layout: learn` only. See [Workspace pages](#workspace-pages). |
 | `seo` | None | `{ title, description, image, index }` for search results and shares when they must differ from the page. `image` is a path in `public/` or a URL, or `false` for no share image. `index: false` asks search engines not to index the page. See [Pages that search engines skip](#pages-that-search-engines-skip). |
 
@@ -229,10 +229,12 @@ The text of the page shows when the workspace cannot run.
 
 | Field | Default | Use |
 | --- | --- | --- |
-| `examples` | Required | `{ id, label, group, description, dir, open, preview, readonly }`, in menu order. `id` is the `?example=` value. `group` is the heading in the examples menu. `open` is the file that the editor opens first. `preview` is the path that the preview opens. `readonly` lists text files of `dir` that the reader cannot edit. With more than one example and no `?example=`, the page opens on a start screen. |
+| `examples` | Required | `{ id, label, group, description, dir, open, preview, readonly, include }`, in menu order. `id` is the `?example=` value. `group` is the heading in the examples menu. `open` is the file that the editor opens first. `preview` is the path that the preview opens. `readonly` lists text files of `dir` that the reader cannot edit. `include` lists `devDependencies` of `dir` to keep in the WebContainer snapshot (fails the build if a named package is missing from `devDependencies`). With more than one example and no `?example=`, the page opens on a start screen. |
 | `tabs` | None | `{ value, label }`: more output tabs. The tab `messages` renders `app/components/playground/PlaygroundTabMessages.vue`, which reads the workspace with `useWorkspace()` from `@vite-hub/ui/workspace`. A missing component fails the build with `DOCS_WORKSPACE_TAB_MISSING`. |
+| `start` | `true` with more than one example | `true` shows the start screen before the app boots. `false` boots the open example at once, so the page is a live demo with the code on the left and the app on the right. Not with `render`. |
 | `render` | None | A module relative to the app root, such as `app/playground/render.ts`. The page runs its default export on the files 200 ms after each edit, and shows the HTML in an Output tab. No WebContainer starts, so the page works on every device. |
 | `connect` | None | Accounts that the reader can connect in a Connect tab: `anthropic`, `github`, `netlify`, `openai`, or `vercel`. Each one takes a token in the tab. Any other name, such as `cloudflare`, which needs a relay, fails the build with `DOCS_CONTENT_INVALID`. A token stays in the browser tab, and the app gets it as an environment variable of the dev server, such as `GITHUB_TOKEN`. Not with `render`. |
+| `env` | None | Static environment variables of the dev server, such as `{ VITEHUB_ADMIN_CLAIM: "sha256:..." }` for a demo setup code. Names use `A-Z`, digits, and `_`. Every reader gets these values with the page, so never put a secret here. A Connect token with the same name overrides a value. Projects in `/_tutorials/projects` do not get them. Not with `render`. |
 | `port` | `3000` | The port of the dev server. Not with `render`. |
 
 ```ts [app/playground/render.ts]
@@ -333,6 +335,8 @@ The build writes one module that app pages import, and does not add pages:
 - `#build/learn-facts.mjs` exports `learnFacts`: the step count and reading time of each `layout: tutorial` and `layout: learn` page, by URL.
 
 Its type and the browser helpers, such as `tutorialStepFiles()`, come from `@vite-hub/docs/runnable`.
+
+`nuxt build` also writes the static project of each playground example to `/_tutorials/projects/<page slug>--<example id>.json` (the `files`, and base64 `assets`), and the list of a page to `/_tutorials/projects/<page slug>.json`. `vitehub init --from <page url>` reads them, so a reader can move any example to a local folder. The CLI refuses private files such as `.env` when it reads a manifest.
 
 `nuxt build` also writes a `node_modules` snapshot of each fixture to `/_tutorials/snapshots/<slug>.<hash>.<part>.bin` under the app base, so the workspace skips `npm install`. The snapshot holds the `dependencies` of the fixture, so the package that its `dev` script runs, such as `vite`, must be in `dependencies`. An example with the dependencies of a lesson uses the snapshot of that lesson. The npm lockfile `<fixture>.package-lock.json` beside each fixture pins the install. The build writes it when it is missing or no longer matches the dependencies: commit it. `nuxi prepare` never builds snapshots. `nuxt dev` reuses the last ones while the dependencies match, and builds them with `TUTORIAL_SNAPSHOTS=1`. `TUTORIAL_SNAPSHOTS=0` skips them in a build, and the workspace runs `npm install`. An app page that boots a WebContainer needs cross-origin isolation: list its routes in `vitehub.webContainer.routes`. Workspace pages get theirs from the module.
 

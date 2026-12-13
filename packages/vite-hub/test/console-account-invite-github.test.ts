@@ -105,12 +105,22 @@ describe("Invitations on a Console without GitHub sign-in", () => {
     wrapper.unmount()
   })
 
+  it("offers the public MCP URL before sign-in without showing account connections", async () => {
+    state.signedIn = false
+    const wrapper = await render(SignIn)
+    expect(wrapper.text()).toContain("http://localhost/mcp/account")
+    expect(wrapper.find('button[aria-label="Copy mcp server url"]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain("Connected agents")
+    wrapper.unmount()
+  })
+
   it("explains passkey sign-in to signed-out invitees with an existing email", async () => {
     state.signedIn = false
     vi.stubGlobal("PublicKeyCredential", class {})
     const wrapper = await render(SignIn, { invitation: "invite" })
     expect(wrapper.text()).toContain("Sign in with a passkey")
     expect(wrapper.text()).toContain("already has the invited email")
+    expect(wrapper.text()).not.toContain("/mcp/account")
     expect(wrapper.text()).not.toContain("Create account")
     wrapper.unmount()
   })

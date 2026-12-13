@@ -38,6 +38,7 @@ export const viteHubUIIcons: readonly string[] = [
   "lucide:square-code",
   "lucide:square-pen",
   "lucide:strikethrough",
+  "lucide:terminal",
   "lucide:text-wrap",
   "lucide:trash-2",
   "lucide:type",

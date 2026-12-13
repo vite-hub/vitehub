@@ -22,6 +22,8 @@ export {
   type CommentCardInset,
   type CommentCardKind,
   type PlaceholderContext,
+  commentImageCover,
+  commentPasteText,
   commentPlaceholder,
   placeCommentCard,
 } from "./headless/comment-card.ts";

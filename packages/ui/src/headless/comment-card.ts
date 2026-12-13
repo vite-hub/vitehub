@@ -2,6 +2,8 @@
  * Comment cards use viewport coordinates. Hosts supply the anchor and preferred card size.
  * The nearest corner is chosen only after the card fits inside the viewport margins.
  */
+import type { TravelBox } from "../motion/helpers/travel.ts";
+
 export interface CommentCardAnchor {
   rect: { left: number; top: number; right: number; bottom: number };
   attach: "pin" | "text";
@@ -27,7 +29,27 @@ export function commentPlaceholder(context: PlaceholderContext) {
   return context.area ? "Comment on this area" : "Comment on this spot";
 }
 
-const gap = 8;
+/** Replace the selection as the textarea would, respecting its limit without splitting a surrogate pair. */
+export function commentPasteText(field: HTMLTextAreaElement, pasted: string) {
+  const prefix = field.value.slice(0, field.selectionStart);
+  const suffix = field.value.slice(field.selectionEnd);
+  let inserted = pasted.replace(/\r\n?/g, "\n");
+  if (field.maxLength >= 0) {
+    let room = Math.max(0, field.maxLength - prefix.length - suffix.length);
+    if (room > 0 && (inserted.codePointAt(room - 1) ?? 0) > 0xffff) room--;
+    inserted = inserted.slice(0, room);
+  }
+  return inserted ? prefix + inserted + suffix : field.value;
+}
+
+/** The full picture at the scale of its cropped thumbnail. Use this box at both ends of a zoom. */
+export function commentImageCover(box: TravelBox, width: number, height: number): TravelBox {
+  if (!width || !height || !box.width || !box.height) return box;
+  const scale = Math.max(box.width / width, box.height / height);
+  const w = width * scale;
+  const h = height * scale;
+  return { left: box.left + (box.width - w) / 2, top: box.top + (box.height - h) / 2, width: w, height: h };
+}
 
 export function placeCommentCard({ kind, anchor, size, viewport, inset = {} }: {
   kind: CommentCardKind;
@@ -36,6 +58,7 @@ export function placeCommentCard({ kind, anchor, size, viewport, inset = {} }: {
   viewport: { width: number; height: number };
   inset?: CommentCardInset;
 }): { left: number; top: number; width: number; maxHeight: number; corner: CommentCardCorner; origin: string } {
+  const gap = 8;
   const { rect, rail } = anchor;
   const minLeft = inset.left ?? gap;
   const minTop = inset.top ?? gap;

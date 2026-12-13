@@ -2,13 +2,8 @@
  * Browser-reachable Auth diagnostic codes. Kept separate from `error-diagnostics.ts` so client bundles
  * (`vue.ts`, `ability-check.ts`, `client-extension.ts`) do not ship server, build, or CLI error strings.
  */
+import { withFix } from "@vite-hub/internal/diagnostics"
 import { defineDiagnostics } from "nostics"
-
-const dynamicError = {
-  why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
-}
-
-const withFix = (fix: string) => ({ ...dynamicError, fix })
 
 export const authClientErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/auth/diagnostics",

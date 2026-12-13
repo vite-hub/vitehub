@@ -31,11 +31,15 @@ describe("docs redirects registration", () => {
     ["/docs/reference/runtime-context", "/docs/reference/context"],
     ["/docs/runtime/diagnostics", "/docs/development/runtime-diagnostics"],
     ["/docs/runtime/diagnostics/runtime_duration_invalid", "/docs/development/runtime-diagnostics/runtime_duration_invalid"],
+    ["/docs/runtime/diagnostics/runtime_event_listener_name_invalid", "/docs/development/runtime-diagnostics/runtime_event_listener_name_invalid"],
     ["/docs/development/diagnostics/runtime_duration_invalid", "/docs/development/runtime-diagnostics/runtime_duration_invalid"],
   ])("keeps the Markdown twin for %s in Markdown", (from, to) => {
-    expect(createDocsRedirectRouteRules()[`${from}.md`]).toEqual({
+    const rules = createDocsRedirectRouteRules();
+    expect(rules[from]).toEqual({ redirect: { status: 301, to } });
+    expect(rules[`${from}.md`]).toEqual({
       redirect: { status: 301, to: `/raw${to}.md` },
     });
+    expect(workerRawMarkdownRedirects.get(`/raw${from}.md`)).toBe(`/raw${to}.md`);
   });
 
   it.each([

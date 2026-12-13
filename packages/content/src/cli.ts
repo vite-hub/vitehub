@@ -4,7 +4,7 @@ import { basename, join, resolve } from "node:path"
 
 import { createTwoFilesPatch, FILE_HEADERS_ONLY } from "diff"
 
-import { findViteHubDevServerUrl, readViteHubDevTargetOption } from "@vite-hub/internal/cli"
+import { findViteHubDevServerUrl, hasCliJsonFlag, readCliCommandArgs, readCliOptionValue } from "@vite-hub/internal/cli"
 import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
 import { callOperation } from "@vite-hub/internal/operations"
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
@@ -213,7 +213,7 @@ const optionHelp: Record<ContentCliOption, string> = {
   "yes": "  --yes, -y            Do it without asking for confirmation.",
 }
 
-const booleanOptions = { "dry-run": "dryRun", "override-lease": "overrideLease", "post": "post", "publish": "publish", "xml": "xml", "yes": "yes" } as const
+const booleanOptions = Object.entries({ "dry-run": "dryRun", "override-lease": "overrideLease", "post": "post", "publish": "publish", "xml": "xml", "yes": "yes" } as const)
 const valueOptions = ["at", "collection", "cursor", "dir", "file", "id", "if-digest", "ignore", "limit", "max-age", "message", "page-url", "pr", "ref", "revision", "schema", "search", "sha", "site", "status", "title-template"] as const
 
 function commandUsage(command: ContentCliCommand): string {
@@ -240,16 +240,6 @@ function writeUsage(command: ContentCliCommand, stream: ViteHubCliStreams["stdou
     "  -h, --help           Show this help.",
     "",
   ].join("\n"))
-}
-
-function readOptionValue(args: readonly string[], index: number, name: string): { consumed: number, value: string } | undefined {
-  const arg = args[index]!
-  if (arg === `--${name}`) {
-    const value = args[index + 1]
-    if (value === undefined || value.startsWith("--")) throw usageError(`--${name} needs a value.`)
-    return { consumed: 1, value }
-  }
-  if (arg.startsWith(`--${name}=`)) return { consumed: 0, value: arg.slice(name.length + 3) }
 }
 
 function parseLimit(value: string): number {
@@ -299,52 +289,29 @@ function setValueOption(parsed: ParsedContentArgs, option: typeof valueOptions[n
   }
 }
 
-function parseArgs(command: ContentCliCommand, args: readonly string[], env: NodeJS.ProcessEnv): ParsedContentArgs {
+function parseArgs(command: ContentCliCommand, args: readonly string[]): ParsedContentArgs {
   const parsed: ParsedContentArgs = { dryRun: false, help: false, json: false, overrideLease: false, post: false, publish: false, url: "", xml: false, yes: false }
   const positionals: string[] = []
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index]!
-    if (arg === "-h" || arg === "--help") {
-      parsed.help = true
-      continue
+  readCliCommandArgs(args, parsed, contentDevTargetErrors, (arg, index) => {
+    if (arg === "-") {
+      positionals.push(arg)
+      return 0
     }
-    if (arg === "--json") {
-      parsed.json = true
-      continue
+    const flag = arg === "-y" ? "--yes" : arg
+    for (const [option, field] of booleanOptions) {
+      if (flag !== `--${option}` || !command.options.some(name => name === option)) continue
+      parsed[field] = true
+      return 0
     }
-    if (arg === "-y" && command.options.includes("yes")) {
-      parsed.yes = true
-      continue
-    }
-    const flag = Object.entries(booleanOptions).find(([option]) => arg === `--${option}` && command.options.includes(option as ContentCliOption))
-    if (flag) {
-      parsed[flag[1]] = true
-      continue
-    }
-    if (arg === "--") {
-      positionals.push(...args.slice(index + 1))
-      break
-    }
-    const targetOption = readViteHubDevTargetOption(args, index, parsed, contentDevTargetErrors)
-    if (targetOption !== undefined) {
-      index += targetOption
-      continue
-    }
-    let matched = false
     for (const option of valueOptions) {
       if (!command.options.includes(option)) continue
-      const read = readOptionValue(args, index, option)
+      const read = readCliOptionValue(args, index, option, usageError)
       if (!read) continue
       if (!read.value) throw usageError(`--${option} needs a nonempty value.`)
       setValueOption(parsed, option, read.value)
-      index += read.consumed
-      matched = true
-      break
+      return read.consumed
     }
-    if (matched) continue
-    if (arg.startsWith("-") && arg !== "-") throw usageError(`Unknown option: ${arg}.`)
-    positionals.push(arg)
-  }
+  }, arg => positionals.push(arg))
   if (positionals.length > command.positionals.length) throw usageError(`Unexpected argument: ${positionals[command.positionals.length]}.`)
   command.positionals.forEach((name, index) => {
     const value = positionals[index]
@@ -1102,11 +1069,10 @@ function projectRoots(rootDir: string): string[] {
 async function runContentCommand(command: ContentCliCommand, args: string[], context: ContentCliContext, options: ContentCliOptions): Promise<number> {
   let parsed: ParsedContentArgs
   try {
-    parsed = parseArgs(command, args, context.env)
+    parsed = parseArgs(command, args)
   }
   catch (error) {
-    const terminator = args.indexOf("--")
-    if (args.slice(0, terminator < 0 ? args.length : terminator).includes("--json")) {
+    if (hasCliJsonFlag(args)) {
       const failure: ContentCliFailure = { message: error instanceof Error ? error.message : String(error) }
       if (isRecord(error) && String(error.code) === error.code) failure.code = error.code
       if (isRecord(error) && error.details !== undefined) failure.details = error.details

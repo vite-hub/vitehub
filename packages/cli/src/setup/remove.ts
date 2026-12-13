@@ -1,6 +1,5 @@
 import { existsSync } from "node:fs"
 import { readdir, readFile, rm, rmdir } from "node:fs/promises"
-import process from "node:process"
 
 import { keyName, parseProgram } from "@vite-hub/internal/ast"
 import { hasDefinitionFiles, isDefinitionSourceFile, listMatchingFiles } from "@vite-hub/internal/definition-catalog"
@@ -8,6 +7,7 @@ import { featureIds, features, featureSupport } from "@vite-hub/internal/feature
 import { dirname, join, relative } from "pathe"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
+import { interactiveTerminal } from "../interactive.ts"
 import { assertConfigFilesUnchanged, confirmSetupChange, readFeatureId, setupDiff, writeConfigFiles } from "./add.ts"
 import { isRecord } from "@vite-hub/internal/object"
 import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
@@ -363,13 +363,14 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     }
     written = simulate(withoutKeys(redundant), withoutDefaults)
   }
-  const turnedOff = unkeyed.size ? offIn(written.status) : candidates
-  if (enabled(written.status, "content").enabled === "on" || enabled(written.status, "cms").enabled === "on") {
-    for (const id of setupContentRequirements(contentStore)) {
-      if (turnedOff.includes(id)) throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_REQUIRED({ by: "content", feature: id }), setupExitCodes.conflict, { data: { impliedBy: ["content"] } })
-    }
-  }
-  const retained = unkeyed.size ? featureIds.filter(id => enabled(written.status, id).enabled !== "off") : remaining
+  const packageOnly = [...unkeyed].filter((id) => {
+    const feature = features[id]
+    const owner = feature.packages[0]
+    return !feature.definition && !feature.enabledByDiscovery && owner && !imported.has(owner)
+  })
+  const writtenProject = { ...project, config: written.config }
+  const projected = packageOnly.length ? setupStatus(writtenProject, env, new Set([...emptied, ...packageOnly])) : written.status
+  const retained = unkeyed.size ? featureIds.filter(id => enabled(projected, id).enabled !== "off") : remaining
   const stillNeeded = new Set(retained.flatMap(id => packagesOf(id, written.config, retained)))
 
   const prod: string[] = []
@@ -382,6 +383,16 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     for (const name of features[id].devPackages) if (removable(name) && project.declared(name, true)) dev.push(name)
   }
   const uninstall = [...prod, ...dev]
+  const finalStatus = packageOnly.length && uninstall.length ? setupStatus({
+    ...writtenProject,
+    declared: (name, dev) => !uninstall.includes(name) && project.declared(name, dev),
+  }, env, emptied) : written.status
+  const turnedOff = unkeyed.size ? offIn(finalStatus) : candidates
+  if (enabled(finalStatus, "content").enabled === "on" || enabled(finalStatus, "cms").enabled === "on") {
+    for (const id of setupContentRequirements(contentStore)) {
+      if (turnedOff.includes(id)) throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_REQUIRED({ by: "content", feature: id }), setupExitCodes.conflict, { data: { impliedBy: ["content"] } })
+    }
+  }
   const command = uninstall.length ? [project.packageManager, ...uninstallArgs(project.packageManager, uninstall)].join(" ") : undefined
 
   const changes: SetupChange[] = []
@@ -494,7 +505,7 @@ async function runRemove(args: string[], context: ViteHubCliContext): Promise<nu
       return setupExitCodes.done
     }
     if (!parsed.yes) {
-      const interactive = !parsed.json && !!process.stdin.isTTY && !!process.stderr.isTTY
+      const interactive = !parsed.json && interactiveTerminal(context.env)
       if (!interactive) {
         if (!parsed.json) writePlan(plan, context)
         throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] `vitehub remove` changes files and was not confirmed. Without a terminal, pass --yes." }), setupExitCodes.inputNeeded, {

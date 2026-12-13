@@ -1,4 +1,24 @@
-/** Lower case without accents, so `jose` finds `José`. Mention suggestions match names this way, in the browser and on the server. */
+/** Match accents, case and dotted initials alike in the mention menu and the people directory. */
 export function foldName(text: string): string {
   return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
+    .replace(/(?<!\p{L})(\p{L})\.(?: *(?=\p{L}(?:\.|$)))?/gu, "$1")
+}
+
+/** Rank a folded query by name prefix, later word or substring. Read word boundaries before folding joins initials. */
+export function rankMentionName(name: string, needle: string): number {
+  const folded = foldName(name)
+  if (folded.startsWith(needle)) return 0
+  if (!folded.includes(needle)) return -1
+  for (const word of name.matchAll(/\S+/gu)) {
+    if (word.index > 0 && foldName(name.slice(word.index)).startsWith(needle)) return 1
+  }
+  return 2
+}
+
+/** Literal directory searches run before foldName sees the candidates. Include both spellings of a pair of initials. */
+export function nameSearchTerms(query: string): string[] {
+  const match = /^(\p{L})(\p{L})(\s.*)?$/u.exec(foldName(query))
+  if (!match) return [query]
+  const [, first, second, rest = ""] = match
+  return [...new Set([query, `${first}${second}${rest}`, `${first}.${second}.${rest}`, `${first}. ${second}.${rest}`])]
 }

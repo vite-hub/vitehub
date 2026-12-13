@@ -98,6 +98,11 @@
       "import": "./dist/definition-catalog.js",
       "default": "./dist/definition-catalog.js"
     },
+    "./diagnostics": {
+      "types": "./dist/diagnostics.d.ts",
+      "import": "./dist/diagnostics.js",
+      "default": "./dist/diagnostics.js"
+    },
     "./source-files": {
       "types": "./dist/source-files.d.ts",
       "import": "./dist/source-files.js",
@@ -217,6 +222,11 @@
       "types": "./dist/paths.d.ts",
       "import": "./dist/paths.js",
       "default": "./dist/paths.js"
+    },
+    "./payload-text": {
+      "types": "./dist/payload-text.d.ts",
+      "import": "./dist/payload-text.js",
+      "default": "./dist/payload-text.js"
     },
     "./process-sweep": {
       "types": "./dist/process-sweep.d.ts",
@@ -448,6 +458,11 @@
       "import": "./dist/build/esbuild.js",
       "default": "./dist/build/esbuild.js"
     },
+    "./build/markdown-template": {
+      "types": "./dist/build/markdown-template.d.ts",
+      "import": "./dist/build/markdown-template.js",
+      "default": "./dist/build/markdown-template.js"
+    },
     "./build/rolldown": {
       "types": "./dist/build/rolldown.d.ts",
       "import": "./dist/build/rolldown.js",
@@ -523,6 +538,11 @@
     "./package-exports": {
       "types": "./src/package-exports.ts",
       "default": "./src/package-exports.ts"
+    },
+    "./playground": {
+      "types": "./dist/playground.d.ts",
+      "import": "./dist/playground.js",
+      "default": "./dist/playground.js"
     },
     "./presets": {
       "types": "./dist/presets.d.ts",

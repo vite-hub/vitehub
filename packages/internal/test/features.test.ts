@@ -134,8 +134,8 @@ describe("feature catalog", () => {
   })
 
   it("lists features without a vitehub() key", () => {
-    expect(featureIds.filter(id => !featureConfigKeys.includes(id))).toEqual(["cms", "content", "device", "forge", "forms", "gateways", "source", "sync", "webhooks"])
-    expect(featureConfigKeys).toHaveLength(featureIds.length - 9)
+    expect(featureIds.filter(id => !featureConfigKeys.includes(id))).toEqual(["choices", "cms", "content", "device", "forge", "forms", "gateways", "shell", "source", "sync", "webhooks"])
+    expect(featureConfigKeys).toHaveLength(featureIds.length - 11)
     expect(features.content.enabledByDiscovery).toEqual(["content.ts", "content.mts", "content.js", "content.mjs", "content.cts", "content.cjs"])
     expect(features.forms.enabledByDiscovery).toEqual(["forms"])
     expect(features.source.enabledByDiscovery).toEqual(["sources"])
@@ -173,9 +173,12 @@ describe("feature catalog", () => {
     expect(features.cms.definition?.file("")).toBe("server/content.ts")
   })
 
-  it("declares packages for Forge and Gateways", () => {
+  it("declares packages for Forge, Gateways, Choices, and Shell", () => {
     expect(featurePackages("forge", undefined, "node")).toEqual(["@vite-hub/forge"])
     expect(featurePackages("gateways", undefined, "node")).toEqual(["@vite-hub/gateways"])
+    expect(featurePackages("choices", undefined, "node")).toEqual(["@vite-hub/choices", "@vite-hub/gateways"])
+    expect(impliedFeatures(["choices"])).toEqual(["gateways"])
+    expect(featurePackages("shell", undefined, "node")).toEqual(["@vite-hub/shell"])
   })
 
   it("installs the CMS packages and turns on Database, Workspace, and Blob for Content", () => {
@@ -203,5 +206,14 @@ describe("feature catalog", () => {
       guarantee: "native",
       level: "native",
     })
+  })
+
+  it("registers Compress as an opt-in feature backed by @vite-hub/compress", () => {
+    expect(features.compress.enabledByDefault).toBe(false)
+    expect(features.compress.packages).toEqual(["@vite-hub/compress"])
+    expect(features.compress.service).toBeUndefined()
+    expect(featureSupport("compress", "node")).toMatchObject({ driver: "server", level: "native" })
+    expect(featureSupport("compress", "cloudflare")).toMatchObject({ driver: "host", level: "native" })
+    expect(featureSupport("compress", "dev", "cloudflare")).toMatchObject({ driver: "etag", level: "native" })
   })
 })

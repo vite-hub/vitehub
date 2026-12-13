@@ -160,6 +160,11 @@ const serverPrimitives: SupportMatrixGroup = {
       "Uses the Blob driver selected for the deployment host.",
       "Host driver",
     )),
+    featureRow("compress", "Response compression and weak body ETags", cell(
+      "package",
+      "Compresses with node:zlib on Node presets and delegates coding to the edge while running weak ETag and 304 validation on Cloudflare, Vercel, Netlify and Deno.",
+      "Node zlib / Host edge",
+    )),
     featureRow("cache", "Nitro cache storage", cell(
       "package",
       "Uses the cache driver selected for the deployment host.",
@@ -215,6 +220,11 @@ const serverPrimitives: SupportMatrixGroup = {
       "Nitro Provider Wake, or the process runtime on a long-lived host. `useSchedule(name).start()` needs Workflow.",
       "Provider Wake",
     )),
+    featureRow("shell", "Bounded server shell execution", cell(
+      "available",
+      "Just Bash runs in the server process on every Nitro host with no OS processes.",
+      "Just Bash / Sandbox",
+    )),
     featureRow("source", "Read-only file, GitHub, and MCP Sources", cell(
       "available",
       "Local file and glob loaders bundle literal matches at build time; GitHub and MCP loaders read over the network.",
@@ -261,6 +271,11 @@ const applicationFeatures: SupportMatrixGroup = {
       "package",
       "Channel webhooks run through the generated Agent routes.",
       "Agent routes",
+    )),
+    featureRow("choices", "Validated selections from user text", cell(
+      "available",
+      "Runs on every Nitro host over fetch through an AI Gateway or AI SDK model.",
+      "AI Gateways",
     )),
     featureRow("cms", "Editable Content collections", cell(
       "package",
@@ -323,6 +338,24 @@ const applicationFeatures: SupportMatrixGroup = {
       "Evlog",
     )),
   ],
+};
+
+const syncSupportGroup: SupportMatrixGroup = {
+  label: "Sync",
+  rows: [{
+    id: "sync",
+    label: "Sync",
+    description: "Offline edits for SQLite tables",
+    values: {
+      local: cell("available", "Uses the default local SQLite Database.", "SQLite"),
+      cloudflare: cell("available", "Uses a Cloudflare D1 binding.", "D1"),
+      vercel: cell("package", "Configure hosted libSQL or Cloudflare D1 over HTTP. Local SQLite is not supported in Vercel functions.", "libSQL / D1 HTTP"),
+      netlify: cell("package", "Configure hosted libSQL or Cloudflare D1 over HTTP.", "libSQL / D1 HTTP"),
+      deno: cell("none", "Sync does not support Deno.", "—"),
+      nitro: cell("package", "Uses the SQLite-compatible Database driver of the deployment host.", "Host driver"),
+      node: cell("available", "Use local SQLite or configure hosted libSQL.", "SQLite / libSQL"),
+    },
+  }],
 };
 
 export const supportMatrixGroups: SupportMatrixGroup[] = [
@@ -428,10 +461,31 @@ export const supportMatrixGroups: SupportMatrixGroup[] = [
   },
 ];
 
-export function supportMatrixGroupsForRows(rows?: string): SupportMatrixGroup[] {
-  if (rows === undefined) return supportMatrixGroups;
+const webhooksSupport: SupportMatrixGroup = {
+  label: "Webhooks",
+  rows: [{
+    id: "webhooks",
+    label: "Queued Webhooks",
+    description: "Webhook Definitions need a Queue and a SQLite-compatible Default Database. Postgres is not supported.",
+    values: {
+      local: cell("local", "The dev server runs Queue jobs and stores deliveries in a local SQLite file.", "Dev Queue + SQLite"),
+      node: cell("package", "Use the local Queue with a SQLite file on a lasting disk or a libSQL Default Database.", "Local Queue + SQLite or libSQL"),
+      cloudflare: cell("package", "Use Cloudflare Queues with a D1 Default Database.", "Cloudflare Queues + D1"),
+      vercel: cell("package", "Use Vercel Queues with a libSQL Default Database.", "Vercel Queues + libSQL"),
+      netlify: cell("none", "Queued Webhooks support is not documented for Netlify."),
+      deno: cell("none", "Deno has no Queue provider for Webhook Definitions."),
+      nitro: cell("package", "Use the Queue and SQLite-compatible Default Database for the deployment host.", "Depends on deployment host"),
+    },
+  }],
+};
+
+export function supportMatrixGroupsForRows(rows?: string, feature?: "sync" | "webhooks"): SupportMatrixGroup[] {
+  const groups = feature === "sync" ? [syncSupportGroup]
+    : feature === "webhooks" ? [webhooksSupport]
+    : supportMatrixGroups;
+  if (rows === undefined) return groups;
   const ids = new Set(rows.split(/[,\s]+/));
-  return supportMatrixGroups
+  return groups
     .map((group) => ({ ...group, rows: group.rows.filter((row) => ids.has(row.id)) }))
     .filter((group) => group.rows.length > 0);
 }

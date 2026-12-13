@@ -40,6 +40,7 @@ const entries = [
   { code: "VHUB0039", ruleId: "vitehub/no-owned-table-writes" },
   { code: "VHUB0040", ruleId: "vitehub/no-owner-plugins" },
   { code: "VHUB0041", ruleId: "vitehub/workflow-api-removed" },
+  { code: "VHUB0042", ruleId: "vitehub/include-generated-types" },
 ] as const
 
 type Entry = typeof entries[number]
