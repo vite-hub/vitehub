@@ -170,3 +170,28 @@
   height: 1.125rem;
   width: 1.125rem;
 }
+
+@layer components {
+  .vh-rail-layout {
+    display: flex;
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+  }
+
+  .vh-rail-layout__sidebar {
+    flex: none;
+    width: var(--vh-rail-sidebar-width, 16rem);
+  }
+
+  .vh-rail-layout__content {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .vh-rail-layout__sidebar,
+  .vh-rail-layout__content {
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+}

@@ -101,6 +101,11 @@
       "import": "./dist/playground.js",
       "default": "./dist/playground.js"
     },
+    "./primitive-rail": {
+      "types": "./dist/primitive-rail.d.ts",
+      "import": "./dist/primitive-rail.js",
+      "default": "./dist/primitive-rail.js"
+    },
     "./vite": {
       "types": "./dist/vite.d.ts",
       "import": "./dist/vite.js",
@@ -117,6 +122,7 @@
     "./styles/chat.css": "./dist/styles/chat.css",
     "./styles/comments.css": "./dist/styles/comments.css",
     "./styles/core.css": "./dist/styles/core.css",
+    "./styles/primitive-rail.css": "./dist/styles/primitive-rail.css",
     "./styles/workspace.css": "./dist/styles/workspace.css"
   },
   "scripts": {
