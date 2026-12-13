@@ -17,7 +17,9 @@ async function writeClipboard(value: CopyValue): Promise<boolean> {
   try {
     if (await writeClipboardApi(text)) return true;
   }
-  catch {}
+  catch {
+    // Fall back to execCommand when the async Clipboard API rejects or is unavailable.
+  }
   return copyWithCommand(await text);
 }
 

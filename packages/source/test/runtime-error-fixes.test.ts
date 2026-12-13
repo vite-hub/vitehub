@@ -1,6 +1,10 @@
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
+
 import { describe, expect, it } from "vitest"
 
 import { CollectionAccessError } from "../src/client.ts"
+import { sourceClientErrorDiagnostics } from "../src/client-error-diagnostics.ts"
 import { sourceErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { CollectionCursorError, defineCollection, file } from "../src/index.ts"
 import { defineCollectionHandler } from "../src/server.ts"
@@ -46,5 +50,16 @@ describe("Source runtime error fixes", () => {
     expect(new CollectionCursorError()).toMatchObject({ code: "SOURCE_R0023", fix: sourceErrorDiagnostics.SOURCE_R0023({ message: "" }).fix })
     expect(new CollectionCursorError(undefined, { reason: "stale" })).toMatchObject({ code: "SOURCE_R0027", fix: expect.stringContaining("first page") })
     expect(new CollectionAccessError(401)).toMatchObject({ code: "SOURCE_R0026", fix: expect.stringContaining("`authorize`") })
+  })
+
+  it("keeps the built client entry off the full server diagnostic catalog", () => {
+    const clientOutput = readFileSync(resolve(import.meta.dirname, "../dist/client.js"), "utf8")
+    expect(clientOutput).not.toMatch(/from\s+["']\.\/error-diagnostics-/)
+    expect(clientOutput).not.toContain("SOURCE_B0001")
+    for (const code of ["SOURCE_R0001", "SOURCE_R0002", "SOURCE_R0003", "SOURCE_R0026"] as const) {
+      expect(sourceClientErrorDiagnostics[code]({ message: "m" }).fix).toBe(sourceErrorDiagnostics[code]({ message: "m" }).fix)
+    }
+    expect(sourceClientErrorDiagnostics.SOURCE_R0034({ endpoint: "/api/posts", status: 500 }).fix)
+      .toBe(sourceErrorDiagnostics.SOURCE_R0034({ endpoint: "/api/posts", status: 500 }).fix)
   })
 })

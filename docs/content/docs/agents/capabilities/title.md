@@ -156,5 +156,5 @@ Use `template`, `variables`, or `execute` to add product context.
 - [chat()](/docs/agents/capabilities/chat)
 - [progressSummary()](/docs/agents/capabilities/progress-summary)
 - [Agent Drivers](/docs/agents/agent-drivers)
-- [Channels](/docs/agents/channels)
+- [Channels](/docs/channels/agent-channels)
 - [Official Capabilities](/docs/agents/capabilities/official)

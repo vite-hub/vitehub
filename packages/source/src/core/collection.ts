@@ -2,6 +2,7 @@ import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { AccessAuthorizeOption, ViteHubContext } from "@vite-hub/runtime"
 import { sourceErrorDiagnostics } from "../error-diagnostics.ts"
 import { CollectionCursorError, createCollectionCursorCodec } from "./collection-cursor.ts"
+import { isCollectionFacets } from "../internal/collection-facets.ts"
 import { parseCollectionSchema } from "./schema.ts"
 
 export { CollectionCursorError } from "./collection-cursor.ts"
@@ -353,14 +354,6 @@ export type CollectionQueryInput<TInput> = TInput extends object
 
 type QueryInput<TSchema extends StandardSchemaV1> = CollectionQueryInput<StandardSchemaV1.InferInput<TSchema>>
 
-function isCollectionFacets(value: unknown): value is CollectionFacets {
-  return Object(value) === value && !Array.isArray(value) && Object.values(Object(value)).every(entries =>
-    Array.isArray(entries) && entries.every(entry => Object(entry) === entry
-      && String(Reflect.get(entry, "value")) === Reflect.get(entry, "value")
-      && Number.isSafeInteger(Reflect.get(entry, "count"))
-      && Number(Reflect.get(entry, "count")) >= 0))
-}
-
 function assertPositiveInteger(value: number, label: string): void {
   if (!Number.isSafeInteger(value) || value < 1) {
     throw sourceErrorDiagnostics.SOURCE_R0004({ message: `[vitehub] Collection ${label} must be a positive integer.` })
@@ -520,9 +513,9 @@ export function defineCollection<
         }
         return page
       }
-      // SAFETY: A cursor definition is paired with a cursor loader by the public overloads.
       const decodedCursor = await cursorCodec.decode(request.cursor)
       request.signal?.throwIfAborted()
+      // SAFETY: A cursor definition is paired with a cursor loader by the public overloads.
       const sourceItems = await (load as CollectionLoader<TSourceItem, TQuery, TCursorOutput>)({ cursor: decodedCursor, limit: limit + 1, query: request.query, signal: request.signal })
       request.signal?.throwIfAborted()
       if (!Array.isArray(sourceItems)) {

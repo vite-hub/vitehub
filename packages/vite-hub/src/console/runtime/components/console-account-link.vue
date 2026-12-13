@@ -19,7 +19,7 @@ const url = ref("");
 const label = ref("");
 const kind = ref<"app" | "site">("app");
 const prompt = consoleLinkPrompt();
-const description = computed(() => kind.value === "app" ? "Turn on the Console in your app, then enter its URL." : "Enter the URL of the site you want to review.");
+const description = computed(() => kind.value === "app" ? "Turn on the Console, deploy your app, then paste its URL with the base path." : "Enter the URL of the site you want to review.");
 const busy = ref(false);
 const problem = ref<string>();
 const host = computed(() => URL.parse(url.value.trim())?.host || "app.example.com");
@@ -70,7 +70,7 @@ async function link(): Promise<void> {
           <ConsoleInput v-model="label" :placeholder="host" class="w-full" input-class="pointer-coarse:h-11" />
         </ConsoleField>
         <ConsoleAccountLinkKind v-model="kind" />
-        <ConsoleCopyPrompt v-if="kind === 'app'" :prompt="prompt">
+        <ConsoleCopyPrompt v-if="kind === 'app'" :prompt by-hand="Show config for Nuxt, Vite or Nitro">
           <ConsoleAccountSnippet />
         </ConsoleCopyPrompt>
         <p v-else class="text-sm text-pretty text-muted">Hosted Comments adds page review to any site. After you register it, the Console shows the script for its pages.</p>

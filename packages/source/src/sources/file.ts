@@ -39,7 +39,7 @@ function sourceKey<TKey extends string>(options: FileSourceOptions<TKey>): TKey 
     return normalizeSafeSourcePath(options.workspacePath) as TKey
   }
   if (Object.hasOwn(options, "path") && options.path) {
-    // SAFETY: TKey is the caller's key type; safe path normalization preserves that string key contract.
+    // SAFETY: Normalizing options.path preserves the caller's TKey string key contract.
     return normalizeSourcePath(normalizeSafeSourcePath(options.path)) as TKey
   }
   throw sourceErrorDiagnostics.SOURCE_R0017({ message: "[vitehub] file requires a path or workspacePath." })

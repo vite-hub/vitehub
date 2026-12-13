@@ -57,11 +57,15 @@ function chatFinishExtension(input: AgentRunInput): AgentChatFinishExtension | u
 }
 
 function chatFinishExtensionFromUnknown(value: unknown): AgentChatFinishExtension | undefined {
-  // SAFETY: The guarded sendMessage member establishes the extension contract used here.
   return isRuntimeRecord(value) && typeof value.sendMessage === "function"
     // SAFETY: The guarded sendMessage member establishes the extension contract used here.
     ? asUnknownBoundary(value) as AgentChatFinishExtension
     : undefined
+}
+
+function chatFinishDeliveryRegistrar(chat: AgentChatFinishExtension): ChatFinishDeliveryRegistrar[typeof chatFinishDeliveryRegistrarKey] {
+  // SAFETY: Chat finish extensions are created by the route boundary, which also owns the optional delivery registrar.
+  return (chat as AgentChatFinishExtension & ChatFinishDeliveryRegistrar)[chatFinishDeliveryRegistrarKey]
 }
 
 export function normalizedDeliveryArtifactPath(path: string): string | undefined {
@@ -121,7 +125,6 @@ async function deliveryArtifactFiles<TRuntimeConfig extends AgentRuntimeConfig>(
     if (stat && stat.type !== "file") continue
     const mediaType = artifact.mediaType || stat?.mediaType
     const content = await context.workspace.fs.readFile(path, { encoding: "binary" })
-    // SAFETY: Workspace binary reads return one of the content representations accepted by arrayBufferContent.
     files.push({
       // SAFETY: Workspace binary reads return one of the content representations accepted by arrayBufferContent.
       data: arrayBufferContent(content as ArrayBuffer | Uint8Array | string),
@@ -142,7 +145,6 @@ async function messageChannelReplyEffect<TRuntimeConfig extends AgentRuntimeConf
   const artifacts = deliveryArtifacts(context)
   const attachments = deliveryArtifactAttachments(artifacts)
   const files = await deliveryArtifactFiles(context, artifacts)
-  // SAFETY: The async-iterable guard establishes the reply-stream contract.
   const stream = isAsyncIterable(context.effect.payload)
     // SAFETY: The async-iterable guard establishes the reply-stream contract.
     ? formatChannelCitationStream(context.effect.payload as AgentChannelDeliveryReplyStream)
@@ -153,18 +155,13 @@ async function messageChannelReplyEffect<TRuntimeConfig extends AgentRuntimeConf
       : undefined
     if (chat) {
       await chat.sendMessage(stream)
-      // SAFETY: Chat finish extensions are created by the route boundary, which also owns the optional delivery registrar.
-      const registrar = chat as AgentChatFinishExtension & ChatFinishDeliveryRegistrar
-      if (registrar[chatFinishDeliveryRegistrarKey]) {
-        setMessageChannelDeferredReplyTrace(context, callback => registrar[chatFinishDeliveryRegistrarKey]?.(stream, callback) ?? false)
+      const registerDelivery = chatFinishDeliveryRegistrar(chat)
+      if (registerDelivery) {
+        setMessageChannelDeferredReplyTrace(context, callback => registerDelivery(stream, callback) ?? false)
       }
       return
     }
-    // SAFETY: Channel adapter options resolve against this delivery-effect context.
-    const adapter = context.channel.adapter
-      // SAFETY: Channel adapter options resolve against this delivery-effect context.
-      ? await resolveEffectOption(context.channel.adapter as MaybeResolvable<Adapter, AgentChannelDeliveryEffectContext<TRuntimeConfig>>, context)
-      : undefined
+    const adapter = await messageChannelTitleAdapter(context)
     if (adapter && context.run?.threadId) {
       const threadId = context.run.threadId
       if (adapter.stream && await adapter.stream(threadId, stream) !== null) return
@@ -208,10 +205,9 @@ async function messageChannelReplyEffect<TRuntimeConfig extends AgentRuntimeConf
     : undefined
   if (chat) {
     await chat.sendMessage(message)
-    // SAFETY: Chat finish extensions are created by the route boundary, which also owns the optional delivery registrar.
-    const registrar = chat as AgentChatFinishExtension & ChatFinishDeliveryRegistrar
-    if (registrar[chatFinishDeliveryRegistrarKey]) {
-      setMessageChannelDeferredReplyTrace(context, callback => registrar[chatFinishDeliveryRegistrarKey]?.(message, async (capture) => {
+    const registerDelivery = chatFinishDeliveryRegistrar(chat)
+    if (registerDelivery) {
+      setMessageChannelDeferredReplyTrace(context, callback => registerDelivery(message, async (capture) => {
         if (context.effect.intent === chatFinalReplyIntent && body && !capture.error && !capture.skipped) setChatFinalReplyText(context.context, body.trim())
         else if (context.effect.intent === chatFinalReplyIntent && (capture.error || capture.skipped)) clearChatFinalReplyText(context.context)
         await callback(capture)
@@ -223,10 +219,7 @@ async function messageChannelReplyEffect<TRuntimeConfig extends AgentRuntimeConf
     }
     return
   }
-  const adapter = context.channel.adapter
-    // SAFETY: Channel adapter options resolve against this delivery-effect context.
-    ? await resolveEffectOption(context.channel.adapter as MaybeResolvable<Adapter, AgentChannelDeliveryEffectContext<TRuntimeConfig>>, context)
-    : undefined
+  const adapter = await messageChannelTitleAdapter(context)
   if (adapter && context.run?.threadId) {
     try {
       await postChannelReply(adapter, context.run.threadId, context.run.messageId, message)
@@ -259,7 +252,7 @@ export function adapterSetThreadTitle(adapter: Adapter | undefined): NonNullable
 }
 
 function adapterSetAssistantTitle(adapter: Adapter | undefined) {
-  // SAFETY: The optional member is probed before it is called.
+  // SAFETY: The optional setAssistantTitle member is probed before it is bound.
   const setAssistantTitle = (adapter as AssistantTitleAdapter | undefined)?.setAssistantTitle
   return typeof setAssistantTitle === "function" ? setAssistantTitle.bind(adapter) : undefined
 }
@@ -267,7 +260,6 @@ function adapterSetAssistantTitle(adapter: Adapter | undefined) {
 async function messageChannelTitleAdapter<TRuntimeConfig extends AgentRuntimeConfig>(
   context: AgentChannelDeliveryEffectContext<TRuntimeConfig>,
 ): Promise<Adapter | undefined> {
-  // SAFETY: Channel adapter options resolve against this delivery-effect context.
   return context.channel.adapter
     // SAFETY: Channel adapter options resolve against this delivery-effect context.
     ? await resolveEffectOption(context.channel.adapter as MaybeResolvable<Adapter, AgentChannelDeliveryEffectContext<TRuntimeConfig>>, context)

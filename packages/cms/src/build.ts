@@ -99,7 +99,6 @@ export function readCmsStoreUsage(source: string, file: string, projectRoot: str
     }
     const problem = contentStoreOptionProblem(key, value)
     if (problem) throw storeError(file, projectRoot, `store option ${JSON.stringify(key)} ${problem}`)
-    // SAFETY: key is one of the option names and value is a valid literal for it, both checked above.
     Reflect.set(options, key, value)
   }
   const problem = contentStoreOptionsProblem(options)

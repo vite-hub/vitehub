@@ -86,7 +86,7 @@ For Provider Drivers, paths that other Capabilities add, such as Skill directori
 
 For each message that an adapter-backed Channel receives, ViteHub calls `chat.resolve` before the Invocation starts. The context has `invoker`, the message `input`, the Channel `provider`, the `request`, `simulated`, and the `webhook` registration. If `resolve` returns `false`, ViteHub records the delivery as rejected and starts no Invocation. Any other value accepts the message.
 
-`simulated` is `true` when the message comes from the [dev Channel simulator](/docs/agents/channels#try-channels-without-credentials). The simulator user, `learner`, is not a real platform user, so an owner rule refuses it. Admit it with `simulated`:
+`simulated` is `true` when the message comes from the [dev Channel simulator](/docs/channels/agent-channels#try-channels-without-credentials). The simulator user, `learner`, is not a real platform user, so an owner rule refuses it. Admit it with `simulated`:
 
 ```ts [server/agents/assistant.ts]
 import { defineAgent } from 'vite-hub/agent'
@@ -186,7 +186,7 @@ A selection object accepts the same grant fields as a scope definition.
 
 - [Workspace primitive](/docs/workspace)
 - [Workspace context](/docs/agents/workspace-context)
-- [Channels](/docs/agents/channels)
+- [Channels](/docs/channels/agent-channels)
 - [Trusted Invokers](/docs/agents/trusted-invokers)
 - [workspaceShell()](/docs/workspace/agent-capability)
 - [Official Capabilities](/docs/agents/capabilities/official)

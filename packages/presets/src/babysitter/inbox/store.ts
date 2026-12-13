@@ -365,7 +365,12 @@ export class PullRequestInbox {
     const key = `${repository}#${number}:${error instanceof Error ? error.message : String(error)}`
     if (this.reportedRows.has(key)) return
     this.reportedRows.add(key)
-    try { this.invalidRow?.({ repository, number, error }) } catch {}
+    try {
+      this.invalidRow?.({ repository, number, error })
+    }
+    catch {
+      // Reporter failures must not abort inbox row scanning.
+    }
   }
   private get repositories(): readonly string[] {
     return this.repositoryList()
@@ -407,7 +412,6 @@ export class PullRequestInbox {
   }
   private async getIn(tx: PullRequestInboxExecutor, repository: string, number: number): Promise<Snapshot | undefined> {
     const [row] = await tx.execute(`SELECT value FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number=?`, [this.scope, repository, number])
-    // SAFETY: the value column stores snapshot JSON; parseSnapshot validates the decoded boundary.
     return row ? this.cleanSnapshot(parseSnapshot(JSON.parse(stringValue(row.value)))) : undefined
   }
   /** A snapshot for a queue-wide scan. An invalid row is reported and skipped. */
@@ -503,6 +507,15 @@ export class PullRequestInbox {
     const end = prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1)
     const rows = await this.read(`SELECT key, value FROM ${this.tables.meta} WHERE scope=? AND key>=? AND key<? AND substr(key, 1, ?)=? ORDER BY key`, [this.scope, prefix, end, prefix.length, prefix])
     return rows.map(row => [stringValue(row.key), JSON.parse(stringValue(row.value))])
+  }
+  /** Reads the entries whose keys start with `prefix` and writes what `update` returns, in one transaction. */
+  async updateMetaEntries<T>(prefix: string, update: (entries: Array<[string, unknown]>) => { write?: [string, unknown]; result: T }, signal?: AbortSignal): Promise<T> {
+    return await this.transaction(async tx => {
+      const rows = await tx.execute(`SELECT key, value FROM ${this.tables.meta} WHERE scope=? AND substr(key, 1, ?)=? ORDER BY key`, [this.scope, prefix.length, prefix])
+      const { write, result } = update(rows.map(row => [stringValue(row.key), JSON.parse(stringValue(row.value))]))
+      if (write) await this.setMetaIn(tx, write[0], write[1])
+      return result
+    }, signal)
   }
   async deleteMeta(key: string, signal?: AbortSignal): Promise<void> {
     await this.transaction(async tx => { await tx.execute(`DELETE FROM ${this.tables.meta} WHERE scope=? AND key=?`, [this.scope, key]) }, signal)

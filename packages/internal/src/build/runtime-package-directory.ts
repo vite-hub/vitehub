@@ -19,8 +19,7 @@ export async function updateRuntimePackageDirectory(options: {
       await cp(options.directory, stagedDirectory, { recursive: true })
     }
     catch (error) {
-      // SAFETY: Node filesystem failures expose their stable error code through ErrnoException.
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+      if (!(typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT")) throw error
     }
     await mkdir(stagedDirectory, { recursive: true })
     await options.update(stagedDirectory)
@@ -32,8 +31,7 @@ export async function updateRuntimePackageDirectory(options: {
       cleanupStagingRoot = false
     }
     catch (error) {
-      // SAFETY: Node filesystem failures expose their stable error code through ErrnoException.
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+      if (!(typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT")) throw error
     }
 
     try {

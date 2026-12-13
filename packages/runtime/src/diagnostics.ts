@@ -216,7 +216,7 @@ function normalizeError(value: unknown, state: ErrorNormalizationState, depth: n
       || boundedString(safeString(value), state)
       || "Error"
     const name = boundedString(readProperty(value, "name"), state)
-      // SAFETY: Runtime diagnostic normalization establishes the asserted error record contract.
+      // SAFETY: Constructor lookup falls back to an empty object when constructor is absent.
       || boundedString(readProperty(readProperty(value, "constructor") as object || {}, "name"), state)
     const result: RuntimeDiagnosticError = {
       message,

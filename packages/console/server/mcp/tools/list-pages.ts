@@ -10,7 +10,7 @@ export default defineMcpTool({
     query: z.string().max(200).optional().describe("Words to look for, such as \"rate limit\" or an error code. The best matches come first."),
     offset: z.number().int().min(0).optional().describe("Pages to skip, for the pages after the first call. Defaults to 0."),
   }),
-  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  annotations: { title: "List Pages", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   access: "public",
   handler: ({ query, offset }) => callDocsTool("list-pages", { ...query === undefined ? {} : { query }, ...offset === undefined ? {} : { offset } }),
 })

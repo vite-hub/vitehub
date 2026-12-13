@@ -1,8 +1,0 @@
-{
-  "packages/workflow/src/internal/vite-build.ts": 14,
-  "packages/workflow/src/runtime/adapters.ts": 5,
-  "packages/workflow/src/runtime/client.ts": 1,
-  "packages/workflow/src/runtime/openworkflow.ts": 1,
-  "packages/workflow/src/runtime/payload.ts": 1,
-  "packages/workflow/src/runtime/vercel.ts": 1
-}

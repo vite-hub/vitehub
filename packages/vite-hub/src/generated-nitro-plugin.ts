@@ -1,17 +1,11 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises"
-import { dirname, resolve, sep } from "node:path"
+import { resolve, sep } from "node:path"
 
+import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { resolveViteHubProjectRoot, viteHubGeneratedCodeRoot, viteHubGeneratedOwner, VITEHUB_PROJECT_ROOT } from "@vite-hub/internal/build/vite"
 
 import type { Nitro } from "nitro/types"
 import type { ConfigEnv, Plugin, UserConfig } from "vite"
-
-async function writeIfChanged(file: string, contents: string): Promise<void> {
-  if (await readFile(file, "utf8").catch(() => undefined) === contents) return
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, contents, "utf8")
-}
 
 type ViteHubUserConfig = UserConfig & { [VITEHUB_PROJECT_ROOT]?: string, nitro?: Record<string, unknown> }
 
@@ -45,10 +39,15 @@ function generatedNitroDirectory(config: ViteHubUserConfig): string {
 }
 
 async function writeGenerated(config: Record<string, unknown>, file: string, render: RenderGenerated, context: GeneratedNitroContext, renderOnBuild?: boolean): Promise<void> {
-  if (!renderOnBuild) return writeIfChanged(file, render(context))
+  if (!renderOnBuild) {
+    await writeFileIfChanged(file, render(context))
+    return
+  }
   const modules = Array.isArray(config.modules) ? config.modules : []
   config.modules = [...modules, (nitro: Nitro) => {
-    nitro.hooks.hook("build:before", () => writeIfChanged(file, render({ ...context, nitro })))
+    nitro.hooks.hook("build:before", async () => {
+      await writeFileIfChanged(file, render({ ...context, nitro }))
+    })
   }]
 }
 
@@ -66,13 +65,17 @@ function registerErrorHandler(config: Record<string, unknown>, file: string, pos
   }]
 }
 
+function asViteHubUserConfig(config: unknown): ViteHubUserConfig {
+  // SAFETY: ViteHub and Nitro extend Vite's user config with these documented top-level keys.
+  return config as ViteHubUserConfig
+}
+
 /** Write a Nitro plugin under the `nitro` folder of the generated code root that the process owns, and register it with Nitro. */
 export function generatedNitroPlugin(name: string, file: string, render: RenderGenerated, options: GeneratedNitroPluginOptions = {}): Plugin {
   return {
     name,
     async config(config, env) {
-      // SAFETY: ViteHub and Nitro extend Vite's user config with these documented top-level keys.
-      const viteConfig = config as ViteHubUserConfig
+      const viteConfig = asViteHubUserConfig(config)
       const projectRoot = projectRootOf(viteConfig)
       if (options.when && !options.when(projectRoot)) return
       const plugin = resolve(generatedNitroDirectory(viteConfig), file)
@@ -81,12 +84,12 @@ export function generatedNitroPlugin(name: string, file: string, render: RenderG
       await writeGenerated(kit.config, plugin, render, context, options.renderOnBuild && env.command === "serve")
       if (options.types) {
         const declaration = resolve(viteHubGeneratedCodeRoot(projectRoot), "nitro", file.replace(/\.mjs$/, "-types.d.ts"))
-        await writeIfChanged(declaration, options.types(config))
+        await writeFileIfChanged(declaration, options.types(config))
       }
       kit.addPlugin(plugin, options.position)
       if (options.errorHandler) {
         const handler = plugin.replace(/\.mjs$/, "-handler.mjs")
-        await writeIfChanged(handler, options.errorHandler(context))
+        await writeFileIfChanged(handler, options.errorHandler(context))
         registerErrorHandler(kit.config, handler, "dev-before-default")
       }
       options.configure?.(kit.config, env)
@@ -99,8 +102,7 @@ export function generatedNitroErrorHandler(name: string, file: string, render: R
   return {
     name,
     async config(config, env) {
-      // SAFETY: ViteHub and Nitro extend Vite's user config with these documented top-level keys.
-      const viteConfig = config as ViteHubUserConfig
+      const viteConfig = asViteHubUserConfig(config)
       const handler = resolve(generatedNitroDirectory(viteConfig), file)
       const kit = createNitroServerKit(viteConfig.nitro)
       await writeGenerated(kit.config, handler, render, { env, config: viteConfig, projectRoot: projectRootOf(viteConfig) }, renderOnBuild && env.command === "serve")

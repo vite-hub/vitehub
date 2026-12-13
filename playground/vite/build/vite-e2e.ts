@@ -1354,12 +1354,12 @@ async function writeCloudflareOutput(options: ViteE2EComposerOptions, artifacts:
     // SAFETY: The fixture owns the Cloudflare config object and supplies the shape expected by this integration.
     configureCloudflareKV({ cloudflare: { wrangler: wranglerConfig } as never }, options.kv, readProvisionStateSync(options.rootDir))
   }
-  // SAFETY: The fixture owns the Cloudflare config object and supplies the shape expected by this integration.
+  // SAFETY: The e2e fixture owns wranglerConfig and passes it into Cloudflare artifacts configuration.
   configureCloudflareArtifacts({ cloudflare: { wrangler: wranglerConfig } as never }, options.workspace || false)
 
   if (artifacts.sandboxTaskConfig && artifacts.sandboxTaskConfig.driver === "cloudflare") {
     const sandboxClassName = resolveSandboxClassName(artifacts.sandboxTaskConfig)
-    // SAFETY: The fixture owns the Cloudflare config object and supplies the shape expected by this integration.
+    // SAFETY: The e2e fixture owns wranglerConfig and passes it into Cloudflare sandbox configuration.
     configureCloudflareSandbox({ cloudflare: { wrangler: wranglerConfig } as never }, {
       binding: typeof artifacts.sandboxTaskConfig.binding === "string" ? artifacts.sandboxTaskConfig.binding : defaultCloudflareSandboxBinding,
       className: sandboxClassName,
@@ -1374,7 +1374,7 @@ async function writeCloudflareOutput(options: ViteE2EComposerOptions, artifacts:
     wranglerConfig.migrations = [...wranglerConfig.migrations ?? [], { new_sqlite_classes: [rateLimitDurableObjectClassName], tag: rateLimitDurableObjectMigrationTag }]
   }
 
-  // SAFETY: The fixture owns the Cloudflare config object and supplies the shape expected by this integration.
+  // SAFETY: The e2e fixture owns wranglerConfig and passes it into Cloudflare wrangler finalization.
   finalizeCloudflareWranglerConfig({ cloudflare: { wrangler: wranglerConfig } } as never)
   await writeFile(resolve(outputRoot, "wrangler.json"), `${JSON.stringify(wranglerConfig, null, 2)}\n`, "utf8")
 }

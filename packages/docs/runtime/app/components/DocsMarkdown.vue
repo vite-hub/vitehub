@@ -22,14 +22,14 @@ const callout = (type: string, title?: string): Component => defineComponent({
   name: `${type[0]!.toUpperCase()}${type.slice(1)}Callout`,
   setup: (_, { slots }) => () => h(blocks.GithubCallout!, { type, title }, slots),
 })
-const callouts: Record<string, Component> = {
+const callouts = {
   Note: callout("note", "Note"),
   Tip: callout("tip", "Tip"),
   Important: callout("important", "Important"),
   Warning: callout("warning", "Warning"),
   Caution: callout("caution", "Caution"),
   Callout: callout("note"),
-}
+} satisfies Record<string, Component>
 
 const contentBlocks = Object.fromEntries(Object.entries(contentComponents).flatMap(([tag, load]) => load ? [[tag, defineAsyncComponent(async () => (await load()).default)]] : []))
 const componentKey = (tag: string) => capitalize(camelize(tag))

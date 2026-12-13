@@ -26,16 +26,16 @@ export const pierrePropTypes = {
   fileContents: Object as PropType<FileContents>,
   // SAFETY: Vue validates the object container; Pierre owns the parsed diff schema.
   fileDiff: Object as PropType<FileDiffMetadata>,
-  // SAFETY: Vue validates the object container; Pierre owns the options schema.
+  // SAFETY: Vue validates the object container; Pierre owns the FileDiffOptions schema.
   fileDiffOptions: Object as PropType<FileDiffOptions<unknown, unknown>>,
-  // SAFETY: Vue validates the object container; Pierre owns the options schema.
+  // SAFETY: Vue validates the object container; Pierre owns the FileOptions schema.
   fileOptions: Object as PropType<FileOptions<unknown, unknown>>,
-  // SAFETY: Vue validates the array container; Pierre owns the annotation schema.
+  // SAFETY: Vue validates the array container; Pierre owns the LineAnnotation item schema.
   lineAnnotations: Array as PropType<LineAnnotation<unknown>[]>,
   // SAFETY: Vue accepts an object or null; Pierre owns the file schema.
   nullableFileContents: [Object, null] as PropType<FileContents | null>,
-  // SAFETY: Vue validates the object container; Pierre owns the selection schema.
+  // SAFETY: Vue validates the object container; Pierre owns the SelectedLineRange schema.
   selectedLines: Object as PropType<SelectedLineRange | null | undefined>,
-  // SAFETY: Vue validates the object container; Pierre owns the options schema.
+  // SAFETY: Vue validates the object container; Pierre owns the UnresolvedFileOptions schema.
   unresolvedFileOptions: Object as PropType<UnresolvedFileOptions<unknown>>,
 };

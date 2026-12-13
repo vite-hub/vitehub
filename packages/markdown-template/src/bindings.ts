@@ -99,7 +99,6 @@ export function snapshotTemplateData<T>(value: T, seen = new WeakMap<object, obj
   if (Array.isArray(value)) copy.length = value.length
   seen.set(value, copy)
   for (const key of Object.keys(value)) {
-    // SAFETY: callers provide object-like data; indexing by an own enumerable key yields its value.
     const descriptor = Object.getOwnPropertyDescriptor(value, key)
     let resolved: unknown
     let loaded = false

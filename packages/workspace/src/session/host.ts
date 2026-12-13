@@ -1136,11 +1136,10 @@ export async function createHostedWorkspaceSession(
       const scoped = scopedSearchQuery(query, sessionPaths, normalizeSearchRoot)
       if (!scoped) return []
       const searchRoots = [...new Set((scoped.paths?.length ? scoped.paths : [scoped.cwd || ""]).map(normalizeSearchRoot))]
-      const scopedSearchRoots = searchRoots.filter(Boolean)
       const limit = scoped.limit ?? 100
       const hits: WorkspaceSearchHit[] = []
       for (const entry of filterSessionEntries(await listHostEntries(host, root, "", true), sessionPaths).filter(item => item.type === "file")) {
-        if (scopedSearchRoots.length && !scopedSearchRoots.some(path => entry.path === path || entry.path.startsWith(`${path}/`))) continue
+        if (!searchRoots.some(path => !path || entry.path === path || entry.path.startsWith(`${path}/`))) continue
         const content = await inspectHost(host, async () => await host.fs.readFile(toHostPath(root, entry.path)))
         if (content === null) continue
         const text = new TextDecoder().decode(content)

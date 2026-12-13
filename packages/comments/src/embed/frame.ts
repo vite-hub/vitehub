@@ -28,7 +28,9 @@ function write(key: string, value: string | undefined): void {
     if (value === undefined) sessionStorage.removeItem(key)
     else sessionStorage.setItem(key, value)
   }
-  catch {}
+  catch {
+    // Storage may be disabled in sandboxed iframes; memory cache still holds the value.
+  }
 }
 
 function base64url(bytes: Uint8Array): string {
@@ -187,7 +189,7 @@ function serve(origin: string, projectId: string): void {
       case "get": return rest.get(record(input) as CommentGetInput)
       // SAFETY: as above. Hosted threads have no attachments, so the frame drops them.
       case "create": return rest.create(withoutFiles(input) as unknown as CommentCreateInput)
-      // SAFETY: as above.
+      // SAFETY: Host reply payloads are validated before stripping files to match CommentReplyInput.
       case "reply": return rest.reply(withoutFiles(input) as unknown as CommentReplyInput)
       case "resolve": return rest.resolve({ threadId: text(record(input).threadId) } satisfies CommentStatusInput)
       case "reopen": return rest.reopen({ threadId: text(record(input).threadId) } satisfies CommentStatusInput)

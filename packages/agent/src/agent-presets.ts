@@ -1,4 +1,5 @@
-import { assertKnownPresetOptions, isPresetOptionsRecord, readPresetSelection } from "@vite-hub/internal/presets"
+import { isPlainRecord } from "@vite-hub/internal/object"
+import { assertKnownPresetOptions, readPresetSelection } from "@vite-hub/internal/presets"
 
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
@@ -45,7 +46,7 @@ export function resolveAgentPresetExtension(
   let namedOptions: Record<string, unknown> | undefined
   if (typeof configKey === "string" && Object.hasOwn(overrides, configKey)) {
     const value = overrides[configKey]
-    if (value !== undefined && !isPresetOptionsRecord(value)) throw agentDiagnostics.AGENT_PRESET_OPTIONS_INVALID({ name: configKey })
+    if (value !== undefined && !isPlainRecord(value)) throw agentDiagnostics.AGENT_PRESET_OPTIONS_INVALID({ name: configKey })
     namedOptions = value
     delete overrides[configKey]
   }

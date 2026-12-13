@@ -4,6 +4,7 @@ import type { KVDriverPage, KVItemDetails, KVMetadata, KVPageOptions, ResolvedDa
 import type { KVRuntimeDriver } from "./driver.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 import { chunks } from "./batch.ts"
+import { requireTtlMilliseconds } from "./ttl.ts"
 
 /** The table that keeps the keys of every `database` store. Each store has its rows under its own `namespace`. */
 export const kvTable = "vitehub_kv"
@@ -117,13 +118,6 @@ const sweepIntervalMs = 60_000
 const sweepBatchSize = 1000
 const batchRows = 200
 
-function ttlMilliseconds(ttl: number): number {
-  if (!Number.isFinite(ttl) || ttl <= 0) throw kvErrorDiagnostics.KV_INVALID_TTL()
-  const ms = Math.ceil(ttl * 1000)
-  if (!Number.isSafeInteger(ms)) throw kvErrorDiagnostics.KV_INVALID_TTL()
-  return ms
-}
-
 function decodeMetadata(text: string): KVMetadata | undefined {
   try {
     const value: unknown = JSON.parse(text)
@@ -141,7 +135,9 @@ function decodeCursor(cursor: string | undefined): string | undefined {
     const after: unknown = typeof value === "object" && value !== null && "after" in value ? value.after : undefined
     if (typeof after === "string") return after
   }
-  catch {}
+  catch {
+    // Malformed cursor payloads fall through to the invalid cursor error below.
+  }
   throw kvErrorDiagnostics.KV_INVALID_CURSOR({ problem: "invalid" })
 }
 
@@ -167,7 +163,9 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
         await client.query(`select metadata from ${table} limit 0`, [])
         return client
       }
-      catch {}
+      catch {
+        // Missing table or metadata column triggers schema migration below.
+      }
       if (client.dialect === "postgresql") {
         await client.query(`do $$ begin perform pg_advisory_xact_lock(hashtext('${table}')); create table if not exists ${table} ${columns}; alter table ${table} add column if not exists metadata text; ${index}; end $$`, [])
       }
@@ -194,6 +192,19 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
     let index = 0
     const text = sql.replaceAll("{now}", now)
     return client.query(client.dialect === "postgresql" ? text.replace(/\?/g, () => `$${++index}`) : text, params)
+  }
+
+  async function queryText(sql: string, params: KVSqlParam[], columns: readonly ("key" | "value")[]) {
+    const { dialect } = await ready()
+    const prefix = "!"
+    const projection = columns.map(column => dialect === "postgresql" ? `'${prefix}' || ${table}."${column}" as "${column}"` : `"${column}"`).join(", ")
+    const rows = await query(sql.replace("{text}", projection), params)
+    if (dialect !== "postgresql") return rows
+    return rows.map((row) => {
+      const decoded = { ...row }
+      for (const column of columns) decoded[column] = String(row[column]).slice(prefix.length)
+      return decoded
+    })
   }
 
   const live = `(expires_at is null or expires_at > {now})`
@@ -231,15 +242,14 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
 
   async function keys(prefix: string | undefined): Promise<string[]> {
     const [filter, params] = prefixFilter(prefix)
-    const rows = await query(`select "key" from ${table} where namespace = ? and ${live}${filter} order by "key"`, [namespace, ...params])
+    const rows = await queryText(`select {text} from ${table} where namespace = ? and ${live}${filter} order by ${table}."key"`, [namespace, ...params], ["key"])
     return rows.map(row => String(row.key))
   }
 
   async function upsert(items: readonly { key: string, value: string }[], setOptions: { ttl?: unknown, metadata?: unknown } | undefined): Promise<void> {
     void sweep()
     const ttl = setOptions?.ttl
-    if (ttl !== undefined && ttl !== null && ttl !== 0 && typeof ttl !== "number") throw kvErrorDiagnostics.KV_INVALID_TTL()
-    const ms = typeof ttl === "number" && ttl !== 0 ? ttlMilliseconds(ttl) : undefined
+    const ms = ttl === undefined || ttl === null || ttl === 0 ? undefined : requireTtlMilliseconds(ttl)
     const metadata = setOptions?.metadata === undefined ? null : JSON.stringify(setOptions.metadata)
     const row = `(?, ?, ?, ${ms === undefined ? "null" : "{now} + cast(? as bigint)"}, ?)`
     const { maxParams } = await ready()
@@ -260,16 +270,17 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
       return (await query(`select 1 as found from ${table} where namespace = ? and "key" = ? and ${live}`, [namespace, key])).length > 0
     },
     async getItem(key) {
-      const [row] = await query(`select value from ${table} where namespace = ? and "key" = ? and ${live}`, [namespace, key])
+      const [row] = await queryText(`select {text} from ${table} where namespace = ? and "key" = ? and ${live}`, [namespace, key], ["value"])
       return row ? String(row.value) : null
     },
     async getItems(items) {
       const values = new Map<string, string>()
       const { maxParams } = await ready()
       for (const batch of chunks([...new Set(items.map(item => item.key))], maxParams === undefined ? batchRows : maxParams - 1)) {
-        const rows = await query(
-          `select "key", value from ${table} where namespace = ? and "key" in (${batch.map(() => "?").join(", ")}) and ${live}`,
+        const rows = await queryText(
+          `select {text} from ${table} where namespace = ? and "key" in (${batch.map(() => "?").join(", ")}) and ${live}`,
           [namespace, ...batch],
+          ["key", "value"],
         )
         for (const row of rows) values.set(String(row.key), String(row.value))
       }
@@ -293,9 +304,10 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
     async listKeys({ cursor, limit, prefix }: KVPageOptions): Promise<KVDriverPage> {
       const after = decodeCursor(cursor)
       const [filter, params] = prefixFilter(prefix)
-      const rows = await query(
-        `select "key", expires_at, metadata from ${table} where namespace = ? and ${live}${filter}${after === undefined ? "" : ` and "key" > ?`} order by "key" limit ?`,
+      const rows = await queryText(
+        `select {text}, expires_at, metadata from ${table} where namespace = ? and ${live}${filter}${after === undefined ? "" : ` and "key" > ?`} order by ${table}."key" limit ?`,
         [namespace, ...params, ...after === undefined ? [] : [after], limit + 1],
+        ["key"],
       )
       const pageRows = rows.slice(0, limit)
       const page = pageRows.map(row => String(row.key))
@@ -313,7 +325,7 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
     },
     async setIfAbsentItem(key, value, ttl) {
       void sweep()
-      const ms = ttl === undefined ? undefined : ttlMilliseconds(ttl)
+      const ms = ttl === undefined ? undefined : requireTtlMilliseconds(ttl)
       const rows = await query(
         `insert into ${table} (namespace, "key", value, expires_at) values (?, ?, ?, ${ms === undefined ? "null" : "{now} + cast(? as bigint)"})
          on conflict (namespace, "key") do update set value = excluded.value, expires_at = excluded.expires_at, metadata = null
@@ -324,12 +336,12 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
       return rows.length > 0
     },
     async getAndDeleteItem(key) {
-      const [row] = await query(`delete from ${table} where namespace = ? and "key" = ? returning value, ${live} as live`, [namespace, key])
+      const [row] = await queryText(`delete from ${table} where namespace = ? and "key" = ? returning {text}, ${live} as live`, [namespace, key], ["value"])
       if (!row || !(row.live === true || Number(row.live) === 1)) return null
       return String(row.value)
     },
     async incrementItem(key, ttl, by = 1) {
-      const ms = ttl === undefined ? undefined : ttlMilliseconds(ttl)
+      const ms = ttl === undefined ? undefined : requireTtlMilliseconds(ttl)
       void sweep()
       const { dialect } = await ready()
       const value = `${table}.value`

@@ -1,5 +1,5 @@
 import type { WebContainerStage, WebContainerStep } from "@vite-hub/web-container";
-import { computed, defineComponent, h, onBeforeUnmount, type PropType, ref, watch } from "vue";
+import { computed, defineComponent, h, type PropType, ref, watch } from "vue";
 import { formatDuration } from "../internal/format.ts";
 import { icon } from "./icons.ts";
 import { ViteHubButton } from "../ui-sdk/components.ts";
@@ -93,19 +93,18 @@ export const WorkspaceBootStatus = defineComponent({
   },
   setup(props, { emit }) {
     const now = ref(typeof performance === "undefined" ? 0 : performance.now());
-    let timer: ReturnType<typeof setInterval> | undefined;
     const rows = computed(() => bootChecklist(props.steps, props.status, now.value));
     const running = computed(() => rows.value.find(row => row.state === "running"));
+    const hasRunning = computed(() => running.value !== undefined);
 
-    watch(running, (row) => {
-      if (row && !timer) timer = setInterval(() => { now.value = performance.now(); }, 100);
-      if (!row && timer) {
-        clearInterval(timer);
-        timer = undefined;
+    watch(hasRunning, (active, _previous, onCleanup) => {
+      if (!active) {
         now.value = performance.now();
+        return;
       }
+      const timer = setInterval(() => { now.value = performance.now(); }, 100);
+      onCleanup(() => clearInterval(timer));
     }, { immediate: true });
-    onBeforeUnmount(() => { if (timer) clearInterval(timer); });
 
     const showOutput = () => h(ViteHubButton, { color: "neutral", label: "Show output", size: "sm", variant: "outline", onClick: () => emit("show-output") });
     const primary = (label: string, onClick: () => void) => h(ViteHubButton, { color: "neutral", label, size: "sm", variant: "solid", onClick });

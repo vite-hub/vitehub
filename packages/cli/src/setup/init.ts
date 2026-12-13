@@ -9,6 +9,7 @@ import { basename, dirname, join, resolve } from "pathe"
 import { minVersion, satisfies, subset, validRange } from "semver"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
+import { interactiveTerminal } from "../interactive.ts"
 import { flattenOptions, mergeValue, planSetupAdd, readAddArgs, setupDiff, shellQuote } from "./add.ts"
 import { isSetupFailure, setupExitCodes, type SetupFailure, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { defaultFromDir, type FromProject, readFromProject, writeFromProject } from "./init-from.ts"
@@ -582,8 +583,8 @@ async function planWithAnswers(args: InitInputs, root: string, state: DirState, 
   }
 }
 
-async function terminalWizard(): Promise<InitPrompts | undefined> {
-  return process.stdin.isTTY && process.stderr.isTTY ? await terminalPrompts() : undefined
+async function terminalWizard(env: NodeJS.ProcessEnv): Promise<InitPrompts | undefined> {
+  return interactiveTerminal(env) ? await terminalPrompts() : undefined
 }
 
 async function askDir(args: SetupInitArgs, prompts: InitPrompts, context: Pick<ViteHubCliContext, "env" | "rootDir">): Promise<{ dir: string, state: DirState }> {
@@ -617,7 +618,7 @@ async function askInputs(args: SetupInitArgs, prompts: InitPrompts, context: Pic
     options: [
       { hint: "an empty app", label: "Vite", value: "vite" },
       { hint: "an empty app", label: "Nuxt", value: "nuxt" },
-      ...(offerTemplates ? initTemplates.map(value => ({ hint: initTemplateInfo[value].description, label: `${initTemplateInfo[value].title} (Nuxt)`, value })) : []),
+      ...(offerTemplates ? initTemplates.map(value => ({ hint: initTemplateInfo[value].description, label: `${initTemplateInfo[value].title} (${initTemplateInfo[value].framework === "vite" ? "Vite" : "Nuxt"})`, value })) : []),
     ],
   }))
   if (start !== "vite" && start !== "nuxt") return { ...args, dir, template: start }
@@ -731,18 +732,21 @@ async function checkTemplateDir(root: string): Promise<void> {
 function planTemplate(args: TemplateInputs, root: string, context: Pick<ViteHubCliContext, "env" | "rootDir">, version: string): SetupInitTemplatePlan {
   const detected = detectPackageManager(root, undefined, context.env)
   const packageManager = args.pm ?? (detected.packageManagerSource === "default" ? "pnpm" : detected.packageManager)
+  const info = initTemplateInfo[args.template]
   const source = templateSource(args.template, version)
   const [command, commandArgs] = dlx(packageManager, gigetPackage, [source, args.dir])
   const install = `${packageManager} install`
   return {
     download: { command: [command, ...commandArgs.map(shellQuote)].join(" ") },
-    framework: "nuxt",
+    framework: info.framework,
     install: { command: install },
     mode: "create",
     nextSteps: [
       ...(root === resolve(context.rootDir) ? [] : [`cd ${shellQuote(args.dir)}`]),
       ...(args.install ? [] : [`Install the packages: ${install}`]),
-      "Read README.md for the rest of the setup, such as database migrations and the owner claim.",
+      info.framework === "vite"
+        ? "Read README.md for the rest of the setup."
+        : "Read README.md for the rest of the setup, such as database migrations and the owner claim.",
       `Start the dev server: ${runScript(packageManager, "dev")}`,
     ],
     packageManager,
@@ -916,7 +920,7 @@ async function runFrom(args: FromInputs, prompts: InitPrompts | undefined, conte
 }
 
 /** Runs `vitehub init`. `wizard` gives the prompts for a person at a terminal; tests pass fake prompts. */
-export async function runInit(rawArgs: string[], context: ViteHubCliContext, wizard: () => Promise<InitPrompts | undefined> = terminalWizard): Promise<number> {
+export async function runInit(rawArgs: string[], context: ViteHubCliContext, wizard: () => Promise<InitPrompts | undefined> = () => terminalWizard(context.env)): Promise<number> {
   let json = rawArgs.includes("--json")
   try {
     const parsed = readInitArgs(rawArgs)

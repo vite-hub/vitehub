@@ -73,7 +73,7 @@ When a GitHub pull request starts the run, the first command prepares its folder
 - Without a pull request, commands get credentials for the repositories of the Agent's GitHub Workspace Sources (files ViteHub mounts in the Workspace).
 - Without a github() Channel App, there are no credentials.
 
-See [GitHub Channel](/docs/agents/channels).
+See [GitHub Channel](/docs/channels/agent-channels).
 
 ## Requirements
 

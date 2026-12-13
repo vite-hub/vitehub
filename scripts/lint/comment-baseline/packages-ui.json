@@ -1,9 +1,0 @@
-{
-  "packages/ui/registry/connection-status/context.ts": 1,
-  "packages/ui/registry/sync-status/context.ts": 1,
-  "packages/ui/src/components/comment-composer.ts": 3,
-  "packages/ui/src/components/comment-layer.ts": 1,
-  "packages/ui/src/components/comment-panel.ts": 1,
-  "packages/ui/src/components/comment-thread.ts": 3,
-  "packages/ui/src/internal/pierre-props.ts": 5
-}

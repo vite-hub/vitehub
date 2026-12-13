@@ -77,7 +77,7 @@ const channelItems = computed(() =>
     .map((name) => ({ name, icon: channelIcons.get(name.toLowerCase()) ?? "i-lucide-plug" })),
 );
 const channelPath = computed(() =>
-  props.channelMode === "custom" ? "/docs/channels/get-started" : "/docs/agents/channels",
+  props.channelMode === "custom" ? "/docs/channels/get-started" : "/docs/channels/agent-channels",
 );
 </script>
 
@@ -118,7 +118,7 @@ const channelPath = computed(() =>
         </ul>
         <p v-if="channelMode === 'custom'" class="vh-hero-channel-note">
           One adapter for each Channel. An
-          <NuxtLink to="/docs/agents/channels">Agent</NuxtLink> answers the messages of the
+          <NuxtLink to="/docs/channels/agent-channels">Agent</NuxtLink> answers the messages of the
           Channels that it lists.
         </p>
       </div>

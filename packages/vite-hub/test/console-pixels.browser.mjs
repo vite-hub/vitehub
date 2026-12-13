@@ -1,18 +1,3 @@
-// Pixel oracle for the Console. It captures every Console route of `playground/console` in light and dark, at 1280px
-// and 390px, and compares two captures pixel by pixel. A change that must not move pixels, such as a token rename,
-// shows a zero diff. From the repository root:
-//
-//   node packages/vite-hub/test/console-pixels.browser.mjs capture .cache/console-pixels/base   # on the base commit
-//   node packages/vite-hub/test/console-pixels.browser.mjs capture .cache/console-pixels/head   # on your branch
-//   node packages/vite-hub/test/console-pixels.browser.mjs compare .cache/console-pixels/base .cache/console-pixels/head
-//
-// `capture` starts the playground on `--port` (default 4381) and stops it when it ends. `--url <origin>` uses a
-// playground that already runs. `--only <text>` captures only the paths that contain the text. The playground loads the
-// Console from source, so build only its dependencies once: `corepack pnpm exec vp run --cache -t @vite-hub/auth#build`.
-//
-// `compare` prints the changed-pixel share of each shot, writes a diff image of each changed shot to `--diff <dir>`
-// (default `<head>-diff`), and exits with 1 when a shot is missing or its share is above `--threshold` (percent,
-// default 0.01).
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -22,8 +7,6 @@ import { parseArgs } from "node:util";
 import { chromium } from "playwright-core";
 
 const repositoryRoot = resolve(import.meta.dirname, "../../..");
-// The playground fixtures and the Console show dates relative to now. The browser and the playground process both see
-// this instant, so relative times are the same in every capture.
 const now = "2026-11-15T12:00:00.000Z";
 const schemes = ["light", "dark"];
 const viewports = [{ width: 1280, height: 800 }, { width: 390, height: 844 }];
@@ -51,7 +34,6 @@ async function capture(folder) {
   const started = performance.now();
   const server = options.url ? undefined : await startPlayground(Number(options.port));
   const origin = options.url ?? server.origin;
-  // One raster thread: with more, an antialiased edge sometimes differed by one color step between two captures.
   const browser = await chromium.launch({ args: ["--num-raster-threads=1", "--disable-partial-raster"] });
   try {
     await rm(folder, { force: true, recursive: true });
@@ -82,13 +64,11 @@ async function capture(folder) {
   }
 }
 
-/** Starts `playground/console` with a fixed clock on a free port and returns a handle that stops only that process. */
 async function startPlayground(port) {
   await assertPortFree(port);
   const clock = `const t=Date.parse(${JSON.stringify(now)}),D=Date;globalThis.Date=class extends D{constructor(...a){a.length?super(...a):super(t)}static now(){return t}}`;
   const child = spawn(join(repositoryRoot, "node_modules/.bin/vp"), ["dev", "--config", "playground/console/vite.config.ts", "--host", "127.0.0.1", "--port", String(port), "--strictPort"], {
     cwd: repositoryRoot,
-    // A process group, so stopping it also stops the Node process that `vp` starts.
     detached: true,
     env: { ...process.env, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import "data:text/javascript,${encodeURIComponent(clock)}"`, TZ: "UTC" },
     stdio: ["ignore", "pipe", "pipe"],
@@ -137,35 +117,24 @@ async function openContext(browser, scheme, viewport) {
     viewport,
   });
   await context.clock.setFixedTime(now);
-  // Transitions would show a frame between two states. Animations stop in the screenshot call.
   await context.addInitScript(() => {
     const style = document.createElement("style");
     style.textContent = "*,*::before,*::after{transition:none!important;caret-color:transparent!important}";
     document.addEventListener("DOMContentLoaded", () => document.head.append(style));
   });
   const page = await context.newPage();
-  // Requests that are still open. Vite's HMR socket is not a request.
   const open = new Set();
   page.on("request", (request) => open.add(request));
   page.on("requestfinished", (request) => open.delete(request));
   page.on("requestfailed", (request) => open.delete(request));
-  // Errors of the page, to say why the Console did not mount.
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
   return { context, errors, open, page, scheme, viewport };
 }
 
-/**
- * Reads the routes from the Console router and captures the first scheme and width. A route without parameters, or with
- * optional ones, is captured at its plain path. An optional parameter with a fixed list, such as
- * `:page(overview|users)?`, is captured once per value. A required parameter takes a value from a page that the
- * Console opened by itself, such as `/agents` opening its first session. Paths that land on a page that is already
- * captured are skipped.
- */
 async function discoverTargets(session, origin, folder) {
   await settle(session, `${origin}/_vitehub/`);
-  // Contributed sections add their routes when the navigation answer arrives.
   const records = await session.page.evaluate(async () => {
     const router = document.querySelector("#app").__vue_app__.config.globalProperties.$router;
     let count = -1;
@@ -186,7 +155,6 @@ async function discoverTargets(session, origin, folder) {
       route.reason ??= "left out by --only";
       return;
     }
-    // Optional parameters and the catch-all can expand to a path already captured.
     const existing = shots.find((shot) => shot.path === path);
     if (existing) {
       route.shot ??= existing.file;
@@ -225,12 +193,10 @@ async function discoverTargets(session, origin, folder) {
   return { paths, routes: routes.map(({ name, path, reason, shot }) => ({ name, path, ...(shot ? { shot } : { reason }) })), shots };
 }
 
-/** The parameters of a route path: `/agents/:agent/:tab(a|b)?` gives `agent` (required) and `tab` (optional). */
 function routeParams(path) {
   return [...path.matchAll(/:(\w+)(?:\([^)]*\))?([?*+]?)/g)].map(([, name, modifier]) => ({ name, optional: modifier === "?" || modifier === "*" }));
 }
 
-/** `/auth/:page(overview|users)?` gives `/auth`, `/auth/overview`, and `/auth/users`. Other optional parameters are left out. */
 function expandOptional(path) {
   const match = path.match(/\/:\w+(?:\(([^)]*)\))?[?*]/);
   if (!match) return [path];
@@ -245,7 +211,6 @@ async function shoot(session, origin, path, folder) {
     const route = document.querySelector("#app").__vue_app__.config.globalProperties.$router.currentRoute.value;
     return { landed: route.fullPath, params: { ...route.params }, route: String(route.name) };
   });
-  // Playwright stops finite animations at their end and infinite ones at their start. Take shots until two are equal.
   let previous;
   let image;
   let tries = 0;
@@ -261,21 +226,13 @@ async function shoot(session, origin, path, folder) {
   return { file, path, ...current, stable: !reason, ...(reason ? { reason } : {}) };
 }
 
-/**
- * Opens a path and waits until no request is open for 500 ms and no spinner shows, then for fonts, images, and two
- * frames. A page that loads its code between two requests shows a spinner, so the quiet window alone is not enough.
- * Returns why the page did not settle in 30 seconds.
- */
 async function settle(session, url) {
   const { errors, open, page, viewport } = session;
   open.clear();
   errors.length = 0;
   await page.goto(url);
-  // On a cold start, Vite optimizes dependencies and reloads the page, so the requests can stop before the Console
-  // mounts. Wait for the Vue app and its router first.
   await page.waitForFunction(() => document.querySelector("#app")?.__vue_app__?.config.globalProperties.$router, null, { timeout: 120_000 })
     .catch((error) => { throw new Error(`The Console did not mount on ${url}. Page errors:\n${errors.join("\n") || "none"}`, { cause: error }); });
-  // The headless pointer starts at 0,0 over the rail, and the rail expands over the page on hover.
   await page.mouse.move(viewport.width - 1, viewport.height - 1);
   const deadline = Date.now() + 30_000;
   let quietSince = Date.now();
@@ -339,7 +296,6 @@ async function compare(base, head) {
   return failed ? 1 : 0;
 }
 
-/** Runs in the browser: counts the pixels that differ and draws them red over a faded copy of the base. */
 async function diffImages([baseData, headData]) {
   const decode = async (data) => {
     const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());

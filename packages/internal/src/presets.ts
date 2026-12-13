@@ -1,4 +1,5 @@
 import { internalErrorDiagnostics } from "./error-diagnostics.ts"
+import { isPlainRecord } from "./object.ts"
 
 /** A preset selected through `extends`, with the options from the tuple form. */
 export interface PresetSelection {
@@ -7,21 +8,13 @@ export interface PresetSelection {
   options?: Record<string, unknown>
 }
 
-/** Whether a value is a plain options object: an object literal or a null-prototype record. */
-export function isPresetOptionsRecord(value: unknown): value is Record<string, unknown> {
-  if (value === null || Object(value) !== value || Array.isArray(value)) return false
-  if (typeof value !== "object") return false
-  const prototype = Object.getPrototypeOf(value)
-  return prototype === Object.prototype || prototype === null
-}
-
 /**
  * Split `extends` into its preset and tuple options. `owner` names the product in the error, such as `Agent` or
  * `Content`.
  */
 export function readPresetSelection(extension: unknown, owner: string): PresetSelection {
   if (!Array.isArray(extension)) return { preset: extension }
-  if (extension.length !== 2 || !isPresetOptionsRecord(extension[1])) {
+  if (extension.length !== 2 || !isPlainRecord(extension[1])) {
     throw internalErrorDiagnostics.INTERNAL_PRESET_TUPLE_INVALID({ owner })
   }
   return { preset: extension[0], options: extension[1] }

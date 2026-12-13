@@ -12,7 +12,8 @@ import { withForgeAccess } from "../internal/forge-access.ts"
 import { readDiscoveredAgentIdentity, readDiscoveredAgentName } from "../internal/discovered-agent-name.ts"
 import { agentParentNames } from "../internal/agent-definition-identity.ts"
 import { isRuntimeObject } from "../internal/runtime-type.ts"
-import { cloneWorkflowJsonValue, workflowBytesToBase64 } from "../internal/workflow-portability.ts"
+import { bytesToBase64 } from "../internal/base64.ts"
+import { cloneWorkflowJsonValue } from "../internal/workflow-portability.ts"
 import { agentChannelDeliveryWorkflowContextKey, isAgentChannelDeliveryWorkflowBinding } from "../internal/channel-delivery.ts"
 import type { AgentInvocationSnapshot, AgentInvocationStatus } from "../agent-invocation.ts"
 import type { ParsedAgentMessageMetaState } from "../internal/message-meta.ts"
@@ -153,21 +154,24 @@ export async function portableAgentWorkflowRunId(runId: string): Promise<string>
   return `${generatedPrefix}${Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")}`
 }
 
+function cloneWorkflowMessagePart<T>(part: T): T {
+  // SAFETY: cloneWorkflowJsonValue preserves the normalized Message part structure after JSON cloning.
+  return cloneWorkflowJsonValue(part) as T
+}
+
 async function portableWorkflowMessages(messages: Message[], optionalImage?: (message: Message) => boolean): Promise<Message[]> {
   const materialized = await materializeMessageAttachmentData(messages, optionalImage)
   return await Promise.all(materialized.map(async message => ({
     ...message,
     parts: await Promise.all(message.parts.map(async (part) => {
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-      if (!isAttachmentPart(part)) return cloneWorkflowJsonValue(part) as typeof part
+      if (!isAttachmentPart(part)) return cloneWorkflowMessagePart(part)
       let data = part.data
       if (isAttachmentBlob(data)) data = new Uint8Array(await data.arrayBuffer())
       if (isArrayBufferValue(data)) data = new Uint8Array(data)
       const portable = isUint8ArrayValue(data)
-        ? { ...part, data: `data:${part.mediaType};base64,${workflowBytesToBase64(data)}` }
+        ? { ...part, data: `data:${part.mediaType};base64,${bytesToBase64(data)}` }
         : part
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-      return cloneWorkflowJsonValue(portable) as typeof part
+      return cloneWorkflowMessagePart(portable)
     })),
   })))
 }

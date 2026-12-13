@@ -88,7 +88,7 @@ Sources: [workflows](https://mastra.ai/docs/workflows/overview),
 - **Coding agents as Drivers.** Codex and Claude Code can run an Agent, in a
   [Sandbox](/docs/agents/sandboxes) when they need an isolated checkout
   ([Agent Drivers](/docs/agents/agent-drivers)).
-- **Channels.** [Channels](/docs/agents/channels) connect an Agent to web chat,
+- **Channels.** [Channels](/docs/channels/agent-channels) connect an Agent to web chat,
   HTTP, Slack, Discord, Telegram, Teams, GitHub, GitLab, Forgejo, and Gmail.
 - **Host output.** The host writes the host's files and bindings. On
   Cloudflare and Vercel, Agent runs use the host's Workflow product

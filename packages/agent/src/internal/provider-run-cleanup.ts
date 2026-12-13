@@ -310,7 +310,9 @@ export function observeLateCleanup(state: ProviderRunState, cleanup: Promise<voi
   try {
     state.context.runtime.waitUntil(cleanup)
   }
-  catch {}
+  catch {
+    // Runtime may reject waitUntil after the request lifecycle ends.
+  }
 }
 
 export function deferRuntimeCleanup(state: ProviderRunState, cleanup: Promise<void>): void {

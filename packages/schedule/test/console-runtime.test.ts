@@ -218,11 +218,11 @@ describe("Schedule operations during Process Runtime installation", () => {
   it("holds a Console read until the runtime installs and does not hold other work", async () => {
     let releaseList!: () => void
     const store = createMemoryScheduleRunStore()
-    const getRun = store.getRun.bind(store)
+    const listRuns = store.listRuns.bind(store)
     const gate = new Promise<void>((resolve) => { releaseList = resolve })
-    store.getRun = async (id) => {
+    store.listRuns = async (options) => {
       await gate
-      return getRun(id)
+      return listRuns(options)
     }
     const installation = installProcessScheduleRuntime({
       catchUp: "2m",

@@ -37,6 +37,17 @@ export interface ForgeMemoryCacheOptions {
 const storedHeaders = ["content-type", "link", "last-modified"]
 const bodyHeaders = ["content-length", "content-encoding", "transfer-encoding"]
 
+function pickStoredHeaders(headers: Headers): [string, string][] {
+  return storedHeaders.flatMap((name) => {
+    const value = headers.get(name)
+    return value === null ? [] : [[name, value] as [string, string]]
+  })
+}
+
+function sameEntry(a: ForgeCachedResponse, b: ForgeCachedResponse) {
+  return a.etag === b.etag && a.body === b.body && JSON.stringify(a.headers) === JSON.stringify(b.headers)
+}
+
 /** An in-memory LRU of Forge responses, bounded by the total size of the bodies it keeps. */
 export function forgeMemoryCache(options: ForgeMemoryCacheOptions = {}): ForgeResponseCache {
   const maxSize = options.maxSize ?? 32 * 1024 * 1024
@@ -103,6 +114,11 @@ export function createConditionalFetch(
       for (const [name, value] of response.headers) {
         if (!bodyHeaders.includes(name)) merged.set(name, value)
       }
+      const revalidated = { etag: response.headers.get("etag") ?? cached.etag, body: cached.body, headers: pickStoredHeaders(merged) }
+      if (!sameEntry(revalidated, cached)) {
+        const current = cache.get(key)
+        if (current && sameEntry(current, cached)) cache.set(key, revalidated)
+      }
       return new Response(cached.body, { status: 200, statusText: "OK", headers: merged })
     }
     const etag = response.headers.get("etag")
@@ -112,10 +128,7 @@ export function createConditionalFetch(
     }
     if (cached) cache.delete(key)
     const maxEntrySize = cache.maxEntrySize ?? Number.POSITIVE_INFINITY
-    const savedHeaders = storedHeaders.flatMap((name) => {
-      const value = response.headers.get(name)
-      return value === null ? [] : [[name, value] as [string, string]]
-    })
+    const savedHeaders = pickStoredHeaders(response.headers)
     if (!response.body) {
       if (maxEntrySize >= 0) cache.set(key, { etag, body: "", headers: savedHeaders })
       return response

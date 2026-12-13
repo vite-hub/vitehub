@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, join, relative, resolve } from "node:path"
 
@@ -7,7 +7,7 @@ import { resolveViteHubProjectRoot, VITEHUB_ENV_SERVER, VITEHUB_PROJECT_ROOT, VI
 import { findDefaultExportCall, objectProperties, scanModule, staticString } from "@vite-hub/internal/build/scan-module"
 import { loadAllEnv } from "@vite-hub/internal/vite-stage"
 import { flattenPluginOptions } from "@vite-hub/internal/contributions"
-import { isDefinitionSourceFile } from "@vite-hub/internal/definition-catalog"
+import { isDefinitionSourceFile, writeFileIfChangedSync } from "@vite-hub/internal/definition-catalog"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { isPlainObject } from "@vite-hub/internal/object"
 
@@ -263,12 +263,6 @@ export function renderWebhooksTypes(file: string, webhooks: readonly DiscoveredW
   ].join("\n")
 }
 
-function writeIfChanged(file: string, contents: string): void {
-  if (existsSync(file) && readFileSync(file, "utf8") === contents) return
-  mkdirSync(dirname(file), { recursive: true })
-  writeFileSync(file, contents)
-}
-
 function writeWebhooksFiles(projectRoot: string, webhooks: readonly DiscoveredWebhook[], imports: WebhooksImports, features: WebhooksRegistryFeatures): ReturnType<typeof webhooksGeneratedFiles> {
   const files = webhooksGeneratedFiles(projectRoot)
   if (!webhooks.length && !features.memberEndpoints) {
@@ -276,11 +270,11 @@ function writeWebhooksFiles(projectRoot: string, webhooks: readonly DiscoveredWe
     rmSync(files.types, { force: true })
     return files
   }
-  writeIfChanged(files.registry, renderWebhooksRegistry(webhooks, imports, features))
-  if (features.queue) writeIfChanged(files.queue, renderWebhooksQueue(imports))
+  writeFileIfChangedSync(files.registry, renderWebhooksRegistry(webhooks, imports, features))
+  if (features.queue) writeFileIfChangedSync(files.queue, renderWebhooksQueue(imports))
   else rmSync(files.queue, { force: true })
-  writeIfChanged(files.plugin, "import \"./registry.mjs\"\n\nexport default () => {}\n")
-  writeIfChanged(files.types, renderWebhooksTypes(files.types, webhooks, imports.types))
+  writeFileIfChangedSync(files.plugin, "import \"./registry.mjs\"\n\nexport default () => {}\n")
+  writeFileIfChangedSync(files.types, renderWebhooksTypes(files.types, webhooks, imports.types))
   return files
 }
 
@@ -383,7 +377,7 @@ export function hubWebhooks(options: HubWebhooksOptions = {}): Plugin & {
         const { root, webhooks, features } = await usage(context)
         if ((!webhooks.length && !features.memberEndpoints) || !features.queue) return []
         const files = webhooksGeneratedFiles(root)
-        writeIfChanged(files.queue, renderWebhooksQueue(imports))
+        writeFileIfChangedSync(files.queue, renderWebhooksQueue(imports))
         return [{ name: webhooksQueueName, definition: { module: files.queue }, reason: "Delivers the webhooks of `server/webhooks/` and retries member deliveries." }]
       },
     },

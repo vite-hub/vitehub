@@ -43,6 +43,7 @@ import type { AnyContentCollection, ContentDocument, ContentDocumentStatus, Cont
 import type { ContentDocumentSchedule, ContentSchedule } from "../schedules.ts"
 import type { ContentDocumentSessions, ContentSession } from "../sessions.ts"
 import { contentErrorDiagnostics } from "../error-diagnostics.ts"
+import { titleCase, titleOf } from "../title-case.ts"
 import { contentDefinitionErrorCodes, contentInputErrorCodes } from "../input-errors.ts"
 import { contentLive } from "../live.ts"
 import { contentPreviewDraftTag, contentPreviewFrameParameter } from "../preview.ts"
@@ -159,7 +160,7 @@ function translate(error: unknown): never {
     const holder = details.holder
     const user = isRecord(holder.user) ? holder.user : {}
     const name = String(user.name) === user.name && user.name ? user.name : String(user.id ?? "Someone")
-    const view: Record<string, unknown> = { user: { id: String(user.id ?? ""), name, ...(String(user.image) === user.image && user.image ? { image: user.image } : {}) }, since: holder.since ?? null }
+    const view = { user: { id: String(user.id ?? ""), name, ...(String(user.image) === user.image && user.image ? { image: user.image } : {}) }, since: holder.since ?? null } satisfies Record<string, unknown>
     throw failure(409, "CONTENT_LEASE_HELD", `${name} is editing this document.`, { holder: view })
   }
   if (String(code) === code && (/^(?:CONTENT|SOURCE)_R\d+$/.test(code) || contentInputErrorCodes.has(code) || contentDefinitionErrorCodes.has(code))) throw failure(400, code, message)
@@ -175,16 +176,6 @@ async function attempt<T>(run: () => Promise<T>): Promise<T> {
   catch (error) {
     translate(error)
   }
-}
-
-function label(name: string): string {
-  return name.split(/[-_/\s]+/).filter(Boolean).map(part => `${part[0]!.toUpperCase()}${part.slice(1)}`).join(" ")
-}
-
-function titleOf(collection: AnyContentCollection, data: Record<string, unknown> | undefined, id: string): string {
-  if (collection.kind === "singleton") return collection.label
-  const title = collection.titleField && data ? data[collection.titleField] : undefined
-  return String(title) === title && title.trim() ? title : id
 }
 
 function expectations(value: readonly unknown[]): ViteHubConsoleDocumentPublishExpectation[] {
@@ -528,7 +519,7 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
         if (collection.titleField) entry.titleField = collection.titleField
         if (collection.kind === "documents" && collection.sort) entry.sort = { ...collection.sort }
         const components = Object.entries(collection.kind === "documents" ? collection.components : {}).map(([name, component]) => {
-          const described: ViteHubConsoleDocumentComponent = { name, kind: component.kind ?? "block", label: component.label ?? label(name), props: json(component.props ?? {}) }
+          const described: ViteHubConsoleDocumentComponent = { name, kind: component.kind ?? "block", label: component.label ?? titleCase(name), props: json(component.props ?? {}) }
           if (component.description) described.description = component.description
           return described
         })

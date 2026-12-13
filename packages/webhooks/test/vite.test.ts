@@ -5,13 +5,23 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { VITEHUB_ENV_SERVER, VITEHUB_PROJECT_ROOT } from "@vite-hub/internal/build/vite"
+import { features } from "@vite-hub/internal/features"
 
+import { defineWebhook } from "../src/define.ts"
 import { hubWebhooks, readWebhookVariableNames, webhooksDevelopmentKeyFile, webhooksGeneratedFiles } from "../src/vite.ts"
 
 import type { HubWebhooksOptions } from "../src/vite.ts"
 
 const roots: string[] = []
 const sendPlugin = { name: "fixture-send", vitehub: { webhooks: { memberEndpoints: true, reason: "Sends waiting comments to each member's agent." } } }
+
+it("generates valid webhook variables for a digit-leading starter name", () => {
+  const starter = features.webhooks.definition!.template("2fa")
+  const { url, secret } = readWebhookVariableNames(starter)
+  expect(url).toBe("_2FA_WEBHOOK_URL")
+  expect(secret).toBe("_2FA_WEBHOOK_SECRET")
+  expect(() => defineWebhook({ url: url!, secret: secret! })).not.toThrow()
+})
 
 afterEach(async () => {
   delete process.env.VITEHUB_WEBHOOKS_KEY

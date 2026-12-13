@@ -226,6 +226,45 @@ describe("Cloudflare", () => {
     expect(seen).toEqual([{ to: "ada" }])
   })
 
+  const startAtKey = "~vitehubStartAt"
+  const later = Date.now() + 3_600_000
+
+  it.each([
+    ["the start time alone", { [startAtKey]: later }, undefined],
+    ["the start time and a payload", { [startAtKey]: later, payload: { to: "ada" } }, undefined],
+    ["a nested lookalike", { [startAtKey]: 0, payload: { [startAtKey]: later, payload: 1 } }, undefined],
+    ["a nested lookalike with a delay", { [startAtKey]: 0, payload: { [startAtKey]: later } }, later],
+  ])("gives run() a payload that looks like delay metadata, %s, unchanged", async (_name, input, startAt) => {
+    const seen: unknown[] = []
+    const registry = { remind: async () => ({ default: remindWorkflow(seen) }) }
+    const binding = cloudflareBinding()
+    await unwrap(useWorkflow("remind").start(input, { id: "remind-ada", delay: startAt === undefined ? undefined : new Date(startAt) }))
+    const params = structuredClone(binding.createBatch.mock.calls[0]![0][0]!.params)
+    const { calls, step } = fakeStep()
+
+    await runCloudflareWorkflow({ config: { driver: "cloudflare" }, env: {}, event: { instanceId: "remind-ada", payload: params }, name: "remind", registry, step })
+
+    expect(calls).toEqual(startAt === undefined ? [] : [["sleepUntil", "vitehub-delay", new Date(startAt)]])
+    expect(seen).toEqual([input])
+  })
+
+  it("reads a saved delayed run without a payload", async () => {
+    const { calls, step } = fakeStep()
+    const seen: unknown[] = []
+
+    await runCloudflareWorkflow({
+      config: { driver: "cloudflare" },
+      env: {},
+      event: { instanceId: "remind-later", payload: { [startAtKey]: later } },
+      name: "remind",
+      registry: { remind: async () => ({ default: remindWorkflow(seen) }) },
+      step,
+    })
+
+    expect(calls).toEqual([["sleepUntil", "vitehub-delay", new Date(later)]])
+    expect(seen).toEqual([undefined])
+  })
+
   it("does not sleep for a run without a delay", async () => {
     const { calls, step } = fakeStep()
     const seen: unknown[] = []

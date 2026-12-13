@@ -17,7 +17,7 @@
  *
  * This module does not read Agent definitions, Chat State, or the webhook queue, and it does not import `chat`.
  */
-import { isRuntimeRecord } from "../internal/runtime-type.ts"
+import { isReadableStreamLike, isResponseLike, isRuntimeRecord } from "../internal/runtime-type.ts"
 import { agentHttpError, type AgentHttpError } from "../http-error.ts"
 import { keepStandardContext } from "@vite-hub/channels/server/internal"
 import type { AgentRuntimeContext, MaybeResolvable } from "../types.ts"
@@ -29,20 +29,6 @@ export function createRouteError(statusCode: number, message: string): AgentHttp
 
 export function createRouteBodyError(message: string): Error & { status?: number; statusCode?: number } {
   return createRouteError(400, message)
-}
-
-function isReadableStreamLike(value: unknown): value is ReadableStream<unknown> {
-  return isRuntimeRecord(value) && typeof value.getReader === "function" && typeof value.pipeThrough === "function"
-}
-
-function isHeadersLike(value: unknown): value is Headers {
-  return isRuntimeRecord(value) && typeof value.entries === "function" && typeof value.get === "function"
-}
-
-export function isResponseLike(value: unknown): value is Response & { body: ReadableStream<unknown> } {
-  return (
-    isRuntimeRecord(value) && isReadableStreamLike(value.body) && isHeadersLike(value.headers) && typeof value.status === "number" && typeof value.statusText === "string"
-  )
 }
 
 export function readableStreamFromResult(value: unknown): ReadableStream<unknown> {
@@ -175,7 +161,6 @@ export async function resolveMaybe<T, TContext extends AgentRuntimeContext>(
   }
   // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
   return value as T
-  // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
 }
 
 export function parseWebhookPayload(body: string): unknown {

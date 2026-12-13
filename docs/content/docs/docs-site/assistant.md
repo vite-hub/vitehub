@@ -129,7 +129,7 @@ export default defineAgent({
 })
 ```
 
-Your settings follow the [Agent merge rules](/docs/agents/agent-presets#extend-an-agent): Capabilities merge by id, Channels and Sources merge by key, and a `driver` key replaces the inherited value. Your Capabilities join the defaults. `docsRateLimit()` has the id `docs-rate-limit`, so it replaces the default limit.
+Your settings follow the [Agent merge rules](/docs/presets/inheritance#extend-an-agent): Capabilities merge by id, Channels and Sources merge by key, and a `driver` key replaces the inherited value. Your Capabilities join the defaults. `docsRateLimit()` has the id `docs-rate-limit`, so it replaces the default limit.
 
 To use another Agent name, name the file, for example `server/agents/support.ts`, and set `docs: { assistant: { agent: 'support' } }`. Give that Agent access in the Connection: `'agent:support': { read: true }`.
 

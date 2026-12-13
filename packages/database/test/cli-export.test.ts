@@ -368,6 +368,51 @@ describe("vitehub database export", () => {
     expect(result.stdout).not.toMatch(/secret|sig=/)
   }, 10_000)
 
+  it("lets a D1 download finish after the default deadline with --timeout-ms", async () => {
+    const project = await createProject({ default: { cloudflare: { binding: "DB", databaseId: "db-uuid", migrationsDir: "migrations" } } })
+    const env = { CLOUDFLARE_ACCOUNT_ID: "account-1", CLOUDFLARE_API_TOKEN: "token-1" }
+    const signedUrl = "https://r2.example.com/dump.sql"
+    let markDownloadStarted!: () => void
+    let finishDownload!: () => void
+    const downloadStarted = new Promise<void>((resolve) => { markDownloadStarted = resolve })
+    const downloadDelay = new Promise<void>((resolve) => { finishDownload = resolve })
+    const dump = "CREATE TABLE notes (id INTEGER);\n"
+    const request: typeof fetch = async (input) => {
+      if (String(input) !== signedUrl) {
+        return Response.json({ result: { result: { signed_url: signedUrl }, status: "complete" }, success: true })
+      }
+      return new Response(new ReadableStream({
+        async pull(controller) {
+          markDownloadStarted()
+          await downloadDelay
+          controller.enqueue(new TextEncoder().encode(dump))
+          controller.close()
+        },
+      }))
+    }
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      const result = project.run(["--remote", "--output", "d1.sql", "--timeout-ms=1200000"], { env, fetch: request })
+      await Promise.race([downloadStarted, result])
+      await vi.advanceTimersByTimeAsync(600_001)
+      finishDownload()
+      await expect(result).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+      await expect(readFile(join(project.rootDir, "d1.sql"), "utf8")).resolves.toBe(dump)
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(["0", "1.5", "1e6", "2147483648"])("rejects an invalid D1 export timeout (%s)", async (timeout) => {
+    const project = await createProject({})
+    await expect(project.run(["--remote", "--timeout-ms", timeout])).resolves.toMatchObject({
+      exitCode: 1,
+      stderr: expect.stringContaining("--timeout-ms must be a whole number from 1 to 2147483647."),
+    })
+  })
+
   it("names the missing Cloudflare credentials and reports API errors without the token", async () => {
     const project = await createProject({ default: { cloudflare: { binding: "DB", databaseId: "db-uuid", migrationsDir: "migrations" } } })
     const missing = await project.run(["--remote"], { env: { CLOUDFLARE_API_TOKEN: "cf-secret-token" } })

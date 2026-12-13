@@ -28,25 +28,47 @@ export interface ResolvedRequestPolicy {
 
 export type RequestScheduler = ReturnType<typeof createRequestScheduler>
 
+function scheduleLongTimeout(ms: number, onTimeout: () => void, unref = false): () => void {
+  const deadline = performance.now() + ms
+  let stopped = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const arm = (delay: number) => {
+    timer = setTimeout(wake, Math.min(delay, MAX_TIMER_MS))
+    if (unref && typeof timer === "object" && "unref" in timer) timer.unref()
+  }
+  const wake = () => {
+    if (stopped) return
+    const remaining = deadline - performance.now()
+    if (remaining > 0) {
+      arm(remaining)
+      return
+    }
+    stopped = true
+    timer = undefined
+    onTimeout()
+  }
+  arm(ms)
+  return () => {
+    stopped = true
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      timer = undefined
+    }
+  }
+}
+
 function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
   signal?.throwIfAborted()
   if (ms <= 0) return Promise.resolve()
   return new Promise((resolve, reject) => {
     const onAbort = () => {
-      clearTimeout(timer)
+      stop()
       reject(signal?.reason)
     }
-    const deadline = performance.now() + ms
-    const wake = () => {
-      const remaining = deadline - performance.now()
-      if (remaining > 0) {
-        timer = setTimeout(wake, Math.min(remaining, MAX_TIMER_MS))
-        return
-      }
+    const stop = scheduleLongTimeout(ms, () => {
       signal?.removeEventListener("abort", onAbort)
       resolve()
-    }
-    let timer = setTimeout(wake, Math.min(ms, MAX_TIMER_MS))
+    })
     signal?.addEventListener("abort", onAbort, { once: true })
   })
 }
@@ -115,9 +137,7 @@ export function createRequestScheduler() {
     if (policy.timeoutMs === undefined) return { response: await dispatch(init), stop: () => undefined }
     const timeout = new AbortController()
     const ms = policy.timeoutMs
-    const timer = setTimeout(() => timeout.abort(new DOMException(`The provider request timed out after ${ms} ms.`, "TimeoutError")), ms)
-    if (typeof timer === "object" && "unref" in timer) timer.unref()
-    const stop = () => clearTimeout(timer)
+    const stop = scheduleLongTimeout(ms, () => timeout.abort(new DOMException(`The provider request timed out after ${ms} ms.`, "TimeoutError")), true)
     const signal = init.signal ? AbortSignal.any([init.signal, timeout.signal]) : timeout.signal
     try {
       const response = await dispatch({ ...init, signal })

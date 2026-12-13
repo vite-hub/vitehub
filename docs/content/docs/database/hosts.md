@@ -97,7 +97,7 @@ export default defineDatabase({
 
 Production Nuxt builds with only D1 HTTP do not bundle libSQL or native SQLite. A Cloudflare build bundles libSQL only when a Database has a remote libSQL connection URL, a URL from the environment, or a Definition that the build cannot read. Local SQLite development keeps its local driver.
 
-D1 HTTP also writes Drizzle Kit `d1-http` credentials. `vitehub database migrate` applies D1 HTTP migrations without Drizzle Kit and records them in Wrangler's `d1_migrations` table, so `wrangler d1 migrations apply` sees them too. With `http: true`, migrations call Cloudflare's API with `CLOUDFLARE_ACCOUNT_ID`, the database id, and `CLOUDFLARE_API_TOKEN`. An object `http` uses its proxy `url` and `authToken`. A Node server, such as a Docker image without the ViteHub CLI, applies the same migrations when it starts with `migrateOnStart: true`. For both the CLI and startup, a proxy must run each migration request as one transaction. If it cannot, [run migrations directly before deployment](/docs/database/migrations#several-instances-on-d1-over-http). Drizzle Kit inspection commands use the Cloudflare API credentials. ViteHub never puts these credentials in generated output.
+D1 HTTP also generates Drizzle Kit `d1-http` credentials. `vitehub database migrate` applies D1 HTTP migrations directly (without Drizzle Kit) and records them in Wrangler's `d1_migrations` table so `wrangler d1 migrations apply` stays in sync. With `http: true`, migrations use `CLOUDFLARE_ACCOUNT_ID`, the database id, and `CLOUDFLARE_API_TOKEN`; object `http` uses its proxy `url` and `authToken`. A Node server with `migrateOnStart: true` runs the same migrations at startup. Proxies must execute each migration request atomically; otherwise [run migrations directly before deployment](/docs/database/migrations#several-instances-on-d1-over-http). ViteHub never writes credentials into generated output.
 
 ::warning
 Cloudflare says its D1 REST API is best for admin use, because the global Cloudflare API rate limit applies. For steady app traffic, use a proxy Worker with narrow auth that checks which queries or tables it allows. See Cloudflare's [D1 proxy Worker guide](https://developers.cloudflare.com/d1/tutorials/build-an-api-to-access-d1/).
@@ -137,7 +137,7 @@ With the cookie, a client's next read sees its own writes. Other clients can rea
 
 All queries of one request use the same session. Work outside a request, such as a Schedule or a Queue consumer, uses the primary database.
 
-`vitehub provision run --host cloudflare` turns on replication for D1 databases that set `readReplication`. When it is off, the plan shows `update  cloudflare-d1  <name>  read replication: disabled -> auto`. A database that already replicates shows `exists` and is not changed. Provision never turns replication off. For a database that ViteHub does not provision, turn it on in the Cloudflare dashboard, or call `PATCH /accounts/<account_id>/d1/database/<database_id>` with `{ "read_replication": { "mode": "auto" } }`. Without replication on the database, every session uses the primary.
+`vitehub provision run --host cloudflare` enables read replication for D1 databases with `readReplication: true` (showing `update  cloudflare-d1  <name>  read replication: disabled -> auto` when off, or `exists` when already enabled), and never disables it. For unmanaged databases, enable replication in the Cloudflare dashboard or via `PATCH /accounts/<account_id>/d1/database/<database_id>` with `{ "read_replication": { "mode": "auto" } }`. Without replication enabled on the database, all sessions hit the primary.
 
 `vitehub inspect definitions --kind database` shows `Read replication` for each database that uses it. D1 over HTTP, libSQL, and local SQLite ignore the option.
 
@@ -152,7 +152,7 @@ A Postgres Definition uses [postgres.js](https://github.com/porsager/postgres) t
 
 Use the PG* variables on Node, Vercel, and container hosts that give separate credentials, not a URL. Workers ignore them.
 
-A Worker cannot use a socket from one request in another. So inside a Cloudflare request, ViteHub creates one client and reuses it for all queries of that request. Hyperdrive keeps the pool of origin connections, so a new client per request is cheap. Each client opens at most 5 connections, inside the Workers connection limit. On Node, Vercel, and local development, one client pool serves the process.
+Workers cannot reuse sockets across requests. Inside a Cloudflare request, ViteHub creates one client (up to 5 connections) for the request's queries; Hyperdrive pools origin connections underneath. On Node, Vercel, and local development, one client pool serves the process.
 
 ViteHub finds the request through a request scope:
 

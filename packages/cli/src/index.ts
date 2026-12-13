@@ -1,20 +1,7 @@
-import { spawn } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import process from "node:process"
-import { fileURLToPath } from "node:url"
 
-import { collectViteHubCliContribution, createCliDiscoveryNitroCloser, createNuxtConfigImport, getStableStdoutWrite, isCliViteMissing, rethrowCliViteImportError, viteCliProjectConfig, withStdoutOnStderr } from "@vite-hub/internal/cli"
-import { quoteSupportedInstallSpecifier } from "@vite-hub/internal/features"
-import { reservedOperationNamespaces, setupCommandNames } from "@vite-hub/internal/operations"
-import { loadAllEnv, withViteStageEnvironment } from "@vite-hub/internal/vite-stage"
-import { resolve } from "pathe"
-
-import { drainCommand } from "./drain.ts"
-import { createInspectNamespace } from "./inspect.ts"
-import { createOperationNamespaces, loadCliOperations, mergeOperationNamespaces, throughConsole } from "./operations.ts"
-import { createProvisionNamespace } from "./provision.ts"
 import { resolveViteHubCliArgs, skipRoutingUrls } from "./routing-args.ts"
-import { createSeedNamespace } from "./seed.ts"
 
 import type { CachedHelpNamespace } from "./help-cache.ts"
 import type { LoadProvision } from "./provision.ts"
@@ -22,7 +9,6 @@ import type { InlineConfig } from "vite"
 import type { ViteHubCliCommand, ViteHubCliCommandNamespace, ViteHubCliContext, ViteHubCliProvision, ViteHubCliSpawn, ViteHubCliSpawnOptions, ViteHubCliSpawnResult } from "@vite-hub/internal/cli"
 import type { HostCliRun } from "@vite-hub/internal/host-credentials"
 import type { ProvisionProvider } from "@vite-hub/internal/provision"
-import { cliErrorDiagnostics } from "./error-diagnostics.ts"
 
 export { resolveViteHubCliArgs } from "./routing-args.ts"
 
@@ -54,7 +40,6 @@ interface ViteHubCliLoadedConfig {
   vitehubConfigResolved?: true
 }
 
-const BUILTIN_NAMESPACE_NAMES = new Set(reservedOperationNamespaces)
 const ROOT_HELP_WITHOUT_CONFIG = "[vitehub] The project config did not load. Project namespaces are missing. Of the commands below, only `deploy`, `provision run`, and `provision status` load the config. Fix the error above to use those three commands and the project namespaces."
 const ENV_HELP_WITHOUT_CONFIG = "[vitehub] The project config did not load. The list below shows only the env commands that do not load the config. Fix the error above to see the project env commands."
 const HELP_WITHOUT_VITE = "[vitehub] Vite is not installed here, so the list below shows only the commands that need no project. Run vitehub in a Vite or Nuxt app with its dependencies installed to see the project commands."
@@ -129,6 +114,7 @@ export interface RunViteHubCliEntrypointOptions extends Omit<RunViteHubCliOption
 }
 
 async function loadNuxtViteConfig(rootDir: string, command: "build" | "serve", mode?: string, envMetadataOnly = false): Promise<{ inputs?: readonly string[], nitro?: unknown, plugins: readonly unknown[], resolve?: OperationResolveConfig, root?: string } | undefined> {
+  const { resolve } = await import("pathe")
   const hasNuxtConfig = ["nuxt.config.ts", "nuxt.config.mts", "nuxt.config.cts", "nuxt.config.js", "nuxt.config.mjs", "nuxt.config.cjs"]
     .some(file => existsSync(resolve(rootDir, file)))
   if (!hasNuxtConfig) return
@@ -139,8 +125,13 @@ async function loadNuxtViteConfig(rootDir: string, command: "build" | "serve", m
     ({ loadNuxt, loadNuxtConfig } = await import("nuxt/kit"))
   }
   catch {
+    const { cliErrorDiagnostics } = await import("./error-diagnostics.ts")
     throw cliErrorDiagnostics.CLI_R0001({ message: "[vitehub] Nuxt config was found, but Nuxt could not be loaded for CLI discovery." })
   }
+  const [{ fileURLToPath }, { createNuxtConfigImport }] = await Promise.all([
+    import("node:url"),
+    import("@vite-hub/internal/cli"),
+  ])
   const importConfig = await createNuxtConfigImport(rootDir, fileURLToPath(import.meta.resolve("nuxt/kit")))
   const envMetadata = envMetadataOnly ? { vitehubEnvMetadataOnly: true } : {}
   // SAFETY: vitehubCliDiscovery is an internal marker consumed by ViteHub's Nuxt module during config loading.
@@ -157,7 +148,10 @@ async function loadNuxtViteConfig(rootDir: string, command: "build" | "serve", m
     const nuxtRoot = config.rootDir || rootDir
     const viteRoot = resolve(nuxtRoot, config.vite.root || nuxtRoot)
     const envDir = config.vite.envDir === false ? false : resolve(viteRoot, config.vite.envDir || ".")
-    const { loadEnv } = await import("vite")
+    const [{ loadEnv }, { loadAllEnv }] = await Promise.all([
+      import("vite"),
+      import("@vite-hub/internal/vite-stage"),
+    ])
     Object.assign(process.env, loadAllEnv(loadEnv, mode, envDir))
     options.dotenv = false
   }
@@ -181,12 +175,12 @@ async function loadNuxtViteConfig(rootDir: string, command: "build" | "serve", m
         ...resolveRouteHandlers({
           ...Object(Reflect.get(config, "nitro")),
           alias: { ...nuxt.options.alias, ...Reflect.get(nuxt.options.nitro, "alias"), ...Reflect.get(Object(Reflect.get(config, "nitro")), "alias") },
-        }, config.root),
+        }, config.root, resolve),
         ...resolveRouteHandlers({
           ...nuxt.options.nitro,
           alias: { ...nuxt.options.alias, ...Reflect.get(nuxt.options.nitro, "alias") },
           handlers: [...nitroHandlers(nuxt.options.nitro), ...nuxt.options.serverHandlers],
-        }, nuxt.options.rootDir || rootDir),
+        }, nuxt.options.rootDir || rootDir, resolve),
       ] },
       plugins: config.plugins,
       resolve: config.resolve,
@@ -203,7 +197,7 @@ function nitroHandlers(nitro: unknown): unknown[] {
   return Array.isArray(handlers) ? handlers : []
 }
 
-function resolveRouteHandlers(nitro: unknown, projectRoot: string): unknown[] {
+function resolveRouteHandlers(nitro: unknown, projectRoot: string, resolve: (...paths: string[]) => string): unknown[] {
   const options = Object(nitro)
   const rootDir = resolve(projectRoot, Reflect.get(options, "rootDir") || ".")
   const pathOptions = {
@@ -228,12 +222,16 @@ function resolveRouteHandlers(nitro: unknown, projectRoot: string): unknown[] {
       visited.add(alias[0])
       file = alias[1] + file.slice(alias[0].length)
     }
-    return { ...Object(entry), handler: /^[#\u0000]/.test(file) ? file : resolve(rootDir, file) }
+    return { ...Object(entry), handler: file.startsWith("#") || file.startsWith("\0") ? file : resolve(rootDir, file) }
   })
 }
 
-function defaultSpawn(command: string, args: string[], options: ViteHubCliSpawnOptions = {}) {
-  return new Promise<ViteHubCliSpawnResult>((resolveResult, reject) => {
+async function defaultSpawn(command: string, args: string[], options: ViteHubCliSpawnOptions = {}): Promise<ViteHubCliSpawnResult> {
+  const [{ spawn }, { quoteSupportedInstallSpecifier }] = await Promise.all([
+    import("node:child_process"),
+    import("@vite-hub/internal/features"),
+  ])
+  return await new Promise<ViteHubCliSpawnResult>((resolveResult, reject) => {
     const shell = process.platform === "win32" && command !== process.execPath
     const child = spawn(command, shell ? args.map(arg => quoteSupportedInstallSpecifier(arg) ?? arg) : args, {
       cwd: options.cwd,
@@ -267,6 +265,7 @@ function defaultSpawn(command: string, args: string[], options: ViteHubCliSpawnO
 }
 
 async function loadViteConfig(rootDir: string, command: "build" | "serve", mode?: string, envMetadataOnly = false): Promise<ViteHubCliLoadedConfig> {
+  const { createCliDiscoveryNitroCloser, rethrowCliViteImportError, viteCliProjectConfig } = await import("@vite-hub/internal/cli")
   const { resolveConfig } = await import("vite").catch((error: unknown) => rethrowCliViteImportError(error, import.meta.filename))
   const resolvedMode = mode ?? (command === "build" ? "production" : "development")
   const project = viteCliProjectConfig(rootDir)
@@ -342,18 +341,19 @@ function isDiscoveryHelp(args: string[]): boolean {
   return isHelpFlag(feature) || (feature !== undefined && !feature.startsWith("-") && isHelpFlag(args[skipRoutingUrls(args, 2)]))
 }
 
-async function loadHelpNamespace(args: string[], helpNamespaces: RunViteHubCliOptions["helpNamespaces"]): Promise<ViteHubCliCommandNamespace | undefined> {
+async function loadHelpNamespace(args: string[], helpNamespaces: RunViteHubCliOptions["helpNamespaces"], builtinNames: ReadonlySet<string>): Promise<ViteHubCliCommandNamespace | undefined> {
   const [name, feature, ...rest] = args
-  if (!name || !helpNamespaces || !Object.hasOwn(helpNamespaces, name) || BUILTIN_NAMESPACE_NAMES.has(name)) return
+  if (!name || !helpNamespaces || !Object.hasOwn(helpNamespaces, name) || builtinNames.has(name)) return
   if (!isHelpFlag(feature) && !rest.some(isHelpFlag)) return
   const namespace = await helpNamespaces[name]!()
   if (namespace && (isHelpFlag(feature) || namespace.features.some(item => item.name === feature))) return namespace
 }
 
-function readPackageVersion(): string {
+async function readPackageVersion(): Promise<string> {
   const manifest = readFileSync(new URL("../package.json", import.meta.url), "utf8")
   const version = /"version"\s*:\s*"([^"\\]+)"/u.exec(manifest)?.[1]
   if (!version) {
+    const { cliErrorDiagnostics } = await import("./error-diagnostics.ts")
     throw cliErrorDiagnostics.CLI_R0002({ message: "[vitehub] The installed @vite-hub/cli package manifest has no valid version." })
   }
   return version
@@ -372,20 +372,49 @@ function readStageArg(args: readonly string[]): string | undefined {
   return stage
 }
 
+async function getFastStdout(stdout?: ViteHubCliStream): Promise<ViteHubCliStream> {
+  if (stdout) return stdout
+  const write = Reflect.get(globalThis, Symbol.for("vite-hub.internal.stdout-redirect-active")) === true
+    ? (await import("@vite-hub/internal/cli")).getStableStdoutWrite()
+    : process.stdout.write.bind(process.stdout)
+  // SAFETY: Both writers accept the narrower ViteHub stream write signature.
+  return { write: write as ViteHubCliStream["write"] }
+}
+
 export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise<number> {
   const routing = resolveViteHubCliArgs(options.args || process.argv.slice(2))
   const { args, commandArgs, team } = routing
-  if (team !== undefined && (!team || team.startsWith("-"))) throw cliErrorDiagnostics.CLI_R0003({ message: "[vitehub] --team needs the id or slug of a team. Run `vitehub teams list` to see yours." })
+  if (team !== undefined && (!team || team.startsWith("-"))) {
+    const { cliErrorDiagnostics } = await import("./error-diagnostics.ts")
+    throw cliErrorDiagnostics.CLI_R0003({ message: "[vitehub] --team needs the id or slug of a team. Run `vitehub teams list` to see yours." })
+  }
   const baseEnv = options.env || process.env
   const env = team === undefined ? baseEnv : { ...baseEnv, VITEHUB_CONSOLE_TEAM: team }
-  // SAFETY: The default Node stream is adapted to the narrower ViteHub stream contract, as in withStdoutOnStderr().
-  const stdout: ViteHubCliStream = { write: options.stdout ? options.stdout.write.bind(options.stdout) : getStableStdoutWrite() as ViteHubCliStream["write"] }
   if (args[0] === "-v" || args[0] === "--version") {
-    stdout.write(`${readPackageVersion()}\n`)
+    const stdout = await getFastStdout(options.stdout)
+    stdout.write(`${await readPackageVersion()}\n`)
     return 0
   }
 
   const cwd = options.cwd || process.cwd()
+  const wantsRootHelp = !args.length || isRootHelp(args)
+  let rootHelpCache: typeof import("./help-cache.ts") | undefined
+  if (options.helpCache && wantsRootHelp) {
+    rootHelpCache = await import("./help-cache.ts")
+    const cachedRoot = rootHelpCache.readHelpCache(cwd, env)
+    if (cachedRoot) {
+      writeRootHelp(cachedRoot.namespaces, cachedRoot.commands, await getFastStdout(options.stdout))
+      return 0
+    }
+  }
+
+  const [{ getStableStdoutWrite }, { reservedOperationNamespaces, setupCommandNames }] = await Promise.all([
+    import("@vite-hub/internal/cli"),
+    import("@vite-hub/internal/operations"),
+  ])
+  const builtinNames = new Set(reservedOperationNamespaces)
+  // SAFETY: The default Node stream is adapted to the narrower ViteHub stream contract, as in withStdoutOnStderr().
+  const stdout: ViteHubCliStream = { write: options.stdout ? options.stdout.write.bind(options.stdout) : getStableStdoutWrite() as ViteHubCliStream["write"] }
   const stderr = options.stderr || ({
     write: (chunk: string | Uint8Array, encoding?: BufferEncoding | ((error?: Error | null) => void), callback?: (error?: Error | null) => void) => typeof encoding === "function"
       ? process.stderr.write(chunk, encoding)
@@ -394,32 +423,43 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
   const spawn = options.spawn || defaultSpawn
   const stage = (args[0] === "channels" && (args[1] === "sync" || args[1] === "history")) || args[0] === "seed" ? readStageArg(args) : undefined
   const envMetadataOnly = args[0] === "env" && args[1] === "example"
-  const loadProject = (command: "build" | "serve", recordHelpInputs = false) => withStdoutOnStderr(async () => {
-    const loadConfig = options.loadConfig || ((root, command, mode) => loadViteConfig(root, command, mode, envMetadataOnly))
-    const loadNuxtConfig = options.loadNuxtViteConfig || ((root, command, mode) => loadNuxtViteConfig(root, command, mode, envMetadataOnly))
-    const config = await (stage ? loadConfig(cwd, command, stage) : loadConfig(cwd, command))
-    const nuxtConfig = config.vitehubConfigResolved
-      ? undefined
-      : await (stage ? loadNuxtConfig(cwd, command, stage) : loadNuxtConfig(cwd, command))
-    const plugins = nuxtConfig?.plugins ?? config.plugins
-    const rootDir = resolve(nuxtConfig?.root || config.root || cwd)
-    const { alias, tsconfigPaths } = (nuxtConfig ?? config).resolve ?? {}
-    const inputs = [...config.inputs ?? [], ...nuxtConfig?.inputs ?? [], rootDir]
-    return {
-      inputs,
-      contribution: await collectViteHubCliContribution(plugins),
-      handlers: resolveRouteHandlers(nuxtConfig ? nuxtConfig.nitro : config.nitro, nuxtConfig?.root || config.root || cwd),
-      discovery: await loadCliOperations(plugins, {
-        alias,
-        ...(recordHelpInputs ? { onViteDependencies: files => inputs.push(...files) } : {}),
-        root: rootDir,
-        tsconfigPaths,
-      }, stderr),
-      plugins,
-      rootDir,
-    }
-  }, stderr)
+  const loadProject = async (command: "build" | "serve", recordHelpInputs = false) => {
+    const [{ collectViteHubCliContribution, withStdoutOnStderr }, { resolve }, { loadCliOperations }] = await Promise.all([
+      import("@vite-hub/internal/cli"),
+      import("pathe"),
+      import("./operations.ts"),
+    ])
+    return await withStdoutOnStderr(async () => {
+      const loadConfig = options.loadConfig || ((root, command, mode) => loadViteConfig(root, command, mode, envMetadataOnly))
+      const loadNuxtConfig = options.loadNuxtViteConfig || ((root, command, mode) => loadNuxtViteConfig(root, command, mode, envMetadataOnly))
+      const config = await (stage ? loadConfig(cwd, command, stage) : loadConfig(cwd, command))
+      const nuxtConfig = config.vitehubConfigResolved
+        ? undefined
+        : await (stage ? loadNuxtConfig(cwd, command, stage) : loadNuxtConfig(cwd, command))
+      const plugins = nuxtConfig?.plugins ?? config.plugins
+      const rootDir = resolve(nuxtConfig?.root || config.root || cwd)
+      const { alias, tsconfigPaths } = (nuxtConfig ?? config).resolve ?? {}
+      const inputs = [...config.inputs ?? [], ...nuxtConfig?.inputs ?? [], rootDir]
+      return {
+        inputs,
+        contribution: await collectViteHubCliContribution(plugins),
+        handlers: resolveRouteHandlers(nuxtConfig ? nuxtConfig.nitro : config.nitro, nuxtConfig?.root || config.root || cwd, resolve),
+        discovery: await loadCliOperations(plugins, {
+          alias,
+          ...(recordHelpInputs ? { onViteDependencies: files => inputs.push(...files) } : {}),
+          root: rootDir,
+          tsconfigPaths,
+        }, stderr),
+        plugins,
+        rootDir,
+      }
+    }, stderr)
+  }
   const loadProvision: LoadProvision = options.loadProvision ?? (async (host) => {
+    const [{ withViteStageEnvironment }, { resolve }] = await Promise.all([
+      import("@vite-hub/internal/vite-stage"),
+      import("pathe"),
+    ])
     const discoveryEnv = { ...env }
     return await withViteStageEnvironment({ ...discoveryEnv, VITEHUB_HOST: host, VITEHUB_HOST_SOURCE: "cli", VITEHUB_LINK_ROOT: resolve(cwd) }, async () => {
       const loaded = await loadProject("build")
@@ -427,30 +467,37 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
       return { env: provisionEnv, rootDir: loaded.rootDir, steps: loaded.contribution.provision }
     })
   })
-  const loadCommands = async () => options.commands ?? [...await loadSetupCommands(), drainCommand]
+  const loadCommands = async () => options.commands ?? [...await loadSetupCommands(), (await import("./drain.ts")).drainCommand]
   const setupCommand = options.commands || setupCommandNames.includes(args[0] ?? "")
     ? (await loadCommands()).find(item => item.name === args[0])
     : undefined
   if (setupCommand) {
     return await setupCommand.run(commandArgs, { cwd, env, ...(options.fetch ? { fetch: options.fetch } : {}), loadProvision, rootDir: cwd, ...(options.runHostCli ? { runHostCli: options.runHostCli } : {}), spawn, stderr, stdout })
   }
-  const provisionNamespace = createProvisionNamespace(loadProvision)
-  if (args[0] === provisionNamespace.name && (!args[1] || isHelpFlag(args[1]) || provisionNamespace.features.some(feature => feature.name === args[1]))) {
-    return await runNamespace(provisionNamespace, routing, { cwd, env, ...(options.fetch ? { fetch: options.fetch } : {}), rootDir: cwd, ...(options.runHostCli ? { runHostCli: options.runHostCli } : {}), spawn, stderr, stdout })
+  let provisionNamespacePromise: Promise<ViteHubCliCommandNamespace> | undefined
+  const getProvisionNamespace = () => (provisionNamespacePromise ??= import("./provision.ts").then(({ createProvisionNamespace }) => createProvisionNamespace(loadProvision)))
+  if (args[0] === "provision") {
+    const provisionNamespace = await getProvisionNamespace()
+    if (!args[1] || isHelpFlag(args[1]) || provisionNamespace.features.some(feature => feature.name === args[1])) {
+      return await runNamespace(provisionNamespace, routing, { cwd, env, ...(options.fetch ? { fetch: options.fetch } : {}), rootDir: cwd, ...(options.runHostCli ? { runHostCli: options.runHostCli } : {}), spawn, stderr, stdout })
+    }
   }
-  const runtimeNamespace = options.runtimeNamespaces?.find(namespace => namespace.name === args[0] && !BUILTIN_NAMESPACE_NAMES.has(namespace.name))
-  const consoleRoute: ViteHubCliContext["consoleRoute"] = async (url, signal) => await throughConsole(url, { cwd, env, ...(options.fetch ? { fetch: options.fetch } : {}), stderr }, signal)
+  const runtimeNamespace = options.runtimeNamespaces?.find(namespace => namespace.name === args[0] && !builtinNames.has(namespace.name))
+  const consoleRoute: ViteHubCliContext["consoleRoute"] = async (url, signal) => {
+    const { throughConsole } = await import("./operations.ts")
+    return await throughConsole(url, { cwd, env, ...(options.fetch ? { fetch: options.fetch } : {}), stderr }, signal)
+  }
   if (runtimeNamespace) return await runNamespace(runtimeNamespace, routing, { consoleRoute, cwd, env, rootDir: cwd, spawn, stderr, stdout })
-  const runtimeFeatures = [...options.runtimeFeatures ?? [], hostEnvFeatures].find(namespace => !BUILTIN_NAMESPACE_NAMES.has(namespace.name) && namespace.name === args[0] && namespace.features.some(feature => feature.name === args[1]))
+  const runtimeFeatures = [...options.runtimeFeatures ?? [], hostEnvFeatures].find(namespace => !builtinNames.has(namespace.name) && namespace.name === args[0] && namespace.features.some(feature => feature.name === args[1]))
   if (runtimeFeatures && (await options.runtimeFeatureGuard?.(args[0]!, args[1]!, cwd) ?? true)) {
     return await runNamespace(runtimeFeatures, routing, { consoleRoute, cwd, env, ...(options.fetch ? { fetch: options.fetch } : {}), rootDir: cwd, ...(options.runHostCli ? { runHostCli: options.runHostCli } : {}), spawn, stderr, stdout })
   }
 
-  const helpNamespace = await loadHelpNamespace(args, options.helpNamespaces)
+  const helpNamespace = await loadHelpNamespace(args, options.helpNamespaces, builtinNames)
   if (helpNamespace) return await runNamespace(helpNamespace, routing, { cwd, env, rootDir: cwd, spawn, stderr, stdout })
 
-  const helpCache = options.helpCache && !stage && (!args.length || isRootHelp(args) || (args.length === 2 && isHelpFlag(args[1])))
-    ? await import("./help-cache.ts")
+  const helpCache = options.helpCache && !stage && (wantsRootHelp || (args.length === 2 && isHelpFlag(args[1])))
+    ? (rootHelpCache ?? await import("./help-cache.ts"))
     : undefined
   const cached = helpCache?.readHelpCache(cwd, env)
   if (cached && args.length < 2) {
@@ -465,13 +512,20 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
   const helpRecording = cached ? undefined : helpCache?.recordHelpCache(cwd, env)
 
   const command = args[0] === "inspect" && (args[1] === "output" || args[1] === "resources" || args[1] === "routes") ? "build" : "serve"
-  const runtimeNamespaces = (options.runtimeNamespaces ?? []).filter(namespace => !BUILTIN_NAMESPACE_NAMES.has(namespace.name))
+  const runtimeNamespaces = (options.runtimeNamespaces ?? []).filter(namespace => !builtinNames.has(namespace.name))
   let project: Awaited<ReturnType<typeof loadProject>>
   try {
-    project = await (stage ? withViteStageEnvironment(env, () => loadProject(command)) : loadProject(command, !!helpRecording))
+    if (stage) {
+      const { withViteStageEnvironment } = await import("@vite-hub/internal/vite-stage")
+      project = await withViteStageEnvironment(env, () => loadProject(command))
+    }
+    else {
+      project = await loadProject(command, !!helpRecording)
+    }
   }
   catch (error: unknown) {
     helpRecording?.stop()
+    const { isCliViteMissing } = await import("@vite-hub/internal/cli")
     const envHelp = args[0] === hostEnvFeatures.name && isHelpFlag(args[1])
     const helpWithoutVite = isCliViteMissing(error) && isDiscoveryHelp(args)
     if (!helpWithoutVite && args.length && !isRootHelp(args) && !envHelp) throw error
@@ -479,14 +533,25 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
       ? `${HELP_WITHOUT_VITE}\n\n`
       : `${(await import("@vite-hub/runtime")).formatRuntimeDiagnosticError(error)}\n${envHelp ? ENV_HELP_WITHOUT_CONFIG : ROOT_HELP_WITHOUT_CONFIG}\n\n`)
     if (envHelp) writeNamespaceHelp(hostEnvFeatures, stdout)
-    else writeRootHelp([provisionNamespace, ...runtimeNamespaces, hostEnvFeatures], await loadCommands(), stdout)
+    else writeRootHelp([await getProvisionNamespace(), ...runtimeNamespaces, hostEnvFeatures], await loadCommands(), stdout)
     return helpWithoutVite ? 0 : 1
   }
   const { contribution, discovery: { complete, operations }, handlers, inputs, plugins, rootDir } = project
   if (!complete) helpRecording?.stop()
   const runtimeNames = new Set(runtimeNamespaces.map(namespace => namespace.name))
+  const [
+    { createOperationNamespaces, mergeOperationNamespaces },
+    { createInspectNamespace },
+    provisionNamespace,
+    { createSeedNamespace },
+  ] = await Promise.all([
+    import("./operations.ts"),
+    import("./inspect.ts"),
+    getProvisionNamespace(),
+    import("./seed.ts"),
+  ])
   const namespaces = [
-    ...mergeOperationNamespaces(contribution.namespaces, createOperationNamespaces(operations)).filter(namespace => !BUILTIN_NAMESPACE_NAMES.has(namespace.name) && !runtimeNames.has(namespace.name)),
+    ...mergeOperationNamespaces(contribution.namespaces, createOperationNamespaces(operations)).filter(namespace => !builtinNames.has(namespace.name) && !runtimeNames.has(namespace.name)),
     createInspectNamespace(plugins, operations, handlers),
     provisionNamespace,
     createSeedNamespace(contribution.seeds),
@@ -520,7 +585,7 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
   const namespace = namespaces.find(item => item.name === namespaceName)
   if (!namespace) {
     stderr.write(`Unknown ViteHub CLI namespace: ${namespaceName}\n`)
-    if (namespaces.every(item => BUILTIN_NAMESPACE_NAMES.has(item.name) || item === hostEnvFeatures)) {
+    if (namespaces.every(item => builtinNames.has(item.name) || item === hostEnvFeatures)) {
       stderr.write(`No ViteHub integration contributed the "${namespaceName}" commands. Run this from a configured project and enable the matching integration in vite.config.ts or nuxt.config.ts.\n`)
     }
     writeRootHelp(namespaces, await loadCommands(), stderr)
@@ -621,7 +686,9 @@ export function runViteHubCliEntrypoint(options: RunViteHubCliEntrypointOptions 
       try {
         stderr.stream.write(`${(await import("@vite-hub/runtime")).formatRuntimeDiagnosticError(error)}\n`)
       }
-      catch {}
+      catch {
+        // Formatting or writing to stderr must not prevent setting exitCode = 1.
+      }
       exitCode = 1
     }
     const flushes = await Promise.allSettled([stdout.flush(), stderr.flush()])

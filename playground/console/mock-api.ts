@@ -786,7 +786,6 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
   }
 
   if (path === "/_vitehub/api/schedule-run" && request.method === "POST") {
-    // SAFETY: The playground validates the name immediately after decoding this local JSON request.
     const input: unknown = await body(request)
     const requestedName = input instanceof Object && "name" in input ? input.name : undefined
     const name = typeof requestedName === "string" && requestedName ? requestedName : undefined
@@ -838,7 +837,7 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
   }
 
   if (path === "/_vitehub/api/blob" && request.method === "POST") {
-    // SAFETY: The playground checks every field right after it decodes this local JSON request.
+    // SAFETY: The blob playground route validates every decoded JSON field immediately below.
     const input = await body(request) as { action?: unknown, contentType?: unknown, data?: unknown, overwrite?: unknown, pathname?: unknown, store?: unknown }
     const requested = typeof input.store === "string" ? input.store : "default"
     const store = requested === "default" || requested === "uploads" ? requested : undefined

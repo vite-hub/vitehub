@@ -167,4 +167,4 @@ Status also marks an R2 or Queue entry when its key is still declared but its re
 
 Read the [CLI guide](https://vitehub.dev/docs/cli) for every public command, examples, and troubleshooting.
 
-Cloudflare deploys always re-supply the stage’s local values, including existing Worker secrets, to prevent inheritance from a preview upload. Every existing secret needs a local stage value; otherwise deploy stops with `SETUP_DEPLOY_ENV_STAGE_UNSAFE`. Deploy keeps a generated `VITEHUB_SECRET` in the stage’s local env file for the next deploy. The file cannot be a symlink or hard link, and deploy saves it with mode 600 on Unix.
+Cloudflare deploys always re-supply the stage's local values, including existing Worker secrets, to prevent inheritance from a preview upload. Every existing secret needs a local stage value; otherwise deploy stops with `SETUP_DEPLOY_ENV_STAGE_UNSAFE`. Deploy keeps a generated `VITEHUB_SECRET` in the stage's local env file for the next deploy. The file cannot be a symlink or hard link, and deploy saves it with mode 600 on Unix.

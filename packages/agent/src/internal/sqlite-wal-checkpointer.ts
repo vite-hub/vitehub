@@ -35,7 +35,9 @@ function libsqlAddon(): string | undefined {
   for (const from of [() => import.meta.resolve("@libsql/client"), () => import.meta.url]) {
     try {
       return createRequire(from()).resolve("libsql")
-    } catch {}
+    } catch {
+      continue
+    }
   }
 }
 

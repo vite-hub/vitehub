@@ -53,7 +53,7 @@ export const CommentPanel = defineComponent({
     // SAFETY: Vue's runtime constructor cannot express this string literal union.
     variant: { default: "docked", type: String as PropType<CommentPanelVariant> },
     thread: { default: undefined, type: [String, null] as PropType<string | null> },
-    // SAFETY: Vue's runtime constructor cannot express this string literal union.
+    // SAFETY: Vue's String constructor cannot express the CommentStatus literal union.
     status: { type: String as PropType<CommentStatus> },
     title: { default: "Comments", type: String },
     heading: { default: true, type: Boolean },

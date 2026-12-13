@@ -8,7 +8,7 @@ icon: i-lucide-circle-alert
 
 ## Handle delivery errors
 
-`email.send()` returns `[error, sent]`. When `error` is set, `error.code` names the failure, `error.why` says what went wrong and names the driver, `error.fix` says what to do, and `error.docs` links to the code in [Email diagnostics](/docs/email/diagnostics). `error.cause` keeps the provider error.
+`email.send()` returns `[error, sent]`. On failure, `error` includes `code`, `why` (naming the driver), `fix`, `docs` ([Email diagnostics](/docs/email/diagnostics)), and `cause` (the provider error).
 
 ```ts [server/send.ts]
 import { type EmailMessage, email } from 'vite-hub/email'
@@ -46,7 +46,7 @@ Configuration errors throw instead, because the config must change before a send
 | `EMAIL_NOT_CONFIGURED` | No provider is configured, a required driver option such as the API key has no value, or the driver reports `NOT_CONFIGURED`. |
 | `EMAIL_INVALID_DRIVER` | `createEmail()` receives a value that is not a driver. |
 
-Email does not retry. A timeout or lost response can happen after the provider accepted the message, so a blind retry can send a duplicate. Put retry and idempotency rules in Queue, Workflow, or a driver that knows enough to decide.
+Email does not retry automatically. A timeout or dropped response can happen after the provider accepted the message, so blind retries send duplicates. Handle retries and idempotency in Queue, Workflow, or a driver built to decide.
 
 ## Runtime errors
 
@@ -54,7 +54,7 @@ Email does not retry. A timeout or lost response can happen after the provider a
 
 ViteHub or the driver rejected the message, for example for an empty address, a missing `from`, a non-HTTPS unsubscribe URL, or a message without `text` and `html`. `cause` names the field.
 
-ViteHub also rejects fields that no driver sends, such as `react`, `mjml`, `preheader`, or `personalizations`. Render the body yourself and pass it as `html` or `text`. A `createEmail()` client also rejects `template`. Only `email.send()` renders templates.
+ViteHub also rejects fields no driver sends (`react`, `mjml`, `preheader`, `personalizations`); render the body first and pass `html` or `text`. `createEmail()` clients reject `template` because only `email.send()` renders templates.
 
 A template send can also return [`EMAIL_TEMPLATE_RENDER_FAILED`](/docs/email/diagnostics/email_template_render_failed), and an unknown template name throws [`EMAIL_TEMPLATE_NOT_FOUND`](/docs/email/diagnostics/email_template_not_found).
 

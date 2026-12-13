@@ -37,7 +37,9 @@ async function detectInstallCommand(cwd: string): Promise<string[] | undefined> 
   try {
     const manifest: unknown = JSON.parse(await readFile(join(cwd, "package.json"), "utf8"));
     manager = isRuntimeRecord(manifest) && hasRuntimeType(manifest.packageManager, "string") ? manifest.packageManager : "";
-  } catch {}
+  } catch {
+    // Missing or unreadable package.json falls back to default package manager detection.
+  }
   return !manager || manager.startsWith("yarn@1.")
     ? ["yarn", "install", "--frozen-lockfile", "--ignore-scripts"]
     : ["yarn", "install", "--immutable", "--mode=skip-builds"];

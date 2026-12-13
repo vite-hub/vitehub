@@ -1,5 +1,6 @@
 import type { WorkspaceName } from "@vite-hub/workspace"
 
+import type { WorkspaceAgentDefinition as PublicWorkspaceAgentDefinition } from "../workspace-agent.ts"
 import type { AgentCapabilityDefinition, AgentChannels, AgentInput, AgentRuntimeConfig, AgentRuntimeContext } from "../types.ts"
 
 type WorkspaceAgentOptions<
@@ -15,6 +16,13 @@ type WorkspaceAgentDefinition<
   Name extends WorkspaceName = WorkspaceName,
 > = {
   __vitehubWorkspaceAgentOptions?: WorkspaceAgentOptions<TRuntimeConfig, Name>
+}
+
+export function isWorkspaceAgentDefinition(value: unknown): value is PublicWorkspaceAgentDefinition {
+  return typeof value === "object"
+    && value !== null
+    && "__vitehubWorkspaceAgent" in value
+    && value.__vitehubWorkspaceAgent === true
 }
 
 export function hasAgentDefinition(value: unknown): value is { capabilities?: AgentCapabilityDefinition[], resolve: (...args: unknown[]) => unknown } {

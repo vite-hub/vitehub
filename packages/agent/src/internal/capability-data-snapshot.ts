@@ -14,7 +14,8 @@ const builtinTags = [
   "[object Symbol]",
 ] as const
 
-function isBuiltinObject(value: unknown, tag: string): boolean {
+/** Recognizes a built-in object from any realm through its internal slot. */
+export function isBuiltinObject(value: unknown, tag: string): boolean {
   try {
     switch (tag) {
       case "[object Date]": Date.prototype.getTime.call(value); return true

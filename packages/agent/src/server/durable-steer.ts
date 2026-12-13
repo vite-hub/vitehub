@@ -136,17 +136,41 @@ export function durableSteerPendingQueue(queue: string): string {
   return `${queue}:pending`
 }
 
+export async function peekDurableSteerEntry(state: StateAdapter, queue: string): Promise<DurableSteerQueueEntry | null> {
+  // SAFETY: Durable steer queues store only DurableSteerQueueEntry payloads serialized by this module.
+  return (await requireAtomicAgentStateQueue(state).queuePeek(queue)) as DurableSteerQueueEntry | null
+}
+
+export async function replaceDurableSteerQueueHead(
+  state: StateAdapter,
+  queue: string,
+  expected: DurableSteerQueueEntry | null,
+  replacement: DurableSteerQueueEntry[],
+  maximum = durableSteerQueueMaximum,
+): Promise<boolean> {
+  // SAFETY: Atomic state queues serialize DurableSteerQueueEntry values across their generic entry boundary.
+  return await requireAtomicAgentStateQueue(state).queueReplaceHead(queue, expected as never, replacement as never, maximum)
+}
+
+export async function enqueueDurableSteerEntry(
+  state: StateAdapter,
+  queue: string,
+  entry: DurableSteerQueueEntry,
+  maximum = durableSteerQueueMaximum,
+): Promise<void> {
+  // SAFETY: StateAdapter.enqueue stores DurableSteerQueueEntry values under the durable steer queue key.
+  await state.enqueue(queue, entry as never, maximum)
+}
+
 export async function claimDurableSteerPending(state: StateAdapter, queue: string, ownerToken: string, claimId: string): Promise<DurableSteerQueueEntry | null> {
-  // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-  const pending = (await requireAtomicAgentStateQueue(state).queuePeek(queue)) as DurableSteerQueueEntry | null
+  const pending = await peekDurableSteerEntry(state, queue)
   const ownedTerminalFailure =
     pending?.message?.ownerToken === ownerToken && pending.message.settlementStatus === "failed" && pending.message.settlementError !== undefined
   return !pending || (pending.message?.ownerToken === ownerToken && (pending.message.claimId === claimId || ownedTerminalFailure)) ? pending : null
 }
 
 export async function acknowledgeDurableSteerPending(state: StateAdapter, queue: string, pending: DurableSteerQueueEntry): Promise<boolean> {
-  // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
-  return await requireAtomicAgentStateQueue(state).queueReplaceHead(queue, pending as never, [], durableSteerQueueMaximum)
+  return await replaceDurableSteerQueueHead(state, queue, pending, [])
 }
 
 export function durableSteerInvokerKey(message: DurableSteerQueueMessage | undefined): string {
@@ -202,8 +226,7 @@ async function recordDurableSteerFallbackStatus(
   }
   for (let attempt = 0; attempt < durableSteerFallbackProgressWriteAttempts; attempt++) {
     try {
-      // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
-      if (await requireAtomicAgentStateQueue(state).queueReplaceHead(queue, entry as never, [updated as never], durableSteerQueueMaximum)) return updated
+      if (await replaceDurableSteerQueueHead(state, queue, entry, [updated])) return updated
     } catch {
       // A later attempt can still persist the same monotonic progress transition.
     }
@@ -228,8 +251,7 @@ export async function recordDurableSteerTerminalFailure(
   }
   for (let attempt = 0; attempt < durableSteerFallbackProgressWriteAttempts; attempt++) {
     try {
-      // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
-      if (await requireAtomicAgentStateQueue(state).queueReplaceHead(queue, entry as never, [updated as never], durableSteerQueueMaximum)) return updated
+      if (await replaceDurableSteerQueueHead(state, queue, entry, [updated])) return updated
     } catch {
       // A later attempt can still persist the terminal recovery transition.
     }
@@ -300,8 +322,7 @@ async function failDurableSteerEntry(
         settledDeliveryIds: [...new Set([...(failed.message?.settledDeliveryIds ?? []), deliveryId])],
       },
     }
-    // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
-    if (!(await requireAtomicAgentStateQueue(state).queueReplaceHead(queue, failed as never, [settled as never], durableSteerQueueMaximum))) {
+    if (!(await replaceDurableSteerQueueHead(state, queue, failed, [settled]))) {
       throw agentDiagnostics.AGENT_R0810({ message: "[vitehub] Durable steered Channel delivery queue changed while terminal settlement progress was being recorded." })
     }
     failed = settled
@@ -318,15 +339,11 @@ export async function failDurableSteerQueue(
   deliverErrorFallback: (delivery: DurableSteerErrorDelivery, error: unknown) => Promise<void>,
 ): Promise<void> {
   if (!failed.message) return
-  const atomicQueue = requireAtomicAgentStateQueue(state)
   for (;;) {
-    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-    let queued = (await atomicQueue.queuePeek(queue)) as DurableSteerQueueEntry | null
+    let queued = await peekDurableSteerEntry(state, queue)
     if (!queued) break
     if (queued.message) queued = await failDurableSteerEntry(state, queue, queued, error, deliverErrorFallback)
-    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-    if (!(await atomicQueue.queueReplaceHead(queue, queued as never, [], durableSteerQueueMaximum))) {
-      // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+    if (!(await replaceDurableSteerQueueHead(state, queue, queued, []))) {
       throw agentDiagnostics.AGENT_R0811({ message: "[vitehub] Durable steered Channel delivery queue changed during terminal settlement." })
     }
   }
@@ -338,9 +355,7 @@ export async function failDurableSteerQueue(
 
 export async function restoreDurableSteerQueue(state: StateAdapter, queue: string, previous: DurableSteerQueueMessage): Promise<void> {
   if (!previous.input) return
-  const atomicQueue = requireAtomicAgentStateQueue(state)
-  // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-  const newer = (await atomicQueue.queuePeek(queue)) as DurableSteerQueueEntry | null
+  const newer = await peekDurableSteerEntry(state, queue)
   const newerMessage = newer?.message
   const sameInvoker = Boolean(
     previous.settlementStatus === undefined &&
@@ -372,8 +387,7 @@ export async function restoreDurableSteerQueue(state: StateAdapter, queue: strin
     message: restoredMessage,
   }
   const replacement = sameInvoker ? [restored] : [restored, ...(newer ? [newer] : [])]
-  // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
-  if (!(await atomicQueue.queueReplaceHead(queue, newer as never, replacement as never, durableSteerQueueMaximum))) {
+  if (!(await replaceDurableSteerQueueHead(state, queue, newer, replacement))) {
     throw agentDiagnostics.AGENT_R0813({ message: "[vitehub] Durable steered Channel delivery queue changed while its Agent Workflow input was being restored." })
   }
 }

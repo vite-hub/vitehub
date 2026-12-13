@@ -2,6 +2,7 @@ import { execFile } from "node:child_process"
 import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
+import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -1887,5 +1888,81 @@ export default function (_options, nuxt) {
     expect(exitCode).toBe(1)
     expect(stderr.output()).toContain("Unknown provision argument: --dry-run")
     expect(stderr.output()).toContain("Usage: vitehub provision status")
+  })
+
+  it("keeps --version off the command graph in the built CLI entry", async () => {
+    const entry = resolve(import.meta.dirname, "../dist/index.js")
+    const source = await readFile(entry, "utf8")
+    const staticImports = [...source.matchAll(/^import\s+[^\n]+from\s+["']([^"']+)["'];?$/gm)].map(match => match[1]!)
+    expect(staticImports.every(specifier => specifier.startsWith("node:") || specifier.startsWith("./routing-args-"))).toBe(true)
+
+    const { stdout } = await execFileAsync(process.execPath, [
+      "--input-type=module",
+      "-e",
+      `
+        import { registerHooks } from "node:module"
+        const loaded = []
+        registerHooks({
+          load(url, context, nextLoad) {
+            loaded.push(url)
+            return nextLoad(url, context)
+          },
+        })
+        const { runViteHubCli } = await import(${JSON.stringify(pathToFileURL(entry).href)})
+        const code = await runViteHubCli({ args: ["--version"] })
+        console.log(JSON.stringify({ code, loaded }))
+      `,
+    ])
+    const [version, trace] = stdout.trim().split("\n")
+    const result = JSON.parse(trace!) as { code: number, loaded: string[] }
+    expect(result.code).toBe(0)
+    expect(version).toBe(cliPackageManifest.version)
+    expect(result.loaded.length).toBeLessThanOrEqual(4)
+  })
+
+  it("keeps --version and cached root help on stdout during config discovery", async () => {
+    const cwd = await createTempDir()
+    await writeFile(join(cwd, "vite.config.ts"), "export default {}\n")
+    const entry = pathToFileURL(resolve(import.meta.dirname, "../dist/index.js")).href
+    const { stdout, stderr } = await execFileAsync(process.execPath, [
+      "--input-type=module",
+      "-e",
+      `
+        import assert from "node:assert/strict"
+        const { runViteHubCli } = await import(${JSON.stringify(entry)})
+        const common = { commands: [], cwd: ${JSON.stringify(cwd)}, env: {} }
+        const config = { plugins: [], root: common.cwd }
+        const silent = { write: () => true }
+        assert.equal(await runViteHubCli({ ...common, args: ["--help"], helpCache: true,
+          loadConfig: async () => config, stdout: silent,
+        }), 0)
+
+        const started = Promise.withResolvers()
+        const release = Promise.withResolvers()
+        const discovery = runViteHubCli({ ...common, args: ["--help"], stdout: silent,
+          loadConfig: async () => {
+            process.stdout.write("discovery log\\n")
+            started.resolve()
+            await release.promise
+            return config
+          },
+        })
+        await Promise.race([started.promise, discovery.then(() => assert.fail("Config discovery did not start"))])
+        let extraLoads = 0
+        try {
+          assert.equal(await runViteHubCli({ args: ["--version"] }), 0)
+          assert.equal(await runViteHubCli({ ...common, args: ["--help"], helpCache: true,
+            loadConfig: async () => { extraLoads++; return config },
+          }), 0)
+        }
+        finally {
+          release.resolve()
+          assert.equal(await discovery, 0)
+        }
+        assert.equal(extraLoads, 0)
+      `,
+    ], { timeout: 5000 })
+    expect(stderr).toBe("discovery log\n")
+    expect(stdout.startsWith(`${cliPackageManifest.version}\nUsage: vitehub`)).toBe(true)
   })
 })

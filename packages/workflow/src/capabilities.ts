@@ -16,9 +16,11 @@ export const cloudflareCapabilities: WorkflowCapabilities = defineDriverCapabili
   retryMaxDelay: false,
   sendEvent: true,
   startBatch: true,
+  stepInspection: false,
 }, {
   list: "The Workflows binding has no call that lists the instances of a Workflow.",
   retryMaxDelay: "A Cloudflare step retry takes a delay and a backoff, and has no longest wait.",
+  stepInspection: "The Cloudflare Workflows binding does not expose individual step state on run reads.",
 })
 
 /** Inline runs live in the memory of this process. A restart of the server loses them. */
@@ -36,7 +38,11 @@ export const inlineWorkflowCapabilities: WorkflowCapabilities = defineDriverCapa
   retryMaxDelay: true,
   sendEvent: true,
   startBatch: true,
-}, { durable: "Inline runs live in the memory of this process, so a restart of the server loses them." })
+  stepInspection: false,
+}, {
+  durable: "Inline runs live in the memory of this process, so a restart of the server loses them.",
+  stepInspection: "Inline runs execute in process memory and do not populate individual steps on run reads.",
+})
 
 /** DevKit has no pause, resume, restart or concurrency limit. */
 export const vercelCapabilities: WorkflowCapabilities = defineDriverCapabilities("vercel", {
@@ -53,6 +59,7 @@ export const vercelCapabilities: WorkflowCapabilities = defineDriverCapabilities
   retryMaxDelay: true,
   sendEvent: true,
   startBatch: true,
+  stepInspection: true,
 }, {
   concurrency: "Workflow DevKit has no shared counter that a concurrency limit needs, so the build fails.",
   pause: "Workflow DevKit has no call that pauses a run.",
@@ -74,6 +81,7 @@ export const openWorkflowCapabilities: WorkflowCapabilities = defineDriverCapabi
   retryMaxDelay: true,
   sendEvent: true,
   startBatch: true,
+  stepInspection: true,
 }, {
   pause: "OpenWorkflow has no call that pauses a run.",
   resume: "OpenWorkflow has no paused run to resume.",

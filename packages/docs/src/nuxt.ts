@@ -303,6 +303,7 @@ interface NitroOptions {
   alias?: Record<string, string>
   handlers?: Array<{ route: string, method?: string, handler: string }>
   virtual?: Record<string, string | (() => string | Promise<string>)>
+  rollupConfig?: { plugins?: unknown }
   publicAssets?: Array<{ baseURL?: string, dir: string, fallthrough?: boolean, maxAge?: number }>
   prerender?: { crawlLinks?: boolean, autoSubfolderIndex?: boolean, routes?: string[], ignore?: Array<string | RegExp | ((path: string) => boolean | null | undefined)> }
 }
@@ -405,6 +406,9 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     const articleLayout = ownsApp ? "default" : "docs-article"
     nuxt.options.alias["#docs/shell"] = addTemplate({ filename: "docs/shell.mjs", write: true, getContents: () => `export const ownsApp = ${ownsApp}\nexport const articleLayout = ${JSON.stringify(articleLayout)}\n` }).dst
     addTemplate({ filename: "docs/shell.d.mts", write: true, getContents: () => `export declare const ownsApp: boolean\nexport declare const articleLayout: ${JSON.stringify(articleLayout)}\n` })
+    nuxt.hook("vite:extend", ({ config }) => {
+      (config.plugins ??= []).push(optionalKatexPlugin())
+    })
     const stylesDir = join(nuxt.options.buildDir, "docs/styles")
     const comarkCss = comarkStylesheets(import.meta.url)
     const kitCss = kitStylesheet(dependency("@vite-hub/kit/styles/default.scoped.css"))
@@ -1065,6 +1069,14 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
         "#docs/manifest": manifestFile, "#docs/content": contentFile, "#docs/parser": parserFile, "#docs/example-sources": exampleSourcesFile, "#docs/image-sizes": imageSizesFile, "#docs/agent": agentFile,
         "mocked-exports/proxy": mockedExportsProxy(),
       }
+      const existingPlugins = nitro.rollupConfig?.plugins
+      nitro.rollupConfig = {
+        ...nitro.rollupConfig,
+        plugins: [
+          ...Array.isArray(existingPlugins) ? existingPlugins : existingPlugins ? [existingPlugins] : [],
+          optionalKatexPlugin(),
+        ],
+      }
       const stores = [...sourceDirs ? sourceDirs.map((dir, index) => ({ name: `docs-${index}`, dir })) : [{ name: "docs", dir: contentDir }], { name: "docs-agent", dir: agentDir }]
       const order = () => docsManifestPages(manifest).flatMap((page): Array<[string, string]> => [[page.source ?? "docs", page.file], ["docs-agent", `${docsContentSource(page)}/${page.file}`]])
       nitro.virtual = {
@@ -1179,6 +1191,26 @@ function dependency(name: string): string {
 
 function mockedExportsProxy(): string {
   return createRequire(dependency("nuxt-og-image")).resolve("mocked-exports/proxy-mjs")
+}
+
+const missingKatexId = "\0vite-hub:docs-missing-katex"
+
+function optionalKatexPlugin() {
+  return {
+    name: "vite-hub:docs-optional-katex",
+    async resolveId(
+      this: { resolve: (source: string, importer?: string, options?: { skipSelf?: boolean }) => Promise<{ id: string } | null> },
+      source: string,
+      importer?: string,
+    ) {
+      if (source !== "katex") return null
+      return await this.resolve(source, importer, { skipSelf: true }) ?? missingKatexId
+    },
+    load(id: string) {
+      if (id === missingKatexId) return "throw new Error(\"katex is not installed\")\n"
+      return null
+    },
+  }
 }
 
 function stylesheet(name: string): string {

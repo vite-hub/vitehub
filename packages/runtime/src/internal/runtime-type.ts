@@ -133,7 +133,9 @@ export function isRuntimeResponse(value: unknown): value is Response {
       Reflect.apply(status, value, [])
       return true
     }
-    catch {}
+    catch {
+      // Non-Response objects throw when invoking the native Response status getter.
+    }
   }
   return false
 }

@@ -390,7 +390,7 @@ ticks    ticker  yes       yes   2                page-7
 
 - It reads the store that the Channel uses, so it needs no Agent. With the Database integration, `-` means no cursor was kept. Without a cursor store, `?` means this runtime has no cursor and cannot tell whether another runtime kept one. For example, Vite SSR and Nitro RPC can each have their own memory even at the same dev server URL. The operation includes `cursorScope` (`store` or `runtime`) so JSON consumers can make the same distinction.
 - It shows the cursor, not the time when the Channel saved it. The store keeps no time.
-- It does not list a Channel that an Agent defines inline. `channels status` and `channels deliveries` of the [Agent package](/docs/agents/channel-conversations) cover those.
+- It does not list a Channel that an Agent defines inline. `channels status` and `channels deliveries` of the [Agent package](/docs/channels/conversations) cover those.
 - The operation is `channels.cursors` with the optional input `name`. The Console and MCP run it too.
 
 ## Send through a chat adapter
@@ -562,7 +562,7 @@ To read message text, turn on the Message Content intent of the bot in the Disco
 
 ## Draw a chat page for a demo
 
-`renderSimulatorPage()` from `vite-hub/channels/simulator` returns a full HTML page that looks like a direct message with a bot in Slack, Discord, Microsoft Teams, or Telegram. [Simulated Agent Channels](/docs/agents/channels#try-channels-without-credentials) serve the same page. It needs no Vue and no Agent, so it also works for a demo on a landing page or in docs.
+`renderSimulatorPage()` from `vite-hub/channels/simulator` returns a full HTML page that looks like a direct message with a bot in Slack, Discord, Microsoft Teams, or Telegram. [Simulated Agent Channels](/docs/channels/agent-channels#try-channels-without-credentials) serve the same page. It needs no Vue and no Agent, so it also works for a demo on a landing page or in docs.
 
 ::example{name="ChatSimulatorExample" height=30 flush}
 ::

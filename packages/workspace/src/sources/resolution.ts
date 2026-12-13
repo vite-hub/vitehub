@@ -110,7 +110,6 @@ function sameWorkspaceSourceBinding(key: string, left: WorkspaceSourceInput | un
 
 function sameWorkspaceSourceValue(left: unknown, right: unknown, ancestors = new Set<object>()): boolean {
   try {
-    // SAFETY: Fingerprints accept unknown values; only plain data is compared below.
     if (typeof left !== "object" || left === null || typeof right !== "object" || right === null) {
       return Object.is(left, right)
     }

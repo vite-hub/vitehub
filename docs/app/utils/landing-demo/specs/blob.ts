@@ -12,8 +12,8 @@ const spec: CodeResultSpec = {
     }
   ],
   "config": {
-    "nuxt": "export default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n  vitehub: {\n    host: 'node',\n    // On Node, files are saved in .vitehub/data/blob\n    blob: true,\n  },\n})",
-    "vite": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig({\n  plugins: [\n    vitehub({\n      host: 'node',\n      // On Node, files are saved in .vitehub/data/blob\n      blob: true,\n    }),\n  ],\n})"
+    "nuxt": "export default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n  vitehub: { host: 'node', blob: true },\n})",
+    "vite": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig({\n  plugins: [vitehub({ host: 'node', blob: true })],\n})"
   },
   "code": [
     {

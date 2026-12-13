@@ -66,7 +66,9 @@ export function viteHubPageToolsBase(config: unknown, env: Record<string, string
       const value: unknown = JSON.parse(defined)
       if (typeof value === "string") appBase = value
     }
-    catch {}
+    catch {
+      // Non-JSON define expressions fall back to the Vite base path.
+    }
   }
   const base = viteHubBasePath(readStringField(config, VITEHUB_APP_BASE_URL) ?? appBase)
   return { base, mount: mountBelow(base, viteHubNitroBase(config, env)) }

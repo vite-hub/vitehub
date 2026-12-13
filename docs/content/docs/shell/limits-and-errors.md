@@ -8,12 +8,12 @@ icon: i-lucide-circle-alert
 
 ## Limits
 
-- After `maxShellCalls` is used up, `exec()` returns a `policy_denied` observation. It does not throw.
-- `startProcess()` throws when the driver has no background processes or `maxProcesses` is reached.
-- A closed Shell returns `policy_denied` for `exec()` and an error for `startProcess()`.
-- The Just Bash `commands` allowlist also applies to controlled `curl`. A network grant does not turn on `curl` when the list leaves it out. An empty list turns it off.
-- Controlled `curl` runs wherever Bash runs a command: in a pipeline, after `&&`, or in `$(...)`. Each call is checked against the visible Source Request descriptors. One denied call marks the whole observation `policy_denied`.
-- Just Bash copies the command list when you create it. Later changes to your list do not change its permissions or network access.
+- After `maxShellCalls` runs out, `exec()` returns a `policy_denied` observation instead of throwing.
+- `startProcess()` returns `[error, undefined]` when the driver does not support background processes, the Shell reaches `maxProcesses`, or the Shell is closed.
+- On a closed Shell, `exec()` returns a `policy_denied` observation.
+- Just Bash's `commands` allowlist also gates controlled `curl`. A network grant cannot enable `curl` if the allowlist omits it, and an empty list disables it.
+- Controlled `curl` runs anywhere Bash runs a command (pipelines, `&&`, `$(...)`). The Shell checks each call against visible Source Request descriptors; one denied call marks the whole observation `policy_denied`.
+- Just Bash copies the command allowlist at creation time, so mutating your array later has no effect.
 
 ## Production checks
 

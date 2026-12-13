@@ -69,7 +69,7 @@ async function readBody(request: Request, kind: BodyKind, text: string): Promise
   catch {
     return undefined
   }
-  const body: Record<string, unknown> = {}
+  const body: Record<string, unknown> = Object.create(null)
   for (const [key, value] of form.entries()) {
     if (typeof value !== "string") return undefined
     const previous = body[key]
@@ -196,10 +196,10 @@ export async function guardRequest(request: Request, options: GuardRequestOption
   }
   const raw = await readBody(request, kind, new TextDecoder().decode(bytes))
   if (!raw) return stop(400, "The body is not a form.")
-  const page = appPath(raw[pageField], request)
+  const page = appPath(Object.hasOwn(raw, pageField) ? raw[pageField] : undefined, request)
   const honeypot = options.honeypot === false ? undefined : options.honeypot ?? "website"
-  const trap = honeypot ? raw[honeypot] : undefined
+  const trap = honeypot && Object.hasOwn(raw, honeypot) ? raw[honeypot] : undefined
   if (typeof trap === "string" && trap.trim()) return [html ? back(request, page, "sent", options.name) : json(202, { ok: true }), undefined]
   const body = Object.fromEntries(Object.entries(raw).filter(([key]) => key !== pageField && key !== anchorField && key !== honeypot))
-  return [undefined, { body, page, anchor: readAnchor(raw[anchorField]), html }]
+  return [undefined, { body, page, anchor: readAnchor(Object.hasOwn(raw, anchorField) ? raw[anchorField] : undefined), html }]
 }

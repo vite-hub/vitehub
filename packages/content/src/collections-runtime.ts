@@ -876,7 +876,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
 
   /** Schedules are files on a `schedules` ref of the Workspace, which the GitHub Store does not keep. */
   async function supportsScheduling(): Promise<boolean> {
-    // SAFETY: Content accepts any Workspace name; the registry rejects unknown names when the facade resolves.
+    // SAFETY: Scheduling probes the configured Workspace name through openWorkspaceFiles; unknown names reject on resolve.
     const target = await resolveWorkspaceStoreTarget(openWorkspaceFiles(workspaceName as never, { mode: "write" }))
     return target?.provider !== "github"
   }
@@ -1958,7 +1958,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         ? { ...parsed.derivedFrom, path: pathFor(id, sourceLocale) }
         : undefined
       const restored = moved && "frontmatter" in file ? renderDocumentFile({ ...file.frontmatter, derivedFrom: moved }, file.body, format) : text
-      // SAFETY: A put always returns the stored document.
+      // SAFETY: commitDocument in restore mode always returns the restored document.
       return (await commitDocument(id, path, { text: restored, digest: moved ? await sha256(restored) : previousDigest, data: parsed.data, body: parsed.body, issues: parsed.issues, derivedFrom: moved ?? parsed.derivedFrom }, writeOptions, "restore", locale))!
     }
 
@@ -2220,7 +2220,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         throw invalidExpectation(`schedule() publishes source locale documents only. Publish the ${JSON.stringify(locale)} translation with publish({ expect }).`)
       }
       const path = collection.pathFor(id, locale)
-      // SAFETY: pathFor() accepts only nonempty string ids.
+      // SAFETY: collection.pathFor() throws unless id is a nonempty string.
       const documentId = id as string
       if (digest !== null && (String(digest) !== digest || !digest)) {
         throw invalidExpectation(`${method}({ expect }) digest for ${JSON.stringify(`${collection.name}/${documentId}`)} must be a digest string, or null for a deleted document.`)
@@ -2525,7 +2525,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     const id = documentId ?? runtime.single?.id
     const locale = runtime.localeOf(revisionOptions.locale)
     runtime.pathFor(id, locale)
-    // SAFETY: pathFor() accepts only nonempty string ids.
+    // SAFETY: runtime.pathFor() throws unless id is a nonempty string.
     const touched = id as string
     const retained = await history()
     const ref = assertRef(revisionOptions.ref, "draft")

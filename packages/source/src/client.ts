@@ -3,8 +3,9 @@ import { computed, onScopeDispose, ref, toValue, watch } from "vue"
 
 import type { ComputedRef, MaybeRefOrGetter, Ref } from "vue"
 import type { AnyCollection, CollectionClientItem, CollectionFacets, CollectionPage, CollectionQuery } from "./core/collection.ts"
+import { isCollectionFacets } from "./internal/collection-facets.ts"
 import { encodeCollectionRouteSegment } from "./internal/collection-route.ts"
-import { sourceErrorDiagnostics } from "./error-diagnostics.ts"
+import { sourceClientErrorDiagnostics } from "./client-error-diagnostics.ts"
 
 declare const __VITEHUB_APP_BASE_URL__: string
 
@@ -48,7 +49,7 @@ class CollectionRequestError extends Diagnostic {
   readonly status: number
 
   constructor(endpoint: string, status: number) {
-    super(sourceErrorDiagnostics.SOURCE_R0034({ endpoint, status }), CollectionRequestError)
+    super(sourceClientErrorDiagnostics.SOURCE_R0034({ endpoint, status }), CollectionRequestError)
     this.name = "CollectionRequestError"
     this.status = status
   }
@@ -83,7 +84,7 @@ export class CollectionAccessError extends Diagnostic {
     super({
       cause: options?.cause,
       code: "SOURCE_R0026",
-      fix: sourceErrorDiagnostics.SOURCE_R0026({ message: "" }).fix,
+      fix: sourceClientErrorDiagnostics.SOURCE_R0026({ message: "" }).fix,
       docs: "https://vitehub.dev/docs/source/diagnostics/source_r0026",
       why: status === 401
         ? "[vitehub] Collection requires a signed-in session."
@@ -126,37 +127,29 @@ function isAbortError(error: unknown): boolean {
 
 function parseCollectionPage(value: unknown): CollectionPage<unknown> {
   if (Object(value) !== value) {
-    throw sourceErrorDiagnostics.SOURCE_R0001({ message: "[vitehub] Collection response must be an object." })
+    throw sourceClientErrorDiagnostics.SOURCE_R0001({ message: "[vitehub] Collection response must be an object." })
   }
   const items = Reflect.get(Object(value), "items")
   const nextCursor = Reflect.get(Object(value), "nextCursor")
   if (!Array.isArray(items) || !(nextCursor === null || String(nextCursor) === nextCursor)) {
-    throw sourceErrorDiagnostics.SOURCE_R0002({ message: "[vitehub] Collection response must contain items and nextCursor." })
+    throw sourceClientErrorDiagnostics.SOURCE_R0002({ message: "[vitehub] Collection response must contain items and nextCursor." })
   }
   const page: CollectionPage<unknown> = { items, nextCursor }
   const total: unknown = Reflect.get(Object(value), "total")
   if (total !== undefined) {
     if (!Number.isSafeInteger(total) || Number(total) < 0) {
-      throw sourceErrorDiagnostics.SOURCE_R0002({ message: "[vitehub] Collection response total must be a non-negative integer." })
+      throw sourceClientErrorDiagnostics.SOURCE_R0002({ message: "[vitehub] Collection response total must be a non-negative integer." })
     }
     page.total = Number(total)
   }
   const facets: unknown = Reflect.get(Object(value), "facets")
   if (facets !== undefined) {
-    if (!isFacets(facets)) {
-      throw sourceErrorDiagnostics.SOURCE_R0002({ message: "[vitehub] Collection response facets must map fields to { value, count } lists." })
+    if (!isCollectionFacets(facets)) {
+      throw sourceClientErrorDiagnostics.SOURCE_R0002({ message: "[vitehub] Collection response facets must map fields to { value, count } lists." })
     }
     page.facets = facets
   }
   return page
-}
-
-function isFacets(value: unknown): value is CollectionFacets {
-  return Object(value) === value && !Array.isArray(value) && Object.values(Object(value)).every(entries =>
-    Array.isArray(entries) && entries.every(entry => Object(entry) === entry
-      && String(Reflect.get(entry, "value")) === Reflect.get(entry, "value")
-      && Number.isSafeInteger(Reflect.get(entry, "count"))
-      && Number(Reflect.get(entry, "count")) >= 0))
 }
 
 function appBaseURL(): string {
@@ -237,7 +230,7 @@ export function useCollection<TName extends CollectionName>(
         for (const item of response.items) loadedItems.push(item)
         cursor = response.nextCursor || undefined
         if (cursor && seenCursors.has(cursor)) {
-          throw sourceErrorDiagnostics.SOURCE_R0003({ message: "[vitehub] Collection returned the same cursor twice." })
+          throw sourceClientErrorDiagnostics.SOURCE_R0003({ message: "[vitehub] Collection returned the same cursor twice." })
         }
         if (cursor) seenCursors.add(cursor)
       } while (options.all === true && cursor)

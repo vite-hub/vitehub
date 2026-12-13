@@ -285,12 +285,13 @@ async function runOperation(operation: BlobDevOperation, input: BlobOperationInp
     }
     case "get": {
       const pathname = requirePathname(operation, input)
-      const object = await headOrUndefined(selected.storage, pathname)
-      if (!object) throw notFound(pathname, selected.name)
-      if ((object.size ?? 0) > blobDevMaximumUploadBytes) {
-        throw blobErrorDiagnostics.BLOB_DOWNLOAD_TOO_LARGE({ limit: blobDevMaximumUploadBytes, pathname, size: object.size ?? 0 })
+      const [error, file] = await selected.storage.get(pathname, { maxBytes: blobDevMaximumUploadBytes })
+      if (error) {
+        if (error.code === "BLOB_READ_TOO_LARGE") {
+          throw blobErrorDiagnostics.BLOB_DOWNLOAD_TOO_LARGE({ cause: error, limit: blobDevMaximumUploadBytes, pathname })
+        }
+        throw error
       }
-      const file = unwrap(await selected.storage.get(pathname))
       if (!file) throw notFound(pathname, selected.name)
       if (file.size > blobDevMaximumUploadBytes) {
         throw blobErrorDiagnostics.BLOB_DOWNLOAD_TOO_LARGE({ limit: blobDevMaximumUploadBytes, pathname, size: file.size })

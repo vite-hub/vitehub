@@ -4,9 +4,9 @@ import { getViteHubErrorShape } from "@vite-hub/runtime"
 
 import { emailCaptureKey } from "./capture.ts"
 import { createEmailDriverResolver } from "../driver.ts"
-import { addresses, formatAddress } from "../drivers/shared.ts"
+import { addressList, formatAddress } from "../drivers/shared.ts"
 
-import type { EmailAddressList, EmailAttachment, EmailDriver, EmailDriverResult, EmailDriverSource, EmailMessage } from "../types.ts"
+import type { EmailAttachment, EmailDriver, EmailDriverResult, EmailDriverSource, EmailMessage } from "../types.ts"
 
 /** Default number of messages that the development outbox keeps. */
 export const defaultEmailOutboxLimit = 50
@@ -148,10 +148,6 @@ export function getActiveEmailOutbox(): EmailOutboxStore | undefined {
 export function emailOutboxCapture(): boolean | "build" | undefined {
   const capture = (globalThis as typeof globalThis & { [key: symbol]: unknown })[Symbol.for(emailCaptureKey)]
   return capture === true || capture === false || capture === "build" ? capture : undefined
-}
-
-function addressList(value: EmailAddressList | undefined): string[] | undefined {
-  return value === undefined ? undefined : addresses(value).map(formatAddress)
 }
 
 function attachmentSize(content: EmailAttachment["content"]): number {

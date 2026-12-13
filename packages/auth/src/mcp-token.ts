@@ -252,7 +252,7 @@ async function verifyToken(token: string, auth: McpOAuthAuth, state: McpOAuthSta
     clientId,
     clientName: typeof client.name === "string" && client.name ? client.name : undefined,
     scopes,
-    // SAFETY: `findUserById` returns the Auth user record, and its `id` is checked above.
+    // SAFETY: `findUserById` returned the Auth user record whose `id` passed validation above.
     user: user as McpCaller["user"],
   }]
 }

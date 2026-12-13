@@ -236,7 +236,10 @@ export function createViteHubPageWindow(options: ViteHubPageWindowOptions): Vite
     if (host.hidden || panel.classList.contains("expanded") || innerWidth <= 640) return
     const width = panel.offsetWidth
     const height = panel.offsetHeight
-    try { localStorage.setItem(key, JSON.stringify({ width, height })) } catch {}
+    try { localStorage.setItem(key, JSON.stringify({ width, height })) }
+    catch {
+      // Storage may be disabled or full; keep the current panel size.
+    }
   })
   resize.observe(panel)
   const hide = () => {

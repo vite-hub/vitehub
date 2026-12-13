@@ -358,7 +358,9 @@ function sessionRequestFor(request: Request, base: string): Request | undefined 
     const value: unknown = Reflect.get(request, field)
     if (value === undefined) continue
     try { Object.defineProperty(inner, field, { configurable: true, enumerable: true, value }) }
-    catch {}
+    catch {
+      // Non-configurable request properties are checked immediately below.
+    }
     if (Reflect.get(inner, field) !== value) return undefined
   }
   setApplicationRequestOrigin(inner, applicationRequestOrigin(request))
@@ -379,7 +381,9 @@ function startHandoff(send: (request: Request) => Promise<unknown>, request: Req
       const open = new URL(inner.url).searchParams.get("open")
       if (session.tools.length > 0) pending.current = { route, page, ...(open ? { open } : {}), session }
     }
-    catch {}
+    catch {
+      // Page tool preflight is best-effort; pages still render without it.
+    }
   })()
   return pending
 }

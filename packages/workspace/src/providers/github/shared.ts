@@ -489,7 +489,7 @@ export async function preloadGitHubFiles(
   const missing = entries.filter(entry => !githubBlobs.has(entry.sha) && entry.mode !== "120000");
   if (missing.length <= archiveReadThreshold) return;
   const wanted = new Map(missing.map(entry => [entry.path, entry]));
-  for (const file of readTarGz(await readGitHubArchive(repository, commit, signal))) {
+  for (const file of readTarGz(await readGitHubArchive(repository, commit, signal), { include: path => wanted.has(path) })) {
     const entry = wanted.get(file.path);
     if (entry && await gitBlobSha(file.content) === entry.sha) rememberGitHubBlob(entry.sha, file.content);
   }

@@ -543,7 +543,7 @@ function usage(): string {
 export async function runConnectionsCli(command: string, args: string[], context: CliContext, options: ConnectionsCliOptions = {}): Promise<number> {
   try {
     const parsed = parse(args, context)
-    const entry = commands[command]
+    const entry = Object.hasOwn(commands, command) ? commands[command] : undefined
     if (!entry || parsed.flags.has("--help")) {
       context.stdout.write(usage())
       return entry ? 0 : 1

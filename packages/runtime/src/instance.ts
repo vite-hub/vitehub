@@ -8,7 +8,9 @@ function generatedInstanceId(): string {
   try {
     host = globalThis.process?.getBuiltinModule?.("node:os")?.hostname() ?? ""
   }
-  catch {}
+  catch {
+    // Edge runtimes may block node:os access; fall back to pid and random suffix.
+  }
   const pid = globalThis.process?.pid
   const suffix = globalThis.crypto.randomUUID().slice(0, 8)
   return [host, pid, suffix].filter(part => part !== undefined && part !== "").join(":")

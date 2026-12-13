@@ -40,7 +40,7 @@ Read the relevant files before answering and cite the lines you used.
 Say when the Source does not contain the answer.
 ```
 
-Run the Agent through your app's [invocation path](/docs/agents/invocations) or a [Channel](/docs/agents/channels). The preset adds no Channel or background worker.
+Run the Agent through your app's [invocation path](/docs/agents/invocations) or a [Channel](/docs/channels/agent-channels). The preset adds no Channel or background worker.
 
 ## What the preset supplies
 

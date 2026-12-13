@@ -13,7 +13,7 @@ import { withDevPglite } from "../../database/src/runtime/pglite.ts"
 import { createPostgresDatabase } from "../../database/src/runtime/postgres.ts"
 import { propertyRuns } from "../../internal/test-utils/property.ts"
 import { createMemoryAgentInvocationStore, terminalStatus } from "../src/invocations.ts"
-import { createD1AgentInvocationStore } from "../src/invocations/d1.ts"
+import { createD1AgentInvocationStore, d1AgentInvocationSchema } from "../src/invocations/d1.ts"
 import { agentInvocationPostgresClient } from "../src/invocations/postgres-clients.ts"
 import { createPostgresAgentInvocationStore } from "../src/invocations/postgres-store.ts"
 import { postgresAgentInvocationTableNames } from "../src/invocations/postgres-table-names.ts"
@@ -307,8 +307,8 @@ function checkTransition(before: AgentInvocationRecord, after: AgentInvocationRe
 
 async function snapshot(store: Store): Promise<Map<Id, AgentInvocationRecord>> {
   const records = new Map<Id, AgentInvocationRecord>()
-  for (const name of ids) {
-    const record = await store.get(name)
+  const entries = await Promise.all(ids.map(async name => [name, await store.get(name)] as const))
+  for (const [name, record] of entries) {
     if (record) records.set(name, record)
   }
   return records
@@ -343,10 +343,12 @@ async function checkModel(store: Store, model: Model, before: Map<Id, AgentInvoc
 
 const optInRuns = Boolean(process.env.VITEHUB_PROPERTY_RUNS)
 const soakTimeout = optInRuns ? 3_600_000 : 60_000
+const d1SoakTimeout = optInRuns ? soakTimeout : 120_000
+const d1TablePrefixes = { model: "model_", parity: "parity_" } as const
 
 interface Harness {
   name: string
-  fresh: () => Promise<Store>
+  fresh: (suite?: keyof typeof d1TablePrefixes) => Promise<Store>
   slow?: true
 }
 
@@ -386,10 +388,10 @@ describe("Agent Invocation stores against one model", () => {
     {
       name: "d1",
       slow: true,
-      fresh: async () => {
-        const tables = await d1.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name GLOB 'vitehub_agent_*'").all<{ name: string }>()
-        for (const { name } of tables.results) await d1.prepare(`DELETE FROM ${name}`).all()
-        return createD1AgentInvocationStore({ database: d1, ...retention })
+      fresh: async (suite = "model") => {
+        const tablePrefix = d1TablePrefixes[suite]
+        await d1.prepare(`DELETE FROM ${tablePrefix}invocations`).all()
+        return createD1AgentInvocationStore({ database: d1, tablePrefix, migrate: false, ...retention })
       },
     },
     {
@@ -404,6 +406,7 @@ describe("Agent Invocation stores against one model", () => {
   beforeAll(async () => {
     miniflare = new Miniflare({ compatibilityDate: "2026-07-14", d1Databases: ["DB"], modules: true, script: "export default { fetch() { return new Response('') } }" })
     d1 = await miniflare.getD1Database("DB")
+    await d1.batch(Object.values(d1TablePrefixes).flatMap(tablePrefix => d1AgentInvocationSchema({ tablePrefix }).map(statement => d1.prepare(statement))))
     const definition = defineDatabase({ dialect: "postgresql", driver: "pglite", schema: {} })
     const db = withDevPglite(createPostgresDatabase)(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
     const pglite = db.$client as { close: () => Promise<void> }
@@ -446,7 +449,7 @@ describe("Agent Invocation stores against one model", () => {
     expect(pages.flat()).toEqual(created.toReversed())
   })
 
-  it.each(harnesses.map(harness => [harness.name, harness] as const))("%s follows the Invocation record model", async (_name, harness) => {
+  for (const harness of harnesses) it(`${harness.name} follows the Invocation record model`, async () => {
     await fc.assert(fc.asyncProperty(invocationCommands, async (commands) => {
       const store = await harness.fresh()
       const model: Model = { claims: new Map(), created: 0, records: new Map(), superseded: new Map() }
@@ -456,11 +459,11 @@ describe("Agent Invocation stores against one model", () => {
         records = await checkModel(store, model, records)
       }
     }), propertyRunsFor(harness.slow === true))
-  }, soakTimeout)
+  }, harness.slow ? d1SoakTimeout : soakTimeout)
 
   it("the SQL stores give the same answers for the same commands", async () => {
     await fc.assert(fc.asyncProperty(invocationCommands, async (commands) => {
-      const stores = await Promise.all(harnesses.filter(harness => harness.name !== "memory").map(async harness => [harness.name, await harness.fresh()] as const))
+      const stores = await Promise.all(harnesses.filter(harness => harness.name !== "memory").map(async harness => [harness.name, await harness.fresh("parity")] as const))
       for (const [index, step] of commands.entries()) {
         const answers: Array<[string, unknown]> = []
         for (const [name, store] of stores) {
@@ -472,5 +475,5 @@ describe("Agent Invocation stores against one model", () => {
         for (const [name, answer] of others) expect([name, answer], `step ${index} ${JSON.stringify(step)}`).toEqual([name, reference![1]])
       }
     }), propertyRunsFor(true))
-  }, soakTimeout)
+  }, d1SoakTimeout)
 })

@@ -15,7 +15,7 @@ import type { ContributionContext } from "@vite-hub/internal/contributions"
 import { reportViteHubHint, startViteHubHints, VITEHUB_NUXT_HINTS, type ViteHubHintsConfig } from "@vite-hub/internal/hints"
 import { createNitroServerKit, ownAccessRouteMeta } from "@vite-hub/internal/nitro-kit"
 import { ownModule } from "@vite-hub/internal/build/paths"
-import { typeModuleSpecifier } from "@vite-hub/internal/definition-catalog"
+import { typeModuleSpecifier, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { isRecord } from "@vite-hub/internal/object"
 
 import type { Plugin, ResolvedConfig, UserConfig } from "vite"
@@ -319,19 +319,6 @@ export function toRuntimeModuleSpecifier(file: string): string {
 /** Inspects the named Collection export without running application code. The docs snippet check calls it. */
 export function inspectCollectionModule(file: string, source: string, exportName: string): { exported: boolean, routeEnabled: boolean } {
   return inspectCollectionSource(file, source, exportName)
-}
-
-async function writeFileIfChanged(path: string, contents: string): Promise<void> {
-  let current: string | undefined
-  try {
-    current = await readFile(path, "utf8")
-  }
-  catch (error) {
-    if (!(error instanceof Error) || Reflect.get(error, "code") !== "ENOENT") throw error
-  }
-  if (current === contents) return
-  await mkdir(dirname(path), { recursive: true })
-  await writeFile(path, contents, "utf8")
 }
 
 async function writeCollectionArtifacts(
@@ -972,7 +959,7 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
   ): NitroGeneratedConfig => {
     let nitro: NitroGeneratedConfig = {}
     if (Object(value) === value && !Array.isArray(value)) {
-      // SAFETY: the runtime guard excludes primitives and arrays before treating the config as a Nitro config record.
+      // SAFETY: Excluding primitives and arrays allows spreading the configured NitroGeneratedConfig fields.
       nitro = { ...(value as NitroGeneratedConfig) }
     }
     const contributedHandlers = configuredNitroContribution?.handlers ?? []
@@ -1370,7 +1357,7 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
       return refresh(this.environment?.config as SourcePluginConfig | undefined)
     },
     buildEnd() {
-      // SAFETY: SourcePluginConfig only adds ViteHub's symbol-keyed metadata to the hook config.
+      // SAFETY: buildEnd passes the Vite environment config carrying ViteHub's symbol-keyed SourcePluginConfig metadata.
       return refresh(this.environment?.config as SourcePluginConfig | undefined)
     },
     closeBundle() {

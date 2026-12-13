@@ -51,6 +51,8 @@ function workspaceRegistryState(): WorkspaceRegistryState {
 }
 
 function pickWorkspaceFields(definition: WorkspaceDefinitionInput | Record<string, unknown>): WorkspaceDefinitionInput {
+  // SAFETY: Agent-wrapped definitions keep WorkspaceDefinitionInput fields alongside extra agent properties stripped below.
+  const record = definition as WorkspaceDefinitionInput & Record<string, unknown>
   const {
     __vitehubWorkspaceAgent: _agent,
     __vitehubWorkspaceAgentOptions: _agentOptions,
@@ -64,8 +66,7 @@ function pickWorkspaceFields(definition: WorkspaceDefinitionInput | Record<strin
     stepLimit: _stepLimit,
     workspace: _workspace,
     ...workspace
-  // SAFETY: Registry normalization establishes the asserted Workspace definition contract.
-  } = definition as WorkspaceDefinitionInput & Record<string, unknown>
+  } = record
   return workspace
 }
 
@@ -81,7 +82,7 @@ export function workspaceRegistryLoadError(workspace: string, error: unknown): u
 
 export function normalizeWorkspaceDefinition(name: string, definition: WorkspaceDefinitionInput | undefined): WorkspaceDefinition {
   if (!definition) throw workspaceNotFoundError(name)
-  // SAFETY: Registry normalization establishes the asserted Workspace definition contract.
+  // SAFETY: Workspace agent definitions attach their workspace option under __vitehubWorkspaceAgentOptions.
   const workspaceAgentOptions = (definition as { __vitehubWorkspaceAgentOptions?: { workspace?: string | WorkspaceDefinitionInput } }).__vitehubWorkspaceAgentOptions
   if (workspaceAgentOptions?.workspace) {
     const injectedWorkspace = pickWorkspaceFields(definition)

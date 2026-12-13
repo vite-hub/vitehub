@@ -27,14 +27,14 @@ Components that use one name share one store. It stops when the last of them unm
 
 | Field | What it holds |
 | --- | --- |
-| `rows` | The rows from the server, with the writes that wait applied on top. New rows come last. |
-| `status` | `idle` on the server and until the stored rows are read, so a server-rendered page hydrates without a mismatch. Then `loading` until the first pull, and `ready`. A snapshot in pages stays `loading` until its last page is in. `offline` when the network failed, `error` when the server refused the caller or failed. |
-| `complete` | `true` once the store holds a complete snapshot from the server. It stays `true` offline, after an error and after a reload, and is `false` while a snapshot in pages is not done, also after a reload between two pages. Use it to tell "has every row" apart from "has some rows". |
-| `error` | The error of the last pull or push, with its `code`. `null` after a success. |
-| `queued` | The number of writes of the signed-in account that the server did not confirm yet. |
-| `failures` | Refused writes, oldest first. Each has `key`, `mutation`, and `error`. |
-| `persisted` | `true` when the rows and the queue are in IndexedDB. |
-| `live` | `true` while the live stream of this tab is open for this table or subset. It is `false` while the stream opens again, such as after it ended or a store joined. See [Live changes](#live-changes). |
+| `rows` | Server rows with queued writes applied on top. New rows appear last. |
+| `status` | `idle` on the server and until cached rows load, avoiding hydration mismatches. Switches to `loading` until the first pull (or final snapshot page) completes, then `ready`. Shows `offline` on network failure and `error` when the server rejects or fails. |
+| `complete` | `true` once the store holds a full snapshot. Stays `true` offline, after errors, and across reloads; stays `false` until paginated snapshots finish. Use it to distinguish partial data from a complete snapshot. |
+| `error` | Last pull or push error with its `code`, or `null` after success. |
+| `queued` | Count of unconfirmed writes for the signed-in account. |
+| `failures` | Rejected writes, oldest first. Each entry has `key`, `mutation`, and `error`. |
+| `persisted` | `true` when rows and the queue live in IndexedDB. |
+| `live` | `true` while this tab's live stream is open for this table or subset; `false` while reconnecting. See [Live changes](#live-changes). |
 
 | Method | Does |
 | --- | --- |
@@ -76,9 +76,9 @@ catch (error) {
 }
 ```
 
-`SyncError` comes from `vite-hub/sync/client`. A write that waits for the network does not throw. It stays in the queue until it is sent.
+`SyncError` comes from `vite-hub/sync/client`. Writes waiting on the network do not throw; they stay queued until sent.
 
-Writes that you make in one tick go out in one push. When you change a row two times in one tick, the two updates become one, and the later value wins. An update in a later tick is a new write, also while offline, and the server applies the updates in order. So a retry never sends old values again over newer ones.
+Writes made in the same tick batch into one push, and multiple updates to one row merge with the latest value winning. Updates in later ticks stay separate and apply in order, even offline, so retries never overwrite newer values.
 
 ## Pending rows
 
@@ -158,12 +158,12 @@ const todos = useSync('todos', {
 })
 ```
 
-- `local` has `get`, `insert`, `update`, and `delete`, over the rows with the writes that wait, and `sync(name)` for the stores of another name (see below).
-- The function runs again each time the rows change, until the server answers. Keep it pure: no requests, no random values, no clock.
-- An `insert()` without a key gets a key from the id of the call, so it keeps that key each time the function runs. To make the server use the same key, make the id in the browser and pass it in `args`: `todos.actions.add({ id: crypto.randomUUID(), title })`.
-- When the server rejects the action, the optimistic change goes away, the call rejects with a `SyncError`, and the action goes to `failures`. Use `retry()` to call it again. If the action called `refuse(message)`, the error code is `SYNC_ACTION_REFUSED` and the error carries that message. See [Server action rules](/docs/sync/server-api#actions) for thrown errors and rejected writes.
-- An error in the optimistic function shows in the console. The action still goes to the server.
-- The call resolves with the result also when another tab of the app sends the action. That tab keeps the result in IndexedDB until the calling tab reads it, or for 10 minutes.
+- `local` exposes `get`, `insert`, `update`, and `delete` over rows with pending writes applied, plus `sync(name)` for other stores.
+- Optimistic functions re-run whenever rows change until the server responds. Keep them pure: no network calls, randomness, or clocks.
+- An `insert()` without a key derives a stable key from the call id. To share the same key with the server, generate it in the browser and pass it in `args`: `todos.actions.add({ id: crypto.randomUUID(), title })`.
+- If the server rejects the action, the optimistic change rolls back, the promise rejects with `SyncError`, and the action moves to `failures` (use `retry()` to re-send). Actions calling `refuse(message)` return `SYNC_ACTION_REFUSED` with that message. See [Server action rules](/docs/sync/server-api#actions).
+- Errors inside the optimistic function log to the console while the action still runs on the server.
+- The promise resolves even when another tab sends the action; that tab keeps the result in IndexedDB until read or for 10 minutes.
 
 When the server action writes another definition with `sync(name)`, the optimistic function can change the open stores of that name with `local.sync(name)`:
 

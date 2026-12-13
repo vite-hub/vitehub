@@ -13,7 +13,7 @@ Create a Slack app with the `app_mentions:read`, `chat:write`, and history scope
 
 A [Slack app](https://api.slack.com/start) with a bot user gets events from the [Events API](https://api.slack.com/apis/events-api). Slack sends each event as a signed HTTPS `POST` to your Request URL.
 
-In ViteHub, the bot is a [Channel](/docs/agents/channels) of an Agent: a way for messages to reach it. `slack()` connects a [Chat SDK](https://chat-sdk.dev) Slack adapter to the Agent webhook route. The adapter checks the signature, answers Slack's URL check, and reads the message. Each accepted message starts one Agent run (Invocation), and ViteHub posts the answer in the thread.
+In ViteHub, the bot is a [Channel](/docs/channels/agent-channels) of an Agent: a way for messages to reach it. `slack()` connects a [Chat SDK](https://chat-sdk.dev) Slack adapter to the Agent webhook route. The adapter checks the signature, answers Slack's URL check, and reads the message. Each accepted message starts one Agent run (Invocation), and ViteHub posts the answer in the thread.
 
 Unlike `discord()` and `telegram()`, `slack()` does not build the adapter or read credentials. You pass the adapter, and it reads the Slack token and signing secret.
 
@@ -300,7 +300,7 @@ See [Deploy the same Agent on Cloudflare and Vercel](/docs/guides/deploy-agent-c
 
 ## Limits
 
-- **Mentions.** In a direct message, the bot answers every message. In a channel, it answers only messages that mention it. To also answer replies in that thread without a mention, set `messages: { replyToSubscribedThreads: true }`. Slack sends those replies only with the `message.channels`, `message.groups`, or `message.mpim` events. Read [Answer replies in subscribed threads](/docs/agents/channel-messages#answer-replies-in-subscribed-threads).
+- **Mentions.** In a direct message, the bot answers every message. In a channel, it answers only messages that mention it. To also answer replies in that thread without a mention, set `messages: { replyToSubscribedThreads: true }`. Slack sends those replies only with the `message.channels`, `message.groups`, or `message.mpim` events. Read [Answer replies in subscribed threads](/docs/channels/messages#answer-replies-in-subscribed-threads).
 - **Other bots.** ViteHub ignores messages from other bots. Set `messages: { allowBots: true }` to change this.
 - **Allowed users.** The `access()` allow-list checks provider-derived invoker IDs. It does not authenticate a user with your app. A Slack member ID alone is not a trusted application identity. Before the Agent reads private data, authenticate the user with your app and resolve a trusted [Invoker](/docs/agents/trusted-invokers).
 - **One workspace.** This setup uses one bot token for one workspace. For an app that many workspaces install, configure OAuth in the Chat SDK adapter. Read the [Slack adapter docs](https://chat-sdk.dev/adapters/official/slack).
@@ -309,7 +309,7 @@ See [Deploy the same Agent on Cloudflare and Vercel](/docs/guides/deploy-agent-c
 
 ## Next steps
 
-- [Agent Channels](/docs/agents/channels): admission, delivery, attachments, and Channel instructions.
+- [Agent Channels](/docs/channels/agent-channels): admission, delivery, attachments, and Channel instructions.
 - [Trusted Invokers](/docs/agents/trusted-invokers): pass a trusted identity to the Agent.
 - [Learn to build with Agents](/docs/agents/get-started): add tools and Workspaces to the same Agent.
 - [Build an AI Discord bot](/docs/guides/discord-ai-bot) and [Build an AI Telegram bot](/docs/guides/telegram-ai-bot) with the same Agent file.

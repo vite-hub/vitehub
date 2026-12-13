@@ -6,6 +6,13 @@ describe("parseDuration()", () => {
   it.each([
     ["250ms", 250],
     ["1.5s", 1_500],
+    [".5s", 500],
+    ["1.s", 1_000],
+    ["+1s", 1_000],
+    ["+.5s", 500],
+    ["1e3ms", 1_000],
+    ["1e3s", 1_000_000],
+    ["1.5e-2s", 15],
     ["2.007 seconds", 2_007],
     ["4.15m", 249_000],
     ["2.175m", 130_500],
@@ -17,15 +24,22 @@ describe("parseDuration()", () => {
     ["1 day", 86_400_000],
     ["2w", 1_209_600_000],
     ["0s", 0],
+    ["0e999999999s", 0],
   ] as const)("reads %j as %d milliseconds", (value, milliseconds) => {
     expect(parseDuration(value)).toBe(milliseconds)
+  })
+
+  it("rounds fractional scientific-notation durations up with ceil without overflowing exponents", () => {
+    expect(parseDuration(".5ms", undefined, "ceil")).toBe(1)
+    expect(parseDuration("1e-400s", undefined, "ceil")).toBe(1)
+    expect(parseDuration("1e-400s")).toBe(0)
   })
 
   it("ignores the case of the unit and space around the value", () => {
     expect(parseDuration(" 2 Hours " as never)).toBe(7_200_000)
   })
 
-  it.each(["-1s", "soon", "10", "1 month", "1 constructor", "", "1e3s", `${"9".repeat(400)}s`])("rejects %j with RUNTIME_DURATION_INVALID", (value) => {
+  it.each(["-1s", "soon", "10", "1 month", "1 constructor", "", ".s", "+s", "1e+s", "1e400s", `${"9".repeat(400)}s`])("rejects %j with RUNTIME_DURATION_INVALID", (value) => {
     expect(() => parseDuration(value as never)).toThrow(expect.objectContaining({ code: "RUNTIME_DURATION_INVALID" }))
   })
 

@@ -1,7 +1,0 @@
-{
-  "packages/realtime/src/inspect.ts": 2,
-  "packages/realtime/src/internal/server.ts": 2,
-  "packages/realtime/src/protocol.ts": 3,
-  "packages/realtime/src/request.ts": 1,
-  "packages/realtime/src/vite.ts": 1
-}

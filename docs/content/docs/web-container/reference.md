@@ -52,6 +52,8 @@ Boots a WebContainer, mounts the snapshot and the files, and resolves with a con
 
 The run has `output` (a `ReadableStream<string>` that you read once), `exit` (resolves with the exit code), `text()` (the last 65,536 characters of output after exit), `write(input)` (writes to stdin), and `kill()`.
 
+For `"dev"` runs, `run.previewReady` resolves with `{ url, port }` when that run's preview port is ready. It rejects if the process exits, the container reports an error, or you tear down the container before the preview is ready. Use the new run's `previewReady` after a restart: `container.preview.ready` settles only once per container. For other commands, `run.previewReady` is `undefined`.
+
 ### `checkWebContainerSupport()`
 
 Returns `{ supported: true }`, or `{ supported: false, reason }` when the page is not cross-origin isolated, has no `SharedArrayBuffer`, or is not a browser page.

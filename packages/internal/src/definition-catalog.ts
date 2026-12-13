@@ -5,7 +5,7 @@ import { basename, dirname, relative, resolve } from "pathe"
 
 import { generatedDirSegments } from "./build/paths.ts"
 import { internalErrorDiagnostics } from "./error-diagnostics.ts"
-import { listSourceTreeFiles } from "./source-files.ts"
+import { fileErrorCode, listSourceTreeFiles } from "./source-files.ts"
 
 const sourceFilePattern = /\.(?:c|m)?[jt]sx?$/i
 const declarationFilePattern = /\.d\.(?:c|m)?[jt]sx?$/i
@@ -397,23 +397,28 @@ export function typeModuleSpecifier(typesFile: string, file: string): string {
   return path.startsWith("../") ? path : `./${path}`
 }
 
-/**
- * Writes generated output only when its bytes change. A running dev server watches these files, so an identical
- * rewrite, for example from a CLI command that loads the project, would rebuild it for nothing.
- */
-export function writeFileIfChangedSync(file: string, contents: string): void {
-  if (existsSync(file) && readFileSync(file, "utf8") === contents) return
-  mkdirSync(resolve(file, ".."), { recursive: true })
+/** Returns true after a write. Rewriting identical output would trigger a dev server rebuild. */
+export function writeFileIfChangedSync(file: string, contents: string): boolean {
+  try {
+    if (readFileSync(file, "utf8") === contents) return false
+  }
+  catch (error) {
+    if (fileErrorCode(error) !== "ENOENT") throw error
+    mkdirSync(dirname(file), { recursive: true })
+  }
   writeFileSync(file, contents, "utf8")
+  return true
 }
 
 /** `writeFileIfChangedSync` for async callers. */
-export async function writeFileIfChanged(file: string, contents: string): Promise<void> {
-  const existing = await readFile(file, "utf8").catch(() => undefined)
-  if (existing === contents) {
-    return
+export async function writeFileIfChanged(file: string, contents: string): Promise<boolean> {
+  try {
+    if (await readFile(file, "utf8") === contents) return false
   }
-
-  await mkdir(resolve(file, ".."), { recursive: true })
+  catch (error) {
+    if (fileErrorCode(error) !== "ENOENT") throw error
+    await mkdir(dirname(file), { recursive: true })
+  }
   await writeFile(file, contents, "utf8")
+  return true
 }

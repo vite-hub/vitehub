@@ -21,7 +21,7 @@ vi.mock("@xterm/xterm", () => ({
   },
 }));
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit = vi.fn(); } }));
-vi.mock("../src/playground/download-zip.ts", () => ({ downloadZip: vi.fn() }));
+vi.mock(import("../src/playground/download-zip.ts"), () => ({ downloadZip: vi.fn() }));
 
 const fake = vi.hoisted(() => ({
   boots: [] as { files: Record<string, string>, snapshot: boolean }[],
@@ -359,10 +359,10 @@ describe("Workspace with webContainer()", () => {
     viewport(390);
     const wrapper = mount(Workspace, { global, props: { examples: [kv], runner: runner(), share: false } });
     await flushPromises();
-    const next = { ...kv, files: { ...kv.files, "server/api/health.get.ts": "next step" } };
+    const next = { ...kv, assets: { "asset.bin": new Uint8Array([0, 255]) }, files: { ...kv.files, "server/api/health.get.ts": "next step" } };
     await wrapper.setProps({ examples: [next] });
     await wrapper.findAll("button").find(button => button.text() === "Download files")!.trigger("click");
-    expect(downloadZip).toHaveBeenCalledWith(next.files, next.id);
+    expect(downloadZip).toHaveBeenCalledWith({ ...next.assets, ...next.files }, next.id);
     expect(fake.boots).toHaveLength(0);
     wrapper.unmount();
   });

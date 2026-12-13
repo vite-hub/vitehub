@@ -8,6 +8,7 @@ import { databaseConsoleMcpRecords } from "../../../../src/mcp-client-records.ts
 import { answerConsoleMcpCall, consoleMcpCompletionProject, consoleMcpReplyStatus, readConsoleMcpRequest } from "../../../../src/mcp-client-rpc.ts"
 import { consoleMcpCallbackPath } from "../../../../src/mcp-client-types.ts"
 import { memberConsoleProject } from "../../../../src/projects.ts"
+import { readConsoleRuntimeEnv } from "../../../../src/runtime-env.ts"
 import { consoleSecretProblem, consoleSecretVariable } from "../../../../src/token-box.ts"
 import { allowPrivateProjects, consoleActiveTeamOf, consoleCallerUser, consoleDiagnosticProblem, consoleProblem, consoleTeamCaller, projectIdOf, projectNotFound, spendForwardBudget } from "../../../utils/console.ts"
 
@@ -18,7 +19,7 @@ const withSession = withAuthorization(true, async (request: Request, authorizati
   if (request.headers.get("x-vitehub-console") !== "1" || !request.headers.get("content-type")?.startsWith("application/json")) {
     return consoleProblem(403, "CONSOLE_ACCESS_DENIED", "Send MCP client calls from the Console page, as JSON with the x-vitehub-console header.")
   }
-  const secret = process.env[consoleSecretVariable]
+  const secret = readConsoleRuntimeEnv(consoleSecretVariable, request)
   const problem = consoleSecretProblem(secret)
   if (problem || !secret) return consoleProblem(500, "CONSOLE_SECRET_NOT_CONFIGURED", problem ?? "")
   const text = await readConsoleMcpRequest(request)

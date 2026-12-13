@@ -3,6 +3,7 @@ import { generateKeyPairSync } from "node:crypto"
 import { ForgeNetworkError, ForgeTimeoutError } from "forges"
 import { describe, expect, it, vi } from "vitest"
 
+import type { ForgeCachedResponse, ForgeResponseCache } from "../src/index.ts"
 import { conditionalFetch, forgeMemoryCache, forgeProvider, useForge } from "../src/index.ts"
 
 interface Resource { body: unknown, etag: string, link?: string }
@@ -34,6 +35,16 @@ function fakeGitHub(resources: Record<string, Resource>) {
     })
   }
   return { calls, fetch, charged: () => calls.filter(call => call.status !== 304).length }
+}
+
+function copyingCache() {
+  const entries = new Map<string, ForgeCachedResponse>()
+  const cache: ForgeResponseCache = {
+    get: key => structuredClone(entries.get(key)),
+    set: (key, value) => void entries.set(key, structuredClone(value)),
+    delete: key => void entries.delete(key),
+  }
+  return { cache, entries }
 }
 
 function privateKey() {
@@ -141,6 +152,72 @@ describe("conditional Forge requests", () => {
     await expect(readAll(await forgeProvider(connection), "/repos/acme/web/issues/1/comments?per_page=2")).resolves.toEqual([{ id: 1 }, { id: 2 }, { id: 3 }])
 
     expect(github.calls.map(call => [call.ifNoneMatch, call.status])).toEqual([[null, 200], [null, 200], ["\"p1\"", 304], ["\"p2\"", 304]])
+  })
+
+  it.each([["memory", forgeMemoryCache], ["copying", () => copyingCache().cache]] as const)("keeps the validator and headers of the latest 304 in a %s cache", async (_name, createCache) => {
+    const url = "https://api.github.com/repos/acme/web/issues"
+    const replies = [
+      new Response("[1]", { headers: { "content-type": "application/json", etag: "\"one\"", link: "<page2>; rel=\"next\"" } }),
+      new Response(null, { status: 304, headers: { etag: "W/\"one\"", link: "<page3>; rel=\"next\"", "last-modified": "Thu, 01 Jan 2026 10:00:00 GMT", "x-test": "temporary", "content-length": "0" } }),
+      new Response(null, { status: 304 }),
+    ]
+    const validators: (string | null)[] = []
+    const read = conditionalFetch(async (_input, init) => {
+      validators.push(new Headers(init?.headers).get("if-none-match"))
+      return replies.shift()!
+    }, { cache: createCache() })
+
+    const responses = []
+    for (let pass = 0; pass < 3; pass++) {
+      const response = await read(url, { headers: { authorization: "Bearer token" } })
+      expect(await response.json()).toEqual([1])
+      responses.push(response.headers)
+    }
+
+    expect(validators).toEqual([null, "\"one\"", "W/\"one\""])
+    expect(responses.map(headers => [headers.get("link"), headers.get("last-modified"), headers.get("x-test"), headers.has("content-length")])).toEqual([
+      ["<page2>; rel=\"next\"", null, null, false],
+      ["<page3>; rel=\"next\"", "Thu, 01 Jan 2026 10:00:00 GMT", "temporary", false],
+      ["<page3>; rel=\"next\"", "Thu, 01 Jan 2026 10:00:00 GMT", null, false],
+    ])
+  })
+
+  it("does not let a late 304 replace a newer entry or restore an evicted one", async () => {
+    const url = "https://api.github.com/repos/acme/web/issues"
+    const init = { headers: { authorization: "Bearer token" } }
+    const json = (n: number) => Response.json([n], { headers: { etag: `"v${n}"`, link: `page${n}` } })
+    const late = () => {
+      let resolve!: (response: Response) => void
+      const promise = new Promise<Response>((done) => { resolve = done })
+      return { promise, resume: () => resolve(new Response(null, { status: 304, headers: { etag: "W/\"v1\"", link: "page3" } })) }
+    }
+    const newer = late()
+    const evicted = late()
+    const replies: (Response | Promise<Response>)[] = [json(1), newer.promise, json(2), new Response(null, { status: 304 }), json(1), evicted.promise]
+    const validators: (string | null)[] = []
+    const { cache, entries } = copyingCache()
+    const read = conditionalFetch(async (_input, options) => {
+      validators.push(new Headers(options?.headers).get("if-none-match"))
+      return await replies.shift()!
+    }, { cache })
+
+    expect(await (await read(url, init)).json()).toEqual([1])
+    const pending = read(url, init)
+    expect(await (await read(url, init)).json()).toEqual([2])
+    newer.resume()
+    expect(await (await pending).json()).toEqual([1])
+    const fresh = await read(url, init)
+    expect(await fresh.json()).toEqual([2])
+    expect(fresh.headers.get("link")).toBe("page2")
+    expect(validators).toEqual([null, "\"v1\"", "\"v1\"", "\"v2\""])
+
+    entries.clear()
+    expect(await (await read(url, init)).json()).toEqual([1])
+    const afterEviction = read(url, init)
+    entries.clear()
+    evicted.resume()
+    expect(await (await afterEviction).json()).toEqual([1])
+    expect(entries.size).toBe(0)
   })
 
   it("shares entries across tokens of one identity, not across identities", async () => {

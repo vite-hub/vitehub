@@ -262,7 +262,7 @@ export async function askOnce(prompt: string, options: AskOptions<AskSchema | un
   try {
     result = await generateText({
       abortSignal: options.signal,
-      // SAFETY: The public structural type accepts AI SDK models without importing the optional SDK in declarations.
+      // SAFETY: The structural model parameter matches LanguageModel at the AI SDK call boundary.
       model: model as LanguageModel,
       // SAFETY: `checkSchema()` proved a Standard Schema with JSON Schema conversion, which the AI SDK reads itself.
       ...(schema === undefined ? {} : { output: Output.object({ schema: schema as never }) }),

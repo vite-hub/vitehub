@@ -213,7 +213,7 @@ export interface BlobDriverStream {
 }
 
 export interface BlobDriverAdapter<TOptions> {
-  /** What the driver can do. Without it, ViteHub reads it from the methods that the driver has. */
+  /** What the driver can do. Without it, ViteHub infers flags from methods, but `nativeRange` defaults to `false`. */
   readonly capabilities?: BlobCapabilities
   checkHealth?(): Promise<void>
   /** Canonical identity for drivers that resolve pathname aliases. */

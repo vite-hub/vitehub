@@ -42,6 +42,8 @@ describe("Comments error unions", () => {
     expectTypeOf(listError?.code).toEqualTypeOf<"COMMENTS_NOT_INSTALLED" | "COMMENTS_INVALID_INPUT" | undefined>()
     const [replyError] = await comments.reply("t", { body: "", author: { id: "a", name: "A" } })
     expectTypeOf(replyError?.code).toEqualTypeOf<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND" | "COMMENTS_INVALID_INPUT" | "COMMENTS_RESOLVED" | undefined>()
+    const [resolveError] = await comments.resolve("t", { by: { id: "a" }, ifUpdatedAt: 123 })
+    expectTypeOf(resolveError?.code).toEqualTypeOf<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND" | "COMMENTS_THREAD_CHANGED" | undefined>()
     const [getError, thread] = await comments.get("t")
     if (!getError) expectTypeOf(thread.status).toEqualTypeOf<"open" | "resolved">()
     expectTypeOf<"COMMENTS_FIELD_LOCKED">().toExtend<CommentsErrorCode>()

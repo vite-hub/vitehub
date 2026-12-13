@@ -13,6 +13,12 @@ The tables list the state on 2026-12-10.
 
 The upstream issue or pull request is still open.
 
+### Vue Router
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/compress/src/vue.ts` | `replaceEncodedRoute` | [Vue Router's navigation implementation](https://github.com/vuejs/router/blob/v5.5.1/packages/router/src/router.ts) | `router.replace(string)` keeps the encoded fragment in `fullPath` and browser history, as `router.push(string)` does. |
+
 ### stackblitz/webcontainer-core
 
 | File | Symbol | Upstream | Remove when |
@@ -38,6 +44,7 @@ The upstream issue or pull request is still open.
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
 | `packages/blob/src/drivers/netlify-blobs.ts` | `createListPageFetcher` | [primitives#859](https://github.com/netlify/primitives/issues/859) | `store.list()` returns `size` and `last_modified`. Then the driver does not need to read the list endpoint and fetch metadata for each key. |
+| `packages/blob/src/drivers/netlify-blobs.ts` | `createDriver` (`responseTypes`) | SDK stream results expose the body and object metadata, but not the HTTP content type. | `store.getWithMetadata()` exposes the response content type in stream mode. |
 
 ### netlify/async-workloads
 
@@ -76,6 +83,7 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
 | `packages/presets/src/github/auto-merge.ts` | `requestAutoMerge` (the `enablePullRequestAutoMerge` GraphQL call) | [forges#298](https://github.com/made-in-common/forges/issues/298) | forges can enable native auto-merge on GitHub. |
+| `packages/presets/src/babysitter/github-rest.ts` | `readPulls` (the pull requests query by head or base branch) | [forges#299](https://github.com/made-in-common/forges/issues/299) | forges can filter pull requests by head and base branch. |
 | `packages/presets/src/babysitter/server.ts` | `markDraftReady` (the `markPullRequestReadyForReview` GraphQL call) | [forges#300](https://github.com/made-in-common/forges/issues/300) | forges has a ready-for-review operation. |
 | `packages/presets/src/babysitter/ci-recovery.ts` | `rerunFailedActions` (the `rerun` request for a cancelled run) | [forges#301](https://github.com/made-in-common/forges/issues/301) | forges can rerun a whole CI run. |
 | `packages/presets/src/babysitter/server.ts` | `retestMissingRequiredChecks` (the `rerun` request for each run) | [forges#301](https://github.com/made-in-common/forges/issues/301) | forges can rerun a whole CI run. |
@@ -108,6 +116,13 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | --- | --- | --- | --- |
 | `packages/database/src/nuxt.ts` | `hubDatabase` | [`defineVitestProject` config discovery](https://github.com/nuxt/test-utils/blob/v4.4.0/src/config.ts) | Nuxt Test Utils stops calling `nitro:config` for config discovery, or provides a public flag to tell discovery from a build. |
 
+### onmax/comark-ui
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/docs/src/nuxt.ts` | `optionalKatexPlugin` | Not reported (`comark-mathml` 0.14.6 minifies `const KATEX = "katex"` into `` import(/* @vite-ignore */ `katex`) ``, so Rolldown fails when `katex` is not installed). | The lowest supported `comark-ui` depends on a `comark-mathml` release that keeps the optional `katex` import opaque to Rolldown. |
+| `patches/comark-ui@0.14.6.patch` | `comark-ui/vue/plugins` | Comark UI 0.14.6 exposes lazy Vue components but no matching parser-only preset. | Comark UI ships a parser-only preset for its lazy Vue components. |
+
 ## Upstream closed, remove after the fix is in the lowest supported version
 
 The upstream work is finished or replaced. Check the lowest supported version of the dependency, as the rules above say.
@@ -125,7 +140,7 @@ The latest Nitro release is `v3.0.261103-rc` (2026-11-03). It is older than ever
 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
-| `packages/agent/src/vite.ts` | `resolveWorkerPackageAliases` | [pkce-challenge#50](https://github.com/crouchcd/pkce-challenge/pull/50) (merged 2026-07-30) | The lowest supported `@ai-sdk/mcp` depends on `pkce-challenge` 6.0.1 or newer, which has a `workerd` export. `pkce-challenge` 6.0.1 is released, but `@ai-sdk/mcp` 2.0.114 still depends on `^5.0.1`, and ViteHub pins `@ai-sdk/mcp` `2.0.103`. |
+| `packages/agent/src/vite.ts` | `resolveWorkerPackageAliases` | [pkce-challenge#50](https://github.com/crouchcd/pkce-challenge/pull/50) (merged 2026-07-30) | The lowest supported `@ai-sdk/mcp` depends on `pkce-challenge` 6.0.1 or newer, which has a `workerd` export. `pkce-challenge` 6.0.1 is released, but `@ai-sdk/mcp` 2.0.114 still depends on `^5.0.1`, and ViteHub pins `@ai-sdk/mcp` `2.0.114`. |
 
 ### nuxt/ui
 
@@ -144,6 +159,12 @@ The latest Nitro release is `v3.0.261103-rc` (2026-11-03). It is older than ever
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
 | `packages/vite-hub/src/nuxt.ts` | `viteHubNuxtModule` (the `nitro:config` hook that deletes `alias.h3`) | [mcp-toolkit#416](https://github.com/nuxt-modules/mcp-toolkit/pull/416) was closed as a duplicate, not merged. [mcp-toolkit#418](https://github.com/nuxt-modules/mcp-toolkit/pull/418) fixed the same bug (merged 2026-11-19). | The lowest supported `@nuxtjs/mcp-toolkit` is 0.24.4 (2026-11-25) or newer. ViteHub declares no range for this module, so older versions can still be installed. Set a range first, or keep the hook. |
+
+### electric-sql/pglite
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/kv/src/runtime/database.ts` | `queryText` | `@electric-sql/pglite` 0.6.3 (fixes `TextDecoder("utf-8")` stripping leading UTF-8 BOMs in PGlite 0.5) | The lowest supported `@electric-sql/pglite` is 0.6.3 or newer. Staying on `^0.5.17` keeps existing file-backed PGlite 0.5 databases readable. |
 
 ## Kept on purpose
 

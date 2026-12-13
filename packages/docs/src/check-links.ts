@@ -129,7 +129,14 @@ export function checkDocsLinks(options: DocsLinkCheckOptions): { pages: number }
     pages++;
     const page = document(file);
     const pageUrl = new URL(path, origin);
-    const base = page.base ? new URL(page.base, pageUrl) : pageUrl;
+    let base = pageUrl;
+    if (page.base) {
+      try {
+        base = new URL(page.base, pageUrl);
+      } catch {
+        problems.add(`${path} has an invalid base URL: ${page.base}`);
+      }
+    }
     for (const link of page.links) {
       let url: URL;
       try {

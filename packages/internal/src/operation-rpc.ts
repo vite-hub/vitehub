@@ -1,13 +1,10 @@
-import { createBirpc } from "birpc"
-
 import { invariant } from "./invariant.ts"
 
 import { isRecord } from "./object.ts"
 
 import type { OperationFailure } from "./operations.ts"
 
-/** Path of the operation RPC under the app. Dev servers and deployed apps serve it the same way, one birpc call per POST. */
-export const operationRpcPath = "/_vitehub/rpc"
+export { operationRpcPath } from "./operation-rpc-path.ts"
 
 /**
  * One operation call as a birpc request message. `m` names the operation, `a` holds its input or nothing, and `i` is
@@ -104,6 +101,7 @@ export interface OperationRpcServer<Operation> {
  * up on a plain object and call `toString` or `constructor` from its prototype.
  */
 export async function answerOperationRpc<Operation>(call: OperationRpcCall, server: OperationRpcServer<Operation>): Promise<OperationRpcReply> {
+  const { createBirpc } = await import("birpc")
   let receive: ((message: OperationRpcCall) => unknown) | undefined
   let posted: { i: string, r?: unknown, e?: unknown } | undefined
   let resolved = false
@@ -144,6 +142,7 @@ export async function answerOperationRpc<Operation>(call: OperationRpcCall, serv
  * JSON message and returns the parsed answer; its own failures, such as a network error or an abort, reject.
  */
 export async function callOperationRpc<Answer extends OperationRpcAnswer>(name: string, input: unknown, send: (body: string) => Promise<Answer>): Promise<OperationRpcOutcome<Answer>> {
+  const { createBirpc } = await import("birpc")
   let receive: ((message: OperationRpcReply) => unknown) | undefined
   let answer: Answer | undefined
   const notReply = new Error("The answer is not a reply to the operation call.")

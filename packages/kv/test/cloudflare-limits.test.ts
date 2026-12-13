@@ -76,7 +76,7 @@ describe("Cloudflare KV limits", () => {
     expect(setError).toMatchObject({
       code: "KV_KEY_TOO_LONG",
       docs: "https://vitehub.dev/docs/kv/diagnostics/kv_key_too_long",
-      why: "The key is 513 bytes in UTF-8. Cloudflare KV accepts keys of at most 512 bytes.",
+      why: "The key is 513 bytes in UTF-8. KV accepts keys of at most 512 bytes.",
     })
     expect(puts).toEqual([])
 
@@ -210,11 +210,14 @@ describe("Cloudflare KV limits", () => {
     expect(puts).toEqual([])
   })
 
-  it("keeps local stores without a host unchanged", async () => {
+  it("enforces the 512-byte key limit on local stores without enforcing Cloudflare value or TTL limits", async () => {
     process.env.VITEHUB_HOST = "local"
     const { kv } = await import("../src/runtime/storage.ts")
 
-    const [error] = await kv.set("k".repeat(513), "value", { ttl: "1s" })
-    expect(error).toBeUndefined()
+    const [tooLong] = await kv.set("k".repeat(513), "value", { ttl: "1s" })
+    expect(tooLong?.code).toBe("KV_KEY_TOO_LONG")
+
+    const [fits] = await kv.set("k".repeat(512), "value", { ttl: "1s" })
+    expect(fits).toBeUndefined()
   })
 })

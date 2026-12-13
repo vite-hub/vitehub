@@ -60,7 +60,7 @@ describe("types", () => {
     void kv.get("settings", { type: "json" })
     // @ts-expect-error Driver options no longer pass through `get()`.
     void kv.get("settings", { type: "text", encoding: "utf8" })
-    expectTypeOf(kv.getAndDelete("code", { type: "text" })).toEqualTypeOf<Promise<Result<string | null, "KV_INVALID_KEY" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">>>()
+    expectTypeOf(kv.getAndDelete("code", { type: "text" })).toEqualTypeOf<Promise<Result<string | null, "KV_INVALID_KEY" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">>>()
     // @ts-expect-error getAndDelete() converts only to text.
     void kv.getAndDelete("code", { type: "bytes" })
   })
@@ -71,13 +71,13 @@ describe("types", () => {
     expectTypeOf(kv.get("a")).toEqualTypeOf<Promise<Result<unknown, KVGetErrorCode>>>()
     expectTypeOf(kv.getAndDelete("a")).toEqualTypeOf<Promise<Result<unknown, KVGetAndDeleteErrorCode>>>()
     expectTypeOf(kv.has).returns.toEqualTypeOf<Promise<Result<boolean, "KV_INVALID_KEY" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED">>>()
-    expectTypeOf(kv.increment).returns.toEqualTypeOf<Promise<Result<number, "KV_INVALID_KEY" | "KV_INVALID_OPTION" | "KV_INVALID_TTL" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">>>()
+    expectTypeOf(kv.increment).returns.toEqualTypeOf<Promise<Result<number, "KV_INVALID_KEY" | "KV_INVALID_OPTION" | "KV_INVALID_TTL" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">>>()
     // @ts-expect-error `keys()` is gone: `list({ prefix })` reads every key without a `limit`.
     void kv.keys
     expectTypeOf(kv.list).parameter(0).toEqualTypeOf<KVListOptions | undefined>()
     expectTypeOf(kv.clear).parameter(0).toEqualTypeOf<KVClearOptions | undefined>()
     expectTypeOf(kv.list).returns.toEqualTypeOf<Promise<Result<KVListPage, "KV_INVALID_CURSOR" | "KV_INVALID_LIMIT" | "KV_OPERATION_FAILED">>>()
-    expectTypeOf(kv.setIfAbsent<string>).returns.toEqualTypeOf<Promise<Result<boolean, "KV_INVALID_KEY" | "KV_INVALID_OPTION" | "KV_INVALID_TTL" | "KV_INVALID_VALUE" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">>>()
+    expectTypeOf(kv.setIfAbsent<string>).returns.toEqualTypeOf<Promise<Result<boolean, "KV_INVALID_KEY" | "KV_INVALID_OPTION" | "KV_INVALID_TTL" | "KV_INVALID_VALUE" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">>>()
     expectTypeOf(kv.setIfAbsent<string>).parameter(2).toEqualTypeOf<KVSetOptions | undefined>()
     expectTypeOf(kv.set<string>).parameter(2).toEqualTypeOf<KVWriteOptions | undefined>()
     expectTypeOf(kv.ttl).returns.toEqualTypeOf<Promise<Result<KVExpiry | null, "KV_INVALID_KEY" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">>>()
@@ -106,7 +106,7 @@ describe("types", () => {
 
     const [incrementError] = await kv.increment("attempts", { ttl: "1m" })
     if (incrementError) {
-      expectTypeOf(incrementError.code).toEqualTypeOf<"KV_INVALID_KEY" | "KV_INVALID_OPTION" | "KV_INVALID_TTL" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">()
+      expectTypeOf(incrementError.code).toEqualTypeOf<"KV_INVALID_KEY" | "KV_INVALID_OPTION" | "KV_INVALID_TTL" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">()
       // @ts-expect-error `increment()` never returns a cursor error.
       void (incrementError.code === "KV_INVALID_CURSOR")
     }

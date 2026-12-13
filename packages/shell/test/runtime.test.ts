@@ -774,6 +774,23 @@ describe("@vite-hub/shell just-bash runtime", () => {
     await expect(unwrap(runtime.exec("rg orders models"))).resolves.toMatchObject({ exitCode: 0, stdout: "models/orders.sql:1:select * from orders\n" })
   })
 
+  it.each([
+    { maxOutputLength: undefined, stdout: "# Docs\n" },
+    { maxOutputLength: Number.POSITIVE_INFINITY, stdout: "# Docs\n" },
+    { maxOutputLength: Number.NaN, stdout: "\n[output truncated to 0 characters]\n" },
+    { maxOutputLength: -1, stdout: "\n[output truncated to 0 characters]\n" },
+    { maxOutputLength: 4.9, stdout: "# Do\n[output truncated to 4 characters]\n" },
+  ])("bounds workspace inspection output with max output length $maxOutputLength", async ({ maxOutputLength, stdout }) => {
+    const workspace = new MemoryWorkspace({ "README.md": "# Docs\n" })
+
+    await expect(runWorkspaceInspectionCommand(workspace, "cat README.md", {
+      commands: ["cat"],
+      cwd: workspaceMountPoint,
+      fs: createReadonlyWorkspaceFs(workspace),
+      maxOutputLength,
+    })).resolves.toMatchObject({ exitCode: 0, stdout })
+  })
+
   it("rejects broad root searches before they can time out", async () => {
     const workspace = new MemoryWorkspace({
       "README.md": "# Docs\n",
@@ -951,6 +968,35 @@ describe("@vite-hub/shell just-bash runtime", () => {
     expect(fs.getAllPaths()).toEqual(["/workspace", "/workspace/first.md", "/workspace/second.md"])
   })
 
+  it("rebuilds the incremental index after a failed refresh", async () => {
+    const workspace = new MemoryWorkspace({ "old.md": "old" })
+    const fs = createWritableWorkspaceFs(workspace, { incrementalPathIndex: true })
+    await fs.writeFile("/workspace/first.md", "first")
+    vi.spyOn(workspace, "list").mockRejectedValueOnce(new Error("listing failed"))
+    await expect(fs.rm("/workspace/old.md")).rejects.toThrow("listing failed")
+    await fs.writeFile("/workspace/second.md", "second")
+    expect(fs.getAllPaths()).toEqual(["/workspace", "/workspace/first.md", "/workspace/second.md"])
+  })
+
+  it("updates the path index incrementally across serial writes and appends without re-listing", async () => {
+    const workspace = new MemoryWorkspace({ "seed/existing.txt": "hello" })
+    const listSpy = vi.spyOn(workspace, "list")
+    const fs = createWritableWorkspaceFs(workspace, { incrementalPathIndex: true })
+    for (let index = 0; index < 100; index++) {
+      await fs.writeFile(`/workspace/logs/dir-${index % 10}/file-${index}.txt`, `line ${index}\n`)
+    }
+    await fs.appendFile("/workspace/logs/dir-0/file-0.txt", "extra\n")
+    await fs.appendFile("/workspace/notes/new.txt", "created\n")
+    await fs.mkdir("/workspace/drafts/empty", { recursive: true })
+    expect(listSpy).toHaveBeenCalledTimes(1)
+    const expectedEntries = await workspace.list("", { recursive: true })
+    const expectedPaths = [
+      "/workspace",
+      ...expectedEntries.map(entry => `/workspace/${entry.path}`).sort((left, right) => left.localeCompare(right)),
+    ]
+    expect(fs.getAllPaths()).toEqual(expectedPaths)
+  })
+
   it("exposes writable filesystem adapters", async () => {
     const workspace = new MemoryWorkspace({
       "README.md": "# Docs\n",
@@ -1065,8 +1111,6 @@ describe("@vite-hub/shell just-bash runtime", () => {
     { encoding: "utf-8", content: "\u0080é" },
     { encoding: "binary", content: "\u0000\u0080\u00ff" },
     { encoding: "latin1", content: "\u0000\u0080\u00ff" },
-    { encoding: "binary", content: "🙂" },
-    { encoding: "latin1", content: "🙂" },
     { encoding: "binary", content: "x".repeat(65536) + "🙂" },
     { encoding: "latin1", content: "x".repeat(65536) + "🙂" },
     { encoding: "hex", content: "0080ff" },

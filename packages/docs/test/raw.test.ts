@@ -1135,4 +1135,10 @@ describe("toRawMarkdown", () => {
     expect(raw).toContain("- [Nested card](https://vitehub.dev/docs/nested-card)")
     expect(raw).not.toMatch(/<u-|<table/)
   })
+
+  it("strips empty frontmatter blocks with LF and CRLF line endings while keeping populated frontmatter working", () => {
+    expect(convert("---\n---\n# Heading\nBody.")).toBe("# Heading\nBody.\n")
+    expect(convert("---\r\n---\r\n# Heading\r\nBody.")).toBe("# Heading\nBody.\n")
+    expect(convert("---\ntitle: Guide\n---\nBody.")).toBe("# Guide\n\nBody.\n")
+  })
 })

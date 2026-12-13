@@ -14,6 +14,7 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { defineComponent, h, ref, Teleport, type Component } from "vue";
 import {
+  CommentCardComposer,
   CommentComposer,
   CommentLayer,
   CommentPanel,
@@ -85,6 +86,32 @@ function keep<T extends VueWrapper>(wrapper: T): T {
   mounted.push(wrapper);
   return wrapper;
 }
+
+describe("CommentCardComposer paste", () => {
+  it("leaves links in the draft and submits replacement text without stale mentions", async () => {
+    const wrapper = keep(mount(CommentCardComposer, {
+      attachTo: document.body,
+      global,
+      props: { defaultValue: "@Ana Ruiz", defaultMentions: [ana.id], people: [ana] },
+    }));
+    const field = wrapper.get("textarea").element;
+    field.select();
+    const paste = (text: string) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", text);
+      const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data });
+      field.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    expect(paste("mailto:help@example.org")).toBe(false);
+    expect(paste("[See the guide](/docs/guide)")).toBe(false);
+    expect(wrapper.emitted("submit")).toBeUndefined();
+    expect(paste(" Replacement ")).toBe(true);
+    await flushPromises();
+    expect(wrapper.emitted("submit")).toEqual([[{ body: "Replacement", files: [], mentions: [] }]]);
+  });
+});
 
 function withState(child: () => ReturnType<typeof h>, comments = client()) {
   return defineComponent({
@@ -158,6 +185,27 @@ describe("composer mentions", () => {
     await flushPromises();
     expect(field.element).toHaveProperty("value", "Hi @Sofía Benítez ");
     expect(wrapper.findComponent(CommentComposer).emitted("update:mentions")?.at(-1)).toEqual([["sofia"]]);
+  });
+
+  it.each([
+    ["@fp", "F.P. Silva"],
+    ["@fp", "F. P. Silva"],
+    ["@p.", "F. P. Silva"],
+    ["@fp", "Dr. F. P. Silva"],
+  ])("completes %s as %s and submits the selected id", async (query, name) => {
+    const reviewer = { id: "reviewer", name };
+    const wrapper = keep(mount(CommentCardComposer, { attachTo: document.body, global, props: { users: async () => [reviewer] } }));
+    const field = wrapper.get("textarea");
+    await field.setValue(query);
+    await flushPromises();
+    expect(wrapper.get("[role=option]").text()).toContain(name);
+    await field.trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(field.element).toHaveProperty("value", `@${name} `);
+    expect(wrapper.emitted("submit")).toBeUndefined();
+    await field.trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(wrapper.emitted("submit")).toEqual([[{ body: `@${name}`, files: [], mentions: ["reviewer"] }]]);
   });
 
   it("never suggests the signed-in user", async () => {
@@ -263,8 +311,8 @@ describe("composer mentions", () => {
   });
 
   it.each([
-    { failed: true, line: "Could not load people.", users: async () => { throw new Error("401") } },
-    { failed: false, line: "No one by that name can be mentioned here.", users: async () => [ben] },
+    { failed: true, line: "Couldn’t load people.", users: async () => { throw new Error("401") } },
+    { failed: false, line: "No matches. You can still send as text.", users: async () => [ben] },
   ])("shows a line that is not an option when the lookup has no one to show (failed: $failed)", async ({ failed, line, users }) => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const wrapper: VueWrapper = keep(mount(CommentComposer, {
@@ -306,6 +354,35 @@ describe("composer mentions", () => {
     expect(wrapper.find("[data-slot=comment-composer-mentions]").exists()).toBe(false);
   });
 
+  it("explains an empty directory on @ and still lets Enter send the text", async () => {
+    const wrapper = keep(mount(CommentCardComposer, { attachTo: document.body, global, props: { users: async () => [] } }));
+    const field = wrapper.get("textarea");
+    await field.setValue("@");
+    await flushPromises();
+    expect(wrapper.get("[role=status]").text()).toBe("No one here to mention yet.");
+    await field.trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(wrapper.emitted("submit")).toEqual([[{ body: "@", files: [], mentions: [] }]]);
+  });
+
+  it("retries a failed lookup without losing the draft or sending the comment", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const users = vi.fn(async () => [ben]).mockRejectedValueOnce(new Error("offline"));
+    const wrapper = keep(mount(CommentCardComposer, { attachTo: document.body, global, props: { users } }));
+    const field = wrapper.get("textarea");
+    await field.setValue("See @be");
+    await flushPromises();
+    const retry = wrapper.get("[role=status] button");
+    expect(retry.text()).toBe("Retry");
+    await retry.trigger("click");
+    await flushPromises();
+    expect(users.mock.calls).toEqual([["be"], ["be"]]);
+    expect(document.activeElement).toBe(field.element);
+    expect(field.element).toHaveProperty("value", "See @be");
+    expect(wrapper.get("[role=option]").text()).toContain("Ben Soto");
+    expect(wrapper.emitted("submit")).toBeUndefined();
+  });
+
   it("renders a mention-empty slot with the query and whether the lookup failed", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const wrapper = keep(mount(CommentComposer, {
@@ -331,7 +408,7 @@ describe("composer attachments", () => {
   const shot = new File(["png"], "shot.png", { type: "image/png" });
   const notes = new File(["text"], "notes.txt", { type: "text/plain" });
 
-  it("revokes previews a moment after a controlled file list is cleared or mutated, and at once on unmount", async () => {
+  it("keeps each removed preview for its own grace period and clears pending previews on unmount", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     onTestFinished(() => { vi.useRealTimers(); });
     const files = ref([shot, notes]);
@@ -341,16 +418,18 @@ describe("composer attachments", () => {
     files.value.splice(0, 1);
     await flushPromises();
     expect(URL.revokeObjectURL).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1000);
-    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(500);
     files.value = [];
     await flushPromises();
-    vi.advanceTimersByTime(1000);
-    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(500);
+    expect(vi.mocked(URL.revokeObjectURL).mock.calls).toEqual([["blob:test/1"]]);
     files.value = [shot];
     await flushPromises();
     expect(URL.createObjectURL).toHaveBeenCalledTimes(3);
     wrapper.unmount();
+    expect(vi.mocked(URL.revokeObjectURL).mock.calls).toEqual([["blob:test/1"], ["blob:test/2"], ["blob:test/3"]]);
+    vi.advanceTimersByTime(1000);
     expect(URL.revokeObjectURL).toHaveBeenCalledTimes(3);
   });
 
@@ -1319,14 +1398,7 @@ describe("agent messages and replies since resolved", () => {
 });
 
 describe("composer layout", () => {
-  afterEach(() => {
-    document.documentElement.style.fontSize = "";
-  });
-
-  async function draftLayer(width = 288) {
-    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
-      return this.getAttribute("data-slot") === "comment-layer-popover" ? width : 0;
-    });
+  async function draftLayer() {
     const comments = client();
     let state!: ReturnType<typeof useComments>;
     const wrapper = keep(mount(defineComponent({
@@ -1356,13 +1428,16 @@ describe("composer layout", () => {
     expect(box("row")).toBe("row");
   });
 
-  it("opens a new comment on the layer as a one-line bubble of the layer's size, framed by the bubble", async () => {
+  it("opens a new comment on the layer in the compact card composer", async () => {
     const { state, wrapper } = await draftLayer();
     const target = document.createElement("div");
     document.body.append(target);
     state.startDraft(target, { point: { x: 100, y: 100 } });
     await flushPromises();
-    expect(wrapper.get("[data-draft=true] > [data-slot=comment-layer-popover] > [data-slot=comment-composer]").attributes())
+    const card = wrapper.get("[data-slot=comment-card][data-kind=composer]");
+    expect(card.get("textarea").attributes("placeholder")).toBe("Comment, ↵ to send");
+    expect(card.find("input[type=file]").exists()).toBe(false);
+    expect(card.get("[data-slot=comment-card-composer] > [data-slot=comment-composer]").attributes())
       .toMatchObject({ "data-frame": "none", "data-layout": "row", "data-size": "sm" });
   });
 
@@ -1405,29 +1480,24 @@ describe("composer layout", () => {
   });
 
   it.each([
-    { viewport: 375, rem: 16, x: 50, left: 58, flipped: false },
-    { viewport: 375, rem: 16, x: 100, left: 79, flipped: false },
-    { viewport: 375, rem: 16, x: 250, left: 8, flipped: true },
-    { viewport: 375, rem: 16, x: 350, left: 54, flipped: true },
-    { viewport: 1024, rem: 16, x: 700, left: 708, flipped: false },
-    { viewport: 1024, rem: 16, x: 900, left: 604, flipped: true },
-    { viewport: 240, rem: 16, x: 100, left: 8, flipped: false },
-    { viewport: 400, rem: 20, x: 50, left: 30, flipped: false },
-    { viewport: 375, rem: 16, width: 300, x: 100, left: 67, flipped: false },
-    { viewport: 375, rem: 10, width: 300, x: 180, left: 70, flipped: false },
-  ])("keeps a draft at x=$x within a $viewport px viewport ($rem px root font)", async ({ viewport, rem, width = Math.min(18 * rem, viewport - rem), x, left, flipped }) => {
+    { viewport: 375, x: 40, left: 76, top: 72, width: 288 },
+    { viewport: 375, x: 100, left: 79, top: 108, width: 288 },
+    { viewport: 375, x: 350, left: 79, top: 108, width: 288 },
+    { viewport: 240, x: 100, left: 8, top: 108, width: 224 },
+  ])("fits a draft around the rendered pin at x=$x in a $viewport px viewport", async ({ viewport, x, left, top, width }) => {
     vi.spyOn(window, "innerWidth", "get").mockReturnValue(viewport);
-    document.documentElement.style.fontSize = `${rem}px`;
-    const { state, wrapper } = await draftLayer(width);
+    const { state, wrapper } = await draftLayer();
     const target = document.createElement("div");
     document.body.append(target);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.matches("[data-slot=comment-pin]") ? new DOMRect(x, 72, 28, 28) : new DOMRect();
+    });
     state.startDraft(target, { point: { x, y: 100 } });
     await flushPromises();
-    const item = wrapper.get<HTMLElement>("[data-draft=true]");
-    const popover = item.get<HTMLElement>("[data-slot=comment-layer-popover]");
-    expect(item.attributes("data-flip-x")).toBe(flipped ? "true" : undefined);
-    expect(Number.parseFloat(item.element.style.left)).toBe(x);
-    expect(x + Number.parseFloat(popover.element.style.getPropertyValue("--vh-comment-draft-left"))).toBe(left);
+    const card = wrapper.get<HTMLElement>("[data-slot=comment-card]").element;
+    expect(card.style.left).toBe(`${left}px`);
+    expect(card.style.top).toBe(`${top}px`);
+    expect(card.style.width).toBe(`${width}px`);
   });
 
   it("draws attach as a ghost icon in a row box and as an outlined button in a bordered one", () => {
@@ -1513,7 +1583,7 @@ describe("page island", () => {
     expect(box.attributes()).toMatchObject({ "data-frame": "none", "data-layout": "row" });
     await vi.waitFor(() => expect(document.activeElement).toBe(box.get("textarea").element));
     expect(wrapper.find("[data-slot=comment-pin]").exists()).toBe(false);
-    expect(wrapper.find("[data-slot=comment-layer-popover]").exists()).toBe(false);
+    expect(wrapper.find("[data-slot=comment-card]").exists()).toBe(false);
 
     await box.get("textarea").setValue("About the whole page");
     await box.get("form").trigger("submit");

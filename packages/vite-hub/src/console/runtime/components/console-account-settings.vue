@@ -7,7 +7,7 @@ import { addConsolePasskey, deleteConsolePasskey, earlyConsoleSignInState, linkC
 import { useConsoleProjects } from "../client/project-session";
 import { useConsoleToast } from "../client/toast";
 import ConsoleAccountApiKeys from "./console-account-api-keys.vue";
-import ConsoleAccountT3Code from "./console-account-t3-code.vue";
+import ConsoleAccountAgents from "./console-account-agents.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSettings from "./console-settings.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
@@ -58,6 +58,14 @@ async function load(answer = loadConsoleSignInState()): Promise<void> {
 }
 
 onMounted(() => load(earlyConsoleSignInState.take()));
+
+watch(projects.gate, async (gate) => {
+  if (gate.kind !== "home" || window.location.hash !== "#connect-ai") return;
+  await nextTick();
+  const heading = document.getElementById("connect-ai");
+  heading?.focus({ preventScroll: true });
+  heading?.scrollIntoView({ block: "start" });
+}, { immediate: true, flush: "post" });
 
 async function run(id: string, action: () => Promise<void>, done?: string): Promise<void> {
   if (busy.value) return;
@@ -203,7 +211,7 @@ function added(value: string | undefined): string {
       </template>
     </ConsoleSettingsCard>
 
-    <ConsoleAccountT3Code />
+    <ConsoleAccountAgents />
     <ConsoleAccountApiKeys />
   </ConsoleSettings>
 </template>

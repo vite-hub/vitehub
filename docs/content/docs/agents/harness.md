@@ -138,7 +138,7 @@ The built-in HTTP chat route stores pending approvals and accepts each response 
 
 ### Triggers and Channels
 
-Server code can call `runAgent()` directly. A [Trigger](/docs/agents/triggers) turns a product event, such as a chat message, into Invocation input. A [Channel](/docs/agents/channels) connects an outside service and sends the reply back there. Built-in Channels include web chat, HTTP, Slack, Discord, Teams, Telegram, GitHub, GitLab, Forgejo, and Gmail.
+Server code can call `runAgent()` directly. A [Trigger](/docs/agents/triggers) turns a product event, such as a chat message, into Invocation input. A [Channel](/docs/channels/agent-channels) connects an outside service and sends the reply back there. Built-in Channels include web chat, HTTP, Slack, Discord, Teams, Telegram, GitHub, GitLab, Forgejo, and Gmail.
 
 A Channel tells the Agent where a message came from. It does not prove who sent it. [Trusted Invokers](/docs/agents/trusted-invokers) carry the trusted identity.
 

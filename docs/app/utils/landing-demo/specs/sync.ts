@@ -8,11 +8,11 @@ const spec: PinsSpec = {
   "files": [
     {
       "path": "server/sync/todos.ts",
-      "code": "import { defineSync } from 'vite-hub/sync'\nimport { todos } from '../databases/default'\n\n// One file is one synced table, at /_vitehub/sync/todos\nexport default defineSync({\n  table: todos,\n  where: ({ user }) => user ? { ownerId: user.id } : false,\n})"
+      "code": "import { defineSync } from 'vite-hub/sync'\nimport { todos } from '../databases/default'\n\nexport default defineSync({\n  table: todos,\n  where: ({ user }) => user ? { ownerId: user.id } : false,\n})"
     },
     {
       "path": "app/pages/todos.vue",
-      "code": "<script setup lang=\"ts\">\nconst todos = useSync('todos')\nconst title = ref('')\n</script>\n\n<!-- Rows show at once, also offline and after a reload -->\n<template>\n  <form @submit.prevent=\"todos.insert({ title }); title = ''\">\n    <input v-model=\"title\">\n  </form>\n  <ul>\n    <li v-for=\"todo in todos.rows\" :key=\"todo.id\">\n      <input type=\"checkbox\" :checked=\"todo.done\" @change=\"todos.update(todo.id, { done: !todo.done })\">\n      {{ todo.title }}\n    </li>\n  </ul>\n  <p v-if=\"todos.queued\">{{ todos.queued }} changes wait for the network</p>\n</template>"
+      "code": "<script setup lang=\"ts\">\nconst todos = useSync('todos')\nconst title = ref('')\n</script>\n\n<template>\n  <form @submit.prevent=\"todos.insert({ title }); title = ''\">\n    <input v-model=\"title\">\n  </form>\n  <ul>\n    <li v-for=\"todo in todos.rows\" :key=\"todo.id\">\n      <input type=\"checkbox\" :checked=\"todo.done\" @change=\"todos.update(todo.id, { done: !todo.done })\">\n      {{ todo.title }}\n    </li>\n  </ul>\n  <p v-if=\"todos.queued\">{{ todos.queued }} changes wait for the network</p>\n</template>"
     }
   ],
   "code": [

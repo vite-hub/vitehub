@@ -173,5 +173,5 @@ Returned text becomes model input. Treat `args` as untrusted.
 ## Related pages
 
 - [Agent Invocations](/docs/agents/invocations)
-- [Channels](/docs/agents/channels)
+- [Channels](/docs/channels/agent-channels)
 - [Official Capabilities](/docs/agents/capabilities/official)

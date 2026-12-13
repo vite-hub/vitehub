@@ -1,5 +1,0 @@
-{
-  "packages/codemods/src/nuxt-safe-runtime-config/field-schema.ts": 1,
-  "packages/codemods/src/nuxt-safe-runtime-config/schema.ts": 1,
-  "packages/codemods/src/t3-env/index.ts": 1
-}

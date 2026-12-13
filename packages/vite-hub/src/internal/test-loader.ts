@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs"
 import { isAbsolute } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
+import * as v from "valibot"
 
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -15,11 +16,17 @@ export function initialize(data: { server: string }): void {
   server = data.server
 }
 
-async function ask<T>(path: string, query: Record<string, string | undefined> = {}): Promise<T> {
+const nullableStringSchema = v.nullable(v.string())
+const setupFilesSchema = v.array(v.string())
+
+async function ask<T>(path: string, schema: v.GenericSchema<unknown, T>, query: Record<string, string | undefined> = {}): Promise<T> {
   const params = new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => entry[1] !== undefined))
   const response = await fetch(`${server}/${path}?${params}`)
   if (!response.ok) throw viteHubErrorDiagnostics.VITE_HUB_TEST_SERVER_FAILED({ error: await response.text() })
-  return await response.json() as T
+  const payload: unknown = await response.json()
+  const parsed = v.safeParse(schema, payload)
+  if (!parsed.success) throw viteHubErrorDiagnostics.VITE_HUB_TEST_SERVER_FAILED({ error: `Invalid ${path} response from the ViteHub test server.` })
+  return parsed.output
 }
 
 function importerId(parentURL: string | undefined): string | undefined {
@@ -28,7 +35,7 @@ function importerId(parentURL: string | undefined): string | undefined {
 }
 
 async function resolveWithVite(specifier: string, parentURL: string | undefined) {
-  const id = await ask<string | null>("resolve", { importer: importerId(parentURL), specifier })
+  const id = await ask("resolve", nullableStringSchema, { importer: importerId(parentURL), specifier })
   if (id === null) return undefined
   const file = isAbsolute(id) && existsSync(id.split("?")[0]!)
   return { shortCircuit: true, url: file ? pathToFileURL(id).href : `${virtualScheme}${encodeURIComponent(id)}` }
@@ -54,12 +61,12 @@ export const resolve: ResolveHook = async (specifier, context, nextResolve) => {
 
 export const load: LoadHook = async (url, context, nextLoad) => {
   if (url === setupSpecifier) {
-    const files = await ask<string[]>("setup")
+    const files = await ask("setup", setupFilesSchema)
     return { format: "module", shortCircuit: true, source: files.map(file => `import ${JSON.stringify(file)}\n`).join("") }
   }
   if (!url.startsWith(virtualScheme)) return await nextLoad(url, context)
   const id = decodeURIComponent(url.slice(virtualScheme.length))
-  const source = await ask<string | null>("load", { id })
+  const source = await ask("load", nullableStringSchema, { id })
   if (source === null) throw viteHubErrorDiagnostics.VITE_HUB_TEST_MODULE_NOT_LOADED({ id })
   return { format: "module", shortCircuit: true, source }
 }

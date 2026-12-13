@@ -6,13 +6,13 @@ import { contentStreamChunks, contentStreamToBytes, decodeFile, isWorkspaceBytes
 import { createSourceContext, normalizeWorkspaceSources, sourceMountContainsPath, sourceMountIntersectsPath } from "./config.ts"
 import { prepareWorkspaceSource } from "./preparation.ts"
 import { normalizeMetadataValue, normalizeSourceFileMetadata } from "./file-metadata.ts"
-import { normalizeSourceItemPath, normalizeWorkspaceSourceItemPath } from "./source-items.ts"
+import { normalizeSourceItemPath, normalizeWorkspaceSourceItemPath, sourceItemContent } from "./source-items.ts"
 import { searchText } from "../core/search.ts"
 import { withWorkspaceStoreMutation } from "../storage/mutation.ts"
 import { workspaceStoreIdentity } from "../storage/identity.ts"
 import { resolveWorkspaceStoreTarget } from "../storage/target.ts"
 import { withWorkspaceFileCheckpoint, recordWorkspaceFileOwner, readWorkspaceFileOwner, removeWorkspaceFileOwner, removeWorkspaceOwnedFile, writeWorkspaceOwnedFiles } from "./file-ownership.ts"
-import { createWorkspaceSourceMountAuthority, type WorkspaceSourceMountGrant } from "./mount-grants.ts"
+import { createWorkspaceSourceMountAuthority, sourceMountOwnsPath, type WorkspaceSourceMountGrant } from "./mount-grants.ts"
 import { listSnapshotScope, type SourceSnapshotScope } from "./snapshot-scope.ts"
 import type { ResolvedWorkspaceSource } from "./config.ts"
 import type { ResolvedSourcePath } from "./resolver.ts"
@@ -389,10 +389,6 @@ function parentDirectoryPaths(path: string) {
   return paths
 }
 
-function sourceOwnsDirectory(source: Pick<ResolvedWorkspaceSource, "mountPath">, path: string) {
-  return !source.mountPath || path === source.mountPath || path.startsWith(`${source.mountPath}/`)
-}
-
 async function removeStaleMaterializedSourceFiles(
   store: WorkspaceStore,
   grant: WorkspaceSourceMountGrant,
@@ -412,7 +408,7 @@ async function removeStaleMaterializedSourceFiles(
   const scopedPreviousPaths = [...previousPaths].filter(path => materializationPathMatches(path, scope))
   const nextDirectories = new Set([...nextPaths].flatMap(path => parentDirectoryPaths(path)))
   const staleDirectories = new Set((previousSnapshot?.ownedDirectories || []).filter(path =>
-    sourceOwnsDirectory(source, path) && materializationPathMatches(path, scope),
+    sourceMountOwnsPath(source, path) && materializationPathMatches(path, scope),
   ))
   const retainedMounts = new Map<string, SourceSnapshotMetadata>()
   if (source.materialize === "startup" && source.mountPath) {
@@ -473,7 +469,7 @@ async function removeStaleMaterializedSourceFiles(
       )
       if (currentOwner === source.key || (currentOwner === undefined && (previousPaths.has(entry.path) || (Boolean(source.mountPath) && !overlapsAnotherSource)))) {
         for (const directory of parentDirectoryPaths(entry.path)) {
-          if (sourceOwnsDirectory(source, directory)
+          if (sourceMountOwnsPath(source, directory)
             && (directory !== source.mountPath || previousSnapshot?.ownsMount)) staleDirectories.add(directory)
         }
         for (const candidate of sources) {
@@ -586,7 +582,7 @@ async function reconcileRemovedStartupSourcesInternal(
     const previousPaths = invalidatedSnapshot
       ? (await store.list(source.mountPath, { recursive: true })).filter(entry => entry.type === "file").map(entry => entry.path)
       : Object.keys(snapshot?.items || {})
-    const staleDirectories = new Set([...(snapshot?.ownedAncestors || []), ...(snapshot?.ownedDirectories || []).filter(path => sourceOwnsDirectory(source, path))])
+    const staleDirectories = new Set([...(snapshot?.ownedAncestors || []), ...(snapshot?.ownedDirectories || []).filter(path => sourceMountOwnsPath(source, path))])
     if (source.mountPath && snapshot?.ownsMount) staleDirectories.add(source.mountPath)
     for (const path of previousPaths) {
       if (source.mountPath && !sourceMountContainsPath(source, path)) continue
@@ -720,8 +716,15 @@ async function reconcileRemovedStartupSourcesInternal(
     })
   }
   const trackedSources = [...currentSources, ...activeOwners, ...previousSources.filter(isActive), ...pendingDirectoryCleanup]
-  const uniqueSources = trackedSources.filter((source, index) => trackedSources.findIndex(candidate => candidate.key === source.key && candidate.mountPath === source.mountPath) === index)
-  await control.checkpoint(() => writeStartupIndex(store, startupSourcesMetaKey(workspace), uniqueSources.map(({ key, mountPath }) => ({ key, mountPath }))))
+  const seenSources = new Set<string>()
+  const uniqueSources: MaterializedStartupSource[] = []
+  for (const source of trackedSources) {
+    const identity = `${source.key}\0${source.mountPath}`
+    if (seenSources.has(identity)) continue
+    seenSources.add(identity)
+    uniqueSources.push({ key: source.key, mountPath: source.mountPath })
+  }
+  await control.checkpoint(() => writeStartupIndex(store, startupSourcesMetaKey(workspace), uniqueSources))
   if (!uniqueSources.length) {
     workspaces.delete(workspace)
     await control.checkpoint(() => writeStartupIndex(store, startupWorkspacesMetaKey, [...workspaces]))
@@ -778,16 +781,6 @@ function createMaterializationEntry(
     path,
     ...sourceItemContent(item),
   }
-}
-
-function sourceItemContent(item: WorkspaceSourceItem): Pick<MaterializationEntry, "content" | "contentStream"> {
-  if (item.contentStream) {
-    if (item.content !== undefined || item.data !== undefined) {
-      throw workspaceError("[vitehub] Workspace source items cannot define contentStream with content or data.")
-    }
-    return { contentStream: item.contentStream }
-  }
-  return { content: item.content ?? (item.data === undefined ? "" : JSON.stringify(item.data, null, 2)) }
 }
 
 async function* iterateMaterializationEntries(
@@ -1053,7 +1046,7 @@ async function materializeWorkspaceSourcesInternal(
         })
         const missingDirectories: string[] = []
         for (const directory of parentDirectoryPaths(path)) {
-          if (directory !== source.mountPath && sourceOwnsDirectory(source, directory) && !await store.stat(directory)) missingDirectories.push(directory)
+          if (directory !== source.mountPath && sourceMountOwnsPath(source, directory) && !await store.stat(directory)) missingDirectories.push(directory)
         }
         const tracked = Object.hasOwn(itemMetadata, path)
         const previousItemMetadata = itemMetadata[path]
@@ -1141,7 +1134,7 @@ async function materializeWorkspaceSourcesInternal(
                 blocked = true
                 break
               }
-              if (!type && directory !== source.mountPath && sourceOwnsDirectory(source, directory)) absent.push(directory)
+              if (!type && directory !== source.mountPath && sourceMountOwnsPath(source, directory)) absent.push(directory)
             }
             if (blocked || await pathType(entry.path)) {
               replaced.push({ entry, item })
@@ -1459,11 +1452,12 @@ export async function statVirtualSourcePath(
   }
 }
 
-export async function searchMaterializedStore(store: WorkspaceStore, query: WorkspaceSearchQuery): Promise<WorkspaceSearchHit[]> {
+export async function searchMaterializedStore(store: WorkspaceStore, query: WorkspaceSearchQuery, seenHits: Set<string>): Promise<WorkspaceSearchHit[]> {
   const limit = query.limit ?? 100
   const result: WorkspaceSearchHit[] = []
-  const entries = query.paths?.length
-    ? (await Promise.all(query.paths.map(async (path) => {
+  const normalizedPaths = query.paths?.map(path => normalizeWorkspacePath(path))
+  const entries = normalizedPaths?.length && !normalizedPaths.includes("")
+    ? (await Promise.all([...new Set(normalizedPaths)].map(async (path) => {
         const [stat, nested] = await Promise.all([
           store.stat(path),
           store.glob(`${path}/**/*`),
@@ -1475,12 +1469,14 @@ export async function searchMaterializedStore(store: WorkspaceStore, query: Work
       }))).flat()
     : await store.glob("**/*")
 
+  const seen = new Set<string>()
   for (const entry of entries) {
-    if (entry.type !== "file") continue
+    if (entry.type !== "file" || seen.has(entry.path)) continue
+    seen.add(entry.path)
     const file = await store.readFile(entry.path)
     if (!file) continue
     const text = isWorkspaceBytes(file.content) ? new TextDecoder().decode(file.content) : file.content
-    result.push(...searchText(entry.path, text, { ...query, limit: limit - result.length }))
+    result.push(...searchText(entry.path, text, { ...query, limit: limit - result.length }, seenHits))
     if (result.length >= limit) break
   }
 

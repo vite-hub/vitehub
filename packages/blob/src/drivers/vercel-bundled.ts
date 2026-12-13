@@ -47,7 +47,9 @@ function decodeMultipartState(uploadId: string): VercelMultipartState {
     const state = parseState(JSON.parse(isUtf8 ? new TextDecoder().decode(bytes) : binary))
     if (state) return state
   }
-  catch {}
+  catch {
+    // Invalid or corrupted upload tokens fall through to the unknown upload error below.
+  }
   throw blobErrorDiagnostics.BLOB_MULTIPART_UPLOAD_UNKNOWN({ message: "Unknown Vercel Blob multipart upload." })
 }
 
@@ -80,7 +82,9 @@ function resolveBlobAccess(url: string, fallback: "private" | "public") {
     if (hostname.endsWith(".private.blob.vercel-storage.com")) return "private"
     if (hostname.endsWith(".public.blob.vercel-storage.com")) return "public"
   }
-  catch {}
+  catch {
+    // Unparseable URLs fall back to the caller-supplied access mode.
+  }
   return fallback
 }
 

@@ -32,15 +32,16 @@ function classifyInvocationFailureCancellation(error: unknown, signal: AbortSign
     if (current === signal.reason) return true
     if (!isRuntimeRecord(current) || seen.has(current)) continue
     seen.add(current)
-    try {
-      pending.push(Reflect.get(current, "cause"))
+    for (const property of ["cause", "errors"]) {
+      try {
+        const value: unknown = Reflect.get(current, property)
+        if (property === "cause") pending.push(value)
+        else if (Array.isArray(value)) pending.push(...value)
+      }
+      catch {
+        continue
+      }
     }
-    catch {}
-    try {
-      const errors: unknown = Reflect.get(current, "errors")
-      if (Array.isArray(errors)) pending.push(...errors)
-    }
-    catch {}
     if (current === error && isAgentInvocationAbortError(current)) {
       markAgentInvocationCancellationFailure(current, signal.reason)
       return true

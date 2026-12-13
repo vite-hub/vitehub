@@ -1,7 +1,7 @@
 import type { Nuxt } from "nuxt/schema";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { registerDocsRedirects } from "../modules/vitehub-docs/index";
-import { createDocsRedirectRouteRules } from "../modules/vitehub-docs/redirects";
+import { createDocsRedirectRouteRules, workerRawMarkdownRedirects } from "../modules/vitehub-docs/redirects";
 
 const navigateToMock = vi.fn((target: { path: string, hash: string }, options?: { replace?: boolean }) => ({ target, options }));
 let legacyFragmentsImports = 0;
@@ -25,6 +25,33 @@ beforeEach(() => {
 });
 
 describe("docs redirects registration", () => {
+  it.each([
+    ["channels", "agent-channels"],
+    ["channel-attachments-forms", "attachments-and-forms"],
+    ["channel-conversations", "conversations"],
+    ["channel-hooks", "hooks"],
+    ["channel-messages", "messages"],
+    ["channel-replay", "replay"],
+    ["channel-webhooks", "webhooks"],
+  ])("keeps the Markdown twin for %s in Markdown", (from, to) => {
+    expect(createDocsRedirectRouteRules()[`/docs/agents/${from}.md`]).toEqual({
+      redirect: { status: 301, to: `/raw/docs/channels/${to}.md` },
+    });
+  });
+
+  it.each([
+    ["agent-presets", "/docs/presets/inheritance"],
+    ["ui", "/docs/ui/agent-ui"],
+    ["web-chat", "/docs/ui/web-chat"],
+  ])("redirects the page and Markdown URLs for %s", (slug, to) => {
+    const from = `/docs/agents/${slug}`;
+    const raw = `/raw${to}.md`;
+    const rules = createDocsRedirectRouteRules();
+    expect(rules[from]).toEqual({ redirect: { status: 301, to } });
+    expect(rules[`${from}.md`]).toEqual({ redirect: { status: 301, to: raw } });
+    expect(workerRawMarkdownRedirects.get(`/raw${from}.md`)).toBe(raw);
+  });
+
   it("stores HTTP 301 redirects in nitro.routeRules while omitting them from client routes and route-rules template", () => {
     const hooks = new Map<string, Array<(...args: unknown[]) => unknown>>();
     const existingRule = { headers: { "X-Custom": "1" } };

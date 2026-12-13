@@ -46,7 +46,9 @@ export function createTranscriptRecorder(state: StateAdapter, keyPrefix: string)
             if (!participants.includes(saved.userKey)) await state.appendToList(index, saved.userKey)
           }
         }
-        catch {}
+        catch {
+          console.warn("[vitehub] Could not record an inbound Channel transcript or its participant.")
+        }
       }
     },
     async outbound(adapter, threadId, id, text, userKey) {
@@ -59,7 +61,9 @@ export function createTranscriptRecorder(state: StateAdapter, keyPrefix: string)
         const participants = await state.getList<string>(index)
         if (!participants.includes(userKey)) await state.appendToList(index, userKey)
       }
-      catch {}
+      catch {
+        console.warn("[vitehub] Could not record an outbound Channel transcript or its participant.")
+      }
     },
   }
   return recorder

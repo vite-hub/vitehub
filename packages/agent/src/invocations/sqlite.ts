@@ -1,5 +1,4 @@
 import { normalizeAgentInvocationListOptions } from "./list-options.ts"
-import { createClient } from "@libsql/client"
 
 import { applyAgentInvocationStoreUpdate } from "../invocations.ts"
 import { countRetentionDue, createSizeRetentionCadence } from "./retention.ts"
@@ -8,6 +7,7 @@ import { searchableAgentInvocationText } from "./search.ts"
 import { observationRecordProjection } from "./observation-projection.ts"
 import { observationRowChanges, parsedObservation } from "./observation-rows.ts"
 import { sqlTrimWhitespace } from "./sql-whitespace.ts"
+import { storedRecord } from "./stored-record.ts"
 
 import type {
   AgentInvocationGetOptions,
@@ -124,11 +124,6 @@ function deserializeSummary(value: unknown, cursor: unknown): AgentInvocationSum
   if (!record) return
   const { observations: _observations, ...summary } = record
   return { ...summary, cursor: String(cursor) }
-}
-
-function storedRecord(record: AgentInvocationRecord): Omit<AgentInvocationRecord, "cursor"> {
-  const { cursor: _cursor, ...stored } = record
-  return stored
 }
 
 function capabilityIdsProjection(table: string) {
@@ -325,11 +320,20 @@ interface PendingUpdate {
 
 const ownedClients = new WeakSet<Client>()
 
-/** Creates a libSQL client whose WAL file the store may checkpoint on a worker thread. */
-export function createOwnedLibsqlClient(config: Config): Client {
-  const client = createClient(config)
+function isLocalLibsqlUrl(url: string): boolean {
+  return url === ":memory:" || /^file:/i.test(url)
+}
+
+/** Marks a libSQL client created for the journal as owned by ViteHub. */
+export function markOwnedLibsqlClient(client: Client): Client {
   ownedClients.add(client)
   return client
+}
+
+/** Lazily loads `@libsql/client` and creates an owned libSQL client. */
+export async function createOwnedLibsqlClientAsync(config: Config): Promise<Client> {
+  const { createClient } = await import("@libsql/client")
+  return markOwnedLibsqlClient(createClient(config))
 }
 
 export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationStoreOptions = {}): Required<AgentInvocationStore> {
@@ -350,13 +354,29 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     size: "any",
     error: retentionError,
   })
-  const client = options.client || createOwnedLibsqlClient({
-    ...(options.authToken ? { authToken: options.authToken } : {}),
-    url: options.url!,
-  })
-  if (maxSize !== false && client.protocol !== "file") {
-    if (!options.client) client.close()
-    throw retentionError("SQLite Agent Invocation maxSize needs a local SQLite file. Remote libSQL databases do not support it.")
+  if (maxSize !== false) {
+    const isFileProtocol = options.client ? options.client.protocol === "file" : isLocalLibsqlUrl(options.url!)
+    if (!isFileProtocol) {
+      throw retentionError("SQLite Agent Invocation maxSize needs a local SQLite file. Remote libSQL databases do not support it.")
+    }
+  }
+  let activeClient: Client | undefined = options.client
+  let clientPromise: Promise<Client> | undefined
+  const getClient = async (): Promise<Client> => {
+    if (activeClient) return activeClient
+    if (!clientPromise) {
+      clientPromise = createOwnedLibsqlClientAsync({
+        ...(options.authToken ? { authToken: options.authToken } : {}),
+        url: options.url!,
+      }).then((created) => {
+        activeClient = created
+        return created
+      }, (error: unknown) => {
+        clientPromise = undefined
+        throw error
+      })
+    }
+    return await clientPromise
   }
   const table = tableName(options.tablePrefix)
   const observationTable = `${table}_observations`
@@ -393,15 +413,16 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
   let synchronousNormal = false
   const walSizeLimit = `PRAGMA journal_size_limit = ${walSizeLimitBytes}`
   const prepareWrite = async () => {
-    if (synchronousNormal) await client.executeMultiple("PRAGMA synchronous = NORMAL;")
+    if (synchronousNormal) await (await getClient()).executeMultiple("PRAGMA synchronous = NORMAL;")
   }
   const batchWrite = async (statements: InStatement[]) => {
+    const client = await getClient()
     if (!synchronousNormal) return await client.batch(statements, "write")
     const results = await client.batch([walSizeLimit, ...statements], "write")
     return results.slice(1)
   }
   const executeWrite = async (statement: InStatement) => {
-    if (!synchronousNormal) return await client.execute(statement)
+    if (!synchronousNormal) return await (await getClient()).execute(statement)
     const results = await batchWrite([statement])
     return results[0]!
   }
@@ -414,7 +435,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
   }
   const pendingUpdates = new Map<string, Map<string | undefined, PendingUpdate[]>>()
   const applyUpdateBatch = async (id: string, claimId: string | undefined, inputs: AgentInvocationStoreUpdateInput[]): Promise<Array<AgentInvocationRecord | Error | undefined>> => {
-    await initialize()
+    const client = await initialize()
     return await retrySqliteBusy(async () => {
       await prepareWrite()
       const transaction = await client.transaction("write")
@@ -499,6 +520,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     })
   }
   const backfillSearch = async () => {
+    const client = await getClient()
     while (true) {
       let backfillSequence = 0
       let projected = false
@@ -557,7 +579,8 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     })
     return searchBackfill
   }
-  const initialize = async () => {
+  const initialize = async (): Promise<Client> => {
+    const client = await getClient()
     if (!initialized) initialized = (async () => {
       if (client.protocol === "file") {
         const pages = await client.execute("PRAGMA page_count")
@@ -604,9 +627,10 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       throw error
     })
     await initialized
+    return client
   }
   const read: AgentInvocationStore["get"] = async (id, options) => {
-    await initialize()
+    const client = await initialize()
     const projection = observationRecordProjection(options)
     const [result, rows] = await client.batch([
       { args: [...projection.args, id], sql: `SELECT sequence, ${projection.sql} AS record FROM ${table} WHERE id = ? LIMIT 1` },
@@ -617,7 +641,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     return record && withObservationRows(record, rows!.rows)
   }
   const readSummary = async (id: string): Promise<AgentInvocationSummary | undefined> => {
-    await initialize()
+    const client = await initialize()
     const result = await client.execute({
       args: [id],
       sql: `SELECT sequence, summary FROM ${table} WHERE id = ? LIMIT 1`,
@@ -702,6 +726,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
   }
   const vacuumFreePages = async () => {
     try {
+      const client = await getClient()
       const vacuum = `PRAGMA incremental_vacuum(${incrementalVacuumPages})`
       await client.executeMultiple(synchronousNormal ? `${walSizeLimit};\n${vacuum}` : vacuum)
     }
@@ -714,6 +739,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
   let sizeRetentionQueued = false
   let overBudget = false
   const applySizeRetention = async (limit: RetentionSizeLimit) => {
+    const client = await getClient()
     const budget = await budgetBytes(limit)
     knownBudgetBytes = budget
     if (await liveBytes(client) <= budget) {
@@ -760,6 +786,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     })
   }
   const pruneWithSize = async (limit: RetentionSizeLimit, dryRun: boolean, updatedBefore?: string): Promise<AgentInvocationPruneResult> => {
+    const client = await getClient()
     const budget = await budgetBytes(limit)
     knownBudgetBytes = budget
     const result = await retrySqliteBusy(async () => {
@@ -795,7 +822,9 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     return result
   }
   return {
-    open: initialize,
+    async open() {
+      await initialize()
+    },
     async claim(id, claimId, leaseMs, options) {
       return write(async () => {
         await initialize()
@@ -853,7 +882,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       })
     },
     async getClaimToken(id) {
-      await initialize()
+      const client = await initialize()
       const result = await client.execute({
         args: [id],
         sql: `SELECT claim_token FROM ${table}_claims WHERE id = ?`,
@@ -864,7 +893,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     get: read,
     getSummary: readSummary,
     async list(input: AgentInvocationListOptions = {}): Promise<AgentInvocationListResult> {
-      await initialize()
+      const client = await initialize()
       const listOptions = normalizeAgentInvocationListOptions(input, {
         sequenceCursor: true,
         diagnostics: {
@@ -947,12 +976,12 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       }
     },
     async listAgentNames() {
-      await initialize()
+      const client = await initialize()
       const result = await client.execute(`SELECT DISTINCT agent_name FROM ${table} INDEXED BY ${table}_agent_name_sequence WHERE agent_name <> '' ORDER BY agent_name`)
       return result.rows.flatMap(row => typeof row.agent_name === "string" ? [row.agent_name] : [])
     },
     async listCapabilityIds(agentName) {
-      await initialize()
+      const client = await initialize()
       const selectedAgent = agentName?.trim()
       const args = selectedAgent ? [selectedAgent] : []
       const filter = selectedAgent ? "agent_name = ?" : "1 = 1"
@@ -976,7 +1005,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       })
     },
     async listTriggeredBy(agentName) {
-      await initialize()
+      const client = await initialize()
       const selectedAgent = agentName?.trim()
       const triggeredBy = triggeredByProjection()
       const labels = `SELECT ${triggeredBy} AS triggered_by FROM ${table} INDEXED BY ${table}_triggered_by_agent_name
@@ -1007,7 +1036,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     async prune(pruneOptions) {
       const dryRun = pruneOptions.dryRun === true
       return write(async () => {
-        await initialize()
+        const client = await initialize()
         if (maxSize !== false) return await pruneWithSize(maxSize, dryRun, pruneOptions.updatedBefore)
         return await retrySqliteBusy(async () => {
           const selections = pruneSelections(true, pruneOptions.updatedBefore)

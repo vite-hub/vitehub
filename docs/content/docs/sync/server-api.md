@@ -37,9 +37,9 @@ The server uses the values for each request:
 
 | Request | One value, such as `ownerId` | A list, such as `teamId` |
 | --- | --- | --- |
-| Pull | Only rows with this value. | Only rows with one of the values. An empty list matches no row. |
-| Insert | The server writes the value into the row. Another value is refused with `SYNC_OUT_OF_SCOPE`. | The browser must set one of the values. No value or another value is refused with `SYNC_OUT_OF_SCOPE`. |
-| Update | The value cannot change. | The value can change to another value of the list. This moves the row, such as to another team. |
+| Pull | Returns only matching rows. | Returns rows matching any value. An empty list returns no rows. |
+| Insert | Server sets the column value and rejects any other value with `SYNC_OUT_OF_SCOPE`. | Browser must supply one listed value, or the server rejects with `SYNC_OUT_OF_SCOPE`. |
+| Update | Column cannot change. | Column can change to another listed value, moving the row between scopes. |
 
 ```ts [server/sync/projects.ts] fragment
 import { defineSync } from 'vite-hub/sync'
@@ -66,18 +66,18 @@ A list is one SQL parameter, so a user can be in more than 100 teams, also on Cl
 
 ### Moved rows
 
-A row leaves a scope when it is deleted, or when its `where` or `subsets` column changes, such as a move to another team. The server sends its key in `deleted` to each caller whose scope held the row and does not hold it now. A caller of the new team gets the row. A caller of a third team gets nothing.
+A row leaves a scope when deleted or when a `where` or `subsets` column changes. The server sends its key in `deleted` to callers that lost access, sends the row to callers in the new scope, and sends nothing to everyone else.
 
-The server records the row as it is when the write applies, not as the writer read it. When two people move one row at the same time, each move reaches the team that held the row just before it.
+The server records the row state at write time rather than read time, so concurrent moves still notify the previous scope.
 
 ### Account and team changes
 
 Each pull has an `account`: a fingerprint of the user id. The browser keeps each write with the account that made it.
 
-- A push of another account, such as after a sign-in as another person, gets 409 `SYNC_ACCOUNT_CHANGED` and writes nothing. The browser keeps those writes for when that account signs in again.
-- A push of the same account after the user joined or left a team applies under the current `where`, and the pull in the answer is a full snapshot.
+- A push from a different account gets 409 `SYNC_ACCOUNT_CHANGED` and writes nothing; the browser holds those writes until that account signs back in.
+- A push from the same account after a team change applies under the current `where`, and the response returns a full snapshot.
 
-The user comes from [Auth](/docs/auth). When your app has its own sign-in, return the caller's user from `identify`. `where`, `write`, and actions then get this user. Without a user, the account is the scope of `where`: it changes when the caller joins or leaves a team, and the browser then holds back its queued writes. In development, the server warns once when `where` returns a list and there is no user.
+`user` comes from [Auth](/docs/auth). For custom auth, return the caller from `identify` so `where`, `write`, and actions receive it. Without a user, the account equals the `where` scope, so team changes pause queued writes; development warns once when `where` returns a list without a user.
 
 ```ts [server/sync/projects.ts] fragment
 import { defineSync } from 'vite-hub/sync'

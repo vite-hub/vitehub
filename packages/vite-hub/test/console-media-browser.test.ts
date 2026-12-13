@@ -5,13 +5,11 @@ import { afterEach, expect, it, vi } from "vitest"
 
 import ConsoleMediaBrowser from "../src/console/runtime/components/console-media-browser.vue"
 import { consoleBlobMediaFile, createConsoleBlobMediaClient } from "../src/console/runtime/client/blob-media"
-import { createConsoleMediaClient } from "../src/console/runtime/client/media-library"
+import { createConsoleMediaClient, type ConsoleMediaClient } from "../src/console/runtime/client/media-library"
 
-const mocks = vi.hoisted(() => ({ request: vi.fn() }))
-vi.mock("../src/console/runtime/client/request", async importOriginal => ({
-  ...await importOriginal<typeof import("../src/console/runtime/client/request")>(),
-  requestConsole: mocks.request,
-}))
+import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
+import { buttonLabel } from "./console-button"
+
 vi.mock("../src/console/runtime/components/console-menu.vue", async () => {
   const { defineComponent, h } = await import("vue")
   return { default: defineComponent({
@@ -32,7 +30,23 @@ const tabs = defineComponent({
 })
 
 let cleanup: (() => void) | undefined
-afterEach(() => { cleanup?.(); mocks.request.mockReset() })
+afterEach(() => {
+  cleanup?.()
+  vi.unstubAllGlobals()
+})
+
+function mountBrowser(client: ConsoleMediaClient, mode: "page" | "picker", selected: string[] = []) {
+  const app = createApp(ConsoleMediaBrowser, { client, mode, selected, defaultView: "grid" })
+  for (const name of ["UAlert", "UIcon", "UPopover", "UTooltip"]) app.component(name, slot)
+  app.component("UButton", button)
+  app.component("UTabs", tabs)
+  const { document } = globalThis as unknown as Pick<Window, "document">
+  const container = document.createElement("div")
+  document.body.append(container)
+  cleanup = () => { app.unmount(); container.remove() }
+  app.mount(container)
+  return container
+}
 
 it.each([
   { content: false, readOnly: false },
@@ -41,21 +55,20 @@ it.each([
 ])("shows supported actions for %j", async ({ content, readOnly }) => {
   const object = { pathname: "one.txt", uploadedAt: "2026-10-15T11:00:00Z", metadata: {}, size: 3 }
   const listing = { cursor: null, folders: ["images"], hasMore: false, store: "default" }
-  mocks.request.mockResolvedValue(content
+  const value = content
     ? { ...listing, access: { manage: true, read: true, write: true }, folder: "", items: [consoleBlobMediaFile(object)], served: null }
-    : { ...listing, items: [object], stores: ["default"] })
-  const client = content ? createConsoleMediaClient("/media", "content") : createConsoleBlobMediaClient("/blob", { readOnly, store: "default" })
-  const app = createApp(ConsoleMediaBrowser, { client, mode: "page", selected: ["one.txt"] })
-  for (const name of ["UAlert", "UIcon", "UPopover", "UTooltip"]) app.component(name, slot)
-  app.component("UButton", button)
-  app.component("UTabs", tabs)
-  // SAFETY: This test runs in happy-dom, whose window is the global scope.
-  const { document } = globalThis as unknown as Pick<Window, "document">
-  const container = document.createElement("div")
-  document.body.append(container)
-  cleanup = () => { app.unmount(); container.remove() }
-  app.mount(container)
+    : { ...listing, items: [object], stores: ["default"] }
+  const calls: ReturnType<typeof operationRpcRequest>[] = []
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    calls.push(operationRpcRequest(init.body))
+    return operationRpcResponse(init.body, { ok: true, value })
+  })
+  const client = content ? createConsoleMediaClient("/_vitehub/api/media", "content") : createConsoleBlobMediaClient("/_vitehub/api/blob", { readOnly, store: "default" })
+  const container = mountBrowser(client, "page", ["one.txt"])
   await vi.waitFor(() => expect(container.textContent).toContain("one.txt"))
+  expect(calls).toMatchObject([content
+    ? { operation: "media.action", input: { action: "list", section: "content" } }
+    : { operation: "blob.list", input: { folded: true, store: "default" } }])
   const text = container.textContent
   expect(Boolean(container.querySelector('[aria-label="New folder"]'))).toBe(content)
   expect(text?.includes("Rename or move")).toBe(content)
@@ -68,19 +81,23 @@ it.each([
 
 it("shows the grid as a list of controls and exposes the picked file", async () => {
   const object = { pathname: "one.png", uploadedAt: "2026-10-15T11:00:00Z", metadata: {}, size: 3 }
-  mocks.request.mockResolvedValue({ cursor: null, items: [object], folders: [], store: "default", stores: ["default"] })
-  const client = createConsoleBlobMediaClient("/blob", { readOnly: true, store: "default" })
-  const app = createApp(ConsoleMediaBrowser, { client, defaultView: "grid", mode: "picker", selected: ["one.png"] })
-  for (const name of ["UAlert", "UIcon", "UPopover", "UTooltip"]) app.component(name, slot)
-  app.component("UButton", button)
-  app.component("UTabs", tabs)
-  // SAFETY: This test runs in happy-dom, whose window is the global scope.
-  const { document } = globalThis as unknown as Pick<Window, "document">
-  const container = document.createElement("div")
-  document.body.append(container)
-  cleanup = () => { app.unmount(); container.remove() }
-  app.mount(container)
+  const value = { cursor: null, items: [object], folders: [], store: "default", stores: ["default"] }
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => operationRpcResponse(init.body, { ok: true, value }))
+  const client = createConsoleBlobMediaClient("/_vitehub/api/blob", { readOnly: true, store: "default" })
+  const container = mountBrowser(client, "picker", ["one.png"])
   await vi.waitFor(() => expect(container.querySelector(".vitehub-media-tile__button")).not.toBeNull())
   expect(container.querySelector('[role="listbox"], [role="option"]')).toBeNull()
   expect(container.querySelector(".vitehub-media-tile__button")?.getAttribute("aria-pressed")).toBe("true")
+})
+
+it.each([
+  { status: 401, buttons: ["Sign in again", "Read the docs"] },
+  { status: 503, buttons: ["Try again", "Read the docs"] },
+])("shows a $status load failure as the Console state", async ({ status, buttons }) => {
+  vi.stubGlobal("fetch", async () => new Response(null, { status }))
+  const client = createConsoleBlobMediaClient("/_vitehub/api/blob", { readOnly: true, store: "default" })
+  const container = mountBrowser(client, "page")
+  await vi.waitFor(() => expect(container.querySelector("[role=alert]")?.textContent).toContain("Could not load files"))
+  const alert = container.querySelector("[role=alert]")!
+  expect([...alert.querySelectorAll("[data-slot=button]")].map(buttonLabel).slice(0, 2)).toEqual(buttons)
 })

@@ -118,4 +118,30 @@ describe("guardRequest", () => {
     const [, kept] = await guardRequest(post({ website: "https://ada.dev" }), { key: "k", honeypot: false })
     expect(kept?.body).toEqual({ website: "https://ada.dev" })
   })
+
+  it("decodes URL-encoded and multipart fields named after Object.prototype keys without prototype lookup", async () => {
+    const urlEncoded = new Request(`${origin}/_vitehub/forms/contact`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", origin },
+      body: "toString=label&constructor=acme&valueOf=first&valueOf=second",
+    })
+    const [stopped, guarded] = await guardRequest(urlEncoded, { key: "form:contact" })
+    expect(stopped).toBeUndefined()
+    expect(guarded?.body).toEqual({
+      toString: "label",
+      constructor: "acme",
+      valueOf: ["first", "second"],
+    })
+
+    const formData = new FormData()
+    formData.append("toString", "label")
+    const multipart = new Request(`${origin}/_vitehub/forms/contact`, {
+      method: "POST",
+      headers: { origin },
+      body: formData,
+    })
+    const [multipartStopped, multipartGuarded] = await guardRequest(multipart, { key: "form:contact" })
+    expect(multipartStopped).toBeUndefined()
+    expect(multipartGuarded?.body).toEqual({ toString: "label" })
+  })
 })

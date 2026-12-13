@@ -270,7 +270,7 @@ export function defineAiGateway<const TRoutes extends AiGatewayRoute>(
  */
 export function cloudflareAccess(options: CloudflareAccessOptions = {}): Record<string, AiGatewaySecret> {
   const fromEnv = (field: "clientId" | "clientSecret", header: string): AiGatewaySecret => {
-    // SAFETY: The environment holds a string or a sealed secret for these fields, which resolveAiGatewaySecret accepts.
+    // SAFETY: Cloudflare Access env values are strings or sealed secrets accepted by resolveAiGatewaySecret.
     return requiredEnv("cloudflareAccess", field, (names) => {
       throw gatewayDiagnostics.GATEWAYS_R0003({ message: `[vitehub] Gateway header "${header}" needs a value. Set ${names}, or pass cloudflareAccess({ ${field} }).` })
     }) as AiGatewaySecret
@@ -571,7 +571,7 @@ export function typesafe(options?: TypesafeGatewayOptions): AiGateway<{ ask: tru
     }),
     protocol: "typesafe",
   })
-  // SAFETY: createAiGateway attaches ask() for the route built above.
+  // SAFETY: createAiGateway attaches ask() for the direct gateway route built above.
   return createAiGateway(definition, { route }) as AiGateway<{ ask: true, routes: never }>
 }
 

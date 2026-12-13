@@ -462,7 +462,9 @@ export function createContentSourceHeads(options: ContentOptions, access: { priv
       if (snapshot?.sha !== sha || snapshot.origin !== origin(state)) return
       return readCommitJson(await snapshot.read())
     }
-    catch {}
+    catch {
+      // Unreadable cached snapshot returns undefined so the caller reloads from source.
+    }
   }
 
   async function readCommit(key: string): Promise<ContentCommit | undefined> {
@@ -482,7 +484,9 @@ export function createContentSourceHeads(options: ContentOptions, access: { priv
     try {
       return await decodeCommit(artifact)
     }
-    catch {}
+    catch {
+      // Unreadable commit artifact returns undefined so the caller skips or rebuilds it.
+    }
   }
 
   async function writeCommit(state: HeadState, key: string, commit: ContentCommit): Promise<void> {

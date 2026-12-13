@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { runInNewContext } from "node:vm"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -8,7 +9,7 @@ import { defineSchedule } from "../src/definition.ts"
 import { writeProviderEntries } from "../../workflow/src/internal/vite-build.ts"
 import { discoverScheduleDefinitions, discoverStartableScheduleDefinitions, scheduleTimerWorkflowContributions } from "../src/discovery.ts"
 import { getScheduleRunStore, resetScheduleRuntime, setProcessScheduleRuntimeInstallation } from "../src/runtime/state.ts"
-import { createStartedScheduleId, isStartedScheduleIdOf, startedScheduleNameOf } from "../src/runtime/started.ts"
+import { createStartedScheduleId, isStartedScheduleIdOf, scheduleTimerOccurrences, startedScheduleNameOf, windowOf } from "../src/runtime/started.ts"
 import { useSchedule } from "../src/schedule.ts"
 import { advanceTo, installInlineStartedSchedules } from "./started-runtime.ts"
 
@@ -167,6 +168,13 @@ describe("useSchedule(name).start()", () => {
     expect((await useSchedule("reminder").start({ at: new Date(), payload: cycle }))[0]?.code).toBe("SCHEDULE_INVALID_OPTIONS")
   })
 
+  it("accepts a JSON payload from another JavaScript realm", async () => {
+    installReminder()
+    const [error, schedule] = await useSchedule("reminder").start({ at: new Date(), payload: runInNewContext('({ rows: [{ count: 3 }], empty: null })') })
+    expect(error).toBeUndefined()
+    expect(schedule?.payload).toEqual({ rows: [{ count: 3 }], empty: null })
+  })
+
   it("skips one occurrence when the Definition fails to load, and keeps the Schedule", async () => {
     vi.useFakeTimers({ now: new Date("2026-11-08T08:58:30Z") })
     const calls: string[] = []
@@ -279,5 +287,31 @@ describe("a cron Schedule across Workflow windows", () => {
     expect((await useSchedule("reminder").cancel(schedule!.id))[0]).toBeUndefined()
     await advanceTo("2026-07-14T06:05:00Z")
     expect(calls).toHaveLength(3)
+  })
+
+  it("parses the cron expression once across a full 6-hour timer window", () => {
+    const createdAt = "2026-07-14T00:00:00.000Z"
+    const timer = {
+      createdAt,
+      cron: "*/5 * * * *",
+      id: "sched_window_cache",
+      name: "reminder",
+      timeZone: "UTC",
+      window: windowOf(Date.parse(createdAt)) + 1,
+    }
+    const originalSet = WeakMap.prototype.set
+    let cacheWrites = 0
+    WeakMap.prototype.set = function (key, value) {
+      if (key && typeof key === "object" && "id" in key && key.id === timer.id) cacheWrites++
+      return originalSet.call(this, key, value)
+    }
+    try {
+      const occurrences = scheduleTimerOccurrences(timer)
+      expect(occurrences).toHaveLength(72)
+      expect(cacheWrites).toBe(1)
+    }
+    finally {
+      WeakMap.prototype.set = originalSet
+    }
   })
 })

@@ -121,4 +121,29 @@ describe("Logs source", () => {
     await expect(buffer.source.query({}, { signal: AbortSignal.abort() })).rejects.toBeDefined();
     await expect(buffer.source.query({ limit: 501 })).rejects.toBeDefined();
   });
+  it("preserves ordering, cursor pagination, and after queries across ring wrap-around", async () => {
+    const buffer = createLogBuffer({ maxEntries: 4 });
+    for (let index = 1; index <= 11; index++) buffer.append(entry(`e${index}`));
+    const first = await buffer.source.query({ limit: 2 });
+    expect(first.entries.map((event) => event.id)).toEqual(["e11", "e10"]);
+    expect(first.cursor).toBe("e10");
+    expect(first.dropped).toBe(7);
+
+    const second = await buffer.source.query({ cursor: first.cursor, limit: 2 });
+    expect(second.entries.map((event) => event.id)).toEqual(["e9", "e8"]);
+    expect(second.cursor).toBeUndefined();
+
+    const newer = await buffer.source.query({ after: "e9" });
+    expect(newer.entries.map((event) => event.id)).toEqual(["e11", "e10"]);
+
+    const empty = await buffer.source.query({ after: "e11" });
+    expect(empty.entries).toEqual([]);
+
+    await expect(buffer.source.query({ after: "e7" })).rejects.toMatchObject({
+      code: "LOGS_CURSOR_EXPIRED",
+    });
+    await expect(buffer.source.query({ cursor: "e7" })).rejects.toMatchObject({
+      code: "LOGS_CURSOR_EXPIRED",
+    });
+  });
 });

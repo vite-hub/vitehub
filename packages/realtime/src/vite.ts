@@ -194,7 +194,9 @@ function defaultNamespace(root: string): string {
     const name: unknown = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")).name
     if (typeof name === "string" && name.trim()) return name.trim()
   }
-  catch {}
+  catch {
+    // Missing or unreadable package.json falls back to the directory name.
+  }
   return basename(root) || "default"
 }
 

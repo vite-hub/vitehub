@@ -1,23 +1,56 @@
 import { deserializeResponse, isSerializedResponse } from "@vite-hub/runtime/internal/response"
 import { getCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
+import { isRecord } from "@vite-hub/internal/object"
 
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
-import { cloudflareCapabilities, inlineWorkflowCapabilities, openWorkflowCapabilities } from "../capabilities.ts"
+import { cloudflareCapabilities, inlineWorkflowCapabilities, openWorkflowCapabilities, vercelCapabilities } from "../capabilities.ts"
 import { createWorkflowError } from "../errors.ts"
 import { getCloudflareWorkflowBindingName, isCloudflareInstanceNotFound } from "../integrations/cloudflare.ts"
 
-import { toCloudflareStartParams } from "./delay.ts"
+import { toCloudflareStartParams, vercelNativeRegistryKey } from "./delay.ts"
 import { getWorkflowDevRecorder } from "./dev-recorder.ts"
 import { resolveDispatchObserver, startEachWorkflowRun, unsupportedDriverOperation } from "./driver.ts"
-import { createInlineWorkflowDriver } from "./inline.ts"
-import { cancelOpenWorkflowRun, getOpenWorkflowRun, listOpenWorkflowRunPage, restartOpenWorkflowRun, runOpenWorkflow, sendOpenWorkflowEvent } from "./openworkflow.ts"
 import { runWorkflowProviderOperation } from "./provider-operation.ts"
 import { toWorkflowRunError } from "./run-error.ts"
 import { getWorkflowRuntimeRegistry } from "./state.ts"
-import { createVercelDriver, getVercelWorkflowId } from "./vercel.ts"
 
-import type { CloudflareWorkflowBinding, CloudflareWorkflowInstance, ResolvedWorkflowOptions, WorkflowCapabilities, WorkflowDefinition, WorkflowEvent, WorkflowRun, WorkflowRunStatus } from "../types.ts"
+import type { CloudflareWorkflowBinding, CloudflareWorkflowInstance, ResolvedWorkflowOptions, WorkflowCapabilities, WorkflowDefinition, WorkflowDriver, WorkflowEvent, WorkflowRun, WorkflowRunStatus } from "../types.ts"
 import type { WorkflowDriverStartRequest, WorkflowRuntimeDriver } from "./driver.ts"
+
+let openWorkflowRuntimeModule: Promise<typeof import("./openworkflow.ts")> | undefined
+function loadOpenWorkflowRuntime() {
+  openWorkflowRuntimeModule ??= import("./openworkflow.ts").catch((error: unknown) => {
+    openWorkflowRuntimeModule = undefined
+    throw error
+  })
+  return openWorkflowRuntimeModule
+}
+
+let vercelRuntimeModule: Promise<typeof import("./vercel.ts")> | undefined
+function loadVercelRuntime() {
+  vercelRuntimeModule ??= import("./vercel.ts").catch((error: unknown) => {
+    vercelRuntimeModule = undefined
+    throw error
+  })
+  return vercelRuntimeModule
+}
+
+let inlineRuntimeModule: Promise<typeof import("./inline.ts")> | undefined
+function loadInlineRuntime() {
+  inlineRuntimeModule ??= import("./inline.ts").catch((error: unknown) => {
+    inlineRuntimeModule = undefined
+    throw error
+  })
+  return inlineRuntimeModule
+}
+
+function getVercelWorkflowId(name: string): string | undefined {
+  const registry = getWorkflowRuntimeRegistry()
+  const ids: unknown = registry ? Reflect.get(registry, Symbol.for(vercelNativeRegistryKey)) : undefined
+  if (!isRecord(ids) || !Object.hasOwn(ids, name)) return undefined
+  const id = ids[name]
+  return typeof id === "string" ? id : undefined
+}
 
 function isDevelopmentServer(): boolean {
   if (getWorkflowDevRecorder()) return true
@@ -230,17 +263,53 @@ function createOpenWorkflowDriver(config: ResolvedWorkflowOptions): WorkflowRunt
   const driver: WorkflowRuntimeDriver = {
     capabilities: openWorkflowCapabilities,
     driver: "openworkflow",
-    cancel: async ({ id, name }) => await cancelOpenWorkflowRun(config, name, id),
-    get: async ({ id, name }) => await getOpenWorkflowRun(config, name, id),
-    list: async ({ name }, options) => await listOpenWorkflowRunPage(config, name, options),
+    cancel: async ({ id, name }) => await (await loadOpenWorkflowRuntime()).cancelOpenWorkflowRun(config, name, id),
+    get: async ({ id, name }) => await (await loadOpenWorkflowRuntime()).getOpenWorkflowRun(config, name, id),
+    list: async ({ name }, options) => await (await loadOpenWorkflowRuntime()).listOpenWorkflowRunPage(config, name, options),
     pause: async () => unsupportedDriverOperation(openWorkflowCapabilities, "pause"),
-    restart: async ({ id, name }) => await restartOpenWorkflowRun(config, name, id),
+    restart: async ({ id, name }) => await (await loadOpenWorkflowRuntime()).restartOpenWorkflowRun(config, name, id),
     resume: async () => unsupportedDriverOperation(openWorkflowCapabilities, "resume"),
-    sendEvent: async ({ id, name }, event) => await sendOpenWorkflowEvent(config, name, id, event),
-    start: async ({ customId, definition, id, name, rawPayload, runtimeEvent, startAt }) => await runOpenWorkflow(config, name, rawPayload, definition, customId ? { id } : {}, resolveDispatchObserver(runtimeEvent), startAt),
+    sendEvent: async ({ id, name }, event) => await (await loadOpenWorkflowRuntime()).sendOpenWorkflowEvent(config, name, id, event),
+    start: async ({ customId, definition, id, name, rawPayload, runtimeEvent, startAt }) => await (await loadOpenWorkflowRuntime()).runOpenWorkflow(config, name, rawPayload, definition, customId ? { id } : {}, resolveDispatchObserver(runtimeEvent), startAt),
     startBatch: async requests => await startEachWorkflowRun(driver, requests),
   }
   return driver
+}
+
+function createLazyVercelDriver(workflowId: string, onDispatch?: () => void): WorkflowRuntimeDriver {
+  let resolved: Promise<WorkflowRuntimeDriver> | undefined
+  const getDriver = () => resolved ??= loadVercelRuntime().then(({ createVercelDriver }) => createVercelDriver(workflowId, onDispatch))
+  return {
+    capabilities: vercelCapabilities,
+    driver: "vercel",
+    cancel: async target => await (await getDriver()).cancel(target),
+    get: async target => await (await getDriver()).get(target),
+    list: async (target, options) => await (await getDriver()).list(target, options),
+    pause: async target => await (await getDriver()).pause(target),
+    restart: async target => await (await getDriver()).restart(target),
+    resume: async target => await (await getDriver()).resume(target),
+    sendEvent: async (target, event) => await (await getDriver()).sendEvent(target, event),
+    start: async request => await (await getDriver()).start(request),
+    startBatch: async requests => await (await getDriver()).startBatch(requests),
+  }
+}
+
+function createLazyInlineDriver(driver: WorkflowDriver): WorkflowRuntimeDriver {
+  let resolved: Promise<WorkflowRuntimeDriver> | undefined
+  const getDriver = () => resolved ??= loadInlineRuntime().then(({ createInlineWorkflowDriver }) => createInlineWorkflowDriver(driver))
+  return {
+    capabilities: inlineWorkflowCapabilities,
+    driver,
+    cancel: async target => await (await getDriver()).cancel(target),
+    get: async target => await (await getDriver()).get(target),
+    list: async (target, options) => await (await getDriver()).list(target, options),
+    pause: async target => await (await getDriver()).pause(target),
+    restart: async target => await (await getDriver()).restart(target),
+    resume: async target => await (await getDriver()).resume(target),
+    sendEvent: async (target, event) => await (await getDriver()).sendEvent(target, event),
+    start: async request => await (await getDriver()).start(request),
+    startBatch: async requests => await (await getDriver()).startBatch(requests),
+  }
 }
 
 /**
@@ -257,18 +326,18 @@ export function getWorkflowRuntimeDriver(
     const bindingName = cloudflareBindingName(config.binding, name, definition)
     const binding = readCloudflareBinding(runtimeEvent, bindingName)
     if (!binding && !isDevelopmentServer()) throw workflowErrorDiagnostics.WORKFLOW_R0036({ binding: bindingName, name })
-    return binding ? createCloudflareDriver(binding) : createInlineWorkflowDriver("cloudflare")
+    return binding ? createCloudflareDriver(binding) : createLazyInlineDriver("cloudflare")
   }
   if (config.driver === "openworkflow") {
     if (isDiscoveredWorkflow(name)) return createOpenWorkflowDriver(config)
     if (definition && isAgentTurn(definition)) throw workflowErrorDiagnostics.WORKFLOW_AGENT_NOT_DISCOVERED({ name })
     if (definition) warnInlineWorkflow(name, "OpenWorkflow workers")
-    return createInlineWorkflowDriver(config.driver)
+    return createLazyInlineDriver(config.driver)
   }
   const vercelWorkflowId = getVercelWorkflowId(name)
-  if (vercelWorkflowId) return createVercelDriver(vercelWorkflowId, resolveDispatchObserver(runtimeEvent))
+  if (vercelWorkflowId) return createLazyVercelDriver(vercelWorkflowId, resolveDispatchObserver(runtimeEvent))
   if (definition && !isAgentTurn(definition) && !isDiscoveredWorkflow(name) && !isDevelopmentServer()) warnInlineWorkflow(name, "Workflow DevKit")
-  return createInlineWorkflowDriver(config.driver)
+  return createLazyInlineDriver(config.driver)
 }
 
 /** The capabilities of the driver of `name`. */

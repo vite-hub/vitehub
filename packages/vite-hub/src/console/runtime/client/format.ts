@@ -1,3 +1,5 @@
+export { payloadText } from "@vite-hub/internal/payload-text"
+
 /**
  * A size such as `512 B`, `11.5 KB`, or `64 MB`. Units are powers of 1024, as in Blob `maxSize` options. Values under
  * 10 keep one decimal.

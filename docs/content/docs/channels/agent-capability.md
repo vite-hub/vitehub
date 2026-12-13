@@ -238,7 +238,7 @@ export default defineAgent({
 
 ## Related pages
 
-- [Agent Channels](/docs/agents/channels)
+- [Agent Channels](/docs/channels/agent-channels)
 - [Channels Server Primitive](/docs/channels)
 - [Schedule primitive](/docs/schedule)
 - [Custom capabilities](/docs/agents/capabilities/custom)

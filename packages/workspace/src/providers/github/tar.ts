@@ -28,10 +28,15 @@ function paxPath(content: Uint8Array): string | undefined {
   }
 }
 
+export interface ReadTarGzOptions {
+  include?: (path: string) => boolean;
+}
+
 /** The regular files of a GitHub `tar.gz` archive. Other entries, such as symlinks and folders, are left out. */
-export function readTarGz(archive: Uint8Array): TarFile[] {
+export function readTarGz(archive: Uint8Array, options?: ReadTarGzOptions): TarFile[] {
   const tar = gunzipSync(archive);
   const files: TarFile[] = [];
+  const include = options?.include;
   let offset = 0;
   let longPath: string | undefined;
   while (offset + 512 <= tar.length) {
@@ -42,15 +47,19 @@ export function readTarGz(archive: Uint8Array): TarFile[] {
     const start = offset + 512;
     const end = start + Math.ceil(size / 512) * 512;
     if (end > tar.length) throw workspaceError("[vitehub] GitHub workspace returned a malformed archive.");
-    const content = tar.subarray(start, start + size);
     const type = String.fromCharCode(header[156] ?? 0);
-    if (type === "x") longPath = paxPath(content);
+    if (type === "x") longPath = paxPath(tar.subarray(start, start + size));
     else {
       if (type === "0" || type === "\0") {
         const prefix = text(header.subarray(345, 500));
         const name = longPath ?? [prefix, text(header.subarray(0, 100))].filter(Boolean).join("/");
         const slash = name.indexOf("/");
-        if (slash > 0 && slash < name.length - 1) files.push({ path: name.slice(slash + 1), content: new Uint8Array(content) });
+        if (slash > 0 && slash < name.length - 1) {
+          const path = name.slice(slash + 1);
+          if (!include || include(path)) {
+            files.push({ path, content: new Uint8Array(tar.subarray(start, start + size)) });
+          }
+        }
       }
       longPath = undefined;
     }

@@ -7,10 +7,18 @@ import { execSync } from 'node:child_process';
 
 async function loadPlaywright() {
   for (const name of ['playwright', 'playwright-core']) {
-    try { return norm(await import(name)); } catch {}
+    try {
+      return norm(await import(name));
+    } catch {
+      // Package may not be installed in the default module path; try fallback roots.
+    }
     for (const base of [process.cwd(), globalRoot()]) {
       if (!base) continue;
-      try { return norm(await import(pathToFileURL(createRequire(path.join(base, 'noop.js')).resolve(name)).href)); } catch {}
+      try {
+        return norm(await import(pathToFileURL(createRequire(path.join(base, 'noop.js')).resolve(name)).href));
+      } catch {
+        // Package is absent under this root; try the next candidate.
+      }
     }
   }
   console.error('Install playwright-core first: npm i -D playwright-core (in this folder or globally)');
@@ -22,7 +30,11 @@ const pw = await loadPlaywright();
 
 function findChrome() {
   const tries = [process.env.CHROME_PATH];
-  try { tries.push(pw.chromium.executablePath()); } catch {}
+  try {
+    tries.push(pw.chromium.executablePath());
+  } catch {
+    // Playwright executable path may be unavailable; fall back to system browser paths.
+  }
   const cache = path.join(os.homedir(), 'Library/Caches/ms-playwright');
   if (fs.existsSync(cache)) {
     for (const d of fs.readdirSync(cache).filter(d => /^chromium-\d+$/.test(d)).sort((a, b) => b.split('-')[1] - a.split('-')[1])) {

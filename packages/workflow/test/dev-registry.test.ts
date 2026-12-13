@@ -519,6 +519,7 @@ describe("Workflow dev registry", () => {
     const hook = plugin.config
     if (!hook || typeof hook === "function") throw new TypeError("Expected config object hook")
     await (hook.handler as unknown as ConfigHook)({ root: appRoot }, { command: "serve", mode: "development" })
+    const discover = vi.spyOn(devRegistry, "discoverWorkflowDevDefinitions")
     await (plugin.configResolved as (config: unknown) => Promise<void>)({
       root: appRoot,
       ...(layout === "nested" ? {} : { [VITEHUB_SERVER_DIRS]: [serverRoot] }),
@@ -537,12 +538,17 @@ describe("Workflow dev registry", () => {
     }
     const report = join(serverRoot, "workflows/report.ts")
     const registry = join(projectRoot, workflowDevGeneratedDir, "dev-registry.mjs")
+    const types = join(projectRoot, ".vitehub/workflow.d.ts")
+    const initialTypes = await readFile(types, "utf8")
     await writeFile(report, workflowModule("report"))
     notify("add", report)
-    await waitFor(async () => (await readFile(registry, "utf8")).includes('"report"'))
+    await waitFor(async () => (await readFile(types, "utf8")).includes('"report"'))
+    expect(await readFile(registry, "utf8")).toContain('"report"')
     await rm(report)
     notify("unlink", report)
-    await waitFor(async () => !(await readFile(registry, "utf8")).includes('"report"'))
+    await waitFor(async () => await readFile(types, "utf8") === initialTypes)
+    expect(await readFile(registry, "utf8")).not.toContain('"report"')
+    expect(discover).toHaveBeenCalledTimes(3)
     expect(server.config.logger.error).not.toHaveBeenCalled()
   })
 

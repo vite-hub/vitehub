@@ -414,4 +414,4 @@ registered configuration.
 
 ## Next steps
 
-Use [Test an Agent](/docs/agents/testing) for input validation and custom Driver logic. Share tested configuration with [Agent presets and inheritance](/docs/agents/agent-presets). Keep run records with [Invocation storage](/docs/agents/invocation-storage).
+Use [Test an Agent](/docs/agents/testing) for input validation and custom Driver logic. Share tested configuration with [Agent presets and inheritance](/docs/presets/inheritance). Keep run records with [Invocation storage](/docs/agents/invocation-storage).

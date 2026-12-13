@@ -81,11 +81,11 @@ function splitFrontmatter(source: string): { body: string, frontmatter: Frontmat
     return { body: normalized, frontmatter: {} };
   }
 
-  const closing = normalized.slice(frontmatterBoundary.length + 1).match(/\n---(?:\n|$)/);
+  const closing = normalized.slice(frontmatterBoundary.length).match(/\n---(?:\n|$)/);
   if (!closing || closing.index === undefined) {
     return { body: normalized, frontmatter: {} };
   }
-  const end = frontmatterBoundary.length + 1 + closing.index;
+  const end = frontmatterBoundary.length + closing.index;
 
   const parsed: unknown = parse(normalized.slice(frontmatterBoundary.length + 1, end));
   const result = frontmatterSchema.safeParse(parsed);

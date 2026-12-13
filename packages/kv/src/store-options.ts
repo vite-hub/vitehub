@@ -164,7 +164,6 @@ function createResolvedConfig(store: ResolvedKVModuleOptions["store"], stores?: 
 }
 
 function hasStoresConfig(options: KVOptions | undefined, stores: unknown): stores is KVStoresConfig["stores"] {
-  // SAFETY: The own-property check establishes stores exists; its value stays unknown until isPlainObject validates it.
   return !!options && Object.hasOwn(options, "stores") && isPlainObject(stores)
 }
 

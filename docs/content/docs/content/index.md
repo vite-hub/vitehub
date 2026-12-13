@@ -1,134 +1,57 @@
 ---
 title: Content
 layout: landing
+landingTemplate: v2
 navigation.title: Overview
 description: Let people edit Markdown drafts and publish them with no deploy, and read, list, and search the documents, or serve read-only files from your repository.
 navigation.order: 1
 icon: i-lucide-file-text
 ---
 
-::product-hero{headline="Edit Markdown drafts and publish them with no deploy." tagline="Define editable collections in `server/content.ts`, then read, list, and search the documents. Add read-only Sources for files in your repository." hosts="Node, Docker, Cloudflare, Vercel, Netlify, Deno"}
+::product-hero{install="vitehub add content" headline="Edit Markdown drafts, publish with no deploy." tagline="Define collections with `defineContent()` from `vite-hub/content` and `documents()` from `vite-hub/content/collections`. Query, search, and publish."}
   :landing-demo{name="content"}
 ::
 
-::code-tree
-```ts [server/content.ts]
-import sqlite from 'comark-content/database/sqlite-node'
-import sqliteFullTextSearch
-  from 'comark-content/plugins/sqlite-full-text-search'
-import { defineContent } from 'vite-hub/content'
-import { documents } from 'vite-hub/content/collections'
-import { glob } from 'vite-hub/source'
-import { z } from 'zod'
+## Use it when
 
-export default defineContent({
-  // Keep a search index in SQLite
-  plugins: [
-    sqliteFullTextSearch({ database: sqlite() }),
-  ],
-  // Posts that people edit and publish, with no deploy.
-  // Drafts and published posts use the default store.
-  collections: {
-    posts: documents({
-      path: 'posts/**/*.md',
-      fields: { title: z.string() },
-    }),
-  },
-  // Read-only files: every Markdown file in your docs folder
-  sources: {
-    docs: glob({ cwd: 'docs', include: '**/*.md' }),
-  },
-})
-```
+| You need | Use |
+| --- | --- |
+| Editable Markdown collections with drafts and search | Content |
+| Ready-made CMS stores and editor roles | [CMS](/docs/cms) |
+| Read-only files and paged routes | [Source](/docs/source) |
 
-```md [docs/intro.md]
-# Hello from Content
+## Hosts
 
-This file is in your project.
-Content reads it as the page /intro.
-```
-
-```ts [server/api/intro.get.ts]
-import { defineEventHandler } from 'vite-hub/server'
-import content from '../content'
-
-// One page, and a menu of every page
-export default defineEventHandler(async () => {
-  return {
-    page: await content.get('/intro'),
-    menu: await content.navigation(['docs']),
-  }
-})
-```
-
-```bash [CLI]
-pnpm vitehub content status
-pnpm vitehub content diff posts hello
-pnpm vitehub content publish --collection posts --id hello
-```
-
-```ts [server/api/search.get.ts]
-import { defineEventHandler, getQuery } from 'vite-hub/server'
-import content from '../content'
-
-// Search every page: /api/search?q=hello
-export default defineEventHandler(async (event) => {
-  const { q } = getQuery(event)
-  return content.search(['docs'], String(q ?? ''))
-})
-```
-
-```ts [app/utils/content.ts]
-import {
-  createContentClient,
-} from 'vite-hub/content/client'
-
-// Read pages from the browser.
-// It calls the /api/content route for you.
-export const content = createContentClient()
-
-// await content.get('/intro')
-// await content.navigation()
-```
+::support-matrix{rows="content"}
 ::
 
-Search uses optional `comark-content` plugins. [Search configuration](/docs/content/configure#providers) shows how to install them and where they store data. You need no Comark setup to read and render Markdown.
+The default store uses Database and Blob. The [GitHub store](/docs/cms/configure#github-store) replaces Blob but keeps editor sessions and leases in Database.
 
-## Pick it when
+## What you get
 
-Pick Content to edit, publish, and query documents. Start with collections. Add Sources for files that change with your code. Pick CMS for the store options and roles, or Source for raw files.
+- [Draft and publish](/docs/content/configure#document-collections): save drafts and validate fields at publish time.
+- [Read and list](/docs/content/server-api#runtime-api): query from server code or Nitro 3 routes. Full-text `content.search()` requires the [`sqlite-full-text-search` plugin](/docs/content/configure#providers).
+- [Preview and edit leases](/docs/content/editing-together): preview drafts and prevent conflicting edits.
+- [Scheduling](/docs/content/scheduling): queue publishes with Database and Blob. [SEO](/docs/content/seo): generate sitemaps and head tags.
+- [CLI](/docs/content/cli) and [Agent Capability](/docs/content/agent-capability): script edits and publishes, or grant Agents scoped tools.
 
-::product-features
-  :::product-feature-item{title="Draft first, publish with no deploy" icon="i-lucide-file-pen-line" to="/docs/content/configure#document-collections"}
-  Collections use the default store, or a Workspace with retained history. `publish()` rejects invalid fields.
-  :::
+## Limits
 
-  :::product-feature-item{title="Read, list, and search pages" icon="i-lucide-search" to="/docs/content/server-api#runtime-api"}
-  `content.get()` reads pages; `/api/content` needs Nitro 3. Search needs `comark-content`; each instance indexes in memory.
-  :::
+- Content caches up to 32 MB of file text per runtime. `updatedAt` returns `null` past 5,000 revisions.
+- Preview tokens last 60 seconds to 24 hours (default: 1 hour). Production needs a 32-byte `VITEHUB_CONTENT_KEY`.
+- Presence lasts 45 seconds. Edit leases last 5 minutes per renewal and stop blocking after 15 minutes idle.
 
-  :::product-feature-item{title="Edit leases and scheduled posts" icon="i-lucide-timer" to="/docs/content/editing-together"}
-  Leases work on SQLite, libSQL, D1, and Postgres. `schedule()` needs Blob and Database, not GitHub.
-  :::
-
-  :::product-feature-item{title="SEO and terminal CLI" icon="i-lucide-terminal" to="/docs/content/seo"}
-  `seo` builds sitemaps; `vitehub content` publishes locally, or to a deployed Console with `--url`. `glob()` bundles Markdown into server builds.
-  :::
-::
+See [Limits and errors](/docs/content/limits-and-errors).
 
 ## Next
 
 - [Write and publish a document](/docs/content/get-started)
-- [Choose collections or Sources](/docs/content/collections-and-sources)
-- [Read the configuration](/docs/content/configure)
 - [Read the server API](/docs/content/server-api)
 
 ::agent-only
-Use Content to store, edit, publish, query, search, and serve application content through Comark. Start with `collections` (editable at run time, with drafts and publishing) and add `sources` for read-only files from the repository. See [Collections and Sources](https://vitehub.dev/raw/docs/content/collections-and-sources.md). Content is not for arbitrary code execution.
+Use Content to store, edit, publish, query, search, and serve Markdown and data documents through Comark. Add it with `vitehub add content`, which writes `server/content.ts` using `defineContent()` from `vite-hub/content` and `documents()` from `vite-hub/content/collections`. Start with `collections` for runtime drafts and publishing; add `sources` for read-only repository files. Only one `server/content.ts` may exist (`SOURCE_B0007`), and it must use `export default defineContent({ ... })` (`SOURCE_B0008`).
 
-Use the [Content CLI](https://vitehub.dev/raw/docs/content/cli.md) (`vitehub content list|show|status|diff|edit|publish|schedule --json`) to read, edit, publish, and schedule documents in a running dev server. `edit` honours edit leases unless `--override-lease`.
+Use the Content CLI (`vitehub content list|show|status|diff|edit|publish|schedule --json`) against a running Vite + Nitro dev server, or pass `--url` for a deployed app with Console on. `edit` respects edit leases unless `--override-lease` is passed.
 
-Keep content definitions and Source access explicit. Validate front matter and route parameters before using a result in a response.
-
-Prove one local content query, one filtered or paginated query, and one served response. Include missing and malformed content cases.
+Keep Source access explicit (`authorize` or `access: 'public'`) and validate frontmatter schemas. Prove one local `content.get()` query, one filtered or searched query, a rejected invalid publish (`CONTENT_INVALID`), and missing content handling.
 ::

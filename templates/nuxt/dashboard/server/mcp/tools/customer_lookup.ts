@@ -6,9 +6,10 @@ import { z } from "zod"
 import { customers, feedback } from "../../databases/default"
 
 export default defineMcpTool({
+  title: "Look up customer",
   description: "Read one customer by email, with all the feedback that they sent.",
   input: z.object({ email: z.email() }),
-  annotations: { readOnlyHint: true },
+  annotations: { title: "Look up customer", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   async handler({ email }) {
     const { db } = useDatabase()
     const [customer] = await db.select().from(customers).where(eq(customers.email, email))
