@@ -60,7 +60,7 @@ export default defineSync({
 })
 ```
 
-The folder `server/sync/` turns on Sync and the Database. Sync adds its own tables to the default Database. Generate and apply the migration:
+The file `server/sync/todos.ts` turns on Sync and the Database. Sync adds its own tables to the default Database. Generate and apply the migration:
 
 ```bash [commands/migrate]
 vitehub database generate
