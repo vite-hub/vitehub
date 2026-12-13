@@ -52,7 +52,7 @@ See [Limits and errors](/docs/sync/limits-and-errors).
 ::agent-only
 Import `defineSync` from `vite-hub/sync` and `useSync` from `vite-hub/sync/vue` (Nuxt auto-imports `useSync`). Install with `pnpm add @vite-hub/sync @vite-hub/database drizzle-orm@1.0.0-rc.6` and `pnpm add -D drizzle-kit@1.0.0-rc.6`.
 
-Place Sync Definitions in `server/sync/<name>.ts`. Each synced table must be a SQLite table (local SQLite, libSQL, or Cloudflare D1; no Postgres, no Deno) with one text primary key. Adding `server/sync/` enables Sync and adds Sync metadata tables to the default Database; run `vitehub database generate` and `vitehub database migrate`.
+Place Sync Definitions in `server/sync/<name>.ts`. Each synced table must be a SQLite table (local SQLite, libSQL, or Cloudflare D1; no Postgres, no Deno) with one text primary key. Adding a Sync Definition enables Sync and adds metadata tables to the default Database. Run `vitehub database generate` and `vitehub database migrate`.
 
 Every Sync Definition needs a `where` function. By default, `write` allows only signed-in users to mutate rows in scope. ViteHub Auth in Nuxt clears cached rows on sign-out and keeps queued account writes. For Vue or custom Auth, see [Accounts and sign-out](/docs/sync/vue#accounts-and-sign-out) and import `clearSync` from `vite-hub/sync/client`. Use `keepWrites: true` to retain queued account writes; omit it only to discard all queued writes, including those from other accounts.
 

@@ -139,20 +139,22 @@ function createIndexedDBStorage(fallback: () => SyncStorage): SyncStorage {
       const current = metaStore.get(id)
       current.onsuccess = () => {
         const known = current.result as MetaRecord | undefined
-        let next = change.reset || !known ? 0 : known.next
-        if (change.reset || !known) rows.delete(rowsOf(id))
+        const reset = change.reset || !known
+        let next = reset ? 0 : known.next
+        if (reset) rows.delete(rowsOf(id))
         for (const key of change.delete ?? []) rows.delete([id, key])
         const puts = change.put ?? []
-        const existing = puts.map(([key]) => rows.get([id, key]))
+        const existing = reset ? [] : puts.map(([key]) => rows.get([id, key]))
         const finish = () => {
           puts.forEach(([key, row], index) => {
-            const order = (existing[index]!.result as RowRecord | undefined)?.order ?? next++
+            const order = (existing[index]?.result as RowRecord | undefined)?.order ?? next++
             rows.put({ name: id, key, order, row } satisfies RowRecord)
           })
           const nextMeta = change.meta ?? (known ? readMeta(known) : undefined)
           if (nextMeta) metaStore.put({ ...nextMeta, name: id, next } satisfies MetaRecord)
         }
-        if (existing.length) existing.at(-1)!.onsuccess = finish
+        const last = existing.at(-1)
+        if (last) last.onsuccess = finish
         else finish()
       }
       for (const seq of change.remove ?? []) outbox.delete(seq)
