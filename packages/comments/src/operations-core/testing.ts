@@ -1,8 +1,8 @@
 import { replyMessageId } from "../reply-id.ts"
 import { commentsErrorDiagnostics } from "./errors.ts"
+import { compareCommentActivity, matchesCommentQuery } from "./list-query.ts"
 import type {
   CommentEvent,
-  CommentListQuery,
   CommentMessage,
   CommentSubject,
   CommentsTransport,
@@ -41,10 +41,14 @@ interface Store {
   threads: Map<string, CommentThread>
   listeners: Set<(event: CommentEvent) => void>
   counters: Map<string, number>
-  requests: Map<string, string>
+  creates: Map<string, string>
   users: CommentUser[]
   scope: (subject: CommentSubject) => string
   now: () => number
+}
+
+function createKey(scope: string, requestId: string): string {
+  return JSON.stringify([scope, requestId])
 }
 
 function copy<T>(value: T): T {
@@ -57,10 +61,6 @@ function attachmentsOf(input: { attachments?: string[], files?: Blob[] }): strin
   return [...(input.attachments ?? []), ...files]
 }
 
-function sameSubject(a: CommentSubject, b: CommentSubject): boolean {
-  return a.kind === b.kind && a.id === b.id
-}
-
 /**
  * A transport that keeps threads in memory. Use it in tests, in docs examples, and to try the UI
  * before the server half exists. It follows the access rules of the real operations: authors edit
@@ -71,13 +71,14 @@ export function createMemoryTransport(options: MemoryTransportOptions): MemoryTr
     threads: new Map(),
     listeners: new Set(),
     counters: new Map(),
-    requests: new Map(),
+    creates: new Map(),
     users: options.users ?? [],
     scope: options.scope ?? (() => "site"),
     now: options.now ?? Date.now,
   }
   for (const thread of options.threads ?? []) {
     store.threads.set(thread.id, copy(thread))
+    if (thread.requestId !== undefined) store.creates.set(createKey(thread.scope, thread.requestId), thread.id)
     store.counters.set(thread.scope, Math.max(store.counters.get(thread.scope) ?? 0, thread.n))
   }
   return view(store, options.user)
@@ -116,16 +117,6 @@ function view(store: Store, user: CommentUser): MemoryTransport {
     emit(store, { type: "thread", thread: next })
     return copy(next)
   }
-  const matches = (item: CommentThread, query: CommentListQuery): boolean => {
-    if (query.subject && !sameSubject(item.subject, query.subject)) return false
-    if (query.subjectKind !== undefined && item.subject.kind !== query.subjectKind) return false
-    if (query.page !== undefined && !sameSubject(item.subject, { kind: "page", id: query.page })) return false
-    if (query.revision && (item.revision === undefined || item.revision > query.revision.lte)) return false
-    if (query.status && item.status !== query.status) return false
-    if (query.mine && item.author.id !== user.id) return false
-    if (query.mentions && !item.messages.some(entry => entry.mentions.includes(user.id))) return false
-    return true
-  }
   return {
     user,
     get threads() {
@@ -134,12 +125,9 @@ function view(store: Store, user: CommentUser): MemoryTransport {
     as: other => view(store, other),
     reconnect: () => emit(store, { type: "reconnected" }),
     async list(query) {
-      const threads = [...store.threads.values()].filter(item => matches(item, query))
+      const threads = [...store.threads.values()].filter(item => matchesCommentQuery(item, query, user))
       if (query.limit !== undefined || query.before) {
-        const before = query.before
-        return threads.filter(item => !before || item.updatedAt < before.updatedAt || item.updatedAt === before.updatedAt && item.id < before.id)
-          .sort((a, b) => b.updatedAt - a.updatedAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
-          .slice(0, query.limit ?? 200).map(copy)
+        return threads.sort(compareCommentActivity).slice(0, query.limit ?? 200).map(copy)
       }
       return threads.sort((a, b) => a.n - b.n).map(copy)
     },
@@ -152,8 +140,9 @@ function view(store: Store, user: CommentUser): MemoryTransport {
     async create(input) {
       checkOutboxAccount(input, user)
       const scope = store.scope(input.subject)
-      const request = input.requestId === undefined ? undefined : JSON.stringify([scope, input.requestId])
-      const earlier = request === undefined ? undefined : store.threads.get(store.requests.get(request) ?? "")
+      const request = input.requestId === undefined ? undefined : createKey(scope, input.requestId)
+      const threadId = request === undefined ? undefined : store.creates.get(request)
+      const earlier = threadId === undefined ? undefined : store.threads.get(threadId)
       if (earlier) {
         if (earlier.author.id !== user.id || earlier.subject.kind !== input.subject.kind || earlier.subject.id !== input.subject.id) throw commentsErrorDiagnostics.COMMENTS_R0022()
         return copy(earlier)
@@ -162,7 +151,7 @@ function view(store: Store, user: CommentUser): MemoryTransport {
       const id = `thread-${crypto.randomUUID()}`
       const first = message(store, user, { ...input, attachments: attachmentsOf(input), threadId: id })
       store.counters.set(scope, n)
-      if (request !== undefined) store.requests.set(request, id)
+      if (request !== undefined) store.creates.set(request, id)
       return save({
         id,
         scope,
@@ -179,20 +168,16 @@ function view(store: Store, user: CommentUser): MemoryTransport {
         updatedAt: first.createdAt,
       })
     },
-    async reply(draft) {
-      checkOutboxAccount(draft, user)
-      const id = draft.requestId === undefined ? undefined : await replyMessageId(draft.threadId, draft.requestId)
-      const input = { ...draft, id, attachments: attachmentsOf(draft) }
+    async reply(input) {
+      checkOutboxAccount(input, user)
+      const id = input.requestId === undefined ? undefined : await replyMessageId(input.threadId, input.requestId)
       const found = copy(thread(store, input.threadId))
-      const request = input.requestId === undefined ? undefined : JSON.stringify(["reply", input.threadId, input.requestId])
-      const earlier = request === undefined ? undefined : found.messages.find(entry => entry.id === store.requests.get(request))
+      const earlier = id === undefined ? undefined : found.messages.find(entry => entry.id === id)
       if (earlier) {
         if (earlier.author.id !== user.id) throw commentsErrorDiagnostics.COMMENTS_R0022()
         return found
       }
-      const added = message(store, user, input)
-      if (request !== undefined) store.requests.set(request, added.id)
-      found.messages.push(added)
+      found.messages.push(message(store, user, { ...input, id, attachments: attachmentsOf(input) }))
       return save(found)
     },
     async edit(input) {
@@ -215,6 +200,7 @@ function view(store: Store, user: CommentUser): MemoryTransport {
       if (!target || target === found.messages[0]) {
         if (found.messages.some(message => message.author.id !== user.id)) throw commentsErrorDiagnostics.COMMENTS_R0004()
         store.threads.delete(found.id)
+        if (found.requestId !== undefined) store.creates.delete(createKey(found.scope, found.requestId))
         emit(store, { type: "deleted", threadId: found.id })
         return null
       }

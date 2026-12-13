@@ -190,6 +190,20 @@ describe("comments that wait in the outbox", () => {
     expect(status.mock.lastCall?.[0]).toMatchObject({ retry: undefined, dismiss: undefined, edit: undefined });
   });
 
+  it("keeps a new pin visible when the server confirms it while comments are hidden", async () => {
+    const { browser, client } = setup();
+    const { state } = mountWithState(client, comments => h(CommentLayer, { comments }));
+    state().visibility.value = "hidden";
+    const pending = await state().create({ anchor: { kind: "element", selector: "main", x: 0, y: 0 }, body: "Check here" });
+    expect(state().isShown(pending.id)).toBe(true);
+
+    browser.goOnline();
+    await vi.waitFor(() => expect(state().threads.value[0]?.n).toBe(1));
+    const saved = state().threads.value[0]!;
+    expect(saved.id).not.toBe(pending.id);
+    expect([...state().shown.value]).toEqual([saved.id]);
+  });
+
   it.each(["panel", "layer"])("keeps the %s reply draft through confirmation and replies to the server ID", async (view) => {
     const memory = createMemoryTransport({ user: ana, users: [ana] });
     const reply = vi.fn(memory.reply);

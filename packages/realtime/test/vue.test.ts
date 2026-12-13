@@ -217,6 +217,30 @@ describe("useRealtimeTiptap", () => {
     scope.stop()
   })
 
+  it("paces live Workspace changes and drops pending hints on disable", async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal("window", { location: { host: "example.com", protocol: "https:" } })
+    const enabled = ref(true)
+    const scope = effectScope()
+    const realtime = scope.run(() => useRealtimeTiptap("docs", ref("page.md"), { enabled }))!
+    const send = providers[0]!.ws.send
+    try {
+      for (let i = 0; i < 101; i++) realtime.workspace.notify({ operation: "update", path: `${i}.md` })
+      vi.advanceTimersByTime(999)
+      expect(send.mock.calls.length).toBeLessThanOrEqual(100)
+      const sent = send.mock.calls.length
+      enabled.value = false
+      await nextTick()
+      enabled.value = true
+      await nextTick()
+      vi.advanceTimersByTime(1_000)
+      expect(send).toHaveBeenCalledTimes(sent)
+    }
+    finally {
+      scope.stop()
+    }
+  })
+
   it("keeps checkpoint pending state honest across overlapping failures", async () => {
     vi.stubGlobal("window", { location: { host: "example.com", protocol: "https:" } })
     const responses: Array<(response: Response) => void> = []
