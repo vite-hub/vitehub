@@ -14,6 +14,7 @@ import { checkBlobReadSize, readBlobBytes } from "../internal/bounded-read.ts"
 import { bareETag } from "../internal/etag.ts"
 import { collectFoldedFolderBatch, createFolderPresenceCheck, invalidateFolderWitnesses, recordFolderWitnesses } from "../internal/fs-folder-index.ts"
 import isBlob from "../internal/is-blob.ts"
+import { orderedMultipartParts } from "../internal/multipart-parts.ts"
 import { signFsRequest } from "../internal/fs-sign.ts"
 
 interface FsMultipartState {
@@ -760,7 +761,7 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
       complete: parts => oneWriteAtATime(state.pathname, async () => {
         await ready()
         await assertNoSymlinkPath(root, dir)
-        const ordered = [...parts].sort((left, right) => left.partNumber - right.partNumber)
+        const ordered = orderedMultipartParts(parts)
         const object = await publish(state.pathname, async (temporary) => {
           const contentHash = createHash("sha256")
           const output = await open(temporary, "wx")
