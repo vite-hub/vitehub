@@ -99,8 +99,8 @@ function buildTables<TColumn, TTable>(dialect: Dialect<TColumn, TTable>, specs: 
     const fieldOf = (column: string) => column === "id" ? "id" : Object.keys(spec.fields).find(key => authSqlName(key) === column)
     for (const index of current?.indexes ?? []) {
       const fields = index.columns.map(fieldOf)
-      if (indexed.some(entry => entry.name === index.name) || fields.some(field => !field)) continue
-      indexed.push({ name: index.name, unique: index.unique, fields: fields as string[], where: index.where })
+      if (indexed.some(entry => entry.name === index.name) || !fields.every(field => field !== undefined)) continue
+      indexed.push({ name: index.name, unique: index.unique, fields, where: index.where })
     }
     for (const foreignKey of current?.foreignKeys ?? []) {
       const fields = foreignKey.columns.map(fieldOf)
@@ -306,8 +306,9 @@ const sqliteDialect: Dialect<SQLiteColumn, AuthSqliteTable> = {
             : sqliteJson(name)
     return builder as unknown as ColumnChain<SQLiteColumn>
   },
-  index(name, unique, columns, where) {
-    const builder = (unique ? uniqueIndex(name) : index(name)).on(...columns as [SQLiteColumn, ...SQLiteColumn[]])
+  index(name, unique, [first, ...rest], where) {
+    if (!first) throw new Error(`SQLite index ${name} requires a column`)
+    const builder = (unique ? uniqueIndex(name) : index(name)).on(first, ...rest)
     return where ? builder.where(sql.raw(where)) : builder
   },
   unique: (name, [first, ...rest]) => unique(name).on(first!, ...rest),
@@ -369,9 +370,9 @@ export const authPostgresSchema: RegisteredAuthSchema<"authPostgresSchema", Auth
  * columns of the plugins and additional fields are typed from the literal of `options`, with constraints from the
  * snapshot literal when present. `schemaNames` reserves database-wide names for new indexes.
  */
-export function createAuthSqliteSchema<const TOptions extends AuthSchemaOptions, const TExisting extends AuthExistingTables | undefined = AuthExistingTables | undefined>(options: TOptions, existing?: TExisting, schemaNames?: readonly string[]): AuthSqliteSchemaFor<TOptions, TExisting> {
-  // SAFETY: `buildTables()` uses the same options and snapshot that determine the table, field, and constraint types.
-  return buildTables(sqliteDialect, resolveAuthTableSpecs(options), existing, schemaNames) as unknown as AuthSqliteSchemaFor<TOptions, TExisting>
+export function createAuthSqliteSchema<const TOptions extends AuthSchemaOptions, const TExisting extends AuthExistingTables | undefined = AuthExistingTables | undefined>(options: TOptions, existing?: TExisting, schemaNames?: readonly string[]): AuthSqliteSchemaFor<TOptions, TExisting>
+export function createAuthSqliteSchema(options: AuthSchemaOptions, existing?: AuthExistingTables, schemaNames?: readonly string[]): unknown {
+  return buildTables(sqliteDialect, resolveAuthTableSpecs(options), existing, schemaNames)
 }
 
 /**

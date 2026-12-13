@@ -101,11 +101,11 @@ export function readAuthExistingSnapshot(migrationsDir: string, tableNames: read
       target.columns[entity.name] = { notNull: entity.notNull === true, ...(typeof entity.default === "string" ? { default: entity.default } : {}) }
     }
     else if (entity.entityType === "indexes" && Array.isArray(entity.columns)) {
-      const columns = entity.columns.filter(isRecord)
-      if (columns.length !== entity.columns.length || columns.some(column => column.isExpression === true || typeof column.value !== "string")) continue
+      const columns = entity.columns.filter(isRecord).flatMap(column => column.isExpression !== true && typeof column.value === "string" ? [column.value] : [])
+      if (!columns.length || columns.length !== entity.columns.length) continue
       target.indexes.push({
         name: entity.name,
-        columns: columns.map(column => column.value as string),
+        columns,
         unique: entity.isUnique === true,
         ...(typeof entity.where === "string" ? { where: entity.where } : {}),
       })
