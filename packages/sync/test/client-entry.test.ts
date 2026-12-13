@@ -463,6 +463,47 @@ describe("createSync in the browser", () => {
     expect(JSON.stringify(adaKept)).not.toContain("PRIVATE_OPEN_ERROR")
   })
 
+  it("inspects queued actions without building the optimistic view", async () => {
+    const server = createFakeSyncServer()
+    server.live = false
+    const complete = vi.fn()
+    setSyncUser("ada")
+    const store = createSync("todos", { fetch: server.fetch, interval: false, actions: { complete } })
+    stores.push(store)
+    await store.refresh()
+    server.offline = true
+    store.actions.complete({ id: "milk" })
+    await store.refresh()
+
+    const page = await inspectSyncOutbox()
+    expect(page.entries).toMatchObject([{ status: "queued", lastError: { code: "SYNC_NETWORK" } }])
+    expect(complete).not.toHaveBeenCalled()
+    store.getState()
+    expect(complete).toHaveBeenCalledOnce()
+  })
+
+  it("merges outbox pages in write order across subsets", async () => {
+    const server = createFakeSyncServer()
+    server.live = false
+    setSyncUser("ada")
+    const first = createSync("todos", { fetch: server.fetch, interval: false, where: { listId: "first" } })
+    const second = createSync("todos", { fetch: server.fetch, interval: false, where: { listId: "second" } })
+    stores.push(first, second)
+    await Promise.all([first.refresh(), second.refresh()])
+    server.offline = true
+    const ids: string[] = []
+    for (const store of [first, second, second, second, first, first]) {
+      ids.push(store.actions.complete({ id: "milk" }).key)
+      await store.refresh()
+    }
+
+    const one = await inspectSyncOutbox({ limit: 2 })
+    const two = await inspectSyncOutbox({ limit: 2, cursor: one.cursor! })
+    const three = await inspectSyncOutbox({ limit: 2, cursor: two.cursor! })
+    expect([one, two, three].map(page => page.entries.map(entry => entry.writeId))).toEqual([ids.slice(0, 2), ids.slice(2, 4), ids.slice(4)])
+    expect(three.cursor).toBeNull()
+  })
+
   it("only uses a custom Sync account after a pull verifies the named Auth user", async () => {
     const server = createFakeSyncServer()
     server.user = "tenant-ada"
