@@ -23,6 +23,15 @@ it("does not read an earlier snapshot when the requested startup revision is una
   await expect(open("v1").readFile("docs/review.md")).resolves.toBe("v1")
   denied = true
   const next = open("v2")
+  const failed: string[] = []
+  await next.materializeSources({
+    async onProgress(event) {
+      if (event.status !== "failed") return
+      failed.push(event.source)
+      await expect(next.readFile("docs/review.md")).rejects.toThrow("Access denied")
+    },
+  })
+  expect(failed).toEqual(["docs"])
   await expect(next.readFile("docs/review.md")).rejects.toThrow("Access denied")
   await expect(next.exists("docs/review.md")).rejects.toThrow("Access denied")
   denied = false
