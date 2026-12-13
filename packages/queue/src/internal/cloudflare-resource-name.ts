@@ -47,3 +47,16 @@ export function getCloudflareQueueName(name: string, namePrefix = ""): string {
     ? queueName
     : createBoundedCloudflareQueueName(name, namePrefix)
 }
+
+export function cloudflareQueueDefinitionNames(names: readonly string[], namePrefix = ""): Map<string, string> {
+  const definitions = new Map<string, string>()
+  for (const name of names) {
+    const physicalName = getCloudflareQueueName(name, namePrefix)
+    const first = definitions.get(physicalName)
+    if (first !== undefined) {
+      throw queueErrorDiagnostics.QUEUE_NAME_COLLISION({ first, resolved: physicalName, second: name })
+    }
+    definitions.set(physicalName, name)
+  }
+  return definitions
+}

@@ -11,6 +11,7 @@ import { authSqliteSchema } from "vite-hub/auth/schema"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { ConsoleDatabase } from "../src/projects.ts"
+import { operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
 
 const state = vi.hoisted(() => ({ db: undefined as unknown }))
 
@@ -33,6 +34,7 @@ const clients: ReturnType<typeof createClient>[] = []
 beforeEach(() => vi.stubEnv("VITEHUB_CONSOLE_SECRET", secret))
 afterEach(() => {
   vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
   clients.splice(0).forEach(client => client.close())
 })
 
@@ -315,12 +317,18 @@ describe("Console-owned paths of a member with section limits", () => {
     await expect(callProjectOperation(owner, blog.id, "project.get", {})).resolves.toMatchObject({ value: { operations: ["comments.threads", "comments.get", "comments.reply", "comments.resolve", "comments.reopen"] } })
   })
 
-  it("lists env names only for a member whose sections of the app include env", async () => {
+  it("reports Console Env for an app without Server Env, and lists names only with an Env grant", async () => {
     vi.stubEnv("VITEHUB_CONSOLE_ENV_VALUES", "1")
     vi.stubEnv("VITEHUB_CONSOLE_ENV_KEY", "e".repeat(64))
     const { docs, run, shop } = await setup()
-    await run("members.update", { id: "m2", projectIds: [docs.id, shop.id], projectSections: { [docs.id]: ["site"], [shop.id]: ["env:read"] } })
+    vi.stubGlobal("fetch", async (_target: unknown, init?: RequestInit) => {
+      const body: unknown = JSON.parse(new TextDecoder().decode(init?.body as ArrayBuffer))
+      return operationRpcResponse(body, { ok: true, value: { sections: ["comments"] } })
+    })
+    await expect(run("apps.check", { id: shop.id })).resolves.toMatchObject({ linked: true, consoleEnvValues: true, answer: { sections: ["comments"] } })
+    await run("app-env.set", { id: shop.id, name: "API_TOKEN", value: "test-value" })
+    await run("members.update", { id: "m2", projectIds: [docs.id, shop.id], projectSections: { [docs.id]: ["site"], [shop.id]: ["comments:read", "env:read"] } })
     await expect(run("app-env.list", { id: docs.id, stage: "production" }, "u-bob")).rejects.toMatchObject({ code: "CONSOLE_ENV_FORBIDDEN", status: 403 })
-    await expect(run("app-env.list", { id: shop.id, stage: "production" }, "u-bob")).resolves.toMatchObject({ canReveal: false, variables: [] })
+    await expect(run("app-env.list", { id: shop.id, stage: "production" }, "u-bob")).resolves.toMatchObject({ canReveal: false, variables: [{ name: "API_TOKEN" }] })
   })
 })

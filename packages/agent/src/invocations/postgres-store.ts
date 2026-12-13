@@ -1,7 +1,7 @@
 import { invariantError } from "@vite-hub/internal/invariant"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
-import { applyAgentInvocationStoreUpdate } from "../invocations.ts"
+import { applyAgentInvocationStoreUpdate, terminalStatus } from "../invocations.ts"
 import { d1AgentInvocationRetention } from "./d1-retention.ts"
 import { normalizeAgentInvocationListOptions } from "./list-options.ts"
 import { observationRowChanges, parsedObservation } from "./observation-rows.ts"
@@ -9,7 +9,7 @@ import { postgresAgentInvocationTableNames } from "./postgres-table-names.ts"
 import { countRetentionDue } from "./retention.ts"
 import { searchableAgentInvocationText } from "./search.ts"
 import { sqlTrimWhitespace } from "./sql-whitespace.ts"
-import { parseStoredAgentInvocationRecord, parseStoredAgentInvocationSummary, serializeStoredAgentInvocation } from "./stored-record.ts"
+import { parseStoredAgentInvocationRecord, parseStoredAgentInvocationSummary, serializeStoredAgentInvocation, storedRecord } from "./stored-record.ts"
 
 import type { AgentInvocationRecord, AgentInvocationStore, AgentInvocationSummary } from "../invocations.ts"
 import type { AgentRetentionPolicy } from "../retention.ts"
@@ -51,10 +51,6 @@ function plainText(value: string): string {
   return value.includes("\u0000") ? value.replaceAll("\u0000", "") : value
 }
 
-function isTerminal(status: string): boolean {
-  return status === "completed" || status === "failed" || status === "cancelled"
-}
-
 function capabilityIds(record: Omit<AgentInvocationRecord, "cursor">): string[] {
   const ids = new Set<string>()
   const add = (value: unknown) => {
@@ -74,11 +70,6 @@ function triggeredBy(record: Omit<AgentInvocationRecord, "cursor">): string | nu
 function summaryText(record: Omit<AgentInvocationRecord, "cursor">): string {
   const { observations: _observations, ...summary } = record
   return serializeStoredAgentInvocation(summary)
-}
-
-function storedRecord(record: AgentInvocationRecord): Omit<AgentInvocationRecord, "cursor"> {
-  const { cursor: _cursor, ...stored } = record
-  return stored
 }
 
 function recordValues(record: Omit<AgentInvocationRecord, "cursor">, recordRow: Omit<AgentInvocationRecord, "cursor"> = record): PostgresValue[] {
@@ -200,7 +191,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
             ON CONFLICT (id) DO NOTHING RETURNING sequence`,
           [input.id, ...recordValues(input)],
         )
-        if (isTerminal(input.status)) await prune(transaction, count)
+        if (terminalStatus(input.status)) await prune(transaction, count)
         const record = await read(transaction, input.id)
         if (!record) throw agentDiagnostics.AGENT_R0915({ message: `[vitehub] Postgres Agent Invocation ${JSON.stringify(input.id)} was removed by retention.` })
         return { created: inserted.length > 0, record }
@@ -286,7 +277,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
         const updated = applyAgentInvocationStoreUpdate(record, input)
         if (updated === record) return record
         const next = storedRecord(updated)
-        const ended = isTerminal(updated.status)
+        const ended = terminalStatus(updated.status)
         const changes = ended ? undefined : observationRowChanges(stored.observations, rows, updated.observations)
         const recordRow = { ...next, observations: ended ? next.observations : changes ? stored.observations : [] }
         await transaction.unsafe(

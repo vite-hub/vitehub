@@ -7,6 +7,7 @@ import { accountAppStatusLabels, cancelConsoleInvitation, checkConsoleAccountPro
 import type { ConsoleAccessApp, ConsoleMemberAccess } from "../client/member-access";
 import { accessApps, accessProblem, accessSummary, everyApp, sameAccess } from "../client/member-access";
 import { canManageConsoleProjects, consoleInviteRequested, consoleProjectDisplayName, reloadConsoleAccount, useConsoleProjects } from "../client/project-session";
+import { ConsoleRequestError } from "../client/request";
 import { useConsoleToast } from "../client/toast";
 import ConsoleMemberAccessEditor from "./console-member-access.vue";
 import ConsoleSettings from "./console-settings.vue";
@@ -64,8 +65,9 @@ function loadSections(projectId: string): Promise<string[]> {
   let answer = sectionAnswers.get(key);
   if (!answer) {
     answer = checkConsoleAccountProject(projectId).then((check) => {
-      if (check.status !== "connected") throw new Error(`The app did not list its sections: ${accountAppStatusLabels[check.status]}.`);
-      return check.sections ?? [];
+      if (check.status !== "connected") throw new ConsoleRequestError(check.code, `The app did not list its sections: ${accountAppStatusLabels[check.status]}.`);
+      const sections = check.sections ?? [];
+      return check.consoleEnvValues && !sections.includes("env") ? [...sections, "env"] : sections;
     });
     answer.catch(() => sectionAnswers.delete(key));
     sectionAnswers.set(key, answer);

@@ -100,16 +100,16 @@ async function signedLocation(input: Parameters<typeof siteTokenLocation>[0]): P
   }
 }
 
-async function memberPolicy(project: { id: string, teamId: string }, userId: string) {
+async function memberPolicy(project: { id: string, teamId: string }, userId: string, purpose: "visit" | "guest") {
   const person = await siteMember(useDatabase("default").db, project, userId)
   const caller = person ? await consoleTeamCaller(consoleCallerUser({ id: userId, name: person.name }), project.teamId) : undefined
   if (!person || !caller || caller instanceof Response) return undefined
-  const policy = await sitePolicy(caller, project.id, true)
+  const policy = await sitePolicy(purpose === "visit" ? { ...caller, projectSections: null } : caller, project.id, true)
   return policy instanceof Response ? undefined : { person, policy, caller }
 }
 
 async function memberAccess(project: { id: string, teamId: string }, userId: string) {
-  const member = await memberPolicy(project, userId)
+  const member = await memberPolicy(project, userId, "visit")
   return member && { person: member.person, roles: siteMemberRoles(member.policy), caller: member.caller }
 }
 
@@ -123,7 +123,7 @@ async function memberCommentsAgent(caller: ConsoleTeamCaller, project: { id: str
 }
 
 async function guestRoles(project: { id: string, teamId: string }, inviter: string, roles: readonly string[]): Promise<string[]> {
-  const policy = (await memberPolicy(project, inviter))?.policy
+  const policy = (await memberPolicy(project, inviter, "guest"))?.policy
   const allowed = new Set(policy?.roles.filter(role => !role.membersOnly).map(role => role.id))
   return roles.filter(role => allowed.has(role))
 }

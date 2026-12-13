@@ -151,6 +151,17 @@ export async function switchConsoleTeam(teamId: string): Promise<void> {
   if (error) throw failure(error, "The team did not open.")
 }
 
+/** Switch only when one team of the person can open this project. */
+export async function switchToConsoleProjectTeam(project: string, app: string | null, appOnly: boolean): Promise<boolean> {
+  const query = new URLSearchParams({ project })
+  if (app) query.set("app", app)
+  if (appOnly) query.set("kind", "app")
+  const { teamId } = await json<{ teamId: string | null }>(`/api/project-team?${query}`)
+  if (!teamId) return false
+  await switchConsoleTeam(teamId)
+  return true
+}
+
 /** Make a team, with the person as its owner, and open it. */
 export async function createConsoleTeam(name: string): Promise<void> {
   const trimmed = name.replace(/\s+/g, " ").trim()
@@ -395,6 +406,8 @@ export interface ConsoleAccountCheck {
   comments?: { open?: number }
   /** The Console sections that the app gives the caller, from its `project.get` answer. */
   sections?: string[]
+  /** The Console stores Env values independently of the app's Server Env section. */
+  consoleEnvValues?: boolean
 }
 
 /** Whether the app keeps the public key of the link: the Console server calls the app with a signed request. */
@@ -407,7 +420,7 @@ export async function checkConsoleAccountProject(id: string): Promise<ConsoleAcc
     const sections: unknown = Reflect.get(answer, "sections")
     const comments = consoleProjectCommentsOf(Reflect.get(answer, "comments")) ?? (Array.isArray(sections) && sections.includes("comments") ? {} : undefined)
     const ids = Array.isArray(sections) ? sections.filter((section): section is string => typeof section === "string") : undefined
-    return { status: "connected", code: result.status, ...(String(name) === name && name.trim() ? { name: name.trim() } : {}), ...(build ? { build } : {}), ...(comments ? { comments } : {}), ...(ids ? { sections: ids } : {}) }
+    return { status: "connected", code: result.status, ...(String(name) === name && name.trim() ? { name: name.trim() } : {}), ...(build ? { build } : {}), ...(comments ? { comments } : {}), ...(ids ? { sections: ids } : {}), ...(result.consoleEnvValues === true ? { consoleEnvValues: true } : {}) }
   }
   const fields = consoleErrorFields(result.answer)
   const probe = consoleProjectFailure(result.status, fields)

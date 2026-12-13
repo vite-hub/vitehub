@@ -26,6 +26,8 @@ vi.mock("vite-hub/auth/server", () => ({
 
 const { createConsoleApiKey } = await import("../src/api-keys.ts")
 const { createConsoleProjectStore } = await import("../src/projects.ts")
+const { consoleTeamCaller } = await import("../server/utils/console.ts")
+const { consoleSiteRoute } = await import("../server/utils/site-access.ts")
 const { default: siteApi } = await import("../server/api/projects/[id]/site/[...path].ts")
 const { default: siteOverview } = await import("../server/api/projects/[id]/site/index.ts")
 const { default: commentsApi } = await import("../server/api/projects/[id]/comments-access/[...path].ts")
@@ -337,6 +339,38 @@ describe("Site access in the Console", () => {
     for (const pass of [visitPass, tokenPass]) expect((await visitApp(pass)).response.status).toBe(303)
     for (const { id } of sessions) expect((await api("DELETE", `/sessions/${id}`)).status).toBe(200)
     for (const pass of [visitPass, tokenPass]) expect((await visitApp(pass)).location).toMatch(/^\/open\?/)
+  })
+
+  it("keeps member visits and pass renewal separate from Console Site access", async () => {
+    const { client, project } = await setup()
+    await client.execute("insert into member (id, organization_id, user_id, role, created_at) values ('m2', 't-ada', 'u-bob', 'member', 0)")
+    await client.execute({ sql: "insert into console_member_apps (member_id, project_ids, project_sections) values ('m2', ?, ?)", args: [JSON.stringify([project.id]), JSON.stringify({ [project.id]: ["comments:read"] })] })
+    vi.stubGlobal("fetch", async (_target: unknown, init?: RequestInit) => {
+      const body: unknown = JSON.parse(new TextDecoder().decode(init?.body as ArrayBuffer))
+      const { operation } = operationRpcRequest(body)
+      const caller: unknown = JSON.parse(Buffer.from(new Headers(init?.headers).get("x-vitehub-caller") ?? "", "base64url").toString())
+      if (operation === "project.get") return operationRpcResponse(body, { ok: true, value: { reference: [] } })
+      expect(operation).toBe("site.access")
+      return operationRpcResponse(body, Object.hasOwn(Object(caller), "sections")
+        ? { ok: false, code: "CONSOLE_ACCESS_DENIED", message: "No Site section.", status: 403 }
+        : app.answer)
+    })
+    state.user = { id: "u-bob" }
+    const first = await visitApp(undefined)
+    expect(await verifyAt(project, first.location, first.appState)).toMatchObject({ ok: true, claims: { sub: "u-bob", roles: expect.arrayContaining(["comments-read"]) } })
+    state.user = null
+    const pass = cookieOf(first.response)
+    const renewed = await visitApp(pass)
+    expect(await verifyAt(project, renewed.location, renewed.appState)).toMatchObject({ ok: true, claims: { sub: "u-bob" } })
+
+    const bob = await consoleTeamCaller({ id: "u-bob" }, "t-ada")
+    if (!bob || bob instanceof Response) throw new Error("Expected a team caller")
+    const site = `${consoleOrigin}/api/projects/${project.id}/site`
+    expect((await consoleSiteRoute(new Request(site), bob)).status).toBe(403)
+    expect((await consoleSiteRoute(new Request(`${site}/invites`, { method: "POST" }), bob)).status).toBe(403)
+
+    app.answer = { ok: true, value: { write: false, roles: commentRoles } }
+    expect((await visitApp(pass)).location).toMatch(/^\/open\?/)
   })
 
   it("asks the app for its Site access policy before each action, and gives only the roles of that policy", async () => {

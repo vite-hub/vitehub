@@ -188,7 +188,8 @@ function readModuleBindings(module: ScannedModule, layers: LayerRootsByAlias): M
     }
     else if (statement.type === "ExportDefaultDeclaration") {
       declare("default", statement.declaration as Node)
-      bindings.exports.set("default", { local: "default" })
+      const value = defaultExportExpression(module)
+      bindings.exports.set("default", { local: value?.type === "Identifier" ? value.name : "default" })
       const declaration = statement.declaration as Node
       if ((declaration.type === "FunctionDeclaration" || declaration.type === "ClassDeclaration") && declaration.id) declare(declaration.id.name, declaration)
     }

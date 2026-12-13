@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useConsoleProjects } from "../src/console/runtime/client/project-session"
 import { useConsoleToast } from "../src/console/runtime/client/toast"
 import ConsoleSelect from "../src/console/runtime/components/console-select.vue"
+import ConsoleRadioGroup from "../src/console/runtime/components/console-radio-group.vue"
 import Team from "../src/console/runtime/components/console-account-team.vue"
 
 const sent: { name: string, input: unknown }[] = []
@@ -136,5 +137,26 @@ describe("Members page app access", () => {
     await flushPromises()
     expect(inputs("members.list")).toEqual([{ team: "t1" }, { team: "t2" }])
     expect(document.body.textContent).not.toContain("Apps and sections of Bob")
+  })
+
+  it("offers Console-stored Env when the linked app does not report Env", async () => {
+    const previous = responses["apps.check"]
+    responses["apps.check"] = { linked: true, status: 200, answer: { sections: ["comments"] }, consoleEnvValues: true }
+    try {
+      const wrapper = await render()
+      await wrapper.get("[aria-label='Edit the apps and sections of Bob']").trigger("click")
+      await flushPromises()
+      const env = wrapper.findAllComponents(ConsoleRadioGroup).find(group => String(group.vm.$attrs["aria-labelledby"]).endsWith("-p1-env"))
+      expect(env).toBeDefined()
+      env?.vm.$emit("update:modelValue", "read")
+      await flushPromises()
+      const save = [...document.body.querySelectorAll("button")].find(button => button.textContent?.trim() === "Save access")
+      save?.click()
+      await flushPromises()
+      expect(inputs("members.update")).toEqual([{ id: "m2", team: "t1", projectIds: ["p1"], projectSections: { p1: ["comments:read", "env:read"] } }])
+    }
+    finally {
+      responses["apps.check"] = previous
+    }
   })
 })

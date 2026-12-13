@@ -350,6 +350,9 @@ describe("account Console", () => {
     const search = (project: string, path: string) => new URL(hostedConsoleUrl(project, path, "https://console.example.com")).search
     expect(new URL(hostedConsoleUrl("https://app.example.com/portal", "/kv", "https://console.example.com")).pathname).toBe("/open")
     expect(consoleOpenLink(search("https://app.example.com/portal/", "/agents/bot/invocations/abc?tab=trace"), projects)).toEqual({ id: "p-1", path: "/agents/bot/invocations/abc?tab=trace" })
+    const site = [{ id: "p-site", url: "https://docs.example.com", publicKey: null }]
+    expect(consoleOpenLink(search(site[0]!.url, "/agents/bot/invocations/abc"), site)).toBeUndefined()
+    expect(consoleOpenLink(`${search(site[0]!.url, "/")}&app=p-site`, site)).toEqual({ id: "p-site", path: "/" })
     expect(consoleOpenLink(search("https://other.example.com", "/_vitehub/kv"), projects)).toEqual({ id: "p-2", path: "/kv" })
     expect(consoleOpenLink(search("https://unknown.example.com", "/kv"), projects)).toBeUndefined()
     for (const path of ["//evil.example", "https://evil.example", "/\\evil.example"])

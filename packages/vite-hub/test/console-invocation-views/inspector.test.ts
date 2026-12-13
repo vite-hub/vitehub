@@ -345,6 +345,17 @@ describe("Agent Invocation inspector", () => {
       expect(inspect(invocation([], { error: { ...error, fix: "Contact the workspace owner." }, status: "failed" })).get(".vh-invocation-error__fix").text()).toContain("Contact the workspace owner.");
     });
 
+    it("reuses formatted diagnostics until the error changes", async () => {
+      const toJSON = vi.fn(() => ({ attempt: 1 }));
+      const wrapper = inspect(failed({ message: "Failed", details: { toJSON } }));
+      const toggle = wrapper.get(".vh-invocation-error__action[aria-controls]");
+      await toggle.trigger("click");
+      await toggle.trigger("click");
+      expect(toJSON).toHaveBeenCalledOnce();
+      await wrapper.setProps({ invocation: failed({ message: "Failed", details: { attempt: 2 } }) });
+      expect(wrapper.get(".vh-invocation-error__details").text()).toContain('"attempt": 2');
+    });
+
     it("keeps bounded runtime diagnostics available behind a disclosure", async () => {
       const wrapper = inspect(failed({
         cause: { message: "The upstream socket closed.", name: "SocketError" },

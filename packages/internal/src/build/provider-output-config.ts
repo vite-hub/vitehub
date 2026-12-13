@@ -1,5 +1,6 @@
 import { readFile, rm, writeFile } from "node:fs/promises"
 import { internalErrorDiagnostics } from "../error-diagnostics.ts"
+import { isPlainArray, isPlainRecord } from "../object.ts"
 
 type ProviderJsonPrimitive = boolean | null | number | string
 type ProviderJsonValue = ProviderJsonPrimitive | ProviderJsonRecord | ProviderJsonValue[]
@@ -15,7 +16,7 @@ export interface ProviderOutputConfigOwnership {
 }
 
 function isProviderJsonArray(value: unknown[], ancestors: Set<object>): value is ProviderJsonValue[] {
-  if (Object.getPrototypeOf(value) !== Array.prototype || ancestors.has(value)) return false
+  if (!isPlainArray(value) || ancestors.has(value)) return false
   if (Reflect.ownKeys(value).length !== value.length + 1) return false
 
   ancestors.add(value)
@@ -31,9 +32,8 @@ function isProviderJsonArray(value: unknown[], ancestors: Set<object>): value is
   }
 }
 
-function isProviderJsonRecordValue(value: object, ancestors: Set<object>): value is ProviderJsonRecord {
-  const prototype = Object.getPrototypeOf(value)
-  if ((prototype !== Object.prototype && prototype !== null) || ancestors.has(value)) return false
+function isProviderJsonRecordValue(value: unknown, ancestors: Set<object>): value is ProviderJsonRecord {
+  if (!isPlainRecord(value) || ancestors.has(value)) return false
 
   ancestors.add(value)
   try {
@@ -54,15 +54,12 @@ function isProviderJsonValue(value: unknown, ancestors: Set<object>): value is P
   if (value === null || typeof value === "boolean" || typeof value === "string") return true
   if (typeof value === "number") return Number.isFinite(value)
   if (Array.isArray(value)) return isProviderJsonArray(value, ancestors)
-  return typeof value === "object" && isProviderJsonRecordValue(value, ancestors)
+  return isProviderJsonRecordValue(value, ancestors)
 }
 
 export function isProviderJsonRecord(value: unknown): value is ProviderJsonRecord {
   try {
-    return typeof value === "object"
-      && value !== null
-      && !Array.isArray(value)
-      && isProviderJsonRecordValue(value, new Set())
+    return isProviderJsonRecordValue(value, new Set())
   }
   catch {
     return false

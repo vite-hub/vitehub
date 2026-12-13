@@ -57,6 +57,13 @@ describe("forwardProjectRequest", () => {
     expect((await forwardProjectRequest(call(), target, "/_vitehub/rpc", upstream(refusal()))).status).toBe(401)
   })
 
+  it("preserves a key mismatch from an app that supports section limits", async () => {
+    const refusal = { code: "CONSOLE_SIGNATURE_INVALID", message: "The signature does not match the request, or it was made with another key than `VITEHUB_CONSOLE_PUBLIC_KEY_CONSOLE_3F9A12BC`.", ok: false, status: 401 }
+    const response = await forwardProjectRequest(call(), { ...target, caller: { ...caller, sections: ["comments:read"] } }, "/_vitehub/rpc", upstream(Response.json(refusal, { status: 401 })))
+    expect(response.status).toBe(401)
+    await expect(response.json()).resolves.toEqual(refusal)
+  })
+
   it("sends the Console route", async () => {
     const send = upstream()
     expect((await forwardProjectRequest(call(), target, "/_vitehub/rpc", send)).status).toBe(200)
