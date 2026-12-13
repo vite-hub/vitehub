@@ -325,7 +325,7 @@ export const canUploadInParts = blob.capabilities.multipart
 | Option | Type | Description |
 | --- | --- | --- |
 | `contentType` | `string` | Stored MIME type. |
-| `contentLength` | `string` | Exact byte length of the body, when the provider supports it. The `cloudflare` driver needs it to write a `ReadableStream` with no known length to R2. A stream of another length fails the write and stores nothing. |
+| `contentLength` | `string` | Exact byte length of the body, when the provider supports it. The `cloudflare` driver needs it to write a `ReadableStream` with no known length to R2. A Worker streams the bytes to R2. The Node dev runner buffers the upload in memory before writing it to the emulated binding. A stream of another length fails the write and stores nothing. |
 | `metadata` | `Record<string, string>` | Custom metadata that the store keeps with the file. |
 | `cacheControl` | `string` | `Cache-Control` value that the store keeps with the file, when the provider supports it. |
 | `addRandomSuffix` | `boolean` | Adds a random suffix, when the driver supports it. |

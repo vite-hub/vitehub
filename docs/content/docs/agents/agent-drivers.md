@@ -422,16 +422,17 @@ ViteHub maps the gateway to each provider:
 - OpenCode gets a `vitehub` provider in `OPENCODE_CONFIG_CONTENT`: the `@ai-sdk/openai-compatible` package, the route URL, and the model `vitehub/<model>`. The config refers to the key as `{env:VITEHUB_GATEWAY_API_KEY}`. OpenCode must start its own server, so `providerSettings.serverUrl` fails with `AGENT_OPENCODE_SERVER_GATEWAY_UNSUPPORTED`.
 - Pi gets a private folder in `PI_CODING_AGENT_DIR` with a `0600` `models.json` that names a `vitehub` provider with `api: "openai-completions"` and the key as `$VITEHUB_GATEWAY_API_KEY`.
 - Gemini CLI gets a private folder in `GEMINI_CLI_HOME` with a `0600` `.gemini/settings.json` that selects API-key authentication. The route URL goes in `GOOGLE_GEMINI_BASE_URL` and the key in `GEMINI_API_KEY`. ViteHub sets `GEMINI_API_KEY_AUTH_MECHANISM` to `x-goog-api-key` and puts extra headers in `GEMINI_CLI_CUSTOM_HEADERS`. A custom `x-goog-api-key` header or another header Gemini CLI cannot pass unchanged fails with `AGENT_R0976`.
+- Antigravity gets `authMethod: 'gemini-api-key'` and `apiKey` in the runtime settings. ViteHub forwards `GEMINI_API_KEY` and, for a custom URL, `GOOGLE_GEMINI_BASE_URL` through `launch`. Custom headers fail with `AGENT_R0976`.
 - Kimi Code gets a private folder in `KIMI_CODE_HOME` with a `0600` `config.toml` that names a `vitehub` provider of type `openai`, the route URL, and the model `vitehub/<model>`. The gateway must use bearer authentication. The config reads the key from `VITEHUB_GATEWAY_API_KEY`. Headers go in `KIMI_CODE_CUSTOM_HEADERS`.
 - Gemini CLI and Kimi Code never read a sign-in saved in the host Home, because ViteHub creates a fresh Home with the gateway configuration and selected Skills. ViteHub also adds the model to the session's custom models, so the harness accepts an ID that is not on its own list.
-- Pi, Gemini CLI, and Kimi Code keep their sessions in this private folder, and ViteHub removes it after each Invocation. They do not resume a session, so ViteHub sends the conversation history on each Invocation.
+- ViteHub removes the private Home for Pi, Gemini CLI, Antigravity and Kimi Code after each Invocation. It sends the conversation history on the next Invocation because the previous session is gone.
 - The other harnesses sign in to their own service, so a gateway on them fails with `AGENT_R0976`.
 
 The gateway owns these variables. Setting one in `driver.env`, or `T3CODE_CODEX_LAUNCH_ARGS` for Codex, fails with `AGENT_R0979`. A gateway replaces `credentials` and `credentialProfile`, also those from `defineAgent({ extends })`. A `launch` wrapper gets the variable names in `requiredEnvironment`, so SSH runners forward them. Inspection shows the gateway name and `executionAuthority.credentials: "provisioned"`. `agent.status()` does not cache results for an Agent with a gateway.
 
 ViteHub does not forward host variables such as `OPENAI_API_KEY`, `ANTHROPIC_BASE_URL`, or `CLIPROXY_API_KEY`. Pass them through a gateway or `driver.env`.
 
-A gateway changes where requests go, not the protocol. It must accept OpenAI Responses requests from Codex, Anthropic Messages requests from Claude Code, Gemini API requests from Gemini CLI, and Chat Completions requests from OpenCode, Pi, and Kimi Code. `model` must be an ID it accepts. OpenCode, Pi, and Kimi Code select the model in the gateway configuration, so they need `model` with a gateway, or fail with `AGENT_R0976`. [AI gateways](/docs/gateways/agents#routes-for-each-harness) lists the route that each preset gives each harness.
+A gateway changes where requests go, not the protocol. It must accept OpenAI Responses requests from Codex, Anthropic Messages requests from Claude Code, Gemini API requests from Gemini CLI and Antigravity, and Chat Completions requests from OpenCode, Pi, and Kimi Code. `model` must be an ID it accepts. OpenCode, Pi, and Kimi Code select the model in the gateway configuration, so they need `model` with a gateway, or fail with `AGENT_R0976`. [AI gateways](/docs/gateways/agents#routes-for-each-harness) lists the route that each preset gives each harness.
 
 ::warning
 The key and headers are in the provider environment, so the provider's commands can read them. Treat a gateway key as visible to the Agent. Use API keys: [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) do not permit routing a Claude subscription sign-in through a proxy.
@@ -469,7 +470,7 @@ The provider reads Skills from two places. It reads the Skills of its working di
 - Skills of the outer Workspace root when the provider runs in a nested pull request checkout.
 - Skills inside mounted Sources, such as `portal/.agents/skills/customer-deploy` for a Source mounted at `portal`.
 
-Codex loads the folder as an extra skill root through `skills/extraRoots/set`. Claude Code reads its `.claude/skills` through `--add-dir`. ViteHub skips Skill names that these two Drivers already read in their working directory. With a gateway, Gemini CLI and Kimi Code get the Skills in their private Home instead: `<GEMINI_CLI_HOME>/.gemini/skills` and `<KIMI_CODE_HOME>/skills`. They apply their own discovery and precedence rules for native workspace Skills. ViteHub keeps the private Home copy available even if a same-name workspace Skill exists on disk but the harness does not load it. The folder is next to the Invocation's temporary directory and is removed with it. A `launch` wrapper that starts the provider on another host must make the temporary directory of the ViteHub host (`os.tmpdir()`) available at the same path, as it does for the working directory. A Sandbox Invocation writes the same Skills to the provider's Home skill root instead.
+Codex loads the folder as an extra skill root through `skills/extraRoots/set`. Claude Code reads its `.claude/skills` through `--add-dir`. ViteHub skips Skill names that these two Drivers already read in their working directory. With a gateway, Gemini CLI reads `<GEMINI_CLI_HOME>/.gemini/skills`, Antigravity reads `<HOME>/.gemini/config/skills` and Kimi Code reads `<KIMI_CODE_HOME>/skills` in their private Home. They apply their own discovery and precedence rules for native workspace Skills. ViteHub keeps the private Home copy available even if a same-name workspace Skill exists on disk but the harness does not load it. The folder is next to the Invocation's temporary directory and is removed with it. A `launch` wrapper that starts the provider on another host must make the temporary directory of the ViteHub host (`os.tmpdir()`) available at the same path, as it does for the working directory. A Sandbox Invocation writes the same Skills to the provider's Home skill root instead.
 
 When selecting the Skills it delivers, ViteHub takes the first folder for each name: first working-directory Skills from roots the provider does not read, then Agent-owned Skills, then the outer Workspace root, then the Sources in declaration order. An Agent-owned Skill replaces a Source Skill with the same name, with all its files.
 
@@ -542,7 +543,7 @@ Provider Drivers fail explicitly with model-specific Provider Tool contributions
 | `codex` | `codexDriver()` | `codex` | `pnpm add @openai/codex@0.169.0` | `codex` (OpenAI Responses) | With a gateway: `T3CODE_CODEX_LAUNCH_ARGS`, `VITEHUB_GATEWAY_API_KEY`, `VITEHUB_GATEWAY_HEADER_<n>`. With `credentials`: `CODEX_HOME`. | Yes |
 | `claude-code` | `claudeCodeDriver()` | `claude` | `pnpm add @anthropic-ai/claude-agent-sdk@0.3.321` | `claude-code` (Anthropic Messages) | With a gateway: `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY`, `ANTHROPIC_CUSTOM_HEADERS` | Yes |
 | `gemini` | `geminiDriver()` | `gemini`, over ACP | From the ACP registry, or `npm install -g @google/gemini-cli` | `gemini` (Gemini API) | With a gateway: `GEMINI_CLI_HOME`, `GEMINI_API_KEY`, `GEMINI_API_KEY_AUTH_MECHANISM`, `GOOGLE_GEMINI_BASE_URL`, `GEMINI_CLI_CUSTOM_HEADERS` | Yes, `gemini-3.8-flash-high` through CLIProxyAPI |
-| `antigravity` | `antigravityDriver()` | `agy` | The Antigravity CLI, signed in with Google | None, native sign-in | None | Recorded fixture |
+| `antigravity` | `antigravityDriver()` | `agy` | The Antigravity CLI, signed in with Google or via `google()` | `gemini` (Gemini API) | With a gateway: `GEMINI_API_KEY`, `HOME` (`USERPROFILE` on Windows) and `GOOGLE_GEMINI_BASE_URL` for a custom URL | Recorded fixture |
 | `opencode` | `opencodeDriver()` | `opencode` | `npm install -g opencode-ai` | `openai-compatible` (Chat Completions) | With a gateway: `OPENCODE_CONFIG_CONTENT`, `VITEHUB_GATEWAY_API_KEY`, `VITEHUB_GATEWAY_HEADER_<n>` | Yes, `claude-haiku-5-5` through CLIProxyAPI |
 | `cursor` | `cursorDriver()` | Cursor SDK | `pnpm add @cursor/sdk` | None, `CURSOR_API_KEY` | None | No |
 | `pi` | `piDriver()` | `pi` | `npm install -g @earendil-works/pi-coding-agent` | `openai-compatible` (Chat Completions) | With a gateway: `PI_CODING_AGENT_DIR`, `VITEHUB_GATEWAY_API_KEY`, `VITEHUB_GATEWAY_HEADER_<n>` | No |
@@ -559,11 +560,11 @@ All harnesses except Codex and Claude Code have these limits:
 - ViteHub cannot enforce `permissions` in them, so they need `permissions: 'allow-all'`. Other values fail with `AGENT_R0470`. Set it only if you trust the harness to run native actions without ViteHub approval.
 - They do not run in a [Sandbox](#run-a-provider-driver-in-a-sandbox). `sandbox` fails with `AGENT_R0955`.
 - They do not take the Codex options `credentials`, `credentialProfile`, `isolated`, `reasoningEffort`, `reasoningSummary`, and `workspaceWrite`, which fail with `AGENT_R0477`.
-- Only [Gemini CLI](#gemini-cli) and [Kimi Code](#kimi-code) with a gateway receive Agent-owned Skills, in their private Home. For the others, Agent-owned Skills fail with `AGENT_SKILL_DELIVERY_UNSUPPORTED`; install Skills in the harness's native Skills directory instead.
+- [Gemini CLI](#gemini-cli), [Antigravity](#antigravity) and [Kimi Code](#kimi-code) receive Agent-owned Skills in a private Home when you use a gateway. For other harnesses, install Skills in the native Skills directory to avoid `AGENT_SKILL_DELIVERY_UNSUPPORTED`.
 - Only Codex runs on the [AI emulator](#run-on-the-ai-emulator). With `VITEHUB_MODELS=emulate`, the others fail with `AGENT_MODELS_EMULATE_CLAUDE_CODE_UNSUPPORTED`, as Claude Code does.
 - Self-hosted builds bundle only the Codex and Claude Code packages. Install the other CLIs on the host. ACP agents (Gemini CLI, Kimi Code, and `acpDriver()`) install from the ACP registry. Set `providerSettings.binaryPath` to run an installed copy.
 
-Without a gateway, ViteHub passes the host's Home variable of the harness to it, so a sign-in on the host works: `CODEX_HOME`, `GEMINI_CLI_HOME`, `GEMINI_HOME` for Antigravity, `OPENCODE_CONFIG_DIR`, `CURSOR_CONFIG_DIR`, `PI_CODING_AGENT_DIR`, `KIMI_CODE_HOME`, and `FX_HOME`. Put API keys in `driver.env`, because ViteHub does not forward other host variables.
+Without a gateway, ViteHub passes the host's Home variable of the harness to it, so a sign-in on the host works: `CODEX_HOME`, `GEMINI_CLI_HOME`, `HOME` (`USERPROFILE` on Windows) for Antigravity, `OPENCODE_CONFIG_DIR`, `CURSOR_CONFIG_DIR`, `PI_CODING_AGENT_DIR`, `KIMI_CODE_HOME`, and `FX_HOME`. Put API keys in `driver.env`, because ViteHub does not forward other host variables.
 
 ### Codex
 
@@ -613,13 +614,20 @@ Without a gateway, set `GEMINI_API_KEY` in `driver.env` for Gemini API key authe
 
 ### Antigravity
 
-`antigravityDriver()` runs the Antigravity CLI, `agy`. Sign in with Google on the host, or set `providerSettings.authMethod` to `'gemini-api-key'` and `providerSettings.apiKey` to the key.
+`antigravityDriver()` runs the Antigravity CLI (`agy`). Sign in with Google on the host, or pass `gateway: google()` (reads `GEMINI_API_KEY`) to authenticate with a Gemini API key.
+
+Antigravity reads Workspace Skills from `.gemini/skills`, `.agents/skills` and `.agent/skills`. With a gateway, ViteHub writes Agent-owned and inherited Skills to `.gemini/config/skills` in a private Home. T3 links that directory into the profile it passes to `agy acp --gemini-dir`. An SSH runner must see the host's temporary directory at the same path. Without a gateway, ViteHub leaves the host Home alone and rejects Agent-owned Skills with `AGENT_SKILL_DELIVERY_UNSUPPORTED`.
 
 ```ts [server/agents/review/agent.ts]
 import { antigravityDriver, defineAgent } from 'vite-hub/agent'
+import { google } from 'vite-hub/gateways'
 
 export default defineAgent({
-  driver: antigravityDriver({ permissions: 'allow-all' }),
+  driver: antigravityDriver({
+    gateway: google(),
+    model: 'gemini-4-neon',
+    permissions: 'allow-all',
+  }),
 })
 ```
 

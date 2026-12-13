@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { checkForge, useForge } from "../src/index.ts"
+import { checkForge, githubUser, useForge } from "../src/index.ts"
 
 interface Sent {
   method: string
@@ -34,6 +34,13 @@ afterEach(() => {
 })
 
 describe("forge.user", () => {
+  it("can request user authorization without an installation or a service token", () => {
+    const user = githubUser({ clientId: "id", clientSecret: "secret", userAgent: "example" })
+    const url = new URL(user.authorizeUrl({ redirectUri: "https://example.test/callback", state: "state" }))
+    expect(url.searchParams.get("client_id")).toBe("id")
+    expect(url.searchParams.has("client_secret")).toBe(false)
+  })
+
   it("is set only for GitHub with the client ID and secret", () => {
     expect(useForge({ env: { VITEHUB_GITHUB_TOKEN: "ghp" } }).user).toBeUndefined()
     expect(useForge({ env: userEnv }).user).toBeDefined()

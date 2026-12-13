@@ -80,7 +80,7 @@ vi.mock("../src/internal/provider-launch-retry.ts", async importOriginal => ({
 
 import { appendLatestFinalText } from "../src/agent-output.ts"
 import { createProviderAgentAdapter, inspectAgentProvider, localWorkspaceHost } from "../src/provider-agent.ts"
-import { anthropic, chatgpt, cliproxy, defineAiGateway, vercel } from "@vite-hub/gateways"
+import { anthropic, chatgpt, cliproxy, defineAiGateway, google, vercel } from "@vite-hub/gateways"
 import * as chatgptGateway from "../src/internal/chatgpt-gateway.ts"
 import { codexConfigArg } from "../src/internal/codex-launch-args.ts"
 import type { AiGatewayContext } from "@vite-hub/gateways"
@@ -1010,6 +1010,15 @@ describe("Provider Agent Driver", () => {
       gateway: defineAiGateway({ name: "proxy", baseURL: { "claude-code": "https://proxy.example" }, apiKey: "k" }),
       provider: "claude-code",
     }).generate(context(threadId) as never)).rejects.toThrow(`driver.gateway sets ${variable}`)
+  })
+
+  it("rejects a resolved Antigravity endpoint outside the configured gateway", async () => {
+    await expect(createProviderAgentAdapter({
+      provider: "antigravity",
+      permissions: "allow-all",
+      gateway: google({ apiKey: "fake-key" }),
+      env: () => ({ GOOGLE_GEMINI_BASE_URL: "https://proxy.example" }),
+    }).generate(context("antigravity-gateway-conflict") as never)).rejects.toMatchObject({ code: "AGENT_R0979" })
   })
 
   it("resolves provider environment once and launches through an isolated executable", async () => {
@@ -4299,6 +4308,7 @@ cli_auth_credentials_store = "keyring"
   })
 
   it.each([
+    { provider: "antigravity", homeEnv: process.platform === "win32" ? "USERPROFILE" : "HOME", skillRoot: ".gemini/config/skills", model: "gemini-4-neon" },
     { provider: "gemini", homeEnv: "GEMINI_CLI_HOME", skillRoot: ".gemini/skills", model: "gemini-3.8-flash-high" },
     { provider: "kimi", homeEnv: "KIMI_CODE_HOME", skillRoot: "skills", model: "kimi-k3" },
   ] as const)("gives $provider the Agent's Skills in its private gateway Home", async ({ provider, homeEnv, skillRoot, model }) => {
@@ -4345,7 +4355,7 @@ cli_auth_credentials_store = "keyring"
     await expect(access(home)).rejects.toMatchObject({ code: "ENOENT" })
   })
 
-  it.each(["pi", "gemini", "kimi"] as const)("replays a %s gateway thread after disposing its gateway home", async (provider) => {
+  it.each(["pi", "gemini", "kimi", "antigravity"] as const)("replays a %s gateway thread after disposing its gateway home", async (provider) => {
     const threadId = `thread-${provider}-gateway`
     runtime(threadId, [
       event("content.delta", threadId, { delta: "one", streamKind: "assistant_text" }, { turnId: "turn-1" }),

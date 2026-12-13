@@ -29,7 +29,7 @@ import { once } from "node:events"
 import { constants } from "node:fs"
 import { chmod, mkdir, mkdtemp, lstat, open, readFile, readlink, readdir, rename, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
-import { hostname, tmpdir } from "node:os"
+import { homedir, hostname, tmpdir } from "node:os"
 import { basename, delimiter, dirname, extname, join, posix, relative, resolve } from "node:path"
 
 import { isViteHubBearerSecretEqual } from "@vite-hub/internal/secret"
@@ -345,6 +345,19 @@ function providerEnvironment(env: Record<string, string | undefined> | undefined
   return Object.fromEntries(Object.entries({ ...host, ...env }).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
 }
 
+function preserveAntigravityInstallPath(environment: Record<string, string>): void {
+  const windows = process.platform === "win32"
+  const entry = Object.entries(environment).findLast(([key]) => (windows ? key.toUpperCase() : key) === "PATH")
+  if (!entry) return
+  const [pathKey, currentPath] = entry
+  const directory = windows
+    ? join(process.env.LOCALAPPDATA?.trim() || join(process.env.USERPROFILE?.trim() || homedir(), "AppData", "Local"), "agy", "bin")
+    : join(process.env.HOME?.trim() || homedir(), ".local", "bin")
+  if (!currentPath.split(delimiter).includes(directory)) {
+    environment[pathKey] = [currentPath, directory].filter(Boolean).join(delimiter)
+  }
+}
+
 /** The NDJSON file in the invocation's private root where the provider runtime appends a session line and then every event. */
 export const providerEventLogFile = "provider-events.ndjson"
 
@@ -657,6 +670,7 @@ function finish() {
 }
 
 async function materializeProviderLauncher(
+  provider: ProviderHarness,
   root: string,
   launch: AgentProviderLaunchCommand,
   secretEnvironmentKeys: readonly string[],
@@ -670,7 +684,7 @@ async function materializeProviderLauncher(
     throw agentDiagnostics.AGENT_R0676({ message: "[vitehub] driver.launch is not supported on Windows because provider launchers require a POSIX executable." })
   }
   const sourcePath = join(root, "provider-launcher.mjs")
-  const path = join(root, "provider-launcher")
+  const path = join(root, provider === "antigravity" ? "agy" : "provider-launcher")
   const diagnosticPath = join(root, "provider-launch-failure.json")
   const shellArgument = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
   await writeFile(sourcePath, providerLauncherSource(launch, diagnosticPath, secretEnvironmentKeys, launchSecrets, cwd, requirementCapture, clientInfo, environmentKeys), { mode: 0o600 })
@@ -1189,6 +1203,18 @@ const providerStatusCache = new WeakMap<object, Map<string, AgentProviderStatus>
 const providerRequirementScript = 'for command do command -v "$command" >/dev/null 2>&1 || printf "%s\\n" "$command"; done'
 const providerRequirementPrelude = 'count=$1; prefix=$2; shift 2; missing=""; while [ "$count" -gt 0 ]; do command -v "$1" >/dev/null 2>&1 || missing="$missing,$1"; shift; count=$((count - 1)); done; printf "%s%s\\n" "$prefix" "$missing" >&2; exec "$@"'
 
+async function checkAntigravityRunner(launcher: string, cwd: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<boolean> {
+  const timeout = AbortSignal.timeout(10_000)
+  const available = await new Promise<boolean>((resolve) => {
+    let failed = false
+    const child = spawn(launcher, ["--version"], { cwd, env, signal: signal ? AbortSignal.any([signal, timeout]) : timeout, stdio: "ignore" })
+    child.once("error", () => { failed = true })
+    child.once("close", code => resolve(!failed && code === 0))
+  })
+  signal?.throwIfAborted()
+  return available
+}
+
 function providerToolchainCommandsFor(options: ProviderAgentAdapterOptions): ReadonlySet<string> {
   if (options.toolchain === undefined) return new Set()
   const commands = new Set(["node", "npm", "npx"])
@@ -1358,6 +1384,7 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
       ...(!home ? inheritedHomeEnvironment(options.provider) : {}),
       ...overrides,
     })
+    if (options.provider === "antigravity" && gateway?.home && options.launch === undefined) preserveAntigravityInstallPath(environment)
     const launchSecretEnvironmentKeys = providerSecretEnvironmentKeys(overrides, [])
     const credentialSecrets = await codexCredentialSecrets(home?.homePath)
     const launchArgs = [options.providerSettings?.launchArgs, gateway?.launchArgs, ...(home ? ['-c "cli_auth_credentials_store=\\"file\\""'] : [])].filter(Boolean).join(" ")
@@ -1384,9 +1411,20 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
       const providerLaunch = requirementCapture
         ? { ...launch, args: [...launch.args || [], "-c", providerRequirementPrelude, "sh", String(requirements.length), requirementCapture.prefix, ...requirements, command] }
         : launch
-      const launcher = await materializeProviderLauncher(root, providerLaunch, launchSecretEnvironmentKeys, launchDiagnosticSecrets, root, requirementCapture)
+      const launcher = await materializeProviderLauncher(options.provider, root, providerLaunch, launchSecretEnvironmentKeys, launchDiagnosticSecrets, root, requirementCapture)
       binaryPath = launcher.path
       launchDiagnosticPath = launcher.diagnosticPath
+      if (options.provider === "antigravity" && gateway && !await checkAntigravityRunner(launcher.path, root, environment, signal)) {
+        const failure = await providerLaunchFailure(launchDiagnosticPath, environment, launchSecretEnvironmentKeys, launchDiagnosticSecrets, undefined)
+        const stderr = failure?.details?.stderr
+        const missingCommands = requirementCapture && await capturedProviderRequirements(requirementCapture)
+        return {
+          agent: context.agentIdentity?.name ?? "agent", provider: options.provider,
+          checkedAt: new Date().toISOString(), stale: false, installed: false, readiness: "unavailable",
+          ...(missingCommands === undefined ? {} : { missingCommands }),
+          reason: `Provider executable is unavailable on the configured runner.${typeof stderr === "string" && stderr ? ` Launch stderr: ${stderr.slice(-providerStatusStderrMaxLength)}` : ""}`,
+        }
+      }
     }
     signal?.throwIfAborted()
     let missingCommands = options.launch === undefined
@@ -3209,6 +3247,7 @@ async function startProviderDriver<
       ? { PATH: `${[capabilityEnvironment?.PATH, ...toolchainPath].filter(Boolean).join(delimiter)}${delimiter}${providerEnvironmentOverrides?.PATH || process.env.PATH || ""}` }
       : {}),
   })
+  if (options.provider === "antigravity" && gateway?.home && options.launch === undefined) preserveAntigravityInstallPath(state.providerRuntimeEnvironment)
   if (emulatedCodexHome) state.providerRuntimeEnvironment.CODEX_HOME = emulatedCodexHome
   const nativeUnattendedTools = options.provider === "codex" && options.permissions === "allow-edits-unattended" && Object.keys(context.tools || {}).length > 0
   const providerAgentTools = context.tools ? withAgentToolExecutionBudget(context.tools, context.executionBudget) : context.tools
@@ -3235,7 +3274,7 @@ async function startProviderDriver<
     delete state.providerRuntimeEnvironment.PATHEXT
     if (process.env.PATHEXT !== undefined) state.providerRuntimeEnvironment.PATHEXT = process.env.PATHEXT
     state.providerLaunchSecretEnvironmentKeys = providerSecretEnvironmentKeys(providerEnvironmentOverrides, [chatgptTokenEnvironment, "VITEHUB_MCP_BEARER_TOKEN"])
-    const launcher = await materializeProviderLauncher(launchRoot, { command: process.execPath, args: [providerCommand] }, state.providerLaunchSecretEnvironmentKeys, [], state.providerCwd, undefined, gateway.chatgpt.clientInfo, [...Object.keys(state.providerRuntimeEnvironment), "VITEHUB_MCP_BEARER_TOKEN"])
+    const launcher = await materializeProviderLauncher(options.provider, launchRoot, { command: process.execPath, args: [providerCommand] }, state.providerLaunchSecretEnvironmentKeys, [], state.providerCwd, undefined, gateway.chatgpt.clientInfo, [...Object.keys(state.providerRuntimeEnvironment), "VITEHUB_MCP_BEARER_TOKEN"])
     providerLauncher = launcher.path
     state.providerLaunchDiagnosticPath = launcher.diagnosticPath
   }
@@ -3269,7 +3308,7 @@ async function startProviderDriver<
     state.onProviderExit = launch.onExit
     invariant(launchRoot, "the Provider Agent Driver creates launchRoot whenever driver.launch is set")
     const materializedLauncher = await waitForProviderOperation(
-      materializeProviderLauncher(launchRoot, launch, state.providerLaunchSecretEnvironmentKeys, state.providerLaunchDiagnosticSecrets, state.providerCwd),
+      materializeProviderLauncher(options.provider, launchRoot, launch, state.providerLaunchSecretEnvironmentKeys, state.providerLaunchDiagnosticSecrets, state.providerCwd),
       effectiveSignal,
     )
     providerLauncher = materializedLauncher.path

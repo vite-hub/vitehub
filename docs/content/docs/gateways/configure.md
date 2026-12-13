@@ -83,7 +83,7 @@ GOOGLE_GEMINI_BASE_URL="https://proxy.example" GEMINI_API_KEY="$CLIPROXY_API_KEY
 `geminiDriver({ gateway })` sets these variables for you and runs the CLI in a private Home, as [Gemini CLI](/docs/agents/agent-drivers#gemini-cli) shows.
 
 - A gateway sends the key of the `gemini` route only in `x-goog-api-key`, whatever its `auth`.
-- `aiGatewayHarnessRoute(gateway, harness)` checks for a route key for one configuration. It checks `claude-code`, `codex`, or `gemini` for the corresponding CLI, and `openai-compatible` for Kimi Code, OpenCode, and Pi configured for Chat Completions. It skips SDK-only presets such as `emulate()`. It does not verify CLI compatibility or check alternate protocols such as Anthropic Messages for OpenCode. Agent Drivers use the Codex, Claude Code, Gemini CLI, Kimi Code, OpenCode, and Pi routes. Read [Routes for each harness](/docs/gateways/agents#routes-for-each-harness).
+- `aiGatewayHarnessRoute(gateway, harness)` checks for a route key for one configuration. It checks `claude-code`, `codex`, or `gemini` for the corresponding CLI, and `openai-compatible` for Kimi Code, OpenCode, and Pi configured for Chat Completions. It skips SDK-only presets such as `emulate()`. It does not verify CLI compatibility or check alternate protocols such as Anthropic Messages for OpenCode. Agent Drivers use the Codex, Claude Code, Gemini CLI, Antigravity, Kimi Code, OpenCode, and Pi routes. Read [Routes for each harness](/docs/gateways/agents#routes-for-each-harness).
 - `AiGateway<{ routes: AiGatewayHarnessRoute<'gemini'> }>` requires a `gemini` route key, so `ollama()` is a type error there.
 
 ## Model providers
@@ -101,7 +101,7 @@ These presets send requests to the API of one model provider, with no proxy betw
 
 ### Google
 
-`google()` uses the [Gemini API](https://aistudio.google.com/api-reference). It serves the Gemini CLI and AI SDK models through its [OpenAI-compatible endpoint](https://aistudio.google.com/docs/openai), which has Chat Completions only. It has no Codex or Claude Code URL.
+`google()` uses the [Gemini API](https://aistudio.google.com/api-reference). It serves Gemini CLI and [Antigravity](/docs/agents/agent-drivers#antigravity) through the `gemini` route. AI SDK models use its [OpenAI-compatible endpoint](https://aistudio.google.com/docs/openai), which has Chat Completions only. It has no Codex or Claude Code URL.
 
 ```ts [server/api/answer.ts]
 import { google } from 'vite-hub/gateways'

@@ -270,7 +270,7 @@ async function readableThreads(input: CommentListQuery, who: CommentsCaller): Pr
   let hidden = 0
   let before = input.before
   while (readable.length < limit) {
-    const threads = await who.runtime.store.list({ ...input, limit, ...(before ? { before } : {}), ...(who.user ? { userId: who.user.id } : {}) })
+    const threads = await who.runtime.store.list({ ...input, limit, ...(before ? { before } : {}), ...(who.user ? { userId: who.user.id, authorIds: who.user.authorIds } : {}) })
     const allowed = await mapLimit(threads, authorizeConcurrency, thread => permitted(who, "read", { thread }).catch(() => false))
     for (const [index, thread] of threads.entries()) {
       if (readable.length === limit) break

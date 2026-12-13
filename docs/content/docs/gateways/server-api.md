@@ -196,11 +196,13 @@ export const codexThroughCloudflare = defineAiGateway({
 | Option | Description |
 | --- | --- |
 | `name` | Shown in inspection and diagnostics. |
-| `baseURL` | One URL per model API: `codex` (OpenAI Responses at `<url>/responses`, for the Codex Driver), `claude-code` (Anthropic Messages at `<url>/v1/messages`, for the Claude Code Driver and `api: 'messages'`), `gemini` (the Gemini API at `<url>/v1beta/models/<model>:generateContent`, for the Gemini CLI), and `openai-compatible` (Chat Completions at `<url>/chat/completions` and Responses at `<url>/responses`, for AI SDK models). A function runs per request. |
+| `baseURL` | One URL per model API: `codex` (OpenAI Responses at `<url>/responses`, for the Codex Driver), `claude-code` (Anthropic Messages at `<url>/v1/messages`, for the Claude Code Driver and `api: 'messages'`), `gemini` (the Gemini API, for Gemini CLI and Antigravity), and `openai-compatible` (Chat Completions at `<url>/chat/completions` and Responses at `<url>/responses`, for AI SDK models). A function runs per request. |
 | `apiKey` | A string, a sealed value, or a function. |
 | `apiKeyEnv` | Host variables that supply the key, in order. |
 | `auth` | `'bearer'` (default) sends `Authorization: Bearer <key>`. `'x-api-key'` sends `x-api-key: <key>`. The `gemini` route always sends `x-goog-api-key: <key>`. |
 | `headers` | Extra headers. Each value is a secret, like `apiKey`. |
+
+For Antigravity, a custom `gemini` gateway must accept `POST <url>/v1beta/models/<model>:streamGenerateContent?alt=sse` and return a Gemini server-sent event stream. Implementing `:generateContent` alone is not enough.
 
 ## Other exports
 

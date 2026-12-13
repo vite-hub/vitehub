@@ -293,7 +293,7 @@ export function createMultipartUploader(baseURL: string, options: MultipartUploa
     const controller = new AbortController()
     let upload: { pathname: string, uploadId: string } | undefined
     let remoteAbort: Promise<void> | undefined
-    let aborted = false
+    let stopped = false
     let resolveAbortedCompletion!: () => void
     const abortedCompletion = new Promise<void>(resolve => { resolveAbortedCompletion = resolve })
 
@@ -325,7 +325,7 @@ export function createMultipartUploader(baseURL: string, options: MultipartUploa
         throw error
       }
       const { pathname: uploadPathname, uploadId } = upload
-      if (aborted) {
+      if (stopped) {
         await abortRemoteUpload().catch(() => {})
         return undefined
       }
@@ -336,13 +336,14 @@ export function createMultipartUploader(baseURL: string, options: MultipartUploa
       options.onProgress?.(0)
 
       const sendParts = async () => {
-        while (nextPart <= partCount && !aborted) {
+        while (nextPart <= partCount && !stopped) {
           const partNumber = nextPart++
           const result = await readJson(await send("upload", uploadPathname, {
             body: file.slice((partNumber - 1) * effectivePartSize, partNumber * effectivePartSize),
             method: "PUT",
             signal: controller.signal,
           }, { partNumber: String(partNumber), uploadId }), parseMultipartPart)
+          if (stopped) return
           if (result.part.partNumber !== partNumber) {
             throw blobBrowserDiagnostics.BLOB_UPLOAD_RESPONSE_INVALID({ partMismatch: true })
           }
@@ -351,7 +352,7 @@ export function createMultipartUploader(baseURL: string, options: MultipartUploa
         }
       }
       await Promise.all(Array.from({ length: Math.min(concurrency, partCount) }, sendParts))
-      if (aborted) return undefined
+      if (stopped) return undefined
 
       const result = await readJson(await send("complete", uploadPathname, {
         body: JSON.stringify({ parts: orderedMultipartParts(parts) }),
@@ -359,13 +360,14 @@ export function createMultipartUploader(baseURL: string, options: MultipartUploa
         method: "POST",
         signal: controller.signal,
       }, { uploadId }), parseMultipartComplete)
+      stopped = true
       return result.object
     })().catch(async (error: unknown) => {
-      if (aborted) {
+      if (stopped) {
         await abortRemoteUpload().catch(() => {})
         return undefined
       }
-      aborted = true
+      stopped = true
       controller.abort()
       try {
         await abortRemoteUpload()
@@ -386,8 +388,8 @@ export function createMultipartUploader(baseURL: string, options: MultipartUploa
     }
 
     async function abort() {
-      if (aborted) return
-      aborted = true
+      if (stopped) return
+      stopped = true
       resolveAbortedCompletion()
       if (upload) controller.abort()
       await abortRemoteUpload()

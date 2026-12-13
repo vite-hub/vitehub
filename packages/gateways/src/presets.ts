@@ -441,7 +441,7 @@ function modelApiGateway<TRoutes extends AiGatewayRoute, TApis extends AiGateway
 }
 
 /**
- * The [Gemini API](https://aistudio.google.com/api-reference) with an API key. Serves the Gemini CLI, and AI SDK models
+ * The [Gemini API](https://aistudio.google.com/api-reference) with an API key. Serves Gemini CLI, Antigravity and AI SDK models
  * through its [OpenAI-compatible endpoint](https://aistudio.google.com/docs/openai) with Chat Completions (`api: "chat"`)
  * only. Reads `GEMINI_API_KEY`.
  */

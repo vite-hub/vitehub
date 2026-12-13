@@ -102,9 +102,12 @@ describe("AI gateway presets", () => {
 
   it("finds the route key for a harness configuration, skipping SDK-only presets", () => {
     expect(aiGatewayHarnessRoute(google(), "gemini")).toBe("gemini")
+    expect(aiGatewayHarnessRoute(google(), "antigravity")).toBe("gemini")
     expect(aiGatewayHarnessRoute(google(), "codex")).toBeUndefined()
     expect(aiGatewayHarnessRoute(cliproxy({ url: "http://proxy" }), "gemini")).toBe("gemini")
+    expect(aiGatewayHarnessRoute(cliproxy({ url: "http://proxy" }), "antigravity")).toBe("gemini")
     expect(aiGatewayHarnessRoute(ollama(), "gemini")).toBeUndefined()
+    expect(aiGatewayHarnessRoute(ollama(), "antigravity")).toBeUndefined()
     expect(aiGatewayHarnessRoute(deepseek(), "codex")).toBe("codex")
     expect(aiGatewayHarnessRoute(deepseek(), "claude-code")).toBe("claude-code")
     expect(aiGatewayHarnessRoute(emulate(), "claude-code")).toBeUndefined()
@@ -113,7 +116,7 @@ describe("AI gateway presets", () => {
       expect(aiGatewayHarnessRoute(cloudflare(), harness)).toBeUndefined()
       expect(aiGatewayHarnessRoute(anthropic(), harness)).toBeUndefined()
     }
-    for (const harness of ["acp", "antigravity", "cursor", "fx", "kiro", "muse"] as const) {
+    for (const harness of ["acp", "cursor", "fx", "kiro", "muse"] as const) {
       expect(aiGatewayHarnessRoute(cliproxy({ url: "http://proxy" }), harness)).toBeUndefined()
     }
     // @ts-expect-error The type rejects an unknown harness too.
