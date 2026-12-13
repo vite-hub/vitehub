@@ -3,6 +3,8 @@ import { runInNewContext } from "node:vm"
 
 import { expect, it } from "vitest"
 
+import { consoleMcpCallbackPath } from "../src/console/runtime/mcp-client"
+
 it("constructs the Setup route with the project API paths", () => {
   const client = readFileSync(`${import.meta.dirname}/../src/console/runtime/client/main.js`, "utf8")
   const start = client.indexOf("const router = createRouter(")
@@ -14,6 +16,7 @@ it("constructs the Setup route with the project API paths", () => {
     consoleBase: "/_vitehub/",
     consoleDatabasesSchemaPath: "/databases/schema",
     consoleDatabasesTablePath: "/databases/:table?",
+    consoleMcpCallbackPath,
     sectionsBase: "/_vitehub/api/sections",
     capabilitiesBase: "/_vitehub/api/invocation-capabilities",
     consolePendingSectionRoute: {},
@@ -25,4 +28,5 @@ it("constructs the Setup route with the project API paths", () => {
     searchBase: "/_vitehub/api/search",
     sectionsBase: "/_vitehub/api/sections",
   })
+  expect(router.routes.some(route => route.path === "/mcp-client/callback")).toBe(true)
 })
