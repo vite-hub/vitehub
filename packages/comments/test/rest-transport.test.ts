@@ -154,6 +154,19 @@ describe("createRestTransport", () => {
     }
   })
 
+  it("keeps a new reply on the newer side of the REST page cursor", async () => {
+    const { as } = await setup()
+    const transport = as("ada")
+    const subject = { kind: "drop", id: "42" }
+    const thread = await transport.create({ subject, anchor, body: "First page" })
+    const before = { id: thread.id, updatedAt: thread.updatedAt }
+    const client = createCommentsClient({ transport, query: { subject, before } })
+    expect(await client.refresh()).toEqual([])
+    await client.reply({ threadId: thread.id, body: "New activity" })
+    expect(await transport.list(client.query)).toEqual([])
+    expect(client.threads).toEqual([])
+  })
+
   it("paginates beyond the first 200 page threads", async () => {
     const { comments, as } = await setup()
     const subject = { kind: "page", id: "/many" }
