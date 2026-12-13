@@ -1090,6 +1090,11 @@
       "import": "./dist/console/ui.js",
       "default": "./dist/console/ui.js"
     },
+    "./console/vue": {
+      "types": "./dist/console/vue.d.ts",
+      "import": "./dist/console/vue.js",
+      "default": "./dist/console/vue.js"
+    },
     "./presets/babysitter": {
       "types": "./dist/presets/babysitter.d.ts",
       "import": "./dist/presets/babysitter.js",

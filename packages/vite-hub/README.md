@@ -351,7 +351,7 @@ Retention defaults to 30 days and 10,000 terminal records. To change a limit, pa
 
 ## Add a Console app
 
-Create `console/shop/orders.vue` and `console/shop/stock.vue` to add a **Shop** group with two pages. A single file such as `console/customers.vue` appears under **Apps**. In Vue setup, import `useConsole` from `vite-hub/console` and use `const { call } = useConsole()`. Then `await call("shop.orders")` runs `server/operations/shop/orders.ts` on your project with the reader's Console access. See [Console apps](https://vitehub.dev/docs/console/console-apps) for types, project trust and write access.
+Create `console/shop/orders.vue` and `console/shop/stock.vue` to add a **Shop** group with two pages. A single file such as `console/customers.vue` appears under **Apps**. In Vue setup, import `useConsole` from `vite-hub/console/vue` and use `const { call } = useConsole()`. Then `await call("shop.orders")` runs `server/operations/shop/orders.ts` on your project with the reader's Console access. See [Console apps](https://vitehub.dev/docs/console/console-apps) for types, project trust and write access.
 
 ## Invoke Agents from the Console
 

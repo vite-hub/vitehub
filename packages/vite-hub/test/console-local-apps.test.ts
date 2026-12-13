@@ -19,7 +19,7 @@ async function app(...pages: string[]) {
     const file = join(root, "console", page + ".vue")
     await mkdir(dirname(file), { recursive: true })
     await writeFile(file, `<script setup lang="ts">
-      import { useConsole } from 'vite-hub/console'
+      import { useConsole } from 'vite-hub/console/vue'
       const { call } = useConsole()
       const data = await call('orders.list')
     </script><template><p>{{ data }}</p></template><style scoped>p { color: green }</style>`)

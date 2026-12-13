@@ -14,7 +14,7 @@ Start with a [linked project](/docs/console/get-started) that uses Vue 3. Nuxt a
 
 ```vue [console/shop/orders.vue]
 <script setup lang="ts">
-import { useConsole } from 'vite-hub/console'
+import { useConsole } from 'vite-hub/console/vue'
 
 const { call } = useConsole()
 const orders = await call('shop.orders')
