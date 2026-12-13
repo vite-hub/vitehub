@@ -3,7 +3,7 @@ title: CLI troubleshooting
 description: "Find the cause and the fix of common vitehub CLI failures: missing namespaces, provider credentials, dev server lookup, and Agent Dev Loop errors."
 navigation.title: Troubleshooting
 navigation.order: 6
-navigation.group: Operate
+navigation.group: Deploy and operate
 icon: i-lucide-life-buoy
 ---
 
