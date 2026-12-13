@@ -77,13 +77,16 @@ The Agent integration contributes `get`, `dev`, and `invocations`, plus `channel
 
 `--url <origin>` points a command at a running or deployed app. It works in any position: `vitehub schedule --url https://app.example.com runs list` is the same as `vitehub schedule runs list --url https://app.example.com`. After `--`, the CLI leaves the arguments as they are.
 
-See the [complete command index](https://vitehub.dev/docs/cli#commands) for command availability and the task each command performs.
+See the [complete command index](https://vitehub.dev/docs/cli/commands) for command availability and the task each command performs.
 
 ## Update ViteHub packages
 
 `vitehub update` moves `vite-hub` and every `@vite-hub/*` package to one version: the latest npm release, or the pkg.pr.new build of a commit with `--preview <commit>`. It edits the dependencies of every workspace package, npm, Yarn, Bun, and pnpm overrides, and catalogs, then installs. With pnpm it adds `vite-hub` and `@vite-hub/*` to `minimumReleaseAgeExclude` for a release, and sets `blockExoticSubdeps: false` for a preview.
 
+The JSON plan lists `breakingChanges` with the path, line, message, and `fixable` flag. Updates across 0.11.0 check for removed Rate Limit and Schedule imports, direct uses of the `checkRateLimit()` result, and the old `defineSchedule()` option `handler`. The current checks report changes for manual review and do not edit source code.
+
 ```sh
+pnpm vitehub update --dry-run --json
 pnpm vitehub update
 pnpm vitehub update --preview 01898b8 --dry-run
 ```

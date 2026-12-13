@@ -3,7 +3,7 @@ title: Auth Users and Agent Invokers
 navigation.title: Auth Users and Agent Invokers
 description: Learn how a signed-in user becomes the trusted caller of an Agent run.
 navigation.order: 32
-navigation.group: History and context
+navigation.group: Define
 icon: i-lucide-user-check
 navigation.kind: Concept
 ---

@@ -18,7 +18,6 @@ const renderer = createRenderer({
 
 interface DatabaseState {
   filter: string
-  appliedSearch: string
   sort: string
   direction: string
   offset: number
@@ -100,7 +99,6 @@ describe("Console database table selection", () => {
     const { app, state } = await mountDatabase()
     try {
       state.filter = "alice"
-      state.appliedSearch = "alice"
       state.sort = "id"
       state.direction = "desc"
       state.offset = 50
@@ -109,7 +107,7 @@ describe("Console database table selection", () => {
       await nextTick()
       if (table === "users") {
         expect(state.filter).toBe("alice")
-        expect(state.appliedSearch).toBe("alice")
+        expect(state.database.search).toBe("alice")
         expect(state.sort).toBe("id")
         expect(state.direction).toBe("desc")
         expect(state.offset).toBe(50)
