@@ -93,6 +93,10 @@ it("centers one line of a small row box on its 28px buttons, and gives a wrapped
   expect(wrapped).toMatch(/& \[data-slot="prompt-input-spacer"\] \{[^}]*display: block;/);
 });
 
+it("keeps keyboard focus visible on the row field when forced colors hide the frame shadow", () => {
+  expect(focusRing).toMatch(/\[data-slot="prompt-input-textarea"\]:focus-visible \{[^}]*@media \(forced-colors: active\) \{\s*outline: 2px solid Highlight;/);
+});
+
 it("draws one frame around the box of a new comment: the bubble's, with a firmer hairline on focus", () => {
   const none = /\[data-slot="comment-composer"\]\[data-frame="none"\]:not\(\[data-dragging="true"\]\) \[data-slot="prompt-input-group"\]:has\(\[data-slot="prompt-input-textarea"\]:focus-visible\) \{([^}]*)\}/.exec(focusRing);
   expect(none?.[1]).toContain("border-color: transparent;");
