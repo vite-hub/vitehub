@@ -128,15 +128,14 @@ export function createCommentsClient(options: CommentsClientOptions = {}): Comme
   const notify = (): void => {
     for (const listener of listeners) listener()
   }
-  const matchesQuery = (thread: CommentThread, waiting = false): boolean => {
-    if (!matchesCommentQuery(thread, query, options.user)) return false
-    if (waiting) return !(query.mentions && !options.user)
-    return !transportOwnsMembership() || listed.has(thread.id)
-  }
   const publish = (): void => {
     const stored = [...byId.values()]
     const { server, local } = outbox ? outbox.overlay(stored) : { server: stored, local: [] }
-    threads = [...server.filter(thread => matchesQuery(thread)).sort((a, b) => a.n - b.n), ...local.filter(thread => matchesQuery(thread, true))]
+    const listedOnly = transportOwnsMembership()
+    const confirmed = server.filter(thread => (!listedOnly || listed.has(thread.id)) && matchesCommentQuery(thread, query, options.user))
+    const draftQuery = query.before ? { ...query, before: undefined } : query
+    const drafts = query.mentions && !options.user ? [] : local.filter(thread => matchesCommentQuery(thread, draftQuery, options.user))
+    threads = [...confirmed.sort((a, b) => a.n - b.n), ...drafts]
     notify()
   }
   const upsert = (thread: CommentThread): CommentThread => {
