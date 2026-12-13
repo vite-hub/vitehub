@@ -388,8 +388,8 @@ export interface ConsoleAccountCheck {
 }
 
 /** Whether the app keeps the public key of the link: the Console server calls the app with a signed request. */
-export async function checkConsoleAccountProject(id: string): Promise<ConsoleAccountCheck> {
-  const result = await consoleOperation("apps.check", { team: shownTeam(), id })
+export async function checkConsoleAccountProject(id: string, team: string | undefined = shownTeam(), signal?: AbortSignal): Promise<ConsoleAccountCheck> {
+  const result = await consoleOperation("apps.check", { team, id }, { signal })
   if (result.linked) {
     const answer = result.answer instanceof Object ? result.answer : {}
     const name: unknown = Reflect.get(answer, "name")
@@ -404,9 +404,9 @@ export async function checkConsoleAccountProject(id: string): Promise<ConsoleAcc
   return { status, code: result.status, probe }
 }
 
-/** Link an app to the active team. The answer names the variable and the public key to set on the app. */
-export async function linkConsoleAccountProject(url: string, label?: string, kind?: "site"): Promise<ConsoleAccountProject> {
-  const { app } = await consoleOperation("apps.link", { team: shownTeam(), url, ...(label === undefined ? {} : { label }), ...(kind === undefined ? {} : { kind }) })
+/** Link an app to the selected team. The answer names the variable and the public key to set on the app. */
+export async function linkConsoleAccountProject(url: string, label?: string, kind?: "site", team: string | undefined = shownTeam()): Promise<ConsoleAccountProject> {
+  const { app } = await consoleOperation("apps.link", { team, url, ...(label === undefined ? {} : { label }), ...(kind === undefined ? {} : { kind }) })
   return app
 }
 
