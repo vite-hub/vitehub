@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises"
+import { readFile, rm } from "node:fs/promises"
 import { request as httpRequest } from "node:http"
 import { join } from "node:path"
 
@@ -6,6 +6,8 @@ import { createBuilder } from "vite"
 import { describe, expect, it } from "vitest"
 
 import { vitehub } from "../src/index.ts"
+import viteHubNuxt from "../src/nuxt.ts"
+import { createNuxt, nuxtFixture } from "./support/nuxt-nitro-build.ts"
 import { startBuiltServer } from "./content-preview-fixture.ts"
 import { createProject } from "./support/content-cms.ts"
 
@@ -14,7 +16,7 @@ import type { ViteHubOptions } from "../src/index.ts"
 const routes = {
   "server/routes/__vitehub_fixture_ready.ts": "export default () => 'ok'\n",
   "server/routes/api/page.ts": "export default () => ({ ok: true })\n",
-  "server/routes/embed.ts": "export default () => new Response('embed', { headers: { 'x-frame-options': 'DENY' } })\n",
+  "server/routes/embed.ts": "export default () => new Response('embed', { headers: { 'x-frame-options': 'DENY', 'built-with': 'Example', 'x-powered-by': 'Nuxt' } })\n",
   "server/routes/api/notes.post.ts": "import { defineHandler, readBody } from 'h3'\nexport default defineHandler(async event => ({ size: String(await readBody(event, { type: 'text' })).length }))\n",
   "public/robots.txt": "User-agent: *\n",
 }
@@ -88,7 +90,7 @@ function chunks(text: string): ReadableStream<Uint8Array> {
 
 describe("security in a built Node server", () => {
   it("adds the headers to routes, errors, and static files, and caps request bodies", async () => {
-    const root = await build({ host: "node", sameOriginWrites: true, security: { headers: { "X-Frame-Options": "SAMEORIGIN", "X-Robots-Tag": "noindex" }, maxBodySize: "1kb" } })
+    const root = await build({ host: "node", poweredBy: false, sameOriginWrites: true, security: { headers: { "X-Frame-Options": "SAMEORIGIN", "X-Robots-Tag": "noindex" }, maxBodySize: "1kb" } })
     const server = await startBuiltServer(root, {})
     try {
       const page = await server.fetch("/api/page")
@@ -126,12 +128,17 @@ describe("security in a built Node server", () => {
     const server = await startBuiltServer(root, {})
     try {
       const page = await server.fetch("/api/page")
+      expect(page.headers.get("built-with")).toBe("ViteHub")
+      expect((await server.fetch("/robots.txt")).headers.get("built-with")).toBe("ViteHub")
+      const embed = await server.fetch("/embed")
+      expect(embed.headers.get("built-with")).toBe("Example")
+      expect(embed.headers.get("x-powered-by")).toBe("Nuxt")
       expect(page.headers.get("strict-transport-security")).toBe("max-age=31536000")
       expect(page.headers.get("x-content-type-options")).toBe("nosniff")
       expect(page.headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin")
       expect(page.headers.has("x-frame-options")).toBe(false)
       expect(page.headers.has("permissions-policy")).toBe(false)
-      expect((await server.fetch("/embed")).headers.get("x-frame-options")).toBe("DENY")
+      expect(embed.headers.get("x-frame-options")).toBe("DENY")
       expect((await server.fetch("/api/notes", { method: "POST", body: "a".repeat(4096) })).status).toBe(200)
     }
     finally {
@@ -216,11 +223,12 @@ describe("security in a built Node server", () => {
     }
   }, 180_000)
 
-  it("sends no headers with headers: false", async () => {
+  it("keeps the attribution without security headers", async () => {
     const root = await build({ host: "node", security: { headers: false } })
     const server = await startBuiltServer(root, {})
     try {
       const page = await server.fetch("/api/page")
+      expect(page.headers.get("built-with")).toBe("ViteHub")
       expect(page.headers.has("strict-transport-security")).toBe(false)
       expect(page.headers.has("x-content-type-options")).toBe(false)
     }
@@ -228,6 +236,21 @@ describe("security in a built Node server", () => {
       await server.close()
     }
   }, 180_000)
+})
+
+it.each([true, false])("passes poweredBy: %s to the Nuxt production policy", async (poweredBy) => {
+  const { app, root } = await nuxtFixture()
+  try {
+    const { nitroConfig, nuxt } = createNuxt(app, false)
+    await viteHubNuxt({ host: "node", poweredBy }, nuxt)
+    await nitroConfig()
+    const policy = await readFile(join(app, ".vitehub/nitro/request-policy.mjs"), "utf8")
+    expect(policy.includes('"Built-With","ViteHub"')).toBe(poweredBy)
+    expect(policy).toContain("Strict-Transport-Security")
+  }
+  finally {
+    await rm(root, { force: true, recursive: true })
+  }
 })
 
 describe("security headers for static files on hosts that serve them without the server", () => {
@@ -239,8 +262,16 @@ describe("security headers for static files on hosts that serve them without the
       "/*",
       "  Strict-Transport-Security: max-age=31536000",
       "  X-Content-Type-Options: nosniff",
+      "  Built-With: ViteHub",
       "",
     ].join("\n"))
+  }, 180_000)
+
+  it("omits the attribution on Netlify when poweredBy is false", async () => {
+    const root = await build({ host: "netlify", poweredBy: false })
+    const headers = await readFile(join(root, "dist/_headers"), "utf8")
+    expect(headers).toContain("X-Content-Type-Options: nosniff")
+    expect(headers).not.toContain("Built-With")
   }, 180_000)
 
   it("adds a hit-phase route to the Vercel Build Output config", async () => {
@@ -255,6 +286,7 @@ describe("security headers for static files on hosts that serve them without the
         "Strict-Transport-Security": "max-age=31536000",
         "X-Content-Type-Options": "nosniff",
         "Permissions-Policy": "camera=()",
+        "Built-With": "ViteHub",
       },
     })
   }, 180_000)
