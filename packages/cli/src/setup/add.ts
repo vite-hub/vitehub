@@ -13,7 +13,7 @@ import { interactiveTerminal } from "../interactive.ts"
 import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { declinedBuilds, installPackages, planPnpmBuilds, writePnpmBuilds } from "./install.ts"
 import { editSetupConfig, readSetupProject, setupDefinitionRoot } from "./project.ts"
-import { installCommand, missingProviderOption, rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupFeaturePackages, setupImpliedFeatures, setupStatus, shellQuote } from "./status.ts"
+import { installCommand, missingProviderOption, rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupDefinitionLocation, setupFeaturePackages, setupImpliedFeatures, setupStatus, shellQuote, usesViteDefinitionServerDir } from "./status.ts"
 import { syncDatabaseIsPostgres, syncDefaultDatabase } from "./sync-database.ts"
 import { webhookDatabaseProblem } from "./webhook-database.ts"
 
@@ -319,7 +319,7 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
   }
   const addsEditableContent = args.features.includes("content") || args.features.includes("cms")
   const editableFeature: FeatureId = args.features.includes("cms") && !args.features.includes("content") ? "cms" : "content"
-  const serverDirs = project.serverDirs ?? [join(project.root, "server")]
+  const serverDirs = setupDefinitionLocation(project, "content")?.serverDirs ?? []
   const existingContent = addsEditableContent && project.config?.ok
     ? serverDirs.flatMap(directory => features.content.definition!.conflicts("").map(file => join(directory, relative("server", file)))).find(existsSync)
     : undefined
@@ -507,17 +507,21 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
     })
   }
 
+  const definitionRoot = setupDefinitionRoot(project)
+  const customViteRoot = project.framework === "vite" && definitionRoot !== project.root
   const edits: ConfigEdit[] = []
   let expression = false
   const addedFeatures = [...args.features, ...requires]
   for (const id of new Set([...addedFeatures, ...inputFeatures.filter(id => args.options[id])])) {
     if (features[id].configKey === false) continue
     const requiredByWebhooks = webhookRequirements.some(required => required === id)
-    const next = requiredByWebhooks && !site?.keys[id] && !args.options[id]
+    const namedStarter = args.name !== undefined && args.features.includes(id) && features[id].definition && features[id].enabledByDiscovery
+    const needsConfigKey = requiredByWebhooks || (customViteRoot && usesViteDefinitionServerDir(id) && features[id].enabledByDiscovery)
+    const next = needsConfigKey && !site?.keys[id] && !args.options[id]
       ? { value: true }
       : nextValue(id, status, project, args.options[id])
     expression ||= next === "expression"
-    if (!requiredByWebhooks && next !== "expression" && next?.value === true && site && !site.spread && !site.keys[id] && args.name !== undefined && args.features.includes(id) && features[id].definition && features[id].enabledByDiscovery) continue
+    if (namedStarter && !needsConfigKey && next !== "expression" && next?.value === true && site && !site.spread && !site.keys[id]) continue
     if (next !== undefined) edits.push({ key: id, op: "set", value: next === "expression" ? mergeValue(true, args.options[id])! : next.value })
   }
 
@@ -526,7 +530,6 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
   let addsDiscovery = false
   let configFiles: SetupConfigPatch[] = []
   const serverDir = relative(project.root, project.serverDirs?.[0] ?? join(project.root, "server"))
-  const definitionRoot = setupDefinitionRoot(project)
 
   const hasName = (id: FeatureId) => features[id].definition !== undefined && features[id].definition.named !== false
   if (args.name !== undefined && !args.features.some(hasName)) {
@@ -546,18 +549,17 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
   }
   const configName = project.configFile ?? (project.framework === "nuxt" ? "nuxt.config.ts" : "vite.config.ts")
   if (withStarter.length) {
-    if (project.framework === "nuxt" && !project.serverDirs?.length) {
-      throw setupFailure(cliErrorDiagnostics.SETUP_SERVER_DIR_MANUAL(), setupExitCodes.conflict)
-    }
     if (!project.config?.ok && withStarter.some(id => features[id].configKey === false)) {
       const reason = project.config ? project.config.reason : "no-vitehub"
       throw setupFailure(cliErrorDiagnostics.SETUP_CONFIG_MANUAL({ file: configName, fix: "Add `vitehub()` to the Vite plugins, or `vite-hub/nuxt` to the Nuxt modules, then run the command again.", reason }), setupExitCodes.conflict)
     }
     for (const id of withStarter) {
+      const location = setupDefinitionLocation(project, id)
+      if (!location) throw setupFailure(cliErrorDiagnostics.SETUP_SERVER_DIR_MANUAL({ framework: project.framework }), setupExitCodes.conflict)
       const starter = features[id].definition!
       const fixed = starter.named === false
       const name = args.name ?? starter.defaultName ?? ""
-      const path = join(serverDir, relative("server", starter.file(name)))
+      const path = relative(project.root, join(location.serverDirs[0]!, relative("server", starter.file(name))))
       const content = starter.template(name)
       const file = join(project.root, path)
       if (existsSync(file)) {
@@ -565,8 +567,8 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
         throw setupFailure(cliErrorDiagnostics.SETUP_FILE_EXISTS({ file: path }), setupExitCodes.conflict)
       }
       const conflicts = starter.conflicts(name).flatMap(other => other.startsWith("server/")
-        ? (project.serverDirs ?? [join(project.root, "server")]).map(directory => relative(project.root, join(directory, relative("server", other))))
-        : [relative(project.root, join(definitionRoot, other))])
+        ? location.serverDirs.map(directory => relative(project.root, join(directory, relative("server", other))))
+        : [relative(project.root, join(location.root, other))])
       const conflict = conflicts.find(other => existsSync(join(project.root, other)))
       if (conflict) {
         if (fixed) continue
