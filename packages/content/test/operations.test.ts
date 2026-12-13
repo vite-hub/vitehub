@@ -180,3 +180,21 @@ it("requires draft read access to the singleton document before returning its sc
   canReadDocument = true
   await expect(runOperation(registry, "content.schema", { collection: "settings" }, context)).resolves.toMatchObject({ ok: true, value: { name: "settings", kind: "singleton" } })
 })
+
+it("lists a document with a blank title under its id", async () => {
+  const content = defineContent({
+    workspace: await historyWorkspace(cleanup),
+    authorize: () => true,
+    collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) },
+    logger: false,
+  })
+  cleanup.push(() => content.dispose())
+  vi.stubGlobal(Symbol.for("vitehub.content.module"), async () => ({ default: content }))
+  await content.collection("posts").save("blank", { data: { title: "   " } })
+  await content.collection("posts").save("named", { data: { title: "Named" } })
+  const registry = createOperationRegistry([{ operations: contentOperations }])
+  const context = { access: { mode: "agent", sections: "all" }, actor: { id: "editor" }, surface: "agent", user: null } as const
+
+  const posts = await runOperation(registry, "content.list", { collection: "posts" }, context)
+  expect(posts).toMatchObject({ ok: true, value: { items: expect.arrayContaining([expect.objectContaining({ id: "blank", title: "blank" }), expect.objectContaining({ id: "named", title: "Named" })]) } })
+})

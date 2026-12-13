@@ -5,7 +5,7 @@ import { runProjectFixture, runRuleFixture } from "vite-doctor/testkit"
 import type { DoctorRule } from "vite-doctor/extension"
 
 import vitehubDoctorExtension from "../src/doctor.ts"
-import { noOwnedTableWrites, preferBuiltInCommands, preferBuiltIns } from "../src/doctor/rules/built-ins.ts"
+import { includeGeneratedTypes, noOwnedTableWrites, preferBuiltInCommands, preferBuiltIns } from "../src/doctor/rules/built-ins.ts"
 import { doctorTestTimeout, projectCodes } from "./doctor-helpers.ts"
 
 vi.setConfig({ testTimeout: doctorTestTimeout })
@@ -28,6 +28,26 @@ async function report(rule: DoctorRule, files: Record<string, string>, framework
 async function codes(rule: DoctorRule, files: Record<string, string>) {
   return (await report(rule, files)).map(diagnostic => diagnostic.code)
 }
+
+describe("vitehub/include-generated-types", () => {
+  it("reports a files override that drops the inherited declaration", async () => {
+    const [diagnostic] = await report(includeGeneratedTypes, {
+      "package.json": app,
+      "tsconfig.json": lines("{", '  "extends": ["./base.json", "vite-hub/tsconfig"],', '  "files": ["env.d.ts"], // project types', "}"),
+    })
+    expect(diagnostic).toMatchObject({ file: "tsconfig.json", code: "VHUB0042", line: 3 })
+    expect(diagnostic?.fix).toContain(".vitehub/types.d.ts")
+  })
+
+  it.each([
+    { extends: "vite-hub/tsconfig" },
+    { extends: "vite-hub/tsconfig", files: ["./.vitehub/types.d.ts"] },
+    { extends: "vite-hub/tsconfig", files: [], include: [".vitehub/**/*.d.ts"] },
+    { extends: "./.nuxt/tsconfig.json", files: [] },
+  ])("accepts a config that keeps its declarations: %j", async (config) => {
+    expect(await codes(includeGeneratedTypes, { "package.json": app, "tsconfig.json": JSON.stringify(config) })).toEqual([])
+  })
+})
 
 describe("vitehub/prefer-built-ins", () => {
   it("reports Drop's Drizzle Kit config for server/databases", async () => {

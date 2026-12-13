@@ -7,7 +7,7 @@ import { join } from "pathe"
 import { createD1Query } from "./d1-migrations.ts"
 import { cloudflareApi, describeExportTarget, missingD1Credentials, resolveD1DatabaseId, resolveExportTarget } from "./export.ts"
 import { connectPostgres } from "./migration-plan.ts"
-import { splitSqlStatements } from "./migration-sql.ts"
+import { quoteIdentifier, splitSqlStatements } from "./migration-sql.ts"
 
 import type { ResolvedDrizzleDatabaseConfig } from "../types.ts"
 import type { ExportTarget } from "./export.ts"
@@ -189,10 +189,6 @@ async function openPglite(path: string, projectRoot: string, description: string
     },
     target: description,
   } }
-}
-
-function quoteIdentifier(name: string): string {
-  return `"${name.replaceAll("\"", "\"\"")}"`
 }
 
 /**

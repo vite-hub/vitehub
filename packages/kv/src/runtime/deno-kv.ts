@@ -3,6 +3,7 @@ import type { KVPageOptions, ResolvedDenoKVStoreConfig } from "../types.ts"
 import type { KVRuntimeDriver } from "./driver.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 import { createCursorHistory, recordCursor } from "./cursor-history.ts"
+import { ttlMilliseconds } from "./ttl.ts"
 
 type DenoKVKey = [unknown, ...unknown[]]
 type ViteHubDenoKVKey = [string]
@@ -69,9 +70,8 @@ function sortsAfterPrefix(key: DenoKVKey, prefix: string): boolean {
 }
 
 function toDenoExpireIn(ttl: unknown): { expireIn: number } | undefined {
-  if (typeof ttl !== "number" || !Number.isFinite(ttl) || ttl <= 0) return undefined
-  const expireIn = Math.max(1, Math.ceil(ttl * 1_000))
-  return Number.isSafeInteger(expireIn) ? { expireIn } : undefined
+  const expireIn = ttlMilliseconds(ttl)
+  return expireIn === undefined ? undefined : { expireIn }
 }
 
 export default function createDenoKVDriver(options: ResolvedDenoKVStoreConfig = { driver: "deno-kv" }): KVRuntimeDriver {

@@ -1,0 +1,193 @@
+name: app image
+
+# See .github/app-image.md for inputs and release tags. The caller owns its triggers and concurrency group.
+# In a reusable workflow github.repository, github.event_name and checkout refer to the caller.
+
+on:
+  workflow_call:
+    inputs:
+      repository:
+        description: The only repository that builds and publishes, as owner/name. Every other one skips.
+        required: true
+        type: string
+      image:
+        description: The image to publish, such as ghcr.io/vite-hub/console. Its last segment names the local tag, the cache scope and the digest artifacts.
+        required: true
+        type: string
+      dockerfile:
+        description: The Dockerfile, relative to the repository root.
+        required: false
+        type: string
+        default: Dockerfile
+      cache-scope:
+        description: Prefix of the GitHub Actions cache scope, joined to the platform as <prefix>-linux-amd64. Empty uses the platform alone.
+        required: false
+        type: string
+        default: ""
+      smoke-run:
+        description: >-
+          Bash that tests the image this run built. It gets LOCAL_IMAGE (the image in the local Docker store), IMAGE,
+          PLATFORM, and PREVIOUS: `latest` on a release tag, `main` otherwise, the tag a self-hoster upgrades from.
+        required: true
+        type: string
+      smoke-working-directory:
+        description: Directory the smoke test runs in.
+        required: false
+        type: string
+        default: .
+      node-version:
+        description: Node.js version for the smoke test.
+        required: false
+        type: string
+        default: "24"
+      timeout-minutes:
+        description: Limit for each platform's build and smoke test.
+        required: false
+        type: number
+        default: 30
+
+permissions:
+  contents: read
+
+jobs:
+  # Builds on a native runner per platform: arm64 under QEMU takes several times as long.
+  build:
+    name: build (${{ matrix.platform }})
+    if: github.repository == inputs.repository
+    strategy:
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-24.04
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ${{ inputs.image }}
+      PUBLISH: ${{ contains(fromJSON('["push", "workflow_dispatch"]'), github.event_name) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - if: env.PUBLISH == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: names
+        run: |
+          pair="${PLATFORM//\//-}"
+          {
+            echo "pair=$pair"
+            echo "app=${IMAGE##*/}"
+            echo "cache=${CACHE_SCOPE:+$CACHE_SCOPE-}$pair"
+          } >> "$GITHUB_OUTPUT"
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          CACHE_SCOPE: ${{ inputs.cache-scope }}
+      # The smoke test runs the image it just built, from the local Docker store.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ inputs.dockerfile }}
+          platforms: ${{ matrix.platform }}
+          build-args: VITEHUB_BUILD_COMMIT=${{ github.sha }}
+          load: true
+          tags: ${{ steps.names.outputs.app }}:ci
+          cache-from: type=gha,scope=${{ steps.names.outputs.cache }}
+          cache-to: type=gha,mode=max,scope=${{ steps.names.outputs.cache }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          package-manager-cache: false
+      - name: Smoke-test the image
+        working-directory: ${{ inputs.smoke-working-directory }}
+        run: bash -eo pipefail -c "$SMOKE_RUN"
+        env:
+          SMOKE_RUN: ${{ inputs.smoke-run }}
+          LOCAL_IMAGE: ${{ steps.names.outputs.app }}:ci
+          PLATFORM: ${{ matrix.platform }}
+          PREVIOUS: ${{ startsWith(github.ref, 'refs/tags/v') && 'latest' || 'main' }}
+      - if: env.PUBLISH == 'true'
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ inputs.dockerfile }}
+          platforms: ${{ matrix.platform }}
+          build-args: VITEHUB_BUILD_COMMIT=${{ github.sha }}
+          outputs: type=image,name=${{ inputs.image }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ steps.names.outputs.cache }}
+      - if: env.PUBLISH == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+      - if: env.PUBLISH == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.names.outputs.app }}-digests-${{ steps.names.outputs.pair }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # Joins both platforms under the tags.
+  publish:
+    if: github.repository == inputs.repository && contains(fromJSON('["push", "workflow_dispatch"]'), github.event_name)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ${{ inputs.image }}
+    steps:
+      - id: names
+        run: echo "app=${IMAGE##*/}" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: ${{ steps.names.outputs.app }}-digests-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ inputs.image }}
+          tags: |
+            type=raw,value=main,enable={{is_default_branch}}
+            type=sha,prefix=sha-
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          # `latest` only for release tags, never for main.
+          flavor: latest=false
+      - working-directory: ${{ runner.temp }}/digests
+        run: |
+          tags=()
+          while read -r tag; do tags+=(-t "$tag"); done < <(jq -r '.tags[]' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          if [ "$RELEASE" = true ]; then tags+=(-t "$IMAGE:latest"); fi
+          sources=()
+          for digest in *; do sources+=("$IMAGE@sha256:$digest"); done
+          docker buildx imagetools create "${tags[@]}" "${sources[@]}"
+        env:
+          RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') }}
+      - name: Verify the image is publicly readable
+        run: |
+          docker logout ghcr.io
+          if ! docker buildx imagetools inspect "$IMAGE:sha-${GITHUB_SHA::7}"; then
+            echo "::error::Anonymous pull failed. For the first publication, make the $IMAGE package public in its GitHub package settings, then rerun the failed job."
+            exit 1
+          fi
