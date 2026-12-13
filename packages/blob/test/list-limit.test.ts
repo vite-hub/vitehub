@@ -13,11 +13,11 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
-async function fsStorage() {
+async function fsStorage(pathnames = ["a.txt", "b.txt", "c.txt"]) {
   const base = await mkdtemp(join(tmpdir(), "vitehub-blob-list-limit-"))
   tempDirs.push(base)
   const storage = createBlobStorage(createFsDriver({ base, driver: "fs" }), "default")
-  for (const pathname of ["a.txt", "b.txt", "c.txt"]) await storage.put(pathname, "x")
+  for (const pathname of pathnames) await storage.put(pathname, "x")
   return storage
 }
 
@@ -43,6 +43,24 @@ describe("blob.list({ limit })", () => {
       cursor = page!.cursor
     } while (cursor)
     expect(pathnames).toEqual(["a.txt", "b.txt", "c.txt"])
+  })
+
+  it("ends a folded zero-limit page when only folders remain", async () => {
+    const storage = await fsStorage(["docs/reports/a.txt", "docs/reports/b.txt"])
+    const options = { folded: true, prefix: "docs/" }
+    const last = { cursor: null, folders: ["docs/reports/"], items: [] }
+    expect(await storage.list({ ...options, limit: 0 })).toEqual([undefined, last])
+
+    await storage.put("docs/index.txt", "index")
+    const [error, probe] = await storage.list({ ...options, limit: 0 })
+    expect(error).toBeUndefined()
+    expect(probe).toEqual({ ...last, cursor: expect.any(String) })
+
+    const [nextError, next] = await storage.list({ ...options, cursor: probe?.cursor, limit: 1 })
+    expect(nextError).toBeUndefined()
+    expect(next?.items.map(blob => blob.pathname)).toEqual(["docs/index.txt"])
+    expect(next?.cursor).toBeTruthy()
+    expect(await storage.list({ ...options, cursor: next?.cursor, limit: 0 })).toEqual([undefined, last])
   })
 
   it("keeps limit 0 as an empty page", async () => {
