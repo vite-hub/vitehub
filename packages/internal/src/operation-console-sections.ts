@@ -135,7 +135,8 @@ export async function collectOperationConsoleSections(plugins: readonly unknown[
       && isRecord(other.vitehub) && other.vitehub.operations !== undefined)) {
       throw invalid(owner, "", "another plugin with the same name contributes operations. Give the plugin a unique name.")
     }
-    for (const entry of entries as unknown[]) {
+    const sections: readonly unknown[] = entries
+    for (const entry of sections) {
       const id = isRecord(entry) ? entry.id : undefined
       const section = checkSection(entry, reserved, problem => invalid(owner, id, problem))
       const previous = collected.get(section.id)

@@ -108,20 +108,22 @@ export function checkConsoleViewSpec(value: unknown, components: readonly Consol
   if (key) return { ok: false, reason: `a spec has only \`root\` and \`elements\`, not \`${key}\`.` }
   if (!Object.hasOwn(elements, view.root)) return { ok: false, reason: `the root ${JSON.stringify(view.root)} is not an element of the spec.` }
   if (Object.keys(elements).length > maxElements) return { ok: false, reason: `a spec has at most ${maxElements} elements.` }
-  const parsed: Record<string, ConsoleViewSpecElement> = {}
+  const parsed = new Map<string, ConsoleViewSpecElement>()
   for (const [id, element] of Object.entries(elements)) {
     const checked = checkElement(id, element, elements, components)
     if (typeof checked === "string") return { ok: false, reason: checked }
-    parsed[id] = checked
+    parsed.set(id, checked)
   }
   let remaining = maxNodes
   const visit = (id: string, ancestors: Set<string>): boolean => {
     if (--remaining < 0 || ancestors.size >= maxDepth || ancestors.has(id)) return false
+    const element = parsed.get(id)
+    if (!element) return false
     const next = new Set([...ancestors, id])
-    return parsed[id]!.children?.every(child => visit(child, next)) ?? true
+    return element.children?.every(child => visit(child, next)) ?? true
   }
   if (!visit(view.root, new Set())) return { ok: false, reason: `a spec has no cycle, at most ${maxDepth} levels, and at most ${maxNodes} rendered elements.` }
-  return { ok: true, spec: { root: view.root, elements: parsed } }
+  return { ok: true, spec: { root: view.root, elements: Object.fromEntries(parsed) } }
 }
 
 /** Returns the checked copy of a spec, or `undefined` when {@link checkConsoleViewSpec} refuses it. */
