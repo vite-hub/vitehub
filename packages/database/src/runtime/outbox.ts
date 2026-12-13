@@ -98,6 +98,10 @@ export interface OutboxSettleOptions {
   now?: number
 }
 
+interface OutboxStatementOptions extends OutboxInsertOptions {
+  ifChanged?: boolean
+}
+
 interface OutboxInsertOptions {
   id?: string
   requires?: string
@@ -114,7 +118,7 @@ export interface Outbox {
    */
   stage: (tx: unknown, message: OutboxMessage, onCommit: (id: string) => unknown, insert?: OutboxInsertOptions) => Promise<{ duplicate: boolean, id: string }>
   /** Builds a batch statement and a provisional ID. A duplicate key keeps the existing row and discards this ID. */
-  statement: (message: OutboxMessage, onCommit: (id: string) => unknown, insert?: OutboxInsertOptions & { ifChanged?: boolean }) => Promise<{ id: string, statement: object }>
+  statement: (message: OutboxMessage, onCommit: (id: string) => unknown, insert?: OutboxStatementOptions) => Promise<{ id: string, statement: object }>
   /** Deletes group markers with no remaining deliveries. A delivery key is the marker ID, optionally with a suffix. */
   pruneGroups: (markerTopic: string, deliveryNamespace: string) => Promise<void>
   /**
@@ -272,7 +276,7 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       afterCommit(tx, () => onCommit(id))
       return { duplicate: false, id }
     },
-    async statement(message, onCommit, { id = crypto.randomUUID(), requires, ifChanged } = {}) {
+    async statement(message, onCommit, { id = crypto.randomUUID(), requires, ifChanged }: OutboxStatementOptions = {}) {
       if (ifChanged && isPostgres(db)) throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_NO_TRANSACTION()
       await createTable(db)
       const run: unknown = Reflect.get(db, isPostgres(db) ? "execute" : "run")
