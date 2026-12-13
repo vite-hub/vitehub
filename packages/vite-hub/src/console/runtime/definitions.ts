@@ -1,4 +1,4 @@
-import { parseConsoleViewSpec, type ConsoleViewSpec } from "@vite-hub/internal/console-view-spec"
+import { isConsoleComponentEntry, parseConsoleViewSpec, type ConsoleViewSpec } from "@vite-hub/internal/console-view-spec"
 
 export interface ConsoleDefinitionField {
   label: string
@@ -267,11 +267,6 @@ function parseOperationDetail(value: unknown, section: string): ConsoleOperation
 
 function parseConsoleOperationView(view: Record<string, unknown>, section: string): ConsoleOperationView | undefined {
   if (!text(view.operation) || !Array.isArray(view.columns) || !text(view.notice)) return undefined
-  if (view.component !== undefined) {
-    const own = (name: unknown): name is string => text(name) && name.startsWith(`${section}.`) && /^[a-z][a-z0-9-]*$/.test(name.slice(section.length + 1))
-    if (!own(view.component) || !own(view.operation) || view.component === view.operation || view.columns.length) return
-    return { columns: [], component: view.component, kind: "operation-view", notice: view.notice, operation: view.operation }
-  }
   const columns = view.columns.flatMap((entry): ConsoleOperationColumn[] => {
     const column = record(entry)
     if (!text(column?.key) || !text(column.label)) return []
@@ -287,6 +282,7 @@ function parseConsoleOperationView(view: Record<string, unknown>, section: strin
       ...(format === "switch" && text(toggle?.operation) ? { switch: { input: Object.fromEntries(toggleInput), operation: toggle.operation } } : {}),
     }]
   })
+  if (view.component !== undefined && (!columns.length || !view.operation.startsWith(`${section}.`))) return
   const filters = Array.isArray(view.filters)
     ? view.filters.flatMap((entry): ConsoleOperationFilter[] => {
         const filter = record(entry)
@@ -320,6 +316,7 @@ function parseConsoleOperationView(view: Record<string, unknown>, section: strin
     kind: "operation-view",
     notice: view.notice,
     operation: view.operation,
+    ...(isConsoleComponentEntry(view.component) && !detail && !actions.length && !link && !filters.length && !pagination && !columns.some(column => column.switch) ? { component: view.component } : {}),
     ...(view.layout === "entries" && !detail && !actions.length && !link && columns.length && columns.every(column => !column.format) ? { layout: view.layout } : {}),
     ...(typeof pagination?.limit === "number" && Number.isInteger(pagination.limit) && pagination.limit > 0 && cursorPaths.length
       ? { pagination: { limit: pagination.limit, cursor: Object.fromEntries(cursorPaths) } }

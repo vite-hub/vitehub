@@ -9,7 +9,7 @@
  *
  * This module imports nothing from Node, so the Nitro runtime can run it.
  */
-import { checkConsoleViewSpec } from "./console-view-spec.ts"
+import { checkConsoleViewSpec, isConsoleComponentEntry } from "./console-view-spec.ts"
 import { internalErrorDiagnostics } from "./error-diagnostics.ts"
 import { isRecord, isRecordOrFunction } from "./object.ts"
 import { operationPluginName } from "./operations.ts"
@@ -82,20 +82,8 @@ function checkSection(section: unknown, reserved: (id: string) => boolean, probl
     throw problem(`the icon must be a ViteHub or Lucide class name, such as "i-lucide-file-text". Received ${JSON.stringify(section.icon)}.`)
   }
   const view = section.view
-  if (isRecord(view) && view.kind === "component") {
-    const field = extraKey(view, ["component", "kind", "notice", "operation"])
-    if (field) throw problem(`a component view does not support \`${field}\`.`)
-    if (!text(view.notice)) throw problem("a component view needs a notice.")
-    const component = sectionOperation(id, view.component, "view.component", problem)
-    const operation = sectionOperation(id, view.operation, "view.operation", problem)
-    if (operation === component) throw problem("use separate operations for the component and its items.")
-    return {
-      description: section.description, icon: section.icon, id, label: section.label,
-      view: { columns: [], component, kind: "operation-view", notice: view.notice, operation },
-    }
-  }
-  if (!isRecord(view) || view.kind !== "operation-view") throw problem("use an operation-view with columns or a component view with a component operation. Both need notice and operation.")
-  const viewExtra = extraKey(view, ["columns", "detail", "kind", "layout", "notice", "operation"])
+  if (!isRecord(view) || view.kind !== "operation-view") throw problem("use an operation-view with columns, notice and operation.")
+  const viewExtra = extraKey(view, ["columns", "component", "detail", "kind", "layout", "notice", "operation"])
   if (viewExtra) throw problem(`its view sets \`${viewExtra}\`, which a plugin section does not support. A plugin section only reads.`)
   if (!text(view.notice)) throw problem("its view needs a `notice`.")
   if (!Array.isArray(view.columns) || !view.columns.length) throw problem("its view needs at least one column.")
@@ -107,6 +95,11 @@ function checkSection(section: unknown, reserved: (id: string) => boolean, probl
     id,
     label: section.label,
     view: { columns, kind: "operation-view", notice: view.notice, operation },
+  }
+  if (view.component !== undefined) {
+    if (!isConsoleComponentEntry(view.component)) throw problem('view.component must be a package entry such as "reports/console".')
+    if (view.detail !== undefined) throw problem("a component renders the whole list and cannot open a detail panel.")
+    described.view.component = view.component
   }
   if (view.layout !== undefined) {
     if (view.layout !== "entries") throw problem('its layout must be "entries" or omitted for a table.')
@@ -169,7 +162,7 @@ export async function collectOperationConsoleSections(plugins: readonly unknown[
  */
 export function consoleSectionOperationProblem(entry: CollectedConsoleSection, sources: readonly ConsoleSectionOperationSource[], complete = true): string | undefined {
   const { id, view } = entry.section
-  const names = [view.operation, ...(view.component ? [view.component] : []), ...(view.detail?.kind === "spec" ? [view.detail.operation] : [])]
+  const names = [view.operation, ...(view.detail?.kind === "spec" ? [view.detail.operation] : [])]
   for (const name of names) {
     const source = sources.find(candidate => candidate.operations.some(operation => operation.name === name))
     const operation = source?.operations.find(candidate => candidate.name === name)

@@ -33,7 +33,8 @@ import {
 import { consoleSectionRouteName, describeConsoleSectionRoutes, isConsoleSectionId } from "../sections";
 import ConsoleIcon from "../components/console-icon.vue";
 import App from "./app.vue";
-import { consoleAccountViewsKey } from "./account-views";
+import pluginViews from "virtual:vitehub-console-components";
+import { consoleAccountViewsKey, consolePluginViewsKey } from "./account-views";
 import { browserConsoleChunkHost, consoleProjectChunkHref, installConsoleRouterChunkRecovery } from "./chunk-recovery";
 import { consoleAppearanceKey, consoleDarkSchemeQuery, startConsoleAppearance } from "./appearance";
 import { addConsoleIcons, deferLucideIcons } from "./icons";
@@ -510,6 +511,7 @@ const deferSignInMotion = account && projects.gate.value.kind === "account";
 const app = createApp(App, { sectionsBase })
   .provide(consoleAppearanceKey, appearance)
   .provide(consoleAccountViewsKey, accountViews)
+  .provide(consolePluginViewsKey, pluginViews)
   .use(router)
   .use(createViteHubUIWithDeferredMotion({ iconComponent: ConsoleIcon, icons: { external: "i-lucide-arrow-up-right" }, motion: !deferSignInMotion }));
 if (deferSignInMotion) {

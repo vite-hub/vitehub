@@ -1,4 +1,7 @@
 // @vitest-environment happy-dom
+import { h, inject } from "vue"
+import { consolePluginViewsKey, type ConsolePluginView } from "../src/console/runtime/client/account-views.ts"
+import { consoleComponents } from "../src/console/component-build.ts"
 import { mount } from "@vue/test-utils"
 import { createMemoryHistory, createRouter } from "vue-router"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -38,7 +41,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function openReports(query = "", section: ConsoleContributedSection = details) {
+async function openReports(query = "", section: ConsoleContributedSection = details, views = new Map<string, ConsolePluginView>()) {
   vi.stubGlobal("fetch", operationRpcFetch(async (_url: string, init: RequestInit) => {
     const { operation, input } = operationRpcRequest(init.body)
     const value: unknown = await request(operation, input, init.signal)
@@ -49,41 +52,57 @@ async function openReports(query = "", section: ConsoleContributedSection = deta
   const wrapper = mount(OperationView, {
     attachTo: document.body,
     props: { details: section, definitionsBase: "/definitions", sectionsBase: "/sections" },
-    global: { plugins: [router], stubs: { ConsolePageHeader: true, ConsolePageToolbar: true, ConsoleSearch: true, Icon: true } },
+    global: { provide: { [consolePluginViewsKey]: views, theme: "graphite" }, plugins: [router], stubs: { ConsolePageHeader: true, ConsolePageToolbar: true, ConsoleSearch: true, Icon: true } },
   })
   unmount = () => wrapper.unmount()
-  await expect.poll(() => wrapper.find("tbody, ol, iframe").exists() || wrapper.text().includes("Couldn't load this view")).toBe(true)
+  await expect.poll(() => wrapper.find("tbody, ol, output").exists() || wrapper.text().includes("Couldn't load this view")).toBe(true)
   return { wrapper, router }
 }
 
 const dialog = () => document.querySelector('[role="dialog"]')
 
 describe("a plugin section", () => {
-  it("isolates a component from the Console and keeps data out of its HTML", async () => {
-    const view = { kind: "operation-view", operation: "reports.list", component: "reports.ui", columns: [], notice: "Weekly." }
-    const section = parseConsoleContributedSection({ ...details, view })
-    expect(section?.view).toEqual(view)
-    for (const change of [{ component: "other.ui" }, { component: "reports.list" }, { operation: "other.list" }]) {
-      expect(parseConsoleContributedSection({ ...details, view: { ...view, ...change } })).toBeUndefined()
-    }
-    request.mockResolvedValueOnce(rows).mockResolvedValueOnce("export default class extends HTMLElement {}")
-    const { wrapper } = await openReports("", section)
-    const frame = wrapper.get("iframe")
-    expect(frame.attributes("sandbox")).toBe("allow-scripts")
-    expect(frame.attributes("srcdoc")).toContain("default-src 'none'")
-    expect(frame.attributes("srcdoc")).not.toContain("Weekly sales")
-    expect(frame.attributes("srcdoc")).not.toContain("export default")
-    expect(request.mock.calls.map(call => call[0])).toEqual(["reports.list", "reports.ui"])
+  const component = { ...details.view, detail: undefined, component: "reports/console" }
+  const viewer = { setup() {
+    const theme = inject("theme")
+    return (props: { items: typeof rows, query: string }) => h("output", [theme, props.items[0]?.title, props.query].join(" "))
+  }, props: ["items", "query"] }
+
+  it("loads the installed Vue entry in the same app and passes reactive props without a second read", async () => {
+    const section = parseConsoleContributedSection({ ...details, view: component })
+    const load = vi.fn(async () => ({ default: viewer }))
+    request.mockResolvedValueOnce(rows)
+    const { wrapper, router } = await openReports("?q=sales", section, new Map([["reports", { entry: component.component, load }]]))
+    expect(wrapper.get("output").text()).toBe("graphite Weekly sales sales")
+    await router.replace("/reports?q=week")
+    await expect.poll(() => wrapper.get("output").text()).toBe("graphite Weekly sales week")
+    expect(load).toHaveBeenCalledOnce()
+    expect(request.mock.calls.map(call => call[0])).toEqual(["reports.list"])
   })
 
-  it("keeps oversized modules out of the frame", async () => {
-    request.mockResolvedValueOnce(rows).mockResolvedValueOnce("é".repeat(512 * 1024 + 1))
-    const { wrapper } = await openReports("", {
-      ...details,
-      view: { kind: "operation-view", operation: "reports.list", component: "reports.ui", columns: [], notice: "Weekly." },
-    })
-    expect(wrapper.find("iframe").exists()).toBe(false)
+  it.each(["https://example.org/view", "other/console", "reports/console"])("renders columns for an unregistered component %s", async entry => {
+    const section = parseConsoleContributedSection({ ...details, view: { ...component, component: entry } })
+    const load = vi.fn()
+    request.mockResolvedValueOnce(rows)
+    const { wrapper } = await openReports("", section, new Map([["other", { entry, load }], ["reports", { entry: "unrelated/console", load }]]))
+    expect(wrapper.get("tbody").text()).toContain("Weekly sales")
+    expect(load).not.toHaveBeenCalled()
+  })
+
+  it("contains load failures and retries without another RPC", async () => {
+    const load = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ default: viewer })
+    request.mockResolvedValueOnce(rows)
+    const { wrapper } = await openReports("", { ...details, view: component }, new Map([["reports", { entry: component.component, load }]]))
     expect(wrapper.text()).toContain("Couldn't load this view")
+    await wrapper.get("button").trigger("click")
+    await expect.poll(() => wrapper.find("output").exists()).toBe(true)
+    expect(request).toHaveBeenCalledOnce()
+  })
+
+  it("rejects host configuration that does not name installed packages", () => {
+    for (const config of ["{", "[]", '{"reports":"../viewer"}', '{"reports":"https://example.org/view"}', '{"a/b":"reports/console"}']) {
+      expect(() => consoleComponents(config)).toThrow(/VITEHUB_CONSOLE_COMPONENTS/)
+    }
   })
 
   it("shows fields under each entry without a second read or a dialog", async () => {

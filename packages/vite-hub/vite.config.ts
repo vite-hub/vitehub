@@ -219,7 +219,6 @@ export default defineConfig({
           "console-operation-detail.vue",
           "console-operation-view.vue",
           "console-plugin-component.vue",
-          "plugin-document.ts",
           "console-workflow-actions.vue",
           "console-frame.vue",
           "console-home.vue",

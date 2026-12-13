@@ -166,44 +166,62 @@ const view = {
 
 ## Reuse a Vue component
 
-If your package already has a report viewer, you can use the same Vue component in Console. Set `view.operation` to the list operation and `view.component` to a second read operation that returns the compiled module as a string.
+To use an existing viewer, export it as the default Vue component of a browser entry such as `my-reports/console`. The app plugin names that entry and describes the same data with columns. Hosts without the viewer can still show the report.
 
 ```ts
 const view = {
-  kind: 'component',
+  kind: 'operation-view',
   operation: 'reports.list',
-  component: 'reports.component',
+  component: 'my-reports/console',
+  layout: 'entries',
+  columns: [
+    { key: 'title', label: 'Report' },
+    { key: 'status', label: 'Status' },
+  ],
   notice: 'Reports come from the last build.',
 } as const
 ```
 
-Build the viewer once when you build the plugin. Use [Vue custom element mode](https://vuejs.org/guide/extras/web-components.html#building-custom-elements-with-vue) to include the styles. Your browser entry can be as short as this.
+The component receives the complete list the user can read in `items` and the current search text in `query`. Typing updates the prop locally. Refresh replaces the list. The viewer owns the list layout, so omit `detail`.
 
-```js
-import { defineCustomElement } from 'vue'
-import ReportList from './ReportList.ce.vue'
+```vue [ReportList.vue]
+<script setup lang="ts">
+import { computed } from 'vue'
 
-export default defineCustomElement(ReportList)
+const props = defineProps<{
+  items: { id: string, title: string, status: string }[]
+  query: string
+}>()
+const reports = computed(() => props.items.filter(report =>
+  report.title.toLowerCase().includes(props.query.trim().toLowerCase()),
+))
+</script>
+
+<template>
+  <ul v-if="reports.length">
+    <li v-for="report in reports" :key="report.id">
+      <strong>{{ report.title }}</strong> · {{ report.status }}
+    </li>
+  </ul>
+  <p v-else role="status">No reports match “{{ query }}”.</p>
+</template>
 ```
 
-Bundle this entry, Vue and all imports into one ES module of at most 1 MiB. Export the custom element constructor as the default. Include the compiled file as text in your server bundle. For example, with Vite, add this operation to the same module as `listReports` and return both from the plugin.
+### Install the viewer in a Console build
 
-```js
-import viewer from './dist/report-viewer.js?raw'
+The app and Console have separate dependency graphs. Publish the viewer as ESM, leave `vue` external as a peer dependency and import any scoped CSS from the entry. Keep server code and project data out of the browser package. Install the package in the workspace that builds Console, where `vite-hub` can resolve it.
 
-const reportComponent = defineOperation({
-  name: 'reports.component',
-  section: 'reports',
-  description: 'Load the report viewer.',
-  kind: 'read',
-  input: v.strictObject({}),
-  run: () => viewer,
-})
+From the ViteHub repository root, map the section id to that exact export when building the Console page.
+
+```sh
+VITEHUB_CONSOLE_COMPONENTS='{"reports":"my-reports/console"}' pnpm --filter vite-hub build:console-account
 ```
 
-Console calls both operations with the viewer's permissions. It skips the component read for an empty list. The component receives two properties, `items` (the complete list the user can read) and `query` (the current filter text). Filter the items inside the component. Typing updates `query` without another request. Refresh replaces `items`.
+Then [build the Console server](https://github.com/vite-hub/vitehub/tree/main/packages/console) with that page. The Console playground reads the same setting on startup. Rebuild the page when you change the map or update a viewer. A missing package fails the configured build.
 
-Only install plugins you trust with this data. Console runs the component in a sandboxed frame with an opaque origin. The frame gets no Console session or RPC client. Its content policy blocks network requests and external assets. Bundle the styles and dependencies, keep the module free of user data and return all report data through the list operation. If the host's content policy blocks the frame or its scripts, use a table or entries.
+Vite generates a lazy import for each registered entry. Once the authorized list has items, Console loads the matching module and its styles into the existing Vue app. If either the section id or the package entry differs, Console uses the columns instead. Omit `layout` for a table. This also works on hosted Console builds that have no viewer installed.
+
+Only register packages you trust with the entire Console page. Their code can use the DOM and the signed-in browser session. Treat the items as untrusted project data, render text with Vue interpolation and validate link destinations. A remote app can supply data and request a registered view. It cannot add packages or choose an import URL. Server operations still enforce the user's grants on every call.
 
 ## Table columns
 

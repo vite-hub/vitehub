@@ -345,7 +345,7 @@ export interface OperationConsoleDetail {
  * `view.operation` returns, called with the signed-in Console user, and opens `view.detail` for a row.
  *
  * - `id` is a new lowercase route segment, such as `reports`. It cannot be the id of a ViteHub section.
- * - `view.operation`, `view.component` and `view.detail.operation` are `read` operations of the same plugin, named `<id>.<verb>`, with
+ * - `view.operation` and `view.detail.operation` are `read` operations of the same plugin, named `<id>.<verb>`, with
  *   `section: <id>`. So `console.authorize` grants the section and its operations together.
  */
 export interface OperationConsoleSection {
@@ -355,14 +355,9 @@ export interface OperationConsoleSection {
   /** ViteHub or Lucide class name, such as `i-vitehub-bundle` or `i-lucide-file-text`. */
   icon: string
   view: {
-    kind: "component"
-    /** A read operation returning a self-contained ES module with a custom element constructor as its default export. */
-    component: string
-    notice: string
-    /** A read operation returning the items to pass to the component. */
-    operation: string
-  } | {
     kind: "operation-view"
+    /** Optional Vue module installed by the Console host. Other hosts render the columns. */
+    component?: string
     columns: readonly OperationConsoleColumn[]
     /** Show the first column as a heading and the other fields below it. Omit for a table. */
     layout?: "entries"

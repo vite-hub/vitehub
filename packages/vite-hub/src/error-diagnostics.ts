@@ -290,6 +290,10 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "[vitehub] console.authorize must be a path to a server file.",
       fix: "Set `vitehub({ console: { authorize: \"./server/console-authorize.ts\" } })` to a non-empty path string.",
     },
+    VITE_HUB_CONSOLE_COMPONENTS_INVALID: {
+      why: "VITEHUB_CONSOLE_COMPONENTS must be a JSON object mapping section ids to installed package entries.",
+      fix: 'Set VITEHUB_CONSOLE_COMPONENTS to a map such as `{"reports":"my-reports/console"}`, or unset it to build Console without plugin viewers.',
+    },
     VITE_HUB_INVALID_OPTION: {
       why: ({ form, key, value, where }: { form: ViteHubOptionValueForm, key: string, value: string, where: string }) => `\`${key}\` in ${where} is ${value}, but it must be ${
         form === "feature" ? "`true`, `false`, or an object of options"

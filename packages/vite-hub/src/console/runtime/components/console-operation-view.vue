@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { Button } from "@ui-sdk/vue/button";
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import type { ConsoleContributedSection, ConsoleOperationAction, ConsoleOperationView } from "../definitions";
 import { Status } from "@vite-hub/ui";
 
+import { consolePluginViewsKey } from "../client/account-views";
 import { loadOperationItems, operationActionCall, operationActionQuestion, operationActions, operationActionUrl, operationCell, operationCellTitle, operationLink, operationStatus, operationSwitchCall, operationTime, operationValue } from "../client/operation-view";
 import { isConsoleSectionReadOnly } from "../client/read-only";
 import { requestConsoleOperation } from "../client/request";
@@ -39,6 +40,11 @@ const props = defineProps<{
 const apiBase = props.sectionsBase.replace(/\/sections$/, "");
 const view = computed(() => props.details.view as ConsoleOperationView);
 const { filter: filterId, item: selectedItemId, q: search, thread: selectedId } = useConsoleQuery({ filter: querySelection({ history: "replace" }), item: querySelection(), q: queryText(), thread: querySelection() });
+const plugins = inject(consolePluginViewsKey, null);
+const plugin = computed(() => {
+  const installed = plugins?.get(props.details.id);
+  return installed && installed.entry === view.value.component ? installed : undefined;
+});
 const items = ref<Array<Record<string, unknown>>>([]);
 const loading = ref(true);
 const error = ref<unknown>();
@@ -213,7 +219,7 @@ onBeforeUnmount(() => controller?.abort());
             <div v-for="index in 5" :key="index" data-slot="skeleton" aria-hidden="true" class="my-1 h-9 rounded-md" />
           </div>
           <ConsoleState v-else-if="!items.length" :section="details.id" title="Nothing here yet" description="No item matches this filter." />
-          <ConsolePluginComponent v-else-if="view.component" :key="view.component" :operation="view.component" :items="items" :query="search" :title="details.label" />
+          <ConsolePluginComponent v-else-if="plugin" :key="plugin.entry" :plugin="plugin" :items="items" :query="search" />
           <ConsoleEmpty
             v-else-if="!visibleItems.length"
             variant="naked"
