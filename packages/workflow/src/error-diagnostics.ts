@@ -4,7 +4,7 @@ import { defineDiagnostics } from "nostics"
 import type { WorkflowProviderFailure } from "./errors.ts"
 
 export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
-  docsBase: "https://vitehub.dev/docs/workflows/diagnostics",
+  docsBase: "https://vitehub.dev/docs/workflow/diagnostics",
   codes: {
     WORKFLOW_AGENT_NOT_DISCOVERED: {
       why: ({ name }: { name: string }) => `[vitehub] The Agent Workflow ${JSON.stringify(name)} is not a discovered Agent, so OpenWorkflow workers cannot run its turns.`,

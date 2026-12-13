@@ -3,7 +3,7 @@ import { NumberInput, NumberInputControl, NumberInputDecrement, NumberInputIncre
 import { TagsInput, TagsInputInput, TagsInputItem, TagsInputItemDelete, TagsInputItemText } from "@vite-hub/kit/tags-input";
 import { computed, defineAsyncComponent, ref, watch } from "vue";
 
-import { consoleEnumControl, consoleEnumListValue, consoleFieldValueIssue, consoleHexColor, consoleLabelInSentence, consoleTextInputAttributes, consoleValueParts, consoleValueSummary } from "../client/schema-form";
+import { consoleEnumControl, consoleOwn, consoleEnumListValue, consoleFieldValueIssue, consoleHexColor, consoleLabelInSentence, consoleTextInputAttributes, consoleValueParts, consoleValueSummary } from "../client/schema-form";
 import ConsoleMediaField from "./console-media-field.vue";
 import ConsolePropertyRow from "./console-property-row.vue";
 import ConsoleReferenceField from "./console-reference-field.vue";
@@ -42,7 +42,7 @@ const model = defineModel<unknown>();
 const path = computed(() => (props.parent ? `${props.parent}.${props.field.name}` : props.field.name));
 const inputId = computed(() => `field-${path.value.replace(/[^a-zA-Z0-9_-]/g, "-")}`);
 const error = computed(() => {
-  const own = props.errors[path.value] ?? [];
+  const own = consoleOwn(props.errors, path.value) ?? [];
   const nested = props.field.kind === "object" ? [] : Object.entries(props.errors)
     .filter(([key]) => key.startsWith(`${path.value}.`))
     .flatMap(([, messages]) => messages);
@@ -257,7 +257,7 @@ function updateChild(name: string, value: unknown): void {
 
 <template>
   <div v-if="field.kind === 'object'" class="grid grid-cols-1">
-    <ConsolePropertyRow :icon="icon" :label="field.label" :description="field.description" :control="inputId" :depth="level" :error="errors[path]?.join(' ')">
+    <ConsolePropertyRow :icon="icon" :label="field.label" :description="field.description" :control="inputId" :depth="level" :error="consoleOwn(errors, path)?.join(' ')">
       <!-- A field value, not an action: it reads in the type of the ghost fields beside it, which UButton does not. -->
       <button
         :id="inputId"
