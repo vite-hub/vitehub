@@ -6,7 +6,32 @@ navigation.order: 8
 icon: i-lucide-send
 ---
 
-Webhooks has no event bus. You call `sendWebhook()` in the callback that each primitive already has. The `event` option is a label that the receiver gets in `x-vitehub-event`.
+A webhook can take events by itself, or you can call `sendWebhook()` in the callback that each primitive already has. The `event` option is a label that the receiver gets in `x-vitehub-event`.
+
+## Listen to events
+
+List the events of `vite-hub/events` in `events`. Webhooks sends each one once, signed, with no file in `server/events/` and no `sendWebhook()` call. The build turns Events on for you:
+
+```ts [server/webhooks/team.ts]
+import { defineWebhook } from 'vite-hub/webhooks'
+
+export default defineWebhook({
+  url: 'TEAM_WEBHOOK_URL',
+  secret: 'TEAM_WEBHOOK_SECRET',
+  events: ['forms.submit', 'comments.comment', 'order.paid'],
+})
+```
+
+The built-in events are `forms.submit`, `comments.comment`, `auth.event`, `blob.upload`, and `content.publish`. Any other name is an event of your app, declared in `HubEvents` of `vite-hub/events`. The body is `{ id, event, occurredAt, data }`, and `x-vitehub-event` is the name.
+
+- Each event id is one delivery per webhook. A retry of the fan-out finds the same delivery and posts nothing twice.
+- Webhooks is the ledger of the attempts: `listWebhookDeliveries()`, the Console, the CLI, and MCP show them and can redeliver them.
+- `debounce` does not apply to these events.
+- `invocation.failed`, `workflow.failed`, and `schedule.failed` keep their own channel, so a failed run is never sent twice. See [Failure alerts](/docs/webhooks/failure-alerts).
+
+To send to the members of your app, with the app deciding who may receive what, see [Member subscriptions](/docs/webhooks/member-endpoints#member-subscriptions).
+
+## Send from a callback
 
 The examples on this page send to one webhook:
 
