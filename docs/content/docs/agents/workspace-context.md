@@ -2,7 +2,7 @@
 title: Workspace context
 description: Give an Agent the files it needs, and choose if it can read or also write them.
 navigation.order: 31
-navigation.group: History and context
+navigation.group: Define
 icon: i-lucide-folder-search
 navigation.kind: Guide
 ---

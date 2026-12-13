@@ -6,8 +6,8 @@ const sections = {
     edited: "data/train.jsonl",
     nested: "data/dev.jsonl",
     openRowY: 142,
-    breadcrumbIconX: 212,
-    breadcrumbNameX: 233,
+    breadcrumbIconX: 237,
+    breadcrumbNameX: 258,
     firstLineH: 41.25,
     language: "TypeScript",
   },
@@ -16,24 +16,24 @@ const sections = {
     edited: "locales/es.json",
     nested: "locales/de.json",
     openRowY: 186,
-    breadcrumbIconX: 337,
-    breadcrumbNameX: 358,
+    breadcrumbIconX: 362,
+    breadcrumbNameX: 383,
     firstLineH: 20.63,
     language: "Vue",
   },
 }
 
 const both = {
-  head: { x: 200, y: 44, w: 440, h: sizes.head },
+  head: { x: 225, y: 44, w: 415, h: sizes.head },
   wrap: { x: 610, y: 47.5, w: 24, h: 24 },
   wrapIcon: { x: 614.5, y: 52, w: 15, h: 15 },
-  status: { x: 200, y: 736, w: 440, h: sizes.status },
-  row: { x: 0, h: 22, w: 199, firstY: 76 },
+  status: { x: 225, y: 736, w: 415, h: sizes.status },
+  row: { x: 0, h: 22, w: 224, firstY: 76 },
   nestedIcon: { x: 38, w: 16 },
   nestedNameX: 58,
-  dot: { x: 185, w: 6, h: 6 },
+  dot: { x: 210, w: 6, h: 6 },
   gutterW: 44,
-  codeX: 244,
+  codeX: 269,
   firstLineY: 84,
 }
 
@@ -60,6 +60,7 @@ async function treeRects(page, paths) {
           icon: rect(row?.querySelector('[data-item-section="icon"] svg')),
           name: text ? rect(text) : null,
           dot: rect(row?.querySelector('[data-item-git-status="modified"] > [data-item-section="git"] > span')),
+          background: row ? getComputedStyle(row).backgroundColor : "",
           shadow: row ? getComputedStyle(row).boxShadow : "",
         }]
       })),
@@ -99,7 +100,7 @@ export default function ({ test, open, rects, near }) {
       near(got.line.x, both.codeX, "code x")
       near(got.line.y, both.firstLineY, "first line y")
       near(got.line.h, expected.firstLineH, "first line height")
-      near(got.statusFirst.x, 212, "status text x")
+      near(got.statusFirst.x, 237, "status text x")
       const status = await page.locator(".vh-ws-status").innerText()
       if (!/Ln 1, Col 1/.test(status) || !status.includes(expected.language) || !status.includes("Spaces: 2") || /Wrap/.test(status)) {
         throw new Error(`The status line reads "${status}".`)
@@ -116,7 +117,8 @@ export default function ({ test, open, rects, near }) {
         near(row.h, both.row.h, `${row.path} height`)
       }
       near(got.open.row.y, expected.openRowY, "open file row y")
-      if (!got.open.shadow.includes("inset")) throw new Error(`The open file row has no accent line: "${got.open.shadow}".`)
+      if (!got.open.shadow.includes("inset")) throw new Error(`The open file row has no selection marker: "${got.open.shadow}".`)
+      if (got.open.background === got.nested.background) throw new Error(`The open file row shares its background with unselected rows: "${got.open.background}".`)
       near(got.nested.icon.x, both.nestedIcon.x, "nested icon x")
       near(got.nested.icon.w, both.nestedIcon.w, "nested icon width")
       near(got.nested.name.x, both.nestedNameX, "nested name x")
