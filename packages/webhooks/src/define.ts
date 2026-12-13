@@ -4,6 +4,7 @@ import { runFailedEventNames } from "@vite-hub/runtime/internal/run-failed"
 import { webhooksErrors } from "./errors.ts"
 
 import type { Duration } from "@vite-hub/runtime"
+import type { BuiltinHubEvents } from "@vite-hub/runtime/internal/hub-events"
 import type { RunFailedEventName } from "@vite-hub/runtime/internal/run-failed"
 
 /** How a delivery is signed. Both use HMAC-SHA256 of the raw body with the secret. */
@@ -14,6 +15,12 @@ export type WebhookSignature = "github" | "stripe"
  * run that ended in failure with no retry left.
  */
 export type WebhookEvent = RunFailedEventName
+
+/**
+ * An event name a webhook can list: a failed run, a built-in Hub event such as `"forms.submit"`, or an event of the app,
+ * declared in `HubEvents` of `vite-hub/events`.
+ */
+export type WebhookEventName = RunFailedEventName | keyof BuiltinHubEvents | (string & {})
 
 /** What `defineWebhook()` accepts. */
 export interface WebhookOptions {
@@ -36,10 +43,12 @@ export interface WebhookOptions {
    */
   debounce?: Duration
   /**
-   * Events that ViteHub sends to this webhook by itself: `"invocation.failed"`, `"workflow.failed"`, and
-   * `"schedule.failed"`. Each is sent once, when the run ends in failure with no retry left.
+   * Events that ViteHub sends to this webhook by itself. A failed run, `"invocation.failed"`, `"workflow.failed"`, or
+   * `"schedule.failed"`, is sent once, when the run has no retry left. Any other name is an event of `vite-hub/events`,
+   * such as `"forms.submit"` or one that the app declares: each is sent once, signed, with `x-vitehub-event` set to its
+   * name, and needs no file in `server/events/`.
    */
-  events?: readonly WebhookEvent[]
+  events?: readonly WebhookEventName[]
 }
 
 /** A webhook of `server/webhooks/<name>.ts`. */
@@ -50,7 +59,7 @@ export interface WebhookDefinition {
   /** The debounce in milliseconds. `0` delivers each send at once. */
   readonly debounceMs: number
   /** The events that ViteHub sends to this webhook by itself. */
-  readonly events: readonly WebhookEvent[]
+  readonly events: readonly WebhookEventName[]
 }
 
 const definitionBrand = Symbol.for("vitehub.webhooks.definition")
@@ -60,8 +69,11 @@ export const maxDebounceMs = 24 * 60 * 60 * 1000
 
 const variableName = /^[A-Z_][A-Z0-9_]*$/i
 
-function isWebhookEvent(value: unknown): value is WebhookEvent {
-  return runFailedEventNames.some(name => name === value)
+const eventName = /^[a-z0-9][a-z0-9._:-]{0,127}$/
+
+/** Whether `name` is a failed run, which `onRunFailed()` sends and Events does not. */
+export function isRunFailedEvent(name: string): name is WebhookEvent {
+  return runFailedEventNames.some(failed => failed === name)
 }
 
 function invalid(message: string): Error {
@@ -97,9 +109,9 @@ export function defineWebhook(options: WebhookOptions): WebhookDefinition {
   const listed: unknown = options.events ?? []
   if (!Array.isArray(listed)) throw invalid(`\`events\` must be a list such as ["workflow.failed"], not ${JSON.stringify(listed)}.`)
   const items: readonly unknown[] = listed
-  const events = new Set<WebhookEvent>()
+  const events = new Set<string>()
   for (const event of items) {
-    if (!isWebhookEvent(event)) throw invalid(`\`events\` lists ${JSON.stringify(event)}. Use ${runFailedEventNames.map(name => JSON.stringify(name)).join(", ")}.`)
+    if (typeof event !== "string" || !eventName.test(event)) throw invalid(`\`events\` lists ${JSON.stringify(event)}. Use an event name of lowercase letters, digits, dots, dashes, and colons, such as "forms.submit" or "workflow.failed".`)
     events.add(event)
   }
   return Object.defineProperty({ url: options.url, secret: options.secret, signature, debounceMs, events: [...events] }, definitionBrand, { value: true })
