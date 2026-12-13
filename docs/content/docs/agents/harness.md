@@ -123,7 +123,7 @@ A provider Driver runs in a temporary directory with the Workspace files. In wri
 
 A provider Driver runs on the ViteHub host by default. Set `sandbox` on the Agent to start Codex or Claude Code in a [Sandbox](/docs/agents/sandboxes). It gives each Invocation a private Home, declared credentials, boot checks, and optionally a Git checkout at an exact commit.
 
-The `trusted-host` runtime runs the Sandbox on the same machine. The `crabbox` runtime runs it on a Linux host over SSH. Neither isolates the filesystem or the network. Read [AI sandbox providers compared](/docs/guides/sandbox-providers) before you run code that you do not trust.
+The `trusted-host` runtime runs the Sandbox on the same machine. The `crabbox` runtime runs it on a Linux host over SSH. Neither isolates the filesystem or the network. Read [AI sandbox providers compared](/docs/sandbox/providers) before you run code that you do not trust.
 
 To run allowlisted commands in an isolated Sandbox from any Driver, attach the [`sandbox()` Capability](/docs/sandbox/agent-capability).
 
@@ -152,7 +152,7 @@ An in-memory trace does not survive a restart. Keep records with [Invocation sto
 
 ViteHub builds Agents for Node, Docker, Cloudflare, Vercel, Netlify, and Deno. Model and `run` Drivers skip the Node-only provider code, so they also run in a Cloudflare Worker.
 
-Provider Drivers start local processes, so they need a Node.js host. Provider Workspaces and Sandboxes also need POSIX, not Windows. A Worker build that selects a provider Driver fails with `AGENT_B0019`. The [support matrix](/docs/frameworks-hosts/support-matrix) lists what each host supports.
+Provider Drivers start local processes, so they need a Node.js host. Provider Workspaces and Sandboxes also need POSIX, not Windows. A Worker build that selects a provider Driver fails with `AGENT_B0019`. The [support matrix](/docs/hosts/support-matrix) lists what each host supports.
 
 ## Start building
 
