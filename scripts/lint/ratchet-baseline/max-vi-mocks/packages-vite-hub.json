@@ -28,7 +28,6 @@
   "packages/vite-hub/test/console-comment-thread.test.ts": 4,
   "packages/vite-hub/test/console-content-heads.test.ts": 4,
   "packages/vite-hub/test/console-database-selection.test.ts": 3,
-  "packages/vite-hub/test/console-definition-loading.test.ts": 6,
   "packages/vite-hub/test/console-document-cache.test.ts": 9,
   "packages/vite-hub/test/console-document-editor.test.ts": 3,
   "packages/vite-hub/test/console-document-live-local.test.ts": 4,
