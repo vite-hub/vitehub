@@ -119,7 +119,7 @@ export function pnpmWorkspaceFile(root: string): string | undefined {
   return parentFolders(root).map(folder => join(folder, "pnpm-workspace.yaml")).find(existsSync)
 }
 
-async function resolveNuxtSpecifier(root: string, specifier: unknown): Promise<string | undefined> {
+export async function resolveDependencySpecifier(root: string, name: string, specifier: unknown): Promise<string | undefined> {
   if (typeof specifier !== "string") return undefined
   if (!specifier.startsWith("catalog:")) return specifier
   const file = pnpmWorkspaceFile(root)
@@ -127,7 +127,7 @@ async function resolveNuxtSpecifier(root: string, specifier: unknown): Promise<s
   const workspace = parseDocument(await readFile(file, "utf8"))
   if (workspace.errors.length) return undefined
   const catalog = specifier.slice("catalog:".length)
-  const entry: unknown = workspace.getIn(catalog && catalog !== "default" ? ["catalogs", catalog, "nuxt"] : ["catalog", "nuxt"])
+  const entry: unknown = workspace.getIn(catalog && catalog !== "default" ? ["catalogs", catalog, name] : ["catalog", name])
   return typeof entry === "string" ? entry : undefined
 }
 
@@ -320,7 +320,7 @@ export async function readSetupProject(root: string, env: NodeJS.ProcessEnv): Pr
     : undefined
   const folders = parentFolders(root)
   const require = createRequire(join(root, "package.json"))
-  const nuxt = await resolveNuxtSpecifier(root, dependencies.nuxt)
+  const nuxt = await resolveDependencySpecifier(root, "nuxt", dependencies.nuxt)
   return {
     config: layerSetupConfig(config, vitehubConfig?.config),
     ...(viteHubConfigRoot && vitehubConfigPath ? { viteHubConfigRoot } : {}),

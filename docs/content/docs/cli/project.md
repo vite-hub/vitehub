@@ -269,11 +269,18 @@ Update every ViteHub package in this workspace with `vitehub update`, then run t
 ::
 
 ```bash [Terminal]
+pnpm vitehub update --dry-run --json
 pnpm vitehub update
 pnpm vitehub update --preview <commit> --dry-run
 ```
 
 `vitehub update` moves `vite-hub` and all `@vite-hub/*` packages in the workspace to the latest npm release. Use `--preview <commit>` to move them to one pkg.pr.new build instead. The command updates dependencies, overrides, and catalogs, then installs without loading the project config. `--dry-run` shows the plan without writing files or installing.
+
+When an update crosses 0.11.0, the CLI checks JavaScript and TypeScript files for removed Rate Limit and Schedule imports, direct uses of the `checkRateLimit()` result, and the old `defineSchedule()` option `handler`. It uses the installed version for `latest` and `next` tags, or when that version satisfies the dependency range. Otherwise it uses the start of the range when available. Preview builds skip this check.
+
+Read `breakingChanges` in the JSON plan. Each entry gives the file path, line, message, and whether the CLI can fix it. For example, a read of `decision.allowed` needs a manual change. Check the error for `RATE_LIMIT_LIMITED` or `RATE_LIMIT_UNAVAILABLE` before using the decision.
+
+The command leaves source code alone. Review comparisons with `RATE_LIMIT_R0009` and `RATE_LIMIT_R0013` manually: `RATE_LIMIT_UNAVAILABLE` covers both of those cases as well as other failures. Run your tests to check wrappers and dynamic calls that the CLI cannot follow.
 
 For a pnpm workspace, a release adds the ViteHub packages to `minimumReleaseAgeExclude`, and a preview sets `blockExoticSubdeps: false` so pnpm can install the preview URLs.
 
