@@ -83,7 +83,7 @@ function checkSection(section: unknown, reserved: (id: string) => boolean): Vite
   }
   const view = section.view
   if (!isRecord(view) || view.kind !== "operation-view") throw new SectionProblem("its view must be `{ kind: \"operation-view\", columns, notice, operation }`.")
-  const viewExtra = extraKey(view, ["columns", "detail", "kind", "notice", "operation"])
+  const viewExtra = extraKey(view, ["columns", "detail", "kind", "layout", "notice", "operation"])
   if (viewExtra) throw new SectionProblem(`its view sets \`${viewExtra}\`, which a plugin section does not support. A plugin section only reads.`)
   if (!text(view.notice)) throw new SectionProblem("its view needs a `notice`.")
   if (!Array.isArray(view.columns) || !view.columns.length) throw new SectionProblem("its view needs at least one column.")
@@ -95,6 +95,11 @@ function checkSection(section: unknown, reserved: (id: string) => boolean): Vite
     id,
     label: section.label,
     view: { columns, kind: "operation-view", notice: view.notice, operation },
+  }
+  if (view.layout !== undefined) {
+    if (view.layout !== "entries") throw new SectionProblem('its layout must be "entries" or omitted for a table.')
+    if (view.detail !== undefined || columns.some(column => column.format)) throw new SectionProblem("the entries layout needs plain columns and no detail panel.")
+    described.view.layout = "entries"
   }
   if (view.detail === undefined) return described
   const detail = isRecord(view.detail) ? view.detail : undefined

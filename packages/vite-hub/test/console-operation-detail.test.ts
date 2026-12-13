@@ -52,13 +52,30 @@ async function openReports(query = "", section: ConsoleContributedSection = deta
     global: { plugins: [router], stubs: { ConsolePageHeader: true, ConsolePageToolbar: true, ConsoleSearch: true, Icon: true } },
   })
   unmount = () => wrapper.unmount()
-  await expect.poll(() => wrapper.find("tbody").exists()).toBe(true)
+  await expect.poll(() => wrapper.find("tbody, ol").exists()).toBe(true)
   return { wrapper, router }
 }
 
 const dialog = () => document.querySelector('[role="dialog"]')
 
 describe("a plugin section", () => {
+  it("shows fields under each entry without a second read or a dialog", async () => {
+    const section = parseConsoleContributedSection({
+      ...details,
+      view: { ...details.view, detail: undefined, layout: "entries", columns: [...details.view.columns, { key: "summary", label: "Summary" }, { key: "notes", label: "Notes" }] },
+    })
+    expect(section?.view).toMatchObject({ layout: "entries" })
+    request.mockResolvedValue([{ ...rows[0], summary: "First line\nSecond line" }])
+    const { wrapper } = await openReports("?item=week", section)
+    expect(wrapper.get("li h2").text()).toBe("Weekly sales")
+    expect(wrapper.get("dt").text()).toBe("Summary")
+    expect(wrapper.get("dd").text()).toBe("First line\nSecond line")
+    expect(wrapper.findAll("dt")).toHaveLength(1)
+    expect(wrapper.find("table").exists()).toBe(false)
+    expect(dialog()).toBeNull()
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
   it("keeps the table when the detail is unknown, refers to another section or needs inspector tools", () => {
     expect(parseConsoleContributedSection(details)).toEqual(details)
     for (const invalid of [

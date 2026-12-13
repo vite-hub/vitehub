@@ -51,6 +51,14 @@ describe("collectOperationConsoleSections", () => {
     expect(await collect(() => undefined)).toEqual([])
   })
 
+  it("keeps the entries layout for plain columns without a detail panel", async () => {
+    const view = { columns: [{ key: "title", label: "Title" }], layout: "entries" }
+    expect(await collect([reportsSection({ ...view, detail: undefined })])).toMatchObject([{ section: { view } }])
+    await expect(collect([reportsSection(view)])).rejects.toThrow("no detail panel")
+    await expect(collect([reportsSection({ layout: "entries", detail: undefined })])).rejects.toThrow("plain columns")
+    await expect(collect([reportsSection({ layout: "other" })])).rejects.toThrow("layout")
+  })
+
   it("does not grant a section the operations of another plugin with the same name", async () => {
     const other = { name: "fixture-reports", vitehub: { operations: [{ module: "other/operations" }] } }
     await expect(collectOperationConsoleSections([plugin(other.name, [reportsSection()]), other], notReserved)).rejects.toThrow("same name")

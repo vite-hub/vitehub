@@ -120,6 +120,7 @@ export interface ViteHubConsoleOperationView {
   detail?: { kind: "comment-thread" } | ViteHubConsoleSpecDetail
   filters?: readonly ViteHubConsoleOperationFilter[]
   kind: "operation-view"
+  layout?: "entries"
   /**
    * Makes each row a link: `{path}` placeholders take values from the item and are URL-encoded, and `{path:path}` takes an
    * app path and encodes each segment (a value that is not an app path, such as `//evil.com/x`, gives no link).

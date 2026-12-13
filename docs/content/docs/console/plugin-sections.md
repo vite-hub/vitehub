@@ -1,19 +1,19 @@
 ---
 title: Plugin Console sections
-description: Add a read-only table and a detail panel to the Console from a Vite plugin.
+description: Show a searchable list of entries or a table with an optional detail panel in the Console from a Vite plugin.
 navigation.title: Plugin sections
 navigation.order: 33
 navigation.group: Agents and tools
 icon: i-vitehub-console
 ---
 
-A Vite plugin can add its own read-only section to the ViteHub Console. Declare `vitehub.consoleSections` on the same plugin that contributes `vitehub.operations`, and the Console renders a table from your list operation and an optional detail panel from your item operation.
+A Vite plugin can add its own read-only section to the ViteHub Console. Declare `vitehub.consoleSections` on the same plugin that contributes `vitehub.operations`, and the Console can show the results as a table or as a list of entries. A table can open a detail panel for each item.
 
 Plugin sections appear in the Console sidebar under **More** at `/_vitehub/<id>`.
 
 ## Define the operations
 
-Define two `read` [operations](/docs/console/operations) for your section. The list operation returns an array of objects with a unique string `id`. The detail operation takes `{ id }` and returns the JSON state for the detail view. Omit the detail operation and `view.detail` if you only need a table.
+Define two `read` [operations](/docs/console/operations) for your section. The list operation returns an array of objects with a unique string `id`. The detail operation takes `{ id }` and returns the JSON state for the detail view. Omit the detail operation and `view.detail` for a list of entries or a table without a panel.
 
 ```ts [server/reports-operations.ts]
 import * as v from 'valibot'
@@ -144,6 +144,26 @@ export default defineConfig({
 
 Open **Reports** and select **Weekly sales** to see the summary, orders and revenue. Selecting a row updates the URL to `?item=<id>` and calls `detail.operation` with `{ id }`. A Console that does not support the detail version still shows the table.
 
+## Show all fields on the page
+
+Choose `layout: 'entries'` when readers need to compare several items without opening each one. The first column gives each entry its heading. The other columns appear as label and value pairs below it. Console skips empty fields, keeps line breaks and searches all columns. Wide pages fit two columns of entries. On a phone the label sits above the value.
+
+Use plain text columns and omit `detail`. The plugin only needs a list operation. For example, replace the `view` in the reports plugin with this one.
+
+```ts
+const view = {
+  kind: 'operation-view',
+  layout: 'entries',
+  operation: 'reports.list',
+  columns: [
+    { key: 'title', label: 'Report' },
+    { key: 'owner', label: 'Owner' },
+    { key: 'status', label: 'Status' },
+  ],
+  notice: 'Reports come from `reports.list`.',
+} as const
+```
+
 ## Table columns
 
 Use a dot path such as `owner.name` for `key`. A column can show plain text, a `datetime` in milliseconds since the epoch, an `excerpt` of long text or a `status` with a color for each value. Use a ViteHub or Lucide icon, such as `i-vitehub-bundle` or `i-lucide-file-text`.
@@ -166,7 +186,7 @@ The Console owns the Vue components for `detail.spec`. Plugin code imports neith
 
 ## Ownership and access
 
-Give the plugin a unique name. Use a unique lowercase route segment for the section ID. Both operations must come from the same plugin, have `kind: 'read'`, use the section ID as a fixed `section` and start with `<id>.`. Leave `invoke` off. A section that conflicts with an existing route or calls another plugin's operation fails validation with `INTERNAL_CONSOLE_SECTION_INVALID`.
+Give the plugin a unique name. Use a unique lowercase route segment for the section ID. All section operations must come from the same plugin, have `kind: 'read'`, use the section ID as a fixed `section` and start with `<id>.`. Leave `invoke` off. A section that conflicts with an existing route or calls another plugin's operation fails validation with `INTERNAL_CONSOLE_SECTION_INVALID`.
 
 To give someone read access, return `{ sections: ['reports:read'] }` from [`console.authorize`](/docs/console/access). The server checks each call. If people may only see some reports, filter the list and check the requested ID inside `run` using `context.user`.
 

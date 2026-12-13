@@ -221,6 +221,21 @@ onBeforeUnmount(() => controller?.abort());
             :description="`Nothing matches “${search.trim()}”.`"
             :actions="[{ label: 'Clear search', color: 'neutral', variant: 'outline', onClick: () => { search = '' } }]"
            />
+          <div v-else-if="view.layout === 'entries'" class="@container">
+            <ol class="mx-auto max-w-3xl @5xl:max-w-7xl @5xl:columns-2 @5xl:gap-16">
+              <li v-for="item in visibleItems" :key="itemId(item)" class="break-inside-avoid pb-8 wrap-anywhere">
+                <h2 class="text-lg font-semibold text-highlighted @xl:pl-23">{{ operationCell(item, view.columns[0]!) }}</h2>
+                <dl class="grid grid-cols-1 items-baseline gap-x-3 @xl:grid-cols-[5rem_minmax(0,1fr)]">
+                  <template v-for="column in view.columns.slice(1)" :key="column.key">
+                    <template v-if="operationCell(item, column)">
+                      <dt class="mt-2 text-xs text-muted @xl:mt-1.5 @xl:text-right @xl:text-sm">{{ column.label }}</dt>
+                      <dd class="min-w-0 whitespace-pre-line @xl:mt-1.5">{{ operationValue(item, column.key) }}</dd>
+                    </template>
+                  </template>
+                </dl>
+              </li>
+            </ol>
+          </div>
           <!-- A phone scrolls the table sideways instead of wrapping every cell to one word per line. -->
           <div v-else class="-mx-4 overflow-x-auto px-4">
             <table class="w-full min-w-xl text-left text-sm">

@@ -357,6 +357,8 @@ export interface OperationConsoleSection {
   view: {
     kind: "operation-view"
     columns: readonly OperationConsoleColumn[]
+    /** Show the first column as a heading and the other fields below it. Omit for a table. */
+    layout?: "entries"
     /** States the source and limits of the items. */
     notice: string
     /** A `read` operation that returns an array of objects with an `id`, such as `reports.list`. */

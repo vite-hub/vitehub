@@ -82,6 +82,7 @@ export interface ConsoleOperationView {
   detail?: { kind: "comment-thread" } | ConsoleSpecDetail
   filters?: readonly ConsoleOperationFilter[]
   kind: "operation-view"
+  layout?: "entries"
   link?: { label?: string, template: string, when?: { equals: string, path: string } }
   notice: string
   operation: string
@@ -313,6 +314,7 @@ function parseConsoleOperationView(view: Record<string, unknown>, section: strin
     kind: "operation-view",
     notice: view.notice,
     operation: view.operation,
+    ...(view.layout === "entries" && !detail && !actions.length && !link && columns.length && columns.every(column => !column.format) ? { layout: view.layout } : {}),
     ...(typeof pagination?.limit === "number" && Number.isInteger(pagination.limit) && pagination.limit > 0 && cursorPaths.length
       ? { pagination: { limit: pagination.limit, cursor: Object.fromEntries(cursorPaths) } }
       : {}),
