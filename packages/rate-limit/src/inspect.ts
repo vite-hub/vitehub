@@ -1,6 +1,6 @@
 import { relativeDefinitionFile } from "@vite-hub/internal/inspect"
 
-import { discoverRateLimitDeclarations } from "./discovery.ts"
+import { discoverRateLimitDeclarations, type RateLimitDiscoveryOptions } from "./discovery.ts"
 import { createRateLimitManifest, readRateLimitManifest } from "./internal/manifest.ts"
 
 import type { ViteHubConsoleSectionContribution } from "@vite-hub/internal/console"
@@ -8,11 +8,9 @@ import type { ViteHubDefinitionSummary } from "@vite-hub/internal/inspect"
 import type { RateLimitManifestEntry, RateLimitManifestDriver } from "./internal/manifest.ts"
 import type { RateLimitDeclaration } from "./types.ts"
 
-export interface RateLimitInspectionOptions {
+export interface RateLimitInspectionOptions extends RateLimitDiscoveryOptions {
   counterDriver?: RateLimitManifestDriver | false
   projectRoot: string
-  rootDir: string
-  scanDirs?: string[]
 }
 
 const counterScopes = new Map<string, string>([
@@ -47,7 +45,7 @@ function summarizeRateLimitDeclaration(projectRoot: string, declaration: RateLim
  * Rate Limit manifest, each summary also shows the counter store and its guarantee.
  */
 export function inspectRateLimitDefinitions(options: RateLimitInspectionOptions): ViteHubDefinitionSummary[] {
-  const declarations = discoverRateLimitDeclarations({ rootDir: options.rootDir, scanDirs: options.scanDirs })
+  const declarations = discoverRateLimitDeclarations(options)
   const manifest = options.counterDriver
     ? createRateLimitManifest(declarations, options.counterDriver)
     : options.counterDriver === undefined ? readRateLimitManifest(options.rootDir) : undefined
