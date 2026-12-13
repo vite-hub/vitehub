@@ -340,8 +340,10 @@ describe("defineWebhook", () => {
     expect(() => defineWebhook({ url: "U", secret: "S", debounce: 60_000 as never })).toThrow(expect.objectContaining({ code: "RUNTIME_DURATION_INVALID", fix: expect.stringContaining("\"1m\"") }))
     expect(defineWebhook({ url: "U", secret: "S", debounce: "30 minutes" })).toMatchObject({ debounceMs: 1_800_000, signature: "github" })
     expect(defineWebhook({ url: "U", secret: "S", debounce: "1d" })).toMatchObject({ debounceMs: 86_400_000 })
-    // @ts-expect-error `events` lists only the events that ViteHub sends by itself.
-    expect(() => defineWebhook({ url: "U", secret: "S", events: ["workflow.done"] })).toThrow(expect.objectContaining({ code: "WEBHOOKS_DEFINITION_INVALID" }))
+    expect(() => defineWebhook({ url: "U", secret: "S", events: ["Workflow Done"] })).toThrow(expect.objectContaining({ code: "WEBHOOKS_DEFINITION_INVALID" }))
+    expect(() => defineWebhook({ url: "U", secret: "S", events: ["@webhooks"] })).toThrow(expect.objectContaining({ code: "WEBHOOKS_DEFINITION_INVALID" }))
+    expect(() => defineWebhook({ url: "U", secret: "S", events: [42 as never] })).toThrow(expect.objectContaining({ code: "WEBHOOKS_DEFINITION_INVALID" }))
+    expect(defineWebhook({ url: "U", secret: "S", events: ["forms.submit", "order.paid"] })).toMatchObject({ events: ["forms.submit", "order.paid"] })
     expect(defineWebhook({ url: "U", secret: "S", events: ["schedule.failed", "schedule.failed"] })).toMatchObject({ events: ["schedule.failed"] })
   })
 })

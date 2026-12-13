@@ -2,7 +2,7 @@
 title: Agent commands
 description: Talk to an Agent, run Agent Evals, inspect and cancel Invocations, and sync, export, or replay Channel conversations from the terminal.
 navigation.order: 4
-navigation.group: Commands
+navigation.group: Build
 icon: i-lucide-bot
 ---
 
