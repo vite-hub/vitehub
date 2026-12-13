@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createStandaloneOperationHandler } from "../../internal/dist/operations-dev.js"
 import { defaultPolicy, defineCommentSubject, defineComments } from "../src/index.ts"
+import { rankMentionName } from "../src/fold-name.ts"
 import { installComments } from "../src/install.ts"
 import { commentsOperations } from "../src/operations-core/operations.ts"
 import { createAuthUsers, installCommentsRuntime } from "../src/operations-core/server.ts"
@@ -523,6 +524,23 @@ it("keeps the people that the app's search finds without accents or case", async
   expect(await call("comments.users", { query: "zoe" })).toEqual({ ok: true, value: [zoe] })
   expect(await call("comments.users", { query: "AVILA" })).toEqual({ ok: true, value: [zoe] })
   expect(await call("comments.users", { query: "zoé" })).toEqual({ ok: true, value: [zoe] })
+})
+
+it("ranks a compact second initial like a separate word", () => {
+  expect(rankMentionName("A.B. Silva", "b")).toBe(1)
+  expect(rankMentionName("Ana (A.B.) Silva", "b")).toBe(1)
+  expect(rankMentionName("Ana (A. B.) Silva", "b")).toBe(1)
+  expect(rankMentionName("Ana (A\u0301.B.) Silva", "b")).toBe(1)
+  expect(rankMentionName("Abel Silva", "b")).toBe(2)
+})
+
+it("includes linked authors in mine before limiting results", async () => {
+  setup(defineComments({ authorize: () => true }))
+  const thread = await create()
+  await create(admin)
+  const reader = { ...member, id: "other", authorIds: [member.id] }
+  expect(await call("comments.list", { mine: true, limit: 1 }, reader)).toEqual({ ok: true, value: [thread] })
+  expect(await call("comments.list", { mine: true }, { ...member, id: reader.id })).toEqual({ ok: true, value: [] })
 })
 
 it("returns no threads for an anonymous mine query", async () => {

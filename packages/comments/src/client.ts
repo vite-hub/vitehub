@@ -50,7 +50,7 @@ export type CommentsClientStatus = "idle" | "loading" | "ready" | "error"
 export interface CommentsClientOptions {
   /** Default: the Comments API of this app, as the signed-in user, or as the guest that `saveCommentsGuest()` saved. */
   transport?: CommentsTransport
-  /** The signed-in user. The UI uses it for the "mine" filter and to know which messages the user may edit. */
+  /** The signed-in user. The UI uses it to filter local changes and to know which messages the user may edit. */
   user?: CommentUser
   /** What `refresh()` lists. For example `{ page: "/pricing" }`. Without an explicit limit, loads all pages. */
   query?: CommentListQuery
@@ -132,7 +132,11 @@ export function createCommentsClient(options: CommentsClientOptions = {}): Comme
     const stored = [...byId.values()]
     const { server, local } = outbox ? outbox.overlay(stored) : { server: stored, local: [] }
     const listedOnly = transportOwnsMembership()
-    const confirmed = server.filter(thread => (!listedOnly || listed.has(thread.id)) && matchesCommentQuery(thread, query, options.user))
+    const listedQuery = query.mine ? { ...query, mine: false } : query
+    const confirmed = server.filter(thread => {
+      const wasListed = listed.has(thread.id)
+      return (!listedOnly || wasListed) && matchesCommentQuery(thread, wasListed ? listedQuery : query, options.user)
+    })
     const draftQuery = query.before ? { ...query, before: undefined } : query
     const drafts = query.mentions && !options.user ? [] : local.filter(thread => matchesCommentQuery(thread, draftQuery, options.user))
     threads = [...confirmed.sort((a, b) => a.n - b.n), ...drafts]
