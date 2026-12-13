@@ -25,9 +25,12 @@ describe("releases filter helpers", () => {
     const dbOnly = filterRelease(databaseRelease, { primitives: ["database"], breakingOnly: false });
     expect(dbOnly.breaking.every(entry => entry.primitive === "database")).toBe(true);
     expect(dbOnly.sections.enhancements.every(entry => entry.scope === "database")).toBe(true);
+    expect(dbOnly.example?.primitive).toBe("database");
+    expect(filterRelease(databaseRelease, { primitives: ["kv"], breakingOnly: false }).example).toBeUndefined();
     expect(dbOnly.totalVisible).toBeGreaterThan(0);
 
     const dbBreaking = filterRelease(databaseRelease, { primitives: ["database"], breakingOnly: true });
+    expect(dbBreaking.example).toBeUndefined();
     expect(dbBreaking.counts.enhancements).toBe(0);
     expect(dbBreaking.counts.fixes).toBe(0);
     expect(dbBreaking.counts.performance).toBe(0);
