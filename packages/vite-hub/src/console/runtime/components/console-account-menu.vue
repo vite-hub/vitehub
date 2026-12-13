@@ -44,7 +44,7 @@ const items = computed<ConsoleMenuItem[][]>(() => {
     identityItems.value,
     [
       { icon: "i-lucide-circle-user", label: "Account settings", onSelect: () => showConsoleAccountPage("settings") },
-      { icon: "i-lucide-bot", label: "Connect your AI", onSelect: () => showConsoleAccountPage("settings", "connect-ai") },
+      { icon: "i-lucide-plug", label: "Connect your AI", onSelect: () => showConsoleAccountPage("settings", "connect-ai") },
       ...appearanceItems.value,
       consoleDocsItem,
     ],
