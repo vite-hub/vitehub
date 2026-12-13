@@ -273,9 +273,9 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
 
   async list(prefix = "", options: ListOptions = {}): Promise<WorkspaceEntry[]> {
     const normalizedPrefix = normalizeSafeWorkspacePath(prefix, { allowEmpty: true })
-    const filePrefix = this.#fileKey(normalizedPrefix, { allowEmpty: true })
+    const directoryPrefix = normalizedPrefix ? `${normalizedPrefix}/` : ""
     const base = `${this.#fileKey("", { allowEmpty: true })}/`
-    const files = await this.#listBlobs(normalizedPrefix ? `${filePrefix}/` : base)
+    const files = await this.#listBlobs(base + directoryPrefix)
     const attributeKeys = new Set<string>()
     if (files.length) {
       for (const blob of await this.#listBlobs(`${joinBlobPath(this.#root, ".vitehub/file-attributes", normalizedPrefix)}/`)) attributeKeys.add(blob.key)
@@ -287,14 +287,14 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
       const path = normalizeWorkspacePath(blob.key.slice(base.length))
       if (!path) continue
       if (isExcludedWorkspacePath(path, options.exclude)) continue
-      if (normalizedPrefix && !path.startsWith(`${normalizedPrefix}/`)) continue
-      const relative = normalizedPrefix ? path.slice(normalizedPrefix.length + 1) : path
-      if (!options.recursive && relative.includes("/")) {
-        const child = relative.split("/")[0]!
-        const directory = normalizedPrefix ? `${normalizedPrefix}/${child}` : child
+      if (!path.startsWith(directoryPrefix)) continue
+      const firstSlash = path.indexOf("/", directoryPrefix.length)
+      for (let end = firstSlash; end !== -1; end = path.indexOf("/", end + 1)) {
+        const directory = path.slice(0, end)
         entries.set(directory, { path: directory, type: "directory" })
-        continue
+        if (!options.recursive) break
       }
+      if (!options.recursive && firstSlash !== -1) continue
 
       entryAttributes.set(path, this.#fileAttributesKey(path))
       entries.set(path, {
@@ -303,15 +303,6 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
         size: blob.size,
         type: "file",
       })
-
-      if (options.recursive) {
-        const parts = path.split("/")
-        for (let index = 1; index < parts.length; index++) {
-          const dir = parts.slice(0, index).join("/")
-          if (isExcludedWorkspacePath(dir, options.exclude)) continue
-          entries.set(dir, { path: dir, type: "directory" })
-        }
-      }
     }
 
     const pendingAttributes = [...entryAttributes].filter(([path, key]) => entries.get(path)?.type === "file" && attributeKeys.has(key))
