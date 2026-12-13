@@ -16,12 +16,13 @@ export function emailProviderError(
   driver: string,
   code: EmailProviderErrorCode,
   message: string,
-  options: { cause?: unknown, retryable?: boolean, status?: number } = {},
+  options: Pick<EmailProviderError, "cause" | "quota" | "retryable" | "status"> = {},
 ): EmailProviderError {
   return Object.assign(new Error(message, { cause: options.cause }), {
     code,
     driver,
     name: "EmailProviderError",
+    quota: options.quota,
     retryable: options.retryable,
     status: options.status,
   })

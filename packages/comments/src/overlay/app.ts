@@ -1,5 +1,5 @@
 import { viteHubPageToolsQuery } from "@vite-hub/internal/runtime/page-tools-shared"
-import { CommentLayer, CommentPanel, CommentSelectionBar } from "@vite-hub/ui/comments"
+import { commentIconPath, CommentLayer, CommentPanel, CommentSelectionBar, CommentTrigger } from "@vite-hub/ui/comments"
 import { useComments } from "@vite-hub/ui/headless"
 import { createMotionList, installMotion, rollNumber } from "@vite-hub/ui/motion"
 import { ViteHubButton, ViteHubIcon } from "@vite-hub/ui/standalone/parts"
@@ -198,15 +198,11 @@ function isTyping(event: KeyboardEvent): boolean {
 
 const highlightPath = "m9 11-6 6v3h9l3-3M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"
 const editPath = "M21.17 6.81a1 1 0 0 0-3.98-3.98L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5zM15 5l4 4"
-const eyePath = "M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0M9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0"
 const eyeOffPath = "M10.73 5.08A10.43 10.43 0 0 1 12 5c4.97 0 8.9 3.06 9.94 6.65a1 1 0 0 1 0 .7 10.8 10.8 0 0 1-1.44 2.49M14.08 14.16a3 3 0 0 1-4.24-4.24M17.48 17.5a10.75 10.75 0 0 1-15.42-5.15 1 1 0 0 1 0-.7 10.75 10.75 0 0 1 4.45-5.14M2 2l20 20"
 const listPath = "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"
 const signOutPath = "m16 17 5-5-5-5M21 12H9M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"
-const commentPath = "M7.9 20A9 9 0 1 0 4 16.1L2 22Z"
 const copyPath = "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"
 const checkPath = "M20 6 9 17l-5-5"
-
-const commentIcon = () => h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M7.9 20A9 9 0 1 0 4 16.1L2 22Z" }))
 
 const highlightIcon = () => h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: highlightPath }))
 
@@ -291,6 +287,7 @@ function ignored(element: Element): boolean {
  */
 export function mountOverlay(options: OverlayAppOptions): OverlayControl {
   const { host, context, session } = options
+  const commentSlot = context?.actions ? document.createElement("span") : undefined
   const shadow = host.shadowRoot!
   const root = document.createElement("div")
   root.className = "root"
@@ -554,6 +551,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       }
       void edit.finish(true)
       editing.value = false
+      if (panelOpen.value) pageWindow?.hide()
       state.enter()
     }
     else if (next === "edit") {
@@ -909,12 +907,12 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
         if (ink && draft !== ink.draft) dropInk()
         if (draft?.anchor.kind === "page" && panelOpen.value) pageWindow?.hide()
       })
-      const islandTop = usePillClearance(options.toolbar)
+      const clearance = usePillClearance(options.toolbar)
 
       return () => {
         const nodes: Array<VNode | null> = []
         if (pageCan.value?.read && !resolving.value) {
-          nodes.push(h(CommentLayer, { comments: state, readOnly: !me.value, canComment: canComment.value, queueFiles: canAttach.value, attachmentUrl: transport.attachmentUrl, style: islandTop.value ? { "--vh-comment-island-top": islandTop.value } : undefined }, { default: () => [], status: delivery, actions: threadActions("layer") }))
+          nodes.push(h(CommentLayer, { comments: state, readOnly: !me.value, canComment: canComment.value, queueFiles: canAttach.value, attachmentUrl: transport.attachmentUrl, style: clearance.value }, { default: () => [], status: delivery, actions: threadActions("layer") }))
           nodes.push(h("div", { class: "cursors", ref: cursorLayer }, cursors()))
           nodes.push(h("div", { class: "outlines" }, outlines()))
           nodes.push(options.areas ? h(Teleport, { to: options.areas }, areas()) : h("div", { class: "areas" }, areas()))
@@ -1012,6 +1010,32 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     ])
   }
 
+  function toggleComments() {
+    if (canComment.value) setMode(commentOn.value ? "view" : "comment")
+    else if (panelOpen.value) pageWindow?.hide()
+    else showPanel()
+  }
+
+  function commentTitle() {
+    if (!canComment.value) return "Show comments"
+    return commentOn.value ? "Stop commenting (Esc)" : "Comment on the page (C)"
+  }
+
+  function commentTrigger() {
+    const active = commentOn.value
+    return h(CommentTrigger, {
+      active,
+      count: state.counts.value.open,
+      "aria-keyshortcuts": canComment.value ? "C" : undefined,
+      "aria-expanded": canComment.value ? undefined : panelOpen.value,
+      "aria-description": active ? "Click anywhere on the page" : undefined,
+      "data-action": context?.actions ? `${context.tool.id}.comments` : undefined,
+      "data-motion-press": "",
+      title: commentTitle(),
+      onClick: toggleComments,
+    }, { count: ({ count }: { count: number }) => h(OpenCount, { value: count }) })
+  }
+
   function toolbar(): VNode {
     void tick.value
     if (marking.value) return markerToolbar()
@@ -1019,27 +1043,12 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     const avatars = people.slice(0, 5).map(({ person, tabs }) =>
       h("span", { class: "avatar", key: person.id, title: tabs > 1 ? `${person.name} · ${tabs} tabs` : person.name, style: { background: person.color } }, person.image ? h("img", { src: person.image, alt: "" }) : initials(person.name)))
     const peopleLabel = `${people.length} other ${people.length === 1 ? "person" : "people"} on this page`
-    const open = state.counts.value.open
-    const commenting = commentOn.value
-    const badge = (shown: boolean) => shown && open > 0 ? h(OpenCount, { value: open }) : null
-    if (context?.actions) return h("div", { class: "toolbar", role: "group", "aria-label": "Comments" }, avatars.length > 0 ? [h("span", { "aria-label": peopleLabel, class: "people" }, avatars)] : [])
+    if (commentSlot) return h("div", { class: "toolbar", role: "group", "aria-label": "Comments" }, [
+      h(Teleport, { to: commentSlot }, commentTrigger()),
+      avatars.length > 0 ? h("span", { "aria-label": peopleLabel, class: "people" }, avatars) : null,
+    ])
     return h("div", { class: "toolbar", role: "group", "aria-label": "Comments" }, [
-      canComment.value
-        ? h("button", {
-            "aria-keyshortcuts": "C",
-            "aria-label": commenting ? "Comments: click anywhere on the page" : open ? `Comments, ${open} open` : "Comments",
-            "aria-pressed": String(commenting),
-            onClick: () => setMode(commenting ? "view" : "comment"),
-            title: commenting ? "Stop commenting (C)" : "Comment on the page (C)",
-            type: "button",
-          }, [commentIcon(), "Comments", badge(!commenting)])
-        : h("button", {
-            "aria-expanded": String(panelOpen.value),
-            "aria-label": open ? `Comments, ${open} open` : "Comments",
-            onClick: () => (panelOpen.value ? pageWindow?.hide() : showPanel()),
-            title: "Show comments",
-            type: "button",
-          }, [commentIcon(), "Comments", badge(true)]),
+      commentTrigger(),
       mode.value === "edit"
         ? h("button", { "aria-keyshortcuts": "E", "aria-pressed": "true", "data-action": "stop-editing", onClick: () => setMode("view"), title: "Stop editing text (E)", type: "button" }, [editIcon(), "Editing text"])
         : null,
@@ -1075,9 +1084,12 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     const signOutUrl = session?.signOut
     const github = signOutUrl ? session?.github : undefined
     const hasComments = state.threads.value.length > 0
-    const comments: ViteHubPageAction = canComment.value
-      ? { id: "comments", label: "Comments", icon: commentPath, keys: "C", group: "Comments", bar: true, named: true, pressed: commenting, count: open, title: commenting ? "Stop commenting (C)" : "Comment on the page (C)", press: () => setMode(commenting ? "view" : "comment") }
-      : { id: "comments", label: "Comments", icon: commentPath, group: "Comments", bar: true, named: true, pressed: panelOpen.value, count: open, title: "Show comments", press: () => (panelOpen.value ? pageWindow?.hide() : showPanel()) }
+    const comments: ViteHubPageAction = {
+      id: "comments", label: "Comments", group: "Comments", bar: true, named: true,
+      icon: { fill: commentIconPath(commenting) }, keys: canComment.value ? "C" : undefined,
+      pressed: canComment.value ? commenting : panelOpen.value, count: open,
+      slot: commentSlot, title: commentTitle(), press: toggleComments,
+    }
     return [
       comments,
       canCopyPagePrompt.value ? { id: "prompt", label: pageCopied.value ? "Copied" : "Copy prompt", icon: pageCopied.value ? checkPath : copyPath, group: "Comments", bar: true, named: true, title: copyPromptTitle(), press: () => void copyPagePrompt() } : undefined,
