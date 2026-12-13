@@ -2,6 +2,7 @@ import { useDatabase } from "vite-hub/database"
 
 import { consoleEnvValues, envNamePattern, envStagePattern, envValuesOffMessage, maxEnvValueLength, readConsoleEnvConfig, rotateConsoleEnvValues } from "../../src/env-values.ts"
 import { consoleErrorDiagnostics } from "../../src/error-diagnostics.ts"
+import { sectionModeIn } from "../../src/member-apps.ts"
 import { consoleRuntimeEnv } from "../../src/runtime-env.ts"
 import { consoleDiagnosticProblem, consoleJson, consoleProblem, projectIdOf, projectNotFound } from "./console.ts"
 
@@ -56,6 +57,7 @@ export async function consoleEnvRoute(request: Request, caller: ConsoleTeamCalle
   if (config.state === "misconfigured") return consoleProblem(500, "CONSOLE_ENV_KEY_INVALID", config.problem)
   const projectId = projectIdOf(request, "/api/projects/")
   if (!await caller.projects.get(projectId)) return projectNotFound()
+  if (!sectionModeIn(caller.projectSections?.[projectId], "env")) return consoleProblem(403, "CONSOLE_ENV_FORBIDDEN", "Your access to this app does not include Env.")
   const path = new URL(request.url).pathname
   const rest = path.slice(path.indexOf("/env") + "/env".length).split("/").filter(Boolean).map(decodeURIComponent)
   // SAFETY: Drizzle's SQLite databases (libSQL, D1) run `run(sql)` and `all(sql)`, the methods of `EnvDatabase`.

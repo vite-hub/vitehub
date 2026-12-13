@@ -802,14 +802,21 @@ describe("local queue review regressions", () => {
       .mockImplementationOnce(actual)
       .mockImplementationOnce(async () => { throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" }) })
 
-    const [error] = await client.sendBatch([{ payload: 1 }, { payload: 2 }])
+    const items = [
+      { payload: 1, idempotencyKey: "ada" },
+      { payload: 2 },
+      { payload: 3, idempotencyKey: "ada" },
+    ]
+    const [error] = await client.sendBatch(items)
 
     expect(error).toMatchObject({ code: "QUEUE_PROVIDER_FAILED" })
     expect(await readdir(base)).toEqual([])
     expect((await engine.status()).queues).toEqual({})
 
-    const [retryError] = await client.sendBatch([{ payload: 1 }, { payload: 2 }])
+    const [retryError, sent] = await client.sendBatch(items)
     expect(retryError).toBeUndefined()
+    expect(sent?.map(job => job.status)).toEqual(["queued", "queued", "duplicate"])
+    expect(sent?.[2].messageId).toBe(sent?.[0].messageId)
     await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(2))
   })
 

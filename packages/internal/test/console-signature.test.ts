@@ -75,6 +75,9 @@ describe("Console signatures", () => {
     ["a confirmed call of the Console MCP", { confirmed: true, surface: "mcp", user: { id: "u" }, via: "console" }],
     ["a read-only call of the Console MCP", { readOnly: true, surface: "mcp", user: { id: "u" }, via: "console" }],
     ["a confirmed CLI call forwarded by the Console", { confirmed: true, surface: "cli", user: { id: "u" }, via: "console" }],
+    ["a Console caller limited to sections", { sections: ["comments:read", "kv"], team: { id: "t", role: "member" }, user: { id: "u" }, via: "console" }],
+    ["all 64 sections at the longest allowed length", { sections: Array.from({ length: 64 }, (_, index) => `${String(index).padStart(64, "s")}:read`), user: { id: "u" }, via: "console" }],
+    ["a Console caller limited to no section", { sections: [], user: { id: "u" }, via: "console" }],
   ])("reads %s", (_name, caller) => {
     expect(decodeConsoleCaller(Buffer.from(JSON.stringify(caller)).toString("base64url"))).toEqual(caller)
   })
@@ -95,8 +98,43 @@ describe("Console signatures", () => {
     ["a confirmation without an explicit surface", { confirmed: true, user: { id: "u" }, via: "console" }],
     ["a confirmation that is not true", { confirmed: "yes", surface: "mcp", user: { id: "u" }, via: "console" }],
     ["a read-only flag that is not true", { readOnly: false, user: { id: "u" }, via: "console" }],
+    ["sections that are not a list", { sections: "comments", user: { id: "u" }, via: "console" }],
+    ["a section that is not text", { sections: [1], user: { id: "u" }, via: "console" }],
+    ["a malformed section object", { sections: [{ toString: 1 }], user: { id: "u" }, via: "console" }],
+    ["a scoped section", { sections: ["blob:media"], user: { id: "u" }, via: "console" }],
+    ["a section with another suffix", { sections: ["comments:write"], user: { id: "u" }, via: "console" }],
+    ["a section id with capitals", { sections: ["Comments"], user: { id: "u" }, via: "console" }],
+    ["more sections than the limit", { sections: Array.from({ length: 65 }, (_, index) => `s${index}`), user: { id: "u" }, via: "console" }],
+    ["a CLI caller with sections", { sections: ["kv"], via: "cli" }],
   ])("refuses %s", (_name, caller) => {
     expect(decodeConsoleCaller(Buffer.from(JSON.stringify(caller)).toString("base64url"))).toBeUndefined()
+  })
+
+  it("signs a caller with sections as v2, which only a v2 verifier accepts", async () => {
+    const { privateKey, publicKey } = await createConsoleKeyPair()
+    const keys = readConsolePublicKeys({ VITEHUB_CONSOLE_KEY_CI: publicKey })
+    if (!(keys instanceof Map)) throw new Error(keys.message)
+    const caller = { sections: ["comments:read", "comments:read"], user: { id: "u" }, via: "console" } as const
+    const headers = new Headers(await signConsoleRequest({ body, caller, key: { name: "CI", privateKey }, method: "POST", now, url }))
+    const signature = headers.get(consoleSignatureHeader)!
+    expect(signature).toMatch(/, v2=[\w-]{86}$/)
+    const verify = (changed: Headers) => verifyConsoleSignature({ headers: changed, keys, method: "POST", now, origin: "https://app.example.com", url })
+    await expect(verify(headers)).resolves.toMatchObject({ caller: { sections: ["comments:read"], user: { id: "u" }, via: "console" }, ok: true })
+    const digest = await consoleBodySha256(body)
+    const v1Text = consoleSignedText({ bodySha256: digest, caller: headers.get(consoleCallerHeader)!, key: "CI", method: "POST", origin: "https://app.example.com", target: "/_vitehub/rpc", timestamp: "1794400000" })
+    const key = await crypto.subtle.importKey("raw", Buffer.from(publicKey, "base64url"), { name: "Ed25519" }, false, ["verify"])
+    const bytes = Buffer.from(signature.slice(signature.indexOf("v2=") + 3), "base64url")
+    await expect(crypto.subtle.verify({ name: "Ed25519" }, key, bytes, new TextEncoder().encode(v1Text))).resolves.toBe(false)
+    const asV1 = new Headers(headers)
+    asV1.set(consoleSignatureHeader, signature.replace("v2=", "v1="))
+    await expect(verify(asV1)).resolves.toMatchObject({ code: "CONSOLE_SIGNATURE_INVALID", message: expect.stringContaining("must sign with vitehub-signature-v2") })
+    const both = new Headers(headers)
+    both.set(consoleSignatureHeader, `${signature}, v1=${signature.slice(signature.indexOf("v2=") + 3)}`)
+    await expect(verify(both)).resolves.toMatchObject({ code: "CONSOLE_SIGNATURE_INVALID", message: expect.stringContaining("malformed") })
+    const plain = new Headers(await signConsoleRequest({ body, caller: { user: { id: "u" }, via: "console" }, key: { name: "CI", privateKey }, method: "POST", now, url }))
+    expect(plain.get(consoleSignatureHeader)).toMatch(/, v1=[\w-]{86}$/)
+    plain.set(consoleSignatureHeader, plain.get(consoleSignatureHeader)!.replace("v1=", "v2="))
+    await expect(verify(plain)).resolves.toMatchObject({ code: "CONSOLE_SIGNATURE_INVALID", message: expect.stringContaining("needs a caller with sections") })
   })
 
   it("round-trips a caller", () => {

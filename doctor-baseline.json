@@ -4035,21 +4035,6 @@
     },
     {
       "ruleId": "typescript/boundaries/no-cross-realm-builtin-instanceof",
-      "file": "packages/sandbox/src/internal/container.ts",
-      "fingerprint": "463318ba4a5f089132299dcfd3eecd0c61a8c877af8134e17e4de4c1fde43394"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-cross-realm-builtin-instanceof",
-      "file": "packages/sandbox/src/internal/remote.ts",
-      "fingerprint": "5a1c081e34103ef98288b019daf9a7aac1ae0b0bab527d6a9d05be397bafa133"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-cross-realm-builtin-instanceof",
-      "file": "packages/sandbox/src/internal/trusted-host.ts",
-      "fingerprint": "1ffb66b3ab253b78c1d701195ece8e7697e3750e0e56f4823d8d1dd46adfb440"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-cross-realm-builtin-instanceof",
       "file": "packages/sandbox/src/task/internal/runtime-generation.ts",
       "fingerprint": "b40405bbfbee0aa3b8f3b853c137ca03ec5b9034769a48eb8209bb3eaf7848bb"
     },
