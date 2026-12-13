@@ -215,4 +215,4 @@ With `--url`, the app needs the Console on. See [Run any operation](/docs/cli/in
 
 ## Example
 
-[vitehub.fyi](https://github.com/vite-hub/tidepool) runs one firehose Daemon on Cloudflare, Vercel, and Docker from the same code.
+[vitehub.fyi](https://github.com/vite-hub/vitehub-fyi) runs one firehose Daemon on Cloudflare, Vercel, and Docker from the same code.

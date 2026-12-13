@@ -40,7 +40,7 @@ describe("examples catalog", () => {
         action: {
           kind: "source",
           label: "View source",
-          to: "https://github.com/vite-hub/tidepool",
+          to: "https://github.com/vite-hub/vitehub-fyi",
         },
         builtWith: ["Daemon", "Queue", "Browser", "Schedule", "Channels", "Database", "Blob", "Forms", "KV", "Rate Limit", "UI"],
         preview: expect.objectContaining({ kind: "screenshot", src: "/examples/tidepool.jpg" }),
@@ -52,7 +52,7 @@ describe("examples catalog", () => {
         action: {
           kind: "use",
           label: "Use template",
-          to: "https://github.com/vite-hub/tidepool/generate",
+          to: "https://github.com/vite-hub/vitehub-fyi/generate",
         },
         startPath: "server/daemons/firehose.ts",
       }),

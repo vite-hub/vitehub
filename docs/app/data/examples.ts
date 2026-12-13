@@ -81,7 +81,7 @@ const fyi = {
     kind: "screenshot",
     src: "/examples/tidepool.jpg",
     alt: "The vitehub.fyi gallery with a search field, a sort button, and a form to add a site.",
-    source: "https://github.com/vite-hub/tidepool/blob/main/.github/assets/dashboard.jpg",
+    source: "https://github.com/vite-hub/vitehub-fyi/blob/main/.github/assets/dashboard.jpg",
   },
 } as const;
 
@@ -112,7 +112,7 @@ export const examples: readonly Example[] = [
     action: {
       kind: "source",
       label: "View source",
-      to: "https://github.com/vite-hub/tidepool",
+      to: "https://github.com/vite-hub/vitehub-fyi",
     },
   },
   {
@@ -121,7 +121,7 @@ export const examples: readonly Example[] = [
     action: {
       kind: "use",
       label: "Use template",
-      to: "https://github.com/vite-hub/tidepool/generate",
+      to: "https://github.com/vite-hub/vitehub-fyi/generate",
     },
     startPath: "server/daemons/firehose.ts",
   },
