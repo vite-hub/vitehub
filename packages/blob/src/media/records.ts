@@ -20,6 +20,7 @@ import type { Result } from "@vite-hub/runtime"
 
 import type {
   BlobDriverAdapter,
+  BlobDriverReadOptions,
   BlobErrorCode,
   BlobListResult,
   BlobMedia,
@@ -257,8 +258,8 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     return url ? { ...record, url } : record
   }
 
-  async function readJson(pathname: string): Promise<unknown> {
-    const body = await driver.get(pathname)
+  async function readJson(pathname: string, options?: BlobDriverReadOptions): Promise<unknown> {
+    const body = await driver.get(pathname, options)
     if (!body) return undefined
     try {
       return JSON.parse(await body.text())
@@ -285,8 +286,8 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     }
   }
 
-  async function readRecord(pathname: string): Promise<MediaRecord | undefined> {
-    const record = sanitizeMediaRecord(await readJson(recordPath(pathname)))
+  async function readRecord(pathname: string, options?: BlobDriverReadOptions): Promise<MediaRecord | undefined> {
+    const record = sanitizeMediaRecord(await readJson(recordPath(pathname), options))
     return record && canonical(record.pathname) === canonical(pathname) ? record : undefined
   }
 
@@ -323,12 +324,12 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
   }
 
   /** Returns the record for an object, reading the object again when the stored record is missing or stale. */
-  async function load(pathname: string): Promise<MediaRecord | null> {
-    const object = await driver.head(pathname)
+  async function load(pathname: string, options?: BlobDriverReadOptions): Promise<MediaRecord | null> {
+    const object = await driver.head(pathname, options)
     if (!object) return null
-    const stored = await readRecord(pathname)
+    const stored = await readRecord(pathname, options)
     if (stored && isFresh(stored, object)) return stored
-    const bytes = await driver.getArrayBuffer(pathname)
+    const bytes = await driver.getArrayBuffer(pathname, options)
     if (!bytes) return null
     const record = probed(objectRecord(object, stored), object, await analyze(new Uint8Array(bytes), object.contentType))
     try {
@@ -347,9 +348,10 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
   }
 
   async function findByHash(hash: string): Promise<MediaRecord | undefined> {
-    const entry = await readJson(hashPath(hash))
+    const options = { fresh: true }
+    const entry = await readJson(hashPath(hash), options)
     if (!isRecord(entry) || !isString(entry.pathname)) return undefined
-    const record = await load(entry.pathname)
+    const record = await load(entry.pathname, options)
     return record?.hash === hash ? record : undefined
   }
 

@@ -11,33 +11,38 @@ import type { Result } from "@vite-hub/runtime"
 import type { BlobErrorCode } from "../src/types.ts"
 
 const vercel = vi.hoisted(() => {
-  const objects = new Map<string, { body: Uint8Array, contentType?: string, etag: string, uploadedAt: Date }>()
+  const objects = new Map<string, { access?: unknown, body: Uint8Array<ArrayBuffer>, contentType?: string, etag: string, uploadedAt: Date }>()
+  const staleReads = new Map<string, Uint8Array<ArrayBuffer>>()
   let version = 0
   const toPathname = (value: string) => value.startsWith("https://") ? decodeURIComponent(new URL(value).pathname.slice(1)) : value
   const describe = (pathname: string) => {
     const object = objects.get(pathname)!
-    return { contentType: object.contentType, etag: object.etag, pathname, size: object.body.byteLength, uploadedAt: object.uploadedAt, url: `https://store.public.blob.vercel-storage.com/${encodeURI(pathname)}` }
+    const access = object.access === "private" ? "private" : "public"
+    return { contentType: object.contentType, etag: object.etag, pathname, size: object.body.byteLength, uploadedAt: object.uploadedAt, url: `https://store.${access}.blob.vercel-storage.com/${encodeURI(pathname)}` }
   }
   const missing = () => new BlobNotFoundError()
   return {
     calls: [] as Array<Record<string, unknown>>,
     objects,
+    staleReads,
     module: {
       async copy(from: string, to: string, options: Record<string, unknown>) {
         const source = objects.get(toPathname(from))
         if (!source) throw missing()
         if (options.allowOverwrite === false && objects.has(to)) throw new Error("Vercel Blob: This blob already exists")
-        objects.set(to, { body: source.body, contentType: options.contentType as string | undefined, etag: `"v${++version}"`, uploadedAt: new Date() })
+        objects.set(to, { access: options.access, body: source.body, contentType: options.contentType as string | undefined, etag: `"v${++version}"`, uploadedAt: new Date() })
         return describe(to)
       },
       async del(pathnames: string | string[]) {
         for (const pathname of [pathnames].flat()) objects.delete(toPathname(pathname))
       },
-      async get(url: string) {
+      async get(url: string, options: { useCache?: boolean }) {
         const pathname = toPathname(url)
         const object = objects.get(pathname)
         if (!object) throw missing()
-        return { blob: describe(pathname), stream: new Blob([object.body as Uint8Array<ArrayBuffer>]).stream() }
+        const uncached = object.access === "private" ? options.useCache === false : new URL(url).searchParams.has("vitehubCacheBust")
+        const bytes = (uncached ? undefined : staleReads.get(pathname)) ?? object.body
+        return { blob: describe(pathname), stream: new Blob([bytes]).stream() }
       },
       async head(value: string) {
         const pathname = toPathname(value)
@@ -61,7 +66,7 @@ const vercel = vi.hoisted(() => {
         vercel.calls.push({ pathname, ...options })
         if (options.allowOverwrite === false && objects.has(pathname)) throw new Error("Vercel Blob: This blob already exists")
         const bytes = new Uint8Array(await new Response(body as ConstructorParameters<typeof Response>[0]).arrayBuffer())
-        objects.set(pathname, { body: bytes, contentType: options.contentType as string | undefined, etag: `"v${++version}"`, uploadedAt: new Date() })
+        objects.set(pathname, { access: options.access, body: bytes, contentType: options.contentType as string | undefined, etag: `"v${++version}"`, uploadedAt: new Date() })
         return describe(pathname)
       },
     },
@@ -87,6 +92,19 @@ describe("media on Vercel Blob", () => {
   beforeEach(() => {
     vercel.objects.clear()
     vercel.calls.length = 0
+    vercel.staleReads.clear()
+  })
+
+  it.each(["private", "public"] as const)("deduplicates on a %s store even when the cached hash pointer is stale", async (access) => {
+    const storage = createBlobStorage(createBundledVercelBlobDriver({ access, driver: "vercel", token: "token" }), "default", { images: false })
+    const first = ok(await storage.media.put("first.txt", "same bytes", { dedupe: true }))
+    const indexPath = `_vitehub/media/hashes/${first.hash}.json`
+    const firstPointer = new Uint8Array(vercel.objects.get(indexPath)!.body)
+    ok(await storage.delete("first.txt"))
+    expect(ok(await storage.media.put("second.txt", "same bytes", { dedupe: true })).pathname).toBe("second.txt")
+    vercel.staleReads.set(indexPath, firstPointer)
+    expect(ok(await storage.media.put("third.txt", "same bytes", { dedupe: true })).pathname).toBe("second.txt")
+    expect(vercel.objects.has("third.txt")).toBe(false)
   })
 
   it("keeps records in sidecars, never in custom metadata, even when overwrites are forbidden", async () => {
