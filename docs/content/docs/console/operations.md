@@ -84,7 +84,7 @@ interface OperationContext {
 
 Before `run`, the shared access path checks the section against [`console.authorize`](/docs/console/access), so every surface agrees, and a call outside the allowed sections gets `403`. A `'<section>:read'` grant allows only `read` operations and `readOnlyWhen` reads, so an operation that reads and writes under one name, such as `documents.action`, sets `readOnlyWhen` to keep its reads open. The section check only decides who reaches the operation: check your own policy inside `run`, as `content.*` does with `content.can()` for each document.
 
-An `invoke: true` operation exists only while `console.invoke` is on, which is the default in development and off in a production build. With it off, no surface can call the operation, whatever `authorize` grants. The built-in ones are `workflow.start`, `workflow.resume`, `queue.send`, `task.run`, `schedule.run` and `schedule.start`.
+An `invoke: true` operation exists only while `console.invoke` is on, which is the default in development and off in a production build. With it off, no surface can call the operation, whatever `authorize` grants. The built-in ones are `workflow.start`, `workflow.resume`, `events.retry`, `events.replay`, `queue.send`, `task.run`, `schedule.run` and `schedule.start`.
 
 ## Contribute operations from a package
 
@@ -222,7 +222,7 @@ A failure has `e` instead, with `code`, `message` and `status`, plus `fix`, `doc
 
 | Package | Operations |
 | --- | --- |
-| `vite-hub` (Console sections) | `agents.list`, `agents.invoke`, `invocations.list`, `invocations.get`, `invocations.cancel`, `invocations.undo`, `invocations.delete`, `invocations.workspace`, `invocations.capabilities`, `invocations.usage`, `databases.browse`, `databases.migrations`, `databases.tables`, `definitions.list`, `env.get`, `project.get`, `search.query`, `sections.list`, `status.get`, `documents.action`, `media.action` |
+| `vite-hub` (Console sections) | `agents.list`, `agents.invoke`, `invocations.list`, `invocations.get`, `invocations.cancel`, `invocations.undo`, `invocations.delete`, `invocations.workspace`, `invocations.capabilities`, `invocations.usage`, `databases.browse`, `databases.migrations`, `databases.tables`, `events.deliveries`, `events.replay`, `events.retry`, `definitions.list`, `env.get`, `project.get`, `search.query`, `sections.list`, `status.get`, `documents.action`, `media.action` |
 | [Blob](/docs/cli/primitives#read-and-write-blobs) | `blob.list`, `blob.head`, `blob.get`, `blob.put`, `blob.delete`, `blob.media`, `blob.variants` |
 | [Env](/docs/env) (Env section) | `env.inspect` |
 | [KV](/docs/cli/primitives#read-and-write-kv-keys) | `kv.list`, `kv.get`, `kv.has`, `kv.set`, `kv.delete` |
