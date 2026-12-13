@@ -19,6 +19,7 @@ const emit = defineEmits<{
 }>();
 
 const pending = ref(false);
+const disabled = computed(() => pending.value || (!props.terminal && props.cancelRequested));
 const error = ref<string>();
 const notEnforcedBy = ref<string>();
 const terminalNotice = ref<string>();
@@ -42,7 +43,7 @@ watch(
 );
 
 async function cancelInvocation(): Promise<void> {
-  if (pending.value || (!props.terminal && props.cancelRequested)) return;
+  if (disabled.value) return;
   const { id } = props;
   pending.value = true;
   error.value = undefined;
@@ -84,7 +85,7 @@ async function cancelInvocation(): Promise<void> {
       data-variant="ghost"
       data-size="xs"
       data-square
-      :disabled="(pending || (!terminal && cancelRequested)) || pending"
+      :disabled="disabled"
       :aria-busy="pending || undefined"
       @click="cancelInvocation"
     >
