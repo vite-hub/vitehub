@@ -130,7 +130,7 @@ export function unsupportedOperation<const TPrimitive extends Uppercase<string>,
   const error = toResultError(new Diagnostic<OperationUnsupportedData, OperationUnsupportedCode<TPrimitive>>({
     code,
     data,
-    docs: "https://vitehub.dev/docs/runtime/grammar#capabilities",
+    docs: "https://vitehub.dev/docs/reference/grammar#capabilities",
     fix: `Read \`capabilities.${operation}\` before you call it, or use a driver that supports it. The hosts page of the primitive lists each driver.`,
     why: `The ${driver} driver cannot run \`${operation}\`. ${data.reason}`,
   }))
