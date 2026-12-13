@@ -15,7 +15,7 @@ import {
   sandboxRequirementSecrets,
   sandboxRequirementSignal,
 } from "./requirements.ts";
-import { createSandboxSession, type RuntimeSession } from "./session.ts";
+import { createSandboxSession, failureMessage, type RuntimeSession } from "./session.ts";
 import { shellQuote } from "./shell-quote.ts";
 import { sandboxErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -117,16 +117,12 @@ export async function openRemoteSandbox(
     } catch (cleanupError) {
       throw new AggregateError(
         [error, cleanupError],
-        `[vitehub] ${options.runtime} Sandbox initialization failed: ${remoteFailureMessage(error)} Cleanup failed: ${remoteFailureMessage(cleanupError)}`,
+        `[vitehub] ${options.runtime} Sandbox initialization failed: ${failureMessage(error)} Cleanup failed: ${failureMessage(cleanupError)}`,
         { cause: error },
       );
     }
     throw error;
   }
-}
-
-function remoteFailureMessage(error: unknown) {
-  return error instanceof Error ? error.message || error.name : String(error);
 }
 
 export async function resolveRemoteEnvironment(

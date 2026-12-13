@@ -630,6 +630,8 @@ describe("local queue inspection", () => {
       await engine.enqueue("welcome", [{ id: "job-1", idempotencyKey: "same", payload: {} }])
       await writingDead
       await expect(engine.jobs()).resolves.toMatchObject([{ id: "job-1", state: "running" }])
+      await expect(engine.jobsPage({ state: "running" })).resolves.toMatchObject({ jobs: [{ id: "job-1", state: "running" }] })
+      await expect(engine.jobsPage({ state: "dead" })).resolves.toEqual({ jobs: [] })
       await expect(engine.status()).resolves.toMatchObject({ queues: { welcome: { dead: 0, running: 1 } } })
       await expect(engine.retry("job-1")).resolves.toBe("running")
 
@@ -637,6 +639,8 @@ describe("local queue inspection", () => {
 
       release()
       await vi.waitFor(async () => expect(await engine.jobs()).toMatchObject([{ id: "job-1", state: "dead" }]))
+      await expect(engine.jobsPage({ state: "running" })).resolves.toEqual({ jobs: [] })
+      await expect(engine.jobsPage({ state: "dead" })).resolves.toMatchObject({ jobs: [{ id: "job-1", state: "dead" }] })
       fail = false
       await expect(engine.retry("job-1")).resolves.toMatchObject({ attempts: 0, id: "job-1" })
       await vi.waitFor(async () => expect(await engine.jobs()).toEqual([]))
@@ -798,14 +802,21 @@ describe("local queue review regressions", () => {
       .mockImplementationOnce(actual)
       .mockImplementationOnce(async () => { throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" }) })
 
-    const [error] = await client.sendBatch([{ payload: 1 }, { payload: 2 }])
+    const items = [
+      { payload: 1, idempotencyKey: "ada" },
+      { payload: 2 },
+      { payload: 3, idempotencyKey: "ada" },
+    ]
+    const [error] = await client.sendBatch(items)
 
     expect(error).toMatchObject({ code: "QUEUE_PROVIDER_FAILED" })
     expect(await readdir(base)).toEqual([])
     expect((await engine.status()).queues).toEqual({})
 
-    const [retryError] = await client.sendBatch([{ payload: 1 }, { payload: 2 }])
+    const [retryError, sent] = await client.sendBatch(items)
     expect(retryError).toBeUndefined()
+    expect(sent?.map(job => job.status)).toEqual(["queued", "queued", "duplicate"])
+    expect(sent?.[2].messageId).toBe(sent?.[0].messageId)
     await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(2))
   })
 

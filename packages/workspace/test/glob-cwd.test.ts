@@ -4,6 +4,7 @@ import { join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import * as workspacePath from "../src/core/path.ts"
 import { createWorkspace } from "../src/core/workspace.ts"
 import { createGitHubWorkspaceStore } from "../src/providers/github/store.ts"
 import { createWorkspaceAssets } from "../src/runtime/assets.ts"
@@ -41,6 +42,20 @@ describe("Workspace glob cwd", () => {
     const store = createMemoryWorkspaceStore()
     await seedGlobCwdStore(store)
     await checkGlobCwd(store)
+  })
+
+  it("hashes only matching memory files and reuses their digests on later globs", async () => {
+    const store = createMemoryWorkspaceStore()
+    await seedGlobCwdStore(store)
+    const hash = vi.spyOn(workspacePath, "sha256")
+
+    expect(await store.glob("*.md", { cwd: "docs" })).toMatchObject([{ path: "docs/readme.md", digest: expect.any(String) }])
+    expect(hash.mock.calls).toEqual([["docs/readme.md"]])
+
+    hash.mockClear()
+    expect((await store.glob(["*.md", "**/*.mdx"], { cwd: "docs" })).map(entry => entry.path))
+      .toEqual(["docs/nested/guide.mdx", "docs/readme.md"])
+    expect(hash.mock.calls).toEqual([["docs/nested/guide.mdx"]])
   })
 
   it("matches relative patterns in the local Store", async () => {

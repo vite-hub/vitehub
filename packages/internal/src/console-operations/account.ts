@@ -3,6 +3,7 @@ import * as v from "valibot"
 import { defineConsoleOperation, teamInput } from "./define.ts"
 
 import type { ConsoleCallerUser } from "../console-signature.ts"
+import type { ConsoleProjectSections } from "./members.ts"
 
 export interface ConsoleWhoami {
   user: ConsoleCallerUser
@@ -10,6 +11,8 @@ export interface ConsoleWhoami {
   roles: string[]
   /** The apps that the calls reach, after the list of the CLI key and the list of the member. `null` is every app of the team. */
   projectIds: string[] | null
+  /** The Console sections that the calls reach in some of those apps, by app id. An app without an entry keeps what the app gives. */
+  projectSections?: ConsoleProjectSections
   /** The CLI key of the call. Only a call with a key has it. An account-wide key acts on every team of the person. */
   key?: { id: string, expiresAt: number, accountWide: boolean }
   /** The OAuth scopes of the MCP grant, and the tools that each missing scope unlocks. Only an MCP call has it. */
