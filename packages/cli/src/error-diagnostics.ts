@@ -110,10 +110,14 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
         : `${String(file)} already defines a ${String(definition)} Definition that conflicts with ${String(starter)}, so the build would reject both.`,
     },
     SETUP_SERVER_DIR_MANUAL: {
-      fix: ({ command }: { command?: unknown }) => command === "remove"
+      fix: ({ command, framework }: { command?: unknown, framework?: unknown }) => framework === "vite"
+        ? "Pass --force to turn Daemon off without checking unresolved Definition files, or use a literal Vite root."
+        : command === "remove"
         ? "Pass --force to turn the features off without checking unresolved Definition files, or use literal directory options without layers or directory overrides."
         : "Create the Definition in your evaluated Nuxt server directory and rerun without --name, or use literal directory options without layers or directory overrides.",
-      why: "ViteHub cannot determine the Nuxt application server directory without running the config.",
+      why: ({ framework }) => framework === "vite"
+        ? "ViteHub cannot determine the Vite project root without running the config."
+        : "ViteHub cannot determine the Nuxt application server directory without running the config.",
     },
     SETUP_INPUT_NEEDED: {
       fix: ({ fix, rerun }: { fix?: string, rerun?: string }) => fix ?? (rerun ? "Run the `rerun` command, or pass the missing values with --option." : "Pass the missing values, then run the command again."),

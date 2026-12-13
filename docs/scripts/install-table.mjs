@@ -2,6 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { features, impliedFeatures } from "../../packages/internal/src/features.ts";
 import { optionalFeaturePackages } from "../../packages/vite-hub/src/internal/optional-owners.ts";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -39,11 +40,11 @@ const labels = {
   "webhooks": "Webhooks",
 };
 
-const extraPackages = {
-  forms: ["@vite-hub/database", "drizzle-orm", "valibot"],
-  sync: ["@vite-hub/database", "drizzle-orm"],
-  webhooks: ["@vite-hub/queue", "@vite-hub/database", "drizzle-orm"],
-};
+function installPackages(key, packages) {
+  const feature = features[key];
+  if (!feature?.definition || !feature.implies.length) return packages;
+  return [...packages, ...impliedFeatures([key]).flatMap(id => features[id].packages), ...feature.packages];
+}
 
 const notes = {
   channels: ", and `@vite-hub/agent` for built-in adapters from `vite-hub/channels/adapters`",
@@ -64,10 +65,14 @@ function row(label, packages, note, drizzle) {
 export function renderInstallTable(drizzle) {
   const rows = Object.entries(optionalFeaturePackages)
     .filter(([key, packages]) => !merged.has(key) && packages.length > 0)
-    .map(([key, packages]) => row(labels[key] ?? `\`${key}\``, [...packages, ...(extraPackages[key] ?? [])], notes[key] ?? "", drizzle));
+    .map(([key, packages]) => row(labels[key] ?? `\`${key}\``, installPackages(key, packages), notes[key] ?? "", drizzle));
   rows.push(...extraRows.map(item => row(item.label, item.packages, "", drizzle)));
 
   return [
+    "For example, `pnpm vitehub add forms` creates a starter file in `server/forms/` and installs the packages for Forms and Database.",
+    "",
+    "For features outside the CLI catalog, such as Presets, install the packages by hand. The table lists the packages for each feature.",
+    "",
     "| Feature | Add these packages |",
     "| --- | --- |",
     ...rows,

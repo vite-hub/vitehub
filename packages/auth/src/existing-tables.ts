@@ -12,6 +12,7 @@ export interface AuthExistingIndex {
   name: string
   columns: readonly string[]
   unique: boolean
+  where?: string
 }
 
 export interface AuthExistingForeignKey {
@@ -40,6 +41,11 @@ export interface AuthExistingTable {
 /** The existing tables, by SQL table name. */
 export type AuthExistingTables = Readonly<Record<string, AuthExistingTable>>
 
+export interface AuthExistingSnapshot {
+  tables: AuthExistingTables
+  schemaNames: readonly string[]
+}
+
 interface SnapshotEntity {
   entityType?: unknown
   table?: unknown
@@ -48,6 +54,7 @@ interface SnapshotEntity {
   default?: unknown
   columns?: unknown
   isUnique?: unknown
+  where?: unknown
   tableTo?: unknown
   columnsTo?: unknown
   onDelete?: unknown
@@ -73,17 +80,19 @@ function latestSnapshot(migrationsDir: string): SnapshotEntity[] | undefined {
 }
 
 /**
- * Reads the tables of `tableNames` from the latest migration snapshot in `migrationsDir`. Returns `undefined` when the
- * folder has no SQLite snapshot, and leaves out the tables that the snapshot does not have.
+ * Reads the requested Auth tables and all names sharing SQLite's index namespace from the latest migration snapshot.
+ * Returns `undefined` when the folder has no SQLite snapshot.
  */
-export function readAuthExistingTables(migrationsDir: string, tableNames: readonly string[]): AuthExistingTables | undefined {
+export function readAuthExistingSnapshot(migrationsDir: string, tableNames: readonly string[]): AuthExistingSnapshot | undefined {
   const ddl = latestSnapshot(migrationsDir)
   if (!ddl) return
   const wanted = new Set(tableNames)
   const tables: Record<string, { columns: Record<string, AuthExistingColumn>, indexes: AuthExistingIndex[], uniques: AuthExistingUnique[], foreignKeys: AuthExistingForeignKey[] }> = {}
-  const table = (name: string) => tables[name] ??= { columns: {}, indexes: [], uniques: [], foreignKeys: [] }
+  const schemaNames = new Set<string>()
   for (const entity of ddl) {
-    if (entity.entityType === "tables" && typeof entity.name === "string" && wanted.has(entity.name)) table(entity.name)
+    if (typeof entity.name !== "string") continue
+    if (entity.entityType === "tables" || entity.entityType === "views" || entity.entityType === "indexes") schemaNames.add(entity.name)
+    if (entity.entityType === "tables" && wanted.has(entity.name)) tables[entity.name] = { columns: {}, indexes: [], uniques: [], foreignKeys: [] }
   }
   for (const entity of ddl) {
     if (typeof entity.table !== "string" || typeof entity.name !== "string" || !Object.hasOwn(tables, entity.table)) continue
@@ -92,9 +101,14 @@ export function readAuthExistingTables(migrationsDir: string, tableNames: readon
       target.columns[entity.name] = { notNull: entity.notNull === true, ...(typeof entity.default === "string" ? { default: entity.default } : {}) }
     }
     else if (entity.entityType === "indexes" && Array.isArray(entity.columns)) {
-      const columns = entity.columns.filter(isRecord)
-      if (columns.length !== entity.columns.length || columns.some(column => column.isExpression === true || typeof column.value !== "string")) continue
-      target.indexes.push({ name: entity.name, columns: columns.map(column => column.value as string), unique: entity.isUnique === true })
+      const columns = entity.columns.filter(isRecord).flatMap(column => column.isExpression !== true && typeof column.value === "string" ? [column.value] : [])
+      if (!columns.length || columns.length !== entity.columns.length) continue
+      target.indexes.push({
+        name: entity.name,
+        columns,
+        unique: entity.isUnique === true,
+        ...(typeof entity.where === "string" ? { where: entity.where } : {}),
+      })
     }
     else if (entity.entityType === "uniques") {
       target.uniques.push({ ...(entity.nameExplicit === true ? { name: entity.name } : {}), columns: strings(entity.columns) })
@@ -110,5 +124,5 @@ export function readAuthExistingTables(migrationsDir: string, tableNames: readon
       })
     }
   }
-  return tables
+  return { tables, schemaNames: [...schemaNames].sort() }
 }
