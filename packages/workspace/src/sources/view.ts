@@ -539,7 +539,11 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
     }
     const recovery = pendingBySource.get(sourceKey)
     if (recovery && recovery !== pending) return await ensureMaterialized(sourceKey, verifyRootOwnership, path)
-    await materializeSerialized({ sources: [sourceKey] })
+    const result = await materializeSerialized({ sources: [sourceKey] })
+    const snapshot = result.sources.find(entry => entry.source === sourceKey)
+    if (source.materialize === "startup" && snapshot?.status === "error" && snapshot.revision?.immutable) {
+      throw workspaceError(`[vitehub] Failed to load ${sourceKey} at revision ${snapshot.revision.id}: ${snapshot.error}`)
+    }
     return false
   }
 
