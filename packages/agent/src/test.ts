@@ -1,5 +1,6 @@
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { defineAgent } from "./index.ts"
+import { isWorkspaceAgentDefinition } from "./internal/agent-definition-options.ts"
 import { runAgentInline } from "./internal/agent-run.ts"
 import { resolveAgentUsageRecord } from "./agent-output.ts"
 import { createAgentRuntimeContext } from "./runtime/context.ts"
@@ -66,13 +67,6 @@ export interface AgentTestRunner<CALL_OPTIONS = never> {
 type AgentToolStepItem = NonNullable<AgentToolStep["toolCalls"]>[number]
 
 let runIdCounter = 0
-
-function isWorkspaceAgentDefinition(value: unknown): value is WorkspaceAgentDefinition {
-  return typeof value === "object"
-    && value !== null
-    && "__vitehubWorkspaceAgent" in value
-    && (value as { __vitehubWorkspaceAgent?: unknown }).__vitehubWorkspaceAgent === true
-}
 
 function isAgentDefinition(value: unknown): value is AgentInput<AgentRuntimeContext<AgentRuntimeConfig>> & { hooks?: Record<string, unknown> } {
   return typeof value === "object"

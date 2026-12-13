@@ -121,6 +121,11 @@ export function hasSyncDirectory(projectRoot: string, serverDirs: readonly strin
   return (serverDirs ?? ["server"]).some(directory => existsSync(resolve(projectRoot, directory, "sync")))
 }
 
+/** Whether the app has a `server/events/` folder. Events then needs `@vite-hub/database`. */
+export function hasEventsDirectory(projectRoot: string, serverDirs: readonly string[] | undefined): boolean {
+  return (serverDirs ?? ["server"]).some(directory => existsSync(resolve(projectRoot, directory, "events")))
+}
+
 function asResolvedViteHubConfig<T extends object>(config: T): T & { [VITEHUB_PROJECT_ROOT]?: string, [VITEHUB_SERVER_DIRS]?: string[] } {
   // SAFETY: The resolved config keeps ViteHub's shared keys from the config hook.
   return config as T & { [VITEHUB_PROJECT_ROOT]?: string, [VITEHUB_SERVER_DIRS]?: string[] }
@@ -149,6 +154,7 @@ export function optionalOwnerEntriesPlugin(options: { database?: boolean } = {})
       }
       if (has("sync")) features.push("sync", "database")
       if (has("webhooks")) features.push("webhooks")
+      if (hasEventsDirectory(projectRoot, serverDirs)) features.push("database")
       if (content) {
         features.push("content")
         const selection = selectContentStorage(readFileSync(content, "utf8"), content, parseAst)
@@ -186,6 +192,7 @@ const ownerFacadeFeatures = new Map<string, OptionalFeature>(Object.entries({
   "daemon": "daemon",
   "device": "device",
   "email": "email",
+  "events": "database",
   "forge": "forge",
   "forms": "forms",
   "gateways": "gateways",

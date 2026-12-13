@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import {
   createRuntimeRegistryContents,
   createSuffixDefinitionSource,
+  discoverDaemons,
   discoverDefinitions,
   findDefinitionActivations,
   listSourceFiles,
@@ -251,6 +252,17 @@ describe("sanitizeDefinitionFilename", () => {
 })
 
 describe("findDefinitionActivations", () => {
+  it("reports both Daemon candidates while the build reader rejects their duplicate name", async () => {
+    const root = await createTempDir("vitehub-activations-")
+    const files = [join(root, "server/daemons/poller.ts"), join(root, "src/poller.daemon.ts")]
+    for (const file of files) {
+      await mkdir(join(file, ".."), { recursive: true })
+      await writeFile(file, "export default {}\n")
+    }
+    expect(findDefinitionActivations(featureDiscovery("daemon"), root, ["server"])).toEqual(files)
+    expect(() => discoverDaemons({ rootDir: root })).toThrow(/Duplicate daemon name "poller"/)
+  })
+
   it.each([
     ["daemon", "src/poller.daemon.ts", ["src/poller.daemon.ts"]],
     ["daemon", "server/daemons/poller.ts", ["server/daemons/poller.ts"]],

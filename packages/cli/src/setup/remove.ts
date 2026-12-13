@@ -12,7 +12,7 @@ import { assertConfigFilesUnchanged, confirmSetupChange, readFeatureId, setupDif
 import { isRecord } from "@vite-hub/internal/object"
 import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { editSetupConfig, readSetupProject } from "./project.ts"
-import { rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupDefinitionActivations, setupFeaturePackages, setupImpliedFeatures, setupStatus, uninstallArgs } from "./status.ts"
+import { rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupDaemonDiscovery, setupDefinitionActivations, setupFeaturePackages, setupImpliedFeatures, setupStatus, uninstallArgs } from "./status.ts"
 
 import type { Node } from "@vite-hub/internal/ast"
 import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
@@ -242,7 +242,7 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     if (state.reason === "default" && !features[id].enabledByDefault && state.enabled === "on") {
       if (features[id].definition) discovered.add(id)
       else {
-        for (const file of setupDefinitionActivations(project, id, directories)) blocking.push({ feature: id, file: relative(project.root, file) })
+        for (const file of setupDefinitionActivations(project, id, directories) ?? []) blocking.push({ feature: id, file: relative(project.root, file) })
       }
     }
     if (features[id].configKey !== false) edits.set(id, { key: id, op: "set", value: withoutTasks(id) })
@@ -255,6 +255,10 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
   const needsDirectories = [...args.features, ...candidates].some(id => enabled(status, id).enabled !== "off" && (features[id].definition || features[id].enabledByDiscovery))
   if (!args.force && project.framework === "nuxt" && !project.serverDirs?.length && needsDirectories) {
     throw setupFailure(cliErrorDiagnostics.SETUP_SERVER_DIR_MANUAL({ command: "remove" }), setupExitCodes.conflict)
+  }
+  const daemonDiscovery = candidates.includes("daemon") || args.features.includes("daemon") ? setupDaemonDiscovery(project) : undefined
+  if (!args.force && project.framework === "vite" && !daemonDiscovery && args.features.includes("daemon") && enabled(status, "daemon").enabled !== "off") {
+    throw setupFailure(cliErrorDiagnostics.SETUP_SERVER_DIR_MANUAL({ command: "remove", framework: "vite" }), setupExitCodes.conflict)
   }
   const remaining = featureIds.filter(id => enabled(after.status, id).enabled !== "off")
   const wasEnabled = featureIds.filter(id => enabled(status, id).enabled !== "off")
@@ -280,8 +284,9 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
   for (const id of candidates) {
     const starter = features[id].definition
     if (!starter) continue
-    const folders = directories.map(directory => ({ directory, folder: join(directory, relative("server", starter.dir)) }))
-    for (const file of setupDefinitionActivations(project, id, directories)) {
+    const starterDirs = id === "daemon" ? directories.filter(directory => daemonDiscovery?.serverDirs.includes(directory)) : directories
+    const folders = starterDirs.map(directory => ({ directory, folder: join(directory, relative("server", starter.dir)) }))
+    for (const file of setupDefinitionActivations(project, id, directories) ?? []) {
       if (folders.some(({ folder }) => file === folder || file.startsWith(`${folder}/`))) continue
       const path = relative(project.root, file)
       blocking.push({ feature: id, file: path })

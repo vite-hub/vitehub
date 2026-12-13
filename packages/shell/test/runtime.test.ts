@@ -774,6 +774,23 @@ describe("@vite-hub/shell just-bash runtime", () => {
     await expect(unwrap(runtime.exec("rg orders models"))).resolves.toMatchObject({ exitCode: 0, stdout: "models/orders.sql:1:select * from orders\n" })
   })
 
+  it.each([
+    { maxOutputLength: undefined, stdout: "# Docs\n" },
+    { maxOutputLength: Number.POSITIVE_INFINITY, stdout: "# Docs\n" },
+    { maxOutputLength: Number.NaN, stdout: "\n[output truncated to 0 characters]\n" },
+    { maxOutputLength: -1, stdout: "\n[output truncated to 0 characters]\n" },
+    { maxOutputLength: 4.9, stdout: "# Do\n[output truncated to 4 characters]\n" },
+  ])("bounds workspace inspection output with max output length $maxOutputLength", async ({ maxOutputLength, stdout }) => {
+    const workspace = new MemoryWorkspace({ "README.md": "# Docs\n" })
+
+    await expect(runWorkspaceInspectionCommand(workspace, "cat README.md", {
+      commands: ["cat"],
+      cwd: workspaceMountPoint,
+      fs: createReadonlyWorkspaceFs(workspace),
+      maxOutputLength,
+    })).resolves.toMatchObject({ exitCode: 0, stdout })
+  })
+
   it("rejects broad root searches before they can time out", async () => {
     const workspace = new MemoryWorkspace({
       "README.md": "# Docs\n",

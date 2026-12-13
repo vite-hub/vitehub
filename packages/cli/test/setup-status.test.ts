@@ -205,14 +205,18 @@ describe("vitehub status", () => {
     }
   })
 
-  it("finds a Daemon suffix below a custom Vite root without evaluating it", async () => {
-    const root = await createProject({
-      "app/src/poller.daemon.ts": 'throw new Error("must not load discovery files")',
-      "package.json": pnpmManifest,
-      "vite.config.ts": 'import { vitehub } from "vite-hub"; export default { root: "app", plugins: [vitehub()] }',
+  it.each([
+    ['"../frontend"', "on"],
+    ["process.env.VITE_ROOT", "unknown"],
+  ])("checks Daemon discovery with Vite root %s", async (viteRoot, enabled) => {
+    const workspace = await createProject({
+      "frontend/src/poller.daemon.ts": 'throw new Error("must not load discovery files")',
+      "frontend/package.json": pnpmManifest,
+      "config/package.json": pnpmManifest,
+      "config/vite.config.ts": `import { vitehub } from "vite-hub"; export default { root: ${viteRoot}, plugins: [vitehub()] }`,
     })
-    const { json } = await runSetup<SetupStatus>(["status", "--json"], root)
-    expect(feature(json, "daemon")).toMatchObject({ enabled: "on", reason: "default" })
+    const { json } = await runSetup<SetupStatus>(["status", "--offline", "--json"], join(workspace, "config"))
+    expect(feature(json, "daemon")).toMatchObject({ enabled, reason: "default" })
   })
 
   it.each([

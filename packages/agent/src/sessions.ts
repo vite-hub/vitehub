@@ -2,7 +2,7 @@ import { isRecord } from "@vite-hub/internal/object"
 import type { TraceEventLogEntry } from "@vite-hub/runtime"
 
 import { agentDiagnostics } from "./agent-diagnostics.ts"
-import { agentInvocationId } from "./invocations.ts"
+import { agentInvocationId, boundedIdentity } from "./invocations.ts"
 import type { AgentInvocationAnnotationValue, AgentInvocationStore, AgentInvocationStoreCreateInput } from "./invocations.ts"
 
 /** Built-in harness IDs. `acp` is the fallback for an ACP agent without a recorded id. */
@@ -829,11 +829,6 @@ export function readAgentSession(provider: AgentSessionProvider, text: string): 
   throw agentDiagnostics.AGENT_R1040({ provider, known: agentSessionProviders.some(known => known === provider) })
 }
 
-async function sha256(value: string): Promise<string> {
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))
-  return `sha256_${[...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("")}`
-}
-
 function durationMs(from: string, to: string): number | undefined {
   const value = Date.parse(to) - Date.parse(from)
   return Number.isFinite(value) && value >= 0 ? value : undefined
@@ -848,7 +843,7 @@ export async function agentSessionInvocation(session: AgentSession, options: Age
   const { agentName, runId } = options
   if (!agentName?.trim() || !runId?.trim()) throw agentDiagnostics.AGENT_R1041()
   const id = await agentInvocationId(runId, agentName)
-  const traceId = await sha256(JSON.stringify(["trace", agentName, runId]))
+  const traceId = await boundedIdentity(JSON.stringify(["trace", agentName, runId]))
   const startedAt = session.startedAt ?? new Date().toISOString()
   const completedAt = session.completedAt ?? startedAt
   const invoker = options.invoker ?? { id: "import", kind: "import", label: "Imported session" }
@@ -885,7 +880,7 @@ export async function agentSessionInvocation(session: AgentSession, options: Age
     ...(extra.tools ? { tools: extra.tools.slice(0, 200) } : {}),
     ...(extra.workspace ? { workspace: extra.workspace } : {}),
   }
-  const fingerprint = await sha256(JSON.stringify(configuration))
+  const fingerprint = await boundedIdentity(JSON.stringify(configuration))
   add("vitehub.agent.configured", startedAt, { "vitehub.agent.configuration": { ...configuration, fingerprint }, "vitehub.agent.configuration.fingerprint": fingerprint }, "vitehub")
   add("agent.invocation.start", startedAt, {
     ...invokerAttributes,

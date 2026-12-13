@@ -121,11 +121,21 @@ export function readSetupHost(project: SetupProject, env: NodeJS.ProcessEnv, fil
   return fromEnv ? { name: fromEnv, source: "env" } : { name: "node", source: "default" }
 }
 
-export function setupDefinitionActivations(project: SetupProject, id: FeatureId, directories: readonly string[]): string[] {
-  const root = id === "daemon" && project.framework === "nuxt"
-    ? resolveViteHubProjectRoot(setupDefinitionRoot(project))
-    : project.root
-  return findDefinitionActivations(featureDiscovery(id), root, directories)
+export function setupDaemonDiscovery(project: SetupProject) {
+  if (project.framework === "nuxt") {
+    if (!project.serverDirs?.length) return
+    return { root: resolveViteHubProjectRoot(setupDefinitionRoot(project)), serverDirs: project.serverDirs }
+  }
+  const viteRoot = project.config?.ok ? project.config.site.viteRoot : undefined
+  if (viteRoot === false) return
+  const root = resolveViteHubProjectRoot(resolve(project.root, viteRoot ?? "."))
+  return { root, serverDirs: [join(root, "server")] }
+}
+
+export function setupDefinitionActivations(project: SetupProject, id: FeatureId, directories: readonly string[]): string[] | undefined {
+  if (id !== "daemon") return findDefinitionActivations(featureDiscovery(id), project.root, directories)
+  const location = setupDaemonDiscovery(project)
+  if (location) return findDefinitionActivations(featureDiscovery(id), location.root, location.serverDirs)
 }
 
 function readEnabled(project: SetupProject, id: FeatureId, withoutDefinitions: ReadonlySet<FeatureId> | undefined): Enabled {
@@ -153,9 +163,8 @@ function readEnabled(project: SetupProject, id: FeatureId, withoutDefinitions: R
   const directories = viteRoot === false ? undefined : viteRoot !== undefined ? [resolve(project.root, viteRoot, "server")]
     : project.serverDirs ?? (project.framework === "nuxt" ? undefined : [join(project.root, "server")])
   if (!discovery) return { enabled: "off", reason: "default" }
-  if (!directories) return { enabled: "unknown", reason: "default" }
-  const discovered = setupDefinitionActivations(project, id, directories).length > 0
-  return { enabled: discovered ? "on" : "off", reason: "default" }
+  const activations = directories && setupDefinitionActivations(project, id, directories)
+  return { enabled: activations ? activations.length ? "on" : "off" : "unknown", reason: "default" }
 }
 
 export function setupContentStore(project: SetupProject): ReturnType<typeof cmsStoreSync> {

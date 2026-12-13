@@ -3,7 +3,7 @@ import { toResultError } from "@vite-hub/runtime"
 import type { Duration, Result } from "@vite-hub/runtime"
 import type { RateLimitDriver, RateLimitDriverInput, RateLimitDriverPeekResult } from "../types.ts"
 import { kvRateLimitCapabilities } from "../capabilities.ts"
-import { rateLimitAlgorithmsOf } from "../internal/algorithms.ts"
+import { rateLimitAlgorithmsOf, retryAfterSeconds } from "../internal/algorithms.ts"
 import { rateLimitErrorDiagnostics } from "../error-diagnostics.ts"
 
 type KVOperationResult<T> = Result<T>
@@ -76,10 +76,6 @@ function counterTtl(input: RateLimitDriverInput): Duration {
 
 function storedCount(value: unknown): number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 0
-}
-
-function seconds(milliseconds: number): number {
-  return Math.max(1, Math.ceil(milliseconds / 1_000))
 }
 
 interface Counter {
@@ -189,7 +185,7 @@ export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimi
           allowed: false,
           remaining: Math.max(0, input.limit - (estimate - input.cost)),
           resetAt: window.resetAt,
-          retryAfter: seconds(wait),
+          retryAfter: retryAfterSeconds(wait),
           used: counted + share,
         }]
       }

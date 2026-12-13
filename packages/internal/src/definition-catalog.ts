@@ -109,13 +109,17 @@ export function hasDefinitionFiles(path: string): boolean {
 
 const daemonSuffixPattern = /\.daemon\.(?:c|m)?[jt]s$/i
 
-/** Finds Daemon definitions, even when the optional Daemon package is not installed. */
-export function discoverDaemons(options: { rootDir: string, serverDirs?: readonly string[] }): DiscoveredDefinition[] {
+function daemonSources(options: { rootDir: string, serverDirs?: readonly string[] }): DefinitionCatalogSource<DiscoveredDefinition>[] {
   const serverDirs = [...new Set((options.serverDirs ?? ["server"]).map(dir => resolve(options.rootDir, dir)))]
-  return discoverDefinitions("daemon", [
+  return [
     createSuffixDefinitionSource("vite-suffix", [options.rootDir], daemonSuffixPattern, (root, file) => normalizeSuffixDefinitionName(root, file, daemonSuffixPattern, { stripPrefix: "src/" })),
     createDirectoryDefinitionSource("server-daemons", serverDirs, "daemons"),
-  ])
+  ]
+}
+
+/** Finds Daemon definitions, even when the optional Daemon package is not installed. */
+export function discoverDaemons(options: { rootDir: string, serverDirs?: readonly string[] }): DiscoveredDefinition[] {
+  return discoverDefinitions("daemon", daemonSources(options))
 }
 
 /** The module names that Forms, Sync, and Webhooks accept directly in their server folder. */
@@ -137,7 +141,9 @@ function hasFlatDefinitionFiles(folder: string): boolean {
 /** Files or folders that enable a feature, even when its optional package is absent. */
 export function findDefinitionActivations(discovery: FeatureDiscovery | undefined, rootDir: string, serverDirs: readonly string[]): string[] {
   if (!discovery) return []
-  if (discovery.layout === "daemon") return discoverDaemons({ rootDir, serverDirs }).map(daemon => daemon.handler)
+  if (discovery.layout === "daemon") {
+    return [...new Set(daemonSources({ rootDir, serverDirs }).flatMap(source => Array.from(scanDefinitions(source), definition => definition.handler)))].sort()
+  }
   const has = discovery.layout === "database" ? hasServerDatabaseDefinitions : discovery.layout === "flat" ? hasFlatDefinitionFiles : hasDefinitionFiles
   return serverDirs.flatMap(directory => discovery.entries.map(name => resolve(rootDir, directory, name))).filter(has)
 }
@@ -264,12 +270,9 @@ function createDefinition<TDefinition extends DiscoveredDefinition>(
   } as TDefinition
 }
 
-function scanSuffixDefinitions<TDefinition extends DiscoveredDefinition>(
-  feature: string,
+function* scanSuffixDefinitions<TDefinition extends DiscoveredDefinition>(
   source: SuffixDefinitionCatalogSource<TDefinition>,
-): TDefinition[] {
-  const definitions = new Map<string, TDefinition>()
-
+) {
   for (const root of source.roots) {
     for (const file of listMatchingFiles(root, name => {
       source.pattern.lastIndex = 0
@@ -280,19 +283,14 @@ function scanSuffixDefinitions<TDefinition extends DiscoveredDefinition>(
         continue
       }
 
-      registerDefinition(definitions, createDefinition(source, file, name), feature)
+      yield createDefinition(source, file, name)
     }
   }
-
-  return sortDefinitions(definitions)
 }
 
-function scanDirectoryDefinitions<TDefinition extends DiscoveredDefinition>(
-  feature: string,
+function* scanDirectoryDefinitions<TDefinition extends DiscoveredDefinition>(
   source: DirectoryDefinitionCatalogSource<TDefinition>,
-): TDefinition[] {
-  const definitions = new Map<string, TDefinition>()
-
+) {
   for (const scanDir of source.scanDirs) {
     const directory = resolve(scanDir, source.subdir)
     for (const file of listSourceFiles(directory, { includeHidden: source.includeHidden })) {
@@ -303,11 +301,13 @@ function scanDirectoryDefinitions<TDefinition extends DiscoveredDefinition>(
         continue
       }
 
-      registerDefinition(definitions, createDefinition(source, file, name), feature)
+      yield createDefinition(source, file, name)
     }
   }
+}
 
-  return sortDefinitions(definitions)
+function scanDefinitions<TDefinition extends DiscoveredDefinition>(source: DefinitionCatalogSource<TDefinition>) {
+  return source.kind === "suffix" ? scanSuffixDefinitions(source) : scanDirectoryDefinitions(source)
 }
 
 export function discoverDefinitions<TDefinition extends DiscoveredDefinition>(
@@ -316,7 +316,11 @@ export function discoverDefinitions<TDefinition extends DiscoveredDefinition>(
 ): TDefinition[] {
   return mergeDefinitions(
     feature,
-    ...sources.map(source => source.kind === "suffix" ? scanSuffixDefinitions(feature, source) : scanDirectoryDefinitions(feature, source)),
+    ...sources.map((source) => {
+      const definitions = new Map<string, TDefinition>()
+      for (const definition of scanDefinitions(source)) registerDefinition(definitions, definition, feature)
+      return sortDefinitions(definitions)
+    }),
   )
 }
 

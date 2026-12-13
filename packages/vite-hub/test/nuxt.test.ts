@@ -4406,6 +4406,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     )
   })
 
+  const generatedTypes = { path: resolve(tmp, "vitehub-nuxt/.vitehub/types.d.ts") }
   const serverImportTypes = { path: expect.stringMatching(/\.nuxt\/types\/server-imports\.d\.ts$/) }
 
   it("adds scoped Workers types to the app and full Workers types to Nitro", async () => {
@@ -4418,7 +4419,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     expect(runPrepareTypesHook()).toEqual({
       references: [{ path: appTypes }],
       sharedReferences: [{ path: appTypes }, serverImportTypes],
-      serverReferences: [{ path: expect.stringMatching(/cloudflare-types\.d\.ts$/) }],
+      serverReferences: [{ path: expect.stringMatching(/cloudflare-types\.d\.ts$/) }, generatedTypes],
       tsConfig: appConfig,
       sharedTsConfig: appConfig,
     })
@@ -4436,7 +4437,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       await viteHubNuxtModule({ host: "cloudflare" }, nuxt)
 
       const workers = { path: expect.stringMatching(/cloudflare-workers\.d\.ts$/) }
-      expect(runPrepareTypesHook()).toEqual({ references: [workers], sharedReferences: [workers, serverImportTypes], serverReferences: [workers], tsConfig: {}, sharedTsConfig: {} })
+      expect(runPrepareTypesHook()).toEqual({ references: [workers], sharedReferences: [workers, serverImportTypes], serverReferences: [workers, generatedTypes], tsConfig: {}, sharedTsConfig: {} })
     }
     finally {
       vi.mocked(isPackageInstalled).mockImplementation(installed)
@@ -4448,7 +4449,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
 
     await viteHubNuxtModule({ host: "node" }, nuxt)
 
-    expect(runPrepareTypesHook()).toEqual({ references: [], sharedReferences: [serverImportTypes], serverReferences: [], tsConfig: {}, sharedTsConfig: {} })
+    expect(runPrepareTypesHook()).toEqual({ references: [], sharedReferences: [serverImportTypes], serverReferences: [generatedTypes], tsConfig: {}, sharedTsConfig: {} })
   })
 
   it("loads shared Nitro declarations from the custom types directory", async () => {
