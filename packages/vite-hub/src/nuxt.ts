@@ -1110,8 +1110,9 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     ...configuredProjectRoots(options, rootDir, viteRoot),
     ...(options.connections ? [viteRoot] : []),
   ])].filter(root => root !== projectRoot)
+  const typesEntry = join(projectRoot, ".vitehub/types.d.ts")
   const generatedTypes = [
-    relative(nuxt.options.buildDir, join(projectRoot, ".vitehub/types.d.ts")),
+    relative(nuxt.options.buildDir, typesEntry),
     ...(effectiveQueue ? [relative(nuxt.options.buildDir, join(projectRoot, ".vitehub/queue.d.ts"))] : []),
     ...secondaryProjectRoots
       .map(root => relative(nuxt.options.buildDir, join(root, ".vitehub/**/*.d.ts"))),
@@ -1121,7 +1122,8 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   addTypeScriptDefaults(nuxt.options, generatedTypes, generatedData)
   addTypeScriptDefaults(nuxt.options, generatedTypes, generatedData, "sharedTsConfig")
   nuxt.hook?.("ready", () => {
-    nuxt.hook?.("prepare:types", ({ sharedReferences, tsConfig, sharedTsConfig }) => {
+    nuxt.hook?.("prepare:types", ({ sharedReferences, serverReferences, tsConfig, sharedTsConfig }) => {
+      serverReferences?.push({ path: typesEntry })
       const typesDir = nuxt.options.typesDir || nuxt.options.buildDir
       sharedReferences?.push({ path: join(typesDir, "types/server-imports.d.ts") })
       for (const [alias, targets] of Object.entries(tsConfig.compilerOptions?.paths ?? {})) {

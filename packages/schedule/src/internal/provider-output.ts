@@ -9,7 +9,7 @@ import { cloudflareRuntimeExternal, defaultCloudflareCompatibilityDate } from "@
 import { createDefaultCloudflareOutputRoot, createDefaultNetlifyOutputRoot, createDefaultVercelOutputRoot, recoverNetlifyDeploymentOutput, withProviderDeploymentOutputLock } from "@vite-hub/internal/build/deployment-output"
 import { bundleEsmEntry } from "@vite-hub/internal/build/rolldown"
 import { createImportPath, ensureGeneratedDir, ownModule } from "@vite-hub/internal/build/paths"
-import { publishProviderSourcesToDeploymentOutputs, rebasePublishedProviderSourceLinks, removeProviderOutputArtifactDir, rewriteRetainedProviderSourcePaths } from "@vite-hub/internal/build/provider-output-sources"
+import { publishProviderSourcesToDeploymentOutputs, rebasePublishedProviderSourceLinks, removeProviderOutputArtifactDir, replaceProviderOutputDir, rewriteRetainedProviderSourcePaths } from "@vite-hub/internal/build/provider-output-sources"
 import { createNodeFunctionConfig, createVercelConfigJson } from "@vite-hub/internal/build/vercel-config"
 import { writeRuntimeRegistryFile } from "@vite-hub/internal/definition-catalog"
 import { findDefaultExportCall, findProperty, scanSourceFile, staticString } from "@vite-hub/internal/build/scan-module"
@@ -87,14 +87,9 @@ async function publishRetainedProviderSources(artifacts: GeneratedScheduleArtifa
   signal?.throwIfAborted()
   const generatedDir = artifacts.generatedDir
   const publishedSourcesDir = resolve(generatedDir, "sources")
-  const nextDir = `${generatedDir}.${randomUUID()}.next`
-  const previousDir = `${generatedDir}.${randomUUID()}.previous`
-  let movedPrevious = false
-  let publicationSettled = false
-  try {
-    await cp(generatedDir, nextDir, { recursive: true })
-    await rm(resolve(nextDir, "sources"), { force: true, recursive: true })
+  const publication = await replaceProviderOutputDir(generatedDir, generatedDir, async (nextDir) => {
     const nextSourcesDir = resolve(nextDir, "sources")
+    await rm(nextSourcesDir, { force: true, recursive: true })
     await cp(retainedSourcesDir, nextSourcesDir, { recursive: true })
     await rebasePublishedProviderSourceLinks(nextSourcesDir, retainedSourcesDir, publishedSourcesDir)
     const registryFile = resolve(nextDir, generatedRegistryFileName)
@@ -103,28 +98,8 @@ async function publishRetainedProviderSources(artifacts: GeneratedScheduleArtifa
       published: resolve(generatedDir, generatedRegistryFileName),
       retained: artifacts.registryFile,
     }), "utf8")
-    signal?.throwIfAborted()
-    await rename(generatedDir, previousDir)
-    movedPrevious = true
-    await rename(nextDir, generatedDir)
-    signal?.throwIfAborted()
-    publicationSettled = true
-    await removeProviderOutputArtifactDir(previousDir).catch(() => undefined)
-  }
-  catch (error) {
-    if (publicationSettled) throw error
-    await rm(nextDir, { force: true, recursive: true })
-    if (movedPrevious) {
-      try {
-        await rm(generatedDir, { force: true, recursive: true })
-        await rename(previousDir, generatedDir)
-      }
-      catch (restoreError) {
-        throw new AggregateError([error, restoreError], "Generated Schedule artifact rollback failed")
-      }
-    }
-    throw error
-  }
+  }, signal)
+  await publication.commit()
   return { ...artifacts, registryFile: resolve(generatedDir, generatedRegistryFileName) }
 }
 
