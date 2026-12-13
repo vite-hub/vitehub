@@ -103,10 +103,10 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
   }
   let resolved: EmailCapabilities | undefined
 
-  async function resolve(signal: AbortSignal | undefined): Promise<{ driver: EmailDriver, native: EmailCapabilities }> {
+  async function resolve(checkDeadline: () => void): Promise<{ driver: EmailDriver, native: EmailCapabilities }> {
     const capture = testDriver?.()
     const configured = capture && declared ? capture : await resolveDriver()
-    signal?.throwIfAborted()
+    checkDeadline()
     const driver = capture ?? configured
     const native = declared ?? configured.capabilities ?? customEmailCapabilities
     resolved = native
@@ -165,13 +165,13 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
           timeout,
           () => driverName,
           () => !delivering,
-          async (signal): Promise<{ early: EmailError } | { result: EmailDriverResult }> => {
-            const { driver, native } = await resolve(signal)
+          async (signal, checkDeadline): Promise<{ early: EmailError } | { result: EmailDriverResult }> => {
+            const { driver, native } = await resolve(checkDeadline)
             driverName = driver.name
             const early = precheck(message, driver.name, native)
             if (early) return { early }
             await driver.initialize?.()
-            signal?.throwIfAborted()
+            checkDeadline()
             delivering = true
             return { result: await deliver(driver, native, message, signal) }
           },
@@ -200,7 +200,7 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
       let delivering = false
       try {
         await runWithSendOptions(sendOptions, timeout, () => driverName, () => !delivering, async (signal, checkDeadline) => {
-          const { driver, native } = await resolve(signal)
+          const { driver, native } = await resolve(checkDeadline)
           driverName = driver.name
           const batched: number[] = []
           const single: number[] = []

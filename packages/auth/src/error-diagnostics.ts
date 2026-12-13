@@ -94,8 +94,8 @@ export const authErrorDiagnostics = Object.assign(/*#__PURE__*/ defineDiagnostic
     },
     AUTH_PAGE_ROUTES_INVALID: withFix("Write `access.pages` inline in `defineAuth()` without spreads or computed keys in `access`. Start each key with `/` and use only static segments, `:name`, or a trailing `**`. Keep one key for the same pages and set its value to `'user'`, `'guest'`, `false`, or `{ role }` (for example `pages: { '/dashboard/**': 'user', '/login': 'guest' }`). For an optional segment, write one key with it and one without it."),
     AUTH_PLUGIN_FIELD_NOT_IN_SCHEMA: {
-      why: ({ plugin, file, fields }: { plugin: string, file: string, fields: string[] }) => `The Better Auth plugin "${plugin}" in ${file} adds ${fields.join(", ")} to a table of another plugin that \`authDatabase()\` owns. Auth reads the \`schema\` of a plugin in the project only for the \`user\`, \`session\`, \`account\`, and \`verification\` tables, so the Database would not have ${fields.length > 1 ? "these columns" : "this column"}.`,
-      fix: "Move each field that the message lists to a table of the plugin itself, or to `user`, `session`, `account`, or `verification`. Then run `vitehub database generate`.",
+      why: ({ plugin, file, fields }: { plugin: string, file: string, fields: string[] }) => `The Better Auth plugin "${plugin}" in ${file} needs ${fields.join(", ")} in the app Database schema.`,
+      fix: "Declare the table in the Database Definition with an `id` and the field keys that the plugin reads. Then run `vitehub database generate`.",
     },
     AUTH_PLUGIN_SCHEMA_UNREADABLE: {
       why: ({ plugin, file, detail }: { plugin: string, file: string, detail: string }) => `The build cannot read the \`schema\` of the Better Auth plugin "${plugin}" in ${file}: ${detail}. Auth does not run plugin code at build time, so the Database would not have the columns of the plugin.`,
