@@ -7,7 +7,7 @@ import { createDriver } from "../../src/drivers/cloudflare.ts"
 import { clearActiveCloudflareEnv, setActiveCloudflareEnv, setBlobRuntimeConfig } from "../../src/runtime/state.ts"
 import { blob } from "../../src/runtime/storage.ts"
 import { createBlobStorage } from "../../src/storage.ts"
-import { defineBlobConformance } from "./spec.ts"
+import { defineBlobConformance, defineBlobRoundTrips } from "./spec.ts"
 
 import type { BlobStorage } from "../../src/types.ts"
 
@@ -32,6 +32,7 @@ afterAll(async () => {
   await miniflare?.dispose()
 })
 
+defineBlobRoundTrips(cloudflareCapabilities, () => storage, { signedLinksReachable: false })
 defineBlobConformance(cloudflareCapabilities, () => storage)
 
 it("copies bytes and metadata through the Node dev runner's R2 binding", async () => {

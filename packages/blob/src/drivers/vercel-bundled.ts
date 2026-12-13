@@ -10,6 +10,7 @@ import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
 import { checkBlobReadSize, readBlobBytes } from "../internal/bounded-read.ts"
 import { readBlobDownloadTimeout } from "../internal/download-timeout.ts"
 import isBlob from "../internal/is-blob.ts"
+import { orderedMultipartParts } from "../internal/multipart-parts.ts"
 import { fromProviderListCursor, toProviderListCursor, unconsumedListCursor } from "../internal/provider-list-cursor.ts"
 import { blobSizeToBytes } from "../internal/size.ts"
 
@@ -179,7 +180,7 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
       uploadId: encodeMultipartState(state),
       async abort() {},
       async complete(parts) {
-        const result = await completeMultipartUpload(pathname, parts, { ...await partOptions(), contentType: state.contentType })
+        const result = await completeMultipartUpload(pathname, orderedMultipartParts(parts), { ...await partOptions(), contentType: state.contentType })
         return toBlobObject(await head(result.url, await auth()))
       },
       async uploadPart(partNumber, body) {

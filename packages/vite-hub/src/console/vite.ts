@@ -266,7 +266,8 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
   let rateLimitConfig: ResolvedConfig | undefined
   const refreshConsoleCatalog = serializeConsoleRefresh(async () => {
     if (!generatedApp || !projectRoot || !root) return false
-    const catalog = await discoverConsoleBuildCatalog({ contentImportBase: options.contentImportBase, databaseDiscoveryRoot, databaseImplicitDefault: true, discoveryRoot: root, plugins: resolvedPlugins, projectRoot, rateLimitConfig, rateLimitDiscoveryRoot, rateLimitScanDirs, rateLimitServerDirs, sandboxTaskDiscoveryRoot: root, scheduleDiscoveryRoot, sections, serverDirs, workspaceDiscoveryRoot })
+    const operationResolution = rateLimitConfig && { alias: rateLimitConfig.resolve?.alias, root: rateLimitConfig.root, tsconfigPaths: rateLimitConfig.resolve?.tsconfigPaths }
+    const catalog = await discoverConsoleBuildCatalog({ contentImportBase: options.contentImportBase, databaseDiscoveryRoot, databaseImplicitDefault: true, discoveryRoot: root, operationResolution, plugins: resolvedPlugins, projectRoot, rateLimitConfig, rateLimitDiscoveryRoot, rateLimitScanDirs, rateLimitServerDirs, sandboxTaskDiscoveryRoot: root, scheduleDiscoveryRoot, sections, serverDirs, workspaceDiscoveryRoot })
     consoleBuildCatalogs.set(projectRoot, catalog)
     return await writeConsoleAppModule({ ...consoleAppModuleOptions(), catalog, file: generatedApp, projectRoot })
   })
