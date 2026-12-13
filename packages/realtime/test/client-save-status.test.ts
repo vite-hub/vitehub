@@ -148,7 +148,7 @@ describe("connectRealtimeRoom() save status", () => {
     vi.stubGlobal("WebSocket", socketsTo({ access: "public", document: memory.adapter, editor: createStubEditor().editor }))
 
     const room = connectRealtimeRoom("docs", "drops/abc", { identity: { id: "reader" } })
-    const update = vi.fn()
+    const update = vi.fn(() => room.status())
     room.onUpdate(update)
     try {
       expect(room.saveStatus()).toBeUndefined()
@@ -158,7 +158,8 @@ describe("connectRealtimeRoom() save status", () => {
       update.mockClear()
       await expect(reseeded("docs", "drops/abc")).resolves.toBe(true)
       await vi.waitFor(() => expect(room.saveStatus()?.digest).toBe(memory.store.get("drops/abc")!.digest))
-      expect(update).toHaveBeenCalled()
+      expect(update).toHaveReturnedWith("connecting")
+      expect(room.status()).toBe("connected")
     }
     finally {
       room.destroy()

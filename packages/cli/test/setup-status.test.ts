@@ -206,6 +206,34 @@ describe("vitehub status", () => {
   })
 
   it.each([
+    ['"../frontend"', "on"],
+    ["process.env.VITE_ROOT", "unknown"],
+  ])("checks Daemon discovery with Vite root %s", async (viteRoot, enabled) => {
+    const workspace = await createProject({
+      "frontend/src/poller.daemon.ts": 'throw new Error("must not load discovery files")',
+      "frontend/package.json": pnpmManifest,
+      "config/package.json": pnpmManifest,
+      "config/vite.config.ts": `import { vitehub } from "vite-hub"; export default { root: ${viteRoot}, plugins: [vitehub()] }`,
+    })
+    const { json } = await runSetup<SetupStatus>(["status", "--offline", "--json"], join(workspace, "config"))
+    expect(feature(json, "daemon")).toMatchObject({ enabled, reason: "default" })
+  })
+
+  it.each([
+    ["site/src/poller.daemon.ts", "on"],
+    ["src/poller.daemon.ts", "off"],
+  ])("scans only the Nuxt root for Daemon suffixes in %s", async (file, enabled) => {
+    const root = await createProject({
+      [file]: 'throw new Error("must not load discovery files")',
+      "nuxt.config.ts": 'export default defineNuxtConfig({ modules: ["vite-hub/nuxt"], rootDir: "site" })',
+      "site/package.json": pnpmManifest,
+      "package.json": pnpmManifest,
+    })
+    const { json } = await runSetup<SetupStatus>(["status", "--json"], root)
+    expect(feature(json, "daemon")).toMatchObject({ enabled, reason: "default" })
+  })
+
+  it.each([
     [`srcDir: "src"`, "server/comments.ts", "on"],
     [`srcDir: "src"`, "src/server/comments.ts", "off"],
   ])("discovers Nuxt Comments in the root server directory with %s: %s", async (options, file, enabled) => {

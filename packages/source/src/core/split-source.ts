@@ -75,27 +75,24 @@ export function splitSource<const TSource extends Source, TPart extends SplitSou
     })
   }
 
-  function cachedPartsOf(item: SourceItem, ctx: SourceContext): Promise<Item[]> {
+  function cachedPartsOf(item: SourceItem | string, ctx: SourceContext): Promise<Item[]> {
     let splitCache = splitCaches.get(ctx)
     if (!splitCache) {
       splitCache = new Map()
       splitCaches.set(ctx, splitCache)
     }
-    const cached = splitCache.get(item.key)
+    const key = typeof item === "string" ? item : item.key
+    const cached = splitCache.get(key)
     if (cached) return cached
-    const result = partsOf(item)
-    splitCache.set(item.key, result)
+    const result = typeof item === "string" ? parent.getItem(key, ctx).then(partsOf) : partsOf(item)
+    splitCache.set(key, result)
+    result.catch(() => splitCache.delete(key))
     return result
   }
 
-  async function parentItems(ctx: SourceContext): Promise<SourceItem[]> {
-    if (parent.getItems) return await parent.getItems(ctx)
-    const keys = await parent.getKeys(ctx)
-    return await Promise.all(keys.map(key => parent.getItem(key, ctx)))
-  }
-
   async function getItems(ctx: SourceContext): Promise<Item[]> {
-    return (await Promise.all((await parentItems(ctx)).map(item => cachedPartsOf(item, ctx)))).flat()
+    const parents = parent.getItems ? await parent.getItems(ctx) : await parent.getKeys(ctx)
+    return (await Promise.all(parents.map(item => cachedPartsOf(item, ctx)))).flat()
   }
 
   return {
@@ -119,7 +116,7 @@ export function splitSource<const TSource extends Source, TPart extends SplitSou
       const id = String(key)
       const at = id.lastIndexOf("#")
       if (at < 1) throw sourceError(`[vitehub] splitSource() key ${JSON.stringify(id)} has no "#" between the item and the part.`)
-      const parts = await cachedPartsOf(await parent.getItem(id.slice(0, at), ctx), ctx)
+      const parts = await cachedPartsOf(id.slice(0, at), ctx)
       const part = parts.find(candidate => candidate.key === key)
       if (!part) throw sourceError(`[vitehub] splitSource() could not find ${JSON.stringify(key)}.`)
       return part
