@@ -45,7 +45,7 @@ function canBeChannelDefinitionObject(value: Node): boolean {
   return objectProperties(value).some(property => property.node.type === "SpreadElement" || property.key === undefined || property.key === "adapter")
 }
 
-function exportName(node: { type: "Identifier", name: string } | { type: "Literal", value: string }): string {
+export function exportName(node: { type: "Identifier", name: string } | { type: "Literal", value: string }): string {
   return node.type === "Identifier" ? node.name : node.value
 }
 

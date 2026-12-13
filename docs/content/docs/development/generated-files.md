@@ -2,7 +2,7 @@
 title: Generated files
 description: Find and inspect the files ViteHub generates, without importing them in your app.
 navigation.order: 36
-navigation.group: Build state
+navigation.group: Build
 icon: i-lucide-file-cog
 ---
 
@@ -115,8 +115,10 @@ to your scripts so later installs refresh types. Vite config resolution and
 builds also refresh the entry. If you set `files`, add `.vitehub/types.d.ts`,
 because `files` replaces the inherited list.
 
-In Nuxt, keep its generated TypeScript config. The ViteHub module adds its
-types during Nuxt prepare.
+In Nuxt, run `pnpm nuxt prepare` and keep the generated TypeScript projects.
+The server project includes request types even when Database is off.
+Check scripts with the Node project and import their helpers explicitly.
+Nitro auto-imports belong to server code.
 
 ## Regenerate after edits
 
@@ -141,5 +143,5 @@ pnpm dev
 
 - [Import paths](/docs/reference/import-paths): public imports.
 - [Provider output](/docs/reference/provider-output): host files.
-- [Runtime and host support](/docs/frameworks-hosts/support-matrix): tested hosts.
+- [Runtime and host support](/docs/hosts/support-matrix): tested hosts.
 - [File conventions](/docs/reference/file-conventions): discovery rules.
