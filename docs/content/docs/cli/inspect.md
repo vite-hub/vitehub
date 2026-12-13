@@ -2,7 +2,7 @@
 title: Inspect, operate, and provision
 description: List discovered Definitions and Provider Output, call any app operation from the terminal, and preview provider resources before you create them.
 navigation.order: 5
-navigation.group: Operate
+navigation.group: Deploy and operate
 icon: i-lucide-scan-search
 ---
 

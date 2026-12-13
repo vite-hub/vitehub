@@ -139,7 +139,7 @@ If the bot does not answer, look for `[vitehub:agent] Discord Gateway listener f
 
 ## Deploy the bot
 
-Deploy the `node` host to a server or container that runs all the time. See [Node and self-hosted](/docs/frameworks-hosts/node-self-hosted) for the build output.
+Deploy the `node` host to a server or container that runs all the time. See [Node and self-hosted](/docs/hosts/node-self-hosted) for the build output.
 
 ```bash [Terminal]
 pnpm build
@@ -199,7 +199,7 @@ ViteHub does not call this route. Call it on a timer that overlaps the listener 
 - **Other bots.** ViteHub ignores messages from other bots. Set `messages: { allowBots: true }` to change this.
 - **Allowed users.** The `access()` allow-list checks provider-derived invoker IDs. It does not authenticate a user with your app. A Discord user ID alone is not a trusted application identity. Before the Agent reads private data, authenticate the user with your app and resolve a trusted [Invoker](/docs/agents/trusted-invokers).
 - **Slash commands.** The Agent answers chat messages. ViteHub does not register slash commands for you.
-- **Host.** The always-online path needs a long-running Node.js process. Check the [support matrix](/docs/frameworks-hosts/support-matrix) before you choose another host.
+- **Host.** The always-online path needs a long-running Node.js process. Check the [support matrix](/docs/hosts/support-matrix) before you choose another host.
 - **Proof.** ViteHub has contract tests for the Discord Channel, the Gateway route, and the Node listener plugin. It does not run a deployed Discord bot in CI.
 
 ## Next steps
