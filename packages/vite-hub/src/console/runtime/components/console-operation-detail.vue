@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { JSONUIProvider, Renderer } from "@json-render/vue";
-import { isRecord } from "@vite-hub/internal/object";
 import { ref, shallowRef, watch } from "vue";
 
 import { requestConsoleOperation } from "../client/request";
 import type { ConsoleSpecDetail } from "../definitions";
 import ConsoleDialog from "./console-dialog.vue";
 import ConsoleState from "./console-state.vue";
-import { consoleViewRegistry, fitsConsoleView } from "./console-view-spec";
+import { consoleViewRegistry, fitsConsoleView, isRecord } from "./console-view-spec";
 
 const props = defineProps<{ detail: ConsoleSpecDetail; id: string; title: string }>();
 const emit = defineEmits<{ close: [] }>();

@@ -8,6 +8,9 @@ import { type Component, defineComponent, h, type PropType, type VNodeChild } fr
 
 import type { ConsoleViewSpec } from "@vite-hub/internal/console-view-spec"
 
+export { capabilityInspectionSpecComponents, type ConsoleViewSpec, parseConsoleViewSpec } from "@vite-hub/internal/console-view-spec"
+export { isRecord } from "@vite-hub/internal/object"
+
 /** Limit the expanded view as well as the static tree. Repeat paths always start at the root of the state. */
 export function fitsConsoleView(spec: ConsoleViewSpec, state: Record<string, unknown>): boolean {
   let remaining = 512

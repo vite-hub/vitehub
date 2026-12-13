@@ -1,7 +1,5 @@
 import { Renderer, JSONUIProvider, type ComponentRegistry } from "@json-render/vue";
-import { capabilityInspectionSpecComponents, type ConsoleViewSpec, parseConsoleViewSpec } from "@vite-hub/internal/console-view-spec";
-import { isRecord } from "@vite-hub/internal/object";
-import { catalogComponent, consoleViewRegistry, fitsConsoleView } from "../console-view-spec.ts";
+import { capabilityInspectionSpecComponents, catalogComponent, type ConsoleViewSpec, consoleViewRegistry, fitsConsoleView, isRecord, parseConsoleViewSpec } from "../console-view-spec.js";
 import { type ComponentOptionsMixin, computed, type DefineComponent, defineComponent, h, ref, watch, type PropType } from "vue";
 import { invocationActivities, invocationToolUsage } from "./internal/invocation-activity.ts";
 import { payloadText } from "../../client/format.js";
