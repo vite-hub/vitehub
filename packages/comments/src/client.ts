@@ -2,6 +2,7 @@ import { commentsClientDiagnostics } from "./client-diagnostics.ts"
 import { createOutbox } from "./client-outbox.ts"
 import { appCommentsBase } from "./api-can.ts"
 import { readCommentsGuest } from "./guest.ts"
+import { matchesCommentQuery } from "./operations-core/list-query.ts"
 import { createRestTransport } from "./rest-transport.ts"
 
 import type {
@@ -128,17 +129,9 @@ export function createCommentsClient(options: CommentsClientOptions = {}): Comme
     for (const listener of listeners) listener()
   }
   const matchesQuery = (thread: CommentThread, waiting = false): boolean => {
-    const user = options.user
-    if (query.subject && (thread.subject.kind !== query.subject.kind || thread.subject.id !== query.subject.id)) return false
-    if (query.subjectKind !== undefined && thread.subject.kind !== query.subjectKind) return false
-    if (query.page !== undefined && (thread.subject.kind !== "page" || thread.subject.id !== query.page)) return false
-    if (query.revision && (thread.revision === undefined || thread.revision > query.revision.lte)) return false
-    if (query.status && thread.status !== query.status) return false
-    if (user && query.mine && thread.author.id !== user.id) return false
-    if (user && query.mentions && !thread.messages.some(message => message.mentions.includes(user.id))) return false
-    if (waiting) return !(query.mentions && !user)
-    if (transportOwnsMembership() && !listed.has(thread.id)) return false
-    return true
+    if (!matchesCommentQuery(thread, query, options.user)) return false
+    if (waiting) return !(query.mentions && !options.user)
+    return !transportOwnsMembership() || listed.has(thread.id)
   }
   const publish = (): void => {
     const stored = [...byId.values()]
