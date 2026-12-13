@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, gte, inArray, lt, ne, not, or, sql } from "drizzle-orm"
+import { and, asc, desc, eq, gt, gte, inArray, lt, lte, ne, not, or, sql } from "drizzle-orm"
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 
 import { webhooksErrors } from "./errors.ts"
@@ -181,6 +181,7 @@ export interface WebhookSendRecord {
 
 /** The result of an attempt that the claim holder writes back. */
 export interface WebhookAttemptResult {
+  retryAt?: number
   status: number | null
   error: string | null
 }
@@ -201,18 +202,18 @@ export interface WebhookDeliveryStore {
   /**
    * Inserts the delivery unless a pending, sending, or sent delivery of the same webhook has the same key. One
    * statement checks and inserts, so two sends with one key store one delivery. A dead or cancelled delivery does not
-   * count, so a send after a failure posts again.
+   * count for ordinary sends. Events uses `keepTerminal` to keep the result even after cancellation or failure.
    */
-  recordOnce: (send: WebhookSendRecord & { key: string }) => Promise<WebhookRecordOnceResult>
+  recordOnce: (send: WebhookSendRecord & { key: string, keepTerminal?: boolean }) => Promise<WebhookRecordOnceResult>
   get: (id: string, options?: { includeExpired?: boolean }) => Promise<WebhookDelivery | undefined>
   list: (options?: ListWebhookDeliveriesOptions) => Promise<WebhookDelivery[]>
   /** Pending deliveries, the soonest due first. */
   pending: (options?: { webhook?: string, limit?: number }) => Promise<WebhookDelivery[]>
   /**
    * Moves the delivery to `sending` and counts the attempt, when it is pending at `revision`, or when it is `sending`
-   * at `revision` with a claim older than `staleBefore`, which a stopped server left.
+   * at `revision` with a claim older than `staleBefore`, which a stopped server left. Only a flush may skip the due time.
    */
-  claim: (id: string, revision: number, now: number, staleBefore: number) => Promise<WebhookDelivery | undefined>
+  claim: (id: string, revision: number, now: number, staleBefore: number, mode?: "flush") => Promise<WebhookDelivery | undefined>
   /** Takes over only a `sending` delivery with an expired claim at `revision`. */
   claimExpired?: (id: string, revision: number, now: number, staleBefore: number) => Promise<WebhookDelivery | undefined>
   /** Marks the claimed delivery `sent`. */
@@ -222,6 +223,10 @@ export interface WebhookDeliveryStore {
    * of the same key is pending, since that one carries the newer body. Returns the new state.
    */
   failed: (claim: WebhookDelivery, result: WebhookAttemptResult, now: number, dead: boolean) => Promise<WebhookDeliveryState | undefined>
+  /** Puts a claimed delivery back to pending at `dueAt` without counting the attempt, as a deferred send. */
+  release: (claim: WebhookDelivery, dueAt: number, now: number) => Promise<boolean>
+  /** Cancels a claimed delivery for `reason`, as a send that the app no longer authorizes. */
+  cancelClaimed: (claim: WebhookDelivery, reason: string, now: number) => Promise<boolean>
   /** Makes a pending delivery due now. */
   due: (id: string, now: number) => Promise<WebhookDelivery | undefined>
   /** Cancels a pending delivery. */
@@ -266,11 +271,13 @@ async function guarded<T>(action: string, run: () => Promise<T>): Promise<T> {
 export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => WebhooksDatabase)): WebhookDeliveryStore {
   const db = typeof database === "function" ? database : () => database
   const t = webhookDeliveries
-  const claimDelivery = (id: string, revision: number, now: number, staleBefore: number, includePending: boolean) => guarded("claim a delivery", async () => {
+  const claimDelivery = (id: string, revision: number, now: number, staleBefore: number, includePending: boolean, mode?: "flush") => guarded("claim a delivery", async () => {
     const expired = and(eq(t.state, "sending"), lt(t.updatedAt, staleBefore))
+    const due = and(eq(t.state, "pending"), lte(t.dueAt, now))
+    const eligible = mode === "flush" ? eq(t.state, "pending") : includePending ? or(due, expired) : expired
     const [row] = await db().update(t)
-      .set({ state: "sending", attempts: sql`${t.attempts} + 1`, updatedAt: now })
-      .where(and(eq(t.id, id), eq(t.revision, revision), includePending ? or(eq(t.state, "pending"), expired) : expired))
+      .set({ state: "sending", attempts: sql`${t.attempts} + 1`, updatedAt: now, ...mode === "flush" ? { dueAt: now } : {} })
+      .where(and(eq(t.id, id), eq(t.revision, revision), eligible))
       .returning()
     return row ? toDelivery(row) : undefined
   })
@@ -312,7 +319,7 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
     recordOnce: send => guarded("store a delivery", async () => {
       const connection = db()
       const columns = { id: t.id, revision: t.revision, state: t.state }
-      const live = and(eq(t.webhook, send.webhook), eq(t.key, send.key), inArray(t.state, ["pending", "sending", "sent"]))
+      const live = and(eq(t.webhook, send.webhook), eq(t.key, send.key), send.keepTerminal ? undefined : inArray(t.state, ["pending", "sending", "sent"]))
       const insert = (target: WebhooksDatabase) => target.insert(t).select(sql`
         SELECT ${send.id}, ${send.webhook}, ${send.owner ?? null}, ${send.key}, ${send.event}, ${send.body},
           1, ${send.count ?? 1}, 'pending', 0, NULL, NULL, ${send.dueAt}, ${send.now}, ${send.now}, NULL
@@ -355,7 +362,7 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
         .limit(limit)
       return rows.map(toDelivery)
     }),
-    claim: (id, revision, now, staleBefore) => claimDelivery(id, revision, now, staleBefore, true),
+    claim: (id, revision, now, staleBefore, mode) => claimDelivery(id, revision, now, staleBefore, true, mode),
     claimExpired: (id, revision, now, staleBefore) => claimDelivery(id, revision, now, staleBefore, false),
     sent: (claim, result, now) => guarded("mark a delivery sent", async () => {
       await db().update(t)
@@ -367,13 +374,27 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
         ? sql<WebhookDeliveryState>`'dead'`
         : sql<WebhookDeliveryState>`CASE WHEN ${t.key} IS NOT NULL AND EXISTS (SELECT 1 FROM vitehub_webhook_deliveries AS newer WHERE newer.webhook = ${t.webhook} AND newer.key = ${t.key} AND newer.state = 'pending') THEN 'cancelled' ELSE 'pending' END`
       const [row] = await db().update(t)
-        .set({ state: next, lastStatus: result.status, lastError: result.error, updatedAt: now })
+        .set({ state: next, lastStatus: result.status, lastError: result.error, dueAt: dead ? undefined : result.retryAt, updatedAt: now })
         .where(and(eq(t.id, claim.id), eq(t.revision, claim.revision), eq(t.state, "sending"), eq(t.attempts, claim.attempts)))
         .returning({ state: t.state })
       if (row?.state === "cancelled") {
         await db().update(t).set({ count: sql`${t.count} + ${claim.count}` }).where(and(eq(t.webhook, claim.webhook), eq(t.key, claim.key ?? ""), eq(t.state, "pending")))
       }
       return row?.state
+    }),
+    release: (claim, dueAt, now) => guarded("defer a delivery", async () => {
+      const rows = await db().update(t)
+        .set({ state: "pending", attempts: sql`${t.attempts} - 1`, dueAt, updatedAt: now })
+        .where(and(eq(t.id, claim.id), eq(t.revision, claim.revision), eq(t.state, "sending"), eq(t.attempts, claim.attempts)))
+        .returning({ id: t.id })
+      return rows.length > 0
+    }),
+    cancelClaimed: (claim, reason, now) => guarded("cancel a claimed delivery", async () => {
+      const rows = await db().update(t)
+        .set({ state: "cancelled", lastStatus: null, lastError: reason, updatedAt: now })
+        .where(and(eq(t.id, claim.id), eq(t.revision, claim.revision), eq(t.state, "sending"), eq(t.attempts, claim.attempts)))
+        .returning({ id: t.id })
+      return rows.length > 0
     }),
     due: (id, now) => guarded("flush a delivery", async () => {
       const [row] = await db().update(t).set({ dueAt: now, updatedAt: now }).where(and(eq(t.id, id), eq(t.state, "pending"))).returning()

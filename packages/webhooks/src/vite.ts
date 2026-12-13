@@ -4,14 +4,14 @@ import { dirname, join, relative, resolve } from "node:path"
 
 import { env } from "@vite-hub/env/vite"
 import { resolveViteHubProjectRoot, VITEHUB_ENV_SERVER, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { findDefaultExportCall, objectProperties, scanModule, staticString } from "@vite-hub/internal/build/scan-module"
+import { dynamic, findDefaultExportCall, objectProperties, scanModule, staticString, staticValue } from "@vite-hub/internal/build/scan-module"
 import { loadAllEnv } from "@vite-hub/internal/vite-stage"
 import { flattenPluginOptions } from "@vite-hub/internal/contributions"
 import { isDefinitionSourceFile, writeFileIfChangedSync } from "@vite-hub/internal/definition-catalog"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { isPlainObject } from "@vite-hub/internal/object"
 
-import { resolveWebhooksRetention } from "./define.ts"
+import { isRunFailedEvent, resolveWebhooksRetention } from "./define.ts"
 import { webhooksErrors } from "./errors.ts"
 import { webhooksQueueName } from "./queue-name.ts"
 import { webhookEndpointsTableNames, webhooksTableNames } from "./table-names.ts"
@@ -82,6 +82,26 @@ export function readWebhookVariableNames(source: string, file?: string): { url?:
 }
 
 /**
+ * The event names that a webhook file lists as string literals in `defineWebhook({ events: [...] })`. A list that the
+ * build cannot read counts as listing an event of `vite-hub/events`, so the build turns Events on to be safe.
+ */
+export function readWebhookEventNames(source: string, file?: string): string[] {
+  const options = findDefaultExportCall(scanModule(source, file), ["defineWebhook"])?.options
+  if (!options) return ["<dynamic>"]
+  const property = objectProperties(options).findLast(property => property.key === "events" || property.key === undefined)
+  if (!property) return []
+  if (property.key === undefined) return ["<dynamic>"]
+  const value = property.value ? staticValue(property.value) : dynamic
+  if (value === dynamic || !Array.isArray(value)) return ["<dynamic>"]
+  return value.filter((name): name is string => typeof name === "string")
+}
+
+/** Whether a webhook file listens to an event of `vite-hub/events`, that is, one that is not a failed run. */
+export function webhooksListenToEvents(webhooks: readonly DiscoveredWebhook[]): boolean {
+  return webhooks.some(webhook => readWebhookEventNames(readFileSync(webhook.file, "utf8"), webhook.file).some(name => !isRunFailedEvent(name)))
+}
+
+/**
  * Server Env declarations for the variables of each webhook, as `env.server.webhooks.<name>.url` and `.secret`. They read
  * only the names in the webhook file, so the Console Env section, `describeServerEnv()`, `inspectServerEnv()`, and
  * `vitehub env push` know them without a second declaration in the app.
@@ -115,6 +135,11 @@ export function usesWebhooks(options: { projectRoot: string, serverDirs?: readon
 export interface WebhooksUse {
   /** Turns on member endpoints: their table, `createMemberEndpoint()`, and `sendToMemberEndpoint()`. No Queue needed. */
   memberEndpoints: true
+  /**
+   * The plugin subscribes members to events of `vite-hub/events` with `configureMemberSubscriptions()`. It turns on
+   * Events, with no file in `server/events/`.
+   */
+  events?: true
   /** Why the plugin uses them. Build errors name it. */
   reason: string
 }
@@ -124,8 +149,12 @@ export type WebhooksUseSource = WebhooksUse | ((context: ContributionContext) =>
 
 /** The plugins that use member endpoints, as `<plugin>: <reason>`. An entry of the wrong shape throws. */
 export async function collectWebhooksUses(plugins: readonly unknown[] | undefined, context: ContributionContext): Promise<string[]> {
+  return (await readWebhooksUses(plugins, context)).map(use => use.label)
+}
+
+async function readWebhooksUses(plugins: readonly unknown[] | undefined, context: ContributionContext): Promise<Array<{ label: string, events: boolean }>> {
   const candidates = await flattenPluginOptions(plugins)
-  const uses: string[] = []
+  const uses: Array<{ label: string, events: boolean }> = []
   for (const plugin of candidates) {
     const metadata: unknown = Object.hasOwn(plugin, "vitehub") ? Reflect.get(plugin, "vitehub") : undefined
     if (!isPlainObject(metadata) || !Object.hasOwn(metadata, "webhooks")) continue
@@ -134,10 +163,10 @@ export async function collectWebhooksUses(plugins: readonly unknown[] | undefine
     const source = metadata.webhooks
     const use: unknown = typeof source === "function" ? await Reflect.apply(source, undefined, [{ ...context, plugins: candidates }]) : source
     if (use === undefined) continue
-    if (!isPlainObject(use) || use.memberEndpoints !== true || typeof use.reason !== "string" || !use.reason) {
+    if (!isPlainObject(use) || use.memberEndpoints !== true || typeof use.reason !== "string" || !use.reason || (use.events !== undefined && use.events !== true)) {
       throw webhooksErrors.WEBHOOKS_CONTRIBUTION_INVALID({ plugin: JSON.stringify(contributor) })
     }
-    uses.push(`${contributor}: ${use.reason}`)
+    uses.push({ label: `${contributor}: ${use.reason}`, events: use.events === true })
   }
   return uses
 }
@@ -322,6 +351,9 @@ export function hubWebhooks(options: HubWebhooksOptions = {}): Plugin & {
     databases: (context: PluginContext) => Promise<unknown[]>
     queues: (context: PluginContext) => Promise<Array<{ name: string, definition: { module: string }, reason: string }>>
     operations: OperationContributions
+    /** Turns on Events when a webhook or a subscription takes one, with no file in `server/events/`. */
+    readonly events: boolean
+    discoverEvents: (context: ContributionContext) => Promise<boolean>
   }
 } {
   const imports: WebhooksImports = { ...defaultImports, ...options.imports }
@@ -329,6 +361,7 @@ export function hubWebhooks(options: HubWebhooksOptions = {}): Plugin & {
   let projectRoot: string | undefined
   let serverDirs: readonly string[] | undefined
   let memberEndpointsOn = false
+  let eventsOn = false
   const project = (context: PluginContext) => ({
     projectRoot: projectRoot ?? context.projectRoot ?? context.rootDir ?? context.root ?? process.cwd(),
     serverDirs: serverDirs ?? context.serverDirs,
@@ -336,8 +369,9 @@ export function hubWebhooks(options: HubWebhooksOptions = {}): Plugin & {
   const usage = async (context: PluginContext) => {
     const { projectRoot: root, serverDirs: dirs } = project(context)
     const webhooks = discoverWebhooks(root, dirs)
-    const uses = await collectWebhooksUses(context.plugins, { root: context.root ?? root, projectRoot: root, ...dirs ? { serverDirs: dirs } : {} })
-    return { root, webhooks, uses, features: { queue: Boolean(options.queue && options.database), memberEndpoints: uses.length > 0 } }
+    const found = await readWebhooksUses(context.plugins, { root: context.root ?? root, projectRoot: root, ...dirs ? { serverDirs: dirs } : {} })
+    const uses = found.map(use => use.label)
+    return { root, webhooks, uses, events: found.some(use => use.events) || webhooksListenToEvents(webhooks), features: { queue: Boolean(options.queue && options.database), memberEndpoints: uses.length > 0 } }
   }
   return {
     name: WEBHOOKS_VITE_PLUGIN_NAME,
@@ -348,6 +382,10 @@ export function hubWebhooks(options: HubWebhooksOptions = {}): Plugin & {
         : [],
     },
     vitehub: {
+      discoverEvents: async context => (await usage(context)).events,
+      get events() {
+        return eventsOn
+      },
       operations: () => memberEndpointsOn || usesWebhooks(project({}))
         ? [{ export: "webhooksOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).webhooksOperations, module: imports.operations }]
         : [],
@@ -387,8 +425,9 @@ export function hubWebhooks(options: HubWebhooksOptions = {}): Plugin & {
         projectRoot = typeof configuredRoot === "string" ? resolve(configuredRoot) : resolveViteHubProjectRoot(resolve(config.root ?? process.cwd()))
         const dirs: unknown = Reflect.get(config, VITEHUB_SERVER_DIRS)
         serverDirs = Array.isArray(dirs) ? dirs.filter((dir): dir is string => typeof dir === "string") : undefined
-        const { root, webhooks, uses, features } = await usage({ root: resolve(config.root ?? process.cwd()), plugins: config.plugins })
+        const { root, webhooks, uses, events, features } = await usage({ root: resolve(config.root ?? process.cwd()), plugins: config.plugins })
         memberEndpointsOn = features.memberEndpoints
+        eventsOn = events
         const listed = webhooks.map(webhook => relative(root, webhook.file))
         if (listed.length && !options.queue) throw webhooksErrors.WEBHOOKS_QUEUE_OFF({ files: listed.join(", ") })
         if ((listed.length || uses.length) && !options.database) throw webhooksErrors.WEBHOOKS_DATABASE_OFF({ users: [...listed, ...uses].join(", ") })

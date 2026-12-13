@@ -2,4 +2,4 @@ title: Guides
 icon: i-vitehub-guides
 order: 960
 category: Develop and deploy
-related: [frameworks-hosts, compare]
+related: [hosts, compare]
