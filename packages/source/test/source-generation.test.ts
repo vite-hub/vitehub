@@ -70,6 +70,35 @@ it("registers each server/sources file by its name and loads it on the first rea
   await expect(useSource("__proto__").keys()).resolves.toEqual([undefined, ["proto.md"]])
 })
 
+it("keeps a reader's capabilities with its loader when the registry changes", async () => {
+  const projectRoot = await project({
+    "server/sources/custom.mjs": trackedSource("first", ["intro.md"]),
+    "layer/server/sources/custom.mjs": `export default {
+      name: "next",
+      getKeys: async () => ["next.md"],
+      getItem: async key => ({ key }),
+      getMeta: async key => ({ title: key }),
+    }`,
+  })
+  const registry = pathToFileURL(join(projectRoot, ".vitehub/source/registry.mjs")).href
+  await prepareSourceGeneration({ projectRoot })
+  await import(registry)
+  const first = useSource("custom")
+  await expect(first.keys()).resolves.toEqual([undefined, ["intro.md"]])
+  const next = useSource("custom")
+  expect(next.capabilities.files).toBe(true)
+
+  await prepareSourceGeneration({ projectRoot, serverDirs: ["layer/server"] })
+  await import(`${registry}?updated`)
+  expect(first.capabilities.files).toBe(true)
+  expect(next.capabilities.files).toBe(false)
+  await expect(next.meta("next.md")).resolves.toEqual([undefined, { title: "next.md" }])
+  expect(next.capabilities.meta).toBe(true)
+  expect(first.capabilities.meta).toBe(false)
+  await expect(first.loadCapabilities()).resolves.toEqual([undefined, first.capabilities])
+  await expect(first.meta("intro.md")).resolves.toMatchObject([{ code: "SOURCE_OPERATION_UNSUPPORTED" }, undefined])
+})
+
 it("removes the registry when server/sources is empty", async () => {
   const projectRoot = await project({ "server/sources/docs.mjs": "export default { name: 'docs' }\n" })
   await prepareSourceGeneration({ projectRoot })
