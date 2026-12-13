@@ -17,7 +17,7 @@ import { gigetPackage, initTemplateInfo, initTemplates, isCompleteTemplate, temp
 import { askOption, pickableFeatures, terminalPrompts } from "./init-wizard.ts"
 import { declinedBuilds, installPackages, planPnpmBuilds, writePnpmBuilds } from "./install.ts"
 import { gitignoreWith, ignoredFolders } from "./link.ts"
-import { declaresNuxt5, detectPackageManager, nuxtReleases, nuxtServerDirs, pnpmWorkspaceFile, readSetupProject } from "./project.ts"
+import { declaresNuxt5, detectPackageManager, nuxtReleases, pnpmWorkspaceFile, readSetupProject, setupServerDirs } from "./project.ts"
 import { deriveSetupStack, setupStackLabels } from "./stack.ts"
 import { installCommand, setupStatus } from "./status.ts"
 
@@ -406,7 +406,7 @@ async function planInit(args: InitInputs, root: string, state: DirState, context
     packageManager,
     packageManagerSource: args.pm ? "manifest" : detected.packageManagerSource,
     root,
-    serverDirs: state.kind === "adopt" && framework === "nuxt" ? await nuxtServerDirs(root, config, context.env) : [join(root, "server")],
+    serverDirs: state.kind === "adopt" ? await setupServerDirs(root, framework, config, context.env) : [join(root, "server")],
   }
   const addArgs = addArgsOf(args)
   const parts = (extra: SetupOptions = {}, extraFeatures: readonly FeatureId[] = []): InitCommandParts => {
