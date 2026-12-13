@@ -5,7 +5,6 @@ description: Add local KV to your app, save a setting, and return the stored val
 layout: tutorial
 codePanel: true
 navigation.order: 3
-navigation.group: Get started
 icon: i-lucide-server-cog
 ---
 

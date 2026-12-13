@@ -3,7 +3,7 @@ title: Runtime policy, approvals, and traces
 navigation.title: Runtime policy, approvals, and traces
 description: Choose when an Agent tool can run, who approves it, and how to see what happened.
 navigation.order: 72
-navigation.group: Advanced
+navigation.group: Operate
 icon: i-lucide-shield-alert
 navigation.kind: Concept
 ---
@@ -47,7 +47,7 @@ you show approval controls in your app.
 The Invocation ID links a decision, pending approval, tool call, and final
 result. The [Console](/docs/console) shows them.
 [Invocation APIs](/docs/agents/invocations) and
-[runtime events](/docs/runtime/events) show them from code.
+[runtime events](/docs/reference/events) show them from code.
 
 > [!WARNING]
 > An in-memory trace is lost on restart. Use an Invocation journal or an
