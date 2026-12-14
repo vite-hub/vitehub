@@ -12,6 +12,6 @@ useSeoMeta({
   <ExampleCatalog
     kind="template"
     title="Templates"
-    description="Start from a working ViteHub application. Each template links to its source and shows the first file to open."
+    description="Working ViteHub apps to copy and build on."
   />
 </template>

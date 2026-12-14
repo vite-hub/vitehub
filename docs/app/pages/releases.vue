@@ -101,12 +101,9 @@ const sectionMeta = [
 
 <template>
   <main class="mx-auto w-full max-w-4xl px-4 py-10 sm:px-6 sm:py-14 lg:px-8">
-    <header class="flex flex-wrap items-center justify-between gap-3">
-      <h1 class="text-3xl font-semibold tracking-tight text-highlighted sm:text-4xl">
-        Releases
-      </h1>
-      <p class="text-sm text-muted">Explore a release or pick the primitives you use.</p>
-    </header>
+    <h1 class="text-3xl font-semibold tracking-tight text-highlighted sm:text-4xl">
+      Releases
+    </h1>
 
     <section aria-label="Release filters" class="mt-5 space-y-3">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -116,7 +113,7 @@ const sectionMeta = [
             :items="primitiveItems"
             multiple
             value-key="value"
-            placeholder="Filter by primitive..."
+            placeholder="Filter by primitive…"
             aria-label="Filter releases by primitive"
             class="w-full"
           />
@@ -280,7 +277,6 @@ const sectionMeta = [
       <UEmpty
         icon="i-lucide-filter-x"
         title="No matching releases"
-        description="No release entries match the selected primitive and breaking-change filters."
       >
         <template #actions>
           <UButton variant="outline" label="Clear filters" @click="clearFilters" />
