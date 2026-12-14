@@ -110,6 +110,8 @@ const metric = defineModel<ConsoleUsageMetric>();
   .usage-headline {
     display: grid;
     gap: 0;
+    grid-auto-rows: 1fr;
+    min-height: 9.75rem;
   }
 
   .usage-headline__item {

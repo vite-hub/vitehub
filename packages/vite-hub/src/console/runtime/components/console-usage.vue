@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Button } from "@ui-sdk/vue/button";
+import { useMediaQuery } from "@vueuse/core";
 import { consoleNumber } from "../client/format";
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 import * as v from "valibot";
@@ -212,7 +213,10 @@ const status = computed({
   set: (value: string) => setFilter("status", value === "all" ? "" : value),
 });
 const search = computed(() => String(route.query.search || "").trim());
-const filtered = computed(() => Boolean(agent.value || search.value || status.value !== "all"));
+const activeFilters = computed(() => [agent.value, search.value, status.value !== "all"].filter(Boolean).length);
+const filtered = computed(() => activeFilters.value > 0);
+const narrow = useMediaQuery("(max-width: 64rem)");
+const filtersOpen = ref(false);
 const emptyState = computed(() =>
   filtered.value
     ? {
@@ -521,7 +525,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
     </template>
     <template #body>
       <div class="usage-page">
-        <main class="usage-page__main" :aria-busy="loading" :data-first-load="loading && !summary || undefined">
+        <main class="usage-page__main" :aria-busy="loading">
           <div class="usage-page__controls">
             <nav class="usage-toggles" aria-label="Usage sections">
               <button v-for="item in sections" :key="item.value" type="button" :data-tab="item.value" :aria-current="section === item.value ? 'page' : undefined" @click="section = item.value as UsageSection">{{ item.label }}</button>
@@ -530,7 +534,9 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
             <div class="usage-toggles" role="group" aria-label="Usage period">
               <button v-for="option in windowOptions" :key="option.value" type="button" :aria-pressed="window === option.value" @click="window = option.value">{{ option.label }}</button>
             </div>
+            <Button class="usage-page__filters-toggle" data-variant="ghost" data-size="sm" aria-controls="usage-filters" :aria-expanded="filtersOpen" @click="filtersOpen = !filtersOpen"><Icon name="i-lucide-list-filter" data-slot="leadingIcon" /><span data-slot="label">Filters</span><ConsoleBadge v-if="filtered" size="sm" :label="activeFilters" /></Button>
           </div>
+          <div id="usage-filters-narrow" class="contents" />
           <ConsoleState v-if="error" compact :error="error" title="Could not load usage" :retry="load" />
           <p v-if="summary?.partial && !keptSummary" class="flex items-start gap-2 text-xs text-muted" role="status">
             <Icon name="i-lucide-info" class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
@@ -788,39 +794,40 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
         </ConsoleDialog>
         </main>
 
-        <!-- A quiet column for filters, like the sidebar of a usage dashboard. -->
-        <aside class="usage-filters" aria-label="Usage filters">
-          <ConsoleInput v-model="searchInput" type="search" icon="i-lucide-search" placeholder="Search sessions" aria-label="Search sessions" size="sm" variant="ghost" class="w-full" input-class="text-base sm:text-sm md:text-sm/4" />
-          <section aria-labelledby="usage-filter-agents">
-            <h2 id="usage-filter-agents"><span>Agents</span><small v-if="!keptSummary && agentRows.length">{{ agentRows.length }}</small></h2>
-            <ul>
-              <li>
-                <button type="button" :aria-pressed="selectedAgent === 'all'" @click="selectedAgent = 'all'">
-                  <span class="usage-filters__check" aria-hidden="true" /><span class="usage-filters__name">All agents</span>
-                  <span class="usage-filters__count">{{ keptSummary ? "" : summary?.sessionCount ?? "" }}</span>
-                </button>
-              </li>
-              <li v-for="row in agentRows" :key="row.agent">
-                <button type="button" :aria-pressed="selectedAgent === `agent:${row.agent}`" @click="selectedAgent = `agent:${row.agent}`">
-                  <span class="usage-filters__check" aria-hidden="true" /><span class="usage-filters__name" :title="row.agent">{{ row.agent }}</span>
-                  <span class="usage-filters__count">{{ keptSummary ? "" : row.count }}</span>
-                </button>
-              </li>
-            </ul>
-          </section>
-          <section aria-labelledby="usage-filter-status">
-            <h2 id="usage-filter-status"><span>Status</span></h2>
-            <ul>
-              <li v-for="option in statusOptions" :key="option.value">
-                <button type="button" :aria-pressed="status === option.value" @click="status = option.value">
-                  <span class="usage-filters__check" aria-hidden="true" /><span class="usage-filters__name">{{ option.label }}</span>
-                </button>
-              </li>
-            </ul>
-          </section>
-          <button v-if="filtered" type="button" class="usage-filters__clear" @click="clearFilters">Clear filters</button>
-          <p class="usage-filters__note">Filters apply to every view.<template v-if="costSupported"> Spend adds the cost each session reported or estimated.</template> <code>vitehub agent usage</code> reads the same data.</p>
-        </aside>
+        <Teleport defer to="#usage-filters-narrow" :disabled="!narrow">
+          <aside id="usage-filters" class="usage-filters" aria-label="Usage filters" :data-open="filtersOpen || undefined">
+            <ConsoleInput v-model="searchInput" type="search" icon="i-lucide-search" placeholder="Search sessions" aria-label="Search sessions" size="sm" variant="ghost" class="w-full" input-class="text-base sm:text-sm md:text-sm/4" />
+            <section aria-labelledby="usage-filter-agents">
+              <h2 id="usage-filter-agents"><span>Agents</span><small v-if="!keptSummary && agentRows.length">{{ agentRows.length }}</small></h2>
+              <ul>
+                <li>
+                  <button type="button" :aria-pressed="selectedAgent === 'all'" @click="selectedAgent = 'all'">
+                    <span class="usage-filters__check" aria-hidden="true" /><span class="usage-filters__name">All agents</span>
+                    <span class="usage-filters__count">{{ keptSummary ? "" : summary?.sessionCount ?? "" }}</span>
+                  </button>
+                </li>
+                <li v-for="row in agentRows" :key="row.agent">
+                  <button type="button" :aria-pressed="selectedAgent === `agent:${row.agent}`" @click="selectedAgent = `agent:${row.agent}`">
+                    <span class="usage-filters__check" aria-hidden="true" /><span class="usage-filters__name" :title="row.agent">{{ row.agent }}</span>
+                    <span class="usage-filters__count">{{ keptSummary ? "" : row.count }}</span>
+                  </button>
+                </li>
+              </ul>
+            </section>
+            <section aria-labelledby="usage-filter-status">
+              <h2 id="usage-filter-status"><span>Status</span></h2>
+              <ul>
+                <li v-for="option in statusOptions" :key="option.value">
+                  <button type="button" :aria-pressed="status === option.value" @click="status = option.value">
+                    <span class="usage-filters__check" aria-hidden="true" /><span class="usage-filters__name">{{ option.label }}</span>
+                  </button>
+                </li>
+              </ul>
+            </section>
+            <button v-if="filtered" type="button" class="usage-filters__clear" @click="clearFilters">Clear filters</button>
+            <p class="usage-filters__note">Filters apply to every view.<template v-if="costSupported"> Spend adds the cost each session reported or estimated.</template> <code>vitehub agent usage</code> reads the same data.</p>
+          </aside>
+        </Teleport>
       </div>
     </template>
   </ConsoleDashboardPanel>
@@ -1094,7 +1101,6 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
   line-height: 1.5;
 }
 
-/* A narrow screen stacks the filters under the numbers, and the whole page scrolls. */
 @media (max-width: 64rem) {
   .usage-page {
     display: block;
@@ -1107,12 +1113,23 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
   }
 
   .usage-filters {
-    border-block-start: 1px solid var(--border);
+    border-block-end: 1px solid var(--border);
     border-inline-start: 0;
+    padding: 0 0 1.25rem;
   }
 
-  .usage-page__main[data-first-load] {
-    min-height: 100%;
+  .usage-filters:not([data-open]) {
+    display: none;
+  }
+
+  .usage-page__filters-toggle {
+    margin-inline-start: auto;
+  }
+}
+
+@media (width > 64rem) {
+  .usage-page__filters-toggle {
+    display: none;
   }
 }
 
