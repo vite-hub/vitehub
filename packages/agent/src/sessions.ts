@@ -176,6 +176,11 @@ function addedFileDiff(content: string): string {
   return `@@ -0,0 +1,${lines.length} @@\n${lines.map(line => `+${line}`).join("\n")}\n`
 }
 
+function deletedFileDiff(content: string): string {
+  const lines = content.replace(/\n$/, "").split("\n")
+  return `@@ -1,${lines.length} +0,0 @@\n${lines.map(line => `-${line}`).join("\n")}\n`
+}
+
 function applyPatchChanges(patch: string, cwd: string | undefined): FileChange[] {
   const changes: { kind: string, path: string, movePath?: string, hunks: string[] }[] = []
   let current: (typeof changes)[number] | undefined
@@ -525,7 +530,7 @@ function runtimeMeta(line: JsonRecord | undefined): JsonRecord | undefined {
   return line?.type === "meta" && typeof line.kind === "string" ? line : undefined
 }
 
-/** Whether `text` is a T3 provider runtime event log: its first line is the `meta` line that the runtime writes. */
+/** Whether `text` is a provider event log with a `meta` line. */
 export function isProviderRuntimeEventLog(text: string): boolean {
   const first = text.split("\n").find(line => line.trim())
   if (!first) return false
@@ -610,9 +615,7 @@ function runtimeFileChanges(data: JsonRecord, cwd: string | undefined, codex: bo
   })
   const single = details.length === 1 ? details[0] : undefined
   if (codex && single && diff && (single.kind === "add" || single.kind === "delete")) {
-    if (single.kind === "add") return [{ ...single, diff: addedFileDiff(diff) }]
-    const lines = diff.replace(/\n$/, "").split("\n")
-    return [{ ...single, diff: `@@ -1,${lines.length} +0,0 @@\n${lines.map(line => `-${line}`).join("\n")}\n` }]
+    return [{ ...single, diff: single.kind === "add" ? addedFileDiff(diff) : deletedFileDiff(diff) }]
   }
   const changes = diff ? unifiedDiffChanges(diff, fileName ?? single?.path, cwd) : []
   if (details.length) {
@@ -621,6 +624,17 @@ function runtimeFileChanges(data: JsonRecord, cwd: string | undefined, codex: bo
   }
   if (changes.length) return changes
   return fileName ? [{ path: relativePath(fileName, cwd), kind: "update", diff: "" }] : []
+}
+
+function nativeFileChanges(output: JsonRecord, cwd: string | undefined): FileChange[] {
+  return list(output.changes).filter(isRecord).flatMap((change) => {
+    const path = string(change.path)
+    if (!path) return []
+    const kind = string(record(change.kind).type) ?? "update"
+    const diff = string(change.diff) ?? ""
+    const patch = diff && (kind === "add" ? addedFileDiff(diff) : kind === "delete" ? deletedFileDiff(diff) : diff)
+    return [{ path: relativePath(path, cwd), kind, diff: patch }]
+  })
 }
 
 interface RuntimeItem {
@@ -639,7 +653,7 @@ function addRuntimeUsage(usage: AgentSessionUsage, tokenUsage: unknown): boolean
   usage.inputTokens += input
   usage.cachedInputTokens += number(tokenUsage.cachedInputTokens) ?? 0
   usage.outputTokens += output
-  usage.reasoningTokens += number(tokenUsage.reasoningTokens) ?? 0
+  usage.reasoningTokens += number(tokenUsage.reasoningTokens) ?? number(tokenUsage.reasoningOutputTokens) ?? 0
   usage.totalTokens += input + output
   return true
 }
@@ -690,8 +704,8 @@ function runtimeToolName(itemType: string, data: JsonRecord): string {
 const runtimeToolItemTypes = new Set(["command_execution", "file_change", "mcp_tool_call", "dynamic_tool_call", "collab_agent_tool_call", "web_search", "file_search", "image_view"])
 
 /**
- * Read the event log of the T3 provider runtime (`eventLogPath`): one `meta` line, then one normalized runtime event per
- * line. The runtime runs every harness, so this reads Gemini CLI, OpenCode, Cursor, and the other ACP agents.
+ * Read a provider event log with a `meta` line followed by native harness
+ * events or legacy provider events. Each line belongs to one session.
  * `provider` names the harness when the meta line cannot, such as an ACP agent that the meta line calls `acp`.
  * A command without an exit code keeps it unknown.
  */
@@ -714,6 +728,7 @@ export function readProviderRuntimeSession(text: string, provider?: AgentSession
   const finishedTurns = new Set<string | undefined>()
   let turnUsage = false
   let snapshotUsage: AgentSessionUsage | undefined
+  let turnTokens: unknown
   const fail = (message: string) => {
     session.status = "failed"
     session.error ??= message
@@ -723,7 +738,7 @@ export function readProviderRuntimeSession(text: string, provider?: AgentSession
     if (known) return known
     const data = record(payload.data)
     let step: AgentSessionStep
-    if (itemType === "assistant_message" || itemType === "reasoning") {
+    if (itemType === "assistant_message" || itemType === "commentary" || itemType === "reasoning") {
       step = { type: "message", id: itemId, timestamp, phase: itemType === "reasoning" ? "reasoning" : "commentary", text: "" }
     }
     else {
@@ -750,6 +765,46 @@ export function readProviderRuntimeSession(text: string, provider?: AgentSession
     if (turnId !== undefined && !finishedTurns.has(turnId)) activeTurns.add(turnId)
     const itemId = string(line.itemId)
     const itemType = string(payload.itemType)
+    if (line.type === "text" || line.type === "reasoning") {
+      const key = string(line.id)
+      const kind = line.type === "reasoning" ? "reasoning" : line.phase === "commentary" ? "commentary" : "assistant_message"
+      if (key) itemFor(key, kind, {}, timestamp, turnId).text += string(line.text) ?? ""
+      continue
+    }
+    if (line.type === "tool-start" || line.type === "tool-end") {
+      const key = string(line.id)
+      if (!key) continue
+      const name = string(line.name) ?? "tool"
+      const input = record(line.input)
+      const item = itemFor(key, name === "fileChange" ? "file_change" : name, { data: input, title: line.title }, timestamp, turnId)
+      if (item.step.type !== "tool") continue
+      if (line.input !== undefined) item.step.input = line.input
+      if (line.type === "tool-end") {
+        const output = record(line.output)
+        if (item.itemType === "file_change") {
+          item.step.completedAt = timestamp
+          item.step.output = { ...fileChangeOutput(nativeFileChanges(output, session.cwd)), output: item.output }
+        }
+        else {
+          finishRuntimeTool(item, { data: { ...output, output: output.aggregatedOutput ?? line.output } }, timestamp, session.cwd, true)
+        }
+        item.step.error ??= string(line.error)
+      }
+      continue
+    }
+    if (line.type === "data" && line.kind === "userMessage") session.prompt ??= string(line.value)
+    if (line.type === "failure") fail(string(line.message) ?? "The provider reported an error.")
+    if (line.type === "usage" && line.scope === "turn") turnTokens = line.tokens
+    if (line.type === "exit" && line.failed) fail(string(line.reason) ?? "The provider session exited with an error.")
+    if (line.type === "terminal") {
+      activeTurns.delete(turnId)
+      finishedTurns.add(turnId)
+      const measured = record(line.usage).usageStatus !== "unavailable" ? line.usage : undefined
+      if (addRuntimeUsage(session.usage, measured ?? line.tokenUsage ?? turnTokens)) turnUsage = true
+      turnTokens = undefined
+      if (line.outcome !== "completed") fail(string(line.reason) ?? "The turn ended early.")
+      continue
+    }
     if (line.type === "turn.started") {
       activeTurns.add(turnId)
       session.model ??= string(payload.model)
@@ -819,7 +874,7 @@ export function readProviderRuntimeSession(text: string, provider?: AgentSession
 }
 
 /**
- * Read a session file. A T3 provider runtime event log reads for every harness id; `codex` and
+ * Read a session file. Each harness can read a Driver event log. `codex` and
  * `claude-code` also read their native session files.
  */
 export function readAgentSession(provider: AgentSessionProvider, text: string): AgentSession {

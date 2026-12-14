@@ -150,7 +150,7 @@ VITEHUB_MODELS=emulate vite dev
 - A model from an AI SDK provider, such as `createOpenAI()`, fails with `AGENT_MODELS_EMULATE_MODEL_UNSUPPORTED`. An ask Driver fails with `AGENT_MODELS_EMULATE_ASK_UNSUPPORTED`. ViteHub does not send them to the real provider.
 - In a production build, or when `NODE_ENV` is `production`, the switch fails with `AGENT_MODELS_EMULATE_IN_PRODUCTION`. A value other than `emulate` fails with `AGENT_MODELS_INVALID`.
 - Agent inspection and Invocation records show `gateway: "emulate"` for the model.
-- A Codex Driver without Capability tools runs Codex against the emulator. ViteHub reads no `driver.credentials`, no gateway key, and no ChatGPT grant. Codex gets a new Codex Home for each Invocation, also through a `driver.launch` wrapper, so the next Invocation replays the conversation. Web search, multi-agent, goals, apps, plugins, and MCP servers are off. Your launch arguments, from `providerSettings.launchArgs` or `T3CODE_CODEX_LAUNCH_ARGS` in `driver.env`, still apply, but the emulator settings come last and win, so `--enable multi_agent` stays off. Provider status reports no sign-in check, so a signed-out Codex or ChatGPT Connection does not stop the run.
+- A Codex Driver without Capability tools runs Codex against the emulator. ViteHub reads no `driver.credentials`, no gateway key, and no ChatGPT grant. Codex gets a new Codex Home for each Invocation, also through a `driver.launch` wrapper, so the next Invocation replays the conversation. Web search, multi-agent, goals, apps, plugins, and MCP servers are off. Your launch arguments, from `providerSettings.launchArgs` or `VITEHUB_CODEX_LAUNCH_ARGS` in `driver.env`, still apply, but the emulator settings come last and win, so `--enable multi_agent` stays off. Provider status reports no sign-in check, so a signed-out Codex or ChatGPT Connection does not stop the run.
 - Codex keeps its model ID, such as `gpt-5.5`. For a model in its own catalog, Codex sends a freeform `apply_patch` tool, which the emulator rejects. ViteHub gives Codex a model catalog that does not list the model, so Codex sends only function tools. On the emulator, Codex has no `apply_patch` tool and edits files with shell commands.
 - A Codex Driver with Capability tools fails with `AGENT_MODELS_EMULATE_CODEX_TOOLS_UNSUPPORTED`, because Codex sends the tools as one `namespace` tool, which the emulator rejects. A Codex Driver with a `sandbox` fails with `AGENT_MODELS_EMULATE_SANDBOX_UNSUPPORTED`, because the Sandbox cannot reach the emulator on your machine.
 - A Claude Code Driver fails with `AGENT_MODELS_EMULATE_CLAUDE_CODE_UNSUPPORTED`, because the emulator rejects the `system` turns that Claude Code sends.
@@ -181,7 +181,7 @@ Calls: 3
 
 To use a signed-in user's ChatGPT Plus or Pro plan, define a [ChatGPT Connection](/docs/connections/chatgpt) and set `driver: codexDriver({ gateway: chatgpt() })`, with `chatgpt` from `vite-hub/gateways`. The CLI handles sign-in. Connections handles registration and refresh. This flow never falls back to an API key. Codex needs a POSIX Node.js host. A model-backed Driver uses the same grant on every host, including Cloudflare Workers: `driver: { model: 'gpt-5.5', gateway: chatgpt() }`.
 
-The built-in Drivers reuse T3 Code's Codex and Claude Code runtime. ViteHub owns Agents, Capabilities, Workspaces, Invocations, and lifecycle events. Install only the provider packages you use:
+Provider Drivers use [ai-harnesses](https://github.com/onmax/ai-harnesses) to start and resume sessions. ViteHub reads existing session cursors from SQLite on upgrade. ViteHub owns Agents, Capabilities, Workspaces, Invocations, and lifecycle events. Install only the provider packages you use:
 
 ```sh
 pnpm add @openai/codex@0.169.0
@@ -299,7 +299,7 @@ Provider Drivers need a local Node.js host whose process has the credentials.
 - ViteHub finds an installed `@openai/codex` or `@anthropic-ai/claude-agent-sdk` without copy scripts.
 - Self-hosted Node builds on macOS and Linux copy only the build host's native optional package, including the Linux libc variant, into `.output/server/node_modules`. Build on the host type you deploy to.
 - Without the Codex package, ViteHub uses `codex` from `PATH`.
-- Claude needs the Agent SDK. If its native package is missing at runtime, T3 falls back to the host `claude` command.
+- Claude Code uses the binary from the Agent SDK package or the host `claude` command.
 - ViteHub never downloads provider packages at build or startup.
 - Provider Workspaces need a POSIX host.
 
@@ -422,13 +422,13 @@ ViteHub maps the gateway to each provider:
 - OpenCode gets a `vitehub` provider in `OPENCODE_CONFIG_CONTENT`: the `@ai-sdk/openai-compatible` package, the route URL, and the model `vitehub/<model>`. The config refers to the key as `{env:VITEHUB_GATEWAY_API_KEY}`. OpenCode must start its own server, so `providerSettings.serverUrl` fails with `AGENT_OPENCODE_SERVER_GATEWAY_UNSUPPORTED`.
 - Pi gets a private folder in `PI_CODING_AGENT_DIR` with a `0600` `models.json` that names a `vitehub` provider with `api: "openai-completions"` and the key as `$VITEHUB_GATEWAY_API_KEY`.
 - Gemini CLI gets a private folder in `GEMINI_CLI_HOME` with a `0600` `.gemini/settings.json` that selects API-key authentication. The route URL goes in `GOOGLE_GEMINI_BASE_URL` and the key in `GEMINI_API_KEY`. ViteHub sets `GEMINI_API_KEY_AUTH_MECHANISM` to `x-goog-api-key` and puts extra headers in `GEMINI_CLI_CUSTOM_HEADERS`. A custom `x-goog-api-key` header or another header Gemini CLI cannot pass unchanged fails with `AGENT_R0976`.
-- Antigravity gets `authMethod: 'gemini-api-key'` and `apiKey` in the runtime settings. ViteHub forwards `GEMINI_API_KEY` and, for a custom URL, `GOOGLE_GEMINI_BASE_URL` through `launch`. Custom headers fail with `AGENT_R0976`.
+- Antigravity gets the key in `GEMINI_API_KEY`, which selects API-key authentication, and a private Home. ViteHub forwards `GEMINI_API_KEY` and, for a custom URL, `GOOGLE_GEMINI_BASE_URL` through `launch`. Custom headers fail with `AGENT_R0976`.
 - Kimi Code gets a private folder in `KIMI_CODE_HOME` with a `0600` `config.toml` that names a `vitehub` provider of type `openai`, the route URL, and the model `vitehub/<model>`. The gateway must use bearer authentication. The config reads the key from `VITEHUB_GATEWAY_API_KEY`. Headers go in `KIMI_CODE_CUSTOM_HEADERS`.
-- Gemini CLI and Kimi Code never read a sign-in saved in the host Home, because ViteHub creates a fresh Home with the gateway configuration and selected Skills. ViteHub also adds the model to the session's custom models, so the harness accepts an ID that is not on its own list.
+- Gemini CLI and Kimi Code never read a sign-in saved in the host Home, because ViteHub creates a fresh Home with the gateway configuration and selected Skills. ViteHub passes the requested model to Gemini CLI and the configured alias to Kimi Code.
 - ViteHub removes the private Home for Pi, Gemini CLI, Antigravity and Kimi Code after each Invocation. It sends the conversation history on the next Invocation because the previous session is gone.
 - The other harnesses sign in to their own service, so a gateway on them fails with `AGENT_R0976`.
 
-The gateway owns these variables. Setting one in `driver.env`, or `T3CODE_CODEX_LAUNCH_ARGS` for Codex, fails with `AGENT_R0979`. A gateway replaces `credentials` and `credentialProfile`, also those from `defineAgent({ extends })`. A `launch` wrapper gets the variable names in `requiredEnvironment`, so SSH runners forward them. Inspection shows the gateway name and `executionAuthority.credentials: "provisioned"`. `agent.status()` does not cache results for an Agent with a gateway.
+The gateway owns these variables. Setting one in `driver.env`, or `VITEHUB_CODEX_LAUNCH_ARGS` for Codex, fails with `AGENT_R0979`. A gateway replaces `credentials` and `credentialProfile`, also those from `defineAgent({ extends })`. A `launch` wrapper gets the variable names in `requiredEnvironment`, so SSH runners forward them. Inspection shows the gateway name and `executionAuthority.credentials: "provisioned"`. `agent.status()` does not cache results for an Agent with a gateway.
 
 ViteHub does not forward host variables such as `OPENAI_API_KEY`, `ANTHROPIC_BASE_URL`, or `CLIPROXY_API_KEY`. Pass them through a gateway or `driver.env`.
 
@@ -540,7 +540,7 @@ Provider Drivers fail explicitly with model-specific Provider Tool contributions
 
 | Id | Driver | CLI | Install | Gateway route | Variables that the Driver sets | Live turn tested |
 | --- | --- | --- | --- | --- | --- | --- |
-| `codex` | `codexDriver()` | `codex` | `pnpm add @openai/codex@0.169.0` | `codex` (OpenAI Responses) | With a gateway: `T3CODE_CODEX_LAUNCH_ARGS`, `VITEHUB_GATEWAY_API_KEY`, `VITEHUB_GATEWAY_HEADER_<n>`. With `credentials`: `CODEX_HOME`. | Yes |
+| `codex` | `codexDriver()` | `codex` | `pnpm add @openai/codex@0.169.0` | `codex` (OpenAI Responses) | With a gateway: `VITEHUB_CODEX_LAUNCH_ARGS`, `VITEHUB_GATEWAY_API_KEY`, `VITEHUB_GATEWAY_HEADER_<n>`. With `credentials`: `CODEX_HOME`. | Yes |
 | `claude-code` | `claudeCodeDriver()` | `claude` | `pnpm add @anthropic-ai/claude-agent-sdk@0.3.321` | `claude-code` (Anthropic Messages) | With a gateway: `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY`, `ANTHROPIC_CUSTOM_HEADERS` | Yes |
 | `gemini` | `geminiDriver()` | `gemini`, over ACP | From the ACP registry, or `npm install -g @google/gemini-cli` | `gemini` (Gemini API) | With a gateway: `GEMINI_CLI_HOME`, `GEMINI_API_KEY`, `GEMINI_API_KEY_AUTH_MECHANISM`, `GOOGLE_GEMINI_BASE_URL`, `GEMINI_CLI_CUSTOM_HEADERS` | Yes, `gemini-3.8-flash-high` through CLIProxyAPI |
 | `antigravity` | `antigravityDriver()` | `agy` | The Antigravity CLI, signed in with Google or via `google()` | `gemini` (Gemini API) | With a gateway: `GEMINI_API_KEY`, `HOME` (`USERPROFILE` on Windows) and `GOOGLE_GEMINI_BASE_URL` for a custom URL | Recorded fixture |
@@ -616,7 +616,7 @@ Without a gateway, set `GEMINI_API_KEY` in `driver.env` for Gemini API key authe
 
 `antigravityDriver()` runs the Antigravity CLI (`agy`). Sign in with Google on the host, or pass `gateway: google()` (reads `GEMINI_API_KEY`) to authenticate with a Gemini API key.
 
-Antigravity reads Workspace Skills from `.gemini/skills`, `.agents/skills` and `.agent/skills`. With a gateway, ViteHub writes Agent-owned and inherited Skills to `.gemini/config/skills` in a private Home. T3 links that directory into the profile it passes to `agy acp --gemini-dir`. An SSH runner must see the host's temporary directory at the same path. Without a gateway, ViteHub leaves the host Home alone and rejects Agent-owned Skills with `AGENT_SKILL_DELIVERY_UNSUPPORTED`.
+Antigravity reads Workspace Skills from `.gemini/skills`, `.agents/skills` and `.agent/skills`. With a gateway, ViteHub writes Agent-owned and inherited Skills to `.gemini/config/skills` in a private Home. ViteHub passes the `.gemini` folder of that Home to `agy acp --gemini-dir`. An SSH runner must see the host's temporary directory at the same path. Without a gateway, ViteHub leaves the host Home alone and rejects Agent-owned Skills with `AGENT_SKILL_DELIVERY_UNSUPPORTED`.
 
 ```ts [server/agents/review/agent.ts]
 import { antigravityDriver, defineAgent } from 'vite-hub/agent'
@@ -778,7 +778,7 @@ The runtime stays in the ViteHub process. Only the provider command runs in the 
 
 ### Cloudflare Workers
 
-Provider Drivers start local processes, so they cannot run in a Cloudflare Worker. Deploy them to a Node.js host. Worker builds leave out the provider runtime and `@t3tools/provider-runtime` through the `workerd` and `worker` package conditions of `@vite-hub/agent`. Apps with only `{ model }`, `{ run }`, or `{ ask }` Drivers never bundle it.
+Provider Drivers start local processes, so they cannot run in a Cloudflare Worker. Deploy them to a Node.js host. Worker builds leave out the provider runtime and `ai-harnesses` through the `workerd` and `worker` package conditions of `@vite-hub/agent`. Apps with only `{ model }`, `{ run }`, or `{ ask }` Drivers never bundle it.
 
 Only the provider Driver factories, such as `codexDriver()` and `geminiDriver()`, import the runtime, so the build finds every provider Driver, also from a variable, preset, layer, or the `title()` and `progressSummary()` Capabilities. A Worker build that contains one fails with `AGENT_B0019`. In development, a Worker Invocation that selects one fails with `AGENT_R0928`.
 

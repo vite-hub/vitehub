@@ -11,9 +11,20 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
-const createProviderRuntime = vi.hoisted(() => vi.fn());
+import { fixtureSession, type OpenFixtureOptions } from "../../agent/test/fixtures/harness-session.ts";
+
+const openSession = vi.hoisted(() => vi.fn());
+function quotaTurn(reason: string) {
+  return {
+    id: "quota-turn",
+    events: { async *[Symbol.asyncIterator]() {
+      yield { type: "terminal", outcome: "failed", reason };
+    } },
+  };
+}
+
 const threadComment = { databaseId: 501, body: "Review feedback", author: { login: "reviewer", __typename: "User" }, createdAt: "2026-11-07T00:00:00Z", url: "https://github.com/acme/app/pull/12#discussion_r501" };
-vi.mock("@t3tools/provider-runtime", () => ({ createProviderRuntime }));
+vi.mock("../../agent/src/internal/driver-harness.ts", () => ({ driverHarness: () => ({ open: openSession }) }));
 vi.mock("../../agent/src/internal/provider-runtime-packages.ts", () => ({
   resolveInstalledProviderExecutable: () => "/bin/true",
 }));
@@ -390,109 +401,70 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
   const models: Array<string | undefined> = [];
   let operation: "refreshDependencies" | "checkDependencies" | "readFeedback" | "readRepairState" | "resolveReviewThread" | "commitRepair" | "pushRepair" | "requestAutoMerge" | "updatePullRequest" | "readBaseCheckEvidence" | "readBaseCheckLogs" | undefined;
   let operationArguments: Record<string, unknown> = {};
-  createProviderRuntime.mockImplementation(async (options: { settings?: { launchArgs?: string }; environment?: NodeJS.ProcessEnv }) => {
-    let threadId = `pass-${passes.length}`;
-    let finishTurn!: () => void;
-    const turnSent = new Promise<void>(resolve => { finishTurn = resolve });
-    const configuredEndpoint = options.settings?.launchArgs?.match(/mcp_servers\.vitehub-invocation\.url=("[^"]+")/)?.[1];
-    let mcp: { endpoint: string; authorizationHeader: string } | undefined = configuredEndpoint
-      ? { endpoint: JSON.parse(configuredEndpoint), authorizationHeader: `Bearer ${options.environment?.VITEHUB_MCP_BEARER_TOKEN}` }
-      : undefined;
-    const developerInstructions = /-c "developer_instructions=((?:[^"\\]|\\.)*)"/.exec(options.settings?.launchArgs ?? "")?.[1];
+  openSession.mockImplementation(async (options: OpenFixtureOptions) => {
+    const { threadId, runtimeMode, approvalPolicy } = options;
+    cwds.push(options.cwd);
+    models.push(options.model);
+    const launchArgs = String(options.settings.launchArgs ?? "");
+    const configuredEndpoint = launchArgs.match(/mcp_servers\.vitehub-invocation\.url=("[^"]+")/)?.[1];
+    const mcp = await options.mcp?.() ?? (configuredEndpoint
+      ? { endpoint: JSON.parse(configuredEndpoint), authorizationHeader: `Bearer ${options.environment.VITEHUB_MCP_BEARER_TOKEN}` }
+      : undefined);
+    const developerInstructions = /-c "developer_instructions=((?:[^"\\]|\\.)*)"/.exec(launchArgs)?.[1];
     const launchedInstructions: string | undefined = developerInstructions === undefined ? undefined : JSON.parse(developerInstructions.replace(/\\(["\\$`])/g, "$1"));
-    let runtimeMode: string | undefined;
-    let approvalPolicy: string | undefined;
-    return {
-      attachmentsDirectory: join(root, "attachments"),
-      close: async () => {},
-      stopSession: async () => {},
-      interruptTurn: async () => {},
-      startSession: async (input: { mcp?: typeof mcp, runtimeMode?: string, approvalPolicy?: string, threadId: string, cwd?: string, model?: string }) => {
-        cwds.push(input.cwd);
-        models.push(input.model);
-        mcp = input.mcp ?? mcp;
-        threadId = input.threadId;
-        runtimeMode = input.runtimeMode;
-        approvalPolicy = input.approvalPolicy;
-        threadId = input.threadId;
-        return { threadId };
-      },
-      sendTurn: async (input: { input: string }) => {
-        if (!mcp) throw new Error("Missing repair tools");
-        const client = new Client({ name: "babysitter-test", version: "1" });
-        await client.connect(
-          new StreamableHTTPClientTransport(new URL(mcp.endpoint), {
-            requestInit: { headers: { Authorization: mcp.authorizationHeader } },
-          }),
-        );
-        try {
-          const listedTools = (await client.listTools()).tools;
-          const customCheck = await client.callTool({ name: "internalCheck", arguments: {} });
-          expect(customCheck.isError, JSON.stringify(customCheck)).not.toBe(true);
-          passes.push({
-            tools: listedTools.map((tool) => tool.name),
-            descriptions: Object.fromEntries(listedTools.map((tool) => [tool.name, tool.description])),
-            schemas: Object.fromEntries(listedTools.map((tool) => [tool.name, tool.inputSchema])),
-            prompt: input.input,
-            session: threadId,
-            instructions: preset.sandbox || placedSandbox ? "Sandbox Home instructions" : launchedInstructions ?? await readFile(join(workerDirectory!, "AGENTS.md"), "utf8"),
-            runtimeMode,
-            approvalPolicy,
-            install: preset.sandbox || placedSandbox ? undefined : await readFile(join(workerDirectory!, ".git", "vitehub-install.json"), "utf8").catch(() => undefined),
-            environment: options.environment,
-          });
-          if (operation === "commitRepair" && remoteSandbox) {
-            await writeFile(join(remoteSandbox.path, "source.ts"), "export const value = 2\n");
-          }
-          if (operation === "pushRepair" && remoteSandbox) {
-            await writeFile(join(remoteSandbox.path, "source.ts"), "export const value = 2\n");
-            await git(remoteSandbox.path, "commit", "-am", "repair");
-          }
-          if (operation) {
-            await onRepair?.();
-            for (let count = 0; count < (preset.operationCount ?? 1); count++) {
-              const result = await client.callTool({ name: operation, arguments: preset.operationInputs?.[count] ?? operationArguments });
-              operationResults.push(result);
-              if (preset.expectedOperationErrorAt === count || onAdmission && !preset.allowOperationAfterAdmission) expect(result.isError, JSON.stringify(result)).toBe(true);
-              else if (!checkoutController.signal.aborted) expect(result.isError, JSON.stringify(result)).not.toBe(true);
-            }
-          }
-          if (preset.resolveAfterPush) {
-            await runtime.inbox.ingest("push-before-resolution", "pull_request", { repository: { full_name: "acme/app" }, action: "synchronize", pull_request: pr() });
-            const result = await client.callTool({ name: "resolveReviewThread", arguments: { id: preset.resolveAfterPush, outcome: "fixed" } });
-            expect(result.isError, JSON.stringify(result)).not.toBe(true);
-          }
-        } finally {
-          await client.close();
+    return fixtureSession(options, async prompt => {
+      if (!mcp) throw new Error("Missing repair tools");
+      const client = new Client({ name: "babysitter-test", version: "1" });
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL(mcp.endpoint), {
+          requestInit: { headers: { Authorization: mcp.authorizationHeader } },
+        }),
+      );
+      try {
+        const listedTools = (await client.listTools()).tools;
+        const customCheck = await client.callTool({ name: "internalCheck", arguments: {} });
+        expect(customCheck.isError, JSON.stringify(customCheck)).not.toBe(true);
+        passes.push({
+          tools: listedTools.map((tool) => tool.name),
+          descriptions: Object.fromEntries(listedTools.map((tool) => [tool.name, tool.description])),
+          schemas: Object.fromEntries(listedTools.map((tool) => [tool.name, tool.inputSchema])),
+          prompt,
+          session: threadId,
+          instructions: preset.sandbox || placedSandbox ? "Sandbox Home instructions" : launchedInstructions ?? await readFile(join(workerDirectory!, "AGENTS.md"), "utf8"),
+          runtimeMode,
+          approvalPolicy,
+          install: preset.sandbox || placedSandbox ? undefined : await readFile(join(workerDirectory!, ".git", "vitehub-install.json"), "utf8").catch(() => undefined),
+          environment: options.environment,
+        });
+        if (operation === "commitRepair" && remoteSandbox) {
+          await writeFile(join(remoteSandbox.path, "source.ts"), "export const value = 2\n");
         }
-        await beforeResult?.();
-        finishTurn();
-        return { threadId, turnId: "turn-1" };
-      },
-      events: {
-        async *[Symbol.asyncIterator]() {
-          await turnSent;
-          yield {
-            type: "content.delta",
-            threadId,
-            turnId: "turn-1",
-            payload: {
-              delta: JSON.stringify(preset.result ?? {
-                disposition: "park",
-                text: "Repair checked. Waiting for checks.",
-              }),
-              streamKind: "assistant_text",
-            },
-          };
-          yield {
-            type: "turn.completed",
-            threadId,
-            turnId: "turn-1",
-            payload: { state: "completed", stopReason: "end_turn" },
-          };
-        },
-      },
-    };
+        if (operation === "pushRepair" && remoteSandbox) {
+          await writeFile(join(remoteSandbox.path, "source.ts"), "export const value = 2\n");
+          await git(remoteSandbox.path, "commit", "-am", "repair");
+        }
+        if (operation) {
+          await onRepair?.();
+          for (let count = 0; count < (preset.operationCount ?? 1); count++) {
+            const result = await client.callTool({ name: operation, arguments: preset.operationInputs?.[count] ?? operationArguments });
+            operationResults.push(result);
+            if (preset.expectedOperationErrorAt === count || onAdmission && !preset.allowOperationAfterAdmission) expect(result.isError, JSON.stringify(result)).toBe(true);
+            else if (!checkoutController.signal.aborted) expect(result.isError, JSON.stringify(result)).not.toBe(true);
+          }
+        }
+        if (preset.resolveAfterPush) {
+          await runtime.inbox.ingest("push-before-resolution", "pull_request", { repository: { full_name: "acme/app" }, action: "synchronize", pull_request: pr() });
+          const result = await client.callTool({ name: "resolveReviewThread", arguments: { id: preset.resolveAfterPush, outcome: "fixed" } });
+          expect(result.isError, JSON.stringify(result)).not.toBe(true);
+        }
+      } finally {
+        await client.close();
+      }
+      await beforeResult?.();
+    }, JSON.stringify(preset.result ?? {
+      disposition: "park",
+      text: "Repair checked. Waiting for checks.",
+    }));
   });
   async function reconcile(expectedError?: string) {
     const tracked: Promise<unknown>[] = [];
@@ -647,13 +619,13 @@ describe("Babysitter preset runtime", () => {
       await f.runtime.inbox.seed("acme/app", f.pr());
       await f.runtime.inbox.setMeta("provider-quota-blocked-until", until);
       await f.reconcile();
-      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
       expect(await f.runtime.inbox.get("acme/app", 12)).toMatchObject({ status: "ready", lease: null });
       expect((await f.runtime.inbox.get("acme/app", 12))?.wait).toBeUndefined();
       expect(f.events).toHaveBeenCalledWith("babysitter.provider.quota.host_only", expect.objectContaining({ blocked_until: new Date(until).toISOString() }));
       const now = vi.spyOn(Date, "now").mockReturnValue(until + 1);
       try { await f.reconcile(); } finally { now.mockRestore(); }
-      expect(createProviderRuntime).toHaveBeenCalled();
+      expect(openSession).toHaveBeenCalled();
     } finally { await f.runtime.inbox.close(); }
   });
 
@@ -664,7 +636,7 @@ describe("Babysitter preset runtime", () => {
       await f.runtime.inbox.setMeta("provider-quota-blocked-until", Date.now() + 60 * 60_000);
       await f.reconcile();
       expect(f.command.mock.calls.some(([args]) => args.includes("PATCH"))).toBe(true);
-      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
     } finally { await f.runtime.inbox.close(); }
   });
 
@@ -678,7 +650,7 @@ describe("Babysitter preset runtime", () => {
     });
     try {
       await f.reconcile();
-      expect(createProviderRuntime.mock.calls.length).toBe(0);
+      expect(openSession.mock.calls.length).toBe(0);
       expect(await f.runtime.inbox.get("acme/app", 12)).toMatchObject({ status: "ready", lease: null });
     } finally { await f.runtime.inbox.close(); }
   });
@@ -693,7 +665,7 @@ describe("Babysitter preset runtime", () => {
     try {
       await f.runtime.inbox.setMeta("provider-quota-blocked-until", Date.now() + 60 * 60_000);
       await f.reconcile();
-      expect(createProviderRuntime.mock.calls.length).toBe(1);
+      expect(openSession.mock.calls.length).toBe(1);
     } finally { await f.runtime.inbox.close(); }
   });
 
@@ -708,7 +680,7 @@ describe("Babysitter preset runtime", () => {
     });
     try {
       await f.reconcile();
-      expect(createProviderRuntime.mock.calls.length).toBe(0);
+      expect(openSession.mock.calls.length).toBe(0);
       expect((await f.runtime.inbox.get("acme/app", 12))?.wait?.retryAt).toBe(until);
     } finally { await f.runtime.inbox.close(); }
   });
@@ -719,7 +691,7 @@ describe("Babysitter preset runtime", () => {
     try {
       await f.reconcile();
       expect(f.command.mock.calls.some(([args]) => args.includes("PATCH"))).toBe(true);
-      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
     } finally { await f.runtime.inbox.close(); }
   });
 
@@ -800,7 +772,7 @@ describe("Babysitter preset runtime", () => {
       const waiting = (await f.runtime.inbox.get("acme/app", 12))!;
       await f.runtime.inbox.wake(waiting, "ci-recovery", { recovery: true });
       await f.reconcile();
-      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
       expect((await f.runtime.inbox.get("acme/app", 12))?.lastResult).toContain("Recovered CI is healthy");
       const healthyWait = (await f.runtime.inbox.get("acme/app", 12))!;
       expect(healthyWait.wait?.retryAt).toBeUndefined();
@@ -1249,7 +1221,7 @@ describe("Babysitter preset runtime", () => {
       await f.reconcile();
       const merge = f.command.mock.calls.find(([args]) => args.join(" ").includes("-X PUT"));
       expect(merge?.[0]).toEqual(expect.arrayContaining(["repos/acme/app/pulls/12/merge-async", "commit_title=fix(app): repair the exported value (#12)"]));
-      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
     } finally { await f.runtime.inbox.close(); }
   });
 
@@ -1259,7 +1231,7 @@ describe("Babysitter preset runtime", () => {
       await f.reconcile();
       const merge = f.command.mock.calls.find(([args]) => args.join(" ").includes("-X PUT"));
       expect(merge?.[0]).toEqual(expect.arrayContaining(["repos/acme/app/pulls/12/merge-async", "merge_method=squash", "merge_action=direct_merge", `sha=${"a".repeat(40)}`]));
-      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
       expect((await f.runtime.inbox.get("acme/app", 12))?.status).toBe("terminal");
     } finally { await f.runtime.inbox.close(); }
   });
@@ -1283,7 +1255,7 @@ describe("Babysitter preset runtime", () => {
       const started = Date.now();
       await f.reconcile();
       expect(merged(f)).toBe(false);
-      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
       const waiting = await f.runtime.inbox.get("acme/app", 12);
       expect(waiting?.wait).toMatchObject({ kind: "external", reason: expect.stringContaining("GitHub has reported no check for") });
       expect(waiting!.wait!.retryAt! - started).toBeGreaterThan(55_000);
@@ -1337,7 +1309,7 @@ describe("Babysitter preset runtime", () => {
       expect(mergeCalls()).toHaveLength(1);
       expect(await f.runtime.inbox.directMergeAttempt("acme/app", 12)).toEqual(pending);
       expect((await f.runtime.inbox.get("acme/app", 12))?.checks["check_run:2"]).toMatchObject({ name: "test", status: "in_progress" });
-      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
     } finally { await f.runtime.inbox.close(); vi.useRealTimers(); }
   });
 
@@ -1489,7 +1461,7 @@ describe("Babysitter preset runtime", () => {
     inheritFailure(f, failedLog([" FAIL  test/a.test.ts > adds", "Test Files  1 failed | 3 passed (4)"]), failedLog([" FAIL  test/a.test.ts > adds", "Test Files  1 failed | 9 passed (10)"]));
     try {
       await f.reconcile();
-      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
       const parked = await f.runtime.inbox.get("acme/app", 12);
       expect(parked?.wait?.reason).toBe("unrelated-ci-failure");
       expect(parked?.lastResult).toContain("test fails the same way on main");
@@ -1502,7 +1474,7 @@ describe("Babysitter preset runtime", () => {
     inheritFailure(f, failedLog([" FAIL  test/a.test.ts > adds"]));
     try {
       await f.reconcile();
-      expect(createProviderRuntime).toHaveBeenCalled();
+      expect(openSession).toHaveBeenCalled();
       expect((await f.runtime.inbox.get("acme/app", 12))?.wait?.reason).not.toBe("unrelated-ci-failure");
     } finally { await f.runtime.inbox.close(); }
   });
@@ -1512,7 +1484,7 @@ describe("Babysitter preset runtime", () => {
     inheritFailure(f, failedLog([" FAIL  test/a.test.ts > adds", " FAIL  test/b.test.ts > new"]), failedLog([" FAIL  test/a.test.ts > adds"]));
     try {
       await f.reconcile();
-      expect(createProviderRuntime).toHaveBeenCalled();
+      expect(openSession).toHaveBeenCalled();
       expect((await f.runtime.inbox.get("acme/app", 12))?.wait?.reason).not.toBe("unrelated-ci-failure");
     } finally { await f.runtime.inbox.close(); }
   });
@@ -1524,7 +1496,7 @@ describe("Babysitter preset runtime", () => {
       await f.reconcile();
       const merge = f.command.mock.calls.find(([args]) => args.join(" ").includes("-X PUT"));
       expect(merge?.[0]).toEqual(expect.arrayContaining(["repos/acme/app/pulls/12/merge-async", "bypass_rules=true", `sha=${"a".repeat(40)}`]));
-      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
       expect((await f.runtime.inbox.get("acme/app", 12))?.status).toBe("terminal");
       expect(await f.runtime.inbox.meta("inherited-merge-proof:acme/app#12")).toMatchObject({ head: "a".repeat(40), base: "c".repeat(40), checks: ["test"], checkIds: [1] });
     } finally { await f.runtime.inbox.close(); }
@@ -1585,7 +1557,7 @@ describe("Babysitter preset runtime", () => {
     try {
       await f.reconcile();
       expect(ready).toHaveBeenCalled();
-      expect(createProviderRuntime).toHaveBeenCalled();
+      expect(openSession).toHaveBeenCalled();
       expect((await f.runtime.inbox.get("acme/app", 12))?.wait).toBeDefined();
       const calls = ready.mock.calls.length;
       await f.runtime.inbox.ingest("readiness-check-completed", "check_run", {
@@ -1613,7 +1585,7 @@ describe("Babysitter preset runtime", () => {
       expect(await f.runtime.inbox.directMergeAttempt("acme/app", 12)).toBeUndefined();
       expect(f.command.mock.calls.filter(([args]) => args.includes("PUT"))).toHaveLength(1);
       expect(f.command.mock.calls.some(([args]) => args.includes(`repos/acme/app/pulls/12/merge-async/${uuid}`))).toBe(true);
-      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
     } finally { await f.runtime.inbox.close(); }
   });
 
@@ -1646,7 +1618,7 @@ describe("Babysitter preset runtime", () => {
       vi.setSystemTime(started + 31 * 60_000 + 2 * 60 * 60_000 + 1);
       await f.reconcile();
       expect(requests()).toBe(polled + 1);
-      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
     } finally { vi.useRealTimers(); await f.runtime.inbox.close(); }
   });
 
@@ -1691,7 +1663,7 @@ describe("Babysitter preset runtime", () => {
       vi.setSystemTime(Date.now() + 31_000);
       await f.reconcile();
       expect(await f.runtime.inbox.directMergeAttempt("acme/app", 12)).toMatchObject({ enqueued: true });
-      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
       expect(f.command.mock.calls.filter(([args]) => args.includes("PUT"))).toHaveLength(1);
     } finally { vi.useRealTimers(); await f.runtime.inbox.close(); }
   });
@@ -1723,7 +1695,7 @@ describe("Babysitter preset runtime", () => {
       if (definitive) expect(await f.runtime.inbox.directMergeAttempt("acme/app", 12)).toBeUndefined();
       else expect(await f.runtime.inbox.directMergeAttempt("acme/app", 12)).toMatchObject({ enqueued: true });
       expect((await f.runtime.inbox.get("acme/app", 12))?.status).toBe(outcome === "merged" || outcome === "closed" ? "terminal" : definitive ? "ready" : "waiting");
-      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
       expect(f.command.mock.calls.filter(([args]) => args.includes("PUT"))).toHaveLength(1);
     } finally { vi.useRealTimers(); await f.runtime.inbox.close(); }
   });
@@ -1745,7 +1717,7 @@ describe("Babysitter preset runtime", () => {
       await f.reconcile();
       expect(await f.runtime.inbox.directMergeAttempt("acme/app", 12)).toBeDefined();
       expect((await f.runtime.inbox.get("acme/app", 12))?.status).toBe("waiting");
-      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
     } finally { vi.useRealTimers(); await f.runtime.inbox.close(); }
   });
 
@@ -1761,7 +1733,7 @@ describe("Babysitter preset runtime", () => {
     });
     try {
       await f.reconcile();
-      expect(createProviderRuntime.mock.calls.length).toBe(0);
+      expect(openSession.mock.calls.length).toBe(0);
       const current = await f.runtime.inbox.get("acme/app", 12);
       expect(current?.status).toBe("waiting");
       expect(current?.lease).toBeNull();
@@ -1770,7 +1742,7 @@ describe("Babysitter preset runtime", () => {
       uncertain = false;
       vi.setSystemTime(Date.now() + 121_000);
       await f.reconcile();
-      expect(createProviderRuntime.mock.calls.length).toBeGreaterThan(0);
+      expect(openSession.mock.calls.length).toBeGreaterThan(0);
     } finally { vi.useRealTimers(); await f.runtime.inbox.close(); }
   });
 
@@ -1791,11 +1763,11 @@ describe("Babysitter preset runtime", () => {
       for (let minutes = 2; minutes < 10; minutes += 2) {
         vi.setSystemTime(started + minutes * 60_000 + 1);
         await f.reconcile();
-        expect(createProviderRuntime).not.toHaveBeenCalled();
+        expect(openSession).not.toHaveBeenCalled();
       }
       vi.setSystemTime(started + 10 * 60_000 + 1);
       await f.reconcile();
-      expect(createProviderRuntime).toHaveBeenCalled();
+      expect(openSession).toHaveBeenCalled();
       expect(f.events.mock.calls.some(([name]) => name === "babysitter.mergeability.unknown_proceeding")).toBe(true);
     } finally { vi.useRealTimers(); await f.runtime.inbox.close(); }
   });
@@ -1986,7 +1958,7 @@ describe("Babysitter preset runtime", () => {
     });
     try {
       await f.reconcile();
-      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
       expect(await f.runtime.inbox.directMergeAttempt("acme/app", 12)).toBeDefined();
       expect((await f.runtime.inbox.get("acme/app", 12))?.status).not.toBe("terminal");
       expect((await f.runtime.inbox.get("acme/app", 12))?.lease).toBeNull();
@@ -2049,7 +2021,7 @@ describe("Babysitter preset runtime", () => {
     try {
       await f.reconcile();
       expect(f.command.mock.calls.some(([args]) => args.join(" ").includes("-X PUT"))).toBe(false);
-      expect(createProviderRuntime).toHaveBeenCalled();
+      expect(openSession).toHaveBeenCalled();
     } finally { await f.runtime.inbox.close(); }
   });
 
@@ -3004,7 +2976,7 @@ describe("Babysitter preset runtime", () => {
     try {
       await f.reconcile();
       expect(updates()).toHaveLength(1);
-      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
       expect(f.events).toHaveBeenCalledWith("babysitter.wait.kept", expect.objectContaining({ reason: "cancelled-check-retest" }));
       accepting = false;
       await f.runtime.inbox.ingest("same-head-feedback", "issue_comment", {
@@ -3058,7 +3030,7 @@ describe("Babysitter preset runtime", () => {
       }
       await f.reconcile();
       expect(updates()).toHaveLength(1);
-      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
       expect(f.events).toHaveBeenCalledWith("babysitter.wait.kept", expect.objectContaining({ reason: "retest-on-current-base" }));
       expect(f.events).not.toHaveBeenCalledWith("babysitter.wait.kept", expect.objectContaining({ reason: "deferred:running checks" }));
     } finally { await f.runtime.inbox.close(); }
@@ -3646,7 +3618,7 @@ describe("Babysitter preset runtime", () => {
       await f.reconcile();
       const patch = f.command.mock.calls.find(([args]) => args.includes("PATCH"));
       expect(patch?.[0]).toEqual(expect.arrayContaining(["repos/acme/app/pulls/12", "base=main"]));
-      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
     } finally { await f.runtime.inbox.close(); }
   });
 
@@ -3656,7 +3628,7 @@ describe("Babysitter preset runtime", () => {
     try {
       await f.reconcile();
       expect(f.command.mock.calls.some(([args]) => args.includes("PATCH"))).toBe(false);
-      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
     } finally { await f.runtime.inbox.close(); }
   });
 
@@ -3666,7 +3638,7 @@ describe("Babysitter preset runtime", () => {
     try {
       await f.reconcile();
       expect(f.command.mock.calls.some(([args]) => args.includes("PATCH"))).toBe(false);
-      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
       const snapshot = await f.runtime.inbox.get("acme/app", 12);
       expect(snapshot?.wait).toMatchObject({ kind: "external", reason: "native-stack-trunk" });
       expect(snapshot?.lastResult).toContain("rebase this stack onto main");
@@ -3679,7 +3651,7 @@ describe("Babysitter preset runtime", () => {
     try {
       await f.reconcile();
       expect(f.command.mock.calls.some(([args]) => args.includes("PATCH"))).toBe(false);
-      expect(createProviderRuntime).toHaveBeenCalled();
+      expect(openSession).toHaveBeenCalled();
     } finally { await f.runtime.inbox.close(); }
   });
 
@@ -3735,11 +3707,11 @@ describe("Babysitter preset runtime", () => {
   it("ends a pass that keeps running after its repair push and parks on the pushed head", async () => {
     const f = await fixture(false, false, { postPushGraceMs: 10 });
     f.choose("pushRepair");
-    const implementation = createProviderRuntime.getMockImplementation()!;
-    createProviderRuntime.mockImplementation(async (...args: unknown[]) => {
+    const implementation = openSession.getMockImplementation()!;
+    openSession.mockImplementation(async (...args: unknown[]) => {
       const runtime = await implementation(...args);
-      const sendTurn = runtime.sendTurn;
-      return { ...runtime, sendTurn: async (input: unknown) => { await sendTurn(input); return await new Promise(() => {}); } };
+      const start = runtime.start;
+      return { ...runtime, start: async (input: unknown) => { await start(input); return await new Promise(() => {}); } };
     });
     try {
       await f.reconcile();
@@ -3753,16 +3725,14 @@ describe("Babysitter preset runtime", () => {
 
   it("opens the provider cooldown on the first rate limit with providerRetries 0 and gives back the daily pass", async () => {
     const f = await fixture(false, false, { providerRetryDelayMs: 1, options: { providerRetries: 0 } });
-    const provider = createProviderRuntime.getMockImplementation()!;
-    createProviderRuntime.mockImplementation(async (...args: unknown[]) => {
+    const provider = openSession.getMockImplementation()!;
+    openSession.mockImplementation(async (...args: unknown[]) => {
       const runtime = await provider(...args);
-      return { ...runtime, sendTurn: async () => ({ turnId: "quota-turn" }), events: { async *[Symbol.asyncIterator]() {
-        yield { type: "turn.completed", turnId: "quota-turn", payload: { state: "failed", errorMessage: "429 Too Many Requests" } };
-      } } };
+      return { ...runtime, start: async () => quotaTurn("429 Too Many Requests") };
     });
     try {
       await f.reconcile();
-      expect(createProviderRuntime).toHaveBeenCalledOnce();
+      expect(openSession).toHaveBeenCalledOnce();
       expect(await f.runtime.inbox.metaNumber("provider-quota-blocked-until")).toBeGreaterThan(Date.now());
       expect((await f.runtime.inbox.get("acme/app", 12))?.dailyPassBudget?.passes).toEqual([]);
       expect(f.events).toHaveBeenCalledWith("babysitter.daily_pass_budget.released", expect.objectContaining({ reason: expect.stringContaining("429") }));
@@ -3774,17 +3744,15 @@ describe("Babysitter preset runtime", () => {
     "You’ve hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at Nov 2nd, 2026 7:49 AM.",
   ])("retries a provider quota failure, then resumes after the cooldown: %s", async (message) => {
     const f = await fixture(false, false, { providerRetryDelayMs: 1 });
-    const provider = createProviderRuntime.getMockImplementation()!;
-    createProviderRuntime.mockImplementation(async (...args: unknown[]) => {
+    const provider = openSession.getMockImplementation()!;
+    openSession.mockImplementation(async (...args: unknown[]) => {
       const runtime = await provider(...args);
-      return { ...runtime, sendTurn: async () => ({ turnId: "quota-turn" }), events: { async *[Symbol.asyncIterator]() {
-        yield { type: "turn.completed", turnId: "quota-turn", payload: { state: "failed", errorMessage: message } };
-      } } };
+      return { ...runtime, start: async () => quotaTurn(message) };
     });
     try {
       const startedAt = Date.now();
       await f.reconcile();
-      expect(createProviderRuntime).toHaveBeenCalledTimes(4);
+      expect(openSession).toHaveBeenCalledTimes(4);
       const blockedUntil = (await f.runtime.inbox.metaNumber("provider-quota-blocked-until"))!;
       expect(blockedUntil).toBeGreaterThanOrEqual(startedAt + 5 * 60_000);
       expect(blockedUntil).toBeLessThan(Date.now() + 5 * 60_000 + 1000);
@@ -3795,14 +3763,14 @@ describe("Babysitter preset runtime", () => {
       expect(f.events).toHaveBeenCalledWith("babysitter.owner.deferred", expect.objectContaining({ reason: "provider-rate-limit" }));
       await f.runtime.inbox.ingest("new-feedback", "issue_comment", { repository: { full_name: "acme/app" }, action: "created",
         issue: { number: 12, pull_request: {} }, comment: { id: 9, body: "Please fix", user: { login: "human", type: "User" } } });
-      createProviderRuntime.mockClear();
+      openSession.mockClear();
       await f.reconcile().catch(() => {});
-      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
       const clock = vi.spyOn(Date, "now").mockReturnValue(blockedUntil + 1);
       try {
-        createProviderRuntime.mockImplementation(provider);
+        openSession.mockImplementation(provider);
         await f.reconcile();
-        expect(createProviderRuntime).toHaveBeenCalledOnce();
+        expect(openSession).toHaveBeenCalledOnce();
         expect(f.passes).toHaveLength(1);
       } finally { clock.mockRestore(); }
     } finally { await f.runtime.inbox.close(); }
@@ -3814,22 +3782,22 @@ describe("Babysitter preset runtime", () => {
     agentDiagnostics.AGENT_R0725({ message: "Invalid usage limit configuration." }),
   ])("keeps internal failures out of provider quota recovery: %s", async (error) => {
     const f = await fixture(false, false, { providerRetryDelayMs: 1 });
-    const provider = createProviderRuntime.getMockImplementation()!;
-    createProviderRuntime.mockImplementation(async () => { throw error });
+    const provider = openSession.getMockImplementation()!;
+    openSession.mockImplementation(async () => { throw error });
     try {
       await f.reconcile("babysitter.owner.failed");
-      expect(createProviderRuntime).toHaveBeenCalledOnce();
+      expect(openSession).toHaveBeenCalledOnce();
       expect(await f.runtime.inbox.metaNumber("provider-quota-blocked-until")).toBeUndefined();
       expect(await f.runtime.inbox.metaNumber("provider-quota-strikes")).toBeUndefined();
       const failed = (await f.runtime.inbox.get("acme/app", 12))!;
       expect(failed.progressBudget?.count).toBe(1);
-      createProviderRuntime.mockImplementation(provider);
-      createProviderRuntime.mockClear();
+      openSession.mockImplementation(provider);
+      openSession.mockClear();
       f.errors.mockClear();
       await f.runtime.inbox.ingest("retry-feedback", "issue_comment", { repository: { full_name: "acme/app" }, action: "created",
         issue: { number: 12, pull_request: {} }, comment: { id: 9, body: "Please retry", user: { login: "human", type: "User" } } });
       await f.reconcile();
-      expect(createProviderRuntime).toHaveBeenCalledOnce();
+      expect(openSession).toHaveBeenCalledOnce();
       expect(f.passes).toHaveLength(1);
     } finally { await f.runtime.inbox.close(); }
   });
@@ -3848,7 +3816,7 @@ describe("Babysitter preset runtime", () => {
     try {
       await f.reconcile();
       await f.reconcile();
-      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
       expect(await f.runtime.inbox.get("acme/app", 12)).toBeUndefined();
       expect(skips()).toHaveLength(1);
       expect(await f.runtime.inbox.meta("admission-skipped")).toMatchObject({ reason: "tmp-space-low", detail: "100 MiB free" });
@@ -3858,7 +3826,7 @@ describe("Babysitter preset runtime", () => {
       expect(skips()[1]![1]).toMatchObject({ trigger: "test", reason: "token-budget-hourly" });
       decision = { accepting: true };
       await f.reconcile();
-      expect(createProviderRuntime).toHaveBeenCalled();
+      expect(openSession).toHaveBeenCalled();
     } finally { await f.runtime.inbox.close(); }
   });
 
@@ -3869,7 +3837,7 @@ describe("Babysitter preset runtime", () => {
     try {
       await f.reconcile();
       await f.reconcile();
-      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
       expect(finished()).toEqual(["admission-paused"]);
       const released = await f.runtime.inbox.get("acme/app", 12);
       expect(released?.lease).toBeNull();
@@ -3882,7 +3850,7 @@ describe("Babysitter preset runtime", () => {
         comment: { id: 70, body: "Please also cover the empty case", user: { login: "developer", type: "User" } },
       });
       await f.reconcile();
-      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
       expect((await f.runtime.inbox.get("acme/app", 12))?.wait?.defer).toBe("checks");
       decision = { accepting: false, hostOnly: false, reason: "token-budget-hourly" };
       await f.runtime.inbox.ingest("comment-2", "issue_comment", {
@@ -4322,12 +4290,12 @@ describe("Babysitter preset runtime", () => {
       });
       return head;
     });
-    const implementation = createProviderRuntime.getMockImplementation()!;
-    createProviderRuntime.mockImplementation(async (...args: unknown[]) => {
+    const implementation = openSession.getMockImplementation()!;
+    openSession.mockImplementation(async (...args: unknown[]) => {
       const runtime = await implementation(...args);
-      const sendTurn = runtime.sendTurn;
-      return { ...runtime, sendTurn: async (input: unknown) => {
-        await sendTurn(input); accepting = false; throw agentDiagnostics.AGENT_R0726({ message: "429 Too Many Requests" });
+      const start = runtime.start;
+      return { ...runtime, start: async (input: unknown) => {
+        await start(input); accepting = false; throw agentDiagnostics.AGENT_R0726({ message: "429 Too Many Requests" });
       } };
     });
     try {
@@ -4338,7 +4306,7 @@ describe("Babysitter preset runtime", () => {
       expect(current.wait?.headSha).toBe("d".repeat(40));
       expect(current.wait?.retryAt).toBe(retryAt);
       expect(current.lastResult).toContain("host admission");
-      expect(createProviderRuntime).toHaveBeenCalledOnce();
+      expect(openSession).toHaveBeenCalledOnce();
     } finally { await f.runtime.inbox.close(); }
   });
 
@@ -4730,7 +4698,7 @@ describe("Babysitter preset runtime", () => {
       });
       try {
         await f.reconcile();
-        expect(createProviderRuntime).not.toHaveBeenCalled();
+        expect(openSession).not.toHaveBeenCalled();
         expect(f.passes).toHaveLength(0);
         expect(prepareGitHubRepairBase).toHaveBeenCalledOnce();
         const [directory] = f.prepare.mock.calls[0]!;
@@ -5246,7 +5214,7 @@ describe("Babysitter preset runtime", () => {
     expect(f.passes[0]?.instructions).not.toContain("{{{ instructions }}}");
     expect(f.passes[0]?.instructions).toContain("After pushing, resolve the review threads that push fixes, then stop");
     expect(f.passes[0]?.descriptions.pushRepair).toContain("resolve any review threads fixed by the push before ending the pass");
-    const environment = createProviderRuntime.mock.calls[0]?.[0].environment;
+    const environment = openSession.mock.calls[0]?.[0].environment;
     expect(environment).not.toHaveProperty("GH_TOKEN");
     expect(environment).not.toHaveProperty("GITHUB_TOKEN");
     expect(environment).not.toHaveProperty("GIT_CONFIG_KEY_0");

@@ -13,8 +13,8 @@ packages:
   - "templates/vite/*"
 catalog:
   "@cloudflare/vitest-plugin": ^1.11.3
-  "@t3tools/provider-runtime": https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@47241c1
   "@types/proper-lockfile": 4.1.4
+  ai-harnesses: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@6d79cc5
   forges: 0.4.1
   proper-lockfile: 4.1.2
   comark-chat: 0.14.6
@@ -30,8 +30,6 @@ supportedArchitectures:
 catalogMode: prefer
 linkWorkspacePackages: true
 preferWorkspacePackages: true
-# `@t3tools/provider-runtime` declares `@t3tools/contracts` by tarball URL.
-blockExoticSubdeps: false
 
 # pnpm 10 skipped these build scripts, and nothing depends on them running.
 allowBuilds:
@@ -281,6 +279,7 @@ overrides:
   workflow: catalog:workflow
 
 patchedDependencies:
+  ai-harnesses@0.0.0: patches/ai-harnesses@0.0.0.patch
   "comark-ui@0.14.6": patches/comark-ui@0.14.6.patch
   # @netlify/blobs reads NODE_ENV when Deno imports it, so a Deno app without --allow-env throws.
   # Remove when @netlify/blobs releases a fix (https://github.com/netlify/primitives/issues/858).

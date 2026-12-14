@@ -184,7 +184,7 @@ function testTelegram(adapter: Adapter, messages?: TelegramChannelOptions["messa
   return telegram({ adapter: () => adapter, ...(messages !== undefined && { messages }), webhooks: { secret: false } })
 }
 
-const optionalAgentRuntimeExternals = ["@anthropic-ai/claude-agent-sdk", "bufferutil", "utf-8-validate", "zlib-sync"]
+const optionalAgentRuntimeExternals = ["@anthropic-ai/claude-agent-sdk", "@cursor/sdk", "bufferutil", "utf-8-validate", "zlib-sync"]
 
 const rolldownExternalCases = [
   { name: "array", external: ["existing", () => true, /^node:/], expected: ["existing", /^node:/] },
@@ -706,7 +706,7 @@ describe("agent Vite plugin", () => {
       : undefined
 
     expect(result ? mergeConfig(environment, result).resolve.noExternal : undefined).toEqual(
-      noExternal === true ? true : [...new Set([...(noExternal === undefined ? [] : Array.isArray(noExternal) ? noExternal : [noExternal]), "@vite-hub/agent", "@vite-hub/channels", "@t3tools/provider-runtime"])],
+      noExternal === true ? true : [...new Set([...(noExternal === undefined ? [] : Array.isArray(noExternal) ? noExternal : [noExternal]), "@vite-hub/agent", "@vite-hub/channels", "ai-harnesses"])],
     )
   })
 
@@ -718,7 +718,7 @@ describe("agent Vite plugin", () => {
       await writeFile(join(root, "server", "agents", "support.ts"), "export default {}\n", "utf8")
       await writeFile(
         join(root, "server.ts"),
-        'export { createProviderRuntime } from "@t3tools/provider-runtime"\n',
+        'export { getHarness } from "ai-harnesses"\n',
         "utf8",
       )
 
@@ -739,8 +739,8 @@ describe("agent Vite plugin", () => {
           .filter(path => /\.[cm]?js$/.test(path))
           .map(path => readFile(join(outDir, path), "utf8")),
       )).join("\n")
-      expect(output).toContain("createProviderRuntime")
-      expect(output).not.toMatch(/\bfrom\s*["']@t3tools\/provider-runtime["']/)
+      expect(output).toContain("getHarness")
+      expect(output).not.toMatch(/\bfrom\s*["']ai-harnesses["']/)
     } finally {
       await rm(root, { force: true, recursive: true })
     }
@@ -1276,7 +1276,7 @@ describe("agent Vite plugin", () => {
       expect(resolveProviderRuntimePackages).toHaveBeenCalledWith({ rootDir: root })
       expect(packages).toEqual([
         { includePeerDependencies: true, name: "@ai-sdk/mcp", optional: true },
-        { includePeerDependencies: true, name: "@t3tools/provider-runtime", optional: true },
+        { includePeerDependencies: true, name: "@cursor/sdk", optional: true },
         { name: "@openai/codex", resolveFrom: join(root, "package.json") },
         { name: platformPackage, resolveFrom: join(codexPackageDir, "package.json") },
       ])
@@ -1639,7 +1639,7 @@ describe("agent Vite plugin", () => {
     expect((result as { nitro?: unknown } | undefined)?.nitro).toBeUndefined()
   })
 
-  it("inlines Agent runtimes in Nitro output", async () => {
+  it("preserves the app’s Nitro noExternals and externalizes optional packages", async () => {
     const plugin = hubAgent()
     const result = await resolveAgentViteConfig(plugin, {
       [VITEHUB_NITRO_CONFIG_CONTEXT]: true,
@@ -1648,7 +1648,7 @@ describe("agent Vite plugin", () => {
 
     expect(result).toMatchObject({
       nitro: {
-        noExternals: [/existing/, "@t3tools/provider-runtime", "effect", "@effect/platform-node", "@effect/platform-node-shared"],
+        noExternals: [/existing/],
         rollupConfig: {
           external: optionalAgentRuntimeExternals,
         },

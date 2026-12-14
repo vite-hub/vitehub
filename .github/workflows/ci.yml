@@ -639,7 +639,7 @@ jobs:
             echo "::error::Expected codex-cli $CODEX_VERSION on PATH, found: $actual"
             exit 1
           fi
-          vp test run test/emulate-codex.test.ts
+          vp test run test/emulate-codex.test.ts test/native-codex.test.ts --maxWorkers=1
 
   # Consumer contracts run on push, and on pull requests that change the Nuxt
   # primitives harness or a package that it packs. Shard 1/3 took a median of

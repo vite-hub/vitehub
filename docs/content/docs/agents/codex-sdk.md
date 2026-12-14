@@ -14,7 +14,7 @@ Install `@openai/codex`, set `driver: codexDriver()` in an Agent Definition file
 
 The [Codex SDK](https://learn.chatgpt.com/docs/codex-sdk) (`@openai/codex-sdk`) is OpenAI's TypeScript library to start, continue, and resume local Codex threads. The [Codex app server](https://learn.chatgpt.com/docs/app-server) is a JSON-RPC interface for deeper integrations: auth, history, approvals, and streamed events.
 
-ViteHub does not use `@openai/codex-sdk`. `codexDriver()` starts the Codex CLI from `@openai/codex` and talks to its app server through T3 Code's provider runtime, so you write no process, thread, or event code. ViteHub turns Codex text, reasoning, tool calls, approvals, usage, and errors into Invocation events.
+ViteHub does not use `@openai/codex-sdk`. `codexDriver()` starts the Codex CLI from `@openai/codex` and talks to its app server through [ai-harnesses](https://github.com/onmax/ai-harnesses), so you write no process, thread, or event code. ViteHub turns Codex text, reasoning, tool calls, approvals, usage, and errors into Invocation events.
 
 ## Set up Codex
 
