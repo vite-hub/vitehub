@@ -239,6 +239,27 @@ describe("composer mentions", () => {
     expect(field.element).toHaveProperty("value", "@be");
   });
 
+  it("lets a parent keep a draft on Escape and add an action after the row controls", async () => {
+    const wrapper = keep(mount(CommentComposer, {
+      props: {
+        attachLabel: "Add images", autofocus: false, bubbleEscape: true, label: "Page note", layout: "row",
+        maxlength: 4000, modelValue: "Keep me", submitLabel: "Send note", submitTitle: "Send note (Enter)",
+      },
+      slots: { actions: () => h("button", { "aria-label": "Close", type: "button" }) },
+    }));
+    expect(wrapper.get("[data-slot=prompt-input-toolbar]").findAll("button, textarea").map((el) => el.attributes("aria-label"))).toEqual(["Add images", "Page note", "Send note", "Close"]);
+    expect(wrapper.get("[data-slot=prompt-input-attach] svg path").attributes("d")).toMatch(/^M13 13v6/);
+    expect(wrapper.get("[data-slot=prompt-input-submit] svg path").attributes("d")).toMatch(/^m11 6.757/);
+    expect(wrapper.get("textarea").attributes("maxlength")).toBe("4000");
+    expect(wrapper.get("[data-slot=prompt-input-submit]").attributes("title")).toBe("Send note (Enter)");
+    const escape = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Escape" });
+    wrapper.get("textarea").element.dispatchEvent(escape);
+    await flushPromises();
+    expect(escape.defaultPrevented).toBe(false);
+    expect(wrapper.get("[data-slot=comment-composer-status]").text()).toBe("");
+    expect(wrapper.emitted("cancel")).toBeUndefined();
+  });
+
   it("warns again on Esc after the files change, and discards only on an Esc right after a warning", async () => {
     const file = new File(["png"], "shot.png", { type: "image/png" });
     const wrapper = keep(mount(CommentComposer, { attachTo: document.body, global, props: { autofocus: false, attachments: true, files: [], modelValue: "Half a thought" } }));
@@ -407,6 +428,15 @@ describe("composer mentions", () => {
 });
 
 describe("composer attachments", () => {
+  it("opens a picture with the parent viewer from the shared stack", async () => {
+    const previewImage = vi.fn();
+    const files = [new File(["png"], "photo.png", { type: "image/png" })];
+    const wrapper = keep(mount(CommentComposer, { global, props: { autofocus: false, files, previewImage } }));
+    const preview = wrapper.get('[aria-label="Preview photo.png"]');
+    await preview.trigger("click");
+    expect(previewImage).toHaveBeenCalledWith(preview.get("img").element, "photo.png");
+  });
+
   const shot = new File(["png"], "shot.png", { type: "image/png" });
   const notes = new File(["text"], "notes.txt", { type: "text/plain" });
 
@@ -1498,16 +1528,28 @@ describe("composer layout", () => {
       return Math.max(1, Math.ceil((this.value.length * 10) / width)) * 21 + 7;
     });
     const wrapper = keep(mount(CommentComposer, { attachTo: document.body, global, props: { autofocus: false, guard: false, layout: "row", size: "sm" } }));
-    Object.assign(wrapper.get("textarea").element.style, { lineHeight: "21px", paddingBottom: "3.5px", paddingTop: "3.5px" });
+    const field = wrapper.get("textarea").element;
+    Object.assign(field.style, { lineHeight: "21px", paddingBottom: "3.5px", paddingTop: "3.5px" });
+    const controls = () => wrapper.get("[data-slot=prompt-input-toolbar]").findAll("button, textarea").map((control) => control.attributes("data-slot"));
+    const oneLine = ["prompt-input-attach", "prompt-input-textarea", "prompt-input-submit"];
     const multiline = async (length: number) => {
       await wrapper.setProps({ modelValue: "a".repeat(length) });
       return wrapper.get("[data-slot=comment-composer]").attributes("data-multiline") === "true";
     };
 
     expect(await multiline(20)).toBe(false);
+    expect(controls()).toEqual(oneLine);
+    field.focus();
     expect(await multiline(25)).toBe(true);
+    expect(controls()).toEqual(["prompt-input-textarea", "prompt-input-attach", "prompt-input-submit"]);
+    expect(wrapper.get("textarea").element).toBe(field);
+    expect(document.activeElement).toBe(field);
     expect(await multiline(24)).toBe(true);
+    wrapper.get<HTMLButtonElement>("[data-slot=prompt-input-attach]").element.focus();
     expect(await multiline(22)).toBe(false);
+    await flushPromises();
+    expect(controls()).toEqual(oneLine);
+    expect(document.activeElement).toBe(wrapper.get("[data-slot=prompt-input-attach]").element);
     expect(await multiline(0)).toBe(false);
     await wrapper.setProps({ layout: "box", modelValue: "a".repeat(80) });
     expect(wrapper.get("[data-slot=comment-composer]").attributes("data-multiline")).toBeUndefined();
