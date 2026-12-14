@@ -161,7 +161,7 @@ function move(index: number, step: number) {
 }
 
 .agent-line.is-lit {
-  background: var(--vh-line-mark);
+  background: var(--ui-bg-elevated);
   box-shadow: inset 2px 0 0 var(--ui-text-highlighted);
 }
 
