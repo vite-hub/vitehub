@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { defineSource, files } from "@vite-hub/source"
 import type { ContentFile, ContentPlugin } from "comark-content"
+import json from "comark-content/plugins/json"
 import type { Plugin as RolldownPlugin } from "vite/rolldown"
 
 import { buildContentSnapshots, defineContent, registerContentSnapshots } from "../src/index.ts"
@@ -51,6 +52,29 @@ afterEach(() => {
 })
 
 describe("Content snapshots", () => {
+  it("keeps frontmatter keys in the manifest and document shards", async () => {
+    const entries = { "guide.md": "---\nprototype: V2\nconstructor: guide\n---\n# Guide\n" }
+    const snapshot = await snapshotOf(entries)
+    registerContentSnapshots({ docs: served(snapshot) })
+    const content = defineContent({ sources: { docs: files(entries) } })
+    const expected = { prototype: "V2", constructor: "guide" }
+
+    expect((await content.list("docs"))[0]?.data).toMatchObject(expected)
+    expect((await content.get("/guide"))?.data).toMatchObject(expected)
+  })
+
+  it("serves a JSON document whose data is a primitive", async () => {
+    const entries = { "count.json": "42" }
+    const live = defineContent({ plugins: [json()], sources: { docs: files(entries) } })
+    const { snapshots } = await buildContentSnapshots(defineContent({ plugins: [json()], sources: { docs: files(entries) } }))
+    registerContentSnapshots({ docs: served(snapshots.docs!) })
+    const content = defineContent({ plugins: [json()], sources: { docs: files(entries) } })
+
+    expect((await live.get("/count"))?.data).toBe(42)
+    expect(await content.get("/count")).toEqual(await live.get("/count"))
+    expect((await content.list("docs")).map(item => [item.path, item.data])).toEqual([["/count", 42]])
+  })
+
   it("serves a files() Source from its build-time snapshot without parsing Markdown", async () => {
     const live = defineContent({ sources: { docs: files(docs) } })
     const snapshot = await snapshotOf(docs)

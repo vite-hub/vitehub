@@ -1,9 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs"
-import { readdir, readFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { reportViteHubHint, startViteHubHints } from "@vite-hub/internal/hints"
-import { invariantError } from "@vite-hub/internal/invariant"
 import { dirname, join, posix, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -24,7 +22,6 @@ import {
 } from "@nuxt/kit"
 import { findContentEntry } from "@vite-hub/source/vite"
 import { vitehubTheme } from "./vitehub-theme.ts"
-import { sizeOf } from "comark-zoom/size"
 import { defu } from "defu"
 import { formatDiagnostic } from "nostics"
 import { addRoute, createRouter, findAllRoutes, routeToRegExp } from "rou3"
@@ -44,6 +41,8 @@ import { docsContentSource, docsReportDetails, docsReportUrl } from "./agent-cop
 import { docsMount, replacesDocsPage } from "./page.ts"
 import { docsRedirectError, docsRedirectProblems, docsRedirects, docsServerRoutes, type DocsRouteRule, type DocsServerRoute } from "./redirects.ts"
 import { comarkStylesheets, extractDocsContentClasses, kitStylesheet } from "./docs-styles.ts"
+import { stylesheet } from "./package-stylesheet.ts"
+import { publicImageSizes } from "./public-image-sizes.ts"
 import { docsErrorDiagnostics } from "./error-diagnostics.ts"
 import { docsSeoError, docsSeoHints, docsSeoProblems, docsSitemapPaths, readDocsSeoPage, type DocsSeoPage } from "./seo-audit.ts"
 import { docsAppConfigUi, docsThemeAdditions, docsThemeScope, docsUi, type DocsThemeUi } from "./theme.ts"
@@ -54,7 +53,6 @@ import type { Nuxt, PublicRuntimeConfig } from "nuxt/schema"
 
 import type { DocsContentSnapshot, DocsSourceInput } from "./manifest.ts"
 import type { DocsSectionFile } from "./schema.ts"
-import type { DocsImageSizes } from "./markdown.ts"
 import type { DocsManifest, DocsPage } from "./types.ts"
 
 export type { DocsThemeScope } from "./theme.ts"
@@ -1148,22 +1146,6 @@ function setDocsHead(head: Nuxt["options"]["app"]["head"], siteName: string): vo
   head.titleTemplate ??= `%s · ${siteName}`
 }
 
-const pictures = /\.(?:avif|gif|jpe?g|png|svg|webp)$/i
-
-async function publicImageSizes(dirs: string[]): Promise<DocsImageSizes> {
-  const sizes: Record<string, [number, number]> = {}
-  for (const dir of dirs) {
-    if (!existsSync(dir)) continue
-    for (const file of await readdir(dir, { recursive: true })) {
-      const path = encodeURI(`/${file.split(sep).join("/")}`)
-      if (!pictures.test(file) || sizes[path]) continue
-      const size = await sizeOf(await readFile(join(dir, file)))
-      if (size) sizes[path] = [size.width, size.height]
-    }
-  }
-  return sizes
-}
-
 function hasAppComponent(srcDirs: string[], extensions: string[]): boolean {
   return srcDirs.some(dir => ["app", "App"].some(name => extensions.some(extension => existsSync(join(dir, `${name}${extension}`)))))
 }
@@ -1211,16 +1193,6 @@ function optionalKatexPlugin() {
       return null
     },
   }
-}
-
-function stylesheet(name: string): string {
-  let root = dirname(fileURLToPath(import.meta.resolve(name)))
-  while (!existsSync(join(root, "package.json")) || JSON.parse(readFileSync(join(root, "package.json"), "utf8")).name !== name) {
-    if (dirname(root) === root) throw invariantError(`a resolved package has a package.json above its entry, but ${name} has none`)
-    root = dirname(root)
-  }
-  const { exports } = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { exports: { ".": { style: string } } }
-  return join(root, exports["."].style)
 }
 
 function docsLogo(logo: DocsSiteOptions["logo"], appBase: string): DocsLogo | null {
