@@ -302,8 +302,8 @@ catalogs:
       specifier: 4.1.4
       version: 4.1.4
     ai-harnesses:
-      specifier: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@6d79cc5
-      version: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@6d79cc5
+      specifier: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@c3d671f
+      version: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@c3d671f
     comark-chat:
       specifier: 0.14.6
       version: 0.14.6
@@ -728,7 +728,6 @@ patchedDependencies:
   '@netlify/blobs@11.1.13': e68b68d12280a77f02150a25bb8e8334464a16b0427da4485beec88a63c971cd
   '@ui-sdk/core@0.1.0-beta.25': 14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9
   '@vercel/blob@2.9.0': 00ab85652158f2da130632664fea9807e71fff9322464e69772fbc838c7ef0d2
-  ai-harnesses@0.0.0: b041dccb36f1a968dc59b6ded3912951ae86b02994149e8ac234b00c7f7ba1ee
   comark-ui@0.14.6: 30c174f8b0c61ece60d33bd4eed692e2a53769058889bc3ae21a6cff20a94c7e
   env-runner@0.3.11: 06b180d33dd162c165b05cc5639e84db6ab00379d54d6ec999d0cdbb88778199
   nitro@3.0.261103-rc: d4b68e995415b9e1f6cd2417efc51521b82bc47e4e28b9ec1387c18c11cbf11a
@@ -1257,7 +1256,7 @@ importers:
         version: 0.0.6
       ai-harnesses:
         specifier: 'catalog:'
-        version: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@6d79cc5(patch_hash=b041dccb36f1a968dc59b6ded3912951ae86b02994149e8ac234b00c7f7ba1ee)(zod@4.6.7)
+        version: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@c3d671f(zod@4.6.7)
       drizzle-kit:
         specifier: catalog:database
         version: 1.0.0-rc.6(drizzle-orm@1.0.0-rc.6(@cloudflare/workers-types@5.20261123.1)(@electric-sql/pglite@0.5.17)(@libsql/client@0.18.0)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(better-sqlite3@12.9.0)(bun-types@1.4.5)(effect@4.2.0)(pg@8.23.1)(postgres@3.4.9)(sql.js@1.14.2)(valibot@1.6.0(typescript@6.0.3))(zod@4.6.7))(oxc-parser@0.160.0)
@@ -13050,8 +13049,8 @@ packages:
       vite:
         optional: true
 
-  ai-harnesses@https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@6d79cc5:
-    resolution: {integrity: sha512-GQs31X+wiKYFDLBNlYG9xShbbwhcnpD/4iN6YG1YyJtvK87gr+CnANgtRyXSCyamV6/vGchkH10bPOTr+bnolQ==, tarball: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@6d79cc5}
+  ai-harnesses@https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@c3d671f:
+    resolution: {integrity: sha512-2Uj5YhvDjWTr8Vx9rs4qQE5Dw6xpzT1/VEC30XgNYPoqO2njyWcB0dmWL6ZVyCPHZqI+PrqO2vpz01ehxSjLfg==, tarball: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@c3d671f}
     version: 0.0.0
     engines: {node: '>=24.15.0'}
     peerDependencies:
@@ -35381,7 +35380,7 @@ snapshots:
       - '@babel/runtime'
       - rolldown
 
-  ai-harnesses@https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@6d79cc5(patch_hash=b041dccb36f1a968dc59b6ded3912951ae86b02994149e8ac234b00c7f7ba1ee)(zod@4.6.7):
+  ai-harnesses@https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@c3d671f(zod@4.6.7):
     dependencies:
       '@agentclientprotocol/sdk': 2.15.0(zod@4.6.7)
     transitivePeerDependencies:
