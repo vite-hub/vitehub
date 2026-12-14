@@ -1,9 +1,13 @@
 import { PGlite } from "@electric-sql/pglite"
+import { installHubEventEmitter } from "@vite-hub/runtime/internal/hub-events"
 import { sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
+import { createEvents, installEventListeners, installEventsSeam, on } from "../../database/src/runtime/events.ts"
+import { createOutbox } from "../../database/src/runtime/outbox.ts"
 import { runPostgresBatch } from "../../database/src/runtime/postgres-batch.ts"
+import { trackPostgresTransactionScopes } from "../../database/src/runtime/postgres-transaction.ts"
 import { defineComments, defineCommentSubject } from "../src/index.ts"
 import { installComments } from "../src/install.ts"
 import { commentsPostgresSchema } from "../src/operations-core/database/postgres.ts"
@@ -82,5 +86,29 @@ describe("comments on the Postgres db.batch()", () => {
     expect(current?.status).toBe("open")
     const [, resolved] = await comments.resolve(thread!.id, { by: ada, ifUpdatedAt: current!.updatedAt })
     expect(resolved?.status).toBe("resolved")
+  })
+
+  it("uses a transaction for comment events even when Postgres has batch()", async () => {
+    trackPostgresTransactionScopes(pglite)
+    const database = withBatch()
+    const comments = open(database)
+    const seen: string[] = []
+    const events = createEvents(pglite, createOutbox(pglite))
+    installEventListeners({ comment: on("comments.comment", event => { seen.push(event.data.message) }) })
+    installEventsSeam(() => events, db => db === database)
+    try {
+      const [, thread] = await comments.create({ subject: { kind: "doc", id: "c" }, body: "First", author: ada })
+      const [, reply] = await comments.reply(thread!.id, { body: "Second", author: ada })
+      expect(seen).toEqual([thread!.messages[0]!.id, reply!.id])
+      expect(await events.deliveries({ state: "sent" })).toHaveLength(2)
+      await client.exec("ALTER TABLE vitehub_outbox ADD CONSTRAINT reject_new_events CHECK (false) NOT VALID")
+      await expect(comments.reply(thread!.id, { body: "Third", author: ada })).rejects.toThrow()
+      const [, stored] = await comments.get(thread!.id)
+      expect(stored?.messages).toHaveLength(2)
+    }
+    finally {
+      installEventListeners({})
+      installHubEventEmitter(undefined)
+    }
   })
 })

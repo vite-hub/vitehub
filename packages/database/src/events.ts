@@ -5,6 +5,8 @@
  * retries alone. `useEvents()` reads deliveries without their data, retries and replays one, and sweeps due ones.
  * A package listener, such as `@webhooks`, takes events without a file. Enable Schedule for automatic sweeps.
  */
+import { databases } from "@vite-hub/database/runtime/registry"
+import { transactionDatabase } from "./runtime/after-commit.ts"
 import { lookupDrizzleDatabase as lookup } from "./idempotency.ts"
 import { useOutbox } from "./outbox.ts"
 import { createEvents, installEventListeners, installEventsSeam } from "./runtime/events.ts"
@@ -32,12 +34,28 @@ export type HubEventName = keyof HubEvents & string
 
 const events = new WeakMap<object, Events>()
 
+function sourceName(database: unknown) {
+  if (typeof database !== "object" || database === null) return
+  if (database === lookup().db) return
+  return Object.keys(databases).find(name => name !== "default" && databases[name]?.db === database)
+}
+
+function registeredDatabase(database: unknown) {
+  if (typeof database !== "object" || database === null) return false
+  const { db } = lookup()
+  return database === db || sourceName(database) !== undefined || transactionDatabase(database) === transactionDatabase(db)
+}
+
 /** The Events of the Default Database: deliveries, `retry()`, `replay()`, and `sweep()` for a Schedule. */
 export function useEvents(): Events {
   const { db } = lookup()
   let current = events.get(db)
   if (!current) {
-    current = createEvents(db, useOutbox())
+    current = createEvents(db, useOutbox(), { sources: {
+      name: sourceName,
+      configured: () => Object.values(databases).some(entry => entry.db !== db && entry !== databases.default),
+      open: database => Object.hasOwn(databases, database) ? useOutbox({ database }) : undefined,
+    } })
     events.set(db, current)
   }
   return current
@@ -73,5 +91,5 @@ export async function stageEvent<Name extends HubEventName>(name: Name, data: Hu
 /** Installs the listeners by file name and turns on the events of ViteHub packages. The build calls it. */
 export function installEvents(listeners: Record<string, EventListener>): void {
   installEventListeners(listeners)
-  installEventsSeam(useEvents)
+  installEventsSeam(useEvents, registeredDatabase)
 }
