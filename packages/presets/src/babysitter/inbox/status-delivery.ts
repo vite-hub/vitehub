@@ -70,11 +70,13 @@ export function babysitterActivity(pending: StatusDelivery, snapshot: Snapshot):
     },
   });
   if (snapshot.pr?.state === "closed") return notice(snapshot.pr.merged ? "Merged" : "Closed", "");
-  if (activity.status === "completed") return notice("Done", activity.summary);
+  if (activity.status === "completed") return notice(snapshot.mergedHead === head ? "Merged" : "Done", activity.summary);
   if (activity.status === "failed") return notice("Retrying", activity.summary);
   if (activity.status === "queued") return notice("Queued", "Babysitter will review the latest changes.");
   if (activity.status === "running") return notice("In progress", "Babysitter is reviewing this pull request.");
   if (!wait) return notice("Waiting", activity.summary);
+  if (wait.reasonCode === "merge-approval") return notice("Needs maintainer approval", wait.reason, true);
+  if (wait.reasonCode === "merge-action") return notice("Action needed to merge", wait.reason, true);
   if (wait.reasonCode === "merge") {
     const approval = approvalRequirement(head);
     if (wait.reason.startsWith(approval)) {

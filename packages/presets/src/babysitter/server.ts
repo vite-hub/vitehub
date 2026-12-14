@@ -973,7 +973,10 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     return await forgeBranchRules(provider, repo, branch);
   });
 
-  const mergeBlockers = new WeakMap<Claim, { reason: string; fromPolicy: boolean }>();
+  const mergeBlockers = new WeakMap<Claim, { reason: string; fromPolicy: boolean; action?: "approval" | "required" }>();
+  const mergeBlockWait = ({ reason, action }: { reason: string; action?: "approval" | "required" }) => ({
+    reasonCode: action === "approval" ? "merge-approval" : action === "required" ? "merge-action" : "merge", reason,
+  });
   /**
    * Merges a PR that inbox evidence, the merge policy, and GitHub's live state all report ready.
    * Returns `not-ready` for a normal pass, and `blocked` while a merge outcome is unknown.
@@ -984,18 +987,18 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     const { snapshot } = claim;
     const { repository, number } = snapshot;
     mergeBlockers.delete(claim);
-    const mergeSkipped = (reason: string, fromPolicy = false) => {
-      mergeBlockers.set(claim, { reason, fromPolicy });
+    const mergeSkipped = (reason: string, fromPolicy = false, action?: "approval" | "required") => {
+      mergeBlockers.set(claim, { reason, fromPolicy, action });
       schedulerEvent("babysitter.direct_merge.skipped", { ...owner, reason });
     };
     const base = snapshot.pr?.base?.ref;
     if (!base) return "not-ready";
     const pending = await pullRequestInbox.directMergeAttempt(repository, number);
-    const parkMerge = async (reason: string, retryAt?: number) => {
+    const parkMerge = async (reason: string, retryAt?: number, blocker?: ReturnType<typeof mergeBlockWait>) => {
       const attempt = retryAt === undefined ? await pullRequestInbox.directMergeAttempt(repository, number) : undefined;
       const now = Date.now();
       retryAt ??= attempt ? pendingMergeRetryAt(attempt.startedAt, now) : now + 30_000;
-      await pullRequestInbox.finish(claim, { text: reason, wait: { ...createCheckWait(snapshot, waitPolicy), kind: "external", reasonCode: "automatic", reason, retryAt } });
+      await pullRequestInbox.finish(claim, { text: reason, wait: { ...createCheckWait(snapshot, waitPolicy), kind: "external", reasonCode: "automatic", reason, ...blocker, retryAt } });
       return "blocked" as const;
     };
     const stoppedKey = `direct-merge-stopped:${repository}#${number}`;
@@ -1007,7 +1010,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         const mergedAt = isRuntimeRecord(live) && hasRuntimeType(live.merged_at, "string") ? live.merged_at : undefined;
         if (state?.toLowerCase() !== "open" && mergedAt) {
           await pullRequestInbox.clearDirectMerge(repository, number, pending.token);
-          await pullRequestInbox.finish(claim, { text: "Direct merge outcome reconciled: GitHub reports the pull request merged.", terminal: true });
+          await pullRequestInbox.finish(claim, { text: "Direct merge outcome reconciled: GitHub reports the pull request merged.", terminal: true, mergedHead: pending.head });
           schedulerEvent("babysitter.owner.merged", { ...owner, head_sha: pending.head, avoided_invocation: true });
           return "merged";
         }
@@ -1028,7 +1031,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           if (!terminal && !headChanged) return await parkMerge("Waiting for a definitive GitHub merge queue outcome.");
           await pullRequestInbox.hydrate(claim, { refresh: true });
           await pullRequestInbox.clearDirectMerge(repository, number, pending.token);
-          await pullRequestInbox.finish(claim, { text: `Enqueued merge reconciled: ${terminal ? queued.state.toLowerCase() : "expected head changed"}.`, terminal, retry: !terminal });
+          await pullRequestInbox.finish(claim, { text: `Enqueued merge reconciled: ${terminal ? queued.state.toLowerCase() : "expected head changed"}.`, terminal, retry: !terminal,
+            mergedHead: queued.state === "MERGED" ? queued.headRefOid : undefined });
           if (queued.state === "MERGED") schedulerEvent("babysitter.owner.merged", { ...owner, head_sha: pending.head, avoided_invocation: true });
           return queued.state === "MERGED" ? "merged" : "blocked";
         };
@@ -1126,9 +1130,11 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       const reviews = liveReviews.map(parseEvidence);
       const counterpartBlock = await counterparts.mergeBlock({ repository, number, live, reviews, head: decision.head, bypass, fold: foldInto !== undefined, signal });
       if (counterpartBlock) {
-        mergeSkipped(counterpartBlock.reason);
+        mergeSkipped(counterpartBlock.reason, false, counterpartBlock.action);
         if (counterpartBlock.wake) { await pullRequestInbox.finish(claim, { text: `Waiting: ${counterpartBlock.reason}.`, wait: await externalWait(snapshot, { kind: "pull-request", ...counterpartBlock.wake }, counterpartBlock.reason) }); return "blocked"; }
-        return pending?.asynchronous ? await parkMerge(`Unconfirmed merge is waiting for ${counterpartBlock.reason}.`) : "not-ready";
+        return pending?.asynchronous
+          ? await parkMerge(`Unconfirmed merge is waiting for ${counterpartBlock.reason}.`, undefined, counterpartBlock.action ? mergeBlockWait(counterpartBlock) : undefined)
+          : "not-ready";
       }
       const current = liveMergeReadiness(bypass && isRuntimeRecord(live) && live.mergeable === true && live.mergeable_state === "blocked" ? { ...live, mergeable_state: "unstable" } : live, decision.head, {
         automatedReviewSettled: reviewPushBudgetSpent(snapshot, waitPolicy),
@@ -1269,7 +1275,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     await pullRequestInbox.clearDirectMerge(repository, number, mergeToken);
     await pullRequestInbox.deleteMeta(firstCheckKey);
     if (foldInto !== undefined) {
-      await pullRequestInbox.finish(claim, { text: `Merged ${decision.head} into ${base}, the branch of parent #${foldInto}: it lands with its parent.`, terminal: true });
+      await pullRequestInbox.finish(claim, { text: `Merged ${decision.head} into ${base}, the branch of parent #${foldInto}: it lands with its parent.`, terminal: true, mergedHead: decision.head });
       schedulerEvent("babysitter.stack.folded", { ...owner, child: number, parent: foldInto, branch: base, head_sha: decision.head });
       return "merged";
     }
@@ -1278,6 +1284,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         ? `Merged ${decision.head} directly past ${inheritedProof.evaluation.bypassedRequiredChecks.join(", ")}, which fail the same way on base ${inheritedProof.baseSha}; every other merge rule was satisfied.`
         : `Merged ${decision.head} directly: required checks and review gates passed.`,
       terminal: true,
+      mergedHead: decision.head,
     });
     schedulerEvent("babysitter.owner.merged", { ...owner, head_sha: decision.head, avoided_invocation: true });
     return "merged";
@@ -2120,7 +2127,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 : "CI reconciliation completed; model work is waiting for host admission.",
             ...(pushedHead ? { progress: pushProgress(pushedHead, reviewDrivenPush()), verifiedPushHeads: [...verifiedPushHeads] } : {}),
             wait: { ...createCheckWait(inboxClaim.snapshot, waitPolicy),
-              ...admitted && !pushedHead && blocker?.fromPolicy ? { reasonCode: "merge", reason: blocker.reason } : {},
+              ...admitted && !pushedHead && blocker && (blocker.fromPolicy || blocker.action) ? mergeBlockWait(blocker) : {},
               ...(pushedHead ? { headSha: pushedHead } : {}),
               retryAt: admitted ? undefined : Math.max(retryAt ?? 0, providerBlocked ? providerBlockedUntil : 0) },
           });
@@ -2376,11 +2383,12 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               }
               const retested = await retestMissingRequiredChecks(inboxClaim.snapshot, owner, passSignal);
               const heldText = held.size ? `Waiting for a person to resolve ${held.size === 1 ? "a review thread" : `${held.size} review threads`} the worker declined although the reviewer labeled ${held.size === 1 ? "it" : "them"} P0 or P1.` : undefined;
-              const blocker = mergeBlockers.get(inboxClaim)?.reason;
+              const blocker = mergeBlockers.get(inboxClaim);
               await pullRequestInbox.finish(inboxClaim, {
-                text: retested ? "A required check never reported on this head; started a fresh CI run." : heldText ?? (blocker ? `Waiting for ${blocker}.` : "Review complete. Babysitter will recheck merge requirements."),
+                text: retested ? "A required check never reported on this head; started a fresh CI run." : heldText ?? (blocker ? blocker.action ? blocker.reason : `Waiting for ${blocker.reason}.` : "Review complete. Babysitter will recheck merge requirements."),
                 wait: { ...createCheckWait(inboxClaim.snapshot, waitPolicy),
-                  ...!retested && blocker ? { reasonCode: held.size ? "review-threads" : "merge", reason: blocker } : {},
+                  ...!retested && blocker ? mergeBlockWait(blocker) : {},
+                  ...!retested && held.size ? { reasonCode: "review-threads" } : {},
                   retryAt: pushWindowRetry ? reviewedRetryAt : held.size && !retested ? undefined : await mergeRetryAt(inboxClaim.snapshot) },
               });
               schedulerEvent("babysitter.wait.kept", {
@@ -3196,9 +3204,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             if (assessed && merge.mode === "direct") {
               wait.retryAt = await mergeRetryAt(inboxClaim.snapshot);
               const blocker = mergeBlockers.get(inboxClaim);
-              if (blocker?.fromPolicy) {
-                wait.reasonCode = "merge";
-                wait.reason = blocker.reason;
+              if (blocker && (blocker.fromPolicy || blocker.action)) {
+                Object.assign(wait, mergeBlockWait(blocker));
               } else if (passResult?.wait?.kind === "external") {
                 wait.reasonCode = "action";
                 wait.reason = passResult.wait.reason;

@@ -415,7 +415,7 @@ This draft starts with an empty commit. The Babysitter implements the change on 
    * a write-access reviewer approves its live head, never by fold or check bypass. A source that asked
    * to wait holds until its counterpart merges.
    */
-  async function mergeBlock(input: MergeInput): Promise<{ reason: string; wake?: { repository: string; number: number } } | undefined> {
+  async function mergeBlock(input: MergeInput): Promise<{ reason: string; action?: "approval" | "required"; wake?: { repository: string; number: number } } | undefined> {
     const repository = lower(input.repository);
     const live = v.safeParse(pullSchema, input.live);
     if (!live.success) return options ? { reason: "counterpart state unavailable" } : undefined;
@@ -427,14 +427,14 @@ This draft starts with an empty commit. The Babysitter implements the change on 
       if (!await destination(repository, pull)) return { reason: "the counterpart branch has no matching host reservation" };
       if (pull.head.sha !== input.head) return { reason: "the counterpart head changed" };
       const approval = await writerApproval(repository, input.reviews, input.head, input.signal);
-      if (!approval.approved || approval.changesRequested.length) return { reason: `a reviewer with write access to approve counterpart head ${input.head.slice(0, 7)}` };
+      if (!approval.approved || approval.changesRequested.length) return { reason: `A reviewer with write access must approve counterpart head ${input.head.slice(0, 7)}.`, action: "approval" };
     }
     for (const [, reservation] of await reservations(`${keyPrefix}${repository}#${input.number}>`)) {
       if (!reservation.wait || reservation.pullRequest === undefined) continue;
-      if (!targets.get(repository)?.has(reservation.target) || !dependencies.served(reservation.target)) return { reason: "the required counterpart route is disabled" };
+      if (!targets.get(repository)?.has(reservation.target) || !dependencies.served(reservation.target)) return { reason: "the required counterpart route is disabled", action: "required" };
       const target = v.safeParse(pullSchema, await dependencies.github(reservation.target, input.signal).read(`repos/${reservation.target}/pulls/${reservation.pullRequest}`));
       if (!target.success) return { reason: `counterpart ${reservation.target}#${reservation.pullRequest} is unavailable` };
-      if (!target.output.merged_at && lower(target.output.state) !== "open") return { reason: `counterpart ${reservation.target}#${reservation.pullRequest} closed without merging` };
+      if (!target.output.merged_at && lower(target.output.state) !== "open") return { reason: `counterpart ${reservation.target}#${reservation.pullRequest} closed without merging`, action: "required" };
       if (lower(target.output.state) === "open") {
         return { reason: `counterpart ${reservation.target}#${reservation.pullRequest} has not merged`, wake: { repository: reservation.target, number: reservation.pullRequest } };
       }

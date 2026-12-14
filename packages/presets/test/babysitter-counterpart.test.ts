@@ -347,7 +347,7 @@ describe("counterpart merges and prompts", () => {
     const gate = (input: Partial<Parameters<typeof counterparts.mergeBlock>[0]>) =>
       counterparts.mergeBlock({ repository: target, number: 100, live, reviews: [], head: live.head.sha, bypass: false, fold: false, signal, ...input });
 
-    expect(await gate({})).toMatchObject({ reason: expect.stringContaining("approve counterpart head") });
+    expect(await gate({})).toMatchObject({ reason: expect.stringContaining("approve counterpart head"), action: "approval" });
     expect(await gate({ reviews: [review("eve", live.head.sha)] })).toMatchObject({ reason: expect.stringContaining("approve") });
     expect(await gate({ reviews: [review("carol", "c".repeat(40))] })).toMatchObject({ reason: expect.stringContaining("approve") });
     expect(await gate({ reviews: [review("carol", live.head.sha)] })).toBeUndefined();
@@ -395,7 +395,7 @@ describe("counterpart merges and prompts", () => {
 
     expect(await gate()).toEqual({ reason: `counterpart ${target}#100 has not merged`, wake: { repository: target, number: 100 } });
     github.pulls.get(target)![0]!.state = "closed";
-    expect(await gate()).toEqual({ reason: `counterpart ${target}#100 closed without merging` });
+    expect(await gate()).toEqual({ reason: `counterpart ${target}#100 closed without merging`, action: "required" });
     Object.assign(github.pulls.get(target)![0]!, { state: "closed", merged_at: "2026-12-12T13:00:00Z" });
     expect(await gate()).toBeUndefined();
 

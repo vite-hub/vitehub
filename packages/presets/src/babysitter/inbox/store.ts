@@ -23,6 +23,7 @@ export type Snapshot = {
   status: 'ready' | 'working' | 'waiting' | 'terminal'
   wait?: PullRequestWait
   lastRepair?: { head: string; summary: string; session?: string }
+  mergedHead?: string
   lease: string | null; leaseUntil: number; attempts: number
   progressBudget?: ProgressBudget
   /** Review-driven pushes on this PR. Set when `budgets.reviewPushes` is configured. */
@@ -71,7 +72,7 @@ export type Claim = {
 export type DirectMergeAttempt = { token: string; generation: number; revision: number; head: string; startedAt: number; asynchronous?: boolean; enqueued?: boolean; foldInto?: number }
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const statusContentKey = (snapshot: Snapshot, head = snapshot.wait?.headSha ?? snapshot.pr?.head?.sha) =>
-  digest([head, snapshot.generation, snapshot.status, snapshot.lastResult, snapshot.wait?.reasonCode, snapshot.wait?.reason, snapshot.wait?.wake])
+  digest([head, snapshot.generation, snapshot.status, snapshot.lastResult, snapshot.wait?.reasonCode, snapshot.wait?.reason, snapshot.wait?.wake, snapshot.mergedHead])
 const stamp = (value: GitHubEvidence) => Date.parse(value.updated_at ?? value.updatedAt ?? value.submitted_at ?? value.completed_at ?? value.started_at ?? value.created_at ?? '') || 0
 /** Normalize REST and discovery records once, before they enter the inbox. */
 export const normalizePullRequest: typeof parsePullRequest = parsePullRequest
@@ -114,6 +115,7 @@ function parseSnapshot(value: unknown): Snapshot {
   if (input.ownedReviewCommentIds !== undefined) v.parse(v.array(v.string()), input.ownedReviewCommentIds)
   if (input.wait !== undefined) parseWait(input.wait)
   if (input.lastRepair !== undefined) v.parse(v.object({ head: v.string(), summary: v.string(), session: v.optional(v.string()) }), input.lastRepair)
+  if (input.mergedHead !== undefined) v.parse(v.string(), input.mergedHead)
   if (input.progressBudget !== undefined) parseProgressBudget(input.progressBudget)
   if (input.reviewPushBudget !== undefined) parseReviewPushBudget(input.reviewPushBudget)
   if (input.dailyPassBudget !== undefined) parseDailyPassBudget(input.dailyPassBudget)
@@ -975,6 +977,7 @@ export class PullRequestInbox {
     if (pr.state === 'closed') s.status = 'terminal'
     else if (s.status === 'terminal') {
       delete s.wait
+      delete s.mergedHead
       s.lease = null; s.leaseUntil = 0
       s.status = 'ready'
     }
@@ -1422,7 +1425,7 @@ export class PullRequestInbox {
    * unchanged evidence. A wait with `headSha`, such as the head of a repair push, keeps later events
    * unhandled, so `waitsToEvaluate()` returns the PR and the host decides whether they need work.
    */
-  async finish(claim: Claim, result: { text: string; retry?: boolean; terminal?: boolean; progress?: ProgressOutcome; verifiedPushHeads?: readonly string[]; wait?: Omit<PullRequestWait, 'headSha'> & { headSha?: string } }): Promise<boolean> {
+  async finish(claim: Claim, result: { text: string; retry?: boolean; terminal?: boolean; mergedHead?: string; progress?: ProgressOutcome; verifiedPushHeads?: readonly string[]; wait?: Omit<PullRequestWait, 'headSha'> & { headSha?: string } }): Promise<boolean> {
     return await this.transaction(async tx => {
       const s = await this.getIn(tx, claim.snapshot.repository, claim.snapshot.number)
       if (!s || s.lease !== claim.token || s.leaseUntil <= this.clock()) return false
@@ -1482,6 +1485,7 @@ export class PullRequestInbox {
         s.status = 'ready'; s.nextAt = this.clock() + Math.min(30 * 60_000, 60_000 * 2 ** Math.min(s.attempts, 5))
       }
       else { s.status = 'waiting'; s.handled = s.generation; s.reasons = [] }
+      if (s.status === 'terminal' && result.mergedHead === head && head) s.mergedHead = head
       if (s.status !== 'terminal' && s.progressBudget?.exhausted && s.progressBudget.head === head) {
         s.status = 'waiting'; s.nextAt = 0; s.reasons = ['no-progress-budget-exhausted']
         const due = (s.progressBudget.exhaustedAt ?? this.clock()) + progressCooldownMs
@@ -1547,7 +1551,7 @@ export class PullRequestInbox {
       const s = await this.getIn(tx, observed.repository, observed.number)
       if (!s?.wait || s.lease || s.status === 'terminal' || s.generation !== observed.generation
         || (s.revision ?? 0) !== (observed.revision ?? 0)) return false
-      if (mergeBlocker && (s.wait.reason === 'checks' || s.wait.reasonCode === 'merge')) {
+      if (mergeBlocker && (s.wait.reason === 'checks' || s.wait.reasonCode?.startsWith('merge'))) {
         s.wait.reasonCode = 'merge'
         s.wait.reason = mergeBlocker
       }

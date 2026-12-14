@@ -47,6 +47,18 @@ test('saving a blocked pass also persists its PR status delivery', async t => {
 const loadRecovery = async () => ({ createBabysitterStatusRecovery })
 const blocked = (text = 'Cannot commit because .git is read-only.') => ({ text, wait: { kind: 'external' as const, headSha: head, reason: 'Provide writable .git metadata.', evidenceKey: 'blocker' } })
 
+test('a confirmed merge has a Merged notice before a close webhook', async t => {
+  const { inbox, claim, open } = await fixture(t)
+  await inbox.finish(claim, { text: 'Merged directly.', terminal: true, mergedHead: head })
+  await inbox.close()
+  const restored = open()
+  t.onTestFinished(() => restored.close())
+  const snapshot = (await restored.get(repository, pr.number))!
+  const [delivery] = await restored.pendingStatusDeliveries()
+  assert.equal(snapshot.pr?.state, 'open')
+  assert.equal(babysitterActivity(delivery!, snapshot).notice.title, 'Merged')
+})
+
 test('status retries after restart and reconciles a comment accepted before a connection failure', async t => {
   const { inbox, claim, open, setClock } = await fixture(t)
   const { createBabysitterStatusRecovery } = await loadRecovery()
