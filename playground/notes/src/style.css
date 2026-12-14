@@ -4,20 +4,20 @@
 @import "vite-hub/ui/styles.css";
 
 body {
-  background: var(--background, #fff);
-  color: var(--foreground, #1c1c1c);
+  background: var(--background);
+  color: var(--foreground);
   font-family: system-ui, sans-serif;
   margin: 0;
 }
 
 .layout {
   display: grid;
-  grid-template-columns: 14rem 1fr;
+  grid-template-columns: 14rem minmax(0, 1fr);
   min-height: 100vh;
 }
 
 .sidebar {
-  border-right: 1px solid #0001;
+  border-inline-end: 1px solid var(--border);
   padding: 1.5rem 1rem;
 }
 
@@ -43,8 +43,7 @@ body {
 }
 
 .sidebar button[aria-current="page"] {
-  background: #0000000d;
-  font-weight: 600;
+  background: var(--accent);
 }
 
 .demo {
@@ -54,8 +53,10 @@ body {
 }
 
 .page {
+  box-sizing: border-box;
   margin: 0 auto;
   max-width: 44rem;
+  overflow-wrap: anywhere;
   padding: 2rem 1.5rem;
   width: 100%;
 }
@@ -63,6 +64,7 @@ body {
 .bar {
   align-items: center;
   display: flex;
+  flex-wrap: wrap;
   gap: 1rem;
   justify-content: flex-end;
   margin-bottom: 1.5rem;
@@ -81,4 +83,16 @@ body {
 
 .editor .ProseMirror p {
   margin: 0 0 0.75rem;
+}
+
+@media (max-width: 40rem) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+
+  .sidebar {
+    border-block-end: 1px solid var(--border);
+    border-inline-end: 0;
+  }
 }

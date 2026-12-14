@@ -7,4 +7,5 @@ export default defineRealtime({
     return { id: `guest-${guest}-${crypto.randomUUID()}`, name: `Guest ${guest}` }
   },
   document: { workspace: "docs" },
+  persistence: false,
 })
