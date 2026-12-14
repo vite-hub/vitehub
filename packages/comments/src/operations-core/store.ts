@@ -57,6 +57,7 @@ const stringArraySchema = v.array(v.string())
 const commentActorSchema = v.object({
   id: v.string(),
   image: v.optional(v.string()),
+  model: v.optional(v.string()),
   name: v.optional(v.string()),
   url: v.optional(v.string()),
   via: v.optional(v.string()),
