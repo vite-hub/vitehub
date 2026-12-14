@@ -40,6 +40,7 @@ const hoverIntentDelay = 200;
 /**
  * The narrow icon rail that ViteHub docs and the Console show at the left edge.
  * It always takes 3.5rem of the layout. On hover or keyboard focus, its surface expands over the next element to show the labels.
+ * The surface is a motion panel, so where the motion layer runs it springs to its new width, as the Console sidebar does.
  * A selected item closes it until the pointer leaves the rail, so the page that the item opens is not covered.
  */
 export const PrimitiveRail = defineComponent({
@@ -141,7 +142,7 @@ export const PrimitiveRail = defineComponent({
           onPointerleave,
           ref: root,
         },
-        h("div", { class: "vh-primitive-rail__surface" }, [
+        h("div", { class: "vh-primitive-rail__surface", "data-motion-panel": "", "data-open": expanded.value ? "" : undefined }, [
           slots.header ? h("div", { class: "vh-primitive-rail__header" }, slots.header(slotProps)) : null,
           h("div", { class: "vh-primitive-rail__body" }, slots.default?.(slotProps)),
           slots.footer ? h("div", { class: "vh-primitive-rail__footer" }, slots.footer(slotProps)) : null,
