@@ -45,13 +45,27 @@ function startWebhookReceiver() {
   webhookReceiver ??= new Promise((resolve, reject) => {
     const deliveries = new Map<string, WebhookDelivery>()
     const server = createServer((request, response) => {
+      if (request.method !== "POST" || request.url !== "/hook") {
+        response.writeHead(404).end()
+        return
+      }
       let body = ""
       request.setEncoding("utf8")
       request.on("data", (chunk: string) => { body += chunk })
       request.on("end", () => {
-        const { key } = JSON.parse(body) as { key: string }
-        deliveries.set(key, { body, event: request.headers["x-vitehub-event"] as string | undefined, signature: request.headers["x-hub-signature-256"] as string | undefined })
-        response.end("ok")
+        try {
+          const parsed: unknown = JSON.parse(body)
+          if (!parsed || typeof parsed !== "object" || !("key" in parsed) || typeof parsed.key !== "string") {
+            response.writeHead(400).end()
+            return
+          }
+          deliveries.set(parsed.key, { body, event: request.headers["x-vitehub-event"] as string | undefined, signature: request.headers["x-hub-signature-256"] as string | undefined })
+          response.end("ok")
+        }
+        catch (error) {
+          if (!(error instanceof SyntaxError)) throw error
+          response.writeHead(400).end()
+        }
       })
     })
     server.unref()
