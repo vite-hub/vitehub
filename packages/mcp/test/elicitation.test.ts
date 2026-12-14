@@ -1,7 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
 import { defineMcpTool } from "../src/index.ts"
@@ -9,7 +9,7 @@ import { createMcpHandler } from "../src/runtime.ts"
 
 import type { ElicitResult } from "@modelcontextprotocol/sdk/types.js"
 import type { H3Event } from "h3"
-import type { McpToolCaller } from "../src/index.ts"
+import type { McpRequest, McpToolCaller } from "../src/index.ts"
 import type { McpHandlerOptions } from "../src/runtime.ts"
 
 const Invite = z.object({
@@ -97,6 +97,27 @@ describe("MCP elicitation through a real MCP client", () => {
     }
   })
 
+  it("tells onRequest the final answer of a call that asked the person, and gives the handler the meta", async () => {
+    const onRequest = vi.fn()
+    const metas: unknown[] = []
+    const ask = defineMcpTool({
+      description: "Ask.",
+      async handler(_input, { elicit, meta }) {
+        metas.push(meta)
+        await elicit(Invite, { message: "Who?" })
+        return "Done."
+      },
+    })
+    const client = await connect(server({ hooks: { onRequest }, tools: { ask } }), () => ({ action: "decline" }))
+    const result = await client.callTool({ name: "ask", _meta: { trace: "t1" } })
+    expect(result.isError).toBe(false)
+    expect(metas).toEqual([expect.objectContaining({ trace: "t1" })])
+    const calls = onRequest.mock.calls.map(([request]) => request).filter(request => request.method === "tools/call")
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({ result: { content: [{ text: "Done.", type: "text" }], isError: false } })
+    await client.close()
+  })
+
   it("asks the person and continues the tool call with the checked answer", async () => {
     const asked: string[] = []
     const client = await connect(server(), (message) => {
@@ -145,6 +166,7 @@ describe("MCP elicitation through a real MCP client", () => {
 
 interface SseMessage {
   id?: string | number
+  error?: { code: number, message: string }
   method?: string
   params?: { message?: string, mode?: string, requestedSchema?: unknown }
   result?: { content?: unknown, isError?: boolean, structuredContent?: unknown }
@@ -202,7 +224,8 @@ describe("MCP elicitation on the wire", () => {
   })
 
   it("sends a JSON-RPC error if the final tool result cannot be serialized", async () => {
-    const handler = server({ tools: { invalid: defineMcpTool({
+    const onRequest = vi.fn<(request: McpRequest<unknown>) => void>()
+    const handler = server({ hooks: { onRequest }, tools: { invalid: defineMcpTool({
       description: "Return an unserializable result.",
       async handler(_input, { elicit }) {
         await elicit(Invite, { message: "Who?" })
@@ -216,8 +239,11 @@ describe("MCP elicitation on the wire", () => {
     const buffer = { text: "" }
     const request = await nextMessage(reader, buffer)
     expect((await post(handler, { id: request.id, jsonrpc: "2.0", result: { action: "decline" } }, headers)).status).toBe(202)
-    expect(await nextMessage(reader, buffer)).toMatchObject({ id: 2, error: { code: -32603 } })
+    const final = await nextMessage(reader, buffer)
+    expect(final).toMatchObject({ id: 2, error: { code: -32603 } })
     expect((await reader.read()).done).toBe(true)
+    const calls = onRequest.mock.calls.map(([observed]) => observed).filter(observed => observed.method === "tools/call")
+    expect(calls.map(observed => observed.error)).toEqual([final.error])
   })
 
   it("answers with SSE only when the handler elicits, and takes the answer as a new POST", async () => {
