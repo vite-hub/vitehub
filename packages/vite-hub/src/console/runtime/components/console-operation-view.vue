@@ -7,12 +7,15 @@ import { Status } from "@vite-hub/ui";
 
 import { useViewerTrust } from "../client/plugin-view";
 import { loadOperationItems, operationActionCall, operationActionQuestion, operationActions, operationActionUrl, operationCell, operationCellTitle, operationLink, operationStatus, operationSwitchCall, operationTime, operationValue } from "../client/operation-view";
+import { commentsPageVisitUrl } from "../client/comment-on-site";
+import { consoleSiteAccessProject } from "../client/site-access";
 import { isConsoleSectionReadOnly } from "../client/read-only";
 import { requestConsoleOperation } from "../client/request";
 import { useConsoleToast } from "../client/toast";
 import { querySelection, queryText, useConsoleQuery } from "../client/route-query";
 import ConsoleCodeText from "./console-code-text.vue";
 import ConsoleConfirm from "./console-confirm.vue";
+import ConsoleViewerTrust from "./console-viewer-trust.vue";
 import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
@@ -41,16 +44,6 @@ const apiBase = props.sectionsBase.replace(/\/sections$/, "");
 const view = computed(() => props.details.view as ConsoleOperationView);
 const { filter: filterId, item: selectedItemId, q: search, thread: selectedId } = useConsoleQuery({ filter: querySelection({ history: "replace" }), item: querySelection(), q: queryText(), thread: querySelection() });
 const { access, enabled, remember } = useViewerTrust();
-const confirmViewers = ref(false);
-watch(() => access.value?.key, () => { confirmViewers.value = false; }, { flush: "sync" });
-function disableViewers() {
-  remember(false);
-  window.location.reload();
-}
-function enableViewers() {
-  confirmViewers.value = false;
-  remember(true);
-}
 const items = ref<Array<Record<string, unknown>>>([]);
 const loading = ref(true);
 const error = ref<unknown>();
@@ -170,6 +163,11 @@ const threadPages = computed(() => detail.value?.kind === "comment-thread"
   ? items.value.flatMap(item => operationValue(item, "subject.kind") === "page" ? [String(operationValue(item, "subject.id"))] : [])
   : []);
 
+function itemLink(item: unknown): string | undefined {
+  const href = operationLink(item, view.value);
+  return href && detail.value?.kind === "comment-thread" ? commentsPageVisitUrl(href, consoleSiteAccessProject()) : href;
+}
+
 function refreshItems(): void {
   detailPanel.value?.refresh();
   void load();
@@ -189,16 +187,6 @@ onBeforeUnmount(() => controller?.abort());
 
 <template>
     <ConsoleSearch :agents-base="`${apiBase}/agents`" :definitions-base="definitionsBase" :kv-base="`${apiBase}/kv`" :search-base="`${apiBase}/search`" :sections-base="sectionsBase" />
-    <ConsoleConfirm
-      v-if="view.component && access?.key"
-      v-model:open="confirmViewers"
-      title="Trust this project's viewers?"
-      confirm-label="Trust project"
-      @confirm="enableViewers"
-    >
-      <p>Viewers from <strong class="break-all">{{ access.url }}</strong> can run JavaScript in your signed-in Console and access your other projects.</p>
-      <p>Only trust this project if you trust everyone who can deploy it. This includes future viewers and updates. You can disable them in this browser.</p>
-    </ConsoleConfirm>
     <ConsoleDashboardPanel :id="`console-${details.id}`">
       <template #header>
         <ConsolePageHeader :title="details.label" :toggle="false">
@@ -219,9 +207,7 @@ onBeforeUnmount(() => controller?.abort());
               @update:model-value="choose(String($event))"
             />
           </template>
-          <Button v-if="view.component && access?.key" data-variant="outline" data-size="sm" @click="enabled ? disableViewers() : confirmViewers = true">
-            {{ enabled ? "Disable viewers" : "Enable viewers" }}
-          </Button>
+          <ConsoleViewerTrust v-if="view.component && access?.key" :key="access.key" :url="access.url" :enabled="enabled" @change="remember" />
           <ConsoleInput
             v-model="search"
             class="w-full sm:w-56"
@@ -324,7 +310,7 @@ onBeforeUnmount(() => controller?.abort());
                   </td>
                   <td v-if="view.link" class="px-2 py-1 text-right align-top">
                     <!-- Above the row button, so the link still opens the page. One icon keeps the row on one line. -->
-                    <ConsoleTooltip v-if="operationLink(item, view)" :text="view.link.label ?? 'Open'">
+                    <ConsoleTooltip v-if="itemLink(item)" :text="view.link.label ?? 'Open'">
                       <a
                         data-slot="button"
                         class="relative"
@@ -332,7 +318,7 @@ onBeforeUnmount(() => controller?.abort());
                         data-variant="ghost"
                         data-size="sm"
                         data-square
-                        :href="operationLink(item, view)"
+                        :href="itemLink(item)"
                         target="_blank"
                         rel="noreferrer"
                       >

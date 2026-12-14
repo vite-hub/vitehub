@@ -18,7 +18,7 @@ const lazyRing: Directive<HTMLElement, unknown> = {
 /**
  * The icons that the parts render, by name. The names from `arrowLeft` to `stop` are Nuxt UI's `appConfig.ui.icons`
  * names. The others are ViteHub names, for actions that Nuxt UI has no icon for. In Nuxt, the module reads both from
- * the app config for you. Each one falls back to Lucide.
+ * the app config for you. The default icons use Lucide and MingCute.
  */
 export interface ViteHubUIIconOptions {
   /** The back button of a comment thread. */
@@ -92,7 +92,7 @@ const motionEnabledKey: InjectionKey<boolean> = Symbol("ViteHubUIMotionEnabled")
 
 const defaultIcons: Required<ViteHubUIIconOptions> = {
   arrowLeft: "i-lucide-arrow-left",
-  arrowUp: "i-lucide-arrow-up",
+  arrowUp: "i-mingcute-arrow-up-line",
   check: "i-lucide-check",
   chevronLeft: "i-lucide-chevron-left",
   chevronRight: "i-lucide-chevron-right",
@@ -102,7 +102,7 @@ const defaultIcons: Required<ViteHubUIIconOptions> = {
   loading: "i-lucide-loader-circle",
   external: "i-lucide-external-link",
   file: "i-lucide-file",
-  plus: "i-lucide-plus",
+  plus: "i-mingcute-add-line",
   reload: "i-lucide-refresh-cw",
   stop: "i-lucide-square",
   comment: "i-mingcute-chat-1-line",

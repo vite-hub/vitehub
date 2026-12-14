@@ -85,6 +85,7 @@ ${menuStyles}
 .avatar img{display:block;width:100%;height:100%;object-fit:cover}
 .me{display:flex;align-items:center;gap:10px;margin-bottom:4px;padding:8px 8px 10px;border-bottom:1px solid var(--vitehub-pill-line)}
 .me div{min-width:0}
+.notice{max-width:34ch;margin:0;padding:6px 8px;color:var(--vitehub-pill-muted);white-space:normal;text-wrap:pretty}
 .me b,.me small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .me b{color:var(--vitehub-pill-strong);font-weight:500}
 .me small{margin-top:2px;color:var(--vitehub-pill-muted);font-size:inherit}
@@ -187,6 +188,12 @@ export function mountViteHubPageMenu(options: ViteHubPageAccountOptions): ViteHu
     }
     me.append(avatar(account), names)
     fixed.push(me)
+    if (account.notice) {
+      const notice = document.createElement("p")
+      notice.className = "notice"
+      notice.textContent = account.notice
+      fixed.push(notice)
+    }
   }
   const signOut = account ? menuItem(signOutIcon, `Sign out of ${location.host}`) : undefined
   shadow.append(style, button, menu)

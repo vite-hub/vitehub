@@ -88,11 +88,11 @@ export function installComments(comments: Comments, install: InstallCommentsOpti
     definition: comments.options,
     ...(identify
       ? {
-          identify: async (event: unknown) => {
+          identify: async (event, consoleUser) => {
             // SAFETY: The operation surfaces pass the request of the call: a Request, an H3 event, or an event with Standard Context.
             const requestEvent = event as CommentsRequestEvent
             getStandardContext(requestEvent)
-            return await identify({ event: requestEvent }) ?? null
+            return await identify({ event: requestEvent, ...(consoleUser ? { consoleUser } : {}) }) ?? null
           },
         }
       : {}),

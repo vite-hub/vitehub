@@ -144,7 +144,7 @@ export function handleAuthRequest(
   const request = unwrapAuthRequest(input)
   const address = eventClientAddress(event)
   const resolved = resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) })
-  const auth = requestProvider(definition, resolved)
+  const auth = requestProvider(definition, resolved, request)
   return runWithAuthEvent(event, async () => {
     const response = await (handleSignInRoute(auth, resolved.options, request, address)
       ?? auth.handler(setRequestClientAddress(toRequest(request), address)))
@@ -441,7 +441,7 @@ async function readRequestSession(input: AuthRequestInput, definition: AuthDefin
   const request = unwrapAuthRequest(input)
   const event = authRequestEvent(input)
   const resolved = resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) })
-  const auth = requestProvider(definition, resolved)
+  const auth = requestProvider(definition, resolved, request)
   let reads = sessionReads.get(request)
   if (!reads) sessionReads.set(request, reads = new WeakMap())
   let read = reads.get(definition)
@@ -1072,7 +1072,7 @@ export function getAuthConsoleForRequest(request: Request, event?: ViteHubContex
     env: envResolverFor(definition),
   });
   return createAuthConsole(
-    requestProvider(definition, resolved),
+    requestProvider(definition, resolved, request),
     resolved.options.console as AuthConsoleOptions | undefined,
     resolved.options.events ? resolved.options.events.store : undefined,
     host,

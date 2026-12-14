@@ -3,7 +3,7 @@ import { Button } from "@ui-sdk/vue/button";
 import { computed, shallowReactive, useId, watch } from "vue";
 
 import type { ConsoleAccessApp, ConsoleMemberAccess, ConsoleSectionMode } from "../client/member-access";
-import { accessApps, accessProblem, consoleServerSectionIds, offeredSections, sectionLabel, sectionModeOf, withSectionMode } from "../client/member-access";
+import { accessApps, accessProblem, offeredSections, sectionLabel, sectionModeOf, withSectionMode } from "../client/member-access";
 import ConsoleCheckbox from "./console-checkbox.vue";
 import Icon from "./console-icon.vue";
 import ConsoleRadioGroup from "./console-radio-group.vue";
@@ -116,7 +116,7 @@ for (const app of listed.value) {
             </p>
             <p v-if="!reported.get(app.id)?.loading && !sectionsOf(app).length" class="text-xs text-muted">{{ app.name }} reports no sections.</p>
             <div v-for="section in sectionsOf(app)" :key="section" class="flex flex-wrap items-center justify-between gap-2">
-              <span :id="`${base}-${app.id}-${section}`" class="text-sm text-default">{{ sectionLabel(section) }}<span v-if="reported.get(app.id)?.sections && !app.hosted && !consoleServerSectionIds.some(id => id === section) && !reported.get(app.id)?.sections?.includes(section)" class="text-xs text-muted"> · Not in the app now</span></span>
+              <span :id="`${base}-${app.id}-${section}`" class="text-sm text-default">{{ sectionLabel(section) }}<span v-if="reported.get(app.id)?.sections && !app.hosted && !reported.get(app.id)?.sections?.includes(section)" class="text-xs text-muted"> · Not in the app now</span></span>
               <ConsoleRadioGroup :model-value="sectionModeOf(access.projectSections[app.id] ?? [], section)" :items="sectionModes" variant="segmented" :aria-labelledby="`${base}-${app.id}-${section}`" :disabled="disabled" @update:model-value="setSection(app.id, section, $event ?? 'off')" />
             </div>
           </div>
@@ -127,7 +127,7 @@ for (const app of listed.value) {
 
     <p class="flex gap-2 text-xs text-pretty text-muted">
       <Icon name="i-lucide-info" class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-      <span>You see the sections available to you. Each app can give a member less access. Update vite-hub before limiting sections. Older apps block members with section limits. Manage on-page commenting in Site access.</span>
+      <span>You see the sections available to you. Each app can give a member less access. The Comments setting also applies on the site. Site access controls guest invites. Older apps block members with section limits. Update vite-hub first.</span>
     </p>
   </div>
 </template>

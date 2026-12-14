@@ -73,6 +73,7 @@ the same behavior.
 | `vite-hub/console/auth` | `defineConsoleAuthorize()` for `console.authorize`, and its context types. |
 | `vite-hub/console/server` | Local Console invocation journal for servers. |
 | `vite-hub/console/ui` | Agent Invocation views from the Console: `AgentInvocation`, `AgentInvocationList`, and `AgentCapabilityInspector`. Install `@vite-hub/ui @json-render/core @json-render/vue @vueuse/core` first. |
+| `vite-hub/console/vue` | Use `useConsole()` in Vue pages under `console/` to call the selected project's server operations. |
 | `vite-hub/content`, `vite-hub/content/client`, `vite-hub/content/database`, `vite-hub/content/editor`, and `vite-hub/content/realtime` | Comark Content definition and every field helper (`image()`, `file()`, `seo()`, `optional()`), Source adaptation, generated runtime handler, typed client, editor codecs, realtime collaboration, and the sessions table schema. |
 | `vite-hub/content/collections` | Editable document collections (`documents()`, `singleton()`). Needs `@vite-hub/workspace`. |
 | `vite-hub/content/markdown` | Markdown negotiation middleware and Markdown 404 helpers. Pass a Content runtime or a loader that defers Content until a Markdown request or an HTML page. |
@@ -197,6 +198,7 @@ the same behavior.
 | `vite-hub/ui/styles/chat.css` | Styles for chat sessions, messages, the prompt input, and traces. |
 | `vite-hub/ui/styles/comments.css` | Styles for the Comments overlay. |
 | `vite-hub/ui/styles/core.css` | Shared tokens and styles for common parts such as status, copy buttons, code views, and Markdown. |
+| `vite-hub/ui/styles/review.css` | Styles for the Comments overlay, connection status, device frames, the Markdown editor, and collaboration carets. Use this alone when your review page only needs these parts. |
 | `vite-hub/ui/styles/workspace.css` | Styles for Workspace parts, including the file tree, code view, and terminal. |
 | `vite-hub/ui/markdown-editor` | `MarkdownEditor` with uploads to Blob. Kept out of the root import, so it loads Tiptap only where you use it. |
 | `vite-hub/ui/workspace` | The workspace parts, `Workspace`, and the `webContainer()` and `render()` runners, outside the root so a chat page never loads CodeMirror or xterm. |

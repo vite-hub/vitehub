@@ -1761,6 +1761,7 @@
         }
       ],
       "slots": [
+        "actions",
         "extra",
         "mention-empty",
         "mention-item"
@@ -1799,6 +1800,11 @@
           "required": false
         },
         {
+          "name": "attachLabel",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
           "name": "attachments",
           "type": "boolean | undefined",
           "required": false,
@@ -1809,6 +1815,11 @@
           "type": "boolean | undefined",
           "required": false,
           "default": "true"
+        },
+        {
+          "name": "bubbleEscape",
+          "type": "boolean | undefined",
+          "required": false
         },
         {
           "name": "busy",
@@ -1843,6 +1854,11 @@
           "default": "true"
         },
         {
+          "name": "label",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
           "name": "layout",
           "type": "\"box\" | \"row\" | undefined",
           "required": false,
@@ -1851,6 +1867,11 @@
             "row"
           ],
           "default": "\"box\""
+        },
+        {
+          "name": "maxlength",
+          "type": "number | undefined",
+          "required": false
         },
         {
           "name": "mentions",
@@ -1882,6 +1903,11 @@
           "required": false
         },
         {
+          "name": "previewImage",
+          "type": "((image: HTMLImageElement, name: string) => void) | undefined",
+          "required": false
+        },
+        {
           "name": "size",
           "type": "CommentComposerSize | undefined",
           "required": false,
@@ -1890,6 +1916,16 @@
             "sm"
           ],
           "default": "\"md\""
+        },
+        {
+          "name": "submitLabel",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "submitTitle",
+          "type": "string | undefined",
+          "required": false
         },
         {
           "name": "user",
@@ -1936,6 +1972,7 @@
         }
       ],
       "slots": [
+        "actions",
         "extra",
         "mention-empty",
         "mention-item"

@@ -3,15 +3,16 @@ import { Button } from "@ui-sdk/vue/button";
 import { computed } from "vue";
 
 import { commentOnSiteUrl } from "../client/comment-on-site";
+import { consoleSiteAccessProject } from "../client/site-access";
 import Icon from "./console-icon.vue";
 import ConsoleMenu from "./console-menu.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
 const props = withDefaults(defineProps<{ pages?: readonly string[], size?: "xs" | "sm" | "md" }>(), { pages: () => [], size: "sm" });
 
-const home = computed(() => commentOnSiteUrl());
+const home = computed(() => commentOnSiteUrl(undefined, consoleSiteAccessProject()));
 const pageItems = computed(() => [...new Set(props.pages)].sort().flatMap((page) => {
-  const href = commentOnSiteUrl(page);
+  const href = commentOnSiteUrl(page, consoleSiteAccessProject());
   return href ? [{ label: page, icon: "i-lucide-file", onSelect: () => void window.open(href, "_blank", "noopener") }] : [];
 }));
 </script>

@@ -5,9 +5,9 @@ import { standardJsonSchema } from "@vite-hub/internal/standard-schema"
 
 import { mcpErrorDiagnostics } from "./error-diagnostics.ts"
 
-import type { McpContentBlock, McpPrompt, McpPromptArgument, McpPromptResult, McpResource, McpResourceContents, McpSecurityScheme, McpServerInfo, McpTool, McpToolCallContext, McpToolResult } from "@vite-hub/internal/runtime/mcp-server"
+import type { McpContentBlock, McpObservedRequest, McpPrompt, McpPromptArgument, McpPromptResult, McpResource, McpResourceContents, McpSecurityScheme, McpServerInfo, McpTool, McpToolCallContext, McpToolResult, McpToolsResolver } from "@vite-hub/internal/runtime/mcp-server"
 import type { H3Event } from "h3"
-import type { McpHooks, McpPromptDefinition, McpResourceDefinition, McpResourceValue, McpServerInfoOptions, McpToolCaller, McpToolContext, McpToolDefinition, McpToolHandlerContext } from "./index.ts"
+import type { McpHooks, McpPromptDefinition, McpResourceDefinition, McpResourceValue, McpServerInfoOptions, McpToolCaller, McpToolContext, McpToolDefinition, McpToolHandlerContext, McpToolInput } from "./index.ts"
 import { isRecord } from "@vite-hub/internal/object"
 
 /** What `verifyMcpRequest()` of `vite-hub/auth/mcp` returns. */
@@ -53,18 +53,35 @@ function isContentBlock(value: unknown): value is McpContentBlock {
   return isRecord(value) && typeof value.type === "string"
 }
 
+function hasResultContent(value: unknown): value is Record<string, unknown> & Pick<McpToolResult, "content"> {
+  return isRecord(value) && Array.isArray(value.content) && value.content.every(isContentBlock)
+}
+
+function contentResult(value: Record<string, unknown> & Pick<McpToolResult, "content">): McpToolResult {
+  return {
+    content: value.content,
+    ...(isRecord(value.structuredContent) ? { structuredContent: value.structuredContent } : {}),
+    isError: value.isError === true,
+    ...(isRecord(value._meta) ? { _meta: value._meta } : {}),
+  }
+}
+
 /** The MCP result of a handler's return value. */
 export function toMcpToolResult(value: unknown): McpToolResult {
   if (typeof value === "string") return { content: [{ type: "text", text: value }], isError: false }
-  if (isRecord(value) && Array.isArray(value.content) && value.content.every(isContentBlock)) {
-    return {
-      content: value.content,
-      ...(isRecord(value.structuredContent) ? { structuredContent: value.structuredContent } : {}),
-      isError: value.isError === true,
-      ...(isRecord(value._meta) ? { _meta: value._meta } : {}),
-    }
-  }
+  if (hasResultContent(value)) return contentResult(value)
   return { content: [{ type: "text", text: JSON.stringify(value ?? null) }], ...(isRecord(value) ? { structuredContent: value } : {}), isError: false }
+}
+
+async function checkedToolResult(name: string, output: McpToolInput, value: unknown): Promise<McpToolResult> {
+  const envelope = hasResultContent(value) && (Object.hasOwn(value, "structuredContent") || value.isError === true) ? value : undefined
+  if (envelope?.isError === true) return contentResult(envelope)
+  const checked = await output["~standard"].validate(envelope ? envelope.structuredContent : value)
+  if (checked.issues) throw mcpErrorDiagnostics.MCP_TOOL_OUTPUT_INVALID({ message: `The result of ${name} does not match its output schema: ${issueLines(checked.issues)}` })
+  if (!isRecord(checked.value)) throw mcpErrorDiagnostics.MCP_TOOL_OUTPUT_INVALID({ message: `The result of ${name} is not an object after its output schema.` })
+  const structuredContent = checked.value
+  if (envelope) return { ...contentResult(envelope), structuredContent }
+  return { content: [{ type: "text", text: JSON.stringify(structuredContent) }], isError: false, structuredContent }
 }
 
 function toolError(text: string): McpToolResult {
@@ -89,12 +106,15 @@ function failure(name: string, error: unknown): McpToolResult {
   return toolError(`${name} failed on the server.`)
 }
 
-function issuesText(name: string, issues: ReadonlyArray<{ message: string, path?: ReadonlyArray<PropertyKey | { key: PropertyKey }> }>): string {
-  const lines = issues.slice(0, 5).map((issue) => {
+function issueLines(issues: ReadonlyArray<{ message: string, path?: ReadonlyArray<PropertyKey | { key: PropertyKey }> }>): string {
+  return issues.slice(0, 5).map((issue) => {
     const path = (issue.path ?? []).map(segment => String(isRecord(segment) ? segment.key : segment)).join(".")
     return path ? `${path}: ${issue.message}` : issue.message
-  })
-  return `Invalid arguments for ${name}: ${lines.join("; ")}`
+  }).join("; ")
+}
+
+function issuesText(name: string, issues: Parameters<typeof issueLines>[0]): string {
+  return `Invalid arguments for ${name}: ${issueLines(issues)}`
 }
 
 function securitySchemes(definition: McpToolDefinition, optional: boolean): McpSecurityScheme[] {
@@ -109,6 +129,7 @@ function listedTool(name: string, definition: McpToolDefinition, schemes: McpSec
     ...(definition.title ? { title: definition.title } : {}),
     description: definition.description,
     inputSchema: { ...(definition.input ? standardJsonSchema(definition.input, "input") : undefined), type: "object" },
+    ...(definition.output ? { outputSchema: { ...standardJsonSchema(definition.output, "output"), type: "object" } } : {}),
     ...(definition.annotations ? { annotations: definition.annotations } : {}),
     ...(meta ? { _meta: meta } : {}),
     ...(schemes ? { securitySchemes: schemes } : {}),
@@ -136,11 +157,12 @@ async function runTool(name: string, definition: McpToolDefinition, input: unkno
   let caller: unknown
   let started = performance.now()
   try {
-    const context: McpToolHandlerContext = { ...await scope.context(), elicit: elicitFor(name, call, scope.elicitationUnsupportedHost) }
+    const context: McpToolHandlerContext = { ...await scope.context(), ...(call.meta ? { meta: call.meta } : {}), elicit: elicitFor(name, call, scope.elicitationUnsupportedHost) }
     caller = context.caller
     started = performance.now()
     // SAFETY: The schema of the definition accepted the input, so it has the type that the handler declares.
-    const result = toMcpToolResult(await (definition.handler as (value: unknown, context: McpToolHandlerContext) => unknown)(input, context))
+    const returned = await (definition.handler as (value: unknown, context: McpToolHandlerContext) => unknown)(input, context)
+    const result = definition.output ? await checkedToolResult(name, definition.output, returned) : toMcpToolResult(returned)
     return { caller, durationMs: performance.now() - started, result }
   }
   catch (error) {
@@ -179,6 +201,7 @@ function toMcpTool(listed: Omit<McpTool, "handler">, definition: McpToolDefiniti
             input,
             caller: call.caller,
             event: scope.event,
+            ...(toolCall.meta ? { meta: toolCall.meta } : {}),
             durationMs: call.durationMs,
             result: call.result,
             ...(call.error ? { error: call.error.value } : {}),
@@ -383,6 +406,7 @@ interface McpServeAs {
  */
 export function createMcpHandler(options: McpHandlerOptions): McpHandler {
   const optional = Boolean(options.verify && options.optional)
+  const publicOnly = options.route === options.publicRoute
   if (!options.publicRoute && !optional) {
     const named = Object.entries(options.tools).filter(([, definition]) => definition.access !== undefined).map(([name]) => name)
     if (named.length) {
@@ -393,7 +417,8 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
   const name = info.name ?? options.name
   const serverInfo: McpServerInfo = { ...info, name, title: info.title ?? name, version: info.version ?? "1", ...(icons?.length ? { icons } : {}) }
   const instructions = options.instructions ?? defaultInstructions
-  const tools = Object.entries(options.tools).map(([name, definition]) => ({ definition, listed: listedTool(name, definition, options.verify ? securitySchemes(definition, optional) : undefined) }))
+  const toolEntries = (definitions: Record<string, McpToolDefinition>) => Object.entries(definitions).map(([name, definition]) => ({ definition, listed: listedTool(name, definition, options.verify ? securitySchemes(definition, optional) : undefined) }))
+  const tools = toolEntries(options.tools)
   const prompts = Object.entries(options.prompts ?? {}).map(([name, definition]) => ({ definition, listed: listedPrompt(name, definition) }))
   const resources = Object.entries(options.resources ?? {}).map(([name, definition]) => ({ definition, name }))
   const declaredScopes = [...new Set(tools.flatMap(tool => tool.definition.scopes ?? []))]
@@ -422,19 +447,39 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
     }
     const signedIn = caller
     let context: Promise<McpToolContext> | undefined
+    let resolved: { caller: McpToolContext["caller"] } | undefined
     const scope: McpRequestScope = {
       event,
       hooks,
       elicitationUnsupportedHost: options.elicitationUnsupportedHost,
-      // SAFETY: `McpCaller` is the type that `resolveCaller` returns, or the signed-in caller without it.
-      context: () => context ??= (async () => ({ event, caller: (hooks?.resolveCaller ? await hooks.resolveCaller({ caller, event }) : caller) as McpToolContext["caller"] }))(),
+      context: () => context ??= (async () => {
+        // SAFETY: `McpCaller` is the type that `resolveCaller` returns, or the signed-in caller without it.
+        const resolvedCaller = (hooks?.resolveCaller ? await hooks.resolveCaller({ caller, event }) : caller) as McpToolContext["caller"]
+        resolved = { caller: resolvedCaller }
+        return { event, caller: resolvedCaller }
+      })(),
       ...(optional && !inProcess ? { refuse: (tool: string, definition: McpToolDefinition) => refusal(request, options.route, signedIn, tool, definition) } : {}),
     }
-    const visible = <T extends { definition: { access?: "public" } }>(entries: T[]) => anonymous ? entries.filter(entry => entry.definition.access === "public") : entries
+    const visible = <T extends { definition: { access?: "public" } }>(entries: T[]) => anonymous || publicOnly ? entries.filter(entry => entry.definition.access === "public") : entries
+    const servedTools = (entries: typeof tools) => (inProcess || publicOnly ? visible(entries) : entries).map(tool => toMcpTool(tool.listed, tool.definition, scope))
+    const resolveTools = hooks?.resolveTools?.bind(hooks)
+    const requestTools: McpToolsResolver | ReturnType<typeof servedTools> = resolveTools
+      ? async (method) => {
+          try {
+            const { caller: resolved } = await scope.context()
+            return servedTools(toolEntries(await resolveTools({ caller: resolved, event, method, tools: options.tools })))
+          }
+          catch (error) {
+            throw isClientError(error) ? mcpArgumentsInvalid(error.message, error) : error
+          }
+        }
+      : servedTools(tools)
+    const onRequest = hooks?.onRequest?.bind(hooks)
     return serveMcp(request, {
       instructions,
+      ...(onRequest ? { observe: (observed: McpObservedRequest) => onRequest({ ...observed, event, caller: hooks?.resolveCaller ? resolved?.caller : caller }) } : {}),
       serverInfo: resolveServerInfo(serverInfo, request),
-      tools: (inProcess ? visible(tools) : tools).map(tool => toMcpTool(tool.listed, tool.definition, scope)),
+      tools: requestTools,
       ...(caller ? { principal: JSON.stringify([caller.user.id, caller.clientId]) } : {}),
       prompts: visible(prompts).map(prompt => toMcpPrompt(prompt.listed, prompt.definition, scope)),
       resources: visible(resources).map(({ name, definition }) => toMcpResource(name, definition, scope)),

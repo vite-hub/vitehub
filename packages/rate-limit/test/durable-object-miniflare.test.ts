@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url"
 
 import { build } from "esbuild"
 import { Miniflare } from "miniflare"
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 const source = (path: string) => fileURLToPath(new URL(`../src/${path}`, import.meta.url))
 
@@ -56,7 +56,13 @@ afterAll(async () => {
   await miniflare?.dispose()
 })
 
-async function call(path: string, key: string, limit = 5, token = "", window = 60_000, algorithm = "fixed-window"): Promise<unknown> {
+let firstWindowEnd: number
+
+beforeEach(() => {
+  firstWindowEnd = Date.now() + 120_000
+})
+
+async function call(path: string, key: string, limit = 5, token = "", window = firstWindowEnd, algorithm = "fixed-window"): Promise<unknown> {
   const response = await miniflare.dispatchFetch(`http://localhost/${path}?key=${encodeURIComponent(key)}&limit=${limit}&window=${window}&algorithm=${algorithm}${token && `&token=${encodeURIComponent(token)}`}`)
   return await response.json()
 }

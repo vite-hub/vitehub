@@ -21,7 +21,9 @@ With `console.authorize`, a member needs the `site` section. The result's `grant
 | **Link phone** | Shows a QR code, valid for 10 minutes, that signs the phone in as you. |
 | **Invite** | Makes a link for a guest with the name that their comments show and the roles that you pick, such as **Write comments**. It works once, in one browser, for 1, 7 or 30 days. |
 
-A member receives the `console` role (showing the **Console** segment of the Comments pill) plus the page tool roles allowed by `grants` (all page tools when `grants` is omitted). Without `console.authorize`, members keep their token roles and pick up newly enabled page tools on the next request; disabling the Comments overlay does not revoke signed Comments API access. With `authorize`, only token roles apply until the next signed token. Guests receive only the roles you pick (such as `comments-read`, `comments-write`, `comments-resolve`, and `comments-delete` for [Comments](/docs/comments/configure#roles-from-site-access)) and never get the **Console** segment or Console access.
+A member gets the `console` role and the page roles the app allows. For Comments, the Console applies the [member’s section limits](/docs/console/account/members#section-limits) before it signs the token. The app can narrow these roles with `console.authorize`. A guest gets only the roles you pick and never gets Console access.
+
+Reopen the site from the Console to pick up new roles or tools. Disabling the overlay leaves the Comments API available. Update `vite-hub` in the app before limiting Comments. The Console refuses a limited visit if the app can add roles after sign-in.
 
 Site-cookie identities are not app users, so routes guarded by app Auth reject them. Only page tools, the **Console** segment, and Comments read the site cookie.
 
@@ -38,7 +40,7 @@ The app refuses a token for another app, for another browser, an expired token, 
 
 | Operation | Does |
 | --- | --- |
-| `site.access` | Returns the Site access of the caller: `write`, which follows write access to the `site` section, and `roles`, the page tool roles that the caller gets and may give guests. The Console calls it before it signs a token. |
+| `site.access` | Returns `write` for Site access management, the available page `roles`, and `signedRoles: true` when the app honors only the signed roles. |
 
 ### Use HTTPS or a localhost name
 

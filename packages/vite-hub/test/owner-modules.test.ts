@@ -158,6 +158,7 @@ it("checks the owner package of each vite-hub facade that the app imports", () =
     ["vite-hub/ui/headless", "ui"],
     ["vite-hub/ui/styles.css", "ui"],
     ["vite-hub/ui/styles/core.css", "ui"],
+    ["vite-hub/ui/styles/review.css", "ui"],
     ["vite-hub/ui/styles/comments.css", "ui"],
     ["vite-hub/ui/styles/chat.css", "ui"],
     ["vite-hub/ui/styles/workspace.css", "ui"],

@@ -47,7 +47,7 @@ The person gets the list when they accept, through `accept_invitation` or the `/
 - When an app moves to another team or is unlinked, it leaves every list of the old team.
 - `list_members` shows the list of each member in `projectIds`, `null` for every app.
 
-The app list sets which apps a member reaches. What the member can do in an app stays with the app's [`console.authorize`](/docs/console/access).
+The app list sets which apps a member reaches. Section limits and the app’s [access policy](/docs/console/access) decide what they can do.
 
 Removing an app from the list stops the Console from issuing new [Site access tokens](/docs/console/site-access) for that app. The app can still accept an existing Site access cookie until it expires, up to 12 hours after the Console signed the token.
 
@@ -65,13 +65,13 @@ The same limits apply when the person accepts an invitation.
 vitehub invitations create --email ada@example.com --project-ids <docs-app-id> --project-sections '{"<docs-app-id>":["comments"]}'
 ```
 
-The MCP tools `update_member` and `invite_member` accept the same access fields. This example updates an existing member.
+The MCP tools `update_member` and `invite_member` accept the same access fields. This example gives one member read access to Comments in the Console and on the site. It also lets them manage Site access and invite guests to read. Omit `site` if they only need to read.
 
 ```json
 { "id": "<member id>", "projectIds": ["<docs-app-id>"], "projectSections": { "<docs-app-id>": ["comments:read", "site"] } }
 ```
 
-- The Console hosts the `mcp-client` section. Include at least one section from the linked app so the member can open the project. With `mcp-client:read` members can browse connections, prompts, tools and resources. Calling tools or changing connections requires full access.
+- App section limits do not apply to the [MCP client](/docs/console/mcp-client). Each person manages their own connections.
 - Each app in `projectSections` must be in `projectIds`. Pass `projectIds` with the limits when you are not sure of the current list.
 - An app in the list without an entry keeps the sections that the app gives the member.
 - `projectSections: {}`, or `--project-sections '{}'`, removes every limit and keeps the app list. `projectIds: null` gives every app again and removes the limits too.
@@ -95,7 +95,9 @@ The invite form has the same **Access** control for the role `member`. When the 
 
 A change of role from `member` to admin or owner removes the limits, so the Console asks first. A change back to `member` gives every app.
 
-Roles for page tools, such as who can comment on a site, are not part of this access. Set them in [Site access](/docs/console/account/access).
+For **Comments**, the same selection applies to the Console, MCP, and the site toolbar. **Read** lets the member see threads. **Full** allows the actions the app grants. **Off** hides Comments. [Site access](/docs/console/account/access) controls guest invites separately.
+
+Hosted Comments checks changes on each request. On a linked app, reopen the site from the Console for a new token. An existing site cookie keeps its roles for up to 12 hours.
 
 ## Permission rules
 

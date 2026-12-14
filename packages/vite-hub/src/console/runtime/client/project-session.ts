@@ -55,17 +55,19 @@ export type ConsoleProjectGate =
   | { kind: "site-refused", url: string, page: string, linked: boolean, message?: string }
   /**
    * The OAuth callback of the MCP client, `/mcp-client/callback`. `search` is its query, with the code and the state.
-   * The Console finishes the sign-in on the project of the state, in any team of the person, before it opens a project.
+   * The Console finishes the sign-in for the person, before it opens a project.
    */
   | { kind: "mcp-callback", search: string, problem?: Pick<ConsoleProjectProblem, "title" | "message" | "fix"> }
   | { kind: "ready" }
 
 /** The pages of an `account` Console outside the projects. Each one has its own path, such as `/team`. */
-export const consoleAccountPages = ["home", "team", "team-settings", "env-values", "settings"] as const
+export const consoleAccountPages = ["home", "team", "team-settings", "env-values", "mcp-client", "settings"] as const
 export type ConsoleAccountPage = typeof consoleAccountPages[number]
 
-function accountPageOf(pathname: string): ConsoleAccountPage | undefined {
-  const page = /^\/([a-z-]+)\/?$/.exec(pathname)?.[1]
+function accountPageOf({ home, pathname }: ConsoleAccountBoot): ConsoleAccountPage | undefined {
+  const base = home.replace(/\/+$/, "")
+  const path = pathname.startsWith(`${base}/`) ? pathname.slice(base.length) : pathname
+  const page = /^\/([a-z-]+)\/?$/.exec(path)?.[1]
   return consoleAccountPages.find(item => item === page)
 }
 
@@ -603,7 +605,7 @@ export async function startConsoleAccount(options: ConsoleAccountBoot): Promise<
   const search = options.search ?? ""
   const open = isOpenPath(options)
   const linked = open ? undefined : new URLSearchParams(search).get("app")
-  if (signedIn && !stored && linked && !accountPageOf(options.pathname)) earlyProbe = { id: linked, read: readProject(linked) }
+  if (signedIn && !stored && linked && !accountPageOf(options)) earlyProbe = { id: linked, read: readProject(linked) }
   openedFromDevice = Boolean(stored)
   const active = stored ?? await read.answer().catch(() => undefined)
   const target = open && active?.teams.some(team => team.id !== active.teamId) ? consoleOpenTarget(search, active.projects) : undefined
@@ -649,7 +651,7 @@ function startAccountState(account: ConsoleAccount | undefined, options: Console
   const started = startConsoleProjects({ account, base: "", home: options.home, mode: "account", navigate: options.navigate, pageOrigin: options.pageOrigin, storage })
   if (options.boot === "shell") started.openingView = "shell"
   const invitation = consoleInvitationOf(options.pathname)
-  const page = accountPageOf(options.pathname)
+  const page = accountPageOf(options)
   consoleInviteRequested.value = Boolean(account && page === "team" && new URLSearchParams(search).get("invite") === "1")
   const returnTo = openPath ? consoleOpenReturnPath(options.home, search)
     : page === "settings" && (options.hash === "#connect-ai" || options.hash === "#vitehub-settings-api-keys") ? `/settings${options.hash}` : undefined
@@ -808,37 +810,22 @@ function rememberAccountProjectPath(projects: ConsoleProjectsState, id: string):
   return rememberAccountProject(projects.account.value?.teamId, id) ? projects.home : accountProjectPath(id)
 }
 
+/** The account MCP client page, relative to the Console mount. */
+export const consoleMcpClientPath = "/mcp-client"
+
 export { consoleMcpCallbackPath }
 
-/**
- * Finish the MCP sign-in of the callback page of an `account` Console. The Console server finishes it on the project in
- * its state, through the person's membership of that project's team, so no other project has to open first. Then the
- * Console opens the new connection in that project, and switches to its team when another team is active.
- */
+/** Finish the MCP sign-in of the callback page of an `account` Console, then open the new connection in the MCP client page. */
 export async function finishConsoleMcpSignIn(): Promise<void> {
   const projects = useState()
   const gate = projects.gate.value
   if (gate.kind !== "mcp-callback") return
   const query = new URLSearchParams(gate.search)
-  const state = query.get("state") ?? ""
-  const project = state.slice(0, Math.max(state.indexOf("."), 0))
-  const input = Object.fromEntries(Object.entries({ code: query.get("code"), error: query.get("error"), errorDescription: query.get("error_description"), iss: query.get("iss"), state }).filter(([, value]) => value))
-  if (!project) {
-    projects.gate.value = { ...gate, problem: { title: "Couldn't finish the sign-in", message: "The sign-in link names no project. Start the sign-in again from the MCP client." } }
-    return
-  }
+  const input = Object.fromEntries(Object.entries({ code: query.get("code"), error: query.get("error"), errorDescription: query.get("error_description"), iss: query.get("iss"), state: query.get("state") }).filter(([, value]) => value))
   try {
-    setConsoleProject({ origin: "", base: `/p/${encodeURIComponent(project)}`, remote: true })
     const { requestConsoleMcp } = await import("./mcp-client")
-    const { connection, teamId } = await requestConsoleMcp("mcp-client.complete", input)
-    const page = `${projects.home.replace(/\/+$/, "")}/mcp-client?connection=${encodeURIComponent(connection.id)}&app=${encodeURIComponent(project)}`
-    if (teamId === projects.account.value?.teamId) {
-      projects.navigate(page)
-      return
-    }
-    const { switchConsoleTeam } = await import("./account")
-    await switchConsoleTeam(teamId)
-    reloadConsolePage(page)
+    const connection = await requestConsoleMcp("mcp-client.complete", input)
+    projects.navigate(`${projects.home.replace(/\/+$/, "")}${consoleMcpClientPath}?connection=${encodeURIComponent(connection.id)}`)
   }
   catch (error) {
     const fix = error instanceof ConsoleRequestError ? error.fix : undefined

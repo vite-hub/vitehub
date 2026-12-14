@@ -7,16 +7,11 @@ import {
   useResizeObserver,
 } from "@vueuse/core";
 
-const props = withDefaults(defineProps<{
+const props = defineProps<{
   icon: string;
-  active?: boolean;
-  play?: boolean;
-  delay?: number;
-}>(), {
-  active: false,
-  play: true,
-  delay: 0,
-});
+  active: boolean;
+  start: number;
+}>();
 
 const PITCH = 3;
 const CELL = 2;
@@ -44,7 +39,6 @@ interface Field {
 let field: Field | null = null;
 let image: HTMLImageElement | null = null;
 
-let entranceStart: number | null = null;
 let energy = 0;
 let push = 0;
 let clock = 0;
@@ -124,11 +118,12 @@ function measure() {
     rows,
     brightness,
   };
-  draw(performance.now());
   wake();
+  draw(performance.now());
 }
 
 function draw(now: number) {
+  if (!still.value && now < props.start) return;
   const element = canvas.value;
   const context = element?.getContext("2d");
   if (!element || !context || !field) return;
@@ -141,9 +136,7 @@ function draw(now: number) {
   push = still.value ? 0 : smooth(push, props.active && pointer ? 1 : 0, dt, props.active ? 90 : 220);
   if (energy > 0.001) clock += dt / 1000;
 
-  const entrance = still.value || entranceStart === null
-    ? (still.value ? 1 : 0)
-    : Math.min(1, Math.max(0, (now - entranceStart - props.delay) / ENTRANCE));
+  const entrance = still.value ? 1 : Math.min(1, (now - props.start) / ENTRANCE);
 
   const { width, height, dpr, x: originX, y: originY, size, cols, rows, brightness } = field;
   context.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -204,9 +197,8 @@ function draw(now: number) {
   }
   context.fill();
 
-  const entering = !still.value && entranceStart !== null && entrance < 1;
   const settling = Math.abs(energy - target) > 0.002 || push > 0.002 || now - activeChangedAt < 260;
-  if (!entering && !settling && !(props.active && !still.value)) {
+  if (entrance === 1 && !settling && !(props.active && !still.value)) {
     pause();
     lastFrame = 0;
   }
@@ -217,13 +209,6 @@ const { pause, resume, isActive } = useRafFn(({ timestamp }) => draw(timestamp),
 function wake() {
   if (!isActive.value && field) resume();
 }
-
-watch(() => props.play, (play) => {
-  if (play && entranceStart === null) {
-    entranceStart = performance.now();
-    wake();
-  }
-}, { immediate: true });
 
 watch(() => props.active, (active) => {
   activeChangedAt = performance.now();
@@ -247,10 +232,8 @@ onMounted(readIcon);
 </script>
 
 <template>
-  <div class="pointer-events-none absolute inset-0" aria-hidden="true" data-motion="none">
-    <canvas ref="canvas" class="size-full" />
-    <span ref="source" class="hidden">
-      <UIcon :name="icon" mode="svg" />
-    </span>
-  </div>
+  <canvas ref="canvas" class="size-full" />
+  <span ref="source" class="hidden">
+    <UIcon :name="icon" mode="svg" />
+  </span>
 </template>

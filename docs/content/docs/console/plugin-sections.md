@@ -215,9 +215,9 @@ ViteHub resolves the export from the app when you start Vite or build for produc
 
 ### Open a viewer
 
-An embedded Console on the app's origin loads viewers automatically. In an account Console, readers see the columns first. Choose **Enable viewers**, check the project address and select **Trust project** only if you trust everyone who can deploy to that project.
+An embedded Console on the app's origin loads viewers automatically. In an account Console, readers see the columns first. Choose **Enable project code**, check the project address and select **Trust project** only if you trust everyone who can deploy to that project.
 
-This allows all current and future viewers from the project to run JavaScript in your signed-in Console. They share the page and can access other projects through your session. The browser remembers the choice for your account, team and project link. Changing the project URL or public key requires a new confirmation. **Disable viewers** forgets the choice and reloads the page.
+This allows all current and future Console apps and viewers from the project to run JavaScript in your signed-in Console. They share the page and can access other projects through your session. The browser remembers the choice for your account, team and project link. Changing the project URL or public key requires a new confirmation. **Disable project code** forgets the choice and reloads the page.
 
 Console requests the viewer through `sections.viewer` only when the list has results and viewers are enabled. The server checks the section's read grant and the requested entry. Console imports the module from a blob URL and mounts it in the existing Vue app. If you set an additional Content Security Policy on Console, allow `blob:` in `script-src` to use viewers.
 

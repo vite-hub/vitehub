@@ -34,5 +34,9 @@ export const mcpErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       ...dynamicError,
       fix: "Pass `readMcpEvalRun()` the `--out` folder of a model run, with the `run.json` and `results.jsonl` that `runMcpEval()` wrote. Run the eval again when a file is missing or was changed.",
     },
+    MCP_TOOL_OUTPUT_INVALID: {
+      ...dynamicError,
+      fix: "Return a value from the tool handler that matches its `output` schema, or change the schema. A result with `isError: true` is not checked.",
+    },
   },
 })
