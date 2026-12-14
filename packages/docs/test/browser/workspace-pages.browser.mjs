@@ -4,6 +4,7 @@ import { createServer } from "node:http"
 import { extname, join, normalize } from "node:path"
 import { test } from "node:test"
 
+import { encodePlaygroundLink } from "@vite-hub/ui/playground"
 import { chromium } from "playwright-core"
 
 const output = process.env.DOCS_OUTPUT
@@ -39,6 +40,15 @@ test("workspace pages of the docs playground", { timeout: 10 * 60_000 }, async (
       assert.equal(await page.locator(".vh-ws-start-grid").count(), 0, query)
       await page.close()
     }
+  })
+
+  await t.test("a share link opens edited files on the first visit to a prerendered page", async () => {
+    const page = await context.newPage()
+    const code = await encodePlaygroundLink({ template: "hello", files: { "message.txt": "Shared greeting" } })
+    await page.goto(`${base}/docs/try/playground#code=${code}`, { timeout: 180_000 })
+    await page.locator(".cm-content").getByText("Shared greeting").waitFor()
+    assert.equal(await page.locator(".vh-ws-start-grid").count(), 0)
+    await page.close()
   })
 
   await t.test("the chooser gives every example its own URL, the first one too", async () => {
