@@ -74,9 +74,15 @@ export interface ConsoleProjectComments {
   open: number
 }
 
-/** The address of `site` that opens with the Comments pill on, as Comment on site does in the app's Console. */
-export function consoleCommentsSiteUrl(site: string): string {
-  return `${site}?${viteHubPageToolsQuery}=comments`
+/** Start Site access for a linked app, without reusing its current site session. */
+export function consoleSiteAccessUrl(project: { id: string, url: string }, path = "/"): string {
+  return `${project.url.replace(/\/+$/, "")}/_vitehub/site?${new URLSearchParams({ return: path, project: project.id })}`
+}
+
+/** Open the app's home page in comment mode, through Site access when the app supports it. */
+export function consoleCommentsSiteUrl(site: string, project?: { id: string, url: string }): string {
+  const query = `?${viteHubPageToolsQuery}=comments`
+  return project ? consoleSiteAccessUrl(project, `/${query}`) : `${site}${query}`
 }
 
 /** Read the `comments` of a `project.get` answer. A count that is not a whole number is no count. */

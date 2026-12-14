@@ -4,6 +4,7 @@ import { isRecord } from "@vite-hub/internal/object"
 import { siteAccessOperation } from "@vite-hub/internal/site-token"
 
 import { consoleOperation } from "./operations"
+import { consoleSiteAccessUrl } from "./project-link"
 import { useConsoleProjects } from "./project-session"
 import { ConsoleRequestError, consoleResponseError, requestConsoleOperation } from "./request"
 import { openConsoleLink } from "./site-link"
@@ -54,8 +55,13 @@ export interface SiteGrant {
  * `site.access`. Else the app keeps it, and the Console calls its `site.*` operations.
  */
 export function usesConsoleSiteAccess(): boolean {
+  return consoleSiteAccessProject() !== undefined
+}
+
+/** The current linked app when it advertises Console Site access. */
+export function consoleSiteAccessProject(): { id: string, url: string } | undefined {
   const projects = useConsoleProjects()
-  return Boolean(projects.current.value && projects.info.value?.operations.includes(siteAccessOperation))
+  return projects.info.value?.operations.includes(siteAccessOperation) ? projects.current.value ?? undefined : undefined
 }
 
 /**
@@ -163,12 +169,12 @@ export async function readSiteAccess(signal?: AbortSignal): Promise<{ sessions: 
  * back to the page. Else the app signs the tab in with a link of its own.
  */
 export async function openSite(path?: string): Promise<void> {
-  if (!usesConsoleSiteAccess()) {
+  const project = consoleSiteAccessProject()
+  if (!project) {
     await openConsoleLink(() => appOperation(siteAccessOperations.link, path ? { path } : {}))
     return
   }
-  const { id, url } = currentProject()
-  await openConsoleLink(async () => ({ url: `${url.replace(/\/+$/, "")}/_vitehub/site?${new URLSearchParams({ return: path ?? "/", project: id })}` }))
+  await openConsoleLink(async () => ({ url: consoleSiteAccessUrl(project, path) }))
 }
 
 /** A one-time link for a phone, such as `/go/<code>` of the Console: it lasts 10 minutes, so there is time to scan it. */

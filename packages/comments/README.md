@@ -32,6 +32,12 @@ For a team, use `vitehub({ console: true, comments: true })`. Link the app and o
 
 Add `server/comments.ts` to set app rules or hooks. Without the file, `vitehub({ comments: true })` turns Comments on with `defineComments()`, and so does an object such as `{ database: "team" }`. The Console does not turn it on. `comments: false` turns it off. Docs sites of `@vite-hub/docs` on `vite-hub/nuxt` set it by default; `docs: { comments: false }` turns it off.
 
+```ts [server/comments.ts]
+import { defineComments } from "vite-hub/comments"
+
+export const comments = defineComments()
+```
+
 ViteHub then adds the `vitehub_comment_threads`, `vitehub_comment_messages`, `vitehub_comment_counters`, and `vitehub_comment_forge` tables to the default Database (or the only one, or `defineComments({ database: "name" })`; without a Database Definition, the implicit `default` Database of `@vite-hub/database`), serves `/_vitehub/comments/**`, and adds a Comments section to the Console. Apply the tables with `vitehub database generate` and `vitehub database migrate`. A production build fails with `DATABASE_CONTRIBUTED_TABLES_NOT_GENERATED` while the migrations lack a Comments table or column, such as one that a new version of Comments added.
 
 Comments is a ViteHub page tool. Open any page with `?vitehub` or `?vitehub=comments` to inject the page tools loader. The loader calls `GET /_vitehub/page/tools` (allowing Comments when `authorize` permits `read` or offering GitHub sign-in/account switching), sets the `vitehub-tools` hint cookie, renders the bottom pill, and imports the overlay (`<vitehub-comments>`). Clicking **×** collapses the tools to a small hexagon button that reopens them. The cookie is only a hint; every Comments route re-runs `authorize`. Requests without the hint receive a small inline bootstrap so static prerendered pages still load tools when hinted. Opening the Console calls the same session route, without requiring the Console for the loader itself.

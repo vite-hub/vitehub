@@ -8,6 +8,7 @@ import { isSiteIntent, signSiteHandoff, siteStateHash, signSiteToken } from "@vi
 
 import { defineComments } from "../../comments/dist/index.js"
 import { createCommentsHandler, defineCommentsPlugin } from "../../comments/dist/runtime/index.js"
+import { consoleSiteAccessUrl } from "../src/console/runtime/client/project-link.ts"
 import { installConsoleAccess } from "../src/console/runtime/server/access.ts"
 import { installConsoleDevelopment } from "../src/console/runtime/server/development.ts"
 import { consoleOperationRegistry, installConsoleOperations } from "../src/console/runtime/server/operation-contributions.ts"
@@ -138,6 +139,24 @@ describe("GET /_vitehub/site?return=", () => {
     expect(setCookies(response)["__Host-vitehub-site-state"]).toBe(`__Host-vitehub-site-state=${state}; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax`)
     expect(`${location.origin}${location.pathname}`).toBe("https://console.vitehub.dev/visit")
     expect(Object.fromEntries(location.searchParams)).toEqual({ app: origin, state: await siteStateHash(state), return: "/docs?tab=1" })
+  })
+
+  it.each([false, true])("signs in for a Console thread link with an existing app cookie: %s", async (existing) => {
+    const project = { id: "project-a", url: origin }
+    const path = "/docs?comment=7"
+    const cookie = existing ? await signIn() : ""
+    const response = await siteAccessRoute.fetch(new Request(consoleSiteAccessUrl(project, path), { headers: { cookie } }))
+    expect(response.status).toBe(303)
+    const location = new URL(response.headers.get("location")!)
+    expect(location.pathname).toBe("/visit")
+    expect(location.searchParams.get("return")).toBe(path)
+    expect(location.searchParams.get("project")).toBe(project.id)
+    const state = cookieValue(setCookies(response)["__Host-vitehub-site-state"])
+    const signed = await finish(await token(state, { path, roles: ["console", "comments-read"] }), state)
+    expect(signed.headers.get("location")).toBe(`${origin}${path}&vitehub`)
+    const session = signed.headers.getSetCookie().find(line => line.startsWith("__Host-vitehub-site="))?.split(";")[0] ?? ""
+    const visitor = await readConsoleSiteVisitor(new Request(`${origin}${path}`, { headers: { cookie: session } }))
+    expect(visitor?.roles).toEqual(["console", "comments-read"])
   })
 
   it("sends a draft link to the Console visit in one hop, with its own intent and the target of the preview", async () => {
