@@ -101,7 +101,7 @@ export function nitroRuntimeResolver(plugin: Plugin, config: Record<string, unkn
     return load.call(this, id, { ...options, ssr: true })
   }
   const replayServerTransform: HookHandler<NonNullable<Plugin["transform"]>> | undefined = serverTransform && function (code, id, options) {
-    return serverTransform.call(this, code, id, { moduleType: "js", ...options, ssr: true })
+    return serverTransform.call(this, code, id, { ...options, ssr: true })
   }
   const replayAgentTransform = transformAgentDefinition && {
     filter: { id: /\.[cm]?[jt]s(?:[?#]|$)/i },

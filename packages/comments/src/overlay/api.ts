@@ -28,8 +28,6 @@ export interface CommentsSession {
   presence?: false
   content: boolean
   agent?: CommentsAgentAccess
-  /** The GitHub repository of the app, `owner/name`, that "Open in T3 Code" opens. */
-  repository?: string
   /** The subject of the page, which `page` of `defineComments()` decides on the server. */
   subject?: CommentSubject
   /** The version of the subject that new threads start on. */

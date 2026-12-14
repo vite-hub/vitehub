@@ -512,11 +512,45 @@ function isMissingWorkspaceRead(error: unknown) {
     || (error instanceof Error && error.message.includes("Workspace path does not exist:"))
 }
 
-function mergeEntries(primary: WorkspaceEntry[] = [], fallback: WorkspaceEntry[] = []) {
+export function mergeEntries(base: WorkspaceEntry[], overlay: WorkspaceEntry[]): WorkspaceEntry[] {
   const entries = new Map<string, WorkspaceEntry>()
-  for (const entry of fallback) entries.set(entry.path, entry)
-  for (const entry of primary) entries.set(entry.path, entry)
+  for (const entry of base) entries.set(entry.path, entry)
+  for (const entry of overlay) entries.set(entry.path, entry)
   return [...entries.values()].sort((left, right) => left.path.localeCompare(right.path))
+}
+
+async function mergeAssetListings(workspace: Workspace, assets: WorkspaceEntry[], runtime: WorkspaceEntry[], filesOnly = false) {
+  const runtimeTypes = new Map<string, WorkspaceEntry["type"] | undefined>(runtime.map(entry => [entry.path, entry.type]))
+  const underFile = new Map<string, boolean>()
+
+  async function runtimeType(path: string) {
+    if (!runtimeTypes.has(path)) {
+      runtimeTypes.set(path, (await ignoreMissingWorkspace(() => workspace.stat(path)))?.type)
+    }
+    return runtimeTypes.get(path)
+  }
+
+  async function blocksDescendants(path: string): Promise<boolean> {
+    if (!path) return false
+    const cached = underFile.get(path)
+    if (cached !== undefined) return cached
+    const blocked = await blocksDescendants(parentPath(path)) || await runtimeType(path) === "file"
+    underFile.set(path, blocked)
+    return blocked
+  }
+
+  const visibleAssets: WorkspaceEntry[] = []
+  for (const entry of assets) {
+    if (await blocksDescendants(parentPath(entry.path))) continue
+    if (filesOnly && await runtimeType(entry.path) === "directory") continue
+    visibleAssets.push(entry)
+  }
+  return mergeEntries(visibleAssets, runtime)
+}
+
+function parentPath(path: string) {
+  const separator = path.lastIndexOf("/")
+  return separator === -1 ? "" : path.slice(0, separator)
 }
 
 function uniqueSearchHits(hits: WorkspaceSearchHit[], seen: Set<string>) {
@@ -567,19 +601,17 @@ export function createReadonlyFs<Name extends WorkspaceLookupName>(
     list: async (path, options) => {
       const normalized = path ? normalizeListPath(path) : ""
       const workspaceEntries = await ignoreMissingWorkspace(() => workspace.list(normalized, options)) ?? []
-      if (normalized && workspaceEntries.length) return workspaceEntries
-      let assetEntries = assets ? await assets.list(normalized as WorkspaceAssetPath<Name>, options) : []
-      if (!normalized && options?.recursive && workspaceEntries.length) {
-        const workspaceRoots = new Set(workspaceEntries.filter(entry => entry.type === "directory").map(entry => entry.path.split("/")[0]))
-        assetEntries = assetEntries.filter(entry => !workspaceRoots.has(entry.path.split("/")[0]))
-      }
-      return mergeEntries(assetEntries, workspaceEntries)
+      if (!assets || isGeneratedSourceDescriptorPath(normalized)) return workspaceEntries
+      const assetEntries = await assets.list(normalized as WorkspaceAssetPath<Name>, options)
+      return await mergeAssetListings(workspace, assetEntries, workspaceEntries)
     },
     glob: async (pattern, options) => {
       const normalized = normalizePattern(pattern as string | string[])
-      const assetEntries = assets ? await assets.glob(normalized as WorkspaceAssetPath<Name>, options) : []
+      const cwd = options?.cwd === "." ? "" : normalizeListPath(options?.cwd)
       const workspaceEntries = await ignoreMissingWorkspace(() => workspace.glob(normalized, options)) ?? []
-      return mergeEntries(assetEntries, workspaceEntries)
+      if (!assets || isGeneratedSourceDescriptorPath(cwd)) return workspaceEntries
+      const assetEntries = await assets.glob(normalized as WorkspaceAssetPath<Name>, options)
+      return await mergeAssetListings(workspace, assetEntries, workspaceEntries, true)
     },
     search: async (query) => {
       const normalized = {

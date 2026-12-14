@@ -5,10 +5,10 @@ import type { ConsoleDatabase } from "./projects.ts"
 
 const { oauthAccessToken, oauthClient, oauthConsent, oauthRefreshToken } = authSqliteSchema
 
-/** An MCP client, such as T3 Code, that a person allowed to use the ViteHub MCP at `/mcp/account` as them. */
+/** An MCP client that a person allowed to use the ViteHub MCP at `/mcp/account` as them. */
 export interface ConsoleMcpConnection {
   clientId: string
-  /** The name that the client gave when it registered, such as `T3 Code`. */
+  /** The name that the client gave when it registered. */
   name: string | null
   connectedAt: number | null
   /** When the Console last gave the client a token. */
