@@ -91,11 +91,11 @@ function isClientError(error: unknown): error is Error {
 }
 
 function failure(name: string, error: unknown): McpToolResult {
-  if (error instanceof Error && error.name === "McpToolError") return toolError(error.message)
   if (error instanceof Error && elicitationCodes.has(error.name)) {
     const fix = Reflect.get(error, "fix")
     return toolError(`${error.name}: ${error.message}${typeof fix === "string" ? ` ${fix}` : ""}`)
   }
+  if (isRecord(error) && error.name === "McpToolError" && typeof error.message === "string") return toolError(error.message)
   if (isClientError(error)) return toolError(error.message)
   console.error(`[vitehub] MCP tool ${name} failed:`, error)
   return toolError(`${name} failed on the server.`)
