@@ -497,6 +497,106 @@ describe("tool output schemas", () => {
   })
 })
 
+describe("onRequest", () => {
+  const seen = () => vi.fn<NonNullable<McpHooks<unknown>["onRequest"]>>()
+
+  it("sees initialize with its params and result, and no caller", async () => {
+    const onRequest = seen()
+    await rpc({ hooks: { onRequest, resolveCaller: () => ({ team: "core" }) } }, "initialize", { clientInfo: { name: "client", version: "1" }, protocolVersion: "2025-11-25" })
+    expect(onRequest).toHaveBeenCalledTimes(1)
+    expect(onRequest).toHaveBeenCalledWith({
+      caller: undefined,
+      durationMs: expect.any(Number),
+      event: expect.objectContaining({ req: expect.any(Request) }),
+      method: "initialize",
+      params: expect.objectContaining({ clientInfo: { name: "client", version: "1" } }),
+      result: expect.objectContaining({ protocolVersion: "2025-11-25", serverInfo: expect.anything() }),
+    })
+  })
+
+  it("sees tools/list with the tools it lists", async () => {
+    const onRequest = seen()
+    const { body } = await rpc({ hooks: { onRequest } }, "tools/list")
+    expect(onRequest).toHaveBeenCalledTimes(1)
+    expect(onRequest.mock.calls[0]?.[0]).toMatchObject({ method: "tools/list", result: { tools: [expect.objectContaining({ name: "add" }), expect.objectContaining({ name: "whoami" })] } })
+    expect(body.result.tools).toHaveLength(2)
+  })
+
+  it("sees a call to an unknown tool as an error", async () => {
+    const onRequest = seen()
+    await rpc({ hooks: { onRequest } }, "tools/call", { name: "nope" })
+    expect(onRequest).toHaveBeenCalledTimes(1)
+    const request = onRequest.mock.calls[0]?.[0]
+    expect(request).toMatchObject({ error: { code: -32602, message: expect.stringMatching(/^Unknown tool: nope/) }, method: "tools/call", params: { name: "nope" } })
+    expect(request).not.toHaveProperty("result")
+  })
+
+  it("sees invalid arguments as a tool error on 2025-11-25 and as -32602 on older revisions", async () => {
+    const onRequest = seen()
+    const params = { arguments: { a: "2", b: 3 }, name: "add" }
+    await rpc({ hooks: { onRequest } }, "tools/call", params, { "mcp-protocol-version": "2025-11-25" })
+    await rpc({ hooks: { onRequest } }, "tools/call", params, { "mcp-protocol-version": "2025-06-18" })
+    expect(onRequest.mock.calls[0]?.[0]).toMatchObject({ result: { isError: true } })
+    expect(onRequest.mock.calls[1]?.[0]).toMatchObject({ error: { code: -32602 } })
+  })
+
+  it("sees a tool call once, with the resolved caller and the result by reference", async () => {
+    const onRequest = seen()
+    const resolveCaller = vi.fn(() => ({ team: "core" }))
+    const { body } = await rpc({ hooks: { onRequest, resolveCaller } }, "tools/call", { arguments: { a: 2, b: 3 }, name: "add" })
+    expect(onRequest).toHaveBeenCalledTimes(1)
+    expect(resolveCaller).toHaveBeenCalledTimes(1)
+    expect(onRequest.mock.calls[0]?.[0]).toMatchObject({ caller: { team: "core" }, method: "tools/call", result: body.result })
+  })
+
+  it("does not call resolveCaller or resolveTools to observe", async () => {
+    const onRequest = seen()
+    const resolveCaller = vi.fn(() => ({ team: "core" }))
+    const resolveTools = vi.fn(({ tools: all }: { tools: Record<string, McpToolDefinition> }) => all)
+    await rpc({ hooks: { onRequest, resolveCaller, resolveTools } }, "ping")
+    expect(onRequest).toHaveBeenCalledTimes(1)
+    expect(resolveCaller).not.toHaveBeenCalled()
+    expect(resolveTools).not.toHaveBeenCalled()
+  })
+
+  it("does not run for a notification", async () => {
+    const onRequest = seen()
+    const handler = createMcpHandler({ hooks: { onRequest }, name: "fixture", route: "/mcp", tools: { add } })
+    const response = await handler(event({ jsonrpc: "2.0", method: "notifications/initialized" }))
+    expect(response.status).toBe(202)
+    expect(onRequest).not.toHaveBeenCalled()
+  })
+
+  it("logs an error of onRequest without changing the answer", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    const onRequest = vi.fn(() => { throw new Error("log sink is down") })
+    const { body } = await rpc({ hooks: { onRequest } }, "tools/call", { arguments: { a: 2, b: 3 }, name: "add" })
+    expect(body.result).toEqual({ content: [{ text: "{\"sum\":5}", type: "text" }], isError: false, structuredContent: { sum: 5 } })
+    expect(log).toHaveBeenCalledWith("[vitehub] MCP request observer failed for tools/call:", expect.any(Error))
+    log.mockRestore()
+  })
+})
+
+describe("tool call meta", () => {
+  const echo = (handler: (meta: unknown) => unknown) => ({ echo: defineMcpTool({ description: "Echo.", handler: (_input, { meta }) => handler(meta) }) })
+
+  it("reaches the handler and onToolCall", async () => {
+    const onToolCall = vi.fn()
+    const handler = vi.fn(() => "ok")
+    await rpc({ hooks: { onToolCall }, tools: echo(handler) }, "tools/call", { _meta: { progressToken: "p1" }, name: "echo" })
+    expect(handler).toHaveBeenCalledWith({ progressToken: "p1" })
+    expect(onToolCall).toHaveBeenCalledWith(expect.objectContaining({ meta: { progressToken: "p1" }, name: "echo" }))
+  })
+
+  it("is undefined when _meta is not an object", async () => {
+    const onToolCall = vi.fn()
+    const handler = vi.fn(() => "ok")
+    for (const meta of ["text", 3, ["a"], null]) await rpc({ hooks: { onToolCall }, tools: echo(handler) }, "tools/call", { _meta: meta, name: "echo" })
+    expect(handler.mock.calls).toEqual([[undefined], [undefined], [undefined], [undefined]])
+    expect(onToolCall.mock.calls[0]?.[0]).not.toHaveProperty("meta")
+  })
+})
+
 describe("resolveTools", () => {
   const signedIn = { clientId: "client", clientName: "Claude Code", scopes: [], user: { id: "u1", name: "Ada" } }
   const verify = async () => [undefined, signedIn] as const

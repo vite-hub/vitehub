@@ -1,7 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
 import { defineMcpTool } from "../src/index.ts"
@@ -95,6 +95,27 @@ describe("MCP elicitation through a real MCP client", () => {
       response.resolve({ action: "decline" })
       await client.close()
     }
+  })
+
+  it("tells onRequest the final answer of a call that asked the person, and gives the handler the meta", async () => {
+    const onRequest = vi.fn()
+    const metas: unknown[] = []
+    const ask = defineMcpTool({
+      description: "Ask.",
+      async handler(_input, { elicit, meta }) {
+        metas.push(meta)
+        await elicit(Invite, { message: "Who?" })
+        return "Done."
+      },
+    })
+    const client = await connect(server({ hooks: { onRequest }, tools: { ask } }), () => ({ action: "decline" }))
+    const result = await client.callTool({ name: "ask", _meta: { trace: "t1" } })
+    expect(result.isError).toBe(false)
+    expect(metas).toEqual([expect.objectContaining({ trace: "t1" })])
+    const calls = onRequest.mock.calls.map(([request]) => request).filter(request => request.method === "tools/call")
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({ result: { content: [{ text: "Done.", type: "text" }], isError: false } })
+    await client.close()
   })
 
   it("asks the person and continues the tool call with the checked answer", async () => {

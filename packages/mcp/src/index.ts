@@ -71,6 +71,11 @@ export type McpElicitResult<TSchema extends StandardSchemaV1>
 /** The second argument of a tool handler. */
 export interface McpToolHandlerContext extends McpToolContext {
   /**
+   * The `_meta` of the `tools/call` request, when the client sent an object, else `undefined`. Clients put data there,
+   * such as a progress token or the id of a conversation. Do not trust it: the client chooses every value.
+   */
+  meta?: McpMeta
+  /**
    * Asks the person for the fields of a form in the middle of the call, through the MCP client (MCP elicitation). The
    * form is a `defineForm()` form or a Standard Schema of a flat object. The answer to the `tools/call` becomes an SSE
    * stream until the call ends. The person has 10 minutes to answer, then the answer is `cancel`.
@@ -169,6 +174,8 @@ export interface McpToolCall<TCaller = McpCaller> {
   caller: TCaller | undefined
   /** The H3 event of the MCP request. */
   event: H3Event
+  /** The `_meta` of the `tools/call` request, when the client sent an object. It is data of the client: do not trust it. */
+  meta?: McpMeta
   /** How long the handler ran, in milliseconds. */
   durationMs: number
   /** The result that the Agent reads. A failed call has `isError: true`. */
@@ -176,6 +183,26 @@ export interface McpToolCall<TCaller = McpCaller> {
   /** What the handler or `resolveCaller` threw. Absent when nothing threw. */
   error?: unknown
 }
+
+/**
+ * One answered JSON-RPC request, as `onRequest` of `server/mcp.ts` sees it. It has `result`, or `error` when the server
+ * answered with a JSON-RPC error.
+ */
+export type McpRequest<TCaller = McpCaller> = {
+  /** The H3 event of the MCP request. */
+  event: H3Event
+  /** The caller that this request already resolved. `undefined` when `resolveCaller` did not run, such as for `initialize`, or threw. */
+  caller: TCaller | undefined
+  /** The JSON-RPC method, such as `tools/call`. */
+  method: string
+  /** The `params` of the request, as the client sent them. */
+  params: Readonly<Record<string, unknown>>
+  /** The time from the start of the request to the answer, in milliseconds. A tool call that asks the person includes the wait. */
+  durationMs: number
+} & (
+  | { result: Readonly<Record<string, unknown>>, error?: never }
+  | { result?: never, error: { code: number, message: string } }
+)
 
 /** What `resolveTools` of `server/mcp.ts` gets. */
 export interface McpResolveToolsContext<TCaller = McpToolCaller | undefined> {
@@ -215,6 +242,18 @@ export interface McpHooks<TCaller = McpToolCaller | undefined> {
   resolveTools?(context: McpResolveToolsContext<TCaller>): Record<string, McpToolDefinition> | Promise<Record<string, McpToolDefinition>>
   /** Runs after each tool call whose arguments passed the input schema, such as to log the call. Its errors are logged. */
   onToolCall?(call: McpToolCall<TCaller>): void | Promise<void>
+  /**
+   * Runs once for each JSON-RPC request that the server answered, with the answer: `initialize`, `ping`, `tools/list`,
+   * `tools/call`, prompts, resources, and unknown methods, also the requests of `appMcp()`. It does not run for
+   * notifications, for the answers of the client to an elicitation, for a body that is not a JSON-RPC request, or for a
+   * request that failed authentication. It never calls `resolveCaller` or `resolveTools`. Its errors are logged and do
+   * not change the answer.
+   *
+   * A failed tool is a `result` with `isError: true`. Arguments that fail `input` are such a result on protocol
+   * `2025-11-25`, and an `error` with code `-32602` on older revisions. `result` is the object that the server sends, not
+   * a copy. Use `onRequest` to count requests and `onToolCall` for the typed view of one validated tool call.
+   */
+  onRequest?(request: McpRequest<TCaller>): void | Promise<void>
 }
 
 /**
