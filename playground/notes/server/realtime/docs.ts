@@ -1,4 +1,4 @@
-import { defineRealtime } from "@vite-hub/realtime"
+import { defineRealtime } from "vite-hub/realtime"
 
 export default defineRealtime({
   authorize: true,

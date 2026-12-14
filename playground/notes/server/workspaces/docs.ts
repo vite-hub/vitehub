@@ -1,4 +1,4 @@
-import { defineWorkspace } from "@vite-hub/workspace"
+import { defineWorkspace } from "vite-hub/workspace"
 
 export default defineWorkspace({
   store: { driver: "memory" },

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { EditorContent, useEditor } from "@tiptap/vue-3"
-import { useRealtimeTiptap } from "@vite-hub/realtime/vue"
-import { AvatarStack, ConnectionStatus, InlineEdit } from "@vite-hub/ui"
+import { useRealtimeTiptap } from "vite-hub/realtime/vue"
+import { AvatarStack, ConnectionStatus, InlineEdit } from "vite-hub/ui"
 import { onScopeDispose, ref, watch } from "vue"
 
 const props = defineProps<{ path: string, fallbackTitle: string }>()
