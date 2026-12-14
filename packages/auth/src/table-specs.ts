@@ -363,6 +363,7 @@ const pluginSchemas = {
   "organization.dynamicAccessControl": {
     tables: {
       organizationRole: {
+        unique: [["organizationId", "role"]],
         fields: {
           organizationId: { type: "string", required: true, index: true, references: { model: "organization", field: "id", onDelete: "cascade" } },
           role: { type: "string", required: true, index: true },

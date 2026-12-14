@@ -67,6 +67,8 @@ export type McpElicitationResult
 export interface McpToolCallContext {
   /** The client declared the `elicitation` capability for form mode in `initialize`. */
   canElicit: boolean
+  /** The `_meta` of the `tools/call` request, when it is an object. It is data of the client: do not trust it. */
+  meta?: McpMeta
   /**
    * Sends `elicitation/create` to the client and waits for the person. The answer to the `tools/call` becomes an SSE
    * stream. The person has 10 minutes to answer. After that, or when the client closes the stream, the answer is
@@ -242,7 +244,25 @@ export interface McpServer {
    * from the same principal as the `tools/call` that asked.
    */
   principal?: string
+  /**
+   * Runs once for each answered request that has an id and a method, with the final answer. A `tools/call` that elicits
+   * is observed when its last message is produced. An error that it throws is logged and does not change the answer.
+   */
+  observe?: (request: McpObservedRequest) => void | Promise<void>
 }
+
+type McpJsonRpcResult = McpToolResult | McpPromptResult | Record<string, unknown>
+
+/** The answer of one request that `McpServer.observe` sees: the JSON-RPC `result` by reference, or the `error`. */
+export type McpObservedRequest = {
+  method: string
+  params: Readonly<Record<string, unknown>>
+  /** The time from the start of the dispatch to the final answer, in milliseconds. A tool that elicits includes the wait. */
+  durationMs: number
+} & (
+  | { result: Readonly<Record<string, unknown>>, error?: never }
+  | { result?: never, error: { code: number, message: string } }
+)
 
 type JsonRpcId = string | number | null
 
@@ -404,21 +424,55 @@ function stringRecord(value: unknown): Record<string, string> | undefined {
   return entries as Record<string, string>
 }
 
-function failedReply(id: JsonRpcId, error: unknown): Response {
-  const rpcCode = mcpMethodRpcCode(error)
-  if (rpcCode !== undefined && error instanceof Error) return rpcError(id, rpcCode, error.message, 200, Reflect.get(error, "data"))
-  console.error("[vitehub] MCP request failed:", error)
-  return rpcError(id, -32603, "The request failed on the server.")
+type McpOutcome = { result: object } | { error: { code: number, message: string } }
+
+function answerer(id: JsonRpcId, acceptEncoding: string | null, method: string, params: Readonly<Record<string, unknown>>, observe: McpServer["observe"]) {
+  const started = performance.now()
+  async function seen(outcome: McpOutcome): Promise<void> {
+    if (!observe) return
+    try {
+      const timing = { method, params, durationMs: performance.now() - started }
+      // SAFETY: Every JSON-RPC result of this server is an object.
+      await observe("error" in outcome ? { ...timing, error: outcome.error } : { ...timing, result: outcome.result as Record<string, unknown> })
+    }
+    catch (error) {
+      console.error(`[vitehub] MCP request observer failed for ${method}:`, error)
+    }
+  }
+  async function result(value: McpJsonRpcResult): Promise<Response> {
+    let response: Response
+    try {
+      response = await reply(id, value, acceptEncoding)
+    }
+    catch (cause) {
+      return await failed(cause)
+    }
+    await seen({ result: value })
+    return response
+  }
+  async function error(code: number, message: string, status = 200, data?: unknown): Promise<Response> {
+    const response = rpcError(id, code, message, status, data)
+    await seen({ error: { code, message } })
+    return response
+  }
+  async function failed(cause: unknown): Promise<Response> {
+    const rpcCode = mcpMethodRpcCode(cause)
+    if (rpcCode !== undefined && cause instanceof Error) return await error(rpcCode, cause.message, 200, Reflect.get(cause, "data"))
+    console.error("[vitehub] MCP request failed:", cause)
+    return await error(-32603, "The request failed on the server.")
+  }
+  async function run(work: () => Promise<McpJsonRpcResult>): Promise<Response> {
+    try {
+      return await result(await work())
+    }
+    catch (cause) {
+      return await failed(cause)
+    }
+  }
+  return { error, failed, result, run, seen }
 }
 
-async function answer(id: JsonRpcId, run: () => Promise<unknown>, acceptEncoding: string | null): Promise<Response> {
-  try {
-    return await reply(id, await run(), acceptEncoding)
-  }
-  catch (error) {
-    return failedReply(id, error)
-  }
-}
+type McpAnswerer = ReturnType<typeof answerer>
 
 function missingScopes(server: McpServer, tool: McpTool): string[] {
   const granted = server.scopes
@@ -502,15 +556,14 @@ function answerElicitation(request: Request, server: McpServer, id: JsonRpcId, m
   return new Response(null, { headers, status: 202 })
 }
 
-async function callTool(request: Request, server: McpServer, tool: McpTool, input: Record<string, unknown>, id: JsonRpcId): Promise<Response> {
-  const acceptEncoding = request.headers.get("accept-encoding")
+async function callTool(request: Request, server: McpServer, tool: McpTool, input: Record<string, unknown>, id: JsonRpcId, out: McpAnswerer, meta: McpMeta | undefined): Promise<Response> {
   const session = request.headers.get("mcp-session-id")
   if (!session?.startsWith(elicitationSession) || id === null) {
-    return await reply(id, await tool.handler(input, { canElicit: false, elicit: async () => ({ action: "cancel" }) }), acceptEncoding)
+    return await out.result(await tool.handler(input, { canElicit: false, elicit: async () => ({ action: "cancel" }), ...(meta ? { meta } : {}) }))
   }
   const binding = sessionBinding(request, server)
   const key = toolCallKey(binding, session, id)
-  if (elicitingCalls.has(key)) return rpcError(id, -32600, "This tool call id is already in use.")
+  if (elicitingCalls.has(key)) return await out.error(-32600, "This tool call id is already in use.")
   let stream: ReturnType<typeof openStream> | undefined
   let opened: () => void = () => undefined
   const streaming = new Promise<void>((resolve) => {
@@ -552,6 +605,7 @@ async function callTool(request: Request, server: McpServer, tool: McpTool, inpu
     const canElicit = await verifyElicitationSession(binding, session)
     return await tool.handler(input, {
       canElicit,
+      ...(meta ? { meta } : {}),
       async elicit(params) {
         if (finished || !canElicit) return { action: "cancel" }
         const requestId = crypto.randomUUID()
@@ -571,21 +625,26 @@ async function callTool(request: Request, server: McpServer, tool: McpTool, inpu
   await Promise.race([result.catch(() => undefined), streaming])
   if (!stream) {
     try {
-      return await reply(id, await result, acceptEncoding)
+      return await out.result(await result)
     }
     finally {
       finish()
     }
   }
   const open = stream
+  async function sendFinal(outcome: McpOutcome): Promise<void> {
+    if (finished) return
+    const message = JSON.stringify({ jsonrpc: "2.0", id, ...outcome })
+    await out.seen(outcome)
+    if (!finished) open.send(message)
+  }
   void (async () => {
     try {
-      const value = await result
-      if (!finished) open.send(JSON.stringify({ jsonrpc: "2.0", id, result: value }))
+      await sendFinal({ result: await result })
     }
     catch (error) {
       console.error("[vitehub] MCP request failed:", error)
-      if (!finished) open.send(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32603, message: "The request failed on the server." } }))
+      await sendFinal({ error: { code: -32603, message: "The request failed on the server." } })
     }
     finally {
       finish()
@@ -628,11 +687,12 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
   if (!("method" in message) && ("result" in message || "error" in message)) return answerElicitation(request, server, id, message)
   const method = message.method
   if (typeof method !== "string" || !method) return rpcError(id, -32600, "A request needs a method, such as tools/list.", 400)
+  const params = record(message.params) ?? {}
+  const out = answerer(id, request.headers.get("accept-encoding"), method, params, id === null ? undefined : server.observe)
   const version = request.headers.get("mcp-protocol-version")
   if (method !== "initialize" && version !== null && !mcpProtocolVersions.includes(version)) {
-    return rpcError(id, -32600, `Unsupported MCP-Protocol-Version ${JSON.stringify(version)}. This server speaks ${mcpProtocolVersions.join(", ")}.`, 400)
+    return await out.error(-32600, `Unsupported MCP-Protocol-Version ${JSON.stringify(version)}. This server speaks ${mcpProtocolVersions.join(", ")}.`, 400)
   }
-  const params = record(message.params) ?? {}
   if (!("id" in message)) {
     if (method === "notifications/cancelled") {
       const session = request.headers.get("mcp-session-id")
@@ -650,37 +710,36 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
       tools = await server.tools(method)
     }
     catch (error) {
-      return failedReply(id, error)
+      return await out.failed(error)
     }
   }
   const called = method === "tools/call" ? tools.find(candidate => candidate.name === params.name) : undefined
   const limit = called?.maxRequestBytes ?? maximumBodyBytes
   if (bytes > limit) return tooLarge(limit)
   const names = new Set(tools.map(tool => tool.name))
-  if (names.size !== tools.length) return rpcError(id, -32603, "Two tools of this server have the same name.", 500)
+  if (names.size !== tools.length) return await out.error(-32603, "Two tools of this server have the same name.", 500)
   const prompts = server.prompts ?? []
   const resources = server.resources ?? []
-  const acceptEncoding = request.headers.get("accept-encoding")
 
   if (prompts.length && method === "prompts/list") {
-    return await reply(id, {
+    return await out.result({
       prompts: prompts.map(prompt => ({
         name: prompt.name,
         ...(prompt.title ? { title: prompt.title } : {}),
         ...(prompt.description ? { description: prompt.description } : {}),
         ...(prompt.arguments?.length ? { arguments: prompt.arguments } : {}),
       })),
-    }, acceptEncoding)
+    })
   }
   if (prompts.length && method === "prompts/get") {
     const prompt = prompts.find(candidate => candidate.name === params.name)
-    if (!prompt) return rpcError(id, -32602, `Unknown prompt: ${String(params.name)}. Call prompts/list for the prompts of this server.`)
+    if (!prompt) return out.error(-32602, `Unknown prompt: ${String(params.name)}. Call prompts/list for the prompts of this server.`)
     const input = params.arguments === undefined ? {} : stringRecord(params.arguments)
-    if (!input) return rpcError(id, -32602, `Invalid arguments for ${prompt.name}: expected an object of strings.`)
-    return await answer(id, () => prompt.get(input), acceptEncoding)
+    if (!input) return out.error(-32602, `Invalid arguments for ${prompt.name}: expected an object of strings.`)
+    return await out.run(() => prompt.get(input))
   }
   if (resources.length && method === "resources/list") {
-    return await answer(id, async () => {
+    return await out.run(async () => {
       const listed = await Promise.all(resources.map(async (resource): Promise<McpListedResource[]> => {
         if (resource.uri !== undefined) {
           return [{
@@ -695,10 +754,10 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
         return await resource.list?.() ?? []
       }))
       return { resources: listed.flat() }
-    }, acceptEncoding)
+    })
   }
   if (resources.length && method === "resources/templates/list") {
-    return await reply(id, {
+    return await out.result({
       resourceTemplates: resources.filter(resource => resource.uriTemplate !== undefined).map(resource => ({
         uriTemplate: resource.uriTemplate,
         name: resource.name,
@@ -707,22 +766,22 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
         ...(resource.mimeType ? { mimeType: resource.mimeType } : {}),
         ...(resource._meta ? { _meta: resource._meta } : {}),
       })),
-    }, acceptEncoding)
+    })
   }
   if (resources.length && method === "resources/read") {
     const uri = params.uri
-    if (typeof uri !== "string" || !uri) return rpcError(id, -32602, "resources/read needs a uri.")
-    return await answer(id, async () => {
+    if (typeof uri !== "string" || !uri) return out.error(-32602, "resources/read needs a uri.")
+    return await out.run(async () => {
       const contents = await readResource(server, uri)
       if (!contents) throw Object.assign(internalErrorDiagnostics.INTERNAL_MCP_RESOURCE_NOT_FOUND({ uri }), { data: { uri } })
       return { contents }
-    }, acceptEncoding)
+    })
   }
 
   switch (method) {
     case "initialize": {
       const requested = params.protocolVersion
-      const response = await reply(id, {
+      const response = await out.result({
         protocolVersion: typeof requested === "string" && mcpProtocolVersions.includes(requested) ? requested : mcpProtocolVersions[0],
         capabilities: {
           tools: { listChanged: false },
@@ -731,14 +790,14 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
         },
         serverInfo: server.serverInfo,
         instructions: server.instructions,
-      }, acceptEncoding)
+      })
       if (declaresFormElicitation(params)) response.headers.set("mcp-session-id", await issueElicitationSession(sessionBinding(request, server)))
       return response
     }
     case "ping":
-      return await reply(id, {}, acceptEncoding)
+      return await out.result({})
     case "tools/list":
-      return await reply(id, {
+      return await out.result({
         tools: tools.filter(tool => !missingScopes(server, tool).length).map(tool => ({
           name: tool.name,
           ...(tool.title ? { title: tool.title } : {}),
@@ -749,23 +808,23 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
           ...(tool._meta ? { _meta: tool._meta } : {}),
           ...(tool.securitySchemes ? { securitySchemes: tool.securitySchemes } : {}),
         })),
-      }, acceptEncoding)
+      })
     case "tools/call": {
       const tool = called
-      if (!tool) return rpcError(id, -32602, `Unknown tool: ${String(params.name)}. Call tools/list for the tools this user may use.`)
+      if (!tool) return out.error(-32602, `Unknown tool: ${String(params.name)}. Call tools/list for the tools this user may use.`)
       const missing = missingScopes(server, tool)
       if (missing.length) {
-        const response = rpcError(id, -32001, `This access token lacks the ${missing.join(" ")} scope that ${tool.name} needs. Sign in again and approve it.`, 403)
+        const response = await out.error(-32001, `This access token lacks the ${missing.join(" ")} scope that ${tool.name} needs. Sign in again and approve it.`, 403)
         if (server.challenge) response.headers.set("www-authenticate", await server.challenge(missing))
         return response
       }
       const input = params.arguments === undefined ? {} : record(params.arguments)
-      if (!input) return rpcError(id, -32602, `Invalid arguments for ${tool.name}: expected an object.`)
+      if (!input) return out.error(-32602, `Invalid arguments for ${tool.name}: expected an object.`)
       const invalid = await tool.validate?.(input)
-      if (invalid) return version === "2025-11-25" ? await reply(id, { content: [{ type: "text", text: invalid }], isError: true }, acceptEncoding) : rpcError(id, -32602, invalid)
-      return await callTool(request, server, tool, input, id)
+      if (invalid) return version === "2025-11-25" ? await out.result({ content: [{ type: "text", text: invalid }], isError: true }) : out.error(-32602, invalid)
+      return await callTool(request, server, tool, input, id, out, record(params._meta))
     }
     default:
-      return rpcError(id, -32601, `${server.serverInfo.title} has no method ${method}.`)
+      return out.error(-32601, `${server.serverInfo.title} has no method ${method}.`)
   }
 }
