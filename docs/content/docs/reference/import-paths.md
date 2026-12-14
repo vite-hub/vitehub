@@ -198,6 +198,7 @@ the same behavior.
 | `vite-hub/ui/styles/chat.css` | Styles for chat sessions, messages, the prompt input, and traces. |
 | `vite-hub/ui/styles/comments.css` | Styles for the Comments overlay. |
 | `vite-hub/ui/styles/core.css` | Shared tokens and styles for common parts such as status, copy buttons, code views, and Markdown. |
+| `vite-hub/ui/styles/review.css` | Styles for the Comments overlay, connection status, device frames, the Markdown editor, and collaboration carets. Use this alone when your review page only needs these parts. |
 | `vite-hub/ui/styles/workspace.css` | Styles for Workspace parts, including the file tree, code view, and terminal. |
 | `vite-hub/ui/markdown-editor` | `MarkdownEditor` with uploads to Blob. Kept out of the root import, so it loads Tiptap only where you use it. |
 | `vite-hub/ui/workspace` | The workspace parts, `Workspace`, and the `webContainer()` and `render()` runners, outside the root so a chat page never loads CodeMirror or xterm. |
