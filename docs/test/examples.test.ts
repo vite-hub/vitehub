@@ -36,23 +36,20 @@ describe("examples catalog", () => {
       expect.objectContaining({
         name: "vitehub.fyi",
         kind: "project",
-        status: "published",
+        status: "pending",
         action: {
           kind: "source",
-          label: "View source",
-          to: "https://github.com/vite-hub/vitehub-fyi",
+          label: "Source unavailable",
         },
         builtWith: ["Daemon", "Queue", "Browser", "Schedule", "Channels", "Database", "Blob", "Forms", "KV", "Rate Limit", "UI"],
-        preview: expect.objectContaining({ kind: "screenshot", src: "/examples/tidepool.jpg" }),
       }),
       expect.objectContaining({
         name: "vitehub.fyi",
         kind: "template",
-        status: "published",
+        status: "pending",
         action: {
           kind: "use",
-          label: "Use template",
-          to: "https://github.com/vite-hub/vitehub-fyi/generate",
+          label: "Template unavailable",
         },
         startPath: "server/daemons/firehose.ts",
       }),

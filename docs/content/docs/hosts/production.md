@@ -62,6 +62,8 @@ Set `vitehub({ sameOriginWrites: true })` when browsers call your API with cooki
 
 By default, production builds add `Built-With: ViteHub` to responses and static files. This header gives the name only. It adds no version, sends no request, and leaves `X-Powered-By` and an existing `Built-With` value alone. The dev server omits it.
 
+On Cloudflare, Netlify, and Vercel, if a host header rule sets `Built-With` for any path, ViteHub leaves it out of the default static-file rule. Static files outside that path do not get the default header.
+
 To remove the default header, set `poweredBy: false` in `vitehub()` or in the `vitehub` options of `nuxt.config.ts`, then rebuild. You can keep all the security headers.
 
 ### Add security headers and a body limit

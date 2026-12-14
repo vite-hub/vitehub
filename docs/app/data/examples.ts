@@ -76,13 +76,8 @@ const fyi = {
   description:
     "A gallery of sites built with ViteHub. It collects projects shared on Bluesky with #BuiltWithViteHub or through a form and checks their public attribution before listing them.",
   builtWith: ["Daemon", "Queue", "Browser", "Schedule", "Channels", "Database", "Blob", "Forms", "KV", "Rate Limit", "UI"],
-  status: "published",
-  preview: {
-    kind: "screenshot",
-    src: "/examples/tidepool.jpg",
-    alt: "The vitehub.fyi gallery with a search field, a sort button, and a form to add a site.",
-    source: "https://github.com/vite-hub/vitehub-fyi/blob/main/.github/assets/dashboard.jpg",
-  },
+  status: "pending",
+  publicationNote: "The gallery links will be added after the source is ready.",
 } as const;
 
 export const examples: readonly Example[] = [
@@ -111,8 +106,7 @@ export const examples: readonly Example[] = [
     kind: "project",
     action: {
       kind: "source",
-      label: "View source",
-      to: "https://github.com/vite-hub/vitehub-fyi",
+      label: "Source unavailable",
     },
   },
   {
@@ -120,8 +114,7 @@ export const examples: readonly Example[] = [
     kind: "template",
     action: {
       kind: "use",
-      label: "Use template",
-      to: "https://github.com/vite-hub/vitehub-fyi/generate",
+      label: "Template unavailable",
     },
     startPath: "server/daemons/firehose.ts",
   },
