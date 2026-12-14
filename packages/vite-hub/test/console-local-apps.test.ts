@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, expect, it, vi } from "vitest"
 
@@ -68,11 +69,21 @@ it.each([
   await expect(buildConsoleApps(root, ["reports"])).rejects.toThrow(reason)
 })
 
+it("asks for @vitejs/plugin-vue when the app does not install it", async () => {
+  const root = await mkdtemp(join(tmpdir(), "console-app-"))
+  projects.push(root)
+  await mkdir(join(root, "console"))
+  await writeFile(join(root, "console/orders.vue"), "<template><p>Orders</p></template>")
+  await expect(buildConsoleApps(root, [])).rejects.toThrow("the app has no `@vitejs/plugin-vue`")
+})
+
 it("includes the local Vue page and server operation types in the Nuxt app", async () => {
   const { app, root } = await nuxtFixture()
   projects.push(root)
   const { nitroConfig, nuxt } = createNuxt(app, true)
   const hooks = vi.spyOn(nuxt, "hook")
+  await mkdir(join(root, "node_modules/@vitejs"), { recursive: true })
+  await symlink(join(import.meta.dirname, "../node_modules/@vitejs/plugin-vue"), join(root, "node_modules/@vitejs/plugin-vue"), "dir")
   await mkdir(join(app, "console/shop"), { recursive: true })
   await mkdir(join(app, "server/operations/shop"), { recursive: true })
   await writeFile(join(app, "console/shop/orders.vue"), '<template><p>Order history</p></template>')

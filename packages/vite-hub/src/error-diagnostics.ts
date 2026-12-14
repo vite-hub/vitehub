@@ -278,6 +278,10 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ file, reason }: { file: string, reason: string }) => `Invalid Console app at ${file}. ${reason}`,
       fix: "Give each app a unique lowercase name, such as console/orders.vue or console/orders/index.vue. Put shared components in a deeper folder, such as console/orders/parts/, or outside console/.",
     },
+    VITE_HUB_CONSOLE_APP_VUE_PLUGIN_MISSING: {
+      why: ({ file }: { file: string }) => `The Console page ${file} is a Vue component, and the app has no \`@vitejs/plugin-vue\`.`,
+      fix: "Install `@vitejs/plugin-vue` and `vue` in the app. Nuxt includes both.",
+    },
     VITE_HUB_CONSOLE_ATTACHMENT_CLEANUP_QUARANTINED: {
       why: "Attachment cleanup ownership is quarantined",
       fix: "Repair the record under `_vitehub/console/quarantine/` in the Blob store as the Console guide says, then delete the quarantine object. Stored images stay unavailable until no quarantine record is left.",

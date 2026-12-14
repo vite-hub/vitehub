@@ -1352,6 +1352,7 @@
     "@vite-hub/webhooks": "workspace:*",
     "@vite-hub/workflow": "workspace:*",
     "@vite-hub/workspace": "workspace:*",
+    "@vitejs/plugin-vue": "^6.0.11",
     "@vueuse/core": "^14.4.0 || ^15.0.0",
     "ai": "catalog:ai-compat",
     "better-auth": "catalog:auth",
@@ -1526,6 +1527,9 @@
       "optional": true
     },
     "@vite-hub/workspace": {
+      "optional": true
+    },
+    "@vitejs/plugin-vue": {
       "optional": true
     },
     "@vueuse/core": {

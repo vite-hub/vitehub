@@ -3,10 +3,21 @@
  * The ESM factory takes the Console's Vue namespace. Only local pages need Vue in the app to compile their SFCs.
  */
 import { resolve } from "node:path"
+import { findPluginVuePackage, importPackage } from "@vite-hub/internal/host-packages"
 import { build, normalizePath } from "vite"
 
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
 import { consoleViewerMaxBytes, type ConsoleViewerBundle } from "./runtime/definitions.ts"
+
+import type { Plugin } from "vite"
+
+async function hostVuePlugin(root: string, page: string): Promise<Plugin> {
+  const packageJson = await findPluginVuePackage(root)
+  const factory = packageJson && (await importPackage(packageJson)).default
+  if (typeof factory !== "function") throw viteHubErrorDiagnostics.VITE_HUB_CONSOLE_APP_VUE_PLUGIN_MISSING({ file: page })
+  // SAFETY: the default export of `@vitejs/plugin-vue` is its plugin factory, and the check above proves it is a function.
+  return (factory as () => Plugin)()
+}
 
 export async function buildConsoleViewer(root: string, section: string, entry: string, page?: string): Promise<ConsoleViewerBundle> {
   const input = normalizePath(resolve(root, ".vitehub-console-viewer.js"))
@@ -16,7 +27,7 @@ export async function buildConsoleViewer(root: string, section: string, entry: s
     envFile: false,
     publicDir: false,
     logLevel: "error",
-    plugins: [page ? (await import("@vitejs/plugin-vue")).default() : undefined, {
+    plugins: [page ? await hostVuePlugin(root, page) : undefined, {
       name: "vitehub-console-viewer",
       resolveId(id) {
         if (id === input) return input
