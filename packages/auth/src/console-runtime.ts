@@ -1099,6 +1099,12 @@ export function createAuthConsole(
     const actorId = string(actor?.user.id);
     if (!actorId)
       throw authConsoleError(401, "Sign in with an app session to run this action.");
+    if (host.actor && input.action === "setRole") {
+      if (actor?.user.banned === true)
+        throw authConsoleError(403, "A banned app account cannot change roles.");
+      if (actor?.user.emailVerified !== true)
+        throw authConsoleError(403, "Verify your app email before changing roles from the Console.");
+    }
     const result = await call(name, request, body, true);
     if (!(result instanceof Response))
       throw authConsoleError(502, "Better Auth returned an invalid action response.");

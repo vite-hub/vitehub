@@ -124,6 +124,12 @@ Additional fields use their Better Auth type. Strings, enums, numbers, booleans,
 
 The `console` option also works in a request-time Auth Definition callback, and needs no Nuxt, Vite, or Console host. Apps with external roles can copy them into Better Auth fields and mark them read-only with a source note.
 
+### App roles
+
+In **Auth → Users**, open a user and choose a role. You can also call `auth.set-role` through the [Console MCP](/docs/console/mcp#where-the-mcp-and-the-cli-differ) with the app user ID and the new role. MCP requires confirmation. Both paths replace the user's role in this app and leave their Console team membership unchanged.
+
+For a linked app, you need write access to Auth and a live app session with the same verified email as your Console account. Better Auth checks your app account's `user:set-role` permission. Apps can disable role changes with `console.roles`.
+
 ### Computed roles
 
 When the app computes roles, for example from an environment variable, add `read` to `roles`. The Console shows those roles and the Admins filter uses them, also for users who have not signed in since the rule changed. It writes nothing.
