@@ -19,7 +19,7 @@ function restoreSlugSegments(file: ContentFile, prefix?: string): void {
     const segment = withoutComarkPathKeywords(part)
     return slugify(segment) || segment.normalize().replace(droppedPathCharacters, "").replace(/^[\s-]+|[\s-]+$/g, "").replace(/[\s-]+/g, "-")
   })
-  const path = `/${parts.join("/")}`.replace(/\/$/, "")
+  const path = `/${parts.join("/").replace(/^\/+/, "")}`.replace(/\/$/, "")
   file.path = ((prefix ? posix.join(prefix, path) : path).replace(/\/$/, "") || "/").toLowerCase()
 }
 

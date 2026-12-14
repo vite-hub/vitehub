@@ -44,6 +44,37 @@ function testPlugin(name: string, setup: ContentPlugin["setup"]): ContentPlugin 
 }
 
 describe("contentSource", () => {
+  it.each(["index/guide.md", "01.index/guide.md"])("keeps %s root-relative in listing and lookup", async (path) => {
+    const source = defineSource({
+      name: "docs",
+      async getKeys() { return ["guide"] },
+      async getItem() { return { content: "# Guide\n", key: "guide", path } },
+    })
+    const content = defineContent({ sources: { docs: source } })
+    try {
+      await expect(content.list("docs")).resolves.toEqual([expect.objectContaining({ path: "/guide" })])
+      await expect(content.get("/guide")).resolves.toEqual(expect.objectContaining({ path: "/guide" }))
+    }
+    finally {
+      await content.dispose()
+    }
+  })
+
+  it("returns empty search results without a search plugin", async () => {
+    const source = { keys: () => ["guide.md"], getItem: () => "# Guide\n", getItemRaw: () => "# Guide\n" }
+    const content = defineContent({ source })
+    try {
+      await expect(content.search(["default"], "Guide")).resolves.toEqual([])
+      const payload = encodeURIComponent(JSON.stringify({ sources: ["default"], query: "Guide" }))
+      const response = await content.handler(new Request(`https://example.test/api/content/search/${payload}`))
+      expect(response.status).toBe(200)
+      await expect(response.json()).resolves.toEqual([])
+    }
+    finally {
+      await content.dispose()
+    }
+  })
+
   it("gives Comark Content parsed documents, navigation, cache, and runtime handling", async () => {
     const docs = defineSource({
       name: "docs",

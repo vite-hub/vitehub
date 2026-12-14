@@ -53,7 +53,6 @@ import type { ContentLlmsOptions } from "./llms.ts"
 import type {
   AnyContentCollection,
   ContentCollection,
-  ContentDocument,
   ContentPublishPreview,
   ContentDocumentState,
   ContentDocumentStatus,
