@@ -21,6 +21,7 @@
 @import "./registry/progress/progress.css";
 @import "./registry/drop-field/drop-field.css";
 @import "./registry/hold-to-delete/hold-to-delete.css";
+@import "./registry/inline-edit/inline-edit.css";
 @import "./registry/avatar-stack/avatar-stack.css";
 @import "./registry/marker/marker.css";
 @import "./registry/tooltip/tooltip.css";
