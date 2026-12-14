@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { array, object, optional, parse, pipe, record, string, transform, union, unknown } from "valibot"
+import { array, boolean, object, optional, parse, pipe, record, string, transform, union, unknown } from "valibot"
 import { describe, expect, it } from "vitest"
 import { parse as parseYaml } from "yaml"
 
@@ -21,7 +21,7 @@ const workflowSchema = object({ permissions: record(string(), string()), jobs: r
   permissions: optional(record(string(), string())),
   needs: optional(pipe(union([string(), array(string())]), transform(value => typeof value === "string" ? [value] : value))),
   if: optional(string()),
-  steps: array(object({ name: optional(string()), if: optional(string()), run: optional(string()), env: optional(record(string(), string())) })),
+  steps: array(object({ "name": optional(string()), "if": optional(string()), "run": optional(string()), "env": optional(record(string(), string())), "continue-on-error": optional(boolean()) })),
 })) })
 const workflow = parse(workflowSchema, parseYaml(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8")))
 const jobNames = Object.entries(workflow.jobs).filter(([name, job]) => name !== "ci" && !job.needs?.includes("ci")).map(([name]) => name)
@@ -126,6 +126,16 @@ fi
       }
     }
     expect(runGate({ ...successfulJobs, [deploy]: { result: "skipped" } }).status).toBe(0)
+  })
+
+  it("holds the docs deploy without failing main when the registry examples need unreleased packages", () => {
+    const held = { ...successfulJobs, "docs-deploy": { result: "skipped" } }
+    expect(runGate({ ...held, "docs-release-gate": { result: "success", outputs: { deploy: "false" } } }, "push").status).toBe(0)
+    expect(runGate({ ...held, "docs-release-gate": { result: "success", outputs: { deploy: "true" } } }, "push").status).not.toBe(0)
+    const published = workflow.jobs["docs-release-gate"]?.steps.find(step => step.env?.REGISTRY_PUBLISHED === "1")
+    expect(published?.["continue-on-error"]).toBe(true)
+    expect(workflow.jobs["docs-release-gate"]?.needs).toEqual(["registry"])
+    expect(workflow.jobs["docs-deploy"]?.if).toContain("needs.docs-release-gate.outputs.deploy == 'true'")
   })
 
   it.each([
