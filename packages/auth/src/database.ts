@@ -1,5 +1,7 @@
 import { drizzleAdapter } from "@better-auth/drizzle-adapter/relations-v2"
 import { databases } from "@vite-hub/database/runtime/registry"
+import { isRecord } from "@vite-hub/internal/object"
+import { APIError } from "better-auth/api"
 import { getAuthTables } from "better-auth/db"
 import { getTableColumns, is, isTable } from "drizzle-orm"
 import { PgAsyncDatabase } from "drizzle-orm/pg-core"
@@ -42,6 +44,13 @@ function assertAuthDatabaseJoins(options: BetterAuthOptions, relations: AnyRelat
   }
 }
 
+function isRoleNameConflict(error: unknown): boolean {
+  const cause = isRecord(error) ? error.cause : undefined
+  if (!isRecord(cause)) return false
+  if (cause.code === "23505") return (cause.constraint_name ?? cause.constraint) === "organizationRole_organizationId_role_uidx"
+  return typeof cause.message === "string" && /UNIQUE constraint failed: organization_role\.organization_id, organization_role\.role(?:: SQLITE_CONSTRAINT)?$/.test(cause.message)
+}
+
 /**
  * The Better Auth `database` adapter for the app Database `name` (default `"default"`). Pass it inline as the
  * `database` of `defineAuth()`. Auth then adds the Better Auth tables, the fields of `admin()` when the Definition calls it, the
@@ -60,7 +69,19 @@ export function authDatabase(name: string = "default"): AuthAppDatabase {
     const postgres = is(entry.db, PgAsyncDatabase)
     assertAuthDatabaseSchema(options, entry.schema, name, postgres)
     assertAuthDatabaseJoins(options, entry.relations, entry.schema, name)
-    return drizzleAdapter(entry.db, { provider: postgres ? "pg" : "sqlite", schema: entry.schema })(options)
+    const instance = drizzleAdapter(entry.db, { provider: postgres ? "pg" : "sqlite", schema: entry.schema })(options)
+    const taken = options.plugins?.find(plugin => plugin.id === "organization")?.$ERROR_CODES?.ROLE_NAME_IS_ALREADY_TAKEN
+    if (taken && Object.hasOwn(entry.schema, "organizationRole")) {
+      const onConflict = (error: unknown): never => {
+        if (isRoleNameConflict(error)) throw APIError.from("BAD_REQUEST", taken)
+        throw error
+      }
+      const checkRole = <T>(model: string, write: Promise<T>): Promise<T> => model === "organizationRole" ? write.catch(onConflict) : write
+      const { create, updateMany } = instance
+      instance.create = input => checkRole(input.model, create(input))
+      instance.updateMany = input => checkRole(input.model, updateMany(input))
+    }
+    return instance
   }
   return Object.assign(adapter, { vitehubDatabase: name })
 }
