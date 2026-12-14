@@ -8,6 +8,7 @@ packages:
   - "playground/content"
   - "playground/docs"
   - "playground/logs"
+  - "playground/notes"
   - "templates/nuxt/*"
   - "templates/vite/*"
 catalog:
