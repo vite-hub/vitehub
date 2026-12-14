@@ -1,4 +1,4 @@
-import { createCompressor, etagMatches } from "@vite-hub/compress"
+import { createCompressor, notModified } from "@vite-hub/compress"
 import { installCompress } from "@vite-hub/compress/nitro"
 import { decodeUrlState, encodeUrlState } from "@vite-hub/compress/url"
 import { compressErrors, hubCompress, normalizeCompressOptions, resolveCompressPlan } from "@vite-hub/compress/vite"
@@ -14,7 +14,7 @@ const encodings: Encoding[] = ["zstd", "br", "gzip"]
 const mode: CompressMode = "always"
 const compressorOptions: CompressorOptions = { encodings, etag: true, threshold: 1024 }
 export const compressor: Compressor = createCompressor(compressorOptions)
-export const matched: boolean = etagMatches('W/"1"', '"1"')
+export const early: Response | undefined = notModified(new Request("https://example.com/"), 'W/"1"')
 export async function respond(request: Request, response: Response): Promise<Response> {
   return compressor.respond(request, response)
 }

@@ -4,8 +4,8 @@ import { describe, expect, it, vi } from "vitest"
 import { createWebCodecs } from "../src/codecs.ts"
 import { createZlibCodecs } from "../src/codecs.node.ts"
 import { createCompressorInternal } from "../src/compressor.ts"
-import { createCompressor as createWebCompressor, etagMatches as webEtagMatches } from "../src/index.ts"
-import { createCompressor as createNodeCompressor, etagMatches as nodeEtagMatches } from "../src/index.node.ts"
+import { createCompressor as createWebCompressor } from "../src/index.ts"
+import { createCompressor as createNodeCompressor } from "../src/index.node.ts"
 import type { CompressorOptions } from "../src/types.ts"
 
 const text = "vitehub compress tests this sentence. ".repeat(100)
@@ -55,9 +55,9 @@ function chunked(...chunks: string[]): ReadableStream<Uint8Array<ArrayBuffer>> {
 const webBest = createWebCodecs().zstd ? "zstd" : createWebCodecs().br ? "br" : "gzip"
 
 describe.each([
-  { entry: "node", create: createNodeCompressor, etagMatches: nodeEtagMatches, codecs: createZlibCodecs, best: "zstd", canFlush: true },
-  { entry: "web", create: createWebCompressor, etagMatches: webEtagMatches, codecs: createWebCodecs, best: webBest, canFlush: false },
-])("$entry entry", ({ create, etagMatches, codecs, best, canFlush }) => {
+  { entry: "node", create: createNodeCompressor, codecs: createZlibCodecs, best: "zstd", canFlush: true },
+  { entry: "web", create: createWebCompressor, codecs: createWebCodecs, best: webBest, canFlush: false },
+])("$entry entry", ({ create, codecs, best, canFlush }) => {
   const respond = (req: Request, res: Response, options?: CompressorOptions) =>
     create(options).respond(req, res)
 
@@ -516,18 +516,6 @@ describe.each([
         }),
       )
       expect(routeSupplied.status).toBe(304)
-    })
-
-    it("exports etagMatches for weak RFC 9110 If-None-Match comparison", () => {
-      expect(etagMatches("*", '"abc"')).toBe(true)
-      expect(etagMatches(" * ", 'W/"abc"')).toBe(true)
-      expect(etagMatches('"abc"', '"abc"')).toBe(true)
-      expect(etagMatches('W/"abc"', '"abc"')).toBe(true)
-      expect(etagMatches('"abc"', 'W/"abc"')).toBe(true)
-      expect(etagMatches('"x", W/"abc", "y"', '"abc"')).toBe(true)
-      expect(etagMatches('"a,b", "abc"', 'W/"abc"')).toBe(true)
-      expect(etagMatches('"other"', '"abc"')).toBe(false)
-      expect(etagMatches("", '"abc"')).toBe(false)
     })
   })
 
