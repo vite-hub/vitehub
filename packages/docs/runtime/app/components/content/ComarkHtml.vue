@@ -1,5 +1,5 @@
 <script setup lang="ts">
-const props = defineProps<{ rendered: string, block?: string, blockProps?: Record<string, unknown>, inline?: boolean }>()
+const { rendered: html } = defineProps<{ rendered: string, block?: string, blockProps?: Record<string, unknown>, inline?: boolean }>()
 const root = ref<HTMLElement>()
 
 function runScripts() {
@@ -13,10 +13,10 @@ function runScripts() {
   }
 }
 onMounted(runScripts)
-watch(() => props.rendered, runScripts, { flush: "post" })
+watch(() => html, runScripts, { flush: "post" })
 </script>
 
 <template>
-  <span v-if="inline" ref="root" class="comark-html" :data-block="block" v-html="rendered" />
-  <div v-else ref="root" class="comark-html" :data-block="block" v-html="rendered" />
+  <span v-if="inline" ref="root" class="comark-html" :data-block="block" v-html="html" />
+  <div v-else ref="root" class="comark-html" :data-block="block" v-html="html" />
 </template>

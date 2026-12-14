@@ -1,4 +1,5 @@
 /* Adapts the Comark hub to the methods and search route exposed by Content. */
+import { isRecord } from "@vite-hub/internal/object"
 import { contentHub as comarkContentHub } from "comark-content"
 import type { ComarkContent, ContentHub as ComarkContentHub, ContentHubOptions, HubMethodsMarker } from "comark-content"
 import type { MediaHubMethods } from "comark-content/plugins/media"
@@ -29,7 +30,7 @@ function isSearchRequest(pathname: string, basePath: string): boolean {
   if (!pathname.startsWith(route)) return false
   try {
     const payload: unknown = JSON.parse(decodeURIComponent(pathname.slice(route.length)))
-    return !!payload && typeof payload === "object" && "query" in payload && typeof payload.query === "string"
+    return isRecord(payload) && Object.hasOwn(payload, "query") && typeof payload.query === "string"
   }
   catch {
     return false
