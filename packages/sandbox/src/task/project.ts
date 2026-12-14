@@ -3,11 +3,13 @@ import { glob, readFile, realpath, stat } from 'node:fs/promises'
 import { dirname, relative, resolve } from 'node:path'
 import { isPathInside } from '@vite-hub/internal/paths'
 import picomatch from 'picomatch'
+import * as v from 'valibot'
 import type { Duration } from '@vite-hub/runtime/duration'
 import { readSandboxTaskTimeout } from './timeout.ts'
 import type { SandboxTaskProjectOptions } from './module-types'
 import { sandboxTaskErrorDiagnostics } from "./error-diagnostics.ts"
 import { isRecord as isPlainObject } from "@vite-hub/internal/object"
+import { jsonRecord } from "@vite-hub/internal/valibot"
 import { assertSandboxTaskTransferOptions } from './transfer-options'
 
 type SandboxTaskPackageManager = 'bun' | 'npm' | 'pnpm' | 'yarn'
@@ -107,13 +109,44 @@ function installArgs(manager: SandboxTaskPackageManager, hasLockfile: boolean, d
   return hasLockfile ? ['install', '--frozen-lockfile'] : ['install']
 }
 
-function parseManifest(source: string, path: string): PackageManifest {
+const packageManifestSchema = v.object({
+  dependencies: v.optional(jsonRecord(v.string())),
+  devDependencies: v.optional(jsonRecord(v.string())),
+  name: v.optional(v.string()),
+  optionalDependencies: v.optional(jsonRecord(v.string())),
+  packageManager: v.optional(v.unknown()),
+  peerDependencies: v.optional(jsonRecord(v.string())),
+  pnpm: v.optional(v.unknown()),
+  vitehub: v.optional(v.unknown()),
+})
+
+const dependencyFields = new Set(['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'])
+
+export function parsePackageManifest<TSchema extends v.GenericSchema>(
+  schema: TSchema,
+  source: string,
+  path: string,
+  fail: (options: { message: string, cause: unknown }) => Error,
+): v.InferOutput<TSchema> {
+  let raw: unknown
   try {
-    return JSON.parse(source) as PackageManifest
+    raw = JSON.parse(source)
   }
   catch (error) {
-    throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0056({ message: `[vitehub] Sandbox package manifest is invalid JSON: ${path}`, cause: error })
+    throw fail({ message: `[vitehub] Sandbox package manifest is invalid JSON: ${path}`, cause: error })
   }
+  const result = v.safeParse(schema, raw)
+  if (result.success)
+    return result.output
+  const field = result.issues[0].path?.[0]?.key
+  const problem = typeof field !== 'string'
+    ? 'must be a JSON object'
+    : dependencyFields.has(field) ? `"${field}" must be an object of version strings` : `"${field}" must be a string`
+  throw fail({ message: `[vitehub] Sandbox package manifest ${problem}: ${path}`, cause: new v.ValiError(result.issues) })
+}
+
+function parseManifest(source: string, path: string): PackageManifest {
+  return parsePackageManifest(packageManifestSchema, source, path, options => sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0056(options))
 }
 
 function parseSandboxTaskProjectOptions(manifest: PackageManifest, path: string): SandboxTaskProjectOptions | undefined {

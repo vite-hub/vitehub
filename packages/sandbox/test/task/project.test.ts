@@ -76,12 +76,12 @@ describe("bundleSandboxTaskDefinition", () => {
     expect(bundle.entry).toBe(".vitehub-sandbox-task/definition.js")
   })
 
-  it("keeps the project for a Definition importing a workspace dependency", async () => {
+  it.each(["@fixture/helper", "prototype", "constructor"])("keeps the project for a Definition importing %s", async (name) => {
     const root = await createRoot()
     const helper = join(root, "packages/helper")
     await mkdir(helper, { recursive: true })
     await writeFile(join(root, "package.json"), JSON.stringify({
-      dependencies: { "@fixture/helper": "workspace:*" },
+      dependencies: { [name]: "workspace:*" },
       packageManager: "pnpm@10.33.0",
       private: true,
       type: "module",
@@ -89,13 +89,13 @@ describe("bundleSandboxTaskDefinition", () => {
     await writeFile(join(root, "pnpm-workspace.yaml"), "packages: ['packages/*']\n")
     await writeFile(join(helper, "package.json"), JSON.stringify({
       exports: "./index.js",
-      name: "@fixture/helper",
+      name,
       type: "module",
     }))
     await writeFile(join(helper, "index.js"), "export const answer = 42\n")
     const entry = join(root, "run.sandbox-task.ts")
     await writeFile(entry, [
-      "import { answer } from '@fixture/helper'",
+      `import { answer } from '${name}'`,
       "export default { run: async () => answer }",
       "",
     ].join("\n"))
@@ -107,7 +107,7 @@ describe("bundleSandboxTaskDefinition", () => {
     })
 
     expect(bundle.project?.files).toHaveProperty("packages/helper/index.js")
-    expect(bundle.modules[bundle.entry]).toContain('from "@fixture/helper"')
+    expect(bundle.modules[bundle.entry]).toContain(`from "${name}"`)
   })
 })
 
@@ -125,6 +125,16 @@ describe("resolveSandboxTaskProject", () => {
 
     expect(project.install.command).toBe("npm")
     expect(project.files).toHaveProperty("run.sandbox-task.ts")
+  })
+
+  it("names the manifest field that is not an object of version strings", async () => {
+    const root = await createRoot()
+    const entry = join(root, "index.ts")
+    await writeFile(join(root, "package.json"), JSON.stringify({ dependencies: [], type: "module" }))
+    await writeFile(entry, "export default null\n")
+
+    await expect(resolveSandboxTaskProject(entry, root))
+      .rejects.toThrow(`Sandbox package manifest "dependencies" must be an object of version strings: ${join(root, "package.json")}`)
   })
 
   it("rejects pnpm patches outside a package install root", async () => {

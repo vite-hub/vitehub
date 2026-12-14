@@ -51,6 +51,7 @@ const viteHubOptionForms: Readonly<Record<keyof ViteHubOptions, ViteHubOptionFor
   name: "string",
   node: "object",
   observability: "feature",
+  poweredBy: "boolean",
   publicUrl: "string-or-function",
   queue: "checked-by-owner",
   rateLimit: "feature",

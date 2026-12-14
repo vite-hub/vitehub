@@ -152,9 +152,9 @@ Put no Nuxt UI component inside a scope root. Write the layer order line first, 
 
 ## Icons
 
-The parts read their icons by name. A name that Nuxt UI has, such as `close` or `check`, comes from Nuxt UI's `appConfig.ui.icons`, so the parts follow the same icon set as Nuxt UI's own components. A name that Nuxt UI does not have, such as `edit` or `delete`, comes from `appConfig.viteHubUI.icons`. Each name falls back to Lucide.
+The parts read their icons by name. A name that Nuxt UI has, such as `close` or `check`, comes from Nuxt UI's `appConfig.ui.icons`, so the parts follow the same icon set as Nuxt UI's own components. A name that Nuxt UI does not have, such as `edit` or `delete`, comes from `appConfig.viteHubUI.icons`. The default icons use Lucide and MingCute.
 
-The parts draw the Lucide icons that they use. To draw other names, such as `i-ph-trash`, pass a component with `iconComponent`. It gets the icon name in its `name` prop.
+The parts draw their default icons. To draw other names, such as `i-ph-trash`, pass a component with `iconComponent`. It gets the icon name in its `name` prop.
 
 ```ts [nuxt/icons/app/app.config.ts]
 export default defineAppConfig({
@@ -186,7 +186,7 @@ app.use(createViteHubUI({ iconComponent: ClassIcon, icons: { delete: "i-ph-trash
 | Name | Source | Default | Used by |
 | --- | --- | --- | --- |
 | `arrowLeft` | Nuxt UI | `i-lucide-arrow-left` | Back button of `CommentThread` |
-| `arrowUp` | Nuxt UI | `i-lucide-arrow-up` | Send button of `CommentComposer` |
+| `arrowUp` | Nuxt UI | `i-mingcute-arrow-up-line` | Send button of `CommentComposer` |
 | `check` | Nuxt UI | `i-lucide-check` | Resolve button of `CommentThread` |
 | `chevronLeft` | Nuxt UI | `i-lucide-chevron-left` | Previous picture of a comment's image preview |
 | `chevronRight` | Nuxt UI | `i-lucide-chevron-right` | Next picture of a comment's image preview |
@@ -195,7 +195,7 @@ app.use(createViteHubUI({ iconComponent: ClassIcon, icons: { delete: "i-ph-trash
 | `copyCheck` | Nuxt UI | `i-lucide-check` | `CopyButton` after a copy |
 | `external` | Nuxt UI | `i-lucide-external-link` | Open button of image previews |
 | `file` | Nuxt UI | `i-lucide-file` | Attachments that are not images |
-| `plus` | Nuxt UI | `i-lucide-plus` | Attach button of `CommentComposer` |
+| `plus` | Nuxt UI | `i-mingcute-add-line` | Attach button of `CommentComposer` |
 | `reload` | Nuxt UI | `i-lucide-refresh-cw` | No part. `PromptInputSubmit` draws a Lucide icon; its default slot replaces it. |
 | `stop` | Nuxt UI | `i-lucide-square` | No part. `PromptInputSubmit` draws a Lucide icon; its default slot replaces it. |
 | `comment` | ViteHub | `i-mingcute-chat-1-line` | `CommentTrigger` draws the MingCute bubble and fills it in comment mode. Use its `icon` slot or the `mode-icon` slot of `CommentToolbar` to replace it. |
@@ -205,7 +205,7 @@ app.use(createViteHubUI({ iconComponent: ClassIcon, icons: { delete: "i-ph-trash
 | `edit` | ViteHub | `i-lucide-pencil` | Edit button of a comment |
 | `reopen` | ViteHub | `i-lucide-rotate-ccw` | Reopen button of a resolved `CommentThread` |
 
-In Nuxt, Nuxt UI fills `appConfig.ui.icons` with its own defaults, so a Nuxt UI name shows Nuxt UI's icon, such as `i-lucide-arrow-up-right` for `external`. The Lucide default applies when nothing sets the name.
+In Nuxt, Nuxt UI fills `appConfig.ui.icons` with its own defaults, so a Nuxt UI name shows Nuxt UI's icon, such as `i-lucide-arrow-up-right` for `external`. The default in the table applies when nothing sets the name. If the app uses Nuxt Icon without `UIcon`, the composer draws its built-in MingCute icons directly, so these icons do not need a local collection or a network request.
 
 ## Theme
 

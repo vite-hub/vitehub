@@ -87,10 +87,15 @@ it("centers one line of a small row box on its 28px buttons, and gives a wrapped
   expect(small).toContain("min-height: 1.75rem;");
   expect(small).toContain("padding: 0.21875rem 0.25rem;");
   const wrapped = /\[data-slot="comment-composer"\]\[data-layout="row"\]\[data-multiline="true"\] \{([\s\S]*?)\n  \}\n/.exec(stylesheet)?.[1];
-  expect(wrapped).toMatch(/& \[data-slot="prompt-input-textarea"\] \{[^}]*flex-basis: 100%;[^}]*order: 0;[^}]*padding-block-end: 0;/);
+  expect(wrapped).toMatch(/& \[data-slot="prompt-input-textarea"\] \{[^}]*flex-basis: 100%;[^}]*padding-block-end: 0;/);
+  expect(wrapped).not.toContain("order:");
   expect(wrapped).toMatch(/& \[data-slot="prompt-input-group"\] \{[^}]*row-gap: 0;/);
   expect(wrapped).toMatch(/@media \(pointer: coarse\) \{\s*& \[data-slot="prompt-input-toolbar"\] > button::before \{\s*inset-block-start: 0;/);
   expect(wrapped).toMatch(/& \[data-slot="prompt-input-spacer"\] \{[^}]*display: block;/);
+});
+
+it("keeps keyboard focus visible on the row field when forced colors hide the frame shadow", () => {
+  expect(focusRing).toMatch(/\[data-slot="prompt-input-textarea"\]:focus-visible \{[^}]*@media \(forced-colors: active\) \{\s*outline: 2px solid Highlight;/);
 });
 
 it("draws one frame around the box of a new comment: the bubble's, with a firmer hairline on focus", () => {
