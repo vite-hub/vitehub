@@ -183,7 +183,7 @@ export function parseReleaseFile(source, filename = "") {
     title: typeof frontmatter.title === "string" ? frontmatter.title.trim() : "",
     highlights,
     example: frontmatter.example,
-    upgrade: frontmatter.upgrade,
+    hasUpgrade: "upgrade" in frontmatter,
     pullRequest: frontmatter.pullRequest,
     breaking,
     sections,
@@ -228,10 +228,13 @@ export function validateRelease(release, filename = "") {
   if (release.highlights.length > 4) {
     errors.push(`${prefix}choose at most four highlights.`)
   }
+  if (release.highlights.some(item => item.length > 180 || item.includes("\n"))) {
+    errors.push(`${prefix}keep each highlight to one line of up to 180 characters.`)
+  }
   if (release.example != null) {
-    const { language, code, primitive, result } = release.example
-    if (release.example.demo != null && (release.example.demo !== "etag" || primitive !== "compress")) {
-      errors.push(`${prefix}only a compress example can use the etag demo.`)
+    const { language, code, primitive, result, demo } = release.example
+    if (demo != null && !(demo === "etag" && primitive === "compress") && !(demo === "retry" && primitive === "console")) {
+      errors.push(`${prefix}example.demo must be etag for compress or retry for console.`)
     }
     if (!release.primitives.includes(primitive)) errors.push(`${prefix}example.primitive must match a change in this release.`)
     if (typeof result !== "string" || !result.trim() || result.length > 180 || result.includes("\n")) {
@@ -241,8 +244,8 @@ export function validateRelease(release, filename = "") {
       errors.push(`${prefix}example must contain 1 to 8 lines of ts or sh without fences.`)
     }
   }
-  if (release.upgrade != null && (typeof release.upgrade !== "string" || !release.upgrade.trim())) {
-    errors.push(`${prefix}upgrade must be a non-empty sentence.`)
+  if (release.hasUpgrade) {
+    errors.push(`${prefix}move upgrade instructions to the affected breaking entries.`)
   }
   if (release.pullRequest != null && (!Number.isSafeInteger(release.pullRequest) || release.pullRequest < 1)) {
     errors.push(`${prefix}pullRequest must be a positive number.`)
@@ -327,6 +330,11 @@ export function generateReleaseNotes({ version, date, title, commits, summary, p
     Refactors: [],
   }
   const breaking = []
+  const migrations = new Map()
+  for (const { pr, summary: instruction } of summary?.migrations ?? []) {
+    if (!instruction.trim() || migrations.has(pr)) throw new Error(`Expected one migration instruction for #${pr}.`)
+    migrations.set(pr, instruction.trim())
+  }
   const seen = new Set()
 
   for (const subject of commits) {
@@ -340,10 +348,12 @@ export function generateReleaseNotes({ version, date, title, commits, summary, p
     const prSuffix = parsed.pr ? ` (#${parsed.pr})` : ""
     const bullet = `- **${parsed.scope}**: ${sentenceCase(parsed.description)}${prSuffix}`
 
-    if (parsed.breaking) {
+    const migration = migrations.get(parsed.pr)
+    if (parsed.breaking || migration) {
+      migrations.delete(parsed.pr)
       breaking.push({
         primitive: parsed.scope,
-        summary: `${sentenceCase(parsed.description)}${prSuffix}`,
+        summary: `${migration ?? sentenceCase(parsed.description)}${prSuffix}`,
         action: "manual",
       })
     }
@@ -354,10 +364,10 @@ export function generateReleaseNotes({ version, date, title, commits, summary, p
     else if (parsed.type === "refactor") sections.Refactors.push(bullet)
   }
 
-  const highlights = [...new Set([
-    ...breaking.slice(0, 2).map((item) => item.summary),
-    ...sections.Enhancements.slice(0, 4).map((line) => line.replace(/^-\s+\*\*[^*]+\*\*:\s+/, "")),
-  ])].slice(0, 4)
+  if (migrations.size) throw new Error(`Migration PRs missing from this release: ${[...migrations.keys()].join(", ")}`)
+
+  const highlights = [...sections.Enhancements, ...sections.Fixes, ...sections.Performance]
+    .map(line => parseBullet(line).text).filter(text => text.length <= 180).slice(0, 4)
 
   const frontmatter = {
     version,
@@ -366,7 +376,6 @@ export function generateReleaseNotes({ version, date, title, commits, summary, p
     pullRequest,
     example: summary?.example ?? undefined,
     highlights: summary?.highlights ?? (highlights.length ? highlights : [`ViteHub ${version} release.`]),
-    upgrade: summary?.upgrade ?? undefined,
     breaking,
   }
 
@@ -380,15 +389,17 @@ export function generateReleaseNotes({ version, date, title, commits, summary, p
 }
 
 export function formatGitHubReleaseBody(release) {
-  const { version, title, highlights, example, upgrade, pullRequest } = release
-  const lines = [`### ${title}`, ""]
+  const { version, title, highlights, example, breaking, pullRequest } = release
+  const lines = [`### ${title}`, "", highlights[0]]
   if (example) {
-    lines.push("```" + example.language, example.code.trimEnd(), "```", "", example.result, "")
+    lines.push("", "<details><summary>Code and expected result</summary>", "",
+      "```" + example.language, example.code.trimEnd(), "```", "", example.result, "", "</details>")
   }
-  for (const item of highlights) lines.push(`- ${item}`)
+  if (highlights.length > 1) lines.push("", ...highlights.slice(1).map(item => `- ${item}`))
 
-  if (release.breaking.length) {
-    lines.push("", `**Before upgrading**\n\n${upgrade || "Check which changes affect your app."} [Migration details](https://vitehub.dev/releases?breaking=1#${version})`)
+  if (breaking.length) {
+    const label = breaking.length === 1 ? "breaking change" : "breaking changes"
+    lines.push("", `[${breaking.length} ${label}](https://vitehub.dev/releases?breaking=1#${version})`)
   }
   if (pullRequest) {
     lines.push("", `[Full changelog in #${pullRequest}](https://github.com/vite-hub/vitehub/pull/${pullRequest})`)
