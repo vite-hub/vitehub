@@ -9,9 +9,11 @@ import { blobSizeToBytes } from "./size.ts"
 
 /** The `deriveSecret()` purpose of the key that signs the links of `fs` stores. */
 export const blobSignPurpose = "vitehub:blob:sign"
+export const completeUploadEvent = Symbol.for("vitehub.blob.completeUploadEvent")
 
 /** What a link binds. The URL carries each part, and the signature covers all of them. */
 export interface SignedFsLink {
+  completeUpload: boolean
   /** The exact body size of a `PUT`, or `""`. */
   contentLength: string
   contentType: string
@@ -27,6 +29,7 @@ export interface SignedFsLink {
 
 /** A request that matches its link. `path` is the pathname as the URL encodes it, which `serve()` and `put()` read. */
 export interface VerifiedFsRequest {
+  completeUpload: boolean
   contentLength?: number
   contentType?: string
   download?: string
@@ -72,7 +75,7 @@ function hmacKey(): HmacKey {
 }
 
 function payload(link: SignedFsLink): Uint8Array<ArrayBuffer> {
-  return encoder.encode(JSON.stringify(["v2", link.method, link.store, link.pathname, link.expires, link.contentType, link.maxSize, link.contentLength, link.download]))
+  return encoder.encode(JSON.stringify([link.completeUpload ? "v3" : "v2", link.method, link.store, link.pathname, link.expires, link.contentType, link.maxSize, link.contentLength, link.download]))
 }
 
 export function hex(buffer: ArrayBuffer): string {
@@ -100,6 +103,7 @@ export async function signFsRequest(store: string, pathname: string, options: Bl
     ? normalizeDownloadName(options.download === true ? pathname : options.download)
     : ""
   const link: SignedFsLink = {
+    completeUpload: options.method === "PUT" && completeUploadEvent in options && options[completeUploadEvent] === true,
     contentLength: options.method === "PUT" && options.contentLength !== undefined ? String(options.contentLength) : "",
     contentType,
     download,
@@ -110,6 +114,7 @@ export async function signFsRequest(store: string, pathname: string, options: Bl
     store,
   }
   const query = new URLSearchParams({ expires: link.expires })
+  if (link.completeUpload) query.set("complete-upload", "1")
   if (link.contentType) query.set("content-type", link.contentType)
   if (link.maxSize) query.set("max-size", link.maxSize)
   if (link.contentLength) query.set("content-length", link.contentLength)
@@ -141,6 +146,7 @@ export async function verifyFsRequest(request: Request, path: string): Promise<V
   const store = separator > 0 ? decode(path.slice(0, separator)) : undefined
   const pathname = separator > 0 ? decode(path.slice(separator + 1)) : undefined
   const link: SignedFsLink = {
+    completeUpload: query.get("complete-upload") === "1",
     contentLength: query.get("content-length") ?? "",
     contentType: query.get("content-type") ?? "",
     download: query.get("download") ?? "",
@@ -170,6 +176,7 @@ export async function verifyFsRequest(request: Request, path: string): Promise<V
   const maxSize = link.maxSize ? Number(link.maxSize) : undefined
   if (maxSize !== undefined && Number(declared ?? 0) > maxSize) return rejectTooLarge(maxSize)
   return {
+    completeUpload: link.completeUpload,
     contentLength,
     contentType,
     ...(link.download ? { download: link.download } : {}),

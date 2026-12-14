@@ -141,7 +141,7 @@ beforeAll(async () => {
     const confirmed = verified.caller.via === "console" && verified.caller.confirmed === true
     const readOnly = verified.caller.via === "console" && verified.caller.readOnly === true
     if (operation === "project.get") return answer({ ok: true, value: { name: "probe", operations: ["kv.list", "kv.del", "content.save"], protocol: 1, sections: ["kv", "content"], vitehub: "0.0.1", ...(mcp ? { reference: operationReference } : {}) } })
-    if (readOnly && operation !== "kv.list" && !(operation === "content.publish" && Reflect.get(Object(input), "dryRun") === true)) return answer({ code: "CONSOLE_ACCESS_DENIED", message: `${operation} is a write operation, and this caller may only read.`, ok: false, status: 403 })
+    if (readOnly && !["kv.list", "webhooks.subscriptions", "webhooks.subscription-deliveries"].includes(operation) && !(operation === "content.publish" && Reflect.get(Object(input), "dryRun") === true)) return answer({ code: "CONSOLE_ACCESS_DENIED", message: `${operation} is a write operation, and this caller may only read.`, ok: false, status: 403 })
     if (mcp && operation === "documents.action") return answer({ code: "CONSOLE_ACCESS_DENIED", message: "documents.action is not open to MCP clients. Use it from the Console.", ok: false, status: 403 })
     if (mcp && operation === "content.save" && Reflect.get(Object(input), "ifDigest") === undefined) return answer({ code: "CONTENT_R0009", message: "content.save requires ifDigest on MCP calls.", ok: false, status: 400 })
     if (mcp && operation === "kv.del" && !confirmed) return answer({ code: "INTERNAL_R0026", message: "Confirm the change.", ok: false, status: 409 })
@@ -411,6 +411,35 @@ describe("ViteHub MCP at /mcp/account", () => {
       ["kv.del", "mcp", true, undefined],
       ["comments.reply", "mcp", true, undefined],
     ])
+  })
+
+  it("signs the subscription operations of an app as the person: reads read-only, changes only with confirm", async () => {
+    const apps = (await call("list_apps", {}, tokens.bob)).body!.result.structuredContent as { apps: Array<{ id: string }> }
+    const id = apps.apps[0]!.id
+    for (const [operation, input] of [["webhooks.subscriptions", {}], ["webhooks.subscription-deliveries", { id: "whe_1" }]] as const) {
+      expect((await call("read_operation", { id, input, operation }, tokens.bob)).body!.result.isError).toBe(false)
+    }
+    const changes = [
+      ["webhooks.subscription-create", { name: "Guide", url: "https://hooks.example.com/a", events: ["comments.comment"] }],
+      ["webhooks.subscription-update", { id: "whe_1", rotateSecret: true }],
+      ["webhooks.subscription-test", { id: "whe_1" }],
+      ["webhooks.subscription-activate", { id: "whe_1" }],
+      ["webhooks.subscription-pause", { id: "whe_1" }],
+      ["webhooks.subscription-resume", { id: "whe_1" }],
+      ["webhooks.subscription-delete", { id: "whe_1" }],
+    ] as const
+    const reads = appCalls.length
+    for (const [operation, input] of changes) {
+      for (const tool of ["read_operation", "run_operation"]) expect((await call(tool, { id, input, operation }, tokens.bob)).body!.result).toMatchObject({ content: [{ text: expect.stringContaining("run_destructive_operation with confirm: true") }], isError: true })
+      expect((await call("run_destructive_operation", { id, input, operation }, tokens.bob)).body!.result).toMatchObject({ content: [{ text: expect.stringContaining("confirm") }], isError: true })
+    }
+    expect(appCalls.slice(reads).map(entry => entry.operation)).toEqual(changes.map(([operation]) => operation))
+    expect(appCalls.every(entry => entry.caller.via === "console" && entry.caller.readOnly === true)).toBe(true)
+    const confirmedFrom = appCalls.length
+    for (const [operation, input] of changes) expect((await call("run_destructive_operation", { confirm: true, id, input, operation }, tokens.bob)).body!.result.isError).toBe(false)
+    expect(appCalls.slice(confirmedFrom).map(entry => entry.caller.via === "console" && [entry.operation, entry.caller.surface, entry.caller.confirmed, entry.caller.user.email])).toEqual(
+      changes.map(([operation]) => [operation, "mcp", true, "bob@example.com"]),
+    )
   })
 
   it("acts on the team that the person opened last", async () => {
