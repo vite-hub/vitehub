@@ -85,7 +85,7 @@ const maxRequestProviders = 16
 export function requestProvider(
   definition: AuthDefinition,
   resolved: { readonly providerKey: string | undefined, readonly providerOptions: AuthBetterAuthRuntimeOptions },
-  request: object,
+  request: Pick<Request, "url">,
 ): ViteHubAuth {
   const key = resolved.providerKey
   if (key === undefined) return createAuthenticationProvider(resolved.providerOptions)
