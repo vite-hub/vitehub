@@ -41,7 +41,9 @@ function withoutSessionCookies(headers: Headers, names: string[]): Headers {
  * Applies `VITEHUB_MEMBERS` and `access.policy`. A session is created only when the member list lets the user in and
  * `allow` returns `true`. Each Better Auth request with a session cookie or bearer credential, including every
  * `getSession()` call and so every ViteHub guard, asks again once `recheck` has passed for that session. A refusal
- * deletes the session and its cookies, and the request continues signed out.
+ * deletes the session and its cookies, and the request continues signed out. A session allowed within `recheck` is not
+ * looked up here, because the endpoint reads the session itself and refuses one that expired or was deleted. With the
+ * cookie cache the endpoint can answer from the cookie, so the lookup stays.
  */
 export function createAccessPolicyPlugin({ policy, members }: { policy?: AuthAccessPolicy, members?: MembersGate }): AccessPolicyPlugin {
   const recheck = parseDuration(policy?.recheck ?? defaultRecheck, "recheck")
@@ -104,6 +106,8 @@ export function createAccessPolicyPlugin({ policy, members }: { policy?: AuthAcc
           const tokenContext = { headers, context: ctx.context }
           const token = await readToken(tokenContext)
           if (!token) return
+          const cached = ctx.context.options.session?.cookieCache?.enabled === true
+          if (!cached && (allowedUntil.get(await digest(`session:${token}`)) ?? 0) > Date.now()) return
           const stored = await ctx.context.internalAdapter.findSession(token)
           const live = stored && new Date(stored.session.expiresAt).getTime() > Date.now()
           const user = live ? await ctx.context.internalAdapter.findUserById(stored.session.userId) : null
