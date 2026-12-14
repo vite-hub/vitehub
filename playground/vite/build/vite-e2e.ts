@@ -146,6 +146,8 @@ function resolveIsomorphicGitHttpWebEsmEntry() {
   return resolve(dirname(resolvePackageDependency(workspacePackageDir, "isomorphic-git/http/web")), "index.js")
 }
 
+const isomorphicGitDependencies = ["async-lock", "clean-git-ref", "crc-32", "diff3", "ignore", "pako", "pify"]
+
 function resolveIsomorphicGitDependency(specifier: string) {
   return createRequire(resolveIsomorphicGitEsmEntry()).resolve(specifier)
 }
@@ -156,7 +158,7 @@ function resolveSandboxClassName(config: { className?: unknown } | undefined) {
 
 function withoutCloudflareWorkspaceAliases(alias: Record<string, string>) {
   const filtered = { ...alias }
-  for (const dependency of ["async-lock", "clean-git-ref", "crc-32", "diff3", "ignore", "inherits", "isomorphic-git", "isomorphic-git/http/web", "minimisted", "pako", "pify", "readable-stream", "sha.js/sha1.js", "simple-get"]) {
+  for (const dependency of ["isomorphic-git", "isomorphic-git/http/web", ...isomorphicGitDependencies]) {
     delete filtered[dependency]
   }
   return filtered
@@ -816,7 +818,7 @@ export async function prepareFeatureArtifacts(options: ViteE2EComposerOptions) {
     alias["@vite-hub/shell"] = workspaceShellRuntimeFile
     alias["isomorphic-git/http/web"] = resolveIsomorphicGitHttpWebEsmEntry()
     alias["isomorphic-git"] = resolveIsomorphicGitEsmEntry()
-    for (const dependency of ["async-lock", "clean-git-ref", "crc-32", "diff3", "ignore", "inherits", "minimisted", "pako", "pify", "readable-stream", "sha.js/sha1.js", "simple-get"]) {
+    for (const dependency of isomorphicGitDependencies) {
       alias[dependency] = resolveIsomorphicGitDependency(dependency)
     }
     runtimeWrites.push(
