@@ -298,12 +298,12 @@ catalogs:
     '@cloudflare/vitest-plugin':
       specifier: ^1.11.3
       version: 1.11.3
-    '@t3tools/provider-runtime':
-      specifier: https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@47241c1
-      version: https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@47241c1
     '@types/proper-lockfile':
       specifier: 4.1.4
       version: 4.1.4
+    ai-harnesses:
+      specifier: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@6d79cc5
+      version: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@6d79cc5
     comark-chat:
       specifier: 0.15.4
       version: 0.15.4
@@ -727,6 +727,7 @@ patchedDependencies:
   '@netlify/blobs@11.1.13': e68b68d12280a77f02150a25bb8e8334464a16b0427da4485beec88a63c971cd
   '@ui-sdk/core@0.1.0-beta.25': 14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9
   '@vercel/blob@2.9.0': 00ab85652158f2da130632664fea9807e71fff9322464e69772fbc838c7ef0d2
+  ai-harnesses@0.0.0: b041dccb36f1a968dc59b6ded3912951ae86b02994149e8ac234b00c7f7ba1ee
   env-runner@0.3.11: 06b180d33dd162c165b05cc5639e84db6ab00379d54d6ec999d0cdbb88778199
   nitro@3.0.261103-rc: d4b68e995415b9e1f6cd2417efc51521b82bc47e4e28b9ec1387c18c11cbf11a
   nuxt-agent-discovery@0.9.0: f9618b77025b9c9f986faaa2803513d39b3f9492d214484c7aec52efd9c4a5f3
@@ -1201,9 +1202,6 @@ importers:
       '@json-render/vue':
         specifier: 0.23.2
         version: 0.23.2(vue@3.5.47(typescript@6.0.3))(zod@4.6.7)
-      '@t3tools/provider-runtime':
-        specifier: 'catalog:'
-        version: https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@47241c1
       '@types/json-schema':
         specifier: catalog:ai
         version: 7.0.15
@@ -1255,6 +1253,9 @@ importers:
       advocaat:
         specifier: catalog:ai
         version: 0.0.6
+      ai-harnesses:
+        specifier: 'catalog:'
+        version: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@6d79cc5(patch_hash=b041dccb36f1a968dc59b6ded3912951ae86b02994149e8ac234b00c7f7ba1ee)(zod@4.6.7)
       drizzle-kit:
         specifier: catalog:database
         version: 1.0.0-rc.6(drizzle-orm@1.0.0-rc.6(@cloudflare/workers-types@5.20261123.1)(@electric-sql/pglite@0.5.17)(@libsql/client@0.18.0)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(better-sqlite3@12.9.0)(bun-types@1.4.5)(effect@4.2.0)(pg@8.23.1)(postgres@3.4.9)(sql.js@1.14.2)(valibot@1.6.0(typescript@6.0.3))(zod@4.6.7))(oxc-parser@0.160.0)
@@ -3691,9 +3692,6 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: catalog:ai
         version: 1.32.2(@cfworker/json-schema@4.1.6)(supports-color@10.2.2)(zod@4.6.7)
-      '@t3tools/provider-runtime':
-        specifier: 'catalog:'
-        version: https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@47241c1
       '@types/node':
         specifier: catalog:tooling
         version: 24.19.5
@@ -5930,6 +5928,14 @@ importers:
         version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1)'
 
 packages:
+  '@agentclientprotocol/sdk@2.15.0':
+    resolution: {integrity: sha512-mB6TH8bRutv8sIO6/nfUzPbTGU+8wYgrK/YCl77CZppBw+LJngYIWVqho5W5ZdkUc7gApjw973HrRIAwfu6Cbg==}
+    peerDependencies:
+      '@modelcontextprotocol/server': ^2.4.0
+      zod: ^3.25.76 || ^4.0.0
+    peerDependenciesMeta:
+      '@modelcontextprotocol/server':
+        optional: true
 
   '@agntn/web@0.7.5':
     resolution: {integrity: sha512-h65twcqy0NGFQ1W0TERn+gzGgV/S8di3DC+cl1u/bCZo/MmsKb7ASkgs/o/xrSKT5tWGtP542bf+hRudua+SPA==}
@@ -11201,25 +11207,6 @@ packages:
   '@swc/types@0.1.28':
     resolution: {integrity: sha512-V6Mnml8v09QALx6K0elJ7o9K/MkVDtW3t6L+7Ou/JcWtb3xwId2AH4FeOceySd2JaO87IMw4+6vSZxLm34LPbw==}
 
-  '@t3tools/contracts@https://pkg.pr.new/vite-hub/t3code/@t3tools/contracts@47241c1e80f9599fbc26570f4930d64efccd729b':
-    resolution: {integrity: sha512-KF954cPAAoSTAibSOcpufGDgSdhDaLK+dVjOWpqNdHn9juqvujjggDS0ntfv81twE6qqgF4Xamud3zakvmRGEQ==, tarball: https://pkg.pr.new/vite-hub/t3code/@t3tools/contracts@47241c1e80f9599fbc26570f4930d64efccd729b}
-    version: 0.1.15
-    peerDependencies:
-      effect: 4.2.0
-
-  '@t3tools/provider-runtime@https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@47241c1':
-    resolution: {integrity: sha512-jejDaJwZgKk/r0YIlrGH7M7TxH+oDNINC7ROYy+VIglaxqZ5acjrcXz2i5NyB0wFfOC7f+f0bynF/UkKqcOIUQ==, tarball: https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@47241c1}
-    version: 0.0.33
-    engines: {node: ^22.16 || ^23.11 || >=24.10}
-    peerDependencies:
-      '@anthropic-ai/claude-agent-sdk': ^0.3.321
-      '@cursor/sdk': 1.5.0
-    peerDependenciesMeta:
-      '@anthropic-ai/claude-agent-sdk':
-        optional: true
-      '@cursor/sdk':
-        optional: true
-
   '@tailwindcss/node@4.3.5':
     resolution: {integrity: sha512-yT53FzV4ke0cr/BguDxhWMpm5MJu1O2muzk+tKw6lKHjODAsYArBbWwFbJiaksfzFv1tpkO9QHGzmfs1hJT66g==}
 
@@ -13091,6 +13078,16 @@ packages:
       react:
         optional: true
       vite:
+        optional: true
+
+  ai-harnesses@https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@6d79cc5:
+    resolution: {integrity: sha512-GQs31X+wiKYFDLBNlYG9xShbbwhcnpD/4iN6YG1YyJtvK87gr+CnANgtRyXSCyamV6/vGchkH10bPOTr+bnolQ==, tarball: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@6d79cc5}
+    version: 0.0.0
+    engines: {node: '>=24.15.0'}
+    peerDependencies:
+      '@cursor/sdk': ^1.5.0
+    peerDependenciesMeta:
+      '@cursor/sdk':
         optional: true
 
   ai@7.1.4:
@@ -20549,6 +20546,9 @@ packages:
     resolution: {integrity: sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A==}
 
 snapshots:
+  '@agentclientprotocol/sdk@2.15.0(zod@4.6.7)':
+    dependencies:
+      zod: 4.6.7
 
   '@agntn/web@0.7.5(@cfworker/json-schema@4.1.6)(ai@7.1.4(zod@4.6.7))(supports-color@10.2.2)(zod@4.6.7)':
     dependencies:
@@ -32471,15 +32471,6 @@ snapshots:
     dependencies:
       '@swc/counter': 0.1.3
 
-  '@t3tools/contracts@https://pkg.pr.new/vite-hub/t3code/@t3tools/contracts@47241c1e80f9599fbc26570f4930d64efccd729b(effect@4.2.0)':
-    dependencies:
-      effect: 4.2.0
-
-  '@t3tools/provider-runtime@https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@47241c1':
-    dependencies:
-      '@t3tools/contracts': https://pkg.pr.new/vite-hub/t3code/@t3tools/contracts@47241c1e80f9599fbc26570f4930d64efccd729b(effect@4.2.0)
-      effect: 4.2.0
-
   '@tailwindcss/node@4.3.5':
     dependencies:
       '@jridgewell/remapping': 2.3.5
@@ -35524,6 +35515,13 @@ snapshots:
       - '@babel/plugin-transform-runtime'
       - '@babel/runtime'
       - rolldown
+
+  ai-harnesses@https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@6d79cc5(patch_hash=b041dccb36f1a968dc59b6ded3912951ae86b02994149e8ac234b00c7f7ba1ee)(zod@4.6.7):
+    dependencies:
+      '@agentclientprotocol/sdk': 2.15.0(zod@4.6.7)
+    transitivePeerDependencies:
+      - '@modelcontextprotocol/server'
+      - zod
 
   ai@7.1.4(zod@4.6.7):
     dependencies:

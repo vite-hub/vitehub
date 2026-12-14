@@ -57,6 +57,18 @@ describe("Auth startup runtime", () => {
     expect(load).toHaveBeenCalledTimes(2)
   })
 
+  it("does not make a request wait for the load that another request started", async () => {
+    const load = vi.fn()
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockResolvedValue({ createAuthAccessHandler: () => async () => new Response(null, { status: 401 }) })
+    const handler = createLazyAuthAccessHandler([{ route: "/private" }], load)
+
+    void handler(new Request("https://app.example/private"))
+    await expect(handler(new Request("https://app.example/private"))).resolves.toMatchObject({ status: 401 })
+    await expect(handler(new Request("https://app.example/private"))).resolves.toMatchObject({ status: 401 })
+    expect(load).toHaveBeenCalledTimes(2)
+  })
+
   it("leaves a request to the handler that Nitro routed it to only when that handler checks its own access", async () => {
     const check = vi.fn(async () => new Response(null, { status: 401 }))
     const handler = createLazyAuthAccessHandler([{ route: "/**" }], async () => ({ createAuthAccessHandler: () => check }))

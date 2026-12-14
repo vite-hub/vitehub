@@ -13,6 +13,12 @@ The tables list the state on 2026-12-10.
 
 The upstream issue or pull request is still open.
 
+### onmax/ai-harnesses
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `patches/ai-harnesses@0.0.0.patch` | `codexTurn` | [ai-harnesses#1](https://github.com/onmax/ai-harnesses/pull/1) | Codex honors full-access approvals without skipping managed-network or app-owned requests, and returns valid content for supported MCP approval forms. |
+
 ### Vue Router
 
 | File | Symbol | Upstream | Remove when |

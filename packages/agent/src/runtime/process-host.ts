@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs"
+import { deleteStoredProviderSession } from "../internal/provider-session-database.ts"
 import { mkdir } from "node:fs/promises"
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
@@ -163,19 +163,4 @@ export async function createProcessAgentHost(
       };
     },
   };
-}
-
-async function deleteStoredProviderSession(path: string, threadId: string): Promise<void> {
-  if (!existsSync(path)) return
-  const { DatabaseSync } = await import("node:sqlite")
-  const database = new DatabaseSync(path)
-  try {
-    database.exec("PRAGMA busy_timeout = 5000")
-    const table = database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 't3_provider_runtime_sessions'").get()
-    if (!table) return
-    database.prepare("DELETE FROM t3_provider_runtime_sessions WHERE json_valid(thread_id) AND json_extract(thread_id, '$[3]') = ?").run(threadId)
-  }
-  finally {
-    database.close()
-  }
 }

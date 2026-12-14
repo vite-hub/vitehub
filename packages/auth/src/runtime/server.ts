@@ -92,7 +92,8 @@ type AuthAccessHandler = (input: AuthRequestInput) => Promise<Response | undefin
 
 /**
  * The access middleware of generated hosts. A request that no access route matches returns without loading `load()`,
- * so the server starts without Better Auth.
+ * so the server starts without Better Auth. Requests share the loaded handler, not the promise of `load()`: a Worker
+ * settles a promise only in the request that created it.
  */
 export function createLazyAuthAccessHandler(
   routes: readonly ResolvedAuthAccessRoute[],
@@ -100,13 +101,10 @@ export function createLazyAuthAccessHandler(
   publicRoutes: readonly string[] = [],
 ): AuthAccessHandler {
   const match = createAuthAccessRouteMatcher(routes, publicRoutes)
-  let handler: Promise<AuthAccessHandler> | undefined
+  let handler: AuthAccessHandler | undefined
   return async (input) => {
     if (match(input).length === 0) return
-    handler ??= load().then(module => module.createAuthAccessHandler(routes, undefined, publicRoutes)).catch((error: unknown) => {
-      handler = undefined
-      throw error
-    })
-    return await (await handler)(input)
+    handler ??= (await load()).createAuthAccessHandler(routes, undefined, publicRoutes)
+    return await handler(input)
   }
 }

@@ -123,7 +123,7 @@ export default defineHandler(async () => {
   const [error] = await runAgent(agent, { prompt: "runtime proof" })
   if (error) {
     const message = String(error.cause)
-    if (message.includes("Cannot find") && message.includes("@t3tools/provider-runtime")) throw error.cause
+    if (message.includes("Cannot find") && /ai-harnesses|@agentclientprotocol/.test(message)) throw error.cause
     provider = "loaded-before-cli-error"
   }
   return { gmail: gmailCapability.id, mcp, provider }
