@@ -54,7 +54,7 @@ import { consoleContributedSections, consoleDocumentEditorSectionIds, discoverCo
 import { addConsoleRpcHandler } from "./console/nitro.ts"
 import { resolveConsoleHostedComments, resolveConsoleSiteAccess } from "./console/site-access.ts"
 import { serializeConsoleRefresh } from "./console/refresh.ts"
-import { filterPluginOptions, flattenPlugins } from "./nuxt-plugin-options.ts"
+import { filterPluginOptions, flattenPlugins, pluginOptionHasName } from "./nuxt-plugin-options.ts"
 import { nuxtConsolePluginDiscovery } from "./console/nuxt-plugin-discovery.ts"
 import { assertConsoleAccess, assertConsoleProductionAuth, resolveConsoleOptions, resolveConsoleUrl, consoleInvocationRootPlugin, consoleAppModuleId, consoleOperationContributions, resolveConsoleAccessBuild, resolveGeneratedConsoleApp, reloadGeneratedServerModule, type ConsoleInvocationRootState } from "./console/vite.ts"
 
@@ -301,11 +301,6 @@ function installNitroBuildPlugins(config: Record<string, unknown>, generatedRoot
   for (const plugin of [nitroCacheBypass(), createFileUrlPlugin(), nitroViteHubH3(generatedRoots), nitroOptionalPeers(config), consoleOperationFeatures(sections, documents, development), ...dev ? [nitroCloudflareWorkersDev] : [], ...build ? [forgeBuildCheckPlugin(), withPrintedDiagnostics(drizzleBuildCheckPlugin())] : []]) {
     if (!plugins.some(candidate => candidate.name === plugin.name)) plugins.unshift(plugin)
   }
-}
-
-function pluginOptionHasName(option: PluginOption, name: string): boolean {
-  if (Array.isArray(option)) return option.some(candidate => pluginOptionHasName(candidate, name))
-  return Boolean(option && Reflect.get(Object(option), "name") === name)
 }
 
 function pluginConfigResolvedHandler(plugin: Plugin): HookHandler<NonNullable<Plugin["configResolved"]>> | undefined {
