@@ -710,6 +710,9 @@ describe("resolveAuthViteConfig", () => {
     ["{ storeInDatabase: process.env.STORE === 'yes' }", true],
     ["{ ...runtimeOptions, storeInDatabase: false }", false],
     ["{ storeInDatabase: false, ...runtimeOptions }", true],
+    ["{ ...{ storeInDatabase: false } }", false],
+    ["{ __proto__: { storeInDatabase: true } }", true],
+    ["{ ...{ __proto__: { storeInDatabase: true } } }", false],
   ] as const)("adds the last login column only when lastLoginMethod(%s) can store it", async (options, stored) => {
     const rootDir = await createTempProject()
     await writeAuthSource(rootDir, "server/auth.config.ts", [
@@ -722,6 +725,28 @@ describe("resolveAuthViteConfig", () => {
       "import { authDatabase } from 'vite-hub/auth/database'",
       "import { plugins } from './auth.config'",
       "export default defineAuth(() => ({ database: authDatabase(), plugins: [...plugins] }))",
+    ])
+    const tables = resolveAuthViteConfig(undefined, rootDir)?.tables
+    const specs = resolveAuthTableSpecs(tables ? tables.schema : undefined)
+    expect(Object.hasOwn(specs.user!.fields, "lastLoginMethod")).toBe(stored)
+  })
+
+  it.each([
+    ["options", true],
+    ["{ ...options }", true],
+    ["{ storeInDatabase: false, ...options }", true],
+    ["{ ...options, storeInDatabase: false }", false],
+  ] as const)("accounts for mutable callback options in lastLoginMethod(%s)", async (options, stored) => {
+    const rootDir = await createTempProject()
+    await writeAuthSource(rootDir, "server/auth.ts", [
+      "import { lastLoginMethod } from 'better-auth/plugins'",
+      "import { defineAuth } from 'vite-hub/auth'",
+      "import { authDatabase } from 'vite-hub/auth/database'",
+      "export default defineAuth(() => {",
+      "  const options = { storeInDatabase: false }",
+      "  if (process.env.STORE === 'yes') options.storeInDatabase = true",
+      `  return { database: authDatabase(), plugins: [lastLoginMethod(${options})] }`,
+      "})",
     ])
     const tables = resolveAuthViteConfig(undefined, rootDir)?.tables
     const specs = resolveAuthTableSpecs(tables ? tables.schema : undefined)
