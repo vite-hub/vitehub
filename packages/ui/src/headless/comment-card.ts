@@ -2,6 +2,7 @@
  * Comment cards use viewport coordinates. Hosts supply the anchor and preferred card size.
  * The nearest corner is chosen only after the card fits inside the viewport margins.
  */
+import { find } from "linkifyjs";
 import type { TravelBox } from "../motion/helpers/travel.ts";
 
 export interface CommentCardAnchor {
@@ -31,8 +32,8 @@ export function commentPlaceholder(context: PlaceholderContext) {
 
 function containsLink(text: string) {
   return /\b(?:[a-z][a-z\d+.-]*:\/\/|www\.|mailto:|tel:|sms:)\S/i.test(text)
-    || /\b(?:[\w-]+\.)+[a-z]{2,}(?:[/?#:]|$|\s)/i.test(text)
-    || /\[[^\]\n]*\]\s*(?:\([^\n)]*\)|\[[^\]\n]*\])|<[^<>\s@]+@[^<>\s@]+>/u.test(text);
+    || /\[[^\]\n]*\]\s*(?:\([^\n)]*\)|\[[^\]\n]*\])|<[^<>\s@]+@[^<>\s@]+>/u.test(text)
+    || find(text, "url").length > 0;
 }
 
 /** Text that can send a comment immediately. Links and pictures stay in the draft. */

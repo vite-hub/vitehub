@@ -130,9 +130,9 @@ describe("comment paste", () => {
     expect(paste(field, "mailto:help@example.org")).toBe(false);
     expect(paste(field, "[See the guide](/docs/guide)")).toBe(false);
     expect(wrapper.emitted("submit")).toBeUndefined();
-    expect(paste(field, " Replacement ")).toBe(true);
+    expect(paste(field, " Fix the typo in index.ts ")).toBe(true);
     await flushPromises();
-    expect(wrapper.emitted("submit")).toEqual([[{ body: "Replacement", files: [], mentions: [] }]]);
+    expect(wrapper.emitted("submit")).toEqual([[{ body: "Fix the typo in index.ts", files: [], mentions: [] }]]);
   });
 });
 
@@ -943,6 +943,8 @@ describe("CommentPanel", () => {
     expect(paste(field, "  ")).toBe(false);
     expect(paste(field, "See https://example.org")).toBe(false);
     expect(paste(field, "example.org/help")).toBe(false);
+    expect(paste(field, "See (example.org)")).toBe(false);
+    expect(paste(field, "See example.org.")).toBe(false);
     expect(paste(field, "Docs", data => data.setData("text/uri-list", "https://example.org"))).toBe(false);
     expect(paste(field, "Docs", data => data.setData("text/html", '<a href="/docs">Docs</a>'))).toBe(false);
     paste(field, "Caption", data => data.items.add(new File(["png"], "picture.png", { type: "image/png" })));
