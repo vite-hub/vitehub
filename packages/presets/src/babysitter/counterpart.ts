@@ -161,11 +161,17 @@ interface CounterpartInput { repository: string; number: number; head: string; r
 
 interface MergeInput { repository: string; number: number; live: unknown; reviews: readonly GitHubEvidence[]; head: string; bypass: boolean; fold: boolean; signal: AbortSignal }
 
+interface MergeBlock {
+  reason: string;
+  action?: "approval" | "required";
+  wake?: { repository: string; number: number };
+}
+
 interface CounterpartService {
   request(input: CounterpartInput): Promise<CounterpartOutcome>;
   isBranch(pull: { head?: { ref?: string } } | string | null | undefined): boolean;
   workerContext(repository: string, live: unknown, signal: AbortSignal): Promise<string>;
-  mergeBlock(input: MergeInput): Promise<{ reason: string; wake?: { repository: string; number: number } } | undefined>;
+  mergeBlock(input: MergeInput): Promise<MergeBlock | undefined>;
 }
 
 export function createCounterparts(dependencies: CounterpartDependencies): CounterpartService {
@@ -415,7 +421,7 @@ This draft starts with an empty commit. The Babysitter implements the change on 
    * a write-access reviewer approves its live head, never by fold or check bypass. A source that asked
    * to wait holds until its counterpart merges.
    */
-  async function mergeBlock(input: MergeInput): Promise<{ reason: string; action?: "approval" | "required"; wake?: { repository: string; number: number } } | undefined> {
+  async function mergeBlock(input: MergeInput): Promise<MergeBlock | undefined> {
     const repository = lower(input.repository);
     const live = v.safeParse(pullSchema, input.live);
     if (!live.success) return options ? { reason: "counterpart state unavailable" } : undefined;

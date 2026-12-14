@@ -1042,7 +1042,7 @@ describe("Babysitter preset runtime", () => {
   it("opens an action notice when a reviewed source's required counterpart closes unmerged", async () => {
     const f = await fixture(false, false, {
       merge: { strategy: "direct", ready: () => true }, verifyHostIdentity: true,
-      repositories: ["acme/app", "acme/library"],
+      repositories: babysitterRepositories({ repository: { allow: ["acme/app", "acme/library"] } }, async () => []),
       options: { counterparts: { targets: { "acme/app": ["acme/library"] }, maintainers: [] } },
     });
     try {
