@@ -31,7 +31,7 @@ export interface SecurityOptions {
    * Response headers for every response that does not set them itself. By default, built output sends
    * `Strict-Transport-Security: max-age=31536000`, `X-Content-Type-Options: nosniff`, and
    * `Referrer-Policy: strict-origin-when-cross-origin`. An object changes, adds, or removes (`false`) one header, such as
-   * `"X-Frame-Options": "SAMEORIGIN"`. `false` sends no headers. When you set `headers`, `vite dev` also sends them,
+   * `"X-Frame-Options": "SAMEORIGIN"`. `false` disables the security headers. When you set `headers`, `vite dev` also sends them,
    * without `Strict-Transport-Security`. Static files on Cloudflare, Netlify, and Vercel get the same headers from the
    * host's header config. Default: the three headers above, in built output only.
    */
@@ -84,10 +84,13 @@ export interface ResolvedSecurity extends SecurityPolicy {
   devHeaders: SecurityPolicy["headers"]
 }
 
-/** The resolved policy, or `undefined` when `security` adds nothing. */
-export function resolveSecurityPolicy(options: SecurityOptions = {}): ResolvedSecurity | undefined {
+/** The headers and body limit for Nitro and the host, including the build-only attribution. */
+export function resolveSecurityPolicy(options: SecurityOptions = {}, poweredBy = true): ResolvedSecurity | undefined {
   const headers = resolveSecurityHeaders(options.headers ?? true)
   const devHeaders = options.headers === undefined ? [] : headers.filter(([name]) => name.toLowerCase() !== "strict-transport-security")
+  if (poweredBy && !Object.keys(options.headers ?? {}).some(name => name.toLowerCase() === "built-with")) {
+    headers.push(["Built-With", "ViteHub"])
+  }
   const maxBodySize = options.maxBodySize === undefined ? undefined : parseByteSize(options.maxBodySize)
   if (headers.length === 0 && maxBodySize === undefined) return
   return { headers, devHeaders, ...(maxBodySize === undefined ? {} : { maxBodySize }) }

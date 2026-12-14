@@ -70,6 +70,16 @@ interface BrowserTemplate extends ExampleBase {
 
 export type Example = PendingProject | PublishedProject | PendingTemplate | PublishedTemplate | BrowserTemplate;
 
+const fyi = {
+  slug: "vitehub-fyi",
+  name: "vitehub.fyi",
+  description:
+    "A gallery of sites built with ViteHub. It collects projects shared on Bluesky with #BuiltWithViteHub or through a form and checks their public attribution before listing them.",
+  builtWith: ["Daemon", "Queue", "Browser", "Schedule", "Channels", "Database", "Blob", "Forms", "KV", "Rate Limit", "UI"],
+  status: "pending",
+  publicationNote: "The gallery links will be added after the source is ready.",
+} as const;
+
 export const examples: readonly Example[] = [
   {
     slug: "drop",
@@ -92,25 +102,21 @@ export const examples: readonly Example[] = [
     },
   },
   {
-    slug: "tidepool",
-    name: "Tidepool",
-    description:
-      "Detects Nuxt sites on the Bluesky firehose, captures Chromium screenshots, and serves a live dashboard. Runs the same codebase on Cloudflare Workers, Vercel, and Docker.",
-    builtWith: ["Daemon", "Queue", "Browser", "Schedule", "Channels", "Connections", "Database", "Blob", "Forms", "KV", "Rate Limit"],
-    website: "https://tidepool.vitehub.dev",
+    ...fyi,
     kind: "project",
-    status: "published",
-    preview: {
-      kind: "screenshot",
-      src: "/examples/tidepool.jpg",
-      alt: "Tidepool dashboard with totals for confirmed Nuxt sites, domains scanned, and notifications, plus a submit form and a versions chart.",
-      source: "https://github.com/vite-hub/tidepool/blob/main/.github/assets/dashboard.jpg",
-    },
     action: {
       kind: "source",
-      label: "View source",
-      to: "https://github.com/vite-hub/tidepool",
+      label: "Source unavailable",
     },
+  },
+  {
+    ...fyi,
+    kind: "template",
+    action: {
+      kind: "use",
+      label: "Template unavailable",
+    },
+    startPath: "server/daemons/firehose.ts",
   },
   {
     slug: "agent",
