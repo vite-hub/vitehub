@@ -11,6 +11,24 @@ afterEach(() => {
 })
 
 describe("Netlify Blobs runtime", () => {
+  it.each([true, false])("requests fresh reads when the uncached edge is available: %s", async (uncached) => {
+    vi.stubGlobal("netlifyBlobsContext", btoa(JSON.stringify({
+      edgeURL: "https://cached.example.test",
+      siteID: "site-id",
+      token: "secret",
+      uncachedEdgeURL: uncached ? "https://uncached.example.test" : undefined,
+    })))
+    const fetchMock = vi.fn<typeof fetch>(async input => new Response(new URL(input.toString()).hostname, {
+      headers: { "content-type": "text/plain" },
+    }))
+    vi.stubGlobal("fetch", fetchMock)
+
+    const { createDriver } = await import("../src/drivers/netlify-blobs.ts")
+    const driver = createDriver({ consistency: "eventual", driver: "netlify-blobs", name: "vitehub-blob" })
+    expect(await (await driver.get("index.json"))?.text()).toBe("cached.example.test")
+    expect(await (await driver.get("index.json", { fresh: true }))?.text()).toBe(uncached ? "uncached.example.test" : "cached.example.test")
+  })
+
   it("preserves each external object's response type in concurrent bounded reads", async () => {
     vi.stubGlobal("netlifyBlobsContext", btoa(JSON.stringify({ edgeURL: "https://blobs.example.test", siteID: "site-id", token: "secret" })))
     const fetchMock = vi.fn<typeof fetch>(async input => new Response("data", {

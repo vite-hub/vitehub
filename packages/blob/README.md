@@ -240,6 +240,8 @@ The generated serve route returns variants for `?w=&h=&fit=&fmt=&q=&crop=`. Size
 
 `responsiveImage()` uses the same default size list for its `srcset` widths. If you set `blob.images.sizes`, pass that list as `responsiveImage(record, { imageSizes })` so the width descriptors match the served variants.
 
+Deduplication asks the store for fresh reads. On a store that cannot provide them, a repeat upload can still store another copy until the repaired hash entry is visible.
+
 `@vite-hub/blob/nuxt-image` is a `@nuxt/image` provider for the serve route. It maps `width`, `height`, `fit`, `format`, `quality`, and a `crop` modifier to the variant parameters, and snaps sizes like the server. `vite-hub/nuxt` registers it as `vitehub` when the app uses `@nuxt/image` and sets `blob.serve`.
 
 ## Signed requests
