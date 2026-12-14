@@ -1,4 +1,4 @@
-import { parseFrontmatter } from "@comark/html/parse"
+import { parseFrontmatter } from "@comark/html/plugins/frontmatter"
 
 import { emailErrorDiagnostics } from "./error-diagnostics.ts"
 

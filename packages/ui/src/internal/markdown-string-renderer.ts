@@ -2,7 +2,7 @@
  * Parses Markdown strings without loading Vue block renderers. The caller supplies the lazy component map.
  */
 import { Markdown as ComarkMarkdown, type MarkdownProps } from "@comark/vue";
-import { vuePlugins } from "comark-ui/vue/plugins";
+import { plugins } from "comark-ui/vue/plugins";
 import alert from "@comark/vue/plugins/alert";
 import attributes from "@comark/vue/plugins/attributes";
 import components from "@comark/vue/plugins/components";
@@ -15,7 +15,7 @@ import { uiErrorDiagnostics } from "../error-diagnostics.ts";
 
 type Katex = typeof import("katex").default;
 
-const presetPlugins = vuePlugins({ chips: { download: false }, badge: { download: false }, icon: { fetch: false }, diagrams: { draw: false }, github: { html: false }, math: false });
+const presetPlugins = plugins({ chips: { download: false }, badge: { download: false }, icon: { fetch: false }, diagrams: { draw: false }, github: { html: false }, math: false });
 
 let katexModule: Promise<Katex> | undefined;
 let katexStyles: Promise<void> | undefined;

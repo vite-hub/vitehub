@@ -29,7 +29,7 @@ it("renders the same empty placeholder on the server and in the browser when the
 })
 
 it.each([false, true])("renders an HTML-only block's HTML on the server the same as in the browser (inline=%s)", async (inline) => {
-  const props = { html: '<mark class="cr-sg">npm</mark>', block: "suggestion", inline }
+  const props = { rendered: '<mark class="cr-sg">npm</mark>', block: "suggestion", inline }
   const server = await serverRenderer.renderToString(vue.createSSRApp(compile("components/content/ComarkHtml.vue", true), props))
   const browser = await serverRenderer.renderToString(vue.createSSRApp({ ...compile("components/content/ComarkHtml.vue", false), ssrRender: undefined }, props))
   const tag = inline ? "span" : "div"

@@ -2,7 +2,8 @@ import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 
-import { createMarkdownParser, parseFrontmatter } from "comark/parse"
+import { createMarkdownParser } from "comark/parse"
+import { parseFrontmatter } from "comark/plugins/frontmatter"
 import { textContent } from "comark/utils"
 
 import type { Node as ComarkNode } from "comark"

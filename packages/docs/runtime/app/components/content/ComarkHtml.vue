@@ -1,5 +1,5 @@
 <script setup lang="ts">
-const props = defineProps<{ html: string, block?: string, blockProps?: Record<string, unknown>, inline?: boolean }>()
+const { rendered: html } = defineProps<{ rendered: string, block?: string, blockProps?: Record<string, unknown>, inline?: boolean }>()
 const root = ref<HTMLElement>()
 
 function runScripts() {
@@ -13,7 +13,7 @@ function runScripts() {
   }
 }
 onMounted(runScripts)
-watch(() => props.html, runScripts, { flush: "post" })
+watch(() => html, runScripts, { flush: "post" })
 </script>
 
 <template>

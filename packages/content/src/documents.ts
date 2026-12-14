@@ -7,6 +7,7 @@ import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "@standard-schema/spec"
 import type { JsonSchema } from "comark-content"
+import type { ComarkReferenceFieldMeta } from "comark-content/plugins/references"
 import { isPlainRecord } from "@vite-hub/internal/object"
 
 /**
@@ -876,8 +877,8 @@ export function comarkJsonSchema(schema: unknown): JsonSchema {
   if (isPlainRecord(schema.items)) result.items = comarkJsonSchema(schema.items)
   const meta = schema["x-content"]
   if (isPlainRecord(meta)) {
-    // SAFETY: x-content is Comark's own field metadata extension; Comark interprets and validates it.
-    result["x-content"] = meta as JsonSchema["x-content"]
+    // SAFETY: x-content is Comark's own field metadata extension; Comark interprets and validates it. Its field types come from plugins, so only the reference type is known here.
+    result["x-content"] = meta as ComarkReferenceFieldMeta
   }
   return result
 }

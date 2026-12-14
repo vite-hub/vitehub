@@ -44,6 +44,37 @@ function testPlugin(name: string, setup: ContentPlugin["setup"]): ContentPlugin 
 }
 
 describe("contentSource", () => {
+  it.each(["index/guide.md", "01.index/guide.md"])("keeps %s root-relative in listing and lookup", async (path) => {
+    const source = defineSource({
+      name: "docs",
+      async getKeys() { return ["guide"] },
+      async getItem() { return { content: "# Guide\n", key: "guide", path } },
+    })
+    const content = defineContent({ sources: { docs: source } })
+    try {
+      await expect(content.list("docs")).resolves.toEqual([expect.objectContaining({ path: "/guide" })])
+      await expect(content.get("/guide")).resolves.toEqual(expect.objectContaining({ path: "/guide" }))
+    }
+    finally {
+      await content.dispose()
+    }
+  })
+
+  it("returns empty search results without a search plugin", async () => {
+    const source = { keys: () => ["guide.md"], getItem: () => "# Guide\n", getItemRaw: () => "# Guide\n" }
+    const content = defineContent({ source })
+    try {
+      await expect(content.search(["default"], "Guide")).resolves.toEqual([])
+      const payload = encodeURIComponent(JSON.stringify({ sources: ["default"], query: "Guide" }))
+      const response = await content.handler(new Request(`https://example.test/api/content/search/${payload}`))
+      expect(response.status).toBe(200)
+      await expect(response.json()).resolves.toEqual([])
+    }
+    finally {
+      await content.dispose()
+    }
+  })
+
   it("gives Comark Content parsed documents, navigation, cache, and runtime handling", async () => {
     const docs = defineSource({
       name: "docs",
@@ -1100,7 +1131,9 @@ describe("contentSource", () => {
   it("reparses Source paths cached before Unicode recovery", async () => {
     const driver = memory()
     const source = { items: async () => [{ key: "日本語.md", content: "# Guide" }] }
-    const legacy = comarkContent("default", { source: contentSource(source), cache: { driver: {
+    const legacy = comarkContent("default", { source: contentSource(source), hooks: { "file:parsed": ({ file }) => {
+      if (file) file.path = "/"
+    } }, cache: { driver: {
       ...driver,
       setItem: (key, value, options) => driver.setItem?.(`vitehub-content-v3:${key}`, value, options),
     } } })
@@ -1216,7 +1249,7 @@ describe("renderContentHtml", () => {
     expect(html).toContain("Hover")
     expect(html).toMatch(/<a [^>]*href="https:\/\/vitehub\.dev"/)
     expect(html).toMatch(/<math>.*<mi>x<\/mi>/)
-    expect(await renderContentHtml((await content.get("/post"))!, { sanitize: false })).toContain("onclick=\"alert(4)\"")
+    expect(await renderContentHtml({ nodes: [["div", { onclick: "alert(4)" }, "Click"]] }, { sanitize: false })).toContain("onclick=\"alert(4)\"")
   })
 
   it("renders current document nodes without sharing changes from render hooks", async () => {

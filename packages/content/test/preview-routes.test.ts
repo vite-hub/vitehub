@@ -15,7 +15,7 @@ import { contentRefTokenParameter, defineContent, defineContentPreviewRoutesPlug
 
 import type { FakeGitHub } from "../../workspace/test/fake-github.ts"
 import type { ContentAuthorize, ContentPreviewPath, ContentSourcePreview } from "../src/index.ts"
-import type { ContentHub } from "comark-content"
+import type { ContentHub } from "../src/content-hub.ts"
 
 const cleanup: Array<() => Promise<void> | void> = []
 let fake: FakeGitHub
