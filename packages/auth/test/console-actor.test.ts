@@ -20,6 +20,26 @@ async function app(options?: Parameters<typeof consoleEventsFixture>[0]) {
 
 const signedCall = () => new Request(`${origin}/_vitehub/rpc`, { method: "POST", headers: { origin: "https://console.vitehub.dev" } });
 
+function sessionStorage() {
+  const cache = new Map<string, string>();
+  const secondaryStorage: SecondaryStorage = {
+    get: async (key) => cache.get(key) ?? null,
+    set: async (key, value) => { cache.set(key, value); },
+    delete: async (key) => { cache.delete(key); },
+    getAndDelete: async (key) => {
+      const value = cache.get(key) ?? null;
+      cache.delete(key);
+      return value;
+    },
+    increment: async (key) => {
+      const value = Number(cache.get(key) ?? 0) + 1;
+      cache.set(key, String(value));
+      return value;
+    },
+  };
+  return { cache, secondaryStorage };
+}
+
 describe("Auth changes for a signed Console person", () => {
   it("runs as the app user with the same email, with that user's live session, and records that actor", async () => {
     const fixture = await app();
@@ -75,22 +95,7 @@ describe("Auth changes for a signed Console person", () => {
   });
 
   it("finds the actor's session in secondaryStorage, where Better Auth keeps sessions by default", async () => {
-    const cache = new Map<string, string>();
-    const secondaryStorage: SecondaryStorage = {
-      get: async (key) => cache.get(key) ?? null,
-      set: async (key, value) => { cache.set(key, value); },
-      delete: async (key) => { cache.delete(key); },
-      getAndDelete: async (key) => {
-        const value = cache.get(key) ?? null;
-        cache.delete(key);
-        return value;
-      },
-      increment: async (key) => {
-        const value = Number(cache.get(key) ?? 0) + 1;
-        cache.set(key, String(value));
-        return value;
-      },
-    };
+    const { cache, secondaryStorage } = sessionStorage();
     const fixture = await app({ secondaryStorage });
     expect((await fixture.request("sign-in/email", { email: "operator@example.com", password: "passwordpassword" })).status).toBe(200);
     expect([...cache.keys()].some((key) => key.startsWith("active-sessions-"))).toBe(true);
@@ -101,6 +106,33 @@ describe("Auth changes for a signed Console person", () => {
     const [error, response] = await api.execute({ action: "ban", userId: fixture.member.id }, signedCall());
     expect(error?.cause ?? error).toBeUndefined();
     expect(await response?.json()).toMatchObject({ action: "ban", actor: `user:${fixture.operator.id}`, ok: true });
+  });
+
+  it("checks the current actor account before changing roles with a stored session", async () => {
+    const { secondaryStorage } = sessionStorage();
+    const fixture = await app({ secondaryStorage });
+    const { sqlite } = fixture.database;
+    const verification = sqlite.prepare("UPDATE user SET emailVerified = ? WHERE id = ?");
+    const ban = sqlite.prepare("UPDATE user SET banned = ? WHERE id = ?");
+    verification.run(1, fixture.operator.id);
+    expect((await fixture.request("sign-in/email", { email: "operator@example.com", password: "passwordpassword" })).status).toBe(200);
+    const api = createAuthConsole(fixture.auth, {}, fixture.store, { actor: { email: "Operator@Example.com" } });
+    const changeRole = () => api.execute({ action: "setRole", userId: fixture.member.id, role: "admin" }, signedCall());
+
+    verification.run(0, fixture.operator.id);
+    expect((await changeRole())[0]).toMatchObject({ message: expect.stringContaining("Verify your app email") });
+    verification.run(1, fixture.operator.id);
+    ban.run(1, fixture.operator.id);
+    expect((await changeRole())[0]).toMatchObject({ message: expect.stringContaining("banned app account") });
+    ban.run(0, fixture.operator.id);
+    const role = sqlite.prepare("UPDATE user SET role = ? WHERE id = ?");
+    role.run("user", fixture.operator.id);
+    expect((await changeRole())[0]).toMatchObject({ message: expect.stringContaining("Your app role changed") });
+    expect(sqlite.prepare("SELECT role FROM user WHERE id = ?").get(fixture.member.id)).toMatchObject({ role: "user" });
+    role.run("admin", fixture.operator.id);
+    const [error, response] = await changeRole();
+    expect(error).toBeUndefined();
+    expect(await response?.json()).toMatchObject({ action: "setRole", actor: `user:${fixture.operator.id}`, ok: true });
   });
 
   it("checks an impersonation target with the actor's session, as describe() does", async () => {

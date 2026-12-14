@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createAuthConsole, type AuthConsoleHostOptions } from "../../auth/src/console-runtime.ts";
+import { consoleTestKey, signedRpcRequest } from "./support/console-signature.ts";
 import { fixture } from "../../auth/test/fixtures/console.ts";
 import { consoleEventsFixture } from "../../auth/test/fixtures/console-events.ts";
 import { authConsoleActionOperations, authConsoleReadOperations } from "../src/console/runtime/auth-operations.ts";
@@ -9,10 +11,10 @@ import { installViteHubConsoleOperations } from "./support/console-operations.ts
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts";
 import { operationRpcBody, operationRpcFetch, operationRpcRequest, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
 
-const state = vi.hoisted(() => ({ inspect: undefined as unknown }));
+const state = vi.hoisted(() => ({ inspect: undefined as unknown, signed: undefined as ((host: AuthConsoleHostOptions) => unknown) | undefined }));
 vi.mock("@vite-hub/auth/server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@vite-hub/auth/server")>()),
-  getAuthConsoleForRequest: () => state.inspect,
+  getAuthConsoleForRequest: (_request: Request, _event: unknown, host: AuthConsoleHostOptions) => state.signed?.(host) ?? state.inspect,
 }));
 vi.mock("../src/console/runtime/client/project-session.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/console/runtime/client/project-session.ts")>()),
@@ -21,6 +23,8 @@ vi.mock("../src/console/runtime/client/project-session.ts", async (importOrigina
 afterEach(() => {
   Reflect.deleteProperty(globalThis, Symbol.for("vitehub.console.access"));
   state.inspect = undefined;
+  state.signed = undefined;
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
@@ -54,6 +58,47 @@ beforeEach(async () => {
 });
 
 describe("Auth Console operations", () => {
+  it("changes an app role through confirmed MCP calls with the app actor's permissions", async () => {
+    const { auth, db, operator, member } = await fixture();
+    const link = await consoleTestKey("AUTH");
+    for (const [key, value] of Object.entries(link.env)) vi.stubEnv(key, value);
+    installConsoleSections("auth-mcp", ["auth"]);
+    installConsoleAccess({ mode: "token" });
+    state.signed = host => createAuthConsole(auth, {}, undefined, host);
+    const user = { id: "console-user", email: "operator@example.com" };
+    const change = async (role: string, options: { confirmed?: true; emailVerified?: true; sections?: string[] } = {}) => {
+      const { confirmed, emailVerified, sections } = options;
+      return handleConsoleRpcRequest(await signedRpcRequest({
+        caller: { via: "console", surface: "mcp", user: { ...user, emailVerified }, confirmed, sections },
+        input: { userId: member.id, role },
+        operation: "auth.set-role",
+        key: link.key,
+      }));
+    };
+    const approved = { confirmed: true, emailVerified: true } as const;
+    expect((await change("admin", { emailVerified: true })).status).toBe(409);
+    expect((await change("admin", { ...approved, sections: ["auth:read"] })).status).toBe(403);
+    expect((await change("admin", { confirmed: true })).status).toBe(403);
+    const actor = db.user.find(row => row.id === operator.id)!;
+    const targetRole = () => db.user.find(row => row.id === member.id)?.role;
+    expect((await change("admin", approved)).status).toBe(403);
+    actor.emailVerified = true;
+    actor.banned = true;
+    expect((await change("admin", approved)).status).toBe(403);
+    actor.banned = false;
+    actor.role = "user";
+    expect((await change("admin", approved)).status).toBe(403);
+    expect(targetRole()).not.toBe("admin");
+    actor.role = "admin";
+    expect(await value(change("admin", approved))).toMatchObject({ actor: `user:${operator.id}`, target: member.id, ok: true });
+    expect(targetRole()).toBe("admin");
+    expect(await value(change("user", approved))).toMatchObject({ ok: true });
+    expect(targetRole()).toBe("user");
+    state.signed = host => createAuthConsole(auth, { roles: false }, undefined, host);
+    expect((await change("admin", approved)).status).toBe(403);
+    expect(targetRole()).toBe("user");
+  });
+
   it("rejects read and write access outside the auth section before opening Better Auth", async () => {
     installConsoleSections("auth-route-denied", ["auth"]);
     installConsoleAccess({ mode: "open", authorize: () => ({ sections: ["kv"] }) });

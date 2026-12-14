@@ -42,11 +42,18 @@ describe("releases filter helpers", () => {
     expect(formatReleaseDate("2026-12-10")).toBe("Dec 10, 2026");
   });
 
-  it("keeps upgrade guidance when the visible changes include a migration", () => {
-    const release = releases.find(release => release.version === "v0.12.0")!;
-    expect(filterRelease(release, { primitives: [], breakingOnly: false }).upgrade).toBe(release.upgrade);
-    expect(filterRelease(release, { primitives: ["kv"], breakingOnly: false }).upgrade).toBe(release.upgrade);
-    expect(filterRelease(release, { primitives: ["kv"], breakingOnly: true }).upgrade).toBe(release.upgrade);
-    expect(filterRelease(release, { primitives: ["compress"], breakingOnly: false }).upgrade).toBeUndefined();
+  it("shows migration instructions only for the selected primitives", () => {
+    const release = releases.find(release => release.version === "v0.13.0")!;
+    const auth = filterRelease(release, { primitives: ["auth"], breakingOnly: true });
+    expect(auth.totalVisible).toBe(1);
+    expect(auth.breaking[0]?.summary).toContain("duplicate role names");
+
+    const db = filterRelease(release, { primitives: ["database"], breakingOnly: true });
+    expect(db.breaking.map(entry => entry.summary)).toEqual([
+      expect.stringContaining("Postgres"),
+      expect.stringContaining("namespace"),
+    ]);
+    expect(filterRelease(release, { primitives: ["console"], breakingOnly: false }).example?.demo).toBe("retry");
+    expect(db.example).toBeUndefined();
   });
 });
