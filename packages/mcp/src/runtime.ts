@@ -91,6 +91,7 @@ function isClientError(error: unknown): error is Error {
 }
 
 function failure(name: string, error: unknown): McpToolResult {
+  if (error instanceof Error && error.name === "McpToolError") return toolError(error.message)
   if (error instanceof Error && elicitationCodes.has(error.name)) {
     const fix = Reflect.get(error, "fix")
     return toolError(`${error.name}: ${error.message}${typeof fix === "string" ? ` ${fix}` : ""}`)

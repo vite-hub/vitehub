@@ -76,6 +76,28 @@ The server checks the result with the schema and sends the value that the schema
 
 Throw an error with a 4xx `status`, such as H3's `HTTPError`, to tell the Agent what to fix. The Agent reads its message as a tool error. Other errors are logged, and the Agent reads only `<name> failed on the server.`
 
+To show a message that has no 4xx meaning, such as "Retry in a few minutes.", throw `McpToolError`. Throw it anywhere under the handler, with any `status`:
+
+```ts [server/mcp/tools/export_report.ts]
+import { defineMcpTool, McpToolError } from 'vite-hub/mcp'
+
+declare function startExport(): Promise<string>
+
+export default defineMcpTool({
+  description: 'Start the monthly export.',
+  async handler() {
+    try {
+      return await startExport()
+    }
+    catch (cause) {
+      throw new McpToolError('The export service is busy. Retry in a few minutes.', { cause })
+    }
+  },
+})
+```
+
+The Agent reads the message as a tool error with `isError: true`, and the server does not log it. `onToolCall` still gets the error as `error`, with its `cause`. Do not put secrets or internal details in the message: the Agent and the person read it. A result that does not match `output` stays hidden.
+
 ## Ask the person for values
 
 `elicit(form, { message })` shows a form to the person in the MCP client, such as Claude or Cursor, and waits for the answer. MCP calls this elicitation. The form is a `defineForm()` form of `vite-hub/forms`, or a Standard Schema of a flat object, such as a Zod object:
@@ -347,7 +369,7 @@ The server calls `verifyToken` only when `auth` is on and the bearer token is no
 
 | Import | Use |
 | --- | --- |
-| `vite-hub/mcp` | `defineMcpTool()`, `defineMcpPrompt()`, `defineMcpResource()`, `defineMcpHooks()`, and their types. |
+| `vite-hub/mcp` | `defineMcpTool()`, `defineMcpPrompt()`, `defineMcpResource()`, `defineMcpHooks()`, `McpToolError`, and their types. |
 | `vite-hub/mcp/agent` | `appMcp()`, which gives an Agent the app's own tools in process, with the Invoker as the caller. See [Call the app MCP server](/docs/agents/capabilities/mcp#call-the-app-mcp-server). |
 | `@vite-hub/mcp/vite` | The Vite plugin that `vitehub({ mcp })` adds, for `vitehub()` and library authors, and `discoverMcpTools()`. |
 | `@vite-hub/mcp/runtime` | `createMcpHandler()` and `createMcpOAuthDiscoveryHandler()`, which the generated server entry imports. |

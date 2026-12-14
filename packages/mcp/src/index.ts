@@ -157,11 +157,24 @@ export interface McpToolDefinition<TInput extends McpToolInput | undefined = Mcp
  * })
  * ```
  *
- * A thrown error with a 4xx `status`, such as H3's `HTTPError`, is a tool error with its message, so the Agent can fix
- * the call. Other errors are logged and the Agent reads only that the tool failed.
+ * A thrown {@link McpToolError}, or an error with a 4xx `status` such as H3's `HTTPError`, is a tool error with its
+ * message, so the Agent can fix the call. Other errors are logged and the Agent reads only that the tool failed.
  */
 export function defineMcpTool<TInput extends McpToolInput | undefined = undefined, TOutput extends McpToolInput | undefined = undefined>(definition: McpToolDefinition<TInput, TOutput>): McpToolDefinition<TInput, TOutput> {
   return definition
+}
+
+/**
+ * An error whose message the Agent may read, such as "Retry in a few minutes.". Throw it anywhere under a tool handler,
+ * with any `status`: the call answers with a tool error (`isError: true`) that has this message, and the server does
+ * not log it. `onToolCall` still gets it as `error`, with its `cause`. Any other error without a 4xx `status` stays
+ * hidden: the Agent reads only that the tool failed.
+ */
+export class McpToolError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options)
+    this.name = "McpToolError"
+  }
 }
 
 /** One tool call, as `onToolCall` of `server/mcp.ts` sees it after the handler ran. */

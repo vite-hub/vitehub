@@ -2,7 +2,7 @@ import { HTTPError } from "h3"
 import { describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
-import { defineMcpTool } from "../src/index.ts"
+import { defineMcpTool, McpToolError } from "../src/index.ts"
 import { createMcpHandler, toMcpToolResult } from "../src/runtime.ts"
 
 import type { H3Event } from "h3"
@@ -456,6 +456,38 @@ describe("app MCP hooks", () => {
     expect(body.result).toEqual({ content: [{ text: "broken failed on the server.", type: "text" }], isError: true })
     expect(onToolCall).toHaveBeenCalledWith(expect.objectContaining({ caller: undefined, error: thrown, name: "broken", result: body.result }))
     expect(log).toHaveBeenCalledWith("[vitehub] onToolCall failed for MCP tool broken:", expect.any(Error))
+    log.mockRestore()
+  })
+})
+
+describe("McpToolError", () => {
+  it("answers the Agent with its message, logs nothing, and gives onToolCall the error with its cause", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    const cause = new Error("upstream returned 503")
+    const thrown = new McpToolError("Retry in a few minutes.", { cause })
+    const onToolCall = vi.fn()
+    const tools = { busy: defineMcpTool({ description: "Busy.", handler: () => { throw thrown } }) }
+    const { body } = await rpc({ hooks: { onToolCall }, tools }, "tools/call", { name: "busy" })
+    expect(body.result).toEqual({ content: [{ text: "Retry in a few minutes.", type: "text" }], isError: true })
+    expect(log).not.toHaveBeenCalled()
+    expect(onToolCall).toHaveBeenCalledWith(expect.objectContaining({ error: thrown, name: "busy" }))
+    expect(onToolCall.mock.calls[0]?.[0].error.cause).toBe(cause)
+    log.mockRestore()
+  })
+
+  it("shows its message even with a 5xx status, and from an async handler", async () => {
+    const thrown = Object.assign(new McpToolError("The export is still running."), { status: 503 })
+    const tools = { busy: defineMcpTool({ description: "Busy.", handler: async () => { throw thrown } }) }
+    const { body } = await rpc({ tools }, "tools/call", { name: "busy" })
+    expect(body.result).toEqual({ content: [{ text: "The export is still running.", type: "text" }], isError: true })
+  })
+
+  it("still masks a plain error", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    const tools = { broken: defineMcpTool({ description: "Broken.", handler: () => { throw new Error("database password is wrong") } }) }
+    const { body } = await rpc({ tools }, "tools/call", { name: "broken" })
+    expect(body.result).toEqual({ content: [{ text: "broken failed on the server.", type: "text" }], isError: true })
+    expect(log).toHaveBeenCalled()
     log.mockRestore()
   })
 })
